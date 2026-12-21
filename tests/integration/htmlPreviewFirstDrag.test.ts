@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { expect, it } from 'vitest'
 
 it('starts an ordinary text drag on the first press in a running HTML page and leaves controls to the program', async () => {
@@ -8,10 +8,10 @@ it('starts an ordinary text drag on the first press in a running HTML page and l
     stdin: { contents, resolveDir: process.cwd() }, write: false, bundle: true, target: 'es2022', format: 'iife',
   })).outputFiles[0]!.text
   const [agent, host] = await Promise.all([
-    bundle('import "./src/player/htmlPreview/htmlPreviewAgent"'),
+    bundle('import "./src/shared/html/preview/htmlPreviewAgent"'),
     bundle(`
       import { HtmlPreviewController } from "./src/renderer/documentFiles/html/htmlPreviewController"
-      import { LocalAuthorTransformGesture } from "./src/renderer/componentPlatform/surfaces/slide/freeTransformGesture"
+      import { LocalAuthorTransformGesture } from "./src/shared/html/authorTransform"
       window.phases = []
       let release
       window.desktopAPI = { workspaceFiles: async request => {
@@ -42,7 +42,7 @@ it('starts an ordinary text drag on the first press in a running HTML page and l
       })
     `),
   ])
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage()
     await page.setContent('<style>* {margin:0;border:0}</style><iframe width="700" height="440"></iframe>')

@@ -6,8 +6,7 @@ import { parseDocumentMarkdown, serializeDocumentMarkdown, type MarkdownDocument
 import { editMarkdownSource, sameMarkdownContent } from '../../src/shared/document/markdownSourceEdit'
 
 const text = (value: string) => ({ inlines: [{ type: 'text' as const, text: value }] })
-const htmlContext: FlowHtmlContext = { assets: {}, packageName: () => '',
-  instanceHtml: (id, childrenHtml) => `<guoling-instance path="${id}"${childrenHtml !== undefined ? ' data-flow-layout-group="true"' : ''}>${childrenHtml ?? ''}</guoling-instance>` }
+const htmlContext: FlowHtmlContext = { assets: {}, packageName: () => '' }
 function readingGroup(): Extract<DocumentBlock, { type: 'course-instance' }> {
   return { type: 'course-instance', id: 'reading-group', blocks: [
     { type: 'heading', id: 'heading', level: 2, content: text('Original heading') },
@@ -16,24 +15,23 @@ function readingGroup(): Extract<DocumentBlock, { type: 'course-instance' }> {
   ] }
 }
 
-describe('a Flow reading group keeps child author semantics in its source views', () => {
-  it('round-trips expanded HTML through the actual reference resolver and aligns only its child edit', () => {
-    const previous = readingGroup()
-    const html = serializeFlowHtml({ title: 'Flow', blocks: [previous] }, htmlContext).replace('Original heading', 'Changed heading')
-    const parsed = parseFlowHtml(html, { assets: {}, instanceByPath: path => ['reading-group', 'photo'].includes(path) ? path : undefined })
-    const aligned = alignFlowBlocks(parsed.blocks, [previous], htmlContext)
-    expect(aligned.unresolved).toEqual([])
-    expect(aligned.blocks).toEqual([{ ...previous, blocks: [
-      { type: 'heading', id: 'heading', level: 2, content: text('Changed heading') },
-      previous.blocks![1], previous.blocks![2],
-    ] }])
+describe('saved Markdown groups and HTML clipboard content are independent of the original application', () => {
+  it('imports readable text from a pasted group and diagnoses references that cannot be resolved', () => {
+    const html = '<guoling-instance path="outer"><h2>Heading</h2><p>Keep this paragraph</p><guoling-instance path="photo"></guoling-instance></guoling-instance>'
+    const parsed = parseFlowHtml(html, { assets: {} })
+    expect(parsed.blocks).toMatchObject([
+      { type: 'heading', level: 2, content: text('Heading') },
+      { type: 'paragraph', content: text('Keep this paragraph') },
+    ])
+    expect(parsed.diagnostics).toContainEqual(expect.objectContaining({ code: 'legacy-document-object' }))
+    expect(() => serializeFlowHtml({ title: 'Document', blocks: [readingGroup()] }, htmlContext)).toThrow('没有独立 HTML 源文')
   })
 
-  it('distinguishes an explicitly empty expanded group from an opaque reference', () => {
+  it('distinguishes an explicitly empty expanded group from an opaque reference in Markdown', () => {
     const values: DocumentBlock[] = [{ type: 'course-instance', id: 'empty', blocks: [] }, { type: 'course-instance', id: 'opaque' }]
-    const html = serializeFlowHtml({ title: 'Flow', blocks: values }, htmlContext)
-    const parsed = parseFlowHtml(html, { assets: {}, instanceByPath: path => path })
-    expect(parsed.blocks).toEqual(values)
+    const source = serializeDocumentMarkdown({ content: { blocks: values }, resources: emptyDocumentResources() }, 'file')
+    const parsed = parseDocumentMarkdown(source, { target: 'file', createId: () => crypto.randomUUID() })
+    expect(parsed.status === 'valid' && parsed.document.content.blocks).toEqual(values)
   })
 
   it('preserves the rest of the Markdown source when editing one child inside an object fence', () => {
@@ -59,8 +57,7 @@ describe('a Flow reading group keeps child author semantics in its source views'
   it('keeps a changed formal instance reference even when the title and rendered content match', () => {
     const previous: DocumentBlock = { type: 'course-instance', id: 'photo-a', title: 'Photo' }
     const next: DocumentBlock = { type: 'course-instance', id: 'photo-b', title: 'Photo' }
-    const identicalView: FlowHtmlContext = { ...htmlContext, instanceHtml: () => '<div>Same visible content</div>' }
-    expect(alignFlowBlocks([next], [previous], identicalView).blocks).toEqual([next])
+    expect(alignFlowBlocks([next], [previous], htmlContext).blocks).toEqual([next])
     const beforeDocument: MarkdownDocument = { content: { blocks: [previous] }, resources: emptyDocumentResources() }
     const afterDocument: MarkdownDocument = { ...beforeDocument, content: { blocks: [next] } }
     expect(sameMarkdownContent(beforeDocument, afterDocument)).toBe(false)

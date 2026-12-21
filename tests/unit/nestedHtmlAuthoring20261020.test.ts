@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { domAuthoringFactorySource, createDomAuthoring } from '../../src/components/web/authoringDom'
-import { createNestedDomAuthoring, type NestedDomAuthoring } from '../../src/components/web/nestedAuthoringDom'
-import { createAuthoringFrameGeometry } from '../../src/components/web/authoringFrame'
-import type { ComponentAuthorRecord } from '../../src/shared/contracts/component-platform/runtime'
+import { domAuthoringFactorySource, createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
+import { createNestedDomAuthoring, type NestedDomAuthoring } from '../../src/shared/html/preview/nestedAuthoringDom'
+import { createAuthoringFrameGeometry } from '../../src/shared/html/preview/authoringFrame'
+import type { ComponentAuthorRecord } from '../../src/shared/html/preview/contracts'
 
 const adapters: NestedDomAuthoring[] = []
 afterEach(() => { for (const adapter of adapters.splice(0)) adapter.dispose(); document.body.replaceChildren(); document.head.querySelectorAll('base').forEach(value => value.remove()); vi.restoreAllMocks() })

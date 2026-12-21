@@ -1,22 +1,23 @@
 // @vitest-environment node
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { expect, it } from 'vitest'
-import { patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { patchHtmlAuthoringRecords, patchHtmlChildSource, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { htmlPreviewTargetReportSchema } from '../../src/shared/workbench/htmlPreview'
 
 it('reports iframe text and images through the outer editor without confusing their source paths', async () => {
-  const agent = await build({ entryPoints: ['src/player/htmlPreview/htmlPreviewAgent.ts'], bundle: true, write: false, format: 'iife' })
-  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  const agent = await build({ entryPoints: ['src/shared/html/preview/htmlPreviewAgent.ts'], bundle: true, write: false, format: 'iife' })
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage()
     page.setDefaultTimeout(5000)
     const base = 'http://preview.test/'
     const source = '<!doctype html><p>same</p><iframe id="lesson" src="nested/page.html"></iframe>'
+    let pageHtml = '<!doctype html><p>same</p><img src="old.png">'
     await page.route(base + '**', route => {
       const path = new URL(route.request().url()).pathname
       if (path.endsWith('.png')) return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40"/></svg>' })
-      return route.fulfill({ contentType: 'text/html', body: path === '/' ? source : '<!doctype html><p>same</p><img src="old.png">' })
+      return route.fulfill({ contentType: 'text/html', body: path === '/' ? source : pageHtml })
     })
     await page.goto(base)
     type Report = { event: string; intent?: string; targets?: unknown[] }
@@ -55,7 +56,15 @@ it('reports iframe text and images through the outer editor without confusing th
     await expect.poll(() => child.locator('img').evaluate(el => (el as HTMLImageElement).src)).toBe(base + 'entry.assets/new.png')
     await child.locator('img').click()
     expect((await next('select')).bindingStatus).toBe('bound')
-    const saved = patchHtmlAuthoringRecords(source, records)
+    expect(() => patchHtmlAuthoringRecords(source, records)).toThrow(/源码/)
+    const { authorKey, record } = image.authoring!
+    const frame = { html: pageHtml, base: 'nested/page.html' }
+    expect(record.binding.baseline).toBe('nested/old.png')
+    expect(() => patchHtmlChildSource({ ...frame, base: 'elsewhere/page.html' }, authorKey, records[authorKey]!)).toThrow(/源码/)
+    pageHtml = patchHtmlChildSource(frame, authorKey, { ...record, overrides: { src: '../entry.assets/new.png' } })
+    expect(pageHtml).toBe('<!doctype html><p>same</p><img src="../entry.assets/new.png">')
+    const saved = patchHtmlAuthoringRecords(source, {})
+    expect(saved).toBe(source)
     await page.route(base + 'saved.html', route => route.fulfill({ contentType: 'text/html', body: saved }))
     await page.goto(base + 'saved.html')
     await expect.poll(() => child.locator('img').evaluate(el => (el as HTMLImageElement).src)).toBe(base + 'entry.assets/new.png')
@@ -63,18 +72,18 @@ it('reports iframe text and images through the outer editor without confusing th
   } finally { await browser.close() }
 }, 20000)
 
-it('upgrades only the software consumer while keeping existing author records and original content', async () => {
+it('materializes a legacy edit once and removes the software consumer without affecting authored markup', async () => {
   const records = { title: { kind: 'text' as const,
     binding: { kind: 'dom' as const, path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0 }], textIndex: 0, baseline: 'same' },
     overrides: { text: 'edited' } } }
   const source = '<!doctype html><html><body><p>same</p><script id="cw-html-authoring-records" type="application/json">'
     + JSON.stringify({ version: 1, records }) + '</script><script id="cw-html-authoring-consumer">/* older-single-document */</script></body></html>'
   const updated = patchHtmlAuthoringRecords(source, records)
-  expect(readHtmlAuthoringRecords(updated)).toEqual(records)
-  expect(updated).toContain('<!doctype html><html><body><p>same</p>')
+  expect(readHtmlAuthoringRecords(updated)).toEqual({})
+  expect(updated).toBe('<!doctype html><html><body><p>edited</p></body></html>')
   expect(updated).not.toContain('older-single-document')
-  expect(updated.match(/id="cw-html-authoring-consumer"/g)).toHaveLength(1)
-  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  expect(updated).not.toContain('cw-html-authoring-consumer')
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage()
     await page.setContent(updated)

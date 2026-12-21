@@ -91,10 +91,10 @@ describe('product identity configuration', () => {
   })
 
   it('injects the shared product name into the current product surfaces', async () => {
-    const [html, rendererConfig, playerConfig, toolbar, launcher] = await Promise.all([
+    const [html, rendererConfig, mainWindow, toolbar, launcher] = await Promise.all([
       readFile(path.join(root, 'index.html'), 'utf8'),
       readFile(path.join(root, 'vite.renderer.config.ts'), 'utf8'),
-      readFile(path.join(root, 'vite.player.config.ts'), 'utf8'),
+      readFile(path.join(root, 'src/main/createWindow.ts'), 'utf8'),
       readFile(path.join(root, 'src', 'renderer', 'lessonWorkspace', 'view', 'WorkspaceChrome.tsx'), 'utf8'),
       readFile(path.join(root, '启动果铃工作台.cmd'), 'utf8'),
     ])
@@ -102,8 +102,8 @@ describe('product identity configuration', () => {
     expect(html).toContain('<title>__APP_NAME__</title>')
     expect(rendererConfig).toContain("import { APP_NAME } from './src/shared/constants'")
     expect(rendererConfig).toContain("html.replaceAll('__APP_NAME__', APP_NAME)")
-    expect(playerConfig).toContain("name: 'CoursewarePlayer'")
-    expect(playerConfig).not.toContain('PhaserCoursewarePlayer')
+    expect(mainWindow).toContain("import { APP_NAME } from '../shared/constants'")
+    expect(mainWindow).toContain('title: APP_NAME')
     expect(toolbar).toContain('title={APP_NAME}')
     expect(toolbar).not.toContain('Phaser 轻量交互课件编辑器')
     expect(launcher).toContain('[Guoling Workbench]')

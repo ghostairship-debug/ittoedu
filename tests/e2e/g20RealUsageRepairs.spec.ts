@@ -5,20 +5,25 @@ import path from 'node:path'
 
 const root = path.resolve(__dirname, '../..')
 
-test('real-usage repairs: non-default Runtime hits, reachable card composer, independent HTML preview', async () => {
+test('real-usage repairs: scaled HTML frame hits, reachable card composer, independent HTML preview', async () => {
   test.setTimeout(180_000)
-  const base = path.join(root, 'output/g20/repairs-20260929')
+  const base = process.env.AI_SCRATCH ?? path.join(root, 'output/g20/repairs-20260929')
   await mkdir(base, { recursive: true })
   const directory = await mkdtemp(path.join(base, 'run-'))
   await mkdir(path.join(directory, 'profile'))
-  await build({ entryPoints: [path.join(__dirname, 'helpers/g20RepairMain.ts')], outfile: path.join(directory, 'main.cjs'),
-    bundle: true, platform: 'node', format: 'cjs', packages: 'external' })
+  await build({ entryPoints: [path.join(root, 'src/shared/html/preview/htmlPreviewAgent.ts')],
+    outfile: path.join(directory, 'html-preview-agent.iife.js'), bundle: true, platform: 'browser', format: 'iife', target: 'es2022' })
+  await build({ entryPoints: { main: path.join(__dirname, 'helpers/g20RepairMain.ts'),
+    htmlResourceAnalysisWorker: path.join(root, 'src/main/workbench/htmlImport/htmlResourceAnalysisWorker.ts') },
+    outdir: directory, outExtension: { '.js': '.cjs' },
+    bundle: true, platform: 'node', format: 'cjs', packages: 'external',
+    banner: { js: 'module.paths.unshift(process.env.G20_REPAIR_MODULES)' } })
   await build({ entryPoints: [path.join(__dirname, 'helpers/g20RepairRenderer.ts')], outfile: path.join(directory, 'renderer.js'),
     bundle: true, platform: 'browser', format: 'iife', define: { 'process.env.NODE_ENV': '"test"' } })
   await writeFile(path.join(directory, 'index.html'), '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="renderer.css"></head><body><script src="renderer.js"></script></body></html>')
   const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
   delete env.ELECTRON_RUN_AS_NODE
-  const app = await electron.launch({ args: [path.join(directory, 'main.cjs')], env: { ...env, G20_REPAIR_DIR: directory, G20_REPAIR_ROOT: root } })
+  const app = await electron.launch({ args: [path.join(directory, 'main.cjs')], env: { ...env, G20_REPAIR_DIR: directory, G20_REPAIR_MODULES: path.join(root, 'node_modules') } })
   const evidence: Record<string, unknown> = { directory }
   try {
     const page = await app.firstWindow()
@@ -41,7 +46,7 @@ test('real-usage repairs: non-default Runtime hits, reachable card composer, ind
     const drafts: string[] = await app.evaluate(() => Reflect.get(globalThis, 'repairDraftPages')())
     expect(drafts).toHaveLength(6)
     const persisted = await app.evaluate(() => Reflect.get(globalThis, 'repairDraftPersistence'))
-    expect(persisted).toMatchObject({ dirty: false, revision: 1, locations: 6, runtimePages: 6, readFromArchive: true })
+    expect(persisted).toMatchObject({ dirty: false, revision: 1, locations: 6, htmlPages: 6, readFromArchive: true })
     expect(persisted.fileBytes).toBeGreaterThan(0) // Content and interactions, not ZIP size, establish a complete fixture.
     evidence.draftPersistence = persisted
     const draftEvidence = []

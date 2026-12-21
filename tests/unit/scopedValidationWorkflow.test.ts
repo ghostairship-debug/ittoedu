@@ -57,18 +57,18 @@ describe('Scoped Validation 的作用域标志接线', () => {
     for (const filename of [
       'scripts/generate-ai-capabilities.ts',
       'src/core/tools/ToolCatalog.ts',
-      'src/core/tools/HtmlImportTools.ts',
+      'src/core/tools/ProjectFileTools.ts',
       'src/core/tools/toolSchemas.ts',
-      'src/core/components/source/builtinSources.ts',
-      'src/components/builtin-source/entries.ts',
+      'src/core/v2/guolingProject.ts',
+      'src/core/v2/projectEdit.ts',
       'src/shared/courseAgentSkills.ts',
-      'src/shared/contracts/component-platform/runtime.ts',
+      'src/shared/courseAgentCapabilities.ts',
       '.agents/skills/orchestrate-courseware/SKILL.md',
       '.agents/skills/orchestrate-courseware/references/creation-method.md',
       '.agents/skills/orchestrate-courseware/scripts/assemble-html.mjs',
       'src/shared/generated/bundledSkills.json',
       'src/shared/generated/courseAgentCapabilities.json',
-      'artifacts/ai-capabilities/tools/course.createFromHtml.json',
+      'artifacts/ai-capabilities/tools/project.edit.json',
       '.github/workflows/check-contracts.yml',
     ]) expect(selected(filename), `${filename} 必须触发 capability_check`).toBe(true)
     expect(selected('docs/archive/old-plan.md')).toBe(false)
@@ -112,7 +112,10 @@ describe('Scoped Validation 的作用域标志接线', () => {
 
   it('routes filesystem-scanning regressions to the tests that own them', () => {
     for (const [changedPath, owningTest] of [
-      ['scripts/*.ts', 'tests/unit/nodeExportHostFontWiring.test.ts'],
+      ['scripts/prepare-source-launch.mjs', 'tests/unit/windowsSourceLaunchContract.test.ts'],
+      ['scripts/verify-release.ts', 'tests/unit/releaseArtifactBoundary.test.ts'],
+      ['docs/creative-production/works/blue-descent/media/*', 'tests/unit/glxReleaseFixture.test.ts'],
+      ['electron-builder.yml', 'tests/unit/packagedRuntimeBoundary.test.ts'],
       [
         '.github/workflows/check-contracts.yml',
         'tests/unit/scopedValidationWorkflow.test.ts',

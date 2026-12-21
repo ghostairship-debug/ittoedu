@@ -7,11 +7,10 @@ import { serialize } from 'node:v8'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { createMarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
-import { createCourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { normalizeCourseDocumentRecovery } from '../../src/core/drivers/workProjectRecovery'
-import { createDocumentAcceptedChange } from '../../src/core/documents/documentStateEffects'
-import { describeComponentChanges } from '../../src/core/drivers/courseV10Operations'
-import { migrateCourseProjectV10 } from '../../src/shared/contracts/component-platform/workProjectMigration'
+import { createGlxModel, GlxV2Driver } from '../../src/core/drivers/GlxV2Driver'
+import { createGlxKey } from '../../src/core/glx/container'
+import { GlxWorkspace } from '../../src/core/glx/workspace'
+import { createDocumentAcceptedChange, isolateRecoveryHistory } from '../../src/core/documents/documentStateEffects'
 import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
 import { DocumentJournalDecoder } from '../../src/main/workbench/documentJournalCodec'
 import type { DocumentModel, DocumentStateTransition, DurableDocumentState } from '../../src/shared/workbench/document'
@@ -115,36 +114,30 @@ it('isolates optional payloads in a committed delta while current changes remain
 
 it('keeps a valid saved baseline independent of broken current history', () => {
   const input = state(); input.past = [entry('broken', 'A', 'different-current')]
-  const isolated = normalizeCourseDocumentRecovery(input, value => createMarkdownDriver().validate(value))
+  const isolated = isolateRecoveryHistory(input, value => createMarkdownDriver().validate(value))
   expect(isolated.savedRevision).toBe(1); expect(isolated.savedModel).toBe(input.savedModel)
   expect(isolated.model).toBe(input.model); expect(isolated.past).toEqual([])
 })
 
-it('isolates an invalid legacy project history before migration while sharing retained identities', () => {
-  const legacy = { schemaVersion: 10, id: 'legacy', revision: 1, title: 'Current', definitions: {}, instances: {},
-    surfaces: [{ id: 'flow', kind: 'flow', title: 'Flow', childIds: [] }], assets: {}, global: { underlay: [], overlay: [] } }
-  const current = { kind: 'course-v10', project: legacy, resources: { assets: {}, components: {} } } as unknown as DocumentModel
-  const badLegacy = { ...current, project: { ...legacy, surfaces: null } } as unknown as DocumentModel
-  const input: DurableDocumentState = { ...state(), model: current, savedModel: current, past: [{ operationId: 'bad-legacy', before: badLegacy, after: current }] }
-  const normalized = normalizeCourseDocumentRecovery(input, value => createCourseV10Driver().validate(value))
-  expect(normalized.past).toEqual([])
-  if (normalized.model.kind !== 'course-v10' || normalized.savedModel?.kind !== 'course-v10') throw new Error('Expected course models')
-  expect(normalized.model.project.schemaVersion).toBe(11)
-  expect(normalized.model.project.rootIds).toEqual(normalized.savedModel.project.rootIds)
-  const before = { ...current, project: { ...legacy, revision: 0, title: 'Before' } } as unknown as DocumentModel
-  const mixed = normalizeCourseDocumentRecovery({ ...input, model: normalized.model,
-    past: [{ operationId: 'valid-legacy', before, after: current }] }, value => createCourseV10Driver().validate(value))
-  expect(mixed.past).toHaveLength(1)
-  expect(mixed.courseProjectMigrationIds?.surfaceIds.flow).toBe(normalized.model.project.rootIds[0])
+it('retains an unsupported older journal without changing its original bytes', async () => {
+  const input = state()
+  input.model = { kind: 'retired-format', resources: { assets: {}, components: {} } } as unknown as DocumentModel
+  const f = await fixture(input)
+  await expect(f.journal.recover(input.documentId)).rejects.toMatchObject({ code: 'journal-corrupt' })
+  expect(await fs.readFile(f.filename)).toEqual(f.original)
 })
 
-it('accepts executable project history after Undo assigns a newer revision stamp', () => {
-  const before = { kind: 'course-v10' as const, project: migrateCourseProjectV10({ schemaVersion: 10, id: 'course', revision: 0, title: 'Before',
-    definitions: {}, instances: {}, surfaces: [], assets: {}, global: { underlay: [], overlay: [] } }), resources: { assets: {}, components: {} } }
-  const after = { ...before, project: { ...before.project, revision: 1, title: 'After' } }
-  const effect = createDocumentAcceptedChange(before, after, describeComponentChanges(before.project, after.project))
-  const current = { ...before, project: { ...before.project, revision: 2 } }
-  const input = { ...state(), revision: 2, model: current, savedModel: before, future: [{ operationId: 'redo', effects: [effect] }] }
-  const normalized = normalizeCourseDocumentRecovery(input, value => createCourseV10Driver().validate(value))
-  expect(normalized).toBe(input); expect(normalized.future).toHaveLength(1)
+it('isolates a malformed GLX snapshot and retains a valid redo after the session revision advances', async () => {
+  const before = createGlxModel({ title: 'Before' })
+  const after = { ...before, source: JSON.stringify({ ...JSON.parse(before.source), title: 'After' }) }
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'document-isolation-')); roots.push(root)
+  const driver = new GlxV2Driver(await createGlxKey(), new GlxWorkspace(root))
+  const input = { ...state(), revision: 2, model: before, savedModel: before,
+    past: [{ operationId: 'bad', before: { ...before, source: '{' }, after: before }],
+    future: [{ operationId: 'redo', effects: [createDocumentAcceptedChange(before, after)] }] }
+  const normalized = isolateRecoveryHistory(input, value => driver.validate(value))
+  expect(normalized.past).toEqual([])
+  expect(normalized.future).toEqual(input.future)
+  expect(normalized.model).toBe(before)
+  expect(normalized.savedModel).toBe(before)
 })

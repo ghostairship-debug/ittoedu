@@ -1,4 +1,4 @@
-import { parseSourceSyntax, type SourceSyntaxNode } from '../../core/components/compilation/liveSourceReferences'
+import { parseSourceSyntax, type SourceSyntaxNode } from '../../shared/html/modules/sourceSyntax'
 import { planDocumentSourceMerge, planSourceEditMerge, sequenceSourceEditRanges } from '../../shared/document/sourceMerge'
 import { planProgramScriptMerge } from '../../shared/html/programScriptMerge'
 

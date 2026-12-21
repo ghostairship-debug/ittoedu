@@ -1,20 +1,12 @@
 {
   "catalog": "service",
-  "description": "下载已核取用依据的图库或来源页候选。path 使用 file.list 或 file.read（source=project） 返回的页面或对象路径：图片对象表示原位替换，页面或其他对象表示插入。来源、授权与署名随素材保存，替换保留人工位置与图片效果，可撤销。省略 path 返回本任务图片 resource，可用 project.apply 的 from 插入或替换。project 与工程文件工具相同。",
+  "description": "下载已核取用依据的图库或来源页候选。传入 image.search 返回的图片句柄，取得本任务的图片资源、来源与署名。可用 image.preview 预览，或用 file.save 保存。",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
       "image": {
         "maxLength": 100,
-        "minLength": 1,
-        "type": "string"
-      },
-      "path": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "project": {
         "minLength": 1,
         "type": "string"
       }
@@ -24,7 +16,7 @@
     ],
     "type": "object"
   },
-  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
+  "invocation": "普通连接启动时确定核心工具。专业工具按真实授权和当前任务发现，离线索引只提供查询。",
   "manual": {
     "group": "edit",
     "label": "image.fetch",

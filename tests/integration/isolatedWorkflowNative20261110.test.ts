@@ -184,10 +184,10 @@ it('runs independent native workers through LangGraph, checks fast output before
   const definition: WorkflowDefinition = { schemaVersion: 2, name: 'independent native pipeline', nodes: [
     { id: 'fast', kind: 'worker', task: 'FAST_WORKER', capabilityProfile: 'general', skills: ['worker-fast'],
       shared: 'EXPLICIT_SHARED_RULE', inputs: { marker: 'FAST_INPUT' }, delegation: { outputs: ['fast.txt'] } },
-    { id: 'fastCheck', kind: 'tool', needs: ['fast'], call: { name: 'delegate.read', input: { job: ref('fast', 'data', 'jobId'), name: 'fast.txt' } } },
+    { id: 'fastCheck', kind: 'tool', needs: ['fast'], call: { name: 'file.read', input: { source: 'artifact', sourceId: { $artifact: { node: 'fast', name: 'fast.txt' } } } } },
     { id: 'slow', kind: 'worker', task: 'SLOW_WORKER', capabilityProfile: 'office', skills: ['worker-slow'],
       inputs: { marker: 'SLOW_INPUT' }, delegation: { outputs: ['slow.txt'] } },
-    { id: 'slowCheck', kind: 'tool', needs: ['slow'], call: { name: 'delegate.read', input: { job: ref('slow', 'data', 'jobId'), name: 'slow.txt' } } },
+    { id: 'slowCheck', kind: 'tool', needs: ['slow'], call: { name: 'file.read', input: { source: 'artifact', sourceId: { $artifact: { node: 'slow', name: 'slow.txt' } } } } },
     { id: 'join', kind: 'worker', task: 'JOIN_WORKER', needs: ['fastCheck', 'slowCheck'], capabilityProfile: 'general', skills: ['worker-join'],
       inputs: { fast: ref('fastCheck', 'data', 'source'), slow: ref('slowCheck', 'data', 'source') } },
   ] }
@@ -195,7 +195,7 @@ it('runs independent native workers through LangGraph, checks fast output before
   try {
     const started = await engine.start({ conversationId: 'parent-conversation', taskId: 'parent-task', instruction: 'PARENT_INSTRUCTION_SENTINEL',
       selection, documents: [], permission: 'workspace', workspaceRoot, nativeConcurrencyLimit: 2, capabilityProfile: 'general',
-      skills: ['PARENT_SKILL_SENTINEL'], context: [{ role: 'assistant', content: 'PARENT_HISTORY_SENTINEL' }], workflow: definition },
+      skills: ['PARENT_SKILL_SENTINEL'], context: [{ role: 'assistant', content: 'PARENT_HISTORY_SENTINEL' }], orchestration: 'workflow', workflow: definition },
     undefined, async record => { parentId = record.runId })
     const ended = await engine.wait(started.runId)
     if (providerErrors.length) throw providerErrors[0]
@@ -273,7 +273,7 @@ it('cancels an admitted native child on real user steering and keeps the parent 
   const timeout = setTimeout(() => { childEntered.release(); releaseChild.release(); void engine.shutdown() }, 18_000)
   try {
     const opened = await engine.start({ conversationId: 'parent', taskId: 'task', instruction: 'original parent task', selection,
-      documents: [], workspaceRoot, permission: 'workspace', capabilityProfile: 'general', workflow: definition },
+      documents: [], workspaceRoot, permission: 'workspace', capabilityProfile: 'general', orchestration: 'workflow', workflow: definition },
     undefined, async record => { parentId = record.runId })
     await childEntered.promise
     await engine.steer(opened.runId, 'user-replaces-old-worker', 'NEW_REQUIREMENT：取消旧子任务和旧检查，只新建 new-task.txt。')

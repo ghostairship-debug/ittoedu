@@ -1,65 +1,43 @@
 // @vitest-environment node
+import { writeFile } from 'node:fs/promises'
 import { expect, it } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { createInteractionComponentPackage, normalizeInteractionInput } from '../../src/core/course/interactionComponentFactory'
-import { pagePlaybackChecks } from '../../src/core/projectFiles/componentPlatform/pagePlaybackChecks'
-import { pageDraftRevealEdits } from '../../src/main/workbench/contentApply/application/pageDraftReveals'
-import { componentSurface } from '../../src/shared/contracts/component-platform/project'
-import { parsePresentationScriptPages } from '../../src/shared/html/presentationScriptPages'
+import { htmlGlxFixture } from '../helpers/htmlGlxFixture'
 
-function editorialSlide() {
-  const project = createBlankCourseProjectV10()
-  const surfaceId = project.rootIds[0]!, slide = project.instances[surfaceId]!
-  const target = { surfaceId, path: 'pages/editor.json' }
-  const button = '<button data-guoling-nav="step.next">读来电</button>'
-  const lines = [
-    '<p aria-label="近湾" data-guoling-reveal="第一封">90% → 95%</p>',
+it('plays the authored choice, grouped letters and last step in a standalone offline page', async () => {
+  const f = await htmlGlxFixture('')
+  await writeFile(f.file('夜报.md'), [
+    '## 分线来电', '~~~html',
+    '<h1>仅凭全港合计，能断定两线都变慢了吗？</h1>',
+    '<button onclick="document.querySelector(\'output\').textContent=\'再查两线数据\'">A. 能</button>',
+    '<button onclick="document.querySelector(\'output\').textContent=\'还要看分线来电\'">B. 不能</button>',
+    '<output></output>',
+    '<p id="step-1" aria-label="近湾" data-guoling-reveal="第一封">90% → 95%</p>',
     '<p aria-label="外岛" data-guoling-reveal="第二封">50% → 60%</p>',
-  ]
-  const { pages } = parsePresentationScriptPages(['## 分线来电', '```html', ...lines, button, '```'].join('\n'))
-  project.definitions.web = { id: 'web', role: 'content', implementation: { kind: 'builtin', key: 'guoling.web' } }
-  project.instances.next = { id: 'next', definitionId: 'web', data: { html: button } }
-  const messages = ['近湾', '外岛'].map((name, index) => ({
-    id: name, name, definitionId: 'web', data: { html: lines[index]! },
-  }))
-  for (const message of messages) project.instances[message.id] = message
-  slide.childIds = ['next', ...messages.map(message => message.id)]
-  let step = 0
-  const [edit] = pageDraftRevealEdits(componentSurface(project, surfaceId), messages, pages[0]!.reveals!, () => 'step-' + ++step, [])
-  if (edit?.type !== 'surface.presentation.set' || !edit.presentation) throw new Error('Missing message states')
-  slide.container!.presentation = edit.presentation
-  return { project, surfaceId, slide, target }
-}
-
-it('checks both initial choice explanations without expecting a page turn on the first reveal', () => {
-  const { project, surfaceId, slide, target } = editorialSlide()
-  const choice = createInteractionComponentPackage(normalizeInteractionInput('choice', {
-    prompt: '仅凭全港合计，能断定两线都变慢了吗？',
-    options: [{ text: '能' }, { text: '不能', correct: true }],
-    feedback: { failure: '再查两线数据', success: '还要看分线来电' },
-  }))
-  Object.assign(project.definitions, choice.definitions)
-  Object.assign(project.instances, choice.example.instances)
-  slide.childIds!.push(...choice.example.rootIds)
-  project.instances.end = { ...slide, id: 'end', childIds: [], container: { kind: 'slide' } }
-  project.rootIds.push('end')
-  const checks = pagePlaybackChecks(project, [target])
-  expect(checks.choice.available && checks.choice.input.steps).toMatchObject([
-    { target: { label: 'A. 能' }, expect: { label: '再查两线数据', role: 'status' } },
-    { target: { label: 'B. 不能' }, expect: { label: '还要看分线来电', role: 'status' } },
-  ])
-  expect(checks.reveal.available && checks.reveal.input.steps).toMatchObject([
-    { expect: { locationId: surfaceId, stateId: 'step-1' } },
-    { expect: { locationId: surfaceId, stateId: 'step-2' } },
-    { expect: { locationId: 'end' } },
-  ])
-})
-
-it('checks every authored reveal on the last slide and stops there', () => {
-  const { project, surfaceId, target } = editorialSlide()
-  const { reveal } = pagePlaybackChecks(project, [target])
-  expect(reveal).toMatchObject({ mode: 'reveal', available: true, input: { steps: [
-    { target: { label: '读来电' }, expect: { locationId: surfaceId, stateId: 'step-1' } },
-    { target: { label: '读来电' }, expect: { locationId: surfaceId, stateId: 'step-2' } },
-  ] } })
-})
+    '<p data-guoling-reveal="第一封">近湾上升五个百分点</p>',
+    '<button data-guoling-nav="step.next">读来电</button>',
+    '<button data-guoling-nav="course.restart">重新开始</button>',
+    '~~~',
+  ].join('\n'))
+  const draft = await f.workflow({ pagesFrom: '夜报.md' })
+  const project = await f.reopen(draft.documentId)
+  expect(project.deck.pages.map(p => p.title)).toEqual(['分线来电'])
+  const page = await f.offline(project)
+  const feedback = page.locator('output')
+  for (const [name, answer] of [['A. 能', '再查两线数据'], ['B. 不能', '还要看分线来电']] as const) {
+    await page.getByRole('button', { name }).click()
+    expect(await feedback.textContent()).toBe(answer)
+  }
+  const visible = () => page.locator('p').evaluateAll(items => items.map(item => getComputedStyle(item).visibility === 'visible'))
+  expect(await visible()).toEqual([false, false, false])
+  const next = page.getByRole('button', { name: '读来电' })
+  await next.click()
+  expect(await visible()).toEqual([true, false, true])
+  await next.click()
+  expect(await visible()).toEqual([true, true, true])
+  await next.click()
+  expect(await visible()).toEqual([true, true, true])
+  expect(await feedback.textContent()).toBe('还要看分线来电')
+  await Promise.all([page.waitForEvent('load'), page.getByRole('button', { name: '重新开始' }).click()])
+  expect(await feedback.textContent()).toBe('')
+  expect(await visible()).toEqual([false, false, false])
+}, 30000)

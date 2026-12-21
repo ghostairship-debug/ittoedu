@@ -15,7 +15,7 @@ it('labels HTML recovery rows by bound or suggested filename while keeping other
     { ...draft('原稿', 'text'), binding: { kind: 'file', path: 'D:/活动/原稿.HTM', bindingVersion: 1, version: null } },
     draft('笔记.html.txt', 'text'),
     draft('记录.md', 'markdown'),
-    draft('课件.glx', 'course-v10'),
+    { ...draft('课件.glx', 'text'), glx: true },
   ]
   const api = { recoverySummaries: async () => rows, recoverable: vi.fn(), restore: vi.fn(), discardRecovery: vi.fn(), subscribe: () => () => {} }
   render(<WorkspaceRecoveryPanel api={api} onRestored={vi.fn()} />)

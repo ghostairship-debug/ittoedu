@@ -73,10 +73,16 @@ function elementSelection(editor: Editor, ids: ElementId[]): Selection {
 }
 
 /** Resolve against this canvas before changing slides or disturbing the current selection. */
-export function pptxOriginSelection(editor: Editor, slideId: SlideId, shapeIds: readonly string[], tableCells?: readonly PptxTableCell[]): Selection {
+export function pptxOriginSelection(editor: Editor, slideId: SlideId, shapeIds: readonly string[], tableCells?: readonly PptxTableCell[],
+  shapeKind?: 'shape' | 'table'): Selection {
   const part = editor.doc.slides[slideId]?.origin?.part, wanted = new Set(shapeIds)
-  const ids = Object.values(editor.doc.elements).filter(record => record.meta.origin?.part === part
-    && wanted.has(String(record.meta.origin?.spid)) && slideOfElement(editor.doc, record.id) === slideId).map(record => record.id)
+  const kind = tableCells?.length ? 'table' : shapeKind
+  const matches = Object.values(editor.doc.elements).filter(record => record.meta.origin?.part === part
+    && wanted.has(String(record.meta.origin?.spid)) && slideOfElement(editor.doc, record.id) === slideId
+    && (!kind || record.src.kind === kind))
+  // Never turn one selected object into a multi-selection on reload.
+  if (new Set(matches.map(item => item.meta.origin?.spid)).size !== matches.length) return { kind: 'none' }
+  const ids = matches.map(item => item.id)
   if (ids.length === 1 && tableCells?.length && editor.doc.elements[ids[0]].src.kind === 'table') {
     const grid = queryTableGrid(editor.doc, ids[0])
     if (tableCells.every(({ row, column }) => grid.rows[row] && grid.columns[column])) {
@@ -86,8 +92,9 @@ export function pptxOriginSelection(editor: Editor, slideId: SlideId, shapeIds: 
   return elementSelection(editor, ids)
 }
 
-export function restorePptxSelection(editor: Editor, slideId: SlideId, shapeIds: readonly string[], tableCells?: readonly PptxTableCell[]): void {
-  editor.select(pptxOriginSelection(editor, slideId, shapeIds, tableCells))
+export function restorePptxSelection(editor: Editor, slideId: SlideId, shapeIds: readonly string[], tableCells?: readonly PptxTableCell[],
+  shapeKind?: 'shape' | 'table'): void {
+  editor.select(pptxOriginSelection(editor, slideId, shapeIds, tableCells, shapeKind))
 }
 
 export function selectPptxContextTarget(editor: Editor, slideId: SlideId, targetId: ElementId | null): void {

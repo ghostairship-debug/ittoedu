@@ -1,16 +1,10 @@
 // @vitest-environment node
-import { randomUUID } from 'node:crypto'
+import { glxOfficeSession } from '../helpers/glxOfficeSession'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
-import { prepareImageResource } from '../../src/main/workbench/admittedImageResource'
-import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
@@ -118,32 +112,30 @@ it('projects original image producer instants onto their own request/tool while 
     fetch: async () => new Response(JSON.stringify({ created: 1, data: [{ b64_json: output.toString('base64') }] }),
       { headers: { 'Content-Type': 'application/json' } }),
   }) })
-  const driver = new CourseV10Driver()
-  const registry = new DocumentRegistry({ drivers: [driver], persistence: createDocumentJournal({ directory: path.join(directory, 'documents') }),
-    createId: randomUUID, bindingKey: binding => binding.path })
-  const session = await registry.create({ kind: 'course-v10', project: createBlankCourseProjectV10('Image fixture'),
-    resources: { assets: {}, components: {} } }, 'test.glx')
-  const gateway = new DocumentToolGateway(registry, [driver], randomUUID, { prepareImage: prepareImageResource, services: { images: {
+  const { host: { registry, tools: gateway }, owner: session } = await glxOfficeSession({})
+  gateway.configureHostServices({ images: {
     selection: () => imageSelection, run: (input, options) => images.run(input, options), read: id => images.read(id),
     stop: id => images.stop(id), readResource: id => images.readResource(id),
-  } } })
+    readReadyResourceFromJob: input => images.readReadyResourceFromJob(input),
+  } })
   const events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
   const calls: ModelRequest[] = []
   const provider: ModelProvider = { async *stream(input) {
     calls.push(input)
-    if (calls.length === 1) yield completed(input, { id: 'load-media', name: 'tools.load', argumentsText: JSON.stringify({ families: ['media'] }) })
-    else if (calls.length === 2) {
-      const refs = JSON.parse(String(input.messages[1].content).split('：')[1]) as { target: string }[]
-      yield completed(input, { id: 'image-call', name: 'image.generate',
-        argumentsText: JSON.stringify({ target: refs[0]!.target, prompt: 'private prompt for engine' }) })
-    } else yield completed(input)
+    if (calls.length === 1) yield completed(input, { id: 'image-call', name: 'file.write',
+      argumentsText: JSON.stringify({ kind: 'image', mode: 'create', prompt: 'private prompt for engine' }) })
+    else yield completed(input)
   } }
   const engine = new ExecutionEngine({ registry, gateway, events, runs: new ExecutionRunStore(path.join(directory, 'runs')), provider })
   const start: ExecutionStart = { conversationId: 'conversation', taskId: 'task', instruction: 'generate', selection: modelSelection,
-    documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }] }
+    permission: 'full', workspaceRoot: directory, documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }] }
+  engine.subscribe(event => {
+    if (event.type === 'tool' && event.data.status === 'approval')
+      void engine.decide({ runId: event.runId, callId: event.itemId, decision: 'allow' })
+  })
   const started = await engine.start(start), final = await engine.wait(started.runId)
   expect(final.status, JSON.stringify({ failure: final.failure, tools: final.tools })).toBe('completed')
-  expect(final.tools.map(tool => tool.call.name)).toEqual(['tools.load', 'image.generate'])
+  expect(final.tools.map(tool => tool.call.name)).toEqual(['image.generate'])
   const tool = final.tools.find(item => item.call.name === 'image.generate')!
   expect(tool.result?.kind).toBe('read')
   const result = tool.result as Extract<typeof tool.result, { kind: 'read' }>
@@ -157,7 +149,7 @@ it('projects original image producer instants onto their own request/tool while 
     expect(mark).toMatchObject({ requestId: tool.requestId, toolCallId: tool.callId, monotonicMs: original.monotonicMs,
       wallTimeMs: original.wallTimeMs, clockInstanceId: original.clockInstanceId, detail: { jobId } })
   }
-  expect(marks.filter(mark => mark.stage === 'request.finished').map(mark => mark.detail?.outcome)).toEqual(['completed', 'completed', 'completed'])
+  expect(marks.filter(mark => mark.stage === 'request.finished').map(mark => mark.detail?.outcome)).toEqual(['completed', 'completed'])
   const last = calls.at(-1)!
   expect(last.messages.some(message => JSON.stringify(message).includes('image.fetch.invoked'))).toBe(false)
   expect(last.messages.some(message => JSON.stringify(message).includes('private-access-token'))).toBe(false)
@@ -177,32 +169,31 @@ it('retains image job facts after stop revokes tool authority without applying t
       })
     },
   }) })
-  const driver = new CourseV10Driver()
-  const registry = new DocumentRegistry({ drivers: [driver], persistence: createDocumentJournal({ directory: path.join(directory, 'documents') }),
-    createId: randomUUID, bindingKey: binding => binding.path })
-  const session = await registry.create({ kind: 'course-v10', project: createBlankCourseProjectV10('Image fixture'),
-    resources: { assets: {}, components: {} } }, 'stopped.glx')
+  const { host: { registry, tools: gateway }, owner: session } = await glxOfficeSession({})
   const before = session.read().revision
-  const gateway = new DocumentToolGateway(registry, [driver], randomUUID, { prepareImage: prepareImageResource, services: { images: {
+  gateway.configureHostServices({ images: {
     selection: () => imageSelection, run: (input, options) => images.run(input, options), read: id => images.read(id),
     stop: id => images.stop(id), readResource: id => images.readResource(id),
-  } } })
+    readReadyResourceFromJob: input => images.readReadyResourceFromJob(input),
+  } })
   const events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
-  let requests = 0
+  let sent = false
   const provider: ModelProvider = { async *stream(input) {
-    if (++requests === 1) yield completed(input, { id: 'load-media', name: 'tools.load', argumentsText: JSON.stringify({ families: ['media'] }) })
-    else {
-      const refs = JSON.parse(String(input.messages[1].content).split('：')[1]) as { target: string }[]
-      yield completed(input, { id: 'image-call', name: 'image.generate',
-        argumentsText: JSON.stringify({ target: refs[0]!.target, prompt: 'private prompt for stop' }) })
-    }
+    if (sent) { yield completed(input); return }
+    sent = true
+    yield completed(input, { id: 'image-call', name: 'file.write',
+      argumentsText: JSON.stringify({ kind: 'image', mode: 'create', prompt: 'private prompt for stop' }) })
   } }
   const engine = new ExecutionEngine({ registry, gateway, events, runs: new ExecutionRunStore(path.join(directory, 'runs')),
     provider, readImageTiming: id => images.readTiming(id) })
   const input: ExecutionStart = { conversationId: 'conversation', taskId: 'stopped-image', instruction: 'generate',
-    selection: modelSelection, documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }] }
+    selection: modelSelection, permission: 'full', workspaceRoot: directory, documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }] }
+  engine.subscribe(event => {
+    if (event.type === 'tool' && event.data.status === 'approval')
+      void engine.decide({ runId: event.runId, callId: event.itemId, decision: 'allow' })
+  })
   const started = await engine.start(input)
-  await entered
+  await Promise.race([entered, engine.wait(started.runId).then(run => { throw new Error(JSON.stringify(run.tools)) })])
   const stopped = await engine.stop(started.runId)
   expect(stopped?.status).toBe('stopped')
   expect(fetchCalls).toBe(1)

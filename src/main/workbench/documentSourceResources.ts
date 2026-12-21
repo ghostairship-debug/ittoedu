@@ -8,8 +8,8 @@ import type { DocumentBinding, DocumentModel, DocumentResources } from '../../sh
 import type { DocumentSourcePublication, PreparedDocumentSave } from '../../shared/workbench/documentSave'
 import { captureHtmlClosure, readHtmlMediaDirectory } from './htmlImport/readHtmlClosure'
 import { analyzeHtmlResources } from './htmlImport/htmlResourceAnalysis'
-import { htmlResourceSources } from './htmlImport/extractHtmlResources'
-import type { HtmlResourceSource } from './htmlImport/types'
+import { htmlResourceSources } from '../../core/htmlImport/extractHtmlResources'
+import type { HtmlResourceSource } from '../../core/htmlImport/types'
 
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'

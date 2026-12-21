@@ -1,7 +1,8 @@
 import { mapMarkdownRange } from '../../../core/tools/ToolTargets'
 import type { HtmlSelectedTarget } from './htmlPreviewController'
-import type { ComponentAuthorRecord } from '../../../shared/contracts/component-platform/runtime'
-import { analyzeHtmlAuthoringRecords, atTextRevision, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
+import type { ComponentAuthorRecord } from '../../../shared/html/preview/contracts'
+import { analyzeHtmlAuthoringRecords, atTextRevision, patchHtmlAuthoringRecords, readHtmlAuthoringRecords, UnresolvedHtmlAuthoringEdit } from '../../../shared/html/htmlAuthoringRecords'
+import { escapeHtmlText } from '../../../shared/html/htmlSourceEscaping'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { equalComponentValue } from '../../../shared/componentValue'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
@@ -102,9 +103,19 @@ function mapped(draft: HtmlTextDraft, source: string, records: () => ReturnType<
 }
 
 function encoded(value: string, source: string, previous: string): string {
-  const text = value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const text = escapeHtmlText(value)
   return previous.includes('\r\n') || source.includes('\r\n') && !/(^|[^\r])\n/.test(source)
     ? text.replace(/\r?\n/g, '\r\n') : text
+}
+
+// Current saves replace the old literal in the source. Subsequent input must
+// target that new literal, even if it arrived before the save acknowledgment.
+function afterSubmission(draft: HtmlTextDraft, source: string, submitted: PreparedTextDrafts['drafts'][number]): HtmlTextDraft {
+  const next = { ...draft, source, from: submitted.from, to: submitted.to, original: submitted.value, issue: undefined }
+  if (!draft.authoring) return next
+  const { authorKey, record } = draft.authoring
+  return { ...next, authoring: { authorKey, record: { ...record, overrides: {},
+    binding: { ...record.binding, baseline: submitted.value } } } }
 }
 
 /** Unapplied input belongs to this document, not to a frame handle or a visible popover.
@@ -157,15 +168,17 @@ export class HtmlTextDrafts {
 
   /** A repeated flush can receive the optimistic source of an earlier submission.
    * Use that known span without treating its projection as a committed receipt. */
-  private rangeForSave(draft: HtmlTextDraft, source: string) {
+  private draftForSave(draft: HtmlTextDraft, source: string) {
     for (let index = this.prepared.length - 1; index >= 0; index--) {
       const prepared = this.prepared[index]!
       const submitted = prepared.drafts.find(value => value.id === draft.id)
       if (!submitted) continue
-      try { return this.mapped({ ...draft, source: prepared.source, original: submitted.value, from: submitted.from, to: submitted.to }, source) }
+      if (draft.authoring && prepared.source !== source) continue
+      const next = afterSubmission(draft, prepared.source, submitted)
+      try { return { ...next, ...this.mapped(next, source) } }
       catch { /* This source does not contain that submitted span; try an earlier baseline. */ }
     }
-    return this.mapped(draft, source)
+    return { ...draft, ...this.mapped(draft, source) }
   }
 
   find(target: HtmlSelectedTarget, source: string): HtmlTextDraft | undefined {
@@ -179,12 +192,12 @@ export class HtmlTextDrafts {
     })
   }
 
-  change(target: HtmlSelectedTarget, source: string, value: string): void {
+  change(target: HtmlSelectedTarget, source: string, value: string, submitting = false): void {
     const authoring = target.resolved.status === 'editable' ? target.resolved.locator.authoring : undefined
     const range = textRange(target, source)
     if (!range && !authoring) return
     const previous = this.find(target, source)
-    if (value === target.report.rawText && (!previous || !this.wasPrepared(previous.id))) { if (previous) this.discard(previous.id); return }
+    if (!submitting && value === target.report.rawText && (!previous || !this.wasPrepared(previous.id))) { if (previous) this.discard(previous.id); return }
     const next: HtmlTextDraft = { id: previous?.id ?? ++this.sequence, source, ...(range ?? { from: 0, to: 0 }),
       ...(authoring ? { authoring } : target.report.authoring ? { sourceAuthoring: target.report.authoring } : {}), original: target.report.rawText, value }
     this.publish(previous ? this.drafts.map(draft => draft.id === previous.id ? next : draft) : [...this.drafts, next])
@@ -212,8 +225,7 @@ export class HtmlTextDrafts {
       drafts = drafts.flatMap(draft => {
         const submitted = prepared.drafts.find(item => item.id === draft.id)
         if (!submitted) return [draft]
-        return draft.value === submitted.value ? [] : [{ ...draft, source, from: submitted.from, to: submitted.to,
-          original: submitted.value, issue: undefined }]
+        return draft.value === submitted.value ? [] : [afterSubmission(draft, source, submitted)]
       })
       this.prepared.splice(0, acknowledged + 1)
     }
@@ -249,7 +261,7 @@ export class HtmlTextDrafts {
 
   prepare(source: string, sourceChangeHints?: Array<{ from: number; to: number; inserted: number }>, retained = false): { ready: boolean; source: string } {
     const located = withAlternatives(this.drafts.map(draft => {
-      try { return { ...draft, source, ...this.rangeForSave(draft, source), issue: undefined } }
+      try { return { ...this.draftForSave(draft, source), source, issue: undefined } }
       catch { return { ...draft, issue: sourceChanged } }
     }))
     const next = this.drafts.map((draft, index) => draft.issue === located[index]!.issue
@@ -271,7 +283,7 @@ export class HtmlTextDrafts {
       position = draft.to
     }
     result += source.slice(position)
-    sourceChangeHints?.push(...staticChanges.reverse())
+    staticChanges.reverse()
     const dynamic = applicable.filter(draft => draft.authoring)
     if (dynamic.length || sorted.some(draft => draft.sourceAuthoring)) {
       const records = readHtmlAuthoringRecords(result)
@@ -292,8 +304,13 @@ export class HtmlTextDrafts {
         submitted.push({ id: draft.id, value: draft.value, from: 0, to: 0 })
       }
       if (changed) {
-        const changes = sourceChangeHints ?? [], start = changes.length
-        result = patchHtmlAuthoringRecords(result, records, {}, changes)
+        const changes = staticChanges, start = changes.length
+        try { result = patchHtmlAuthoringRecords(result, records, {}, changes) }
+        catch (error) {
+          if (!(error instanceof UnresolvedHtmlAuthoringEdit)) throw error
+          this.publish(this.drafts.map(draft => draft.authoring || draft.sourceAuthoring ? { ...draft, issue: error.message } : draft))
+          return { ready: false, source }
+        }
         // The save receipt refers to the final source, after wrapper scripts
         // and embedded frame attributes have moved the static text nodes.
         for (const span of submitted.slice(0, sorted.length)) {
@@ -307,6 +324,7 @@ export class HtmlTextDrafts {
         }
       }
     }
+    sourceChangeHints?.push(...staticChanges)
     if (submitted.length) {
       const prepared = { source: result, drafts: submitted }
       if (this.prepared.at(-1)?.source === result) this.prepared[this.prepared.length - 1] = prepared

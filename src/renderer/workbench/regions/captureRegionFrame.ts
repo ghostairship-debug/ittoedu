@@ -1,11 +1,11 @@
 import type { ExecutionDocumentReference } from '../../../shared/workbench/executionDesktop'
-import { useEditorStore } from '../../store/editorStore'
+import type { VisualRegion } from '../../../shared/workbench/visualRegion'
 import { officeFocus } from '../officeFocus'
 import { freezeRegionTargets } from './regionTargets'
 import { intersection } from './regionGeometry'
 
 function visibleTab() {
-  return document.querySelector<HTMLElement>('.lesson-workspace-workbench > :is(.lesson-course-tab,.lesson-file-tab):not([hidden])')
+  return document.querySelector<HTMLElement>('.lesson-workspace-workbench > .lesson-file-tab:not([hidden])')
 }
 
 function viewportOf(tab: HTMLElement) {
@@ -15,13 +15,14 @@ function viewportOf(tab: HTMLElement) {
   return { x, y, width: Math.floor(clip.x + clip.width) - x, height: Math.floor(clip.y + clip.height) - y }
 }
 
-function identity(tab: HTMLElement, documents: readonly ExecutionDocumentReference[]) {
+function identity(tab: HTMLElement, documents: readonly ExecutionDocumentReference[]): Pick<VisualRegion,
+  'file' | 'fileVersion' | 'documentId' | 'revision' | 'surfaceId' | 'stateId' | 'page' | 'part' | 'sheet'> {
   const file = officeFocus.current()
   const name = file?.name?.split(/[\\/]/).at(-1)?.slice(0, 256) || undefined
-  if (tab.classList.contains('lesson-course-tab')) {
-    const { activeDocumentId, surfaceId, activeStateId, snapshot } = useEditorStore.getState().courseView
-    return { file: name, documentId: activeDocumentId || undefined, surfaceId: surfaceId || undefined,
-      stateId: activeStateId || undefined, revision: snapshot?.revision }
+  const glx = tab.querySelector<HTMLElement>('.glx-workspace[data-active="true"]')?.dataset
+  if (glx) {
+    return { file: name, documentId: glx.documentId, surfaceId: glx.activePage, stateId: glx.stateId,
+      revision: Number(glx.revision), page: Number(glx.pageIndex) }
   }
   const revision = documents.find(ref => ref.documentId === file?.documentId)?.revision
   const pdfPage = tab.querySelector<HTMLSelectElement>('select[aria-label="PDF 当前页"]')

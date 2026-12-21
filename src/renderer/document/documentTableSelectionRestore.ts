@@ -2,18 +2,18 @@ import { CellSelection } from 'prosemirror-tables'
 import { NodeSelection, TextSelection, type Transaction } from 'prosemirror-state'
 import type { Node as PMNode } from 'prosemirror-model'
 import { documentBlockChildren, type DocumentContent } from '../../shared/document/content'
-import type { FlowTableBlock } from '../../shared/courseProjectTypes'
+import type { DocumentTable } from '../../shared/document/content'
 import type { DocumentTableEditorTarget } from './documentTableEditorPort'
 
 export interface PreviousDocumentTableSelection extends Pick<DocumentTableEditorTarget, 'tableId' | 'tablePosition' | 'anchor' | 'head' | 'cellText'> {
-  previousTable: FlowTableBlock
+  previousTable: DocumentTable
   /** Pass true only for an original ProseMirror CellSelection. */
   wasCellSelection?: boolean
 }
 
 type Slot = NonNullable<DocumentTableEditorTarget['anchor']>
 
-function findTable(blocks: DocumentContent['blocks'], id: string): FlowTableBlock | null {
+function findTable(blocks: DocumentContent['blocks'], id: string): DocumentTable | null {
   for (const block of blocks) {
     if (block.id === id) return block.type === 'table' ? block : null
     const children = documentBlockChildren(block)
@@ -42,7 +42,7 @@ function nearestId(oldIds: string[], newIds: string[], wanted: string): string |
   return newIds[Math.min(oldIndex, newIds.length - 1)]!
 }
 
-function recoverSlot(slot: Slot | null, before: FlowTableBlock, after: FlowTableBlock): Slot | null {
+function recoverSlot(slot: Slot | null, before: DocumentTable, after: DocumentTable): Slot | null {
   if (!slot) return null
   const oldColumns = before.columns.map(column => column.id)
   const newColumns = after.columns.map(column => column.id)

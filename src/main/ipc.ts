@@ -1,20 +1,12 @@
 import { isNativeProjectFilename } from '../shared/nativeProjectFile'
 import { originalImageExtensions } from '../shared/document/fileResourceMime'
-import { installDocumentExportBuildListeners } from './workbench/delivery/DocumentExportBuildListeners'
 import { saveDocumentWithDialog } from './workbench/documentSaveDialog'
 import { saveIndependentCourseCopy, previewOfficeCopy } from './workbench/independentCourseCopy'
-import { acceptWorkbenchExportBuildReply, acceptWorkbenchExportBuildProgress, disposeWorkbenchExportPort, installWorkbenchToolServices, workbenchImageService, workbenchImageSelection, setWorkbenchHtmlPreview, workbenchHtmlActions, releaseWorkbenchHtmlDocument, buildWorkbenchDocumentExport, buildWorkbenchPptxImport } from './workbench/workbenchToolServices'
+import { installWorkbenchToolServices, workbenchImageService, workbenchImageSelection, setWorkbenchHtmlPreview, releaseWorkbenchHtmlDocument, buildWorkbenchPptxImport } from './workbench/workbenchToolServices'
 import { pptxImportBuildSchema, pptxImportCancelSchema } from '../shared/workbench/pptxImport'
-import { FrozenDocumentExportService } from './workbench/delivery/FrozenDocumentExportService'
-import { builtComponentDeliverySchema, frozenDeliveryBuildSchema, frozenDeliveryCancelSchema } from '../shared/workbench/frozenDelivery'
 import { ImageResultsDesktopService } from './workbench/images/ImageResultsDesktopService'
-import { HtmlImportDesktopService } from './workbench/htmlImport/HtmlImportDesktopService'
 import { exportHtmlDocument } from './workbench/htmlImport/exportHtmlDocument'
 import { htmlDocumentExportSchema } from '../shared/workbench/htmlDocumentExport'
-import { importFlowDocumentOffThread as importFlowDocument } from './workbench/office/officeContentWorker'
-import { importWordDraft } from './workbench/office/importWordDraft'
-import { flowImportRequestSchema } from '../shared/workbench/flowImportDesktop'
-import { promises as fs } from 'node:fs'
 import { closeDocumentWithDialog } from './workbench/documentCloseDialog'
 import { trashWorkspaceWithDialog } from './workbench/workspaceTrashDialog'
 import { workspaceFilesRequestSchema } from '../shared/workbench/workspaceFiles'
@@ -27,29 +19,25 @@ import { operateOfficeDocument, prepareXlsxTrialSeries } from './workbench/offic
 import { xlsxTrialSeriesRequest } from '../shared/workbench/xlsxTrialSeries'
 import { embeddedWorkbook } from './workbench/office/embeddedWorkbook'
 import { embeddedWorkbookRequestSchema } from '../shared/workbench/embeddedWorkbook'
-import { embeddedProgramInputSchema } from '../shared/workbench/embeddedProgramFiles'
 import { embeddedOffice } from './workbench/office/embeddedOffice'
 import { embeddedOfficeRequestSchema, extractOfficeRequestSchema } from '../shared/workbench/embeddedOffice'
 import { extractOfficeFile, extractWorkbookFile } from './fileDialogs'
 import { docxPreviewCancelSchema, docxPreviewRequestSchema, pptxPreviewRequestSchema } from '../shared/workbench/officePreview'
 import { WORD_PREVIEW_RETRY, WordPreviewError } from './workbench/office/WordPreviewError'
 import { UserFacingError } from '../shared/errors'
-import { convertLegacyOffice } from './workbench/office/legacyImport'
-import { readDocxPreview, readPptxPreview, wordLayoutRuntime } from './workbench/officePreviewDesktopService'
+import { readDocxPreview, readPptxPreview } from './workbench/officePreviewDesktopService'
 import { operateExternalMcp, closeExternalMcpService, attachExternalMcpWindow } from './workbench/external/externalDesktopService'
 import { operateExecutionSettings } from './workbench/providers/executionSettingsService'
 import { operatePixabaySettings } from './workbench/assetSources/pixabayDesktopService'
 import { executionDesktopService } from './workbench/execution/ExecutionDesktopService'
 import { installDocumentSaveEvents } from './workbench/execution/DocumentSaveEvents'
 import { attachmentsDesktopService } from './workbench/attachments/attachmentsDesktopService'
-import { attachHtmlPreviewHost, operateWorkspaceFiles, subscribeWorkspaceFilesChanges, authorizeWorkspaceFilesRoot, assertAuthorizedWorkspacePath } from './workbench/workspaceFilesDesktopService'
+import { attachHtmlPreviewHost, operateWorkspaceFiles, subscribeWorkspaceFilesChanges, assertAuthorizedWorkspacePath } from './workbench/workspaceFilesDesktopService'
 import { workbenchSkillCatalog } from './workbench/workbenchToolServices'
 import { skillCatalogRequestSchema } from '../shared/workbench/skillCatalogDesktop'
 import { HtmlPreviewService } from './workbench/htmlPreview/HtmlPreviewService'
 import { captureProjectSources } from './workbench/viteProjectCopy'
 import { HtmlSourceEditService } from './workbench/htmlPreview/HtmlSourceEditService'
-import { ViewObservationDesktopService } from './workbench/observation/ViewObservationDesktopService'
-import { publishedCourseV3Schema } from '../shared/contracts/component-platform/published'
 import { setHtmlPreviewProtocolHandler } from './protocols'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -57,51 +45,20 @@ import type { BrowserWindow, IpcMainEvent, IpcMainInvokeEvent } from 'electron'
 import { app, dialog, ipcMain, shell } from 'electron'
 import { documentHost } from './workbench/documentHost'
 import { uiDocumentEvent, uiDocumentResult } from './workbench/uiDocumentSnapshot'
-import { componentCompilationInputSchema } from '../shared/workbench/componentCompilation'
 import { documentHostRequestSchema } from '../shared/workbench/desktop'
 import type { DocumentSnapshot } from '../shared/workbench/document'
-import { spatialViewportCaptureSchema } from '../shared/workbench/spatialViewport'
 import { z } from 'zod'
-import {
-  IPC_CHANNELS,
-  COURSE_OBJECT_CLIPBOARD_COMMAND_EVENT,
-  type SaveBinaryFileInput,
-} from '../shared/ipcTypes'
+import { IPC_CHANNELS } from '../shared/ipcTypes'
 import type { AppState } from './appState'
 import { normalizeDesktopError, type DesktopErrorPayload } from './errors'
-import {
-  openProjectFile,
-  openRecentProjectFile,
-  confirmProjectOpen,
-  saveProjectFile,
-  selectAudioFile,
-  selectAudioFiles,
-  selectComponentFile,
-  selectComponentFiles,
-  selectImageFile,
-  selectImageFiles,
-  selectVideoFile,
-  selectVideoFiles,
-  writeHtmlFile,
-  peekProjectArchiveFile,
-  writeBinaryExportFile,
-  writeWebPackageFile,
-} from './fileDialogs'
+import { selectAudioFile, selectAudioFiles, selectImageFile, selectImageFiles, selectVideoFile, selectVideoFiles, writeHtmlFile, writeBinaryExportFile, writeWebPackageFile } from './fileDialogs'
 import { exportPdfFromHtml } from './pdfExport'
-import {
-  clearRecoveryProject,
-  listRecentProjects,
-  readRecoveryProject,
-  writeRecoveryProject,
-} from './projectPersistence'
 import { assertTrustedIpcSender } from './security'
 import { diagnosticLog, exportDiagnosticReport } from './diagnosticLog'
-import { componentCatalogManager } from './componentCatalogManager'
 import { operateMaterials } from './materialService'
 import { operateLessonDesktop } from './lessonDesktopService'
 import { operateLessonDocument } from './lessonDocumentDesktopService'
 import { operateLessonMaterial } from './lessonMaterialDesktopService'
-import { operateDynamicAdmission } from './dynamicAdmission'
 import { operateLegacyPpt } from './pptImportService'
 import {
   mainPreviewNetworkPolicy,
@@ -126,34 +83,10 @@ export interface IpcContext {
   appState: AppState
 }
 
-const documentExportBuildReplySchema = z.object({
-  requestId: z.string().uuid(),
-  identity: z.object({ documentId: z.string().min(1), epoch: z.string().min(1), revision: z.number().int().nonnegative(), projectId: z.string().min(1) }).strict(),
-  status: z.enum(['generated', 'drained', 'failed', 'cancelled']),
-  files: z.array(z.object({ relativePath: z.string(), mimeType: z.string(), bytes: z.instanceof(Uint8Array) }).strict()).optional(),
-  printHtml: z.string().optional(),
-  warnings: z.array(z.string()),
-  reason: z.string().optional(),
-  delivery: builtComponentDeliverySchema.optional(),
-}).strict()
-const documentExportBuildProgressSchema = z.object({
-  requestId: z.uuid(), identity: documentExportBuildReplySchema.shape.identity,
-  sequence: z.number().int().positive(), stage: z.enum(['preparing', 'building', 'compiling', 'complete']),
-}).strict()
-
 const bytesSchema = z.custom<Uint8Array>(
   (value) => value instanceof Uint8Array,
   'bytes 必须是 Uint8Array',
 )
-
-const saveProjectSchema = z
-  .object({
-    suggestedDirectory: z.string().min(1).max(32767).refine(value => path.isAbsolute(value)).optional(),
-    path: z.string().min(1).max(32_767).optional(),
-    suggestedName: z.string().trim().min(1),
-    bytes: bytesSchema,
-  })
-  .strict()
 
 const projectPathSchema = z
   .string()
@@ -165,29 +98,6 @@ const projectPathSchema = z
     '工程路径扩展名无效',
   )
 
-const openRecentProjectSchema = z
-  .object({
-    path: projectPathSchema,
-  })
-  .strict()
-
-const confirmProjectOpenSchema = z
-  .object({
-    confirmationId: z.uuid(),
-  })
-  .strict()
-
-const recoveryProjectSchema = z
-  .object({
-    projectName: z.string().trim().min(1),
-    projectPath: projectPathSchema.optional(),
-    bytes: bytesSchema.refine(
-      (bytes) =>
-        bytes.byteLength > 0,
-      '恢复工程包大小无效',
-    ),
-  })
-  .strict()
 
 const htmlSchema = z
   .object({
@@ -199,7 +109,7 @@ const htmlSchema = z
 
 const binaryExportSchema = z.object({
   suggestedName: z.string().trim().min(1),
-  extension: z.enum(['pptx', 'json', 'docx', 'h5component', 'webm', 'vtt', 'csv', 'zip', ...originalImageExtensions]),
+  extension: z.enum(['pptx', 'json', 'docx', 'webm', 'vtt', 'csv', 'zip', ...originalImageExtensions]),
   bytes: bytesSchema,
   projectPath: projectPathSchema.optional(),
 }).strict()
@@ -226,11 +136,6 @@ const previewNetworkReleaseSchema = z.object({
   leaseId: previewNetworkLeaseIdSchema,
   documentToken: z.string().uuid(),
 }).strict()
-const componentBootstrapSchema = previewNetworkReleaseSchema.extend({
-  html: z.string(), connectOrigins: z.array(z.string().min(1)).optional(), remoteAssetUrls: z.array(z.string().min(1)).optional(),
-  resourceSources: z.array(z.object({ url: z.string().min(1), usage: z.enum(['image', 'media', 'stylesheet', 'font']) }).strict()).optional(),
-}).strict()
-
 const dirtySchema = z.boolean()
 
 const diagnosticSchema = z.object({
@@ -238,22 +143,6 @@ const diagnosticSchema = z.object({
   message: z.string().min(1).max(8_000),
   stack: z.string().max(24_000).optional(),
   details: z.record(z.string(), z.unknown()).optional(),
-}).strict()
-
-const componentCatalogSourceTrustSchema = z.object({
-  sourceId: z.string().min(1).max(200),
-  trust: z.enum(['trusted', 'prompt']),
-}).strict()
-
-const componentCatalogPackageSchema = z.object({
-  sourceId: z.string().min(1).max(200),
-  packageId: z.string().min(1).max(200),
-  version: z.string().min(1).max(100),
-}).strict()
-
-const componentCatalogHtmlComponentSchema = z.object({
-  sourceId: z.string().min(1).max(200),
-  entry: z.string().min(1).max(300),
 }).strict()
 
 function requireNoArguments(args: unknown[]): void {
@@ -339,8 +228,6 @@ let documentSaveEvents: ReturnType<typeof installDocumentSaveEvents> | undefined
 let elementCardCleanup: (() => void) | undefined
 let imageResults: ImageResultsDesktopService | undefined
 let workspaceFileEventGeneration = 0
-let stopExportBuildListeners: (() => void) | undefined
-let frozenDeliveryBuilds: FrozenDocumentExportService | undefined
 const pptxImportJobs = new Map<string, AbortController>()
 const docxPreviewJobs = new Map<string, { controller: AbortController; settled: Promise<void> }>()
 let docxPreviewsStopping = false
@@ -423,19 +310,6 @@ export function registerIpcHandlers(context: IpcContext): void {
     return client.current()
   }
   stopExecutionTimelineClients = () => { for (const client of [...timelineClients.values()]) client.dispose() }
-  stopExportBuildListeners?.()
-  stopExportBuildListeners = installDocumentExportBuildListeners(ipcMain, { progress: (event: IpcMainEvent, raw: unknown) => {
-    try {
-      assertTrustedIpcSender(event, context.getMainWindow(), context.getRendererEntryUrl())
-      acceptWorkbenchExportBuildProgress(documentExportBuildProgressSchema.parse(raw), event.sender.id)
-    } catch { /* Foreign or stale progress cannot keep an export alive. */ }
-  }, reply: (event: IpcMainEvent, raw: unknown) => {
-    try {
-      assertTrustedIpcSender(event, context.getMainWindow(), context.getRendererEntryUrl())
-      const reply = documentExportBuildReplySchema.parse(raw)
-      acceptWorkbenchExportBuildReply(reply, event.sender.id)
-    } catch { /* A foreign, malformed, stale or duplicate export reply cannot write a file. */ }
-  } })
   const generation = ++workspaceFileEventGeneration
   const imageResultsReady = executionDesktopService().then(execution => {
     if (generation !== workspaceFileEventGeneration) throw new Error('图片结果服务已关闭')
@@ -520,25 +394,6 @@ export function registerIpcHandlers(context: IpcContext): void {
     message: 'Pixabay 设置未能保存，原配置已保留。', suggestion: '请检查系统安全存储。',
   }, async (_event, args) => operatePixabaySettings(requireSingleArgument(args)))
   const documents = documentHost()
-  frozenDeliveryBuilds?.dispose()
-  const frozenBuilds = new FrozenDocumentExportService({
-    readRevision: (documentId, revision) => documents.registry.get(documentId).readRevision(revision),
-    build: buildWorkbenchDocumentExport,
-  })
-  frozenDeliveryBuilds = frozenBuilds
-  registerSafeHandler(IPC_CHANNELS.frozenDeliveryBuild, context, {
-    code: 'EXPORT_BUILD_FAILED', title: '导出未能生成', message: '当前工程与原文件已保留。', suggestion: '请查看具体原因后重试。',
-  }, async (event, args) => frozenBuilds.build(frozenDeliveryBuildSchema.parse(requireSingleArgument(args)), {
-    id: event.sender.id,
-    onDestroyed: stop => {
-      event.sender.once('destroyed', stop)
-      if (event.sender.isDestroyed()) stop()
-      return () => { event.sender.removeListener('destroyed', stop) }
-    },
-  }))
-  registerSafeHandler(IPC_CHANNELS.frozenDeliveryCancel, context, {
-    code: 'EXPORT_CANCEL_FAILED', title: '导出停止未完成', message: '当前工程与原文件已保留。', suggestion: '请查看任务状态。',
-  }, async (event, args) => frozenBuilds.cancel(frozenDeliveryCancelSchema.parse(requireSingleArgument(args)).requestId, event.sender.id))
   registerSafeHandler(IPC_CHANNELS.pptxImportBuild, context, {
     code: 'PPTX_IMPORT_FAILED', title: 'PPTX 导入未完成', message: '源文件和当前工程已保留。', suggestion: '请查看具体原因后重试。',
   }, async (event, args) => {
@@ -568,12 +423,8 @@ export function registerIpcHandlers(context: IpcContext): void {
     if (!owner || !window || window.isDestroyed() || window.webContents.mainFrame.frameToken !== owner.frameToken) return Promise.resolve()
     return requestRendererInput(window, IPC_CHANNELS.requestPrepareDocumentInput, IPC_CHANNELS.prepareDocumentInputResult, documentId, () => undefined)
   })
-  documents.setSpatialViewportPreparer(input => requestRendererInput(requireWindow(context),
-    IPC_CHANNELS.requestCaptureSpatialViewport, IPC_CHANNELS.captureSpatialViewportResult, input, value => spatialViewportCaptureSchema.parse(value)))
   documents.setOfficeRenderer((snapshot, view) => requestRendererInput(requireWindow(context),
     IPC_CHANNELS.requestRenderOffice, IPC_CHANNELS.renderOfficeResult, { snapshot, view }, value => z.string().min(1).parse(value)))
-  documents.setDesignRenderer(bytes => requestRendererInput(requireWindow(context),
-    IPC_CHANNELS.requestRenderDesign, IPC_CHANNELS.renderDesignResult, bytes, value => z.string().min(1).parse(value)))
   documents.setMediaCopyPreparer((source, kind) => requestRendererInput(requireWindow(context),
     IPC_CHANNELS.requestCaptureMediaCopy, IPC_CHANNELS.captureMediaCopyResult, { source, kind }, value => z.array(mediaFileDraftInputSchema).parse(value)))
   stopMediaBindingEvents?.()
@@ -618,41 +469,40 @@ export function registerIpcHandlers(context: IpcContext): void {
     withFileAccess: work => documents.fileCoordinator.withFileAccess(work),
   }))
   htmlPreview = preview
-  registerSafeHandler(IPC_CHANNELS.createComponentBootstrap, context, {
-    code: 'COMPONENT_BOOTSTRAP_FAILED', title: '组件内容加载失败',
-    message: '未能创建组件内容环境。', suggestion: '请查看具体原因并保留组件源码。',
-  }, (event, args) => {
-    const { documentToken, ...input } = componentBootstrapSchema.parse(requireSingleArgument(args))
-    return preview.createComponentBootstrap(input, previewNetworkDocumentOwner(event, documentToken))
-  })
-  registerSafeHandler(IPC_CHANNELS.releaseComponentBootstrap, context, {
-    code: 'COMPONENT_BOOTSTRAP_RELEASE_FAILED', title: '组件内容清理失败',
-    message: '未能清理已关闭的组件内容环境。', suggestion: '请关闭当前工程后重试。',
-  }, (event, args) => {
-    const input = previewNetworkReleaseSchema.parse(requireSingleArgument(args))
-    preview.releaseComponentBootstrap(input.leaseId, previewNetworkDocumentOwner(event, input.documentToken))
-  })
   setWorkbenchHtmlPreview(preview)
   setHtmlPreviewProtocolHandler(preview.handleProtocolRequest)
   const stopPreviewClosed = documents.subscribeClosed(documentId => { preview.releaseDocument(documentId); releaseWorkbenchHtmlDocument(documentId) })
   htmlPreviewClosedCleanup = () => { stopPreviewClosed() }
   void attachHtmlPreviewHost(preview).catch(error => diagnosticLog.append({ source: 'main', message: 'HTML 预览服务未能启动', details: { reason: error instanceof Error ? error.message : String(error) } }))
-  const htmlImport = new HtmlImportDesktopService({
-    documents,
-    chooseSource: async () => {
-      const result = await dialog.showOpenDialog(requireWindow(context), { properties: ['openFile'], filters: [{ name: 'HTML', extensions: ['html'] }] })
-      return result.canceled ? null : result.filePaths[0] ?? null
-    },
-  })
-  registerSafeHandler(IPC_CHANNELS.htmlImport, context, {
-    code: 'HTML_IMPORT_FAILED', title: 'HTML 导入未完成',
-    message: 'HTML 页面未能导入。', suggestion: '请检查来源文件与当前目标后重试。',
-  }, async (_event, args) => htmlImport.import(requireSingleArgument(args)))
   documents.setEventSink(event => {
     if (event.type === 'state') preview.releaseChangedBinding(event.head)
     else if (event.type === 'changed') preview.releaseChangedBinding(event.head ?? event.snapshot)
     const window = context.getMainWindow()
     if (window && !window.isDestroyed()) window.webContents.send(IPC_CHANNELS.documentEvent, uiDocumentEvent(event))
+  })
+  registerSafeHandler(IPC_CHANNELS.glx, context, {
+    code: 'WORKSPACE_FILE_OPERATION_FAILED', title: '工程操作未完成',
+    message: '未能完成此次工程操作。', suggestion: '请核对当前稿和文件位置。',
+  }, async (_event, args) => {
+    const { operateGlx } = await import('./workbench/glx/GlxDesktopService.js')
+    return operateGlx(documents, requireWindow(context), requireSingleArgument(args))
+  })
+  registerSafeHandler(IPC_CHANNELS.pickWorkspaceFile, context, {
+    code: 'WORKSPACE_FILE_OPERATION_FAILED', title: '未能打开所选文件',
+    message: '文件选择未完成。', suggestion: '请确认文件仍在原位置。',
+  }, async () => {
+    const choice = await dialog.showOpenDialog(requireWindow(context), { title: '打开作品', properties: ['openFile'],
+      filters: [{ name: '作品与原件', extensions: ['glx', 'html', 'htm', 'docx', 'xlsx', 'pptx', 'md', 'txt', 'pdf'] },
+        { name: '全部文件', extensions: ['*'] }] })
+    return choice.canceled || !choice.filePaths[0] ? null
+      : (await import('./workbench/workspaceFilesDesktopService.js')).authorizeSelectedFile(choice.filePaths[0])
+  })
+  registerSafeHandler(IPC_CHANNELS.studioFiles, context, {
+    code: 'STUDIO_FILE_OPERATION_FAILED', title: '工作室文件操作未完成',
+    message: '工作室文件未能读取或保存。', suggestion: '请保留当前稿并核对工作区。',
+  }, async (_event, args) => {
+    const { operateStudioFiles } = await import('./workbench/studio/studioFilesDesktopService.js')
+    return operateStudioFiles(requireSingleArgument(args))
   })
   registerSafeHandler(IPC_CHANNELS.workspaceFiles, context, {
     code: 'WORKSPACE_FILE_OPERATION_FAILED', title: '文件操作未完成',
@@ -660,45 +510,6 @@ export function registerIpcHandlers(context: IpcContext): void {
   }, async (_event, args) => {
     const input = workspaceFilesRequestSchema.parse(requireSingleArgument(args))
     return input.type === 'trash' ? trashWorkspaceWithDialog(requireWindow(context), documents, input) : operateWorkspaceFiles(input)
-  })
-  registerSafeHandler(IPC_CHANNELS.flowImport, context, {
-    code: 'FLOW_IMPORT_FAILED', title: '文档导入未完成', message: '正文未能导入，原文件仍保留。', suggestion: '请核对文件格式，并查看诊断报告。',
-  }, async (event, args) => {
-    const input = flowImportRequestSchema.parse(requireSingleArgument(args))
-    if (input.wordDraft) return importWordDraft(documents, input.wordDraft, assertAuthorizedWorkspacePath)
-    let filename: string
-    if (input.sourceEntryId) {
-      if (!input.directory) throw new Error('导入来源缺少授权的工作空间')
-      const source = await operateWorkspaceFiles({ type: 'resolve', workspaceId: input.directory.workspaceId, entryId: input.sourceEntryId })
-      if (source.kind !== 'file') throw new Error('导入来源必须是文件')
-      filename = source.resolvedPath
-    } else {
-      const picked = await dialog.showOpenDialog(requireWindow(context), { title: '导入到可编辑 Flow', properties: ['openFile'], filters: [{ name: 'Word、Markdown 与文本', extensions: ['docx', 'doc', 'md', 'markdown', 'txt'] }] })
-      if (picked.canceled || !picked.filePaths[0]) return null
-      filename = picked.filePaths[0]
-    }
-    if (/\.doc$/i.test(filename)) {
-      if (docxPreviewsStopping || event.sender.isDestroyed()) throw new Error('文档服务正在关闭')
-      const key = 'doc-import:' + randomUUID(), controller = new AbortController()
-      const destroyed = () => controller.abort(new Error('DOC 导入已取消'))
-      let settle!: () => void
-      const settled = new Promise<void>(resolve => { settle = resolve })
-      docxPreviewJobs.set(key, { controller, settled })
-      event.sender.once('destroyed', destroyed)
-      try {
-        const bytes = await convertLegacyOffice(filename, 'doc', path.join(app.getPath('temp'), 'guoling-doc-import'), wordLayoutRuntime(), controller.signal)
-        const result = await importFlowDocument(filename.slice(0, -4) + '.docx', bytes, controller.signal)
-        controller.signal.throwIfAborted()
-        result.name = path.basename(filename)
-        result.issues.unshift('已将旧版 DOC 的副本转换为可编辑正文。请检查分页、图表与复杂版式，原件已保留。')
-        return result
-      } finally {
-        event.sender.removeListener('destroyed', destroyed)
-        docxPreviewJobs.delete(key)
-        settle()
-      }
-    }
-    return importFlowDocument(filename, new Uint8Array(await fs.readFile(filename)))
   })
   registerSafeHandler(IPC_CHANNELS.skillCatalog, context, {
     code: 'SKILL_CATALOG_FAILED', title: 'Skill目录未能读取', message: 'Skill目录未能读取。', suggestion: '请检查当前工作空间后重试。',
@@ -722,12 +533,13 @@ export function registerIpcHandlers(context: IpcContext): void {
     await saveEventsReady
     if (input.type === 'inspect-course-sources') {
       const { model, revision, epoch } = await documents.internalAPI.read(input.documentId)
-      if (epoch !== input.epoch || model.kind !== 'course-v10') throw new Error('工程已关闭或重开，请重新选择。')
-      const { currentEmbeddedSources } = await import('./workbench/workspaceEmbeddedReferences.js')
-      return { projectId: model.project.id, revision, internal: currentEmbeddedSources(model) }
+      if (epoch !== input.epoch || !model.resources.glx) throw new Error('工程已关闭或重开，请重新选择。')
+      const { workspaceEmbeddedInventory } = await import('./workbench/workspaceEmbeddedReferences.js')
+      const { modelToProjectData } = await import('./workbench/glx/GlxV2ProjectAdapter.js')
+      return { ...workspaceEmbeddedInventory({ snapshot: () => modelToProjectData(model) }), revision }
     }
-    if (input.type === 'preview-office-copy') return previewOfficeCopy(documents.internalAPI, input.documentId, input.epoch, input.directory)
-    if (input.type === 'independent-course-copy') return saveIndependentCourseCopy(requireWindow(context), documents.internalAPI, input.documentId, input.epoch, input.office)
+    if (input.type === 'preview-office-copy') return previewOfficeCopy(documents, input.documentId, input.epoch, input.directory)
+    if (input.type === 'independent-course-copy') return saveIndependentCourseCopy(requireWindow(context), documents, input.documentId, input.epoch, input.office)
     if (input.type === 'reveal') {
       const snapshot = await documents.internalAPI.read(input.documentId)
       if (snapshot.binding.kind !== 'file') throw new Error('文档尚未保存，没有所在文件夹')
@@ -748,24 +560,6 @@ export function registerIpcHandlers(context: IpcContext): void {
       : await documents.operate(input)
     if (input.type === 'restore') documents.attachTab((result as DocumentSnapshot).documentId)
     return uiDocumentResult(input, result)
-  })
-  registerSafeHandler(IPC_CHANNELS.componentCompilation, context, {
-    code: 'COMPONENT_COMPILE_FAILED', title: '组件源码未能编译',
-    message: '源码和参数已保留。', suggestion: '请查看组件诊断并修复源码。',
-  }, async (_event, args) => documents.compilation.compile(componentCompilationInputSchema.parse(requireSingleArgument(args))))
-  registerSafeHandler(IPC_CHANNELS.embeddedProgram, context, {
-    code: 'COMPONENT_COMPILE_FAILED', title: '网页源码未能应用',
-    message: '工程中的网页未变化。', suggestion: '请检查入口和引用的文件。',
-  }, async (_event, args) => {
-    const input = embeddedProgramInputSchema.parse(requireSingleArgument(args))
-    const { prepareEmbeddedProgramFiles, prepareUntitledProgram } = await import('./workbench/htmlImport/embeddedProgramFiles.js')
-    if (!('documentId' in input)) return prepareEmbeddedProgramFiles(input)
-    const active = documents.registry.get(input.documentId)
-    const epoch = active.read().epoch
-    await documents.prepareDocumentInput(input.documentId)
-    const snapshot = await documents.registry.get(input.documentId).drain()
-    if (snapshot.epoch !== epoch) throw new Error('网页已重新打开，请重新选择当前稿。')
-    return prepareUntitledProgram(input.instance, snapshot)
   })
   registerSafeHandler(IPC_CHANNELS.embeddedWorkbook, context, {
     code: 'OFFICE_EDIT_FAILED', title: '内嵌工作簿编辑未完成',
@@ -869,28 +663,8 @@ export function registerIpcHandlers(context: IpcContext): void {
     code: 'OBSERVATION_CAPTURE_FAILED', title: '当前画面尚未同步',
     message: '无法读取当前画面。', suggestion: '请等待画面呈现完成后重试。',
   }, async (event, args) => {
-    const input = z.union([
-      z.object({ x: z.number().finite().nonnegative(), y: z.number().finite().nonnegative(),
-        width: z.number().finite().positive().max(16384), height: z.number().finite().positive().max(16384) }).strict(),
-      z.object({ kind: z.literal('published'), published: publishedCourseV3Schema, surfaceId: z.string().min(1),
-        stateId: z.string().min(1).nullable().optional(), instanceId: z.string().min(1).optional(), spatialFrameId: z.string().min(1).optional(), staticExport: z.literal(true).optional() }).strict(),
-    ]).parse(requireSingleArgument(args))
-    if ('published' in input) {
-      const entry = context.getRendererEntryUrl()
-      if (!entry || event.sender.isDestroyed()) throw new Error('输出捕获宿主已关闭')
-      const controller = new AbortController(), abort = () => controller.abort()
-      event.sender.once('destroyed', abort)
-      try {
-        const result = await new ViewObservationDesktopService({ rendererEntryUrl: entry }).capturePublished({
-          published: input.published, locationId: input.surfaceId, stateId: input.stateId,
-          instanceId: input.instanceId, spatialFrameId: input.spatialFrameId, signal: controller.signal,
-          staticExport: input.staticExport,
-        })
-        return { dataUrl: `data:image/png;base64,${Buffer.from(result.png).toString('base64')}`,
-          capturedAt: Date.now(), width: result.width, height: result.height }
-      } finally { event.sender.removeListener('destroyed', abort) }
-    }
-    const rect = input
+    const rect = z.object({ x: z.number().finite().nonnegative(), y: z.number().finite().nonnegative(),
+      width: z.number().finite().positive().max(16384), height: z.number().finite().positive().max(16384) }).strict().parse(requireSingleArgument(args))
     const window = context.getMainWindow()
     if (!window || event.sender.isDestroyed()) throw new Error('观察窗口已关闭')
     const zoom = event.sender.getZoomFactor()
@@ -901,14 +675,6 @@ export function registerIpcHandlers(context: IpcContext): void {
     if (captured.isEmpty()) throw new Error('当前画面未就绪')
     return { dataUrl: captured.toDataURL(), capturedAt: Date.now(), ...captured.getSize() }
   })
-  registerSafeHandler(IPC_CHANNELS.dynamicAdmission, context, {
-    code: 'DYNAMIC_ADMISSION_FAILED', title: '动态候选准入失败',
-    message: '候选未通过独立进程检查。', suggestion: '请根据检查结果修正候选后重试。',
-  }, async (event, args) => {
-    const entry = context.getRendererEntryUrl()
-    if (!entry) throw new Error('编辑器页面尚未就绪')
-    return operateDynamicAdmission(requireSingleArgument(args), event.sender, entry)
-  })
   registerSafeHandler(IPC_CHANNELS.legacyPpt, context, {
     code: 'PPT_RESAVE_FAILED', title: '旧 PPT 转换失败',
     message: '无法转换旧版 PPT。', suggestion: '请使用本机 Microsoft PowerPoint 另存为 PPTX 后导入。',
@@ -917,143 +683,6 @@ export function registerIpcHandlers(context: IpcContext): void {
     code: 'MATERIAL_OPERATION_FAILED', title: '材料操作失败',
     message: '无法完成本地材料操作。', suggestion: '请检查工程路径或材料文件后重试。',
   }, async (_event, args) => operateMaterials(requireWindow(context), requireSingleArgument(args)))
-  registerSafeHandler(
-    IPC_CHANNELS.openProject,
-    context,
-    {
-      code: 'PROJECT_OPEN_FAILED',
-      title: '工程打开失败',
-      message: '无法打开所选 果铃工程。',
-      suggestion: '请确认文件没有损坏并重试。',
-    },
-    async (_event, args) => {
-      requireNoArguments(args)
-      return openProjectFile(requireWindow(context))
-    },
-  )
-
-  registerSafeHandler(
-    IPC_CHANNELS.listRecentProjects,
-    context,
-    {
-      code: 'RECENT_PROJECTS_READ_FAILED',
-      title: '最近工程读取失败',
-      message: '无法读取最近使用的工程。',
-      suggestion: '仍可使用“打开工程”选择本地工程文件。',
-    },
-    async (_event, args) => {
-      requireNoArguments(args)
-      return listRecentProjects()
-    },
-  )
-
-  registerSafeHandler(
-    IPC_CHANNELS.openRecentProject,
-    context,
-    {
-      code: 'RECENT_PROJECT_OPEN_FAILED',
-      title: '最近工程打开失败',
-      message: '无法打开所选最近工程。',
-      suggestion: '请使用“打开工程”重新选择该文件。',
-    },
-    async (_event, args) => {
-      const input = openRecentProjectSchema.parse(requireSingleArgument(args))
-      return openRecentProjectFile(input.path)
-    },
-  )
-
-  registerSafeHandler(
-    IPC_CHANNELS.confirmProjectOpen,
-    context,
-    {
-      code: 'PROJECT_OPEN_CONFIRMATION_FAILED',
-      title: '工程打开确认失败',
-      message: '无法更新最近工程列表。',
-      suggestion: '工程仍可继续编辑；如果最近工程未更新，请重新打开一次。',
-    },
-    async (_event, args) => {
-      const input = confirmProjectOpenSchema.parse(requireSingleArgument(args))
-      await confirmProjectOpen(input.confirmationId)
-    },
-  )
-
-  registerSafeHandler(
-    IPC_CHANNELS.saveProject,
-    context,
-    {
-      code: 'PROJECT_SAVE_FAILED',
-      title: '工程保存失败',
-      message: '无法保存当前 果铃工程。',
-      suggestion: '请改存到有足够空间且可写的位置。',
-    },
-    async (_event, args) => {
-      const input = saveProjectSchema.parse(
-        requireSingleArgument(args),
-      ) as SaveBinaryFileInput
-      return saveProjectFile(requireWindow(context), input)
-    },
-  )
-
-  registerSafeHandler(
-    IPC_CHANNELS.writeRecoveryProject,
-    context,
-    {
-      code: 'RECOVERY_WRITE_FAILED',
-      title: '自动恢复保存失败',
-      message: '无法写入本地恢复数据。',
-      suggestion: '请立即手动保存工程。',
-    },
-    async (_event, args) => {
-      const input = recoveryProjectSchema.parse(requireSingleArgument(args))
-      await writeRecoveryProject(input)
-    },
-  )
-
-  registerSafeHandler(
-    IPC_CHANNELS.readRecoveryProject,
-    context,
-    {
-      code: 'RECOVERY_READ_FAILED',
-      title: '自动恢复读取失败',
-      message: '无法读取本地恢复数据。',
-      suggestion: '请打开最近一次手动保存的工程。',
-    },
-    async (_event, args) => {
-      requireNoArguments(args)
-      return readRecoveryProject()
-    },
-  )
-
-  registerSafeHandler(
-    IPC_CHANNELS.peekProjectArchive,
-    context,
-    {
-      code: 'PROJECT_PEEK_FAILED',
-      title: '工程预检失败',
-      message: '无法读取官方工程文件以判断恢复副本。',
-      suggestion: '请打开最近一次手动保存的工程。',
-    },
-    async (_event, args) => {
-      const input = openRecentProjectSchema.parse(requireSingleArgument(args))
-      return peekProjectArchiveFile(input.path)
-    },
-  )
-
-  registerSafeHandler(
-    IPC_CHANNELS.clearRecoveryProject,
-    context,
-    {
-      code: 'RECOVERY_CLEAR_FAILED',
-      title: '恢复数据清理失败',
-      message: '无法清理本地恢复数据。',
-      suggestion: '请重新启动编辑器后再试。',
-    },
-    async (_event, args) => {
-      requireNoArguments(args)
-      await clearRecoveryProject()
-    },
-  )
-
   registerSafeHandler(
     IPC_CHANNELS.selectImage,
     context,
@@ -1143,130 +772,6 @@ export function registerIpcHandlers(context: IpcContext): void {
       return selectVideoFiles(requireWindow(context))
     },
   )
-
-  registerSafeHandler(
-    IPC_CHANNELS.selectComponent,
-    context,
-    {
-      code: 'COMPONENT_SELECT_FAILED',
-      title: '组件导入失败',
-      message: '无法读取所选组件包。',
-      suggestion: '请确认 .h5component 文件有效并重试。',
-    },
-    async (_event, args) => {
-      requireNoArguments(args)
-      return selectComponentFile(requireWindow(context))
-    },
-  )
-
-  registerSafeHandler(
-    IPC_CHANNELS.selectComponents,
-    context,
-    {
-      code: 'COMPONENT_BATCH_SELECT_FAILED',
-      title: '组件批量导入失败',
-      message: '无法读取所选组件包。',
-      suggestion: '请确认 .h5component 文件有效并重试。',
-    },
-    async (_event, args) => {
-      requireNoArguments(args)
-      return selectComponentFiles(requireWindow(context))
-    },
-  )
-
-  registerSafeHandler(
-    IPC_CHANNELS.loadComponentCatalog,
-    context,
-    {
-      code: 'COMPONENT_CATALOG_LOAD_FAILED',
-      title: '组件目录读取失败',
-      message: '无法扫描已配置的组件目录。',
-      suggestion: '请检查 catalog.json 和目录权限后重试。',
-    },
-    async (_event, args) => {
-      requireNoArguments(args)
-      return componentCatalogManager.load()
-    },
-  )
-
-  registerSafeHandler(
-    IPC_CHANNELS.selectComponentCatalogSource,
-    context,
-    {
-      code: 'COMPONENT_CATALOG_SELECT_FAILED',
-      title: '组件目录导入失败',
-      message: '无法使用所选组件目录。',
-      suggestion: '请确认目录根部包含有效的 catalog.json。',
-    },
-    async (_event, args) => {
-      requireNoArguments(args)
-      return componentCatalogManager.select(requireWindow(context))
-    },
-  )
-
-  registerSafeHandler(
-    IPC_CHANNELS.setComponentCatalogSourceTrust,
-    context,
-    {
-      code: 'COMPONENT_CATALOG_TRUST_FAILED',
-      title: '组件目录信任设置失败',
-      message: '无法保存组件目录的信任级别。',
-      suggestion: '请重新选择组件目录后再试。',
-    },
-    async (_event, args) => {
-      const input = componentCatalogSourceTrustSchema.parse(requireSingleArgument(args))
-      return componentCatalogManager.setTrust(input.sourceId, input.trust)
-    },
-  )
-
-  registerSafeHandler(
-    IPC_CHANNELS.readComponentCatalogPackage,
-    context,
-    {
-      code: 'COMPONENT_CATALOG_PACKAGE_READ_FAILED',
-      title: '组件包读取失败',
-      message: '目录中的组件包无法读取或哈希已改变。',
-      suggestion: '请刷新目录，并确认包文件与 catalog.json 一致。',
-    },
-    async (_event, args) => {
-      const input = componentCatalogPackageSchema.parse(requireSingleArgument(args))
-      return componentCatalogManager.readPackage(
-        input.sourceId,
-        input.packageId,
-        input.version,
-      )
-    },
-  )
-
-  registerSafeHandler(
-    IPC_CHANNELS.deleteComponentCatalogHtmlComponent,
-    context,
-    {
-      code: 'COMPONENT_CATALOG_HTML_DELETE_FAILED',
-      title: 'HTML 组件删除失败',
-      message: '无法从“我的资产库”删除这个 HTML 组件。',
-      suggestion: '请刷新组件库后重试。',
-    },
-    async (_event, args) => {
-      const input = componentCatalogHtmlComponentSchema.parse(requireSingleArgument(args))
-      return componentCatalogManager.deleteHtmlComponent(input.sourceId, input.entry)
-    },
-  )
-
-  registerSafeHandler(IPC_CHANNELS.installComponentLibraryEntry, context, {
-    code: 'COMPONENT_LIBRARY_INSTALL_FAILED', title: '组件保存失败',
-    message: '无法将组件写入“我的资产库”。', suggestion: '请检查组件内容和目录写入权限。',
-  }, async (_event, args) => {
-    const input = z.object({ bytes: z.instanceof(Uint8Array) }).strict().parse(requireSingleArgument(args))
-    return componentCatalogManager.install(input.bytes)
-  })
-  registerSafeHandler(IPC_CHANNELS.deleteComponentCatalogPackage, context, {
-    code: 'COMPONENT_LIBRARY_DELETE_FAILED', title: '组件删除失败',
-    message: '无法从“我的资产库”删除这个组件。', suggestion: '请刷新组件库后重试。',
-  }, async (_event, args) => {
-    const input = componentCatalogPackageSchema.parse(requireSingleArgument(args))
-    return componentCatalogManager.deletePackage(input.sourceId, input.packageId, input.version)
-  })
 
   registerSafeHandler(
     IPC_CHANNELS.exportHtml,
@@ -1448,25 +953,10 @@ export function registerIpcHandlers(context: IpcContext): void {
       suggestion: '请聚焦主编辑窗口后重试。',
     },
     async (event, args) => {
-      const command = z.union([
-        z.enum(['cut', 'copy', 'paste', 'paste-plain']),
-        z.object({ command: z.enum(['cut', 'copy']), requestId: z.string().min(1) }),
-      ]).parse(requireSingleArgument(args))
+      const command = z.enum(['cut', 'copy', 'paste', 'paste-plain']).parse(requireSingleArgument(args))
       const window = requireWindow(context)
       if (event.sender !== window.webContents || !window.isFocused() || !event.sender.isFocused()) {
         throw new Error('主编辑窗口未获得焦点。')
-      }
-      if (typeof command !== 'string') {
-        // Copy/cut events emitted by execCommand finish in this same renderer
-        // stack. The initiating owner validates its target immediately before
-        // execution and always releases its event listener, including no-event.
-        await event.sender.executeJavaScript(`(() => {
-          const detail = { command: ${JSON.stringify(command.command)}, requestId: ${JSON.stringify(command.requestId)}, handled: false, ok: false, reason: '' };
-          window.dispatchEvent(new CustomEvent(${JSON.stringify(COURSE_OBJECT_CLIPBOARD_COMMAND_EVENT)}, { detail }));
-          if (!detail.handled) throw new Error('剪贴板命令的发起窗口已失效，请重试');
-          if (!detail.ok) throw new Error(detail.reason || '系统剪贴板命令未完成，请重试');
-        })()`, true)
-        return
       }
       switch (command) {
         case 'cut': event.sender.cut(); break
@@ -1511,7 +1001,6 @@ export function registerIpcHandlers(context: IpcContext): void {
 export function unregisterIpcHandlers(): void {
   stopExecutionTimelineClients?.(); stopExecutionTimelineClients = undefined
   workspaceFileEventGeneration++
-  frozenDeliveryBuilds?.dispose(); frozenDeliveryBuilds = undefined
   for (const controller of pptxImportJobs.values()) controller.abort(new Error('PPTX 导入服务已关闭'))
   pptxImportJobs.clear()
   for (const job of docxPreviewJobs.values()) job.controller.abort(new Error('Word 预览服务已关闭'))
@@ -1520,8 +1009,6 @@ export function unregisterIpcHandlers(): void {
   pdfExportJobs.clear()
   for (const controller of htmlBuildJobs.values()) controller.abort()
   htmlBuildJobs.clear()
-  stopExportBuildListeners?.(); stopExportBuildListeners = undefined
-  disposeWorkbenchExportPort()
   htmlPreviewClosedCleanup?.(); htmlPreviewClosedCleanup = undefined
   htmlPreview?.dispose(); htmlPreview = undefined
   setHtmlPreviewProtocolHandler(null)
@@ -1535,9 +1022,7 @@ export function unregisterIpcHandlers(): void {
   void closeExternalMcpService().catch(() => undefined)
   documentHost().setEventSink(undefined)
   documentHost().setDocumentInputPreparer(undefined)
-  documentHost().setSpatialViewportPreparer(undefined)
   documentHost().setOfficeRenderer(undefined)
-  documentHost().setDesignRenderer(undefined)
   documentHost().setMediaCopyPreparer(undefined)
   stopMediaBindingEvents?.(); stopMediaBindingEvents = undefined
   for (const channel of Object.values(IPC_CHANNELS)) {

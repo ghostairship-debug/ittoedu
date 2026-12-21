@@ -1,6 +1,4 @@
 // @vitest-environment node
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
-import { testContainerInstance } from '../helpers/glxWorkFixture'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -9,16 +7,8 @@ import { DocumentHostService } from '../../src/main/workbench/DocumentHostServic
 import { DocumentFileSession } from '../../src/renderer/documentFiles/documentFileSession'
 import { createLessonDocumentFiles } from '../../src/main/lessonDocumentFiles'
 import { createMarkdownTestHost } from '../helpers/markdownDocumentHost'
-import { documentHostAPI } from '../helpers/documentHostAPI'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { DocumentProjection } from '../../src/renderer/documents/DocumentProjection'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform/projection'
-import { captureComponentSourceSession } from '../../src/renderer/components/ComponentSourceEditor'
-import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
-import { CourseV10DocumentBridge } from '../../src/renderer/documents/CourseV10DocumentBridge'
-import { createTextComponentData, TEXT_DEFINITION } from '../../src/components/text'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
 
 const roots: string[] = [], views: Array<{ dispose(): void }> = []
 afterEach(async () => {
@@ -41,20 +31,12 @@ async function observe(f: Awaited<ReturnType<typeof fixture>>) {
   await (f.session as any).observe(observation)
 }
 function deferred() { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done }); return { promise, resolve } }
-function projectWithText() {
-  const project = createBlankCourseProjectV10()
-  project.definitions[TEXT_DEFINITION.id] = TEXT_DEFINITION
-  project.instances.body = { id: 'body', definitionId: TEXT_DEFINITION.id,
-    data: JSON.parse(JSON.stringify(createTextComponentData('body'))) }
-  project.global.overlay = ['body']
-  return project
-}
 
 describe('Audit save owners', () => {
   it('CA183 own publication before ACK remains clean', async () => {
     const f = await fixture(); f.session.edit('A saved\nB\nC'); await f.session.drain()
-    const journal = (f.host as any).journal, save = journal.save.bind(journal), entered = deferred(), release = deferred()
-    vi.spyOn(journal, 'save').mockImplementation(async input => { const result = await save(input); entered.resolve(); await release.promise; return result })
+    const journal = (f.host as any).journal, save = journal.savePrepared.bind(journal), entered = deferred(), release = deferred()
+    vi.spyOn(journal, 'savePrepared').mockImplementation(async input => { const result = await save(input); entered.resolve(); await release.promise; return result })
     const saving = f.session.flush(); await entered.promise
     await observe(f)
     expect(f.session.getSnapshot().conflict).toBeNull()
@@ -66,8 +48,8 @@ describe('Audit save owners', () => {
     const f = await fixture(); f.session.edit('A saved\nB\nC'); await f.session.drain()
     const otherPath = path.join(f.root, 'other.txt'); await fs.writeFile(otherPath, 'other')
     const other = await f.documents.open(otherPath)
-    const journal = (f.host as any).journal, save = journal.save.bind(journal), entered = deferred(), release = deferred()
-    vi.spyOn(journal, 'save').mockImplementation(async input => {
+    const journal = (f.host as any).journal, save = journal.savePrepared.bind(journal), entered = deferred(), release = deferred()
+    vi.spyOn(journal, 'savePrepared').mockImplementation(async input => {
       const result = await save(input)
       if ((input as any).documentId === f.session.documentId) { entered.resolve(); await release.promise }
       return result
@@ -167,10 +149,9 @@ describe('Audit save owners', () => {
     expect((await new DocumentHostService(path.join(f.root, 'cold')).open(path.join(directory, 'page.html'))).model).toMatchObject({ source: expect.stringContaining('style.css') })
   })
 
-  it('CA003 pristine raw course input is discoverable without a canonical edit', async () => {
-    const f = await fixture(), snapshot = await f.host.bootstrapCourse()
-    if (snapshot.model.kind !== 'course-v10') throw new Error('fixture')
-    await f.host.writeAuthoringDrafts(snapshot.documentId, { advanced: [{ kind: 'json', documentId: snapshot.documentId, epoch: snapshot.epoch, projectId: snapshot.model.project.id, key: 'network', payload: '{' }], properties: [] })
+  it('CA003 pristine source input is discoverable without a canonical edit', async () => {
+    const f = await fixture(), snapshot = await f.documents.read(f.session.documentId!)
+    await f.host.writeAuthoringDrafts(snapshot.documentId, { advanced: [{ kind: 'source', documentId: snapshot.documentId, epoch: snapshot.epoch, projectId: snapshot.documentId, key: 'network', payload: '{' }], properties: [] })
     const cold = new DocumentHostService(f.journal), items = await cold.internalAPI.recoverable()
     expect(items.some(item => item.documentId === snapshot.documentId)).toBe(true)
     const restored = await cold.internalAPI.restore(snapshot.documentId)
@@ -186,34 +167,20 @@ describe('Audit save owners', () => {
     expect(await fs.readFile(f.filename, 'utf8')).toBe(original + '\n\nrepaired prose')
   })
 
-  it('CA068 cancelling unchanged V10 IME reveals the external formal update', async () => {
-    const f = await fixture(), project = projectWithText(), id = project.global.overlay[0]!
-    project.instances[id]!.data = JSON.parse(JSON.stringify(createTextComponentData('original')))
-    const snapshot = await f.host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'ime.glx')
-    const api = documentHostAPI(f.host), projection = await DocumentProjection.attach(api, snapshot.documentId, new CourseV10Driver()); views.push(projection)
-    projection.beginComposition(id, ['content'])
-    const external = JSON.parse(JSON.stringify(createTextComponentData('external').content))
-    const result = await f.host.internalAPI.dispatch({ documentId: snapshot.documentId, epoch: snapshot.epoch, operationId: 'external', baseRevision: snapshot.revision, actor: 'agent', mutation: { type: 'command', command: captureComponentOperation(project, [{ type: 'data.set', instanceId: id, path: ['content'], value: external }]) } })
-    expect(result.status).toBe('applied'); await projection.endComposition()
-    expect((await projection.drain()).model).toMatchObject({ project: { instances: { [id]: { data: { content: external } } } } })
-    expect(projection.read().error).toBeNull()
+  it('CA068 cancelling unchanged IME reveals the external formal update', async () => {
+    const f = await fixture()
+    f.session.setComposing(true)
+    await fs.writeFile(f.filename, 'external')
+    await observe(f)
+    f.session.setComposing(false)
+    expect(await f.session.drain()).toBe(true)
+    expect(f.session.getSnapshot()).toMatchObject({ source: 'external', dirty: false })
   })
 
-  it('CA128 valid formal whitespace IDs keep all project file observations available', async () => {
-    const project = projectWithText(), surface = componentSurfaces(project)[0]!
-    testContainerInstance(project, 0).container.kind = 'flow'; const id = surface.childIds[0] ?? project.global.overlay[0]!, original = project.instances[id]!
-    delete project.instances[id]; const adapted = { ...original, id: ' intro ' }; project.instances[adapted.id] = adapted
-    testContainerInstance(project, 0).childIds = [adapted.id]; project.global.overlay = project.global.overlay.filter(value => value !== id)
-    expect(componentProjectFiles(project, { assets: {}, components: {} }).find(file => file.path.endsWith('.body.md'))?.content).toBeDefined()
-  })
-
-  it('CA253 a definition draft can reload its baseline after the representative was removed', async () => {
-    await loadBuiltinComponentSource('guoling.text')
-    const f = await fixture(), project = projectWithText(), id = project.global.overlay[0]!, definitionId = project.instances[id]!.definitionId
-    delete project.instances[id]; project.global.overlay = []
-    const snapshot = await f.host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'definition.glx')
-    const bridge = new CourseV10DocumentBridge(); views.push(bridge); await bridge.connect(documentHostAPI(f.host)); await bridge.activate(snapshot.documentId)
-    expect(captureComponentSourceSession(bridge, snapshot.documentId, id, 'definition', definitionId).scope).toMatchObject({ kind: 'definition', definition: { id: definitionId } })
-    expect(() => captureComponentSourceSession(bridge, snapshot.documentId, id, 'instance')).toThrow('原源码对象已不存在')
+  it('CA128 page and original names with spaces stay available in project observations', () => {
+    const model = createGlxModel({ title: '课程', entry: 'intro page.html' })
+    const project = modelToProjectData(model)
+    expect(project.manifest.entry).toBe('intro page.html')
+    expect(project.files['intro page.html']).toBeDefined()
   })
 })

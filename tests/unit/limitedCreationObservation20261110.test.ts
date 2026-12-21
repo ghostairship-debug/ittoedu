@@ -28,3 +28,38 @@ it('accounts original run requests and readonly Jobs once, without inventing mis
   expect(report.providerIntervals.find(value => value.requestId === 'review-request')).toMatchObject({ startedAt: null, finishedAt: null })
   expect(report.unlocks).toMatchObject([{ documentId: 'page', epoch: 'old', lastObservedLockedAt: 21, observedUnlockedAt: 23 }])
 })
+
+it('measures only observed provider overlap and keeps tool refusals distinct from unknown outcomes', () => {
+  const request = (requestId: string, fetchStartedAt: number, terminalEventAt: number) => ({
+    requestId, state: 'completed', actualModel: 'fixture', timing: { provider: { fetchStartedAt, terminalEventAt } },
+  })
+  const report = limitedCreationAccounting({ rootRunId: 'parent', runs: [
+    { runId: 'parent', input: {}, requests: [
+      { ...request('main', 10, 30), payload: { serializedBytes: 50 } },
+      { requestId: 'pending', state: 'sending', kind: 'context-summary' },
+    ], tools: [
+      { call: { name: 'file.patch' }, result: { kind: 'read', data: { commit: 'not_committed' } } },
+      { call: { name: 'text.format' }, result: { kind: 'document-operation', result: { status: 'conflict' } } },
+      { call: { name: 'project.edit' }, result: { kind: 'read', data: { commit: 'unknown' } } },
+    ] },
+    { runId: 'a', input: {}, requests: [request('first', 12, 25)], tools: [] },
+    { runId: 'b', input: {}, requests: [request('second', 20, 32)], tools: [] },
+  ] })
+  expect(report.providerActivity).toEqual({ timedRequests: 3, missingClockRequests: 1, complete: false,
+    observedRoundtripSumMs: 45, observedBusyUnionMs: 22, observedParentChildOverlapMs: 18 })
+  expect(report.requestPurposes).toEqual({ conversation: 3, 'context-summary': 1 })
+  expect(report.requestStates).toEqual({ completed: 3, sending: 1 })
+  expect(report.actualModels).toEqual({ fixture: 3 })
+  expect(report.inputBytes).toEqual({ knownSubtotal: 50, knownRequests: 1, totalRequests: 4, complete: false })
+  expect(report.toolOutcomes).toEqual({ tools: 3, errors: 0, notCommitted: 1, rejectedOperations: 1, unknown: 1 })
+})
+
+it('does not report zero duration or zero input bytes when the only request lacks usable counters', () => {
+  const report = limitedCreationAccounting({ rootRunId: 'run', runs: [{
+    runId: 'run', input: {}, requests: [{ requestId: 'failed', state: 'failed',
+      timing: { provider: { fetchStartedAt: 42, terminalEventAt: 41 } } }], tools: [],
+  }] })
+  expect(report.providerActivity).toMatchObject({ timedRequests: 0, missingClockRequests: 1, complete: false,
+    observedBusyUnionMs: null, observedParentChildOverlapMs: null })
+  expect(report.inputBytes).toMatchObject({ knownSubtotal: null, complete: false })
+})

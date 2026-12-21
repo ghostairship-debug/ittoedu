@@ -6,11 +6,11 @@ import type { DocumentTableCommand } from '../../src/renderer/document/documentT
 import { changeDocumentTableFromEditorState, resolveDocumentTableEditorTarget } from '../../src/renderer/document/documentTableEditorPort'
 import { restoreDocumentTableSelection } from '../../src/renderer/document/documentTableSelectionRestore'
 import { createLayoutEditor } from '../../src/renderer/document/editorSession'
-import type { FlowTableBlock } from '../../src/shared/courseProjectTypes'
+import type { DocumentTable } from '../../src/shared/document/content'
 import { emptyDocumentResources } from '../../src/shared/document/resources'
 
 const text = (value: string) => ({ inlines: [{ type: 'text' as const, text: value }] })
-const table: FlowTableBlock = {
+const table: DocumentTable = {
   id: 't', type: 'table', columns: [{ id: 'a', header: text('甲') }, { id: 'b', header: text('乙') }],
   rows: [{ id: 'r1', cells: { a: text('一'), b: text('原有内容') } }, { id: 'r2', cells: { a: text('二'), b: text('😀ABC') } }],
 }
@@ -41,7 +41,7 @@ it('keeps the caret and backward text selection in the same cell when rows or co
   expect.soft(caret.apply(caret.tr.insertText('!')).selection.$from.parent.textContent).toBe('😀A!BC')
   const range = apply(TextSelection.create(doc, start + 4, start + 2), 'insert-column-left')
   expect.soft([range.selection.$anchor.parentOffset, range.selection.$head.parentOffset]).toEqual([4, 2])
-  const edited = fromEditorDocument(range.apply(range.tr.insertText('!')).doc).blocks[0] as FlowTableBlock
+  const edited = fromEditorDocument(range.apply(range.tr.insertText('!')).doc).blocks[0] as DocumentTable
   expect(edited.rows[1]!.cells.b).toEqual(text('😀!C'))
 })
 
@@ -54,7 +54,7 @@ it('does not transfer text selection to another row on deletion', () => {
 
 it.each([[header, body], [body, header]])('keeps the selected column from %i to %i across header and body', (anchor, head) => {
   const result = apply(CellSelection.create(doc, anchor, head), 'insert-column-left')
-  const edited = fromEditorDocument(result.doc).blocks[0] as FlowTableBlock
+  const edited = fromEditorDocument(result.doc).blocks[0] as DocumentTable
   expect(edited.columns.map(column => column.id)).toEqual(['a', 'col-new', 'b'])
   expect(result.selection).toBeInstanceOf(CellSelection)
   expect(resolveDocumentTableEditorTarget(result)?.anchor?.kind).toBe(anchor === header ? 'header' : 'cell')

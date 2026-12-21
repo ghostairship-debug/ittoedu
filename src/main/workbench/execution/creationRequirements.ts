@@ -1,5 +1,5 @@
-import { componentDefinitionBuiltinKey, componentSurface, isComponentVisibleAtSurface, resolveComponentPresentation,
-  type CourseProjectV10 } from '../../../shared/contracts/component-platform/project'
+import { parse, type DefaultTreeAdapterTypes } from 'parse5'
+import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
 import type { CreationCandidateScope, CreationNecessaryEvidence, CreationRequirements } from '../../../shared/workbench/creationWorkflow'
 import type { ObservationResult } from '../../../shared/workbench/toolPorts'
 import type { ViewObservationSnapshot } from '../../../shared/workbench/viewObservation'
@@ -9,25 +9,20 @@ const pathKey = (path: string) => path.replace(/\\/g, '/').replace(/^\.\//u, '')
 export const conditionsForScope = (requirements: CreationRequirements, path: string) =>
   (requirements.conditions ?? []).filter(condition => !condition.paths || condition.paths.some(value => pathKey(value) === pathKey(path)))
 
-function hasEditableNativeText(project: CourseProjectV10, locationId: string, required: string): boolean {
-  const surface = componentSurface(project, locationId)
-  const roots = [...(surface?.childIds ?? []), ...project.global.underlay, ...project.global.overlay]
-  return [null, ...(surface?.presentation?.states ?? []).map(state => state.id)].some(stateId => {
-    const effective = resolveComponentPresentation(project, locationId, stateId)
-    const seen = new Set<string>()
-    const visit = (ids: readonly string[]): boolean => ids.some(id => {
-      const instance = effective.instances[id]
-      if (!instance || seen.has(id) || instance.locked || instance.visible === false || instance.playbackInitialVisibility === 'hidden'
-        || !isComponentVisibleAtSurface(instance, locationId)) return false
-      seen.add(id)
-      if (componentDefinitionBuiltinKey(effective.definitions[instance.definitionId]) === 'guoling.text') {
-        const data = instance.data as { content?: { inlines?: Array<{ type?: string; text?: string }> } }
-        const text = (data.content?.inlines ?? []).map(inline => inline.type === 'text' ? inline.text ?? '' : '').join('')
-        if (normalized(text).includes(required)) return true
-      }
-      return visit(instance.childIds ?? [])
-    })
-    return visit(roots)
+function hasEditableNativeText(snapshot: ViewObservationSnapshot, locationId: string, required: string): boolean {
+  const { files, deck, canvas } = modelToProjectData(snapshot.model)
+  const page = deck.pages.find(p => p.id === locationId)
+  if (!page) return false
+  const text = (node: DefaultTreeAdapterTypes.Node): string => {
+    if ('value' in node) return node.value
+    if (!('childNodes' in node)) return ''
+    if ('tagName' in node && (['head', 'style', 'script', 'template', 'noscript'].includes(node.tagName)
+      || node.attrs.some(a => a.name === 'hidden' || a.name === 'aria-hidden' && a.value === 'true'))) return ''
+    return node.childNodes.map(text).join('')
+  }
+  return [page.path, ...canvas.blocks.filter(b => b.pageId === locationId).map(b => b.path)].some(name => {
+    const source = files[name]
+    return typeof source === 'string' && /\.html?$/i.test(name) && normalized(text(parse(source))).includes(required)
   })
 }
 
@@ -39,13 +34,13 @@ export function evaluateNecessaryConditions(requirements: CreationRequirements, 
   for (const scope of scopes) for (const condition of conditionsForScope(requirements, scope.path)) {
     let verdict: 'pass' | 'blocking' | 'unverified' = 'unverified', evidence = '缺少原范围的实际观察证据'
     const snapshot = snapshots.get(scope.path), observation = observations.get(scope.path)
-    const container = (scope.target as { container?: { kind?: string; surfaceId?: string } }).container
-    const locationId = container?.kind === 'surface' ? container.surfaceId : undefined
+    const container = (scope.target as { container?: { kind?: string; pageId?: string } }).container
+    const locationId = container?.kind === 'page' ? container.pageId : undefined
     const sameSnapshot = snapshot?.documentId === scope.documentId && snapshot.epoch === scope.epoch && snapshot.revision === scope.revision
     const sameObservation = observation?.source === 'isolated-published' && observation.identity.documentId === scope.documentId
       && observation.identity.epoch === scope.epoch && observation.identity.revision === scope.revision && observation.identity.locationId === locationId
     if (condition.kind === 'native-text' && sameSnapshot && locationId) {
-      verdict = hasEditableNativeText(snapshot.model.project, locationId, normalized(condition.text)) ? 'pass' : 'blocking'
+      verdict = hasEditableNativeText(snapshot, locationId, normalized(condition.text)) ? 'pass' : 'blocking'
       evidence = verdict === 'pass' ? '正式页面或命名状态存在所需的可编辑原生文字' : `正式范围缺少所需可编辑原生文字：${condition.text}`
     } else if (condition.kind === 'visible-text' && sameObservation && observation.renderedContent?.source === 'rendered-dom') {
       const required = normalized(condition.text)

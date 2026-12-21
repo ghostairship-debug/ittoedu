@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { createServer } from 'node:http'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { GENERATION_RETRY_DELAYS_MS, MAX_GENERATION_ATTEMPTS } from '../../src/main/workbench/execution/modelGenerationRetry'
 import { closeSelectionApp, launchSelectionApp, openSelectionFile, readSelectionDocument, selectVisibleText, selectionFixtures, setupSelectionUI } from './helpers/g20SelectionHarness'
 
 // M12-T02 through the real window: real Service/Engine/Gateway, a local HTTP model
@@ -42,7 +43,8 @@ async function expectNoServiceNotice(page: Page) {
 }
 
 test('M12-T02 login, quota and network failures keep the input and continue exactly once after recovery', async ({}, info) => {
-  test.setTimeout(300_000)
+  const retryWindow = GENERATION_RETRY_DELAYS_MS.reduce((sum, delay) => sum + delay, 0)
+  test.setTimeout(200_000 + retryWindow * 2)
   const fixture = selectionFixtures(), server = await recoveryServer()
   const app = await launchSelectionApp(fixture.directory)
   const page = await app.firstWindow(), errors: string[] = []
@@ -54,15 +56,17 @@ test('M12-T02 login, quota and network failures keep the input and continue exac
     { fault: 'quota' as const, reason: '模型服务拒绝本次额度或付款（HTTP 402）', text: '再给一个课堂提问', selection: false, attachment: false },
     { fault: 'quota429' as const, reason: '模型服务拒绝本次额度或付款（HTTP 429）', text: '准备下一段导入', selection: false, attachment: false },
     { fault: 'rate429' as const, reason: '模型服务暂时限制请求（HTTP 429）', text: '概括本页要点', selection: false, attachment: false },
-    { fault: 'disconnect' as const, reason: '模型连接中断，本次请求结果尚未确认；不会自动重发。', text: '总结这段的教学目的', selection: false, attachment: false },
+    { fault: 'disconnect' as const, reason: '模型连接中断，生成重试未能恢复。', text: '总结这段的教学目的', selection: false, attachment: false },
   ]
   const evidence: Record<string, unknown>[] = []
   try {
     await setupSelectionUI(app, page, server.endpoint, fixture.workspace)
     const document = await openSelectionFile(page, fixture.workspace, 'selection.md')
     const assistant = page.getByRole('region', { name: '创作助手', exact: true })
-    const composer = page.getByLabel('给创作助手发消息', { exact: true })
-    const chips = page.locator('.attachment-composer').getByRole('button', { name: '预览发送内容', exact: true })
+    const composer = page.getByLabel('给果铃AI发消息', { exact: true })
+    const references = assistant.getByRole('button', { name: /^查看引用与附件/ })
+    const panel = page.getByRole('dialog', { name: '引用与附件' })
+    const chips = assistant.getByRole('button', { name: /^查看引用与附件 · 教师参考材料.txt/ })
     const continueButton = assistant.getByRole('button', { name: '连接恢复后继续此任务', exact: true })
     const identity = async () => page.evaluate(async root => {
       const opened = await window.desktopAPI.execution!.workspace(root)
@@ -75,12 +79,15 @@ test('M12-T02 login, quota and network failures keep the input and continue exac
       if (round.selection) {
         await selectVisibleText(page, body(page), '先预测😀')
         await assistant.getByRole('button', { name: '添加', exact: true }).click()
-        await assistant.getByRole('menuitem', { name: '引用当前选区', exact: true }).click()
-        await expect(assistant.getByLabel('本条消息的引用', { exact: true })).toContainText('选区 1 处')
+        await page.getByRole('menuitem', { name: '引用当前选区', exact: true }).click()
+        await references.click()
+        await expect(panel.getByLabel('本条消息的引用', { exact: true })).toContainText('所选文字')
+        await panel.getByRole('button', { name: '关闭引用与附件' }).click()
       }
       if (round.attachment) {
         await app.evaluate(({ dialog }, filename) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filename] }) }, attachmentPath)
-        await page.locator('.attachment-composer').getByRole('button', { name: '添加', exact: true }).click(); await page.locator('.attachment-composer').getByRole('menuitem', { name: '添加附件（图片或文档）', exact: true }).click()
+        await assistant.getByRole('button', { name: '添加', exact: true }).click()
+        await page.getByRole('menuitem', { name: '添加附件（图片或文档）', exact: true }).click()
         await expect(chips).toHaveCount(1)
       }
       await composer.fill(round.text)
@@ -89,23 +96,26 @@ test('M12-T02 login, quota and network failures keep the input and continue exac
       await expectNoServiceNotice(page)
 
       // Exact reason, and the teacher's input (text and attachment) is back in the composer.
-      await expect(assistant.getByRole('alert').filter({ hasText: round.reason })).toBeVisible()
+      // Only transient generation faults run the bounded retry schedule. No
+      // completed tool or separate submission may be replayed in those attempts.
+      const transient = round.fault === 'rate429' || round.fault === 'disconnect'
+      const attempts = transient ? MAX_GENERATION_ATTEMPTS : 1
+      const failedEnd = before + attempts
+      await expect(assistant.getByRole('alert').filter({ hasText: round.reason })).toBeVisible({
+        timeout: (transient ? retryWindow : 0) + 30_000,
+      })
       await expect(composer).toHaveValue(round.text)
       await expect(chips).toHaveCount(round.attachment ? 1 : 0)
-      // No automatic resend while the connection is still broken.
-      await page.waitForTimeout(2_000)
-      expect(server.requests.length).toBe(before + 1)
-      expect(server.requests[before].fault).toBe(round.fault)
+      expect(server.requests.slice(before).map(item => item.fault)).toEqual(Array(attempts).fill(round.fault))
 
       server.recover()
       await expect(continueButton).toBeEnabled()
       await continueButton.click()
       await expectNoServiceNotice(page)
-      await expect(assistant.getByText(`连接已恢复 ${before + 2}`, { exact: true })).toBeVisible()
-      await page.waitForTimeout(1_000)
-      expect(server.requests.length).toBe(before + 2)
-      expect(server.requests[before + 1].text).toContain(JSON.stringify(round.text).slice(1, -1))
-      if (round.attachment) expect(server.requests[before + 1].text).toContain('先观察现象，再解释原因')
+      await expect(assistant.getByText(`连接已恢复 ${failedEnd + 1}`, { exact: true })).toBeVisible()
+      expect(server.requests.length).toBe(failedEnd + 1)
+      expect(server.requests[failedEnd].text).toContain(JSON.stringify(round.text).slice(1, -1))
+      if (round.attachment) expect(server.requests[failedEnd].text).toContain('先观察现象，再解释原因')
       await expect(composer).toHaveValue('')
       await expect(chips).toHaveCount(0)
       await expect(assistant.getByRole('article', { name: '用户消息' }).filter({ hasText: round.text })).toHaveCount(1)
@@ -116,8 +126,10 @@ test('M12-T02 login, quota and network failures keep the input and continue exac
       expect(own).toHaveLength(2)
       const [failed, continued] = [...own].sort((a, b) => a.createdAt - b.createdAt)
       expect(continued.retryOfRunId).toBe(failed.runId)
-      const runs = await page.evaluate(ids => Promise.all(ids.map(id => window.desktopAPI.execution!.run(id))), [failed.runId!, continued.runId!])
-      expect(runs.map(run => run?.status)).toEqual(['failed', 'completed'])
+      const readRuns = () => page.evaluate(ids => Promise.all(ids.map(id => window.desktopAPI.execution!.run(id))), [failed.runId!, continued.runId!])
+      await expect.poll(async () => (await readRuns()).map(run => run?.status)).toEqual(['failed', 'completed'])
+      const runs = await readRuns()
+      expect(runs.map(run => run?.requests.length)).toEqual([attempts, 1])
       if (round.selection) expect(continued.documents[0]?.selection?.map(item => item.kind)).toEqual(['markdown-range'])
       if (round.attachment) expect(continued.attachments).toEqual(failed.attachments)
       evidence.push({ fault: round.fault, reason: round.reason, requestsBefore: before, requestsAfter: server.requests.length,

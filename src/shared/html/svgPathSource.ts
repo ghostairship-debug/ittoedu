@@ -1,4 +1,4 @@
-import type { ComponentAuthorSpot } from '../contracts/component-platform/runtime'
+import type { HtmlAuthorHit } from './preview/contracts'
 import { createHtmlSourceLocator } from './htmlSourceLocator'
 import { indexHtmlElements, scanHtmlSource, type HtmlSourceToken, type HtmlSpan } from './htmlSourceScanner'
 
@@ -11,7 +11,7 @@ function replace(source: string, edits: [HtmlSpan, string][]) {
 }
 
 /** The live hit supplies the coordinates, never the source address on its own. */
-export function svgPathSource(html: string, spot: ComponentAuthorSpot) {
+export function svgPathSource(html: string, spot: HtmlAuthorHit) {
   const { authorKey, binding, scope } = spot, observed = spot.geometry?.svgPath
   if (!observed || !binding || !authorKey || spot.kind !== 'image' || spot.bindingStatus !== 'bound'
     || scope?.['document:path'] || scope?.['html:frame']) return

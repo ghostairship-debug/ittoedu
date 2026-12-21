@@ -1,15 +1,7 @@
-import type { OfficeCalculation, OfficeContentInspection, OfficeDiagnostic } from '../../../shared/workbench/officeFiles'
+import type { OfficeContentInspection } from '../../../shared/workbench/officeFiles'
+import type { XlsxTrial, XlsxTrialResult } from '../../../shared/workbench/glxOffice'
 import { cellName, position } from '../../../shared/workbench/xlsxCoordinates'
 import { applyOfficeContentOffThread, inspectOfficeContentOffThread } from './officeContentWorker'
-
-type Scalar = string | number | boolean
-export interface XlsxTrial { sheet: string; inputs: Record<string, Scalar>; read: string[] }
-export interface XlsxTrialResult extends Pick<OfficeCalculation, 'engine' | 'status'> {
-  sheet: string
-  inputs: Array<{ cell: string; before: Scalar | null; after: Scalar; beforeFormula?: string }>
-  read: Array<{ cell: string; before: Scalar | null; after: Scalar | null; formula?: string; error?: boolean }>
-  diagnostics: OfficeDiagnostic[]
-}
 
 function address(input: string) {
   const point = position(input)

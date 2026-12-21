@@ -5,8 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { unzipSync } from 'fflate'
 import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { complexPptxFixture } from '../helpers/officeComplexFixture20261103'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { createCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
+import { createBlankGlxBytes } from '../../src/core/drivers/GlxV2Driver'
 import { chooseM20Workspace, m20Row, closeM20, m20Evidence } from './helpers/g20M20Harness'
 import { BACKGROUND_E2E_ENV } from '../../src/main/windowVisibility'
 const terminal = new Set(['completed','partial','failed','stopped','interrupted'])
@@ -85,8 +84,7 @@ test('real model and human alternate on PPT while discovering other open Office 
  const native=resolve('output/office-coedit-20261103/native/powerpoint-authored.pptx')
  writeFileSync(presentation,existsSync(native)?readFileSync(native):await complexPptxFixture())
  writeFileSync(book,(await applyOfficeContent(undefined,{format:'xlsx',operation:'create',sheets:[{name:'预算',rows:[['项目','数值'],['A',10],['合计',{formula:'SUM(B2:B2)'}]]}]})).bytes)
- const nativeProject=createBlankCourseProjectV10('教学')
- writeFileSync(join(workspace,'教学.glx'),createCourseProjectV10Archive({project:nativeProject,resources:{assets:{},components:{}}}))
+ writeFileSync(join(workspace, '教学.glx'), await createBlankGlxBytes('教学'))
  const initialParts=unzipSync(readFileSync(presentation)),original=ppt(presentation)
  const titleEditProbes:Array<Record<string,unknown>>=[]
  const facts:Record<string,unknown>={status:'running',phase:'launch',directory,provider:'teamorouter',model:'deepseek-flash',nativeSource:existsSync(native),rounds:[],titleEditProbes}
@@ -95,7 +93,8 @@ test('real model and human alternate on PPT while discovering other open Office 
  const executablePath=process.env.COURSEWARE_E2E_PACKAGED_EXECUTABLE?.trim()
  if(executablePath&&!existsSync(executablePath))throw new Error('Requested packaged executable is absent')
  delete childEnv.ELECTRON_RUN_AS_NODE
- const launch=()=>electron.launch({cwd:executablePath?directory:resolve('.'),args:[...(executablePath?[]:['.']), '--user-data-dir='+fixture.profile],
+ const runtimeRoot=resolve(process.env.GUOLING_E2E_RUNTIME_ROOT??'.')
+ const launch=()=>electron.launch({cwd:executablePath?directory:runtimeRoot,args:[...(executablePath?[]:[runtimeRoot]), '--user-data-dir='+fixture.profile],
   env:{...childEnv,VITE_DEV_SERVER_URL:'',[BACKGROUND_E2E_ENV]:executablePath?'0':'1',...(executablePath?{COURSEWARE_COMPONENTS_DIR:join(directory,'missing-packaged-components')}: {})},
   ...(executablePath?{executablePath:resolve(executablePath),timeout:45000}:{})})
  let app=await launch()
@@ -107,12 +106,14 @@ test('real model and human alternate on PPT while discovering other open Office 
   const runtime=await app.evaluate(({app})=>({packaged:app.isPackaged,appPath:app.getAppPath(),execPath:process.execPath,cwd:process.cwd(),userData:app.getPath('userData'),configuredComponentDirectory:process.env.COURSEWARE_COMPONENTS_DIR??''}))
   facts.runtime=runtime
   expect(canonicalPath(runtime.userData)).toBe(canonicalPath(fixture.profile))
-  expect(canonicalPath(runtime.cwd)).toBe(canonicalPath(executablePath?directory:resolve('.')))
+  expect(canonicalPath(runtime.cwd)).toBe(canonicalPath(executablePath?directory:runtimeRoot))
   if(executablePath){expect(runtime.packaged).toBe(true);expect(canonicalPath(runtime.execPath)).toBe(canonicalPath(executablePath));expect(canonicalPath(runtime.appPath)).toBe(canonicalPath(join(dirname(resolve(executablePath)),'resources','app.asar')))}
   facts.phase='first-connection-ui'
   const initialSettings=await page.evaluate(()=>window.desktopAPI.executionSettings!.read())
   expect(initialSettings.connections).toHaveLength(0)
   expect(initialSettings.profile.roles.conversation).toBeNull()
+  const config=page.getByRole('button',{name:'配置',exact:true})
+  if(await config.isVisible()) await config.click()
   await page.getByRole('button',{name:'切换模型',exact:true}).click()
   await page.getByRole('button',{name:'管理模型与连接…',exact:true}).click()
   await page.getByText('连接详情',{exact:true}).click()
@@ -136,8 +137,9 @@ test('real model and human alternate on PPT while discovering other open Office 
   facts.firstConnection={cleanProfile:true,uiConfigured:true,existingAuthorizedApiKey:true,newOAuthLogin:false,catalogModelPresent:true,modelCount}
   await chooseM20Workspace(app,page,workspace)
   const assistant=page.getByRole('region',{name:'创作助手',exact:true})
-  await assistant.getByRole('button',{name:/^权限：/}).click()
-  await assistant.getByRole('menuitemradio',{name:/^完全访问（工作空间）/}).click()
+  if(await config.isVisible()) await config.click()
+  await page.getByRole('button',{name:/^权限：/}).click()
+  await page.getByRole('menuitemradio',{name:/^完全访问（工作空间）/}).click()
   const scope=await page.evaluate(async folder=>{
    const space=await window.desktopAPI.execution!.workspace(folder),conversation=space.conversations[0]
    if(!conversation)throw new Error('visible workspace conversation missing')
@@ -169,17 +171,23 @@ test('real model and human alternate on PPT while discovering other open Office 
   const humanParts=unzipSync(readFileSync(presentation))
   for(const [name,bytes]of Object.entries(initialParts))if(/\/(charts|embeddings)\//.test(name))expect(humanParts[name],name).toEqual(bytes)
   expect(ppt(presentation).slides[0].animations).toEqual(original.slides[0].animations)
-  const refs=assistant.getByLabel('本条消息的文件引用',{exact:true})
+  const refs = assistant.getByRole('button', { name: /^查看引用与附件/ })
+  const panel = page.getByRole('dialog', { name: '引用与附件' })
+  const fileRefs = panel.getByLabel('本条消息的文件引用', { exact: true })
   await expect(refs).toContainText('项目汇报')
   await expect(refs).toContainText('第 1 页')
   await assistant.getByRole('button',{name:'添加',exact:true}).click()
-  await assistant.getByRole('menuitem',{name:'引用当前页',exact:true}).click()
-  await expect(refs.getByRole('button',{name:'取消固定 项目汇报.pptx',exact:true})).toBeVisible()
+  await page.getByRole('menuitem',{name:'引用当前页',exact:true}).click()
+  await refs.click()
+  await expect(fileRefs.getByRole('button',{name:'取消固定 项目汇报.pptx',exact:true})).toBeVisible()
+  await panel.getByRole('button', { name: '关闭引用与附件' }).click()
   await page.locator('.workspace-document-tabs').getByRole('tab',{name:/预算.xlsx/}).click()
   await expect(refs).toContainText('项目汇报')
   await expect(refs).not.toContainText('预算.xlsx')
   await page.locator('.workspace-document-tabs').getByRole('tab',{name:/项目汇报.pptx/}).click()
-  await refs.getByRole('button',{name:'取消固定 项目汇报.pptx',exact:true}).click()
+  await refs.click()
+  await fileRefs.getByRole('button',{name:'取消固定 项目汇报.pptx',exact:true}).click()
+  await panel.getByRole('button', { name: '关闭引用与附件' }).click()
   const before=(await page.evaluate(s=>window.desktopAPI.execution!.submissions(s),scope)).length
   facts.phase='actual-model'
   await assistant.getByRole('textbox',{name:'给果铃AI发消息',exact:true}).fill('请直接修改已打开的文件并保存：当前演示文稿第1页标题改为“AI接续标题”，把该页Revenue图表第二个数值改为97，把标题已有的淡入动画时长改为1.25秒；把“会议记录.docx”第一段改为“AI整理会议记录”，保持第二段；把“预算.xlsx”预算工作表B2改为25，保持合计公式。保留教学.glx以及所有未指定内容。通过office.inspect定位再office.edit定点修改，全部保存成功后简短结束。')
@@ -250,7 +258,9 @@ test('real model and human alternate on PPT while discovering other open Office 
   await expect(excelEditor.getByRole('textbox',{name:'预算!B3',exact:true})).toHaveValue('50')
   await page.locator('.workspace-document-tabs').getByRole('tab',{name:/项目汇报.pptx/}).click()
   facts.phase='automatic-reference-next-input'
-  await refs.getByRole('button',{name:'移除文件引用 项目汇报.pptx',exact:true}).click()
+  await refs.click()
+  await fileRefs.getByRole('button',{name:'移除文件引用 项目汇报.pptx',exact:true}).click()
+  await panel.getByRole('button', { name: '关闭引用与附件' }).click()
   await expect(refs).toHaveCount(0)
   const acceptedBefore=(await page.evaluate(s=>window.desktopAPI.execution!.submissions(s),scope)).length
   await assistant.getByRole('textbox',{name:'给果铃AI发消息',exact:true}).fill('简要列出刚才完成的修改，不再修改任何文件。')

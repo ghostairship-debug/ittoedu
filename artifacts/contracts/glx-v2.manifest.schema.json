@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 2
+    },
+    "projectId": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "title": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "entry": {
+      "$ref": "#/$defs/__schema1"
+    },
+    "encryption": {
+      "type": "string",
+      "enum": [
+        "device",
+        "password"
+      ]
+    },
+    "exportPolicy": {
+      "default": "safe",
+      "type": "string",
+      "enum": [
+        "safe",
+        "enhanced"
+      ]
+    },
+    "media": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/__schema1"
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "projectId",
+    "title",
+    "entry"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "type": "string",
+      "minLength": 1
+    },
+    "__schema1": {
+      "type": "string"
+    }
+  }
+}

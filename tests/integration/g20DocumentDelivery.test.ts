@@ -36,7 +36,7 @@ async function fixture() {
       withFileLease: (id, work) => host.registry.get(id).withFileLease(lease => work(() => lease.read())) },
     operations: new DocumentDeliveryOperationStore(path.join(root, 'operations')),
     authorize, resolveSaveDestination: async () => target, resolveExportDestination: async () => null,
-    build: { build: async () => { throw new Error('not used') } }, writer,
+    writer,
   })
   return { root, host, document, target, authorize, saveWithFact, service }
 }

@@ -1,192 +1,99 @@
 // @vitest-environment node
-import { testContainerInstance } from '../helpers/glxWorkFixture'
-import { expect, it } from 'vitest'
-import { readFile, mkdir, writeFile } from 'node:fs/promises'
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
-import { componentPropertiesEdits } from '../../src/renderer/ui/properties/componentProperties'
-import { authorSpotEdits, authorSpotStyleEdits } from '../../src/core/components/authoring/componentAuthorEdits'
-import { authorSpotFormatView, authorSpotStylePatch } from '../../src/renderer/componentPlatform/surfaces/slide/authorSpotFormatting'
-import { applyComponentOperation, captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { WEB_DEFINITION } from '../../src/components/web/data'
-import { formatTextComponentRange, textComponentDataSchema } from '../../src/components/text/data'
-import type { ComponentAuthorSpot, CourseProjectV10 } from '../../src/shared/contracts/component-platform'
+import { expect, it } from 'vitest'
+import { launchTestChromium } from '../helpers/launchTestChromium'
+import { programSession } from '../helpers/glxProgramSession'
+import type { createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
+import { authorSpotIsSvgText } from '../../src/shared/html/inlineGraphic'
+import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { domTextFormatView, domTextStylePatch } from '../../src/renderer/editing/quickbar/domTextFormatting'
 
-it('paints the chosen native color and locally formatted HTML text after canonical edits and archive reload', async () => {
-  const frozen = JSON.parse(await readFile('tests/fixtures/textLayoutPrecision20261017.json', 'utf8')) as { project: CourseProjectV10; exampleId: string }
-  const project = frozen.project, instance = project.instances[frozen.exampleId]!, original = structuredClone(instance)
-  const color = '#d2266b', edits = componentPropertiesEdits(instance, project.definitions[instance.definitionId], { style: { color, bold: true, fontFamily: 'SimSun' } })
-  const changed = applyComponentOperation(project, captureComponentOperation(project, edits))
-  const driver = new CourseV10Driver(), saved = driver.load(driver.serialize({ kind: 'course-v10', project: changed, resources: { assets: {}, components: {} } }))
-  if (saved.kind !== 'course-v10') throw new Error('Expected course')
-  const next = saved.project.instances[instance.id]!
-  const range = { ...original, data: JSON.parse(JSON.stringify(formatTextComponentRange(textComponentDataSchema.parse(original.data), 0, 1, { color: '#0070cd' }))) }
-  expect(next.frame).toEqual(original.frame)
-  expect(saved.project.instances[frozen.exampleId]!.data).not.toEqual(original.data)
-  const special = structuredClone(original)
-  special.style = { ...special.style, '-webkit-text-fill-color': '#00ff00', color: '#123e40' }
-  const bundle = await build({ stdin: { contents: `export {renderTextComponent} from './src/components/text/render';
-    export {textComponentDataSchema} from './src/components/text/data';
-    export {applyComponentPaintStyle} from './src/player/components/componentPlacementStyle';
-    export {createDomAuthoring} from './src/components/web/authoringDom';`, resolveDir: process.cwd(), loader: 'ts' },
-    bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'FormatProbe', target: 'es2022' })
-  const browser = await chromium.launch({ headless: true })
-  const output = 'output/editability-background-snapshot-repair-20261017/format'
-  await mkdir(output, { recursive: true })
+it('paints only the chosen HTML and SVG text runs after GLX save and reopen', async () => {
+  const html = '<!doctype html><html><head><meta charset="utf-8"></head><body>'
+    + '<p id="p" style="color:#172331;-webkit-text-fill-color:#172331">First <em>neighbor</em> Last</p>'
+    + '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 220">'
+    + '<path id="arrow" d="M20 90L440 90" stroke="#172331"/>'
+    + '<text id="roof" x="20" y="40" fill="#276e57">屋顶/走道</text>'
+    + '<text x="200" y="140" fill="#276e57">未硬化土壤</text>'
+    + '<text x="310" y="190" fill="#276e57">可能地表流动</text></svg></body></html>'
+  const h = await programSession({ 'index.html': html })
+  const script = await build({ entryPoints: ['src/shared/html/preview/authoringDom.ts'],
+    bundle: true, write: false, format: 'iife', globalName: 'FormatProbe' })
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage()
-    await page.setContent('<!doctype html><div id="native"></div><div id="html"></div>')
-    await page.addScriptTag({ content: bundle.outputFiles[0]!.text })
-    const native = await page.evaluate((value: unknown) => {
-      const { original, next, range, special, definition } = value as { original: typeof instance; next: typeof instance; range: typeof instance; special: typeof instance; definition: unknown }
-      const api = (window as any).FormatProbe, host = document.querySelector<HTMLElement>('#native')!
-      const paint = (instance: typeof original) => {
-        api.applyComponentPaintStyle(host, instance, definition)
-        host.replaceChildren(api.renderTextComponent(document, api.textComponentDataSchema.parse(instance.data)))
-        const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT), values = []
-        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-          const style = getComputedStyle(node.parentElement!)
-          values.push({ text: node.textContent, color: style.color, fill: style.webkitTextFillColor, family: style.fontFamily, weight: style.fontWeight })
-        }
-        return values
-      }
-      return { before: paint(original), after: paint(next), localRange: paint(range), special: paint(special) }
-    }, { original, next, range, special, definition: project.definitions[instance.definitionId] } as unknown)
-    expect(native.before.some(value => value.fill !== 'rgb(210, 38, 107)')).toBe(true)
-    expect(native.after.length).toBeGreaterThan(0)
-    for (const value of native.after) {
-      expect(value.color).toBe('rgb(210, 38, 107)')
-      expect(value.fill).toBe('rgb(210, 38, 107)')
-      expect(value.family).toBe('SimSun')
-      expect(value.weight).toBe('700')
+    await page.setContent(html)
+    await page.addScriptTag({ content: script.outputFiles[0]!.text })
+    const fields = await page.evaluate(() => {
+      const api = (window as unknown as { FormatProbe: { createDomAuthoring: typeof createDomAuthoring } }).FormatProbe
+      const authoring = api.createDomAuthoring(document.body, { records: () => ({}) })
+      try {
+        return authoring.scan().map(({ authorKey, record, initialValue, textStyle, bindingStatus, geometry }) =>
+          ({ authorKey, record, initialValue, textStyle, bindingStatus, editableStyle: Boolean(geometry) }))
+      } finally { authoring.dispose() }
+    })
+    function format(value: string, text: string, svg: boolean) {
+      const field = fields.find(row => row.initialValue === value)!
+      expect(field).toMatchObject({ bindingStatus: 'bound', editableStyle: true })
+      const { record, textStyle = {} } = field
+      expect(authorSpotIsSvgText({ binding: record.binding })).toBe(svg)
+      const view = domTextFormatView(value, textStyle, svg)
+      expect(view.style.color).toBe(svg ? 'rgb(39, 110, 87)' : 'rgb(23, 35, 49)')
+      const style = domTextStylePatch(textStyle, svg, view, { style: { color: '#d2266b', fontFamily: 'SimSun',
+        bold: true, ...(svg ? { fontSize: 28, italic: true } : { align: 'center', lineSpacing: 4 }) } })
+      return { [field.authorKey]: { ...record, overrides: { text, style } } }
     }
-    expect(native.localRange.map(value => ({ text: value.text, color: value.color, fill: value.fill }))).toEqual([
-      { text: 'P', color: 'rgb(0, 112, 205)', fill: 'rgb(0, 112, 205)' },
-      { text: ' = 30 毫米　f = 0.6（60%）　I = 20 毫米', color: 'rgb(18, 62, 64)', fill: 'rgb(18, 62, 64)' },
-    ])
-    expect(native.special.every(value => value.fill === 'rgb(0, 255, 0)')).toBe(true)
-    const actual = JSON.parse(await readFile('tests/fixtures/textFormatAncestorFill20261017.json', 'utf8')) as { headerId: string; parentId: string; project: CourseProjectV10 }
-    const actualRanges = formatTextComponentRange(textComponentDataSchema.parse(actual.project.instances[actual.headerId]!.data), 0, 2, { color: '#d2266b' })
-    const ancestors = await page.evaluate((value: unknown) => {
-      const { fixture, rangeData } = value as { fixture: typeof actual; rangeData: typeof actualRanges }
-      const api = (window as any).FormatProbe, project = fixture.project, host = document.querySelector<HTMLElement>('#native')!
-      host.removeAttribute('style')
-      const paint = (nested: boolean, range: boolean) => {
-        host.replaceChildren()
-        const parent = project.instances[fixture.parentId]!, header = project.instances[fixture.headerId]!
-        const group = document.createElement('div'); host.append(group)
-        api.applyComponentPaintStyle(group, parent, project.definitions[parent.definitionId])
-        let container = group
-        if (nested) {
-          container = document.createElement('div'); group.append(container)
-          api.applyComponentPaintStyle(container, parent, project.definitions[parent.definitionId])
-        }
-        const content = document.createElement('div'); container.append(content)
-        api.applyComponentPaintStyle(content, header, project.definitions[header.definitionId])
-        content.append(api.renderTextComponent(document, api.textComponentDataSchema.parse(range ? rangeData : header.data)))
-        const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT), result = []
-        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-          const style = getComputedStyle(node.parentElement!)
-          result.push({ text: node.textContent, color: style.color, fill: style.webkitTextFillColor })
-        }
-        return result
+    const suffix = fields.find(row => row.initialValue === ' Last')!
+    const changed = patchHtmlAuthoringRecords(html, {
+      ...format('First ', 'Changed ', false),
+      [suffix.authorKey]: { ...suffix.record, overrides: { text: ' End' } },
+      ...format('屋顶/走道', '屋顶与走道', true),
+    })
+    await h.file('patch', { path: 'index.html', oldText: html, newText: changed })
+    const saved = (await h.save()).files['index.html']
+    expect(typeof saved).toBe('string')
+    expect(saved).not.toMatch(/cw-html-authoring-records|data-cw-author-key/)
+    await page.setContent(String(saved))
+    const paint = await page.evaluate(() => {
+      const paragraph = document.querySelector('p')!
+      const first = paragraph.firstChild!
+      const front = getComputedStyle(first.nodeType === Node.TEXT_NODE ? paragraph : first as Element)
+      const neighbor = getComputedStyle(paragraph.querySelector('em')!)
+      const roof = document.querySelector('#roof')!, label = getComputedStyle(roof)
+      return {
+        text: paragraph.textContent,
+        front: [front.color, front.webkitTextFillColor, front.fontWeight, front.fontFamily],
+        neighbor: [neighbor.color, neighbor.webkitTextFillColor, neighbor.fontWeight],
+        parent: [getComputedStyle(paragraph).color, getComputedStyle(paragraph).textAlign, paragraph.style.lineHeight],
+        label: [roof.namespaceURI, roof.textContent, label.fill, label.fontFamily, label.fontWeight, label.fontStyle, label.fontSize],
+        neighbors: [...document.querySelectorAll('svg text')].slice(1).map(node => [node.textContent, getComputedStyle(node).fill]),
+        path: document.querySelector('#arrow')!.getAttribute('d'),
       }
-      const full = paint(false, false), nested = paint(true, false), localRange = paint(true, true)
-      const parent = project.instances[fixture.parentId]!, definition = project.definitions[parent.definitionId]!
-      const special = document.createElement('div'), source = document.createElement('div')
-      api.applyComponentPaintStyle(special, { ...parent, style: { ...parent.style, '-webkit-text-fill-color': '#00ff00' } }, definition)
-      api.applyComponentPaintStyle(source, { ...parent, implementationOverride: { kind: 'source', source: 'export default {}' } }, definition)
-      return { full, nested, localRange, specialFill: special.style.webkitTextFillColor, sourceFill: source.style.webkitTextFillColor }
-    }, { fixture: actual, rangeData: actualRanges } as unknown)
-    const blueHeader = [{ text: '调节条件，看计算怎样改变', color: 'rgb(59, 130, 246)', fill: 'rgb(59, 130, 246)' }]
-    expect(ancestors.full).toEqual(blueHeader)
-    expect(ancestors.nested).toEqual(blueHeader)
-    expect(ancestors.localRange).toEqual([{ text: '调节', color: 'rgb(210, 38, 107)', fill: 'rgb(210, 38, 107)' },
-      { text: '条件，看计算怎样改变', color: 'rgb(59, 130, 246)', fill: 'rgb(59, 130, 246)' }])
-    expect(ancestors.specialFill).toBe('rgb(0, 255, 0)')
-    expect(ancestors.sourceFill).toBe('rgb(23, 49, 62)')
-    const html = '<p id="p" data-id="p" style="color:#172331">First <em>neighbor</em> Last</p>'
-    const observed = await page.evaluate(html => {
-      const api = (window as any).FormatProbe, root = document.querySelector<HTMLElement>('#html')!
-      root.innerHTML = html
-      const authoring = api.createDomAuthoring(root, { records: () => ({}) })
-      const values = authoring.scan(), value = values.find((value: any) => value.initialValue === 'First '), suffix = values.find((value: any) => value.initialValue === ' Last')
-      const result = { authorKey: value.authorKey, binding: value.record.binding, scope: value.record.scope, textStyle: value.textStyle, initialValue: value.initialValue,
-        suffix: { key: suffix.authorKey, record: { ...suffix.record, overrides: { text: ' End' } } } }
-      authoring.dispose()
-      return result
-    }, html)
-    const web = createBlankCourseProjectV10('mixed leaf')
-    web.definitions[WEB_DEFINITION.id] = WEB_DEFINITION
-    web.instances.web = { id: 'web', definitionId: WEB_DEFINITION.id, data: { html } }
-    web.instances.web.authoring = { records: { [observed.authorKey]: { kind: 'text', binding: observed.binding, scope: observed.scope, overrides: { text: 'Changed ' } }, [observed.suffix.key]: observed.suffix.record } }
-    testContainerInstance(web, 0).childIds = ['web']
-    const spot: ComponentAuthorSpot = { ...observed, initialValue: 'Changed ', id: 'spot', kind: 'text', instanceId: 'web', mountGeneration: 1,
-      bindingStatus: 'bound', localBounds: { width: 30, height: 20, transform: [1, 0, 0, 1, 0, 0] },
-      fieldScope: 'authoring', dataPath: ['records', observed.authorKey, 'overrides', 'text'] }
-    const local = applyComponentOperation(web, captureComponentOperation(web, authorSpotStyleEdits(web, spot, { color, 'font-weight': '700', 'font-family': 'SimSun' })))
-    const reopened = driver.load(driver.serialize({ kind: 'course-v10', project: local, resources: { assets: {}, components: {} } }))
-    if (reopened.kind !== 'course-v10') throw new Error('Expected course')
-    const localResult = await page.evaluate((value: unknown) => {
-      const instance = value as typeof next
-      const api = (window as any).FormatProbe, root = document.querySelector<HTMLElement>('#html')!
-      root.innerHTML = (instance.data as any).html
-      const authoring = api.createDomAuthoring(root, { records: () => instance.authoring!.records })
-      authoring.refresh()
-      const leaf = root.querySelector('span')!, neighbor = root.querySelector('em')!, paragraph = root.querySelector('p')!
-      const result = { text: paragraph.textContent, leaf: { color: getComputedStyle(leaf).color, weight: getComputedStyle(leaf).fontWeight,
-        family: getComputedStyle(leaf).fontFamily }, neighbor: { text: neighbor.textContent, color: getComputedStyle(neighbor).color,
-        tag: neighbor.tagName }, parentColor: getComputedStyle(paragraph).color, records: authoring.scan().map((value: any) => ({ value: value.initialValue, key: value.authorKey, status: value.bindingStatus })) }
-      authoring.dispose()
-      return result
-    }, reopened.project.instances.web as unknown)
-    expect(localResult.text).toBe('Changed neighbor End')
-    expect(localResult.leaf).toEqual({ color: 'rgb(210, 38, 107)', weight: '700', family: 'SimSun' })
-    expect(localResult.neighbor).toEqual({ text: 'neighbor', color: 'rgb(23, 35, 49)', tag: 'EM' })
-    expect(localResult.parentColor).toBe('rgb(23, 35, 49)')
-    expect(localResult.records).toContainEqual({ value: 'Changed ', key: spot.authorKey, status: 'bound' })
-    expect(localResult.records).toContainEqual({ value: ' End', key: observed.suffix.key, status: 'bound' })
-    const svgHtml = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 220"><path id="arrow" d="M20 90L440 90" stroke="#172331"/><text data-id="roof" x="20" y="40" fill="#276e57">屋顶/走道</text><text x="200" y="140" fill="#276e57">未硬化土壤</text><text x="310" y="190" fill="#276e57">可能地表流动</text></svg>'
-    const svgObservation = await page.evaluate(html => {
-      const api = (window as any).FormatProbe, root = document.querySelector<HTMLElement>('#html')!
-      root.innerHTML = html
-      const authoring = api.createDomAuthoring(root, { records: () => ({}) })
-      const value = authoring.scan().find((value: any) => value.initialValue === '屋顶/走道')
-      const result = { authorKey: value.authorKey, binding: value.record.binding, scope: value.record.scope, textStyle: value.textStyle, initialValue: value.initialValue }
-      authoring.dispose(); return result
-    }, svgHtml)
-    const svgProject = createBlankCourseProjectV10('SVG local text')
-    svgProject.definitions[WEB_DEFINITION.id] = WEB_DEFINITION
-    svgProject.instances.web = { id: 'web', definitionId: WEB_DEFINITION.id, data: { html: svgHtml } }
-    testContainerInstance(svgProject, 0).childIds = ['web']
-    const svgStart = svgHtml.indexOf('屋顶/走道'), svgSpot: ComponentAuthorSpot = { ...svgObservation, kind: 'text', id: 'svg-spot', instanceId: 'web', mountGeneration: 1,
-      bindingStatus: 'bound', localBounds: spot.localBounds, sourceRegion: { kind: 'data', path: ['html'], start: svgStart, end: svgStart + '屋顶/走道'.length, encoding: 'html-text' } }
-    const renamedSvg = applyComponentOperation(svgProject, captureComponentOperation(svgProject, authorSpotEdits(svgProject, svgSpot, '屋顶与走道', { assets: {}, components: {} })))
-    const renamedSpot = { ...svgSpot, initialValue: '屋顶与走道', binding: { ...svgSpot.binding!, baseline: '屋顶与走道' },
-      sourceRegion: { ...svgSpot.sourceRegion!, end: svgStart + '屋顶与走道'.length } }
-    const svgView = authorSpotFormatView(renamedSvg, renamedSpot)!
-    expect(svgView.style.color).toBe('rgb(39, 110, 87)')
-    expect(svgView.alignment).toBe(false); expect(svgView.highlight).toBe(false); expect(svgView.lineSpacing).toBe(false)
-    const svgEdits = authorSpotStyleEdits(renamedSvg, renamedSpot, authorSpotStylePatch(renamedSpot, svgView, { style: { color, fontFamily: 'SimSun', fontSize: 28, bold: true, italic: true } }))
-    const styledSvg = applyComponentOperation(renamedSvg, captureComponentOperation(renamedSvg, svgEdits))
-    const reopenedSvg = driver.load(driver.serialize({ kind: 'course-v10', project: styledSvg, resources: { assets: {}, components: {} } }))
-    if (reopenedSvg.kind !== 'course-v10') throw new Error('Expected course')
-    const svgResult = await page.evaluate((value: unknown) => {
-      const instance = value as typeof next, api = (window as any).FormatProbe, root = document.querySelector<HTMLElement>('#html')!
-      root.innerHTML = (instance.data as any).html
-      const authoring = api.createDomAuthoring(root, { records: () => instance.authoring!.records }); authoring.refresh()
-      const target = root.querySelector('tspan')!, style = getComputedStyle(target)
-      const result = { tag: target.localName, namespace: target.namespaceURI, text: target.textContent,
-        fill: style.fill, family: style.fontFamily, weight: style.fontWeight, italic: style.fontStyle, size: style.fontSize,
-        neighbors: [...root.querySelectorAll('text')].slice(1).map(node => ({ text: node.textContent, fill: getComputedStyle(node).fill })),
-        path: root.querySelector('#arrow')!.getAttribute('d'), statuses: authoring.scan().map((value: any) => ({ text: value.initialValue, status: value.bindingStatus })) }
-      authoring.dispose(); return result
-    }, reopenedSvg.project.instances.web as unknown)
-    expect(svgResult).toEqual({ tag: 'tspan', namespace: 'http://www.w3.org/2000/svg', text: '屋顶与走道', fill: 'rgb(210, 38, 107)', family: 'SimSun', weight: '700', italic: 'italic', size: '28px',
-      neighbors: [{ text: '未硬化土壤', fill: 'rgb(39, 110, 87)' }, { text: '可能地表流动', fill: 'rgb(39, 110, 87)' }], path: 'M20 90L440 90',
-      statuses: [{ text: '屋顶与走道', status: 'bound' }, { text: '未硬化土壤', status: 'bound' }, { text: '可能地表流动', status: 'bound' }] })
-    await writeFile(`${output}/paint-facts.json`, JSON.stringify({ native, ancestors, local: localResult, svg: svgResult }, null, 2))
+    })
+    expect(paint).toEqual({
+      text: 'Changed neighbor End',
+      front: ['rgb(210, 38, 107)', 'rgb(210, 38, 107)', '700', 'SimSun'],
+      neighbor: ['rgb(23, 35, 49)', 'rgb(23, 35, 49)', '400'],
+      parent: ['rgb(23, 35, 49)', 'center', expect.stringContaining('4px')],
+      label: ['http://www.w3.org/2000/svg', '屋顶与走道', 'rgb(210, 38, 107)', 'SimSun', '700', 'italic', '28px'],
+      neighbors: [['未硬化土壤', 'rgb(39, 110, 87)'], ['可能地表流动', 'rgb(39, 110, 87)']],
+      path: 'M20 90L440 90',
+    })
+    expect((await h.history('undo')).files['index.html']).toBe(html)
   } finally { await browser.close() }
-}, 30_000)
+})
+
+it('keeps the original entity spelling and styles a later run once, including SVG siblings', () => {
+  const html = '<html><body><p>甲<em>乙</em>丙 &amp; 丁</p><svg><text x="15">甲<tspan>乙</tspan></text></svg></body></html>'
+  const body = { tag: 'body', index: 1 }, p = { tag: 'p', index: 0 }
+  const run = (path: typeof body[], baseline: string, textIndex: number, color: string) => ({
+    kind: 'text' as const, binding: { kind: 'dom' as const, path, baseline, textIndex }, overrides: { style: { color } },
+  })
+  const next = patchHtmlAuthoringRecords(html, {
+    late: run([body, p], '丙 & 丁', 1, 'red'),
+    svg: run([body, { tag: 'svg', index: 1 }, { tag: 'text', index: 0 }], '甲', 0, 'blue'),
+  })
+  expect(next).toContain('<text x="15"><tspan style="color: blue;">甲</tspan><tspan>乙</tspan></text>')
+  const edited = patchHtmlAuthoringRecords(next, { again: run([body, p, { tag: 'span', index: 1 }], '丙 & 丁', 0, 'green') })
+  expect(edited).toContain('<p>甲<em>乙</em><span style="color: green;">丙 &amp; 丁</span></p>')
+})

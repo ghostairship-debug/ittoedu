@@ -24,7 +24,6 @@ function serviceFor(host: DocumentHostService, root: string, saveWithFact = host
     operations: new DocumentDeliveryOperationStore(path.join(root, 'operations')),
     authorize: async () => {}, resolveSaveDestination: async () => path.join(root, 'accepted.md'),
     resolveExportDestination: async () => null,
-    build: { build: async () => { throw new Error('unused export') } },
     writer: { writeNew: async () => { throw new Error('unused export') }, inspect: async () => null },
   })
 }

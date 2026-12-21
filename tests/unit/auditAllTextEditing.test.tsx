@@ -1,5 +1,3 @@
-import { setRootContainers } from '../helpers/glxWorkFixture'
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { createRef } from 'react'
@@ -16,15 +14,6 @@ import { editMarkdownSource } from '../../src/shared/document/markdownSourceEdit
 import { documentContentSchema, plainDocumentText, type DocumentBlock, type FlowTextContent } from '../../src/shared/document/content'
 import { emptyDocumentResources } from '../../src/shared/document/resources'
 import { renderDocumentMath } from '../../src/shared/document/render'
-import { createTableData, parseTableData, toNativeTableData } from '../../src/components/table/data'
-import { editTableData } from '../../src/components/table/edit'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { TEXT_DEFINITION } from '../../src/components/text/adapters'
-import { createTextComponentData } from '../../src/components/text/data'
-import { projectFlowDocument, flowDocumentEdits } from '../../src/core/components/document/flowDocumentProjection'
-import { applyComponentOperation,captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { createCourseDocumentClipboardContext,readCourseDocumentClipboardContext } from '../../src/renderer/document/documentClipboardContext'
-import { createFlowDocumentResourcePort } from '../../src/renderer/document/flowDocumentResources'
 import { fileClipboardResourcePort } from '../../src/renderer/documentFiles/fileDocumentClipboard'
 
 const text=(value:string):FlowTextContent=>({inlines:[{type:'text',text:value}]})
@@ -35,6 +24,7 @@ let editors:ReturnType<typeof sessions.createLayoutEditor>[]=[]
 beforeEach(()=>{
   Object.defineProperty(Range.prototype,'getClientRects',{configurable:true,value:()=>[new DOMRect(100,100,50,24)]})
   Object.defineProperty(Range.prototype,'getBoundingClientRect',{configurable:true,value:()=>new DOMRect(100,100,50,24)})
+  vi.spyOn(window,'scrollBy').mockImplementation(()=>{})
   vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockReturnValue(new DOMRect(100,100,600,400))
 })
 afterEach(()=>{cleanup();editors.forEach(editor=>{if(!editor.view.isDestroyed)editor.destroy()});editors=[];vi.restoreAllMocks()})
@@ -50,9 +40,8 @@ function select(value:ReturnType<typeof sessions.createLayoutEditor>,from:number
 const current=(value:ReturnType<typeof sessions.createLayoutEditor>)=>fromEditorDocument(value.view.state.doc)
 function shared(blocks:DocumentBlock[],extra:Record<string,any>={}) {
   const factory=vi.spyOn(sessions,'createLayoutEditor'),change=vi.fn(()=>true),ref=createRef<SharedDocumentEditorHandle>()
-  const props={document:documentOf(blocks),revision:'1',target:'flow' as const,onChange:change,onDraft(){},onUndo(){},onRedo(){},...extra}
+  const props={document:documentOf(blocks),revision:'1',target:'file' as const,onChange:change,onDraft(){},onUndo(){},onRedo(){},...extra}
   const ui=render(<SharedDocumentEditor {...props} ref={ref}/>),value=factory.mock.results.at(-1)!.value as ReturnType<typeof sessions.createLayoutEditor>
-  // These owner tests exercise text input after Flow's explicit entry into editing.
   act(()=>{value.setInputActive(true);value.view.focus()})
   editors.push(value);return {ui,value,change,ref,props}
 }
@@ -65,8 +54,12 @@ describe('R09 formal text positions',()=>{
     expect(value.readSelection()).toBeNull();expect(selection.mock.calls.at(-1)?.[0]).toBeNull()
   })
   it('CA267 Slash menu Escape restores the original paragraph focus and selection',async()=>{
-    const {ui,value}=shared([para('p','')]);act(()=>{select(value,1);value.view.focus()});const selected=value.view.state.selection
-    fireEvent.keyDown(value.view.dom,{key:'/'});expect(ui.getByRole('menu',{name:'插入段落'})).toBeTruthy();expect(document.activeElement).not.toBe(value.view.dom)
+    const {ui,value}=shared([{id:'p',type:'paragraph',content:{inlines:[]}}]);act(()=>{select(value,1);value.view.focus()});const selected=value.view.state.selection
+    expect(ui.getByRole('button',{name:'段落操作'})).toBeTruthy()
+    expect(selected.empty).toBe(true)
+    expect(selected.$from.parent.content.size).toBe(0)
+    fireEvent.keyDown(value.view.dom,{key:'/',code:'Slash',keyCode:191})
+    expect(ui.getByRole('menu',{name:'插入段落'})).toBeTruthy();expect(document.activeElement).not.toBe(value.view.dom)
     fireEvent.keyDown(window,{key:'Escape'});await act(async()=>{await Promise.resolve()});expect(ui.queryByRole('menu',{name:'插入段落'})).toBeNull();expect(document.activeElement).toBe(value.view.dom);expect(value.view.state.selection.eq(selected)).toBe(true)
   })
   it('CA096 edits the original formula after text is inserted before its dialog target',()=>{
@@ -100,7 +93,7 @@ describe('R25 table slots and rich cell authoring',()=>{
     expect((current(value).blocks[0] as ReturnType<typeof table>).rows[1].cells).toEqual({a:{inlines:[]},b:text('E')});expect(diagnostic).not.toHaveBeenCalled()
   })
   it('CA013 copies and pastes a real CellSelection slice through the table owner',()=>{
-    const {value,diagnostic}=editor([table()],{clipboardContext:()=>({kind:'cw-course-v10-resources'})})
+    const {value,diagnostic}=editor([table()],{clipboardContext:()=>({kind:'cw-document-resources'})})
     const cells:number[]=[];value.view.state.doc.descendants((node,pos)=>{if(node.type.name==='table_cell')cells.push(pos)})
     value.view.dispatch(value.view.state.tr.setSelection(CellSelection.create(value.view.state.doc,cells[0],cells[1])))
     const data=new Map<string,string>(),clipboardData={setData:(k:string,v:string)=>data.set(k,v),getData:(k:string)=>data.get(k)??''},event={clipboardData,preventDefault:vi.fn()} as any
@@ -121,30 +114,39 @@ describe('R25 table slots and rich cell authoring',()=>{
     value.view.dispatch(value.view.state.tr.setSelection(CellSelection.create(value.view.state.doc,cells[0],cells[1])))
     expect(key(value,'Delete')).toBe(true);expect((current(value).blocks[0] as ReturnType<typeof table>).rows[0].cells).toEqual({a:{inlines:[]},b:{inlines:[]}});expect(diagnostic).not.toHaveBeenCalled()
   })
-  it('CA143 pure headers support table style and column width without adding body rows',()=>{
-    const body=createTableData({rows:1,columns:1}),data=parseTableData({...body,rows:[],headerEnabled:true,columns:[{...body.columns[0],header:text('header')}]})
-    const styled=editTableData(data,{kind:'table-style',stylePatch:{fontSize:21}}),sized=editTableData(styled,{kind:'column-width',columnId:data.columns[0].id,width:250})
-    expect(sized.rows).toEqual([]);expect(sized.style.fontSize).toBe(21);expect(sized.columns[0].width).toBe(250)
+  it('CA143 a header-only table does not acquire body rows during an edit',()=>{
+    const header={...table(),headerEnabled:true,rows:[]}
+    const {value}=editor([header]), pos=at(value,node=>node.isText && node.text==='H1')
+    value.view.dispatch(value.view.state.tr.insertText('Header',pos,pos+2))
+    const result=current(value).blocks[0] as ReturnType<typeof table>
+    expect(result.rows).toEqual([])
+    expect(result.columns[0].header).toEqual(text('Header'))
   })
-  it('CA201 rich virtual headers write the formal column header',()=>{
-    const body=createTableData({rows:1,columns:1}),data=parseTableData({...body,columns:[{...body.columns[0],header:text('甲')}]})
-    const next=editTableData(data,{kind:'cell-text',cellId:`flow_header_${data.columns[0].id}`,text:'乙'})
-    expect(next.columns[0].header).toEqual(text('乙'));expect(next.rows).toEqual(data.rows)
+  it('CA201 editing a rich header updates the column while preserving body cells',()=>{
+    const original={...table(),headerEnabled:true}
+    const {value}=editor([original]), pos=at(value,node=>node.isText && node.text==='H2')
+    value.view.dispatch(value.view.state.tr.insertText('乙',pos,pos+2))
+    const result=current(value).blocks[0] as ReturnType<typeof table>
+    expect(result.columns[1].header).toEqual(text('乙'))
+    expect(result.rows).toEqual(original.rows)
   })
-  it('CA202 both no-change and changed cell text preserve untouched styles, math and links',()=>{
-    const body=createTableData({rows:1,columns:1}),cell=body.rows[0].cells[0],rich={inlines:[{type:'text' as const,text:'变量',style:{bold:true}},formula,{type:'text' as const,text:'链接',link:{href:'https://example.com'}}]}
-    const data=parseTableData({...body,rows:[{...body.rows[0],cells:[{id:cell.id,columnId:cell.columnId,content:rich}]}]})
-    const unchanged=editTableData(data,{kind:'cell-text',cellId:cell.id,text:plainDocumentText(rich)})
-    expect(unchanged.rows[0].cells[0].content).toEqual(rich)
-    const changed=editTableData(data,{kind:'cell-text',cellId:cell.id,text:'新变量x平方链接'})
-    expect(changed.rows[0].cells[0].content?.inlines).toEqual([{type:'text',text:'新'},{type:'text',text:'变量',style:{bold:true}},formula,{type:'text',text:'链接',link:{href:'https://example.com'}}])
-    const formulaEdit=editTableData(data,{kind:'cell-text',cellId:cell.id,text:'变量x立方链接'})
-    expect(plainDocumentText(formulaEdit.rows[0].cells[0].content!)).toBe('变量x立方链接')
-    expect(formulaEdit.rows[0].cells[0].content?.inlines).toEqual([{type:'text',text:'变量',style:{bold:true}},{type:'text',text:'x立方'},{type:'text',text:'链接',link:{href:'https://example.com'}}])
+  it('CA202 edits one table cell without flattening its styles, math or links',()=>{
+    const body=table()
+    const rich:FlowTextContent={inlines:[{type:'text',text:'变量',style:{bold:true}},formula,{type:'text',text:'链接',link:{href:'https://example.com'}}]}
+    body.rows[0].cells.a=rich
+    const {value}=editor([body]), pos=at(value,node=>node.isText && node.text==='变量')
+    const cell=()=>(current(value).blocks[0] as ReturnType<typeof table>).rows[0].cells.a
+    expect(cell()).toEqual(rich)
+    value.view.dispatch(value.view.state.tr.insertText('新变量',pos,pos+2))
+    expect(plainDocumentText(cell())).toBe('新变量x平方链接')
+    expect(cell().inlines.slice(-2)).toEqual(rich.inlines.slice(-2))
+    expect(cell().inlines[0]).toMatchObject({style:{bold:true}})
   })
-  it('CA217 a 1000 body row table can enable its synthetic header',()=>{
-    const body=createTableData({rows:1000,columns:1}),data=parseTableData({...body,headerEnabled:true,columns:[{...body.columns[0],header:text('head')}]})
-    expect(data.rows).toHaveLength(1000);expect(toNativeTableData(data).rows).toHaveLength(1001)
+  it('CA217 a thousand body rows and a synthetic header keep their slot counts',()=>{
+    const body={...table(),headerEnabled:true,rows:Array.from({length:1000},(_,i)=>({id:'row'+i,cells:{a:text('A'),b:text('B')}}))}
+    const projected=toEditorDocument({blocks:[body]})
+    expect(projected.firstChild!.firstChild!.childCount).toBe(1001)
+    expect((fromEditorDocument(projected).blocks[0] as ReturnType<typeof table>).rows).toHaveLength(1000)
   })
   it('CA313 a disabled header never creates an editable phantom row',()=>{
     const {value}=editor([table()]);expect(value.view.dom.querySelectorAll('tr')).toHaveLength(2);expect((current(value).blocks[0] as ReturnType<typeof table>).columns[0].header).toEqual(text('H1'))
@@ -167,35 +169,37 @@ describe('R27 clipboard and native copy drop',()=>{
     const rich=blocks.find(block=>block.type==='paragraph' && plainDocumentText(block.content)==='粗斜链') as Extract<DocumentBlock,{type:'paragraph'}>
     expect(rich.content.inlines).toMatchObject([{style:{bold:true}},{style:{italic:true}},{link:{href:'https://example.com'}}]);expect(blocks.find(block=>block.type==='table')).toMatchObject({rows:[{cells:expect.any(Object)},{cells:expect.any(Object)}]});expect(diagnostic).not.toHaveBeenCalled()
   })
-  it('CA305 a Flow text slice with course context pastes into a Markdown file without resource preparation',async()=>{
-    const source=editor([para('p','ABC')],{clipboardContext:()=>({kind:'cw-course-v10-resources'})}).value;select(source,2,3)
+  it('CA305 a text slice with clipboard context pastes into a Markdown file without resource preparation',async()=>{
+    const source=editor([para('p','ABC')],{clipboardContext:()=>({kind:'cw-document-resources'})}).value;select(source,2,3)
     const data=new Map<string,string>(),clipboardData={setData:(k:string,v:string)=>data.set(k,v),getData:(k:string)=>data.get(k)??''},event={clipboardData,preventDefault:vi.fn()} as any
     source.view.someProp('handleDOMEvents',events=>events.copy?.(source.view,event))
     const port=vi.fn(fileClipboardResourcePort),{value,change,diagnostic}=editor([para('file','File')],{clipboardResourcePort:port});select(value,5)
     value.view.someProp('handlePaste',fn=>fn(value.view,event,value.view.state.selection.content()));expect(await value.drain()).toBe(true)
     expect(current(value).blocks[0]).toMatchObject({content:text('FileB')});expect(change).toHaveBeenCalledTimes(1);expect(port).not.toHaveBeenCalled();expect(diagnostic).not.toHaveBeenCalled()
   })
-  it('CA370 local cut B from p into q commits through Flow without reviving the still-present p instance',async()=>{
-    let project=createBlankCourseProjectV10();const surfaceId=componentSurfaces(project)[0].id;setRootContainers(project, [...componentSurfaces(project).slice(0, 0), {...componentSurfaces(project)[0],kind:'flow',childIds:['p','q']}, ...componentSurfaces(project).slice(0 + 1)]);project.definitions[TEXT_DEFINITION.id]=TEXT_DEFINITION
-    project.instances.p={id:'p',definitionId:TEXT_DEFINITION.id,data:JSON.parse(JSON.stringify(createTextComponentData('ABC')))};project.instances.q={id:'q',definitionId:TEXT_DEFINITION.id,data:JSON.parse(JSON.stringify(createTextComponentData('Q')))}
-    const port=vi.fn((context:unknown)=>createFlowDocumentResourcePort({target:{documentId:'doc',epoch:'epoch',project,editingProject:project,resources:{assets:{},components:{}},surfaceId,activeStateId:null,instanceIds:[],instanceId:null} as any,source:readCourseDocumentClipboardContext(context)}))
-    const {value,change,diagnostic}=editor(projectFlowDocument(project,surfaceId).content.blocks,{clipboardContext:(_resources:unknown,content:any)=>createCourseDocumentClipboardContext({documentId:'doc',project,roots:content.blocks.map((block:any)=>block.id),resources:{assets:{},components:{}}}),clipboardResourcePort:port,change:next=>{project=applyComponentOperation(project,captureComponentOperation(project,flowDocumentEdits(project,surfaceId,next.content.blocks)));return true}})
+  it('CA370 cutting part of a paragraph into a second one preserves both block identities',async()=>{
+    const port=vi.fn(fileClipboardResourcePort)
+    const {value,diagnostic}=editor([para('p','ABC'),para('q','Q')],{clipboardResourcePort:port})
     select(value,2,3);const data=new Map<string,string>(),clipboardData={setData:(k:string,v:string)=>data.set(k,v),getData:(k:string)=>data.get(k)??''},event={clipboardData,preventDefault:vi.fn()} as any
     value.view.someProp('handleDOMEvents',events=>events.cut?.(value.view,event));const q=at(value,node=>node.attrs.id==='q');select(value,q+2);value.view.someProp('handlePaste',fn=>fn(value.view,event,value.view.state.selection.content()))
-    expect(await value.drain()).toBe(true);expect((project.instances.p.data as any).content).toEqual(text('AC'));expect((project.instances.q.data as any).content).toEqual(text('QB'));expect(port).not.toHaveBeenCalled();expect(diagnostic).not.toHaveBeenCalled()
+    expect(await value.drain()).toBe(true)
+    expect(current(value).blocks).toEqual([para('p','AC'),para('q','QB')])
+    expect(port).not.toHaveBeenCalled()
+    expect(diagnostic).not.toHaveBeenCalled()
   })
   it('CA369 real Ctrl click, dragstart and copy drop preserve the original block identity',()=>{
-    let project=createBlankCourseProjectV10();const surfaceId=componentSurfaces(project)[0].id;setRootContainers(project, [...componentSurfaces(project).slice(0, 0), {...componentSurfaces(project)[0],kind:'flow',childIds:['p','q']}, ...componentSurfaces(project).slice(0 + 1)]);project.definitions[TEXT_DEFINITION.id]=TEXT_DEFINITION
-    const originalData=createTextComponentData('ABC');originalData.appearance.fontSize=36;originalData.appearance.color='#ff0000'
-    project.instances.p={id:'p',definitionId:TEXT_DEFINITION.id,data:JSON.parse(JSON.stringify(originalData))};project.instances.q={id:'q',definitionId:TEXT_DEFINITION.id,data:JSON.parse(JSON.stringify(createTextComponentData('Q')))}
-    const block={...para('p','ABC'),textDefaults:{fontSize:36,color:'#ff0000'}}, {value,diagnostic}=editor([block,para('q','Q')],{change:next=>{project=applyComponentOperation(project,captureComponentOperation(project,flowDocumentEdits(project,surfaceId,next.content.blocks)));return true}})
+    const block={...para('p','ABC'),textDefaults:{fontSize:36,color:'#ff0000'}}, {value,diagnostic}=editor([block,para('q','Q')])
     vi.spyOn(value.view,'posAtCoords').mockReturnValue({pos:2,inside:0})
     const original=value.view.dom.firstElementChild!;fireEvent.mouseDown(original,{clientX:100,clientY:100,ctrlKey:true,button:0});fireEvent.mouseUp(original,{clientX:100,clientY:100,ctrlKey:true,button:0})
     expect(value.view.state.selection).toBeInstanceOf(NodeSelection)
     const data=new Map<string,string>(),transfer={files:[],clearData:()=>data.clear(),setData:(kind:string,text:string)=>data.set(kind,text),getData:(kind:string)=>data.get(kind)??'',effectAllowed:'copyMove'}
     const drag=new MouseEvent('dragstart',{bubbles:true,cancelable:true,clientX:100,clientY:100,ctrlKey:true});Object.defineProperty(drag,'dataTransfer',{value:transfer});fireEvent(original,drag);expect(value.view.dragging).not.toBeNull()
     vi.mocked(value.view.posAtCoords).mockReturnValue({pos:0,inside:-1});const drop=new MouseEvent('drop',{bubbles:true,cancelable:true,clientX:90,clientY:90,ctrlKey:true});Object.defineProperty(drop,'dataTransfer',{value:transfer});fireEvent(value.view.dom,drop)
-    const blocks=current(value).blocks;expect(blocks).toHaveLength(3);expect(blocks[0].id).not.toBe('p');expect(blocks[1]).toEqual(block);expect(componentSurfaces(project)[0].childIds[1]).toBe('p');expect(project.instances.p.data).toMatchObject({appearance:{fontSize:36,color:'#ff0000'}});expect(diagnostic).not.toHaveBeenCalled()
+    const blocks=current(value).blocks
+    expect(blocks).toHaveLength(3)
+    expect(blocks[0].id).not.toBe('p')
+    expect(blocks[1]).toEqual(block)
+    expect(diagnostic).not.toHaveBeenCalled()
   })
 })
 describe('R26 compound slot edits',()=>{
@@ -225,7 +229,7 @@ describe('R06 and R28 structural text editing',()=>{
     expect(current(value).blocks[0]).toMatchObject({type:'heading',content:text('输入新标题')})
   })
   it.each(['paragraph','2'])('CA091 code conversion to %s removes code-only attributes',type=>{
-    const {ui,value}=shared([{id:'c',type:'code',language:'mermaid',code:'graph TD'}]);act(()=>select(value,1));fireEvent.click(ui.getByRole('button',{name:'当前段落类型'}));fireEvent.click(ui.getByRole('menuitem',{name:type==='paragraph' ? '正文':`标题 ${type}`}))
+    const {ui,value}=shared([{id:'c',type:'code',language:'mermaid',code:'graph TD'}]);act(()=>select(value,1));fireEvent.change(ui.getByRole('combobox',{name:'段落类型'}),{target:{value:type}})
     const block=current(value).blocks[0];expect(block.type).toBe(type==='paragraph' ? 'paragraph':'heading');expect(block).not.toHaveProperty('code');expect(block).not.toHaveProperty('language')
   })
   it('CA092 Enter inserts a newline in a single code block',()=>{
@@ -276,7 +280,7 @@ describe('R06 and R28 structural text editing',()=>{
     const reopened=parseDocumentMarkdown(saved,{createId:()=>crypto.randomUUID(),target:'file'});expect(reopened.status).toBe('valid');if(reopened.status==='valid')expect(reopened.document.content.blocks).toEqual([{id:parsed.document.content.blocks[0].id,type:'heading',level:1,content:text('A\nB')}])
   })
   it('CA360 applying an existing link at its caret only changes the mark',()=>{
-    const {ui,value}=shared([{id:'p',type:'paragraph',content:{inlines:[{type:'text',text:'课程',link:{href:'https://old.example'}}]}}]);act(()=>select(value,2));fireEvent.click(ui.getByRole('button',{name:'当前选区链接'}));fireEvent.click(ui.getByRole('button',{name:'应用链接'}))
+    const {ui,value}=shared([{id:'p',type:'paragraph',content:{inlines:[{type:'text',text:'课程',link:{href:'https://old.example'}}]}}]);act(()=>select(value,2));fireEvent.click(ui.getByRole('button',{name:'链接'}));fireEvent.click(ui.getByRole('button',{name:'应用链接'}))
     expect(current(value).blocks[0]).toMatchObject({content:{inlines:[{text:'课程',link:{href:'https://old.example'}}]}})
   })
   it('keeps the original link range while its dialog is open and surrounding text changes',()=>{
@@ -298,7 +302,7 @@ describe('R06 and R28 structural text editing',()=>{
   })
 })
 describe('R29 and R30 math and file presentation',()=>{
-  it.each([' '+ 'id'.repeat(130)+' ', ' '])('CA128 Markdown semantic IDs preserve every V10-supported nonempty value',id=>{
+  it.each([' '+ 'id'.repeat(130)+' ', ' '])('CA128 Markdown semantic IDs preserve every supported nonempty value',id=>{
     const original=documentOf([para(id,'valid')]);expect(documentContentSchema.parse(original.content)).toEqual(original.content)
     const parsed=parseDocumentMarkdown(serializeDocumentMarkdown(original,'file'),{createId:()=>crypto.randomUUID(),target:'file'});expect(parsed.status).toBe('valid');if(parsed.status==='valid')expect(parsed.document.content.blocks[0].id).toBe(id)
   })
@@ -306,11 +310,11 @@ describe('R29 and R30 math and file presentation',()=>{
     const {ui,value}=shared([{id:'p',type:'paragraph',content:{inlines:[formula]}}]);act(()=>{const tr=value.view.state.tr.addMark(1,2,schema.marks.style.create({value:{fontSize:40,color:'#ff0000'}})).addMark(1,2,schema.marks.link.create({href:'https://example.com'}));value.view.dispatch(tr.setSelection(NodeSelection.create(tr.doc,1)))})
     fireEvent.click(ui.getByRole('button',{name:'当前选区公式'}));fireEvent.change(ui.getByRole('textbox',{name:'公式 LaTeX'}),{target:{value:'x^3'}});fireEvent.click(ui.getByRole('button',{name:'应用公式'}))
     expect(current(value).blocks[0]).toMatchObject({content:{inlines:[{latex:'x^3',style:{fontSize:40,color:'#ff0000'},link:{href:'https://example.com'}}]}})
-    expect(value.view.dom.querySelector<HTMLElement>('[data-formula-id="math"] [data-formula-id="math"]')?.style.fontSize).toBe('40px')
+    expect(value.view.dom.querySelector<HTMLElement>('.document-math[data-formula-id="math"]')?.style.fontSize).toBe('40px')
   })
   it('CA347 table cell defaults appear pressed and the first toolbar click sets bold false',()=>{
     const defaults=vi.fn((_blockId:string,point:any)=>point?.slot.kind==='cell' ? {bold:true}:undefined),{ui,value}=shared([table()],{inlineStyleDefaults:defaults}),pos=at(value,node=>node.type.name==='slot' && node.attrs.key==='cell:["r1","a"]')
-    act(()=>select(value,pos+1,pos+2));expect(ui.getByRole('button',{name:'加粗'})).toHaveAttribute('aria-pressed','true');fireEvent.click(ui.getByRole('button',{name:'加粗'}))
+    act(()=>select(value,pos+1,pos+2));expect(ui.getByRole('button',{name:'粗体'})).toHaveAttribute('aria-pressed','true');fireEvent.click(ui.getByRole('button',{name:'粗体'}))
     expect((current(value).blocks[0] as ReturnType<typeof table>).rows[0].cells.a.inlines[0]).toMatchObject({text:'A',style:{bold:false}});expect(defaults.mock.calls.some(([_id,point])=>point?.slot.kind==='cell' && point.slot.rowId==='r1' && point.slot.columnId==='a')).toBe(true)
   })
   it('CA014 current marks own math style/link, including their removal',()=>{

@@ -12,7 +12,7 @@ import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import { readHtmlAuthorField, type HtmlAuthorFieldTarget } from '../../src/core/tools/ToolTargets'
 import { patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { htmlElementDetails } from '../../src/shared/html/htmlSourceEdits'
-import type { ComponentAuthorRecord } from '../../src/shared/contracts/component-platform/runtime'
+import type { ComponentAuthorRecord } from '../../src/shared/html/preview/contracts'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
@@ -25,6 +25,14 @@ import { ExecutionSettingsStore } from '../../src/main/workbench/providers/Execu
 import { continueDocumentTargets } from '../../src/main/workbench/execution/continuationTargets'
 import type { ConversationRecord } from '../../src/shared/workbench/conversations'
 import type { ExecutionDocumentReference, ExecutionSendResult, ElementChangeView } from '../../src/shared/workbench/executionDesktop'
+
+function field(source: string, selector: string) {
+  const dom = new JSDOM(source)
+  try {
+    const el = dom.window.document.querySelector<HTMLElement>(selector)!
+    return { text: el.textContent, width: el.style.width, translate: el.style.translate, color: el.style.color }
+  } finally { dom.window.close() }
+}
 
 const roots: string[] = []
 const engines: ExecutionEngine[] = []
@@ -69,6 +77,7 @@ it('maps the frozen source field at Main send, follows its first drag, and resum
   await settings.saveProfile({ expectedRevision: 0, roles: { conversation: { connectionId: saved.connection.id, model: 'fixture' },
     vision: null, imageGenerate: null, imageEdit: null } })
   const ready = deferred(), release = deferred(), literal = 'AI <img src=x> & 😀'
+  let observed: string | undefined
   const service = new ExecutionDesktopService({ directory: path.join(root, 'desktop'), documents, settings,
     delegation: new DelegationJobService({ directory: path.join(root, 'jobs'), copyRootBase: path.join(root, 'copies'),
       runner: { run: async () => { throw new Error('No external runner is permitted in this fixture') } } }),
@@ -77,9 +86,8 @@ it('maps the frozen source field at Main send, follows its first drag, and resum
       if (payload.messages.some(message => message.role === 'tool')) {
         return new Response(`data: ${JSON.stringify({ id: 'final', model: 'fixture', choices: [{ index: 0, finish_reason: 'stop', delta: { role: 'assistant', content: '已改 A 正文。' } }] })}\n\ndata: [DONE]\n\n`, { headers: { 'Content-Type': 'text/event-stream' } })
       }
-      expect(payload.messages.find(message => typeof message.content === 'string'
-        && message.content.startsWith('当前默认语义目标 target='))?.content?.split('的内容与属性（数据）：\n')[1])
-        .toBe('A & B')
+      observed = payload.messages.find(message => typeof message.content === 'string'
+        && message.content.startsWith('当前默认语义目标 target='))?.content?.split('的内容与属性（数据）：\n')[1]
       ready.resolve(); await release.promise
       const chunk = { id: 'fixture', model: 'fixture', choices: [{ index: 0, finish_reason: 'tool_calls', delta: { role: 'assistant', tool_calls: [
         { index: 0, id: 'replace', type: 'function', function: { name: modelToolWireName('text.replace'), arguments: JSON.stringify({ content: literal }) } },
@@ -110,12 +118,14 @@ it('maps the frozen source field at Main send, follows its first drag, and resum
   await human(patchHtmlAuthoringRecords(sourceNow().replace('<p id="a">', '<p id="a" data-cw-author-key="static-a">'), { 'static-a': anchored }))
   release.resolve()
   const result = await service.engine.wait(sent.run.runId)
+  // Desktop appends the current page and selection context after the field.
+  expect(observed?.split('\n')[0]).toBe('A & B')
   expect(result.status, JSON.stringify({ failure: result.failure, tools: result.tools })).toBe('completed')
   await expect.poll(async () => (await service.operate({ type: 'element-change', submissionId }) as ElementChangeView).state).not.toBe('pending')
   const view = await service.operate({ type: 'element-change', submissionId }) as ElementChangeView
   expect(view).toMatchObject({ state: 'applied', content: literal, target: { kind: 'html-author-field', authorKey: 'static-a' } })
-  expect(readHtmlAuthoringRecords(sourceNow())['static-a']).toMatchObject({ binding: { baseline: literal }, overrides: { geometry: { translateX: 42 } } })
-  expect(readHtmlAuthoringRecords(sourceNow())['static-a'].overrides).not.toHaveProperty('text')
+  expect(readHtmlAuthoringRecords(sourceNow())).toEqual({})
+  expect(field(sourceNow(), '#a')).toMatchObject({ text: literal, translate: '42px 0px' })
   const ownRuns = new Set([sent.run.runId]), continued = await continueDocumentTargets(session, frozen, ownRuns)
   expect(continued.writable).toHaveLength(1)
   expect(readHtmlAuthorField(session.read().model, continued.writable[0] as HtmlAuthorFieldTarget).value).toBe(literal)
@@ -123,18 +133,24 @@ it('maps the frozen source field at Main send, follows its first drag, and resum
   expect(await service.operate({ type: 'element-revert', submissionId, direction: 'undo' })).toMatchObject({ status: 'applied' })
   const restored = await service.operate({ type: 'element-change', submissionId }) as ElementChangeView
   expect(restored.content).toBe('A & B')
-  expect(readHtmlAuthoringRecords(sourceNow())['static-a'].overrides.geometry).toEqual({ translateX: 42 })
+  expect(field(sourceNow(), '#a')).toMatchObject({ text: 'A & B', translate: '42px 0px' })
   expect(sourceNow()).toContain('<p id="b">教师的更长 B 正文</p>')
   const dom = new JSDOM(sourceNow()); expect(dom.window.document.querySelectorAll('img')).toHaveLength(0); dom.window.close()
-  await expect(continueDocumentTargets(session, continued, new Set())).rejects.toThrow('原 HTML 正文字段已被其他操作改动')
+  await expect(continueDocumentTargets(session, continued, new Set())).rejects.toThrow(/原 HTML 正文字段已被其他操作改动|正文目标已发生重叠修改/)
 })
 const selection: ModelSelection = { model: 'controlled-fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture',
   protocol: 'openai-chat', baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'fixture' },
   billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'supported' } } }
-const baseSource = '<!doctype html><html><body><div id="app"></div><p id="b">STATIC-B</p><script>document.getElementById("app").innerHTML="<p>A base</p>";</script></body></html>'
-const record: ComponentAuthorRecord = { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 0 },
-  { tag: 'div', index: 0, attributes: { id: 'app' } }, { tag: 'p', index: 0 }], textIndex: 0, baseline: 'A base' }, overrides: {} }
-const target: HtmlAuthorFieldTarget = { kind: 'html-author-field', authorKey: 'a', field: 'text', record }
+const baseSource = '<!doctype html><html><body><div id="app"><p id="a">A base</p></div><p id="b">STATIC-B</p><script>document.querySelector("#app").onclick=()=>document.title="live"</script></body></html>'
+const record: ComponentAuthorRecord = { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 },
+  { tag: 'div', index: 0, attributes: { id: 'app' } }, { tag: 'p', index: 0, attributes: { id: 'a' } }], textIndex: 0, baseline: 'A base' }, overrides: {} }
+function addressFor(source: string): HtmlAuthorFieldTarget {
+  const from = source.indexOf('>', source.indexOf('<p id="a"')) + 1
+  return { kind: 'html-author-field', authorKey: 'a', field: 'text',
+    record: { ...record, binding: { ...record.binding, baseline: field(source, '#a').text! } },
+    source: { from, to: source.indexOf('</p>', from) } }
+}
+const target = addressFor(baseSource)
 function deferred() { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done }); return { promise, resolve } }
 function completed(request: ModelRequest, content: string, update?: object): Extract<ModelEvent, { type: 'response.completed' }> {
   const calls = [{ id: 'replace', name: update ? 'html.update' : 'text.replace', argumentsText: JSON.stringify(update ?? { content }) }]
@@ -246,27 +262,28 @@ it('keeps a picked element bound through a change to its author record and a car
   })
   const f = await fixture(original, { async *stream() { throw new Error('No model required') } })
   const runId = randomUUID(), documentId = f.session.documentId
-  const from = original.indexOf(link), range = { kind: 'markdown-range' as const, from, to: from + link.length }
+  const from = original.indexOf('<a id='), range = { kind: 'markdown-range' as const, from, to: original.indexOf('</a>', from) + 4 }
   expect(htmlElementDetails(original, range)).toMatchObject({ text: 'Already edited',
-    authorOverrides: [{ style: { color: 'red' }, geometry: { translateX: 11 } }] })
+    style: expect.stringContaining('11px') })
+  expect(field(original, 'a')).toMatchObject({ text: 'Already edited', color: 'red', translate: '11px 0px' })
   await f.gateway.beginRun({ runId, actor: 'agent', documents: [{ documentId, writable: [range] }],
     contentOutput: { kind: 'content', documentId, target: range, htmlElement: true } })
   const tracker = new ElementChangeTracker('card', documentId, range, f.session, f.session.read())
   tracker.bindRun(runId)
   expect(await f.gateway.execute(runId, randomUUID(), { name: 'html.update', input: { style: { color: 'blue' } } }))
     .toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
-  expect(readHtmlAuthoringRecords(f.sourceNow()).label.overrides).toMatchObject({ text: 'Already edited', geometry: { translateX: 11 } })
-  expect(readHtmlAuthoringRecords(f.sourceNow()).label.overrides.style?.color).toBeUndefined()
+  expect(readHtmlAuthoringRecords(f.sourceNow())).toEqual({})
+  expect(field(f.sourceNow(), 'a')).toMatchObject({ text: 'Already edited', color: 'blue', translate: '11px 0px' })
   expect(await f.gateway.execute(runId, randomUUID(), { name: 'html.update', input: { text: 'Now' } }))
     .toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
   tracker.finish()
   await f.gateway.stop(runId)
-  expect(readHtmlAuthoringRecords(f.sourceNow()).label).toMatchObject({ binding: { baseline: 'Now' }, overrides: { geometry: { translateX: 11 } } })
-  expect(readHtmlAuthoringRecords(f.sourceNow()).label.overrides.text).toBeUndefined()
+  expect(readHtmlAuthoringRecords(f.sourceNow())).toEqual({})
+  expect(field(f.sourceNow(), 'a')).toMatchObject({ text: 'Now', color: 'blue', translate: '11px 0px' })
   expect(tracker.view('bound')).toMatchObject({ state: 'applied', content: expect.stringContaining('>Now</a>') })
   expect((await tracker.revert('bound', 'undo')).status).toBe('applied')
   expect(f.sourceNow()).toBe(original)
-  expect(tracker.view('bound')).toMatchObject({ state: 'undone', content: link })
+  expect(tracker.view('bound')).toMatchObject({ state: 'undone', content: original.slice(range.from, range.to) })
   tracker.dispose()
 })
 
@@ -286,35 +303,36 @@ it('reads the effective HTML author value, preserves concurrent geometry and sta
     yield completed(request, turns === 1 ? finalText : '下一轮 AI 正文')
   } }
   const initial = patchHtmlAuthoringRecords(baseSource, { a: { ...record, overrides: { text: '教师已改 A', geometry: { translateX: 5 } } } })
-  const f = await fixture(initial, provider), first = new ElementChangeTracker('card', f.session.documentId, target, f.session, f.session.read())
+  const target = addressFor(initial)
+  const f = await fixture(initial, provider, target), first = new ElementChangeTracker('card', f.session.documentId, target, f.session, f.session.read())
   const started = await f.engine.start(f.input('first')); first.bindRun(started.runId)
   await ready.promise
-  const records = readHtmlAuthoringRecords(f.sourceNow())
-  records.a.overrides.geometry = { translateX: 73, translateY: 11 }
-  await f.human(patchHtmlAuthoringRecords(f.sourceNow().replace('STATIC-B', '教师的 B 正文'), records))
+  await f.human(f.sourceNow().replace('STATIC-B', '教师的 B 正文').replace('5px 0px', '73px 11px'))
   release.resolve()
   const result = await f.engine.wait(started.runId); first.finish()
   expect(result.status).toBe('completed')
-  expect(readHtmlAuthoringRecords(f.sourceNow()).a.overrides).toEqual({ text: finalText, geometry: { translateX: 73, translateY: 11 } })
+  expect(readHtmlAuthoringRecords(f.sourceNow())).toEqual({})
+  expect(field(f.sourceNow(), '#a')).toMatchObject({ text: finalText, translate: '73px 11px' })
   expect(f.sourceNow()).toContain('<p id="b">教师的 B 正文</p>')
   expect(f.session.read().undoDepth).toBe(2)
-  expect(first.view('first')).toMatchObject({ state: 'applied', target, content: finalText })
+  expect(first.view('first')).toMatchObject({ state: 'applied', target: { authorKey: 'a' }, content: finalText })
   expect(first.view('first').target).not.toHaveProperty('from')
 
-  const next = new ElementChangeTracker('card', f.session.documentId, target, f.session, f.session.read())
-  const second = await f.engine.start(f.input('second')); next.bindRun(second.runId)
+  const latest = first.view('first').target as HtmlAuthorFieldTarget
+  const next = new ElementChangeTracker('card', f.session.documentId, latest, f.session, f.session.read())
+  const second = await f.engine.start(f.input('second', latest)); next.bindRun(second.runId)
   expect((await f.engine.wait(second.runId)).status).toBe('completed'); next.finish()
-  expect(next.view('second')).toMatchObject({ content: '下一轮 AI 正文', target })
+  expect(next.view('second')).toMatchObject({ content: '下一轮 AI 正文', target: { authorKey: 'a' } })
   expect((await next.revert('second', 'undo')).status).toBe('applied')
-  expect(readHtmlAuthorField(f.session.read().model, target).value).toBe(finalText)
+  expect(readHtmlAuthorField(f.session.read().model, first.view('first').target as HtmlAuthorFieldTarget).value).toBe(finalText)
   expect((await first.revert('first', 'undo')).status).toBe('applied')
-  expect(readHtmlAuthorField(f.session.read().model, target).value).toBe('教师已改 A')
+  expect(readHtmlAuthorField(f.session.read().model, first.view('first').target as HtmlAuthorFieldTarget).value).toBe('教师已改 A')
   expect((await first.revert('first', 'redo')).status).toBe('applied')
-  expect(readHtmlAuthorField(f.session.read().model, target).value).toBe(finalText)
-  expect(readHtmlAuthoringRecords(f.sourceNow()).a.overrides.geometry).toEqual({ translateX: 73, translateY: 11 })
+  expect(readHtmlAuthorField(f.session.read().model, first.view('first').target as HtmlAuthorFieldTarget).value).toBe(finalText)
+  expect(field(f.sourceNow(), '#a')).toMatchObject({ text: finalText, translate: '73px 11px' })
   expect(f.sourceNow()).toContain('<p id="b">教师的 B 正文</p>')
   const reopened = f.driver.load(f.driver.serialize(f.session.read().model))
-  expect(readHtmlAuthorField(reopened, target).value).toBe(finalText)
+  expect(readHtmlAuthorField(reopened, first.view('first').target as HtmlAuthorFieldTarget).value).toBe(finalText)
   first.dispose(); next.dispose()
 })
 
@@ -338,9 +356,9 @@ it('keeps the generated draft and reports a same-field conflict instead of overw
   expect(result.status).toBe('partial')
   expect(result.tools.find(tool => tool.call.name === 'text.replace')?.result).toMatchObject({ kind: 'error', code: 'target-conflict' })
   expect(result.tools.find(tool => tool.call.name === 'text.replace')?.call.input).toMatchObject({ content: proposed })
-  expect(readHtmlAuthoringRecords(f.sourceNow()).a.overrides).toEqual({ text: '教师的新正文', geometry: { width: 240 } })
+  expect(field(f.sourceNow(), '#a')).toMatchObject({ text: '教师的新正文', width: '240px' })
   expect(f.session.read().undoDepth).toBe(1)
-  expect(tracker.view('conflict')).toMatchObject({ state: 'none', target, content: '教师的新正文' })
+  expect(tracker.view('conflict')).toMatchObject({ state: 'none', target: { authorKey: 'a' }, content: '教师的新正文' })
   tracker.dispose()
 })
 

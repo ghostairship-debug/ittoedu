@@ -1,7 +1,6 @@
 import { studioPlanSchema, type StudioPlan } from './studioPlan'
 import { executionFileContextSchema, type ExecutionFileContext } from './fileContext'
 import { acpDesktopRequestSchema, type AcpDesktopRequest, type AcpDesktopResult, type AcpSendInput, type AcpSnapshotEvent } from './acpDesktop'
-import { documentSlotSchema } from '../document/selectionSchema'
 import { z } from 'zod'
 import { validHomePath, executionAdvancementModeSchema, type ExecutionAdvancementMode, type ConversationElementScope, type ConversationRecord, type WorkspaceRecord } from './conversations'
 import { executionDirectOutputs, type ExecutionDirectOutput, type ExecutionContentOutput, type ExecutionOrchestration, type ExecutionRunRecord } from './execution'
@@ -12,40 +11,21 @@ import { executionRoles, type ExecutionRole, type ExecutionSelectionSnapshot, ty
 import { userAnswerSchema, type UserAnswer } from './userQuestion'
 import { approvalDecisionSchema, executionPermissionModeSchema, type ApprovalDecision, type ExecutionPermissionMode } from './executionPermission'
 import { lessonAuthoringMaterialSelectionSchema } from '../lessonAuthoring'
-import { componentAuthorRecordSchema, jsonValueSchema } from '../contracts/component-platform/schema'
-import type { ComponentAuthorField } from '../contracts/component-platform/runtime'
+import { componentAuthorRecordSchema } from '../html/preview/contracts'
 import { taskCapabilitySelectionSchema } from './taskCapabilities'
 
 const id = z.string().min(1), index = z.number().int().nonnegative()
-export const componentAuthorFieldSchema: z.ZodType<Omit<ComponentAuthorField, 'initialValue'> & { initialValue: string }> = z.object({
-  kind: z.enum(['text', 'image']), authorKey: id.optional(), scope: componentAuthorRecordSchema.shape.scope,
-  binding: componentAuthorRecordSchema.shape.binding.optional(), bindingStatus: z.enum(['bound', 'unmounted', 'unresolved', 'source-required']).optional(),
-  fieldScope: z.enum(['data', 'authoring']).optional(), dataPath: z.array(id).optional(), initialValue: z.string(),
-  sourceRegion: z.object({ kind: z.enum(['implementation', 'data']), path: z.array(id).optional(), start: index, end: index,
-    encoding: z.enum(['html-text', 'html-attribute']).optional() }).strict().refine(value => value.end >= value.start).optional(),
-}).strict().refine(value => Boolean(value.sourceRegion || value.dataPath?.length || value.authorKey && value.binding), '作者字段需要真实地址')
-const textFragmentSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('markdown-range'), from: index, to: index }).strict().refine(value => value.to >= value.from),
-  z.object({ kind: z.literal('course-instance'), surfaceId: id, instanceId: id, stateId: id.nullable().optional(),
-    fieldScope: z.enum(['data', 'flowLayout', 'authoring']).optional(), dataPath: z.array(id), from: index, to: index }).strict().refine(value => value.to >= value.from),
-])
+const textFragmentSchema = z.object({ kind: z.literal('markdown-range'), from: index, to: index }).strict().refine(value => value.to >= value.from)
 const executionEditTargetSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('markdown-range'), from: index, to: index }).strict().refine(value => value.to > value.from),
   z.object({ kind: z.literal('text-selection'), fragments: z.array(z.object({ target: textFragmentSchema,
     separatorBefore: z.string().optional() }).strict()).min(1) }).strict(),
   z.object({ kind: z.literal('html-author-field'), authorKey: id, field: z.enum(['text', 'src']), record: componentAuthorRecordSchema,
     source: z.object({ from: index, to: index, quote: z.enum(['"', "'", '']).optional() }).strict().refine(value => value.to >= value.from).optional() }).strict(),
-  z.object({ kind: z.literal('course-instance'), surfaceId: id, instanceId: id, stateId: id.nullable().optional(),
-    fieldScope: z.enum(['data', 'flowLayout', 'authoring']).optional(), dataPath: z.array(id).optional(), authorField: componentAuthorFieldSchema.optional(), from: index.optional(), to: index.optional(),
-  }).strict().refine(value => value.from === undefined && value.to === undefined
-    || value.dataPath !== undefined && value.from !== undefined && value.to !== undefined && value.to > value.from,
-  '文字范围需要真实字段和非空范围').refine(value => !value.authorField || value.from === undefined && value.to === undefined, '作者字段使用其完整精确地址'),
-  z.object({ kind: z.literal('course-object'), locationId: id, itemId: id, stateId: id.optional(), compositionNodeId: id.optional() }).strict(),
-  z.object({ kind: z.literal('flow-block'), surfaceId: id, blockId: id, parentId: id.nullable() }).strict(),
-  z.object({ kind: z.literal('flow-range'), surfaceId: id, blockId: id, parentId: id.nullable(), slot: documentSlotSchema, from: index, to: index }).strict().refine(value => value.to > value.from),
 ])
 export const executionSelectionTargetSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('course-surface'), surfaceId: id }).strict(),
+  z.object({ kind: z.literal('course-surface'), surfaceId: id, stateId: id.nullable().optional() }).strict(),
+  z.object({ kind: z.literal('course-instance'), surfaceId: id, instanceId: id, stateId: id.nullable().optional() }).strict(),
   ...executionEditTargetSchema.options,
 ])
 export type ExecutionSelectionTarget = z.infer<typeof executionSelectionTargetSchema>
@@ -60,15 +40,32 @@ const scope = z.union([z.object({ kind: z.literal('document') }).strict(), execu
 export const executionDocumentReferenceSchema = z.object({ documentId: id, epoch: id, revision: index, writable: z.array(scope), selection: z.array(executionSelectionTargetSchema).min(1).optional(),
   /** Composer identity; independent references may address the same document. */
   referenceId: id.optional(), pinned: z.boolean().optional(), displayLabel: id.optional(),
-  /** The captured editing scope is a program root, not a page. This grants no access. */
-  programRoot: z.boolean().optional(),
+  /** Visible page and selected blocks are context only. They grant no write access. */
+  glxSelection: z.object({ pageId: id, blockIds: z.array(id) }).strict().optional(),
   /** Click in surface coordinates, separate from selection/writable targets. */
   canvasPoint: z.object({ surfaceId: id, stateId: id.nullable(), epoch: id, revision: index,
     x: z.number().finite(), y: z.number().finite(), rendered: z.string().max(512).optional() }).strict().optional(),
-  textNeighbors: z.object({ instanceId: id, authorKey: id, revision: index, epoch: id,
-    before: z.string().max(80), after: z.string().max(80) }).strict().optional(),
 }).strict()
 export type ExecutionDocumentReference = z.infer<typeof executionDocumentReferenceSchema>
+
+/** The visible page and selected blocks describe the user's focus. They never
+ * turn an ordinary request into a writer for the enclosing document. */
+export function glxPageSelections(document: { glxSelection?: ExecutionDocumentReference['glxSelection']
+  selection?: readonly import('./tools').ToolTarget[] }) {
+  const pages = new Map<string, Set<string>>()
+  const remember = (pageId: string, blockIds: readonly string[]) => {
+    const ids = pages.get(pageId) ?? new Set<string>()
+    for (const id of blockIds) ids.add(id)
+    pages.set(pageId, ids)
+  }
+  const focus = document.glxSelection
+  if (focus) remember(focus.pageId, focus.blockIds)
+  for (const target of document.selection ?? []) {
+    if (target.kind === 'course-surface') remember(target.surfaceId, [])
+    if (target.kind === 'course-instance') remember(target.surfaceId, [target.instanceId])
+  }
+  return Array.from(pages, ([pageId, ids]) => ({ pageId, blockIds: [...ids] }))
+}
 const disclosedRoleSchema = z.object({ connectionId: id, connectionRevision: index, provider: id, model: id,
   billingKind: z.enum(['metered', 'token-plan', 'subscription', 'prepaid', 'unknown']) }).strict()
 const disclosedSettingsSchema = z.object({ profileRevision: index, roles: z.object({

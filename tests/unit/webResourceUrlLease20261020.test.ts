@@ -1,50 +1,76 @@
 // @vitest-environment node
-import { expect, it, vi } from 'vitest'
-import { createWebResourceUrlLease, webRuntimeResourceAddress } from '../../src/components/web/resourceUrlLease'
-import { resolveWebResourceBindings } from '../../src/components/web/resources'
-import { authoredDocumentBootstrap, authoredDocumentProgramsSource } from '../../src/components/web/authoredDocumentBootstrap'
-import type { ComponentInstance } from '../../src/shared/contracts/component-platform'
+import { resolveObjectURL } from 'node:buffer'
+import { JSDOM } from 'jsdom'
+import { expect, it } from 'vitest'
+import { compileHtml } from '../../src/core/delivery/html'
+import { decorateHtmlFrameAuthoring } from '../../src/shared/html/htmlFrameAuthoring'
+import { installHtmlBlobCapture } from '../../src/shared/html/preview/htmlBlobCapture'
 
-it('reuses each resource version in the consuming realm and retains its old version until scope release', () => {
-  const createObjectURL = vi.fn(() => `blob:realm/${vi.mocked(createObjectURL).mock.calls.length}`), revokeObjectURL = vi.fn()
-  const lease = createWebResourceUrlLease({ URL: { createObjectURL, revokeObjectURL } as unknown as typeof URL, Blob, atob })
-  const first = { picture: 'data:image/png;base64,YQ==' }
-  expect(lease.update(first).picture).toBe('blob:realm/1')
-  expect(lease.update({ ...first }).picture).toBe('blob:realm/1')
-  expect(createObjectURL).toHaveBeenCalledTimes(1)
-  expect(lease.project(`url(${webRuntimeResourceAddress('picture')})`)).toBe('url(blob:realm/1)')
-  expect(lease.resolve(first.picture)).toBe('blob:realm/1')
-  expect(lease.resolve('cw-resource:original', { 'cw-resource:original': 'picture' })).toBe('blob:realm/1')
-  expect(lease.update({ picture: 'data:image/png;base64,Yg==' }).picture).toBe('blob:realm/2')
-  expect(revokeObjectURL).not.toHaveBeenCalled()
-  lease.release(); lease.release()
-  expect(revokeObjectURL.mock.calls).toEqual([['blob:realm/1'], ['blob:realm/2']])
+function capture() {
+  // Keep Node's native Blob storage and isolate the URL methods per window.
+  class LocalURL extends URL {}
+  const realm = { Blob, URL: LocalURL } as unknown as Window & typeof globalThis
+  const owner = installHtmlBlobCapture(realm, html => '<!-- preview -->' + html)!
+  return { owner, LocalURL }
+}
+
+it('retains earlier preview versions until release and leaves authored HTML URLs to their owner', async () => {
+  const { owner, LocalURL } = capture()
+  const original = LocalURL.createObjectURL(new Blob(['<p>Original</p>'], { type: 'text/html' }))
+  try {
+    const entry = owner.entries.get(original)!
+    const first = await entry.ready
+    const changed = owner.project(entry, '<p>Changed</p>')
+    expect(await resolveObjectURL(first)!.text()).toBe('<!-- preview --><p>Original</p>')
+    expect(await resolveObjectURL(changed)!.text()).toBe('<p>Changed</p>')
+    owner.release(entry, first)
+    owner.release(entry, first)
+    expect(resolveObjectURL(first)).toBeUndefined()
+    expect(await resolveObjectURL(changed)!.text()).toBe('<p>Changed</p>')
+    owner.dispose()
+    owner.dispose()
+    expect(resolveObjectURL(changed)).toBeUndefined()
+    expect(await resolveObjectURL(original)!.text()).toBe('<p>Original</p>')
+    expect(LocalURL.createObjectURL).toBe(URL.createObjectURL)
+  } finally { owner.dispose(); URL.revokeObjectURL(original) }
 })
 
-it('keeps one original resource payload in the parser table and compact addresses in markup, metadata and programs', () => {
-  const image = `data:image/png;base64,${'QUJD'.repeat(20000)}`
-  const original = { id: 'web', definitionId: 'web', data: {
-    html: '<!doctype html><html><head></head><body><img src="cw-resource:picture"><script>window.picture="cw-resource:picture";</script></body></html>',
-    css: '.photo{background:url(cw-resource:picture)}', resourceBindings: { 'cw-resource:picture': 'asset-one' },
-  } } as ComponentInstance
-  const projected = resolveWebResourceBindings(original, webRuntimeResourceAddress)
-  expect(JSON.stringify(projected.data)).not.toContain(image)
-  expect(JSON.stringify(projected.data)).toContain('guoling-resource:asset-one')
-  const html = authoredDocumentBootstrap(projected.data as any, { nonce: 'lease-proof', instanceId: original.id,
-    resources: { 'asset-one': image }, resourceCss: (original.data as any).css, bridge: authoredDocumentProgramsSource })
-  expect(html.split(image).length - 1).toBe(1)
-  expect(html).toContain('<script>document.write(window["__guoling_parser_lease_proof"].project(')
-  expect(html).toContain('cw-resource:picture')
-  expect(original.data).toMatchObject({ html: expect.stringContaining('src="cw-resource:picture"') })
+it('keeps duplicate content in separate windows and releases only the revoked HTML projection', async () => {
+  const first = capture(), second = capture()
+  const shared = new Blob(['<p>Shared</p>'], { type: 'text/html;charset=utf-8' })
+  const a = first.LocalURL.createObjectURL(shared), b = second.LocalURL.createObjectURL(shared)
+  const unrelated = first.LocalURL.createObjectURL(new Blob(['untouched'], { type: 'image/svg+xml' }))
+  try {
+    expect([...first.owner.entries.keys()]).toEqual([a])
+    expect([...second.owner.entries.keys()]).toEqual([b])
+    const left = await first.owner.entries.get(a)!.ready, right = await second.owner.entries.get(b)!.ready
+    first.LocalURL.revokeObjectURL(a)
+    expect(resolveObjectURL(left)).toBeUndefined()
+    expect(resolveObjectURL(a)).toBeUndefined()
+    expect(await resolveObjectURL(right)!.text()).toContain('<p>Shared</p>')
+    first.owner.dispose()
+    expect(await resolveObjectURL(unrelated)!.text()).toBe('untouched')
+    expect(await resolveObjectURL(b)!.text()).toBe('<p>Shared</p>')
+  } finally {
+    first.owner.dispose(); second.owner.dispose()
+    URL.revokeObjectURL(a); URL.revokeObjectURL(b); URL.revokeObjectURL(unrelated)
+  }
 })
 
-it('leaves a resource-independent authored tail to the native parser after bootstrap', () => {
+it('retains the native parser order of unrelated authored JSON and scripts after preview and delivery', async () => {
   const leading = '<!doctype html><html><head data-author="head">'
   const tail = '<script type="application/json" id="payload">{"text":"保持原文"}</script></head>'
     + '<body><script>window.first = document.getElementById("payload").textContent;</script></body></html>'
-  const html = authoredDocumentBootstrap({ html: leading + tail }, {
-    nonce: 'native-tail', instanceId: 'web', resources: { image: 'data:image/png;base64,AA==' }, bridge: authoredDocumentProgramsSource,
-  })
-  expect(html.startsWith(leading + '<meta charset="utf-8"><script>')).toBe(true)
+  const html = decorateHtmlFrameAuthoring(leading + tail, 'window.preview=true')
   expect(html.endsWith(tail)).toBe(true)
+  const delivered = await compileHtml(html)
+  expect(delivered).not.toContain('cw-html-frame-bootstrap')
+  for (const source of [html, delivered]) {
+    const { window } = new JSDOM(source, { runScripts: 'dangerously' })
+    try {
+      expect(window.document.head.dataset.author).toBe('head')
+      expect(JSON.parse(window.first)).toEqual({ text: '保持原文' })
+      expect(window.preview).toBe(source === html ? true : undefined)
+    } finally { window.close() }
+  }
 })

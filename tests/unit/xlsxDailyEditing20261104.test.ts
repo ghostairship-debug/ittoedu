@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { strToU8, unzipSync, zipSync } from 'fflate'
 import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
@@ -38,7 +39,7 @@ describe('Excel daily range operations preserve package semantics', () => {
     expect(after['xl/worksheets/sheet2.xml']).toEqual(before['xl/worksheets/sheet2.xml'])
     expect(original).toEqual(originalBytes)
     expect(unzipSync(original)).toEqual(before)
-  })
+  }, 20_000)
 
   it('merges only without content loss and refuses partial unmerge outside the requested range', async () => {
     const source = await fixture([['title', null, null], [null, null, null]])

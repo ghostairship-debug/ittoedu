@@ -1,60 +1,62 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+// @vitest-environment node
 import ExcelJS from 'exceljs'
-import { afterEach, expect, it, vi } from 'vitest'
-import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
-import { createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
-import { planProgramWorkbook } from '../../src/core/course/embeddedWorkbook'
+import { JSDOM } from 'jsdom'
+import { expect, it } from 'vitest'
+import { compileDelivery } from '../../src/core/delivery'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { applyGuolingLinkage } from '../../src/core/v2/guolingLinkage'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { ProjectEditSession } from '../../src/core/v2/projectEdit'
 import { projectEmbeddedWorkbook } from '../../src/main/workbench/office/embeddedWorkbookProjection'
-import { editEmbeddedWorkbook, readEmbeddedWorkbook } from '../../src/renderer/composition/embeddedWorkbook'
-import { useEditorStore } from '../../src/renderer/store/editorStore'
-import { ScenePanel } from '../../src/renderer/ui/ScenePanel'
+import { projectEmbeddedOffice } from '../../src/main/workbench/office/embeddedOfficeProjection'
+import { OfficePackage } from '../../src/main/workbench/office/officePackage'
+import { projectXlsxCalculation } from '../../src/main/workbench/office/xlsxContent'
+import { calculateXlsxHeadless } from '../../src/main/workbench/office/xlsxHeadlessCalculation'
 import { inspectProgramDataRows } from '../../src/shared/html/programDataRows'
-import { projectWorkbookRuntime } from '../../src/shared/workbench/workbookRuntime'
-import { createV10StoreHost } from '../helpers/courseV10StoreHost'
 
-const store = useEditorStore.getState
-afterEach(() => { cleanup(); store().courseBridge.dispose(); vi.unstubAllGlobals() })
-
-it('uses the chosen open cell, follows later edits and freezes the latest value on unlink', async () => {
-  vi.stubGlobal('desktopAPI', { embeddedWorkbook: projectEmbeddedWorkbook })
-  await loadBuiltinComponentSource('guoling.html-program')
-  const project = createBlankProgramProject('库存'), id = project.rootIds[0]
-  project.instances[id].data = { html: '<script>window.stock={items:[{name:"纸",count:4},{name:"笔",count:4}]}</script>' }
-  const host = await createV10StoreHost(project, undefined, false)
-  await store().connectCourseDocuments(host.api)
-  const kernel = store().courseKernel, target = kernel.captureTarget()
-  const book = new ExcelJS.Workbook(), sheet = book.addWorksheet('登记')
+it('links one editable value to the selected Excel cell, freezes the latest value on unlink and restores the link on undo', async () => {
+  const book = new ExcelJS.Workbook()
+  const sheet = book.addWorksheet('登记')
   sheet.getCell('A1').value = 4
   sheet.getCell('A2').value = 7
   sheet.getCell('A3').value = 8
-  const edits = await planProgramWorkbook(target, { name: '库存.xlsx', bytes: new Uint8Array(await book.xlsx.writeBuffer()) },
-    id, { sheet: '登记' }, ['A1', 'A2'], projectEmbeddedWorkbook)
-  await kernel.editCaptured(kernel.capture(edits, target))
-  const counts = () => {
-    const { html } = projectWorkbookRuntime(host.model().project.instances[id]).data as { html: string }
-    const source = [...new DOMParser().parseFromString(html, 'text/html').scripts].map(s => s.textContent).join('\n')
-    return new Function('window', source + '\nreturn window.stock.items.map(item=>item.count)')({})
+  const path = '原件/库存.xlsx'
+  const project = modelToProjectData(createGlxModel({ title: '库存', files: {
+    [path]: new Uint8Array(await book.xlsx.writeBuffer()),
+    'index.html': Buffer.from('<p>纸 <output id="paper">4</output></p><p>笔 <output id="pen">7</output></p>'),
+  } }))
+  project.bindings.publicCells = [{ path, sheet: '登记', cells: ['A1', 'A2'] }]
+  const session = new ProjectEditSession(project)
+  const binding = { id: 'stock', from: { path, sheet: '登记', field: 'A2' }, to: { path: 'index.html', field: 'pen' } }
+  session.edit({ operationId: 'link', expectedRevision: 0, operations: [{ op: 'binding.link', binding }] })
+  const read = () => {
+    const { window } = new JSDOM(String(session.snapshot().files['index.html']))
+    try { return [...window.document.querySelectorAll('output')].map(node => Number(node.textContent)) }
+    finally { window.close() }
   }
-  render(<ScenePanel />)
-  fireEvent.click(screen.getByLabelText('编辑数据「笔」'))
-  const select = () => screen.getByLabelText('数量来源')
-  expect(select()).toHaveDisplayValue('独立值')
-  expect(screen.queryByText(/登记!A3/)).toBeNull()
-  expect(counts()).toEqual([4, 4])
-  const pick = async (value: string) => act(async () => { fireEvent.change(select(), { target: { value } }) })
-  await pick((screen.getByRole('option', { name: /登记!A2/ }) as HTMLOptionElement).value)
-  expect(counts()).toEqual([4, 7])
-  await act(async () => {
-    const { binding } = await readEmbeddedWorkbook(kernel, id)
-    await editEmbeddedWorkbook(kernel, id, binding, { format: 'xlsx', edits: [{ sheet: '登记', cell: 'A2', value: 0 }] })
-  })
-  expect(counts()).toEqual([4, 0])
-  expect(select()).toHaveDisplayValue('登记!A2 · 0')
-  await pick('')
-  expect(select()).toHaveDisplayValue('独立值')
-  expect(counts()).toEqual([4, 0])
-  await act(async () => { await store().courseBridge.undo() })
-  expect(select()).toHaveDisplayValue('登记!A2 · 0')
+  const update = async (value: number) => applyGuolingLinkage(session, { path, expectedRevision: session.revision,
+    content: { format: 'xlsx', edits: [{ sheet: '登记', cell: 'A2', value }] } },
+  { workbook: projectEmbeddedWorkbook, office: projectEmbeddedOffice })
+  expect(read()).toEqual([4, 7])
+  await update(0)
+  expect(read()).toEqual([4, 0])
+  const reader = await compileDelivery(session.snapshot(), { workbook: {
+    project: bytes => projectXlsxCalculation(new OfficePackage(bytes)), calculate: calculateXlsxHeadless } })
+  const { window } = new JSDOM(reader.html, { runScripts: 'dangerously' })
+  try {
+    const values = window.workbook.sheet('登记')
+    expect(values.cell('A1')).toBe(4)
+    expect(values.cell('A2')).toBe(0)
+    expect(() => values.cell('A3')).toThrow('未开放')
+  } finally { window.close() }
+  session.edit({ operationId: 'unlink', expectedRevision: session.revision, operations: [{ op: 'binding.unlink', bindingId: 'stock' }] })
+  await update(12)
+  expect(read()).toEqual([4, 0])
+  expect(session.undo()).toBe(true)
+  expect(session.undo()).toBe(true)
+  expect(session.snapshot().bindings.links).toContainEqual(expect.objectContaining({ id: 'stock' }))
+  await update(9)
+  expect(read()).toEqual([4, 9])
 })
 
 it('keeps a parameter called window separate from a global data source', () => {

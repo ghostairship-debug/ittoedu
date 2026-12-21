@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { BACKGROUND_E2E_ENV } from '../../src/main/windowVisibility'
-import { closeSelectionApp, openSelectionFile, readSelectionDocument, selectVisibleText } from './helpers/g20SelectionHarness'
+import { closeSelectionApp, openSelectionCard, openSelectionFile, openSelectionModelSettings, readSelectionDocument, selectVisibleText } from './helpers/g20SelectionHarness'
 
 const root = resolve(__dirname, '../..')
 const endpoint = 'https://api.teamorouter.com/v1'
@@ -12,6 +12,7 @@ const billing = process.env.G20_M12_TEAMOROUTER_BILLING || 'unknown'
 const source = '# 正文停止验收\n\n先预测，再观察。\n\n另一段保持原样。\n'
 
 type StopProbe = {
+  runId?: string
   firstChangedAt: number | null
   firstVisibleAt: number | null
   stopClickedAt: number | null
@@ -39,13 +40,11 @@ async function installVisibleStopProbe(page: Page, documentId: string) {
     let timeout: number | undefined
     const stop = (reason: 'visible' | 'visibility-timeout') => {
       if (data.stopClickedAt) return
-      const region = document.querySelector<HTMLElement>('[aria-label="创作助手"]')
-      const button = [...(region?.querySelectorAll('button') ?? [])].find(item =>
-        item.textContent?.trim() === '停止' && !item.disabled)
-      if (!button) return
+      const button = document.querySelector<HTMLButtonElement>('button[aria-label="停止生成第 1 处"]')
+      if (!button || button.disabled) return
       const preview = document.querySelector<HTMLElement>('[data-edit-preview]')
       data.previewLengthAtStop = preview?.textContent?.trim().length ?? 0
-      data.stopButton = reason === 'visible' ? '创作助手/停止' : '创作助手/停止（可见超时保护）'
+      data.stopButton = reason === 'visible' ? '停止生成第 1 处' : '停止生成第 1 处（可见超时保护）'
       data.stopClickedAt = performance.now()
       button.click()
     }
@@ -69,6 +68,7 @@ async function installVisibleStopProbe(page: Page, documentId: string) {
     observer.observe(document.body, { subtree: true, childList: true, characterData: true })
     const unsubscribe = window.desktopAPI.execution!.subscribeEdits(event => {
       if (event.snapshot.documentId !== id) return
+      data.runId ??= event.snapshot.runId
       if (event.type === 'edit.changed' && event.snapshot.value.length > 0) {
         data.changedLengths.push(event.snapshot.value.length)
         if (data.firstChangedAt === null) {
@@ -115,8 +115,9 @@ test('M12-T05 TeamoRouter DeepSeek visible body fragment then UI Stop leaves the
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1600, 1000))
 
     stage = 'connection'
-    await page.getByRole('button', { name: '切换模型', exact: true }).click()
-    await page.getByRole('button', { name: '管理模型与连接…', exact: true }).click()
+    await expect(page.getByRole('button', { name: '新建会话', exact: true })).toBeEnabled()
+    await openSelectionModelSettings(page)
+    await page.locator('details[data-settings-section="connections"] > summary').click()
     await page.getByLabel('供应商标识', { exact: true }).fill('teamorouter')
     await page.getByLabel('账号标识', { exact: true }).fill('owner-m12-visible-stop')
     await page.getByLabel('API 地址', { exact: true }).fill(endpoint)
@@ -136,13 +137,12 @@ test('M12-T05 TeamoRouter DeepSeek visible body fragment then UI Stop leaves the
     evidence.catalog = { checkedAt: new Date().toISOString(), modelPresent: catalog.models.some(item => item.id === model),
       count: catalog.models.length, capabilitiesVerified: catalog.capabilitiesVerified }
     expect(catalog.models.map(item => item.id), 'Catalog gate before any paid model request').toContain(model)
-    await page.getByText('高级：分别指定视觉和图片模型', { exact: true }).click()
-    await page.getByLabel('对话与规划连接', { exact: true }).selectOption(connection!.connection.id)
-    await page.getByLabel('对话与规划模型', { exact: true }).selectOption(model)
+    await page.getByLabel('主力模型连接', { exact: true }).selectOption(connection!.connection.id)
+    await page.getByLabel('主力模型', { exact: true }).selectOption(model)
     await page.getByRole('button', { name: '保存模型角色', exact: true }).click()
-    await expect(page.getByRole('status').filter({ hasText: '模型角色已保存' })).toBeVisible()
+    await expect(page.getByText('模型角色已保存', { exact: false })).toBeVisible()
     await page.getByRole('button', { name: '关闭模型连接设置', exact: true }).click()
-    await expect(page.getByLabel('当前模型', { exact: true })).toContainText(`teamorouter · ${model}`)
+    await expect(page.getByLabel('当前模型', { exact: true })).toContainText(model)
 
     stage = 'workspace'
     await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }) }, workspace)
@@ -155,10 +155,9 @@ test('M12-T05 TeamoRouter DeepSeek visible body fragment then UI Stop leaves the
     await installVisibleStopProbe(page, document.documentId)
 
     stage = 'send-and-stop'
-    const card = page.getByLabel('当前编辑目标', { exact: true })
-    await expect(card).toBeVisible()
-    await card.getByLabel('AI 指令', { exact: true }).fill(
-      `只修改已选中的“先预测”，调用 text.replace。将它替换为一段较长的教学正文：${'先观察电路，再比较证据，最后解释结论。'.repeat(45)} 保留其他正文。`)
+    const card = await openSelectionCard(page)
+    await card.getByLabel('AI 修改要求', { exact: true }).fill(
+      `只修改已选中的“先预测”，调用 file.write，mode 设为 replace，先写选区 target 再写 content。将它替换为一段较长的教学正文：${'先观察电路，再比较证据，最后解释结论。'.repeat(45)} 保留其他正文。`)
     await card.getByRole('button', { name: '发送', exact: true }).click()
     await expect.poll(async () => (await readProbe(page))?.stopClickedAt ?? null,
       { timeout: 180_000, intervals: [100, 250, 500] }).not.toBeNull()
@@ -166,24 +165,23 @@ test('M12-T05 TeamoRouter DeepSeek visible body fragment then UI Stop leaves the
     evidence.probe = probe
     expect(probe?.firstChangedAt, 'Only nonempty edit.changed counts as a body fragment').not.toBeNull()
     expect(probe?.firstVisibleAt, 'The real body must appear in the visible document before Stop').not.toBeNull()
-    expect(probe?.stopButton).toBe('创作助手/停止')
+    expect(probe?.stopButton).toBe('停止生成第 1 处')
     expect(probe?.finishedBeforeStop).toBe(false)
     expect(probe!.firstChangedAt!).toBeLessThanOrEqual(probe!.firstVisibleAt!)
     expect(probe!.firstVisibleAt!).toBeLessThanOrEqual(probe!.stopClickedAt!)
     expect(probe!.previewLengthAtStop).toBeGreaterThan(0)
 
-    const scope = await page.evaluate(async path => {
-      const space = await window.desktopAPI.execution!.workspace(path)
-      const conversation = space.conversations[0]
-      return { workspaceId: space.workspace.workspaceId, conversationId: conversation.conversationId }
-    }, workspace)
-    const submissions = await page.evaluate(input => window.desktopAPI.execution!.submissions(input), scope)
-    expect(submissions).toHaveLength(1)
-    const runId = submissions[0]?.runId
+    const runId = probe?.runId
     expect(runId).toBeTruthy()
     await expect.poll(async () => (await page.evaluate(id => window.desktopAPI.execution!.run(id), runId!))?.status,
       { timeout: 60_000 }).toBe('stopped')
     const run = await page.evaluate(id => window.desktopAPI.execution!.run(id), runId!)
+    const submissions = await page.evaluate(async ({ path, conversationId }) => {
+      const api = window.desktopAPI.execution!
+      return api.submissions({ workspaceId: (await api.workspace(path)).workspace.workspaceId, conversationId })
+    }, { path: workspace, conversationId: run!.input.conversationId })
+    expect(submissions).toHaveLength(1)
+    expect(submissions[0]?.runId).toBe(runId)
     evidence.run = { status: run?.status, failure: run?.failure?.code ?? null,
       frozen: { provider: run?.input.selection.connection.provider, baseURL: run?.input.selection.connection.baseURL,
         billing: run?.input.selection.connection.billing.kind, model: run?.input.selection.model,

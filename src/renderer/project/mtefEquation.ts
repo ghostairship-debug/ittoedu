@@ -1,5 +1,4 @@
-import type { FormulaAstNode } from '../../shared/contracts/native-v1'
-import { formulaAstSchema } from '../../shared/contracts/native-v1/schema'
+import { formulaAstSchema, type FormulaAstNode } from '../../shared/formulaAst'
 
 /** Read-only MTEF 3/5 subset. Record layouts follow the MathType SDK MTEF spec.
  * No OLE activation, translator executable, or source display image is involved.
@@ -46,7 +45,7 @@ class MtefReader {
     const ast = row(this.list(0))
     if (ast.type === 'row' && !ast.children.length) this.fail('公式内容为空')
     while (this.offset < this.bytes.length) if (this.byte() !== 0) this.fail('结束标记之后存在未解析数据')
-    if (this.usedColors.size > 1) this.fail('当前 Native 公式不支持同一公式内的多色字符')
+    if (this.usedColors.size > 1) this.fail('当前公式预览不支持同一公式内的多色字符')
     return { ast: formulaAstSchema.parse(ast), color: [...this.usedColors][0] ?? '#000000' }
   }
 

@@ -328,6 +328,10 @@ export class NativeTaskRunner {
     // Formal page jobs also own their complete target manifests. A direct
     // delegation keeps the parent's requirements and the same file.read paths.
     const targetBrief = isolated || request.nativeTargets ? targetSourceBrief(request) : undefined
+    const glxPages = request.nativeTargets?.contexts.flatMap(context => {
+      const target = context.target as { container?: { kind?: string } }
+      return target?.container?.kind === 'page' ? [context.currentPath ?? context.path] : []
+    })
     const manuscripts = creationManuscripts(capabilities, request.sources)
     const workflow = isolated?.advisory?.workflow
     const inlineRequirements = (request.intent.delivery === 'files' || isolated?.textProduct)
@@ -352,7 +356,9 @@ export class NativeTaskRunner {
       ...(request.intent.delivery ? { delivery: request.intent.delivery } : {}),
       ...(request.documentGrant ? { formalPage: { documentId: request.documentGrant.documentId,
         target: request.documentGrant.target, ...(request.documentGrant.targets ? { targets: request.documentGrant.targets } : {}),
-        authority: '本子任务负责这些明确授权的正式页；用原生工程工具生产并提交共同草稿。完成候选后结束生产，独立检查与整工程保存由工作流接续。' } } : {}),
+        ...(glxPages?.length ? { paths: glxPages,
+          authority: '用 file.read 读取这些页面的当前源码，用 file.patch 指明原文和替换内容提交原稿，两个操作均指定 source=project、path=授权页路径。整工程保存和跨页关系由父工作流处理。' }
+          : { authority: '本子任务负责这些明确授权的正式页；用原生工程工具生产并提交共同草稿。完成候选后结束生产，独立检查与整工程保存由工作流接续。' }) } } : {}),
       ...(!isolated && request.peers?.length ? { collaborators: request.peers } : {}),
       ...(previous ? { resumedFrom: previous.runId, workspace: request.copyRoot } : {}) })
     let instruction = nativeInstructionPrefix + '使用当前候选工作空间内的冻结来源，自行取材、调用已授权工具、修订。'
@@ -439,8 +445,9 @@ export class NativeTaskRunner {
     if (stopped || record.status === 'stopped') return { ...result, status: 'cancelled', candidateComplete: false,
       reason: '原生子任务已停止，当前权限已撤回；迟到候选不再交付' }
     if (record.status === 'completed' || record.status === 'partial') {
-      const complete = record.status === 'completed'
-        && !issues.some(issue => issue.code === 'html-native-declaration-unfulfilled')
+      // A restored job may carry an older terminal label. Use the same
+      // outstanding work as the engine, excluding audit-only warnings.
+      const complete = record.status === 'completed' && issues.length === 0
       if (delivery === 'text') {
         if (!finalReply) return { ...result, status: 'failed', candidateComplete: false,
           reason: '原生文字子任务没有可封存的最终正文；进度消息和截断回复不作为完整成果，原子运行已保留' }
@@ -532,7 +539,7 @@ export class NativeTaskRunner {
           || request.intent.outputs !== undefined || request.intent.model || request.resumeRunId || request.userInitiatedResume
           || !frozen.candidateId || !frozen.sourceJob || !frozen.scopes.length
           || new Set(frozen.scopes.map(scope => scope.path)).size !== frozen.scopes.length
-          || frozen.scopes.some(scope => !scope.path || !scope.version || !scope.locationId || scope.snapshot.model.kind !== 'course-v10'))
+          || frozen.scopes.some(scope => !scope.path || !scope.version || !scope.locationId || scope.snapshot.model.kind !== 'text' || !scope.snapshot.model.resources.glx))
           throw new Error('冻结检查只接受宿主当前签发的只读候选、独立新运行及文字交付')
       } else if (!['workspace', 'full'].includes(request.permission) || parentPermission === 'read-only'
         || request.permission === 'full' && parentPermission !== 'full')

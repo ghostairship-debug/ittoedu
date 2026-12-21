@@ -1,6 +1,7 @@
 import type { AnyNode, Node, VariableDeclarator } from 'acorn'
-import { string, number, property, isFunction, scripts, syntax, type Script, type Syntax } from './programRouteSyntax'
+import { string, number, property, isFunction, scripts, syntax, previewSetter, type Script, type Syntax } from './programRouteSyntax'
 import { dispatchRoutes } from './programRouteDispatch'
+import { sectionRoutes } from './programSectionRoutes'
 import { escapeHtmlAttribute } from './htmlSourceEscaping'
 import { scalar, type Scalar } from './programDataRows'
 
@@ -8,6 +9,7 @@ import { scalar, type Scalar } from './programDataRows'
  * are source addresses in this revision, never persisted navigation state. */
 export interface GuardField { key: string; label: string; value: string | number }
 export interface ProgramRoutes {
+  previewFunction?: string
   name: string
   pages: { id: string; title: string; fields: { key: string; value: Scalar }[]; copyId?: string; deleteIssue?: string }[]
   fixed: { key: string; label: string; target: string; title?: string; pageId?: string }[]
@@ -45,6 +47,7 @@ function insidePage(page: Page, node: AnyNode, ast: Syntax) {
 type Condition = ProgramRoutes['conditions'][number] & { node: AnyNode; fields?: (GuardField & { node: AnyNode })[] }
 type IndexUse = { node: AnyNode; index: AnyNode; owner?: string }
 export interface RoutePlan {
+  cursor?: string
   pageReads?: AnyNode[]
   ordinalUses?: IndexUse[]
   name: string
@@ -62,9 +65,24 @@ function pagesOf(list: VariableDeclarator, syntax: Syntax, lookupField?: string)
   if (list.init?.type !== 'ArrayExpression' || !list.init.elements.length) return
   const pages: Page[] = []
   let identityField: string | undefined
+  let tuples = false
   for (const node of list.init.elements) {
     if (!node) return
     const fields: Page['fields'] = []
+    // A renderer table can repeat a heading. Its row span, never the title,
+    // identifies that particular function and all of its presentation flags.
+    if (node.type === 'ArrayExpression') {
+      const [label, renderer] = node.elements
+      const title = string(label)
+      if (!title || !renderer || pages.length && !tuples) return
+      const id = renderer.type === 'Identifier' && syntax.bindingAt(renderer, renderer.name)
+      const owner = id && syntax.parent(id)
+      if (!isFunction(renderer) && (!owner || !isFunction(owner.type === 'VariableDeclarator' ? owner.init ?? undefined : owner))) return
+      tuples = true
+      pages.push({ id: '@' + syntax.key(node), title, fields, node })
+      continue
+    }
+    if (tuples) return
     let id = string(node), field = id ? '' : undefined, identityNode: AnyNode | undefined
     if (node.type === 'ObjectExpression') {
       const values = new Map<string, AnyNode>()
@@ -87,7 +105,7 @@ function pagesOf(list: VariableDeclarator, syntax: Syntax, lookupField?: string)
     const title = String(heading?.value ?? editable.find(f => typeof f.value === 'string' && f.value)?.value ?? id)
     pages.push({ id, title, node, identityNode, titleNode: heading?.node, fields: editable })
   }
-  return { pages, identityField }
+  return { pages, identityField, tuples }
 }
 
 /** A visible name can itself be the program's key. Use it only when the
@@ -212,10 +230,29 @@ function guardFields(fn: AnyNode, ast: Syntax) {
 /** A comparison that stops a forward/backward step at an endpoint is about
  * position. A test on a named destination, e.g. which page needs an answer,
  * is about identity. Don't migrate a possible endpoint check blindly. */
+function controlIdentity(node: AnyNode, ast: Syntax) {
+  if (node.type !== 'CallExpression' || node.arguments.length !== 1) return ast.ref(node)
+  const id = string(node.arguments[0])
+  if (!id) return
+  const callee = node.callee
+  let lookup: AnyNode = callee
+  if (callee.type === 'Identifier') {
+    const binding = ast.bindingAt(callee, callee.name), declaration = binding && ast.parent(binding)
+    const fn = declaration?.type === 'VariableDeclarator' ? declaration.init : undefined
+    if (fn?.type !== 'ArrowFunctionExpression' || fn.params.length !== 1 || fn.body.type !== 'CallExpression' ||
+      !fn.body.arguments[0] || ast.ref(fn.body.arguments[0]) !== ast.ref(fn.params[0])) return
+    lookup = fn.body.callee
+  }
+  if (lookup.type !== 'MemberExpression' || lookup.object.type !== 'Identifier' ||
+    lookup.object.name !== 'document' || ast.ref(lookup.object)) return
+  const method = property(lookup.property, lookup.computed)
+  if (method === 'getElementById' || method === 'querySelector') return method + ':' + id
+}
+
 function edgeComparison(test: Extract<AnyNode, { type: 'BinaryExpression' }>, index: number, count: number,
   moves: Map<AnyNode, number>, ast: Syntax) {
   if (index !== 0 && index !== count - 1) return false
-  const { parent, enclosing, ref } = ast
+  const { parent, enclosing } = ast
   const direction = index === 0 ? -1 : 1
   const equal = test.operator === '===' || test.operator === '=='
   const owner = parent(test)
@@ -232,14 +269,14 @@ function edgeComparison(test: Extract<AnyNode, { type: 'BinaryExpression' }>, in
   }
   if (owner?.type === 'AssignmentExpression' && owner.left.type === 'MemberExpression'
     && property(owner.left.property, owner.left.computed) === 'disabled') {
-    const button = ref(owner.left.object)
+    const button = controlIdentity(owner.left.object, ast)
     if (equal && button) for (const [move, delta] of moves) {
       const handler = enclosing(move)
       if (!handler || delta !== direction) continue
       const registration = parent(handler)
       const event = registration?.type === 'AssignmentExpression' ? registration.left
         : registration?.type === 'CallExpression' && string(registration.arguments[0]) === 'click' ? registration.callee : undefined
-      if (event?.type === 'MemberExpression' && ref(event.object) === button
+      if (event?.type === 'MemberExpression' && controlIdentity(event.object, ast) === button
         && ['onclick', 'addEventListener'].includes(property(event.property, event.computed) ?? '')) return true
     }
     return 'ambiguous'
@@ -337,9 +374,15 @@ function lookupArguments(ast: Syntax, indices: IndexUse[], assigned: Set<string>
  * parameters. Reordering is a source permutation plus a translation of fixed
  * indices. The program still owns all guards, listeners and rendering. */
 export function analyzeProgramRoutes(html: string, kind: 'html' | 'module' = 'html', entryHtml?: string) {
+  return sourcePlan(html, kind, entryHtml)?.plan
+}
+
+function sourcePlan(html: string, kind: 'html' | 'module', entryHtml?: string) {
   if (kind === 'html' && !/<script\b/i.test(html)) return
   const { inputs, labels } = scripts(html, kind, entryHtml)
-  return analyzeRouteSyntax(syntax(inputs), labels)
+  const ast = syntax(inputs)
+  const plan = analyzeRouteSyntax(ast, labels)
+  return { plan, sections: !plan && kind === 'html' ? sectionRoutes(html, ast) : undefined }
 }
 
 export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
@@ -377,6 +420,13 @@ export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
   // Translate the individual lookup or destination at its use site. A shared
   // constant can also be an amount, an answer or the index of another array.
   const indexOf = (node: AnyNode) => number(node) ?? (node.type === 'Identifier' ? constants.get(ref(node) ?? '') : undefined)
+  // Keyboard handlers often compute a direction with chained conditionals.
+  // Every branch must still be relative, including the no-key case.
+  function relativeDirection(node: AnyNode): boolean {
+    if (node.type === 'ConditionalExpression') return relativeDirection(node.consequent) && relativeDirection(node.alternate)
+    const step = indexOf(node)
+    return step === -1 || step === 0 || step === 1
+  }
   const candidates: { cursor: string; drives: boolean; plan: RoutePlan }[] = []
   for (const list of arrays) {
     const identity = ref(list.id)
@@ -394,6 +444,11 @@ export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
     const records = pagesOf(list, ast, [...lookupKeys][0])
     if (!records) continue
     const cursors = new Set(lookups.map(use => position(use.index)).filter(Boolean))
+    if (records.tuples) for (const node of assignments) {
+      if (node.type !== 'AssignmentExpression' || node.operator !== '=' || !cursors.has(ref(node.right))) continue
+      const fn = enclosing(node)
+      if (isFunction(fn) && fn.params.some(p => ref(p) === ref(node.right))) cursors.add(ref(node.left))
+    }
     for (const cursor of cursors) {
       if (!cursor) continue
       const writes = assignments.filter(a => ref(a.type === 'AssignmentExpression' ? a.left : a.argument) === cursor)
@@ -433,12 +488,23 @@ export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
       const route = (action: AnyNode, expr: AnyNode, indexed = true) => {
         const scope = enclosing(action)
         if (scope) scopes.add(scope)
+        if (records.tuples && scope?.type === 'Program' && action.type === 'CallExpression' &&
+          parent(action)?.type === 'ExpressionStatement' && indexOf(expr) === 0) return
         if (link(action, expr, indexed)) return
         if (indexed && expr.type === 'BinaryExpression' && (expr.operator === '+' || expr.operator === '-')
           && ref(expr.left) === cursor && number(expr.right) === 1) {
           relative = true
           movements.set(action, expr.operator === '+' ? 1 : -1)
           return
+        }
+        if (indexed && expr.type === 'BinaryExpression' && ['+', '-'].includes(expr.operator) &&
+          ref(expr.left) === cursor && expr.right.type === 'Identifier') {
+          const id = ast.bindingAt(expr.right, expr.right.name), declaration = id && parent(id)
+          if (declaration?.type === 'VariableDeclarator' && declaration.init?.type === 'ConditionalExpression' &&
+            !assigned.has(ref(expr.right) ?? '') && relativeDirection(declaration.init)) {
+            relative = true
+            return
+          }
         }
         if (indexed && expr.type === 'BinaryExpression' && expr.operator === '%' && length(expr.right)) {
           drives = true
@@ -531,7 +597,8 @@ export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
         const comparedRef = position(compared)
         if (comparedRef && destinations.has(comparedRef)) {
           if (['===', '!==', '==', '!='].includes(node.operator)) {
-            const edge = comparedRef === cursor && edgeComparison(node, indexOf(value)!, pages.length, movements, ast)
+            const edge = (comparedRef === cursor || records.tuples && parameters.has(comparedRef))
+              && edgeComparison(node, indexOf(value)!, pages.length, movements, ast)
             if (edge === 'ambiguous') issue = '无法确认 ' + source(node) + ' 判断的是页面还是前后边界'
             else if (edge && indexOf(value) === pages.length - 1) lastIndex.push(value)
             else if (!edge) pin(value)
@@ -595,7 +662,7 @@ export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
         const read = indices.get(node)
         return read && ref(node.object) === identity && position(read.index) === cursor ? [read.node] : []
       })
-      candidates.push({ cursor, drives, plan: { name: source(list.id), pageReads,
+      candidates.push({ cursor, drives, plan: { cursor, name: source(list.id), pageReads,
         ordinalUses, fixed, conditions, pinned, pages, orderIssue: issue, structureIssue, lastIndex } })
     }
   }
@@ -609,9 +676,11 @@ export function analyzeRouteSyntax(ast: Syntax, labels: Map<string, string>) {
 }
 
 export function inspectProgramRoutes(html: string, kind: 'html' | 'module' = 'html', entryHtml?: string): ProgramRoutes | undefined {
-  const plan = analyzeProgramRoutes(html, kind, entryHtml)
-  if (!plan) return
+  const source = sourcePlan(html, kind, entryHtml)
+  const plan = source?.plan
+  if (!plan) return source?.sections?.routes
   return {
+    previewFunction: plan.cursor && previewSetter(plan.ast, plan.cursor),
     name: plan.name,
     pages: plan.pages.map(({ id, title, fields, copyId, deleteIssue }) => ({
       id, title, fields: fields.map(({ key, value }) => ({ key, value })), copyId, deleteIssue,
@@ -645,7 +714,9 @@ export function applyProgramRouteEdit(html: string, edit: ProgramRouteEdit, kind
 /** Resolve every target against one snapshot. When a page moves, edits to its
  * own fields and internal links move with the record, including fixed links. */
 export function applyProgramRouteEdits(html: string, edits: readonly ProgramRouteEdit[], kind: 'html' | 'module' = 'html', entryHtml?: string): string | undefined {
-  const plan = analyzeProgramRoutes(html, kind, entryHtml)
+  const source = sourcePlan(html, kind, entryHtml)
+  if (source?.sections && edits.length === 1 && edits[0].kind === 'order') return source.sections.order(edits[0].ids)
+  const plan = source?.plan
   if (!plan || !edits.length) return
   const { orderIssue, pages, fixed, ast, conditions, pinned } = plan
   const patches: Patch[] = []

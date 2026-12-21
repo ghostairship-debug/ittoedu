@@ -4,8 +4,6 @@ import { fromEditorDocument, renewEditorIdentities, toEditorDocument } from './d
 import type { MenuCommand } from '../editing/commands/CommandMenu'
 import { locateDocumentBlock as locate } from '../../shared/document/blockInsertion'
 import type { DocumentSelection } from '../../shared/document/ports'
-import { prepareProfessionalElement } from '../../core/course/professionalElementDefaults'
-import { parseTableData } from '../../components/table/data'
 
 export type DocumentBlockKind = 'paragraph' | 'heading' | 'quote' | 'list' | 'code' | 'divider' | 'table' | 'callout' | 'section'
 export type DocumentBlockAction = 'insert-above' | 'insert-below' | 'duplicate' | 'delete' | 'move-up' | 'move-down'
@@ -60,10 +58,11 @@ export function createDocumentBlock(kind: DocumentBlockKind, id: () => string = 
     case 'callout': return { id: blockId, type: kind, tone: 'note', title: { inlines: [{ type: 'text', text: initial.title ?? '提示' }] }, body: text() }
     case 'section': return { id: blockId, type: kind, title: text(), collapsedByDefault: false, blocks: [{id:id(),type:'paragraph',content:empty()}] }
     case 'table': {
-      const data = parseTableData(prepareProfessionalElement('table').data)
-      const columns = data.columns.map(column => ({ id: id(), header: column.header ?? empty() }))
-      const rows = data.rows.map(row => ({ id: id(), cells: Object.fromEntries(columns.map((column, index) => [column.id, row.cells[index]?.content ?? { inlines: [{ type: 'text' as const, text: row.cells[index]?.text ?? '' }] }])) }))
-      return { id: blockId, type: kind, headerEnabled: data.headerEnabled, columns, rows }
+      const columns = Array.from({ length: 3 }, () => ({ id: id(), header: empty() }))
+      const rows = Array.from({ length: 3 }, () => ({
+        id: id(), cells: Object.fromEntries(columns.map(column => [column.id, empty()])),
+      }))
+      return { id: blockId, type: kind, columns, rows }
     }
   }
 }

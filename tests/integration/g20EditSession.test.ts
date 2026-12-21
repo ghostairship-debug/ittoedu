@@ -2,33 +2,26 @@
 import { describe, expect, it } from 'vitest'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import { EditSessionService } from '../../src/main/workbench/execution/EditSessionService'
-import { createCurrentSelectionFixture } from '../helpers/g20CurrentSelectionFixture'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { createTextComponentData } from '../../src/components/text'
-import { readCourseInstanceText } from '../../src/core/tools/ToolTargets'
-import type { JsonValue } from '../../src/shared/contracts/component-platform/project'
 import type { DocumentCommand, DocumentOperationResult, DurableDocumentState } from '../../src/shared/workbench/document'
 import type { EditEvent } from '../../src/shared/workbench/editSession'
 import type { ToolTarget, ToolResult } from '../../src/shared/workbench/tools'
 
-const markdown = new MarkdownDriver(), course = new CourseV10Driver()
+const markdown = new MarkdownDriver()
 const md = (source: string) => markdown.load(new TextEncoder().encode(source))
-const fixture = () => createCurrentSelectionFixture().model
 const deferred = () => { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done }); return { resolve, promise } }
 function harness() {
   let sequence = 0
   const durable = new Map<string, DurableDocumentState>(), disk = new Map<string, Uint8Array>()
   const controls: { append?: () => Promise<void> } = {}
-  const registry = new DocumentRegistry({ drivers: [markdown, course], createId: () => `id-${++sequence}`, bindingKey: binding => binding.path,
+  const registry = new DocumentRegistry({ drivers: [markdown], createId: () => `id-${++sequence}`, bindingKey: binding => binding.path,
     persistence: { async append(state) { await controls.append?.(); durable.set(state.documentId, structuredClone(state)) },
       async save(input) {
         if (input.binding.kind !== 'file') throw new Error('File binding required')
         disk.set(input.binding.path, input.bytes.slice()); return { ...input.binding, version: `r${input.revision}` }
       } } })
-  const gateway = new DocumentToolGateway(registry, [markdown, course], () => String(++sequence))
+  const gateway = new DocumentToolGateway(registry, [markdown], () => String(++sequence))
   const edits = new EditSessionService(registry, gateway), events: EditEvent[] = []
   edits.subscribe(event => events.push(event))
   const human = async (documentId: string, command: DocumentCommand) => {
@@ -69,30 +62,6 @@ describe('S06 real EditSession/Gateway/Registry integration', () => {
     expect(session.read()).toMatchObject({ model: { source: 'result A | result B | human C' }, undoDepth: 3 })
     expect(h.edits.list(session.documentId)).toEqual([])
     expect(h.events.filter(event => event.type === 'edit.finished').map(event => event.snapshot.editId)).toEqual(['a', 'b'])
-  })
-
-  it('keeps separate ranges of one component text field parallel and rejects an intersecting range or whole field', async () => {
-    const h = harness(), model = fixture()
-    model.project.instances['flow-paragraph'].data = JSON.parse(JSON.stringify(createTextComponentData('ABCDEFGH'))) as JsonValue
-    const session = await h.registry.create(model, 'component-ranges.glx')
-    const field: ToolTarget = { kind: 'course-instance', surfaceId: 'flow', instanceId: 'flow-paragraph', stateId: null, dataPath: ['content'] }
-    const a = await h.grant('a', session.documentId, { ...field, from: 0, to: 2 })
-    const b = await h.grant('b', session.documentId, { ...field, from: 4, to: 6 })
-    const overlap = await h.grant('overlap', session.documentId, { ...field, from: 1, to: 5 })
-    const whole = await h.grant('whole', session.documentId, field)
-    await h.edits.begin({ runId: 'a', editId: 'a', targetHandle: a })
-    await h.edits.begin({ runId: 'b', editId: 'b', targetHandle: b })
-    await expect(h.edits.begin({ runId: 'overlap', editId: 'overlap', targetHandle: overlap })).rejects.toMatchObject({ code: 'target-busy' })
-    await expect(h.edits.begin({ runId: 'whole', editId: 'whole', targetHandle: whole })).rejects.toMatchObject({ code: 'target-busy' })
-    await h.edits.snapshot('a', 0, 'long A'); await h.edits.snapshot('b', 0, 'new B')
-    const appliedA = receipt(await h.gateway.execute('a', 'a', textCall(a, 'long A')))
-    expect(appliedA.status).toBe('applied')
-    expect(await h.edits.snapshot('b', 1, 'new B')).toMatchObject({ status: 'active', target: { from: 8, to: 10 } })
-    expect(receipt(await h.gateway.execute('b', 'b', textCall(b, 'new B'))).status).toBe('applied')
-    const current = session.read().model
-    if (current.kind !== 'course-v10') throw new Error('Expected component project')
-    expect(readCourseInstanceText(current, field)).toMatchObject({ inlines: [{ type: 'text', text: 'long ACDnew BGH' }] })
-    expect(h.edits.list(session.documentId)).toEqual([])
   })
 
   it('rejects partial source intersections and aggregate fragment overlap, and aborts only the selected edit', async () => {
@@ -221,43 +190,5 @@ describe('S06 real EditSession/Gateway/Registry integration', () => {
     expect(restored.read().model).toMatchObject({ source: 'canonical' })
     expect(await h.edits.snapshot('close', 1, 'late after reopen')).toBeNull()
     expect(restored.read().undoDepth).toBe(0)
-  })
-
-  it('previews Spatial text and exact Flow fields without changing canonical data, preserving concurrent neighboring edits through ACK and Undo', async () => {
-    for (const mode of ['spatial', 'flow-object', 'flow-range'] as const) {
-      const h = harness(), model = fixture()
-      model.project.instances['flow-paragraph'].data = JSON.parse(JSON.stringify(createTextComponentData('甲乙丙丁'))) as JsonValue
-      const target: ToolTarget = mode === 'spatial'
-        ? { kind: 'course-instance', surfaceId: 'spatial', instanceId: 'spatial-label', stateId: null }
-        : { kind: 'course-instance', surfaceId: 'flow', instanceId: 'flow-paragraph', stateId: null,
-          ...(mode === 'flow-range' ? { dataPath: ['content'], from: 1, to: 3 } : {}) }
-      const session = await h.registry.create(model, 'mixed.glx'), handle = await h.grant('r', session.documentId, target)
-      await h.edits.begin({ runId: 'r', editId: 'current', targetHandle: handle })
-      await h.edits.snapshot('current', 0, '新😀')
-      expect(session.read().model).toEqual(model)
-      expect(session.read().undoDepth).toBe(0)
-      const neighborData = JSON.parse(JSON.stringify(createTextComponentData('人工保留'))) as JsonValue
-      expect(await h.human(session.documentId, captureComponentOperation(model.project,
-        [{ type: 'data.set', instanceId: 'flow-neighbor', path: [], value: neighborData }]))).toMatchObject({ status: 'applied' })
-      expect(await h.edits.snapshot('current', 1, '新😀')).toMatchObject({ status: 'active', target, revision: 1 })
-      const result = receipt(await h.gateway.execute('r', 'current', textCall(handle, '新😀')))
-      expect(result.status).toBe('applied'); h.edits.finish('current', result)
-      const after = session.read()
-      if (after.model.kind !== 'course-v10') throw new Error('Expected current course')
-      const whole = { ...target, dataPath: ['content'] }; delete (whole as { from?: number }).from; delete (whole as { to?: number }).to
-      expect(readCourseInstanceText(after.model, whole)).toMatchObject({ inlines: [{ type: 'text', text: mode === 'flow-range' ? '甲新😀丁' : '新😀' }] })
-      expect(after.model.project.instances['flow-neighbor'].data).toEqual(neighborData)
-      expect(after.undoDepth).toBe(2); expect(after.model.resources).toEqual(model.resources)
-      expect(h.edits.list(session.documentId)).toEqual([])
-      expect(h.events.filter(event => event.type === 'edit.finished')).toHaveLength(1)
-      expect(h.events.some(event => event.type === 'edit.aborted')).toBe(false)
-      await session.execute({ documentId: after.documentId, epoch: after.epoch, operationId: 'undo-current', actor: 'human',
-        baseRevision: after.revision, mutation: { type: 'undo' } })
-      const undone = session.read().model
-      if (undone.kind !== 'course-v10') throw new Error('Expected current course')
-      expect(undone.project.instances[target.instanceId]).toEqual(model.project.instances[target.instanceId])
-      expect(undone.project.instances['flow-neighbor'].data).toEqual(neighborData)
-      expect(course.load(course.serialize(undone))).toEqual(undone)
-    }
   })
 })

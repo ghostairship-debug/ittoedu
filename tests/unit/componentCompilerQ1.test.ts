@@ -1,71 +1,59 @@
-import { testContainerInstance } from '../helpers/glxWorkFixture'
 // @vitest-environment node
+import { readFile } from 'node:fs/promises'
 import { expect, it } from 'vitest'
-import { z } from 'zod'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { InMemoryComponentCompilation } from '../../src/core/components/compilation/InMemoryComponentCompilation'
-import { createEsbuildComponentCompiler } from '../../src/main/workbench/contentApply/compilation/esbuildComponentCompiler'
-import { projectWebModuleGraph } from '../../src/components/web/moduleGraph'
-import { webDataSchema } from '../../src/components/web/data'
-import { buildPublishedCourseV3 } from '../../src/core/publish/componentPlatform/buildPublishedCourseV3'
-import { extractHtmlResources } from '../../src/main/workbench/htmlImport/extractHtmlResources'
+import { compileDelivery } from '../../src/core/delivery'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { extractHtmlResources } from '../../src/core/htmlImport/extractHtmlResources'
+import { compileHtmlModules } from '../../src/main/workbench/htmlImport/compileHtmlModules'
+import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
+import { webModuleCompilationInput } from '../../src/shared/html/modules/moduleGraph'
 
-const webRuntimeDataSchema = webDataSchema.extend({
-  moduleGraph: z.object({
-    modules: z.record(z.string(), z.object({ code: z.string(), imports: z.array(z.object({ start: z.number(), end: z.number(), path: z.string() })) })),
-    entries: z.record(z.string(), z.string()),
-  }).optional(),
+async function graph(html: string, files: Record<string, string>) {
+  const prepared = webModuleCompilationInput({ html, modules: files })
+  if (!prepared) throw new Error('Expected a document with module entries')
+  const result = await compileHtmlModules(prepared.input)
+  if (result.status !== 'ready' || !result.artifact.modules) throw new Error('No modules returned')
+  return { entries: prepared.entries, modules: result.artifact.modules, issues: result.artifact.diagnostics }
+}
+
+it('only compiles reachable HTML modules while keeping unfinished author files out of the reader', async () => {
+  const html = '<script type="module" src="./main.js"></script>'
+  const files = {
+    'main.js': 'import { value } from "./shared.js"; document.title = String(value + 1);',
+    'shared.js': 'export const value = 41;',
+    'unused.js': 'import "./missing.js";',
+    'draft.js': 'export const value = (',
+  }
+  const before = { ...files }
+  const { modules, issues } = await graph(html, files)
+  expect(Object.keys(modules).sort()).toEqual(['main.js', 'shared.js'])
+  expect(issues).toEqual([])
+  const project = modelToProjectData(createGlxModel({ title: 'Reachable modules', files: {
+    'index.html': Buffer.from(html), ...Object.fromEntries(Object.entries(files).map(([path, source]) => [path, Buffer.from(source)])),
+  } }))
+  const reader = await compileDelivery(project)
+  expect(reader.diagnostics).toEqual([])
+  expect(reader.html).not.toMatch(/missing\.js|draft\.js/)
+  expect(project.files).toMatchObject(before)
+  expect(files).toEqual(before)
 })
 
-it('prepares only reachable HTML modules and retains unused author files without blocking offline output', async () => {
-  const project = createBlankCourseProjectV10('Reachable HTML modules')
-  project.definitions.web = { id: 'web', role: 'content', implementation: { kind: 'builtin', key: 'guoling.html-program' } }
-  project.instances.web = { id: 'web', definitionId: 'web', data: {
-    html: '<script type="module" src="./main.js"></script>',
-    modules: {
-      'main.js': "import { value } from './shared.js'; export const answer = value + 1;",
-      'shared.js': 'export const value = 41;',
-      'unused.js': "import './missing.js';",
-      'draft.js': 'export const value = (',
-    },
-  } }
-  testContainerInstance(project, 0).childIds.push('web')
-  const before = structuredClone(project)
-  const compilation = new InMemoryComponentCompilation(createEsbuildComponentCompiler())
-  const runtime = await projectWebModuleGraph(project.instances.web, input => compilation.compile(input))
-  expect(Object.keys(webRuntimeDataSchema.parse(runtime.data).moduleGraph!.modules).sort()).toEqual(['main.js', 'shared.js'])
-  const published = await buildPublishedCourseV3({ project, assetBytes: {} }, { compilation })
-  expect(published.diagnostics).toEqual([])
-  expect(published.offlineComplete).toBe(true)
-  expect(webRuntimeDataSchema.parse(published.payload.instances.web.data).modules).toEqual(webDataSchema.parse(before.instances.web.data).modules)
-  expect(project).toEqual(before)
+it('reports a missing import on the affected entry and retains a healthy sibling and both sources', async () => {
+  const html = '<script type="module" src="./main.js"></script><script type="module" src="./healthy.js"></script>'
+  const files = { 'main.js': 'import "./missing.js";', 'healthy.js': 'export const value = 42;' }
+  const before = { ...files }
+  const { issues, modules } = await graph(html, files)
+  expect(issues).toEqual([expect.objectContaining({ severity: 'error', file: 'missing.js' })])
+  expect(modules['healthy.js'].code).toContain('42')
+  expect(files).toEqual(before)
+  const closure = extractHtmlResources({ html, siblingFiles: new Map(Object.entries(files).map(([key, value]) => [key, Buffer.from(value)])) })
+  await expect(preparePortableHtml({ filename: 'index.html', text: html, closure })).rejects.toThrow(/missing\.js/)
 })
 
-it('reports a missing reachable HTML import while retaining source and usable sibling entries', async () => {
-  const project = createBlankCourseProjectV10('Missing used HTML module')
-  project.definitions.web = { id: 'web', role: 'content', implementation: { kind: 'builtin', key: 'guoling.html-program' } }
-  project.instances.web = { id: 'web', definitionId: 'web', data: {
-    html: '<script type="module" src="./main.js"></script><script type="module" src="./healthy.js"></script>',
-    modules: { 'main.js': "import './missing.js';", 'healthy.js': 'export const value = 42;' },
-  } }
-  testContainerInstance(project, 0).childIds.push('web')
-  const before = structuredClone(project)
-  const compilation = new InMemoryComponentCompilation(createEsbuildComponentCompiler())
-  const published = await buildPublishedCourseV3({ project, assetBytes: {} }, { compilation })
-  expect(published.offlineComplete).toBe(false)
-  expect(published.diagnostics).toEqual([expect.objectContaining({ code: 'source-compile-failed', message: expect.stringContaining('missing.js') })])
-  const data = webRuntimeDataSchema.parse(published.payload.instances.web.data)
-  expect(data.moduleGraph!.modules['healthy.js'].code).toContain('42')
-  expect(data.modules).toEqual(webDataSchema.parse(before.instances.web.data).modules)
-  expect(project).toEqual(before)
-})
-
-it('does not compile stored HTML module files when the document has no executable module entry', async () => {
-  const instance = { id: 'web', definitionId: 'web', data: {
-    html: '<h1>Static content</h1>', modules: { 'unused.js': "import './missing.js';" },
-  } }
-  const runtime = await projectWebModuleGraph(instance, async () => { throw new Error('unused files do not need compilation') })
-  expect(runtime).toBe(instance)
+it('never starts stored drafts without an executable module entry', () => {
+  const html = '<h1>Static content</h1><script type="application/json">{"src":"unused.js"}</script>'
+  expect(webModuleCompilationInput({ html, modules: { 'unused.js': 'import "./missing.js";' } })).toBeUndefined()
 })
 
 it('prepares recursive srcdoc entries with their actual local base and CSS module resources', async () => {
@@ -77,15 +65,15 @@ it('prepares recursive srcdoc entries with their actual local base and CSS modul
       ['child/assets/main.js', encode('import "./theme.css";document.querySelector("#count")?.addEventListener("click",()=>document.querySelector("#count").textContent="1")')],
       ['child/assets/theme.css', encode('@import "./nested.css";button{background:url(./pixel.png)}')],
       ['child/assets/nested.css', encode('button{color:green}')],
-      ['child/assets/pixel.png', Uint8Array.of(137,80,78,71,0)],
+      ['child/assets/pixel.png', await readFile('tests/fixtures/g20M17/local-media.png')],
     ]),
   })
   expect(closure.diagnostics.filter(item => item.code === 'missing-relative-resource')).toEqual([])
   expect(closure.resources).toHaveLength(1)
-  const compiled = await projectWebModuleGraph({ id: 'nested', definitionId: 'web', data: { html: closure.html, modules: closure.modules! } }, input => new InMemoryComponentCompilation(createEsbuildComponentCompiler()).compile(input))
-  const graph = webRuntimeDataSchema.parse(compiled.data).moduleGraph!
-  expect(graph.entries).toEqual({ '0:0': 'child/assets/main.js', '0/0:0': 'child/assets/main.js', '1:0': 'child/assets/main.js' })
-  expect(graph.modules['child/assets/main.js']!.imports[0]!.path).toBe('child/assets/theme.css')
-  expect(graph.modules['child/assets/theme.css']!.code).toContain('cw-resource:')
-  expect(graph.modules['child/assets/theme.css']!.code).toContain('green')
+  const compiled = await graph(closure.html, closure.modules!)
+  expect(compiled.issues).toEqual([])
+  expect(compiled.entries).toEqual({ '0:0': 'child/assets/main.js', '0/0:0': 'child/assets/main.js', '1:0': 'child/assets/main.js' })
+  expect(compiled.modules['child/assets/main.js'].imports[0].path).toBe('child/assets/theme.css')
+  expect(compiled.modules['child/assets/theme.css'].code).toContain('cw-resource:')
+  expect(compiled.modules['child/assets/theme.css'].code).toContain('green')
 })

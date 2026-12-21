@@ -1,17 +1,16 @@
-import { testContainerInstance } from '../helpers/glxWorkFixture'
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
 // @vitest-environment node
-import { expect, it } from 'vitest'
+import { expect, it, onTestFinished } from 'vitest'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { createGlxProjectSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { createTextComponentData, textComponentDataSchema } from '../../src/components/text/data'
-import { createTableData } from '../../src/components/table/data'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { continueDocumentTargets } from '../../src/main/workbench/execution/continuationTargets'
-import { plainDocumentText } from '../../src/shared/document/content'
 import type { ToolTarget } from '../../src/shared/workbench/tools'
 import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { ElementChangeTracker } from '../../src/main/workbench/execution/ElementChangeTracker'
@@ -112,59 +111,72 @@ it('reverts the exact Markdown fragments in one History operation while preservi
   tracker.dispose()
 })
 
-it('reverts separate Flow rich-text fragments as one canonical batch and keeps a human frame edit', async () => {
-  const project = createBlankCourseProjectV10('Flow fragments'), surfaceId = componentSurfaces(project)[0].id
-  project.definitions['guoling.text'] = { id: 'guoling.text', role: 'mixed', title: '正文', implementation: { kind: 'builtin', key: 'guoling.text' } }
-  for (const [id, text] of [['a', '前甲后'], ['b', '前乙后']]) {
-    project.instances[id] = { id, definitionId: 'guoling.text', data: JSON.parse(JSON.stringify(createTextComponentData(text))), frame: { width: 400, height: 80, transform: [1, 0, 0, 1, 20, 40] } }
-    testContainerInstance(project, 0).childIds.push(id)
-  }
-  const driver = new CourseV10Driver(), registry = new DocumentRegistry({ drivers: [driver], createId: () => crypto.randomUUID(), bindingKey: binding => binding.path,
-    persistence: { async append() {}, async save() { throw new Error('No saves') } } })
-  const session = await registry.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'flow.h5lesson')
-  const target: Extract<ToolTarget, { kind: 'text-selection' }> = { kind: 'text-selection', fragments: ['a', 'b'].map((instanceId, index) => ({
-    target: { kind: 'course-instance', surfaceId, instanceId, dataPath: ['content'], from: 1, to: 2 }, ...(index ? { separatorBefore: '\n' } : {}),
-  })) }
-  const gateway = new DocumentToolGateway(registry, [driver], () => crypto.randomUUID())
-  await gateway.beginRun({ runId: 'flow-fragment', actor: 'agent', documents: [{ documentId: session.documentId, writable: [target] }] })
-  const tracker = new ElementChangeTracker('card', session.documentId, target, session, session.read()); tracker.bindRun('flow-fragment')
-  const handle = await gateway.issueTarget('flow-fragment', session.documentId, target)
-  expect(await gateway.execute('flow-fragment', 'replace', { name: 'text.replace', input: { target: handle, content: '<b>新甲</b><br><i>新乙</i>', format: 'html' } })).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+async function glxFixture() {
+  const root = await mkdtemp(join(tmpdir(), 'glx-track-'))
+  const service = new DocumentHostService(root)
+  onTestFinished(async () => {
+    await closeTestDocuments(service)
+    await rm(root, { recursive: true, force: true, maxRetries: 3 })
+  })
+  const block = { id: 'chosen', pageId: 'start', path: 'card.html', frame: { x: 40, y: 52, w: 220, h: 80, z: 1 } }
+  const snapshot = await service.createGlx(createGlxModel({ title: '同文不同原件', entry: 'index.html', files: {
+    'index.html': Buffer.from('<p>原文</p>'),
+    'card.html': Buffer.from('<p>原文</p>'),
+    '.guoling/canvas.json': Buffer.from(JSON.stringify({ blocks: [block], cameras: [], states: [] })),
+  } }))
+  const session = service.registry.get(snapshot.documentId)
+  const agent = createGlxProjectSession(session, { actor: 'agent', runId: 'edit' })
+  const human = createGlxProjectSession(session, { actor: 'human' })
+  return { agent, human, snapshot, session }
+}
+
+it('undoes the selected GLX source without changing a sibling, layout or subsequent unrelated edits', async () => {
+  const { session, snapshot, human, agent } = await glxFixture()
+  const target = { kind: 'course-instance' as const, surfaceId: 'start', instanceId: 'chosen' }
+  const tracker = new ElementChangeTracker('card', session.documentId, target, session, snapshot)
+  tracker.bindRun('edit')
+  const first = agent.snapshot()
+  first.files['card.html'] = '<p>改文</p>'
+  await agent.commit(first, agent.revision)
   tracker.finish()
-  const snapshot = session.read(); if (snapshot.model.kind !== 'course-v10') throw new Error('Expected V10')
-  await session.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch, baseRevision: snapshot.revision, operationId: crypto.randomUUID(), actor: 'human',
-    mutation: { type: 'command', command: captureComponentOperation(snapshot.model.project, [{ type: 'frame.set', instanceId: 'a', frame: { ...snapshot.model.project.instances.a.frame!, width: 999 } }]) } })
-  const before = session.read()
-  expect(await tracker.revert('submission', 'undo')).toMatchObject({ status: 'applied', change: { state: 'undone' } })
-  const after = session.read(); if (after.model.kind !== 'course-v10') throw new Error('Expected V10')
-  expect(after.undoDepth).toBe(before.undoDepth + 1); expect(after.revision).toBe(before.revision + 1)
-  expect(after.model.project.instances.a.data).toEqual(project.instances.a.data); expect(after.model.project.instances.b.data).toEqual(project.instances.b.data)
-  expect(after.model.project.instances.a.frame?.width).toBe(999)
-  expect(await tracker.revert('submission', 'redo')).toMatchObject({ status: 'applied', change: { state: 'applied' } })
-  const redone = session.read(); if (redone.model.kind !== 'course-v10') throw new Error('Expected V10')
-  expect(plainDocumentText(textComponentDataSchema.parse(redone.model.project.instances.a.data).content)).toBe('前新甲后')
-  expect(redone.model.project.instances.a.frame?.width).toBe(999)
+  expect(tracker.view('a')).toMatchObject({ target, state: 'applied', fields: ['原件源码'] })
+  const next = human.snapshot()
+  next.files['index.html'] = '<p>另一份</p>'
+  next.files['card.html'] = '<p>改文</p><i>人工附注</i>'
+  next.canvas.blocks[0]!.frame.x = 123
+  await human.commit(next, human.revision)
+  expect(await tracker.revert('a', 'undo')).toMatchObject({ status: 'applied', change: { state: 'undone' } })
+  expect(human.snapshot()).toMatchObject({ files: { 'card.html': '<p>原文</p><i>人工附注</i>', 'index.html': '<p>另一份</p>' },
+    canvas: { blocks: [{ frame: { x: 123 } }] } })
+  expect(await tracker.revert('a', 'redo')).toMatchObject({ status: 'applied', change: { state: 'applied' } })
+  expect(human.snapshot().files['card.html']).toBe('<p>改文</p><i>人工附注</i>')
+  const moved = human.snapshot()
+  moved.canvas.blocks[0]!.path = 'index.html'
+  await human.commit(moved, human.revision)
+  expect(await tracker.revert('a', 'undo')).toMatchObject({ status: 'unavailable' })
+  expect(human.snapshot().files['index.html']).toBe('<p>另一份</p>')
   tracker.dispose()
 })
 
-it('follows only the acknowledged table cell through its string-to-rich carrier upgrade', async () => {
-  const project = createBlankCourseProjectV10('Table carrier'), surfaceId = componentSurfaces(project)[0].id
-  project.definitions['guoling.table'] = { id: 'guoling.table', role: 'mixed', title: '表格', implementation: { kind: 'builtin', key: 'guoling.table' } }
-  const data = createTableData({ rows: 1, columns: 1 }); data.rows[0].cells[0].text = '前OLD后'
-  project.instances.a = { id: 'a', definitionId: 'guoling.table', data: JSON.parse(JSON.stringify(data)) }; testContainerInstance(project, 0).childIds.push('a')
-  const driver = new CourseV10Driver(), registry = new DocumentRegistry({ drivers: [driver], createId: () => crypto.randomUUID(), bindingKey: binding => binding.path,
-    persistence: { async append() {}, async save() { throw new Error('No saves') } } })
-  const session = await registry.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'table.h5lesson')
-  const target: ToolTarget = { kind: 'course-instance', surfaceId, instanceId: 'a', dataPath: ['rows', '0', 'cells', '0', 'text'], from: 1, to: 4 }
-  const before = session.read(), gateway = new DocumentToolGateway(registry, [driver], () => crypto.randomUUID())
-  const reference = { documentId: session.documentId, epoch: before.epoch, revision: before.revision, writable: [target], selection: [target] }
-  await gateway.beginRun({ runId: 'table-upgrade', actor: 'agent', documents: [{ documentId: session.documentId, writable: [target] }] })
-  const tracker = new ElementChangeTracker('card', session.documentId, target, session, before); tracker.bindRun('table-upgrade')
-  const handle = await gateway.issueTarget('table-upgrade', session.documentId, target)
-  expect(await gateway.execute('table-upgrade', 'upgrade', { name: 'text.replace', input: { target: handle, content: '<b>LONG</b>', format: 'html' } })).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+it('keeps GLX selection as context only and refuses removed blocks or pages on continuation', async () => {
+  const { session, snapshot, human, agent } = await glxFixture()
+  const reference = { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
+    writable: [], glxSelection: { pageId: 'start', blockIds: ['chosen'] } }
+  const target = { kind: 'course-surface' as const, surfaceId: 'start' }
+  const tracker = new ElementChangeTracker('card', session.documentId, target, session, snapshot)
+  tracker.bindRun('edit')
+  const first = agent.snapshot()
+  first.files['index.html'] = '<p>页内修改</p>'
+  await agent.commit(first, agent.revision)
   tracker.finish()
-  expect(tracker.view('submission')).toMatchObject({ state: 'applied', target: { dataPath: ['rows', '0', 'cells', '0', 'content'], from: 1, to: 5 } })
-  expect((await continueDocumentTargets(session, reference, new Set(['table-upgrade']))).selection[0]).toMatchObject({ dataPath: ['rows', '0', 'cells', '0', 'content'], from: 1, to: 5 })
-  expect(await tracker.revert('submission', 'undo')).toMatchObject({ status: 'applied' })
+  const resumed = await continueDocumentTargets(session, reference, new Set(['edit']))
+  expect(resumed).toEqual({ ...reference, revision: agent.revision })
+  expect(await tracker.revert('page', 'undo')).toMatchObject({ status: 'applied' })
+  expect(human.snapshot().files['index.html']).toBe('<p>原文</p>')
+  const next = human.snapshot()
+  next.canvas.blocks = []
+  await human.commit(next, human.revision)
+  await expect(continueDocumentTargets(session, resumed, new Set(), { followCurrent: true })).rejects.toThrow('重新选择')
+  await expect(continueDocumentTargets(session, { ...resumed, glxSelection: { pageId: 'missing', blockIds: [] } }, new Set())).rejects.toThrow('重新选择')
   tracker.dispose()
 })

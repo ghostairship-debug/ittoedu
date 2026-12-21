@@ -9,22 +9,20 @@ import { workbenchServiceToolCatalog } from '../../src/core/tools/WorkbenchServi
 import type { ComputeJobInput, ComputeJobSnapshot } from '../../src/shared/workbench/compute'
 import type { ExecutionPermissionMode } from '../../src/shared/workbench/executionPermission'
 import { canonicalToolRegistration, describeTools } from '../../src/core/tools/ToolCatalog'
-import { objectUpdateInputSchema } from '../../src/core/tools/toolSchemas'
 
-const jobs = ['job.status', 'job.wait', 'job.logs', 'job.cancel', 'compute.run', 'delegate.start', 'delegate.readonly',
-  'delegate.models', 'delegate.resume', 'delegate.message', 'delegate.read']
-const media = ['media.start', 'media.apply', 'media.insert', 'course.media']
+const jobs = ['delegate.start', 'delegate.readonly']
+const media = ['media.start']
 const baseline = ['media.discover', 'image.preview']
 const serviceNames = new Set<string>(workbenchServiceToolCatalog.map(tool => tool.name))
 
-it('projects observed appearance copying with distinct read-source fields and no invented HTML range formatting', () => {
-  const input = { target: 'writable-b', properties: { appearanceFrom: { target: 'readonly-a', fields: ['color', 'shadows'] }, appearance: { color: '#FFFF00' } } }
-  expect(objectUpdateInputSchema.parse(input)).toEqual(input)
-  for (const fields of [[], ['color', 'color'], Array.from({ length: 65 }, (_, index) => `field-${index}`)])
-    expect(objectUpdateInputSchema.safeParse({ ...input, properties: { appearanceFrom: { target: 'readonly-a', fields } } }).success).toBe(false)
-  expect(objectUpdateInputSchema.safeParse({ ...input, properties: { appearanceFrom: { target: 'readonly-a', fields: ['color'], frame: {} } } }).success).toBe(false)
-  const schema = JSON.stringify(describeTools(['object.update'])[0].schema)
-  expect(schema).toContain('appearanceFrom'); expect(schema).toContain('"uniqueItems":true')
+it('only allows native Markdown formatting and excludes GLX metadata from text editing', () => {
+  expect(describeTools(['object.update', 'project.apply', 'media.apply', 'media.insert', 'course.media'])).toEqual([])
+  for (const name of ['text.replace', 'text.format', 'html.update']) {
+    const registration = canonicalToolRegistration(name)!
+    expect(registration.supports({ htmlElement: true, scopes: [
+      { kind: 'text', glxV2: true, writableTargetKinds: ['document'], wholeDocumentWritable: true },
+    ] })).toBe(false)
+  }
   const format = canonicalToolRegistration('text.format')!
   expect(format.manual.targetKinds).not.toContain('html-author-field')
   expect(format.supports({ scopes: [{ kind: 'text', writableTargetKinds: ['html-author-field'], wholeDocumentWritable: true }] })).toBe(false)
@@ -97,16 +95,14 @@ it('discloses authorized general services in empty and Markdown runs while keepi
   for (const runId of ['empty', 'markdown']) {
     expect((await h.names(runId)).filter(name => serviceNames.has(name))).toEqual([...jobs, ...baseline])
     expect(await h.gateway.availableToolFamilies(runId)).toEqual(expect.arrayContaining([
-      expect.objectContaining({ family: 'jobs', count: 11 }), expect.objectContaining({ family: 'media', count: 4 }),
+      expect.objectContaining({ family: 'jobs', count: jobs.length }), expect.objectContaining({ family: 'media', count: media.length }),
     ]))
     const available = await h.gateway.availableToolFamilies(runId)
     expect(available.find(item => item.family === 'jobs')!.description).toContain(`可用工具：${jobs.join('、')}。`)
     expect(available.find(item => item.family === 'media')!.description).toContain(`可用工具：${media.join('、')}。`)
     expect(await h.names(runId)).not.toEqual(expect.arrayContaining(['web.search', 'mcp.discover']))
     const discovered = await h.gateway.execute(runId, 'builtin-search', { name: 'asset.search', input: { query: '柱形图' } })
-    expect(discovered).toMatchObject({ kind: 'read', data: { directory: { available: false }, entries: expect.arrayContaining([
-      expect.objectContaining({ id: 'chart:bar', action: expect.objectContaining({ tool: 'object.insert' }) }),
-    ]) } })
+    expect(discovered).toMatchObject({ kind: 'error' })
   }
   await h.gateway.beginRun({ runId: 'without-file-grant', actor: 'agent', documents: [] })
   await h.gateway.loadToolFamilies('without-file-grant', ['jobs', 'media'])
@@ -122,14 +118,12 @@ it('discloses authorized general services in empty and Markdown runs while keepi
     expect(await h.gateway.execute('without-file-grant', call.name, call), call.name).toMatchObject({ kind: 'error' })
   }
   const builtin = await h.gateway.execute('without-file-grant', 'builtin-search', { name: 'asset.search', input: { query: '柱形图' } })
-  expect(builtin).toMatchObject({ kind: 'read', data: { directory: { available: false }, entries: expect.arrayContaining([
-    expect.objectContaining({ id: 'chart:bar' }),
-  ]) } })
+  expect(builtin).toMatchObject({ kind: 'error' })
   expect(document.read()).toMatchObject({ revision: 0, undoDepth: 0, redoDepth: 0 })
   expect(h.calls).toEqual([])
 })
 
-it('one jobs load exposes working compute, delegation and all job management routes together', async () => {
+it('delegation discovery and ordinary job commands share the real host and job ownership', async () => {
   const h = fixture()
   await h.begin('work')
   await h.gateway.loadToolFamilies('work', ['jobs'])
@@ -142,16 +136,18 @@ it('one jobs load exposes working compute, delegation and all job management rou
   expect(compute).toMatchObject({ kind: 'read', data: { status: 'running' } })
   if (compute.kind !== 'read') throw new Error('Expected a compute receipt')
   const job = (compute.data as { job: string }).job
-  for (const name of ['job.status', 'job.wait', 'job.logs', 'job.cancel']) {
-    expect(await h.gateway.execute('work', name, { name, input: { job,
-      ...(name === 'job.wait' ? { milliseconds: 0 } : {}) } })).toMatchObject({ kind: 'read' })
+  for (const [label, options] of [['status', {}], ['wait', { waitMs: 0 }], ['logs', { after: 0 }]] as const) {
+    expect(await h.gateway.execute('work', label, { name: 'file.read', input: { source: 'jobs', job, ...options } }))
+      .toMatchObject({ kind: 'read' })
   }
+  expect(await h.gateway.execute('work', 'cancel', { name: 'compute.run', input: { job, cancel: true } }))
+    .toMatchObject({ kind: 'read', data: { status: 'cancelled' } })
   const delegated = await h.gateway.execute('work', 'delegate', { name: 'delegate.start',
     input: { goal: 'Produce the requested text', expectedArtifacts: ['answer.txt'] } })
   expect(delegated).toMatchObject({ kind: 'read', data: { status: 'running' } })
   if (delegated.kind !== 'read') throw new Error('Expected a delegation receipt')
-  expect(await h.gateway.execute('work', 'read-delegate', { name: 'delegate.read',
-    input: { job: (delegated.data as { job: string }).job, name: 'answer.txt' } }))
+  expect(await h.gateway.execute('work', 'read-delegate', { name: 'file.read',
+    input: { source: 'artifact', sourceId: (delegated.data as { job: string }).job + '@answer.txt' } }))
     .toMatchObject({ kind: 'read', data: { status: 'read', text: 'done' } })
   expect(h.calls).toEqual(['compute.run', 'job.status', 'job.wait', 'job.logs', 'job.cancel', 'delegate.start', 'delegate.read'])
 })
@@ -233,15 +229,15 @@ it('keeps cancellation scoped to the owning run while preserving legal cancellat
   const job = (created.data as { job: string }).job
   await h.begin('reader', 'read-only')
   await h.gateway.loadToolFamilies('reader', ['jobs'])
-  expect(await h.names('reader')).toContain('job.cancel')
-  expect(await h.gateway.execute('reader', 'cancel-foreign', { name: 'job.cancel', input: { job } }))
+  expect(h.gateway.ordinaryTools().map(tool => tool.name)).toContain('compute.run')
+  expect(await h.gateway.execute('reader', 'cancel-foreign', { name: 'compute.run', input: { job, cancel: true } }))
     .toMatchObject({ kind: 'error', code: 'job-not-authorized' })
-  expect(await h.gateway.execute('reader', 'cancel-unknown', { name: 'job.cancel', input: { job: 'compute-prior-job' } }))
+  expect(await h.gateway.execute('reader', 'cancel-unknown', { name: 'compute.run', input: { job: 'compute-prior-job', cancel: true } }))
     .toMatchObject({ kind: 'error', code: 'unknown-job' })
   expect(h.calls).toEqual(['compute.run'])
-  expect(await h.gateway.execute('owner', 'status', { name: 'job.status', input: { job } }))
+  expect(await h.gateway.execute('owner', 'status', { name: 'file.read', input: { source: 'jobs', job } }))
     .toMatchObject({ kind: 'read', data: { status: 'running', snapshot: { runId: 'owner', stopped: false } } })
-  expect(await h.gateway.execute('owner', 'cancel-own', { name: 'job.cancel', input: { job } }))
+  expect(await h.gateway.execute('owner', 'cancel-own', { name: 'compute.run', input: { job, cancel: true } }))
     .toMatchObject({ kind: 'read', data: { status: 'cancelled', snapshot: { runId: 'owner', stopped: true } } })
   expect(h.calls).toEqual(['compute.run', 'job.status', 'job.cancel'])
   expect(h.gateway.runFileAccess('reader')?.permission).toBe('read-only')

@@ -1,7 +1,8 @@
 // @vitest-environment node
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { chromium, type Browser } from '@playwright/test'
+import type { Browser } from '@playwright/test'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { createServer, type ViteDevServer } from 'vite'
 
 let server: ViteDevServer, browser: Browser, url: string
@@ -30,7 +31,7 @@ beforeAll(async () => {
   await server.listen()
   const address = server.httpServer!.address(); if (!address || typeof address === 'string') throw Error('Missing fixture port')
   url = `http://127.0.0.1:${address.port}/__mermaid-editor`
-  browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  browser = await launchTestChromium()
 }, 30_000)
 afterAll(async () => { await browser?.close(); await server?.close() })
 

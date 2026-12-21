@@ -1,32 +1,22 @@
-import { setRootContainers } from '../helpers/glxWorkFixture'
+import { glxObservationFixture } from '../helpers/glxObservationFixture'
 import { describe, expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
 import { ViewObservationService } from '../../src/main/workbench/observation/ViewObservationService'
 import { executeViewObserveTool } from '../../src/core/tools/ViewObserveTools'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 
 const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'))
-const identity = { documentId: 'd', epoch: 'e', revision: 3, locationId: 'second' }
-const project = createBlankCourseProjectV10('观察'); project.id = 'project'
-project.global.overlay = []; project.instances = {}; project.definitions = {}
-setRootContainers(project, ['first', 'second'].map(id => ({ id, kind: 'slide', title: id, childIds: [] })))
-const snapshot: DocumentSnapshot = { documentId: 'd', epoch: 'e', revision: 3,
-  model: { kind: 'course-v10', project, resources: { assets: {}, components: {} } },
-  binding: { kind: 'untitled', suggestedName: 'test' }, dirty: true, saving: false, recoverable: true,
-  undoDepth: 2, redoDepth: 0 }
+const identity = { documentId: 'd', epoch: 'e', revision: 3, locationId: 'second', stateId: null }
+const sample = (...ids: string[]) => ({ ...glxObservationFixture('观察', ids).snapshot,
+  documentId: 'd', epoch: 'e', revision: 3, undoDepth: 2 })
+const snapshot = sample('first', 'second')
 const input = { runId: 'run', requestId: 'call', documentId: 'd', epoch: 'e', revision: 3,
   projectId: 'project', locationId: 'second' }
 const captured = { identity, png, width: 1, height: 1, structure: ['Second'], diagnostics: [] }
 
 describe('view.observe', () => {
-  it('observes a formal program root while rejecting invented presentation states and removed roots', async () => {
-    const source = structuredClone(snapshot)
-    if (source.model.kind !== 'course-v10') throw new Error('Expected component project')
-    const project = source.model.project
-    project.definitions.program = { id: 'program', role: 'content', implementation: { kind: 'builtin', key: 'guoling.html-program' } }
-    project.instances.program = { id: 'program', definitionId: 'program', name: '交互程序', data: { html: '<button>继续</button>' } }
-    project.rootIds.push('program')
+  it('observes an HTML page while rejecting invented presentation states and removed pages', async () => {
+    const source = sample('first', 'second', 'program')
     const original = structuredClone(source)
     const rootIdentity = { ...identity, locationId: 'program' }
     const isolated = vi.fn(async () => ({ ...captured, identity: rootIdentity, structure: ['交互程序', 'program'] }))
@@ -37,7 +27,7 @@ describe('view.observe', () => {
     expect(receipt.structure).toEqual(['交互程序', 'program'])
     expect(source).toEqual(original)
     await expect(service.observe({ ...input, locationId: 'program', stateId: 'invented-state' })).rejects.toThrow()
-    project.rootIds = project.rootIds.filter(id => id !== 'program')
+    source.model = snapshot.model
     await expect(service.observe({ ...input, locationId: 'program' })).rejects.toThrow()
     expect(isolated).toHaveBeenCalledOnce()
   })

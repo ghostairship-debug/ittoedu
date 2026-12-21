@@ -6,7 +6,6 @@ export function documentHostAPI(host: DocumentHostService): DocumentHostAPI {
   const dialog = async (): Promise<never> => { throw new Error('Native dialog is outside this fixture') }
   return {
     ...host.internalAPI,
-    bootstrapCourse: () => host.bootstrapCourse(),
     readAuthoringDrafts: id => host.readAuthoringDrafts(id),
     writeAuthoringDrafts: (id, drafts) => host.writeAuthoringDrafts(id, drafts),
     clearAuthoringDrafts: id => host.clearAuthoringDrafts(id),

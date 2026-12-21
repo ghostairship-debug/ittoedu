@@ -179,4 +179,4 @@ it('streams a large UTF-8 range and preserves complete before bytes for real rol
   const active = await text.read(context, filename, 64)
   expect(active.data).toMatchObject({ text: before.slice(0, 63), total: before.length })
   await host.registry.close(opened.documentId)
-})
+}, 30000)

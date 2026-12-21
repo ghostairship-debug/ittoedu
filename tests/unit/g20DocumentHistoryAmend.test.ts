@@ -1,10 +1,9 @@
 // @vitest-environment node
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { glxDocumentDriver } from '../helpers/glxDocumentDriver'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { describe, expect, it } from 'vitest'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { createMarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
-import { createCourseV9Driver } from '../../src/core/drivers/CourseV9Driver'
 import { documentHostRequestSchema } from '../../src/shared/workbench/desktop'
 import type { DocumentModel, DocumentOperation, DocumentPersistence, DurableDocumentState } from '../../src/shared/workbench/document'
 
@@ -35,41 +34,35 @@ function history(session: DocumentSession, operationId: string, type: 'undo' | '
 }
 
 describe('strict document history amendment', () => {
-  it('amends the acknowledged V9 content and binary resources in one Undo/Redo and durable recovery entry', async () => {
-    const wal = persistence(), driver = createCourseV9Driver()
-    const original = await driver.load(new Uint8Array(readFileSync(resolve('tests/fixtures/course-project-v9/multi-asset.h5lesson'))))
-    if (original.kind !== 'course-v9') throw new Error('course fixture')
+  it('amends GLX content and binary resources in one Undo/Redo and durable recovery entry', async () => {
+    const wal = persistence(), driver = await glxDocumentDriver()
+    const original = createGlxModel({ title: 'Initial', files: { 'assets/image.bin': Uint8Array.from([1, 2, 3]) } })
     const session = await DocumentSession.create({ documentId: 'course', epoch: 'e1', model: original,
-      binding: { kind: 'untitled', suggestedName: 'test.h5lesson' } }, driver, wal.port)
-    const firstProject = structuredClone(original.project)
-    firstProject.title = 'Edited'
-    const first: DocumentOperation = { ...edit(session, 'edit', ''), historyGroup: 'logical-edit',
-      mutation: { type: 'command', command: { type: 'course.replace', project: firstProject, resources: original.resources } } }
+      binding: { kind: 'untitled', suggestedName: 'test.glx' } }, driver, wal.port)
+    const source = JSON.stringify({ ...JSON.parse(original.source), title: 'Edited' })
+    const first: DocumentOperation = { ...edit(session, 'edit', source), historyGroup: 'logical-edit' }
     expect(await session.execute(first)).toMatchObject({ status: 'applied' })
-    const changed = session.read().model
-    if (changed.kind !== 'course-v9') throw new Error('course fixture')
-    const project = structuredClone(changed.project), resources = structuredClone(changed.resources)
-    const asset = Object.values(project.assets)[0]!
-    project.assets['fallback-copy'] = { ...asset, id: 'fallback-copy', path: 'assets/fallback-copy.png' }
-    resources.assets['fallback-copy'] = Uint8Array.from(resources.assets[asset.id]!)
-    const amend: DocumentOperation = { ...edit(session, 'amend', ''),
-      mutation: { type: 'command', command: { type: 'course.replace', project, resources }, amendHistory: { expectedTopOperationId: 'edit' } } }
+    const resources = session.read().model.resources
+    resources.assets['assets/copied.bin'] = Uint8Array.from(resources.assets['assets/image.bin']!)
+    const amend: DocumentOperation = { ...edit(session, 'amend', source),
+      mutation: { type: 'command', command: { type: 'markdown.replace', source, resources }, amendHistory: { expectedTopOperationId: 'edit' } } }
     const receipt = await session.execute(amend)
-    expect(receipt).toMatchObject({ status: 'applied', beforeRevision: project.revision, revision: project.revision + 1 })
+    expect(receipt).toMatchObject({ status: 'applied', beforeRevision: 1, revision: 2 })
     expect(session.read()).toMatchObject({ undoDepth: 1, redoDepth: 0, undoHead: { operationId: 'amend', actor: 'human' } })
     const persisted = wal.states.at(-1)!
-    expect(persisted.past[0]!.before).toEqual(original)
     expect(persisted.past[0]!.historyGroup).toBe('logical-edit')
-    expect(persisted.past[0]!.after).toMatchObject({ resources: { assets: { 'fallback-copy': resources.assets['fallback-copy'] } } })
+    expect(persisted.past[0]!.effects).toHaveLength(2)
     const count = wal.states.length
     expect(await session.execute(amend)).toEqual(receipt)
     expect(wal.states).toHaveLength(count)
+    await driver.close(false)
     const restored = await DocumentSession.restore(persisted, 'e2', driver, wal.port)
     await restored.execute(history(restored, 'undo', 'undo'))
-    expect(restored.read().model).toMatchObject({ project: { title: original.project.title }, resources: original.resources })
-    if (restored.read().model.kind === 'course-v9') expect(Object.keys(restored.read().model.resources.assets)).not.toContain('fallback-copy')
+    expect(restored.read().model.source).toBe(original.source)
+    expect(restored.read().model.resources.assets['assets/image.bin']).toEqual(original.resources.assets['assets/image.bin'])
+    expect(restored.read().model.resources.assets['assets/copied.bin']).toBeUndefined()
     await restored.execute(history(restored, 'redo', 'redo'))
-    expect(restored.read().model).toMatchObject({ project: { title: 'Edited' }, resources })
+    expect(restored.read().model).toMatchObject({ source, resources })
   })
 
   it.each(['document', 'epoch', 'revision', 'head', 'actor', 'run', 'redo'] as const)('rejects %s mismatch without model, resources, history, or WAL changes', async kind => {

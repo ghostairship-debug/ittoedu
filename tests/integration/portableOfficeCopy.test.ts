@@ -1,27 +1,20 @@
 // @vitest-environment node
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { planOfficeInsertion, type OfficeRenderer } from '../../src/core/course/embeddedOffice'
-import { planEmbeddedWorkbookEdit, planWorkbookInsertion } from '../../src/core/course/embeddedWorkbook'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
+import { createGlxModel, createGlxBytes, readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { portableOfficeCopy } from '../../src/main/workbench/portableOfficeCopy'
 import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
-import { projectEmbeddedOffice } from '../../src/main/workbench/office/embeddedOfficeProjection'
-import { projectEmbeddedWorkbook } from '../../src/main/workbench/office/embeddedWorkbookProjection'
 import { applyOfficeFields, inspectOfficeFields } from '../../src/main/workbench/office/workspaceFields'
-import type { ComponentEdit } from '../../src/shared/contracts/component-platform/operations'
 import { resourceContentSha256 } from '../../src/shared/resourceContent'
-import type { DocumentModel } from '../../src/shared/workbench/document'
 import type { OfficeFieldSource } from '../../src/shared/workbench/officeFields'
+import { editGlxWorkbook } from '../helpers/glxOffice'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 
 const bookPath = '来源/报名.xlsx', wordPath = '通知.docx'
-const driver = new CourseV10Driver()
-type Course = Extract<DocumentModel, { kind: 'course-v10' }>
-const apply = (model: Course, edits: ComponentEdit[]) =>
-  driver.apply(model, captureComponentOperation(model.project, edits)) as Course
-const render: OfficeRenderer = async ({ inspection }) => inspection.format === 'docx'
-  ? inspection.paragraphs.map(p => p.text).join(' ') : inspection.format === 'pptx' ? inspection.slides[0].shapes.map(s => s.text).join(' ') : ''
 
 function bind(bytes: Uint8Array, text: string, source: OfficeFieldSource) {
   const paragraph = inspectOfficeFields(bytes).paragraphs.find(p => p.text.includes(text))!
@@ -54,24 +47,18 @@ async function fixture(exceptions = false) {
   deck = bind(deck, '已有 41 人报名。', { ...doc, target: { kind: 'field', id: anchor } })
   if (exceptions) word = (await applyOfficeContent(word, { operation: 'edit', format: 'docx',
     edits: [{ type: 'paragraph', index: 2, text: '已有 42 人报名。' }] })).bytes
-  let model: Course = { kind: 'course-v10', project: createBlankCourseProjectV10(), resources: { assets: {}, components: {} } }
-  const page = model.project.rootIds[0]
-  async function add(format: 'docx' | 'pptx', path: string, bytes: Uint8Array) {
-    const snapshot = await projectEmbeddedOffice({ id: path, format, bytes })
-    const { edits, instanceId } = await planOfficeInsertion(model, page, { name: path,
-      workspaceLink: { path, version: snapshot.binding.fileVersion, mode: 'live' } }, snapshot, render)
-    model = apply(model, edits)
-    return model.project.instances[instanceId].authoring!.officeView!.assetId
-  }
-  // Asset iteration order must not affect Word paragraph resolution.
-  const pptId = await add('pptx', '行前说明.pptx', deck), wordId = await add('docx', wordPath, word)
+
+  const pptId = '行前说明.pptx', wordId = wordPath
+  const model = createGlxModel({ title: '行前说明', files: { [pptId]: deck, [wordId]: word } })
   const book = { path: bookPath, name: '报名.xlsx', bytes: xlsx.bytes, version: resourceContentSha256(xlsx.bytes) }
-  const read = vi.fn(async (path: string) => { expect(path).toBe(bookPath); return book })
-  return { model, page, pptId, wordId, book, read }
+  const read = vi.fn(async (path: string) => path === bookPath ? book : {
+    path: wordPath, name: wordPath, bytes: word, version: resourceContentSha256(word),
+  })
+  return { model, pptId, wordId, book, read }
 }
 
 it('moves six spreadsheet readings and two Word references into the copy without adding a view or changing the original', async () => {
-  const { model, wordId, pptId, read, page } = await fixture()
+  const { model, wordId, pptId, read } = await fixture()
   const { summary, model: preview } = await portableOfficeCopy(model, read)
   expect(preview).toBe(model)
   expect(summary.skipped).toEqual([])
@@ -81,49 +68,48 @@ it('moves six spreadsheet readings and two Word references into the copy without
   expect(word.consumers[0].locations.join(' ')).toMatch(/主标题.*所在段/)
   const onlyWord = await portableOfficeCopy(model, read, [word.id])
   expect(onlyWord.converted).toBe(2)
-  expect(Object.keys(onlyWord.model.project.assets)).toHaveLength(2)
+  expect(Object.keys(onlyWord.model.resources.assets).filter(path => /\.(pptx|docx|xlsx)$/i.test(path))).toHaveLength(2)
   expect(inspectOfficeFields(onlyWord.model.resources.assets[pptId]).fields).toHaveLength(3)
   const complete = await portableOfficeCopy(model, read, [word.id, sheet.id])
   expect(complete.converted).toBe(8)
-  expect(model.project.assets[wordId].officeCells).toBeUndefined()
+  expect(modelToProjectData(model).bindings.links).toEqual([])
   expect(inspectOfficeFields(model.resources.assets[pptId]).fields).toHaveLength(5)
-  const saved = driver.load(driver.serialize(complete.model)) as Course
-  expect(saved.project.instances).toEqual(model.project.instances)
-  const book = Object.values(saved.project.assets).find(a => a.workbookVersion)!
-  expect(book.workspaceLink).toBeUndefined()
+
+  const saved = await readGlxModel(await createGlxBytes(complete.model))
+  const project = modelToProjectData(saved)
+  expect(project.canvas).toEqual(modelToProjectData(model).canvas)
+  const book = Object.keys(project.files).find(p => p.endsWith('.xlsx'))!
   for (const id of [wordId, pptId]) expect(inspectOfficeFields(saved.resources.assets[id]).fields).toEqual([])
-  expect(Object.values(saved.project.assets[pptId].officeCells!).filter(r => r.assetId === wordId)).toHaveLength(2)
-  // Reveal the existing, unplaced workbook and change a precedent of the formula.
-  const shown = await planWorkbookInsertion(saved, page, { assetId: book.id }, projectEmbeddedWorkbook)
-  const active = apply(saved, shown.edits)
-  const changed = await planEmbeddedWorkbookEdit(active, shown.instanceId, {
-    format: 'xlsx', edits: [{ sheet: '统计', cell: 'B1', value: 27 }],
-  }, projectEmbeddedWorkbook, book.workbookVersion, { embeddedOffice: projectEmbeddedOffice, renderOffice: render })
-  const next = apply(active, changed.edits)
-  expect(inspectOfficeFields(next.resources.assets[wordId]).paragraphs.at(-1)?.text).toBe('已有 45 人报名。')
-  expect(inspectOfficeFields(next.resources.assets[pptId]).paragraphs.map(p => p.text).join('')).toContain('共 45 人。已有 45 人报名。')
+  expect(project.bindings.links.filter(l => l.from.path === wordId && l.to.path === pptId)).toHaveLength(2)
+  const root = await mkdtemp(join(tmpdir(), 'portable-office-'))
+  const host = new DocumentHostService(root)
+  try {
+    const { documentId } = await host.createGlx(saved)
+    const next = await editGlxWorkbook(host, documentId, book, [{ sheet: '统计', cell: 'B1', value: 27 }])
+    expect(inspectOfficeFields(next.resources.assets[wordId]).paragraphs.at(-1)?.text).toBe('已有 45 人报名。')
+    expect(inspectOfficeFields(next.resources.assets[pptId]).paragraphs.map(p => p.text).join('')).toContain('共 45 人。已有 45 人报名。')
+  } finally { await closeTestDocuments(host); await rm(root, { recursive: true, force: true }) }
 }, 25000)
 
 it('requires confirmation of the whole workbook revision, prefers the linked asset and skips multiple matching originals', async () => {
-  const { model, page, book, read } = await fixture()
+  const { model, book, read } = await fixture()
   const first = await portableOfficeCopy(model, read)
   const ids = first.summary.groups.map(g => g.id)
   const { bytes } = await applyOfficeContent(book.bytes, { operation: 'edit', format: 'xlsx',
     edits: [{ sheet: '统计', cell: 'E5', value: '未展示的另一条记录' }] })
-  await expect(portableOfficeCopy(model, async () => ({ ...book, bytes, version: resourceContentSha256(bytes) }), ids))
+  await expect(portableOfficeCopy(model, async path => path === book.path ? ({ ...book, bytes, version: resourceContentSha256(bytes) }) : read(path), ids))
     .rejects.toThrow('重新预览')
-  const link = { path: bookPath, version: book.version, mode: 'live' as const }
-  const insert = async (m: Course) => apply(m, (await planWorkbookInsertion(m, page,
-    { name: book.name, bytes: book.bytes, workspaceLink: link }, projectEmbeddedWorkbook)).edits)
-  const single = await insert(model)
-  read.mockClear()
+
+  const single = createGlxModel({ title: '单一来源', files: { ...model.resources.assets, [book.path]: book.bytes } })
   const one = await portableOfficeCopy(single, read)
   expect(one.summary.groups.map(g => g.kind)).toEqual(['embedded', 'embedded'])
-  const two = await portableOfficeCopy(await insert(single), read)
+  const double = createGlxModel({ title: '多份来源', files: { ...single.resources.assets, ['files/' + book.path]: book.bytes } })
+  const two = await portableOfficeCopy(double, read)
   expect(two.summary.groups.map(g => g.source)).toEqual([wordPath])
   expect(two.summary.skipped.reduce((sum, item) => sum + item.count, 0)).toBe(6)
   expect(two.summary.skipped[0].reason).toContain('多份原件')
-  expect(read).not.toHaveBeenCalled()
+  // V2 has no implicit workspace aliases. Verify the entire source before showing it as already included.
+  expect(read).toHaveBeenCalledWith(book.path, undefined)
 }, 25000)
 
 it('leaves manual, pinned, modified and no-longer-matching text intact while converting the eligible subset', async () => {

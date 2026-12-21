@@ -10,19 +10,6 @@ import { createPreviewBodyWidget, previewBody, type PreviewBodyWidget, type Prev
 import { editorPositionToPoint } from './documentAdapter'
 
 export interface DocumentEditPreview { editId: string; sequence?: number; target: EditTarget; value: string; cancel(): void }
-/** Flow's canonical instance address projects to the existing document slot, never a new author target. */
-export function documentPreviewTarget(target: EditTarget): EditTarget {
-  if (target.kind !== 'course-instance') return target
-  if (target.authorField) return target
-  if (target.from === undefined || target.to === undefined) return target.dataPath !== undefined || target.fieldScope !== undefined
-    ? target : { kind: 'flow-block', surfaceId: target.surfaceId, blockId: target.instanceId, parentId: null }
-  if (target.fieldScope === 'authoring' || target.dataPath?.length !== 1) return target
-  const field = target.dataPath[0]
-  if (target.fieldScope === 'flowLayout' && field !== 'caption') return target
-  if (!['content', 'citation', 'caption', 'title', 'body'].includes(field ?? '')) return target
-  return { kind: 'flow-range', surfaceId: target.surfaceId, blockId: target.instanceId, parentId: null,
-    slot: { kind: 'field', field: field as 'content' | 'citation' | 'caption' | 'title' | 'body' }, from: target.from, to: target.to }
-}
 export interface PreviewRange { editId: string; partId?: number; separatorBefore?: string; sequence?: number; from: number; to: number; value: string; cancel(): void; format?: PreviewFormat; blockNodes?: { from: number; to: number }[]; protectedFrom?: number; protectedTo?: number }
 const protectedRange = (value: PreviewRange) => ({ from: value.protectedFrom ?? value.from, to: value.protectedTo ?? value.to })
 const overlaps = (from: number, to: number, value: PreviewRange) => {
@@ -47,34 +34,18 @@ export function sourcePreviewRange(preview: DocumentEditPreview | undefined, map
 }
 function resolvedSourcePreviewRange(preview: DocumentEditPreview | undefined, map: MarkdownSourceMap): PreviewRange | null {
   if (!preview) return null
-  const target = documentPreviewTarget(preview.target)
+  const target = preview.target
   if (target.kind === 'text-selection') {
     if (target.fragments.length !== 1) return null
     return resolvedSourcePreviewRange({ ...preview, target: target.fragments[0].target }, map)
   }
   if (target.kind === 'markdown-range') return { ...preview, from: target.from, to: target.to }
-  if (target.kind !== 'flow-range' && target.kind !== 'flow-block') return null
-  const block = map.blocks.find(block => block.blockId === target.blockId)
-  if (!block) return null
-  const slot = block.slots.find(slot => slot.key === (target.kind === 'flow-range' ? slotKey(target.slot) : 'content'))
-    ?? (target.kind === 'flow-block' ? block.slots.find(slot => slot.key === 'body') : undefined)
-  if (!slot) return target.kind === 'flow-block' ? { ...preview, from: block.from, to: block.to } : null
-  let offset = 0, from: number | undefined, to: number | undefined
-  const start = target.kind === 'flow-range' ? target.from : 0, end = target.kind === 'flow-range' ? target.to : Infinity
-  for (const unit of slot.units) {
-    if (offset === start) from = unit.from
-    offset += Array.from(unit.text).length
-    if (offset === end) to = unit.to
-  }
-  if (start === offset) from = slot.units.at(-1)?.to
-  if (end === start) to = from
-  if (end === Infinity) to = slot.units.at(-1)?.to
-  return from !== undefined && to !== undefined ? { ...preview, from, to } : null
+  return null
 }
 
 export function layoutPreviewRange(doc: PMNode, preview: DocumentEditPreview | undefined, map: MarkdownSourceMap): PreviewRange | null {
   if (!preview) return null
-  const target = documentPreviewTarget(preview.target)
+  const target = preview.target
   if (target.kind === 'text-selection') {
     if (target.fragments.length !== 1) return null
     const value = layoutPreviewRange(doc, { ...preview, target: target.fragments[0].target }, map)
@@ -92,14 +63,7 @@ export function layoutPreviewRange(doc: PMNode, preview: DocumentEditPreview | u
         units.push({ from: at, to: at + (child.isText ? text.length : child.nodeSize), text }); at = units.at(-1)!.to
       }
     })
-    if (target.kind === 'flow-range' || target.kind === 'flow-block') {
-      if (point.blockId !== target.blockId) return
-      if (target.kind === 'flow-range' && slotKey(point.slot) !== slotKey(target.slot)) return
-      if (target.kind === 'flow-block' && slotKey(point.slot) !== 'content' && slotKey(point.slot) !== 'body') return
-      const start = target.kind === 'flow-range' ? target.from : 0, end = target.kind === 'flow-range' ? target.to : units.length
-      if (start > units.length || end > units.length) return
-      from = units[start]?.from ?? at; to = end ? units[end - 1]?.to : pos + 1
-    } else if (target.kind === 'markdown-range') {
+    if (target.kind === 'markdown-range') {
       const block = map.blocks.find(block => block.blockId === point.blockId)
       const mapped = block?.slots.find(slot => slot.key === slotKey(point.slot))?.units
       if (!mapped || mapped.length !== units.length) return

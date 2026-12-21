@@ -1,42 +1,33 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { importFlowDocument } from '../../src/main/workbench/office/flowDocumentImport'
+import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { descendants, NS, OfficePackage } from '../../src/main/workbench/office/officePackage'
-import { buildComponentDocx } from '../../src/renderer/export/componentPlatform/document'
-import { buildFlowDocxFromPlan } from '../../src/renderer/export/course/flowDocx'
-import { plainDocumentText } from '../../src/shared/document/content'
-import { createTestProjectFromLegacy } from '../helpers/glxWorkFixture'
+import { inspectWord, wordFixture } from '../helpers/nativeWordFixture'
 
 const code = 'if (a < b) {\r\n\tlog("甲 & 乙")\r\n\r\n}\n// 下一行\r// 末行'
+const lines = ['if (a < b) {', '\tlog("甲 & 乙")', '', '}', '// 下一行', '// 末行']
 
-async function checkReopenedCode(bytes: Uint8Array) {
-  const reopened = await importFlowDocument('code.docx', bytes)
-  expect(reopened.blocks.map(block => block.type === 'paragraph' && plainDocumentText(block.content)))
-    .toEqual(['if (a < b) {\n\tlog("甲 & 乙")\n\n}\n// 下一行\n// 末行'])
-  const pkg = new OfficePackage(bytes), xml = pkg.xml(pkg.main())
-  expect(descendants(xml, NS.word, 'br')).toHaveLength(5)
-  expect(descendants(xml, NS.word, 'tab')).toHaveLength(1)
-}
-
-it('reopens a Word export of Windows code with one native line break per source newline and intact indentation', async () => {
-  const key = 'guoling.document-block'
-  const project = createTestProjectFromLegacy({
-    schemaVersion: 10, id: 'code-example', revision: 0, title: '代码示例',
-    definitions: { [key]: { id: key, role: 'content', implementation: { kind: 'builtin', key } } },
-    instances: { example: { id: 'example', definitionId: key, data: { type: 'code', code } } },
-    surfaces: [{ id: 'flow', kind: 'flow', title: '代码', childIds: ['example'] }],
-    global: { underlay: [], overlay: [] }, assets: {},
-  })
-  const { bytes } = await buildComponentDocx(project, { surfaceId: 'flow' })
-  await checkReopenedCode(bytes)
-  expect(project.instances.example!.data).toMatchObject({ code })
+it('writes one native Word paragraph per source line, keeping tabs, empty lines and CRLF split between runs', async () => {
+  const split = code.indexOf('\n')
+  const { bytes } = await applyOfficeContent(undefined, { format: 'docx', operation: 'create',
+    blocks: [{ type: 'paragraph', runs: [{ text: code.slice(0, split) }, { text: code.slice(split) }] }] })
+  expect(inspectWord(bytes).paragraphs.map(p => p.text)).toEqual(lines)
+  const pkg = new OfficePackage(bytes)
+  expect(descendants(pkg.xml(pkg.main()), NS.word, 'p')).toHaveLength(6)
 })
 
-it('keeps the same line breaks and tabs in a Flow print plan exported to Word', async () => {
-  const { bytes } = buildFlowDocxFromPlan({
-    surfaceId: 'flow', title: '代码', backgroundColor: '#ffffff', pageSize: 'A4', orientation: 'portrait',
-    nodes: [{ type: 'code', blockId: 'example', code }],
-    includesRuntimeToc: false, includesFloatingLayers: false, omittedFloatingLayerCount: 0,
-  })
-  await checkReopenedCode(bytes)
+it('preserves existing Word break and tab objects while editing the next paragraph', async () => {
+  const bytes = wordFixture('<w:p><w:r><w:t>if (a &lt; b) {</w:t><w:br/><w:tab/><w:t>log("甲 &amp; 乙")</w:t>'
+    + '<w:br/><w:br/><w:t>}</w:t><w:br/><w:t>// 下一行</w:t><w:br/><w:t>// 末行</w:t></w:r></w:p>'
+    + '<w:p><w:r><w:t>说明</w:t></w:r></w:p>')
+  const saved = await applyOfficeContent(bytes, { format: 'docx', operation: 'edit',
+    edits: [{ type: 'paragraph', index: 1, text: '修订说明' }] })
+  expect(inspectWord(saved.bytes).paragraphs[1].text).toBe('修订说明')
+  const pkg = new OfficePackage(saved.bytes), xml = pkg.xml(pkg.main())
+  expect(descendants(xml, NS.word, 'br')).toHaveLength(5)
+  expect(descendants(xml, NS.word, 'tab')).toHaveLength(1)
+  const run = descendants(xml, NS.word, 'r')[0]
+  const reopened = Array.from(run.childNodes).map(element => element.nodeName === 'w:br' ? '\n'
+    : element.nodeName === 'w:tab' ? '\t' : element.textContent).join('')
+  expect(reopened).toBe(lines.join('\n'))
 })

@@ -1,13 +1,12 @@
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import type { ExecutionDocumentReference } from '../../shared/workbench/executionDesktop'
 
-/** Compose the existing input owners using Main's document type, never the active tab. */
+/** Prepare the referenced sessions, even when they belong to background tabs. */
 export async function prepareSendDocuments(
   references: readonly Pick<ExecutionDocumentReference, 'documentId' | 'epoch'>[],
   ports: {
     read(documentId: string): Promise<DocumentSnapshot>
     drainDocuments(documentIds: readonly string[]): Promise<boolean>
-    prepareCourses?(documentIds: readonly string[]): Promise<void>
     reportFailure?(error: unknown, context: { operation: 'send-prepare'; phase: string; documentId?: string; epoch?: string; revision?: number; documentKind?: string }): Promise<unknown>
   },
 ): Promise<boolean> {
@@ -20,9 +19,6 @@ export async function prepareSendDocuments(
     { targetContext = reference; throw new Error('引用文档已关闭或重开，输入与附件已保留，请重新确认引用后发送。') }
   phase = 'drain'
   if (!await ports.drainDocuments(ids)) return false
-  phase = 'prepare'
-  const courses = targets.filter(target => target.model.kind === 'course-v10').map(target => target.documentId)
-  if (courses.length) await ports.prepareCourses?.(courses)
   for (const target of targets) {
     phase = 'read'; targetContext = { documentId: target.documentId, epoch: target.epoch, revision: target.revision }
     const current = await ports.read(target.documentId)

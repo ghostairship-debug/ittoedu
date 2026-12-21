@@ -1,18 +1,21 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto'
-import sharp from 'sharp'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { WEB_DEFINITION } from '../../src/components/web/data'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { createGlxKey } from '../../src/core/glx/container'
+import { GlxWorkspace } from '../../src/core/glx/workspace'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
+import { GlxV2Driver } from '../../src/core/drivers/GlxV2Driver'
 import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
-import { componentProjectFiles, type ComponentProjectSnapshot } from '../../src/core/projectFiles/componentPlatform'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
-import { prepareImageResource } from '../../src/main/workbench/admittedImageResource'
+import { applyProjectEditToSession, createGlxProjectSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import { executeGlxSourceTool } from '../../src/main/workbench/glx/GlxSourceTools'
 import type { NativeDocumentGrant } from '../../src/shared/workbench/toolPorts'
 import type { ToolResult, ToolRunGrant, ToolTarget } from '../../src/shared/workbench/tools'
-import { appendRootContainers, testContainerInstance } from '../helpers/glxWorkFixture'
+import { firstPage, opening, otherPage, taskModel } from '../helpers/glxTaskProject'
 
 const releases: Array<() => void> = []
 const cleanups: Array<() => Promise<unknown>> = []
@@ -27,46 +30,40 @@ afterEach(async () => {
   await Promise.allSettled(cleanups.splice(0).map(cleanup => cleanup()))
 })
 function applied(result: ToolResult) {
-  expect(result, JSON.stringify(result)).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+  expect(result, JSON.stringify(result)).toMatchObject({ kind: 'read', data: { status: 'applied' } })
 }
 function denied(result: ToolResult) {
   expect(result, JSON.stringify(result)).toMatchObject({ kind: 'error' })
 }
 
 async function fixture() {
-  const project = createBlankCourseProjectV10('Shared formal author')
-  const first = testContainerInstance(project, 0)
-  first.name = 'Page A'; first.childIds = ['a']
-  appendRootContainers(project, { id: 'page-b', kind: 'slide', title: 'Page B', childIds: ['b1', 'b2'] })
-  project.definitions[WEB_DEFINITION.id] = structuredClone(WEB_DEFINITION)
-  for (const id of ['a', 'b1', 'b2']) project.instances[id] = { id, definitionId: WEB_DEFINITION.id,
-    name: id, data: { html: `<p>Human ${id}</p>` }, style: { color: '#245566' },
-    frame: { width: 280, height: 120, transform: [1, 0, 0, 1, 30, 420] } }
-  const driver = new CourseV10Driver()
+  const root = await mkdtemp(join(tmpdir(), 'native-page-scope-'))
+  const driver = new GlxV2Driver(await createGlxKey(), new GlxWorkspace(root))
   let beforeAppend: (() => Promise<void>) | undefined
   let beforeBegin: ((grant: ToolRunGrant) => Promise<void>) | undefined
   let beforeStop: ((runId: string) => Promise<void>) | undefined
   const registry = new DocumentRegistry({ drivers: [driver], createId: randomUUID, bindingKey: binding => binding.path,
     persistence: { async append() { await beforeAppend?.() }, async save() { throw new Error('No disk save requested') } } })
-  const session = await registry.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'shared.glx')
-  const gateway = new DocumentToolGateway(registry, [driver], randomUUID, { prepareImage: prepareImageResource,
+  const session = await registry.create(taskModel(), 'shared.glx', false, driver)
+  const gateway = new DocumentToolGateway(registry, [driver], randomUUID, {
     services: { async beginRun(grant) { await beforeBegin?.(grant) }, stopRun(runId) { return beforeStop?.(runId) } },
-    componentContent: { async source() { throw new Error('No external source requested') },
-      async apply() { throw new Error('Use the canonical Session writer') } } })
+    glx: { edit: applyProjectEditToSession, session: createGlxProjectSession, source: executeGlxSourceTool,
+      office: async () => { throw new Error('No Office tool requested') } } })
   const runs = new Set<string>()
   const begin = async (runId: string, writable: readonly ToolTarget[] = [{ kind: 'document' }], holdHumanEditing = false) => {
     runs.add(runId)
     await gateway.beginRun({ runId, actor: 'agent', documents: [{ documentId: session.documentId, writable }], ...(holdHumanEditing ? { holdHumanEditing } : {}) })
   }
-  const snapshot = () => session.read() as ComponentProjectSnapshot
+  const snapshot = () => session.read()
+  const project = () => modelToProjectData(snapshot().model)
+  const pagePath = (surfaceId = 'start') => project().deck.pages.find(page => page.id === surfaceId)!.path
   const call = (runId: string, name: string, input: Record<string, unknown>, callId: string = randomUUID()) =>
-    gateway.execute(runId, callId, { name, input })
-  const pagePath = (surfaceId = first.id) => componentProjectFiles(snapshot().model.project, snapshot().model.resources)
-    .find(file => file.kind === 'structure' && file.target?.kind === 'container'
-      && file.target.container.kind === 'surface' && file.target.container.surfaceId === surfaceId)!.path
+    gateway.executeOrdinary(runId, callId, { name, input })
+  const patch = (runId: string, newText: string, path = firstPage, oldText = path === firstPage ? '开场' : '旁页私稿', id?: string) =>
+    call(runId, 'file.patch', { source: 'project', path, oldText, newText }, id)
   const derive = async (parent = 'parent') => {
     const path = pagePath()
-    expect(await call(parent, 'project.read', { path })).toMatchObject({ kind: 'read' })
+    expect(await call(parent, 'file.read', { source: 'project', path })).toMatchObject({ kind: 'read' })
     return gateway.prepareNativeDocument(parent, { path })
   }
   const child = async (runId: string, delegatedDocument: NativeDocumentGrant, parent = 'parent') => {
@@ -75,20 +72,19 @@ async function fixture() {
       documents: [{ documentId: session.documentId, writable: delegatedDocument.targets ?? [delegatedDocument.target],
         selection: delegatedDocument.targets ?? [delegatedDocument.target] }] })
   }
-  const pageHandle = (runId: string, surfaceId = first.id) => gateway.issueTarget(runId, session.documentId, { kind: 'course-surface', surfaceId })
-  const objectHandle = (runId: string, instanceId = 'a', surfaceId = first.id) =>
-    gateway.issueTarget(runId, session.documentId, { kind: 'course-instance', surfaceId, instanceId })
   cleanups.push(async () => { beforeAppend = undefined; beforeBegin = undefined; beforeStop = undefined
-    await Promise.allSettled([...runs].map(runId => gateway.stop(runId))) })
+    await Promise.allSettled([...runs].map(runId => gateway.stop(runId)))
+    await registry.close(session.documentId, { discardDirty: true })
+    await rm(root, { recursive: true, force: true, maxRetries: 4 }) })
   await begin('parent'); await begin('independent')
-  return { registry, session, gateway, snapshot, call, derive, child, begin, pagePath, pageHandle, objectHandle,
-    surfaceId: first.id, delayAppend(work?: () => Promise<void>) { beforeAppend = work },
+  return { registry, session, gateway, snapshot, call, derive, child, begin, pagePath, project, patch,
+    surfaceId: 'start', delayAppend(work?: () => Promise<void>) { beforeAppend = work },
     delayBegin(work?: (grant: ToolRunGrant) => Promise<void>) { beforeBegin = work },
     delayStop(work?: (runId: string) => Promise<void>) { beforeStop = work } }
 }
 
 it('admits disjoint independent generation roots and rejects an overlapping async start before either owner becomes mutually blocked', async () => {
-  const h = await fixture(), first = { kind: 'course-surface' as const, surfaceId: h.surfaceId }, second = { ...first, surfaceId: 'page-b' }
+  const h = await fixture(), first = { kind: 'course-surface' as const, surfaceId: h.surfaceId }, second = { ...first, surfaceId: 'other' }
   const entered = gate(), release = gate()
   h.delayBegin(async grant => { if (grant.runId === 'slow-root') { entered.release(); await release.promise } })
   const slow = h.begin('slow-root', [first], true)
@@ -98,12 +94,12 @@ it('admits disjoint independent generation roots and rejects an overlapping asyn
   await h.begin('disjoint-root', [second], true)
   release.release(); await refused
   expect(h.gateway.runtimeCounts('slow-root').activeRuns).toBe(0)
-  applied(await h.call('winning-root', 'object.update', { target: await h.objectHandle('winning-root'), properties: { label: 'First owner' } }))
-  applied(await h.call('disjoint-root', 'object.update', { target: await h.objectHandle('disjoint-root', 'b1', 'page-b'), properties: { label: 'Disjoint owner' } }))
+  applied(await h.patch('winning-root', 'First owner'))
+  applied(await h.patch('disjoint-root', 'Disjoint owner', otherPage))
   await expect(h.begin('whole-root', [{ kind: 'document' }], true)).rejects.toMatchObject({ code: 'write-scope-busy' })
   await h.gateway.stop('winning-root')
   await h.begin('next-root', [first], true)
-  applied(await h.call('next-root', 'object.update', { target: await h.objectHandle('next-root'), properties: { label: 'Next owner' } }))
+  applied(await h.patch('next-root', 'Next owner', firstPage, 'First owner'))
   expect(h.snapshot().humanEditingBlocked).toBe(true)
 })
 
@@ -123,23 +119,23 @@ it('rejects partially intersecting generation ranges while adjacent exact ranges
     .rejects.toMatchObject({ code: 'write-scope-busy' })
   await begin('range-right', range(8, 16))
   for (const [runId, target, content] of [['range-left', range(0, 8), 'ABCDEFGH'], ['range-right', range(8, 16), 'IJKLMNOP']] as const)
-    applied(await gateway.execute(runId, randomUUID(), { name: 'text.replace', input: {
-      target: await gateway.issueTarget(runId, session.documentId, target), content } }))
+    expect(await gateway.execute(runId, randomUUID(), { name: 'text.replace', input: {
+      target: await gateway.issueTarget(runId, session.documentId, target), content } })).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
   expect(session.read().model).toMatchObject({ kind: 'markdown', source: 'ABCDEFGHIJKLMNOP' })
 })
 
 it('groups exact pages, rejects an overlapping producer and releases ownership after that child settles', async () => {
-  const h = await fixture(), paths = [h.pagePath(), h.pagePath('page-b')]
-  for (const path of paths) expect(await h.call('parent', 'project.read', { path })).toMatchObject({ kind: 'read' })
+  const h = await fixture(), paths = [h.pagePath(), h.pagePath('other')]
+  for (const path of paths) expect(await h.call('parent', 'file.read', { source: 'project', path })).toMatchObject({ kind: 'read' })
   const grouped = await h.gateway.prepareNativeDocument('parent', { path: paths[0]!, paths })
-  expect(grouped.targets).toEqual([{ kind: 'course-surface', surfaceId: h.surfaceId }, { kind: 'course-surface', surfaceId: 'page-b' }])
+  expect(grouped.targets).toEqual([{ kind: 'course-surface', surfaceId: h.surfaceId }, { kind: 'course-surface', surfaceId: 'other' }])
   await h.child('grouped', grouped)
-  applied(await h.call('grouped', 'object.update', { target: await h.objectHandle('grouped', 'b1', 'page-b'), properties: { label: 'Grouped second page' } }))
+  applied(await h.patch('grouped', 'Grouped second page', otherPage))
   await expect(h.child('overlap', grouped)).rejects.toMatchObject({ code: 'write-scope-busy' })
-  denied(await h.call('parent', 'object.update', { target: await h.objectHandle('parent'), properties: { label: 'Concurrent overwrite' } }))
+  denied(await h.patch('parent', 'Concurrent overwrite'))
   await h.gateway.stop('grouped')
-  applied(await h.call('parent', 'object.update', { target: await h.objectHandle('parent'), properties: { label: 'Parent after settlement' } }))
-  expect(h.snapshot().model.project.instances.b1!.name).toBe('Grouped second page')
+  applied(await h.patch('parent', 'Parent after settlement'))
+  expect(h.project().files[otherPage]).toContain('Grouped second page')
 })
 
 it('projects the live generation grant into Session and UI state, blocks human history writes and unlocks only after cleanup', async () => {
@@ -155,7 +151,7 @@ it('projects the live generation grant into Session and UI state, blocks human h
   const before = h.snapshot()
   expect(await human('human-during-generation')).toMatchObject({ status: 'denied', code: 'generation-in-progress', applied: false })
   expect(h.snapshot().revision).toBe(before.revision)
-  applied(await h.call('generation', 'object.update', { target: await h.objectHandle('generation'), properties: { label: 'Agent production' } }))
+  applied(await h.patch('generation', 'Agent production'))
   const cleanup = gate()
   h.delayStop(async id => { if (id === 'generation') await cleanup.promise })
   const stopping = h.gateway.stop('generation')
@@ -172,9 +168,9 @@ it('projects the live generation grant into Session and UI state, blocks human h
 it('retains the human guard through a pending Session barrier even when host cleanup rejects early', async () => {
   const h = await fixture()
   await h.begin('failing-cleanup', [{ kind: 'document' }], true)
-  const target = await h.objectHandle('failing-cleanup'), entered = gate(), release = gate()
+  const entered = gate(), release = gate()
   h.delayAppend(async () => { entered.release(); await release.promise })
-  const writing = h.call('failing-cleanup', 'object.update', { target, properties: { label: 'Already accepted write' } })
+  const writing = h.patch('failing-cleanup', 'Already accepted write')
   await entered.promise
   h.delayStop(() => { throw new Error('fixture host cleanup failed') })
   let done = false
@@ -188,78 +184,104 @@ it('retains the human guard through a pending Session barrier even when host cle
   expect(h.snapshot().humanEditingBlocked).toBe(false)
 })
 
-it('writes a derived page in the same Session, adds native definitions/assets and merges independent page writes without changing human fields', async () => {
+it('commits concurrent edits to disjoint page originals in the same Session while preserving human text and blocks', async () => {
   const h = await fixture(), grant = await h.derive()
   expect(grant).toMatchObject({ documentId: h.session.documentId, epoch: h.snapshot().epoch,
     target: { kind: 'course-surface', surfaceId: h.surfaceId } })
   await h.child('child', grant)
-  const before = h.snapshot(), page = await h.pageHandle('child')
-  const parentB = await h.objectHandle('parent', 'b1', 'page-b'), independentB = await h.objectHandle('independent', 'b2', 'page-b')
-  const results = await Promise.all([
-    h.call('child', 'object.insert', { target: page, kind: 'text', text: 'Child native title', x: 40, y: 40, width: 300, height: 55 }),
-    h.call('parent', 'object.update', { target: parentB, properties: { label: 'Parent B' } }),
-    h.call('independent', 'object.update', { target: independentB, properties: { label: 'Independent B' } }),
-  ])
+  const before = h.snapshot(), original = h.project()
+  const results = await Promise.all([h.patch('child', 'Child title'), h.patch('parent', 'Parent B', otherPage)])
   results.forEach(applied)
-  const inserted = Object.keys(h.snapshot().model.project.instances).find(id => !before.model.project.instances[id])!
-  expect(inserted).toBeTruthy()
-  applied(await h.call('child', 'object.update', { target: await h.objectHandle('child', inserted), properties: { label: 'Edited child title' } }))
-  const bytes = new Uint8Array(await sharp({ create: { width: 3, height: 2, channels: 4, background: '#448866' } }).png().toBuffer())
-  const resource = await h.gateway.provideImage('child', h.session.documentId, { bytes, filename: 'child.png', mimeType: 'image/png' })
-  applied(await h.call('child', 'media.insert', { target: await h.pageHandle('child'), resource }))
-  const after = h.snapshot(), authored = after.model.project
+  expect(results).toEqual(expect.arrayContaining([0, 1].map(offset => expect.objectContaining({ data: expect.objectContaining({
+    beforeRevision: before.revision + offset, revision: before.revision + offset + 1,
+  }) }))))
+  applied(await h.patch('child', 'Edited child title', firstPage, 'Child title'))
+  applied(await h.patch('independent', 'Independent B', otherPage, 'Parent B'))
+  const after = h.snapshot()
   expect(after.documentId).toBe(before.documentId)
-  expect(authored.instances.a).toEqual(before.model.project.instances.a)
-  expect(authored.instances.b1).toEqual({ ...before.model.project.instances.b1, name: 'Parent B' })
-  expect(authored.instances.b2).toEqual({ ...before.model.project.instances.b2, name: 'Independent B' })
-  expect(authored.instances['page-b']).toEqual(before.model.project.instances['page-b'])
-  expect(authored.definitions[WEB_DEFINITION.id]).toEqual(before.model.project.definitions[WEB_DEFINITION.id])
-  expect(Object.keys(authored.definitions).length).toBeGreaterThan(Object.keys(before.model.project.definitions).length)
-  expect(Object.keys(authored.assets)).toHaveLength(1)
-  expect(Object.keys(after.model.resources.assets)).toHaveLength(1)
-  expect(after.model.resources.components).toEqual(before.model.resources.components)
-  expect(authored.global).toEqual(before.model.project.global)
-  expect(after.undoDepth).toBe(before.undoDepth + 5)
+  expect(h.project()).toEqual({ ...original, files: { ...original.files, [firstPage]: opening.replace('开场', 'Edited child title'),
+    [otherPage]: String(original.files[otherPage]).replace('旁页私稿', 'Independent B') } })
+  expect(after.undoDepth).toBe(before.undoDepth + 4)
 })
 
-it('does not promote an object/region/read-only parent into page authority and rejects child cross-page or shared definition writes', async () => {
-  const h = await fixture(), file = componentProjectFiles(h.snapshot().model.project, h.snapshot().model.resources)
-    .find(file => file.target?.kind === 'instance' && file.target.instanceId === 'a' && file.kind === 'html')!
-  expect(await h.call('parent', 'project.read', { path: file.path })).toMatchObject({ kind: 'read' })
-  await expect(h.gateway.prepareNativeDocument('parent', { path: file.path })).rejects.toMatchObject({ code: 'invalid-target' })
+it('preserves a competing edit on the same source and keeps non-page and explicitly pinned writes strict', async () => {
+  const h = await fixture()
+  const concurrent = await Promise.all([h.patch('parent', 'First'), h.patch('independent', 'Second')])
+  expect(concurrent.filter(result => result.kind === 'read')).toHaveLength(1)
+  expect(concurrent).toContainEqual(expect.objectContaining({ kind: 'error', code: 'stale-revision' }))
+  expect(h.project().files[firstPage]).toBe(opening.replace('开场', concurrent[0]?.kind === 'read' ? 'First' : 'Second'))
+  const before = h.snapshot()
+  const entered = gate(), release = gate()
+  h.delayAppend(async () => { entered.release(); await release.promise })
+  const writing = h.patch('parent', 'Other page', otherPage)
+  const script = h.patch('independent', 'red', 'pages/theme.css', 'teal')
+  const locked = h.gateway.executeOrdinary('independent', 'pinned', { name: 'file.patch', input: {
+    source: 'project', path: firstPage, oldText: '<p>', newText: '<h1>' } },
+  { documentId: before.documentId, epoch: before.epoch, revision: before.revision })
+  await entered.promise
+  release.release()
+  applied(await writing)
+  for (const result of await Promise.all([script, locked])) expect(result).toMatchObject({ kind: 'error', code: 'stale-revision' })
+  expect(h.project().files['pages/theme.css']).toContain('teal')
+  expect(h.snapshot().undoDepth).toBe(before.undoDepth + 1)
+})
+
+it.each(['manual text', 'page identity'])('keeps a hand-edited %s at the same path when a page write was already prepared', async change => {
+  const h = await fixture()
+  const writer = createGlxProjectSession(h.session, { actor: 'agent', allowPageMerge: true })
+  const human = createGlxProjectSession(h.session, { actor: 'human' })
+  const proposal = executeGlxSourceTool({
+    get revision() { return writer.revision },
+    snapshot: writer.snapshot,
+    async commit(...args) {
+      const project = human.snapshot()
+      if (change === 'manual text') project.files[firstPage] = opening + '<footer>手改</footer>'
+      else {
+        project.deck.pages[0].id = 'new-owner'
+        project.deck.toc = [{ pageIds: ['new-owner', 'other'] }]
+        project.canvas.blocks[0].pageId = 'new-owner'
+      }
+      await human.commit(project, human.revision)
+      return writer.commit(...args)
+    },
+  }, { name: 'file.patch', input: { source: 'project', path: firstPage, oldText: '开场', newText: 'Stale edit' } })
+  await expect(proposal).rejects.toMatchObject({ code: 'stale-revision' })
+  expect(h.snapshot().undoDepth).toBe(1)
+  expect(h.project().files[firstPage]).toBe(change === 'manual text' ? opening + '<footer>手改</footer>' : opening)
+  expect(h.project().deck.pages[0].id).toBe(change === 'manual text' ? 'start' : 'new-owner')
+})
+
+it('does not promote a block, region or read-only parent into page authority and rejects cross-page or shared source writes', async () => {
+  const h = await fixture()
+  expect(await h.call('parent', 'file.read', { source: 'project', path: 'card.html' })).toMatchObject({ kind: 'read' })
+  await expect(h.gateway.prepareNativeDocument('parent', { path: 'card.html' })).rejects.toMatchObject({ code: 'invalid-target' })
   await expect(h.gateway.prepareNativeDocument('parent', { path: h.pagePath(), region: { width: 300, height: 200, transform: [1, 0, 0, 1, 0, 0] } }))
     .rejects.toMatchObject({ code: 'invalid-target' })
   await h.begin('read-only', [])
-  expect(await h.call('read-only', 'project.read', { path: h.pagePath() })).toMatchObject({ kind: 'read' })
+  expect(await h.call('read-only', 'file.read', { source: 'project', path: h.pagePath() })).toMatchObject({ kind: 'read' })
   await expect(h.gateway.prepareNativeDocument('read-only', { path: h.pagePath() })).rejects.toThrow()
+  const readOnly = await h.gateway.issueTarget('parent', h.session.documentId, { kind: 'document' }, { readOnly: true })
+  expect(await h.call('parent', 'file.patch', { source: 'project', project: readOnly, path: firstPage,
+    oldText: '开场', newText: 'Read-only selector' })).toMatchObject({ kind: 'error', code: 'not-authorized' })
   const grant = await h.derive(); await h.child('child', grant)
   await expect(h.gateway.beginRun({ runId: 'widened', actor: 'agent', delegatedBy: { runId: 'parent', jobId: 'widened' }, delegatedDocument: grant,
     documents: [{ documentId: h.session.documentId, writable: [{ kind: 'document' }] }] })).rejects.toMatchObject({ code: 'not-authorized' })
-  const before = h.snapshot(), outside = await h.objectHandle('child', 'b1', 'page-b')
-  denied(await h.call('child', 'object.update', { target: outside, properties: { label: 'Wrong page' } }))
-  const shared = componentProjectFiles(before.model.project, before.model.resources)
-    .find(file => file.binding?.kind === 'definition' && file.binding.definitionId === WEB_DEFINITION.id)!
-  const read = await h.call('child', 'project.read', { path: shared.path })
-  if (read.kind === 'read' && read.data && typeof read.data === 'object' && 'content' in read.data) {
-    const content = JSON.parse(String(read.data.content)); content.title = 'Forbidden shared change'
-    denied(await h.call('child', 'project.apply', { path: shared.path, content: JSON.stringify(content) }))
-  } else {
-    denied(read)
-    denied(await h.call('child', 'project.apply', { path: shared.path, content: JSON.stringify({ title: 'Forbidden shared change' }) }))
-  }
+  const before = h.snapshot()
+  denied(await h.patch('child', 'Wrong page', otherPage))
+  denied(await h.patch('child', 'red', 'pages/theme.css', 'teal'))
+  denied(await h.call('child', 'project.edit', { operationId: 'global-write', expectedRevision: before.revision,
+    operations: [{ op: 'page.update', pageId: 'other', patch: { title: 'Wrong page' } }] }))
   expect(h.snapshot()).toEqual(before)
 })
 
 it('synchronously revokes active and starting descendants during slow cleanup while an unrelated same-document writer stays authorized', async () => {
-  const h = await fixture(), independent = await h.objectHandle('independent', 'b2', 'page-b')
-  const paths = [h.pagePath(), h.pagePath('page-b')]
-  for (const path of paths) await h.call('parent', 'project.read', { path })
+  const h = await fixture()
+  const paths = [h.pagePath(), h.pagePath('other')]
+  for (const path of paths) await h.call('parent', 'file.read', { source: 'project', path })
   const grant = await h.gateway.prepareNativeDocument('parent', { path: paths[0]!, paths }); await h.child('child', grant)
   const grandGrant = await h.derive('child'); await h.child('grandchild', grandGrant, 'child')
-  const target = await h.objectHandle('child')
-  await h.call('child', 'project.read', { path: paths[1] })
+  await h.call('child', 'file.read', { source: 'project', path: paths[1] })
   const startingGrant = await h.gateway.prepareNativeDocument('child', { path: paths[1]! })
-  const grandTarget = await h.objectHandle('grandchild')
   const preparing = gate(), releaseBegin = gate(), releaseCleanup = gate()
   h.delayBegin(async input => { if (input.runId === 'starting-child') { preparing.release(); await releaseBegin.promise } })
   const starting = h.child('starting-child', startingGrant, 'child')
@@ -269,46 +291,46 @@ it('synchronously revokes active and starting descendants during slow cleanup wh
   let stopped = false
   const stop = h.gateway.stop('parent').then(() => { stopped = true })
   try {
-    expect(await h.call('child', 'object.update', { target, properties: { label: 'Too late' } }))
+    expect(await h.patch('child', 'Too late'))
       .toMatchObject({ kind: 'error', code: 'run-stopped' })
-    expect(await h.call('grandchild', 'object.update', { target: grandTarget, properties: { label: 'Also too late' } }))
+    expect(await h.patch('grandchild', 'Also too late'))
       .toMatchObject({ kind: 'error', code: 'run-stopped' })
-    applied(await h.call('independent', 'object.update', { target: independent, properties: { label: 'Still allowed' } }))
+    applied(await h.patch('independent', 'Still allowed', otherPage))
     expect(stopped).toBe(false)
     releaseBegin.release(); await startingRejected
-    expect(h.snapshot().model.project.instances.a.name).toBe('a')
-    expect(h.snapshot().model.project.instances.b2.name).toBe('Still allowed')
+    expect(h.project().files[firstPage]).toBe(opening)
+    expect(h.project().files[otherPage]).toContain('Still allowed')
   } finally { releaseBegin.release(); releaseCleanup.release(); await Promise.allSettled([stop, starting]) }
 })
 
 it('keeps a canonical operation already in the Session queue and its durable receipt while refusing new child writes after Stop', async () => {
   const h = await fixture(), grant = await h.derive(); await h.child('child', grant)
-  const target = await h.objectHandle('child'), entered = gate(), release = gate(), before = h.snapshot()
+  const entered = gate(), release = gate(), before = h.snapshot()
   h.delayAppend(async () => { entered.release(); await release.promise })
-  const input = { target, properties: { label: 'Admitted before Stop' } }
-  const write = h.call('child', 'object.update', input, 'admitted-before-stop')
+  const input = { source: 'project', path: firstPage, oldText: '开场', newText: 'Admitted before Stop' }
+  const write = h.call('child', 'file.patch', input, 'admitted-before-stop')
   await entered.promise
   const stop = h.gateway.stop('parent')
   try {
-    expect(await h.call('child', 'object.update', { target, properties: { label: 'Not admitted' } }, 'after-stop'))
+    expect(await h.patch('child', 'Not admitted', firstPage, '开场', 'after-stop'))
       .toMatchObject({ kind: 'error', code: 'run-stopped' })
   } finally { release.release() }
   const result = await write; applied(result); await stop
-  expect(h.snapshot().model.project.instances.a.name).toBe('Admitted before Stop')
+  expect(h.project().files[firstPage]).toContain('Admitted before Stop')
   expect(h.snapshot().undoDepth).toBe(before.undoDepth + 1)
   const committed = h.snapshot()
-  expect(await h.call('child', 'object.update', input, 'admitted-before-stop')).toMatchObject({
-    kind: 'document-operation', result: result.kind === 'document-operation' ? result.result : undefined, affected: [],
+  expect(await h.call('child', 'file.patch', input, 'admitted-before-stop')).toMatchObject({
+    kind: 'read', data: { status: 'applied', documentId: committed.documentId, revision: committed.revision, path: firstPage },
   })
   expect(h.snapshot()).toEqual(committed)
 })
 
 it('does not revive an old child grant when the parent document lease is detached and reopened', async () => {
   const h = await fixture(), oldGrant = await h.derive(); await h.child('old-child', oldGrant)
-  const oldTarget = await h.objectHandle('old-child')
+  const original = await h.gateway.issueTarget('parent', h.session.documentId, { kind: 'document' })
   await h.gateway.stopRunDocument('parent', h.session.documentId)
   const detached = h.snapshot()
-  expect(await h.call('old-child', 'object.update', { target: oldTarget, properties: { label: 'Detached authority' } }))
+  expect(await h.patch('old-child', 'Detached authority'))
     .toMatchObject({ kind: 'error', code: 'run-stopped' })
   expect(h.snapshot()).toEqual(detached)
   await h.gateway.completeOpenedDocument('parent', { documentId: h.session.documentId, writable: true })
@@ -318,12 +340,14 @@ it('does not revive an old child grant when the parent document lease is detache
   })
   expect(freshGrant.parentLease).not.toBe(oldGrant.parentLease)
   const before = h.snapshot()
-  expect(await h.call('old-child', 'object.update', { target: oldTarget, properties: { label: 'Old authority' } }))
+  denied(await h.call('parent', 'file.patch', { source: 'project', project: original, path: firstPage,
+    oldText: '开场', newText: 'Old parent selector' }))
+  expect(await h.patch('old-child', 'Old authority'))
     .toMatchObject({ kind: 'error', code: 'run-stopped' })
   await expect(h.child('replayed-child', oldGrant)).rejects.toMatchObject({ code: 'run-stopped' })
   expect(h.snapshot()).toEqual(before)
   await h.child('fresh-child', freshGrant)
-  applied(await h.call('fresh-child', 'object.update', { target: await h.objectHandle('fresh-child'), properties: { label: 'Fresh authority' } }))
+  applied(await h.patch('fresh-child', 'Fresh authority'))
 })
 
 it('admits an explicit host user continuation of an isolated candidate after the parent stops without admitting late children or formal writers', async () => {

@@ -45,12 +45,13 @@ describe('2.0 workspace shell', () => {
       lesson: h.operation, lessonFiles: h.port, documents: h.canonical.documents,
       workspaceFiles: vi.fn(), localAgent, lessonDocumentAi: legacyDocumentAi, lessonAuthoring,
     } as unknown as DesktopAPI
-    render(<LessonWorkspaceHost projectPath={null} onOpenProject={async () => true} onNewProject={async () => true}><div data-testid="course">课程宿主</div></LessonWorkspaceHost>)
+    render(<LessonWorkspaceHost />)
     expect(screen.getByRole('alert')).toHaveTextContent('创作助手服务不可用')
-    expect(screen.getByTestId('course')).toBeInTheDocument()
+    expect(screen.getByLabelText('新建标签页')).toBeInTheDocument()
     const newTab = screen.getByLabelText('新建标签页')
     fireEvent.click(newTab)
     const createDocument = within(newTab.closest('details')!)
+    fireEvent.click(createDocument.getByRole('button', { name: '自然语言创作' }))
     fireEvent.change(createDocument.getByLabelText('文档名'), { target: { value: '未命名教学稿' } })
     fireEvent.click(createDocument.getByRole('button', { name: '新建 MD 文档' }))
     await screen.findByRole('tab', { name: /未命名教学稿.md/ })
@@ -69,8 +70,7 @@ describe('2.0 workspace shell', () => {
       operationId: 'teacher', actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source: 'teacher draft' } } })
     h.disk.set('/workspace/a.md', 'external edit')
     const handle = createRef<LessonWorkspaceShellHandle>()
-    render(<LessonWorkspaceShell ref={handle} lessonOperation={h.operation} documentPort={h.port} projectPath={null}
-      onOpenProject={async () => true} onNewProject={async () => true} renderAssistant={() => <p>统一助手</p>}>课程宿主</LessonWorkspaceShell>)
+    render(<LessonWorkspaceShell ref={handle} lessonOperation={h.operation} documentPort={h.port} renderAssistant={() => <p>统一助手</p>} />)
     await act(async () => { await handle.current!.openFile('/workspace/a.md') })
     expect(await screen.findAllByRole('button', { name: '此处保留当前稿' })).not.toHaveLength(0)
     const editor = document.querySelector('.ProseMirror')
@@ -90,7 +90,7 @@ describe('2.0 workspace shell', () => {
       lesson: h.operation, lessonFiles: h.port, documents: h.canonical.documents, workspaceFiles: vi.fn(),
       onRequestFocusDocument: (listener: (id: string) => void) => { focus = listener; return () => {} }, reportDiagnostic: vi.fn(),
     } as unknown as DesktopAPI
-    render(<LessonWorkspaceHost ref={handle} projectPath={null} onOpenProject={async () => true} onNewProject={async () => true}>课程宿主</LessonWorkspaceHost>)
+    render(<LessonWorkspaceHost ref={handle} />)
     await act(async () => { await handle.current!.openFile('/workspace/a.md') })
     await screen.findByText('A source')
     const first = (await h.canonical.documents.list())[0]!, editor = document.querySelector('.ProseMirror')

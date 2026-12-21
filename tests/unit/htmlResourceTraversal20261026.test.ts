@@ -1,10 +1,12 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { extractHtmlResources } from '../../src/main/workbench/htmlImport/extractHtmlResources'
+import { extractHtmlResources } from '../../src/core/htmlImport/extractHtmlResources'
 
 const inertPreload = '(function(){let e=document.createElement(`link`).relList;if(e&&e.supports&&e.supports(`modulepreload`))return;for(let e of document.querySelectorAll(`link[rel="modulepreload"]`))n(e);function n(e){if(e.ep)return;e.ep=!0;let n={credentials:`same-origin`};fetch(e.href,n)}})();'
 
-it('keeps the audited polyfill exception inside its own subtree and reports a following sibling fetch', () => {
+it.each([inertPreload,
+  '(function(){let e=document.createElement(`link`).relList;if(e&&e.supports&&e.supports(`modulepreload`))return;for(let e of document.querySelectorAll(`link[rel="modulepreload"]`))t(e);new MutationObserver(e=>{for(let n of e)if(n.type===`childList`)for(let e of n.addedNodes)e.tagName===`LINK`&&e.rel===`modulepreload`&&t(e)}).observe(document,{childList:!0,subtree:!0});function t(e){var t;if(e.ep)return;e.ep=!0;let n=(t={},e.integrity&&(t.integrity=e.integrity),e.referrerPolicy&&(t.referrerPolicy=e.referrerPolicy),t.credentials=e.crossOrigin===`use-credentials`?`include`:e.crossOrigin===`anonymous`?`omit`:`same-origin`,t);fetch(e.href,n)}})();',
+])('keeps the audited polyfill exception inside its own subtree and reports a following sibling fetch %#', inertPreload => {
   const onlyPolyfill = extractHtmlResources({html: `<script>${inertPreload}</script>`})
   expect(onlyPolyfill.diagnostics.filter(x => x.code === 'unsupported-network-sink')).toHaveLength(0)
   const source = `<script>${inertPreload}function load(){fetch("https://example.test/data.json")};load();</script>`

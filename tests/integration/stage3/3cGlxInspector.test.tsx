@@ -1,0 +1,135 @@
+// @vitest-environment jsdom
+import { useState } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { parseProject } from '../../../src/core/v2/guolingProject'
+import { prepareProjectEdit, type ProjectEditInput } from '../../../src/core/v2/projectEdit'
+import { GlxInspector } from '../../../src/renderer/glx/GlxInspector'
+
+afterEach(cleanup)
+
+function fixture() {
+  let model = parseProject({
+    manifest: { schemaVersion: 2, projectId: 'p', title: '作品', entry: 'index.html', media: ['示例.mp4'] },
+    deck: { pages: [{ id: 'page', title: '首页', path: 'index.html', width: 1200, height: 640 }], toc: [{ pageIds: ['page'] }] },
+    canvas: {
+      blocks: [{ id: 'a', pageId: 'page', path: 'a.html', frame: { x: 40, y: 150, w: 260, h: 100, z: 1 } }],
+      cameras: [{ id: 'wide', name: '起始', pageId: 'page', viewport: { x: 0, y: 0, w: 1000, h: 600 } }],
+      states: [{ id: 'before', pageId: 'page', name: '原始', initial: true, visibleBlockIds: ['a'] }],
+    },
+    bindings: { links: [] },
+    files: { 'index.html': '<p>首页</p>', 'a.html': '<p>甲</p>', 'b.html': '<p>乙</p>', 'theme.css': 'p{color:red}' },
+  })
+  const edits: ProjectEditInput['operations'][] = []
+  const open = vi.fn(), error = vi.fn()
+  function Page() {
+    const [project, update] = useState(model)
+    const [selection, select] = useState(['a'])
+    const [cameraId, camera] = useState<string>()
+    const [stateId, state] = useState<string | undefined>('before')
+    return <GlxInspector project={project} pageId="page" selected={selection} onSelect={select} onOpen={open}
+      onEdit={async operations => {
+        const revision = edits.length
+        model = prepareProjectEdit(model, revision, { operationId: 'op' + revision, expectedRevision: revision, operations }).next
+        edits.push(operations)
+        update(model)
+      }}
+      cameraId={cameraId} onCamera={camera} stateId={stateId} onState={state} onError={error} />
+  }
+  render(<Page />)
+  async function apply(name: string) {
+    const revision = edits.length
+    fireEvent.click(screen.getByRole('button', { name }))
+    await waitFor(() => {
+      expect(error).not.toHaveBeenCalled()
+      expect(edits.length).toBe(revision + 1)
+      expect(screen.getByRole('group', { name: '画布检查器' })).toBeEnabled()
+    })
+  }
+  return { apply, edits, open, current: () => model }
+}
+
+const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const enter = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+
+it('edits a playback range per reference, keeping the original and sibling independently available', async () => {
+  const { apply, current } = fixture()
+  expect(screen.queryByRole('form', { name: '播放片段' })).toBeNull()
+  enter('工程原件', '示例.mp4')
+  await apply('放到本页')
+  enter('入点（秒）', '0.5')
+  enter('出点（秒）', '2.25')
+  await apply('应用裁剪')
+  await apply('共享引用')
+  const clip = { start: .5, end: 2.25 }
+  expect(current().canvas.blocks.slice(1).map(b => b.clip)).toEqual([clip, clip])
+  enter('出点（秒）', '')
+  await apply('应用裁剪')
+  expect(current().canvas.blocks[2].clip).toEqual({ start: .5 })
+  await apply('清除裁剪')
+  expect(current().canvas.blocks[1].clip).toEqual(clip)
+  expect(current().canvas.blocks[2].clip).toBeUndefined()
+  expect(screen.getByLabelText('入点（秒）')).toHaveValue(0)
+  expect(current().manifest.media).toEqual(['示例.mp4'])
+})
+
+it('places a stored source in the visible state and makes linked and private copies as single edits', async () => {
+  const { apply, open, current, edits } = fixture()
+  enter('工程原件', 'theme.css')
+  click('打开原件')
+  expect(open).toHaveBeenCalledWith('theme.css')
+  expect(screen.getByRole('button', { name: '放到本页' })).toBeDisabled()
+  enter('工程原件', 'b.html')
+  await apply('放到本页')
+  const b = current().canvas.blocks[1]
+  expect(b.path).toBe('b.html')
+  expect(current().canvas.states[0].visibleBlockIds).toContain(b.id)
+  enter('对象X', '126')
+  enter('对象宽', '320')
+  await apply('应用位置和尺寸')
+  expect(current().canvas.blocks[1].frame).toMatchObject({ x: 126, w: 320 })
+  expect(edits[1].map(op => op.op)).toEqual(['block.move', 'block.resize'])
+  await apply('共享引用')
+  expect(current().canvas.blocks[2]).toMatchObject({ shared: true, path: 'b.html' })
+  await apply('独立副本')
+  const copy = current().canvas.blocks[3]
+  expect(copy).toMatchObject({ shared: false, path: 'b-copy.html' })
+  expect(current().files[copy.path]).toBe('<p>乙</p>')
+  expect(current().canvas.states[0].visibleBlockIds).toContain(copy.id)
+  expect(screen.getByRole('button', { name: '共享引用' })).toBeDisabled()
+})
+
+it('switches, retargets, orders and removes cameras and changes the initial state atomically', async () => {
+  const { apply, current, edits } = fixture()
+  click('新增镜头')
+  enter('镜头名称', '细节')
+  await apply('保存镜头')
+  expect(current().canvas.cameras[1].blockId).toBe('a')
+  await apply('上移细节')
+  expect(current().canvas.cameras[0].name).toBe('细节')
+  click('起始')
+  expect(screen.getByRole('button', { name: '起始' })).toHaveAttribute('aria-pressed', 'true')
+  click('编辑镜头 细节')
+  enter('镜头目标', '')
+  enter('镜头宽', '200')
+  await apply('保存镜头')
+  expect(current().canvas.cameras[0].viewport?.w).toBe(200)
+  expect(current().canvas.cameras[0].blockId).toBeUndefined()
+  await apply('删除镜头 细节')
+  expect(screen.getByRole('button', { name: '全景' })).toHaveAttribute('aria-pressed', 'true')
+  click('新增状态')
+  enter('状态名称', '仅背景')
+  fireEvent.click(screen.getByLabelText('设为初始状态'))
+  fireEvent.click(screen.getByRole('checkbox', { name: /a.html/ }))
+  await apply('保存状态')
+  expect(edits.at(-1)?.map(op => op.op)).toEqual(['state.update', 'state.add'])
+  expect(current().canvas.states[1]).toMatchObject({ name: '仅背景', initial: true, visibleBlockIds: [] })
+  expect(screen.getByRole('button', { name: /a.html/ })).toBeDisabled()
+  click('编辑状态 仅背景')
+  enter('状态名称', '开场')
+  await apply('保存状态')
+  click('显示全部')
+  expect(screen.getByRole('button', { name: /a.html/ })).toBeEnabled()
+  await apply('删除状态 开场')
+  expect(current().canvas.states).toMatchObject([{ id: 'before', initial: true }])
+})

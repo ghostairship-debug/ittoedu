@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
@@ -38,8 +38,7 @@ describe('M24 view.observe shared Gateway and model transport', () => {
     const root = await mkdtemp(path.join(tmpdir(), 'g20-view-wiring-'))
     cleanups.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }))
     const host = new DocumentHostService(path.join(root, 'documents'))
-    const model = { kind: 'course-v10' as const, project: createBlankCourseProjectV10('观察课件'), resources: { assets: {}, components: {} } }
-    const created = await host.internalAPI.create(model, 'course.h5lesson')
+    const created = await host.createGlx(createGlxModel({ title: '观察课件' }))
     const before = await host.internalAPI.read(created.documentId)
     let captures = 0
     host.tools.configureHostServices({ observations: {
@@ -62,9 +61,8 @@ describe('M24 view.observe shared Gateway and model transport', () => {
       const body = JSON.parse(raw); requests.push(body)
       response.writeHead(200, { 'Content-Type': 'text/event-stream' })
       if (requests.length === 1) {
-        const refs = JSON.parse(String(body.messages[1].content).split('：')[1])
         expect(body.tools.some((item: any) => item.function.name === modelToolWireName('view.observe'))).toBe(true)
-        response.end(sseCall(modelToolWireName('view.observe'), { target: refs[0].target }))
+        response.end(sseCall(modelToolWireName('view.observe'), { path: 'index.html' }))
       } else response.end(sseStop())
     })
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))

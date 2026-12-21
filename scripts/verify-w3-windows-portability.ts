@@ -1,54 +1,23 @@
 import { _electron as electron, chromium } from '@playwright/test'
 import { prepareElectronLaunchEnvironment } from './electronLaunchEnvironment'
-import { strToU8, zipSync } from 'fflate'
+import { createGlxFixture, glxOutputPaths, verifyGlxFixture, verifyGlxOutputs, type GlxOutputPaths } from './glxReleaseFixture'
+import { enterPackagedEditor, exportPackagedProject, openPackagedProject, reorderAndSave, verifyOfflinePage, watchPage } from './glxReleaseWorkflow'
 import { execFile, spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { existsSync, promises as fs } from 'node:fs'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import type { Browser, ElectronApplication, Page } from 'playwright'
 import packageJson from '../package.json'
-// Teaches the export builders where this host's font bytes are. Without it the
-// portability run would check an export the product never ships.
-import '../src/renderer/export/bundledFontEmbedSourceNode'
-import {
-  importComponentPackage,
-  parseComponentPackageFiles,
-} from '../src/core/drivers/codecs/importComponentPackage'
-import {
-  buildPublishedCourseStandaloneHtml,
-  buildPublishedCourseWebPackage,
-  buildPublishedCourseWebPackageFiles,
-} from '../src/renderer/export/course/buildCoursePackages'
-import {
-  addSlideComponentLayer,
-  readSlideComponentLayer,
-} from '../src/renderer/course/v9SlideContentCommands'
-import {
-  openSlideAuthoringSession,
-  type SlideAuthoringSession,
-} from '../src/renderer/course/slideAuthoringBackend'
-import {
-  createCourseProjectArchive,
-  openCourseProjectArchive,
-  type CourseProjectArchiveData,
-} from '../src/core/drivers/codecs/courseProjectArchive'
-import { createBlankCourseProject } from '../src/core/course/createCourseProject'
-import type { ComponentPackageData, ComponentManifest } from '../src/shared/componentTypes'
-import { courseProjectDocumentSchema } from '../src/shared/courseProjectSchema'
 import { BACKGROUND_E2E_ENV } from '../src/main/windowVisibility'
 import {
   APP_EXECUTABLE_NAME,
   APP_PRODUCT_NAME,
   APP_VERSION,
 } from '../src/shared/constants'
-import {
-  assertNoRemoteUrlReferences,
-  collectFileArtifactEvidence,
-} from './releaseArtifactEvidence'
+import { collectFileArtifactEvidence } from './releaseArtifactEvidence'
 import {
   assertEquivalentDirectoryEvidence,
   assertNoForbiddenPathReferences,
@@ -75,7 +44,6 @@ interface MovedApplicationIdentity {
   execPath: string
   cwd: string
   userData: string
-  configuredComponentDirectory: string
 }
 
 const execFileAsync = promisify(execFile)
@@ -91,17 +59,13 @@ const sourcePortableExecutable = path.join(
   releaseDirectory,
   `${APP_EXECUTABLE_NAME}-portable-${packageJson.version}.exe`,
 )
-const playerBundlePath = path.join(projectRoot, 'dist-player', 'player.iife.js')
 const evidenceDirectory = path.join(
   releaseDirectory,
   'verification',
   'w3-portability',
 )
 const reportPath = path.join(evidenceDirectory, 'report.json')
-const reproducibleTimestamp = new Date('2026-08-13T00:00:00.000Z')
 const checks: VerificationCheck[] = []
-const portabilityComponentId = 'com.ittoedu.w3-portability-phaser-counter'
-const portabilityComponentItemId = 'component_w3_phaser_counter'
 const movedDeliveryDirectoryName = 'moved delivery 空格与中文'
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -163,10 +127,6 @@ function assertEvidencePath(candidate: string, description: string): void {
   )
 }
 
-function sha256Bytes(bytes: Uint8Array): string {
-  return createHash('sha256').update(bytes).digest('hex').toUpperCase()
-}
-
 async function removeDirectoryWithRetries(
   directory: string,
   attempts = 20,
@@ -217,76 +177,6 @@ function systemEdgePath(): string {
   return match
 }
 
-async function verifyOfflinePage(
-  browser: Browser,
-  filePath: string,
-  label: string,
-  screenshotPath: string,
-): Promise<OfflineResult> {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
-  const pageErrors: string[] = []
-  const consoleErrors: string[] = []
-  const externalRequests: string[] = []
-  page.on('pageerror', (error) => pageErrors.push(error.message))
-  page.on('console', (message) => {
-    if (message.type() === 'error') consoleErrors.push(message.text())
-  })
-  page.on('request', (request) => {
-    if (/^(?:https?|wss?):/i.test(request.url())) externalRequests.push(request.url())
-  })
-
-  try {
-    await page.goto(pathToFileURL(filePath).href, {
-      waitUntil: 'load',
-      timeout: 45_000,
-    })
-    await page.waitForFunction(() => Boolean(window.__H5_LESSON_PLAYER__), undefined, {
-      timeout: 45_000,
-    })
-    const canvas = page.locator(
-      `[data-published-phaser-component="${portabilityComponentItemId}"]`,
-    )
-    await canvas.waitFor({ timeout: 45_000 })
-    const bounds = await canvas.boundingBox()
-    assert(bounds, `${label} 未渲染 Player 画布`)
-
-    const before = await canvas.screenshot()
-    await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
-    await page.waitForTimeout(300)
-    const after = await canvas.screenshot()
-    assert(
-      Buffer.compare(before, after) !== 0,
-      `${label} 中嵌入组件未响应点击`,
-    )
-    await page.screenshot({ path: screenshotPath, fullPage: true })
-    assert(pageErrors.length === 0, `${label} page errors：${pageErrors.join('；')}`)
-    assert(
-      consoleErrors.length === 0,
-      `${label} console errors：${consoleErrors.join('；')}`,
-    )
-    assert(
-      externalRequests.length === 0,
-      `${label} 产生外部网络请求：${externalRequests.join('；')}`,
-    )
-    const resources = await page.evaluate(() =>
-      performance.getEntriesByType('resource').map((entry) => entry.name),
-    )
-    assert(
-      resources.every((resource) => !/^(?:https?|wss?):/i.test(resource)),
-      `${label} 性能记录中包含外部资源：${resources.join('；')}`,
-    )
-    const screenshot = await collectFileArtifactEvidence(screenshotPath)
-    return {
-      label,
-      screenshotPath,
-      screenshotSha256: screenshot.sha256,
-      externalRequests,
-    }
-  } finally {
-    await page.close().catch(() => undefined)
-  }
-}
-
 async function closeElectronApplication(
   application: ElectronApplication,
 ): Promise<void> {
@@ -301,6 +191,7 @@ async function closeElectronApplication(
 async function verifyMovedUnpackedApplication(
   isolatedRoot: string,
   movedProjectPath: string,
+  outputs: GlxOutputPaths,
 ): Promise<{
   identity: MovedApplicationIdentity
   directory: ReturnType<typeof summarizeDirectoryEvidence>
@@ -313,10 +204,6 @@ async function verifyMovedUnpackedApplication(
     `${APP_EXECUTABLE_NAME}.exe`,
   )
   const profileDirectory = path.join(isolatedRoot, 'moved-editor-profile')
-  const missingComponentDirectory = path.join(
-    isolatedRoot,
-    'deliberately-missing-component-library',
-  )
 
   const sourceEvidence = await collectDirectoryEvidence(sourceUnpackedDirectory)
   await fs.cp(sourceUnpackedDirectory, movedApplicationDirectory, {
@@ -341,7 +228,6 @@ async function verifyMovedUnpackedApplication(
     env: {
       ...process.env,
       VITE_DEV_SERVER_URL: '',
-      COURSEWARE_COMPONENTS_DIR: missingComponentDirectory,
       ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
       [BACKGROUND_E2E_ENV]: '1',
     },
@@ -349,27 +235,12 @@ async function verifyMovedUnpackedApplication(
   })
   try {
     const page = await application.firstWindow({ timeout: 45_000 })
-    const pageErrors: string[] = []
-    const consoleErrors: string[] = []
-    const externalRequests: string[] = []
-    page.on('pageerror', (error) => pageErrors.push(error.message))
-    page.on('console', (message) => {
-      if (message.type() === 'error') consoleErrors.push(message.text())
-    })
-    page.on('request', (request) => {
-      if (/^(?:https?|wss?):/i.test(request.url())) externalRequests.push(request.url())
-    })
-    await page.locator('[data-testid="canvas-stage"] canvas').waitFor({
-      timeout: 45_000,
-    })
-
+    const verify = watchPage(page)
     const identity = await application.evaluate(({ app }) => ({
       appPath: app.getAppPath(),
       execPath: process.execPath,
       cwd: process.cwd(),
       userData: app.getPath('userData'),
-      configuredComponentDirectory:
-        process.env.COURSEWARE_COMPONENTS_DIR ?? '',
     }))
     assert(
       isWithin(movedApplicationDirectory, identity.appPath),
@@ -387,42 +258,11 @@ async function verifyMovedUnpackedApplication(
       isWithin(isolatedRoot, identity.userData),
       `目录版复用了当前用户数据目录：${identity.userData}`,
     )
-    assert(
-      path.resolve(identity.configuredComponentDirectory) ===
-        path.resolve(missingComponentDirectory) &&
-        !existsSync(missingComponentDirectory),
-      '目录版未被指向明确不存在的组件目录',
-    )
-
-    await application.evaluate(
-      ({ dialog }, projectPath) => {
-        dialog.showOpenDialog = async () => ({
-          canceled: false,
-          filePaths: [projectPath],
-        })
-      },
-      movedProjectPath,
-    )
-    await page.getByRole('button', { name: '打开工程（Ctrl+O）' }).click()
-    await page
-      .getByRole('button', { name: '重命名课件' })
-      .filter({ hasText: 'W3 可移植性隔离课件（移动后重存）' })
-      .waitFor({ timeout: 30_000 })
-    assert(
-      await page.locator('[data-testid^="scene-item-"]').count() === 1,
-      '移动工程在复制后的目录版中场景数量错误',
-    )
-    await page.getByRole('tab', { name: '组件', exact: true }).click()
-    await page
-      .getByTestId(`component-${portabilityComponentId}`)
-      .waitFor({ timeout: 20_000 })
-
-    assert(pageErrors.length === 0, pageErrors.join('；'))
-    assert(consoleErrors.length === 0, consoleErrors.join('；'))
-    assert(
-      externalRequests.length === 0,
-      `复制后的目录版产生外部网络请求：${externalRequests.join('；')}`,
-    )
+    const desktop = { application, page }
+    await openPackagedProject(desktop, movedProjectPath, 20)
+    await reorderAndSave(page)
+    await exportPackagedProject(desktop, outputs)
+    verify()
     const screenshotPath = path.join(
       evidenceDirectory,
       'moved-unpacked-opened-project.png',
@@ -431,7 +271,7 @@ async function verifyMovedUnpackedApplication(
     const screenshot = await collectFileArtifactEvidence(screenshotPath)
     pass(
       '隔离目录版启动并打开移动工程',
-      `execPath/appPath/cwd/userData 均位于隔离树；外部组件目录不存在；工程内嵌组件可见；网络请求 0`,
+      '已核对 execPath、appPath、cwd 和 userData，二十页 GLX 可重排、保存并离线交付，外部请求为零',
     )
     return {
       identity,
@@ -491,7 +331,7 @@ async function findEditorPage(browser: Browser): Promise<Page> {
   while (Date.now() < deadline) {
     for (const context of browser.contexts()) {
       for (const page of context.pages()) {
-        if (await page.locator('[data-testid="canvas-stage"] canvas').count()) {
+        if (await page.getByLabel('新建标签页', { exact: true }).isVisible()) {
           return page
         }
       }
@@ -540,7 +380,6 @@ async function verifyMovedPortableApplication(
       env: {
         ...process.env,
         VITE_DEV_SERVER_URL: '',
-        COURSEWARE_COMPONENTS_DIR: path.join(isolatedRoot, 'missing-portable-components'),
         ELECTRON_DISABLE_SECURITY_WARNINGS: 'true',
         [BACKGROUND_E2E_ENV]: '1',
       },
@@ -559,6 +398,7 @@ async function verifyMovedPortableApplication(
       () => stderr.trim(),
     )
     const page = await findEditorPage(browser)
+    await enterPackagedEditor(page)
     const security = await page.evaluate(() => {
       const globals = window as unknown as Record<string, unknown>
       return {
@@ -610,23 +450,13 @@ async function verifyDocumentationContract(): Promise<void> {
   const [readme, guide, launcher, lockfile] = await Promise.all([
     fs.readFile(path.join(projectRoot, 'README.md'), 'utf8'),
     fs.readFile(path.join(projectRoot, 'docs', 'USER_GUIDE.md'), 'utf8'),
-    fs.readFile(path.join(projectRoot, '启动课件编辑器.cmd'), 'utf8'),
+    fs.readFile(path.join(projectRoot, '启动果铃工作台.cmd'), 'utf8'),
     fs.readFile(path.join(projectRoot, 'package-lock.json'), 'utf8'),
   ])
-  assert(
-    guide.includes('Windows 10/11 x64') &&
-      guide.includes('Node.js LTS') &&
-      guide.includes('启动课件编辑器.cmd') &&
-      guide.includes('npm ci') &&
-      guide.includes('npm start'),
-    '用户指南未完整声明 Windows 源码启动前提与命令',
-  )
-  assert(
-    readme.includes('启动课件编辑器.cmd') &&
-      readme.includes('npm start') &&
-      readme.includes('npm run build:desktop'),
-    'README 的源码启动入口与命令不完整',
-  )
+  assert(guide.includes('启动果铃工作台.cmd'), '用户指南中的双击启动入口与发行目录不符')
+  assert(readme.includes('Windows 10/11 x64') && readme.includes('Node.js') &&
+    readme.includes('启动果铃工作台.cmd') && readme.includes('npm ci') && readme.includes('npm start'),
+    'README 的 Windows 源码启动前提与命令不完整')
   assert(
     /call npm\.cmd ci/i.test(launcher) &&
       /node scripts[\\/]prepare-source-launch\.mjs/i.test(launcher) &&
@@ -649,400 +479,68 @@ async function verifyDocumentationContract(): Promise<void> {
   )
 }
 
-async function buildAndVerifyMovedLesson(
-  isolatedRoot: string,
-): Promise<{
-  projectPathForApplication: string
-  projectArtifact: Awaited<ReturnType<typeof collectFileArtifactEvidence>>
-  htmlArtifact: Awaited<ReturnType<typeof collectFileArtifactEvidence>>
-  webPackageArtifact: Awaited<ReturnType<typeof collectFileArtifactEvidence>>
-  webPackageDirectory: ReturnType<typeof summarizeDirectoryEvidence>
-  offline: OfflineResult[]
-}> {
-  const externalSourceDirectory = path.join(
-    isolatedRoot,
-    'external-component-library-to-disconnect',
-  )
-  const authoringDirectory = path.join(isolatedRoot, 'authoring-origin')
-  const deliveryDirectory = path.join(isolatedRoot, movedDeliveryDirectoryName)
-  const movedWebDirectory = path.join(deliveryDirectory, 'web-package')
-  for (const [candidate, description] of [
-    [externalSourceDirectory, '临时组件源目录'],
-    [authoringDirectory, '临时作者目录'],
-    [deliveryDirectory, '临时交付目录'],
-    [movedWebDirectory, '临时网页包目录'],
-  ] as const) {
-    assertTemporaryPath(isolatedRoot, candidate, description)
+async function verifyMovedGlx(isolatedRoot: string) {
+  const authoring = path.join(isolatedRoot, 'original')
+  const staging = path.join(isolatedRoot, 'export')
+  const destination = path.join(isolatedRoot, movedDeliveryDirectoryName)
+  await fs.mkdir(authoring)
+  await fs.mkdir(staging)
+  const { project } = glxOutputPaths(authoring)
+  await createGlxFixture(project)
+  await fs.rename(authoring, destination)
+  const moved = glxOutputPaths(destination)
+  assertMovedDeliveryPath(isolatedRoot, destination, moved.project, '移动工程')
+  assert(!existsSync(authoring), '工程移动后仍可访问原始目录')
+
+  const movedApplication = await verifyMovedUnpackedApplication(isolatedRoot, moved.project, glxOutputPaths(staging))
+  const verified = await verifyGlxFixture(moved.project, true)
+  pass('移动保存后重开', `重新读取 ${verified.pages} 页、${verified.entries} 个工程条目，所有原件和视频完整`)
+
+  // Move the actual exports after the application closes. Each reader has
+  // only its own local media directory when loaded in a fresh browser page.
+  const reader = path.join(destination, '离线网页')
+  await fs.rename(staging, reader)
+  assert(!existsSync(staging), '交付目录移动后仍可访问导出位置')
+  const files = glxOutputPaths(reader)
+  const { archive, html, packagedHtml } = await verifyGlxOutputs(files)
+  const webRoot = path.join(destination, '解压网页包')
+  for (const file of [files.original, files.html, files.zip, webRoot]) {
+    assertMovedDeliveryPath(isolatedRoot, destination, file, '移动交付物')
   }
-  assertMovedDeliveryPath(
-    isolatedRoot,
-    deliveryDirectory,
-    deliveryDirectory,
-    '移动交付根目录',
-  )
-  await Promise.all([
-    fs.mkdir(externalSourceDirectory, { recursive: true }),
-    fs.mkdir(authoringDirectory, { recursive: true }),
-    fs.mkdir(deliveryDirectory, { recursive: true }),
-  ])
-
-  const externalComponentPath = path.join(
-    externalSourceDirectory,
-    'only-source-w3-phaser-counter.h5component',
-  )
-  assertTemporaryPath(isolatedRoot, externalComponentPath, '临时外部组件源')
-  const componentManifest: ComponentManifest = {
-    schemaVersion: 4,
-    runtimeApiVersion: 4,
-    id: portabilityComponentId,
-    name: 'W3 Phaser 移植计数器',
-    version: '1.0.0',
-    entry: 'runtime.js',
-    defaultSize: { width: 360, height: 210 },
-    minSize: { width: 120, height: 80 },
-    preserveAspectRatio: false,
-    supportedScopes: ['scene'],
-    renderMode: 'phaser',
-    assets: {},
-    defaultProps: { label: '移动后计数' },
+  await writeWebPackageDirectory(webRoot, archive)
+  for (const [label, content] of [['离线网页', html], ['网页包', packagedHtml]]) {
+    assertNoForbiddenPathReferences(label, content, [projectRoot, isolatedRoot])
   }
-  const componentRuntime = `
-window.CoursewareComponent.define({
-  id: '${portabilityComponentId}',
-  runtimeApiVersion: 4,
-  create(ctx) {
-    let count = 0
-    const panel = ctx.phaser.scene.add.rectangle(0, 0, ctx.width, ctx.height, 0x0f766e, 1)
-      .setOrigin(0, 0).setInteractive()
-    const label = ctx.phaser.scene.add.text(28, 82, String(ctx.props.label) + ': ' + count, {
-      fontFamily: 'Arial', fontSize: '30px', color: '#ffffff'
-    })
-    const onHit = () => {
-      count += 1
-      label.setText(String(ctx.props.label) + ': ' + count)
-    }
-    panel.on('pointerup', onHit)
-    ctx.phaser.root.add([panel, label])
-    return {
-      resize(width, height) { panel.setSize(width, height) },
-      updateProps(props) { label.setText(String(props.label) + ': ' + count) },
-      destroy() { panel.off('pointerup', onHit) },
-    }
-  },
-})
-`
-  const externalComponentBytes = zipSync({
-    'manifest.json': strToU8(JSON.stringify(componentManifest)),
-    'runtime.js': strToU8(componentRuntime),
-  })
-  await fs.writeFile(externalComponentPath, externalComponentBytes)
-  const componentBytes = Uint8Array.from(await fs.readFile(externalComponentPath))
-  const packageSha256 = sha256Bytes(componentBytes).toLocaleLowerCase('en-US')
-  const imported = importComponentPackage(componentBytes, {
-    provenance: {
-      sha256: packageSha256,
-      importedAt: reproducibleTimestamp.toISOString(),
-      sourceLabel: 'W3 临时外部组件源（删除后验证）',
-    },
-  })
-
-  let project = createBlankCourseProject({
-    id: 'project_w3_windows_portability',
-    title: 'W3 可移植性隔离课件',
-    now: reproducibleTimestamp,
-    includeDefaultController: false,
-    controls: 'none',
-    idFactory: (() => {
-      let sequence = 0
-      return () => `w3_${String(++sequence).padStart(3, '0')}`
-    })(),
-  })
-  project = structuredClone(project)
-  project.componentPackages[imported.manifest.id] = structuredClone(imported.metadata)
-  project = courseProjectDocumentSchema.parse(project)
-  const session = openSlideAuthoringSession(project)
-  const authored = addSlideComponentLayer(session, {
-    packageId: imported.manifest.id,
-    manifest: imported.manifest,
-    id: portabilityComponentItemId,
-    x: 460,
-    y: 255,
-    width: imported.manifest.defaultSize.width,
-    height: imported.manifest.defaultSize.height,
-    props: { label: '移动后计数' },
-  }, { now: reproducibleTimestamp.toISOString() })
-  assert(
-    authored.ok && authored.nextSession !== undefined,
-    `Slide component authoring command failed: ${authored.reason ?? 'unknown'}`,
-  )
-  const authoredSession: SlideAuthoringSession = authored.nextSession
-  const authoredLayer = readSlideComponentLayer(authoredSession, portabilityComponentItemId)
-  assert(
-    authoredLayer.component.packageId === imported.manifest.id &&
-      authoredLayer.component.version === imported.manifest.version,
-    'Slide component authoring command did not retain the imported V9 package identity',
-  )
-  project = authoredSession.history.present
-
-  const sourceProjectPath = path.join(authoringDirectory, 'source-project.h5lesson')
-  assertTemporaryPath(isolatedRoot, sourceProjectPath, '待移动的 V9 工程')
-  const initialArchive = createCourseProjectArchive(
-    {
-      project,
-      assetFiles: {},
-      componentFiles: { [imported.key]: imported.files },
-    },
-    { mtime: reproducibleTimestamp },
-  )
-  await fs.writeFile(sourceProjectPath, initialArchive)
-
-  const movedProjectPath = path.join(deliveryDirectory, 'moved-project.h5lesson')
-  assertMovedDeliveryPath(
-    isolatedRoot,
-    deliveryDirectory,
-    movedProjectPath,
-    '移动后的 V9 工程',
-  )
-  await fs.rename(sourceProjectPath, movedProjectPath)
-  assertTemporaryPath(isolatedRoot, externalSourceDirectory, '待删除的临时组件源目录')
-  await fs.rm(externalSourceDirectory, { recursive: true, force: true })
-  assert(!existsSync(externalSourceDirectory), '临时外部组件源目录未真正删除')
-  assert(!existsSync(sourceProjectPath), '工程仍留在原作者目录，未完成移动')
-
-  const movedArchive = Uint8Array.from(await fs.readFile(movedProjectPath))
-  const reopened = openCourseProjectArchive(movedArchive)
-  const componentsFromArchive = (
-    archive: CourseProjectArchiveData,
-  ): Record<string, ComponentPackageData> => Object.fromEntries(
-    Object.entries(archive.project.componentPackages).map(([key, metadata]) => {
-      const componentKey = `${metadata.packageId}@${metadata.version}`
-      const files = archive.componentFiles[componentKey]
-      assert(files, `工程归档缺少组件文件：${componentKey}`)
-      return [key, parseComponentPackageFiles(files, {
-        expectedId: metadata.packageId,
-        expectedVersion: metadata.version,
-      })]
-    }),
-  )
-  const reopenedComponents = componentsFromArchive(reopened)
-  const embedded = reopenedComponents[imported.manifest.id]
-  assert(embedded, '删除外部组件源后，工程未恢复内嵌组件')
-  assert(
-    embedded.contentSha256 === imported.contentSha256 &&
-      embedded.runtimeSource === imported.runtimeSource,
-    '移动工程中的内嵌组件内容或锁定哈希改变',
-  )
-  assert(
-    Object.keys(reopened.componentFiles[imported.key] ?? {}).length >= 2,
-    '移动工程未包含完整组件 manifest/runtime 文件',
-  )
-
-  reopened.project.title = 'W3 可移植性隔离课件（移动后重存）'
-  reopened.project.updatedAt = '2026-08-13T00:01:00.000Z'
-  const resavedArchive = createCourseProjectArchive(reopened, {
-    mtime: reproducibleTimestamp,
-  })
-  await fs.writeFile(movedProjectPath, resavedArchive)
-  const finalArchive = openCourseProjectArchive(
-    Uint8Array.from(await fs.readFile(movedProjectPath)),
-  )
-  const finalComponents = componentsFromArchive(finalArchive)
-  assert(
-    finalArchive.project.title === 'W3 可移植性隔离课件（移动后重存）',
-    '移动工程重存后未保留修改',
-  )
-  assert(finalComponents[imported.manifest.id], '移动工程重存后丢失内嵌组件')
-  assertNoForbiddenPathReferences(
-    '移动后 Course Project V9',
-    JSON.stringify(finalArchive.project),
-    [projectRoot, externalSourceDirectory, authoringDirectory],
-  )
-  for (const component of Object.values(finalComponents)) {
-    assertNoForbiddenPathReferences(
-      `移动后组件 ${component.manifest.id}`,
-      `${JSON.stringify(component.manifest)}\n${component.runtimeSource}`,
-      [projectRoot, externalSourceDirectory, authoringDirectory],
-    )
-  }
-  pass(
-    '组件断源、工程移动与重存',
-    `唯一临时组件源已删除；${imported.key} 由工程归档恢复且 contentSha256 ${imported.contentSha256}`,
-  )
-
-  const playerBundle = await fs.readFile(playerBundlePath, 'utf8')
-  const sources = {
-    project: finalArchive.project,
-    assetFiles: finalArchive.assetFiles,
-    components: finalComponents,
-  }
-  const html = buildPublishedCourseStandaloneHtml(sources, playerBundle)
-  const htmlPath = path.join(deliveryDirectory, 'moved-offline.html')
-  assertMovedDeliveryPath(
-    isolatedRoot,
-    deliveryDirectory,
-    htmlPath,
-    '移动后的离线单 HTML',
-  )
-  await fs.writeFile(htmlPath, html, 'utf8')
-  const webFiles = buildPublishedCourseWebPackageFiles(sources, playerBundle)
-  await writeWebPackageDirectory(movedWebDirectory, webFiles)
-  const webArchive = buildPublishedCourseWebPackage(sources, playerBundle)
-  const webArchivePath = path.join(deliveryDirectory, 'moved-web-package.zip')
-  assertMovedDeliveryPath(
-    isolatedRoot,
-    deliveryDirectory,
-    movedWebDirectory,
-    '移动后的网页包目录',
-  )
-  assertMovedDeliveryPath(
-    isolatedRoot,
-    deliveryDirectory,
-    webArchivePath,
-    '移动后的网页包归档',
-  )
-  await fs.writeFile(webArchivePath, webArchive)
-  pass(
-    '带空格与 Unicode 的移动交付路径',
-    `V9 工程、离线单 HTML、网页包目录与归档均位于 ${movedDeliveryDirectoryName}`,
-  )
-
-  assertNoRemoteUrlReferences(html, '移动后的单 HTML')
-  assertNoForbiddenPathReferences(
-    '移动后的单 HTML',
-    html,
-    [projectRoot, externalSourceDirectory, authoringDirectory],
-  )
-  for (const [relativePath, bytes] of Object.entries(webFiles)) {
-    if (!/\.(?:html|css|js|json|svg|txt)$/i.test(relativePath)) continue
-    assertNoForbiddenPathReferences(
-      `移动后的网页包 ${relativePath}`,
-      new TextDecoder().decode(bytes),
-      [projectRoot, externalSourceDirectory, authoringDirectory],
-    )
-  }
-
-  const persistentProjectPath = path.join(
-    evidenceDirectory,
-    'moved-self-contained-v9.h5lesson',
-  )
-  const persistentHtmlPath = path.join(
-    evidenceDirectory,
-    'moved-offline-v9.html',
-  )
-  const persistentWebDirectory = path.join(
-    evidenceDirectory,
-    'moved-web-package-v9',
-  )
-  const persistentWebArchivePath = path.join(
-    evidenceDirectory,
-    'moved-web-package-v9.zip',
-  )
-  for (const [candidate, description] of [
-    [persistentProjectPath, '持久 V9 工程 evidence'],
-    [persistentHtmlPath, '持久离线单 HTML evidence'],
-    [persistentWebDirectory, '持久网页包目录 evidence'],
-    [persistentWebArchivePath, '持久网页包归档 evidence'],
-  ] as const) {
-    assertEvidencePath(candidate, description)
-  }
-  for (const [candidate, description] of [
-    [movedProjectPath, '待复制的临时 V9 工程'],
-    [htmlPath, '待复制的临时离线单 HTML'],
-    [movedWebDirectory, '待复制的临时网页包目录'],
-    [webArchivePath, '待复制的临时网页包归档'],
-  ] as const) {
-    assertMovedDeliveryPath(isolatedRoot, deliveryDirectory, candidate, description)
-  }
-  await Promise.all([
-    fs.copyFile(movedProjectPath, persistentProjectPath),
-    fs.copyFile(htmlPath, persistentHtmlPath),
-    fs.copyFile(webArchivePath, persistentWebArchivePath),
-    fs.cp(movedWebDirectory, persistentWebDirectory, {
-      recursive: true,
-      force: false,
-      errorOnExist: true,
-    }),
-  ])
-  assert(
-    existsSync(persistentProjectPath) &&
-      existsSync(persistentHtmlPath) &&
-      existsSync(persistentWebArchivePath) &&
-      existsSync(path.join(persistentWebDirectory, 'index.html')),
-    '持久 portability evidence 复制后不完整',
-  )
-
-  const browser = await chromium.launch({
-    executablePath: systemEdgePath(),
-    headless: true,
-  })
-  let offline: OfflineResult[]
+  const browser = await chromium.launch({ executablePath: systemEdgePath(), headless: true })
+  const offline: OfflineResult[] = []
   try {
-    offline = [
-      await verifyOfflinePage(
-        browser,
-        htmlPath,
-        '移动后的单 HTML',
-        path.join(evidenceDirectory, 'moved-single-html.png'),
-      ),
-      await verifyOfflinePage(
-        browser,
-        path.join(movedWebDirectory, 'index.html'),
-        '移动后的网页包',
-        path.join(evidenceDirectory, 'moved-web-package.png'),
-      ),
-    ]
-  } finally {
-    await browser.close()
-  }
-  pass(
-    '移动交付物 file:// 离线互动',
-    '单 HTML 与网页包均在 Edge file:// 打开，内嵌计数器响应点击，页错误/控制台错误/外部请求均为 0',
-  )
+    for (const [label, entry, screenshot] of [
+      ['移动后的离线网页', files.html, 'moved-single-html.png'],
+      ['移动后的网页包', path.join(webRoot, 'index.html'), 'moved-web-package.png'],
+    ]) {
+      const screenshotPath = path.join(evidenceDirectory, screenshot)
+      const externalRequests = await verifyOfflinePage(browser, entry, screenshotPath)
+      const { sha256: screenshotSha256 } = await collectFileArtifactEvidence(screenshotPath)
+      offline.push({ label, screenshotPath, screenshotSha256, externalRequests })
+    }
+  } finally { await browser.close() }
+  pass('移动交付物 file:// 离线互动', 'Edge 断网打开网页及解压包，两者均可跳转、实验、答题并解码视频，外部请求为零')
 
-  const [
-    movedProjectArtifact,
-    movedHtmlArtifact,
-    movedWebPackageArtifact,
-    projectArtifact,
-    htmlArtifact,
-    webPackageArtifact,
-    movedWebPackageDirectory,
-    persistentWebPackageDirectory,
-  ] = await Promise.all([
-    collectFileArtifactEvidence(movedProjectPath),
-    collectFileArtifactEvidence(htmlPath),
-    collectFileArtifactEvidence(webArchivePath),
-    collectFileArtifactEvidence(persistentProjectPath),
-    collectFileArtifactEvidence(persistentHtmlPath),
-    collectFileArtifactEvidence(persistentWebArchivePath),
-    collectDirectoryEvidence(movedWebDirectory),
-    collectDirectoryEvidence(persistentWebDirectory),
-  ])
-  assert(
-    movedProjectArtifact.sizeBytes === projectArtifact.sizeBytes &&
-      movedProjectArtifact.sha256 === projectArtifact.sha256 &&
-      movedHtmlArtifact.sizeBytes === htmlArtifact.sizeBytes &&
-      movedHtmlArtifact.sha256 === htmlArtifact.sha256 &&
-      movedWebPackageArtifact.sizeBytes === webPackageArtifact.sizeBytes &&
-      movedWebPackageArtifact.sha256 === webPackageArtifact.sha256,
-    '持久 portability evidence 的文件副本与移动交付物不一致',
-  )
-  assertEquivalentDirectoryEvidence(movedWebPackageDirectory, persistentWebPackageDirectory)
-  const webPackageDirectory = summarizeDirectoryEvidence(
-    persistentWebPackageDirectory,
-  )
-  pass(
-    '持久 portability evidence',
-    `${path.basename(persistentProjectPath)}、${path.basename(persistentHtmlPath)}、${webPackageDirectory.fileCount} 个网页包文件均保存在 release/verification/w3-portability，且与移动交付物逐字节一致`,
-  )
-  return {
-    projectPathForApplication: movedProjectPath,
-    projectArtifact,
-    htmlArtifact,
-    webPackageArtifact,
-    webPackageDirectory,
+  const evidence = await fs.mkdtemp(path.join(evidenceDirectory, 'glx-'))
+  assertEvidencePath(evidence, '移动工程与交付物')
+  await fs.cp(destination, evidence, { recursive: true, force: false, errorOnExist: true })
+  const source = await collectDirectoryEvidence(destination)
+  assertEquivalentDirectoryEvidence(source, await collectDirectoryEvidence(evidence))
+  const persistent = glxOutputPaths(path.join(evidence, '离线网页'))
+  const lesson = {
+    projectArtifact: await collectFileArtifactEvidence(glxOutputPaths(evidence).project),
+    htmlArtifact: await collectFileArtifactEvidence(persistent.html),
+    webPackageArtifact: await collectFileArtifactEvidence(persistent.zip),
+    webPackageDirectory: summarizeDirectoryEvidence(await collectDirectoryEvidence(path.join(evidence, '解压网页包'))),
     offline,
   }
+  pass('移动交付物副本', `工程、原件、网页、视频及网页包共 ${source.length} 份文件，与移动后的目录内容一致`)
+  return { movedApplication, lesson }
 }
 
 async function main(): Promise<void> {
@@ -1057,17 +555,10 @@ async function main(): Promise<void> {
     for (const requiredPath of [
       sourceUnpackedExecutable,
       sourcePortableExecutable,
-      playerBundlePath,
     ]) {
       assert(existsSync(requiredPath), `W3 验证缺少前置产物：${requiredPath}`)
     }
 
-    assert(
-      isWithin(releaseDirectory, evidenceDirectory) &&
-        path.resolve(evidenceDirectory) !== path.resolve(releaseDirectory),
-      `拒绝清理 release 根目录以外的 W3 evidence：${evidenceDirectory}`,
-    )
-    await fs.rm(evidenceDirectory, { recursive: true, force: true })
     await fs.mkdir(evidenceDirectory, { recursive: true })
     isolatedRoot = await fs.mkdtemp(path.join(tmpdir(), 'ittoedu-w3-portability-'))
     assert(!isWithin(projectRoot, isolatedRoot), '隔离工作区意外位于源码仓库内')
@@ -1078,11 +569,7 @@ async function main(): Promise<void> {
     console.log(`W3 隔离工作区：${isolatedRoot}`)
 
     await verifyDocumentationContract()
-    const lesson = await buildAndVerifyMovedLesson(isolatedRoot)
-    const movedApplication = await verifyMovedUnpackedApplication(
-      isolatedRoot,
-      lesson.projectPathForApplication,
-    )
+    const { movedApplication, lesson } = await verifyMovedGlx(isolatedRoot)
     const movedPortable = await verifyMovedPortableApplication(isolatedRoot)
 
     result = {
@@ -1098,7 +585,7 @@ async function main(): Promise<void> {
       },
       isolation: {
         workspaceWasOutsideProjectRoot: true,
-        externalComponentSourceDeletedBeforeReopen: true,
+        exportedReaderMovedBeforeOpen: true,
         authoringOriginAbsentAfterMove: true,
         keptAfterRun: process.env.W3_KEEP_ISOLATED_WORKSPACE === '1',
       },
@@ -1123,7 +610,6 @@ async function main(): Promise<void> {
           execPathWasCopiedExecutable: true,
           cwdWasIsolated: true,
           userDataWasIsolated: true,
-          configuredComponentDirectoryWasAbsent: true,
         },
       },
       movedPortable: {

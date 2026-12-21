@@ -3,10 +3,10 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { createGlxProjectSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import type { DocumentModel } from '../../src/shared/workbench/document'
 import { formalCreationScopeVersion } from '../../src/core/tools/creationReviewScope'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
@@ -27,7 +27,9 @@ import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '..
 import type { ModelToolCall } from '../../src/shared/workbench/tools'
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
 import type { ObservationResult, ObservationServicePort } from '../../src/shared/workbench/toolPorts'
-import { appendRootContainers, testContainerInstance } from '../helpers/glxWorkFixture'
+const authorText = (model: DocumentModel) => Object.values(modelToProjectData(model).files).join('\n')
+const patch = (path: string, oldText: string, newText: string, expectedVersion?: string): ModelToolCall =>
+  ({ name: 'file.patch', input: { source: 'project', path, oldText, newText, ...(expectedVersion && { expectedVersion }) } })
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
@@ -57,7 +59,7 @@ function gate() { let release!: () => void; const promise = new Promise<void>(re
 
 async function fixture(review = false, loseSnapshotAcknowledgement = false, mutateAfterGate = false,
   interaction?: 'pass' | 'budget' | 'vision-budget' | 'unknown' | 'forbidden' | 'cancel' | 'runtime-repair', loseReviewAcknowledgement = false,
-  necessary?: 'repair' | 'unrepaired', continueWritingAfterCreationStop = false, nativePageProjectionTargets = false,
+  necessary?: 'repair' | 'unrepaired', continueWritingAfterCreationStop = false, observeInitialFiles = false,
   rejectProgramPathFirst = false, continueFromReceipts = false, consumeFirst: boolean | 'edit-source' | 'edit-result' = false) {
   const manualEdit = typeof consumeFirst === 'string'
   const directory = await mkdtemp(path.join(tmpdir(), 'creation-engine-'))
@@ -76,20 +78,23 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
   }
   const workspaceRoot = path.join(directory, 'workspace'); await mkdir(workspaceRoot)
   const host = new DocumentHostService(path.join(directory, 'documents'))
-  const project = createBlankCourseProjectV10('三页可编辑初版')
-  const first = testContainerInstance(project, 0); first.name = '第一部分'
-  appendRootContainers(project, { id: 'second', kind: 'slide', title: '第二部分', childIds: [] },
-    { id: 'third', kind: 'slide', title: '第三部分', childIds: [] })
-  const opened = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'draft.glx')
+  cleanups.push(async () => {
+    for (const { documentId } of host.registry.list()) await host.operate({ type: 'close', documentId, discardDirty: true })
+  })
+  const pages = ['第一部分', '第二部分', '第三部分'].map((title, index) => ({
+    id: ['start', 'second', 'third'][index]!, title, width: 1280, height: 720, path: title + '.html',
+  }))
+  const first = pages[0]!
+  const paths = pages.map(page => page.path)
+  const originalTargets = pages.map(({ id, path }) => ({ path, pageId: id }))
+  const opened = await host.createGlx(createGlxModel({ title: '三页可编辑初版', entry: first.path, files: {
+    ...Object.fromEntries(paths.map(name => [name, Buffer.from('<main style="width:700px">待制作</main>')])),
+    '.guoling/deck.json': Buffer.from(JSON.stringify({ pages, toc: [{ pageIds: pages.map(page => page.id) }] })),
+  } }))
   const filename = path.join(workspaceRoot, 'draft.glx')
   await host.internalAPI.save(opened.documentId, filename)
   const session = host.registry.get(opened.documentId), snapshot = () => session.read()
-  const initialFiles = componentProjectFiles(project, { assets: {}, components: {} }).filter(file => file.kind === (nativePageProjectionTargets ? 'page' : 'structure')
-    && file.target?.kind === 'container' && file.target.container.kind === 'surface')
-  const paths = initialFiles.map(file => file.path)
-  const originalTargets = initialFiles.map(file => ({ path: file.path,
-    surfaceId: file.target!.kind === 'container' && file.target!.container.kind === 'surface' ? file.target!.container.surfaceId : '' }))
-  expect(paths).toHaveLength(3)
+  const readDisk = async () => host.glx(opened.documentId).load(await readFile(filename))
   const runs = new ExecutionRunStore(path.join(directory, 'runs')), events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
   const observed: string[] = [], errors: unknown[] = [], turns = new Map<string, number>(), requests: ModelRequest[] = []
   const slow = gate(); cleanups.push(async () => slow.release())
@@ -107,9 +112,10 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
       // This carrier is a deterministic fixture, not an actual browser runtime.
       // Its known failure follows the actual frozen object input, so a repair
       // must commit a new first-page version before a fresh checker can pass.
-      const objectId = input.snapshot.model.project.instances[input.locationId]?.childIds?.[0]
-      const object = objectId ? input.snapshot.model.project.instances[objectId] : undefined
-      const failed = interaction === 'runtime-repair' && input.locationId === first.id && object?.frame?.width !== 720
+      const frozen = modelToProjectData(input.snapshot.model)
+      const objectId = frozen.deck.pages.find(page => page.id === input.locationId)!.path
+      const width = /width:(\d+)px/.exec(String(frozen.files[objectId]))?.[1]
+      const failed = interaction === 'runtime-repair' && input.locationId === first.id && width !== '720'
       const result: ObservationResult = { source: 'isolated-published', frozenCandidate: input.frozenCandidate,
         identity: { documentId: input.snapshot.documentId, epoch: input.snapshot.epoch, revision: input.snapshot.revision,
           locationId: input.locationId, stateId: input.stateId, viewGeneration: input.runId + ':preview' },
@@ -117,7 +123,7 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
         ...(interaction === 'runtime-repair' ? { runtimeDiagnostics: failed ? [{ runScopeId: input.runId,
           instanceId: objectId!, inputId: 2, appliedInputId: 1, generation: 1, status: 'failed' as const,
           issues: [{ phase: 'update' as const, impact: 'instance' as const, inputId: 2,
-            message: 'Fixture component input requires width 720; current frozen width is ' + object?.frame?.width }] }] : [] } : {}),
+            message: 'Fixture page requires width 720; current frozen width is ' + width }] }] : [] } : {}),
         image: { resourceId: input.runId + ':image:' + previewCalls.length, mimeType: 'image/png', byteLength: png.length, width: 1, height: 1 },
         elements: [{ handle: input.runId + ':button', tag: 'button', role: 'button', label: '验证动作', text: '验证动作', editable: false,
           rect: { x: 20, y: 20, width: 100, height: 40 } }] }
@@ -178,7 +184,7 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
           yield completed(request, [{ name: 'view.observe', input: { path: fact.scopes[0].path } }]); return
         }
         if (!batch && turn === 2) {
-          if (interaction === 'forbidden') { yield completed(request, [{ name: 'file.write', input: { path: filename, content: 'FORBIDDEN' } }]); return }
+          if (interaction === 'forbidden') { yield completed(request, [{ name: 'file.write', input: { mode: 'replace', path: filename, content: 'FORBIDDEN' } }]); return }
           const raw = request.messages.filter(message => message.role === 'tool').at(-1)!
           const data = JSON.parse(String(raw.content)).data
           yield completed(request, [{ name: 'view.check', input: { steps: [{ action: 'click', target: { handle: data.elements[0].handle } }] } }]); return
@@ -208,8 +214,8 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
       if (!child) {
         const turn = ++parentTurns
         if (rejectProgramPathFirst && turn === 1) {
-          yield completed(request, [{ name: 'project.apply', input: { project: refs(request)[0]!.target, path: 'entry.html',
-            intent: 'program.set', content: '<main>历史遗留入口程序</main>' } }]); return
+          yield completed(request, [{ name: 'file.write', input: { source: 'project', path: 'entry.html', mode: 'create',
+            content: '<main>未登记为正式页面的其他原件</main>' } }]); return
         }
         if (rejectProgramPathFirst && turn === 2) {
           yield completed(request, [{ name: 'workflow', input: { action: 'start', preset: 'creation', project: refs(request)[0]!.target,
@@ -219,12 +225,12 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
           const current = await engine.read(parentRunId)
           expect(current?.workflow).toBeUndefined()
           expect(current?.tools.find(tool => tool.call.name === 'workflow')?.result).toMatchObject({ kind: 'error', code: 'workflow-invalid',
-            message: expect.stringMatching(/entry\.html.*project\.list.*surface\.add/u) })
+            message: expect.stringMatching(/entry\.html.*正式页面/u) })
           expect(current?.tools.some(tool => tool.origin === 'host')).toBe(false)
         }
         if (turn === (rejectProgramPathFirst ? 3 : 1)) {
           if (resuming) { yield completed(request, [{ name: 'workflow', input: { action: 'resume' } }]); return }
-          if (nativePageProjectionTargets) {
+          if (observeInitialFiles) {
             const listed = await host.tools.execute(parentRunId, 'fixture-observe-initial-page-identities', {
               name: 'file.list', input: { source: 'project', project: refs(request)[0]!.target },
             })
@@ -250,9 +256,7 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
             expect(stop?.result).toMatchObject({ kind: 'read', data: { verdict: 'blocking', next: 'stop' } })
             if (parentTurns === 2) {
               observed.push('parent:continued-after-creation-stop')
-              const target = await host.tools.issueTarget(parentRunId, opened.documentId, { kind: 'course-surface', surfaceId: 'second' })
-              yield completed(request, [{ name: 'object.insert', input: { target, kind: 'text',
-                text: 'STOP_BOUNDARY_P2_CONTINUATION', width: 700, height: 100, x: 60, y: 400 } }], '继续补做第二页。')
+              yield completed(request, [patch(paths[1]!, '完整正文', 'STOP_BOUNDARY_P2_CONTINUATION')], '继续补做第二页。')
             } else yield completed(request, [], '已保留原失败和刚才的父任务续写。')
             return
           }
@@ -276,8 +280,7 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
       if (consumeFirst && child.goal === 'SLOW_PAGE') {
         if (turn === 1) {
           const files = child.sources.map(source => source.path).filter(path => path.startsWith('jobs/'))
-          const firstPage = '/' + paths[0]!.replace(/\.json$/, '/')
-          const source = files.find(path => path.includes(firstPage) && path.endsWith('.data.json'))
+          const source = files.find(path => path.endsWith('/' + paths[0]))
           expect(source).toBeTruthy()
           expect(files.some(path => path.endsWith(paths[2]!) || path.endsWith('.glx'))).toBe(false)
           expect(refs(request)[0]!.writable).toHaveLength(1)
@@ -285,9 +288,9 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
           yield completed(request, [{ name: 'file.read', input: { path: source! } }])
         } else if (turn === 2) {
           const data = JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)!.content)).data
-          const quote = JSON.parse(data.text).content.inlines[0].text
-          yield completed(request, [{ name: 'object.insert', input: { target: refs(request)[0]!.writable[0]!.target,
-            kind: 'text', text: '完整正文，引用首稿「' + quote + '」', width: 700, height: 100, x: 60, y: 80 } }])
+          const quote = /<main[^>]*>([^<]+)<\/main>/.exec(data.text)?.[1]
+          expect(quote).toBeTruthy()
+          yield completed(request, [patch(paths[2]!, '待制作', '完整正文，引用首稿「' + quote + '」')])
         } else { expect(turn).toBe(3); yield completed(request) }
         return
       }
@@ -295,9 +298,7 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
         // A separate producer has a known partial outcome, as in the retained
         // sample. Its real failed receipt holds delivery pending; do not fake
         // workflow state or treat a ready Job as a completed child goal.
-        if (turn === 1) yield completed(request, [{ name: 'object.insert', input: {
-          target: refs(request)[0]!.writable[0]!.target, kind: 'text', text: '不应提交的非法输入', fixtureUnknownInput: true,
-        } }])
+        if (turn === 1) yield completed(request, [patch(paths[2]!, '并不存在的原文', '不应提交的非法输入')])
         else { expect(turn).toBe(2); yield completed(request, [], '本页原输入失败，保留未完成事实。') }
         return
       }
@@ -305,18 +306,18 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
         expect(refs(request)[0]!.writable).toHaveLength(1)
         if (turn === 1) {
           observed.push('necessary-repair:first-page')
-          yield completed(request, [{ name: 'object.insert', input: { target: refs(request)[0]!.writable[0]!.target,
-            kind: 'text', text: necessary === 'repair' ? '经局部修复的完整正文' : '仍未提供所需内容', width: 700, height: 100, x: 60, y: 240 } }])
+          yield completed(request, [patch(paths[0]!, '缺少任务指定的正文内容',
+            necessary === 'repair' ? '经局部修复的完整正文' : '仍未提供所需内容')])
         } else { expect(turn).toBe(2); yield completed(request) }
         return
       }
       if (interaction === 'runtime-repair' && child.goal !== 'FAST_GROUP' && child.goal !== 'SLOW_PAGE') {
         expect(refs(request)[0]!.writable).toHaveLength(1)
-        const objectPath = paths[0]!.replace(/\.json$/, '') + '/01-文字.data.json'
+        const objectPath = paths[0]!
         if (turn === 1) {
           observed.push('repair:first-page')
           yield completed(request, [{ name: 'file.read', input: { source: 'project', path: objectPath, full: true } }])
-        } else if (turn === 2) yield completed(request, [{ name: 'object.update', input: { path: objectPath, properties: { frame: { width: 720 } } } }])
+        } else if (turn === 2) yield completed(request, [patch(objectPath, 'width:700px', 'width:720px')])
         else {
           expect(turn).toBe(3)
           for (const message of request.messages.filter(message => message.role === 'tool'))
@@ -334,27 +335,20 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
         if (review && child.goal === 'SLOW_PAGE') await slow.promise
         observed.push('produce:' + child.goal)
         const writable = refs(request)[0]!.writable
-        yield completed(request, [...writable.flatMap((value, index): ModelToolCall[] => [
-          { name: 'object.insert', input: { target: value.target, kind: 'text', text: necessary && child.goal === 'FAST_GROUP' && index === 0
-            ? '缺少任务指定的正文内容' : child.goal + ' 完整正文 ' + (index + 1), width: 700, height: 100, x: 60, y: 80 } },
-          ...(nativePageProjectionTargets ? [{ name: 'object.insert', input: { target: value.target,
-            kind: 'shape', shapeType: 'rectangle', width: 500, height: 80, x: 60, y: 240 } }] : []),
-        ]), ...(continueFromReceipts ? [{ name: 'presentation.update', input: {
-          target: writable[0]!.target, action: 'add', title: '看见后果',
-        } }] : [])])
+        const locations = child.goal === 'FAST_GROUP' ? paths.slice(0, 2) : paths.slice(2)
+        expect(writable).toHaveLength(locations.length)
+        yield completed(request, locations.map((location, index) => patch(location, '待制作',
+          necessary && child.goal === 'FAST_GROUP' && index === 0 ? '缺少任务指定的正文内容'
+            : child.goal + ' 完整正文 ' + (index + 1))))
       } else {
         expect(turn).toBeLessThanOrEqual(continueFromReceipts ? 3 : 2)
         const receipts = request.messages.filter(message => message.role === 'tool').map(message => JSON.parse(String(message.content)))
         for (const receipt of receipts) expect(receipt.kind, JSON.stringify(receipt)).not.toBe('error')
         if (continueFromReceipts && turn === 2) {
-          const state = receipts.find(receipt => receipt.states?.length)?.states[0]
-          const object = receipts.find(receipt => receipt.products?.length)?.products[0]
-          expect(state).toMatchObject({ title: '看见后果', target: expect.any(String) })
-          expect(object).toMatchObject({ instanceId: expect.any(String), target: expect.any(String) })
-          yield completed(request, [
-            { name: 'object.insert', input: { target: state.target, kind: 'text', text: '新的状态对象' } },
-            { name: 'object.update', input: { target: object.target, properties: { label: '由插入回执继续编辑' } } },
-          ])
+          const result = receipts[0].data
+          expect(result).toMatchObject({ status: 'applied', version: expect.any(String), path: expect.any(String) })
+          yield completed(request, [patch(result.path, '完整正文',
+            '完整正文<details><summary>由插入回执继续编辑</summary>看见后果</details>', result.version)])
           return
         }
         yield completed(request)
@@ -372,7 +366,6 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
     operations: new DocumentDeliveryOperationStore(path.join(directory, 'deliveries')), authorize: async () => {},
     resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested, id => host.tools.runFileAccess(id)),
     resolveExportDestination: async () => { throw new Error('No export') },
-    build: { build: async () => { throw new Error('No export') } },
     writer: { writeNew: async () => { throw new Error('No export') }, inspect: async () => null },
   })
   host.tools.configureHostServices({ deliveries, jobs, ...(interaction ? { observations } : {}),
@@ -396,21 +389,17 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
       // cannot start; preserve the original error for the outcome assertions.
       let result
       if (manualEdit && args[1].call.name === 'workflow.review-gate' && args[1].call.input.mode === 'delivery') {
-        const current = snapshot(), surface = consumeFirst === 'edit-source' ? first.id : 'third'
-        if (current.model.kind !== 'course-v10') throw new Error('Expected editable native project')
-        const instanceId = current.model.project.instances[surface]!.childIds![0]!
-        expect(await session.execute({ documentId: current.documentId, epoch: current.epoch, baseRevision: current.revision,
-          actor: 'human', operationId: 'manual-before-delivery', mutation: { type: 'command', command:
-            captureComponentOperation(current.model.project, [{ type: 'data.set', instanceId,
-              path: ['content', 'inlines'], value: [{ type: 'text', text: '作者当前定稿' }] }]) } })).toMatchObject({ status: 'applied' })
+        const project = createGlxProjectSession(session, { actor: 'human', operationId: 'manual-before-delivery' })
+        const current = project.snapshot(), revision = project.revision
+        current.files[consumeFirst === 'edit-source' ? paths[0]! : paths[2]!] = '<main>作者当前定稿</main>'
+        expect(await project.commit(current, revision)).toBe(revision + 1)
       }
       try { result = await execute(...args) }
       catch (error) { if (args[1].call.name === 'workflow.candidate') slow.release(); throw error }
       if (args[1].call.name === 'workflow.candidate' && result.kind === 'error') slow.release()
       if (mutateAfterGate && args[1].call.name === 'workflow.review-gate' && args[1].call.input.mode === 'delivery' && result.kind === 'read') {
-        const target = await host.tools.issueTarget(parentRunId, opened.documentId, { kind: 'course-surface', surfaceId: first.id })
-        const outcome = await host.tools.execute(parentRunId, 'writer-after-delivery-gate', { name: 'object.insert',
-          input: { target, kind: 'text', text: '检查之后的另一条真实写入', width: 400, height: 80, x: 80, y: 280 } })
+        const outcome = await host.tools.executeOrdinary(parentRunId, 'writer-after-delivery-gate',
+          patch(first.path, '完整正文', '检查之后的另一条真实写入'))
         expect(outcome.kind, JSON.stringify(outcome)).not.toBe('error')
       }
       return result
@@ -445,7 +434,7 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
   })
   vi.spyOn(host.tools, 'lookup').mockImplementation(async (...args) =>
     !resuming && [missing, missingReview].some(value => value?.runId === args[0] && value.callId === args[1]) ? null : lookup(...args))
-  return { directory, filename, snapshot, session, originalTargets, get engine() { return engine }, delegation, runs, events, requests, observed, preview, previewCalls,
+  return { directory, filename, readDisk, snapshot, session, originalTargets, get engine() { return engine }, delegation, runs, events, requests, observed, preview, previewCalls,
     get seals() { return seals },
     get checks() { return checks }, get parentTurns() { return parentTurns },
     async run() {
@@ -490,7 +479,7 @@ it('rejects a real entry program before admitting the creation graph, allowing t
   expect(h.parentTurns).toBe(4)
   expect(ended.workflow?.status).toBe('completed')
   expect((await h.runs.list()).filter(run => run.delegatedBy?.runId === ended.runId)).toHaveLength(2)
-  expect(await new CourseV10Driver().load(await readFile(h.filename))).toEqual(h.snapshot().model)
+  expect(modelToProjectData(await h.readDisk())).toEqual(modelToProjectData(h.snapshot().model))
 }, 30_000)
 
 it('continues both real native producers from scoped write receipts and saves once without readback or duplicate checks', async () => {
@@ -501,14 +490,15 @@ it('continues both real native producers from scoped write receipts and saves on
   expect(producers).toHaveLength(2)
   for (const producer of producers) {
     expect(producer.requests).toHaveLength(3)
-    expect(producer.tools.map(tool => tool.call.name)).toEqual(expect.arrayContaining(['presentation.update', 'object.insert', 'object.update']))
+    expect(producer.tools.every(tool => tool.call.name === 'file.patch')).toBe(true)
+    expect(producer.tools.at(-1)?.call.input).toMatchObject({ expectedVersion: expect.any(String) })
     expect(producer.tools.some(tool => /^(read|inspect|listChildren|file\.read|project\.(read|list)|view\.)/u.test(tool.call.name))).toBe(false)
   }
   expect(ended.tools.filter(tool => tool.call.name === 'file.save')).toHaveLength(1)
-  const saved = await new CourseV10Driver().load(await readFile(h.filename))
-  if (saved.kind !== 'course-v10') throw new Error('Expected an editable native GLX file')
-  expect(Object.values(saved.project.instances).filter(instance => instance.name === '由插入回执继续编辑')).toHaveLength(2)
-  expect(Object.values(saved.project.instances).filter(instance => instance.container?.presentation?.states.some(state => state.title === '看见后果'))).toHaveLength(2)
+  const saved = await h.readDisk()
+  const texts = Object.values(modelToProjectData(saved).files).map(String)
+  expect(texts.filter(text => text.includes('由插入回执继续编辑'))).toHaveLength(2)
+  expect(texts.filter(text => text.includes('<details>') && text.includes('看见后果'))).toHaveLength(2)
 }, 30_000)
 
 it.each([false, true])('delivers grouped editable GLX via real Engine/Job/Session and returns to an editable saved draft (review=%s)', async review => {
@@ -519,11 +509,10 @@ it.each([false, true])('delivers grouped editable GLX via real Engine/Job/Sessio
   expect(h.checks).toBe(review ? 1 : 0)
   const state = h.snapshot()
   expect(state).toMatchObject({ humanEditingBlocked: false, dirty: false })
-  const disk = await new CourseV10Driver().load(await readFile(h.filename))
-  expect(disk).toEqual(state.model)
-  if (disk.kind !== 'course-v10') throw new Error('Expected editable native project')
-  expect(Object.values(disk.project.instances).filter(instance => instance.data && JSON.stringify(instance.data).includes('完整正文'))).toHaveLength(3)
-  expect(componentProjectFiles(disk.project, disk.resources).filter(file => file.kind === 'page')).toHaveLength(0)
+  const disk = await h.readDisk()
+  expect(modelToProjectData(disk)).toEqual(modelToProjectData(state.model))
+  expect(Object.values(modelToProjectData(disk).files).filter(text => String(text).includes('完整正文'))).toHaveLength(3)
+  expect(modelToProjectData(disk).deck.pages.map(({ id, path }) => ({ pageId: id, path }))).toEqual(h.originalTargets)
   const candidates = ended.tools.filter(tool => tool.call.name === 'workflow.candidate')
   expect(candidates).toHaveLength(2)
   for (const tool of candidates) {
@@ -538,7 +527,7 @@ it.each([false, true])('delivers grouped editable GLX via real Engine/Job/Sessio
       && candidate.scopes.some((scope: any) => scope.path === runtime.scope && scope.version === runtime.scopeVersion))).toBe(true)
   }
   const targets = candidates.flatMap(tool => (tool.result as any).data.candidate.scopes)
-    .map((scope: any) => ({ path: scope.path, surfaceId: scope.target.container.surfaceId }))
+    .map((scope: any) => ({ path: scope.path, pageId: scope.target.container.pageId }))
   expect(targets.sort((a, b) => a.path.localeCompare(b.path)))
     .toEqual([...h.originalTargets].sort((a, b) => a.path.localeCompare(b.path)))
   expect(ended.tools.filter(tool => tool.call.name === 'workflow.snapshot')).toHaveLength(0)
@@ -576,47 +565,47 @@ it.each([false, true])('reads the first formal candidate through after and block
   }
   expect(h.seals).toBe(1)
   expect(h.observed.filter(value => value.startsWith('produce:'))).toEqual(['produce:FAST_GROUP', 'produce:SLOW_PAGE'])
-  const disk = await new CourseV10Driver().load(await readFile(h.filename))
+  const disk = await h.readDisk()
   const saves = ended.tools.filter(tool => tool.call.name === 'file.save')
   if (repaired) {
     expect(ended.status).toBe('partial')
     expect(ended.tools.some(tool => tool.result?.kind === 'error' && tool.result.code === 'creation-dependency-stale')).toBe(true)
     expect(saves).toHaveLength(0)
     expect(h.snapshot().dirty).toBe(true)
-    expect(JSON.stringify(h.snapshot().model)).toContain('引用首稿「缺少任务指定的正文内容」')
-    expect(JSON.stringify(h.snapshot().model)).toContain('经局部修复的完整正文')
-    expect(JSON.stringify(disk)).not.toContain('引用首稿')
+    expect(authorText(h.snapshot().model)).toContain('引用首稿「缺少任务指定的正文内容」')
+    expect(authorText(h.snapshot().model)).toContain('经局部修复的完整正文')
+    expect(authorText(disk)).not.toContain('引用首稿')
   } else {
     expect(ended.status).toBe('completed')
     expect(saves).toHaveLength(1)
-    expect(disk).toEqual(h.snapshot().model)
-    expect(JSON.stringify(disk)).toContain('引用首稿「FAST_GROUP 完整正文 1」')
+    expect(modelToProjectData(disk)).toEqual(modelToProjectData(h.snapshot().model))
+    expect(authorText(disk)).toContain('引用首稿「FAST_GROUP 完整正文 1」')
   }
-})
+}, 30_000)
 
 it.each(['edit-source', 'edit-result'] as const)('checks consumed pages against the current unchecked draft (%s)', async edit => {
   const h = await fixture(false, false, false, undefined, false, undefined, false, false, false, false, edit)
-  const ended = await h.run(), disk = await new CourseV10Driver().load(await readFile(h.filename))
+  const ended = await h.run(), disk = await h.readDisk()
   expect(h.observed.filter(value => value.startsWith('produce:'))).toEqual(['produce:FAST_GROUP', 'produce:SLOW_PAGE'])
-  expect(JSON.stringify(h.snapshot().model)).toContain('作者当前定稿')
+  expect(authorText(h.snapshot().model)).toContain('作者当前定稿')
   const gate = ended.tools.find(tool => tool.call.name === 'workflow.review-gate')!.result
   if (edit === 'edit-source') {
     expect(gate).toMatchObject({ kind: 'error', code: 'creation-dependency-stale', message: expect.stringContaining('第一部分') })
     expect(ended.tools.some(tool => tool.call.name === 'file.save')).toBe(false)
     expect(h.snapshot().dirty).toBe(true)
-    expect(JSON.stringify(h.snapshot().model)).toContain('引用首稿「FAST_GROUP 完整正文 1」')
-    expect(JSON.stringify(disk)).not.toContain('作者当前定稿')
+    expect(authorText(h.snapshot().model)).toContain('引用首稿「FAST_GROUP 完整正文 1」')
+    expect(authorText(disk)).not.toContain('作者当前定稿')
   } else {
     expect(ended.status).toBe('completed')
-    expect(disk).toEqual(h.snapshot().model)
-    if (disk.kind !== 'course-v10') throw new Error('Expected editable native project')
+    expect(modelToProjectData(disk)).toEqual(modelToProjectData(h.snapshot().model))
+    expect(disk.resources.glx).toBeDefined()
     expect(gate).toMatchObject({ kind: 'read', data: { scopes: expect.arrayContaining([
       expect.objectContaining({ path: h.originalTargets[2]!.path, version: formalCreationScopeVersion(disk, 'third') }),
     ]) } })
   }
-})
+}, 30_000)
 
-it('recovers a legacy sealed candidate after HTML projection loss through a cold Engine without replaying production or sealing', async () => {
+it('recovers an original sealed GLX candidate through a cold Engine without replaying production or sealing', async () => {
   const h = await fixture(false, true, false, undefined, false, undefined, false, true), first = await h.run()
   expect(first.status).toBe('partial')
   expect(first.tools.some(tool => tool.call.name === 'workflow.candidate' && tool.result?.kind === 'error'
@@ -635,19 +624,18 @@ it('recovers a legacy sealed candidate after HTML projection loss through a cold
   expect(candidate.files.length).toBeGreaterThan(0)
   for (const scope of candidate.scopes) {
     expect(scope.path).toMatch(/\.html$/)
-    expect(h.originalTargets).toContainEqual({ path: scope.path, surfaceId: scope.target.container.surfaceId })
+    expect(h.originalTargets).toContainEqual({ path: scope.path, pageId: scope.target.container.pageId })
   }
   expect(h.requests.filter(request => brief(request))).toHaveLength(produced)
   expect(h.seals).toBe(2)
   expect(h.snapshot()).toMatchObject({ dirty: false, humanEditingBlocked: false })
-  const disk = await new CourseV10Driver().load(await readFile(h.filename))
-  expect(disk).toEqual(h.snapshot().model)
-  if (disk.kind !== 'course-v10') throw new Error('Expected editable native project')
-  expect(componentProjectFiles(disk.project, disk.resources).filter(file => file.kind === 'page')).toHaveLength(0)
-  expect(Object.values(disk.project.instances).filter(instance => instance.data && JSON.stringify(instance.data).includes('完整正文'))).toHaveLength(3)
+  const disk = await h.readDisk()
+  expect(modelToProjectData(disk)).toEqual(modelToProjectData(h.snapshot().model))
+  expect(modelToProjectData(disk).deck.pages.map(({ id, path }) => ({ pageId: id, path }))).toEqual(h.originalTargets)
+  expect(Object.values(modelToProjectData(disk).files).filter(text => String(text).includes('完整正文'))).toHaveLength(3)
 }, 40_000)
 
-it('keeps original page aliases through a bounded native repair after the HTML projection disappears', async () => {
+it('keeps original GLX page identities during a bounded repair after production changes the original file', async () => {
   const h = await fixture(false, false, false, undefined, false, 'repair', false, true), ended = await h.run()
   expect(ended.status, JSON.stringify(ended.tools.filter(tool => tool.result?.kind === 'error'))).toBe('completed')
   expect(h.observed.filter(value => value === 'necessary-repair:first-page')).toHaveLength(1)
@@ -655,7 +643,7 @@ it('keeps original page aliases through a bounded native repair after the HTML p
   expect((repair.call.input as any).target.path).toMatch(/\.html$/)
   expect(repair.hostTaskTargets).toHaveLength(1)
   expect(repair.hostTaskTargets![0]).toMatchObject({ path: (repair.call.input as any).target.path,
-    documentId: h.snapshot().documentId, epoch: h.snapshot().epoch, target: { kind: 'container', container: { kind: 'surface' } } })
+    documentId: h.snapshot().documentId, epoch: h.snapshot().epoch, target: { kind: 'container', container: { kind: 'page', pageId: 'start' } } })
   const candidates = ended.tools.filter(tool => tool.call.name === 'workflow.candidate')
   expect(candidates).toHaveLength(3)
   for (const tool of candidates) {
@@ -664,7 +652,7 @@ it('keeps original page aliases through a bounded native repair after the HTML p
   }
   expect(ended.tools.filter(tool => tool.call.name === 'file.save')).toHaveLength(1)
   expect(h.snapshot()).toMatchObject({ dirty: false, humanEditingBlocked: false })
-  expect(await new CourseV10Driver().load(await readFile(h.filename))).toEqual(h.snapshot().model)
+  expect(modelToProjectData(await h.readDisk())).toEqual(modelToProjectData(h.snapshot().model))
 }, 40_000)
 
 
@@ -678,9 +666,8 @@ it('does not save an unreviewed newer version written after the delivery gate', 
   expect((save.call.input as any).expected).toBeUndefined()
   expect(save.result?.kind, JSON.stringify(save.result)).toBe('error')
   expect(h.snapshot()).toMatchObject({ dirty: true, humanEditingBlocked: false })
-  const disk = await new CourseV10Driver().load(await readFile(h.filename))
-  if (disk.kind !== 'course-v10') throw new Error('Expected editable native project')
-  expect(JSON.stringify(disk.project)).not.toContain('检查之后的另一条真实写入')
+  const disk = await h.readDisk()
+  expect(authorText(disk)).not.toContain('检查之后的另一条真实写入')
 }, 30_000)
 
 it('runs one bounded independent interaction checker through the original Engine, Job and frozen Gateway without formal write authority', async () => {
@@ -732,19 +719,20 @@ it('consumes a known frozen runtime defect through one scoped repair and a new i
   expect(reviewGates[0]!.result).toMatchObject({ kind: 'read', data: { verdict: 'blocking', next: 'repair',
     repairTarget: { paths: [first.frozenReview!.scopes[0]!.path] }, hostReview: { childRunId: first.runId } } })
   expect(reviewGates[1]!.result).toMatchObject({ kind: 'read', data: { verdict: 'pass', next: 'accept', hostReview: { childRunId: repaired.runId } } })
-  const repairs = children.filter(record => record.delegatedBy && !record.frozenReview && record.tools.some(tool => tool.call.name === 'object.update'))
+  const repairs = children.filter(record => record.delegatedBy && !record.frozenReview
+    && record.tools.some(tool => JSON.stringify(tool.call.input).includes('width:720px')))
   expect(repairs).toHaveLength(1)
   expect(repairs[0]!.input.documents[0]!.writable).toHaveLength(1)
-  expect(repairs[0]!.tools.map(tool => tool.call.name)).toEqual(['file.read', 'object.update'])
-  expect(repairs[0]!.tools[1]!.result).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+  expect(repairs[0]!.tools.map(tool => tool.call.name)).toEqual(['file.read', 'file.patch'])
+  expect(repairs[0]!.tools[1]!.result).toMatchObject({ kind: 'read', data: { status: 'applied' } })
   expect(h.observed.filter(value => value === 'repair:first-page')).toHaveLength(1)
   expect(h.previewCalls).toHaveLength(3) // First two scopes, then only the repaired scope.
   expect(h.checks).toBe(5); expect(h.seals).toBe(0)
   expect(ended.tools.filter(tool => tool.call.name === 'file.save')).toHaveLength(1)
   expect(h.snapshot()).toMatchObject({ dirty: false, humanEditingBlocked: false })
-  const disk = await new CourseV10Driver().load(await readFile(h.filename))
-  if (disk.kind !== 'course-v10') throw new Error('Expected editable project')
-  expect(disk.project.rootIds.map(id => disk.project.instances[disk.project.instances[id]!.childIds![0]!]!.frame!.width)).toEqual([720, 700, 700])
+  const disk = await h.readDisk()
+  const { deck, files } = modelToProjectData(disk)
+  expect(deck.pages.map(page => /width:(\d+)px/.exec(String(files[page.path]))?.[1])).toEqual(['720', '700', '700'])
   expect(h.preview.size).toBe(0)
 }, 40_000)
 
@@ -773,8 +761,11 @@ it.each(['budget', 'vision-budget', 'unknown', 'forbidden'] as const)('keeps an 
       check: { steps: [{ index: 0, result: { kind: 'error', code: 'html-action-outcome-unknown',
         data: { frozenCandidate: { candidateId: child.frozenReview!.candidateId }, actionReceipt: { application: 'unknown' } } } }] } } })
   } else {
-    expect(child.tools.find(tool => tool.call.name === 'file.write')?.result).toMatchObject({ kind: 'error', code: 'frozen-review-tool-not-authorized' })
-    expect((await new CourseV10Driver().load(await readFile(h.filename))).kind).toBe('course-v10')
+    expect(child.tools.find(tool => tool.call.name === 'file.write')?.result).toMatchObject({ kind: 'error',
+      code: 'invalid-tool-arguments', message: expect.stringContaining('未提供此工具') })
+    const disk = await h.readDisk()
+    expect(disk.resources.glx).toBeDefined()
+    expect(authorText(disk)).not.toContain('FORBIDDEN')
     expect(child.tools.some(tool => tool.result?.kind === 'document-operation')).toBe(false)
   }
 }, 40_000)
@@ -846,9 +837,9 @@ it('settles bounded creation stop before a parent provider can continue writing 
   const ended = await h.run(), children = (await h.runs.list()).filter(run => run.delegatedBy)
   const stops = ended.tools.filter(tool => tool.call.name === 'workflow.review-gate'
     && tool.result?.kind === 'read' && (tool.result.data as any)?.next === 'stop')
-  const continuationWrites = ended.tools.filter(tool => tool.call.name === 'object.insert'
+  const continuationWrites = ended.tools.filter(tool => tool.call.name === 'file.patch'
     && JSON.stringify(tool.call.input).includes('STOP_BOUNDARY_P2_CONTINUATION'))
-  const beforeUndo = h.snapshot(), beforeProject = JSON.stringify(beforeUndo.model)
+  const beforeUndo = h.snapshot(), beforeProject = authorText(beforeUndo.model)
   const timing = await h.events.readTiming(ended.input.conversationId, ended.input.taskId)
   const writer = timing.filter(mark => mark.runId === ended.runId && mark.stage.startsWith('writer.settlement.'))
   const undo = await h.session.execute({ documentId: beforeUndo.documentId, epoch: beforeUndo.epoch,

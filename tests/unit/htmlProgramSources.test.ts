@@ -2,8 +2,9 @@ import { expect, it } from 'vitest'
 import { programTextField } from '../../src/renderer/documentFiles/html/htmlProgramSources'
 import { editProgramStructure } from '../../src/shared/html/programStructure'
 import { programValueLocations } from '../../src/shared/html/programDataContext'
-import { programTextChange } from '../../src/core/course/programTextSource'
-import type { ComponentAuthorField, ComponentInstance } from '../../src/shared/contracts/component-platform'
+import { htmlProgramTextOrigin } from '../../src/core/tools/ToolTargets'
+import { programTextLookup, replaceProgramText } from '../../src/shared/html/programTextBindings'
+import { referencedSources } from '../../src/shared/html/pageSources'
 
 const source = `const rows = [
     { id: "r", title: "入场", note: "休息" },
@@ -26,16 +27,15 @@ it.each(['inline', 'module'])('writes through a direct record read, preserving t
   const code = 'const alternate={id:7,n:12}; const actual={n:12}; document.getElementById("name").textContent=actual.n'
   const external = mode === 'module'
   const page = start + (external ? '<script type="module" src="a.js"></script>' : '<script>' + code + '</script>')
-  const instance = { data: { html: page, ...(external && { modules: { 'a.js': code } }) } } as unknown as ComponentInstance
-  const hit = { ...report(1), rawText: '12' }
-  const field = { kind: 'text', initialValue: '12', authorKey: 'name',
-    binding: { kind: 'dom', baseline: '12', path: hit.domPath.slice(1).map(({ name: tag, index }) => ({ tag, index })) } } as ComponentAuthorField
+  const hit = programTextLookup(page, external ? [{ path: 'a.js', text: code }] : [])({ ...report(1), rawText: '12' })
+  expect(hit).toMatchObject({ file: { path: external ? 'a.js' : '' }, literal: 12 })
   const next = (external ? code : page).replace('actual={n:12}', 'actual={n:16}')
-  expect(programTextChange(instance, field, '16')).toEqual({ path: external ? ['modules', 'a.js'] : ['html'], value: next })
+  expect(replaceProgramText(hit!, '16')).toBe(next)
+  expect(replaceProgramText(hit!, '十六')).toBeUndefined()
   for (const ambiguous of [code + ';actual.n++', code.replace('actual.n', 'actual.n*1'), code.replace('n:12}; document', 'n:11}; document'),
     code + ';document.querySelector("h2#name").textContent=alternate.n',
     code + ';document.querySelector("main #name").textContent=alternate.n']) {
-    expect(programTextField(start, [{ path: 'a.js', text: ambiguous }], hit)).toBeUndefined()
+    expect(programTextField(start, [{ path: 'a.js', text: ambiguous }], { ...report(1), rawText: '12' })).toBeUndefined()
   }
 })
 
@@ -54,20 +54,22 @@ it('binds a hit to the assigned field in the right file, never just the visible 
 
 it('writes the GLX entry script behind the selected caption and leaves computed or overridden text alone', () => {
   const script = 'scripts/menu.js'
-  const item: ComponentInstance = { id: 'menu', definitionId: 'web', data: {
-    html: html + '<script type="module" src="scripts/menu.js"></script>',
-    modules: { [script]: source, 'unused.js': source },
-  } }
-  const field: ComponentAuthorField = { kind: 'text', authorKey: 'heading', initialValue: '休息',
-    binding: { kind: 'dom', baseline: '休息', path: report(1).domPath.slice(1).map(({ name, index }) => ({ tag: name, index })) } }
-  expect(programTextChange(item, field, '茶歇')).toEqual({ path: ['modules', script], value: source.replace('title: "休息"', 'title: "茶歇"') })
-  expect(programTextChange(item, { ...field, scope: { 'html:frame': 'sub' } }, '茶歇')).toBeUndefined()
-  expect(programTextChange(item, { ...field, initialValue: '36 元' }, '茶歇')).toBeUndefined()
-  const locations = programValueLocations(source, field, script)
+  const page = html + '<script type="module" src="scripts/menu.js"></script>'
+  const modules = { [script]: source, 'unused.js': source }
+  const { files } = referencedSources(page, '', path => modules[path as keyof typeof modules])
+  expect(files.map(file => file.path)).toEqual([script])
+  const binding = { kind: 'dom' as const, baseline: '休息', path: report(1).domPath.slice(1).map(({ name, index }) => ({ tag: name, index })) }
+  const record = { kind: 'text' as const, binding, overrides: {} }
+  const target = { kind: 'html-author-field' as const, authorKey: 'heading', field: 'text' as const, record }
+  const hit = htmlProgramTextOrigin(page, files, target)
+  expect(hit?.file.path).toBe(script)
+  expect(replaceProgramText(hit!, '茶歇')).toBe(source.replace('title: "休息"', 'title: "茶歇"'))
+  expect(htmlProgramTextOrigin(page, files, { ...target, record: { ...record, scope: { 'html:frame': 'sub' } } })).toBeUndefined()
+  expect(htmlProgramTextOrigin(page, files, { ...target, record: { ...record, binding: { ...binding, baseline: '36 元' } } })).toBeNull()
+  const locations = programValueLocations(source, record, script)
   expect(locations.map(location => location.value)).toEqual(['休息', '休息', '休息'])
   expect(locations.every(({ start, end }) => source.slice(start, end) === '"休息"')).toBe(true)
-  item.authoring = { records: { heading: { kind: 'text', binding: field.binding!, overrides: { text: '休息' } } } }
-  expect(programTextChange(item, field, '茶歇')).toBeUndefined()
+  expect(htmlProgramTextOrigin(page, files, { ...target, record: { ...record, overrides: { text: '休息' } } })).toBeUndefined()
 })
 
 it('does not map a conditional display override to an unrelated row with the same value', () => {

@@ -28,16 +28,20 @@ export function isGlxV2Model(model: DocumentModel): model is GlxModel {
  * ordinary project files. Keys, file handles and ciphertext never enter a model. */
 export function createGlxModel(input: {
   title: string; files?: Record<string, Uint8Array>; media?: Record<string, MediaBlobRef>; entry?: string
+  canvas?: { width: number; height: number }
 }): GlxModel {
   const entry = input.entry ?? Object.keys(input.files ?? {}).find(name => /\.html?$/i.test(name)) ?? 'index.html'
+  const { width, height } = input.canvas ?? { width: 1280, height: 720 }
+  if (![width, height].every(v => Number.isFinite(v) && v > 0)) throw new Error('页面尺寸无效')
   const json = (value: unknown) => Buffer.from(JSON.stringify(value))
   const model: GlxModel = {
     kind: 'text',
-    source: JSON.stringify({ schemaVersion: 2, projectId: randomUUID(), title: input.title, entry, exportPolicy: 'safe' }),
+    source: JSON.stringify({ schemaVersion: 2, projectId: randomUUID(), title: input.title, entry, exportPolicy: 'safe',
+      ...(input.media && { media: Object.keys(input.media) }) }),
     resources: {
       assets: {
         [entry]: Buffer.from('<!doctype html><meta charset="utf-8">'),
-        '.guoling/deck.json': json({ pages: [{ id: 'start', title: input.title, path: entry, width: 1280, height: 720 }], toc: [{ pageIds: ['start'] }] }),
+        '.guoling/deck.json': json({ pages: [{ id: 'start', title: input.title, path: entry, width, height }], toc: [{ pageIds: ['start'] }] }),
         '.guoling/canvas.json': json({ blocks: [], cameras: [], states: [] }),
         '.guoling/bindings.json': json({ links: [] }),
         ...input.files,
@@ -47,6 +51,23 @@ export function createGlxModel(input: {
   }
   assertModel(model)
   return model
+}
+
+function projectEntries(model: GlxModel): GlxInput[] {
+  const entries: GlxInput[] = [{ id: manifest, data: Buffer.from(model.source) }]
+  for (const [id, data] of Object.entries(model.resources.assets)) entries.push({ id, data })
+  return entries
+}
+
+/** The workspace owns file creation. No second session or journal for an initial manuscript. */
+export async function createGlxBytes(model: DocumentModel): Promise<Uint8Array> {
+  assertModel(model)
+  if (Object.keys(model.resources.glx.media).length) throw new Error('含媒体的 GLX 请通过文档会话流式保存')
+  return serializeGlx(await createGlxKey(), projectEntries(model), undefined, { revision: 0, media: {} })
+}
+
+export function createBlankGlxBytes(title: string, canvas?: { width: number; height: number }): Promise<Uint8Array> {
+  return createGlxBytes(createGlxModel({ title: title.trim() || '未命名', canvas }))
 }
 
 function assertModel(model: DocumentModel): asserts model is GlxModel {
@@ -66,7 +87,8 @@ function assertModel(model: DocumentModel): asserts model is GlxModel {
   }
 }
 
-async function decode(container: GlxContainer): Promise<GlxModel> {
+/** Decode an already-open container. The caller retains ownership of its handle. */
+export async function decodeGlxModel(container: GlxContainer): Promise<GlxModel> {
   const media = container.meta?.media ?? {}
   const assets: Record<string, Uint8Array> = Object.create(null)
   const resources = { glx: { media }, assets, components: {} }
@@ -86,9 +108,11 @@ async function decode(container: GlxContainer): Promise<GlxModel> {
   return model
 }
 
-export async function readGlxModel(filename: string, key: GlxKey): Promise<DocumentModel> {
-  const container = await openGlx(filename, key)
-  try { return await decode(container) } finally { await container.close() }
+/** A pinned revision is a self-contained container. Never borrow a live key
+ * for a historical workspace read or open a second editing session. */
+export async function readGlxModel(source: string | Uint8Array, key?: GlxKey): Promise<DocumentModel> {
+  const container = typeof source === 'string' ? await openGlx(source, key) : await openGlxBytes(source, key)
+  try { return await decodeGlxModel(container) } finally { await container.close() }
 }
 
 type MediaStream = () => AsyncIterable<Uint8Array>
@@ -112,7 +136,7 @@ export class GlxV2Driver implements DocumentDriver {
 
   static async open(filename: string, directories: GlxWorkspace, passphrase?: string) {
     const container = await openGlx(filename, passphrase)
-    try { return { model: await decode(container), glx: new GlxV2Driver(container.key, directories, container) } }
+    try { return { model: await decodeGlxModel(container), glx: new GlxV2Driver(container.key, directories, container) } }
     catch (error) { await container.close(); throw error }
   }
 
@@ -166,6 +190,13 @@ export class GlxV2Driver implements DocumentDriver {
     if (previous) this.retained.add(previous)
   }
 
+  /** Only an unsubmitted import or a definite Session refusal can retire its staging file here. */
+  async discardMediaImport(ref: MediaBlobRef, previous: GlxContainer) {
+    if (this.staged.get(ref.storageRef)?.previous === previous) this.staged.delete(ref.storageRef)
+    this.retained.delete(previous)
+    await this.removeStaged(new Set([previous]))
+  }
+
   mediaSource(ref: MediaBlobRef): GlxContainer | undefined {
     for (const source of [this.container, ...this.retained]) {
       const entry = source?.entries.get(ref.storageRef)
@@ -182,9 +213,9 @@ export class GlxV2Driver implements DocumentDriver {
 
   /** Called inside the Session queue. Never acknowledge a disk version while
    * its new media still belongs to a discarded observation reader. */
-  async reconcile(filename: string, version: string | null, persist: () => Promise<void>) {
+  async reconcile(filename: string, version: string | null, persist: (diskRevision: number) => Promise<void>) {
     const old = this.container
-    if (old?.version === version) return persist()
+    if (old?.version === version) return persist(old.meta?.revision ?? 0)
     const next = await openGlx(filename, this.key)
     const retained = new Set<GlxContainer>()
     try {
@@ -193,7 +224,7 @@ export class GlxV2Driver implements DocumentDriver {
         if (next.entries.get(ref.storageRef)?.digest !== ref.digest)
           retained.add(await this.keepMedia(old, ref.storageRef, this.key))
       }
-      await persist()
+      await persist(next.meta?.revision ?? 0)
     } catch (error) {
       await next.close()
       await this.removeStaged(retained)
@@ -205,8 +236,7 @@ export class GlxV2Driver implements DocumentDriver {
   }
 
   private entries(model: GlxModel): GlxInput[] {
-    const entries: GlxInput[] = [{ id: manifest, data: Buffer.from(model.source) }]
-    for (const [id, data] of Object.entries(model.resources.assets)) entries.push({ id, data })
+    const entries = projectEntries(model)
     for (const ref of Object.values(model.resources.glx.media)) {
       const previous = this.mediaSource(ref), staged = this.staged.get(ref.storageRef)
       const stream = staged?.digest === ref.digest ? staged.stream : undefined
@@ -230,13 +260,21 @@ export class GlxV2Driver implements DocumentDriver {
   /** Small-document compatibility. Session uses saveContainer for every GLX. */
   async load(bytes: Uint8Array) {
     const container = await openGlxBytes(bytes, this.key)
-    try { return await decode(container) } finally { await container.close() }
+    try { return await decodeGlxModel(container) } finally { await container.close() }
   }
   async serialize(model: DocumentModel) {
     assertModel(model)
     const media = model.resources.glx.media
     if (Object.keys(media).length) throw new Error('含媒体的 GLX 请通过文档会话流式保存')
     return serializeGlx(this.key, this.entries(model), this.container, { revision: this.initialRevision, media })
+  }
+
+  /** Stream a detached project with its own key and history. Keep the open
+   * document, staged media, save baseline and password protection intact. */
+  async writeIndependentCopy(filename: string, model: DocumentModel) {
+    assertModel(model)
+    await writeGlx(filename, this.key.newFileKey(), this.entries(model), this.container,
+      { revision: 0, media: model.resources.glx.media })
   }
 
   /** Called with the fixed revision captured in the existing Session save queue.

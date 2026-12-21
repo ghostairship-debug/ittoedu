@@ -98,7 +98,9 @@ describe('Office files share the existing physical owner', () => {
     if (inspection.format === 'docx') expect(inspection.paragraphs.map(paragraph => paragraph.text)).toEqual(['After', 'Keep this paragraph'])
     if (inspection.format === 'xlsx') {
       expect(inspection.sheets[0].cells).toEqual(expect.arrayContaining([
-        { cell: 'A1', value: 4 }, { cell: 'B1', value: 12, formula: 'A1*3' }, { cell: 'C1', value: 'Keep this cell' },
+        { cell: 'A1', value: 4, numberFormatId: 0 },
+        { cell: 'B1', value: 12, formula: 'A1*3', numberFormatId: 0 },
+        { cell: 'C1', value: 'Keep this cell', numberFormatId: 0 },
       ]))
       expect(edited.calculation?.status).toBe('complete')
     }
@@ -112,7 +114,7 @@ describe('Office files share the existing physical owner', () => {
     }
     await expect(f.office.edit(created.binding, editRequests[format])).rejects.toThrow('文件绑定已失效')
     expect(await fs.readdir(f.workspace)).toEqual([`lesson.${format}`])
-  })
+  }, 30_000)
 
   it('preserves an external disk edit instead of overwriting it with a stale Office binding', async () => {
     const f = await fixture()

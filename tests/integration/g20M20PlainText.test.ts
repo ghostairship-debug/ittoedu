@@ -31,28 +31,36 @@ it('M20-T02 local HTTP/SSE agent opens, reads, edits and creates formal text doc
   await fs.writeFile(original, originalSource)
   const requests: Array<{ action: string; turn: number; tools: string[] }> = []
   const receipts: Array<{ action: string; name: string; result: unknown }> = []
-  let action: 'open' | 'create' = 'open', turn = 0, documentTarget = '', rangeTarget = ''
-  const server = createServer(async (request, response) => {
+  let action: 'open' | 'create' = 'open', turn = 0, documentTarget = ''
+  const server = createServer((request, response) => {
+    void respond(request, response).catch(error => {
+      response.writeHead(400, { 'Content-Type': 'application/json' })
+      response.end(JSON.stringify({ error: { message: String(error) } }))
+    })
+  })
+  async function respond(request: import('node:http').IncomingMessage, response: import('node:http').ServerResponse) {
     const chunks: Buffer[] = []
     for await (const chunk of request) chunks.push(Buffer.from(chunk))
     const payload = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { messages: Array<{ role: string; content?: string }>; tools: Array<{ function: { name: string } }> }
     turn++
     requests.push({ action, turn, tools: payload.tools.map(tool => tool.function.name) })
     const prior = [...payload.messages].reverse().find(message => message.role === 'tool')
+    const first = action === 'open' ? 'file.read' : 'file.write'
     if (prior?.content) {
-      const parsed = JSON.parse(prior.content) as { data?: unknown; result?: unknown }
-      const name = ['file.open', 'read', 'listChildren', 'read', 'text.replace'][turn - 2]
+      const parsed = JSON.parse(prior.content) as { data?: { target?: string; text?: string }; result?: unknown }
+      const name = [first, 'file.read', 'file.write'][turn - 2]
       receipts.push({ action, name: name ?? 'unknown', result: parsed })
-      if (turn === 2) documentTarget = (parsed.data as { target: string }).target
-      if (turn === 4) rangeTarget = (parsed.data as Array<{ target: string }>)[0]!.target
-      if (turn === 5) expect((parsed.data as { text: string }).text).toBe(action === 'open' ? originalSource : '')
+      if (turn === 2) {
+        if (!parsed.data?.target) throw new Error('missing document target: ' + prior.content)
+        documentTarget = parsed.data.target
+      }
     }
     const calls: Record<number, { name: string; input: object }> = {
-      1: { name: action === 'open' ? 'file.open' : 'file.create', input: action === 'open' ? { path: 'existing.txt' } : { name: 'created.txt', kind: 'text' } },
-      2: { name: 'read', input: { target: documentTarget } },
-      3: { name: 'listChildren', input: { target: documentTarget } },
-      4: { name: 'read', input: { target: rangeTarget } },
-      5: { name: 'text.replace', input: { target: rangeTarget, content: action === 'open' ? '\ufeff# 改题\r\n- 列表 `code` 😀\r\n' : '新建纯文本\n' } },
+      1: { name: first, input: action === 'open' ? { path: 'existing.txt', detail: 'object' }
+        : { mode: 'create', name: 'created.txt', kind: 'text', content: '' } },
+      2: { name: 'file.read', input: { target: documentTarget } },
+      3: { name: 'file.write', input: { mode: 'replace', target: documentTarget,
+        content: action === 'open' ? '\ufeff# 改题\r\n- 列表 `code` 😀\r\n' : '新建纯文本\n' } },
     }
     const call = calls[turn]
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
@@ -63,7 +71,7 @@ it('M20-T02 local HTTP/SSE agent opens, reads, edits and creates formal text doc
       : { role: 'assistant', content: '完成' }, finish_reason: null }] })
     send({ id, object: 'chat.completion.chunk', model: 'fixture-model', choices: [{ index: 0, delta: {}, finish_reason: call ? 'tool_calls' : 'stop' }] })
     response.end('data: [DONE]\n\n')
-  })
+  }
   servers.push(server)
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const address = server.address()
@@ -72,17 +80,18 @@ it('M20-T02 local HTTP/SSE agent opens, reads, edits and creates formal text doc
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: new AgentFileService(host),
     runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   for (const intent of ['open', 'create'] as const) {
-    action = intent; turn = 0; documentTarget = ''; rangeTarget = ''
+    action = intent; turn = 0; documentTarget = ''
     const started = await engine.start({ conversationId: `conversation-${intent}`, taskId: `task-${intent}`, instruction: intent === 'open' ? '打开、读取并修改纯文本' : '新建、读取并修改纯文本',
       documents: [], workspaceRoot: workspace, permission: 'workspace',
       selection: { model: 'fixture-model', connection: { id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat', baseURL: `http://127.0.0.1:${address.port}/v1`, accountId: 'fixture',
         auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } } })
     const result = await engine.wait(started.runId)
-    // R3 之后 file.create 建立的新文件若 run 内未显式 file.save 落盘，run 状态为 partial（unconfirmedSave 门），
+    // R3 之后 file.write(mode=create) 建立的新文件若 run 内未显式 file.save 落盘，run 状态为 partial（unconfirmedSave 门），
     // 已 applied 的修改保留在宿主文档 session 中，由 host.saveToPath 显式持久化（见下方行）。
     expect(result.status, JSON.stringify(result.tools.map(tool => tool.result))).toBe(intent === 'create' ? 'partial' : 'completed')
-    expect(result.tools.map(tool => tool.result?.kind)).toEqual(['read', 'read', 'read', 'read', 'document-operation'])
-    expect(turn).toBe(6)
+    expect(result.tools.map(tool => tool.result?.kind)).toEqual(['read', 'read', 'document-operation'])
+    expect(turn).toBe(4)
+    expect(receipts.at(-2)?.result).toMatchObject({ kind: 'read', data: { text: intent === 'open' ? originalSource : '' } })
   }
   expect(new Uint8Array(await fs.readFile(original))).toEqual(new TextEncoder().encode(originalSource))
   const opened = await host.open(original)
@@ -93,8 +102,8 @@ it('M20-T02 local HTTP/SSE agent opens, reads, edits and creates formal text doc
   await host.saveToPath(newDoc.documentId)
   expect(await fs.readFile(original, 'utf8')).toBe('\ufeff# 改题\r\n- 列表 `code` 😀\r\n')
   expect(await fs.readFile(created, 'utf8')).toBe('新建纯文本\n')
-  expect(requests).toHaveLength(12)
-  expect(receipts.filter(receipt => receipt.name === 'text.replace').length).toBe(2)
+  expect(requests).toHaveLength(8)
+  expect(receipts.filter(receipt => receipt.name === 'file.write' && (receipt.result as { kind: string }).kind === 'document-operation').length).toBe(2)
 })
 
 it('gives direct source write targets when opening .txt and creating .html', async () => {
@@ -116,18 +125,17 @@ it('gives direct source write targets when opening .txt and creating .html', asy
       turn++
       if (turn === 1) {
         yield complete(request, turn, intent === 'open'
-          ? { name: 'file.open', input: { path: 'existing.txt' } }
-          : { name: 'file.create', input: { name: 'created.html', kind: 'html' } })
+          ? { name: 'file.read', input: { path: 'existing.txt', detail: 'object' } }
+          : { name: 'file.write', input: { mode: 'create', name: 'created.html', kind: 'html', content: '' } })
         return
       }
       if (turn === 2) {
         const prior = [...request.messages].reverse().find(message => message.role === 'tool')
-        const result = JSON.parse(String(prior?.content)) as { data: { markdown?: unknown; text?: {
-          content: string; truncated: boolean; writableTarget?: string } } }
-        expect(result.data.markdown).toBeUndefined()
-        expect(result.data.text).toMatchObject({ content: intent === 'open' ? '原稿' : '', truncated: false })
-        expect(result.data.text?.writableTarget).toEqual(expect.any(String))
-        yield complete(request, turn, { name: 'text.replace', input: { target: result.data.text!.writableTarget!,
+        const result = JSON.parse(String(prior?.content)) as { data: { target: string; writable: boolean; text: unknown } }
+        expect(result.data).toMatchObject({ target: expect.any(String), writable: true })
+        if (intent === 'open') expect(result.data.text).toBe('原稿')
+        else expect(result.data.text).toMatchObject({ content: '', truncated: false })
+        yield complete(request, turn, { name: 'file.write', input: { target: result.data.target, mode: 'replace',
           content: intent === 'open' ? '已改稿' : '<h1>新页</h1>' } })
         return
       }
@@ -142,7 +150,7 @@ it('gives direct source write targets when opening .txt and creating .html', asy
         baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'fixture' },
         billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } } })
     const run = await engine.wait(started.runId)
-    // R3 之后 file.create 建立的 .html 新文件若 run 内未显式 file.save，run 状态为 partial（unconfirmedSave 门）；
+    // R3 之后 file.write(mode=create) 建立的 .html 新文件若 run 内未显式 file.save，run 状态为 partial（unconfirmedSave 门）；
     // 修改仍 applied 到宿主文档 session，由后续 host 端显式持久化（见下方 readFile 断言验证磁盘原文未变）。
     expect(run.status, JSON.stringify(run.tools.map(tool => tool.result))).toBe(intent === 'create' ? 'partial' : 'completed')
     expect(run.failure).toBeUndefined()

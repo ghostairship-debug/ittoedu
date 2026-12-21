@@ -4,16 +4,15 @@ import { CellSelection } from 'prosemirror-tables'
 import { fromEditorDocument, toEditorDocument } from '../../src/renderer/document/documentAdapter'
 import { changeDocumentTableFromEditorState, resolveDocumentTableEditorTarget } from '../../src/renderer/document/documentTableEditorPort'
 import { restoreDocumentTableSelection } from '../../src/renderer/document/documentTableSelectionRestore'
-import type { DocumentContent } from '../../src/shared/document/content'
-import type { FlowTableBlock } from '../../src/shared/courseProjectTypes'
+import type { DocumentContent, DocumentTable } from '../../src/shared/document/content'
 
 const text = (value: string) => ({ inlines: [{ type: 'text' as const, text: value }] })
-const table = (): FlowTableBlock => ({
+const table = (): DocumentTable => ({
   id: 'table-1', type: 'table', caption: text('Caption'),
   columns: ['a', 'b', 'c'].map(id => ({ id, header: text(id) })),
   rows: ['r1', 'r2', 'r3'].map(id => ({ id, cells: Object.fromEntries(['a', 'b', 'c'].map(column => [column, text(`${id}-${column}`)])) })),
 })
-const content = (value: FlowTableBlock, nested = false): DocumentContent => ({ blocks: nested
+const content = (value: DocumentTable, nested = false): DocumentContent => ({ blocks: nested
   ? [{ id: 'section-1', type: 'section', title: text('Section'), collapsedByDefault: false, blocks: [{ id: 'intro', type: 'paragraph', content: text('Intro') }, value] }]
   : [{ id: 'intro', type: 'paragraph', content: text('Intro') }, value] })
 const key = (row: string, column: string) => `cell:${JSON.stringify([row, column])}`
@@ -23,7 +22,7 @@ function position(doc: ReturnType<typeof toEditorDocument>, wanted: string): num
   if (found < 0) throw new Error(`Missing ${wanted}`)
   return found
 }
-function restore(before: FlowTableBlock, after: FlowTableBlock, anchor: string, head = anchor, nested = false, cells = false) {
+function restore(before: DocumentTable, after: DocumentTable, anchor: string, head = anchor, nested = false, cells = false) {
   const original = toEditorDocument(content(before, nested))
   const selection = cells ? CellSelection.create(original, position(original, anchor), position(original, head))
     : TextSelection.create(original, position(original, anchor) + 2)
@@ -78,10 +77,10 @@ describe('M16 table selection restoration after one document replacement', () =>
     const anchor = key(ar, ac), head = key(hr, hc)
     const selection = CellSelection.create(original, position(original, anchor), position(original, head))
     const changed = changeDocumentTableFromEditorState(EditorState.create({ doc: original, selection }), command)
-    const { selected, target } = restore(before, changed.blocks[1] as FlowTableBlock, anchor, head, false, true)
+    const { selected, target } = restore(before, changed.blocks[1] as DocumentTable, anchor, head, false, true)
     expect(selected.selection).toBeInstanceOf(CellSelection)
     expect(target).toMatchObject({ anchor: { cell: { rowId, columnId } }, head: { cell: { rowId: hr, columnId: hc } } })
-    const merged = changeDocumentTableFromEditorState(selected, 'merge-cells').blocks[1] as FlowTableBlock
+    const merged = changeDocumentTableFromEditorState(selected, 'merge-cells').blocks[1] as DocumentTable
     expect(merged.merges).toEqual([{ rowIds, columnIds }])
   })
 
@@ -101,7 +100,7 @@ describe('M16 table selection restoration after one document replacement', () =>
       rows: before.rows.map(r => ({ ...r, cells: { b: r.cells.b!, c: r.cells.c! } })) }
     const { selected } = restore(before, after, key('r1', 'a'), key('r1', 'b'), false, true)
     expect(selected.selection).toBeInstanceOf(CellSelection)
-    const split = changeDocumentTableFromEditorState(selected, 'split-cell').blocks[1] as FlowTableBlock
+    const split = changeDocumentTableFromEditorState(selected, 'split-cell').blocks[1] as DocumentTable
     expect(split.merges).toEqual([])
     expect(split.rows[0]!.cells.b).toEqual(text('r1-b'))
   })

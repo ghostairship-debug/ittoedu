@@ -8,8 +8,8 @@ function mount() {
   const openTab = vi.fn<LessonWorkspaceControllerProps['tabs']['openTab']>(async () => {})
   const lessonOperation = vi.fn<LessonWorkspaceControllerProps['lessonOperation']>(async input => input.operation === 'recent-workspaces' ? { recent: [] } : { opened: true })
   const props: LessonWorkspaceControllerProps = {
-    lessonOperation, projectPath: null, onOpenProject: async () => false, onNewProject: async () => false,
-    tabs: { openTab, cancelNavigation: vi.fn() } as unknown as LessonWorkspaceControllerProps['tabs'],
+    lessonOperation,
+    tabs: { openTab, cancelNavigation: vi.fn(), captureNavigationIdentity: () => '0' } as unknown as LessonWorkspaceControllerProps['tabs'],
   }
   const hook = renderHook(() => useLessonWorkspaceController(props))
   const open = async (name: string) => { await act(async () => { await hook.result.current.actions.openFile({ name, path: `/workspace/${name}`, kind: 'file' }) }) }
@@ -41,10 +41,10 @@ it.each(['app.exe', 'shortcut.lnk'])('does not execute %s from the file tree', a
 it('reports external association failures for binary documents', async () => {
   const { open, openTab, lessonOperation, result } = mount()
   lessonOperation.mockImplementation(async input => input.operation === 'recent-workspaces' ? { recent: [] } : { opened: false, openError: '未找到关联程序' })
-  await open('book.docx')
+  await open('book.doc')
   expect(openTab).not.toHaveBeenCalled()
-  expect(lessonOperation).toHaveBeenCalledWith({ operation: 'open-external', path: '/workspace/book.docx' })
-  expect(result.current.state.error).toContain('无法用系统应用打开 book.docx：未找到关联程序')
+  expect(lessonOperation).toHaveBeenCalledWith({ operation: 'open-external', path: '/workspace/book.doc' })
+  expect(result.current.state.error).toContain('无法用系统应用打开 book.doc：未找到关联程序')
 })
 
 it.each(['script.cmd', 'README', 'data.jsonc'])('keeps invalid text in %s out of the automatic external execution path', async name => {

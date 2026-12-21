@@ -1,53 +1,43 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { WEB_DEFINITION } from '../../src/components/web/data'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { captureComponentOperation, checkComponentExpectations } from '../../src/core/drivers/courseV10Operations'
-import { buildPublishedCourseV4 } from '../../src/core/publish/componentPlatform/buildPublishedCourseV3'
-import { resolveComponentPresentation, type WorkbookProgram } from '../../src/shared/contracts/component-platform/project'
-import { projectWorkbookRuntime } from '../../src/shared/workbench/workbookRuntime'
+import { applyLinkagePlan, replaceOriginal, type LinkageProjectSnapshot } from '../../src/core/office/linkage'
+import { compileDelivery } from '../../src/core/delivery'
+import { glxOfficeSession, openReadings, workbook } from '../helpers/glxOfficeSession'
+import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 
-function example() {
-  const project = createBlankCourseProjectV10()
-  const page = project.instances[project.rootIds[0]]
-  project.definitions[WEB_DEFINITION.id] = WEB_DEFINITION
-  const asset = project.assets.source = { id: 'source', path: 'workbooks/report.xlsx', workbookVersion: 'one' }
-  const view = { assetId: 'source', sheet: '实报', range: 'A1:B3' }
-  const link: WorkbookProgram = { ...view, input: 'B1', read: ['A1'], values: JSON.stringify({
-    name: '实报', input: 'B1', minimum: 1, maximum: 2, original: 1, cells: { A1: .65 }, columns: { B3: ['已成行','已成行'] },
-  }) }
-  const trip = project.instances.trip = { id: 'trip', definitionId: WEB_DEFINITION.id, authoring: { workbookProgram: link },
-    data: { html: '<!doctype html><html><head></head><body>首稿</body></html>' } }
-  project.instances.sheet = { id: 'sheet', definitionId: WEB_DEFINITION.id, authoring: { workbook: view }, data: { html: '<td>65%</td>' } }
-  page.childIds = ['sheet', 'trip']
-  return { project, trip, page, view, asset }
-}
-
-it('a presentation style or copy cannot fork a workbook or retain stale open values in delivery', async () => {
-  const { project, trip, page } = example()
-  const prior = { ...trip.authoring.workbookProgram, values: '{"secret":"上期已关闭的读数"}' }
-  page.container!.presentation = { states: [{ id: 'step', title: '解释', overrides: {
-    trip: { data: { html: '<main>本步说明</main>' }, authoring: { workbookProgram: prior, records: {} } },
-    sheet: { data: { html: '<td>旧表格</td>' } },
-  } }] }
-  const step = resolveComponentPresentation(project, page.id, 'step')
-  expect(projectWorkbookRuntime(step.instances.trip).data).toMatchObject({ html: expect.stringContaining('已成行') })
-  const { payload } = await buildPublishedCourseV4({ project, assetBytes: { source: new TextEncoder().encode('完整原件') } })
-  const text = JSON.stringify(payload)
-  expect(text).not.toMatch(/上期已关闭的读数|旧表格|report.xlsx|workbookVersion|workbookProgram|完整原件/)
-  expect(payload.assets).toEqual({})
-  expect(text).toContain('本步说明')
-  expect(text).toContain('已成行')
-  expect(trip.data.html).not.toContain('workbook')
+it('publishes only the current authorized readings, not hidden data, formula caches or workbook paths', async () => {
+  const path = '内部/report.xlsx', sheet = '活动'
+  const { bytes } = await applyOfficeContent(undefined, { format: 'xlsx', operation: 'create',
+    sheets: [{ name: sheet, rows: [[23, { formula: 'IF(A1>=24,"已成行","未成行")' }, '上期已关闭的读数']] }] })
+  const page = '<main>本步说明</main><script>document.querySelector("main").textContent += window.workbook.sheet("活动").cell("B1")</script>'
+  const scope = await glxOfficeSession({ [path]: bytes, 'index.html': page }, {
+    links: [], publicCells: [{ path, sheet, cells: ['B1'] }],
+  })
+  const before = await openReadings(scope.snapshot())
+  expect(before.sheet(sheet).cell('B1')).toBe('未成行')
+  await scope.edit(path, [{ sheet, cell: 'A1', value: 24 }])
+  const saved = await scope.save()
+  const { html } = await compileDelivery(saved, { workbook })
+  expect(html).not.toMatch(/上期已关闭的读数|未成行|report\.xlsx|workbookVersion|workbookProgram|A1&gt;=24/)
+  expect(html).toContain('本步说明')
+  expect(html).toContain('已成行')
+  const current = (await openReadings(saved)).sheet(sheet)
+  expect(current.cell('B1')).toBe('已成行')
+  expect(() => current.cell('C1')).toThrow('未开放')
+  expect(saved.files['index.html']).toBe(page)
 })
 
-it('concurrent addition of a reader requires a fresh calculation, unrelated human edits survive', () => {
-  const { project, asset, page } = example()
-  const operation = captureComponentOperation(project, [{ type: 'asset.replace', asset: { ...asset, workbookVersion: 'two' },
-    bytes: Uint8Array.of(2), expectedBytes: Uint8Array.of(1) }])
-  page.name = '人刚刚改的标题'
-  expect(() => checkComponentExpectations(project, operation)).not.toThrow()
-  project.instances.extra = { ...project.instances.sheet, id: 'extra' }
-  page.childIds!.push('extra')
-  expect(() => checkComponentExpectations(project, operation)).toThrow()
+it('requires replanning for a new consumer while preserving unrelated human edits', async () => {
+  const { bytes } = await applyOfficeContent(undefined, { format: 'xlsx', operation: 'create', sheets: [{ name: '表', rows: [[1]] }] })
+  const next = await applyOfficeContent(bytes, { format: 'xlsx', operation: 'edit', edits: [{ sheet: '表', cell: 'A1', value: 2 }] })
+  const asset = { id: 'book', path: '报告.xlsx', workbookVersion: 'one' }
+  const view = { assetId: 'book', sheet: '表', range: 'A1' }
+  const model: LinkageProjectSnapshot = { assets: { book: asset }, bytes: { book: bytes }, placements: {
+    first: { id: 'first', workbook: view }, note: { id: 'note', name: '原题' },
+  } }
+  const operation = replaceOriginal(model, { ...asset, workbookVersion: 'two' }, next.bytes)
+  model.placements.note = { id: 'note', name: '人刚刚改的标题' }
+  expect(applyLinkagePlan(model, [operation]).snapshot.placements.note.name).toBe('人刚刚改的标题')
+  model.placements.extra = { id: 'extra', workbook: view }
+  expect(() => applyLinkagePlan(model, [operation])).toThrow('引用该原件的内容已变化')
 })

@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { buildSync } from 'esbuild'
-import { chromium, type Browser, type Page } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
+import { type Browser, type Page } from 'playwright'
 import { indexHtmlElements } from '../../src/shared/html/htmlSourceScanner'
 import { htmlObservationReadyScript } from '../../src/main/workbench/observation/HtmlActionDesktopPort'
 
@@ -10,11 +11,11 @@ let script: string
 
 beforeAll(async () => {
   script = buildSync({
-    stdin: { contents: `export {mountPagination} from './src/player/htmlPreview/htmlPreviewPagination'; export {mountPlaceholders} from './src/player/htmlPreview/htmlPreviewPlaceholders';`,
+    stdin: { contents: `export {mountPagination} from './src/shared/html/preview/htmlPreviewPagination'; export {mountPlaceholders} from './src/shared/html/preview/htmlPreviewPlaceholders';`,
       resolveDir: process.cwd(), loader: 'ts' },
     bundle: true, write: false, format: 'iife', globalName: 'HtmlPages', platform: 'browser',
   }).outputFiles[0]!.text
-  browser = await chromium.launch({ headless: true })
+  browser = await launchTestChromium()
 }, 15000)
 afterAll(async () => { await browser?.close() })
 

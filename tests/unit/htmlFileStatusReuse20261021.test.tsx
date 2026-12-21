@@ -12,7 +12,7 @@ const hostScene = vi.hoisted(() => ({
 }))
 vi.mock('../../src/renderer/lessonWorkspace/LessonWorkspaceShell', () => ({
   LessonWorkspaceShell: (props: import('../../src/renderer/lessonWorkspace/LessonWorkspaceShell').LessonWorkspaceShellProps) =>
-    <>{props.children}{props.renderAssistant?.(null, { name: 'large.html', getEditor: () => hostScene.editor as import('../../src/renderer/documentFiles/LessonDocumentEditor').LessonDocumentEditorHandle, getContextualEditTarget: () => null }, false, async () => true, null)}</>,
+    <>{props.renderAssistant?.(null, { name: 'large.html', getEditor: () => hostScene.editor as import('../../src/renderer/documentFiles/LessonDocumentEditor').LessonDocumentEditorHandle, getContextualEditTarget: () => null }, async () => true, null)}</>,
 }))
 vi.mock('../../src/renderer/workbench/ExecutionAssistant', () => ({
   ExecutionAssistant: (props: { captureDocuments: NonNullable<typeof hostScene.capture> }) => { hostScene.capture = props.captureDocuments; return null },
@@ -64,8 +64,8 @@ it('uses committed views for automatic references and fresh canonical facts for 
   const committed = snapshot(), latest = snapshot('large', { revision: 2 })
   const read = vi.fn(async () => latest), drain = vi.fn(async () => true)
   hostScene.editor = { session: { documentId: committed.documentId, committedDocument: committed, drain } }
-  Object.defineProperty(window, 'desktopAPI', { configurable: true, value: { lesson: {}, workspaceFiles: {}, lessonFiles: {}, documents: { read }, execution: {} } })
-  const contents = () => <LessonWorkspaceHost projectPath={null} onOpenProject={async () => true} onNewProject={async () => true}>Course</LessonWorkspaceHost>
+  Object.defineProperty(window, 'desktopAPI', { configurable: true, value: { lesson: {}, workspaceFiles: {}, lessonFiles: {}, documents: { read, subscribe: () => () => {} }, execution: {} } })
+  const contents = () => <LessonWorkspaceHost />
   const view = render(contents())
   expect(await hostScene.capture!(true, false)).toEqual([{ documentId: 'large', epoch: 'large-epoch', revision: 1, writable: [{ kind: 'document' }] }])
   view.rerender(contents())

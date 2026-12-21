@@ -3,7 +3,8 @@ import type { HtmlSourceNode } from '../../../shared/html/htmlSourceStructure'
 import type { HtmlSelectedTarget, HtmlTargetReport } from './htmlPreviewController'
 import { htmlAuthorClasses } from '../../../shared/html/htmlAuthorClasses'
 import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
-import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
+import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
+import type { HtmlPreviewStylePatch } from '../../../shared/workbench/htmlPreview'
 
 /** This is a transient HTML author target, never a grant or a saved DOM identity. */
 export interface HtmlEditingTarget {
@@ -89,7 +90,8 @@ export function sourceTextChange(before: HtmlSourceAnalysis, after: HtmlSourceAn
 
 /** Keep a live document for an isolated style attribute edit, including undo.
  * Compare the original opening tag and its parsed attributes, never a selector. */
-export function sourceElementStyleChange(before: HtmlSourceAnalysis, after: HtmlSourceAnalysis) {
+export function sourceElementStyleChange(before: HtmlSourceAnalysis, after: HtmlSourceAnalysis):
+  Extract<HtmlPreviewStylePatch, { domPath: unknown }> | undefined {
   const change = documentSourceReplacement(before.source, after.source)
   if (!change) return
   const tag = before.scan.tokens.find(t => t.kind === 'start-tag' && t.span.start < change.from && change.to < t.span.end)
@@ -99,10 +101,17 @@ export function sourceElementStyleChange(before: HtmlSourceAnalysis, after: Html
       || nextTag.span.end !== tag.span.end + after.source.length - before.source.length) return
   const element = (analysis: HtmlSourceAnalysis) => analysis.nodes.find(n => n.kind === 'element' && n.address?.from === tag.span.start)
   const previous = element(before), next = element(after)
-  if (!previous || !next || previous.attributes.style === next.attributes.style) return
-  const unchanged = (name: string) => name === 'style' || previous.attributes[name] === next.attributes[name]
+  if (!previous || !next) return
+  const frame = previous.name === 'iframe' && previous.attributes.srcdoc && next.attributes.srcdoc
+  const changed = frame ? 'srcdoc' : 'style'
+  if (previous.attributes[changed] === next.attributes[changed]) return
+  const unchanged = (name: string) => name === changed || previous.attributes[name] === next.attributes[name]
   if (!Object.keys(previous.attributes).every(unchanged) || !Object.keys(next.attributes).every(unchanged)) return
   const domPath = htmlNodePath(before.structure.roots, previous.key)
   if (!domPath?.some(step => step.name === 'body')) return
+  if (frame) {
+    const inner = sourceElementStyleChange(new HtmlSourceAnalysis(previous.attributes.srcdoc!), new HtmlSourceAnalysis(next.attributes.srcdoc!))
+    return inner && { ...inner, framePaths: [domPath, ...(inner.framePaths ?? [])] }
+  }
   return { domPath, attributes: previous.attributes, style: next.attributes.style ?? null }
 }

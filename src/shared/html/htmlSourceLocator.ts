@@ -2,6 +2,7 @@ import type { DefaultTreeAdapterTypes } from 'parse5'
 import { parseHtmlSourceDocument } from './htmlSourceParser'
 import { htmlAuthorClasses } from './htmlAuthorClasses'
 import { authorInlineGraphic, svgShapeKeys } from './inlineGraphic'
+import { textBlockAddress } from './preview/authoringDom'
 import {
   decodeHtmlEntities, indexHtmlElements, scanHtmlSource,
   type HtmlElementIndexEntry, type HtmlSourceToken,
@@ -11,7 +12,7 @@ import type {
 } from '../workbench/htmlPreview'
 import { htmlPreviewTargetReportSchema } from '../workbench/htmlPreview'
 import type { z } from 'zod'
-import type { ComponentAuthorField, ComponentAuthorRecord } from '../contracts/component-platform/runtime'
+import type { HtmlAuthorField, ComponentAuthorRecord } from './preview/contracts'
 
 type HtmlPreviewTargetReport = z.infer<typeof htmlPreviewTargetReportSchema>
 
@@ -104,13 +105,40 @@ function prepareSource(source: string) {
   } }
 }
 
+/** Match an authored srcdoc using the same routes reported by the local
+ * preview and its sandbox bridge. Never select a frame by its visible text. */
+export function locateInlineFrame(source: string, route: string) {
+  const parsed = prepareSource(source), root = parsed.tree()
+  if (!root) return
+  const frames = sourceElements(root).filter(node => node.name === 'iframe')
+  const ordinal = /^\/srcdoc:(\d+)(?:\/|$)/.exec(route)
+  const stamped = ordinal && parsed.scan.tokens.filter(token => token.kind === 'start-tag' && token.name === 'iframe')[Number(ordinal[1])]?.span.start
+  for (const frame of frames) {
+    if (frame.sourceIndex === null || frame.attributes['data-cw-frame-source']) continue
+    const parts: string[] = []
+    for (let node = frame; node.parent; node = node.parent) parts.unshift(node.name + ':' + node.parent.children.indexOf(node))
+    const paths = ['/' + parts.join('/'), '/html:0/' + parts.join('/')]
+    const start = parsed.index.elements[frame.sourceIndex]!.startTag.start
+    if (ordinal && stamped === start && !frame.attributes.id && !frame.attributes.name) paths.push('/srcdoc:' + ordinal[1])
+    for (const attr of ['id', 'name']) {
+      const value = frame.attributes[attr]
+      if (value && frames.filter(item => item.attributes[attr] === value).length === 1)
+        paths.push('/' + attr + ':' + encodeURIComponent(value))
+    }
+    const path = paths.find(candidate => candidate === route || route.startsWith(candidate + '/'))
+    if (!path) continue
+    const attributes = parsed.scan.tokens.find(token => token.span.start === start)?.attributes?.filter(a => a.name === 'srcdoc')
+    if (attributes?.length === 1) return { attribute: attributes[0]!, child: route.slice(path.length) }
+  }
+}
+
 /** One immutable source, one lazily parsed tree for this request or source operation. */
 export function createHtmlSourceLocator(source: string) {
   let prepared: ReturnType<typeof prepareSource> | undefined
   const read = () => prepared ??= prepareSource(source)
   return {
     locateTarget: (report: HtmlPreviewTargetReport, identity: HtmlSourceIdentity) => locateTarget(source, report, identity, read),
-    locateAuthorRecord: (record: ComponentAuthorRecord, authorKey: string, afterEdit = false) => locateAuthorRecord(source, record, authorKey, afterEdit, read),
+    locateAuthorRecord: (record: ComponentAuthorRecord, authorKey: string, afterEdit: boolean | 'relocate' = false) => locateAuthorRecord(source, record, authorKey, afterEdit, read),
     locateRewritten: (record: ComponentAuthorRecord, key: string, id?: string) =>
       locateAuthorRecord(source, record, key, true, read, { id }),
   }
@@ -178,8 +206,10 @@ function locateTarget(source: string, report: HtmlPreviewTargetReport, identity:
     const children = index.elements.filter(candidate => candidate.parent === selected)
     const candidates = directTextTokens(scan.tokens, element, children)
       .filter(token => decodeHtmlEntities(source.slice(token.span.start, token.span.end).replace(/\r\n?/g, '\n')) === report.rawText)
-    if (candidates.length !== 1) return rejection(report.handle, 'not-unique')
-    valueSpan = candidates[0]!.span
+    if (candidates.length === 1) valueSpan = candidates[0]!.span
+    else if (!report.rawText && record?.binding.baseline === '' && element.endTag
+      && element.content.start === element.content.end) valueSpan = element.content
+    else return rejection(report.handle, 'not-unique')
   }
   const locator: HtmlPreviewSourceLocator = {
     ...identity, targetKind: report.kind,
@@ -192,7 +222,7 @@ function locateTarget(source: string, report: HtmlPreviewTargetReport, identity:
 export { escapeHtmlText, escapeHtmlAttribute } from './htmlSourceEscaping'
 
 /** Source-owned records can be relocated after an explicit local source operation. Dynamic bindings are untouched. */
-export function locateHtmlAuthorRecordSource(source: string, record: ComponentAuthorRecord, authorKey: string, afterEdit = false) {
+export function locateHtmlAuthorRecordSource(source: string, record: ComponentAuthorRecord, authorKey: string, afterEdit: boolean | 'relocate' = false) {
   return createHtmlSourceLocator(source).locateAuthorRecord(record, authorKey, afterEdit)
 }
 
@@ -232,7 +262,7 @@ export function matchesLiteralText(source: string, start: number, text: string, 
 }
 
 /** A group label alone does not identify a repeated child in that group. */
-export function hasHtmlItemAddress(field: Pick<ComponentAuthorField, 'binding' | 'scope'>) {
+export function hasHtmlItemAddress(field: Pick<HtmlAuthorField, 'binding' | 'scope'>) {
   return Object.keys(field.scope ?? {}).some(name => /^dom:\d+:data-.*(?:id|key)$/.test(name))
     || field.binding?.path.some(({ tag, attributes }) => (tag === 'button' || tag === 'a' || attributes?.role === 'button')
       && Object.entries(attributes ?? {}).some(([name, value]) => name === 'id' || controlIdentity(tag, name, value)))
@@ -272,11 +302,11 @@ function matchesBindingPath(node: RenderedElement | null, record: ComponentAutho
 
 /** Attach each DOM key to its original ancestor before ignoring layout wrappers.
  * No sibling index or caption is allowed to break a tie between keyed items. */
-function scopedAddress(record: ComponentAuthorRecord) {
+function scopedAddress(record: ComponentAuthorRecord, namedAncestor = false) {
   const path = record.binding.path
   const facts = Object.entries(record.scope ?? {}).filter(([name]) => name.startsWith('dom:'))
   const svgPath = record.kind === 'image' && ['path', 'use'].includes(path.at(-1)?.tag ?? '')
-  if (!svgPath && !facts.length && !hasHtmlItemAddress(record) && !path.some(step => Object.entries(step.attributes ?? {}).some(([name, value]) =>
+  if (!namedAncestor && !svgPath && !facts.length && !hasHtmlItemAddress(record) && !path.some(step => Object.entries(step.attributes ?? {}).some(([name, value]) =>
     controlIdentity(step.tag, name, value)))) return
   const steps = path.map(({ tag, attributes }) => ({ tag, attributes: { ...attributes } })).reverse()
   if (!['body', 'head'].includes(path[0]?.tag ?? '')) steps.push({ tag: 'body', attributes: {} })
@@ -301,7 +331,7 @@ function scopedAddress(record: ComponentAuthorRecord) {
   }
 }
 
-function locateAuthorRecord(source: string, record: ComponentAuthorRecord, authorKey: string, afterEdit: boolean,
+function locateAuthorRecord(source: string, record: ComponentAuthorRecord, authorKey: string, afterEdit: boolean | 'relocate',
   read: () => ReturnType<typeof prepareSource>, rewrite?: { id?: string }) {
   // A nested document's path describes its own DOM, never an equal-looking
   // path in this source document. Its existing scoped record remains intact.
@@ -310,6 +340,7 @@ function locateAuthorRecord(source: string, record: ComponentAuthorRecord, autho
   if (!root) return null
   const nodes = sourceElements(root)
   let target: RenderedElement | null = null
+  let positional = false
   {
     const last = record.binding.path.at(-1), id = last?.attributes?.id
     const anchor = last?.attributes?.['data-cw-author-key'] || authorKey
@@ -326,11 +357,20 @@ function locateAuthorRecord(source: string, record: ComponentAuthorRecord, autho
     }
     else if (last?.attributes?.['data-cw-author-key']) return null
     else {
-      const matches = scopedAddress(record)
+      // A moved container can identify a unique child, but its old index
+      // alone cannot choose between two equal captions after a reorder.
+      const matches = scopedAddress(record, afterEdit === 'relocate' && !id && record.binding.path.some(step => !!step.attributes?.id))
       if (matches || id) {
         const candidates = nodes.filter(node => node.name === last?.tag && (matches ? matches(node) : node.attributes.id === id))
-        if (candidates.length !== 1) return null
-        target = candidates[0]!
+        if (candidates.length === 1) target = candidates[0]!
+        else if (afterEdit === 'relocate' && candidates.length > 1 && !id) {
+          // Repeated children are usable only if the exact source range
+          // independently confirms the old position in both documents.
+          const atPath = pathToSource(root, [{ name: 'html', index: 0 }, ...record.binding.path.map(step => ({ name: step.tag, index: step.index }))])
+          if (!atPath || !candidates.includes(atPath)) return null
+          target = atPath
+          positional = true
+        } else return null
       }
     }
   }
@@ -341,6 +381,7 @@ function locateAuthorRecord(source: string, record: ComponentAuthorRecord, autho
   if (!target || target.sourceIndex === null || (rewrite && target.name !== record.binding.path.at(-1)?.tag)) return null
   const element = index.elements[target.sourceIndex]!
   let valueSpan: { start: number; end: number } | null = null
+  let hasTextSiblings = false
   let value = ''
   const graphic = authorInlineGraphic(record)
   if (graphic) {
@@ -354,9 +395,13 @@ function locateAuthorRecord(source: string, record: ComponentAuthorRecord, autho
     valueSpan = attribute?.valueSpan ?? null; value = attribute?.decodedValue ?? ''
   } else {
     const texts = directTextTokens(scan.tokens, element, index.elements.filter(candidate => candidate.parent === target!.sourceIndex))
+    hasTextSiblings = target.children.length > 0 || texts.length > 1
     const token = texts[record.binding.textIndex ?? 0]
-    if (!token) return null
-    valueSpan = token.span; value = decodeHtmlEntities(source.slice(token.span.start, token.span.end).replace(/\r\n?/g, '\n'))
+    if (token) {
+      valueSpan = token.span; value = decodeHtmlEntities(source.slice(token.span.start, token.span.end).replace(/\r\n?/g, '\n'))
+    } else if ((!record.binding.baseline || afterEdit === 'relocate') && !record.binding.textIndex && element.endTag
+      && element.content.start === element.content.end) valueSpan = element.content
+    else return null
   }
   if (!afterEdit && value !== record.binding.baseline) return null
   const path: ComponentAuthorRecord['binding']['path'] = []
@@ -376,5 +421,20 @@ function locateAuthorRecord(source: string, record: ComponentAuthorRecord, autho
       scope[`dom:${depth}:${name}`] = value
     depth++
   }
-  return { elementSpan: element.full, valueSpan, value, path, scope }
+  // The observed text run remains the write address for text. A drag of
+  // the control or multiline block belongs to its enclosing source box.
+  const geometry = record.overrides.geometry
+  let geometryBox: { span: HtmlElementIndexEntry['full']; path: typeof path } | undefined
+  if (geometry?.textBlock || geometry?.control) {
+    let block = geometry.control ? path.length - 1
+      : (textBlockAddress({ ...record.binding, path }, scope)?.path.length ?? 0) - 1
+    if (geometry.control) while (block >= 0 && !/^(button|a)$/.test(path[block]!.tag)) block--
+    if (block < 0 || geometry.textBlock && !/^(button|p|blockquote|div|h[1-6])$/.test(path[block]!.tag)) return null
+    let box: RenderedElement | null = target
+    for (let i = path.length - 1; i > block; i--) box = box?.parent ?? null
+    if (box?.sourceIndex == null) return null
+    geometryBox = { span: index.elements[box.sourceIndex]!.full, path: path.slice(0, block + 1) }
+  }
+  return { elementSpan: element.full, valueSpan, value, path, scope, hasTextSiblings,
+    ...(positional && { positional }), ...(geometryBox && { geometryBox }) }
 }

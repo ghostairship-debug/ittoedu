@@ -1,6 +1,6 @@
 // @vitest-environment node
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
-import { testContainerInstance, setRootContainers } from '../helpers/glxWorkFixture'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
@@ -9,10 +9,6 @@ import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { createTextComponentData, textComponentDataSchema } from '../../src/components/text/data'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { plainDocumentText } from '../../src/shared/document/content'
 import { readEditableTargetContent } from '../../src/core/tools/ToolTargets'
 import { AgentFileOutcomeUnknown } from '../../src/core/tools/AgentFileTools'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
@@ -385,7 +381,7 @@ it.each([false, true])('NI01 startNext retains accepted selection baseline throu
     const firstTask = turn === 1
     if (turn === 3) {
       sse(response, [{ id: 'queue-read', model: payload.model, choices: [{ index: 0, delta: { role: 'assistant',
-        tool_calls: [{ index: 0, id: 'read-original', type: 'function', function: { name: 'read',
+        tool_calls: [{ index: 0, id: 'read-original', type: 'function', function: { name: modelToolWireName('file.read'),
           arguments: JSON.stringify({ target: refs[0].selection[0].target }) } }] }, finish_reason: 'tool_calls' }] }])
       return
     }
@@ -397,8 +393,8 @@ it.each([false, true])('NI01 startNext retains accepted selection baseline throu
         queuedPreview = read.data.text
       }
       sse(response, [{ id: `queue-${turn}`, model: payload.model, choices: [{ index: 0, delta: { role: 'assistant',
-        tool_calls: [{ index: 0, id: `write-${turn}`, type: 'function', function: { name: modelToolWireName('text.replace'),
-          arguments: JSON.stringify({ target: refs[0].writable[0]?.target ?? refs[0].selection[0].target, content: firstTask ? '123 before' : 'DONE' }) } }] }, finish_reason: 'tool_calls' }] }])
+        tool_calls: [{ index: 0, id: `write-${turn}`, type: 'function', function: { name: modelToolWireName('file.patch'),
+          arguments: JSON.stringify({ target: refs[0].writable[0]?.target ?? refs[0].selection[0].target, oldText: firstTask ? 'before' : 'provider', newText: firstTask ? '123 before' : 'DONE' }) } }] }, finish_reason: 'tool_calls' }] }])
     } else sse(response, [{ id: `done-${turn}`, model: payload.model, choices: [{ index: 0,
       delta: { role: 'assistant', content: '完成' }, finish_reason: 'stop' }] }])
   })
@@ -605,9 +601,9 @@ describe('G20 execution desktop integration', () => {
         const fixed = payload.messages.find(message => message.role === 'system' && message.content?.startsWith('本次固定文档与权限'))!.content!
         const references = JSON.parse(fixed.slice(fixed.indexOf('：') + 1)) as Array<{ writable: Array<{ target: string }> }>
         firstTarget = references[0]!.writable[0]!.target
-        firstToolWireName = payload.tools.find(tool => tool.function.name === modelToolWireName('text.replace'))!.function.name
+        firstToolWireName = payload.tools.find(tool => tool.function.name === modelToolWireName('file.patch'))!.function.name
         sse(response, [
-          { id: 'fixture-response-1', object: 'chat.completion.chunk', model: 'fixture-model', choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'fixture-call-1', type: 'function', function: { name: firstToolWireName, arguments: JSON.stringify({ target: firstTarget, content: 'after provider\n' }) } }] }, finish_reason: null }] },
+          { id: 'fixture-response-1', object: 'chat.completion.chunk', model: 'fixture-model', choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'fixture-call-1', type: 'function', function: { name: firstToolWireName, arguments: JSON.stringify({ target: firstTarget, oldText: 'before provider\n', newText: 'after provider\n' }) } }] }, finish_reason: null }] },
           { id: 'fixture-response-1', object: 'chat.completion.chunk', model: 'fixture-model', choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] },
         ])
       } else {
@@ -633,7 +629,7 @@ describe('G20 execution desktop integration', () => {
       submissionId: '42222222-2222-4222-8222-222222222222', expectedRevision: input.revision, text: '请替换全文', documents: [reference(document, [{ kind: 'markdown-range', from: 0, to: 'before provider\n'.length }])] }) as { run: ExecutionRunRecord; conversation: { revision: number; inputDraft: string; runIndex: { builtinRunIds: string[] } } }
     expect(sent.conversation).toMatchObject({ inputDraft: '', runIndex: { builtinRunIds: [sent.run.runId] } })
     const run = await waitForRun(service, sent.run.runId)
-    expect(run.status).toBe('completed'); expect(requests).toBe(2); expect(firstTarget).toMatch(/^t/); expect(firstToolWireName).toBe(modelToolWireName('text.replace'))
+    expect(run.status).toBe('completed'); expect(requests).toBe(2); expect(firstTarget).toMatch(/^t/); expect(firstToolWireName).toBe(modelToolWireName('file.patch'))
     expect(firstToolReceipt).toMatchObject({ kind: 'document-operation', result: { status: 'applied', revision: 1 } })
     expect((await fs.readdir(root, { recursive: true })).filter(entry => path.basename(entry) === 'candidate.json')).toEqual([])
     expect(await documents.internalAPI.read(document.documentId)).toMatchObject({ dirty: true, revision: 1, model: { source: 'after provider\n' } })
@@ -955,9 +951,10 @@ it('NI01 sends captured aggregate ranges after a human insertion, returns a curr
     if (payload.messages.some((message: { role: string }) => message.role === 'tool')) return finalReplyResponse(payload.model)
     const content = ++calls === 1 ? '新甲\n新乙' : '更甲\n更乙'
     expect(payload.messages.some((message: { content: unknown }) => String(message.content).includes(calls === 1 ? '甲\n乙' : '新甲\n新乙'))).toBe(true)
-    const raw = JSON.stringify({ content }), split = raw.length - 2
+    const raw = JSON.stringify({ oldText: calls === 1 ? '甲\n乙' : '新甲\n新乙', newText: content })
+    const split = raw.length - 2
     const chunks = [
-      { id: `aggregate-${calls}`, model: payload.model, choices: [{ index: 0, delta: { role: 'assistant', content: '修改已完成', tool_calls: [{ index: 0, id: `replace-${calls}`, type: 'function', function: { name: modelToolWireName('text.replace'), arguments: raw.slice(0, split) } }] }, finish_reason: null }] },
+      { id: `aggregate-${calls}`, model: payload.model, choices: [{ index: 0, delta: { role: 'assistant', content: '修改已完成', tool_calls: [{ index: 0, id: `replace-${calls}`, type: 'function', function: { name: modelToolWireName('file.patch'), arguments: raw.slice(0, split) } }] }, finish_reason: null }] },
       { id: `aggregate-${calls}`, model: payload.model, choices: [{ index: 0, delta: { tool_calls: [
         { index: 0, function: { arguments: raw.slice(split) } },
       ] }, finish_reason: 'tool_calls' }] },
@@ -984,9 +981,10 @@ it('NI01 sends captured aggregate ranges after a human insertion, returns a curr
   const first = await h.service.operate({ type: 'send', workspaceId: space.workspace.workspaceId, conversationId: conversation.conversationId,
     expectedRevision: conversation.revision, submissionId: firstId, text: '改选中的两段', documents: [{ documentId: captured.documentId, epoch: captured.epoch,
       revision: captured.revision, writable: [target], selection: [target] }], contentOutput: { kind: 'content', documentId: captured.documentId, target } }) as { run: ExecutionRunRecord }
-  expect((await waitForRun(h.service, first.run.runId)).status).toBe('completed')
+  const firstRun = await waitForRun(h.service, first.run.runId)
+  expect(firstRun.status, JSON.stringify(firstRun.tools)).toBe('completed')
   await waitForCompletedConversation(h.service, space.workspace.workspaceId, conversation.conversationId, first.run.runId)
-  expect(session.read()).toMatchObject({ revision: before.revision + 1, undoDepth: before.undoDepth + 1, model: { source: 'OWNER\n- 新甲\n+ 新乙' } })
+  expect(session.read(), JSON.stringify(firstRun.tools)).toMatchObject({ revision: before.revision + 1, undoDepth: before.undoDepth + 1, model: { source: 'OWNER\n- 新甲\n+ 新乙' } })
   const receipt = await h.service.operate({ type: 'element-change', submissionId: firstId }) as ElementChangeView
   expect(receipt).toMatchObject({ state: 'applied', epoch: session.read().epoch, revision: session.read().revision, content: '新甲\n新乙', target: { kind: 'text-selection' } })
   const current = await h.service.operate({ type: 'conversation', workspaceId: space.workspace.workspaceId, conversationId: conversation.conversationId }) as { revision: number }
@@ -1015,8 +1013,13 @@ it.each([
     const payload = JSON.parse(String(init?.body))
     if (payload.messages.some((message: { role: string }) => message.role === 'tool')) return finalReplyResponse(payload.model)
     const content = ++calls === 1 ? replacement : '续'
+    const oldText = calls === 1 ? (source.includes('乙') ? '甲\n\n乙' : '甲') : replacement
+    // Deleting the selection leaves a zero-length insertion point. A patch needs an old value.
+    const target = String(payload.messages[1].content).match(/target="([^"]+)"/)?.[1]
+    const call = oldText ? { name: modelToolWireName('file.patch'), arguments: JSON.stringify({ oldText, newText: content }) }
+      : { name: modelToolWireName('file.write'), arguments: JSON.stringify({ target, mode: 'replace', content }) }
     const chunk = { id: `f02-${calls}`, model: payload.model, choices: [{ index: 0, delta: { role: 'assistant', content: '已修改', tool_calls: [
-      { index: 0, id: `replace-${calls}`, type: 'function', function: { name: modelToolWireName('text.replace'), arguments: JSON.stringify({ content }) } },
+      { index: 0, id: `replace-${calls}`, type: 'function', function: call },
     ] }, finish_reason: 'tool_calls' }] }
     return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { 'Content-Type': 'text/event-stream' } })
   }
@@ -1037,7 +1040,7 @@ it.each([
   const firstId = crypto.randomUUID(), sent = await send(firstId, conversation.revision)
   expect((await waitForRun(h.service, sent.run.runId)).status).toBe('completed')
   await waitForCompletedConversation(h.service, space.workspace.workspaceId, conversation.conversationId, sent.run.runId)
-  expect(session.read().model).toMatchObject({ source: `OWNER\n${first}\n\nUNSELECTED` })
+  expect(session.read().model, JSON.stringify((await h.service.runs.read(sent.run.runId))?.tools)).toMatchObject({ source: `OWNER\n${first}\n\nUNSELECTED` })
   const firstReceipt = await h.service.operate({ type: 'element-change', submissionId: firstId }) as ElementChangeView
   expect(firstReceipt).toMatchObject({ state: 'applied', content: replacement })
   // A restored host owns its journal. Recover a copy so it cannot replace the
@@ -1071,76 +1074,29 @@ it.each([
   await h.service.shutdown()
 })
 
-it('NI01 completes a real Flow card aggregate, follows its current receipt and undoes both fields without changing human geometry', async () => {
-  let calls = 0, expectedInput = ''
-  const transport: typeof fetch = async (_url, init) => {
+it('freezes the selected GLX page and block as context without granting writes on send', async () => {
+  const h = await fixture(async (_url, init) => {
     const payload = JSON.parse(String(init?.body))
-    if (payload.messages.some((message: { role: string }) => message.role === 'tool')) return finalReplyResponse(payload.model)
-    const content = ++calls === 1 ? '<b>新甲</b><br><i>新乙</i>' : '<b>更甲</b><br><i>更乙</i>'
-    expect(payload.messages.some((message: { content: unknown }) => String(message.content).includes(expectedInput))).toBe(true)
-    const chunk = { id: `flow-${calls}`, model: payload.model, choices: [{ index: 0, delta: { role: 'assistant', content: '修改已完成', tool_calls: [
-      { index: 0, id: `replace-${calls}`, type: 'function', function: { name: modelToolWireName('text.replace'), arguments: JSON.stringify({ content, format: 'html' }) } },
-    ] }, finish_reason: 'tool_calls' }] }
-    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
-  }
-  const h = await fixture(transport); await configureConversation(h.settings, 'http://127.0.0.1:1/v1')
-  const project = createBlankCourseProjectV10('Flow card'), surfaceId = componentSurfaces(project)[0].id
-  setRootContainers(project, [{ ...componentSurfaces(project)[0], kind: 'flow' }])
-  project.definitions['guoling.text'] = { id: 'guoling.text', role: 'mixed', title: '正文', implementation: { kind: 'builtin', key: 'guoling.text' } }
-  for (const [id, text] of [['a', '前甲后'], ['b', '前乙后'], ['c', '未选正文']]) {
-    project.instances[id] = { id, definitionId: 'guoling.text', data: JSON.parse(JSON.stringify(createTextComponentData(text))), frame: { width: 400, height: 80, transform: [1, 0, 0, 1, 20, 40] } }
-    testContainerInstance(project, 0).childIds.push(id)
-  }
-  const document = await h.documents.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'flow.h5lesson')
-  const session = h.documents.registry.get(document.documentId), initial = session.read()
-  await session.execute({ documentId: initial.documentId, epoch: initial.epoch, baseRevision: initial.revision, operationId: crypto.randomUUID(), actor: 'human',
-    mutation: { type: 'command', command: captureComponentOperation(project, [{ type: 'frame.set', instanceId: 'a', frame: { ...project.instances.a.frame!, width: 401 } }]) } })
-  const captured = session.read(), target: Extract<ToolTarget, { kind: 'text-selection' }> = { kind: 'text-selection', fragments: ['a', 'b'].map((instanceId, index) => ({
-    target: { kind: 'course-instance', surfaceId, instanceId, dataPath: ['content'], from: 1, to: 2 }, ...(index ? { separatorBefore: '\n' } : {}),
-  })) }
-  if (captured.model.kind !== 'course-v10') throw new Error('Expected V10')
-  expectedInput = readEditableTargetContent(captured.model, target).text
-  await session.execute({ documentId: captured.documentId, epoch: captured.epoch, baseRevision: captured.revision, operationId: crypto.randomUUID(), actor: 'human',
-    mutation: { type: 'command', command: captureComponentOperation(captured.model.project, [
-      { type: 'frame.set', instanceId: 'a', frame: { ...captured.model.project.instances.a.frame!, width: 999 } },
-      { type: 'instance.insert', container: { kind: 'surface', surfaceId }, index: 0, rootIds: ['prefix'], instances: [{ id: 'prefix', definitionId: 'guoling.text', data: JSON.parse(JSON.stringify(createTextComponentData('人工前插'))) }] },
-    ]) } })
-  const before = session.read()
-  const space = await h.service.operate({ type: 'workspace', root: h.workspace }) as { workspace: { workspaceId: string } }
-  const conversation = await h.service.operate({ type: 'create-conversation', workspaceId: space.workspace.workspaceId,
-    element: { kind: 'element', documentId: document.documentId, label: 'Flow选中正文' } }) as { conversationId: string; revision: number }
-  const firstId = '58888888-8888-4888-8888-111111111111'
-  const first = await h.service.operate({ type: 'send', workspaceId: space.workspace.workspaceId, conversationId: conversation.conversationId,
-    expectedRevision: conversation.revision, submissionId: firstId, text: '改选中的两段', documents: [{ documentId: captured.documentId, epoch: captured.epoch,
-      revision: captured.revision, writable: [target], selection: [target] }], contentOutput: { kind: 'content', documentId: captured.documentId, target } }) as { run: ExecutionRunRecord }
-  expect((await waitForRun(h.service, first.run.runId)).status).toBe('completed')
-  await waitForCompletedConversation(h.service, space.workspace.workspaceId, conversation.conversationId, first.run.runId)
-  expect(session.read().undoDepth).toBe(before.undoDepth + 1)
-  const receipt = await h.service.operate({ type: 'element-change', submissionId: firstId }) as ElementChangeView
-  expect(receipt).toMatchObject({ state: 'applied', epoch: session.read().epoch, revision: session.read().revision, target: { kind: 'text-selection', fragments: [
-    { target: { instanceId: 'a', from: 1, to: 3 } }, { target: { instanceId: 'b', from: 1, to: 3 } },
-  ] } })
-  expect(receipt.content).toContain('新甲'); expect(receipt.content).toContain('新乙'); expectedInput = receipt.content!
-  const current = await h.service.operate({ type: 'conversation', workspaceId: space.workspace.workspaceId, conversationId: conversation.conversationId }) as { revision: number }
-  const secondId = '58888888-8888-4888-8888-222222222222'
-  const second = await h.service.operate({ type: 'send', workspaceId: space.workspace.workspaceId, conversationId: conversation.conversationId,
-    expectedRevision: current.revision, submissionId: secondId, text: '继续改这两段', documents: [{ documentId: captured.documentId, epoch: receipt.epoch!,
-      revision: receipt.revision!, writable: [receipt.target!], selection: [receipt.target!] }], contentOutput: { kind: 'content', documentId: captured.documentId, target: receipt.target! } }) as { run: ExecutionRunRecord }
-  expect((await waitForRun(h.service, second.run.runId)).status).toBe('completed')
-  await waitForCompletedConversation(h.service, space.workspace.workspaceId, conversation.conversationId, second.run.runId)
-  const written = session.read(); if (written.model.kind !== 'course-v10') throw new Error('Expected V10')
-  expect(plainDocumentText(textComponentDataSchema.parse(written.model.project.instances.a.data).content)).toBe('前更甲后')
-  expect(plainDocumentText(textComponentDataSchema.parse(written.model.project.instances.b.data).content)).toBe('前更乙后')
-  expect(await h.service.operate({ type: 'element-revert', submissionId: secondId, direction: 'undo' })).toMatchObject({ status: 'applied', change: { state: 'undone' } })
-  const after = session.read(); if (after.model.kind !== 'course-v10') throw new Error('Expected V10')
-  expect(after.undoDepth).toBe(written.undoDepth + 1)
-  expect(plainDocumentText(textComponentDataSchema.parse(after.model.project.instances.a.data).content)).toBe('前新甲后')
-  expect(plainDocumentText(textComponentDataSchema.parse(after.model.project.instances.b.data).content)).toBe('前新乙后')
-  expect(after.model.project.instances.a.frame?.width).toBe(999)
-  expect(after.model.project.instances.c.data).toEqual(project.instances.c.data)
-  expect(componentSurfaces(after.model.project)[0].childIds[0]).toBe('prefix')
-  expect(calls).toBe(2)
-  await h.service.shutdown()
+    return finalReplyResponse(payload.model, '已读取指定原件。')
+  })
+  try {
+    await configureConversation(h.settings, 'http://127.0.0.1:1/v1')
+    const block = { id: 'notice', pageId: 'start', path: 'note.html', frame: { x: 40, y: 30, w: 200, h: 80, z: 1 } }
+    const document = await h.documents.createGlx(createGlxModel({ title: '原件选区', entry: 'index.html', files: {
+      'note.html': Buffer.from('<p>本周教学计划</p>'),
+      '.guoling/canvas.json': Buffer.from(JSON.stringify({ blocks: [block], cameras: [], states: [] })),
+    } }))
+    const space = await h.service.operate({ type: 'workspace', root: h.workspace }) as { workspace: { workspaceId: string } }
+    const workspaceId = space.workspace.workspaceId
+    const conversation = await h.service.operate({ type: 'create-conversation', workspaceId }) as ConversationRecord
+    const glxSelection = { pageId: 'start', blockIds: ['notice'] }
+    const sent = await h.service.operate({ type: 'send', workspaceId, conversationId: conversation.conversationId,
+      expectedRevision: conversation.revision, submissionId: randomUUID(), text: '读取所选内容',
+      documents: [{ ...reference(document, []), glxSelection }] }) as ExecutionSendResult
+    const run = await h.service.engine.wait(sent.run!.runId)
+    expect(run.input.documents).toMatchObject([{ documentId: document.documentId, writable: [], glxSelection }])
+    expect(h.documents.registry.get(document.documentId).read().revision).toBe(document.revision)
+  } finally { await h.service.shutdown(); await closeTestDocuments(h.documents) }
 })
 
 it('refreshes pinned current content and merges multiple composer refs to the same document only for the frozen run', async () => {
@@ -1232,7 +1188,8 @@ it('studio binds a reviewed graph to one submission and runs both host searches 
     const ended = await f.service.engine.wait(sent.run!.runId)
     expect(ended.workflow).toMatchObject({ definition: compileStudioPlan(studioPlan), status: 'completed',
       nodes: { n0: { status: 'succeeded' }, n1: { status: 'succeeded' } } })
-    expect(ended.tools.filter(item => item.call.name === 'file.search')).toHaveLength(2)
+    expect(ended.tools.filter(item => item.call.name === 'file.list').map(item => item.call.input))
+      .toEqual(expect.arrayContaining([{ query: 'draft' }, { query: 'missing' }]))
     const repeated = await f.service.operate(input) as ExecutionSendResult
     expect(repeated.submission.runId).toBe(ended.runId)
     expect((await f.service.submissions.read(input.submissionId))?.start.workflow).toEqual(ended.workflow!.definition)

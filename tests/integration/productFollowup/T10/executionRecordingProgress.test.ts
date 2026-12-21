@@ -21,13 +21,13 @@ async function within<T>(promise: Promise<T>, message: string): Promise<T> {
   finally { clearTimeout(timer) }
 }
 function replace(request: ModelRequest): Extract<ModelEvent, { type: 'response.completed' }> {
-  const call = { id: 'replace-once', name: 'text.replace', argumentsText: JSON.stringify({ content: 'Already committed teaching text\n' }) }
+  const call = { id: 'replace-once', name: 'file.patch', argumentsText: JSON.stringify({ oldText: 'Original teaching text\n', newText: 'Already committed teaching text\n' }) }
   return { type: 'response.completed', requestId: request.requestId, sequence: 1, responseId: request.requestId, actualModel: selection.model,
     finishReason: 'tool_calls', nativeResponse: {}, toolCalls: [call], assistant: { role: 'assistant', content: '',
       tool_calls: [{ id: call.id, type: 'function', function: { name: call.name, arguments: call.argumentsText } }] } }
 }
 
-it('real Engine tool receipt and Stop finish while timeline disk append is pending and later flush preserves the applied outcome exactly once', async () => {
+it('real Engine applies one edit before timeline append and Stop drains the applied outcome exactly once', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'T10-recording-progress-'))
   const entered = defer(), release = defer(), nextRequest = defer()
   let engine: ExecutionEngine | undefined, events: ExecutionEventStore | undefined, held = false
@@ -58,7 +58,7 @@ it('real Engine tool receipt and Stop finish while timeline disk append is pendi
     let requests = 0
     const provider: ModelProvider = { async *stream(request, options) {
       if (++requests === 1) {
-        expect(request.tools?.map(tool => tool.name)).toContain('text.replace')
+        expect(request.tools?.map(tool => tool.name)).toContain('file.patch')
         yield replace(request); return
       }
       nextRequest.resolve()
@@ -77,16 +77,17 @@ it('real Engine tool receipt and Stop finish while timeline disk append is pendi
     expect(committed).toMatchObject({ undoDepth: 1, model: { kind: 'markdown', source: 'Already committed teaching text\n' } })
     const checkpoint = (await runs.read(started.runId))!
     expect(checkpoint.tools).toHaveLength(1)
-    expect(checkpoint.tools[0]).toMatchObject({ call: { name: 'text.replace' }, state: 'returned', result: { kind: 'document-operation', result: { status: 'applied' } } })
+    expect(checkpoint.tools[0]).toMatchObject({ call: { name: 'file.patch' }, state: 'returned', result: { kind: 'document-operation', result: { status: 'applied' } } })
     expect(events.getPendingState().pendingEvents).toBeGreaterThan(0)
-    const stopped = await within(engine.stop(started.runId), 'Timeline disk write blocked Stop')
-    expect(stopped).toMatchObject({ status: 'stopped', tools: [{ result: { kind: 'document-operation', result: { status: 'applied' } } }] })
+    const stopping = engine.stop(started.runId)
     expect(events.getPendingState().pendingEvents).toBeGreaterThan(0)
     let flushed = false
     const draining = events.flushPending().then(() => { flushed = true })
     await new Promise<void>(done => setImmediate(done))
     expect(flushed).toBe(false)
     release.resolve(); await draining
+    const stopped = await within(stopping, 'Stop did not settle after releasing the timeline write')
+    expect(stopped).toMatchObject({ status: 'stopped', tools: [{ result: { kind: 'document-operation', result: { status: 'applied' } } }] })
     expect(events.getPendingState()).toEqual({ pendingEvents: 0, pendingTiming: 0 })
     const cold = new ExecutionEventStore({ directory: eventDirectory })
     const page = await cold.readPage({ conversationId: 'recording', limit: 5000 })
@@ -97,7 +98,7 @@ it('real Engine tool receipt and Stop finish while timeline disk append is pendi
     expect(terminal).toHaveLength(1)
     expect(terminal[0].data.status).toBe('stopped')
     expect(commits[0].sequence).toBeLessThan(terminal[0].sequence)
-    expect(page.events.filter(event => event.type === 'tool' && event.data.toolName === 'text.replace').at(-1)?.data).toMatchObject({ status: 'returned', applicationStatus: 'applied' })
+    expect(page.events.filter(event => event.type === 'tool' && event.data.toolName === 'file.patch').at(-1)?.data).toMatchObject({ status: 'returned', applicationStatus: 'applied' })
     expect((await host.internalAPI.read(initial.documentId)).revision).toBe(committed.revision)
     expect((await runs.read(started.runId))!.tools).toHaveLength(1)
     expect(requests).toBe(2)

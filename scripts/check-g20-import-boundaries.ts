@@ -1,8 +1,9 @@
-import { existsSync, readdirSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { readdirSync, statSync } from 'node:fs'
+import { dirname, join, posix, relative, resolve } from 'node:path'
 import { API } from 'typescript/unstable/sync'
 import {
-  SyntaxKind, isCallExpression, isExportDeclaration, isIdentifier, isImportDeclaration, isStringLiteral,
+  SyntaxKind, isCallExpression, isExportDeclaration, isIdentifier, isImportDeclaration, isNoSubstitutionTemplateLiteral,
+  isPropertyAssignment, isStringLiteral,
   type Node, type SourceFile,
 } from 'typescript/unstable/ast'
 
@@ -13,7 +14,7 @@ export interface ImportEdge {
 }
 
 export interface BoundaryViolation {
-  rule: 'core-runtime' | 'renderer-cli' | 'wrapper-canvas' | 'tool-schema-source' | 'semantic-owner'
+  rule: 'core-runtime' | 'renderer-cli' | 'wrapper-canvas' | 'tool-schema-source' | 'semantic-owner' | 'retired-authoring'
   detail: string
 }
 
@@ -25,8 +26,17 @@ const isRuntimeOwner = (path: string) => /^src\/(?:renderer|main|runtime|player)
 const isWrapper = (path: string) => /^src\/main\/workbench\/providers\//.test(path)
   || /^src\/main\/workbench\/images\/[^/]*Provider\.tsx?$/.test(path)
   || /^src\/main\/workbench\/external\/[^/]*(?:Mcp|MCP)[^/]*\.tsx?$/.test(path)
-const isCanvas = (path: string) => /^src\/renderer\/(?:ui|course|components|runtime)\//.test(path)
-  || /^src\/player\/(?:surfaces|ui|runtime)\//.test(path)
+const isCanvas = (path: string) => /^src\/renderer\/(?:ui|glx|documentFiles|lessonWorkspace)\//.test(path)
+const retiredModule = (path: string) => /^src\/(?:player|components|core\/(?:course|publish|components)|renderer\/phaser)(?:\/|$)/.test(path)
+  || /\/(?:courseProjectV10Archive|CourseV10Driver|courseV10Operations|createBlankCourseProjectV10|createCourseProjectV10|FlowWorkspace|professionalTools|componentBuiltinSources[^/]*)(?:\.[cm]?[tj]sx?)?$/.test(path)
+
+// A dangling import still depends on the retired module, even when resolution fails.
+function intendedTarget({ from, specifier, to }: ImportEdge) {
+  if (to) return to
+  if (specifier.startsWith('@/')) return posix.normalize('src/' + specifier.slice(2))
+  if (specifier.startsWith('.')) return posix.join(posix.dirname(from), specifier)
+  return local(specifier) ? specifier : ''
+}
 const isConcreteCli = (path: string) => /(?:^|\/)(?:localAgent|cli)(?:\/|$)/i.test(path)
   || /(?:codex|claude|opencode)[^/]*cli/i.test(path)
 const cliPackages = new Set(['node:child_process', 'child_process', 'execa', 'cross-spawn',
@@ -45,17 +55,25 @@ function sourceFiles(directory: string): string[] {
   return result.sort()
 }
 
-function moduleSpecifiers(source: SourceFile): string[] {
+function moduleSpecifiers(source: SourceFile, onRetiredUse?: (detail: string) => void): string[] {
   const found: string[] = []
   const visit = (node: Node) => {
     if ((isImportDeclaration(node) || isExportDeclaration(node))
       && node.moduleSpecifier && isStringLiteral(node.moduleSpecifier)) {
       found.push(node.moduleSpecifier.text)
-    } else if (isCallExpression(node) && node.arguments.length === 1
-      && isStringLiteral(node.arguments[0]!)
-      && (node.expression.kind === SyntaxKind.ImportKeyword
-        || isIdentifier(node.expression) && node.expression.text === 'require')) {
-      found.push(node.arguments[0]!.text)
+    } else if (isCallExpression(node)) {
+      const first = node.arguments[0]
+      if (first && (isStringLiteral(first) || isNoSubstitutionTemplateLiteral(first))) {
+        if (node.expression.kind === SyntaxKind.ImportKeyword || isIdentifier(node.expression) && node.expression.text === 'require')
+          found.push(first.text)
+        else if (first.text === 'project.apply') onRetiredUse?.(first.text)
+      }
+    } else if (isPropertyAssignment(node) && (isIdentifier(node.name) || isStringLiteral(node.name))
+      && (isStringLiteral(node.initializer) || isNoSubstitutionTemplateLiteral(node.initializer))) {
+      // Preserve read-only display of historical receipts, while rejecting
+      // production of another old document or tool request.
+      const key = node.name.text, value = node.initializer.text
+      if (key === 'kind' && value === 'course-v10' || key === 'name' && value === 'project.apply') onRetiredUse?.(value)
     }
     node.forEachChild(child => { visit(child); return undefined })
   }
@@ -70,13 +88,13 @@ function resolveLocalImport(root: string, from: string, specifier: string): stri
   const candidates = /\.jsx?$/.test(target)
     ? [target.replace(/\.jsx?$/, '.ts'), target.replace(/\.jsx?$/, '.tsx')]
     : [target, `${target}.ts`, `${target}.tsx`, join(target, 'index.ts'), join(target, 'index.tsx')]
-  const resolved = candidates.find(candidate => existsSync(candidate))
+  const resolved = candidates.find(candidate => statSync(candidate, { throwIfNoEntry: false })?.isFile())
   if (!resolved) return null
   const path = slash(relative(root, resolved))
   return local(path) ? path : null
 }
 
-export function collectImportEdges(root: string, selectedFiles?: readonly string[]): ImportEdge[] {
+export function collectImportEdges(root: string, selectedFiles?: readonly string[], retired?: BoundaryViolation[]): ImportEdge[] {
   const filenames = selectedFiles ? selectedFiles.map(file => resolve(root, file)) : sourceFiles(join(root, 'src'))
   const api = new API({ cwd: root })
   const snapshot = api.updateSnapshot({ openProjects: [join(root, 'tsconfig.json'), join(root, 'tsconfig.electron.json')], openFiles: filenames })
@@ -95,7 +113,7 @@ export function collectImportEdges(root: string, selectedFiles?: readonly string
       const from = slash(relative(root, filename))
       const source = parsed.get(from)
       if (!source) throw new Error(`TypeScript AST unavailable: ${from}`)
-      for (const specifier of moduleSpecifiers(source)) {
+      for (const specifier of moduleSpecifiers(source, value => retired?.push({ rule: 'retired-authoring', detail: `${from} -> ${value}` }))) {
         edges.push({ from, specifier, to: resolveLocalImport(root, from, specifier) })
       }
     }
@@ -110,7 +128,10 @@ export function collectImportEdges(root: string, selectedFiles?: readonly string
 export function checkImportBoundaries(edges: readonly ImportEdge[], files: ReadonlySet<string>): BoundaryViolation[] {
   const violations: BoundaryViolation[] = []
   const add = (rule: BoundaryViolation['rule'], detail: string) => violations.push({ rule, detail })
+  for (const file of files) if (retiredModule(file)) add('retired-authoring', file)
   for (const edge of edges) {
+    const intended = intendedTarget(edge)
+    if (retiredModule(intended)) add('retired-authoring', `${edge.from} -> ${intended}`)
     if (isCore(edge.from) && edge.to && isRuntimeOwner(edge.to)) {
       add('core-runtime', `${edge.from} -> ${edge.to}`)
     }
@@ -134,16 +155,22 @@ export function checkImportBoundaries(edges: readonly ImportEdge[], files: Reado
   }
   // Preserve the actual shared planning edges. This is a dependency check;
   // consumer behavior and retirement of duplicated decisions still require review.
+  const model = 'src/core/v2/glxDocumentModel.ts'
+  const project = 'src/core/v2/guolingProject.ts'
+  const edit = 'src/core/v2/projectEdit.ts'
+  const adapter = 'src/main/workbench/glx/GlxV2ProjectAdapter.ts'
+  const chapters = 'src/core/v2/chapterOperations.ts'
   const semanticOwners: readonly [string, readonly string[]][] = [
-    [gateway, ['src/core/course/courseSemanticEdits.ts', 'src/core/course/courseObjectEdits.ts', 'src/core/course/courseSurfaceStructure.ts',
-      'src/core/course/componentDataEdits.ts', 'src/core/course/courseFlowEdits.ts', 'src/core/course/courseLogicAuthoringCommands.ts', 'src/core/course/courseMediaEdits.ts']],
-    ['src/renderer/ui/properties/CourseGlobalPropertiesContextBuilder.ts', ['src/core/course/courseSemanticEdits.ts', 'src/core/course/courseObjectEdits.ts']],
-    ['src/renderer/composition/properties/usePropertiesAuthoringBinding.tsx', ['src/core/course/componentDataEdits.ts', 'src/core/course/courseSemanticEdits.ts', 'src/core/tools/coursePresentationEdits.ts']],
-    ['src/renderer/store/slices/slideAuthoringSlice.ts', ['src/core/course/componentDataEdits.ts', 'src/core/tools/coursePresentationEdits.ts']],
-    ['src/renderer/composition/crossSurfaceCommands.ts', ['src/core/course/courseObjectEdits.ts', 'src/core/course/componentDataEdits.ts']],
-    ['src/renderer/composition/selection/selectionObjectCommands.ts', ['src/core/course/courseObjectEdits.ts']],
-    ['src/renderer/store/slices/courseStructureSlice.ts', ['src/core/course/courseSurfaceStructure.ts', 'src/core/course/courseSemanticEdits.ts']],
-    ['src/main/workbench/contentApply/application/plan.ts', ['src/core/course/componentDataEdits.ts']],
+    [gateway, [model, project, 'src/core/tools/GlxWorkflowScope.ts']],
+    ['src/main/workbench/DocumentHostService.ts', [gateway, adapter, 'src/core/drivers/GlxV2Driver.ts']],
+    [adapter, [model, project, edit]],
+    [model, [project]],
+    ['src/renderer/glx/GlxWorkspace.tsx', [model, edit]],
+    ['src/renderer/glx/GlxSurface.tsx', [project, edit]],
+    ['src/renderer/glx/GlxPageRail.tsx', [chapters, edit]],
+    ['src/core/delivery/navigation.ts', [chapters]],
+    ['src/core/delivery/index.ts', [project, 'src/core/delivery/navigation.ts']],
+    ['src/main/workbench/glx/GlxDelivery.ts', [adapter, 'src/core/delivery/index.ts']],
   ]
   for (const [from, owners] of semanticOwners) for (const to of owners) {
     if (!files.has(from) || !files.has(to) || !edges.some(edge => edge.from === from && edge.to === to))
@@ -172,9 +199,10 @@ export function checkImportBoundaries(edges: readonly ImportEdge[], files: Reado
 }
 
 export function scanImportBoundaries(root: string) {
-  const edges = collectImportEdges(root)
   const files = new Set(sourceFiles(join(root, 'src')).map(filename => slash(relative(root, filename))))
-  return { files: files.size, edges: edges.length, violations: checkImportBoundaries(edges, files) }
+  const retired: BoundaryViolation[] = []
+  const edges = collectImportEdges(root, [...files], retired)
+  return { files: files.size, edges: edges.length, violations: [...checkImportBoundaries(edges, files), ...retired] }
 }
 
 if (process.argv[1] && slash(resolve(process.argv[1])) === slash(resolve(dirname(__filename), 'check-g20-import-boundaries.ts'))) {

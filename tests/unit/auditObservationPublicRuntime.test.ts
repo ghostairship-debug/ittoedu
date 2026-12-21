@@ -1,24 +1,18 @@
 // @vitest-environment node
-import { mkdir, mkdtemp, readFile, writeFile, symlink, realpath, lstat } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { prepareObservationElectron } from '../helpers/observationElectronBuild'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { build } from 'esbuild'
-import { createServer, loadConfigFromFile } from 'vite'
+import sharp from 'sharp'
+import { build as buildRenderer } from 'vite'
 import { _electron as electron } from 'playwright'
 import { expect, it } from 'vitest'
 
-it('captures formal roots and uses real Published input with mixed-root navigation and revision checks', async () => {
+it('captures GLX pages and the delivered reader with real inputs, cross-page navigation and revision checks', async () => {
   const directory = process.env.OBSERVATION_AUDIT_ROOT ?? await mkdtemp(join(tmpdir(), 'guoling-observation-audit-'))
   await mkdir(directory, { recursive: true })
-  if (!await lstat(join(directory, 'node_modules')).catch(() => null)) await symlink(await realpath(resolve('node_modules')), join(directory, 'node_modules'), 'junction')
-  const config = await loadConfigFromFile({ command: 'serve', mode: 'test' }, resolve('vite.renderer.config.ts'))
-  if (!config) throw new Error('Renderer configuration missing')
-  const server = await createServer({ ...config.config, configFile: false,
-    plugins: config.config.plugins?.filter(plugin => (plugin as any)?.name !== 'html-preview-agent'), cacheDir: join(directory, 'vite-cache'),
-    optimizeDeps: { noDiscovery: true, entries: ['observation.html'] },
-    server: { host: '127.0.0.1', port: 0, strictPort: false, hmr: false, watch: { ignored: ['**/output/**', '**/test-results/**'] } } })
-  await server.listen()
-  const address = server.httpServer!.address(); if (!address || typeof address === 'string') throw new Error('No fixture address')
+  await prepareObservationElectron(directory)
   const entry = join(directory, 'main.cjs')
   const startupLog = join(directory, 'electron-startup.log')
   // The fixture's node_modules junction lets Node resolve the original package
@@ -37,16 +31,18 @@ it('captures formal roots and uses real Published input with mixed-root navigati
       process.on('exit', code => globalThis.__guolingAuditStartup('exit: ' + code));
       globalThis.__guolingAuditStartup('entry');
     }` } })
+  // Package just the actual observer entry. The isolated app protocol loads
+  // these files without a dev server, live reload socket or relaxed CSP.
+  await buildRenderer({ configFile: false, logLevel: 'error', base: './', publicDir: false, cacheDir: join(directory, 'vite-cache'),
+    build: { outDir: join(directory, 'dist-renderer'), emptyOutDir: false, rollupOptions: { input: resolve('observation.html') } } })
   let app: Awaited<ReturnType<typeof electron.launch>> | undefined
   try {
     const env = { ...process.env }
     delete env.ELECTRON_RUN_AS_NODE
     app = await electron.launch({ cwd: process.cwd(), args: [entry], timeout: 30_000, env: { ...env,
-      NODE_PATH: resolve('node_modules'), OBSERVATION_AUDIT_ROOT: directory, OBSERVATION_AUDIT_URL: `http://127.0.0.1:${address.port}/`, ELECTRON_DISABLE_SECURITY_WARNINGS: 'true' } })
+      NODE_PATH: resolve('node_modules'), OBSERVATION_AUDIT_ROOT: directory } })
     await app.firstWindow()
     const result: any = await app.evaluate(() => (globalThis as any).runObservationAudit())
-    // These identity/lifecycle assertions complement direct visual inspection of
-    // the retained PNGs; metadata alone cannot prove their displayed content.
     expect(result.observations.map((value: any) => [value.name, value.identity.revision, value.diagnostics, value.windowCount])).toEqual([
       ['01-second-blue', 0, [], 1], ['02-first-red', 0, [], 1], ['03-second-green-updated', 1, [], 1], ['04-program-root', 1, [], 1],
     ])
@@ -59,8 +55,17 @@ it('captures formal roots and uses real Published input with mixed-root navigati
     expect(output.resultSize).toEqual(output.pngSize)
     const interactive = result.interactive, steps = interactive.observations
     expect(interactive.authorUnchangedByActions).toBe(true)
-    expect(interactive.labels).toEqual(['继续实验（0）', '继续实验（1）', '继续实验（1）', '继续实验（0）'])
-    // The fixed program/slide root retains its requested logical dimensions.
+    expect(interactive.labels).toEqual(['继续实验（0）', '继续实验（1）', '继续实验（1）', '继续实验（1）', '继续实验（0）'])
+    // Verify the page that actually painted, including the standalone reader and the revised source.
+    const program = [22, 78, 99], green = [21, 128, 61]
+    const colors = [[29, 78, 216], [185, 28, 28], green, program, program, program, program, program, green, program, program]
+    const names = [...result.observations, { name: '05-program-output' }, ...steps]
+    for (const [index, { name }] of names.entries()) {
+      const sample = await sharp(join(directory, name + '.png')).removeAlpha()
+        .extract({ left: 24, top: 24, width: 1, height: 1 }).raw().toBuffer()
+      expect([...sample], name).toEqual(colors[index])
+    }
+    // The fixed GLX page retains its requested logical dimensions.
     // Read the actual native-window viewport separately: Windows may quantize
     // a DIP window extent to a fractional CSS pixel on a scaled display.
     expect(steps.map((value: any) => [value.name, value.identity.locationId, value.hostGeometry.rootRect.width, value.hostGeometry.rootRect.height, value.windowCount])).toEqual([
@@ -97,5 +102,5 @@ it('captures formal roots and uses real Published input with mixed-root navigati
     const message = `${cause instanceof Error ? cause.message : String(cause)}\nElectron startup:\n${startup}`
     await writeFile(join(directory, 'failure.txt'), message).catch(() => {})
     throw new Error(message, { cause })
-  } finally { await app?.close(); await server.close() }
+  } finally { await app?.close() }
 }, 120_000)

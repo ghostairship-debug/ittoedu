@@ -1,5 +1,6 @@
+import { JSDOM } from 'jsdom'
 import { expect, it } from 'vitest'
-import { workflowTaskIdentity } from '../../src/core/tools/WorkflowIntent'
+import { glxWorkflowCreateSchema, workflowTaskIdentity } from '../../src/core/tools/WorkflowIntent'
 import { inlineProgramStart, resolveWorkflowDefinition, workflowInputSchema } from '../../src/core/tools/WorkflowTools'
 import { createWorkflow, resolveWorkflowInput } from '../../src/main/workbench/execution/workflowGraph'
 import { bindPresentationNavigation, pageFromHtml } from '../../src/shared/html/presentationScriptPages'
@@ -7,6 +8,11 @@ import { bindPresentationNavigation, pageFromHtml } from '../../src/shared/html/
 const create = '讲演/雨量.glx'
 const start = (html: string | string[]) => ({ action: 'start', program: { create, html, finish: true } })
 const graph = (html: string | string[]) => createWorkflow(resolveWorkflowDefinition(start(html))!).definition.nodes
+function manuscript(html: string | string[]) {
+  const [creation] = graph(html)
+  if (creation?.kind !== 'tool' || creation.call.name !== 'file.write') throw Error('Expected GLX creation')
+  return glxWorkflowCreateSchema.parse(creation.call.input).manuscript
+}
 
 it('uses one host batch for independent HTML pages including an interactive middle page, then saves that project', () => {
   const html = ['<h1>雨量</h1>', '<button>增加</button><script>const x = { "$ref": "one" }</script>', '<h2>小结</h2>']
@@ -14,17 +20,22 @@ it('uses one host batch for independent HTML pages including an interactive midd
   const id = workflowTaskIdentity(create), nodes = graph(html)
   expect(nodes.map(node => node.id)).toEqual([id + ':create-slides', id + ':slides', id + ':save-slides'])
   const [creation, assembly, save] = nodes
-  expect(creation).toMatchObject({ kind: 'tool', call: { name: 'file.create', input: { name: '雨量.glx', path: '讲演' } } })
-  const output = (node: string) => node === creation!.id ? { kind: 'read', data: {
-    target: 'opened', course: { surfaces: [{ path: 'pages/空白页.json' }] },
-  } } : undefined
+  expect(creation).toMatchObject({ kind: 'tool', call: { name: 'file.write', input: {
+    mode: 'create', kind: 'glx-v2', destination: create, manuscript: { slides: html },
+  } } })
+  const operations = [
+    { op: 'page.update', pageId: 'start', patch: { title: '雨量' } },
+    { op: 'page.add', page: { id: 'page-2', title: '第 2 页', path: 'page-2.html', width: 1280, height: 720 } },
+    { op: 'page.add', page: { id: 'page-3', title: '小结', path: 'page-3.html', width: 1280, height: 720 } },
+  ]
+  const output = (node: string) => node === creation!.id ? { kind: 'read',
+    data: { target: 'opened', operationId: 'assemble', revision: 0, operations } } : undefined
   if (assembly?.kind !== 'tool' || save?.kind !== 'tool') throw Error('Expected host operations')
-  expect(assembly.call.name).toBe('project.apply')
-  expect(resolveWorkflowInput(assembly.call.input, output)).toEqual({ project: 'opened', path: 'pages', intent: 'surface.add',
-    firstPage: 'pages/空白页.json', pages: html.map(content => ({ kind: 'slide', content })) })
+  expect(assembly).toMatchObject({ needs: [creation!.id], call: { name: 'project.edit' } })
+  expect(resolveWorkflowInput(assembly.call.input, output)).toEqual({ operationId: 'assemble', expectedRevision: 0, operations })
   expect(save).toMatchObject({ needs: [assembly.id], call: { name: 'file.save' } })
   expect(resolveWorkflowInput(save.call.input, output)).toEqual({ target: 'opened' })
-  expect(graph([html[0]!])[1]).toMatchObject({ call: { input: { intent: 'surface.add' } } })
+  expect(manuscript([html[0]!])).toEqual({ slides: [html[0]] })
   for (const invalid of [[], ['  '], ['<h1>雨量</h1>', '']]) expect(inlineProgramStart.safeParse(start(invalid)).success).toBe(false)
 })
 
@@ -34,11 +45,13 @@ it('keeps the authored shell, responsive styles, nested sections and media on ea
   const first = '<section><h1>封面</h1><section>同一页内部区域</section></section>'
   const shared = '<style>img{max-width:100%}</style>'
   const last = '<section><h1>图例</h1><img src="水量.png"><svg><path id="dot"/><use href="#dot"/></svg></section>'
-  expect(graph(open + first + shared + last + close)[1]).toMatchObject({ call: { input: { intent: 'surface.add', pages: [
-    { content: open + first + shared + close }, { content: open + shared + last + close },
-  ] } } })
-  expect(graph('<style>article{break-after:page;display:grid}</style><article>开场</article><article>收束</article>')[1])
-    .toMatchObject({ call: { input: { intent: 'surface.add' } } })
+  expect(manuscript(open + first + shared + last + close)).toEqual({
+    slides: [open + first + shared + close, open + shared + last + close],
+  })
+  const breaks = '<style>article{break-after:page;display:grid}</style>'
+  expect(manuscript(breaks + '<article>开场</article><article>收束</article>')).toEqual({
+    slides: [breaks + '<article>开场</article>', breaks + '<article>收束</article>'],
+  })
 })
 
 it('names the four rain lesson pages from the leading styled title rather than a later card or exercise', () => {
@@ -62,7 +75,20 @@ it('uses the document title for a page without a heading and binds its reveal an
   const html = '<title>雨 &amp; 雪</title><p aria-label="雪量" data-guoling-reveal="显色">10 毫米</p><button data-guoling-nav="page-2">看详情</button>'
   const page = pageFromHtml(html, '', 0, 2, [], 'inline')
   expect(page).toMatchObject({ title: '雨 & 雪', reveals: [{ title: '显色', show: ['雪量'] }] })
-  expect(bindPresentationNavigation(page, ['first', 'second'])).toContain('data-guoling-nav="scene.go" data-guoling-page-id="second"')
+  const { window } = new JSDOM(bindPresentationNavigation(page, ['first', 'second']), { runScripts: 'dangerously' })
+  try {
+    const { document } = window
+    expect(document.querySelector('button[data-jump="second"]')?.textContent).toBe('看详情')
+    expect(document.querySelector('[data-guoling-nav]')).toBeNull()
+    const amount = document.querySelector<HTMLElement>('[aria-label="雪量"]')!
+    const buttons = Array.from(document.querySelectorAll('button'))
+    expect(amount.style.visibility).toBe('hidden')
+    buttons.find(button => button.textContent === '下一步')!.click()
+    expect(window.getComputedStyle(amount).visibility).toBe('visible')
+    expect(amount.textContent).toBe('10 毫米')
+    buttons.find(button => button.textContent === '上一步')!.click()
+    expect(amount.style.visibility).toBe('hidden')
+  } finally { window.close() }
 })
 
 it.each([
@@ -81,5 +107,5 @@ it.each([
   '<main class="slides"><section>第一栏</section><section hidden>侧栏</section></main>',
   '<aside>目录</aside><main class="slides"><section>甲</section><section>乙</section></main>',
 ])('leaves continuous or interdependent content in one program (%#)', html => {
-  expect(graph(html)[1]).toMatchObject({ call: { input: { intent: 'program.set', content: html } } })
+  expect(manuscript(html)).toEqual({ content: html })
 })

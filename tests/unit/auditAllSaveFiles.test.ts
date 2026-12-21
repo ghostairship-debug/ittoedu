@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { WorkspaceFiles } from '../../src/main/workbench/WorkspaceFiles'
 import { WorkspaceFilesDesktopService } from '../../src/main/workbench/workspaceFilesDesktopService'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import type { AgentFileContext } from '../../src/core/tools/AgentFileTools'
 import type { RegisteredWorkspaceRoot } from '../../src/shared/workbench/workspaceFiles'
 
@@ -30,12 +29,13 @@ async function entry(files: WorkspaceFiles, root: RegisteredWorkspaceRoot, name:
 }
 
 describe('Audit existing file owners', () => {
-  it('R83 clears compilation only after the final canonical document has closed', async () => {
-    const f = await fixture(), clear = vi.spyOn(f.host.compilation, 'clear')
+  it('R83 closing a document leaves other canonical sessions available', async () => {
+    const f = await fixture()
     const first = await f.host.operate({ type: 'create', model: { kind: 'text', source: 'first', resources: { assets: {}, components: {} } }, suggestedName: 'first.txt' }) as any
     const second = await f.host.operate({ type: 'create', model: { kind: 'text', source: 'second', resources: { assets: {}, components: {} } }, suggestedName: 'second.txt' }) as any
-    await f.host.operate({ type: 'close', documentId: first.documentId, discardDirty: true }); expect(clear).not.toHaveBeenCalled()
-    await f.host.operate({ type: 'close', documentId: second.documentId, discardDirty: true }); expect(clear).toHaveBeenCalledTimes(1)
+    await f.host.operate({ type: 'close', documentId: first.documentId, discardDirty: true })
+    expect(f.host.registry.list().map(item => item.documentId)).toEqual([second.documentId])
+    await f.host.operate({ type: 'close', documentId: second.documentId, discardDirty: true })
     expect(await f.host.operate({ type: 'list' })).toEqual([])
   })
   it('CA008 changes the physical filename case through the normal owner', async () => {
@@ -117,30 +117,30 @@ describe('Audit existing file owners', () => {
     expect(trash).toHaveBeenCalledOnce(); expect(relocate).toHaveBeenCalledTimes(2)
   })
 
-  it('CA004 a cold saved course rename carries its existing raw input record', async () => {
-    const f = await fixture(), project = createBlankCourseProjectV10()
-    const created = await f.host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'A.glx')
-    const saved = await f.host.saveToPath(created.documentId, path.join(f.root, 'A.glx'))
-    await f.host.writeAuthoringDrafts(saved.documentId, { advanced: [{ kind: 'json', documentId: saved.documentId, epoch: saved.epoch, projectId: project.id, key: 'network', payload: '{raw' }], properties: [] })
+  it('CA004 a cold saved source rename carries its existing raw input record', async () => {
+    const f = await fixture()
+    const created = await f.host.internalAPI.create({ kind: 'text', source: 'A', resources: { assets: {}, components: {} } }, 'A.txt')
+    const saved = await f.host.saveToPath(created.documentId, path.join(f.root, 'A.txt'))
+    await f.host.writeAuthoringDrafts(saved.documentId, { advanced: [{ kind: 'source', documentId: saved.documentId, epoch: saved.epoch, projectId: saved.documentId, key: 'network', payload: '{raw' }], properties: [] })
     const cold = new DocumentHostService(f.journal), root = await cold.files.registerRoot(f.root)
-    const renamed = await cold.files.rename({ workspaceId: root.workspaceId, operationId: 'cold-rename', sourceEntryId: await entry(cold.files, root, 'A.glx'), name: 'B.glx' })
+    const renamed = await cold.files.rename({ workspaceId: root.workspaceId, operationId: 'cold-rename', sourceEntryId: await entry(cold.files, root, 'A.txt'), name: 'B.txt' })
     expect(renamed.status).toBe('success')
-    const opened = await cold.open(path.join(f.root, 'B.glx'))
+    const opened = await cold.open(path.join(f.root, 'B.txt'))
     expect((await cold.readAuthoringDrafts(opened.documentId))?.advanced[0]?.payload).toBe('{raw')
   })
 
   it('CA004 cold Save As reconciliation migrates raw input before reopening the published file', async () => {
-    const f = await fixture(), project = createBlankCourseProjectV10()
-    const created = await f.host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'A.glx')
-    const saved = await f.host.saveToPath(created.documentId, path.join(f.root, 'A.glx'))
-    await f.host.writeAuthoringDrafts(saved.documentId, { advanced: [{ kind: 'json', documentId: saved.documentId, epoch: saved.epoch, projectId: project.id, key: 'network', payload: '{raw-window' }], properties: [] })
+    const f = await fixture()
+    const created = await f.host.internalAPI.create({ kind: 'text', source: 'A', resources: { assets: {}, components: {} } }, 'A.txt')
+    const saved = await f.host.saveToPath(created.documentId, path.join(f.root, 'A.txt'))
+    await f.host.writeAuthoringDrafts(saved.documentId, { advanced: [{ kind: 'source', documentId: saved.documentId, epoch: saved.epoch, projectId: saved.documentId, key: 'network', payload: '{raw-window' }], properties: [] })
     const journal = (f.host as any).journal, save = journal.savePrepared.bind(journal)
     const lookup = vi.spyOn(f.host, 'lookupSave').mockResolvedValueOnce(null)
     const interrupted = vi.spyOn(journal, 'savePrepared').mockImplementation(async input => { await save(input); throw new Error('cut before ACK') })
-    await expect(f.host.saveToPath(saved.documentId, path.join(f.root, 'B.glx'))).rejects.toThrow('cut before ACK')
+    await expect(f.host.saveToPath(saved.documentId, path.join(f.root, 'B.txt'))).rejects.toThrow('cut before ACK')
     expect(interrupted).toHaveBeenCalledOnce(); expect(lookup).toHaveBeenCalledOnce()
     const cold = new DocumentHostService(f.journal); await cold.internalAPI.recoverable()
-    const reopened = await cold.open(path.join(f.root, 'B.glx'))
+    const reopened = await cold.open(path.join(f.root, 'B.txt'))
     expect((await cold.readAuthoringDrafts(reopened.documentId))?.advanced[0]?.payload).toBe('{raw-window')
   })
 
@@ -154,13 +154,19 @@ describe('Audit existing file owners', () => {
     await expect(f.host.saveToPath(opened.documentId)).rejects.toThrow('cut ACK')
     expect(interrupted).toHaveBeenCalledOnce(); expect(lookup).toHaveBeenCalledOnce()
     const cold = new DocumentHostService(f.journal), read = fs.readFile.bind(fs)
-    let reads = 0
+    let changedDuringRead = false
     vi.spyOn(fs, 'readFile').mockImplementation(async (...args: any[]) => {
       const bytes = await (read as any)(...args)
-      if (String(args[0]) === filename && ++reads === 2) await fs.writeFile(filename, 'external after read')
+      // Versions are streamed. Change the file just after the saved model is
+      // read, independently of how many reads the surrounding checks perform.
+      if (String(args[0]) === filename && !changedDuringRead && bytes.toString() === 'captured') {
+        changedDuringRead = true
+        await fs.writeFile(filename, 'external after read')
+      }
       return bytes
     })
     const items = await cold.internalAPI.recoverable()
+    expect(changedDuringRead).toBe(true)
     expect(items.find(item => item.documentId === opened.documentId)).toMatchObject({ dirty: true, model: { source: 'captured' } })
     expect((await (cold as any).journal.inspect(opened.documentId)).savedModel).toMatchObject({ source: 'base' })
     expect(await read(filename, 'utf8')).toBe('external after read')

@@ -1,33 +1,26 @@
 import { z } from 'zod'
-import type { LayerItem } from '../courseProjectTypes'
-import type { AssetMeta } from '../contracts/media-v1/types'
-import type { InteractionRule } from '../contracts/interaction-v1/types'
-import type { SoundDefinition } from '../contracts/media-v1/types'
 import type { DocumentModel } from './document'
+import { SLIDE_CANVAS_MAX, SLIDE_CANVAS_MIN, SLIDE_CANVAS_PRESETS, type SlideCanvasSize } from '../slideCanvas'
+
+/** Physical units cancel out. Desktop inspections use points, the isolated parser uses EMU. */
+export function fitPptxCanvas(width: number, height: number): SlideCanvasSize {
+  if (!(width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height))) throw new Error('页面宽高必须大于零')
+  const ratio = width / height
+  const preset = SLIDE_CANVAS_PRESETS.find(candidate => Math.abs(candidate.width / candidate.height - ratio) < 0.01)
+  if (preset) return { width: preset.width, height: preset.height }
+  const fit = (value: number) => Math.max(SLIDE_CANVAS_MIN, Math.min(SLIDE_CANVAS_MAX, Math.round(value)))
+  return ratio >= 1 ? { width: 1280, height: fit(1280 / ratio) } : { width: fit(1280 * ratio), height: 1280 }
+}
 
 export interface PptxImportIssue { page?: number; type: string; message: string }
-/** Temporary page-space geometry. The GLX writer turns this into ordinary editable group frames. */
-export interface PptxGroupDraft {
-  id: string; name: string; visible: boolean
-  x: number; y: number; width: number; height: number; rotation: number; flipX: boolean; flipY: boolean
-}
-export interface PptxRunLink { start: number; end: number; href: string; title?: string }
-export interface PptxSlideDraft { title: string; backgroundAssetId?: string; interactions?: InteractionRule[]; backgroundColor: string; items: LayerItem[]; sourcePage?: number; sharedKeys?: string[] }
-export interface PptxImportDraft {
-  groupPaths?: Record<string, PptxGroupDraft[]>
-  textLinks?: Record<string, PptxRunLink[]>
-  slides: PptxSlideDraft[]; sounds?: Record<string, SoundDefinition>; assets: Array<{ readonly meta: AssetMeta; readonly bytes: Uint8Array }>; notes: string[]; issues: PptxImportIssue[]; shared?: { key: string; items: LayerItem[] }[] }
-export interface PreparedPptxCourse { model: Extract<DocumentModel, { kind: 'course-v10' }>; suggestedName: string; issues: readonly PptxImportIssue[] }
+export interface PreparedPptxCourse { model: Extract<DocumentModel, { kind: 'text' }>; suggestedName: string; issues: readonly PptxImportIssue[] }
 
 const common = { requestId: z.uuid(), bytes: z.custom<Uint8Array>(value => value instanceof Uint8Array), filename: z.string().min(1) }
-export const pptxImportBuildSchema = z.discriminatedUnion('mode', [
-  z.object({ ...common, mode: z.literal('course') }).strict(),
-  z.object({ ...common, mode: z.literal('draft'), canvas: z.object({ width: z.number().finite().positive(), height: z.number().finite().positive() }).strict() }).strict(),
-])
+export const pptxImportBuildSchema = z.object({ ...common, mode: z.literal('course') }).strict()
 export type PptxImportBuildInput = z.infer<typeof pptxImportBuildSchema>
 export const pptxImportCancelSchema = z.object({ requestId: z.uuid() }).strict()
-export type PptxImportBuildResult = { mode: 'course'; course: PreparedPptxCourse } | { mode: 'draft'; draft: PptxImportDraft }
+export type PptxImportBuildResult = { mode: 'course'; course: PreparedPptxCourse }
 export type PptxImportConversionInput = PptxImportBuildInput
 export type PptxImportConversionReply =
-  | ({ requestId: string; status: 'converted' } & PptxImportBuildResult)
+  | { requestId: string; status: 'converted'; mode: 'course'; canvas: SlideCanvasSize; issues?: PptxImportIssue[] }
   | { requestId: string; status: 'failed'; reason: string }

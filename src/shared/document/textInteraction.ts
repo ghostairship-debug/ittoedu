@@ -1,4 +1,3 @@
-import { componentContainers } from '../contracts/component-platform/project'
 import { documentTextContentSchema, documentTextLength, normalizeDocumentText, sliceDocumentText, type DocumentContent, documentTextSlots, walkDocument, type FlowInline, type FlowTextContent } from './content'
 import { planTextRunRemap, type TextRunEdit } from '../textRuns'
 
@@ -121,21 +120,6 @@ export function documentReplacementEdits(before: FlowTextContent, next: FlowText
 }
 
 
-/** Concrete author bodies: base plus authored presentation data overrides. */
-export function documentComponentDataVersions(project: import('../contracts/component-platform').CourseProjectV10, instanceId: string,
-  replacement?: { surfaceId: string | null; stateId?: string | null; data: import('../contracts/component-platform').JsonValue }): import('../contracts/component-platform').JsonValue[] {
-  const instance = project.instances[instanceId]
-  if (!instance) return []
-  const versions = [replacement && !replacement.stateId ? replacement.data : instance.data]
-  for (const surface of componentContainers(project)) for (const state of surface.presentation?.states ?? []) {
-    const data = replacement?.stateId === state.id && replacement.surfaceId === surface.id ? replacement.data : state.overrides[instanceId]?.data
-    if (data !== undefined) versions.push(data)
-  }
-  return versions
-}
-export function documentInlineChildIds(project: import('../contracts/component-platform').CourseProjectV10, instanceId: string): string[] {
-  return [...new Set(documentComponentDataVersions(project, instanceId).flatMap(data => allDocumentTextSlots(data).flatMap(slot => inlineComponentIds(slot.content))))]
-}
 /** A stable authored range follows its real professional slot when an effective list/table is reordered. */
 export function documentRangeAt(data: unknown, dataPath: readonly string[], rangeId: string): { path: string[]; content: FlowTextContent } | undefined {
   const content = documentTextAt(data, dataPath)

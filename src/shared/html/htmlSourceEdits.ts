@@ -4,7 +4,7 @@ import type { HtmlSourceEditCommand } from './sourceEditCommands'
 import { patchCompositionInlineStyle } from '../composition/inlineStyle'
 import { createHtmlSourceLocator, escapeHtmlAttribute, escapeHtmlText } from './htmlSourceLocator'
 import { patchHtmlAuthoringRecords, readHtmlAuthoringRecords, type HtmlAuthoringRecords } from './htmlAuthoringRecords'
-import type { ComponentAuthorGeometry } from '../contracts/component-platform/runtime'
+import type { ComponentAuthorGeometry } from './preview/contracts'
 import { equalComponentValue } from '../componentValue'
 import { elementAttributeNames, elementTextNode, selectedHtmlElement } from './htmlElementProperties'
 

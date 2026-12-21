@@ -1,4 +1,4 @@
-import { componentRootInstance, componentSurface, type ComponentContainerReadModel } from '../contracts/component-platform/project'
+import type { ProjectData } from '../../core/v2/guolingProject'
 import { z } from 'zod'
 import type { DocumentModel, DocumentSnapshot } from './document'
 import type { ObservationResult } from './toolPorts'
@@ -35,11 +35,57 @@ export const isViewObservationTool = (name: string): boolean =>
   name === 'view.observe' || name === 'view.click' || name === 'view.input' || name === 'view.check'
 
 export type ViewObservationIdentity = ObservationResult['identity']
-export type ViewObservationSnapshot = DocumentSnapshot & { model: Extract<DocumentModel, { kind: 'course-v10' }> }
+export type ViewObservationSnapshot = DocumentSnapshot & { model: Extract<DocumentModel, { kind: 'text' }> }
 
-/** Undefined selects the author's playback start; null explicitly selects the base. */
-export function observationEntryState(project: ComponentContainerReadModel, locationId: string, stateId?: string | null): string | null {
-  return stateId === undefined ? componentSurface(project, locationId)?.presentation?.initialStateId ?? null : stateId
+/** Only the relational view and single-use frame URLs travel to the preview window. */
+export interface GlxObservationInput {
+  manifest: ProjectData['manifest']
+  deck: ProjectData['deck']
+  canvas: ProjectData['canvas']
+  frames: { pageId: string; blockId?: string; url: string }[]
+  locationId: string
+  stateId?: string | null
+  viewport?: { width: number; height: number }
+  responsive?: boolean
+}
+
+export function observationProjectId(snapshot: DocumentSnapshot): string | undefined {
+  if (snapshot.model.kind !== 'text' || !snapshot.model.resources.glx) return
+  try {
+    const manifest = JSON.parse(snapshot.model.source)
+    if (manifest?.schemaVersion === 2 && typeof manifest.projectId === 'string') return manifest.projectId
+  } catch { /* An invalid manifest cannot identify a document. */ }
+}
+
+/** Resolve the current page or a unique page containing the requested original.
+ * This is a light identity check. Never decode source files, media or Office bytes. */
+export function glxObservationTarget(snapshot: DocumentSnapshot, options: {
+  pageId?: string; path?: string; stateId?: string | null
+} = {}) {
+  const { documentId, epoch, revision, model } = snapshot
+  const projectId = observationProjectId(snapshot)
+  if (!projectId || model.kind !== 'text') return
+  try {
+    const decode = (key: string) => JSON.parse(new TextDecoder().decode(model.resources.assets['.guoling/' + key + '.json']))
+    const { pages }: ProjectData['deck'] = decode('deck')
+    const { states, blocks }: ProjectData['canvas'] = decode('canvas')
+    const { path, pageId } = options
+    let page = pages.find(item => item.id === pageId)
+    if (path !== undefined) {
+      const matches = pages.filter(item => item.path === path || blocks.some(b => b.pageId === item.id && b.path === path))
+      page = matches.find(item => item.id === pageId) ?? (matches.length === 1 ? matches[0] : undefined)
+    } else if (!pageId) {
+      const entry = JSON.parse(model.source).entry
+      page = pages.find(item => item.path === entry) ?? pages[0]
+    }
+    if (!page) return
+    const locationId = page.id
+    // undefined means use the initial state. An explicit null requests all blocks.
+    const stateId = options.stateId === undefined
+      ? states.find(s => s.pageId === locationId && s.initial)?.id ?? null : options.stateId
+    if (stateId !== null && !states.some(s => s.pageId === locationId && s.id === stateId)) return
+    return { documentId, epoch, revision, projectId, locationId, stateId }
+  } catch { return }
 }
 
 /** Host-only provenance for an isolated checker's immutable runtime. It is not a tool input or author grant. */
@@ -58,6 +104,8 @@ export interface ViewObservationCapture {
   png: Uint8Array
   width: number
   height: number
+  /** CSS pixel size. The PNG may be larger on displays with scaling. */
+  viewport?: { width: number; height: number }
   structure: readonly string[]
   diagnostics: readonly string[]
   runtimeDiagnostics?: import('../componentRuntimeObservation').ComponentRuntimeObservation[]
@@ -75,12 +123,8 @@ export function sameObservationIdentity(a: ViewObservationIdentity, b: ViewObser
 }
 
 export function observationSnapshotMatches(snapshot: DocumentSnapshot, identity: ViewObservationIdentity,
-  projectId: string): snapshot is ViewObservationSnapshot {
+  projectId: string | undefined): snapshot is ViewObservationSnapshot {
   if (snapshot.documentId !== identity.documentId || snapshot.epoch !== identity.epoch
-    || snapshot.revision !== identity.revision || snapshot.model.kind !== 'course-v10'
-    || snapshot.model.project.id !== projectId) return false
-  const project = snapshot.model.project, surface = componentSurface(project, identity.locationId)
-  if (surface) return !identity.stateId || Boolean(surface.presentation?.states.some(state => state.id === identity.stateId))
-  // Programs occupy a formal root, but do not own container presentation states.
-  return !identity.stateId && Boolean(componentRootInstance(project, identity.locationId))
+    || snapshot.revision !== identity.revision || !projectId || !identity.locationId) return false
+  return glxObservationTarget(snapshot, { pageId: identity.locationId, stateId: identity.stateId })?.projectId === projectId
 }

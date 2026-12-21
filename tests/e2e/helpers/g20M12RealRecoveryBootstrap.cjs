@@ -1,5 +1,5 @@
-// Test-only Main entry. A single exact model POST fails before native fetch.
-// The fault cannot contact a provider and is never rearmed automatically.
+// Test-only Main entry. Simulate a disconnect on every generation attempt of
+// the first run, using the retry budget from this exact desktop build.
 const path = require('node:path')
 const fs = require('node:fs')
 const { app } = require('electron')
@@ -7,7 +7,8 @@ const root = path.resolve(__dirname, '../../..')
 const route = process.env.G20_M12_RECOVERY_ROUTE
 const mark = stage => { if (process.env.G20_M12_PREFLIGHT_STAGE_FILE) fs.writeFileSync(process.env.G20_M12_PREFLIGHT_STAGE_FILE, stage) }
 mark('bootstrap-loaded')
-const fault = require('./g20M12RealRecoveryFault.cjs').createRecoveryFault(route, globalThis.fetch.bind(globalThis))
+const { MAX_GENERATION_ATTEMPTS } = require(path.join(root, 'dist-electron/main/workbench/execution/modelGenerationRetry.js'))
+const fault = require('./g20M12RealRecoveryFault.cjs').createRecoveryFault(route, globalThis.fetch.bind(globalThis), MAX_GENERATION_ATTEMPTS)
 globalThis.__G20_M12_RECOVERY_FAULT__ = fault
 globalThis.fetch = fault.fetch.bind(fault)
 app.getAppPath = () => root

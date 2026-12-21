@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "source": {
+      "type": "string",
+      "const": "project"
+    },
+    "project": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "path": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "expectedVersion": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "create",
+        "replace"
+      ]
+    },
+    "content": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "path",
+    "mode",
+    "content"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

@@ -43,12 +43,15 @@ it.each(['X', '课堂练习'])('keeps a deletion when a line break is added afte
   expect(drafts.prepare(changed, [], true).source).toBe('<p><br></p>')
 })
 
-it('tracks the static field across script insertion and a second edit during a mixed save', () => {
+it('tracks the static field across a script edit and a second edit during a mixed save', () => {
+  const mixed = source.replace('<body>', '<body><p id="item"></p><script>document.getElementById("item").textContent="动态"</script>')
   const drafts = new HtmlTextDrafts()
-  drafts.restore([staticDraft('第一稿 & 练习'), { source: '', original: '动态', value: '更新动态', from: 0, to: 0,
+  drafts.restore([staticDraft('第一稿 & 练习', mixed), { source: mixed, original: '动态', value: '更新动态', from: 0, to: 0,
     authoring: { authorKey: 'item', record: { kind: 'text', overrides: {},
-      binding: { kind: 'dom', path: [{ tag: 'p', index: 1 }], textIndex: 0, baseline: '动态' } } } }])
-  const first = drafts.prepare(source)
+      binding: { kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0, attributes: { id: 'item' } }], textIndex: 0, baseline: '动态' } } } }])
+  const first = drafts.prepare(mixed)
+  expect(first.ready).toBe(true)
+  expect(first.source).toContain('textContent="更新动态"')
   drafts.changeRetained(drafts.read()[0]!.id, '第二稿')
   const optimistic = drafts.prepare(first.source)
   expect(optimistic.source.includes('<p>第二稿</p>')).toBe(true)
@@ -56,8 +59,8 @@ it('tracks the static field across script insertion and a second edit during a m
   const retained = drafts.read()[0]!
   expect(first.source.slice(retained.from, retained.to)).toBe('第一稿 &amp; 练习')
   const next = extractHtmlAuthoringRecords(drafts.prepare(first.source).source)
-  expect(next.source).toBe(source.replace('课堂练习', '第二稿'))
-  expect(next.authoringRecords.item?.overrides.text).toBe('更新动态')
+  expect(next.source).toBe(mixed.replace('课堂练习', '第二稿').replace('动态', '更新动态'))
+  expect(next.authoringRecords).toEqual({})
 })
 
 it('keeps alternatives from different revisions separate after they map to the same HTML field', () => {

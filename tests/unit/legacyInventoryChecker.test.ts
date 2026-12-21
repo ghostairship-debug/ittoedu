@@ -401,16 +401,25 @@ describe('legacy inventory v3 scanner', () => {
       .toThrowError(expect.objectContaining({ category: 'legacy-module-present' }))
   })
 
-  it('requires current product identity for ready and zero but not ratchet', async () => {
+  it('scans the live tree despite unrelated edits, while explicit identity and release reports require the pinned candidate', async () => {
     const root = await createTempRoot()
     await writeTree(root, {}, (digest) => inventory({ digest }))
     await mkdir(path.join(root, 'src'), { recursive: true })
     await writeFile(path.join(root, 'src', 'changed.ts'), 'export const changed = true\n')
-    expect(checkLegacyConsumers({ projectRoot: root, mode: 'ratchet' }).candidate.matchesInventory).toBe(false)
-    for (const mode of ['ready', 'zero'] as const) {
-      expect(() => checkLegacyConsumers({ projectRoot: root, mode }))
+    const currentDigest = computeProductTreeDigest(root)
+    for (const mode of ['ratchet', 'ready', 'zero'] as const) {
+      expect(checkLegacyConsumers({ projectRoot: root, mode }).candidate)
+        .toMatchObject({ matchesInventory: false, currentProductTreeDigest: currentDigest })
+      expect(() => checkLegacyConsumers({ projectRoot: root, mode, enforceDigest: true }))
         .toThrowError(expect.objectContaining({ category: 'stale-inventory' }))
     }
+    const reportPath = path.join(root, 'artifacts', 'release-evidence', 'v1.1', currentDigest, 'legacy-zero.json')
+    expect(() => checkLegacyConsumers({ projectRoot: root, mode: 'zero', reportPath }))
+      .toThrowError(expect.objectContaining({ category: 'stale-inventory' }))
+    await expect(readFile(reportPath)).rejects.toMatchObject({ code: 'ENOENT' })
+    await writeFile(path.join(root, 'src', 'changed.ts'), 'import { SceneNode } from "./other"\n')
+    expect(() => checkLegacyConsumers({ projectRoot: root, mode: 'zero' }))
+      .toThrowError(expect.objectContaining({ category: 'new-consumer' }))
   })
 
   it('detects schema 8 in h5lesson, accepts V9, and fails closed on a bad archive', async () => {

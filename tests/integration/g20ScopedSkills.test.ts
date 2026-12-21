@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { afterEach, expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -7,19 +7,18 @@ import path from 'node:path'
 import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkillService'
 import { ScopedSkillService } from '../../src/main/workbench/skills/ScopedSkillService'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 const directories: string[] = []
 afterEach(async () => { for (const dir of directories.splice(0)) await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }) })
 
-it('keeps the course route and planning references light until production is read, preserving the original read-only authority', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-course-method-')); directories.push(root)
+it('loads project.edit from the selected production reference only under a real GLX write grant', async ({ onTestFinished }) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-course-method-'))
+  onTestFinished(() => fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }))
   const host = new DocumentHostService(path.join(root, 'journals'))
-  const project = createBlankCourseProjectV10('四季')
-  const resources = { assets: {}, components: {} }
-  const page = componentProjectFiles(project, resources).find(value => value.kind === 'page')!
-  const session = await host.registry.create({ kind: 'course-v10', project, resources }, '四季.h5lesson')
-  const initialRevision = session.read().revision
+  onTestFinished(() => closeTestDocuments(host))
+  const session = await host.createGlx(createGlxModel({ title: '四季' }))
+  const project = modelToProjectData(session.model), page = project.deck.pages[0]
   const references = ['creation-plan.md', 'presentation-script.md', 'production.md']
     .map(name => `skills/orchestrate-courseware/references/${name}`)
   const skills = new BundledSkillService({ manifest: { skills: [
@@ -31,49 +30,55 @@ it('keeps the course route and planning references light until production is rea
   host.tools.configureHostServices({ skills, observations: {
     observe: async input => {
       observations++
-      expect(input.locationId).toBe(componentSurfaces(project)[0].id)
+      expect(input).toMatchObject({ documentId: session.documentId, epoch: session.epoch, revision: session.revision,
+        projectId: project.manifest.projectId, locationId: page.id })
       return { source: 'isolated-published', identity: { documentId: input.documentId, epoch: input.epoch,
         revision: input.revision, locationId: input.locationId }, coverage: { width: 1, height: 1 },
         structure: [], diagnostics: [], image: { resourceId: 'page-picture', mimeType: 'image/png', width: 1, height: 1, byteLength: 1 } }
     },
     readResource: async () => ({ mimeType: 'image/png', bytes: new Uint8Array([1]) }),
-  }, projectFiles: {
-    openProject: async ({ fileAccess }) => ({ documentId: session.documentId, writable: fileAccess?.permission !== 'read-only' }) } })
+  } })
   for (const permission of ['workspace', 'read-only'] as const) {
     const runId = `method-${permission}`
-    await host.tools.beginRun({ runId, actor: 'agent', documents: [], fileAccess: { permission, workspaceRoot: root } })
-    const initialNames = (await host.tools.describeRun(runId)).map(tool => tool.name)
-    expect(initialNames).not.toContain('project.list')
-    expect(initialNames).not.toContain('project.read')
-    expect(initialNames).not.toContain('project.apply')
-    expect(await host.tools.execute(runId, 'method', { name: 'skills.read', input: { skill: 'orchestrate-courseware' } }))
-      .toMatchObject({ kind: 'read' })
-    for (const name of ['creation-plan.md', 'presentation-script.md']) {
-      expect(await host.tools.execute(runId, name, { name: 'skills.read', input: {
-        skill: 'orchestrate-courseware', path: `references/${name}` } })).toMatchObject({ kind: 'read' })
-    }
-    expect((await host.tools.describeRun(runId)).map(tool => tool.name)).not.toContain('project.read')
-    expect(host.tools.runCapabilitySelection(runId).capabilityProfile).toBe('general')
+    const writable = permission === 'workspace'
+    await host.tools.beginRun({ runId, actor: 'agent', documents: [
+      { documentId: session.documentId, writable: writable ? [{ kind: 'document' }] : [] },
+    ], fileAccess: { permission, workspaceRoot: root } })
     const grant = structuredClone(host.tools.runFileAccess(runId))
-    expect(await host.tools.execute(runId, 'production', { name: 'skills.read', input: {
-      skill: 'orchestrate-courseware', path: 'references/production.md' } })).toMatchObject({ kind: 'read' })
-    const names = (await host.tools.describeRun(runId)).map(tool => tool.name)
-    expect(names).toEqual(expect.arrayContaining(['project.list', 'project.read']))
-    expect(names).not.toContain('html.import')
+    const select = async (reference?: string) => {
+      const skill = 'orchestrate-courseware'
+      const selector = reference ? skill + '#references/' + reference : skill
+      host.tools.setInitialToolProfile(runId, 'general', { capabilityProfile: 'general', skills: [selector] })
+      const result = await host.tools.prepareTaskSkills(runId)
+      expect(result).toMatchObject([{ skill, result: { kind: 'read', data: {
+        path: reference ? 'references/' + reference : 'SKILL.md',
+        content: reference ? expect.stringContaining(reference) : '创作阶段路由',
+      } } }])
+      return (await host.tools.describeRun(runId)).map(tool => tool.name)
+    }
+    for (const reference of [undefined, 'creation-plan.md', 'presentation-script.md']) {
+      expect(await select(reference)).not.toContain('project.edit')
+      expect(host.tools.runCapabilitySelection(runId).capabilityProfile).toBe('general')
+    }
+    const names = await select('production.md')
+    expect(names.includes('project.edit')).toBe(writable)
+    for (const name of ['project.list', 'project.read', 'project.apply', 'html.import']) expect(names).not.toContain(name)
     expect(names.some(name => name.startsWith('build.'))).toBe(false)
-    expect(names.includes('project.apply')).toBe(permission !== 'read-only')
     expect(host.tools.runFileAccess(runId)).toEqual(grant)
-    expect(await host.tools.execute(runId, 'list', { name: 'project.list', input: { project: '四季.h5lesson' } }))
+    expect(await host.tools.executeOrdinary(runId, 'list', { name: 'file.list', input: { source: 'project' } }))
       .toMatchObject({ kind: 'read', data: { files: expect.arrayContaining([expect.objectContaining({ path: page.path })]) } })
-    expect(await host.tools.execute(runId, 'observe', { name: 'view.observe', input: { path: page.path } }))
-      .toMatchObject({ kind: 'read', data: { source: 'isolated-published' } })
-    expect(await host.tools.execute(runId, 'missing-page', { name: 'view.observe', input: { path: 'slides/99-不存在.json' } }))
+    expect(await host.tools.executeOrdinary(runId, 'observe', { name: 'view.observe', input: { path: page.path } }))
+      .toMatchObject({ kind: 'read', data: { source: 'isolated-published', identity: { locationId: page.id } } })
+    expect(await host.tools.executeOrdinary(runId, 'missing-page', { name: 'view.observe', input: { project: session.documentId, path: '不存在.html' } }))
       .toMatchObject({ kind: 'error', code: 'target-not-found' })
-    if (permission === 'read-only') expect(await host.tools.execute(runId, 'write', { name: 'project.apply', input: { path: page.path, content: '{}' } }))
-      .toMatchObject({ kind: 'error' })
+    if (!writable) expect(await host.tools.execute(runId, 'write', { name: 'project.edit', input: {
+      operationId: 'no-write', expectedRevision: session.revision, operations: [{ op: 'page.update', pageId: page.id, patch: { title: '越权' } }],
+    } })).toMatchObject({ kind: 'error', code: 'service-unavailable' })
     await host.tools.stop(runId)
   }
-  expect(session.read().revision).toBe(initialRevision)
+  const after = await host.internalAPI.read(session.documentId)
+  expect(after.revision).toBe(session.revision)
+  expect(after.model).toEqual(session.model)
   expect(observations).toBe(2)
 })
 async function fixture() {
@@ -131,8 +136,8 @@ it('previews the same scoped metadata without a fake run or file execution autho
 
 it('M27 discovers only metadata without overriding bundled names and reads root resources through the actual Gateway', async () => {
   const h = await fixture()
-  expect((await h.host.tools.describeRun('skills-run')).map(tool => tool.name)).toEqual(expect.arrayContaining(['skills.list', 'skills.read']))
-  const index = await h.host.tools.execute('skills-run', 'catalog', { name: 'skills.list', input: {} })
+  expect(h.host.tools.ordinaryTools().map(tool => tool.name)).toEqual(expect.arrayContaining(['file.list', 'file.read']))
+  const index = await h.host.tools.executeOrdinary('skills-run', 'catalog', { name: 'file.list', input: { source: 'skill' } })
   expect(index).toMatchObject({ kind: 'read', data: { warnings: [], entries: [
     { name: 'prepare-table', description: 'Built-in' }, { name: 'workspace/prepare-table', description: '整理表格 并核对来源' },
   ] } })
@@ -142,11 +147,13 @@ it('M27 discovers only metadata without overriding bundled names and reads root 
   expect(first).toMatchObject({ status: 'read', content: 'A😀', nextOffset: 2, truncated: true })
   if (first.status !== 'read') throw new Error('read failed')
   expect(await h.service.read({ ...input, offset: 2, version: first.version }, 'skills-run')).toMatchObject({ content: 'e\u0301B', truncated: false })
-  expect(await h.host.tools.execute('skills-run', 'script-read', { name: 'skills.read', input: { skill: input.skill, path: 'scripts/run.py' } }))
+  expect(await h.host.tools.executeOrdinary('skills-run', 'script-read', { name: 'file.read',
+    input: { source: 'skill', sourceId: input.skill, path: 'scripts/run.py' } }))
     .toMatchObject({ kind: 'read', data: { content: 'raise RuntimeError("READ_ONLY_NOT_EXECUTED")\n' } })
   expect(await h.host.internalAPI.list()).toEqual([])
   await h.host.tools.stop('skills-run')
-  expect(await h.host.tools.execute('skills-run', 'after-stop', { name: 'skills.list', input: {} })).toMatchObject({ code: 'run-stopped' })
+  expect(await h.host.tools.executeOrdinary('skills-run', 'after-stop', { name: 'file.list', input: { source: 'skill' } }))
+    .toMatchObject({ code: 'run-stopped' })
 })
 
 

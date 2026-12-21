@@ -1,6 +1,6 @@
-import type { ComponentAuthorRecord } from '../contracts/component-platform/runtime'
-import { componentRuntimeSourceIdentity } from '../componentRegistryIdentity'
-import { scanHtmlSource } from './htmlSourceScanner'
+import type { ComponentAuthorRecord } from './preview/contracts'
+import { resourceContentSha256 } from '../resourceContent'
+import { decodeHtmlEntities, indexHtmlElements, scanHtmlSource } from './htmlSourceScanner'
 import { isFunction, property, scripts, syntax, type Syntax } from './programRouteSyntax'
 import { constantHtmlRender } from './programTextBindings'
 import { matchesLiteralText } from './htmlSourceLocator'
@@ -33,7 +33,7 @@ function* leaves(source: string, observed: boolean) {
   for (const [index, script] of inputs.entries()) {
     if (script.attribute || !script.code.includes('</')) continue
     const ast = syntax([script])
-    const fields: { literal: (typeof ast.nodes)[number]; tag: string; start: number; end: number; markup: string }[] = []
+    const fields: { literal: (typeof ast.nodes)[number]; tag: string; start: number; end: number; markup: string; marker: number }[] = []
     for (const part of ast.nodes) {
       const quote = part.type === 'Literal' && typeof part.value === 'string'
       if (!quote && part.type !== 'TemplateElement') continue
@@ -43,13 +43,19 @@ function* leaves(source: string, observed: boolean) {
       const value = source.slice(offset, script.offset + part.end - (quote ? 1 : 0))
       if (!value.includes('</') || value !== (quote ? part.value : part.type === 'TemplateElement' && part.value.cooked)) continue
       const { tokens } = scanHtmlSource(value)
-      for (const [i, tag] of tokens.entries()) {
-        const text = tokens[i + 1], close = tokens[i + 2]
-        if (tag.kind !== 'start-tag' || text?.kind !== 'text' || !value.slice(text.span.start, text.span.end).trim()
-          || text.rawKind || tag.selfClosing) continue
-        if (close?.kind !== 'end-tag' || close.name !== tag.name) continue
+      // A text run can precede a line break or an inline child. Keep the
+      // complete parent as evidence and the run's own end as the marker site.
+      const { elements } = indexHtmlElements(value, tokens)
+      let next = 0, owner: number | null = null
+      for (const text of tokens) {
+        if (text.kind === 'start-tag') { owner = next++; continue }
+        if (text.kind !== 'text' || text.rawKind || !value.slice(text.span.start, text.span.end).trim()) continue
+        while (owner !== null && elements[owner]!.content.end <= text.span.start) owner = elements[owner]!.parent
+        const tag = owner === null ? undefined : elements[owner]
+        if (!tag?.endTag || text.span.end > tag.content.end) continue
         const start = offset + text.span.start, end = offset + text.span.end
-        fields.push({ literal, tag: tag.name!, start, end, markup: value.slice(tag.span.start, close.span.end) })
+        fields.push({ literal, tag: tag.name, start, end, markup: value.slice(tag.full.start, tag.full.end),
+          marker: text.span.end - tag.full.start })
       }
     }
     if (!fields.length) continue
@@ -62,7 +68,7 @@ function* leaves(source: string, observed: boolean) {
       return part
     })
     parts.push(source.slice(offset, script.offset + script.code.length))
-    const version = componentRuntimeSourceIdentity(JSON.stringify(parts))
+    const version = resourceContentSha256(new TextEncoder().encode(JSON.stringify(parts)))
     const calls = ast.nodes.flatMap((write, site) => {
       const rhs = htmlSink(ast, write)
       if (rhs?.type !== 'CallExpression' || rhs.arguments.length || rhs.optional || rhs.callee.type !== 'Identifier'
@@ -90,19 +96,20 @@ type Change = { from: number; to: number; inserted: number }
 
 // Record the result of the actual call, once. Only decorate the string consumed
 // by innerHTML. The producer's return value in any other context stays intact.
-function renderOrigin(make: () => string, sources: [string, [string, string][]][]) {
+type RenderFields = [markup: string, key: string, marker: number][]
+function renderOrigin(make: () => string, sources: [string, RenderFields][]) {
   const value = make()
   if (typeof value !== 'string') return value
   const code = Function.prototype.toString.call(make)
   const fields = sources.find(([source]) => source === code)?.[1]
   if (!fields) return value
+  const marks = fields.flatMap(([field, key, marker]) => {
+    const i = value.indexOf(field)
+    return i < 0 || i !== value.lastIndexOf(field) ? [] : [{ at: i + marker, key }]
+  })
   let marked = value
-  for (const [field, key] of fields) {
-    const i = marked.indexOf(field)
-    if (i < 0 || i !== marked.lastIndexOf(field)) continue
-    const end = i + field.lastIndexOf('</')
-    marked = marked.slice(0, end) + '<!--cw-text:' + key + '-->' + marked.slice(end)
-  }
+  for (const { at, key } of marks.sort((a, b) => b.at - a.at))
+    marked = marked.slice(0, at) + '<!--cw-text:' + key + '-->' + marked.slice(at)
   return marked
 }
 
@@ -121,16 +128,16 @@ export function markTextOrigins(source: string, records?: Record<string, Compone
   const selected = records && new Set(Object.values(records).map(r => r.binding.textOrigin).filter(Boolean))
   if (selected && !selected.size) return source
   const inserts: { at: number; text: string }[] = []
-  const producers = new Map<number, { end: number; list: Map<string, [string, string][]> }>()
-  for (const { key, end, markup, call, code } of leaves(source, true)) {
+  const producers = new Map<number, { end: number; list: Map<string, RenderFields> }>()
+  for (const { key, end, markup, marker, call, code } of leaves(source, true)) {
     if (selected && !selected.has(key)) continue
     if (!call) {
       inserts.push({ at: end, text: '<!--cw-text:' + key + '-->' })
       continue
     }
-    const target = producers.get(call.start) ?? { end: call.end, list: new Map<string, [string, string][]>() }
+    const target = producers.get(call.start) ?? { end: call.end, list: new Map<string, RenderFields>() }
     const fields = target.list.get(code) ?? []
-    fields.push([markup, key])
+    fields.push([markup, key, marker])
     target.list.set(code, fields)
     producers.set(call.start, target)
   }
@@ -149,10 +156,10 @@ export function markTextOrigins(source: string, records?: Record<string, Compone
 /** Return a source field, never a candidate with an optional destination. */
 export function boundTextOrigin(source: string, record: ComponentAuthorRecord, text: string) {
   const origin = record.binding.textOrigin
-  const fields = [...leaves(source, !!origin)].filter(leaf => origin ? leaf.key === origin : source.slice(leaf.start, leaf.end) === text)
+  const fields = [...leaves(source, !!origin)].filter(leaf => origin ? leaf.key === origin : decodeHtmlEntities(source.slice(leaf.start, leaf.end)) === text)
   if (fields.length !== 1) return
   const field = fields[0]!
-  if (field.tag !== record.binding.path.at(-1)?.tag || source.slice(field.start, field.end) !== text) return
+  if (field.tag !== record.binding.path.at(-1)?.tag || decodeHtmlEntities(source.slice(field.start, field.end)) !== text) return
   if (!origin) {
     const render = constantHtmlRender(source, field.ast)
     if (!render || render.literal !== field.literal) return

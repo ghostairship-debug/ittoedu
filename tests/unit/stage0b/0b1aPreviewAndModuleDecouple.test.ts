@@ -5,7 +5,6 @@ import path from 'node:path'
 import { parse } from '@babel/parser'
 import { traverseFast } from '@babel/types'
 import { expect, it } from 'vitest'
-import { webModuleCompilationInput as legacyCompilationInput } from '../../../src/components/web/moduleGraph'
 import { publishedWebModuleDocumentPaths, webModuleCompilationInput, webModuleGraphForDocument } from '../../../src/shared/html/modules/moduleGraph'
 import { locateJsxText, rememberJsxMap, type ViteJsxMaps } from '../../../src/shared/html/modules/viteJsxText'
 import { instrumentVuePreview } from '../../../src/shared/html/modules/viteVueText'
@@ -14,15 +13,15 @@ import { createAuthoringFrameGeometry } from '../../../src/shared/html/preview/a
 import { componentAuthorRecordsSchema, htmlPreviewTargetReportSchema } from '../../../src/shared/html/preview/contracts'
 import { htmlPreviewTargetReportSchema as hostTargetSchema } from '../../../src/shared/workbench/htmlPreview'
 
-it('keeps both shared trees free of legacy imports, including types and re-exports', () => {
-  const forbidden = /(?:^|\/)(?:component-platform|core\/(?:course|publish|components)|player)(?:\/|$)/
+it('keeps HTML editing and preview free of legacy imports, including types and re-exports', () => {
+  const forbidden = /(?:^|\/)(?:component-platform|componentPlatform|components|core\/(?:course|publish)|player)(?:\/|$)/
   const violations: string[] = []
-  for (const dir of ['src/shared/html/preview', 'src/shared/html/modules']) {
-    const files = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.ts'))
+  for (const dir of ['src/shared/html', 'src/renderer/documentFiles/html']) {
+    const files = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(file => /\.tsx?$/.test(file))
     expect(files.length).toBeGreaterThan(0)
     for (const file of files) {
       const filename = path.join(dir, file)
-      const tree = parse(readFileSync(filename, 'utf8'), { sourceType: 'module', plugins: ['typescript'] })
+      const tree = parse(readFileSync(filename, 'utf8'), { sourceType: 'module', plugins: filename.endsWith('.tsx') ? ['typescript', 'jsx'] : ['typescript'] })
       traverseFast(tree, node => {
         const ref = 'source' in node ? node.source
           : node.type === 'TSExternalModuleReference' ? node.expression
@@ -42,7 +41,8 @@ it('uses original iframe slots and only loads that document’s import and worke
   expect(publishedWebModuleDocumentPaths(data)).toEqual(['1'])
   const { entries } = webModuleCompilationInput(data)!
   expect(entries).toEqual({ 0: 'root.js', '1:0': 'child.js' })
-  expect(legacyCompilationInput({ ...data, css: 'body { margin: 0 }' })?.entries).toEqual(entries)
+  const withStyle = { ...data, css: 'body { margin: 0 }' }
+  expect(webModuleCompilationInput(withStyle)?.entries).toEqual(entries)
   const empty = { code: '', imports: [] }
   const graph = { entries, modules: {
     'root.js': empty,
@@ -101,19 +101,20 @@ it('matches the host selection contract and applies only the observed text revis
   expect(componentAuthorRecordsSchema.safeParse({ title: { ...record, overrides: { geometry: { width: 0 } } } }).success).toBe(false)
 })
 
-it('re-exports the same runtime bindings from all 18 legacy entry points', () => {
-  const legacy = import.meta.glob([
-    '/src/player/htmlPreview/{htmlPreviewAgent,elementPaintOrigin,htmlPreviewDiagnostics,htmlPreviewGeometry,htmlPreviewPagination,htmlPreviewPlaceholders,patchPlacedImage,probeHtmlElements,vueCallSite}.ts',
-    '/src/components/web/{authoringDom,nestedAuthoringDom,ownedDocumentAuthoring,authoringFrame,workbookCaption,paintHit,moduleGraph}.ts',
-    '/src/main/workbench/htmlPreview/{viteJsxText,viteVueText}.ts',
-  ], { eager: true })
-  const shared = import.meta.glob('/src/shared/html/{preview,modules}/*.ts', { eager: true })
-  expect(Object.keys(legacy)).toHaveLength(18)
-  for (const [file, exports] of Object.entries(legacy)) {
-    const name = path.basename(file)
-    const folder = ['moduleGraph.ts', 'viteJsxText.ts', 'viteVueText.ts'].includes(name) ? 'modules' : 'preview'
-    const original = shared[`/src/shared/html/${folder}/${name}`] as Record<string, unknown>
-    expect(Object.keys(exports as object).sort(), file).toEqual(Object.keys(original).sort())
-    for (const [key, value] of Object.entries(exports as object)) expect(value, file + ' ' + key).toBe(original[key])
+it('loads the preview and module entry points directly from the shared HTML implementation', () => {
+  // Stage 4 removes the forwarding files. Keep the actual capabilities they exposed.
+  const entries = import.meta.glob('/src/shared/html/{preview,modules}/*.ts', { eager: true })
+  const expected = {
+    preview: { htmlPreviewAgent: 'mountHtmlPreviewAgent', elementPaintOrigin: 'elementPaintOrigin',
+      htmlPreviewDiagnostics: 'watchHtmlPreviewDiagnostics', htmlPreviewGeometry: 'mountHtmlPreviewGeometry',
+      htmlPreviewPagination: 'mountPagination', htmlPreviewPlaceholders: 'mountPlaceholders',
+      patchPlacedImage: 'patchPlacedImage', probeHtmlElements: 'probeHtmlElements', vueCallSite: 'vueCallSite',
+      authoringDom: 'createDomAuthoring', nestedAuthoringDom: 'createNestedDomAuthoring', ownedDocumentAuthoring: 'installOwnedDocumentAuthoring',
+      authoringFrame: 'createAuthoringFrameGeometry', workbookCaption: 'captionFormat', paintHit: 'inlinePlot', htmlBlobCapture: 'installHtmlBlobCapture' },
+    modules: { moduleGraph: 'webModuleCompilationInput', viteJsxText: 'locateJsxText', viteVueText: 'instrumentVuePreview' },
+  }
+  for (const [folder, files] of Object.entries(expected)) for (const [file, name] of Object.entries(files)) {
+    const exports = entries['/src/shared/html/' + folder + '/' + file + '.ts'] as Record<string, unknown>
+    expect(exports[name], file + ' ' + name).toBeTypeOf('function')
   }
 })

@@ -49,7 +49,7 @@ async function killAt(directory: string, point: Point): Promise<Barrier> {
 }
 
 async function evidence(point: string, data: Record<string, unknown>): Promise<void> {
-  const directory = path.resolve('output/g20/m11/t04')
+  const directory = path.resolve(process.env.AI_SCRATCH ?? 'output', 'g20/m11/t04')
   await fs.mkdir(directory, { recursive: true })
   await fs.writeFile(path.join(directory, `${point}.json`), JSON.stringify({ point, ...data }, null, 2) + '\n')
 }

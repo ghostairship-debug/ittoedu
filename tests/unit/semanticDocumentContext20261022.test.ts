@@ -1,14 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
-import { TEXT_DEFINITION } from '../../src/components/text/adapters'
-import { createTextComponentData } from '../../src/components/text/data'
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
 import type { DocumentContextSelection, ContextualEditTarget } from '../../src/shared/document/ports'
 import { freezeContextualEditTarget, validateContextualEditTarget } from '../../src/shared/document/contextualEditTarget'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
-import { captureFlowSelection, captureMarkdownSelection } from '../../src/renderer/workbench/SelectionContextController'
-import { setRootContainers, testContainerInstance } from '../helpers/glxWorkFixture'
+import { capturePlainTextSelection, captureMarkdownSelection } from '../../src/renderer/workbench/SelectionContextController'
 
 function markdownSnapshot(): DocumentSnapshot {
   return { documentId: 'md', epoch: 'epoch', revision: 0, model: new MarkdownDriver().load(new TextEncoder().encode('甲乙丙丁')),
@@ -16,19 +11,16 @@ function markdownSnapshot(): DocumentSnapshot {
 }
 
 describe('semantic layout context and materialized file targets remain distinct', () => {
-  it('captures a precise Flow text range without requiring serialized source or source-map offsets', () => {
-    const project = createBlankCourseProjectV10('Flow context')
-    setRootContainers(project, [{ ...componentSurfaces(project)[0], kind: 'flow' }])
-    const flow = testContainerInstance(project, 0)
-    flow.childIds = ['body']
-    project.definitions[TEXT_DEFINITION.id] = TEXT_DEFINITION
-    project.instances.body = { id: 'body', definitionId: TEXT_DEFINITION.id, data: JSON.parse(JSON.stringify(createTextComponentData('甲乙丙丁'))) }
+  it('requires materialized offsets for document text and never treats the GLX manifest as a source selection', () => {
     const base = markdownSnapshot()
-    const snapshot: DocumentSnapshot = { ...base, documentId: 'flow', model: { kind: 'course-v10', project, resources: base.model.resources } }
     const target: DocumentContextSelection = { mode: 'layout', revision: '0', label: '所选两字', selection: { kind: 'text', revision: '0',
       anchor: { blockId: 'body', slot: { kind: 'field', field: 'content' }, offset: 1, affinity: 'after' },
       head: { blockId: 'body', slot: { kind: 'field', field: 'content' }, offset: 3, affinity: 'before' } } }
-    expect(captureFlowSelection(snapshot, flow.id, target).targets).toEqual([{ kind: 'course-instance', surfaceId: flow.id, instanceId: 'body', stateId: null, dataPath: ['content'], from: 1, to: 3 }])
+    const source = '甲乙丙丁', materialized = { ...target, source, ranges: [{ from: 1, to: 3, before: '乙丙' }] }
+    const txt: DocumentSnapshot = { ...base, model: { kind: 'text', source, resources: base.model.resources } }
+    expect(capturePlainTextSelection(txt, materialized).targets).toEqual([{ kind: 'markdown-range', from: 1, to: 3 }])
+    txt.model.resources.glx = { media: {} }
+    expect(() => capturePlainTextSelection(txt, materialized)).toThrow('选区已改变')
     expect(() => captureMarkdownSelection(base, target)).toThrow('选区已改变')
   })
 

@@ -60,16 +60,17 @@ describe('file contextual editing in mounted UI', () => {
   it('manual formatting is one owner history step and survives save and reopen', async () => {
     visibleEditor()
     const factory = vi.spyOn(editorSession, 'createLayoutEditor'), f = fixture(), handle = createRef<LessonDocumentEditorHandle>()
+    const original = f.read().source
     const ui = render(<LessonDocumentEditor ref={handle} documentRef={f.ref} port={f.port} />)
     await screen.findByText('加粗')
     const editor = factory.mock.results.at(-1)!.value as ReturnType<typeof editorSession.createLayoutEditor>
     act(() => editor.view.dispatch(editor.view.state.tr.setSelection(TextSelection.create(editor.view.state.doc, 1, 4))))
     fireEvent.click(screen.getByRole('button', { name: '当前选区斜体' }))
     await act(async () => { expect(await handle.current!.flush()).toBe(true) })
-    expect(f.read().source).toContain('cw:italic=true')
+    expect(f.read().source).toBe(original.replace('第一段', '*第一段*'))
     await act(async () => { await handle.current!.session.undo() })
     await act(async () => { expect(await handle.current!.flush()).toBe(true) })
-    expect(f.read().source).not.toContain('cw:italic=true')
+    expect(f.read().source).toBe(original)
     await act(async () => { await handle.current!.session.redo() })
     await act(async () => { await handle.current!.flush() })
     ui.unmount()

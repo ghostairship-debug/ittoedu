@@ -89,7 +89,7 @@ export function m20VisibleTextEditor(page: Page) { return page.getByLabel('çº¯æ–
 export async function m20OpenFile(page: Page, name: string, kind: 'course' | 'markdown' | 'text') {
   await m20Row(page, name).dblclick()
   await expect(page.locator('.workspace-document-tabs').getByRole('tab', { name: new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) })).toHaveAttribute('aria-selected', 'true')
-  if (kind === 'course') await expect(page.locator('.canvas-stage-stack, .flow-workspace').filter({ visible: true }).first()).toBeVisible()
+  if (kind === 'course') await expect(page.locator('.glx-workspace[data-active="true"] .glx-actions')).toBeVisible()
   if (kind === 'markdown') await expect(page.locator('.ProseMirror').filter({ visible: true }).first()).toBeVisible()
   if (kind === 'text') { await expect(m20VisibleTextEditor(page)).toHaveCount(1); await expect(m20VisibleTextEditor(page)).toBeVisible() }
 }

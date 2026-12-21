@@ -95,7 +95,7 @@ export function privateDiagnostic(entry: DiagnosticInput) {
   if (typeof operation === 'string' && (/^[A-Z][A-Z0-9_]{1,80}_FAILED$/.test(operation)
     || ['attachment-extraction', 'editor-feedback', 'application-start', 'document-input', 'send-prepare'].includes(operation))) safeDetails.operation = operation
   for (const key of ['phase', 'documentKind', 'type'] as const) {
-    if (typeof details[key] === 'string' && ['load', 'extract', 'read', 'drain', 'prepare', 'send', 'startup', 'renderer', 'utility', 'GPU', 'course-v10', 'markdown', 'text', 'html', 'office'].includes(details[key])) safeDetails[key] = details[key]
+    if (typeof details[key] === 'string' && ['load', 'extract', 'read', 'drain', 'prepare', 'send', 'startup', 'renderer', 'utility', 'GPU', 'glx-v2', 'markdown', 'text', 'html', 'office'].includes(details[key])) safeDetails[key] = details[key]
   }
   if (typeof details.buildRevision === 'string' && /^(?:[a-f0-9]{7,40}|unbuilt|unversioned)$/.test(details.buildRevision)) safeDetails.buildRevision = details.buildRevision
   if (typeof details.buildId === 'string' && /^(?:source-unbuilt|\d{4}-\d{2}-\d{2}T[0-9TZ-]+-(?:[a-f0-9]{7,40}|unversioned))$/.test(details.buildId)) safeDetails.buildId = details.buildId

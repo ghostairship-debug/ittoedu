@@ -1,10 +1,10 @@
 // @vitest-environment node
-import { chromium } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { expect, it } from 'vitest'
 import { htmlActionScript, type HtmlPageActionResult, type HtmlPageState } from '../../src/main/workbench/observation/HtmlActionPageScript'
 
 it('reports only the expanded record when adjacent details stretch to the same height', async () => {
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage()
     await page.setContent(`<!doctype html><style>main { display:flex } details { flex:1; overflow:hidden }</style>
@@ -26,7 +26,7 @@ it('reports only the expanded record when adjacent details stretch to the same h
 })
 
 it('reports only readable status text when the final line barely enters a scroll container', async () => {
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage()
     await page.setContent('<style>body {margin:0} main {width:200px;overflow:auto} [role=status] {width:5ch;word-break:break-all;font:20px/28px monospace;padding-bottom:50px}</style><main><div role="status">ABCDEFGHIJ</div></main>')
@@ -50,7 +50,7 @@ it('reports only readable status text when the final line barely enters a scroll
 })
 
 it('observes and acts on viewport-propagated body overflow while retaining ordinary zero-height clipping', async () => {
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } })
     await page.setContent(`<!doctype html><style>
@@ -92,7 +92,7 @@ it('observes and acts on viewport-propagated body overflow while retaining ordin
 })
 
 it('observes and inputs into a textarea under contents overflow without bypassing a real clipping container', async () => {
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage({ viewport: { width: 640, height: 480 } })
     await page.setContent(`<!doctype html><style>
@@ -149,7 +149,7 @@ it('observes and inputs into a textarea under contents overflow without bypassin
 })
 
 it('reports the control under an obscured center without clicking or counting the target’s own children', async () => {
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage()
     await page.setContent(`<style>

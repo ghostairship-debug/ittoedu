@@ -10,6 +10,42 @@ function rejects(action: () => unknown, code: string) {
   expect(caught).toMatchObject({ toolCallId: 'call-1', code })
 }
 
+describe('ordinary file.write selection previews', () => {
+  const write = () => new StreamingEditArguments({ toolCallId: 'call-1', toolName: 'file.write', defaultTarget: 'ignored' })
+
+  it('requires the complete replace mode and an explicit target, in either order', () => {
+    const stream = write(), prefix = '{"target":"t","content":"正文","mode":"replac'
+    expect(stream.snapshot(0, prefix)).toEqual({ complete: false })
+    expect(stream.push(1, 'e"')).toEqual({ target: 't', content: '正文', complete: false })
+    expect(stream.finish(prefix + 'e","expectedVersion":"v1"}')).toEqual({ mode: 'replace', target: 't', content: '正文', expectedVersion: 'v1' })
+    const late = write()
+    expect(late.push(0, '{"mode":"replace","content":"正文","target":"t')).toEqual({ complete: false })
+    expect(late.push(1, '"}')).toEqual({ target: 't', content: '正文', complete: true })
+  })
+
+  it('projects only complete Unicode characters and rejects a changed final body or mode', () => {
+    const stream = write(), prefix = '{"mode":"replace","target":"t","content":"正文\\uD83D'
+    expect(stream.push(0, prefix)).toEqual({ target: 't', content: '正文', complete: false })
+    expect(stream.push(1, '\\uDE00').content).toBe('正文😀')
+    rejects(() => stream.finish('{"mode":"replace","target":"t","content":"改稿"}'), 'final-mismatch')
+    const changed = write()
+    changed.push(0, '{"mode":"replace","target":"t","content":"原文')
+    expect(() => changed.finish('{"mode":"create","content":"原文"}')).toThrow(StreamingEditArgumentsError)
+    rejects(() => write().push(0, '{"mode":"replace","mode":"create","target":"t"}'), 'duplicate-key')
+  })
+
+  it.each([
+    '{"mode":"create","content":"新草稿"}',
+    '{"content":"新图片","mode":"create","kind":"image","references":["x"]}',
+    '{"mode":"replace","path":"folder/a.txt","content":"工作区文件"}',
+    '{"project":"p","path":"page.html","mode":"replace","content":"工程文件"}',
+    '{"target":"t","content":"尚未指明模式"',
+  ])('does not attach an unrelated write to a card default: %s', raw => {
+    const stream = write()
+    for (let i = 0; i < raw.length; i++) expect(stream.push(i, raw[i]!)).toEqual({ complete: false })
+  })
+})
+
 describe('S06 strict incremental text.replace arguments', () => {
   it('preserves an explicit completion flag without accepting a malformed JSON literal', () => {
     const stream = create()

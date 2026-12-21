@@ -1,15 +1,12 @@
 import { createRef } from 'react'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createTextComponentData } from '../../src/components/text/data'
-import { TEXT_DEFINITION } from '../../src/components/text/adapters'
 import { TextFormatActions, type TextFormatView } from '../../src/renderer/editing/quickbar/TextFormatActions'
 import { QuickBarButton, SelectionQuickBar } from '../../src/renderer/editing/quickbar/SelectionQuickBar'
 import { CanvasPlainTextEditor, type CanvasPlainTextEditorHandle } from '../../src/renderer/ui/CanvasPlainTextEditor'
-import { ProfessionalContentEditor } from '../../src/renderer/ui/workspaces/ProfessionalContentEditor'
-import type { SlideContentEdit } from '../../src/renderer/store/slices/slideAuthoringSlice'
-import type { CapturedCourseTarget } from '../../src/renderer/documents/CourseV10DocumentBridge'
-import { createTestProjectFromLegacy } from '../helpers/glxWorkFixture'
+import { HtmlSelectionToolbar } from '../../src/renderer/documentFiles/html/HtmlSelectionToolbar'
+import type { HtmlSelectedTarget } from '../../src/renderer/documentFiles/html/htmlPreviewController'
+import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 
 const geometry = ['getClientRects', 'getBoundingClientRect'] as const
 const descriptors = geometry.map(key => Object.getOwnPropertyDescriptor(Range.prototype, key))
@@ -71,32 +68,33 @@ it('plain completion waits for IME and applies the final composed text once', as
   expect(commit).toHaveBeenCalledWith('输入完成')
 })
 
-it('a professional string field supplies one truthful bar with select-all and completion', async () => {
-  const data = createTextComponentData('parent')
-  const project = createTestProjectFromLegacy({ schemaVersion: 10, id: 'plain-toolbar', revision: 0, title: 'plain',
-    definitions: { [TEXT_DEFINITION.id]: TEXT_DEFINITION }, instances: { text: { id: 'text', definitionId: TEXT_DEFINITION.id,
-      frame: { width: 300, height: 100, transform: [1, 0, 0, 1, 0, 0] }, data: JSON.parse(JSON.stringify(data)) } },
-    surfaces: [{ id: 'slide', kind: 'slide', title: 'Slide', childIds: ['text'] }], global: { underlay: [], overlay: [] }, assets: {} })
-  const host = document.createElement('main'); host.className = 'workspace'; document.body.append(host)
-  vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 700))
-  const target: CapturedCourseTarget = { documentId: 'doc', epoch: 'epoch', project, editingProject: project, resources: { assets: {}, components: {} },
-    surfaceId: 'slide', activeStateId: null, instanceId: 'text', instanceIds: ['text'] }
-  const authorSpot = { id: 'string-field', instanceId: 'text', mountGeneration: 1, kind: 'text' as const, initialValue: 'literal field',
-    dataPath: ['label'], localBounds: { width: 200, height: 30, transform: [1, 0, 0, 1, 0, 0] as [number, number, number, number, number, number] } }
-  const draft: SlideContentEdit = { instanceId: 'text', definitionId: TEXT_DEFINITION.id, target, data: project.instances.text.data,
-    originalData: project.instances.text.data, composing: false, source: 'canvas', authorSpot, spotText: 'literal field' }
-  const commit = vi.fn(async () => {}), update = vi.fn()
-  const ui = render(<ProfessionalContentEditor project={project} draft={draft} target={() => host} floatingToolbar
-    update={() => {}} updateSpot={update} commit={commit} cancel={() => {}} undo={() => {}} redo={() => {}} report={() => {}} />)
-  try {
-    const toolbar = await screen.findByRole('toolbar', { name: '文字编辑工具' })
-    expect(screen.getAllByRole('toolbar')).toHaveLength(1)
-    expect(within(toolbar).getByText('纯文本')).toBeInTheDocument()
-    expect(within(toolbar).queryByRole('button', { name: '加粗' })).toBeNull()
-    fireEvent.click(within(toolbar).getByRole('button', { name: '全选文字' }))
-    expect(document.getSelection()?.toString()).toBe('literal field')
-    fireEvent.click(within(toolbar).getByRole('button', { name: '完成编辑' }))
-    await waitFor(() => expect(commit).toHaveBeenCalledOnce())
-    expect(update).toHaveBeenCalledWith('literal field', false)
-  } finally { ui.unmount(); host.remove() }
+it('an editable HTML text leaf without formatting geometry offers one plain-text toolbar and respects composition when finishing', () => {
+  const text = 'literal field', source = `<p>${text}</p>`
+  const committed: DocumentSnapshot = { documentId: 'doc', epoch: 'epoch', revision: 1,
+    model: { kind: 'text', source, resources: { assets: {}, components: {} } },
+    binding: { kind: 'untitled', suggestedName: 'field.html' }, dirty: true, saving: false, recoverable: true, undoDepth: 1, redoDepth: 0 }
+  const target: HtmlSelectedTarget = {
+    report: { handle: 'field', kind: 'text', rawText: text, domPath: [], sectionOrder: null,
+      attributeName: null, rect: { x: 0, y: 0, width: 200, height: 30 }, scriptCreated: false },
+    resolved: { status: 'editable', handle: 'field', locator: { documentId: 'doc', epoch: 'epoch', revision: 1,
+      bindingVersion: 0, targetKind: 'text', elementSpan: { start: 0, end: source.length },
+      valueSpan: { start: 3, end: 3 + text.length }, attributeName: null, expectedRaw: text } },
+  }
+  const complete = vi.fn(), style = vi.fn()
+  const tools = (composing: boolean) => <HtmlSelectionToolbar target={target} committed={committed}
+    lease={{ documentId: 'doc', epoch: 'epoch', revision: 1, bindingVersion: 0, loadId: 'load', leaseId: 'lease', url: 'about:blank' }}
+    anchor={{ left: 100, top: 100, width: 200, height: 30 }} bounds={{ left: 0, top: 0, right: 1000, bottom: 700 }}
+    editing composing={composing} displayOnly={false} style={{}} onEdit={complete} onStyle={style} prepareTarget={async () => target} />
+  const ui = render(tools(true))
+  const toolbar = screen.getByRole('toolbar', { name: 'HTML 对象快捷工具条' })
+  expect(screen.getAllByRole('toolbar')).toHaveLength(1)
+  expect(within(toolbar).getByText('纯文本')).toBeInTheDocument()
+  expect(within(toolbar).queryByRole('button', { name: '加粗' })).toBeNull()
+  const finish = within(toolbar).getByRole('button', { name: '完成编辑' })
+  expect(finish).toBeDisabled()
+  ui.rerender(tools(false))
+  expect(finish).toBeEnabled()
+  fireEvent.click(finish)
+  expect(complete).toHaveBeenCalledOnce()
+  expect(style).not.toHaveBeenCalled()
 })

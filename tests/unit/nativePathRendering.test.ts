@@ -1,37 +1,57 @@
-import { describe, expect, it } from 'vitest'
-import { createShapeNode } from '../../src/core/tools/nativeNodeFactories'
-import { paintPublishedNativeRenderInput } from '../../src/player/surfaces/native/publishedNativeRendering'
-import { parsePptxCustomGeometry, parsePptxGradient } from '../../src/renderer/project/pptxShapeImport'
-import { drawingMlGradientStops } from '../../src/renderer/export/drawingMlShapeGeometry'
+// @vitest-environment jsdom
+import { expect, it } from 'vitest'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
+import { parse, slideToSvgFile } from '@web-ppt/core'
+import { openPptxPackage, xmlAll, xmlFirst } from '../../src/renderer/project/pptxPackage'
+import { pptxEditablePathsFixture } from '../fixtures/pptxImport'
+import { pptxGlx } from '../helpers/pptxGlx'
 
-describe('Native custom shape consumers', () => {
-  it('retains the full 64-stop contract without adding out-of-budget endpoint stops', () => {
-    const stops = Array.from({ length: 64 }, (_, index) => ({ offset: 0.1 + index / 63 * 0.8, color: '#112233', opacity: 1 }))
-    const output = drawingMlGradientStops({ kind: 'linear', start: [0, 0], end: [1, 0], stops }, 200, 100).stops
-    expect(output).toHaveLength(64)
-    output.forEach((stop, index) => expect(stop.offset).toBeCloseTo(stops[index].offset, 12))
-    const xml = new DOMParser().parseFromString('<gradFill><gsLst><gs pos="0"><srgbClr val="000000"/></gs><gs pos="100000"><srgbClr val="ffffff"/></gs></gsLst><lin ang="2700000" scaled="1"/></gradFill>', 'application/xml').documentElement
-    const gradient = parsePptxGradient(xml, 200, 100, element => `#${element!.children[0].getAttribute('val')}`).fillGradient!
-    expect(gradient.start[0]).toBeCloseTo(0); expect(gradient.start[1]).toBeCloseTo(0)
-    expect(gradient.end[0]).toBeCloseTo(1); expect(gradient.end[1]).toBeCloseTo(1)
-  })
-  it('paints the actual Published shape as unclipped paths with independent fill/stroke and gradient alpha', () => {
-    const node = createShapeNode('rectangle', { width: 200, height: 100, style: { borderWidth: 2, fillGradient: {
-      kind: 'linear', start: [0, 0], end: [1, 1], stops: [{ offset: 0, color: '#000000', opacity: 0.2 }, { offset: 1, color: '#ffffff', opacity: 1 }],
-    } }, pathGeometry: { paths: [{ fill: false, stroke: true, commands: [{ kind: 'move', to: [-0.1, 0] }, { kind: 'cubic', control1: [0, 0.5], control2: [1, 0.5], to: [1.1, 1] }] }] } })
-    const wrap = document.createElement('div')
-    paintPublishedNativeRenderInput(wrap, node, { resolveAsset: () => undefined })
-    expect(wrap.querySelector('canvas')).toBeNull()
-    expect(wrap.querySelector('svg')?.style.overflow).toBe('visible')
-    expect(wrap.querySelector('path')?.getAttribute('d')).toBe('M-20 0 C0 50 200 50 220.00000000000003 100')
-    expect(wrap.querySelector('path')?.getAttribute('fill')).toBe('none')
-    expect(wrap.querySelector('stop')?.getAttribute('stop-opacity')).toBe('0.2')
-  })
+const first = 'ppt/slides/slide1.xml'
+async function render(edit: (xml: string) => string) {
+  const files = unzipSync(pptxEditablePathsFixture())
+  files[first] = strToU8(edit(strFromU8(files[first])))
+  const bytes = await pptxGlx(zipSync(files))
+  const deck = await parse(bytes, { edit: true })
+  try {
+    const svg = await slideToSvgFile(deck, deck.slides[0], [])
+    const result = new DOMParser().parseFromString(svg, 'image/svg+xml')
+    return { result, source: openPptxPackage(bytes).xml(first) }
+  } finally { deck.dispose?.() }
+}
 
-  it('rejects unknown path formulas and collapses uniform source gradient without guessing geometry', () => {
-    const xml = (source: string) => new DOMParser().parseFromString(source, 'application/xml').documentElement
-    expect(() => parsePptxCustomGeometry(xml('<custGeom><gdLst><gd name="x" fmla="*/ w 2 3"/></gdLst><pathLst/></custGeom>'))).toThrow('直接数值')
-    const gradient = xml('<gradFill><gsLst><gs pos="0"><srgbClr val="000000"><alpha val="1999"/></srgbClr></gs><gs pos="71001"><srgbClr val="000000"><alpha val="1999"/></srgbClr></gs><gs pos="71001"><srgbClr val="000000"><alpha val="1999"/></srgbClr></gs><gs pos="100000"><srgbClr val="000000"><alpha val="1999"/></srgbClr></gs></gsLst><path path="rect"/></gradFill>')
-    expect(parsePptxGradient(gradient, 100, 100, () => '#000000')).toEqual({ fillColor: '#000000', fillOpacity: 0.01999 })
-  })
+it('renders the full gradient with 64 real source stops and scaled direction on the native path', async () => {
+  const stops = Array.from({ length: 64 }, (_, i) => Math.round(10000 + i / 63 * 80000))
+  const body = stops.map((pos, i) => '<a:gs pos="' + pos + '"><a:srgbClr val="' + (i ? '112233' : 'ABCDEF') + '"/></a:gs>').join('')
+  const { result, source } = await render(xml => xml.replace(/<a:gsLst>[\s\S]*?<\/a:gsLst>/, '<a:gsLst>' + body + '</a:gsLst>')
+    .replace('ang="0" scaled="0"', 'ang="2700000" scaled="1"'))
+  expect(xmlAll(source, 'gs').map(n => Number(n.getAttribute('pos')))).toEqual(stops)
+  const gradient = result.querySelector('linearGradient')!
+  expect(gradient.querySelectorAll('stop')).toHaveLength(64)
+  const line = xmlFirst(source, 'lin')!
+  expect(line.getAttribute('scaled')).toEqual('1')
+  expect(line.getAttribute('ang')).toEqual('2700000')
+  const [x1, y1, x2, y2] = ['x1', 'y1', 'x2', 'y2'].map(name => Number(gradient.getAttribute(name)))
+  expect(x1 + x2).toBeCloseTo(1)
+  expect(y1 + y2).toBeCloseTo(1)
+  expect(Math.atan2(y2 - y1, x2 - x1)).toBeCloseTo(Math.PI / 4)
+})
+
+it('paints the native cubic outside its frame with point alpha and independent stroke', async () => {
+  const { result } = await render(xml => xml.replace('<a:srgbClr val="2563EB"/>',
+    '<a:srgbClr val="2563EB"><a:alpha val="20000"/></a:srgbClr>'))
+  expect(result.querySelector('image')).toBeNull()
+  const curve = result.querySelector('path[d*=" C "]')!
+  expect(curve.getAttribute('d')).toBe('M 0 0 C -20 60 220 140 200 200 L 0 200 Z')
+  expect(curve.getAttribute('fill')).toMatch(/^url\(#/)
+  expect(curve.getAttribute('stroke')).toBe('rgb(18,52,86)')
+  expect(result.querySelector('stop')?.getAttribute('stop-color')).toBe('rgba(37,99,235,0.2)')
+})
+
+it('preserves source formula geometry and duplicate positions without normalizing away uniform gradient alpha', async () => {
+  const { source } = await render(xml => xml.replace('<a:gdLst/>', '<a:gdLst><a:gd name="x" fmla="*/ w 2 3"/></a:gdLst>')
+    .replace(/<a:gsLst>[\s\S]*?<\/a:gsLst>/, '<a:gsLst>' + [0, 71001, 71001, 100000]
+      .map(p => '<a:gs pos="' + p + '"><a:srgbClr val="000000"><a:alpha val="1999"/></a:srgbClr></a:gs>').join('') + '</a:gsLst>'))
+  expect(xmlFirst(source, 'gd')?.getAttribute('fmla')).toBe('*/ w 2 3')
+  expect(xmlAll(source, 'gs').map(n => n.getAttribute('pos'))).toEqual(['0', '71001', '71001', '100000'])
+  expect(xmlAll(source, 'alpha').map(n => n.getAttribute('val'))).toEqual(Array(4).fill('1999'))
 })

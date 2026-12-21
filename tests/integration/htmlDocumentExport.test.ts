@@ -2,6 +2,7 @@
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { BrowserWindow } from 'electron'
 import { JSDOM } from 'jsdom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -9,6 +10,7 @@ import { DocumentHostService } from '../../src/main/workbench/DocumentHostServic
 import { exportHtmlDocument } from '../../src/main/workbench/htmlImport/exportHtmlDocument'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import { htmlDocumentExportSchema } from '../../src/shared/workbench/htmlDocumentExport'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 
 const dialog = vi.hoisted(() => ({ showSaveDialog: vi.fn() }))
 vi.mock('electron', () => ({ dialog, app: undefined }))
@@ -56,12 +58,80 @@ it('exports the current interactive document with retained media, current open C
     button.click()
     expect(button.textContent).toBe('完成')
     expect(window.document.querySelector('img')!.src).toBe('data:image/png;base64,AQID')
-    expect(window.document.querySelector('style')!.textContent).toContain('blue')
+    expect(window.getComputedStyle(window.document.body).color).toBe('rgb(0, 0, 255)')
     expect(window.document.querySelector('[src="run.js"],link[rel=stylesheet]')).toBeNull()
   } finally { window.close() }
   expect(await fs.readFile(filename, 'utf8')).toBe(original)
   expect(await fs.readFile(stylesheet, 'utf8')).toContain('red')
   expect(await host.internalAPI.read(current.documentId)).toMatchObject({ binding: current.binding, dirty: true, revision: current.revision })
+})
+
+it('compiles enhanced copies with a visible fallback when the desktop browser is absent, leaving uncompressed output opt-in', async () => {
+  const source = '<!--author comment--><div>原稿</div><script>window.demo = 1 + 2</script>'
+  const draft = await host.internalAPI.create({ kind: 'text', source, resources: { assets: {}, components: {} } }, '例子.html')
+  const input = request(draft)
+  const result = await exportHtmlDocument(parent, host, { ...input, readerProfile: 'enhanced' })
+  expect(result).toMatchObject({ warning: expect.stringContaining('已回退安全档') })
+  const html = await fs.readFile(destination, 'utf8')
+  expect(html).not.toContain('author comment')
+  const { window } = new JSDOM(html, { runScripts: 'dangerously' })
+  try { expect(window.demo).toBe(3) } finally { window.close() }
+  destination = path.join(root, 'uncompressed.html')
+  dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: destination })
+  await exportHtmlDocument(parent, host, { ...input, readerProfile: 'uncompressed' })
+  expect(await fs.readFile(destination, 'utf8')).toContain(source)
+  expect((await host.internalAPI.read(draft.documentId)).model).toMatchObject({ source })
+})
+
+it('loads native deferred scripts and a shared cyclic module graph in the root and nested offline documents', async () => {
+  const files = {
+    'index.html': '<!doctype html><head><script defer src="first.js"></script><script defer src="second.js"></script>' +
+      '<script async src="async.js"></script><script type="module" src="start.js"></script>' +
+      '<script type="module">import {view} from "./view.js";window.shared=view()</script></head>' +
+      '<body><button>点击</button><iframe id="nested" src="nested.html"></iframe>' +
+      '<iframe id="isolated" sandbox="allow-scripts" src="isolated.html"></iframe></body>',
+    'first.js': 'window.first = !!document.querySelector("button")',
+    'second.js': 'window.second = window.first',
+    'async.js': 'window.loaded = true',
+    'start.js': 'import {view} from "./view.js"; window.value = view(); document.querySelector("button").onclick=()=>import("./lazy.js").then(m=>document.title=m.title)',
+    'view.js': 'window.count=(window.count||0)+1;import "./cycle.js";export const view=()=>47',
+    'cycle.js': 'import "./view.js"',
+    'lazy.js': 'export const title = "完成"',
+    'nested.html': '<body><button onclick="this.textContent=parent.document.title">共享标题</button>' +
+      '<script defer src="nested.js"></script><script type="module" src="frame.js"></script></body>',
+    'isolated.html': '<script>try {document.title=parent.document.title} catch(e) {document.title=e.name}</script>',
+    'nested.js': 'window.letter="A"',
+    'frame.js': 'window.number = 7',
+  }
+  await Promise.all(Object.entries(files).map(([name, text]) => fs.writeFile(path.join(root, name), text)))
+  const source = await host.open(path.join(root, 'index.html'))
+  await exportHtmlDocument(parent, host, request(source))
+  const html = await fs.readFile(destination, 'utf8')
+  expect(html).not.toMatch(/guoling-parser-|installAuthoredDocumentPrograms|data-cw-(?:defer|async)|document\.write/)
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true })
+    const failures: string[] = []
+    page.on('pageerror', error => failures.push(error.message))
+    page.on('request', request => {
+      if (/^(?:file|https?):/.test(request.url()) && request.url() !== pathToFileURL(destination).href) failures.push(request.url())
+    })
+    await page.goto(pathToFileURL(destination).href)
+    const read = await page.evaluate(() => {
+      const main = window as unknown as Record<string, unknown>
+      const child = window.frames[0] as unknown as Record<string, unknown>
+      return [main.second, main.loaded, main.count, main.shared, main.value, child.letter, child.number]
+    })
+    expect(failures).toEqual([])
+    expect(read).toEqual([true, true, 1, 47, 47, 'A', 7])
+    await page.getByRole('button').click()
+    await page.waitForFunction(() => document.title === '完成', undefined, { timeout: 3000 })
+    const nested = page.frameLocator('#nested').getByRole('button')
+    await nested.click({ timeout: 3000 })
+    expect(await nested.textContent()).toBe('完成')
+    expect(await page.frameLocator('#isolated').locator('html').evaluate(el => el.ownerDocument.title)).toBe('SecurityError')
+    expect(failures).toEqual([])
+  } finally { await browser.close() }
 })
 
 it('keeps an untitled draft unbound and embeds its held media without requiring a source directory', async () => {

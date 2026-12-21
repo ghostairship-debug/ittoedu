@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { BrowserWindow } from 'electron'
-import { chromium } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { exportHtmlDocument } from '../../src/main/workbench/htmlImport/exportHtmlDocument'
@@ -78,8 +78,7 @@ it('renders a saved GLB move through a Vite module and picks the new location on
   expect(captured.closure.localReferences).toContainEqual(expect.stringMatching(/^assets\/part-.+\.glb$/))
   expect(await fs.readdir(delivery)).toEqual(['offline.html'])
 
-  const browser = await chromium.launch({ headless: true, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
-    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined })
+  const browser = await launchTestChromium({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
   onTestFinished(() => browser.close())
   const offline = await browser.newPage({ offline: true })
   const file = pathToFileURL(output).href, errors: string[] = []

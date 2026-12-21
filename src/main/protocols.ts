@@ -2,6 +2,8 @@ import path from 'node:path'
 import { promises as fs } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { app, net, protocol, type Session } from 'electron'
+import { GLX_MEDIA_SCHEME } from './workbench/media/GlxMediaRangeProtocol'
+import { glxPreviewResponse } from './workbench/glx/GlxPreviewProtocol'
 
 export const EDITOR_SCHEME = 'courseware-editor'
 export const HTML_PREVIEW_SCHEME = 'courseware-preview'
@@ -12,6 +14,10 @@ let htmlPreviewHandler: ((request: Request) => Promise<Response>) | null = null
 
 export function registerPrivilegedSchemes(): void {
   protocol.registerSchemesAsPrivileged([
+    {
+      scheme: GLX_MEDIA_SCHEME,
+      privileges: { standard: true, secure: true, stream: true },
+    },
     {
       scheme: EDITOR_SCHEME,
       privileges: {
@@ -84,7 +90,7 @@ export function installHtmlPreviewProtocol(electronSession: Session): void {
   if (configuredHtmlPreviewSessions.has(electronSession)) return
   configuredHtmlPreviewSessions.add(electronSession)
   electronSession.protocol.handle(HTML_PREVIEW_SCHEME, request =>
-    htmlPreviewHandler?.(request) ?? Promise.resolve(new Response('Not found', { status: 404 })),
+    glxPreviewResponse(request) ?? htmlPreviewHandler?.(request) ?? new Response('Not found', { status: 404 }),
   )
 }
 

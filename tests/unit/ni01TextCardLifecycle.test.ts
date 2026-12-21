@@ -1,11 +1,7 @@
-import { setRootContainers } from '../helpers/glxWorkFixture'
 import { expect, it, vi } from 'vitest'
 import { ElementCardController } from '../../src/renderer/workbench/elementCards/elementCardController'
-import { captureSelection, captureFlowSelection, workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
+import { captureSelection, captureMarkdownSelection, workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
 import { prepareDocumentTextEdit } from '../../src/renderer/document/documentSelectionCommands'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { TEXT_DEFINITION } from '../../src/components/text/adapters'
-import { createTextComponentData } from '../../src/components/text/data'
 import { prepareExecutionContentOutput } from '../../src/core/tools/ToolTargets'
 import type { DocumentSnapshot, DocumentEvent } from '../../src/shared/workbench/document'
 import type { ConversationRecord } from '../../src/shared/workbench/conversations'
@@ -49,6 +45,7 @@ function fixture() {
 it.each(['same same END', 'prefix same END'])('sends the original card baseline after unrelated insertion: %s', async source => {
   const f = fixture()
   f.move(source)
+  f.cards.setSelectionRestriction(f.key, true)
   await f.cards.send(f.key, 'replace the selected word')
   const sent = f.api.send.mock.calls[0]![0]
   expect(sent.documents).toEqual([{ documentId: 'doc', epoch: 'original', revision: 1,
@@ -56,32 +53,24 @@ it.each(['same same END', 'prefix same END'])('sends the original card baseline 
   expect(sent.contentOutput).toMatchObject({ documentId: 'doc', target: { from: 0, to: 4 } })
 })
 
-it('captures a visible Flow range across two text instances through the production preparation and card send', async () => {
-  const project = createBlankCourseProjectV10('continuous Flow')
-  setRootContainers(project, [{ id: 'flow', kind: 'flow', title: '正文', childIds: ['first', 'second'] }])
-  project.definitions[TEXT_DEFINITION.id] = structuredClone(TEXT_DEFINITION)
-  for (const [id, source] of [['first', 'LEFT alpha'], ['second', 'bravo RIGHT']] as const) {
-    project.instances[id] = { id, definitionId: TEXT_DEFINITION.id,
-      data: JSON.parse(JSON.stringify(createTextComponentData(source))), frame: { width: 400, height: 40, transform: [1, 0, 0, 1, 0, 0] } }
-  }
-  const snapshot: DocumentSnapshot = { binding: { kind: 'untitled', suggestedName: 'card.glx' }, dirty: false, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0, documentId: 'doc', epoch: 'original', revision: 0,
-    model: { kind: 'course-v10', project, resources: { assets: {}, components: {} } } }
+it('captures a Markdown selection across two paragraphs through the production preparation and card send', async () => {
+  const source = 'LEFT alpha\n\nbravo RIGHT'
+  const snapshot: DocumentSnapshot = { binding: { kind: 'untitled', suggestedName: 'card.md' }, dirty: false, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0, documentId: 'doc', epoch: 'original', revision: 0,
+    model: { kind: 'markdown', source, resources: { assets: {}, components: {} } } }
   const f = fixture(); f.setSnapshot(snapshot)
   const unregister = workbenchSelection.register('doc', async () => snapshot)
   try {
-    const start = await prepareDocumentTextEdit('doc', { mode: 'layout', revision: '0', source: '', ranges: null, label: '连续正文',
-      selection: { kind: 'text', revision: '0', anchor: { blockId: 'first', slot: { kind: 'field', field: 'content' }, offset: 5, affinity: 'after' },
-        head: { blockId: 'second', slot: { kind: 'field', field: 'content' }, offset: 5, affinity: 'before' } } },
-    (current, selection) => captureFlowSelection(current, 'flow', selection))
+    const start = await prepareDocumentTextEdit('doc', { mode: 'layout', revision: '0', source, label: '连续正文', selection: null,
+      ranges: [{ from: 5, to: 10, before: 'alpha' }, { from: 12, to: 17, before: 'bravo' }] }, captureMarkdownSelection)
     expect(start.capture.targets).toHaveLength(1)
     expect(start.target).toMatchObject({ kind: 'text-selection', fragments: [
-      { target: { kind: 'course-instance', instanceId: 'first', dataPath: ['content'], from: 5, to: 10 } },
-      { target: { kind: 'course-instance', instanceId: 'second', dataPath: ['content'], from: 0, to: 5 } },
+      { target: { kind: 'markdown-range', from: 5, to: 10 } },
+      { target: { kind: 'markdown-range', from: 12, to: 17 } },
     ] })
     expect(start.content).toContain('alpha')
     expect(start.content).toContain('bravo')
     expect(start.content).not.toMatch(/LEFT|RIGHT/)
-    const key = f.cards.openText({ documentId: 'doc', ...start, anchor: { left: 10, top: 10 } })
+    const key = f.cards.openText({ documentId: 'doc', ...start, capture: { ...start.capture, restrictToSelection: true }, anchor: { left: 10, top: 10 } })
     await f.cards.send(key, '只改所选的连续文字')
     const sent = f.api.send.mock.calls[0]![0]
     expect(sent.documents[0]).toMatchObject({ epoch: 'original', revision: 0,

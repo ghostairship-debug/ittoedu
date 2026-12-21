@@ -1,150 +1,167 @@
-import { buildPublishedFixture as buildPublishedCourseV2Payload } from '../fixtures/teacherController'
+// @vitest-environment node
+import { JSDOM } from 'jsdom'
 import { expect, it } from 'vitest'
-import { strFromU8, unzipSync } from 'fflate'
-import { createBlankFlowCourseProject } from '@/renderer/project/createFlowCourseProject'
-import { createBlankSpatialCourseProject } from '@/renderer/project/createSpatialCourseProject'
-import { addSpatialWorldTableLayer, replaceSpatialWorldTable, openSpatialAuthoringSession, undoSpatialAuthoring, setSpatialEditingScope } from '@/renderer/course/spatialEditorCommands'
-import { duplicateSpatialLayers } from '@/renderer/course/spatialClipboardCommands'
-import { insertFlowEditorBlock, duplicateFlowEditorBlock } from '@/renderer/course/flowEditorCommands'
-import { changeFlowTableStructure } from '../../src/core/tools/flowTableContentOperations'
-import { patchTableCellText } from '@/renderer/course/tableContentOperations'
+import { compileDelivery } from '../../src/core/delivery'
+import { changeFlowTableStructure as change } from '../../src/core/tools/flowTableContentOperations'
+import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+import { descendants, NS, OfficePackage } from '../../src/main/workbench/office/officePackage'
+import { documentBlockSchema, plainDocumentText, type DocumentTable } from '../../src/shared/document/content'
+import { blockHtml } from '../../src/shared/document/html'
+import { programSession } from '../helpers/glxProgramSession'
+import { launchTestChromium } from '../helpers/launchTestChromium'
+import { htmlTable, readTable, tableSource } from '../helpers/markdownTable'
 
-import { buildFlowDocx } from '@/renderer/export/course/flowDocx'
-import { buildFlowPrintPlan, renderFlowPrintBodyHtml } from '@/renderer/export/course/flowPrintPlan'
-import { SpatialSurfaceHost } from '@/player/surfaces/spatial/SpatialSurfaceHost'
-import { renderPublishedSpatialFrameSvg } from '@/player/surfaces/spatial/publishedSpatialStaticRendering'
-import { collectPublishedPptxSpatialNotices } from '@/renderer/export/course/buildCoursePptx'
-import type { FlowTableBlock } from '@/shared/courseProjectTypes'
-import { flowBlockSchema } from '@/shared/courseProjectSchema'
-import { tableNativeContentObjectSchema } from '@/shared/contracts/native-v1'
-import { createTableNode } from '@/core/tools/nativeNodeFactories'
-import { mergeTableCells, splitTableCells, deleteTableRow, insertTableColumn, reorderTableRows } from '@/renderer/course/tableContentOperations'
-import { rebuildTableItemIds } from '@/core/tools/nativeNodeFactories'
-import { buildNativeTableLayout } from '@/shared/nativeTableLayout'
-import { paintPublishedNativeTable } from '@/player/surfaces/native/publishedNativeRendering'
+const context = { assets: {}, packageName: (id: string) => id }
 
-it('merges nonempty Native cells once, preserves identities, rejects split regions and paints only anchors', () => {
-  const node = createTableNode({ headerRowCount: 0 })
-  const source = { rows: node.rows, columns: node.columns, headerRowCount: 0, style: node.style }
-  const region = { rowIds: node.rows.slice(0, 2).map(row => row.id), columnIds: node.columns.slice(0, 2).map(column => column.id) }
-  const merged = mergeTableCells(source, region)
-  expect(merged.rows[0]!.cells[0]!.text).toBe([node.rows[0]!.cells[0]!.text, node.rows[0]!.cells[1]!.text, node.rows[1]!.cells[0]!.text, node.rows[1]!.cells[1]!.text].join('\n'))
-  expect(() => deleteTableRow(merged, { rowId: region.rowIds[0]! })).toThrow()
-  expect(() => insertTableColumn(merged, { referenceColumnId: region.columnIds[0]!, position: 'after' })).toThrow()
-  expect(() => reorderTableRows(merged, { orderedRowIds: [node.rows[0]!.id, node.rows[2]!.id, node.rows[1]!.id] })).toThrow()
-  expect(() => patchTableCellText(merged, { cellId: node.rows[1]!.cells[1]!.id, text: 'hidden' })).toThrow()
-  const split = splitTableCells(merged, { rowId: region.rowIds[1]!, columnId: region.columnIds[1]! })
-  expect(split.merges).toEqual([]); expect(split.rows[0]!.cells[0]!.text).toBe(merged.rows[0]!.cells[0]!.text)
-  const copy = rebuildTableItemIds(merged)
-  expect(copy.merges?.[0]?.rowIds).toEqual(copy.rows.slice(0, 2).map(row => row.id))
-  expect(copy.merges?.[0]?.columnIds).toEqual(copy.columns.slice(0, 2).map(column => column.id))
-  const layout = buildNativeTableLayout(merged)
-  expect(layout.cells).toHaveLength(6)
-  expect(layout.cells[0]).toMatchObject({ rowSpan: 2, columnSpan: 2, width: node.columns[0]!.width + node.columns[1]!.width, height: node.rows[0]!.height + node.rows[1]!.height })
-  const host = document.createElement('div')
-  paintPublishedNativeTable(host, { ...node, ...merged })
-  expect(host.querySelectorAll('td')).toHaveLength(6)
-  expect(host.querySelector('td')?.getAttribute('rowspan')).toBe('2')
+function rectangle() {
+  const source = htmlTable('<tr><th>甲</th><th>乙</th><th>丙</th></tr>'
+    + '<tr><td>😀</td><td><strong>强调</strong></td><td>右上</td></tr>'
+    + '<tr><td>下方</td><td>末格</td><td>右中</td></tr>'
+    + '<tr><td>左下</td><td>中下</td><td>右下</td></tr>')
+  const rowIds = source.rows.slice(0, 2).map(row => row.id)
+  const columnIds = source.columns.slice(0, 2).map(column => column.id)
+  const region = { rowIds, columnIds }
+  return { source, region, merged: change(source, { kind: 'merge', region }) }
+}
+
+function cell(table: DocumentTable, row: number, column: number) {
+  return table.rows[row].cells[table.columns[column].id]
+}
+
+it('merges rich Markdown body cells in reading order, protects the rectangle and splits from a covered cell', () => {
+  const { source, merged, region } = rectangle()
+  const saved = readTable(tableSource(merged))
+  expect(saved.merges).toEqual([region])
+  expect(plainDocumentText(cell(saved, 0, 0))).toBe('😀\n强调\n下方\n末格')
+  expect(cell(saved, 0, 0).inlines).toContainEqual({ type: 'text', text: '强调', style: { bold: true } })
+  expect(plainDocumentText(cell(source, 1, 1))).toBe('末格')
+  const [first, second] = region.rowIds
+  const [left, right] = region.columnIds
+  expect(() => change(saved, { kind: 'delete-row', id: first })).toThrow(/合并/)
+  expect(() => change(saved, { kind: 'insert-column', afterId: left })).toThrow(/合并/)
+  expect(() => change(saved, { kind: 'move-row', id: second, direction: 1 })).toThrow(/合并/)
+  const split = change(saved, { kind: 'split', rowId: second, columnId: right })
+  expect(split.merges).toEqual([])
+  expect(cell(split, 0, 0)).toEqual(cell(saved, 0, 0))
+  expect(cell(split, 1, 1).inlines).toEqual([])
+  expect(plainDocumentText(cell(split, 1, 2))).toBe('右中')
 })
 
-it('preserves merged Flow rich text and produces real Word gridSpan/vMerge and matching HTML', () => {
-  const original: FlowTableBlock = { id: 'merged-flow', type: 'table', columns: [{ id: 'a', header: { inlines: [{ type: 'text', text: '甲' }] }}, { id: 'b', header: { inlines: [{ type: 'text', text: '乙' }] }}], rows: [{ id: 'r1', cells: { a: { inlines: [{ type: 'text', text: '😀' }] }, b: { inlines: [{"type":"text","text":"强调","style":{"bold":true}}] }} }, { id: 'r2', cells: { a: { inlines: [{ type: 'text', text: '下方' }] }, b: { inlines: [{ type: 'text', text: '末格' }] }} }] }
-  const merged = changeFlowTableStructure(original, { kind: 'merge', region: { rowIds: ['r1', 'r2'], columnIds: ['a', 'b'] } })
-  expect(merged.rows[0]!.cells.a).toEqual({ inlines: [{ type: 'text', text: '😀\n' }, { type: 'text', text: '强调', style: { bold: true } }, { type: 'text', text: '\n下方\n末格' }] })
-  expect(() => changeFlowTableStructure(merged, { kind: 'delete-row', id: 'r1' })).toThrow()
-  const project = createBlankFlowCourseProject()
-  const surface = project.surfaces.find(surface => surface.type === 'flow')!
-  if (surface.type !== 'flow') throw new Error('flow')
-  surface.blocks.push(merged)
-  const published = buildPublishedCourseV2Payload({ project, assetFiles: {}, components: {} })
-  const flow = published.surfaces.find(surface => surface.type === 'flow')!
-  if (flow.type !== 'flow') throw new Error('flow')
-  const html = renderFlowPrintBodyHtml(buildFlowPrintPlan(flow))
-  expect(html).toContain('rowspan="2" colspan="2"')
-  const docx = buildFlowDocx(flow)
-  const xml = strFromU8(unzipSync(docx.bytes)['word/document.xml']!)
-  expect(xml).toContain('<w:gridSpan w:val="2"/>')
-  expect(xml).toContain('<w:vMerge w:val="restart"/>')
-  expect(xml).toContain('<w:vMerge w:val="continue"/>')
+it('rejects overlapping, dangling, noncontiguous or reordered merge identities and hidden cell text', () => {
+  const { source, region, merged } = rectangle()
+  expect(documentBlockSchema.safeParse(merged).success).toBe(true)
+  for (const merges of [
+    [region, region], [{ ...region, rowIds: ['missing'] }],
+    [{ ...region, rowIds: [region.rowIds[0], source.rows[2].id] }],
+    [{ ...region, columnIds: [...region.columnIds].reverse() }], [{ ...region, extra: true }],
+  ]) expect(documentBlockSchema.safeParse({ ...merged, merges }).success).toBe(false)
+  expect(documentBlockSchema.safeParse({ ...source, merges: [region] }).success).toBe(false)
+  expect(documentBlockSchema.safeParse({ ...merged, rows: [merged.rows[0], merged.rows[0]] }).success).toBe(false)
 })
 
-it('strictly accepts rectangular stable merge regions and rejects dangling, overlapping and hidden content', () => {
-  const node = createTableNode()
-  const table = { columns: node.columns, rows: node.rows.map(row => ({ ...row, cells: row.cells.map(cell => ({ ...cell, text: '' })) })), headerRowCount: 0, style: node.style }
-  const merge = { rowIds: table.rows.slice(0, 2).map(row => row.id), columnIds: table.columns.slice(0, 2).map(column => column.id) }
-  expect(tableNativeContentObjectSchema.safeParse(table).success).toBe(true)
-  expect(tableNativeContentObjectSchema.safeParse({ ...table, merges: [merge] }).success).toBe(true)
-  expect(tableNativeContentObjectSchema.safeParse({ ...table, merges: [merge, merge] }).success).toBe(false)
-  expect(tableNativeContentObjectSchema.safeParse({ ...table, merges: [{ ...merge, rowIds: ['missing'] }] }).success).toBe(false)
-  expect(tableNativeContentObjectSchema.safeParse({ ...table, merges: [{ ...merge, extra: true }] }).success).toBe(false)
-  table.rows[1]!.cells[1]!.text = 'hidden'
-  expect(tableNativeContentObjectSchema.safeParse({ ...table, merges: [merge] }).success).toBe(false)
-  const flow: FlowTableBlock = { id: 'flow', type: 'table', columns: [{ id: 'a', header: { inlines: [{ type: 'text', text: 'A' }] }}, { id: 'b', header: { inlines: [{ type: 'text', text: 'B' }] }}], rows: [{ id: 'r', cells: { a: { inlines: [{ type: 'text', text: 'anchor' }] }, b: { inlines: [{ type: 'text', text: '' }] }} }], merges: [{ rowIds: ['r'], columnIds: ['a', 'b'] }] }
-  expect(flowBlockSchema.safeParse(flow).success).toBe(true)
-  expect(flowBlockSchema.safeParse({ ...flow, merges: [{ rowIds: ['r'], columnIds: ['b', 'a'] }] }).success).toBe(false)
+it('keeps the caption and styled text with the column when inserting rows and moving columns', () => {
+  const source = htmlTable('<caption>可编辑表格</caption><tr><th>甲</th><th>乙</th></tr>'
+    + '<tr><td><strong>强调</strong>文字</td><td>另一列</td></tr>')
+  const inserted = change(source, { kind: 'insert-row', beforeId: source.rows[0].id })
+  const moved = change(inserted, { kind: 'move-column', id: source.columns[1].id, direction: -1 })
+  const saved = readTable(tableSource(moved))
+  expect(saved.rows).toHaveLength(2)
+  expect(saved.rows[1].id).toBe(source.rows[0].id)
+  expect(cell(saved, 1, 1)).toEqual(cell(source, 0, 0))
+  expect(cell(saved, 0, 1).inlines).toEqual([])
+  expect(source.rows).toHaveLength(1)
+  const html = JSDOM.fragment(blockHtml(saved, context))
+  expect(html.querySelector('caption')?.textContent).toBe('可编辑表格')
+  expect(Array.from(html.querySelectorAll('th'), th => th.textContent)).toEqual(['乙', '甲'])
+  expect(Array.from(html.querySelectorAll('tbody tr:last-child td'), td => td.textContent)).toEqual(['另一列', '强调文字'])
+  expect(html.querySelector('strong')?.textContent).toBe('强调')
 })
 
-it('preserves rich cells through Flow structure edits, identity duplication, Published and editable DOCX', () => {
-  const original: FlowTableBlock = { id: 'table', type: 'table', caption: { inlines: [{ type: 'text', text: '可编辑表格' }] }, columns: [{ id: 'a', header: { inlines: [{ type: 'text', text: '甲' }] }}, { id: 'b', header: { inlines: [{ type: 'text', text: '乙' }] }}], rows: [{ id: 'row', cells: { a: { inlines: [{"type":"text","text":"强调","style":{"bold":true}},{"type":"text","text":"文字"}] }, b: { inlines: [{ type: 'text', text: '另一列' }] }} }] }
-  const changed = changeFlowTableStructure(changeFlowTableStructure(original, { kind: 'insert-row' }), { kind: 'move-column', id: 'b', direction: -1 })
-  expect(changed.columns.map(column => column.id)).toEqual(['b', 'a'])
-  expect(changed.rows[0]!.cells.a).toEqual(original.rows[0]!.cells.a)
-  expect(original.rows).toHaveLength(1)
-  const project = createBlankFlowCourseProject()
-  const surface = project.surfaces.find(surface => surface.type === 'flow')!
-  surface.blocks.push({ id: 'section', type: 'section', title: { inlines: [{ type: 'text', text: '正文' }] }, collapsedByDefault: false, blocks: [] })
-  const inserted = insertFlowEditorBlock(project, { surfaceId: surface.id, parentId: 'section', index: 0, block: changed })
-  expect(inserted.ok).toBe(true)
-  const copied = duplicateFlowEditorBlock(inserted.nextDocument!, { surfaceId: surface.id, parentId: 'section', blockId: changed.id })
-  expect(copied.ok).toBe(true)
-  const section = copied.nextDocument!.surfaces.find(surface => surface.type === 'flow')!.blocks.at(-1)!
-  if (section.type !== 'section' || section.blocks[1]?.type !== 'table') throw new Error('missing copy')
-  const copy = section.blocks[1]
-  expect(copy.columns[0]!.id).not.toBe(changed.columns[0]!.id)
-  expect(copy.rows[0]!.id).not.toBe(changed.rows[0]!.id)
-  expect(copy.rows[0]!.cells[copy.columns[1]!.id]).toEqual(original.rows[0]!.cells.a)
-  const payload = buildPublishedCourseV2Payload({ project: copied.nextDocument!, assetFiles: {}, components: {} })
-  const print = renderFlowPrintBodyHtml(buildFlowPrintPlan(payload.surfaces.find(surface => surface.type === 'flow')!))
-  const printDocument = new DOMParser().parseFromString(print, 'text/html')
-  expect(printDocument.querySelector('table')?.textContent).toContain('强调文字')
-  expect(print).toContain('<table>')
-  const docx = unzipSync(buildFlowDocx(payload, surface.id).bytes)
-  const xml = strFromU8(docx['word/document.xml']!)
-  expect(xml).toContain('<w:tbl>')
-  expect(xml).toContain('可编辑表格')
-  expect(xml).toContain('强调')
+function wordTable(bytes: Uint8Array) {
+  const pkg = new OfficePackage(bytes)
+  return descendants(pkg.xml(pkg.main()), NS.word, 'tbl')[0]
+}
+
+it('reopens the embedded DOCX with native spans and rich text, then splits it as an editable Word table', async () => {
+  const path = 'files/表格.docx'
+  const { bytes } = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [
+    { type: 'paragraph', text: '可编辑表格' }, { type: 'table', rows: [['甲', '乙'], ['😀', '强调'], ['下方', '末格']] },
+  ] })
+  const h = await programSession({ 'index.html': '<h1>表格</h1>', [path]: bytes })
+  const target = { type: 'tableStructure', table: 0, row: 1, column: 0 } as const
+  await h.edit(path, [
+    { type: 'textStyle', index: 4, from: 0, to: 2, style: { bold: true } },
+    { ...target, action: 'mergeCells', rowCount: 2, columnCount: 2 },
+  ])
+  const reopened = (await h.save()).files[path]
+  if (!(reopened instanceof Uint8Array)) throw new Error('Expected embedded Word original')
+  const table = wordTable(reopened)
+  const spans = (name: string) => descendants(table, NS.word, name).map(node => node.getAttributeNS(NS.word, 'val'))
+  expect(spans('gridSpan')).toEqual(['2', '2'])
+  expect(spans('vMerge')).toEqual(['restart', 'continue'])
+  const anchor = descendants(table, NS.word, 'tc')[2]
+  expect(descendants(anchor, NS.word, 't').map(t => t.textContent)).toEqual(['😀', '强调', '下方', '末格'])
+  expect(descendants(anchor, NS.word, 'b')[0].parentNode?.parentNode?.textContent).toBe('强调')
+  const split = await applyOfficeContent(reopened, { format: 'docx', operation: 'edit', edits: [
+    { ...target, action: 'splitCell' },
+  ] })
+  const cells = descendants(wordTable(split.bytes), NS.word, 'tc')
+  expect(cells).toHaveLength(6)
+  expect(cells[2].textContent).toBe('😀强调下方末格')
 })
 
-it('edits, undoes, duplicates and plays Spatial tables with distinct child identities', async () => {
-  const added = addSpatialWorldTableLayer(openSpatialAuthoringSession(createBlankSpatialCourseProject()), { id: 'world-table', x: -25, y: 100 })
-  expect(added.ok).toBe(true)
-  const session = added.nextSession!
-  const item = session.history.present.surfaces.find(surface => surface.type === 'spatial-2d')!.world.layerItems.find(item => item.layerItemId === 'world-table')!
-  if (item.kind !== 'native' || item.content.nativeType !== 'table') throw new Error('missing table')
-  const table = patchTableCellText(item.content.data, { cellId: item.content.data.rows[0]!.cells[0]!.id, text: '世界表格新内容' })
-  const edited = replaceSpatialWorldTable(session, item.layerItemId, table)
-  expect(edited.ok).toBe(true)
-  expect(edited.nextSession!.history.past.length).toBe(session.history.past.length + 1)
-  expect(undoSpatialAuthoring(edited.nextSession!).nextSession!.history.present).toEqual(session.history.present)
-  expect(replaceSpatialWorldTable(edited.nextSession!, item.layerItemId, table, { expectedRevision: session.history.present.revision }).ok).toBe(false)
-  expect(addSpatialWorldTableLayer(setSpatialEditingScope(session, 'global').nextSession!).ok).toBe(false)
-  const duplicate = duplicateSpatialLayers(edited.nextSession!, [item.layerItemId])
-  expect(duplicate.ok).toBe(true)
-  const copy = duplicate.nextSession!.history.present.surfaces.find(surface => surface.type === 'spatial-2d')!.world.layerItems.at(-1)!
-  if (copy.kind !== 'native' || copy.content.nativeType !== 'table') throw new Error('missing copy')
-  expect(copy.content.data.rows[0]!.cells[0]!.id).not.toBe(table.rows[0]!.cells[0]!.id)
-  expect(copy.content.data.rows[0]!.cells[0]!.text).toBe('世界表格新内容')
-  const payload = buildPublishedCourseV2Payload({ project: edited.nextSession!.history.present, assetFiles: {}, components: {} })
-  const surface = payload.surfaces.find(surface => surface.type === 'spatial-2d')!
-  const staticPage = renderPublishedSpatialFrameSvg(surface, undefined, () => undefined)
-  const staticDocument = new DOMParser().parseFromString(staticPage.svg, 'image/svg+xml')
-  expect(staticDocument.querySelector('parsererror')).toBeNull()
-  expect(staticDocument.querySelector('[data-native-table-id="world-table"]')?.textContent).toContain('世界表格新内容')
-  expect(collectPublishedPptxSpatialNotices(surface, () => undefined)).toContainEqual(expect.objectContaining({ layerItemId: 'world-table', severity: 'info' }))
-  const host = SpatialSurfaceHost.fromPublishedCourse(payload, { width: 800, height: 450 })
-  const container = document.createElement('div')
+it('edits, undoes and independently duplicates a positioned HTML table and delivers its spans to Chromium', async () => {
+  const { merged } = rectangle()
+  const path = 'files/table.html', copyPath = 'files/copy.html'
+  const html = blockHtml(readTable(tableSource(merged)), context)
+  const h = await programSession({ 'index.html': '<h1>表格</h1>', [path]: html })
+  const block = { id: 'world', path, pageId: 'start', frame: { x: -25, y: 100, w: 360, h: 220, z: 1 } }
+  const revision = h.session.revision
+  await h.host.tools.beginRun({ runId: 'reader', actor: 'agent', documents: [{ documentId: h.documentId, writable: [] }] })
   try {
-    await host.mount(container); await host.activate()
-    expect(container.querySelector('[data-native-table-id="world-table"]')?.textContent).toContain('世界表格新内容')
-  } finally { await host.destroy() }
-})
+    expect(await h.host.tools.execute('reader', 'place', {
+      name: 'project.edit', input: { operationId: 'place-table', expectedRevision: revision, operations: [{ op: 'block.place', block }] },
+    })).toMatchObject({ kind: 'error' })
+    expect(h.owner.read()).toMatchObject({ revision, undoDepth: 0 })
+    expect(h.snapshot().canvas.blocks).toEqual([])
+  } finally {
+    await h.host.tools.stop('reader')
+  }
+  expect(await h.project([{ op: 'block.place', block }])).toMatchObject({ kind: 'read', data: { status: 'applied' } })
+  const { version } = await h.file('read', { path })
+  await h.file('patch', { path, oldText: '右上', newText: '世界表格新内容', expectedVersion: version })
+  expect((await h.history('undo')).files[path]).toBe(html)
+  const revised = html.replace('右上', '世界表格新内容')
+  expect((await h.history('redo')).files[path]).toBe(revised)
+  expect(await h.raw('write', { path, mode: 'replace', content: html, expectedVersion: version }))
+    .toMatchObject({ kind: 'error', code: 'version-conflict' })
+
+  expect(await h.project([
+    { op: 'block.duplicate', blockId: block.id, newBlockId: 'copy', copyPath },
+    { op: 'block.move', blockId: 'copy', x: 420, y: 100 },
+  ])).toMatchObject({ kind: 'read', data: { status: 'applied' } })
+  await h.author(copyPath, '世界表格新内容', '独立副本')
+  const saved = await h.save()
+  expect(saved.canvas.blocks).toMatchObject([block, { id: 'copy', path: copyPath, frame: { x: 420, y: 100 } }])
+  expect(saved.files[path]).toBe(revised)
+  expect(saved.files[copyPath]).toBe(html.replace('右上', '独立副本'))
+
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage()
+    page.setDefaultTimeout(6000)
+    await page.setContent((await compileDelivery(saved)).html)
+    for (const [id, expected] of [['world', '世界表格新内容'], ['copy', '独立副本']]) {
+      const table = page.frameLocator('[data-block="' + id + '"] iframe').locator('table')
+      await table.waitFor({ state: 'visible' })
+      expect(await table.locator('th').allTextContents()).toEqual(['甲', '乙', '丙'])
+      expect(await table.locator('td').count()).toBe(6)
+      const anchor = table.locator('td[rowspan="2"][colspan="2"]')
+      expect(await anchor.locator('strong').innerText()).toBe('强调')
+      expect(await anchor.innerText()).toBe('😀\n强调\n下方\n末格')
+      expect(await table.locator('td').nth(1).innerText()).toBe(expected)
+    }
+  } finally {
+    await browser.close()
+  }
+}, 30000)

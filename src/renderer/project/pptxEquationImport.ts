@@ -1,10 +1,7 @@
 import { read as readCompoundFile } from 'cfb'
-import { sceneNodeToCourseLayerItem } from '../../shared/courseProjectModel'
 import { formulaAstToAccessibleText } from '../../shared/formulaLinear'
-import { analyzeFormulaNodeLayout } from '../../shared/formulaRenderer'
-import { createFormulaNode } from '../../core/tools/nativeNodeFactories'
 import { parseMtefEquation } from './mtefEquation'
-import { pptxReject, pptxRelationshipId, xmlFirst, type PptxPackage, type PptxImportIssue } from './pptxPackage'
+import { pptxReject, pptxRelationshipId, xmlFirst, type PptxPackage } from './pptxPackage'
 
 const reject = (message: string): never => pptxReject('旧版公式（OLE）', message)
 
@@ -24,7 +21,7 @@ export function readEquationOle(bytes: Uint8Array) {
 
 export function parsePptxEquation(
   object: Element, pkg: PptxPackage, path: string, scale: number,
-  origin: { x: number; y: number }, page: number, issues: PptxImportIssue[],
+  origin: { x: number; y: number },
 ) {
   const ole = xmlFirst(object, 'oleObj')
   if (!ole) return undefined
@@ -44,27 +41,12 @@ export function parsePptxEquation(
     return value
   }
   if (['flipH', 'flipV'].some(key => ['1', 'true'].includes(transform?.getAttribute(key) ?? ''))) return reject('暂不支持翻转公式')
-  const node = createFormulaNode({
-    name: xmlFirst(object, 'cNvPr')?.getAttribute('name') || '导入公式',
+  const frame = {
     x: number(off, 'x') * scale + origin.x, y: number(off, 'y') * scale + origin.y,
     width: number(ext, 'cx') * scale, height: number(ext, 'cy') * scale,
     rotation: number(transform, 'rot', 0) / 60000,
-    visible: !['1', 'true'].includes(xmlFirst(object, 'cNvPr')?.getAttribute('hidden') ?? ''),
-    ast, accessibleText: formulaAstToAccessibleText(ast), style: { color, fontSize: 12, align: 'center' },
-  })
-  if (node.width <= 0 || node.height <= 0) return reject('公式宽高必须大于零')
-  // Match the existing renderer's actual layout to the source box. Source MathType
-  // font metrics and spacing cannot be represented by the current Native contract.
-  let low = 12, high = 200
-  for (let i = 0; i < 12; i++) {
-    node.style.fontSize = (low + high) / 2
-    const layout = analyzeFormulaNodeLayout(node)
-    if (layout.overflowsWidth || layout.overflowsHeight) high = node.style.fontSize
-    else low = node.style.fontSize
   }
-  node.style.fontSize = low
-  const layout = analyzeFormulaNodeLayout(node)
-  if (layout.overflowsWidth || layout.overflowsHeight) return reject('源公式区域过小，当前最小字号无法完整呈现')
-  issues.push({ page, type: '公式排版', message: `“${node.name}”已转为可编辑公式，保留内容、颜色和对象位置；字体与间距按编辑器公式样式呈现` })
-  return sceneNodeToCourseLayerItem(node, 0)
+  if (frame.width <= 0 || frame.height <= 0) return reject('公式宽高必须大于零')
+  return { name: xmlFirst(object, 'cNvPr')?.getAttribute('name') || '公式',
+    frame, ast, color, accessibleText: formulaAstToAccessibleText(ast) }
 }

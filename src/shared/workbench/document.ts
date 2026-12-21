@@ -1,16 +1,11 @@
 import type { DocumentSlot } from '../document/ports'
 import type { DocumentSaveIdentity, DocumentSourcePublication, PreparedDocumentSave } from './documentSave'
-import type { CourseProjectDocument } from '../courseProjectTypes'
-import type { CompositionContentEdit } from '../composition/edit'
-import type { CourseProjectV10 } from '../contracts/component-platform/project'
-import type { WorkProjectMigrationMap } from '../contracts/component-platform/workProjectMigration'
-import type { ComponentAppliedChanges, ComponentOperationBatch } from '../contracts/component-platform/operations'
 import type { ToolTarget } from './tools'
 import type { SourceRangeChange } from '../document/sourceMerge'
 
 /** Document identity is independent of the file's project ID and its path. */
 export type DocumentId = string
-export type DocumentKind = 'markdown' | 'text' | 'course-v9' | 'course-v10'
+export type DocumentKind = 'markdown' | 'text'
 export type DocumentBinding =
   | { kind: 'untitled'; suggestedName: string }
   | { kind: 'file'; path: string; version: string | null; bindingVersion: number }
@@ -34,8 +29,6 @@ export interface DocumentResources {
 export type DocumentModel =
   | { kind: 'markdown'; source: string; resources: DocumentResources }
   | { kind: 'text'; source: string; resources: DocumentResources }
-  | { kind: 'course-v9'; project: CourseProjectDocument; resources: DocumentResources }
-  | { kind: 'course-v10'; project: CourseProjectV10; resources: DocumentResources }
 
 /** Markdown 与纯文本共用的源文判断。附件、解析、渲染和排版仍只认 markdown。 */
 export function isSourceDocumentModel(model: DocumentModel): model is Extract<DocumentModel, { kind: 'markdown' | 'text' }> {
@@ -48,12 +41,8 @@ export function sourceDocumentVersion(snapshot: Pick<DocumentSnapshot, 'document
 
 /** markdown.splice / markdown.replace 是 Markdown 与纯文本共用的源文命令。 */
 export type DocumentCommand =
-  | ComponentOperationBatch
   | { type: 'markdown.splice'; from: number; to: number; text: string; resources?: DocumentResources }
   | { type: 'markdown.replace'; source: string; resources?: DocumentResources }
-  | { type: 'course.replace'; project: CourseProjectDocument; resources?: DocumentResources }
-  | { type: 'course.object.patch'; locationId: string; itemId: string; patch: Record<string, unknown> }
-  | { type: 'composition.edit'; layerItemId: string; edit: CompositionContentEdit }
 
 export interface DocumentTextChanges {
   source: Array<{ from: number; to: number; inserted: number }>
@@ -104,8 +93,14 @@ export interface DocumentOperation {
   } | { type: 'undo'; expectedTopOperationId?: string } | { type: 'redo' }
 }
 
+export interface ProjectLayoutReport {
+  pageCount: number
+  overlaps: { pageId: string; blockId: string; otherBlockId: string; rect: { x: number; y: number; w: number; h: number }; area: number }[]
+  outOfBounds: { pageId: string; blockId: string; left: number; top: number; right: number; bottom: number }[]
+}
+
 export type DocumentOperationResult =
-  | { status: 'applied' | 'unchanged'; documentId: DocumentId; operationId: string; beforeRevision: number; revision: number; persistence: 'recoverable'; appliedChanges?: ComponentAppliedChanges }
+  | { status: 'applied' | 'unchanged'; documentId: DocumentId; operationId: string; beforeRevision: number; revision: number; persistence: 'recoverable'; projectLayout?: ProjectLayoutReport; projectSource?: { path: string; version: string } }
   | { status: 'conflict' | 'denied' | 'cancelled' | 'failed'; documentId: DocumentId; operationId: string; code: string; message: string; applied: false }
 
 export interface DocumentSnapshot {
@@ -147,9 +142,7 @@ export interface DocumentResourceChanges {
   assets: Record<string, Uint8Array | null>
   components: Record<string, Record<string, Uint8Array | null> | null>
 }
-export type DocumentModelUpdate =
-  | { kind: 'source'; documentKind: 'markdown' | 'text'; edits: Array<{ from: number; removed: string; text: string }>; resources: DocumentResourceChanges }
-  | { kind: 'course-v10'; revision: number; changes: ComponentAppliedChanges; resources: DocumentResourceChanges }
+export type DocumentModelUpdate = { kind: 'source'; documentKind: DocumentKind; edits: Array<{ from: number; removed: string; text: string }>; resources: DocumentResourceChanges }
 
 export interface DocumentHistoryEntry {
   operationId: string
@@ -168,9 +161,6 @@ export interface DocumentHistoryEntry {
 export type DocumentAcceptedChange =
   | { kind: 'source'; documentKind: 'markdown' | 'text';
       edits: Array<{ from: number; removed: string; text: string }>;
-      beforeResources: DocumentResources; afterResources: DocumentResources }
-  | { kind: 'course-v10'; beforeRevision: number; revision: number;
-      forward: ComponentAppliedChanges; inverse: ComponentAppliedChanges;
       beforeResources: DocumentResources; afterResources: DocumentResources }
   | { kind: 'replace'; before: DocumentModel; after: DocumentModel }
 
@@ -195,7 +185,6 @@ export interface DocumentStateTransition {
   history?: DocumentHistoryAction
   operation?: DurableDocumentState['operations'][number]
   stoppedRuns?: string[]
-  courseProjectMigrationIds?: WorkProjectMigrationMap
 }
 
 /** Complete recovery state; binary resources and history share the commit boundary. */
@@ -213,8 +202,6 @@ export interface DurableDocumentState {
   savedModel?: DocumentModel
   /** Actual recovery degradation and the retained original's location; never author content. */
   recoveryDiagnostics?: string[]
-  /** Read-boundary identity relation for this legacy work; internal recovery metadata, never author content. */
-  courseProjectMigrationIds?: WorkProjectMigrationMap
   binding: DocumentBinding
   model: DocumentModel
   past: DocumentHistoryEntry[]
@@ -228,13 +215,13 @@ export interface DurableDocumentState {
 }
 
 export type DocumentEvent =
-  | { type: 'changed'; snapshot: DocumentSnapshot; head?: DocumentSnapshotHead; update?: { baseRevision: number; baseSequence: number; model: DocumentModelUpdate }; operationId?: string; appliedChanges?: ComponentAppliedChanges }
+  | { type: 'changed'; snapshot: DocumentSnapshot; head?: DocumentSnapshotHead; update?: { baseRevision: number; baseSequence: number; model: DocumentModelUpdate }; operationId?: string }
   | { type: 'state'; head: DocumentSnapshotHead; operationId?: string }
   | { type: 'closed'; documentId: DocumentId; epoch: string }
 
 /** The same event stream can carry an accepted update when the view already owns its base. */
 export type DocumentHostEvent = DocumentEvent
-  | { type: 'updated'; head: DocumentSnapshotHead; baseRevision: number; baseSequence: number; model: DocumentModelUpdate; operationId?: string; appliedChanges?: ComponentAppliedChanges }
+  | { type: 'updated'; head: DocumentSnapshotHead; baseRevision: number; baseSequence: number; model: DocumentModelUpdate; operationId?: string }
 
 export interface DocumentDriver {
   readonly kind: DocumentKind
@@ -247,14 +234,10 @@ export interface DocumentDriver {
   /** Session-only: input is an owned, validated snapshot. Do not mutate it; validate the candidate once.
    * Unchanged resource bytes may be shared because public snapshots remain detached. */
   applyValidated?(model: DocumentModel, command: DocumentCommand): DocumentModel | Promise<DocumentModel>
-  /** Same canonical apply, with its already computed change facts for History/ACK/views. */
-  applyValidatedWithChanges?(model: DocumentModel, command: DocumentCommand): { model: DocumentModel; appliedChanges: ComponentAppliedChanges }
-    | Promise<{ model: DocumentModel; appliedChanges: ComponentAppliedChanges }>
   /** Adjust only the revision of a validated model; retain the driver's revision constraints. */
   withRevision(model: DocumentModel, revision: number): DocumentModel
   load(bytes: Uint8Array): DocumentModel | Promise<DocumentModel>
   serialize(model: DocumentModel): Uint8Array | Promise<Uint8Array>
-  describeChanges?(before: DocumentModel, after: DocumentModel): ComponentAppliedChanges
 }
 
 /** No filesystem, Electron, DOM or renderer dependency is permitted in the core. */

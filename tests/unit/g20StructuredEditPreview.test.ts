@@ -118,16 +118,11 @@ describe('structured volatile body projection', () => {
     f.view.dispatch(f.view.state.tr.setMeta(layoutPreviewKey, null)); flush()
     expect(f.view.dom.querySelector('[data-edit-preview]')).toBeNull(); expect(f.view.state.doc.textContent).toBe('old'); expect(f.view.state.selection).toBeInstanceOf(TextSelection)
   })
-  it('keeps Flow literals and canonical mapping while another paragraph is edited, then withdraws only the volatile projection', () => {
+  it('keeps inline Markdown literals and canonical mapping across an edit in another paragraph, then withdraws only the preview', () => {
     const source = '甲😀乙丙\n\n另一段\n'
-    let next = 0; const parsed = parseDocumentMarkdown(source, { target: 'file', createId: () => `id-${++next}` }); if (parsed.status !== 'valid') throw new Error('Invalid fixture')
-    const id = parsed.document.content.blocks[0].id
-    const f = fixture(source, { editId: 'flow', target: { kind: 'flow-range', surfaceId: 'flow', blockId: id, parentId: null, slot: { kind: 'field', field: 'content' }, from: 1, to: 3 }, value: '# Flow 字面😀', cancel() {} })
-    // Fixture allocators differ, so use the actual block identity without rebuilding the view.
-    const target: DocumentEditPreview = { editId: 'flow', target: { kind: 'flow-range', surfaceId: 'flow', blockId: f.parsed.document.content.blocks[0].id, parentId: null, slot: { kind: 'field', field: 'content' }, from: 1, to: 3 }, value: '# Flow 字面😀', cancel() {} }
-    const range = layoutPreviewRange(f.view.state.doc, target, f.parsed.sourceMap)!
-    f.view.dispatch(f.view.state.tr.setMeta(layoutPreviewKey, range))
-    expect(f.view.dom.querySelector('[data-edit-preview]')?.textContent).toBe('# Flow 字面😀')
+    const f = fixture(source, { editId: 'inline', target: { kind: 'markdown-range', from: 1, to: 3 }, value: '# 行内字面😀', cancel() {} })
+    const range = f.range
+    expect(f.view.dom.querySelector('[data-edit-preview]')?.textContent).toBe('# 行内字面😀')
     expect(f.view.dom.querySelector('[data-edit-preview] h1')).toBeNull()
     f.view.dispatch(f.view.state.tr.insertText('人工', f.view.state.doc.content.size - 1))
     expect(f.view.state.doc.textContent).toBe('甲😀乙丙另一段人工')

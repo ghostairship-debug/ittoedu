@@ -1,56 +1,29 @@
-import { testContainerInstance } from '../helpers/glxWorkFixture'
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { WEB_DEFINITION } from '../../src/components/web/data'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { registerRuntimeLightEditDocument, runtimeLightEditCommands } from '../../src/renderer/composition/runtime/runtimeLightEditCommands'
-import type { CapturedCourseTarget, CourseV10DocumentBridge } from '../../src/renderer/documents/CourseV10DocumentBridge'
-import type { ComponentPlatformRuntime } from '../../src/player/components/ComponentPlatformRuntime'
+import { expect, it } from 'vitest'
+import { replacePageCopy } from '../../src/shared/html/pageCopy'
 
-const project = createBlankCourseProjectV10('页面文字')
-project.definitions[WEB_DEFINITION.id] = WEB_DEFINITION
-project.instances.web = { id: 'web', definitionId: WEB_DEFINITION.id, data: { html: '<p>原文</p><script>const states=["其他状态"];</script>' } }
-testContainerInstance(project, 0).childIds = ['web']
-const target: CapturedCourseTarget = { documentId: 'document-1', epoch: 'epoch', project, editingProject: project,
-  resources: { assets: {}, components: {} }, activeStateId: null, surfaceId: componentSurfaces(project)[0].id, instanceId: 'web', instanceIds: ['web'] }
-const submit = vi.fn()
-const bridge = { captureTarget: () => structuredClone(target),
-  capture: (edits: Parameters<typeof captureComponentOperation>[1], value: CapturedCourseTarget) =>
-    ({ ...captureComponentOperation(value.project, edits), documentId: value.documentId, epoch: value.epoch }),
-  editCaptured: submit } as unknown as CourseV10DocumentBridge
-let stop = () => {}
-beforeEach(() => {
-  submit.mockReset()
-  stop = registerRuntimeLightEditDocument('document-1', { authorSpots: () => [], subscribeAuthorSpots: () => () => {} } as unknown as ComponentPlatformRuntime, bridge)
-})
-afterEach(() => stop())
-const capture = () => runtimeLightEditCommands.capturePageCopy('document-1', 'web', '原文')
-
-it('waits for the canonical Main ACK before reporting a page-copy change', async () => {
-  let settle!: () => void
-  submit.mockImplementationOnce(() => new Promise<void>(resolve => { settle = resolve }))
-  const result = runtimeLightEditCommands.setPageCopy(capture(), '新文')
-  expect(submit).toHaveBeenCalledOnce()
-  expect(submit.mock.calls[0][0]).toMatchObject({ documentId: 'document-1', epoch: 'epoch',
-    edits: [{ type: 'data.set', instanceId: 'web', path: ['textOverrides'], value: [{ original: '原文', text: '新文' }] }] })
-  let pending = true
-  void result.then(() => { pending = false })
-  await Promise.resolve()
-  expect(pending).toBe(true)
-  settle()
-  await expect(result).resolves.toEqual({ ok: true, changed: true })
-  expect(project.instances.web.data).toEqual({ html: '<p>原文</p><script>const states=["其他状态"];</script>' })
+it('edits repeated source text and captions but preserves equal script keys and independently edited fields', () => {
+  const html = '<p>原文</p><p>原文</p><p>原文</p><img alt="原文"><script>const key="原文"</script>'
+  const record = (index: number, text: string) => ({ kind: 'text' as const, overrides: { text }, binding: {
+    kind: 'dom' as const, path: [{ tag: 'body', index: 1 }, { tag: 'p', index }], baseline: '原文' } })
+  const records = { first: record(0, '原文'), other: record(2, '有意不同') }
+  const result = replacePageCopy({ html }, records, '原文', 'A < B')
+  expect(result.sources).toEqual([{ path: ['html'],
+    value: '<p>A &lt; B</p><p>A &lt; B</p><p>原文</p><img alt="A &lt; B"><script>const key="原文"</script>' }])
+  expect(result.records).toEqual({ other: records.other })
+  expect(records.first.overrides.text).toBe('原文')
 })
 
-it('reports rejected completion without rewriting source or acknowledging a change', async () => {
-  submit.mockRejectedValueOnce(new Error('正式提交失败'))
-  await expect(runtimeLightEditCommands.setPageCopy(capture(), '新文')).resolves.toEqual({ ok: false, reason: '正式提交失败' })
-  expect(project.instances.web.data).toEqual({ html: '<p>原文</p><script>const states=["其他状态"];</script>' })
+it('writes actual text assignments in a script and module while preserving equal keys and script syntax', () => {
+  const html = '<p id="title"></p><script>const key="原文"; document.querySelector("#title").textContent="原文"</script>'
+  const modules = { 'main.js': 'document.getElementById("title").innerText="原文"' }
+  const result = replacePageCopy({ html, modules }, {}, '原文', '</script>')
+  expect(result.sources).toEqual([
+    { path: ['html'], value: html.replace('textContent="原文"', 'textContent="\\u003c/script>"') },
+    { path: ['modules', 'main.js'], value: 'document.getElementById("title").innerText="\\u003c/script>"' },
+  ])
 })
 
-it.each(['blocked', 'unknown', 'failed', 'conflict'] as const)('retains page copy for a %s Bridge rejection instead of acknowledging it', async status => {
-  submit.mockRejectedValueOnce(new Error(status + ': 原操作仍待处理'))
-  await expect(runtimeLightEditCommands.setPageCopy(capture(), '人工新稿')).resolves.toEqual({ ok: false, reason: status + ': 原操作仍待处理' })
-  expect(project.instances.web.data).toEqual({ html: '<p>原文</p><script>const states=["其他状态"];</script>' })
+it('leaves blank copy, program decisions, templates and unrelated captions alone', () => {
+  const html = '<template>甲</template><p> \n </p><img alt="乙"><script>if (key === "甲") work()</script>'
+  for (const text of ['甲', ' ']) expect(replacePageCopy({ html }, {}, text, '乙').sources).toEqual([])
 })

@@ -3,10 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeAll, expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10, createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
-import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
+import { afterEach, expect, it, vi } from 'vitest'
+import { glxObservationFixture } from '../helpers/glxObservationFixture'
+import { createGlxProjectSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
@@ -14,14 +13,12 @@ import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionR
 import { executionCompletionIssues } from '../../src/main/workbench/execution/executionOutcome'
 import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
 import { ViewObservationService } from '../../src/main/workbench/observation/ViewObservationService'
-import { componentRootInstance, componentContainers, createComponentContainerInstance } from '../../src/shared/contracts/component-platform/project'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { ObservationResult } from '../../src/shared/workbench/toolPorts'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 
 const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'))
 const cleanups: Array<() => Promise<unknown>> = []
-beforeAll(async () => { await loadBuiltinComponentSource('guoling.html-program') })
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
 const selection: ModelSelection = { model: 'local-observation-fixture', connection: {
   id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat', baseURL: 'http://127.0.0.1:1/v1',
@@ -36,26 +33,14 @@ async function runObservation(kind: 'program' | 'nested-container', boundary: Bo
   const directory = await mkdtemp(path.join(tmpdir(), 'program-root-observation-'))
   cleanups.push(() => rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
   const host = new DocumentHostService(path.join(directory, 'documents'))
-  const project = kind === 'program' ? createBlankProgramProject('自由程序') : createBlankCourseProjectV10('嵌套容器')
-  const rootId = project.rootIds[0]!
-  let locationId = rootId
-  if (kind === 'program') {
-    project.instances[rootId]!.data = { html: '<!doctype html><html><body><button>自由操作</button></body></html>', css: '' }
-    project.instances['ordinary-program'] = { id: 'ordinary-program', definitionId: project.instances[rootId]!.definitionId,
-      data: { html: '<button>局部程序</button>', css: '' } }
-    project.instances[rootId]!.childIds = ['ordinary-program']
-    expect(componentRootInstance(project, rootId)).toBeDefined()
-    expect(componentRootInstance(project, 'ordinary-program')).toBeUndefined()
-    expect(componentContainers(project)).toEqual([])
-  } else {
-    locationId = 'nested-container'
-    project.instances[locationId] = createComponentContainerInstance({ id: locationId, kind: 'slide', title: '嵌套画面',
-      childIds: [], designSize: { width: 1280, height: 720 } }, project.instances[rootId]!.definitionId)
-    project.instances[rootId]!.childIds = [locationId]
-    expect(componentRootInstance(project, locationId)).toBeUndefined()
-    expect(componentContainers(project).some(value => value.id === locationId)).toBe(true)
-  }
-  const created = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'observed.glx')
+  const locationId = kind === 'program' ? 'root' : 'nested-container'
+  const { snapshot } = glxObservationFixture('自由程序', ['root', 'nested-container'], data => {
+    data.files['root.html'] = '<!doctype html><button>自由操作</button>'
+    data.files['program.html'] = '<button>嵌套操作</button>'
+    data.canvas.blocks.push({ id: 'ordinary-program', pageId: 'nested-container', path: 'program.html', shared: true,
+      frame: { x: 30, y: 10, w: 150, h: 100, z: 1 } })
+  })
+  const created = await host.createGlx(snapshot.model)
   const before = await host.internalAPI.read(created.documentId)
   // The capture boundary supplies deterministic pixels. Document ownership,
   // capture identity, image ownership, Gateway and Engine are the real services.
@@ -68,12 +53,10 @@ async function runObservation(kind: 'program' | 'nested-container', boundary: Bo
   const observe = vi.fn(async (input: Parameters<ViewObservationService['observe']>[0]) => {
     const result = await service.observe(input)
     if (boundary === 'changed-revision') {
-      const current = await host.internalAPI.read(created.documentId)
-      if (current.model.kind !== 'course-v10') throw new Error('Expected real GLX')
-      expect(await host.internalAPI.dispatch({ documentId: current.documentId, epoch: current.epoch, baseRevision: current.revision,
-        actor: 'human', operationId: randomUUID(), mutation: { type: 'command', command: captureComponentOperation(current.model.project,
-          [{ type: 'instance.patch', instanceId: rootId, patch: { name: '捕获返回后的人工作品名称' } }]) } }))
-        .toMatchObject({ status: 'applied' })
+      const current = createGlxProjectSession(host.registry.get(created.documentId), { actor: 'human' })
+      const changed = current.snapshot()
+      changed.deck.pages[0]!.title = '捕获返回后的人工作品名称'
+      await current.commit(changed, current.revision)
     }
     // Simulate a mismatched result reaching the final delivery boundary. The
     // original image remains owned by the real observation store and its run.
@@ -103,8 +86,7 @@ async function runObservation(kind: 'program' | 'nested-container', boundary: Bo
   const started = await engine.start({ conversationId: randomUUID(), taskId: randomUUID(), instruction: '观察已授权作品的当前画面。',
     selection, documents: [{ documentId: created.documentId, writable: [] }] }, undefined, async record => {
     target = await host.tools.issueTarget(record.runId, created.documentId, kind === 'program'
-      ? { kind: 'course-instance', surfaceId: rootId, instanceId: rootId }
-      : { kind: 'course-surface', surfaceId: locationId })
+      ? { kind: 'document' } : { kind: 'course-surface', surfaceId: locationId })
   })
   const result = await engine.wait(started.runId)
   const images = requests[1]?.messages.flatMap(message => Array.isArray(message.content) ? message.content.filter(part =>
@@ -134,7 +116,7 @@ it('delivers the current formal program-root capture to the next model turn and 
   expect(authorState(h.after)).toEqual(authorState(h.before))
 })
 
-it('preserves observation delivery for a nested container that is not a formal root', async () => {
+it('delivers a selected non-entry page containing an embedded GLX original', async () => {
   const h = await runObservation('nested-container')
   expect(h.result.status).toBe('completed')
   expect(h.result.tools[0]!.observationFailure).toBeUndefined()

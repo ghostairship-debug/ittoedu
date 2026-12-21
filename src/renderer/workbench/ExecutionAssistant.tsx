@@ -19,7 +19,7 @@ import { dispatchRevealInExplorer } from './revealInExplorer'
 import { useDismissableDetails } from '../ui/useDismissableDetails'
 import { type ConversationRecord } from '../../shared/workbench/conversations'
 import { parseExecutionCommand, type ExecutionRunRecord, type ExecutionContentOutput } from '../../shared/workbench/execution'
-import { captureRendererTiming, disclosedExecutionSettings, executionSelectionTargetSchema, type ExecutionDesktopAPI, type ExecutionDocumentReference, type ExecutionSendInput, type ExecutionSubmissionMode, type ExecutionSubmissionRecord } from '../../shared/workbench/executionDesktop'
+import { captureRendererTiming, disclosedExecutionSettings, executionSelectionTargetSchema, glxPageSelections, type ExecutionDesktopAPI, type ExecutionDocumentReference, type ExecutionSendInput, type ExecutionSubmissionMode, type ExecutionSubmissionRecord } from '../../shared/workbench/executionDesktop'
 import { emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent, type ExecutionProjection } from '../../shared/workbench/executionEvents'
 import type { ExecutionTimelineEntryPage, ExecutionTimelinePageRequest, ExecutionTimelineWindowControl } from '../../shared/workbench/executionTimelineWindow'
 import type { InputAttachmentReference } from '../../shared/workbench/attachments'
@@ -107,6 +107,7 @@ const updateConversation = (list: ConversationRecord[], next: ConversationRecord
 const restoredDocuments = (conversation: ConversationRecord): ExecutionDocumentReference[] => conversation.frozenContextRefs.map(value => ({
   documentId: value.documentId, epoch: value.epoch, revision: value.revision,
   ...(value.selection?.length ? { selection: value.selection as ExecutionDocumentReference['selection'] } : {}),
+  ...(value.selection?.length && { glxSelection: glxPageSelections(value)[0] }),
   writable: (value.writeScope ?? []).flatMap<ExecutionDocumentReference['writable'][number]>(scope => {
     if (scope.kind === 'document') return [{ kind: 'document' as const }]
     const restored = executionSelectionTargetSchema.safeParse(scope)
@@ -120,6 +121,10 @@ const restoredDocuments = (conversation: ConversationRecord): ExecutionDocumentR
 const canonicalJSON = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => item && typeof item === 'object' && !Array.isArray(item)
   ? Object.fromEntries(Object.entries(item as Record<string, unknown>).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : item)
 const sameDocuments = (a: readonly ExecutionDocumentReference[], b: readonly ExecutionDocumentReference[]) => canonicalJSON(a) === canonicalJSON(b)
+// Sending projects the selected permission onto writable scopes. That does not edit the teacher's
+// pinned references. Keep the exact scopes for persistence, continuation and authorization checks.
+const draftPins = (references: readonly ExecutionDocumentReference[]) => canonicalJSON(
+  references.filter(reference => reference.pinned !== false).map(({ writable: _scope, ...pin }) => pin))
 const sameExecutionReferences = (a: readonly ExecutionDocumentReference[], b: readonly ExecutionDocumentReference[]) => sameDocuments(
   a.map(({ referenceId: _id, pinned: _pin, displayLabel: _label, ...reference }) => reference),
   b.map(({ referenceId: _id, pinned: _pin, displayLabel: _label, ...reference }) => reference))
@@ -138,12 +143,10 @@ const connectionFailure = (run: ExecutionRunRecord | null): string | null => {
   if (failure.kind === 'protocol') return `模型服务返回了无法继续处理的响应${status}。已有成果保留，请检查连接配置后继续此任务。`
   return null
 }
-function createdCourseDocumentId(output: string): string | null {
+function openedGlxDocumentId(output: string): string | null {
   const result = JSON.parse(output)
   const data = result?.kind === 'read' ? result.data : null
-  // The new-course receipt controls first display. Later file.open receipts keep a locate action.
-  return data && data.writable === true && typeof data.target === 'string' && typeof data.documentId === 'string'
-    && data.course && typeof data.course === 'object'
+  return data?.kind === 'glx-v2' && data.writable === true && typeof data.target === 'string' && typeof data.documentId === 'string'
     ? data.documentId : null
 }
 type PendingAcpSubmission = { workspaceId: string; conversationId: string; submissionId: string; text: string }
@@ -249,6 +252,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [access, setAccess] = useState<{ key: string; grant: ExecutionPermissionMode }>()
   const bridge = externalId && workspaceId ? bridgeKey(workspaceId, externalId) : undefined
   const nativeReadOnly = !!acpState && acpReadOnly(acpState)
+  const bridgePending = acpExternal && !nativeReadOnly && (!bridge || access?.key !== bridge)
   const toolGrant = nativeReadOnly || !access || access.key !== bridge ? 'read-only' : access.grant
   const [contextFrozen, setContextFrozen] = useState(false)
   const [projection, setProjection] = useState<ExecutionProjection>(() => emptyExecutionProjection(''))
@@ -342,7 +346,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [currentDocuments, setCurrentDocuments] = useState<ExecutionDocumentReference[]>([])
   const [documentReferenceIssues, setDocumentReferenceIssues] = useState<Record<string, string>>({})
   const [pendingRestore, setPendingRestore] = useState<ExecutionSubmissionRecord | null>(null)
-  const composerRef = useRef<HTMLTextAreaElement>(null)
+  const localComposerRef = useRef<HTMLTextAreaElement>(null)
+  const composerRef = surface?.composerRef ?? localComposerRef
   const [recoveryIssues, setRecoveryIssues] = useState<string[]>([])
   const [taskBrowser, setTaskBrowser] = useState<({ runId: string } & BrowserControlState) | null>(null)
   const [browserPanelOpen, setBrowserPanelOpen] = useState(false)
@@ -608,6 +613,16 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     void settingsAPI.read().then(value => { if (!disposed) setSettings(value) }).catch(() => { if (!disposed) setSettings(null) })
     return () => { disposed = true }
   }, [settingsAPI])
+  // Inline cards record streaming evidence without changing the model profile.
+  // Refresh just that evidence when the user opens the model picker.
+  useEffect(() => {
+    if (!settingsAPI || !modelMenuOpen) return
+    let disposed = false
+    void settingsAPI.read().then(({ bodyStreamingObservations }) => {
+      if (!disposed) setSettings(current => current && { ...current, bodyStreamingObservations })
+    }).catch(() => { /* Keep the last observations when settings cannot be read. */ })
+    return () => { disposed = true }
+  }, [settingsAPI, modelMenuOpen])
   const refreshModelCatalog = useCallback((entry: ExecutionConnectionView, mode?: 'auto') => {
     if (!settingsAPI || !entry.hasCredential || entry.revoked) return
     const { id, revision, auth, provider } = entry.connection
@@ -627,13 +642,16 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     }).catch(error => setModelCatalogErrors(current => ({ ...current, [key]: error instanceof Error ? error.message : `${provider} 的模型目录暂不可读取。已有选择仍可使用。` })))
       .finally(() => catalogRequested.current.delete(key))
   }, [settingsAPI])
+  // Updating streaming observations or favorites leaves the directory inputs unchanged.
+  const catalogConnections = settings?.connections
+  const catalogRoles = settings?.profile.roles
   useEffect(() => {
-    if (!settings || acpExternal) return
-    const { conversation, imageGenerate, imageEdit } = settings.profile.roles
+    if (!catalogConnections || !catalogRoles || acpExternal) return
+    const { conversation, imageGenerate, imageEdit } = catalogRoles
     const managedImageConnections = new Set([imageGenerate, imageEdit]
       .filter(role => role?.followOAuthDefault).map(role => role?.connectionId))
     const refresh = () => {
-      for (const entry of settings.connections) {
+      for (const entry of catalogConnections) {
         const { id, auth } = entry.connection
         const activeOAuth = auth.kind === 'oauth' && (id === conversation?.connectionId || managedImageConnections.has(id))
         if (modelMenuOpen || activeOAuth || effortMenuOpen && id === conversation?.connectionId)
@@ -643,7 +661,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     refresh()
     window.addEventListener('focus', refresh)
     return () => window.removeEventListener('focus', refresh)
-  }, [acpExternal, effortMenuOpen, modelMenuOpen, refreshModelCatalog, settings])
+  }, [acpExternal, catalogConnections, catalogRoles, effortMenuOpen, modelMenuOpen, refreshModelCatalog])
   useEffect(() => {
     if ((!modelMenuOpen && !effortMenuOpen) || !settingsAPI) return
     let current = true
@@ -757,7 +775,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
             const activeNow = activeRef.current
             if (latest && !disposed && activeNow?.conversationId === conversationId && latest.revision > activeNow.revision) {
               const hasLocalDraft = draftRef.current !== activeNow.inputDraft || !sameAttachments(attachmentsRef.current, activeNow.inputAttachments)
-                || !sameDocuments(documentsRef.current.filter(value => value.pinned !== false), restoredDocuments(activeNow).filter(value => value.pinned !== false))
+                || draftPins(documentsRef.current) !== draftPins(restoredDocuments(activeNow))
               setActive(latest); activeRef.current = latest
               setConversations(value => updateConversation(value, latest))
               if (!hasLocalDraft) {
@@ -860,7 +878,14 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const focusCreatedDocument = async (event: ExecutionEvent) => {
       if (!locateDocumentRef.current) return
       const draftId = htmlDraftDocumentId(event)
-      if (!draftId && (event.source !== 'builtin' || event.type !== 'tool' || !['completed', 'written'].includes(event.data.status ?? '') || event.data.toolName !== 'file.create')) return
+      if (!draftId) {
+        if (event.source !== 'builtin' || event.type !== 'tool' || !['completed', 'written', 'draft-applied'].includes(event.data.status ?? '')) return
+        const tool = event.data.toolName
+        // Physical opens carry the host document ID. Avoid loading blobs for ordinary file reads.
+        if (tool === 'file.read' || tool === 'file.open') {
+          if (!event.data.documentId) return
+        } else if (tool !== 'file.write' && tool !== 'file.create') return
+      }
       const key = JSON.stringify([event.runId, event.itemId])
       if (observedDocumentOpens.current.has(key)) return
       observedDocumentOpens.current.add(key)
@@ -869,7 +894,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         if (!documentId) {
           const output = event.data.output ?? (event.data.outputRef ? await api.blob(conversationId, event.data.outputRef) : undefined)
           if (output === undefined) return
-          documentId = createdCourseDocumentId(output)
+          documentId = openedGlxDocumentId(output)
         }
         if (!documentId || disposed || activeRef.current?.conversationId !== conversationId || event.sequence <= openedDocumentSequence) return
         // A completed page remains available in its message if the user
@@ -1381,7 +1406,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   }
   const submitAcp = async () => {
     const current = activeRef.current
-    if (!current || !api?.sendAcp || submittingRef.current) return
+    if (!current || !api?.sendAcp || submittingRef.current || bridgePending) return
     if (readPendingAcp(current)) { setError('请先核对原提交，避免重复执行。'); return }
     if (acpState?.phase !== 'ready') { setError('所选 Agent 尚未就绪，请先连接或完成原生认证。'); return }
     if (attachmentsRef.current.length) { setError('当前原生 Agent 接入先支持文字与果铃文档引用；附件已保留，可切回果铃内置发送。'); return }
@@ -1631,7 +1656,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     if (!activeRef.current || busy || submittingRef.current) throw new Error('助手尚未就绪，请稍后再发送。')
     if (request.draftOnly) {
       const added = splitComposerReferences([selectionReference(request.selection, true)])
-        .filter(ref => ref.selection?.some(target => target.kind !== 'course-surface'))
+        .filter(ref => ref.selection?.some(target => target.kind !== 'course-surface'
+          || request.selection.targets.some(selected => selected.kind === 'course-surface' && selected.surfaceId === target.surfaceId)))
       const refs = pinReferences(documentsRef.current, added)
       pinDraftContext(activeRef.current.conversationId, refs)
       if (request.instruction) {
@@ -1661,9 +1687,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       const captured = await captureDocuments(true, false)
       if (!stillOwned()) return
       if (!captured.length) throw new Error('当前没有打开的文档，原引用仍保留。')
-      if (requireSelection && !captured.some(value => value.selection?.length)) throw new Error('当前没有有效选区，原引用仍保留。')
+      if (requireSelection && !captured.some(value => value.selection?.length || value.glxSelection?.blockIds.length)) throw new Error('当前没有有效选区，原引用仍保留。')
       const split = splitComposerReferences(captured)
-      const added = wholeDocument ? captured.map(reference => ({ ...reference, selection: undefined, referenceId: `${reference.documentId}:file`, displayLabel: '文档' }))
+      const added = wholeDocument ? captured.map(reference => ({ ...reference, selection: undefined, glxSelection: undefined, referenceId: `${reference.documentId}:file`, displayLabel: '文档' }))
         : requireSelection ? split.filter(reference => reference.selection?.some(target => target.kind !== 'course-surface'))
         : split.filter(reference => reference.displayLabel === '当前页面' || reference.displayLabel === '文档')
       if (!added.length) throw new Error('当前没有有效选区，原引用仍保留。')
@@ -1952,7 +1978,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const displayDraft = useMemo(() => studioDraftReferences(draft), [draft])
   const queueExecutionDisabled = busy || !builtinSelected
   const sendDisabled = !active || busy || Boolean(acpState && ['installing', 'switching', 'authenticating'].includes(acpState.phase))
-    || Boolean(pendingAcp) || attachmentBusy || Boolean(api?.acp && !acpState) || acpExternal && acpState?.phase !== 'ready'
+    || Boolean(pendingAcp) || attachmentBusy || Boolean(api?.acp && !acpState) || bridgePending || acpExternal && acpState?.phase !== 'ready'
     || (!draft.trim() && attachments.length === 0)
   const updateText = (value: string) => { setDraft(value); draftRef.current = value }
   const selectedTextReference = singleHtmlTextReference(documents)
@@ -1999,7 +2025,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         const details = documentReferenceDetails[identity]
         const path = file?.path ?? details?.path
         const choices = documentScopeOptions(value, currentDocuments.find(current => current.documentId === value.documentId),
-          file?.format === 'glx' || file?.format === 'flow' || Boolean(value.selection?.some(target => 'surfaceId' in target || target.kind === 'course-object')))
+          file?.format === 'glx' || !!value.glxSelection || Boolean(value.selection?.some(target => 'surfaceId' in target)))
         return <div className="execution-assistant__chip" key={identity}>
           {panelControls && <small>{value.pinned ? '已固定' : '跟随当前选区'}</small>}
           <ReferenceFilename name={name} path={path} />
@@ -2339,7 +2365,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           })} onChange={(value, previous) => changeOwnedAttachments(owner.conversation, previous, value)}>
           {actions => owner.conversation.conversationId !== active?.conversationId ? null : <div className="execution-assistant__input-row">
             <div className="execution-assistant__plus">
-              <button type="button" className="execution-assistant__plus-button" aria-label="添加" title="添加材料与引用" aria-haspopup="menu" aria-expanded={plusOpen || popup === 'images'}
+              <button type="button" ref={surface?.addMaterialsRef} className="execution-assistant__plus-button" aria-label="添加" title="添加材料与引用" aria-haspopup="menu" aria-expanded={plusOpen || popup === 'images'}
                 disabled={!active || busy} onClick={event => togglePopup('plus', event.currentTarget)}><Plus size={20}/></button>
               {createPortal(<div ref={plusOpen ? popupRef : null} className="execution-assistant__popup execution-assistant__add-menu"
                 role="menu" aria-label="添加内容" hidden={!plusOpen} style={popupPosition}>

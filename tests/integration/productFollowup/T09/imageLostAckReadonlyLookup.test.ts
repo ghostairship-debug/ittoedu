@@ -4,10 +4,10 @@ import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { expect, it, vi } from 'vitest'
+import { createGlxModel } from '../../../../src/core/drivers/GlxV2Driver'
 import { DocumentHostService } from '../../../../src/main/workbench/DocumentHostService'
 import { ImageGenerationService } from '../../../../src/main/workbench/images/ImageGenerationService'
 import { imageProvenance } from '../../../../src/main/workbench/images/imageRoute'
-import { createBlankCourseProjectV10 } from '../../../../src/core/course/createCourseProjectV10'
 import { parseGeneratedImageReference, type ImageModelSelection } from '../../../../src/shared/workbench/images'
 import type { HostToolServices } from '../../../../src/core/tools/HostToolServices'
 
@@ -15,8 +15,7 @@ it('looks up a durable original image after its ACK is lost and document detache
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'T09-image-lost-ack-'))
   try {
     const host = new DocumentHostService(path.join(directory, 'documents'))
-    const opened = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10('Original image owner'),
-      resources: { assets: {}, components: {} } }, 'image-owner.glx')
+    const opened = await host.createGlx(createGlxModel({ title: 'Original image owner' }))
     const original = await host.internalAPI.read(opened.documentId)
     const selection: ImageModelSelection = { imageModel: 'local-image', connection: { id: 'fixture', revision: 1, provider: 'openai',
       protocol: 'chatgpt-responses', baseURL: 'https://chatgpt.com/backend-api/codex', accountId: 'fixture', auth: { kind: 'oauth', credentialRef: 'unused' },

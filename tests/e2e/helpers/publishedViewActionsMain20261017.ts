@@ -1,16 +1,16 @@
-import { setRootContainers, testContainerInstance } from '../../helpers/glxWorkFixture'
 import { app, BrowserWindow, nativeImage } from 'electron'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { registerPrivilegedSchemes } from '../../../src/main/protocols'
-import { createBlankCourseProjectV10 } from '../../../src/core/course/createCourseProjectV10'
-import { componentEnhancementRuntimeSource, componentEnhancementWrapperSource } from '../../../src/core/components/source/componentEnhancement'
+import { createGlxModel } from '../../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData, projectDataToGlxModel } from '../../../src/core/v2/glxDocumentModel'
+import { buildToc, parseProject, type ProjectData } from '../../../src/core/v2/guolingProject'
 import rainRangeFixture from '../../fixtures/html-range-state-repaint/rainfall.json'
 import { HtmlActionService, type PublishedActionObservation } from '../../../src/main/workbench/observation/HtmlActionService'
 import { HtmlActionDesktopPort } from '../../../src/main/workbench/observation/HtmlActionDesktopPort'
 import { ObservationImageStore } from '../../../src/main/workbench/observation/ObservationImageStore'
 import { ViewObservationDesktopService } from '../../../src/main/workbench/observation/ViewObservationDesktopService'
-import type { ViewObservationSnapshot } from '../../../src/shared/workbench/viewObservation'
+import { glxObservationTarget, type ViewObservationSnapshot } from '../../../src/shared/workbench/viewObservation'
 
 const directory = process.env.VIEW_ACTIONS_FIXTURE_DIR!
 if (!directory) throw new Error('Missing isolated view-actions fixture directory')
@@ -18,14 +18,25 @@ app.setPath('userData', path.join(directory, 'profile'))
 app.on('window-all-closed', () => {})
 registerPrivilegedSchemes()
 
+function labSnapshot(documentId: string, html: string, frame: ProjectData['canvas']['blocks'][number]['frame'],
+  configure?: (project: ProjectData) => void): ViewObservationSnapshot {
+  const model = createGlxModel({ title: documentId })
+  const project = modelToProjectData(model)
+  project.deck.pages[0].id = 'first'
+  project.files['lab.html'] = html
+  project.canvas.blocks.push({ id: 'lab', pageId: 'first', path: 'lab.html', shared: true, frame })
+  configure?.(project)
+  project.deck.toc = buildToc(project.deck.pages)
+  return { documentId, epoch: 'fixture-epoch', revision: 0,
+    model: projectDataToGlxModel(parseProject(project), model), binding: { kind: 'untitled', suggestedName: documentId + '.glx' },
+    dirty: true, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
+}
+
 Reflect.set(globalThis, 'runPublishedViewActions', async () => {
   await app.whenReady()
   const baselineWindows = BrowserWindow.getAllWindows().length
-  const project = createBlankCourseProjectV10('Published action fixture')
-  setRootContainers(project, ['first', 'second'].map(id => ({ id, kind: 'slide', title: id, childIds: [], designSize: { width: 800, height: 500 } })))
-  testContainerInstance(project, 1).container.designSize = { width: 960, height: 540 }
-  project.definitions.lab = { id: 'lab', role: 'content', implementation: { kind: 'source', language: 'javascript', source: `
-export default { document: 'web', mount({ root }) {
+  const lab = `<!doctype html><body style="margin:0"><script>
+  const root=document.body;
   root.style.cssText = 'box-sizing:border-box;background:#f0f6ff;padding:32px;color:#132742;font:22px Arial;min-height:300px';
   root.innerHTML = '<h1>Persistent experiment</h1><button aria-label="Add">Add</button><button aria-label="Clear">Clear</button><p><input aria-label="Answer" placeholder="Answer"></p><p><input aria-label="Power" type="range" min="0" max="10" step="1" value="0"></p><output></output><span aria-label="Paint state" style="display:block;width:20px;height:20px"></span>';
   const button=root.querySelector('button'), clearButton=root.querySelector('button[aria-label="Clear"]'), text=root.querySelector('input[aria-label="Answer"]'), range=root.querySelector('input[aria-label="Power"]'), output=root.querySelector('output'), swatch=root.querySelector('span');
@@ -34,33 +45,28 @@ export default { document: 'web', mount({ root }) {
   const click=event=>{clicks++;clickTrusted=event.isTrusted;paint()};
   const input=event=>{inputTrusted=event.isTrusted;paint()};
   const slide=event=>{rangeTrusted=event.isTrusted;paint()};
-  const clear=()=>{root.replaceChildren();root.style.background='transparent'};
+  const clear=()=>{
+    const frame=document.createElement('iframe');
+    frame.style.clipPath='polygon(0px 0px, 0px 0px, 0px 0px)';
+    frame.srcdoc='<button aria-label="Empty paint">Invisible</button>';
+    root.replaceChildren(frame);root.style.background='transparent';
+  };
   button.addEventListener('click',click);clearButton.addEventListener('click',clear);text.addEventListener('input',input);range.addEventListener('input',slide);paint();
-  return { update() {}, dispose() { button.removeEventListener('click',click);clearButton.removeEventListener('click',clear);text.removeEventListener('input',input);range.removeEventListener('input',slide);root.replaceChildren(); } };
-} };` } }
-  project.instances.lab = { id: 'lab', definitionId: 'lab', data: {}, visible: false,
-    frame: { width: 730, height: 430, transform: [1, 0, 0, 1, 25, 25] } }
-  const firstPage = testContainerInstance(project, 0)
-  firstPage.childIds = ['lab']
-  firstPage.container.presentation = { initialStateId: 'title', states: [{ id: 'title', title: 'Title', overrides: { lab: { visible: true } } }] }
-  project.definitions.secondMarker = { id: 'secondMarker', role: 'content', implementation: { kind: 'source', language: 'javascript', source: `
-export default { document: 'web', mount({root}) {
-  root.innerHTML='<h1>Second page active</h1><span aria-label="Second page paint" style="display:block;width:64px;height:64px;background:#0000ff"></span>';
-  return {update(){},dispose(){root.replaceChildren()}};
-}};` } }
-  project.instances.secondMarker = { id: 'secondMarker', definitionId: 'secondMarker', data: {}, frame: { width: 360, height: 180, transform: [1, 0, 0, 1, 25, 25] } }
-  testContainerInstance(project, 1).childIds = ['secondMarker']
-  const snapshot: ViewObservationSnapshot = { documentId: 'fixture', epoch: 'fixture-epoch', revision: 0,
-    model: { kind: 'course-v10', project, resources: { assets: {}, components: {} } }, binding: { kind: 'untitled', suggestedName: 'fixture.h5lesson' },
-    dirty: true, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
+  </script></body>`
+  const snapshot = labSnapshot('fixture', lab, { x: 25, y: 25, w: 730, h: 430, z: 1 }, project => {
+    Object.assign(project.deck.pages[0], { width: 800, height: 500 })
+    project.deck.pages.push({ id: 'second', title: 'Second', path: 'second.html', width: 960, height: 540 })
+    project.files['second.html'] = `<!doctype html><body style="margin:25px"><h1>Second page active</h1>
+      <span aria-label="Second page paint" style="display:block;width:64px;height:64px;background:#0000ff"></span></body>`
+    project.canvas.states = [{ id: 'title', pageId: 'first', name: 'Title', initial: true, visibleBlockIds: ['lab'] }]
+  })
   const published = new ViewObservationDesktopService({ rendererEntryUrl: 'courseware-editor://app/index.html', snapshot: async () => snapshot })
   const frames = new HtmlActionDesktopPort()
   const trace = (event: unknown) => { void fs.appendFile(path.join(directory, 'progress.jsonl'), JSON.stringify({ time: Date.now(), event }) + '\n') }
   const actions = new HtmlActionService({ preview: { async automationContext() { throw new Error('No HTML preview in fixture') },
     async automationContextForDocument() { throw new Error('No HTML preview in fixture') } },
     published, frames, images: new ObservationImageStore(directory) })
-  const target = (locationId = 'first') => ({ snapshot, identity: { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
-    projectId: project.id, locationId } })
+  const target = (pageId = 'first') => ({ snapshot, identity: glxObservationTarget(snapshot, { pageId })! })
   const state = (observation: PublishedActionObservation) => observation.elements.find(element => element.tag === 'output' && element.text.startsWith('State:'))?.text
   const viewport = async (observation: PublishedActionObservation) => {
     const window = BrowserWindow.getAllWindows().find(value => !value.isDestroyed())!
@@ -84,10 +90,10 @@ export default { document: 'web', mount({root}) {
   const green = (color: number[]) => color[0] === 0 && color[1] === 255 && color[2] === 0
   try {
     const first = await actions.observePublished('fixture-run', target())
-    const hostBootstrapShortUrl = BrowserWindow.getAllWindows().some(window =>
+    const hostPreviewShortUrl = BrowserWindow.getAllWindows().some(window =>
       window.webContents.mainFrame.framesInSubtree.some(frame => {
         const url = new URL(frame.url)
-        return url.pathname.includes('/bootstrap/') && url.search === ''
+        return url.protocol === 'courseware-preview:' && /^\/[\da-f-]+\.html$/i.test(url.pathname) && url.search === ''
       }))
     const firstViewport = await viewport(first)
     const beforeImage = await save('before.png', first)
@@ -112,7 +118,7 @@ export default { document: 'web', mount({root}) {
     const secondPaintedBlue = secondColor[0] === 255 && secondColor[1] === 0 && secondColor[2] === 0 && secondColor[3] === 255
     type SurfaceRect = { display: string; x: number; y: number; width: number; height: number; parentTop: number }
     const surfaceLayout = await BrowserWindow.getAllWindows().find(window => !window.isDestroyed())!.webContents.mainFrame.executeJavaScript(`(() => {
-      const read=id=>{const element=document.querySelector('[data-component-surface="'+id+'"]');if(!element)return null;
+      const read=id=>{const element=document.querySelector('[data-observation-page="'+id+'"]');if(!element)return null;
         const rect=element.getBoundingClientRect();return {display:getComputedStyle(element).display,x:rect.x,y:rect.y,width:rect.width,height:rect.height,parentTop:element.parentElement.getBoundingClientRect().top};};
       return {first:read('first'),second:read('second')};
     })()`) as Record<'first' | 'second', SurfaceRect | null>
@@ -145,7 +151,8 @@ export default { document: 'web', mount({root}) {
     catch { spentRejected = true }
     const empty = await actions.clickPublished('fixture-run', { operationId: 'clear-empty',
       handle: reopened.elements.find(element => element.tag === 'button' && element.label === 'Clear')!.handle })
-    const emptyFrameSkipped = empty.observationScope?.frames.some(frame => frame.status === 'not-visible' && frame.reason === 'empty-paint') === true
+    const emptyFrameSkipped = !empty.elements.some(element => ['Empty paint', 'Add'].includes(element.label))
+      && empty.observationScope?.frames.some(frame => frame.status === 'not-visible' && frame.reason === 'empty-paint') === true
     actions.stopRun('fixture-run')
     let stopRejected = false
     try { await actions.observePublished('fixture-run', target()) } catch { stopRejected = true }
@@ -157,11 +164,12 @@ export default { document: 'web', mount({root}) {
       viewports: { first: firstViewport, second: secondViewport, returned: returnedViewport },
       repeatedOnlyOnce: repeat.generation === clicked.generation, newWorkerAfterClose: reopened.identity.viewGeneration !== first.identity.viewGeneration,
       nestedFrames: adjusted.observationScope?.frames.filter(frame => frame.status === 'observed').length,
-      hostBootstrapShortUrl,
+      hostPreviewShortUrl,
       reportedFrameUrls: [first, clicked, filled, adjusted, second, returned, reopened, empty]
         .flatMap(observation => observation.observationScope?.frames.map(frame => frame.url) ?? []),
       closedTargetRejected, spentRejected, stopRejected, emptyFrameSkipped, windowsRestored: BrowserWindow.getAllWindows().length === baselineWindows,
-      document: { revision: snapshot.revision, undoDepth: snapshot.undoDepth, data: snapshot.model.project.instances.lab.data },
+      document: { revision: snapshot.revision, undoDepth: snapshot.undoDepth, dirty: snapshot.dirty,
+        sourceUnchanged: modelToProjectData(snapshot.model).files['lab.html'] === lab },
       screenshots: { beforeImage, afterImage, secondImage, returnedImage } }
   } catch (error) {
     const windows = await Promise.all(BrowserWindow.getAllWindows().map(async window => {
@@ -179,30 +187,36 @@ export default { document: 'web', mount({root}) {
 
 Reflect.set(globalThis, 'runPublishedRainRangeRegression', async () => {
   await app.whenReady()
-  // Frozen author HTML/Source, with the current enhancement and sandbox state bridge.
-  // The small base only mounts that HTML; no generated project or user file is edited.
-  const project = createBlankCourseProjectV10('Rainfall state repaint regression')
-  project.definitions.base = { id: 'base', role: 'mixed', implementation: { kind: 'source', language: 'javascript', source: `
-export default { document: 'web', mount({root,instance}) {
-  root.innerHTML=instance.data.html;
-  return {update(){},dispose(){root.replaceChildren()}};
-}};` } }
-  project.definitions.logic = { id: 'logic', role: 'mixed', implementation: { kind: 'source', language: 'javascript', source: rainRangeFixture.enhancementSource } }
-  project.definitions.enhancement = { id: 'enhancement', role: 'mixed', implementation: { kind: 'source', language: 'javascript', source: componentEnhancementRuntimeSource } }
-  project.definitions.lab = { id: 'lab', role: 'mixed', implementation: { kind: 'source', language: 'javascript', source: componentEnhancementWrapperSource,
-    moduleBindings: { './implementation': 'base', './enhancement': 'logic', './enhancement-runtime': 'enhancement' } } }
-  project.instances.lab = { id: 'lab', definitionId: 'lab', data: { html: rainRangeFixture.html }, frame: { width: 1168, height: 425, transform: [1, 0, 0, 1, 56, 177] } }
-  const surface = testContainerInstance(project, 0)
-  surface.childIds = ['lab']
-  const snapshot: ViewObservationSnapshot = { documentId: 'rain-range-fixture', epoch: 'fixture-epoch', revision: project.revision,
-    model: { kind: 'course-v10', project, resources: { assets: {}, components: {} } }, binding: { kind: 'untitled', suggestedName: 'fixture.h5lesson' },
-    dirty: false, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
+  // Keep the original author HTML and event handlers intact. The standalone
+  // page owns its state and publishes changes asynchronously to the paint loop.
+  const script = `<script>
+    const mount = ${rainRangeFixture.enhancementSource.replace(/^export default /, '')}
+    const values = new Map(), events = new EventTarget();
+    mount({
+      root: document,
+      listen(type, selector, handler) {
+        document.addEventListener(type, event => { if(event.target.closest(selector)) handler(event) });
+      },
+      scope: { state: {
+        get: key => values.get(key),
+        set(key, value) {
+          values.set(key, value);
+          queueMicrotask(() => events.dispatchEvent(new Event(key)));
+        }
+      } },
+      observe(key, paint) {
+        events.addEventListener(key, () => paint(values.get(key)));
+        paint(values.get(key));
+      }
+    });
+  </script>`
+  const html = rainRangeFixture.html.replace(/<\/body>/i, () => script + '</body>')
+  const snapshot = labSnapshot('rain-range-fixture', html, { x: 56, y: 177, w: 1168, h: 425, z: 1 })
   const published = new ViewObservationDesktopService({ rendererEntryUrl: 'courseware-editor://app/index.html', snapshot: async () => snapshot })
   const actions = new HtmlActionService({ preview: { async automationContext() { throw new Error('No HTML preview in fixture') },
     async automationContextForDocument() { throw new Error('No HTML preview in fixture') } },
     published, frames: new HtmlActionDesktopPort(), images: new ObservationImageStore(directory) })
-  const target = { snapshot, identity: { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
-    projectId: project.id, locationId: surface.id, stateId: null } }
+  const target = { snapshot, identity: glxObservationTarget(snapshot, { pageId: 'first' })! }
   try {
     const first = await actions.observePublished('rain-range-run', target)
     const window = BrowserWindow.getAllWindows().find(value => !value.isDestroyed())!
@@ -276,10 +290,8 @@ Reflect.set(globalThis, 'runPublishedContentsFrameRegression', async () => {
     contents.on('did-finish-load', () => lifecycle.push({ type: 'load-finished', url: contents.getURL() }))
   }
   app.on('web-contents-created', onCreated)
-  const project = createBlankCourseProjectV10('Display contents frame regression')
-  const surface = testContainerInstance(project, 0)
-  project.definitions.lab = { id: 'lab', role: 'content', implementation: { kind: 'source', language: 'javascript', source: `
-export default { document: 'web', mount({root}) {
+  const html = `<!doctype html><body style="margin:0"><script>
+  const root=document.body;
   root.style.cssText='position:relative;width:700px;height:350px;background:white';
   const contents=document.createElement('div');contents.style.cssText='display:contents;overflow:hidden';
   const make=(label,x)=>{const frame=document.createElement('iframe');frame.style.cssText='position:absolute;left:'+x+'px;top:40px;width:150px;height:80px;border:0';
@@ -289,24 +301,18 @@ export default { document: 'web', mount({root}) {
   const clip=document.createElement('div');clip.dataset.testClip='';clip.style.cssText='position:absolute;left:360px;top:40px;width:150px;height:80px;overflow:hidden';
   const clipped=make('clipped-frame',0);clipped.style.top='0';clip.append(clipped);root.append(clip);
   const covered=make('covered-frame',530);root.append(covered);
-  return {update(){},dispose(){root.replaceChildren()}};
-}};` } }
-  project.instances.lab = { id: 'lab', definitionId: 'lab', data: {}, frame: { width: 700, height: 350, transform: [1, 0, 0, 1, 25, 25] } }
-  surface.childIds = ['lab']
-  const snapshot: ViewObservationSnapshot = { documentId: 'contents-frame-fixture', epoch: 'fixture-epoch', revision: project.revision,
-    model: { kind: 'course-v10', project, resources: { assets: {}, components: {} } }, binding: { kind: 'untitled', suggestedName: 'fixture.h5lesson' },
-    dirty: false, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
+  </script></body>`
+  const snapshot = labSnapshot('contents-frame-fixture', html, { x: 25, y: 25, w: 700, h: 350, z: 1 })
   const published = new ViewObservationDesktopService({ rendererEntryUrl: 'courseware-editor://app/index.html', snapshot: async () => snapshot })
   const actions = new HtmlActionService({ preview: { async automationContext() { throw new Error('No HTML preview in fixture') },
     async automationContextForDocument() { throw new Error('No HTML preview in fixture') } },
     published, frames: new HtmlActionDesktopPort(), images: new ObservationImageStore(directory) })
-  const target = { snapshot, identity: { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
-    projectId: project.id, locationId: surface.id, stateId: null } }
+  const target = { snapshot, identity: glxObservationTarget(snapshot, { pageId: 'first' })! }
   let stage = 'first-observation'
   const preTimeout = async (seconds: number) => {
     const readFrame = async (frame: Electron.WebFrameMain) => {
       const query = Promise.resolve().then(() => frame.executeJavaScript(`(() => ({url:location.href,readyState:document.readyState,
-        visibility:document.visibilityState,fonts:document.fonts?.status,player:typeof window.coursePlayer,ready:typeof window.coursePlayerReady,
+        visibility:document.visibilityState,fonts:document.fonts?.status,ready:typeof window.__COURSEWARE_OBSERVATION_READ__,
         frames:Array.from(document.querySelectorAll('iframe')).map(node=>{const r=node.getBoundingClientRect(),s=getComputedStyle(node);
           return {src:node.getAttribute('src'),srcdoc:node.hasAttribute('srcdoc'),x:r.x,y:r.y,width:r.width,height:r.height,display:s.display,visibility:s.visibility}})}))()`))
       return Promise.race([query.catch(cause => ({ error: String(cause) })), new Promise(resolve => setTimeout(() => resolve({ error: 'diagnostic-timeout' }), 2000))])
@@ -375,7 +381,7 @@ export default { document: 'web', mount({root}) {
   } catch (error) {
     const diagnostic = async (frame: Electron.WebFrameMain) => {
       const details = Promise.resolve().then(() => frame.executeJavaScript(`(() => ({url:location.href,readyState:document.readyState,visibility:document.visibilityState,
-        fonts:document.fonts?.status,player:typeof window.coursePlayer,ready:typeof window.coursePlayerReady,
+        fonts:document.fonts?.status,ready:typeof window.__COURSEWARE_OBSERVATION_READ__,
         frames:Array.from(document.querySelectorAll('iframe')).map(node=>{const rect=node.getBoundingClientRect(),style=getComputedStyle(node);
           return {src:node.getAttribute('src'),srcdoc:node.hasAttribute('srcdoc'),width:rect.width,height:rect.height,display:style.display,visibility:style.visibility}})}))()`))
       return Promise.race([details.catch(cause => ({ error: String(cause) })), new Promise(resolve => setTimeout(() => resolve({ error: 'frame-diagnostic-timeout' }), 2000))])

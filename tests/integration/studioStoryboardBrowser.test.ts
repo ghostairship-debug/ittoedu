@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { expect, it } from 'vitest'
 import { openStoryArchive } from '../../src/renderer/workbench/studio/storyboard'
 
@@ -25,7 +25,7 @@ it('edits local stills and video, restores an isolated draft in IndexedDB, and r
       onInsert={text => window.draft = text} />)
   `, resolveDir: process.cwd(), loader: 'tsx' }, jsx: 'automatic', bundle: true, format: 'iife', platform: 'browser',
     target: 'es2022', write: false, outfile: 'studio.js', loader: { '.css': 'css' }, logLevel: 'silent' })
-  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined })
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage({ viewport: { width: 1140, height: 766 } })
     const errors: string[] = []

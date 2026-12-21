@@ -1,14 +1,9 @@
+// @vitest-environment node
 import { createHash } from 'node:crypto'
 import { strToU8, unzipSync, zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
 import { componentContentSha256 } from '@/shared/componentContentIntegrity'
-import { createBlankCourseProject } from '@/core/course/createCourseProject'
-import {
-  createCourseProjectArchive,
-  openCourseProjectArchive,
-} from '../../src/core/drivers/codecs/courseProjectArchive'
-import { parseComponentPackageFiles } from '../../src/core/drivers/codecs/importComponentPackage'
-import { parseDynamicPackageCandidate } from '@/renderer/authoring/tools/dynamicPackageCandidate'
+import { createDocumentClipboardContext, documentComponentKey, readDocumentClipboardContext } from '@/renderer/document/documentClipboardContext'
 
 function packageFiles(runtimeSuffix = ''): Record<string, Uint8Array> {
   return {
@@ -38,17 +33,23 @@ function sha256(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
-describe('component canonical content integrity', () => {
-  it('normalizes explicit UTF-8 candidate files through the same package parser as binary input', () => {
-    const files = packageFiles('\n// 分数探索')
-    const textFiles = Object.fromEntries(Object.entries(files).map(([path, bytes]) => [path, { encoding: 'utf8' as const, text: new TextDecoder().decode(bytes) }]))
-    const parsed = parseDynamicPackageCandidate(textFiles)
-    const binary = parseDynamicPackageCandidate(Object.fromEntries(Object.entries(files).map(([path, bytes]) => [path, Buffer.from(bytes).toString('base64')])))
-    expect(parsed.manifest).toEqual(binary.manifest)
-    expect(parsed.runtimeSource).toBe(binary.runtimeSource)
-    expect(parsed.runtimeSource).toContain('分数探索')
-    expect(() => parseDynamicPackageCandidate({ ...textFiles, '../escape.js': { encoding: 'utf8', text: 'x' } })).toThrow()
-    expect(() => parseDynamicPackageCandidate({ ...textFiles, 'runtime.js': { encoding: 'utf8', text: 'import x from "unavailable"' } })).toThrow()
+const ref = { packageId: 'com.example.integrity', version: '4.0.0',
+  source: { kind: 'relative' as const, path: 'lesson.h5component' } }
+const key = documentComponentKey(ref)
+function clipboard(files: Record<string, Uint8Array>) {
+  return createDocumentClipboardContext({ assets: [], components: [ref] }, {
+    assets: {}, assetFiles: {}, componentPackages: { [key]: zipSync(files) },
+  })
+}
+
+describe('document attachment content integrity', () => {
+  it('retains UTF-8 bytes when copying an attachment and rejects an unsafe member or missing entry', async () => {
+    const files = packageFiles('// 分数探索')
+    const attachment = await readDocumentClipboardContext(clipboard(files)).resolveComponent(ref)
+    expect(unzipSync(attachment)).toEqual(files)
+    expect(() => clipboard({ ...files, '../escape.js': strToU8('x') })).toThrow()
+    delete files['runtime.js']
+    expect(() => clipboard(files)).toThrow('复制附件缺少文件')
   })
   it('matches the frozen v1 SHA-256 framing contract', () => {
     expect(componentContentSha256({
@@ -88,21 +89,9 @@ describe('component canonical content integrity', () => {
       .not.toBe(componentContentSha256({ a: strToU8(''), bc: new Uint8Array() }))
   })
 
-  it('rejects an archive whose embedded executable bytes no longer match the locked content hash', () => {
-    const parsed = parseComponentPackageFiles(packageFiles())
-    const project = createBlankCourseProject({ includeDefaultController: false, controls: 'none' })
-    project.componentPackages[parsed.metadata.packageId] = parsed.metadata
-    const archive = createCourseProjectArchive({
-      project,
-      assetFiles: {},
-      componentFiles: { [parsed.key]: parsed.files },
-    })
-    const files = unzipSync(archive)
-    const runtimePath = `${parsed.metadata.runtimePath}`
-    files[runtimePath] = strToU8(`${parsed.runtimeSource}\n/*tampered*/`)
-
-    expect(() => openCourseProjectArchive(zipSync(files))).toThrow(
-      /内容校验|SHA-256/,
-    )
+  it('rejects a changed attachment before resolving any of its contents', () => {
+    const context = clipboard(packageFiles())
+    context.components[key]!.bytes = Array.from(zipSync(packageFiles('// changed')))
+    expect(() => readDocumentClipboardContext(context)).toThrow('复制附件内容与声明不符')
   })
 })

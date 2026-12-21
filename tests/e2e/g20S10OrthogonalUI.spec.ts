@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { createServer } from 'node:http'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { writeGlxFixture } from './helpers/g20M03Glx'
 import { closeSelectionApp, launchSelectionApp, openSelectionFile, selectionFixtures, setupSelectionUI } from './helpers/g20SelectionHarness'
 
 // S10-T01: files and conversations change independently in the real window. The
@@ -37,19 +38,20 @@ test('S10-T01 files and conversations change independently while drafts and the 
   const app = await launchSelectionApp(fixture.directory)
   const page = await app.firstWindow(), errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
-  const names = ['selection.md', 'flow.h5lesson', 'spatial.h5lesson']
+  writeFileSync(join(fixture.workspace, 'notes.md'), '第二份文稿')
+  await writeGlxFixture(join(fixture.workspace, 'slides.glx'))
+  const names = ['selection.md', 'notes.md', 'slides.glx']
   const diskBefore = Object.fromEntries(names.map(name => [name, readFileSync(join(fixture.workspace, name)).toString('base64')]))
   try {
     await setupSelectionUI(app, page, server.endpoint, fixture.workspace)
     for (const name of names) await openSelectionFile(page, fixture.workspace, name)
     const tabs = page.locator('.workspace-document-tabs').getByRole('tab')
     const tab = (name: string) => page.locator('.workspace-document-tabs').getByRole('tab', { name: new RegExp(`^${name.replace('.', '\\.')}`) })
-    const composer = page.getByLabel('给创作助手发消息', { exact: true })
-    // The summary span (provider · model · billing), without the “切换模型” button text.
-    const model = page.getByLabel('当前模型', { exact: true }).locator('span').nth(1)
-    const sessions = page.getByRole('region', { name: '会话管理区', exact: true })
+    const composer = page.getByLabel('给果铃AI发消息', { exact: true })
+    const model = page.getByLabel('当前模型', { exact: true }).locator('button[aria-label="切换模型"] span[id]')
+    const sessions = page.getByRole('complementary', { name: '会话列表', exact: true })
     const session = (title: string) => sessions.getByRole('button', { name: title, exact: true })
-    const userMessage = (text: string) => page.getByRole('article', { name: '用户消息' }).filter({ hasText: text })
+    const userMessage = (text: string) => page.getByRole('article', { name: '用户消息', includeHidden: true }).filter({ hasText: text })
     const expectState = async (state: { conversation: string; tab: string; tabs: number; draft: string }) => {
       await expect(session(state.conversation)).toHaveAttribute('aria-current', 'page')
       await expect(tab(state.tab)).toHaveAttribute('aria-selected', 'true')
@@ -58,8 +60,11 @@ test('S10-T01 files and conversations change independently while drafts and the 
       await expect(model).toHaveText(modelText)
     }
     await expect(tabs).toHaveCount(3)
-    await expect(tab('spatial.h5lesson')).toHaveAttribute('aria-selected', 'true')
+    await expect(tab('slides.glx')).toHaveAttribute('aria-selected', 'true')
+    await page.getByRole('button', { name: '配置', exact: true }).click()
+    await expect(model).toBeVisible()
     const modelText = (await model.innerText()).trim()
+    await page.getByRole('button', { name: '配置', exact: true }).click()
     expect(modelText).toContain('fixture-selection')
 
     await renameActiveConversation(page, '会话甲')
@@ -87,21 +92,21 @@ test('S10-T01 files and conversations change independently while drafts and the 
     await expectState({ conversation: '会话乙', tab: 'selection.md', tabs: 3, draft: '' })
     await expect(userMessage('甲的问题')).toHaveCount(0)
     await composer.fill('乙的草稿')
-    await tab('flow.h5lesson').click()
-    await expectState({ conversation: '会话乙', tab: 'flow.h5lesson', tabs: 3, draft: '乙的草稿' })
+    await tab('notes.md').click()
+    await expectState({ conversation: '会话乙', tab: 'notes.md', tabs: 3, draft: '乙的草稿' })
     await record('switch-file-in-B')
 
     // Conversation switch with files open: the tab strip does not follow the conversation.
     await session('会话甲').click()
-    await expectState({ conversation: '会话甲', tab: 'flow.h5lesson', tabs: 3, draft: '甲的草稿' })
+    await expectState({ conversation: '会话甲', tab: 'notes.md', tabs: 3, draft: '甲的草稿' })
     await expect(userMessage('甲的问题')).toHaveCount(1)
     await record('switch-conversation-to-A')
 
     // Closing a file changes the tabs only.
-    await page.locator('.workspace-document-tabs').getByRole('button', { name: '关闭 spatial.h5lesson', exact: true }).click()
-    await expectState({ conversation: '会话甲', tab: 'flow.h5lesson', tabs: 2, draft: '甲的草稿' })
+    await page.locator('.workspace-document-tabs').getByRole('button', { name: '关闭 slides.glx', exact: true }).click()
+    await expectState({ conversation: '会话甲', tab: 'notes.md', tabs: 2, draft: '甲的草稿' })
     await session('会话乙').click()
-    await expectState({ conversation: '会话乙', tab: 'flow.h5lesson', tabs: 2, draft: '乙的草稿' })
+    await expectState({ conversation: '会话乙', tab: 'notes.md', tabs: 2, draft: '乙的草稿' })
     await expect(userMessage('甲的问题')).toHaveCount(0)
     await tab('selection.md').click()
     await session('会话甲').click()
@@ -119,7 +124,7 @@ test('S10-T01 files and conversations change independently while drafts and the 
     // Only file-bound sessions follow the tab strip; a clean untitled session that exists
     // before any file is opened is recorded but is not part of this orthogonality check.
     const fileDocuments = documents.filter(value => value.path !== null)
-    expect(fileDocuments.map(value => value.path!.split(/[\\/]/).at(-1)).sort()).toStrictEqual(['flow.h5lesson', 'selection.md'])
+    expect(fileDocuments.map(value => value.path!.split(/[\\/]/).at(-1)).sort()).toStrictEqual(['notes.md', 'selection.md'])
     expect(documents.every(value => !value.dirty)).toBe(true)
     for (const name of names) expect(readFileSync(join(fixture.workspace, name)).toString('base64')).toBe(diskBefore[name])
     expect(server.requests).toHaveLength(1)

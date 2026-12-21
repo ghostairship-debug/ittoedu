@@ -125,14 +125,14 @@ it('mixes native work, independent Codex/OpenCode ACP workers and a mechanical j
   const h = await fixture()
   const workflow: WorkflowDefinition = { schemaVersion: 2, name: 'mixed executors', nodes: [
     { id: 'native', kind: 'worker', task: 'NATIVE_SOURCE', delegation: { outputs: ['native.txt'] } },
-    { id: 'nativeRead', kind: 'tool', needs: ['native'], call: { name: 'delegate.read', input: { job: ref('native', 'data', 'jobId'), name: 'native.txt' } } },
+    { id: 'nativeRead', kind: 'tool', needs: ['native'], call: { name: 'file.read', input: { source: 'artifact', sourceId: { $artifact: { node: 'native', name: 'native.txt' } } } } },
     { id: 'codex', kind: 'worker', needs: ['nativeRead'], task: 'CODEX_BRANCH', shared: 'preserve native input', capabilityProfile: 'general', skills: ['codex-skill'],
       inputs: { upstream: ref('nativeRead', 'data', 'source'), scalar: 'CODEX_SCALAR' }, executor: { kind: 'acp', agentId: 'codex', modelId: 'fixture-small' },
       delegation: { outputs: ['answer.json'] } },
     { id: 'open', kind: 'worker', needs: ['nativeRead'], task: 'OPENCODE_BRANCH', capabilityProfile: 'office', skills: ['open-skill'],
       inputs: { upstream: ref('nativeRead', 'data', 'source'), scalar: 'OPEN_SCALAR' }, executor: { kind: 'acp', agentId: 'opencode' }, delegation: { outputs: ['answer.json'] } },
-    { id: 'codexRead', kind: 'tool', needs: ['codex'], call: { name: 'delegate.read', input: { job: ref('codex', 'data', 'jobId'), name: 'answer.json' } } },
-    { id: 'openRead', kind: 'tool', needs: ['open'], call: { name: 'delegate.read', input: { job: ref('open', 'data', 'jobId'), name: 'answer.json' } } },
+    { id: 'codexRead', kind: 'tool', needs: ['codex'], call: { name: 'file.read', input: { source: 'artifact', sourceId: { $artifact: { node: 'codex', name: 'answer.json' } } } } },
+    { id: 'openRead', kind: 'tool', needs: ['open'], call: { name: 'file.read', input: { source: 'artifact', sourceId: { $artifact: { node: 'open', name: 'answer.json' } } } } },
     { id: 'join', kind: 'tool', needs: ['codexRead', 'openRead'], call: { name: 'file.write', input: { mode: 'create', path: 'joined.json', content: ref('codexRead', 'data', 'text') } } },
   ] }
   const ended = await h.finish(await h.start(workflow))

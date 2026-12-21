@@ -1,6 +1,6 @@
 import { applyHtmlSourceEdit } from './htmlSourceEdits'
 import { htmlInlineImageStyle } from './htmlInlineImageStyle'
-import { HTML_AUTHORING_CONSUMER_ID, updateHtmlParagraphLayout } from './htmlAuthoringRecords'
+import { HTML_AUTHORING_CONSUMER_ID, HTML_IMAGE_LAYOUT_ID, updateHtmlParagraphLayout } from './htmlAuthoringRecords'
 import { escapeHtmlAttribute } from './htmlSourceEscaping'
 import { parseHtmlStartTag } from './htmlSourceScanner'
 import type { HtmlSourceNode } from './htmlSourceStructure'
@@ -37,7 +37,7 @@ export function placeHtmlImage({ source, nodes }: Analysis, image: NewImage | Ht
     const last = body?.children.at(-1)
     // Omitted body tags have no stable outer span. An unclosed final p
     // would absorb a trailing img, so place it before that paragraph.
-    const consumer = body?.children.find(child => child.name === 'script' && child.attributes.id === HTML_AUTHORING_CONSUMER_ID)
+    const consumer = body?.children.find(child => child.name === 'script' && (child.attributes.id === HTML_AUTHORING_CONSUMER_ID || child.attributes.id === HTML_IMAGE_LAYOUT_ID))
     at = consumer?.address ? consumer.address.from
       : last?.name === 'p' && !last.contentSpan && last.address ? last.address.from
       : body?.contentSpan?.to ?? last?.address?.to ?? nodes.find(node => node.name === 'html')?.contentSpan?.to ?? source.length

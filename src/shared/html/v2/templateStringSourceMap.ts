@@ -1,6 +1,9 @@
 import type { AnyNode, Literal, TemplateElement, TemplateLiteral } from 'acorn'
 import { parse, parseFragment, type DefaultTreeAdapterTypes as Html } from 'parse5'
 import { escapeHtmlText } from '../htmlSourceEscaping'
+import type { ComponentAuthorRecord } from '../preview/contracts'
+import { boundTextOrigin } from '../htmlTextOrigin'
+import { documentWrites } from './documentWrites'
 import { isFunction, number, property, scripts, string, syntax, type Syntax } from '../programRouteSyntax'
 
 type ElementHint = { tag?: string; className?: string; id?: string }
@@ -15,7 +18,7 @@ export type TemplateStringHit = Route & ElementHint & {
   ancestors?: readonly ElementHint[]
 }
 
-type Span = { start: number; end: number; kind: 'html-text' | 'template-quasi' | 'string-argument' }
+type Span = { start: number; end: number; kind: 'html-text' | 'template-quasi' | 'string-argument'; quote?: string }
 type Rejection = {
   status: 'rejected'
   level: 'L3'
@@ -94,11 +97,11 @@ function textWrapper(ast: Syntax, expr: AnyNode, resolve: Resolve) {
   return result
 }
 
-type Piece = { from: number; to: number; node: TemplateElement | Literal }
+type Piece = { from: number; to: number; node: TemplateElement | Literal; markup?: boolean }
 
 // Parse the cooked HTML once per template. Gaps are deliberately unmapped:
 // a text node spanning even one unknown interpolation cannot be written.
-function project(template: TemplateLiteral, ast: Syntax, resolve: Resolve) {
+function project(template: TemplateLiteral | Literal, ast: Syntax, resolve: Resolve) {
   let markup = ''
   const pieces: Piece[] = []
   const nested: AnyNode[] = []
@@ -106,6 +109,11 @@ function project(template: TemplateLiteral, ast: Syntax, resolve: Resolve) {
     const from = markup.length
     markup += value
     pieces.push({ from, to: markup.length, node })
+  }
+  if (template.type === 'Literal') {
+    markup = String(template.value)
+    pieces.push({ from: 0, to: markup.length, node: template, markup: true })
+    return { markup, pieces, nested }
   }
   for (const [i, quasi] of template.quasis.entries()) {
     append(quasi.value.cooked!, quasi)
@@ -236,7 +244,7 @@ function iterator(call: Call) {
   if (['map', 'flatMap', 'forEach', 'reduce', 'reduceRight'].includes(method ?? '')) return call.arguments[0]
 }
 
-function renderedTemplates(ast: Syntax, ids: Map<string, string>) {
+function renderedTemplates(ast: Syntax, ids: Map<string, string>, source: string) {
   const resolve = bindings(ast)
   const calls = new Map<AnyNode, Call | 'multiple' | 'iterator'>()
   const events = new Set<AnyNode>()
@@ -304,9 +312,15 @@ function renderedTemplates(ast: Syntax, ids: Map<string, string>) {
 
   // Work backwards from HTML values, never from arbitrary strings in the
   // script. Two paths to one source are shared, not two ambiguous spans.
-  type Projection = ReturnType<typeof project> & { routes: Route[]; repeated: boolean }
-  const projections = new Map<TemplateLiteral, Projection>()
+  type Projection = ReturnType<typeof project> & { routes: Route[]; repeated: boolean; competing: boolean }
+  const projections = new Map<TemplateLiteral | Literal, Projection>()
   const active = new Set<AnyNode>()
+  // A later, non-template assignment can replace the entire rendered subtree.
+  // Carry the actual sink through function calls and const aliases, even when
+  // the other writer has no literal that the template mapper could project.
+  const writers = documentWrites(source, ast, true)?.assignments.filter(({ node, prop }) =>
+    !inactive(node) && prop !== 'append' && prop !== 'prepend') ?? []
+  let competing = false
   function follow(value: AnyNode | null | undefined, route: Route, repeated: boolean) {
     if (!value) return
     const node = resolve(value)
@@ -317,12 +331,13 @@ function renderedTemplates(ast: Syntax, ids: Map<string, string>) {
     const pages = fn && routeRenderers(ast, resolve, fn)
     const dispatch = !!pages && pages.length > 1
     repeated ||= repeatedAt(value, dispatch) || node !== value && repeatedAt(node, dispatch)
-    if (node.type === 'TemplateLiteral') {
+    if (node.type === 'TemplateLiteral' || node.type === 'Literal' && typeof node.value === 'string' && node.value.includes('</')) {
       let projection = projections.get(node)
       if (!projection) {
-        projection = { ...project(node, ast, resolve), routes: [], repeated }
+        projection = { ...project(node, ast, resolve), routes: [], repeated, competing }
         projections.set(node, projection)
       } else projection.repeated = true
+      projection.competing ||= competing
       if (projection.routes.includes(route)) return
       projection.routes.push(route)
       for (const expr of projection.nested) follow(expr, route, true)
@@ -354,8 +369,12 @@ function renderedTemplates(ast: Syntax, ids: Map<string, string>) {
     const value = node.type === 'AssignmentExpression' && ['=', '+='].includes(node.operator)
       && (key === 'innerHTML' || key === 'outerHTML') ? node.right
       : node.type === 'CallExpression' && key === 'insertAdjacentHTML' ? node.arguments[1] : undefined
-    if (value && !ast.script(node).attribute && !inactive(node) && accepts(target.object))
+    if (value && !ast.script(node).attribute && !inactive(node) && accepts(target.object)) {
+      const sink = writers.find(write => write.node === node)
+      competing = !!sink && writers.some(other => other !== sink && other.prop !== 'insertAdjacentHTML' &&
+        other.target.start <= sink.target.start && other.target.end >= sink.target.end)
       follow(value, {}, node.type === 'AssignmentExpression' && node.operator === '+=')
+    }
   }
   return projections.values()
 }
@@ -380,6 +399,11 @@ function scriptSpan(ast: Syntax, pieces: Piece[], start: number, end: number): S
   const { node, from, to } = part
   const base = ast.script(node).offset + node.start
   if (node.type === 'Literal') {
+    if (part.markup) {
+      const literal = ast.source(node), raw = literal.slice(1, -1)
+      return { kind: 'string-argument', quote: literal[0],
+        start: base + 1 + rawOffset(raw, start - from), end: base + 1 + rawOffset(raw, end - from) }
+    }
     if (start !== from || end !== to) return
     return { kind: 'string-argument', start: base + 1, end: base + node.end - node.start - 1 }
   }
@@ -388,8 +412,12 @@ function scriptSpan(ast: Syntax, pieces: Piece[], start: number, end: number): S
 }
 
 /** Half-open offsets into this exact source string. No DOM or AST is retained. */
-export function locateTemplateStringSource(source: string, hit: TemplateStringHit):
+export function locateTemplateStringSource(source: string, hit: TemplateStringHit, record?: ComponentAuthorRecord):
   (Span & { status: 'mapped'; level: 'L1'; scope?: 'shared-template' }) | Rejection {
+  // A live producer disambiguates independent dynamic runs. Re-resolve it
+  // against this exact draft. It cannot bypass repetition or competing sinks.
+  const origin = record && boundTextOrigin(source, record, hit.rawText)
+  if (record && !origin) return { status: 'rejected', level: 'L3', reason: 'stale-or-not-found' }
   const found: Span[] = []
   let dynamic = false
   let repeated = false
@@ -411,6 +439,7 @@ export function locateTemplateStringSource(source: string, hit: TemplateStringHi
           if (!ancestors.every((hint, i) => matches(path[path.length - 1 - ancestors.length + i], hint))) continue
           const { startOffset: start, endOffset: end } = child.sourceCodeLocation
           const span: Span | undefined = locate ? locate(start, end) : { kind: 'html-text', start, end }
+          if (origin && (!span || span.start !== origin.start || span.end !== origin.end)) continue
           if (!span) dynamic = true
           else if (child.value === hit.rawText) {
             found.push(span)
@@ -425,10 +454,10 @@ export function locateTemplateStringSource(source: string, hit: TemplateStringHi
   inspect(parse(source, { sourceCodeLocationInfo: true }))
   const { inputs, labels } = scripts(source)
   const ast = syntax(inputs)
-  for (const projection of renderedTemplates(ast, labels)) {
+  for (const projection of renderedTemplates(ast, labels, source)) {
     const { markup, pieces, routes } = projection
     if (markup.includes('<') && routes.some(inRoute)) inspect(parseFragment(markup, { sourceCodeLocationInfo: true }),
-      (start, end) => scriptSpan(ast, pieces, start, end), projection.repeated)
+      (start, end) => projection.competing ? undefined : scriptSpan(ast, pieces, start, end), projection.repeated)
   }
   if (found.length > 1) return { status: 'rejected', level: 'L3', reason: 'ambiguous' }
   if (repeated && hit.scope !== 'shared-template') return { status: 'rejected', level: 'L3', reason: 'repeated-instance' }
@@ -438,17 +467,17 @@ export function locateTemplateStringSource(source: string, hit: TemplateStringHi
 }
 
 /** Re-resolve against the current draft. Never apply an offset from a previous revision. */
-export function writeTemplateStringSource(source: string, hit: TemplateStringHit, text: string) {
-  const mapped = locateTemplateStringSource(source, hit)
+export function writeTemplateStringSource(source: string, hit: TemplateStringHit, text: string, record?: ComponentAuthorRecord) {
+  const mapped = locateTemplateStringSource(source, hit, record)
   if (mapped.status === 'rejected') return { ...mapped, source }
   const { start, end, kind } = mapped
-  let encoded = escapeHtmlText(text).replaceAll('\r', '&#13;')
+  let encoded = escapeHtmlText(text)
   if (kind !== 'html-text') {
     encoded = encoded.replaceAll('\\', '\\\\').replaceAll('\n', '\\n')
     if (kind === 'template-quasi') encoded = encoded.replace(/`|\$\{/g, '\\$&')
     else {
-      const quote = source[start - 1]
-      encoded = encoded.replaceAll(quote, '\\' + quote)
+      const quote = mapped.quote ?? source[start - 1]
+      encoded = mapped.quote ? encoded.replaceAll(quote, quote === '"' ? '&quot;' : '&#39;') : encoded.replaceAll(quote, '\\' + quote)
     }
   }
   return { ...mapped, status: 'applied' as const, source: source.slice(0, start) + encoded + source.slice(end) }

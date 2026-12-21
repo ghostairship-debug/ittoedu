@@ -1,0 +1,35 @@
+{
+  "catalog": "service",
+  "description": "空参数查看当前能力目录，按 names 或 families 展开具体定义。可直接调用已提供的工具。展开不增加权限，未知名称逐项诊断，有效项仍展开。",
+  "inputSchema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "families": {
+        "items": {
+          "enum": [
+            "layout",
+            "media",
+            "jobs",
+            "office",
+            "external"
+          ],
+          "type": "string"
+        },
+        "maxItems": 5,
+        "type": "array"
+      },
+      "names": {
+        "items": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "type": "object"
+  },
+  "invocation": "普通连接启动时确定核心工具。专业工具按真实授权和当前任务发现，离线索引只提供查询。",
+  "name": "tools.load",
+  "version": 1
+}

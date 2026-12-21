@@ -1,23 +1,14 @@
-// @requires-player-bundle
 // @vitest-environment node
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
-import { testContainerInstance } from '../helpers/glxWorkFixture'
-// Exercises the Main delivery service and actual renderer export producer through the build port.
-// Electron IPC/preload routing and the approval UI are outside this test and remain Electron-only checks.
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { chromium } from '@playwright/test'
 import { unzipSync } from 'fflate'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { TEXT_DEFINITION } from '../../src/components/text/adapters'
-import { createTextComponentData } from '../../src/components/text/data'
-import { WEB_DEFINITION } from '../../src/components/web/data'
-import { applyComponentOperation, captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { componentRuleEdits } from '../../src/shared/componentInteractionData'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
@@ -30,15 +21,6 @@ import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionR
 import { executeDocumentDeliveryTool } from '../../src/core/tools/DocumentDeliveryTools'
 import type { DocumentDeliveryServicePort } from '../../src/shared/workbench/toolPorts'
 import type { ExecutionStart } from '../../src/shared/workbench/execution'
-
-vi.mock('../../src/renderer/export/loadPlayerBundle', async () => {
-  const { readFileSync } = await import('node:fs')
-  const { resolve } = await import('node:path')
-  const { cwd } = await import('node:process')
-  return { loadPlayerBundle: () => readFileSync(resolve(cwd(), 'dist-player/player.iife.js'), 'utf8') }
-})
-
-import { buildDocumentExport } from '../../src/renderer/workbench/delivery/buildDocumentExport'
 
 const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -73,48 +55,6 @@ function completed(
   }
 }
 
-function frozenDocuments(request: ModelRequest): Array<{
-  documentId: string
-  writable: Array<{ kind: string; target: string }>
-}> {
-  const content = String(request.messages[1]?.content ?? '')
-  const separator = content.indexOf('：')
-  if (separator < 0) throw new Error('运行消息中缺少冻结文档范围')
-  return JSON.parse(content.slice(separator + 1)) as Array<{
-    documentId: string
-    writable: Array<{ kind: string; target: string }>
-  }>
-}
-
-function interactionProject() {
-  const project = createBlankCourseProjectV10('交付验收互动课')
-  project.global.overlay = []; project.instances = { ...project.instances }
-  project.definitions = { ...project.definitions,  [TEXT_DEFINITION.id]: structuredClone(TEXT_DEFINITION)  }
-  const surface = componentSurfaces(project)[0]
-  testContainerInstance(project, 0).childIds = ['m24-export-trigger', 'm24-export-answer']
-  for (const [id, text, y] of [['m24-export-trigger', '点击查看答案', 100], ['m24-export-answer', '交互已执行', 220]] as const) {
-    project.instances[id] = { id, definitionId: TEXT_DEFINITION.id,
-      data: JSON.parse(JSON.stringify(createTextComponentData(text))),
-      frame: { width: 420, height: 90, transform: [1, 0, 0, 1, 120, y] },
-      ...(id === 'm24-export-answer' ? { playbackInitialVisibility: 'hidden' as const } : {}) }
-  }
-  return applyComponentOperation(project, captureComponentOperation(project, componentRuleEdits(project, { kind: 'surface', surfaceId: surface.id }, [{
-    id: 'm24-export-reveal', enabled: true, trigger: { type: 'node.click', nodeId: 'm24-export-trigger' }, conditions: [],
-    actions: [{ id: 'm24-export-show-answer', start: 'after-previous', delayMs: 0,
-      action: { type: 'node.enter', nodeId: 'm24-export-answer', durationMs: 1, easing: 'linear', effect: 'none' } }],
-  }])))
-}
-
-function managedRemoteProject(url: string) {
-  const project = createBlankCourseProjectV10('远程依赖离线拒绝')
-  project.global.overlay = []; project.instances = { ...project.instances }; project.definitions = { ...project.definitions,  [WEB_DEFINITION.id]: structuredClone(WEB_DEFINITION)  }
-  project.instances['m24-remote-html'] = { id: 'm24-remote-html', definitionId: WEB_DEFINITION.id,
-    data: { html: `<!doctype html><html><body><img alt="远程图" src="${url}"></body></html>` },
-    frame: { width: 640, height: 360, transform: [1, 0, 0, 1, 40, 40] } }
-  testContainerInstance(project, 0).childIds = ['m24-remote-html']
-  return project
-}
-
 async function fixture() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-m24-delivery-'))
   cleanup.push(() => fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
@@ -122,11 +62,13 @@ async function fixture() {
   const exports = path.join(workspace, 'exports')
   await fs.mkdir(exports, { recursive: true })
   const host = new DocumentHostService(path.join(root, 'journal'))
+  cleanup.push(() => closeTestDocuments(host))
   const saveWithFact = vi.spyOn(host, 'saveWithFact')
   const deliveries = new DocumentDeliveryService({
     documents: {
       read: documentId => host.registry.get(documentId).drain(),
-      saveWithFact: (documentId, filename) => host.saveWithFact(documentId, filename),
+      saveWithFact: (documentId, filename, identity) => host.saveWithFact(documentId, filename, identity),
+      glxSession: id => host.registry.get(id),
       withFileLease: (documentId, work) => host.registry.get(documentId).withFileLease(lease => work(() => lease.read())),
     },
     operations: new DocumentDeliveryOperationStore(path.join(root, 'delivery-operations')),
@@ -136,7 +78,6 @@ async function fixture() {
     resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested, id => host.tools.runFileAccess(id)),
     resolveExportDestination: ({ runId, snapshot, requested, format, suggestedName }) =>
       resolveExportDestination(runId, snapshot, requested, suggestedName, format, id => host.tools.runFileAccess(id)),
-    build: { build: (request, signal) => buildDocumentExport(request, signal, async () => { throw new Error('fixture contains only builtins') }, async () => {}) },
     writer: workbenchExportWriter,
   })
   host.tools.configureHostServices({ deliveries })
@@ -173,30 +114,14 @@ async function saveEngine(provider: ModelProvider) {
   return { ...h, filename, beforeBytes, updatedSource, current, engine }
 }
 
-async function openAndInteract(browser: Awaited<ReturnType<typeof chromium.launch>>, filename: string) {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
-  const httpRequests: string[] = []
-  const pageErrors: string[] = []
-  page.on('request', request => { if (/^https?:/i.test(request.url())) httpRequests.push(request.url()) })
-  page.on('pageerror', error => pageErrors.push(error.message))
+async function openAndInteract(browser: Awaited<ReturnType<typeof launchTestChromium>>, filename: string) {
+  const page = await browser.newPage({ offline: true })
   try {
-    await page.goto(pathToFileURL(filename).href, { waitUntil: 'load' })
-    const trigger = '[data-component-instance-id="m24-export-trigger"]'
-    const answer = '[data-component-instance-id="m24-export-answer"]'
-    await page.waitForSelector(trigger, { state: 'visible', timeout: 20_000 })
-    await page.waitForFunction(selector => {
-      const element = document.querySelector(selector)
-      return !!element && getComputedStyle(element).visibility === 'visible'
-    }, trigger, { timeout: 20_000 })
-    expect(await page.locator(answer).isVisible()).toBe(false)
-    await page.locator(trigger).click()
-    await page.waitForSelector(answer, { state: 'visible', timeout: 10_000 })
-    expect(await page.locator(answer).innerText()).toContain('交互已执行')
-    expect(httpRequests).toEqual([])
-    expect(pageErrors).toEqual([])
-  } finally {
-    await page.close()
-  }
+    page.setDefaultTimeout(3000)
+    await page.goto(pathToFileURL(filename).href)
+    await page.getByRole('button', { name: '查看' }).click()
+    expect(await page.locator('button').innerText()).toBe('42')
+  } finally { await page.close() }
 }
 
 it('M24-T04: file.save waits for ask approval and returns bytes and savedRevision from the canonical host', async () => {
@@ -205,10 +130,7 @@ it('M24-T04: file.save waits for ask approval and returns bytes and savedRevisio
       yield completed(request, [], '保存已完成')
       return
     }
-    const document = frozenDocuments(request)[0]
-    const target = document?.writable.find(value => value.kind === 'document')?.target
-    if (!target) throw new Error('模型请求没有整份文档写句柄')
-    yield completed(request, [{ id: 'save-request', name: 'file.save', argumentsText: JSON.stringify({ target }) }], '')
+    yield completed(request, [{ id: 'save-request', name: 'file.save', argumentsText: '{}' }], '')
   } }
   const h = await saveEngine(provider)
   let notify!: (event: { runId: string; callId: string; data: Record<string, unknown> }) => void
@@ -256,7 +178,7 @@ it('M24-T04: Main delivery authorization rejects a read-only save even for a cle
   await bindTask(h.host, h.workspace, runId, snapshot, 'read-only')
   const target = await h.host.tools.issueTarget(runId, snapshot.documentId, { kind: 'document' })
   const result = await h.host.tools.execute(runId, 'readonly-save-call', { name: 'file.save', input: { target } })
-  expect(result).toMatchObject({ kind: 'error', code: 'delivery-rejected', message: expect.stringContaining('只读') })
+  expect(result).toMatchObject({ kind: 'error', code: 'not-authorized', message: expect.stringContaining('授权') })
   expect(h.saveWithFact).not.toHaveBeenCalled()
   expect(await fs.readFile(filename)).toEqual(original)
   await h.host.tools.stop(runId)
@@ -273,33 +195,35 @@ it('M24-T04: edits without file.save stay only in the document session', async (
       yield completed(request, [], '修改已应用')
       return
     }
-    const document = frozenDocuments(request)[0]
-    const range = document?.writable.find(value => value.kind === 'markdown-range')?.target
-    if (!range) throw new Error('模型请求没有 Markdown 写入句柄')
-    yield completed(request, [{ id: 'edit-only', name: 'text.replace', argumentsText: JSON.stringify({ target: range, content: '第一行 NEW\n第二行\n' }) }], '')
+    const message = String(request.messages.find(m => String(m.content).startsWith('本次固定文档'))?.content)
+    const [document] = JSON.parse(message.slice(message.indexOf('[')).split('\n')[0])
+    yield completed(request, [{ id: 'edit-only', name: 'file.patch', argumentsText: JSON.stringify({
+      target: document.target, oldText: 'OLD', newText: 'NEW',
+    }) }], '')
   } }
   const engine = new ExecutionEngine({ registry: h.host.registry, gateway: h.host.tools, provider,
     runs: new ExecutionRunStore(path.join(h.root, 'edit-only-runs')),
     events: new ExecutionEventStore({ directory: path.join(h.root, 'edit-only-events') }) })
   const started = await engine.start({ conversationId: 'm24-edit-only', taskId: randomUUID(), instruction: '只修改正文', selection,
-    documents: [{ documentId: snapshot.documentId, writable: [{ kind: 'document' }, { kind: 'markdown-range', from: 0, to: original.toString('utf8').length }] }],
+    documents: [{ documentId: snapshot.documentId, writable: [{ kind: 'document' }] }],
     permission: 'workspace', workspaceRoot: h.workspace })
   const final = await engine.wait(started.runId)
-  expect(final.status).toBe('completed')
-  expect(final.tools.map(tool => tool.call.name)).toEqual(['text.replace'])
+  expect(final.status, JSON.stringify(final.tools)).toBe('completed')
+  expect(final.tools.map(tool => tool.call.name)).toEqual(['file.patch'])
   expect(h.saveWithFact).not.toHaveBeenCalled()
   expect(await fs.readFile(filename)).toEqual(original)
   const current = await h.host.internalAPI.read(snapshot.documentId)
   expect(current).toMatchObject({ dirty: true, model: { source: '第一行 NEW\n第二行\n' } })
 })
 
-it('M24-T04: all three renderer exports write actual bytes which open and execute an interaction', async () => {
+it('M24-T04: all three GLX reader exports write actual bytes which open and execute an interaction', async () => {
   const h = await fixture()
-  const course = await h.host.internalAPI.create({ kind: 'course-v10', project: interactionProject(),
-    resources: { assets: {}, components: {} } }, '互动验收.h5lesson')
+  const course = await h.host.createGlx(createGlxModel({ title: '互动验收', files: {
+    'index.html': Buffer.from('<button onclick="this.textContent=42">查看</button>'),
+  } }))
   const runId = 'm24-three-format-export'
   await bindTask(h.host, h.workspace, runId, course, 'workspace')
-  const browser = await chromium.launch({ headless: true, args: ['--allow-file-access-from-files'] })
+  const browser = await launchTestChromium()
   try {
     for (const format of ['html-offline', 'html-online', 'web-package'] as const) {
       const extension = format === 'web-package' ? '.zip' : '.html'
@@ -332,15 +256,16 @@ it('M24-T04: all three renderer exports write actual bytes which open and execut
 it('M24-T04: offline export preserves a remote dependency and reports that it still requires network', async () => {
   const h = await fixture()
   const remoteUrl = 'https://media.example.test/lesson.png'
-  const course = await h.host.internalAPI.create({ kind: 'course-v10', project: managedRemoteProject(remoteUrl),
-    resources: { assets: {}, components: {} } }, '远程依赖.h5lesson')
+  const course = await h.host.createGlx(createGlxModel({ title: '远程依赖', files: {
+    'index.html': Buffer.from('<img src="' + remoteUrl + '">'),
+  } }))
   const runId = 'm24-offline-remote'
   await bindTask(h.host, h.workspace, runId, course, 'workspace')
   const destination = path.join(h.exports, 'remote-offline.html')
   const result = await h.deliveries.export({ runId, operationId: 'offline-remote', requestDigest: 'offline-remote-digest',
     documentId: course.documentId, epoch: course.epoch, revision: course.revision, format: 'html-offline', destination })
-  expect(result).toMatchObject({ status: 'written', format: 'html-offline', warnings: expect.arrayContaining([expect.stringContaining(remoteUrl)]) })
-  expect(result.warnings.join(' ')).toMatch(/离线.*网络/)
+  expect(result).toMatchObject({ status: 'written', format: 'html-offline', warnings: expect.arrayContaining([expect.stringContaining(new URL(remoteUrl).host)]) })
+  expect(result.warnings.join(' ')).toMatch(/未能确认完全离线/)
   expect(await fs.readFile(destination, 'utf8')).toContain(remoteUrl)
   await h.host.tools.stop(runId)
 })
@@ -354,7 +279,7 @@ it('M24-T04: unsupported export formats return a readable reason without resolvi
   const resolveHandle = vi.fn(async () => ({ documentId: 'doc', epoch: 'epoch', revision: 1 }))
   const result = await executeDocumentDeliveryTool(service, { runId: 'unsupported', operationId: 'unsupported-call',
     requestDigest: 'unsupported-digest', resolveHandle }, 'document.export', { target: 'doc', format: 'epub' })
-  expect(result).toMatchObject({ kind: 'error', code: 'invalid-input', message: expect.stringContaining('pptx、pdf、docx') })
+  expect(result).toMatchObject({ kind: 'error', code: 'invalid-input', message: expect.stringContaining('html-offline、html-online、web-package') })
   expect(resolveHandle).not.toHaveBeenCalled()
   expect(service.export).not.toHaveBeenCalled()
   expect(service.lookup).not.toHaveBeenCalled()

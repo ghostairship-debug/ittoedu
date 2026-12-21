@@ -6,7 +6,7 @@ import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { TextDriver } from '../../src/core/drivers/TextDriver'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import type { HtmlAuthorFieldTarget } from '../../src/core/tools/ToolTargets'
-import { extractHtmlAuthoringRecords, patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { extractHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 
 const code = `const places=[{id:"n",title:"北街",note:"路口"},{id:"s",title:"路口",note:"南街"}]
 let n=0
@@ -21,7 +21,7 @@ function page(script: string, module: boolean, moved = false) {
   const source = '<html><body><h2></h2><button id="next">走</button>'
     + (module ? '<script type="module" src="scripts/places.js"></script>' : '<script>' + script + '</script>') + '</body></html>'
   return { kind: 'text' as const,
-    source: moved ? patchHtmlAuthoringRecords(source, { sign: { ...title.record, overrides: { geometry: { translateX: 36 } } } }) : source,
+    source: moved ? source.replace('<h2>', '<h2 style="translate: 36px 0px;">') : source,
     resources: { assets: { ...(module && { 'scripts/places.js': new TextEncoder().encode(script) }) }, components: {} } }
 }
 
@@ -76,12 +76,12 @@ it.each([false, true])('edits the actual selected record and keeps unsaved work 
     expect(result).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
     const { model } = session.read()
     if (model.kind !== 'text') throw new Error('Expected HTML')
-    const expected = page(local.replace('title:"路口"', 'title:"' + value + '"'), module)
+    const expected = page(local.replace('title:"路口"', 'title:"' + value + '"'), module, true)
     const { source, authoringRecords } = extractHtmlAuthoringRecords(model.source)
     expect(source).toBe(expected.source)
     expect(model.resources).toEqual(expected.resources)
-    expect(authoringRecords.sign.binding.baseline).toBe(value)
-    expect(authoringRecords.sign.overrides).toEqual({ geometry: { translateX: 36 } })
+    expect(authoringRecords).toEqual({})
+    expect(source).toContain('<h2 style="translate: 36px 0px;">')
   }
   expect(session.read().undoDepth).toBe(3)
   await human()
@@ -99,4 +99,18 @@ it.each(['conflict', 'redirect', 'ambiguous', 'field', 'file'] as const)('does n
     : mode === 'ambiguous' ? 'invalid-operation' : 'target-conflict'
   expect(await replace('南桥')).toMatchObject({ kind: 'error', code: error })
   expect(session.read()).toMatchObject({ revision: before.revision, undoDepth: before.undoDepth, model: before.model })
+})
+
+it.each(['h2', 'button'])('rechecks the selected field after a hand-written helper starts repainting %s', async selector => {
+  const { session, replace, human } = await fixture(code, true)
+  const local = code + '\nconst find = selector => document.querySelector(selector);find("' + selector + '").textContent="路口"'
+  expect(await human(local)).toMatchObject({ status: 'applied' })
+  const result = await replace('南桥')
+  if (selector === 'h2') {
+    expect(result).toMatchObject({ kind: 'error', code: 'target-conflict' })
+    expect(session.read()).toMatchObject({ undoDepth: 1, model: page(local, true) })
+  } else {
+    expect(result).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+    expect(session.read()).toMatchObject({ undoDepth: 2, model: page(local.replace('title:"路口"', 'title:"南桥"'), true) })
+  }
 })

@@ -64,7 +64,7 @@ jobs:
           while IFS= read -r file; do
             [[ -z "$file" ]] && continue
             case "$file" in
-              src/*|tests/*|scripts/*|package.json|package-lock.json|tsconfig*.json|vite*.ts|vitest.config.ts|playwright.config.ts)
+              src/*|tests/*|scripts/*|package.json|package-lock.json|tsconfig*.json|vite*.ts|vitest.config.ts|playwright.config.ts|electron-builder.yml)
                 code=true
                 ;;
             esac
@@ -102,6 +102,9 @@ jobs:
               vendor/fonts/*/LICENSE)
                 product_tests=true
                 ;;
+              electron-builder.yml|docs/creative-production/works/blue-descent/src/*|docs/creative-production/works/blue-descent/media/*)
+                product_tests=true
+                ;;
             esac
             case "$file" in
               docs/development-plan/TASK_BOARD.md|docs/development-plan/tasks/*/*.md|scripts/generate-task-board.ts|tests/unit/taskBoardGenerator.test.ts)
@@ -109,7 +112,7 @@ jobs:
                 ;;
             esac
             case "$file" in
-              artifacts/ai-capabilities/*|.agents/skills/*|scripts/generate-ai-capabilities.ts|tests/unit/aiCapabilities.test.ts|scripts/validate-project.ts|package.json|package-lock.json|src/core/tools/*|src/core/components/source/builtinSources.ts|src/components/builtin-source/entries.ts|src/shared/*|src/player/*|src/renderer/components/*|src/renderer/export/*|src/renderer/project/*|.github/workflows/check-contracts.yml)
+              artifacts/ai-capabilities/*|.agents/skills/*|scripts/generate-ai-capabilities.ts|tests/unit/aiCapabilities.test.ts|scripts/validate-project.ts|package.json|package-lock.json|src/core/tools/*|src/core/v2/*|src/shared/*|.github/workflows/check-contracts.yml)
                 capability_check=true
                 ;;
             esac
@@ -221,13 +224,11 @@ jobs:
           test ! -L "$sandbox"
           sudo chown root:root "$sandbox"
           sudo chmod 4755 "$sandbox"
-      - run: npm run build:player
-        if: needs.changes.outputs.product_tests == 'true'
       - run: npm run build:renderer
         if: needs.changes.outputs.product_tests == 'true'
       - run: npm run build:electron
         if: needs.changes.outputs.product_tests == 'true'
-      # Both paths use the prepared Player, Renderer and Electron artifacts.
+      # Both paths use the prepared Renderer and Electron artifacts.
       - run: xvfb-run --auto-servernum npm run test:product
         if: needs.changes.outputs.product_tests == 'true' && needs.changes.outputs.product_full == 'true'
       - name: Run affected product tests
@@ -253,9 +254,17 @@ jobs:
                   vendor/fonts/*/LICENSE)
                     printf '%s\n' 'tests/unit/bundledFonts.test.ts'
                     ;;
-                  scripts/*.ts)
-                    printf '%s\n' "$file"
-                    printf '%s\n' 'tests/unit/nodeExportHostFontWiring.test.ts'
+                  scripts/prepare-source-launch.mjs|scripts/windowsSourceLaunchContract.ts)
+                    printf '%s\n' "$file" 'tests/unit/windowsSourceLaunchContract.test.ts'
+                    ;;
+                  scripts/verify-release.ts|scripts/releaseArtifactBoundary.ts)
+                    printf '%s\n' "$file" 'tests/unit/glxReleaseFixture.test.ts' 'tests/unit/releaseArtifactBoundary.test.ts'
+                    ;;
+                  scripts/glxRelease*.ts|scripts/verify-w3-windows-portability.ts|docs/creative-production/works/blue-descent/src/*|docs/creative-production/works/blue-descent/media/*)
+                    printf '%s\n' 'tests/unit/glxReleaseFixture.test.ts'
+                    ;;
+                  electron-builder.yml)
+                    printf '%s\n' 'tests/unit/packagedRuntimeBoundary.test.ts'
                     ;;
                   src/*|tests/*|scripts/*)
                     printf '%s\n' "$file"

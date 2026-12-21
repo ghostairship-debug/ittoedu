@@ -1,11 +1,11 @@
 // @vitest-environment node
-import { readFileSync } from 'node:fs'
-import { mkdtemp, mkdir, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import type { ComponentProjectSnapshot } from '../../src/core/projectFiles/componentPlatform/coordinator'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
@@ -19,31 +19,14 @@ import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionR
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { executionAuditWarnings, executionCompletionIssues, type SettledExecutionRun } from '../../src/main/workbench/execution/executionOutcome'
 import { captureCreationCandidate } from '../../src/main/workbench/execution/creationWorkflow'
-import type { HtmlDesignMeasurementRequest } from '../../src/main/workbench/contentApply/measurement/ElectronHtmlDesignMeasurement'
+import type { ObservationResult, ObservationServicePort } from '../../src/shared/workbench/toolPorts'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../src/shared/workbench/execution'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { ModelToolCall } from '../../src/shared/workbench/tools'
 
-// Only passive measurement is supplied. The original document-program detector,
-// assembler, Gateway batch planner and DocumentSession transaction all run.
-vi.mock('../../src/main/workbench/contentApply/measurement/ElectronHtmlDesignMeasurement.js', async () => {
-  const { sourceProgramAssembly } = await import('../../src/core/contentApply/assembly/htmlAssembly')
-  const { prepareMeasurementDocument } = await import('../../src/main/workbench/contentApply/measurement/prepareMeasurementDocument')
-  return { measureHtmlAtDesignViewport: async (input: HtmlDesignMeasurementRequest) => {
-    const prepared = prepareMeasurementDocument(input)
-    if (!prepared.documentProgramReason) throw new Error('Only the original p22 whole program needs measurement in this fixture')
-    return sourceProgramAssembly(input.viewport, { html: input.html }, prepared.documentProgramReason)
-  } }
-})
-
-const original = JSON.parse(readFileSync(new URL('../fixtures/nativeDeclarationProgram20261110.json', import.meta.url), 'utf8')) as {
-  pageNames: string[]; operations: Array<{ path: string; intent: string; content: string }>
-}
-// Text alone can now be rendered in place. A required table without a measured
-// slot still cannot be fulfilled by the opaque program in this fixture.
-const unresolved = original.operations.map((op, index) => index ? op : { ...op, content: op.content
-  + '<guoling-native>{"nativeType":"table","inputs":{"table":{"rows":[["a","b"]]}}}</guoling-native>' })
-const code = 'html-native-declaration-unfulfilled'
+const paths = ['index.html', 'page-2.html', 'page-3.html']
+const pages = paths.map((path, index) => ({ id: index ? 'page-' + (index + 1) : 'start',
+  title: '作业 ' + (index + 1), path, width: 1280, height: 720 }))
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); vi.restoreAllMocks() })
 const selection: ModelSelection = { model: 'native-contract-no-network', connection: { id: 'fixture', revision: 1,
@@ -63,71 +46,75 @@ function refs(request: ModelRequest): Array<{ target: string; writable: Array<{ 
   const text = String(message.content)
   return JSON.parse(text.slice(text.indexOf('：') + 1))
 }
-const marker = '共享约定、目标、来源版本和成果如下：\n'
-function childBrief(request: ModelRequest): { replyToParentJob: string } | undefined {
-  const message = request.messages.find(value => typeof value.content === 'string' && value.content.includes(marker))
-  return message ? JSON.parse(String(message.content).slice(String(message.content).indexOf(marker) + marker.length)) : undefined
+function signal() {
+  let release!: () => void
+  const ready = new Promise<void>(resolve => { release = resolve })
+  return { release, ready }
 }
-const nativeIssues = (record: ExecutionRunRecord) => executionCompletionIssues(record).filter(issue => issue.code === code)
+const runtimeIssues = (record: ExecutionRunRecord) => executionCompletionIssues(record).filter(issue => issue.name === '组件运行')
+const failedRuntime = (runId: string): ObservationResult['runtimeDiagnostics'] => [{
+  runScopeId: runId, instanceId: 'save', inputId: 2, appliedInputId: 1, generation: 1, status: 'failed',
+  issues: [{ phase: 'update', impact: 'instance', inputId: 2, message: '提交按钮未安装' }],
+}]
+const readPages = (): ModelToolCall[] => paths.map(path => ({ name: 'file.read', input: { source: 'project', path } }))
+const patchPages = (oldText: string, newText: string): ModelToolCall[] => paths.map(path => ({
+  name: 'file.patch', input: { source: 'project', path, oldText, newText },
+}))
 
 async function fixture(legacyCompletedStatus = false) {
   const directory = await mkdtemp(path.join(tmpdir(), 'native-contract-completion-'))
   cleanups.push(() => rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
   const workspaceRoot = path.join(directory, 'workspace'); await mkdir(workspaceRoot)
   const host = new DocumentHostService(path.join(directory, 'documents'))
-  const project = createBlankCourseProjectV10('Required native declaration'), first = structuredClone(project.instances[project.rootIds[0]])
-  project.instances = {}; project.rootIds = original.pageNames.map((name, index) => {
-    const id = `page-${index + 1}`; project.instances[id] = { ...structuredClone(first), id, name, childIds: [] }; return id
-  })
-  project.entry = { rootInstanceId: project.rootIds[0] }
-  const opened = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'draft.glx')
-  await host.internalAPI.save(opened.documentId, path.join(workspaceRoot, 'draft.glx'))
-  const session = host.registry.get(opened.documentId), snapshot = () => session.read() as ComponentProjectSnapshot
+  cleanups.push(() => closeTestDocuments(host))
+  const opened = await host.createGlx(createGlxModel({ title: '三页作业', entry: paths[0]!, files: {
+    ...Object.fromEntries(paths.map(name => [name, Buffer.from('<main>原始正文</main><p>引导文字</p><button id="save">提交</button>')])),
+    '.guoling/deck.json': Buffer.from(JSON.stringify({ pages, toc: [{ pageIds: pages.map(page => page.id) }] })),
+  } }))
+  const filename = path.join(workspaceRoot, 'draft.glx')
+  await host.internalAPI.save(opened.documentId, filename)
+  const session = host.registry.get(opened.documentId), snapshot = () => session.read()
   const commits: unknown[] = [], off = session.subscribeCommits(value => commits.push(value))
   cleanups.push(async () => off())
   const runs = new ExecutionRunStore(path.join(directory, 'runs')), events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
-  let engine!: ExecutionEngine, mode: 'native' | 'ordinary' | 'fixed' = 'native', parentTurns = 0, childTurns = 0, jobId = ''
-  let beforeRejected: ComponentProjectSnapshot | undefined, beforeCommits = 0
-  const errors: unknown[] = [], paths = original.operations.map(operation => operation.path)
+  let engine!: ExecutionEngine, mode: 'blocked' | 'ordinary' | 'fixed' = 'blocked', parentTurns = 0, childTurns = 0
+  let sending = signal(), parentGate = signal(), runningChild = false
+  let beforeCheck: ReturnType<typeof snapshot> | undefined, beforeCommits = 0
+  const errors: unknown[] = []
+  // Inject deterministic runtime facts at the observation port only. Dispatch, source edits,
+  // completion, delegation receipts and saving all use the real document and execution services.
+  const observations: ObservationServicePort = {
+    async observe({ runId, documentId, epoch, revision, locationId }) {
+      return { source: 'isolated-published', identity: { documentId, epoch, revision, locationId, viewGeneration: runId + ':preview' },
+        coverage: { width: 1280, height: 720 }, structure: ['提交按钮'], diagnostics: [],
+        runtimeDiagnostics: mode === 'blocked' ? failedRuntime(runId) : [] }
+    },
+    async readResource() { throw new Error('State checks do not request an image') },
+  }
   const provider: ModelProvider = { async *stream(request) {
     try {
-      const child = childBrief(request)
-      if (!child) {
+      if (!runningChild) {
         const turn = ++parentTurns
-        if (turn === 1) yield completed(request, paths.map(value => ({ name: 'project.read', input: { path: value } })))
-        else if (turn === 2) yield completed(request, [{ name: 'delegate.agent', input: { goal: '完成三页的正文和必要原生声明。',
-          delivery: 'document', target: { project: refs(request)[0]!.target, path: paths[0], paths } } }])
-        else if (turn === 3) {
-          const reply = request.messages.filter(value => value.role === 'tool').at(-1)!
-          jobId = String(JSON.parse(String(reply.content)).data.job)
-          yield completed(request, [{ name: 'job.wait', input: { job: jobId, milliseconds: 30_000 } }])
-        } else if (turn === 4) yield completed(request, [{ name: 'file.save', input: { target: refs(request)[0]!.target } }])
-        else { expect(turn).toBe(5); yield completed(request) }
+        if (turn === 1) yield completed(request, readPages())
+        else if (turn === 2) {
+          sending.release()
+          await parentGate.ready
+          yield completed(request, [{ name: 'file.save', input: { target: refs(request)[0]!.target } }])
+        } else { expect(turn).toBe(3); yield completed(request) }
         return
       }
-      jobId = child.replyToParentJob
       const turn = ++childTurns
-      const insert = (text: string): ModelToolCall[] => refs(request)[0]!.writable.map(value => ({ name: 'object.insert',
-        input: { target: value.target, kind: 'text', text, width: 700, height: 80, x: 20, y: 30 } }))
-      if (turn === 1) yield completed(request, insert('先前已实际提交的正文'))
-      else if (turn === 2) yield completed(request, paths.map(value => ({ name: 'project.read', input: { path: value, full: true } })))
+      if (turn === 1) yield completed(request, readPages())
+      else if (turn === 2) yield completed(request, mode === 'fixed'
+        ? patchPages('已提交正文', '完整正文') : patchPages('原始正文', '已提交正文'))
       else if (turn === 3) {
-        beforeRejected = structuredClone(snapshot()); beforeCommits = commits.length
-        if (mode === 'fixed') yield completed(request, insert('新的明确生产尝试：原生标题和引导正文'))
-        else yield completed(request, [{ name: 'project.apply', input: { operations: mode === 'native' ? unresolved
-          : [{ path: paths[0], intent: 'insert', content: '{ invalid source' }] } }])
+        beforeCheck = structuredClone(snapshot()); beforeCommits = commits.length
+        yield completed(request, mode === 'ordinary' ? [patchPages('不存在的原文', '不可写入')[0]!]
+          : [{ name: 'view.observe', input: { path: paths[0], purpose: 'required', detail: 'state' } }])
       } else if (turn === 4 && mode !== 'fixed') {
-        // No partial mutation or History entry from the original three-operation batch.
-        expect(snapshot()).toEqual(beforeRejected); expect(commits).toHaveLength(beforeCommits)
-        const reply = request.messages.filter(value => value.role === 'tool').at(-1)!
-        const result = JSON.parse(String(reply.content))
-        if (mode === 'native') {
-          expect(result).toMatchObject({ kind: 'read', data: { commit: 'not_committed', insertedIds: [],
-            diagnostics: expect.arrayContaining([expect.objectContaining({ code, level: 'error' })]) } })
-          expect(result.data.operations).toHaveLength(3)
-        } else expect(JSON.stringify(result)).not.toContain(code)
-        // A later real same-scope commit cannot prove the rejected declaration was replaced.
-        yield completed(request, insert('随后仍成功提交的其他正文'))
+        expect(snapshot()).toEqual(beforeCheck); expect(commits).toHaveLength(beforeCommits)
+        // A later unrelated commit cannot prove that the failed action was repaired.
+        yield completed(request, patchPages('引导文字', '新的说明'))
       } else {
         expect(turn).toBe(mode === 'fixed' ? 4 : 5)
         yield completed(request)
@@ -149,19 +136,30 @@ async function fixture(legacyCompletedStatus = false) {
     operations: new DocumentDeliveryOperationStore(path.join(directory, 'deliveries')), authorize: async () => {},
     resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested, id => host.tools.runFileAccess(id)),
     resolveExportDestination: async () => { throw new Error('No export') },
-    build: { build: async () => { throw new Error('No export') } },
     writer: { writeNew: async () => { throw new Error('No export') }, inspect: async () => null },
   })
-  host.tools.configureHostServices({ jobs, deliveries, delegation: { availability: () => ({ ready: false, reason: 'No external agent' }),
+  host.tools.configureHostServices({ observations, jobs, deliveries, delegation: { availability: () => ({ ready: false, reason: 'No external agent' }),
     nativeAvailable: () => true, startManaged: input => delegation.startManaged(input), startNative: input => delegation.startNative(input),
     readArtifact: (...args) => delegation.readArtifact(...args), cancel: (...args) => delegation.cancel(...args), cancelRun: id => delegation.cancelRun(id) } })
   engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider, runs, events })
   cleanups.push(() => engine.shutdown())
   return { engine, snapshot, async run(next: typeof mode) {
-    mode = next; parentTurns = 0; childTurns = 0; jobId = ''; errors.length = 0
+    mode = next; parentTurns = 0; childTurns = 0; sending = signal(); parentGate = signal(); errors.length = 0
     const started = await engine.start({ conversationId: 'contract-' + next, taskId: 'contract-' + next, instruction: '只完成本次明确生产尝试并保存原结果。',
       selection, workspaceRoot, permission: 'full', capabilityProfile: 'glx',
       documents: [{ documentId: opened.documentId, writable: [{ kind: 'document' }] }] })
+    const jobId = 'production-' + mode
+    try {
+      await Promise.race([sending.ready, engine.wait(started.runId).then(record => {
+        throw new Error('Parent ended before delegation: ' + JSON.stringify(record.failure))
+      })])
+      runningChild = true
+      const target = { path: paths[0]!, paths }
+      const documentGrant = await host.tools.prepareNativeDocument(started.runId, target)
+      await delegation.startNative({ runId: started.runId, jobId, taskId: jobId, permission: 'workspace', sources: [], documentGrant,
+        intent: { goal: '完成三页的正文并核对提交按钮。', delivery: 'document', target, capabilityProfile: 'glx' } })
+      await delegation.wait(started.runId, jobId, 20_000)
+    } finally { runningChild = false; parentGate.release() }
     const parent = await engine.wait(started.runId)
     if (errors.length) throw errors[0]
     const job = await delegation.status(parent.runId, jobId)
@@ -169,70 +167,78 @@ async function fixture(legacyCompletedStatus = false) {
       tools: parent.tools.filter(tool => tool.result?.kind === 'error') })).toBeTruthy()
     const child = await engine.read(job.childRunId!)
     expect(child, JSON.stringify(job)).not.toBeNull()
-    expect(parentTurns).toBe(5); expect(childTurns).toBe(next === 'fixed' ? 4 : 5)
+    expect(parentTurns, JSON.stringify(parent.tools)).toBe(3); expect(childTurns, JSON.stringify(job)).toBe(next === 'fixed' ? 4 : 5)
     expect(snapshot().dirty).toBe(false)
     expect(parent.tools.find(tool => tool.call.name === 'file.save')?.result).toMatchObject({ kind: 'read', data: { status: 'saved' } })
+    const disk = modelToProjectData(await host.glx(opened.documentId).load(await readFile(filename)))
+    expect(disk).toEqual(modelToProjectData(snapshot().model))
+    for (const name of paths) {
+      expect(String(disk.files[name])).toContain(next === 'fixed' ? '完整正文' : '已提交正文')
+      expect(String(disk.files[name])).toContain('新的说明')
+    }
     return { parent, child: child!, job }
   } }
 }
 
-it('keeps prior-body → unfulfilled native table → later commit/save incomplete, and permits an explicit new production attempt', async () => {
-  const h = await fixture(), failed = await h.run('native')
+it('keeps required runtime failure incomplete through later edits and save, and permits a verified new attempt', async () => {
+  const h = await fixture(), failed = await h.run('blocked')
   expect(failed.child.status).toBe('partial')
-  expect(nativeIssues(failed.child)).toEqual([expect.objectContaining({ name: 'project.apply', status: 'unverified', code })])
+  expect(runtimeIssues(failed.child)).toEqual([expect.objectContaining({ status: 'unverified', message: expect.stringContaining('提交按钮未安装') })])
   expect(failed.job).toMatchObject({ status: 'ready', candidateComplete: false, documentDelivery: { status: 'committed' } })
   expect(failed.job.documentDelivery!.commits.filter(commit => commit.status === 'applied')).toHaveLength(6)
   expect(failed.child.requests).toHaveLength(5) // The normal final request ends; no forced extra repair round.
   const prepareTarget = vi.fn(async () => { throw new Error('Incomplete production cannot capture newer material') })
   const seal = vi.fn(async () => { throw new Error('Incomplete production cannot seal a candidate') })
-  await expect(captureCreationCandidate({ project: 'unused', paths: original.operations.map(value => value.path), producer: 'producer',
+  await expect(captureCreationCandidate({ project: 'unused', paths, producer: 'producer',
     production: { kind: 'read', data: failed.job } }, { prepareTarget, seal })).rejects.toMatchObject({ code: 'creation-production-incomplete' })
   expect(prepareTarget).not.toHaveBeenCalled(); expect(seal).not.toHaveBeenCalled()
   const originalRecord = JSON.stringify(await h.engine.read(failed.child.runId))
   const fresh = await h.run('fixed')
   expect(fresh.child.runId).not.toBe(failed.child.runId)
-  expect(fresh.child.status).toBe('completed'); expect(nativeIssues(fresh.child)).toEqual([])
+  expect(fresh.child.status).toBe('completed'); expect(runtimeIssues(fresh.child)).toEqual([])
   expect(fresh.job).toMatchObject({ status: 'ready', candidateComplete: true })
   expect(JSON.stringify(await h.engine.read(failed.child.runId))).toBe(originalRecord)
-  // Settlement provenance, not erasing the old receipt, separates a new attempt.
+  // A later successful observation of this page supersedes the failure in a joined history.
   const lineage: SettledExecutionRun = { ...fresh.child, tools: [
     ...failed.child.tools.map(tool => ({ ...tool, sourceRunId: failed.child.runId })),
     ...fresh.child.tools.map(tool => ({ ...tool, sourceRunId: fresh.child.runId })),
   ] }
-  expect(nativeIssues(lineage)).toEqual([])
-  expect(executionAuditWarnings(lineage).some(warning => warning.callId === nativeIssues(failed.child)[0]!.callId)).toBe(true)
+  expect(runtimeIssues(lineage)).toEqual([])
+  expect(fresh.child.tools.find(tool => tool.call.name === 'view.observe')?.result)
+    .toMatchObject({ kind: 'read', data: { runtimeDiagnostics: [] } })
 }, 30_000)
 
 it('keeps an ordinary rejected attempt repairable within the same native Job', async () => {
   const h = await fixture(), result = await h.run('ordinary')
   expect(result.child.status, JSON.stringify(result.child.failure)).toBe('completed')
-  expect(nativeIssues(result.child)).toEqual([])
+  expect(runtimeIssues(result.child)).toEqual([])
   expect(result.job).toMatchObject({ status: 'ready', candidateComplete: true })
-  expect(executionAuditWarnings(result.child).some(warning => warning.name === 'project.apply')).toBe(true)
+  expect(executionAuditWarnings(result.child).some(warning => warning.name === 'file.patch')).toBe(true)
 }, 30_000)
 
-it('does not upgrade an original rejection when a legacy child terminal record is labelled completed', async () => {
-  const h = await fixture(true), result = await h.run('native')
+it('does not upgrade an unresolved runtime failure when a legacy child terminal record is labelled completed', async () => {
+  const h = await fixture(true), result = await h.run('blocked')
   expect(result.child.status).toBe('partial') // Original Engine journal is unchanged by the settlement adapter.
   expect(result.job).toMatchObject({ status: 'ready', candidateComplete: false })
 }, 30_000)
 
-it('matches only the original returned deterministic required-declaration rejection, preserving warnings and unapplied ancestry', () => {
-  const applied: ExecutionToolRecord = { callId: 'body', providerCallId: 'body', requestId: 'r1', state: 'returned', call: { name: 'object.insert', input: {} },
-    result: { kind: 'document-operation', affected: [], result: { documentId: 'doc', operationId: 'body', status: 'applied', revision: 1, beforeRevision: 0, persistence: 'recoverable' } } }
-  const rejected: ExecutionToolRecord = { callId: 'declaration', providerCallId: 'declaration', requestId: 'r2', state: 'returned', call: { name: 'project.apply', input: {} },
-    result: { kind: 'read', data: { commit: 'not_committed', usability: 'partial', delivery: 'not_requested', insertedIds: [],
-      diagnostics: [{ code, level: 'error', message: 'Required declaration was not materialized', file: original.operations[0]!.path }] } } }
+it('distinguishes required preview failures from diagnostics and only clears failures on a fresh check of the same page', () => {
+  const observation = (callId: string, locationId: string, revision: number, failed = false, purpose = 'required'): ExecutionToolRecord => ({
+    callId, providerCallId: callId, requestId: 'r1', state: 'returned', call: { name: 'view.observe', input: { purpose } },
+    result: { kind: 'read', data: {
+      identity: { documentId: 'doc', epoch: 'epoch', revision, locationId }, runtimeDiagnostics: failed ? failedRuntime('current') : [],
+    } },
+  })
+  const failed = observation('failed', 'start', 2, true)
   const record: ExecutionRunRecord = { schemaVersion: 1, runId: 'current', version: 1, status: 'completed', createdAt: 1, updatedAt: 2,
     input: { conversationId: 'current', taskId: 'current', instruction: 'produce', selection, permission: 'workspace', documents: [] },
-    messages: [], initialMessageCount: 0, requests: [], tools: [applied, rejected] }
-  expect(nativeIssues(record)).toHaveLength(1)
-  for (const diagnostic of [{ code: 'insertion-container-overflow', level: 'warning' }, { code: 'content-region-overflow', level: 'warning' },
-    { code: 'ordinary-invalid-input', level: 'error' }, { code, level: 'warning' }]) {
-    const changed = structuredClone(record), tool = changed.tools[1]!
-    if (tool.result?.kind !== 'read') throw new Error('Expected receipt')
-    tool.result.data = { ...(tool.result.data as object), diagnostics: [{ ...diagnostic, message: 'Original diagnostic remains visible' }] }
-    expect(nativeIssues(changed)).toEqual([])
-  }
-  expect(nativeIssues({ ...record, tools: [applied, { ...rejected, notInvokedReason: 'steering' }] })).toEqual([])
+    messages: [], initialMessageCount: 0, requests: [], tools: [failed] }
+  expect(runtimeIssues(record)).toHaveLength(1)
+  const diagnostic = { ...record, tools: [observation('warning', 'start', 2, true, 'diagnostic')] }
+  expect(runtimeIssues(diagnostic)).toEqual([])
+  expect(executionAuditWarnings(diagnostic)).toContainEqual(expect.objectContaining({ name: '组件运行', callId: 'warning' }))
+  record.tools.push(observation('other', 'page-2', 3), observation('older', 'start', 1))
+  expect(runtimeIssues(record)).toContainEqual(expect.objectContaining({ callId: failed.callId }))
+  record.tools.push(observation('fixed', 'start', 3))
+  expect(runtimeIssues(record)).toEqual([])
 })

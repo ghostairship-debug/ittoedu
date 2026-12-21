@@ -11,16 +11,12 @@ import type { AgentFileContext } from '../../core/tools/AgentFileTools'
 import { AgentFileOutcomeUnknown } from '../../core/tools/AgentFileTools'
 import { dispatchMaterialTool, readMaterialResource, readRunMaterial } from './execution/MaterialReadTools'
 import { attachmentsDesktopService } from './attachments/attachmentsDesktopService'
-import type { ExportBuildReply, ExportBuildProgress, ExportBuildRequest } from '../../shared/workbench/toolPorts'
 import type { ModelConnectionSnapshot } from '../../shared/workbench/modelProvider'
 import type { SpeechSelectionSnapshot } from '../../shared/workbench/speechSettings'
-import { IPC_CHANNELS } from '../../shared/ipcTypes'
 import { documentHost } from './documentHost'
-import { uiExportBuildRequest } from './uiDocumentSnapshot'
 import { ScopedSkillService, type SkillRoot } from './skills/ScopedSkillService'
 import { BundledSkillService } from './skills/BundledSkillService'
 import bundledSkills from '../../shared/generated/bundledSkills.json'
-import { createProjectFileServices } from './projectFiles/projectFileServices'
 import { ViewObservationService } from './observation/ViewObservationService'
 import { ViewObservationDesktopService } from './observation/ViewObservationDesktopService'
 import type { ProgramLayoutInput, ProgramLayoutReport } from './observation/programLayout'
@@ -30,8 +26,6 @@ import { DocumentDeliveryService } from './delivery/DocumentDeliveryService'
 import { buildHtmlDocumentDelivery } from './delivery/htmlDocumentDelivery'
 import { ExecutionRunStore } from './execution/ExecutionRunStore'
 import { DocumentDeliveryOperationStore } from './delivery/DocumentDeliveryOperationStore'
-import { DocumentExportPort } from './delivery/DocumentExportPort'
-import { HeadlessDocumentExportWorker } from './delivery/HeadlessDocumentExportWorker'
 import { resolveExportDestination, resolveSaveDestination, workbenchExportWriter } from './workbenchDeliveryAdapters'
 import { frozenImageRoles } from './images/frozenImageRoles'
 import { ImageGenerationService } from './images/ImageGenerationService'
@@ -64,13 +58,10 @@ import { OpenAIImagesApiProvider } from './images/OpenAIImagesApiProvider'
 import { imageRoute } from './images/imageRoute'
 import { executionSettingsStore, resolveOAuthCredential } from './providers/executionSettingsService'
 import { createWorkbenchOpenImageService } from './assetSources/pixabayDesktopService'
-import { AssetLibraryService } from './assetSources/componentLibrarySearch'
-import { componentCatalogManager } from '../componentCatalogManager'
-import { renderPdfFromHtml } from '../pdfExport'
 import { createHtmlActionServices } from './observation/TaskHtmlPreview'
 import type { HtmlPreviewService } from './htmlPreview/HtmlPreviewService'
 import { PptxCourseImportProducer } from './pptxImport/PptxCourseImportProducer'
-import { createDocumentArchive } from './documentArchiveWorker'
+import { createGlxBytes } from '../../core/drivers/GlxV2Driver'
 import type { PptxImportBuildInput, PptxImportBuildResult } from '../../shared/workbench/pptxImport'
 import { mediaFileInput } from './admittedMediaResource'
 import { workbenchReferenceLibrary } from './referenceLibrary'
@@ -81,10 +72,6 @@ let imageService: ImageGenerationService | undefined
 let imageRoles: ReturnType<typeof frozenImageRoles> | undefined
 let browserActionApprovals: BrowserActionApprovals | undefined
 let browserService: ManagedBrowserMcpService | undefined
-let exportPort: DocumentExportPort | undefined
-let exportOwnerId: number | undefined
-let headlessExportWorker: HeadlessDocumentExportWorker | undefined
-let isolatedExportBuild: ((request: ExportBuildRequest, signal?: AbortSignal) => Promise<ExportBuildReply>) | undefined
 let htmlActionServices: ReturnType<typeof createHtmlActionServices> | undefined
 let publishedViewService: ViewObservationDesktopService | undefined
 let layoutObserver: ((input: ProgramLayoutInput) => Promise<ProgramLayoutReport>) | undefined
@@ -93,9 +80,7 @@ let pptxImportProducer: PptxCourseImportProducer | undefined
 /** Manual and tool conversion share the existing isolated PPTX producer. */
 export async function buildWorkbenchPptxImport(input: PptxImportBuildInput, signal?: AbortSignal, rendererEntry = resolveRendererEntryUrl()): Promise<PptxImportBuildResult> {
   const producer = pptxImportProducer ??= new PptxCourseImportProducer(rendererEntry)
-  return input.mode === 'course'
-    ? { mode: 'course', course: await producer.prepare(input, signal) }
-    : { mode: 'draft', draft: await producer.parse(input, signal) }
+  return { mode: 'course', course: await producer.prepare(input, signal) }
 }
 let computeBackend: NativePythonComputeBackend | undefined
 let nativeExecutionEngine: NativeExecutionEnginePort | undefined
@@ -124,22 +109,7 @@ export function releaseWorkbenchHtmlDocument(documentId: string): void {
   htmlActionServices?.preview.releaseDocument(documentId)
   publishedViewService?.releaseDocument(documentId)
 }
-export function acceptWorkbenchExportBuildReply(reply: ExportBuildReply, senderId: number): boolean {
-  return exportPort?.accept(reply, senderId) ?? false
-}
-export function acceptWorkbenchExportBuildProgress(progress: ExportBuildProgress, senderId: number): boolean {
-  return exportPort?.progress(progress, senderId) ?? false
-}
-/** GUI and tool build requests share the existing isolated producer. Draft drain stays in the App. */
-export function buildWorkbenchDocumentExport(request: ExportBuildRequest, signal?: AbortSignal): Promise<ExportBuildReply> {
-  if (!isolatedExportBuild) return Promise.reject(new Error('隔离导出服务尚未安装'))
-  return isolatedExportBuild(request, signal)
-}
-export function disposeWorkbenchExportPort(): void {
-  exportPort?.dispose(); exportPort = undefined; exportOwnerId = undefined
-}
 export function disposeHeadlessWorkbenchWorkers(): void {
-  headlessExportWorker?.dispose(); headlessExportWorker = undefined
   htmlActionServices?.dispose(); htmlActionServices = undefined; htmlActionOptions = undefined
   publishedViewService?.dispose(); publishedViewService = undefined
   layoutObserver = undefined
@@ -233,7 +203,9 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
     if (!publishedViewService) {
       const entry = context.getRendererEntryUrl()
       if (!entry) throw new Error('当前没有可用的页面观察入口')
-      publishedViewService = new ViewObservationDesktopService({ rendererEntryUrl: entry, compilation: host.compilation,
+      publishedViewService = new ViewObservationDesktopService({ rendererEntryUrl: entry,
+        documentSession: documentId => host.registry.get(documentId),
+        renderOffice: (path, bytes) => host.renderGlxOffice(path, bytes),
         snapshot: documentId => host.registry.get(documentId).drain(),
         currentIdentity: documentId => host.registry.get(documentId).drainIdentity() })
     }
@@ -248,12 +220,6 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
     releaseRun: runId => publishedViewService?.releaseRun(runId),
   }
   htmlActionServices = createHtmlActionServices(htmlActionOptions, { images: observationImages, published })
-  isolatedExportBuild = (request, signal) => {
-    const entry = context.getRendererEntryUrl()
-    if (!entry) return Promise.reject(new Error('隔离导出资源入口不可用'))
-    headlessExportWorker ??= new HeadlessDocumentExportWorker(entry, host.compilation)
-    return headlessExportWorker.build(request, signal)
-  }
   const roles = frozenImageRoles(async role => (await executionSettingsStore()).snapshot(role))
   const oauthImages = new ChatGPTImageProvider({ credentialResolver: resolveOAuthCredential })
   const apiImages = new OpenAIImagesApiProvider({ credentialResolver: connection => executionSettingsStore().then(store => store.resolveCredential(connection)) })
@@ -303,7 +269,6 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
   const web = new WebResearchService(webOptions)
   const openImages = createWorkbenchOpenImageService(app.getVersion(), { pageSource: ({ runId, source, signal }) =>
     web.open({ runId, ...( /^https?:\/\//i.test(source) ? { url: source } : { sourceId: source }), signal }) })
-  const assetLibrary = new AssetLibraryService({ catalog: componentCatalogManager })
   // Agent and human share the task's main-owned embedded page.
   const approvals = new BrowserActionApprovals()
   const mcp = new ManagedBrowserMcpService({ scratchRoot: path.join(directory, 'browser'),
@@ -331,11 +296,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
     currentIdentity: documentId => host.registry.get(documentId).drainIdentity(),
     observeInteractive: ({ runId, identity, projectId, ...options }) =>
       htmlActionServices!.actions.observePublished(runId, { identity: { ...identity, projectId }, ...options }),
-    captureIsolated: input => {
-      const entry = context.getRendererEntryUrl()
-      if (!entry) throw new Error('当前没有可用的画面观察入口')
-      return new ViewObservationDesktopService({ rendererEntryUrl: entry, compilation: host.compilation }).captureIsolated(input)
-    },
+    captureIsolated: input => publishedOwner().captureIsolated(input),
     images: observationImages,
   })
   const deliverySignals = new Map<string, AbortController>()
@@ -359,39 +320,11 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
     return frozenSkillRoots.get(runId) ?? []
   })
   skillCatalogService = skills
-  const currentExportPort = (): DocumentExportPort => {
-    const window = context.getMainWindow()
-    if (!window || window.isDestroyed()) throw new Error('当前没有可用的导出窗口')
-    if (exportOwnerId !== window.webContents.id || !exportPort) {
-      disposeWorkbenchExportPort()
-      const ownerId = window.webContents.id
-      exportOwnerId = ownerId
-      const ownedPort = new DocumentExportPort(ownerId, request => window.webContents.send(IPC_CHANNELS.documentExportBuildRequest, uiExportBuildRequest(request)),
-        cancel => { if (!window.isDestroyed()) window.webContents.send(IPC_CHANNELS.documentExportBuildCancel, cancel) })
-      exportPort = ownedPort
-      const disposeOwner = () => { if (exportOwnerId === ownerId && exportPort === ownedPort) disposeWorkbenchExportPort() }
-      window.once('closed', disposeOwner)
-      window.webContents.once('render-process-gone', disposeOwner)
-      window.webContents.once('destroyed', disposeOwner)
-      window.webContents.on('did-start-navigation', navigation => {
-        if (navigation.isMainFrame) disposeOwner()
-      })
-    }
-    return exportPort
-  }
   const deliveries = new DocumentDeliveryService({
     documents: { read: documentId => host.registry.get(documentId).drain(),
+      glxSession: documentId => host.registry.get(documentId),
+      renderGlxOffice: (path, bytes) => host.renderGlxOffice(path, bytes),
       readRevision: (documentId, revision) => host.registry.get(documentId).readRevision(revision),
-      prepareDrafts: async (documentId, epoch) => {
-        const snapshot = await host.registry.get(documentId).drain()
-        if (snapshot.epoch !== epoch) throw new Error('导出目标已关闭或重开')
-        if (snapshot.model.kind !== 'course-v10') return // source drafts already drained by currentDeliveryDocument
-        // This branch exists only on the dedicated Main host, never an attachment to GUI.
-        if (context.headless) return
-        const reply = await currentExportPort().build({ requestId: randomUUID(), phase: 'drain', format: 'html-offline', snapshot,
-          identity: { documentId, epoch, revision: snapshot.revision, projectId: snapshot.model.project.id } })
-        if (reply.status !== 'drained') throw new Error(reply.reason ?? '课件编辑尚未完成，未生成导出')
-      },
       saveWithFact: (documentId, filename, identity) => host.saveWithFact(documentId, filename, identity),
       lookupSave: (documentId, identity) => host.lookupSave(documentId, identity),
       withFileLease: (documentId, work) => host.registry.get(documentId).withFileLease(lease => work(() => lease.read())) },
@@ -403,15 +336,8 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
     resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested, id => host.tools.runFileAccess(id)),
     resolveExportDestination: ({ runId, snapshot, requested, format, suggestedName }) =>
       resolveExportDestination(runId, snapshot, requested, suggestedName, format, id => host.tools.runFileAccess(id)),
-    build: { build: (request, signal) => buildWorkbenchDocumentExport(request, signal),
-      html: (runId, snapshot) => buildHtmlDocumentDelivery(host, snapshot,
-        runGrants.get(runId)?.fileAccess?.workspaceRoot ? fileContext(runId) : undefined) },
-    renderPdf: async (html, signal) => {
-      signal?.throwIfAborted()
-      const bytes = await renderPdfFromHtml(html, context.getMainWindow() ?? undefined, signal)
-      signal?.throwIfAborted()
-      return bytes
-    },
+    buildHtml: (runId, snapshot, options) => buildHtmlDocumentDelivery(host, snapshot,
+        runGrants.get(runId)?.fileAccess?.workspaceRoot ? fileContext(runId) : undefined, options),
     writer: workbenchExportWriter,
     withFileOperation: work => host.fileCoordinator.withFileOperation(work),
     assertExportTarget: async filename => {
@@ -440,9 +366,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
       if (result.mode !== 'course') throw new Error('PowerPoint 转换没有产生工程')
       const prepared = result.course
       assertActive()
-      // The final physical file needs an archive. GUI new-work and draft
-      // consumers use the model directly and never manufacture this ZIP.
-      const archiveBytes = await createDocumentArchive({ project: prepared.model.project, resources: prepared.model.resources }, signal)
+      const archiveBytes = await createGlxBytes(prepared.model)
       signal?.throwIfAborted(); assertActive()
       const filename = destination ? path.resolve(access.workspaceRoot, destination) : undefined
       try {
@@ -469,7 +393,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
         return { kind: 'read', data: result.data, proofImages: result.proofImages }
     } },
     artifacts: {
-      portableHtml: group => preparePortableHtml(group, host.compilation),
+      portableHtml: group => preparePortableHtml(group),
       assemblyDestination: ({ grant, job, name }) => {
         const access = fileContext(grant.runId)
         if (!access.assemblyRoot) throw new Error('当前任务没有内部装配目录，请明确 destination')
@@ -543,7 +467,6 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
         return readMaterialResource((await attachmentsDesktopService()).attachments, ids, resourceId, deliverySignals.get(runId)?.signal, purpose)
       },
     },
-    projectFiles: createProjectFileServices(host),
     deliveries,
     observations: {
       stopRun: runId => observations.stopRun(runId),
@@ -618,14 +541,6 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
     media,
     openImages: { search: input => openImages.search(input), preview: input => openImages.preview(input),
       readPreview: (runId, resourceId) => openImages.readPreview(runId, resourceId), fetch: input => openImages.fetch(input) },
-    assetLibrary: { search: input => assetLibrary.search(input), read: input => assetLibrary.read(input),
-      import: async ({ runId, file }) => {
-        const source = await host.agentFiles.readAuthorizedFile(fileContext(runId), file)
-        deliverySignals.get(runId)?.signal.throwIfAborted()
-        return assetLibrary.import(source.bytes)
-      },
-      delete: ({ runId: _runId, ...input }) => assetLibrary.delete(input),
-      save: ({ runId: _runId, ...input }) => assetLibrary.save(input) },
     beginRun: async grant => {
       const parentRunId = grant.delegatedBy?.runId
       if (!parentRunId && grant.disclosedSettings && (await (await executionSettingsStore()).read()).profile.revision !== grant.disclosedSettings.profileRevision)

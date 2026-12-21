@@ -1,6 +1,6 @@
 import { Worker } from 'node:worker_threads'
 import path from 'node:path'
-import type { ExtractHtmlResourcesInput, ExtractHtmlResourcesResult } from './types'
+import type { ExtractHtmlResourcesInput, ExtractHtmlResourcesResult } from '../../../core/htmlImport/types'
 
 type Job = { input: ExtractHtmlResourcesInput; resolve(result: ExtractHtmlResourcesResult): void; reject(error: Error): void }
 type Slot = { worker: Worker; job?: Job }

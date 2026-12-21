@@ -1,12 +1,16 @@
-import type { TeacherControllerAction } from './contracts/component-platform/teacherController'
+/** An observed link is distinct from an executed action. The destination is
+ * the current deck page, even when its position changes after reordering. */
+export type NavigationBinding =
+  | { type: 'scene.previous' | 'scene.next' | 'step.previous' | 'step.next'; targetPageId?: string }
+  | { type: 'scene.go'; sceneId: string }
+  | { type: 'scene.open-picker'; pageIds?: string[] }
 
-/** Read-only facts from the mounted navigation owner, scoped to the current
- * location and globals. Built-in controller components may also register here;
- * neither binding coverage nor host fallback proves an author's experience. */
+/** Facts about the current page's own controls. The action receipt separately
+ * records the outcome of trying a control. */
 export interface FormalNavigationObservation {
   source: 'live-formal-bindings'
   locationId: string | null
-  formalBindings: readonly TeacherControllerAction[]
+  formalBindings: readonly NavigationBinding[]
   hostFallback: { policy: 'auto' | 'intentionally-hidden'; supplements: Array<'previous' | 'next' | 'directory'> }
   journeyEvidence: 'unverified'
 }

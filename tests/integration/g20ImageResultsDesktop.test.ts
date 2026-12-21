@@ -1,5 +1,7 @@
 // @vitest-environment node
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -11,21 +13,29 @@ import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionR
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 import { ImageResultsDesktopService } from '../../src/main/workbench/images/ImageResultsDesktopService'
-import { imageProvenance } from '../../src/main/workbench/images/ChatGPTImageProvider'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { imageProvenance } from '../../src/main/workbench/images/imageRoute'
 import type { ImageModelSelection, ImageGenerationRequest } from '../../src/shared/workbench/images'
 import type { ImageResultView, WorkspaceImageChoice } from '../../src/shared/workbench/imageResultsDesktop'
 import { documentDigest } from '../../src/core/documents/documentDigest'
 import { acpImageResult, receiveAcpImage } from '../../src/main/workbench/external/acp/AcpImageResult'
 
-const roots: string[] = [], services: ImageResultsDesktopService[] = []
-afterEach(async () => { for (const service of services.splice(0)) { await service.flush(); service.dispose() }; for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }) })
+const roots: string[] = [], services: ImageResultsDesktopService[] = [], hosts: DocumentHostService[] = []
+function host(directory: string) {
+  const documents = new DocumentHostService(directory)
+  hosts.push(documents)
+  return documents
+}
+afterEach(async () => {
+  for (const service of services.splice(0)) { await service.flush(); service.dispose() }
+  for (const documents of hosts.splice(0)) await closeTestDocuments(documents)
+  for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true })
+})
 const selection: ImageModelSelection = { imageModel: 'fixture-image', connection: { id: 'connection', revision: 1, provider: 'openai', protocol: 'chatgpt-responses', baseURL: 'https://chatgpt.com/backend-api/codex', accountId: 'fixture', auth: { kind: 'oauth', credentialRef: 'fixture' }, billing: { kind: 'subscription' }, capabilities: { tools: 'unknown', vision: 'unknown', stream: 'unknown', reasoning: 'unknown' } } }
 async function fixture() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-image-results-')); roots.push(root)
-  const documents = new DocumentHostService(path.join(root, 'documents'))
-  const model = { kind: 'course-v10' as const, project: createBlankCourseProjectV10('Image results'), resources: { assets: {}, components: {} } }
-  const snapshot = await documents.internalAPI.create(model, 'images.h5lesson')
+  const documents = host(path.join(root, 'documents'))
+  const snapshot = await documents.createGlx(createGlxModel({ title: 'Image results' }))
+  const page = modelToProjectData(snapshot.model).deck.pages[0]!
   const conversations = new ConversationStore({ directory: path.join(root, 'conversations') })
   await conversations.registerWorkspace({ workspaceId: 'workspace', rootPath: root, managed: false, authorization: 'user-selected' })
   const conversation = await conversations.createConversation({ workspaceId: 'workspace', conversationId: 'conversation' })
@@ -46,7 +56,7 @@ async function fixture() {
   const owner = { workspaceId: 'workspace', conversationId: 'conversation', runId: 'external-run', jobId: 'original' }
   const request = (jobId: string): ImageGenerationRequest => ({ jobId, runId: owner.runId, documentId: snapshot.documentId, operation: 'generate', prompt: 'fixture', selection })
   const generated = await images.run(request('original'))
-  return { root, options, service, conversations, documents, snapshot, model, images, events, original, edited, requests, references, owner, request, resourceId: generated.resources[0]!.resourceId,
+  return { root, options, service, conversations, documents, snapshot, page, images, events, original, edited, requests, references, owner, request, resourceId: generated.resources[0]!.resourceId,
     waitForLate: () => new Promise<void>(resolve => { entered = resolve }), release: () => release!() }
 }
 
@@ -139,25 +149,30 @@ it('S14 results enforce conversation/job/resource ownership and retain real stop
   expect(h.requests).toHaveLength(2)
 })
 
-it('S14 explicit apply uses a fresh grant with one atomic History and idempotent receipt; edit keeps original and freezes current model', async () => {
+it('S14 applies and replaces a GLX image in single undoable steps, reuses receipts and keeps the original', async () => {
   const h = await fixture()
-  if (h.model.kind !== 'course-v10') throw new Error('fixture')
-  const surface = componentSurfaces(h.model.project)[0]
   const frame = { x: 812, y: 356, width: 360, height: 270 }
   const input = { type: 'apply' as const, ...h.owner, actionId: crypto.randomUUID(), resourceId: h.resourceId,
     frame,
-    target: { documentId: h.snapshot.documentId, epoch: h.snapshot.epoch, revision: h.snapshot.revision, label: surface.title, address: { kind: 'course-surface' as const, surfaceId: surface.id } } }
+    target: { documentId: h.snapshot.documentId, epoch: h.snapshot.epoch, revision: h.snapshot.revision, label: h.page.title, address: { kind: 'glx-page' as const, pageId: h.page.id } } }
   await expect(h.service.operate({ ...input, frame: { ...frame, width: 0 } })).rejects.toThrow()
   expect(h.documents.registry.get(h.snapshot.documentId).read().revision).toBe(h.snapshot.revision)
   const result = await h.service.operate(input)
   expect(result).toMatchObject({ status: 'applied' })
   expect(await h.service.operate(input)).toEqual(result)
+  // The Session may commit just before the card's local receipt is saved.
+  const filename = path.join(h.options.directory, input.actionId + '.json')
+  const ticket = JSON.parse(await fs.readFile(filename, 'utf8'))
+  delete ticket.result
+  await fs.writeFile(filename, JSON.stringify(ticket))
+  const restarted = new ImageResultsDesktopService(h.options); services.push(restarted)
+  expect(await restarted.operate(input)).toEqual(result)
   let current = h.documents.registry.get(h.snapshot.documentId).read()
   expect(current.undoDepth).toBe(1)
   expect(Object.values(current.model.resources.assets).some(bytes => Buffer.from(bytes).equals(h.original))).toBe(true)
   await expect(h.service.operate({ ...input, actionId: crypto.randomUUID() })).rejects.toThrow('目标文档已改变')
   await h.documents.internalAPI.dispatch({ documentId: current.documentId, epoch: current.epoch, baseRevision: current.revision, operationId: crypto.randomUUID(), actor: 'human', mutation: { type: 'undo' } })
-  current = h.documents.registry.get(h.snapshot.documentId).read(); expect(current.model.resources).toEqual(h.model.resources)
+  current = h.documents.registry.get(h.snapshot.documentId).read(); expect(current.model).toEqual(h.snapshot.model)
   const editing = { type: 'edit' as const, ...h.owner, actionId: crypto.randomUUID(), resourceId: h.resourceId, prompt: '明确继续修改颜色' }
   const child = await h.service.operate(editing) as ImageResultView
   expect(child.job).toMatchObject({ operation: 'edit', status: 'ready', provenance: { requestedImageModel: 'current-edit-model' } })
@@ -168,31 +183,35 @@ it('S14 explicit apply uses a fresh grant with one atomic History and idempotent
   expect(h.documents.registry.get(h.snapshot.documentId).read().revision).toBe(current.revision)
   await h.documents.internalAPI.dispatch({ documentId: current.documentId, epoch: current.epoch, baseRevision: current.revision, operationId: crypto.randomUUID(), actor: 'human', mutation: { type: 'redo' } })
   const beforeReplace = h.documents.registry.get(h.snapshot.documentId).read()
-  if (beforeReplace.model.kind !== 'course-v10') throw new Error('fixture')
-  const oldIds = new Set(Object.keys(h.model.project.instances))
-  const inserted = Object.values(beforeReplace.model.project.instances).find(item => !oldIds.has(item.id))!
-  expect(inserted.frame).toEqual({ width: frame.width, height: frame.height, transform: [1, 0, 0, 1, frame.x, frame.y] })
+  const blocks = modelToProjectData(beforeReplace.model).canvas.blocks
+  expect(blocks).toHaveLength(1)
+  const inserted = blocks[0]!
+  expect(inserted).toMatchObject({ pageId: h.page.id, frame: { w: frame.width, h: frame.height, x: frame.x, y: frame.y } })
+  expect(Buffer.from(beforeReplace.model.resources.assets[inserted.path]!)).toEqual(h.original)
   const replace = { type: 'apply' as const, ...h.owner, jobId: child.job.jobId, runId: child.runId, actionId: crypto.randomUUID(), resourceId: child.job.resources[0]!.resourceId,
-    target: { documentId: current.documentId, epoch: current.epoch, revision: beforeReplace.revision, label: '刚插入的图片', address: { kind: 'course-instance' as const, surfaceId: surface.id, instanceId: inserted.id } } }
+    target: { documentId: current.documentId, epoch: current.epoch, revision: beforeReplace.revision, label: '刚插入的图片', address: { kind: 'glx-block' as const, pageId: h.page.id, blockId: inserted.id } } }
+  await expect(h.service.operate({ ...replace, actionId: crypto.randomUUID(), frame })).rejects.toThrow()
+  expect(h.documents.registry.get(current.documentId).read().revision).toBe(beforeReplace.revision)
   expect(await h.service.operate(replace)).toMatchObject({ status: 'applied' })
   const replaced = h.documents.registry.get(current.documentId).read()
   expect(replaced.undoDepth).toBe(beforeReplace.undoDepth + 1)
-  expect(Object.values(replaced.model.resources.assets).some(bytes => Buffer.from(bytes).equals(h.edited))).toBe(true)
-  const archive = path.join(h.root, 'saved.h5lesson'); await h.documents.saveToPath(current.documentId, archive)
-  const reopened = new DocumentHostService(path.join(h.root, 'reopened'))
+  const updated = modelToProjectData(replaced.model).canvas.blocks
+  expect(updated).toMatchObject([{ id: inserted.id, pageId: h.page.id, frame: inserted.frame }])
+  expect(Buffer.from(replaced.model.resources.assets[updated[0]!.path]!)).toEqual(h.edited)
+  expect(Buffer.from(replaced.model.resources.assets[inserted.path]!)).toEqual(h.original)
+  const archive = path.join(h.root, 'saved.glx'); await h.documents.saveToPath(current.documentId, archive)
+  const reopened = host(path.join(h.root, 'reopened'))
   expect((await reopened.open(archive)).model).toEqual(replaced.model)
   await h.documents.internalAPI.dispatch({ documentId: current.documentId, epoch: current.epoch, baseRevision: replaced.revision, operationId: crypto.randomUUID(), actor: 'human', mutation: { type: 'undo' } })
-  expect(h.documents.registry.get(current.documentId).read().model.resources).toEqual(beforeReplace.model.resources)
+  expect(h.documents.registry.get(current.documentId).read().model).toEqual(beforeReplace.model)
 })
 
 it('S14 releases deleted-conversation image cache after durable deletion while shared results and document History survive', async () => {
   const h = await fixture()
-  if (h.model.kind !== 'course-v10') throw new Error('fixture')
-  const surface = componentSurfaces(h.model.project)[0]
   expect(await h.service.operate({ type: 'apply', ...h.owner, actionId: crypto.randomUUID(), resourceId: h.resourceId,
     frame: { x: 720, y: 330, width: 320, height: 240 },
     target: { documentId: h.snapshot.documentId, epoch: h.snapshot.epoch, revision: h.snapshot.revision,
-      label: surface.title, address: { kind: 'course-surface', surfaceId: surface.id } } })).toMatchObject({ status: 'applied' })
+      label: h.page.title, address: { kind: 'glx-page', pageId: h.page.id } } })).toMatchObject({ status: 'applied' })
   let current = h.documents.registry.get(h.snapshot.documentId).read()
   await h.documents.internalAPI.dispatch({ documentId: current.documentId, epoch: current.epoch, baseRevision: current.revision,
     operationId: crypto.randomUUID(), actor: 'human', mutation: { type: 'undo' } })
@@ -224,8 +243,8 @@ it('S14 releases deleted-conversation image cache after durable deletion while s
     operationId: crypto.randomUUID(), actor: 'human', mutation: { type: 'redo' } })
   current = h.documents.registry.get(h.snapshot.documentId).read()
   expect(Object.values(current.model.resources.assets).some(bytes => Buffer.from(bytes).equals(h.original))).toBe(true)
-  const archive = path.join(h.root, 'retained.h5lesson'); await h.documents.saveToPath(current.documentId, archive)
-  const reopened = new DocumentHostService(path.join(h.root, 'retained-reopen'))
+  const archive = path.join(h.root, 'retained.glx'); await h.documents.saveToPath(current.documentId, archive)
+  const reopened = host(path.join(h.root, 'retained-reopen'))
   expect((await reopened.open(archive)).model).toEqual(current.model)
 
   const remaining = await h.conversations.readConversation({ workspaceId: 'workspace', conversationId: 'other' })
@@ -234,6 +253,6 @@ it('S14 releases deleted-conversation image cache after durable deletion while s
   restarted.requestCollect(); await restarted.flush()
   await expect(h.images.read('other-job')).rejects.toThrow('图片任务不存在')
   await expect(h.images.readResource(h.resourceId)).rejects.toThrow()
-  const reopenedAfterGc = new DocumentHostService(path.join(h.root, 'retained-after-gc'))
+  const reopenedAfterGc = host(path.join(h.root, 'retained-after-gc'))
   expect((await reopenedAfterGc.open(archive)).model).toEqual(current.model)
 })

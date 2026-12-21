@@ -170,35 +170,48 @@ it('uses the same Engine for a complete tool loop, source reading, revision, sea
 
 it('delivers tool-assisted text through the host without asking the child to write a report file', async () => {
   const finalText = '完整分析：' + '依照冻结来源核算并保留推断边界。'.repeat(620) + '\n最终结论：source = 7。'
-  let childTurns = 0, job = ''
+  let childTurns = 0, job = '', parentRunId = ''
   const provider: ModelProvider = { async *stream(request) {
     if (childRequest(request)) {
       expect(body(request)).toContain('"delivery":"text"')
       expect(body(request)).not.toContain('"outputs":')
       expect(body(request)).toContain('无需填写报告文件名或调用写文件')
+      if (childTurns) expect(body(request)).toContain('source = 7')
       yield childTurns++ === 0
         ? completed(request, [{ name: 'file.read', input: { path: 'input.txt' } }], '正在核对来源，不是最终交付')
         : completed(request, [], finalText)
       return
     }
     const receipts = data(request)
-    const submitted = receipts.find(value => typeof value.job === 'string' && !value.kind)
-    if (!submitted) yield completed(request, [{ name: 'delegate.agent', input: {
-      goal: '读取来源后只返回完整分析，不创建文件', sources: ['input.txt'], delivery: 'text',
-    } }])
-    else if (!receipts.some(value => value.kind === 'delegation' && value.status === 'ready')) {
-      job = String(submitted.job)
-      yield completed(request, [{ name: 'job.wait', input: { job, milliseconds: 30_000 } }])
+    expect(request.tools?.some(tool => tool.name.startsWith('delegate.'))).toBe(false)
+    const last = request.messages.findLast(message => message.role === 'tool')
+    if (last && JSON.parse(String(last.content)).kind === 'error') throw new Error(String(last.content))
+    const ready = receipts.find(value => value.kind === 'delegation' && value.status === 'ready')
+    if (!job) {
+      const submitted = await h.host.tools.execute(parentRunId, 'consult', { name: 'delegate.agent', input: {
+        goal: '读取来源后只返回完整分析，不创建文件', sources: ['input.txt'], delivery: 'text',
+      } })
+      if (submitted.kind !== 'read') throw new Error(JSON.stringify(submitted))
+      job = (submitted.data as { job: string }).job
+      yield completed(request, [{ name: 'file.list', input: { source: 'jobs' } }])
+    } else if (!ready) {
+      expect(receipts[0].entries).toContainEqual(expect.objectContaining({ job, historical: false }))
+      yield completed(request, [{ name: 'file.read', input: { source: 'jobs', job, waitMs: 30_000 } }])
     } else if (!receipts.some(value => value.status === 'read' && value.verifiedBytes === true)) {
-      expect(JSON.stringify(receipts.find(value => value.kind === 'delegation' && value.status === 'ready'))).not.toContain('完整分析：')
-      yield completed(request, [{ name: 'delegate.read', input: { job, name: 'report.md' } }])
+      expect(JSON.stringify(ready)).not.toContain('完整分析：')
+      const [report] = (ready.snapshot as { artifacts: Array<{ source: string; digest: string }> }).artifacts
+      expect(report.source).toBe(`${job}@report.md`)
+      yield completed(request, [{ name: 'file.read', input: { source: 'artifact', sourceId: report.source, version: report.digest } }])
     } else {
       expect(receipts.find(value => value.status === 'read')).toMatchObject({ candidateComplete: true,
         name: 'report.md', verifiedBytes: true, source: expect.stringContaining('report.md') })
       yield completed(request, [], '已回读并消费子任务文字意见')
     }
   } }
-  const h = await fixture(provider), opened = await h.start('读取来源并消费一个需要工具的文字咨询')
+  const h = await fixture(provider)
+  const opened = await h.engine.start({ conversationId: 'parent-conversation', taskId: 'parent-task',
+    instruction: '读取来源并消费一个需要工具的文字咨询', selection, permission: 'workspace',
+    workspaceRoot: h.workspaceRoot, documents: [] }, undefined, async record => { parentRunId = record.runId })
   const parent = await h.engine.wait(opened.runId)
   expect(parent.status, JSON.stringify(parent.failure)).toBe('completed')
   const ready = await h.delegation.status(parent.runId, job)
@@ -211,7 +224,7 @@ it('delivers tool-assisted text through the host without asking the child to wri
   expect(child.status).toBe('completed')
   expect(child.tools.map(tool => tool.call.name)).toEqual(['file.read'])
   await expect(fs.access(path.join(child.input.workspaceRoot!, 'report.md'))).rejects.toMatchObject({ code: 'ENOENT' })
-  expect(parent.tools.some(tool => ['file.write', 'file.patch', 'project.apply'].includes(tool.call.name))).toBe(false)
+  expect(parent.tools.some(tool => ['file.write', 'file.patch', 'project.edit', 'project.apply'].includes(tool.call.name))).toBe(false)
 }, 30_000)
 
 it('resumes the child history in a new candidate directory, keeps intermediate files, and does not inherit old writer or cancel authority', async () => {
@@ -455,7 +468,7 @@ it('reprepares a failed-before-start child from a new authorized parent continua
   await h.engine.stop(parent.runId)
   await fs.writeFile(path.join(h.workspaceRoot, 'missing.txt'), 'new authorized material')
   const current = await h.engine.resume(parent.runId, { ...parent.input, instruction: '材料已恢复，继续原任务' })
-  const result = await h.host.tools.execute(current.runId, 'reprepare-source', { name: 'delegate.resume',
+  const result = await h.host.tools.execute(current.runId, 'reprepare-source', { name: 'delegate.agent',
     input: { job, goal: 'Prepare current material and finish', sources: ['missing.txt'], outputs: ['candidate.md'] } })
   expect(result, JSON.stringify(result)).toMatchObject({ kind: 'read' })
   if (result.kind !== 'read') throw new Error(JSON.stringify(result))
@@ -463,8 +476,11 @@ it('reprepares a failed-before-start child from a new authorized parent continua
   expect(retried, retried.reason).toMatchObject({ status: 'ready', candidateComplete: true })
   expect(retried.resumedFrom).toBeUndefined()
   expect((await h.engine.read(retried.childRunId!))?.input.documents).toEqual([])
-  expect(await h.host.tools.execute(current.runId, 'no-old-cancel', { name: 'job.cancel', input: { kind: 'delegation', job } }))
-    .toMatchObject({ kind: 'error' })
+  expect(Buffer.from((await h.delegation.readArtifact(current.runId, retried.jobId, 'candidate.md')).bytes).toString()).toBe('recovered candidate')
+  const cancel = vi.spyOn(h.jobs, 'cancel')
+  expect(await h.host.tools.cancelWorkflowJob(current.runId, 'no-old-cancel', job))
+    .toMatchObject({ kind: 'error', message: '原作业不是可读取的已完成成果' })
+  expect(cancel).not.toHaveBeenCalled()
   expect(await h.delegation.status(parent.runId, job)).toMatchObject({ status: 'failed', executionStarted: false })
   await h.engine.stop(current.runId)
 }, 20_000)
@@ -539,8 +555,19 @@ it('retains a completed run assembly and reads it through an explicit same-task 
   const firstGate = deferred()
   let oldSource = '', continuationTurns = 0, continuing = false
   const provider: ModelProvider = { async *stream(request) {
-    if (!continuing) { await firstGate.promise; yield completed(request); return }
-    yield continuationTurns++ === 0 ? completed(request, [{ name: 'file.read', input: { path: oldSource } }]) : completed(request)
+    if (!continuing) {
+      await firstGate.promise
+      expect(body(request)).not.toContain('readOnlyPrevious')
+      yield completed(request)
+      return
+    }
+    const hint = request.messages.filter(message => String(message.content).includes('readOnlyPrevious'))
+    expect(hint).toHaveLength(1)
+    const content = String(hint[0].content)
+    const assembly = JSON.parse(content.slice(content.indexOf('\n') + 1)).currentWork.assembly
+    expect(assembly).toEqual({ readOnlyPrevious: [path.dirname(oldSource)] })
+    const source = path.join(assembly.readOnlyPrevious[0], 'recovery.md')
+    yield continuationTurns++ === 0 ? completed(request, [{ name: 'file.read', input: { path: source } }]) : completed(request)
   } }
   const h = await fixture(provider), original = await h.start('第一轮保留装配输入')
   expect(original.assemblyRoot).toBeTruthy()

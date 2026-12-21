@@ -2,11 +2,11 @@
 import { expect, it } from 'vitest'
 import { programDataContext, programValueLocations } from '../../src/shared/html/programDataContext'
 import { writeProgramCell, writeProgramValue } from '../../src/shared/html/programDataRows'
-import type { ToolTarget } from '../../src/shared/workbench/tools'
+import type { HtmlAuthorField } from '../../src/shared/html/preview/contracts'
 
-function textTarget(baseline: string, scope: Record<string, string> = {}): Extract<ToolTarget, { kind: 'course-instance' }> {
-  return { kind: 'course-instance', surfaceId: 's', instanceId: 's', authorField: {
-    initialValue: baseline, kind: 'text', scope,
+function textTarget(baseline: string, scope: Record<string, string> = {}): { kind: 'text'; authorField: HtmlAuthorField } {
+  return { kind: 'text', authorField: {
+    kind: 'text', scope,
     binding: { kind: 'dom', baseline, path: [{ tag: 'strong', index: 0 }] } } }
 }
 

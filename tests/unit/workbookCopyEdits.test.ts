@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs'
 import { expect, it } from 'vitest'
-import { confirmWorkbookReadings, workbookCopyEdits, workbookReadingCandidates } from '../../src/core/course/workbookRowIdentity'
+import { confirmWorkbookReadings, workbookCopyEdits, workbookReadingCandidates } from '../../src/core/office/linkage/workbookRowIdentity'
 import { projectEmbeddedWorkbook } from '../../src/main/workbench/office/embeddedWorkbookProjection'
 import type { Worksheet } from '../../src/shared/workbench/xlsxProductivity'
 

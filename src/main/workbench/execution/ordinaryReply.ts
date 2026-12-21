@@ -6,17 +6,14 @@ import type { ExecutionRunRecord, ExecutionStart, ExecutionToolRecord } from '..
 import { recordedPermissionMode } from '../../../shared/workbench/executionPermission'
 import { serviceToolOutcome } from '../../../core/tools/modelToolResult'
 import { authorPageRange, htmlAuthorRead, rawPageRange } from '../../../core/tools/htmlAuthorRead'
-import { containsTarget, htmlProgramTextOrigin, readHtmlAuthorField, readTarget, replaceCourseAuthorField } from '../../../core/tools/ToolTargets'
+import { htmlProgramTextOrigin, readHtmlAuthorField, readTarget } from '../../../core/tools/ToolTargets'
 import type { ToolTarget } from '../../../shared/workbench/tools'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import { pageSources, referencedSources, type PageSource } from '../../../shared/html/pageSources'
-import { createHtmlSourceLocator } from '../../../shared/html/htmlSourceLocator'
-import { programTextOrigin } from '../../../core/course/programTextSource'
-import { writesTextOverride } from '../../../core/components/authoring/componentAuthorEdits'
-import { webAuthorChanges } from '../../../core/course/webAuthorContent'
-import { projectEntryDirectory } from '../../../core/projectFiles/componentPlatform'
-import { programAuthorFiles } from './programSelectionContext'
+import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
+import { programSelectionContext } from './programSelectionContext'
+import { glxPageSelections } from '../../../shared/workbench/executionDesktop'
 import type { DocumentRegistry } from '../../../core/documents/DocumentRegistry'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
 
@@ -34,65 +31,34 @@ function pageName({ binding }: DocumentSnapshot) {
   return binding.kind === 'file' ? path.basename(binding.path) : binding.suggestedName
 }
 
-/** The canvas can submit a program, its page or fields within it. A data
- * range or an explicit state keeps its own editing context. */
-export function programSelection(selection: readonly ToolTarget[] = []) {
-  return selection.every(target => target.kind === 'course-surface' && !target.stateId
-    || target.kind === 'course-instance' && !target.stateId && (target.authorField
-      || !target.fieldScope && !target.dataPath && target.from === undefined && target.to === undefined))
-}
-
-const displayTextEffect = '替换此处仅覆盖画面文字，不改程序数据。'
-
-/** The selected program is a page with its own source tree. The private
- * project paths stay with the host and never need to appear in the answer. */
-function programPage(snapshot: DocumentSnapshot, selection: readonly ToolTarget[] = []) {
-  if (snapshot.model.kind !== 'course-v10' || !programSelection(selection)) return
-  const entry = projectEntryDirectory(snapshot.model, selection)
-  if (!entry || entry.workbook || entry.original && !('directory' in entry.original)) return
-  const authored = programAuthorFiles(snapshot.model, entry, selection)
-  if (!authored) return
-  const { source, modules, instance } = authored
-  const name = entry.original ? authored.name : path.basename(authored.path)
-  const byName = new Map(modules.map(file => [file.name, file]))
-  const { files, complete } = referencedSources(source, name, key => byName.get(key)?.text)
-  if (!complete) return
-  const locator = createHtmlSourceLocator(source)
-  const picked = selection.flatMap(target => {
-    if (target.kind !== 'course-instance' || !target.authorField) return []
-    const field = target.authorField
-    const { binding, scope, authorKey } = field
-    const overrides = (authorKey && instance.authoring?.records?.[authorKey]?.overrides) || {}
-    const hit = authorKey && binding && !scope?.['document:path'] && !scope?.['html:frame']
-      ? locator.locateAuthorRecord({ kind: field.kind, binding, scope, overrides }, authorKey) : undefined
-    const resolved = field.kind === 'text' && !field.sourceRegion ? programTextOrigin(instance, field) : undefined
-    const origin = resolved && (resolved.file.path ? byName.get(resolved.file.path)?.text : source) !== resolved.file.text ? null : resolved
-    const value = overrides.text ?? field.initialValue
-    let textEffect: string | undefined
-    if (field.kind === 'text' && !field.sourceRegion && !resolved && typeof value === 'string') {
-      // As in the canvas, plan the current value without committing it.
-      // A generated caption can also belong to an editable chart field.
-      try {
-        if (writesTextOverride(field, replaceCourseAuthorField(snapshot.model, target, value))) textEffect = displayTextEffect
-      } catch { /* No proven edit for this selection. */ }
-    }
-    return [{ target, material: {
-      value, textEffect, element: hit ? source.slice(hit.elementSpan.start, hit.elementSpan.end) : binding?.path.at(-1)?.tag,
-      ...(origin && { source: captionSource(origin, name) }),
-      range: hit?.valueSpan ? { from: hit.valueSpan.start, to: hit.valueSpan.end } : undefined,
-    } }]
+function programPage(snapshot: DocumentSnapshot, document: ExecutionStart['documents'][number]): SubmittedPage | undefined {
+  if (document.selection?.some(target => target.kind !== 'course-surface' && target.kind !== 'course-instance')) return
+  const data = modelToProjectData(snapshot.model)
+  const choices = glxPageSelections(document)
+  const contexts = (choices.length ? choices : [undefined]).map(selection => programSelectionContext(data, snapshot.revision, selection))
+  const files = new Map<string, PageSource>()
+  const read = (name: string) => {
+    const value = data.files[name]
+    return typeof value === 'string' ? value : undefined
+  }
+  const originals = contexts.flatMap(selected => {
+    const entry = selected.pages.find(page => page.id === selected.pageId)!
+    return [entry.path, ...selected.blocks.filter(block => selected.selection.includes(block.id)).map(block => block.path)]
   })
-  const edits = webAuthorChanges(instance)
-  const material = ['当前网页 ' + JSON.stringify(name),
-    ...(picked.length ? ['选区 ' + JSON.stringify(picked.map(item => item.material))] : []),
-    ...(edits ? ['手动修改 ' + JSON.stringify(edits)] : []), source,
-    ...files.map(file => JSON.stringify({ path: byName.get(file.path)!.path, reference: file.path }) + '\n' + file.text)].join('\n')
-  const selected = picked.length === 1 ? picked[0] : undefined
-  return { material, files, projectPaths: [authored.path, ...files.map(file => byName.get(file.path)!.path)], selected: selected?.target }
+  for (const name of originals) {
+    const text = read(name)
+    if (text === undefined || files.has(name)) continue
+    files.set(name, { path: name, text, script: /\.[cm]?js$/i.test(name) })
+    if (/\.html?$/i.test(name)) for (const file of referencedSources(text, name, read).files) files.set(file.path, file)
+  }
+  if (!files.size) return
+  const material = ['当前 GLX 原件 ' + JSON.stringify({ revision: snapshot.revision,
+    pages: contexts.map(selected => ({ pageId: selected.pageId, blockIds: selected.selection })) }),
+    ...[...files.values()].map(file => JSON.stringify({ source: 'project', path: file.path }) + '\n' + file.text)].join('\n')
+  return { snapshot, material, files: [...files.values()] }
 }
 
-type CaptionOrigin = NonNullable<ReturnType<typeof programTextOrigin>>
-
+type CaptionOrigin = NonNullable<ReturnType<typeof htmlProgramTextOrigin>>
 function captionSource(origin: CaptionOrigin, entry: string) {
   return { file: origin.file.path || entry, field: origin.key, range: origin.range }
 }
@@ -106,7 +72,6 @@ type SubmittedPage = {
   pageFacts?: (previous?: PageSource[]) => string
   versions?: Map<string, string>
   files: PageSource[]
-  projectPaths?: string[]
 }
 
 export function pageHandEdits({ authoring }: ReturnType<typeof htmlAuthorRead>) {
@@ -169,12 +134,11 @@ export function htmlSelectionFacts(snapshot: DocumentSnapshot, view: ReturnType<
       return { ...position, value: inline(source.slice(position.from, position.to)) }
     }
     if (item.kind !== 'html-author-field') return { value: readTarget(snapshot.model, item) }
-    // Use the same effective record and lookup as text.replace. An absent
-    // writer permits a display override, an ambiguous writer does not.
+    // Keep this description consistent with prepareHtmlAuthorFieldEdit.
     const { value, record } = readHtmlAuthorField(snapshot.model, item)
-    const caption = htmlProgramTextOrigin(source, files, { ...item, record })
-    const textEffect = item.field === 'text' && !item.source && !caption
-      ? caption === null ? '无法唯一定位这处动态文字的程序数据。' : displayTextEffect
+    const caption = htmlProgramTextOrigin(source, files, { ...item, record }, 'describe')
+    const textEffect = item.field === 'text' && !item.source && !caption?.range
+      ? caption === undefined ? '未确认对应的程序数据。改动前请核对原文。' : '无法唯一定位这处动态文字的程序数据。'
       : undefined
     const position = item.source && record.overrides[item.field] === undefined ? location(item.source)
       : caption && !caption.file.path && caption.range ? location(rawPageRange(view, caption.range), caption.range) : undefined
@@ -218,12 +182,9 @@ export async function ordinaryPage(input: ExecutionStart, snapshot: DocumentSnap
     || input.inputContext.attachments.some(item => item.delivery === 'source' || item.representationId === 'original-file'
       || item.role === 'target' || item.region)
     || input.inputContext.context.some(item => item.provenance.kind !== 'history')) return
-  if (snapshot.model.kind === 'course-v10') {
-    if (input.contentOutput) return
-    const program = programPage(snapshot, page.selection)
-    if (input.permission !== 'read-only' && !page.writable.some(item => item.kind === 'document'
-      || program?.selected?.authorField?.kind === 'text' && containsTarget(item, program.selected, snapshot.model))) return
-    return program && { snapshot, material: program.material, files: program.files, projectPaths: program.projectPaths }
+  if (snapshot.model.resources.glx) {
+    if (input.contentOutput || input.permission !== 'read-only' && !page.writable.some(item => item.kind === 'document')) return
+    return programPage(snapshot, page)
   }
   if (!isHtmlDocument(snapshot) || snapshot.model.kind !== 'text'
     || page.selection?.some(item => item.kind !== 'html-author-field' && item.kind !== 'markdown-range')) return

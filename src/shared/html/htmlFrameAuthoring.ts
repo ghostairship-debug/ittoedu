@@ -1,8 +1,8 @@
-import { createDomAuthoring, domAuthoringFactorySource } from '../../components/web/authoringDom'
-import { installHtmlBlobCapture, type HtmlBlobCaptureEntry } from '../../components/web/htmlBlobCapture'
-import { installAuthoringInputArbitration, authoringCaretOffset } from '../../components/web/ownedDocumentAuthoring'
-import { createAuthoringFrameGeometry } from '../../components/web/authoringFrame'
-import type { ComponentAuthorRecord, ComponentAuthorScope } from '../contracts/component-platform/runtime'
+import { createDomAuthoring, domAuthoringFactorySource } from './preview/authoringDom'
+import { installHtmlBlobCapture, type HtmlBlobCaptureEntry } from './preview/htmlBlobCapture'
+import { installAuthoringInputArbitration, authoringCaretOffset } from './preview/ownedDocumentAuthoring'
+import { createAuthoringFrameGeometry } from './preview/authoringFrame'
+import type { ComponentAuthorRecord, ComponentAuthorScope } from './preview/contracts'
 import type { HtmlPreviewRequest } from '../workbench/htmlPreview'
 import { decodeHtmlEntities, indexHtmlElements, scanHtmlSource } from './htmlSourceScanner'
 import { mapSrcsetUrls } from './responsiveImage'
@@ -179,6 +179,10 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     }
   }
   const framePath = (frame: HTMLIFrameElement) => {
+    if (frame.hasAttribute('srcdoc') && !frame.hasAttribute('data-cw-frame-source')) {
+      const identity = frameGeometry.frameIdentity(frame)
+      if (identity) return identity
+    }
     const parts: string[] = []
     for (let node: Element | null = frame; node;) {
       const parent: Element | null = node.parentElement
@@ -380,8 +384,18 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
     }
     return result + srcset.slice(copied)
   }
+  // This bridge also runs inside newly created Blobs without the host scanner.
+  // A script before the author's <head> opens an implicit head and drops the
+  // real tag's attributes. Consume only leading markup, including quoted '>'.
+  const bootstrapOffset = (html: string) => {
+    const leading = /\s+|<!--[\s\S]*?-->|<(?:!doctype|html|head)(?=[\s/>])(?:[^"'>]|"[^"]*"|'[^']*')*>/iy
+    let at = 0
+    while (leading.test(html)) at = leading.lastIndex
+    return at
+  }
   const decorate = (html: string, sourceBase = doc.baseURI, resources?: Record<string, string>) => {
-    if (/^(?:\s|<!doctype[^>]*>|<html\b[^>]*>|<head\b[^>]*>)*<script\b[^>]*\bid=["']cw-html-frame-bootstrap["']/i.test(html.slice(0, 1024))) return html
+    let at = bootstrapOffset(html)
+    if (/^<script\b[^>]*\bid=["']cw-html-frame-bootstrap["']/i.test(html.slice(at, at + 1024))) return html
     let authoredBase = false
     if (/<base\b/i.test(html) || resources && Object.keys(resources).length) {
       const parsed = new win.DOMParser().parseFromString(html, 'text/html'), baseElement = parsed.querySelector('base[href]')
@@ -410,12 +424,12 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
       }
       const doctype = /^\s*<!doctype[^>]*>/i.exec(html)?.[0] ?? ''
       html = doctype + parsed.documentElement.outerHTML
+      at = bootstrapOffset(html)
     }
     const safeScript = sourceScript().replace(/<\/script/gi, '<\\/script')
     const escapedBase = sourceBase.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
     const prefix = `<script id="cw-html-frame-bootstrap">${safeScript}</script>${authoredBase ? '' : `<base href="${escapedBase}">`}`
-    const doctype = /^\s*<!doctype[^>]*>/i.exec(html)
-    return doctype ? html.slice(0, doctype[0].length) + prefix + html.slice(doctype[0].length) : prefix + html
+    return html.slice(0, at) + prefix + html.slice(at)
   }
   const blobCapture = captureFactory(win, decorate), blobs = blobCapture?.entries ?? new Map<string, HtmlBlobCaptureEntry>()
   const nativeCreate = blobCapture?.nativeCreate ?? win.URL.createObjectURL?.bind(win.URL), nativeRevoke = blobCapture?.nativeRevoke ?? win.URL.revokeObjectURL?.bind(win.URL)
@@ -518,9 +532,14 @@ export function installHtmlFrameAuthoring(factory: typeof createDomAuthoring, ta
           for (const state of children.values()) state.aliasesSent = false
         }
         observe = Boolean(value.observe)
-        if (editMode !== Boolean(value.editMode)) { confirmed.clear(); confirmationScan = undefined; selectingText = undefined; editingHandle = null; pointerTarget = undefined }
+        if (editMode !== Boolean(value.editMode)) {
+          confirmed.clear(); confirmationScan = undefined; selected = null
+          selectingText = undefined; editingHandle = null; pointerTarget = undefined
+        }
         editMode = Boolean(value.editMode); setVisible(Boolean(value.visible))
         if (!editMode) cursor('')
+        // A hidden or read-only child will not schedule another marker pass.
+        if (!editMode || !visible) draw()
         if (changed) configureAdapter(); else if (changedRecords) adapter?.refresh()
         if (visible) schedule()
         if (visible) syncChildren(); else childrenDirty = true
@@ -702,7 +721,9 @@ export function decorateHtmlFrameAuthoring(source: string, bootstrap = htmlFrame
       }
     }
   }
+  let frameIndex = -1
   for (const token of tokens) if (token.kind === 'start-tag' && token.name === 'iframe') {
+    frameIndex++
     const attribute = token.attributes?.find(attribute => attribute.name === 'srcdoc')
     const software = token.attributes?.find(attribute => attribute.name === 'data-cw-frame-source')
     if (!attribute?.valueSpan || software) {
@@ -742,11 +763,18 @@ export function decorateHtmlFrameAuthoring(source: string, bootstrap = htmlFrame
     }
     const original = attribute.decodedValue ?? decodeHtmlEntities(source.slice(attribute.valueSpan.start, attribute.valueSpan.end))
     const decorated = decorateHtmlFrameAuthoring(original, bootstrap, options)
-    if (decorated === original) continue
+    const id = token.attributes?.find(a => a.name === 'id')?.decodedValue
+    const name = token.attributes?.find(a => a.name === 'name')?.decodedValue
+    const key = id ? 'id:' + encodeURIComponent(id) : name ? 'name:' + encodeURIComponent(name) : 'srcdoc:' + frameIndex
+    const existing = token.attributes?.find(a => a.name === 'data-cw-frame-key')
+    if (existing && existing.decodedValue !== key) patches.push({ start: existing.span.start,
+      end: existing.valueSpan ? existing.valueSpan.end + (existing.quote ? 1 : 0) : existing.span.end, value: `data-cw-frame-key="${key}"` })
+    if (decorated === original && existing) continue
     const quote = attribute.quote || '"'
     const encoded = decorated.replace(/&/g, '&amp;').replace(quote === '"' ? /"/g : /'/g, quote === '"' ? '&quot;' : '&#39;')
-    patches.push(attribute.quote ? { ...attribute.valueSpan, value: encoded }
-      : { ...attribute.span, value: `${attribute.rawName}="${encoded}"` })
+    const stamp = existing ? '' : `data-cw-frame-key="${key}" `
+    patches.push({ start: attribute.span.start, end: attribute.valueSpan.end + (attribute.quote ? 1 : 0),
+      value: `${stamp}${attribute.rawName}=${quote}${encoded}${quote}` })
   }
   const head = tokens.find(token => token.kind === 'start-tag' && token.name === 'head')
   const html = tokens.find(token => token.kind === 'start-tag' && token.name === 'html')

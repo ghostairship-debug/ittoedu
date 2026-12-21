@@ -1,14 +1,16 @@
 // @vitest-environment node
 import { afterAll, beforeAll, expect, it } from 'vitest'
-import { chromium, type Browser, type Page } from '@playwright/test'
+import type { Browser, Page } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
+import { updateHtmlParagraphLayout } from '../../src/shared/html/htmlAuthoringRecords'
 import { build } from 'esbuild'
 import path from 'node:path'
 
 let browser: Browser, script: string
 beforeAll(async () => {
-  script = (await build({ entryPoints: [path.resolve('src/shared/flowBilateralLayout.ts')], bundle: true,
+  script = (await build({ entryPoints: [path.resolve('src/shared/html/paragraphImageLayout.ts')], bundle: true,
     format: 'iife', globalName: 'bilateral', write: false, platform: 'browser' })).outputFiles[0].text
-  browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined })
+  browser = await launchTestChromium()
 })
 afterAll(async () => { await browser?.close() })
 const styles = `<style>body{margin:0} .text-root{width:760px;position:relative;font:24px/1.4 Arial;min-height:1800px}
@@ -63,8 +65,9 @@ it('solves an embedded preview at its paper width before the initial 1px page fi
       </main></article>`)
     await page.addScriptTag({ content: script })
     await page.evaluate(() => {
-      const project = { instances: { text: { definitionId: 't' } }, definitions: { t: { implementation: { kind: 'builtin', key: 'guoling.text' } } } }
-      ;(window as any).bilateral.observeFlowRuntimeLayout(document.querySelector('#root'), () => project)
+      const root = document.querySelector<HTMLElement>('#root')!, api = (window as any).bilateral
+      api.observeFlowBilateralLayout(root, { textRoots: () => [...root.querySelectorAll('p')],
+        apply: (gaps: unknown[]) => api.applyFlowBilateralDomGaps(root, gaps) })
     })
     await page.waitForSelector('[data-flow-bilateral-gap]', { state: 'attached', timeout: 3000 })
     await page.evaluate(() => { document.querySelector('article')!.style.transform = 'none' })
@@ -145,3 +148,22 @@ it('observes an initially zero-height central object and replans after only its 
     expect(evidence.first.mutations).toBe(0); expect(evidence.first.notices).toContain('object'); expect(evidence.errors).toEqual([])
   } finally { release(); await page.evaluate(() => (window as any).probe?.observer.destroy()).catch(() => {}); await page.close() }
 }, 20000)
+
+it('wraps a saved native image on both sides after cold open without saved edit data', async () => {
+  const page = await browser.newPage()
+  try {
+    const text = '正文应该从图片两侧绕过。'.repeat(36)
+    const saved = updateHtmlParagraphLayout(styles + '<main id="root" class="text-root"><p><img id="object" alt="" ' +
+      'style="display:block;max-width:32%;height:165px;margin:auto;--flow-bilateral:1">' + text + '</p></main>')
+    expect(saved).not.toContain('cw-html-authoring-')
+    expect(updateHtmlParagraphLayout(saved)).toBe(saved)
+    await page.setContent(saved)
+    await page.waitForSelector('[data-flow-bilateral-gap]', { state: 'attached', timeout: 3000 })
+    const result = await metrics(page)
+    expect(result.text).toEqual([text]); expect(result.overlap).toBe(0)
+    expect(result.left).toBeGreaterThan(0); expect(result.right).toBeGreaterThan(0)
+    await page.locator('#root').evaluate(root => { root.style.width = '320px' })
+    await page.waitForSelector('[data-flow-bilateral-gap]', { state: 'detached', timeout: 3000 })
+    expect(await page.locator('p').textContent()).toBe(text)
+  } finally { await page.close() }
+})

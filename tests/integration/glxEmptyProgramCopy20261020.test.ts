@@ -1,61 +1,72 @@
 // @vitest-environment node
-import { beforeAll as prepareProgramSourceForTests } from 'vitest'
-import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
-prepareProgramSourceForTests(async () => { await loadBuiltinComponentSource('guoling.html-program') })
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it } from 'vitest'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { buildToc } from '../../src/core/v2/guolingProject'
+import { modelToProjectData, projectDataToGlxModel } from '../../src/core/v2/glxDocumentModel'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { createBlankCourseProjectV10, createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
-import { TEXT_DEFINITION, textDataEdit } from '../../src/components/text/adapters'
-import { createTextComponentData } from '../../src/components/text/data'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 
-it('duplicates into an empty program native plane using its own scoped grant and keeps ordinary leaves invalid', async () => {
+it('copies an editable original to an empty HTML page only with a writable GLX grant and rejects a block as the destination', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'glx-empty-program-copy-'))
   const host = new DocumentHostService(path.join(directory, 'state'))
+  const body = '<p>保留可编辑正文</p>'
+  const empty = '<!doctype html><main></main>'
+  const model = createGlxModel({ title: 'Copy source', entry: 'source.html', files: {
+    'source.html': Buffer.from('<h1>来源</h1>'), 'empty.html': Buffer.from(empty), 'original.html': Buffer.from(body),
+  } })
+  const project = modelToProjectData(model)
+  project.deck.pages.push({ id: 'destination', path: 'empty.html', title: '空白页', width: 1280, height: 720 })
+  project.deck.toc = buildToc(project.deck.pages)
+  const original = { id: 'original', path: 'original.html', shared: true, pageId: 'start',
+    frame: { x: 40, y: 50, w: 260, h: 90, z: 1 } }
+  project.canvas.blocks.push(original)
+  const copy = (pageId: string, operationId: string, expectedRevision: number) => ({
+    name: 'project.edit', input: { operationId, expectedRevision, operations: [
+      { op: 'block.place', block: { ...original, id: 'reference', pageId } },
+      { op: 'block.duplicate', blockId: 'reference', newBlockId: 'copy', copyPath: 'copy.html' },
+      { op: 'block.remove', blockId: 'reference' },
+    ] },
+  })
   try {
-    let id = 0
-    const project = createBlankCourseProjectV10('Copy source', () => `source-${++id}`), sourceRootId = project.rootIds[0]!
-    const program = createBlankProgramProject('Empty destination', () => `program-${++id}`), programId = program.rootIds[0]!
-    Object.assign(project.definitions, program.definitions, { [TEXT_DEFINITION.id]: TEXT_DEFINITION })
-    Object.assign(project.instances, program.instances)
-    project.rootIds.push(programId)
-    const text = textDataEdit('original', createTextComponentData('保留可编辑正文')).value
-    project.instances.original = { id: 'original', definitionId: TEXT_DEFINITION.id, data: text,
-      frame: { width: 260, height: 90, transform: [1, 0, 0, 1, 40, 50] } }
-    project.instances[sourceRootId].childIds = ['original']
-    project.instances.leaf = { id: 'leaf', definitionId: TEXT_DEFINITION.id, data: text }
-    project.rootIds.push('leaf')
-    expect(project.instances[programId].childIds).toBeUndefined()
-    const initial = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'copy.glx')
-    await host.tools.beginRun({ runId: 'copy', actor: 'agent', documents: [{ documentId: initial.documentId, writable: [
-      { kind: 'course-instance', surfaceId: sourceRootId, instanceId: 'original' },
-      { kind: 'course-instance', surfaceId: programId, instanceId: programId },
-      { kind: 'course-instance', surfaceId: 'leaf', instanceId: 'leaf' },
-    ] }] })
-    const source = await host.tools.issueTarget('copy', initial.documentId, { kind: 'course-instance', surfaceId: sourceRootId, instanceId: 'original' })
-    const destination = await host.tools.issueTarget('copy', initial.documentId, { kind: 'course-instance', surfaceId: programId, instanceId: programId })
-    const result = await host.tools.execute('copy', 'duplicate', { name: 'object.structure', input: { target: source, action: 'duplicate', destination } })
-    expect(result, JSON.stringify(result)).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
-    const copied = await host.internalAPI.read(initial.documentId)
-    if (copied.model.kind !== 'course-v10') throw new Error('Expected work project')
-    const children = copied.model.project.instances[programId].childIds!
-    expect(children).toHaveLength(1)
-    expect(children[0]).not.toBe('original')
-    expect(copied.model.project.instances[children[0]!].data).toEqual(text)
-    expect(copied.model.project.instances[programId]).toEqual({ ...project.instances[programId], childIds: children })
-    expect(copied.model.project.instances.original).toEqual(project.instances.original)
-    expect(copied.model.project.instances[sourceRootId]).toEqual(project.instances[sourceRootId])
-    expect(copied.undoDepth).toBe(1)
-    const freshSource = await host.tools.issueTarget('copy', initial.documentId, { kind: 'course-instance', surfaceId: sourceRootId, instanceId: 'original' })
-    const invalid = await host.tools.issueTarget('copy', initial.documentId, { kind: 'course-instance', surfaceId: 'leaf', instanceId: 'leaf' })
-    expect(await host.tools.execute('copy', 'invalid-leaf', { name: 'object.structure', input: { target: freshSource, action: 'duplicate', destination: invalid } })).toMatchObject({ kind: 'error', code: 'invalid-target' })
-    expect(await host.internalAPI.read(initial.documentId)).toEqual(copied)
-    expect(await host.internalAPI.dispatch({ documentId: copied.documentId, epoch: copied.epoch, baseRevision: copied.revision,
-      actor: 'human', operationId: 'undo-copy', mutation: { type: 'undo' } })).toMatchObject({ status: 'applied' })
-    const undone = await host.internalAPI.read(initial.documentId)
-    if (undone.model.kind !== 'course-v10') throw new Error('Expected work project')
-    expect(undone.model.project.instances).toEqual(project.instances)
-  } finally { await host.tools.stop('copy').catch(() => undefined); await fs.rm(directory, { recursive: true, force: true }) }
+    const { documentId, epoch, revision } = await host.createGlx(projectDataToGlxModel(project, model))
+    const session = host.registry.get(documentId)
+    await host.tools.beginRun({ runId: 'reader', actor: 'agent', documents: [{ documentId, writable: [] }] })
+    try {
+      expect(await host.tools.execute('reader', 'copy', copy('destination', 'denied', revision))).toMatchObject({ kind: 'error' })
+      expect(session.read()).toMatchObject({ revision, undoDepth: 0 })
+    } finally { await host.tools.stop('reader') }
+    await host.tools.beginRun({ runId: 'writer', actor: 'agent', documents: [{ documentId, writable: [{ kind: 'document' }] }] })
+    try {
+      const invalid = await host.tools.execute('writer', 'leaf', copy(original.id, 'invalid-destination', revision))
+      expect(invalid).toMatchObject({ kind: 'error' })
+      expect(modelToProjectData(session.read().model)).toEqual(project)
+      const result = await host.tools.execute('writer', 'copy', copy('destination', 'duplicate', revision))
+      expect(result).toMatchObject({ kind: 'read', data: { status: 'applied', revision: revision + 1 } })
+      const copied = session.read()
+      expect(copied.undoDepth).toBe(1)
+      const next = modelToProjectData(copied.model)
+      expect(next.deck).toEqual(project.deck)
+      expect(next.files).toEqual({ ...project.files, 'copy.html': body })
+      expect(next.canvas.blocks).toEqual([original,
+        { ...original, pageId: 'destination', id: 'copy', path: 'copy.html', shared: false }])
+      const patch = await host.tools.execute('writer', 'edit-copy', { name: 'file.patch', input: {
+        source: 'project', project: documentId, path: 'copy.html', oldText: '保留可编辑正文', newText: '仅修改副本',
+      } })
+      expect(patch).toMatchObject({ kind: 'read', data: { status: 'applied' } })
+      expect(modelToProjectData(session.read().model).files).toMatchObject({
+        'copy.html': '<p>仅修改副本</p>', 'original.html': body, 'empty.html': empty,
+      })
+      for (const operationId of ['undo-patch', 'undo-copy']) {
+        expect(await session.execute({ documentId, epoch, operationId, actor: 'human',
+          baseRevision: session.readIdentity().revision, mutation: { type: 'undo' } })).toMatchObject({ status: 'applied' })
+      }
+      expect(modelToProjectData(session.read().model)).toEqual(project)
+    } finally { await host.tools.stop('writer') }
+  } finally {
+    await closeTestDocuments(host)
+    await fs.rm(directory, { recursive: true, force: true, maxRetries: 3 })
+  }
 })

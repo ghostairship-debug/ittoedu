@@ -1,14 +1,17 @@
 // @vitest-environment node
 import { beforeEach, expect, it, vi } from 'vitest'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 
 const state = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>(),
   install: vi.fn(),
+  save: vi.fn(async (): Promise<{ canceled: boolean; filePath?: string }> => ({ canceled: true })),
+  registry: { get: vi.fn() },
 }))
 
 vi.mock('electron', () => ({
   app: { getPath: () => 'D:/test', getAppPath: () => 'D:/test' },
-  dialog: {},
+  dialog: { showSaveDialog: state.save },
   ipcMain: {
     removeHandler: (channel: string) => state.handlers.delete(channel),
     handle: (channel: string, handler: (event: unknown, ...args: unknown[]) => Promise<unknown>) => state.handlers.set(channel, handler),
@@ -21,7 +24,7 @@ vi.mock('../../src/main/workbench/execution/ExecutionDesktopService', () => ({ e
 vi.mock('../../src/main/workbench/workspaceFilesDesktopService', () => ({ subscribeWorkspaceFilesChanges: () => new Promise(() => {}),
   attachHtmlPreviewHost: () => new Promise(() => {}), operateWorkspaceFiles: vi.fn() }))
 vi.mock('../../src/main/protocols', () => ({ setHtmlPreviewProtocolHandler: vi.fn() }))
-vi.mock('../../src/main/workbench/documentHost', () => ({ documentHost: () => ({ setEventSink: vi.fn(), setDocumentInputPreparer: vi.fn(), setSpatialViewportPreparer: vi.fn(), setOfficeRenderer: vi.fn(), setDesignRenderer: vi.fn(), setMediaCopyPreparer: vi.fn(),
+vi.mock('../../src/main/workbench/documentHost', () => ({ documentHost: () => ({ registry: state.registry, setEventSink: vi.fn(), setDocumentInputPreparer: vi.fn(), setSpatialViewportPreparer: vi.fn(), setOfficeRenderer: vi.fn(), setDesignRenderer: vi.fn(), setMediaCopyPreparer: vi.fn(),
   artifacts: { subscribeBindings: () => () => undefined },
   subscribeEvents: () => () => undefined, subscribeClosed: () => () => undefined, tools: { configureDynamicContentServices: vi.fn() } }) }))
 vi.mock('../../src/main/diagnosticLog', () => ({ diagnosticLog: { append: vi.fn() }, exportDiagnosticReport: vi.fn() }))
@@ -29,8 +32,8 @@ vi.mock('../../src/main/workbench/images/ImageResultsDesktopService', () => ({ I
 vi.mock('../../src/main/previewNetworkPolicy', () => ({ mainPreviewNetworkPolicy: {} }))
 
 import { registerIpcHandlers, unregisterIpcHandlers } from '../../src/main/ipc'
-import { IPC_CHANNELS, COURSE_OBJECT_CLIPBOARD_COMMAND_EVENT } from '../../src/shared/ipcTypes'
-import * as fileDialogs from '../../src/main/fileDialogs'
+import { IPC_CHANNELS } from '../../src/shared/ipcTypes'
+import path from 'node:path'
 
 function fixture() {
   const frame = { detached: false, processId: 1, frameToken: 'main', url: 'http://localhost:5173/' }
@@ -51,12 +54,26 @@ beforeEach(() => { unregisterIpcHandlers(); state.handlers.clear() })
 
 it('CA237 a valid long course title reaches the existing filename/save owner through IPC', async () => {
   const { event } = fixture(), suggestedName = '长标题'.repeat(60)
-  const save = vi.spyOn(fileDialogs, 'saveProjectFile').mockResolvedValue(null)
-  try {
-    const result = await state.handlers.get(IPC_CHANNELS.saveProject)!(event, { suggestedName, bytes: new Uint8Array([80, 75, 3, 4]) })
-    expect(result).toEqual({ ok: true, value: null })
-    expect(save.mock.calls[0]![1].suggestedName).toBe(suggestedName)
-  } finally { save.mockRestore() }
+  const binding = { kind: 'file', path: path.resolve(suggestedName + '.glx') }
+  const drain = async () => ({ binding, revision: 1, epoch: 'current' })
+  state.registry.get.mockReturnValue({ glx: {}, drain, drainIdentity: drain })
+  const result = await state.handlers.get(IPC_CHANNELS.glx)!(event, {
+    type: 'deliver', documentId: 'project', epoch: 'current', baseRevision: 1, request: { type: 'project', passphrase: null },
+  })
+  expect(result).toEqual({ ok: true, value: null })
+  expect(state.save).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ defaultPath: binding.path }))
+})
+
+it('keeps the GLX revision conflict visible when the document changes in the export dialog', async () => {
+  const { event } = fixture(), model = createGlxModel({ title: '课堂' })
+  let revision = 1
+  state.registry.get.mockReturnValue({ glx: {}, drain: async () => ({ documentId: 'project', epoch: 'current', revision, model,
+    binding: { kind: 'file', path: path.resolve('课堂.glx') } }) })
+  state.save.mockImplementationOnce(async () => { revision++; return { canceled: false, filePath: path.resolve('课堂.html') } })
+  const result = await state.handlers.get(IPC_CHANNELS.glx)!(event, {
+    type: 'deliver', documentId: 'project', epoch: 'current', baseRevision: 1, request: { type: 'reader', profile: 'safe' },
+  })
+  expect(result).toMatchObject({ ok: false, error: { title: '导出未完成', message: '当前工程已变化，请重新选择导出内容。' } })
 })
 
 it.each([
@@ -75,26 +92,10 @@ it('rejects unknown commands and extra arguments through the IPC envelope', asyn
   expect(sender.copy).not.toHaveBeenCalled()
 })
 
-it('runs the correlated course-object command in one renderer gesture and waits for its result', async () => {
+it('rejects stale course clipboard envelopes without dispatching native edits', async () => {
   const { sender, event, handle } = fixture()
-  const request = { command: 'cut', requestId: 'original-request' }
-  expect(await handle(event, request)).toEqual({ ok: true, value: undefined })
-  const [script, userGesture] = sender.executeJavaScript.mock.calls[0] as unknown as [string, boolean]
-  const rendererWindow = { dispatchEvent: vi.fn((event: CustomEvent) => {
-    expect(event.type).toBe(COURSE_OBJECT_CLIPBOARD_COMMAND_EVENT)
-    expect(event.detail).toMatchObject({ command: request.command, requestId: request.requestId })
-    event.detail.handled = true; event.detail.ok = true
-  }) }
-  const NativeCustomEvent = class { constructor(readonly type: string, readonly init: { detail: unknown }) {} get detail() { return this.init.detail } }
-  expect(new Function('window', 'CustomEvent', `return ${script}`)(rendererWindow, NativeCustomEvent)).toBeUndefined()
-  expect(userGesture).toBe(true)
-  expect(sender.cut).not.toHaveBeenCalled()
-})
-
-it('reports a cancelled or missing course-object request instead of running a later native cut', async () => {
-  const { sender, event, handle } = fixture()
-  sender.executeJavaScript.mockRejectedValueOnce(new Error('original selection changed'))
   expect((await handle(event, { command: 'cut', requestId: 'stale' }) as { ok: boolean }).ok).toBe(false)
+  expect(sender.executeJavaScript).not.toHaveBeenCalled()
   expect(sender.cut).not.toHaveBeenCalled()
   expect((await handle(event, { command: 'paste', requestId: 'unsupported' }) as { ok: boolean }).ok).toBe(false)
 })

@@ -7,7 +7,7 @@ export function WorkspaceSessionHost({ props }: { props: LessonWorkspaceViewProp
   const visible = !surface || surface.mode === 'document'
   return <main className="lesson-workspace-chat" aria-label="果铃AI">
     {props.renderAssistant
-      ? props.renderAssistant(state.workspace, visible ? tabs.activeDocumentTarget() : undefined, visible && tabs.isCourseActive, tabs.drainAll, state.lesson)
+      ? props.renderAssistant(state.workspace, visible ? tabs.activeDocumentTarget() : undefined, tabs.drainAll, state.lesson)
       : <><p role="alert">创作助手服务不可用，请重新打开应用。</p>{surface?.mode === 'home' && surface.welcomeActions}</>}
   </main>
 }

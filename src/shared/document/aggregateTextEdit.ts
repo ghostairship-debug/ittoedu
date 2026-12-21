@@ -1,3 +1,4 @@
+import { Lexer } from 'marked'
 import { documentTextSlots, normalizeDocumentText, type FlowInline } from './content'
 import { parseDocumentMarkdown, serializeMarkdownInline } from './markdown'
 import { unitsToRanges, type SlotMap } from './markdownSourceMap'
@@ -77,9 +78,26 @@ export function planAggregateMarkdownTextEdit(input: {
     piece.insert = replacement.slice(start, boundary(cursor))
   }
   type Patch = SourceEdit & { selected?: true; selectedOffsets?: { from: number; to: number }[] }
+  // Escapes inside an autolink become part of its destination. Check the complete
+  // address even when only its hostname or query was selected. Bracketed link
+  // labels keep their usual Markdown escaping and independent destination.
+  const editsAutolink = (piece: Piece) => {
+    const link = piece.atoms[0]?.link
+    if (!link || !piece.units.length || !piece.atoms.every(atom => atom.link === link)
+      || piece.units.some(unit => unit.wrappers?.some(wrapper => wrapper.kind === 'link' && source[offsets[wrapper.from]!] === '['))) return false
+    const { slot, atoms } = slots.find(entry => entry.slot === piece.slot)!
+    const first = slot.units.indexOf(piece.units[0]!)
+    const end = first + piece.units.length
+    let start = first, stop = end
+    while (atoms[start - 1]?.link === link) start--
+    while (atoms[stop]?.link === link) stop++
+    const address = source.slice(slot.units[start]!.from, piece.from) + piece.insert + source.slice(piece.to, slot.units[stop - 1]!.to)
+    const [token, extra] = Lexer.lexInline(address)
+    return !extra && token?.type === 'link' && token.text === address && !piece.insert.includes('|')
+  }
   const patches: Patch[] = pieces.map(piece => ({ from: piece.from, to: piece.to,
-    text: piece.atoms.every(atom => atom.type === 'text' && atom.code) && piece.atoms.length ? piece.insert
-      : serializeMarkdownInline({ inlines: piece.insert ? [{ type: 'text', text: piece.insert }] : [] }), selected: true }))
+    text: piece.atoms.length && piece.atoms.every(atom => atom.type === 'text' && atom.code) || editsAutolink(piece)
+      ? piece.insert : serializeMarkdownInline({ inlines: piece.insert ? [{ type: 'text', text: piece.insert }] : [] }), selected: true }))
   // Remove only wrappers whose complete visible content was selected and deleted in this plan.
   const deleted = (unit: Unit) => unit.barrier
     ? pieces.some((piece, index) => index > 0 && pieces[index - 1].to <= unit.from && unit.to <= piece.from && !piece.separator)

@@ -3,9 +3,16 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
-import { componentDefinitionSchema, courseProjectV10Schema } from '../src/shared/contracts/component-platform/schema'
-import { publishedCourseV3Schema } from '../src/shared/contracts/component-platform/published'
-import { componentCatalogSchema } from '../src/shared/componentCatalog'
+import { projectDocumentSchemas } from '../src/core/v2/guolingProject'
+import { projectEditInputSchema } from '../src/core/v2/projectEdit'
+import { glxDeliveryRequestSchema } from '../src/shared/workbench/glxDelivery'
+import { executionDocumentReferenceSchema } from '../src/shared/workbench/executionDesktop'
+import { executionPermissionModeSchema } from '../src/shared/workbench/executionPermission'
+import { agentFileSchemas } from '../src/core/tools/AgentFileTools'
+import { ordinaryProjectSchemas } from '../src/core/tools/ordinaryProject'
+import { targetRead, targetWrite, targetPatch } from '../src/core/tools/ordinaryInput'
+import { fileSaveInputSchema, documentExportInputSchema } from '../src/core/tools/DocumentDeliveryTools'
+import { hostArtifactSaveSchema } from '../src/core/tools/HostArtifactTools'
 
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url))
 const defaultProjectRoot = path.resolve(scriptDirectory, '..')
@@ -28,60 +35,42 @@ export function generateContractArtifacts(
 ): ContractGenerationResult {
   const files = new Map<string, string>()
 
-  const courseProjectSchemaJson = z.toJSONSchema(courseProjectV10Schema, {
-    unrepresentable: 'any',
-  })
-  const publishedCourseSchemaJson = z.toJSONSchema(publishedCourseV3Schema, {
-    unrepresentable: 'any',
-  })
-  const componentDefinitionSchemaJson = z.toJSONSchema(componentDefinitionSchema, {
-    unrepresentable: 'any',
-  })
+  const contracts: { name: string; file: string; sourceOfTruth: string; sha256: string }[] = []
+  function add(name: string, sourceOfTruth: string, schema: z.ZodType) {
+    // Inputs preserve optional defaults and pre-transform values. Source refinements,
+    // cross-file checks and the live authorization lease still belong to their owners.
+    const content = JSON.stringify(z.toJSONSchema(schema, { io: 'input', reused: 'ref' }), null, 2) + '\n'
+    const file = name + '.schema.json'
+    files.set(file, content)
+    contracts.push({ name, file, sourceOfTruth, sha256: sha256(content) })
+  }
 
-  const courseProjectFormatted = `${JSON.stringify(courseProjectSchemaJson, null, 2)}\n`
-  const publishedCourseFormatted = `${JSON.stringify(publishedCourseSchemaJson, null, 2)}\n`
-  const componentDefinitionFormatted = `${JSON.stringify(componentDefinitionSchemaJson, null, 2)}\n`
-  const componentCatalogFormatted = `${JSON.stringify(z.toJSONSchema(componentCatalogSchema, { unrepresentable: 'any' }), null, 2)}\n`
+  for (const [name, schema] of Object.entries(projectDocumentSchemas))
+    add('glx-v2.' + name, 'src/core/v2/guolingProject.ts', schema)
+  add('project.edit', 'src/core/v2/projectEdit.ts', projectEditInputSchema)
+  add('desktop.glx-delivery', 'src/shared/workbench/glxDelivery.ts', glxDeliveryRequestSchema)
+  add('execution.document-reference', 'src/shared/workbench/executionDesktop.ts', executionDocumentReferenceSchema)
+  add('execution.permission-mode', 'src/shared/workbench/executionPermission.ts', executionPermissionModeSchema)
 
-  files.set('course-project-v11.schema.json', courseProjectFormatted)
-  files.set('published-course-v4.schema.json', publishedCourseFormatted)
-  files.set('component-definition.schema.json', componentDefinitionFormatted)
-  files.set('component-catalog.schema.json', componentCatalogFormatted)
+  // Snapshot the parsers for each file address separately. A target, a GLX original
+  // and an ordinary workspace file are resolved under different grants.
+  for (const name of Object.keys(ordinaryProjectSchemas) as (keyof typeof ordinaryProjectSchemas)[]) {
+    add('workspace.' + name, 'src/core/tools/AgentFileTools.ts', agentFileSchemas[name])
+    add('project.' + name, 'src/core/tools/ordinaryProject.ts', ordinaryProjectSchemas[name])
+  }
+  for (const [name, schema] of Object.entries({ read: targetRead, write: targetWrite, patch: targetPatch }))
+    add('target.file.' + name, 'src/core/tools/ordinaryInput.ts', schema)
+  add('file.save', 'src/core/tools/DocumentDeliveryTools.ts', fileSaveInputSchema)
+  add('artifact.file.save', 'src/core/tools/HostArtifactTools.ts', hostArtifactSaveSchema)
+  add('document.export', 'src/core/tools/DocumentDeliveryTools.ts', documentExportInputSchema)
 
   const manifest = {
     manifestVersion: 1,
     generator: 'scripts/generate-contracts.ts',
     generationCommand: 'npm run generate:contracts',
-    protocols: { project: 11, publishedCourse: 4, componentRuntime: 5 },
-    // JSON Schema describes wire structure. Source refinements and runtime behavior
-    // remain authoritative in the production parsers and ComponentRuntimeImplementation.
-    runtimeSourceOfTruth: 'src/shared/contracts/component-platform/runtime.ts',
-    contracts: [
-      {
-        name: 'courseProjectV10Schema',
-        file: 'course-project-v11.schema.json',
-        sourceOfTruth: 'src/shared/contracts/component-platform/schema.ts',
-        sha256: sha256(courseProjectFormatted),
-      },
-      {
-        name: 'publishedCourseV3Schema',
-        file: 'published-course-v4.schema.json',
-        sourceOfTruth: 'src/shared/contracts/component-platform/published.ts',
-        sha256: sha256(publishedCourseFormatted),
-      },
-      {
-        name: 'componentDefinitionSchema',
-        file: 'component-definition.schema.json',
-        sourceOfTruth: 'src/shared/contracts/component-platform/schema.ts',
-        sha256: sha256(componentDefinitionFormatted),
-      },
-      {
-        name: 'componentCatalogSchema',
-        file: 'component-catalog.schema.json',
-        sourceOfTruth: 'src/shared/componentCatalog.ts',
-        sha256: sha256(componentCatalogFormatted),
-      },
-    ],
+    protocols: { project: projectDocumentSchemas.manifest.shape.schemaVersion.value },
+    runtimeSourceOfTruth: 'src/core/v2/guolingProject.ts',
+    contracts,
   }
 
   const manifestFormatted = `${JSON.stringify(manifest, null, 2)}\n`

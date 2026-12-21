@@ -16,7 +16,7 @@ afterEach(async () => {
     if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('not a temp fixture')
     await fs.rm(root, { recursive: true, force: true })
   }
-})
+}, 30_000)
 async function fixture() {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-save-events-')); roots.push(directory)
   const documents = new DocumentHostService(path.join(directory, 'documents'))

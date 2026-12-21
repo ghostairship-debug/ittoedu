@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import sharp from 'sharp'
 import { expect, it } from 'vitest'
 
@@ -30,7 +30,7 @@ it('edits layers, persists images by workspace and round trips an editable desig
     jsx: 'automatic', bundle: true, format: 'iife', write: false, outfile: 'design.js',
     define: { 'process.env.NODE_ENV': '"production"' },
   })
-  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined })
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage({ viewport: { width: 1240, height: 760 } })
     const errors: string[] = []

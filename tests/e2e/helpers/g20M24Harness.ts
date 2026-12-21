@@ -1,9 +1,8 @@
 import { _electron as electron, expect, type ElectronApplication, type Page, type TestInfo } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { BACKGROUND_E2E_ENV } from '../../../src/main/windowVisibility'
-import { CourseV9Driver } from '../../../src/core/drivers/CourseV9Driver'
+import { closeSelectionApp, openSelectionModelSettings, selectionRuntime } from './g20SelectionHarness'
 import type { DocumentSnapshot } from '../../../src/shared/workbench/document'
 import { serializeG20M24ObservationModel } from './g20M24Model'
 
@@ -16,14 +15,14 @@ export interface G20M24Fixture {
   courseFile: string
 }
 
-export function createG20M24Fixture(): G20M24Fixture {
-  const base = join(root, 'output/g20/m24/g20M24Observe')
+export async function createG20M24Fixture(): Promise<G20M24Fixture> {
+  const base = join(process.env.AI_SCRATCH ?? join(root, 'output'), 'g20/m24/g20M24Observe')
   mkdirSync(base, { recursive: true })
   const directory = mkdtempSync(join(base, 'run-'))
   const workspace = join(directory, 'workspace')
   mkdirSync(workspace)
-  const courseFile = join(workspace, 'm24-observe.h5lesson')
-  writeFileSync(courseFile, serializeG20M24ObservationModel())
+  const courseFile = join(workspace, 'm24-observe.glx')
+  writeFileSync(courseFile, await serializeG20M24ObservationModel())
   return { directory, workspace, profile: join(directory, 'profile'), courseFile }
 }
 
@@ -35,7 +34,7 @@ export interface G20M24RuntimeCapture {
 
 export async function launchG20M24App(fixture: G20M24Fixture) {
   const capture: G20M24RuntimeCapture = { console: [], pageErrors: [], failedRequests: [] }
-  const app = await electron.launch({ cwd: root, args: ['.', `--user-data-dir=${fixture.profile}`],
+  const app = await electron.launch({ cwd: selectionRuntime, args: ['.', `--user-data-dir=${fixture.profile}`],
     env: { ...process.env, VITE_DEV_SERVER_URL: '', [BACKGROUND_E2E_ENV]: '1' } })
   const page = await app.firstWindow()
   page.setDefaultTimeout(20_000)
@@ -47,9 +46,9 @@ export async function launchG20M24App(fixture: G20M24Fixture) {
 }
 
 export async function createG20M24Connection(page: Page, endpoint: string): Promise<string> {
-  await expect(page.getByLabel('给创作助手发消息', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: '切换模型', exact: true }).click()
-  await page.getByRole('button', { name: '管理模型与连接…', exact: true }).click()
+  await expect(page.getByRole('button', { name: '新建会话', exact: true })).toBeEnabled()
+  await openSelectionModelSettings(page)
+  await page.locator('details[data-settings-section="connections"] > summary').click()
   await page.getByLabel('供应商标识', { exact: true }).fill('fixture-g20-m24')
   await page.getByLabel('账号标识', { exact: true }).fill('local-m24-observe')
   await page.getByLabel('API 地址', { exact: true }).fill(endpoint)
@@ -65,7 +64,7 @@ export async function createG20M24Connection(page: Page, endpoint: string): Prom
 
 async function chooseRole(page: Page, connectionId: string, label: string, model: string | null) {
   const connection = page.getByLabel(`${label}连接`, { exact: true })
-  const modelChoice = page.getByLabel(`${label}模型`, { exact: true })
+  const modelChoice = page.getByLabel(label === '主力模型' ? label : `${label}模型`, { exact: true })
   await connection.selectOption(connectionId)
   if (model === null) {
     await connection.selectOption('')
@@ -77,21 +76,18 @@ async function chooseRole(page: Page, connectionId: string, label: string, model
 }
 
 export async function configureG20M24Roles(page: Page, connectionId: string,
-  conversationModel: string, visionModel: string | null, verifyVision: boolean) {
-  const settingsDialog = page.getByRole('dialog', { name: '连接账号', exact: true })
-  if (!(await settingsDialog.isVisible().catch(() => false))) {
-    await page.getByRole('button', { name: '切换模型', exact: true }).click()
-    await page.getByRole('button', { name: '管理模型与连接…', exact: true }).click()
-  }
-  await page.getByText('高级：分别指定视觉和图片模型', { exact: true }).click()
-  await chooseRole(page, connectionId, '对话与规划', conversationModel)
-  if (visionModel) await chooseRole(page, connectionId, '视觉理解', visionModel)
-  else await chooseRole(page, connectionId, '视觉理解', null)
+  conversationModel: string, visionModel: string | null, verifyVision: boolean, visionConnectionId = connectionId) {
+  if (!await page.getByLabel('主力模型连接', { exact: true }).isVisible()) await openSelectionModelSettings(page)
+  await chooseRole(page, connectionId, '主力模型', conversationModel)
+  await page.locator('details[data-settings-section="advanced"] > summary').click()
+  await page.locator('details[data-settings-section="advanced"] summary').filter({ hasText: /^高级：视觉理解/ }).click()
+  await chooseRole(page, visionConnectionId, '视觉理解', visionModel)
   await page.getByRole('button', { name: '保存模型角色', exact: true }).click()
-  await expect(page.getByRole('status').filter({ hasText: '模型角色已保存' })).toBeVisible()
+  await expect(page.getByText('模型角色已保存', { exact: false })).toBeVisible()
   if (verifyVision && visionModel) {
+    await page.getByRole('region', { name: '视觉理解配置', exact: true }).getByText('高级：能力诊断', { exact: true }).click()
     await page.getByRole('button', { name: '验证视觉理解视觉能力', exact: true }).click()
-    await expect(page.getByRole('status').filter({ hasText: '视觉能力已验证' })).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByText('视觉能力已验证', { exact: false })).toBeVisible({ timeout: 30_000 })
   }
   await page.getByRole('button', { name: '关闭模型连接设置', exact: true }).click()
 }
@@ -104,14 +100,12 @@ export async function chooseG20M24Workspace(app: ElectronApplication, page: Page
 }
 
 export async function openG20M24Course(page: Page): Promise<DocumentSnapshot> {
-  await page.locator('.lesson-directory-tree').getByRole('button', { name: 'm24-observe.h5lesson', exact: true }).dblclick()
-  await expect(page.locator('.workspace-document-tabs').getByRole('tab', { name: /^m24-observe\.h5lesson/ })).toHaveAttribute('aria-selected', 'true')
-  const deepEdit = page.getByRole('button', { name: '深度编辑', exact: true })
-  if (await deepEdit.count()) await deepEdit.click()
-  await expect(page.getByRole('navigation', { name: '场景与页面导航', exact: true })).toBeVisible()
+  await page.getByRole('tree', { name: '工作空间文件' }).getByRole('button', { name: 'm24-observe.glx', exact: true }).dblclick()
+  await expect(page.getByRole('tab', { name: /^m24-observe\.glx/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('region', { name: '自由画布' })).toBeVisible()
   const listed = await page.evaluate(async () => window.desktopAPI!.documents!.list())
-  const course = listed.find(entry => entry.binding.kind === 'file' && entry.binding.path.endsWith('m24-observe.h5lesson'))
-  if (!course) throw new Error('Course V9 file was not opened in a DocumentSession')
+  const course = listed.find(entry => entry.binding.kind === 'file' && entry.binding.path.endsWith('m24-observe.glx'))
+  if (!course) throw new Error('GLX file was not opened in a DocumentSession')
   return course
 }
 
@@ -120,36 +114,33 @@ export async function readG20M24Document(page: Page, documentId: string) {
 }
 
 export async function selectG20M24Page(page: Page, index: number) {
-  const nav = page.getByRole('navigation', { name: '场景与页面导航', exact: true })
-  const pages = nav.locator('li[data-kind="slide"] button[aria-label]')
+  const pages = page.locator('.glx-page-rail .glx-rail-page')
   await pages.nth(index).click()
   await expect(pages.nth(index)).toHaveAttribute('aria-current', 'page')
 }
 
 export async function selectG20M24Object(page: Page, itemId: string) {
-  const item = page.locator(`[data-slide-layer-item="${itemId}"]:visible`).first()
-  await expect(item).toBeVisible()
-  const bounds = await item.boundingBox()
-  if (!bounds) throw new Error(`Slide object ${itemId} has no visible bounds`)
-  await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
-  await expect(page.getByRole('toolbar', { name: '选中对象快捷工具', exact: true })).toBeVisible()
+  const item = page.locator(`[data-block-id="${itemId}"]`)
+  await item.click()
+  await expect(item).toHaveAttribute('data-selected', 'true')
+  await expect(page.getByRole('button', { name: '编辑原件', exact: true })).toBeVisible()
 }
 
 export async function captureG20M24EditorState(page: Page, documentId: string) {
   const snapshot = await readG20M24Document(page, documentId)
   const view = await page.evaluate(() => {
-    const selectedPage = document.querySelector('[aria-label="场景与页面导航"] [aria-current="page"]')
-    const stage = document.querySelector<HTMLElement>('.canvas-stage-stack')
+    const selectedPage = document.querySelector('.glx-page-rail [aria-current="page"]')
+    const stage = document.querySelector<HTMLElement>('.glx-surface-world')
     const rect = stage?.getBoundingClientRect()
-    const toolbar = document.querySelector<HTMLElement>('[role="toolbar"][aria-label="选中对象快捷工具"]')
+    const toolbar = document.querySelector<HTMLElement>('.glx-surface-tools')
     const toolbarRect = toolbar?.getBoundingClientRect()
     return {
-      selectedPage: selectedPage?.getAttribute('aria-label') ?? null,
+      selectedPage: selectedPage?.getAttribute('title') ?? null,
       selectionToolbar: toolbar ? { visible: getComputedStyle(toolbar).visibility !== 'hidden', text: toolbar.innerText,
         rect: toolbarRect ? { x: toolbarRect.x, y: toolbarRect.y, width: toolbarRect.width, height: toolbarRect.height } : null } : null,
       viewport: stage && rect ? { rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
         scrollLeft: stage.scrollLeft, scrollTop: stage.scrollTop, transform: getComputedStyle(stage).transform,
-        data: { zoom: stage.dataset.zoom ?? null, panning: stage.dataset.panning ?? null } } : null,
+        selected: [...stage.querySelectorAll<HTMLElement>('[data-selected="true"]')].map(block => block.dataset.blockId) } : null,
     }
   })
   return { revision: snapshot.revision, undoDepth: snapshot.undoDepth, redoDepth: snapshot.redoDepth,
@@ -157,18 +148,21 @@ export async function captureG20M24EditorState(page: Page, documentId: string) {
 }
 
 export async function sendG20M24Task(page: Page, id: string, instruction: string) {
-  await page.getByLabel('给创作助手发消息', { exact: true }).fill(`M24观察:${id} ${instruction}`)
-  await page.getByRole('button', { name: '发送', exact: true }).click()
+  const expand = page.getByRole('button', { name: '展开对话', exact: true })
+  if (await expand.isVisible()) await expand.click()
+  await page.getByLabel('给果铃AI发消息', { exact: true }).fill(`M24观察:${id} ${instruction}`)
+  await page.getByRole('region', { name: '创作助手', exact: true }).getByRole('button', { name: '发送', exact: true }).click()
 }
 
 export async function editG20M24SelectedTitle(page: Page, itemId: string, value: string) {
-  const toolbar = page.getByRole('toolbar', { name: '选中对象快捷工具', exact: true })
-  await toolbar.getByRole('button', { name: '编辑文字', exact: true }).click()
-  const editor = page.getByTestId('text-edit-overlay')
-  await expect(editor).toBeVisible()
-  await editor.fill(value)
-  await editor.press('Control+Enter')
-  await expect(page.locator(`[data-slide-layer-item="${itemId}"]:visible`)).toContainText(value)
+  await expect(page.locator(`[data-block-id="${itemId}"]`)).toHaveAttribute('data-selected', 'true')
+  await page.getByRole('button', { name: '编辑原件', exact: true }).click()
+  const editor = page.getByLabel('原件源码', { exact: true })
+  await expect(editor).toHaveValue(/<h1>蓝色目标页 标题<\/h1>/)
+  await editor.fill((await editor.inputValue()).replace('蓝色目标页 标题', value))
+  await page.getByRole('button', { name: '返回画布', exact: true }).click()
+  const title = page.locator(`[data-block-id="${itemId}"]`).frameLocator('iframe').getByRole('heading')
+  await expect(title).toHaveText(value)
 }
 
 export async function attachG20M24Evidence(fixture: G20M24Fixture, page: Page, app: ElectronApplication,
@@ -189,19 +183,4 @@ export async function attachG20M24Evidence(fixture: G20M24Fixture, page: Page, a
   await info.attach('M24-T03 editor screenshot', { path: join(fixture.directory, 'final-window.png'), contentType: 'image/png' }).catch(() => undefined)
 }
 
-export async function closeG20M24App(app: ElectronApplication) {
-  await app.evaluate(({ BrowserWindow, app: electronApp }) => {
-    BrowserWindow.getAllWindows().forEach(window => { if (!window.isDestroyed()) window.destroy() })
-    electronApp.exit(0)
-  }).catch(() => {})
-  const close = app.close().catch(() => undefined)
-  const timedOut = await Promise.race([close.then(() => false), new Promise<boolean>(resolve => setTimeout(() => resolve(true), 8_000))])
-  const electronChild = app.process()
-  if (timedOut && electronChild.pid && electronChild.exitCode === null) {
-    try {
-      if (globalThis.process.platform === 'win32') execFileSync('taskkill.exe', ['/PID', String(electronChild.pid), '/T', '/F'], { stdio: 'ignore' })
-      else electronChild.kill()
-    } catch { /* The owned Electron process may already have exited. */ }
-    await Promise.race([close, new Promise<void>(resolve => setTimeout(resolve, 2_000))])
-  }
-}
+export const closeG20M24App = closeSelectionApp

@@ -1,27 +1,13 @@
+// @vitest-environment jsdom
 import { expect, it, vi } from 'vitest'
-import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { createWordEditor } from '../../src/renderer/documentFiles/office/wordEditorKernel'
 import type { WordEdit } from '../../src/renderer/documentFiles/office/wordEditorModel'
-import { buildFlowDocx } from '../../src/renderer/export/course/flowDocx'
-import type { PublishedFlowSurface } from '../../src/shared/publishedCourseTypes'
-
-function inspect(bytes: Uint8Array) {
-  const result = inspectOfficeContent(bytes, 'docx')
-  if (result.format !== 'docx') throw new Error('Expected a Word document')
-  return result
-}
+import { independentWordLists, inspectWord } from '../helpers/nativeWordFixture'
 
 function openList() {
-  const item = (id: string, text: string) => ({ id, content: { inlines: [{ type: 'text' as const, text }] } })
-  const surface: PublishedFlowSurface = {
-    id: 'lesson', type: 'flow', title: '练习', layout: { readingWidth: 760, wideContentWidth: 960 }, surfaceLayerItems: [],
-    blocks: [
-      { id: 'a', type: 'list', ordered: true, start: 7, items: [item('a1', '甲'), item('a2', '乙')] },
-      { id: 'b', type: 'list', ordered: true, start: 0, items: [item('b1', '独立')] },
-    ],
-  }
-  let { bytes } = buildFlowDocx(surface)
-  const source = inspect(bytes), first = source.paragraphs.find(p => p.text === '甲')!
+  let bytes: Uint8Array = independentWordLists('short')
+  const source = inspectWord(bytes), first = source.paragraphs.find(p => p.text === '甲')!
   const host = document.createElement('div')
   document.body.appendChild(host)
   const edits: WordEdit[] = [], error = vi.fn()
@@ -35,7 +21,7 @@ function openList() {
     expect(error).not.toHaveBeenCalled()
     const saved = await applyOfficeContent(bytes, { format: 'docx', operation: 'edit', edits: edits.splice(0) })
     bytes = saved.bytes
-    const result = inspect(bytes)
+    const result = inspectWord(bytes)
     editor.reset(result)
     return result.paragraphs.slice(first.index)
   }
@@ -43,7 +29,7 @@ function openList() {
   return { editor, first, numbers, save, close }
 }
 
-it('keeps the original counter when indenting a Flow list item and outdenting it after Word reopen', async () => {
+it('keeps the original counter when indenting a single-level list item and outdenting it after Word reopen', async () => {
   const { editor, first, numbers, save, close } = openList()
   const tab = (shiftKey = false) => {
     editor.focusParagraph(first.index + 1)

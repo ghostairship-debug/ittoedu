@@ -3,10 +3,8 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
+import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { resolveExportDestination, resolveSaveDestination, workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
@@ -29,11 +27,10 @@ function memoryPersistence(): DocumentPersistence {
 
 async function courseFixture() {
   const root = await tempRoot('g20-workbench-delivery-')
-  const driver = new CourseV10Driver()
+  const driver = new MarkdownDriver()
   const registry = new DocumentRegistry({ persistence: memoryPersistence(), drivers: [driver],
     createId: (() => { let id = 0; return () => `doc-${++id}` })(), bindingKey: binding => binding.path })
-  const model = { kind: 'course-v10' as const, project: createBlankCourseProjectV10('Delivery'), resources: { assets: {}, components: {} } }
-  const session = await registry.create(model, 'lesson.glx')
+  const session = await registry.create(driver.load(Buffer.from('# Delivery')), 'lesson.md')
   return { root, driver, registry, session }
 }
 
@@ -116,7 +113,7 @@ describe('G20 workbench save/export delivery wiring', () => {
     const receipts = new Map<string, SaveReceipt | ExportReceipt>()
     const lookup = vi.fn(async ({ operationId }: { runId: string; operationId: string; requestDigest: string }) => receipts.get(operationId) ?? null)
     const save = vi.fn(async (input: Parameters<DocumentDeliveryServicePort['save']>[0]) => {
-        const receipt: SaveReceipt = { status: 'saved', path: path.join(root, 'lesson.glx'), documentId: input.documentId,
+        const receipt: SaveReceipt = { status: 'saved', path: path.join(root, 'lesson.md'), documentId: input.documentId,
           epoch: input.epoch, savedRevision: input.baseRevision, currentRevision: session.read().revision,
           fileVersion: 'saved-v1', dirty: false, warnings: [] }
         receipts.set(input.operationId, receipt)
@@ -135,10 +132,7 @@ describe('G20 workbench save/export delivery wiring', () => {
     const runId = 'delivery-run'
     await gateway.beginRun({ runId, actor: 'agent', documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }] })
 
-    const initial = await gateway.describeRun(runId)
-    expect(initial.map(tool => tool.name)).toContain('file.save')
-    await gateway.loadToolFamilies(runId, ['build'])
-    expect((await gateway.describeRun(runId)).map(tool => tool.name)).toContain('document.export')
+    expect(ordinaryTools.map(item => item.name)).toEqual(expect.arrayContaining(['file.save', 'document.export']))
 
     const target = await gateway.issueTarget(runId, session.documentId, { kind: 'document' })
     const saveCall = { name: 'file.save', input: { target } }
@@ -148,10 +142,8 @@ describe('G20 workbench save/export delivery wiring', () => {
     expect(save.mock.calls[0]?.[0]).not.toHaveProperty('overwriteConfirmed')
 
     const before = session.read()
-    const model = before.model
-    if (model.kind !== 'course-v10') throw new Error('fixture must be a Course V10 document')
     await session.execute({ documentId: before.documentId, epoch: before.epoch, operationId: 'human-change', actor: 'human',
-      baseRevision: before.revision, mutation: { type: 'command', command: captureComponentOperation(model.project, [{ type: 'project.title.set', title: `${model.project.title} changed` }]) } })
+      baseRevision: before.revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: '# Changed' } } })
 
     const resolveWholeDocument = vi.spyOn(gateway, 'resolveWholeDocumentHandle')
     await expect(gateway.resolveWholeDocumentHandle(runId, target, 'write')).rejects.toMatchObject({ code: 'target-conflict' })

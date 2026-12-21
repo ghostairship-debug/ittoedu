@@ -1,5 +1,5 @@
 import type { GuardField, ProgramRoutes } from '../../shared/html/programRoutes'
-import type { ProgramDataRows } from '../../shared/html/programDataRows'
+import { selectedProgramCell, type ProgramReading, type ProgramDataRows } from '../../shared/html/programDataRows'
 import type { ClickArea } from '../../shared/html/programCanvasAreas'
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
@@ -7,7 +7,6 @@ import { CSS } from '@dnd-kit/utilities'
 import { ChevronDown, ChevronRight, GripVertical } from 'lucide-react'
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ProgramStructureEdit } from '../../shared/html/programStructure'
-import { selectedProgramCell, type ProgramReading } from '../course/programCellReadings'
 import './programRoutePanel.css'
 
 export type ProgramSection = {

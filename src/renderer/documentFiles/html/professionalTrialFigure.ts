@@ -2,11 +2,11 @@ import { createNativeChartLayout } from '../../../shared/nativeChartView'
 import { createNativeChartPainter } from '../../../shared/nativeChartSvg'
 import { cellName } from '../../../shared/workbench/xlsxCoordinates'
 import type { XlsxTrialSeries } from '../../../shared/workbench/xlsxTrialSeries'
-import { trialJson } from '../../../core/course/trialFigure'
+import { trialJson } from '../../../shared/html/trialFigure'
 import {
   checkedTrialChart, createTrialPresentation, trialProjection,
   type TrialColumns, type TrialPresentation, type TrialSelection,
-} from '../../../core/course/trialPresentation'
+} from '../../../shared/html/trialPresentation'
 
 /** Standalone HTML. The same chart layout, painter and data projection are
  * embedded once. No hosting application, workbook path or reader writes. */

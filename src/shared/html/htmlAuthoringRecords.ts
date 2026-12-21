@@ -1,23 +1,33 @@
-import type { ComponentAuthorRecord } from '../contracts/component-platform/runtime'
-import { componentAuthorRecordsSchema } from '../contracts/component-platform/schema'
-import { domAuthoringFactorySource } from '../../components/web/authoringDom'
-import { createNestedDomAuthoring } from '../../components/web/nestedAuthoringDom'
-import { createAuthoringFrameGeometry } from '../../components/web/authoringFrame'
-import { decorateHtmlFrameAuthoring, htmlFrameAuthoringBootstrapSource, type HtmlFrameSources } from './htmlFrameAuthoring'
+import { componentAuthorRecordsSchema, type ComponentAuthorRecord } from './preview/contracts'
+import { equalComponentValue } from '../componentValue'
+import { patchCompositionInlineStyle } from '../composition/inlineStyle'
+import { authorSpotIsSvgText } from './inlineGraphic'
+import type { HtmlFrameSources } from './htmlFrameAuthoring'
+import { applyHtmlSourceEdit } from './htmlSourceEdits'
+import type { HtmlSourceEditLeafCommand } from './sourceEditCommands'
+import { escapeHtmlAttribute, escapeHtmlText } from './htmlSourceEscaping'
+import { overwrittenText } from './v2/documentWrites'
+import { legacyRuleScript } from './v2/legacyReplay'
+import { proveHitTransformChain, translatedCss, visualTranslation } from './v2/dragHitSync'
+import { htmlImageLayoutSource, htmlInlineImageStyle } from './htmlInlineImageStyle'
+import { writeTemplateStringSource } from './v2/templateStringSourceMap'
+import { constantParagraph, programTextLookup, replaceProgramText } from './programTextBindings'
 import { indexHtmlElements, parseHtmlStartTag, scanHtmlSource, type HtmlSourceToken } from './htmlSourceScanner'
-import { createHtmlSourceLocator } from './htmlSourceLocator'
-import { boundTextOrigin, markTextOrigins, textOriginRegions } from './htmlTextOrigin'
-import { htmlImageLayoutSource } from './htmlInlineImageStyle'
+import { createHtmlSourceLocator, locateInlineFrame } from './htmlSourceLocator'
+import { boundTextOrigin, textOriginRegions } from './htmlTextOrigin'
 
 export const HTML_AUTHORING_DATA_ID = 'cw-html-authoring-records'
 export const HTML_AUTHORING_CONSUMER_ID = 'cw-html-authoring-consumer'
-export { atTextRevision } from '../../components/web/authoringDom'
+export const HTML_IMAGE_LAYOUT_ID = 'cw-paragraph-image-layout'
+export { atTextRevision } from './preview/authoringDom'
 export type HtmlAuthoringRecords = Record<string, ComponentAuthorRecord>
+export class UnresolvedHtmlAuthoringEdit extends Error {}
 
 function softwareRegions(source: string, tokens?: () => readonly HtmlSourceToken[]) {
-  if (!source.includes(HTML_AUTHORING_DATA_ID) && !source.includes(HTML_AUTHORING_CONSUMER_ID) && !source.includes('cw-html-frame-bootstrap')) return []
+  if (!source.includes(HTML_AUTHORING_DATA_ID) && !source.includes(HTML_AUTHORING_CONSUMER_ID) && !source.includes(HTML_IMAGE_LAYOUT_ID) && !source.includes('cw-html-frame-bootstrap') && !source.includes('__cwPageTextOverrides')) return []
   return indexHtmlElements(source, tokens?.() ?? scanHtmlSource(source).tokens).elements.filter(element =>
-    element.endTag && (element.name === 'script' && [HTML_AUTHORING_DATA_ID, HTML_AUTHORING_CONSUMER_ID, 'cw-html-frame-bootstrap'].includes(element.id ?? '')
+    element.endTag && (element.name === 'script' && [HTML_AUTHORING_DATA_ID, HTML_AUTHORING_CONSUMER_ID, HTML_IMAGE_LAYOUT_ID, 'cw-html-frame-bootstrap'].includes(element.id ?? '')
+      || element.name === 'script' && !element.id && legacyRuleScript.test(source.slice(element.content.start, element.content.end))
       || element.name === 'style' && element.id === HTML_AUTHORING_CONSUMER_ID))
 }
 
@@ -48,8 +58,8 @@ function standaloneProgramData(source: string, regions: ReturnType<typeof softwa
 function readableRegions(source: string, tokens?: () => readonly HtmlSourceToken[]) {
   const regions = softwareRegions(source, tokens)
   if (!regions.some(region => region.id === HTML_AUTHORING_DATA_ID)) return regions
-  const paired = regions.filter(r => r.id !== HTML_AUTHORING_CONSUMER_ID || r.name !== 'script'
-    || !parseHtmlStartTag(source, r.startTag.start)?.attributes.some(a => a.name === 'data-cw-layout-only'))
+  const paired = regions.filter(r => r.id !== HTML_IMAGE_LAYOUT_ID && (r.id !== HTML_AUTHORING_CONSUMER_ID || r.name !== 'script'
+    || !parseHtmlStartTag(source, r.startTag.start)?.attributes.some(a => a.name === 'data-cw-layout-only')))
   return standaloneProgramData(source, paired) ? regions.filter(r => r.id !== HTML_AUTHORING_DATA_ID) : regions
 }
 
@@ -124,201 +134,308 @@ export function readHtmlFrameSources(source: string): HtmlFrameSources {
   return analyzeHtmlAuthoringRecords(source).frameSources
 }
 
-/** The H5 component mounts its own consumer. Keep the same origins on
- * the imported nodes even though the standalone playback layer is removed. */
+/** Old records are readable for recovery. Import always gets authored source,
+ * never an instrumented JS producer or a saved DOM consumer. */
 export function extractHtmlAuthoringRecords(source: string): HtmlAuthoringAnalysis {
-  const analysis = analyzeHtmlAuthoringRecords(source)
-  const { authoringRecords, frameSources } = analysis
-  return { authoringRecords, frameSources, source: markTextOrigins(analysis.source, authoringRecords) }
+  const { authoringRecords, frameSources, source: clean } = analyzeHtmlAuthoringRecords(source)
+  return { authoringRecords, frameSources, source: cleanNestedFrames(clean, [], true) }
 }
 
-// Top-level text and images with ordinary URLs use the same playback adapter.
-// Frame documents, closed roots and resource resolution need the early bridge.
-function pageRecordsOnly(records: HtmlAuthoringRecords, sources: HtmlFrameSources) {
-  const items = Object.values(records)
-  return !Object.keys(sources).length && items.length > 0 && items.every(({ kind, binding, overrides, scope }) =>
-    (kind === 'text' || kind === 'image' && !binding.baseline.startsWith('cw-resource:'))
-    && !overrides.inlineImage && !overrides.src && !scope?.['html:frame'] && !scope?.['html:sources']
-    && !binding.path.some(step => step.tag === '#shadow-root')
-    && !binding.context?.some(item => item.path.some(step => step.tag === '#shadow-root')))
+type Change = { from: number; to: number; inserted: number }
+const runProperties = new Set(['color', '-webkit-text-fill-color', 'fill', 'font-family', 'font-size',
+  'font-weight', 'font-style', 'text-decoration-line', 'background-color'])
+
+type Illustration = NonNullable<ComponentAuthorRecord['overrides']['inlineImage']>
+function inlineMarkup({ src, alt, width, side, free }: Illustration) {
+  const styles: Record<string, string> = free
+    ? { position: 'absolute', left: free.x + 'px', top: free.y + 'px', height: 'auto', 'max-width': '42%', margin: '0' }
+    : htmlInlineImageStyle(side)
+  const css = Object.entries(styles).map(([name, value]) => name + ':' + value).join(';')
+  return '<img src="' + escapeHtmlAttribute(src, '"') + '" alt="' + escapeHtmlAttribute(alt, '"')
+    + '" width="' + width + '" style="' + css + '">'
 }
 
-function authoringConsumerSource(mode: 'shared' | 'standalone' | 'page'): string {
-  const factory = mode === 'shared' ? 'bridge.domFactory' : domAuthoringFactorySource(false, mode === 'page' ? 'playback' : 'edit')
-  const load = `const w=window;const data=JSON.parse(document.getElementById('${HTML_AUTHORING_DATA_ID}').textContent);w.__cwHtmlAuthoringConsumer?.dispose();w.__cwHtmlAuthoringRecords=data.records;`
-  if (mode === 'page') return load + `w.__cwHtmlAuthoringConsumer=(${factory})(document.documentElement,{records:()=>w.__cwHtmlAuthoringRecords,imageLayout,inlineGraphics:'frame'});`
-  return load + `const bridge=w.__cwHtmlFrameAuthoring;bridge?.setRecords(data.records);bridge?.setSources(data.sources??{});w.__cwHtmlAuthoringConsumer=(${createNestedDomAuthoring.toString()})(document.documentElement,${factory},{records:()=>w.__cwHtmlAuthoringRecords,imageLayout,inlineGraphics:'frame',shadowRoot:host=>bridge?.shadowRoot(host),resourceReference:value=>bridge?.resourceReference(value),resolveResource:value=>bridge?.resolveResource(value),matchesResource:(value,live)=>bridge?.matchesResource(value,live)??false},(${createAuthoringFrameGeometry.toString()}));`
+function illustrateProgramParagraph(source: string, binding: ComponentAuthorRecord['binding'], illustration: Illustration) {
+  const target = constantParagraph(source, binding)
+  if (!target) return
+  const { start, end } = target
+  const image = inlineMarkup(illustration)
+  const group = '<figure style="margin:0;position:relative;display:flow-root">'
+  const parent = binding.path.at(-2)
+  if (parent?.tag === 'figure') {
+    const from = source.lastIndexOf(group, start)
+    if (from >= 0 && source.startsWith('</figure>', end)) {
+      const at = from + group.length, old = parseHtmlStartTag(source, at)
+      if (old?.name === 'img' && old.end === start && old.attributes.some(a => a.name === 'src' && a.decodedValue === illustration.src))
+        return { source: source.slice(0, at) + image + source.slice(start), changes: [{ from: at, to: start, inserted: image.length }] }
+    }
+    return
+  }
+  const prefix = group + image, suffix = '</figure>'
+  const next = source.slice(0, start) + prefix + source.slice(start, end) + suffix + source.slice(end)
+  const leaf = binding.path.at(-1)!
+  const path = [...binding.path.slice(0, -1), { tag: 'figure', index: leaf.index }, { ...leaf, index: 1 }]
+  if (constantParagraph(next, { ...binding, path })?.start !== start + prefix.length) return
+  return { source: next, changes: [{ from: end, to: end, inserted: suffix.length }, { from: start, to: start, inserted: prefix.length }] }
 }
 
-const needsImageLayout = (records: HtmlAuthoringRecords) =>
-  Object.values(records).some(record => record.overrides.inlineImage?.side === 'both')
-
-function paragraphLayoutSource(tokens: readonly HtmlSourceToken[], consumer = '', dynamic = false): string {
-  const placed = tokens.some(token => token.kind === 'start-tag' && token.name === 'img' &&
-    token.attributes?.some(a => a.name === 'style' && a.decodedValue?.includes('--flow-bilateral')))
-  if (!placed && !consumer) return ''
-  const mount = placed ? `for(const img of document.querySelectorAll('p>img[style*="--flow-bilateral"]:not([data-cw-inline-image])'))imageLayout.mount(img);` : ''
-  return `((imageLayout)=>{${consumer}${mount}})(${placed || dynamic ? htmlImageLayoutSource() : 'undefined'});`
-    .replace(/<\/script/gi, '<\\/script')
-}
-
-function pagePlayback(tokens: readonly HtmlSourceToken[], consumer = '') {
-  const script = paragraphLayoutSource(tokens, consumer)
-  return script ? `<script id="${HTML_AUTHORING_CONSUMER_ID}"${consumer ? '' : ' data-cw-layout-only'}>${script}</script>` : ''
-}
-
-/** Static image placement needs only layout, not a new authoring record or an
- * extra frame bridge. Use the same removable consumer as other HTML edits. */
-export function updateHtmlParagraphLayout(source: string) {
-  if (!source.includes('--flow-bilateral')) return source
-  const tokens = scanHtmlSource(source).tokens
-  const regions = readableRegions(source, () => tokens)
-  const existing = regions.find(r => r.id === HTML_AUTHORING_CONSUMER_ID)
-  if (existing && regions.some(r => r.id === HTML_AUTHORING_DATA_ID)) return refreshHtmlAuthoringConsumer(source, () => tokens)
-  const wrapper = pagePlayback(tokens)
-  const end = tokens.findLast(token => token.kind === 'end-tag' && token.name === 'body')
-  const at = existing?.full.start ?? end?.span.start ?? source.length
-  return source.slice(0, at) + wrapper + source.slice(existing?.full.end ?? at)
-}
-
-/** A page can clone its source anchor. Follow just the unique live text
- * and add the delta to the browser's current translate, including redraws. */
-function mountAnchoredOffsets(records: HtmlAuthoringRecords) {
-  const active = new Map<string, Animation>()
-  const update = () => {
-    for (const [key, { binding, overrides }] of Object.entries(records)) {
-      const prior = active.get(key)
-      const previous = (prior?.effect as KeyframeEffect | undefined)?.target
-      // A mounted button can replace its caption. For clones, keep
-      // the original text check before testing uniqueness.
-      const nodes = Array.from(document.querySelectorAll('[data-cw-author-key="' + CSS.escape(key) + '"]'))
-        .filter(el => el.localName === binding.path.at(-1)!.tag && (
-          overrides.geometry?.control && el === previous ||
-          Array.from(el.childNodes).filter(n => n.nodeType === 3)[binding.textIndex ?? 0]?.nodeValue === binding.baseline))
-      const element = nodes.length === 1 ? nodes[0] : undefined
-      if (element === previous) continue
-      prior?.cancel()
-      active.delete(key)
-      if (element) {
-        const { translateX = 0, translateY = 0 } = overrides.geometry!
-        const delta = { translate: translateX + 'px ' + translateY + 'px' }
-        active.set(key, element.animate([delta, delta], { composite: 'add', fill: 'both', duration: 0 }))
-      }
+/** Consume an old edit request at its proven source, or leave it to the
+ * caller as an unresolved draft. Never seek the same caption elsewhere. */
+export function materializeHtmlAuthoringRecord(source: string, key: string, record: ComponentAuthorRecord, css = ''):
+  { source: string; changes: Change[] } | undefined {
+  const { binding, overrides, kind } = record
+  const { text, style, geometry, src, inlineImage } = overrides
+  if (!Object.keys(overrides).length) return { source, changes: [] }
+  const frame = record.scope?.['html:frame']
+  if (frame) {
+    const match = locateInlineFrame(source, frame)
+    if (!match?.attribute.valueSpan || !match.attribute.decodedValue) return
+    const { valueSpan, quote, decodedValue } = match.attribute
+    const scope = { ...record.scope }
+    if (match.child) scope['html:frame'] = match.child
+    else delete scope['html:frame']
+    delete scope['html:sources']
+    const html = patchHtmlAuthoringRecords(decodedValue, { ...readHtmlAuthoringRecords(decodedValue), [key]: { ...record, scope } })
+    const escaped = quote ? escapeHtmlAttribute(html, quote) : '"' + escapeHtmlAttribute(html, '"') + '"'
+    const { start, end } = valueSpan
+    return { source: source.slice(0, start) + escaped + source.slice(end),
+      changes: [{ from: start, to: end, inserted: escaped.length }] }
+  }
+  const leaf = binding.path.at(-1)
+  if (!leaf || binding.jsxLiteral || binding.textSlot || binding.context || binding.imageSource?.unresolved ||
+    binding.textRevision || Object.keys(record.scope ?? {}).some(name => !name.startsWith('dom:'))) return
+  const located = createHtmlSourceLocator(source).locateAuthorRecord(record, key)
+  if (binding.textOrigin || (!located && kind === 'text' && text !== undefined && !binding.textIndex &&
+    !Object.keys(record.scope ?? {}).length && boundTextOrigin(source, record, binding.baseline))) {
+    // Require the observed sink and the non-repeated template mapper to
+    // independently resolve the same literal. An iterator cannot edit a row.
+    if (kind !== 'text' || text === undefined || Object.keys(overrides).length !== 1) return
+    const edited = writeTemplateStringSource(source, { tag: leaf.tag, rawText: binding.baseline }, text, record)
+    if (edited.status !== 'applied' || edited.kind === 'html-text') return
+    return { source: edited.source, changes: [{ from: edited.start, to: edited.end,
+      inserted: edited.end - edited.start + edited.source.length - source.length }] }
+  }
+  if (kind === 'text' && leaf.tag === 'p' && inlineImage && !Object.keys(record.scope ?? {}).length &&
+    Object.keys(overrides).length === 1 && !located) return illustrateProgramParagraph(source, binding, inlineImage)
+  if (kind === 'text' && text !== undefined && !binding.textIndex && !Object.keys(record.scope ?? {}).length && Object.keys(overrides).length === 1 &&
+    (!located || located.valueSpan && overwrittenText(source, located.valueSpan.start))) {
+    const hit = programTextLookup(source, [])({ rawText: binding.baseline,
+      domPath: binding.path.map(({ tag, index }) => ({ name: tag, index })) })
+    if (hit && hit.literal !== undefined && hit.range && !hit.identity) {
+      const next = replaceProgramText(hit, text)
+      if (next === undefined) return
+      const { from, to } = hit.range
+      return { source: next, changes: [{ from, to, inserted: to - from + next.length - source.length }] }
     }
   }
-  update()
-  new MutationObserver(update).observe(document, {
-    subtree: true, childList: true, characterData: true, attributeFilter: ['data-cw-author-key'],
-  })
-}
-
-function translationLayer(source: string, records: HtmlAuthoringRecords, tokens: () => readonly HtmlSourceToken[]) {
-  const locator = createHtmlSourceLocator(source)
-  const rules: string[] = []
-  for (const [key, record] of Object.entries(records)) {
-    const { geometry } = record.overrides
-    const target = record.binding.path.at(-1)
-    const anchor = target?.attributes?.['data-cw-author-key']
-    // Nested labels move a surrounding control. Keep the DOM adapter
-    // for those, and for placements that depend on further path selectors.
-    if (geometry?.control && (target?.tag !== 'button' ||
-      record.binding.path.some(step => Object.keys(step.attributes ?? {}).some(name => name !== 'data-cw-author-key')))) return
-    if (!geometry || record.kind !== 'text' || !anchor || anchor !== key || !/^[\w-]+$/.test(anchor)
-      || Object.keys(record.overrides).some(k => k !== 'geometry')
-      || Object.keys(geometry).some(k => k !== 'translateX' && k !== 'translateY' && k !== 'control')
-      || record.binding.jsxLiteral || record.binding.textSlot || record.binding.context || Object.keys(record.scope ?? {}).length
-      || !locator.locateAuthorRecord(record, key)) return
-    rules.push(`[data-cw-author-key="${anchor}"]{translate:${geometry.translateX ?? 0}px ${geometry.translateY ?? 0}px}`)
+  if (!located || !equalComponentValue(located.scope, record.scope ?? {}) || located.path.at(-1)?.tag !== leaf.tag) return
+  const anchor = leaf.attributes?.['data-cw-author-key']
+  if (anchor && anchor !== located.path.at(-1)?.attributes?.['data-cw-author-key']) return
+  const target = { kind: 'element' as const, from: located.elementSpan.start, to: located.elementSpan.end }
+  const commands: HtmlSourceEditLeafCommand[] = []
+  if (text !== undefined) {
+    if (kind !== 'text' || !located.valueSpan || overwrittenText(source, located.valueSpan.start)) return
+    if (located.valueSpan.start === located.valueSpan.end && Object.keys(overrides).length === 1) {
+      const at = located.valueSpan.start, value = escapeHtmlText(text)
+      return { source: source.slice(0, at) + value + source.slice(at), changes: [{ from: at, to: at, inserted: value.length }] }
+    }
+    commands.push({ type: 'text', target: { kind: 'text', from: located.valueSpan.start, to: located.valueSpan.end }, text })
   }
-  if (!rules.length || source.includes('--flow-bilateral')) return
-  // Pure markup needs only CSS. A program may redraw the target or
-  // change its base style. Leave that composition to the browser.
-  const dynamic = tokens().some(token =>
-    token.kind === 'start-tag' && (token.name === 'script'
-      || token.name === 'link' && token.attributes?.some(a => a.name === 'rel' && /stylesheet/i.test(a.decodedValue ?? ''))
-      || token.attributes?.some(a => a.name.startsWith('on') || a.name === 'style' && /\btranslate\s*:/i.test(a.decodedValue ?? '')))
-    || token.rawKind === 'style' && /\btranslate\s*:|@import\b/i.test(source.slice(token.span.start, token.span.end)))
-  return dynamic
-    ? `<script id="${HTML_AUTHORING_CONSUMER_ID}">(${mountAnchoredOffsets.toString()})(JSON.parse(document.getElementById('${HTML_AUTHORING_DATA_ID}').textContent).records)</script>`
-    : `<style id="${HTML_AUTHORING_CONSUMER_ID}">${rules.join('\n')}</style>`
+  const patch = { ...style }
+  // A paragraph may expose several directly editable text nodes. Font and
+  // paint changes belong to the selected run, while alignment, line spacing
+  // and box properties still belong to the element.
+  const run: Record<string, string> = {}
+  if (located.hasTextSiblings) {
+    for (const [name, value] of Object.entries(patch)) if (runProperties.has(name)) {
+      run[name] = value
+      delete patch[name]
+    }
+  }
+  if (inlineImage) {
+    if (leaf.tag !== 'p' || kind !== 'text' || inlineImage.free || !located.valueSpan ||
+      overwrittenText(source, located.valueSpan.start)) return
+    patch.display = 'flow-root'
+  }
+  if (geometry) {
+    const { translateX, translateY, width, height, scaleX, scaleY, rotation, control, fractionX, fractionY } = geometry
+    if (fractionX !== undefined || fractionY !== undefined) return
+    const box = located.geometryBox?.span ?? located.elementSpan
+    const path = located.geometryBox?.path ?? located.path
+    const position: Record<string, string> = box.start === target.from ? patch : {}
+    const tag = parseHtmlStartTag(source, box.start)
+    const inline = tag?.attributes.find(a => a.name === 'style')
+    const interactive = control || /^(a|button|input|select|textarea|summary|canvas|g)$/.test(tag?.name ?? '')
+      || tag?.attributes.some(a => a.name === 'onclick' || a.name === 'role' && a.decodedValue === 'button')
+    const selector = path.map(step => step.tag + ':nth-child(' + (step.index + 1) + ')').join(' > ')
+    const proof = interactive ? proveHitTransformChain(source, selector) : visualTranslation(source, box.start)
+    if (!proof?.provable || proof.start !== box.start) return
+    if (proof.inlineBox) position.display = 'inline-block'
+    const styles = [css, inline?.decodedValue, ...scanHtmlSource(source).tokens.filter(t => t.rawKind === 'style')
+      .map(t => source.slice(t.span.start, t.span.end))].join('\n')
+    if (translateX !== undefined || translateY !== undefined) {
+      if (position.translate || /\btranslate\s*:/i.test(css)) return
+      position.translate = translatedCss(proof, translateX ?? 0, translateY ?? 0)
+    }
+    if (scaleX !== undefined || scaleY !== undefined) {
+      if (position.scale || /\bscale\s*:/i.test(styles)) return
+      position.scale = (scaleX ?? 1) + ' ' + (scaleY ?? scaleX ?? 1)
+    }
+    if (rotation !== undefined) {
+      if (position.rotate || /\brotate\s*:/i.test(styles)) return
+      position.rotate = rotation + 'deg'
+    }
+    if (width !== undefined) position.width = width + 'px'
+    if (height !== undefined) position.height = height + 'px'
+    if (position !== patch) commands.push({ type: 'style', target: { kind: 'element', from: box.start, to: box.end }, patch: position })
+  }
+  if (Object.keys(patch).length) commands.push({ type: 'style', target, patch })
+  if (src !== undefined && (kind !== 'image' || leaf.tag !== 'img' || located.path.some(step => step.tag === 'picture'))) return
+  const attributes: Record<string, string | null> = {}
+  if (src !== undefined) { attributes.src = src; attributes.srcset = null }
+  if (anchor === key) attributes['data-cw-author-key'] = null
+  if (Object.keys(attributes).length) commands.push({ type: 'attributes', target, patch: attributes })
+  const edited = applyHtmlSourceEdit(source, { type: 'batch', commands })
+  if (!edited.ok) return
+  if (located.valueSpan && Object.keys(run).length) {
+    // Keep the original encoding and line endings, even when a text edit or
+    // paragraph style changed offsets in the same operation.
+    let { start, end } = located.valueSpan
+    for (const change of edited.changes) {
+      const delta = change.inserted - (change.to - change.from)
+      if (change.to <= start) start += delta
+      if (change.to <= end) end += delta
+    }
+    const tag = authorSpotIsSvgText({ binding }) ? 'tspan' : 'span'
+    const open = '<' + tag + ' style="' + escapeHtmlAttribute(patchCompositionInlineStyle('', run), '"') + '">'
+    const close = '</' + tag + '>'
+    edited.source = edited.source.slice(0, start) + open + edited.source.slice(start, end) + close + edited.source.slice(end)
+    edited.changes.push({ from: end, to: end, inserted: close.length }, { from: start, to: start, inserted: open.length })
+  }
+  if (!inlineImage) return edited
+  const at = parseHtmlStartTag(edited.source, target.from)?.end
+  if (!at) return
+  const image = inlineMarkup(inlineImage)
+  return { source: edited.source.slice(0, at) + image + edited.source.slice(at),
+    changes: [...edited.changes, { from: at, to: at, inserted: image.length }] }
 }
 
-/** A saved consumer can expose today's API but still replay older binding rules.
- * Refresh its body in the served copy, keeping the source session and records intact. */
+// Saved frame adapters decorated srcdoc recursively. Remove the software
+// inside the child's own parser, preserving authored markup and references.
+function cleanNestedFrames(source: string, changes: Change[], editing: boolean) {
+  if (!needsAuthoringRefresh(source)) return source
+  for (const tag of [...scanHtmlSource(source).tokens].reverse()) {
+    if (tag.kind !== 'start-tag' || tag.name !== 'iframe') continue
+    const attr = tag.attributes?.find(a => a.name === 'srcdoc')
+    if (!attr?.valueSpan || !attr.decodedValue) continue
+    const child = refreshHtmlAuthoringConsumer(attr.decodedValue, undefined, { editing })
+    if (child === attr.decodedValue) continue
+    const { start, end } = attr.valueSpan
+    const next = attr.quote ? escapeHtmlAttribute(child, attr.quote) : '"' + escapeHtmlAttribute(child, '"') + '"'
+    source = source.slice(0, start) + next + source.slice(end)
+    changes.push({ from: start, to: end, inserted: next.length })
+    // The editor adds this stamp directly before the decorated srcdoc.
+    const key = tag.attributes?.find(a => a.name === 'data-cw-frame-key')
+    if (key?.valueSpan && key.valueSpan.end + 2 === attr.span.start && attr.decodedValue.includes('cw-html-frame-bootstrap')) {
+      source = source.slice(0, key.span.start) + source.slice(attr.span.start)
+      changes.push({ from: key.span.start, to: attr.span.start, inserted: 0 })
+    }
+  }
+  return source
+}
+
+function needsAuthoringRefresh(source: string) {
+  return source.includes('cw-html-') || source.includes('__cwPageTextOverrides') ||
+    source.includes('--flow-bilateral') || source.includes(HTML_IMAGE_LAYOUT_ID)
+}
+
+/** The preview agent already owns selection and gestures in memory. It
+ * reads legacy JSON directly. Do not execute old consumers or rebuild them. */
 export function refreshHtmlAuthoringConsumer(source: string, tokens?: () => readonly HtmlSourceToken[], options?: { editing: boolean }): string {
-  if (!source.includes(HTML_AUTHORING_CONSUMER_ID) || !source.includes(HTML_AUTHORING_DATA_ID)) return source
-  const regions = readableRegions(source, tokens)
-  const consumer = regions.find(region => region.id === HTML_AUTHORING_CONSUMER_ID)
-  if (!consumer || !regions.some(region => region.id === HTML_AUTHORING_DATA_ID)) return source
-  const data = authoringData(source, regions)
-  const records = recordsFromData(data)
-  if (Object.values(records).some(record => record.binding.textVersion)) {
-    const checked = readHtmlAuthoringRecords(source)
-    if (Object.keys(records).some(key => records[key]!.binding.textVersion !== checked[key]?.binding.textVersion))
-      return patchHtmlAuthoringRecords(source, checked, { tokens })
+  if (!needsAuthoringRefresh(source)) return source
+  if (options?.editing) {
+    const regions = readableRegions(source, tokens)
+    for (const region of regions.reverse()) if (region.id !== HTML_AUTHORING_DATA_ID && region.id !== HTML_IMAGE_LAYOUT_ID) {
+      source = source.slice(0, region.full.start) + source.slice(region.full.end)
+    }
+    return cleanNestedFrames(source, [], true)
   }
-  // Reconsider legacy offsets and newly added stylesheet dependencies at
-  // export. Reuse the save path so stale runtimes are replaced as a unit.
-  if (!options?.editing && (consumer.name === 'style' || pageRecordsOnly(records, sourcesFromData(data)) || Object.values(records).some(record =>
-    record.overrides.geometry && record.binding.path.at(-1)?.attributes?.['data-cw-author-key'])))
-    return patchHtmlAuthoringRecords(source, records, { tokens })
-  const { start, end } = consumer.content
-  const bootstrap = regions.find(region => region.id === 'cw-html-frame-bootstrap' && region.full.end <= consumer.full.start)
-  // The preview can gain its first centred image without reloading the page.
-  // Saved files carry the solver only while an image actually uses it.
-  const dynamic = options?.editing || needsImageLayout(records)
-  const current = paragraphLayoutSource(source.includes('--flow-bilateral') ? tokens?.() ?? scanHtmlSource(source).tokens : [],
-    authoringConsumerSource(bootstrap ? 'shared' : 'standalone'), dynamic)
-  const updated = consumer.name === 'style'
-    ? source.slice(0, consumer.full.start) + '<script id="' + HTML_AUTHORING_CONSUMER_ID + '">' + current + '</script>' + source.slice(consumer.full.end)
-    : source.slice(start, end) === current ? source : source.slice(0, start) + current + source.slice(end)
-  // Upgrade the installed bridge in place. Its tag and position precede the
-  // consumer, so it can supply the same adapter even on a previous release.
-  if (!bootstrap) return updated
-  const bridge = htmlFrameAuthoringBootstrapSource()
-  const { start: from, end: to } = bootstrap.content
-  return source.slice(from, to) === bridge ? updated : updated.slice(0, from) + bridge + updated.slice(to)
+  return patchHtmlAuthoringRecords(source, analyzeHtmlAuthoringRecords(source, tokens).authoringRecords, { tokens })
 }
 
+export const bilateralIssue = '居中双侧绕排依赖旧布局脚本。独立网页将单行居中显示图片，请改用左侧或右侧绕排以保留图文环绕。'
+
+export function hasBilateralImage(source: string) {
+  return source.includes('--flow-bilateral') && scanHtmlSource(source).tokens.some(tag =>
+    tag.kind === 'start-tag' && tag.name === 'img' && tag.attributes?.some(attr =>
+      attr.name === 'style' && /--flow-bilateral\s*:\s*1\b/.test(attr.decodedValue ?? '')))
+}
+
+// The text, image and style are the final HTML. Measure lines after layout
+// and on resize, without embedding edit addresses or old document contents.
+function withParagraphLayout(source: string, changes: Change[]) {
+  if (!hasBilateralImage(source)) return source
+  const at = scanHtmlSource(source).tokens.find(t => t.kind === 'end-tag' && (t.name === 'body' || t.name === 'html'))?.span.start ?? source.length
+  const layout = '<script id="' + HTML_IMAGE_LAYOUT_ID + '">(()=>{const layout=' + htmlImageLayoutSource() +
+    ';for(const img of document.querySelectorAll("p>img"))layout.mount(img)})()</script>'
+  changes.push({ from: at, to: at, inserted: layout.length })
+  return source.slice(0, at) + layout + source.slice(at)
+}
+
+export function updateHtmlParagraphLayout(source: string) {
+  return patchHtmlAuthoringRecords(source, readHtmlAuthoringRecords(source))
+}
+
+/** A frame is identified by its enclosing session. Inside it DOM paths are
+ * child-local, but the preview presents images relative to the entry file. */
+export function patchHtmlChildSource(frame: HtmlFrameSources[string], key: string, record: ComponentAuthorRecord) {
+  const scope = { ...record.scope }
+  delete scope['html:frame']
+  delete scope['html:sources']
+  const path = record.binding.path
+  const binding = { ...record.binding, path: path[0]?.tag === 'body' ? path : [{ tag: 'body', index: 1 }, ...path] }
+  const child = { ...record, scope, binding }
+  if (record.kind === 'image' && binding.baseline) {
+    const original = createHtmlSourceLocator(frame.html).locateAuthorRecord(child, key, true)?.value
+    if (original && original !== binding.baseline) {
+      const base = scanHtmlSource(frame.html).tokens.find(token => token.kind === 'start-tag' && token.name === 'base'
+        && token.attributes?.some(a => a.name === 'href'))?.attributes?.find(a => a.name === 'href')?.decodedValue
+      try {
+        const root = 'https://entry.invalid/'
+        const relativeTo = new URL(base ?? '', new URL(frame.base, root))
+        if (new URL(original, relativeTo).href === new URL(binding.baseline, root).href) binding.baseline = original
+      } catch { /* The ordinary exact-value check below still applies. */ }
+    }
+  }
+  return patchHtmlAuthoringRecords(frame.html, { ...readHtmlAuthoringRecords(frame.html), [key]: child })
+}
+
+/** Legacy callers still submit records. A successful write now means the
+ * native source was changed. Fail before acknowledging a non-source edit,
+ * so the caller retains the original and can recover the draft. */
 export function patchHtmlAuthoringRecords(source: string, records: HtmlAuthoringRecords, options: { sources?: HtmlFrameSources; tokens?: () => readonly HtmlSourceToken[] } = {},
-  changes?: Array<{ from: number; to: number; inserted: number }>): string {
-  // The caller may already have scanned this immutable source. Keep those
-  // lexical facts local to the operation, including validation of old data.
-  let scanned: readonly HtmlSourceToken[] | undefined
-  const tokens = options.tokens ?? (() => scanned ??= scanHtmlSource(source).tokens)
-  const regions = softwareRegions(source, tokens), previous = authoringData(source, regions)
-  recordsFromData(previous)
-  const sources = { ...sourcesFromData(previous), ...options.sources }
-  let clean = source
-  const omitted = [...regions.map(r => r.full), ...textOriginRegions(source)]
-  for (const { start, end } of omitted.sort((a, b) => b.start - a.start)) {
-    clean = clean.slice(0, start) + clean.slice(end)
-    changes?.push({ from: start, to: end, inserted: 0 })
+  changes?: Change[]): string {
+  const previous = analyzeHtmlAuthoringRecords(source, options.tokens)
+  // Validate an occupied software region before removing it from the copy.
+  void previous.authoringRecords
+  const edits = [...previous.omitted].reverse().map(({ start, end }) => ({ from: start, to: end, inserted: 0 }))
+  let clean = cleanNestedFrames(previous.source, edits, false)
+  const entries = Object.entries(componentAuthorRecordsSchema.parse(records))
+  if (entries.length > 1 && entries.some(([, record]) => record.overrides.style)) {
+    // Wrapping an earlier run changes its siblings' element and text indices.
+    // Consume those addresses first, while they still describe the source.
+    const locator = createHtmlSourceLocator(clean)
+    const order = new Map(entries.map(([key, record]) =>
+      [key, locator.locateAuthorRecord(record, key)?.valueSpan?.start ?? -1]))
+    entries.sort(([a], [b]) => order.get(b)! - order.get(a)!)
   }
-  records = currentRecords(componentAuthorRecordsSchema.parse(records), () => clean)
-  clean = markTextOrigins(clean, records, changes)
-  const json = JSON.stringify({ version: 1, records, ...(Object.keys(sources).length ? { sources } : {}) }).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
-  let cleanScan: readonly HtmlSourceToken[] | undefined
-  const cleanTokens = clean !== source ? () => cleanScan ??= scanHtmlSource(clean).tokens : tokens
-  const data = `<script id="${HTML_AUTHORING_DATA_ID}" type="application/json">${json}</script>`
-  const translation = !Object.keys(sources).length && translationLayer(clean, records, cleanTokens)
-  if (translation || pageRecordsOnly(records, sources)) {
-    const at = cleanTokens().findLast(t => t.kind === 'end-tag' && t.name === 'body')?.span.start ?? clean.length
-    // A source rewrite can absorb the last override. Keep the binding for the
-    // next edit without installing a DOM observer in the delivered page.
-    const active = Object.values(records).some(record => Object.keys(record.overrides).length)
-    const layer = data + (translation || pagePlayback(cleanTokens(), active ? authoringConsumerSource('page') : ''))
-    changes?.push({ from: at, to: at, inserted: layer.length })
-    return clean.slice(0, at) + layer + clean.slice(at)
+  for (const [key, record] of entries) {
+    const result = materializeHtmlAuthoringRecord(clean, key, record)
+    if (!result) throw new UnresolvedHtmlAuthoringEdit('“' + key + '” 无法确定唯一可写的源码位置。请保留手改并定位源码，或整理源码后重试。')
+    clean = result.source
+    edits.push(...result.changes)
   }
-  let decorated = decorateHtmlFrameAuthoring(clean, undefined, { sources }, changes, cleanTokens())
-  const decoratedTokens = scanHtmlSource(decorated).tokens
-  const bootstrap = softwareRegions(decorated, () => decoratedTokens).find(region => region.id === 'cw-html-frame-bootstrap')!
-  const bodyClose = decoratedTokens.filter(token => token.kind === 'end-tag' && token.name === 'body').at(-1)
-  decorated = decorated.slice(0, bootstrap.full.start) + data + decorated.slice(bootstrap.full.start)
-  changes?.push({ from: bootstrap.full.start, to: bootstrap.full.start, inserted: data.length })
-  const wrapper = `<script id="${HTML_AUTHORING_CONSUMER_ID}">${paragraphLayoutSource(decoratedTokens, authoringConsumerSource('shared'), needsImageLayout(records))}</script>`
-  const at = bodyClose ? bodyClose.span.start + (bodyClose.span.start >= bootstrap.full.start ? data.length : 0) : decorated.length
-  changes?.push({ from: at, to: at, inserted: wrapper.length })
-  return decorated.slice(0, at) + wrapper + decorated.slice(at)
+  const result = withParagraphLayout(clean, edits)
+  changes?.push(...edits)
+  return result
 }

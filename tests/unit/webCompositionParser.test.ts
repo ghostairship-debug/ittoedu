@@ -1,111 +1,79 @@
 // @vitest-environment node
+import { JSDOM } from 'jsdom'
 import { describe, expect, it } from 'vitest'
-import { z } from 'zod'
-import { parseWebComposition } from '../../src/main/workbench/htmlImport/parseWebComposition'
-import { walkComposition, type CompositionNode, type WebComposition } from '../../src/shared/composition/content'
-import { createWebCompositionSchema } from '../../src/shared/composition/schema'
-import { nativeElementContentSchema } from '../../src/shared/contracts/course-project-v9/schema'
+import { inspectHtmlSource, flattenHtmlSourceNodes } from '../../src/shared/html/htmlSourceStructure'
+import { applyHtmlSourceEdit } from '../../src/shared/html/htmlSourceEdits'
+import { extractHtmlResources } from '../../src/core/htmlImport/extractHtmlResources'
 
-function composition(html: string, previous?: WebComposition<never>) {
-  const parsed = parseWebComposition({ html, previous })
-  if (parsed.kind !== 'composition') throw new Error(`Unexpected program: ${parsed.reason}`)
-  return parsed.composition
-}
-function nodes(content: WebComposition<never>): CompositionNode<never>[] {
-  const result: CompositionNode<never>[] = []
-  walkComposition(content.root, node => result.push(node))
-  return result
-}
-function element(content: WebComposition<never>, tagName: string, htmlId?: string) {
-  const node = nodes(content).find(node => node.kind === 'element' && node.tagName === tagName
-    && (htmlId === undefined || node.attributes.id === htmlId))
-  if (node?.kind !== 'element') throw new Error(`Missing ${tagName} ${htmlId ?? ''}`)
-  return node
-}
+const nodes = (html: string) => flattenHtmlSourceNodes(inspectHtmlSource(html).roots)
 
-describe('HTML to editable Web composition', () => {
-  it('persists real CSS, HTML/SVG/template semantics, existing resource bindings and optional typed components without author IDs', () => {
+describe('HTML source composition', () => {
+  it('locates CSS, HTML/SVG, template contents and JSON without assigning editor identities', () => {
     const css = '.cards{display:grid;grid-template-columns:2fr 3fr;gap:24px}@media(max-width:600px){.cards{display:block}}'
     const html = `<!--before--><!DOCTYPE html><html lang="zh"><head><style>${css}</style></head><body>
-      <main class="cards"><p title="a &amp; b">A &lt; B</p><img src="cw-resource:photo" alt="示意图"></main>
+      <main class="cards"><p title="a &amp; b">A &lt; B</p><img src="photo.svg" alt="示意图"></main>
       <svg viewBox="0 0 120 80"><use xlink:href="#arrow"/></svg>
       <template><p>尚未显示</p><script>runOnlyAfterInstantiation()</script></template>
-      <guoling-document class="prose">{"blocks":[{"type":"paragraph","content":{"inlines":[{"type":"text","text":"课堂观察"}]}}]}</guoling-document>
-      <guoling-chart style="width:100%;height:300px"><script type="application/json">{"title":"观察次数","categories":["甲","乙"],"series":[{"name":"次数","values":[3,5]}]}</script></guoling-chart>
-      <guoling-native>{"nativeType":"unknown"}</guoling-native>
+      <script type="application/json" id="chart">{"title":"观察次数","values":[3,5]}</script>
       <script type="application/ld+json">{"description":"onload is ordinary data"}</script>
     </body></html><!--after-->`
-    const assets = { photo: { assetId: 'asset-photo' } }
-    const result = parseWebComposition({ html, assets })
-    expect(result.kind).toBe('composition')
-    if (result.kind !== 'composition') return
-    // Exercise the formal persistence representation, not a source-string equality gate.
-    const saved = createWebCompositionSchema(nativeElementContentSchema, z.never()).parse(JSON.parse(JSON.stringify(result.composition)))
-    expect(saved.doctype).toBe('<!DOCTYPE html>')
-    expect(saved.root.kind).toBe('element')
-    expect(element(saved, '#document').children.filter(node => node.kind === 'comment').map(node => node.text)).toEqual(['before', 'after'])
-    expect(element(saved, 'style').children).toEqual([expect.objectContaining({ kind: 'text', text: css })])
-    expect(element(saved, 'p').attributes.title).toBe('a & b')
-    expect(element(saved, 'p').children[0]).toMatchObject({ kind: 'text', text: 'A < B' })
-    expect(element(saved, 'svg')).toMatchObject({ namespace: 'http://www.w3.org/2000/svg', attributes: { viewBox: '0 0 120 80' } })
-    expect(element(saved, 'use').attributes['xlink:href']).toBe('#arrow')
-    expect(element(saved, 'template').children.map(node => node.kind === 'element' ? node.tagName : node.kind)).toEqual(['p', 'script'])
-    expect(element(saved, 'img').attributes.src).toBe('cw-resource:photo')
-    expect(saved.assets).toEqual(assets)
-    const doc = element(saved, 'guoling-document').children[0]!
-    expect(doc).toMatchObject({ kind: 'document', content: { blocks: [{ id: expect.any(String), type: 'paragraph' }] } })
-    const chart = element(saved, 'guoling-chart').children[0]!
-    expect(chart).toMatchObject({ kind: 'native', content: { nativeType: 'chart', data: { title: '观察次数', series: [{ points: [{ value: 3 }, { value: 5 }] }] } } })
-    expect(element(saved, 'guoling-native').children[0]).toMatchObject({ kind: 'text', text: '{"nativeType":"unknown"}' })
-    expect(result.diagnostics.map(item => item.code)).toEqual(['web-component-content'])
-    result.composition.assets.photo!.assetId = 'edited'
-    expect(assets.photo.assetId).toBe('asset-photo')
+    const { rules, data } = inspectHtmlSource(html)
+    expect(rules).toMatchObject([
+      { selector: '.cards', context: [], declarations: 'display:grid;grid-template-columns:2fr 3fr;gap:24px' },
+      { selector: '.cards', context: ['@media(max-width:600px)'], declarations: 'display:block' },
+    ])
+    const elements = nodes(html)
+    expect(elements.find(n => n.name === 'p')).toMatchObject({ attributes: { title: 'a & b' }, children: [{ value: 'A < B' }] })
+    expect(elements.find(n => n.name === 'template')!.children.map(n => n.name)).toEqual(['p', 'script'])
+    const chart = data.find(d => d.name === 'chart')!
+    expect(chart.value).toEqual({ title: '观察次数', values: [3, 5] })
+    const result = applyHtmlSourceEdit(html, { type: 'data', target: chart.address, path: ['values', 0], value: 7 })
+    if (!result.ok) throw new Error(result.message)
+    expect(result.source).toContain('<!--before--><!DOCTYPE html>')
+    expect(result.source).toContain('<!--after-->')
+    expect(result.source).toContain(css)
+    expect(result.source).toContain('xlink:href="#arrow"')
+    expect(result.source).not.toContain('data-courseware-')
+    const { window } = new JSDOM(result.source)
+    try {
+      const svg = window.document.querySelector('svg')!
+      expect(svg.namespaceURI).toBe('http://www.w3.org/2000/svg')
+      expect(svg.getAttribute('viewBox')).toBe('0 0 120 80')
+      expect(window.document.querySelector('img')!.getAttribute('src')).toBe('photo.svg')
+      expect(JSON.parse(window.document.querySelector('#chart')!.textContent!)).toEqual({ title: '观察次数', values: [7, 5] })
+    } finally { window.close() }
   })
 
-  it('keeps whole runnable HTML for real programs while accepting inert data and CSS behavior as composition', () => {
-    for (const html of [
-      '<script>window.answer = 42</script><button>Reveal</button>',
-      '<script type="module" src="./lesson.js"></script>',
-      '<button onclick="reveal()">Reveal</button>',
-      '<svg><a xlink:href="javascript:reveal()">Reveal</a></svg>',
-      '<iframe srcdoc="&lt;script&gt;reveal()&lt;/script&gt;"></iframe>',
-    ]) {
-      const result = parseWebComposition({ html })
-      expect(result).toMatchObject({ kind: 'program', html })
-    }
-    expect(parseWebComposition({ html: '<style>@keyframes move{to{transform:translateX(80px)}}</style><script type="application/json">{"script":"ordinary data"}</script><details><summary>Reveal</summary>Answer</details>' }).kind).toBe('composition')
+  it('retains runnable sources, leaves executable text out of editable JSON and keeps native disclosure controls', () => {
+    const html = '<style>@keyframes move{to{transform:translateX(80px)}}</style>' +
+      '<script>window.answer=42</script><script type="module" src="./lesson.js"></script>' +
+      '<button onclick="reveal()">Reveal</button><svg><a xlink:href="javascript:reveal()">Reveal</a></svg>' +
+      '<iframe srcdoc="&lt;script&gt;reveal()&lt;/script&gt;"></iframe>' +
+      '<script type="application/json">{"script":"ordinary data"}</script><details><summary>Reveal</summary>Answer</details>'
+    const { rules, data } = inspectHtmlSource(html)
+    expect(rules[0]).toMatchObject({ selector: 'to', context: ['@keyframes move'] })
+    expect(data.map(d => d.value)).toEqual([{ script: 'ordinary data' }])
+    expect(nodes(html).filter(n => n.sourceOnly)).toHaveLength(2)
+    expect(nodes(html).find(n => n.name === 'iframe')!.attributes.srcdoc).toBe('<script>reveal()</script>')
+    const closure = extractHtmlResources({ html, siblingFiles: new Map([['lesson.js', Buffer.from('export const a=42')]]) })
+    expect(closure.modules?.['lesson.js']).toContain('export const a=42')
+    expect(closure.html).toContain('onclick="reveal()"')
+    expect(closure.html).toContain('<details><summary>Reveal</summary>Answer</details>')
   })
 
-  it('preserves unambiguous identities across source edits, insertions and reordering without attaching source markers', () => {
-    const first = composition('<main><h1>Title</h1><article id="alpha"><p>Original</p></article><article id="beta"><p>Other</p></article><footer>End</footer></main>')
-    const firstSnapshot = structuredClone(first)
-    const second = composition('<main><aside>New</aside><h1>Changed title</h1><article id="beta"><p>Other</p></article><article id="alpha"><p>Revised</p></article><footer>End</footer></main>', first)
-    expect(element(second, 'main').id).toBe(element(first, 'main').id)
-    expect(element(second, 'h1').id).toBe(element(first, 'h1').id)
-    expect(element(second, 'h1').children[0]!.id).toBe(element(first, 'h1').children[0]!.id)
-    for (const id of ['alpha', 'beta']) {
-      expect(element(second, 'article', id).id).toBe(element(first, 'article', id).id)
-      expect(element(second, 'article', id).children[0]!.id).toBe(element(first, 'article', id).children[0]!.id)
-    }
-    expect(new Set(nodes(second).map(node => node.id)).size).toBe(nodes(second).length)
-    expect(first).toEqual(firstSnapshot)
-    expect(nodes(second).filter(node => node.kind === 'element').every(node => !Object.keys(node.attributes).some(key => key.startsWith('data-courseware-')))).toBe(true)
-    const ambiguous = composition('<main><p>Old A</p><p>Old B</p></main>')
-    const replaced = composition('<main><p>New A</p><p>New B</p></main>', ambiguous)
-    const oldParagraphIds = new Set(nodes(ambiguous).filter(node => node.kind === 'element' && node.tagName === 'p').map(node => node.id))
-    expect(nodes(replaced).filter(node => node.kind === 'element' && node.tagName === 'p').every(node => !oldParagraphIds.has(node.id))).toBe(true)
-    const componentHtml = '<guoling-document>{"blocks":[{"type":"paragraph","content":{"inlines":[{"type":"text","text":"Original"}]}}]}</guoling-document><guoling-chart>{"categories":["A","B"],"series":[{"name":"Values","values":[3,5]}]}</guoling-chart>'
-    const original = composition(componentHtml)
-    const edited = composition(componentHtml.replace('Original', 'Revised').replace('[3,5]', '[7,5]'), original)
-    const originalDoc = element(original, 'guoling-document').children[0]!
-    const editedDoc = element(edited, 'guoling-document').children[0]!
-    if (originalDoc.kind !== 'document' || editedDoc.kind !== 'document') throw new Error('Expected document')
-    expect(editedDoc.content.blocks[0]!.id).toBe(originalDoc.content.blocks[0]!.id)
-    const originalChart = element(original, 'guoling-chart').children[0]!
-    const editedChart = element(edited, 'guoling-chart').children[0]!
-    if (originalChart.kind !== 'native' || editedChart.kind !== 'native' || originalChart.content.nativeType !== 'chart' || editedChart.content.nativeType !== 'chart') throw new Error('Expected chart')
-    expect(editedChart.content.data.categories).toEqual(originalChart.content.data.categories)
-    expect(editedChart.content.data.series[0]!.id).toBe(originalChart.content.data.series[0]!.id)
-    expect(editedChart.content.data.series[0]!.points[0]).toEqual({ ...originalChart.content.data.series[0]!.points[0], value: 7 })
+  it('re-locates authors’ own IDs after insertion and reorder and rejects expired addresses', () => {
+    const original = '<main><h1>Title</h1><article id="alpha"><p>Original</p></article><article id="beta"><p>Other</p></article><footer>End</footer></main>'
+    const alpha = (text: string) => nodes(text).find(n => n.attributes.id === 'alpha')!
+    const old = alpha(original).children[0].children[0].address!
+    const revised = original.replace('<h1>Title', '<aside>New</aside><h1>Changed title')
+    const move = applyHtmlSourceEdit(revised, { type: 'move', target: alpha(revised).address!,
+      parent: nodes(revised).find(n => n.name === 'main')!.address!, index: 3 })
+    if (!move.ok) throw new Error(move.message)
+    expect(applyHtmlSourceEdit(move.source, { type: 'text', target: old, text: 'Lost' })).toMatchObject({ ok: false, reason: 'source-changed' })
+    const edit = applyHtmlSourceEdit(move.source, { type: 'text', target: alpha(move.source).children[0].children[0].address!, text: 'Revised' })
+    if (!edit.ok) throw new Error(edit.message)
+    expect(edit.source).toContain('<article id="beta"><p>Other</p></article><article id="alpha"><p>Revised</p></article>')
+    expect(edit.source).not.toMatch(/data-courseware-|data-guoling-/)
+    expect(alpha(original).children[0].children[0].value).toBe('Original')
   })
 })

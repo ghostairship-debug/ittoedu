@@ -1,5 +1,5 @@
 import { DOMSerializer } from 'prosemirror-model'
-import type { OfficeView } from '../../shared/contracts/component-platform/project'
+import type { OfficeView } from '../../core/office/linkage/model'
 import type { DocxInlineImage } from '../../shared/workbench/docxAdvancedEditing'
 import type { DocxEquation } from '../../shared/workbench/officeFiles'
 import { wordEquation } from '../documentFiles/office/wordEquation'

@@ -1,152 +1,123 @@
 // @vitest-environment node
-import { expect, it } from 'vitest'
-import { HTML_PROGRAM_DEFINITION, WEB_DEFINITION } from '../../src/components/web/data'
-import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
-import { createBlankCourseProjectV10, createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
-import { planProgramAdoption } from '../../src/core/course/embeddedProgram'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { componentProjectFiles, projectEntryDirectory } from '../../src/core/projectFiles/componentPlatform'
-import { courseAuthorFieldTarget } from '../../src/core/tools/ToolTargets'
-import { prepareWorkspaceProgram } from '../../src/main/workbench/contentApply/workspaceProgram'
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, it, onTestFinished } from 'vitest'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData, projectDataToGlxModel } from '../../src/core/v2/glxDocumentModel'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { createGlxProjectSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { programSelectionContext } from '../../src/main/workbench/execution/programSelectionContext'
-import { captureProgramOriginal } from '../../src/main/workbench/htmlImport/programOriginal'
-import { readVersionProgramFiles } from '../../src/main/workbench/htmlImport/workspaceProgramFiles'
-import type { DocumentModel } from '../../src/shared/workbench/document'
+import { programVerificationSummary, verifyProgramEdit } from '../../src/main/workbench/execution/programEditVerification'
+import type { ExecutionToolRecord } from '../../src/shared/workbench/execution'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 
-async function program(html: string) {
-  await loadBuiltinComponentSource('guoling.html-program')
-  const project = createBlankProgramProject(), id = project.rootIds[0]!
-  project.instances[id]!.data = { html }
-  const model: DocumentModel = { kind: 'course-v10', project, resources: { components: {}, assets: {} } }
-  return { id, model }
+const selected = { pageId: 'route', blockIds: ['card'] }
+const path = 'cards/card.html'
+const parent = '<h1>沿河出发</h1><canvas id="chart"></canvas>'
+const child = '<link rel="stylesheet" href="cards.css"><button data-id="green">沿河出发</button><script src="cards.js"></script>'
+function scene() {
+  const initial = createGlxModel({ title: '行程', entry: 'intro.html', files: {
+    'intro.html': Buffer.from(parent), 'route.html': Buffer.from(parent),
+    [path]: Buffer.from(child), 'cards/cards.js': Buffer.from('const routes=[{id:"green",title:"沿河出发"}]'),
+    'cards/cards.css': Buffer.from('@media (max-width:600px){button{color:green}}'),
+    'cards/Card.tsx': Buffer.from('export const First=()=><strong>沿河出发</strong>'),
+    'cards/Other.jsx': Buffer.from('export const Other=()=><strong>沿河出发</strong>'),
+  } })
+  const project = modelToProjectData(initial)
+  project.deck.pages.push({ id: 'route', title: '路线', path: 'route.html', width: 900, height: 520 })
+  project.deck.toc = [{ pageIds: ['start', 'route'] }]
+  const frame = { x: 10, y: 20, w: 240, h: 180, z: 1 }
+  project.canvas.blocks = [
+    { id: 'other', pageId: 'start', frame, path, shared: true },
+    { id: 'card', pageId: 'route', frame, path, shared: true },
+  ]
+  return projectDataToGlxModel(project, initial)
 }
 
-it('resolves a selected slide to its sole program and requires an explicit instance on a mixed slide', () => {
-  const project = createBlankCourseProjectV10(), first = project.instances[project.rootIds[0]!]!
-  project.definitions[HTML_PROGRAM_DEFINITION.id] = HTML_PROGRAM_DEFINITION
-  project.definitions[WEB_DEFINITION.id] = WEB_DEFINITION
-  project.instances.intro = { id: 'intro', definitionId: HTML_PROGRAM_DEFINITION.id, data: { html: '<p>导入</p>' } }
-  project.instances.note = { id: 'note', definitionId: WEB_DEFINITION.id, data: { html: '<p>说明</p>' } }
-  project.instances.quiz = { id: 'quiz', definitionId: HTML_PROGRAM_DEFINITION.id, data: { html: '<p>练习</p>' } }
-  first.childIds = ['intro', 'note']
-  project.instances.second = { ...structuredClone(first), id: 'second', name: '练习', childIds: ['quiz'] }
-  project.rootIds.push('second')
-  const model: DocumentModel = { kind: 'course-v10', project, resources: { components: {}, assets: {} } }
-  const mixed = { kind: 'course-surface', surfaceId: first.id } as const
-  const second = { kind: 'course-surface', surfaceId: 'second' } as const
-  const files = componentProjectFiles(project, model.resources)
-  const programAt = (path?: string) => files.find(file => file.kind === 'html' && file.path === path)?.target
-  expect(programAt(projectEntryDirectory(model, [second])?.path)).toEqual({ kind: 'instance', instanceId: 'quiz' })
-  expect(projectEntryDirectory(model, [mixed])).toBeUndefined()
-  expect(projectEntryDirectory(model, [mixed, second])).toBeUndefined()
-  const intro = { kind: 'course-instance', surfaceId: first.id, instanceId: 'intro' } as const
-  expect(programAt(projectEntryDirectory(model, [intro])?.path)).toEqual({ kind: 'instance', instanceId: 'intro' })
+it('uses the actual page and its blocks even when the same source is shared with another page', () => {
+  const project = modelToProjectData(scene())
+  const summary = programSelectionContext(project, 4, selected)
+  expect(summary).toMatchObject({
+    pageId: 'route', width: 900, height: 520, revision: 4, selection: ['card'],
+    blocks: [{ id: 'card', path, pageId: 'route', shared: true }],
+  })
+  expect(summary.pages.find(p => p.id === summary.pageId)?.path).toBe('route.html')
+  expect(summary).not.toHaveProperty('writable')
+  expect(programSelectionContext(project, 4).pageId).toBe('start')
+  expect(programSelectionContext(project, 4, { pageId: 'route', blockIds: [] }).selection).toEqual([])
 })
 
-it('identifies unsaved copy among repeated labels without sending replaced words or granting source writes', async () => {
-  const original = '<h1>新展</h1><p>同一展区</p><p>旧的提问</p><p>同一展区</p><script>const tip="缺少题名"</script>'
-  const { id, model } = await program(original)
-  const saved = structuredClone(model)
-  const edited = original.replace('旧的提问', '你先听哪一块布？').replace('缺少题名', '给小展起个名。')
-  model.project.instances[id]!.data = { html: edited }
-  const context = programSelectionContext(model, projectEntryDirectory(model)!, [], '调整线路', saved)!
-  const excerpts = context.unsavedText!.excerpts
-  expect(excerpts.map(x => x.text)).toEqual(['你先听哪一块布？', '给小展起个名。'])
-  expect(excerpts[0]!.offset).toBe(edited.indexOf('你先听'))
-  expect(context.observed).toEqual([])
-  expect(programSelectionContext(model, projectEntryDirectory(model)!, [], '调整线路', model)?.unsavedText).toBeUndefined()
+it.each([
+  { pageId: 'removed', blockIds: [] },
+  { pageId: 'route', blockIds: ['other'] },
+  { pageId: 'route', blockIds: ['card', 'removed'] },
+])('does not promote a removed or off-page selection to a whole page ($blockIds)', focus => {
+  expect(() => programSelectionContext(modelToProjectData(scene()), 8, focus)).toThrow(/页面已移除|选区已改变/)
 })
 
-it('shows matching JSX source beside a canvas edit without making a component instance into a source anchor', async () => {
-  const { model, id } = await program('')
-  const entry = 'index.html', files = new Map([
-    [entry, '<main id="app"></main>'],
-    ['src/First.tsx', 'export const First = () => <h2>\n  出发\n</h2>'],
-    ['src/Other.jsx', 'export const Other = () => <h2>{"出发"}</h2>'],
-    ['src/Unrelated.tsx', 'export const Third = () => <><h3>出发</h3><h2>等候</h2></>'],
-  ])
-  const source = await readVersionProgramFiles({ paths: [...files.keys()], async read(path) { return Buffer.from(files.get(path)!) } }, entry)
-  const instance = model.project.instances[id]!
-  const prepared = await prepareWorkspaceProgram({ ...source, instance, assetVersions: {} })
-  const siblings = new Map([...files].slice(1).map(([name, text]) => [name, Buffer.from(text)]))
-  const { edits } = planProgramAdoption(model, instance, { source: { ...prepared, version: source.version, paths: source.paths,
-    original: captureProgramOriginal(entry, source.entryBytes, siblings) } })
-  const adopted = new CourseV10Driver().apply(model, captureComponentOperation(model.project, edits))
-  const binding = { kind: 'dom' as const, baseline: '出发', path: [{ tag: 'body', index: 1 }, { tag: 'h2', index: 0 }] }
-  if (adopted.kind !== 'course-v10') throw new Error('Expected a GLX project')
-  adopted.project.instances[id]!.authoring!.records = { title: { kind: 'text', binding, overrides: { text: '等候' } } }
-  const target = courseAuthorFieldTarget(id, { instanceId: id, kind: 'text', authorKey: 'title', initialValue: '等候',
-    bindingStatus: 'bound', binding })
-  const context = programSelectionContext(adopted, projectEntryDirectory(adopted)!, [target], '看看标题')!
-  expect(context.focus[0]).toMatchObject({ overrides: { text: '等候' } })
-  expect(context.anchors).toEqual([undefined])
-  expect(context.related?.map(hit => hit.path.split('/').at(-1)).sort()).toEqual(['First.tsx', 'Other.jsx'])
-  for (const hit of context.related!) {
-    const source = files.get(hit.path.slice(hit.path.lastIndexOf('src/')))!
-    expect(source.slice(hit.offset, hit.offset + hit.text.length)).toBe(hit.text)
-    expect(hit.text).toContain('出发')
+async function fixture(writable: boolean) {
+  const root = await mkdtemp(join(tmpdir(), 'glx-selection-'))
+  const host = new DocumentHostService(root), runId = randomUUID()
+  onTestFinished(async () => {
+    await host.tools.stop(runId)
+    await closeTestDocuments(host)
+    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+  })
+  const { documentId } = await host.createGlx(scene())
+  const session = host.registry.get(documentId)
+  const human = createGlxProjectSession(session, { actor: 'human' })
+  await host.tools.beginRun({ runId, actor: 'agent',
+    documents: [{ documentId, glxSelection: selected, writable: writable ? [{ kind: 'document' }] : [] }],
+    fileAccess: { permission: 'workspace', workspaceRoot: root } })
+  const tool = async (name: string, input: object) => {
+    const callId = randomUUID()
+    const record: ExecutionToolRecord = { callId, requestId: runId, providerCallId: callId, state: 'returned',
+      call: { name, input } }
+    const before = session.read()
+    record.result = await host.tools.execute(runId, callId, record.call)
+    verifyProgramEdit(record, before, () => session.read(), selected)
+    return record
   }
+  return { human, tool }
+}
+
+it('reads the unsaved selected HTML, JS, JSX and CSS without turning a search or page selection into a grant', async () => {
+  const { human, tool } = await fixture(false)
+  const draft = human.snapshot()
+  draft.files[path] = child.replace('沿河出发', '手改路线')
+  await human.commit(draft, human.revision)
+  const revision = human.revision
+  const read = await tool('file.read', { source: 'project', path })
+  expect(read.result).toMatchObject({ kind: 'read', data: { content: draft.files[path] } })
+  const matches = await tool('file.grep', { source: 'project', path: 'cards', query: '沿河出发' })
+  if (matches.result?.kind !== 'read') throw new Error(JSON.stringify(matches.result))
+  const result = matches.result.data as { matches: { path: string }[] }
+  expect(result.matches.map(hit => hit.path).sort()).toEqual(['cards/Card.tsx', 'cards/Other.jsx', 'cards/cards.js'])
+  expect((await tool('file.grep', { source: 'project', path: 'cards', query: 'max-width' })).result)
+    .toMatchObject({ kind: 'read', data: { matches: [{ path: 'cards/cards.css' }] } })
+  const denied = await tool('file.patch', { source: 'project', path, oldText: '手改路线', newText: '覆盖' })
+  expect(denied.result).toMatchObject({ kind: 'error', code: 'not-authorized' })
+  expect(programVerificationSummary(denied)).toBe('')
+  expect(human.revision).toBe(revision)
+  expect(human.snapshot().files[path]).toBe(draft.files[path])
 })
 
-it.each(['dataset.id', 'value'])('relates a %s keyed caption to real JS data and responsive CSS in separate original files', async key => {
-  const { id, model } = await program('')
-  const entry = 'index.html', files = new Map([
-    [entry, '<link rel="stylesheet" href="cards.css"><main></main><script src="cards.js"></script>'],
-    ['cards.css', '.seat{color:#666}@media(max-width:480px){.seat{display:block}}.other{display:none}'],
-    ['cards.js', `const rows = [
- { id:"east", time:"08:00" },
- { id:"west", time:"16:00" }
-]
-for (const row of rows) {
- const button=document.createElement("button")
- button.className="seat"
- button.${key}=row.id
- button.textContent="预约"
- document.querySelector("main").append(button)
-}`],
-  ])
-  const source = await readVersionProgramFiles({ paths: [...files.keys()], async read(path) { return Buffer.from(files.get(path)!) } }, entry)
-  const instance = model.project.instances[id]!
-  const prepared = await prepareWorkspaceProgram({ ...source, instance, assetVersions: {} })
-  const { edits } = planProgramAdoption(model, instance, { source: { ...prepared, version: source.version, paths: source.paths,
-    original: captureProgramOriginal(entry, source.entryBytes, source.siblingFiles) } })
-  const adopted = new CourseV10Driver().apply(model, captureComponentOperation(model.project, edits))
-  const target = courseAuthorFieldTarget(id, { instanceId: id, kind: 'text', authorKey: 'seat', initialValue: '预约',
-    scope: key === 'value' ? {} : { 'dom:0:data-id': 'west' }, bindingStatus: 'bound',
-    binding: { kind: 'dom', baseline: '预约', path: [{ tag: 'body', index: 1 }, { tag: 'main', index: 0 },
-      { tag: 'button', index: 0, attributes: { class: 'seat', ...(key === 'value' && { value: 'west' }) } }] } })
-  const context = programSelectionContext(adopted, projectEntryDirectory(adopted)!, [target], '改这一处')
-  expect(JSON.stringify(context?.focus)).toContain('west')
-  expect(JSON.stringify(context?.focus)).not.toContain('"index"')
-  expect(context?.observed.map(path => path.split('/').at(-1)).sort()).toEqual(['cards.css', 'cards.js'])
-  expect(context?.styles).toContainEqual(expect.objectContaining({ text: '.seat{display:block}', conditions: ['@media(max-width:480px)'] }))
-  const text = JSON.stringify(context?.related)
-  expect(text).toContain('16:00')
-  expect(text).toContain('button.' + key)
-  expect(text).not.toContain('08:00')
-})
-
-it('keeps nested locations distinct from an equal parent, and finds a human override named in the next request', async () => {
-  const { id, model } = await program('<style>#title{color:red}</style><h2 id="title">出发</h2><iframe srcdoc="<h2 id=&quot;title&quot;>出发</h2>"></iframe>')
-  const binding = { kind: 'dom' as const, baseline: '出发', path: [{ tag: 'body', index: 1 }, { tag: 'h2', index: 0, attributes: { id: 'title' } }] }
-  const target = courseAuthorFieldTarget(id, { instanceId: id, kind: 'text', authorKey: 'title', initialValue: '出发',
-    bindingStatus: 'bound', scope: { 'document:path': 'pending:0:frame-id' }, binding })
-  const child = programSelectionContext(model, projectEntryDirectory(model)!, [target], '改标题')
-  expect(child?.focus[0]).toMatchObject({ preview: '<h2 id="title">出发</h2>' })
-  expect(child?.observed).toEqual([])
-  expect(child?.styles).toBeUndefined()
-  model.project.instances[id]!.authoring = { records: { title: { kind: 'text', binding, overrides: { text: '沿河出发' } } } }
-  const named = programSelectionContext(model, projectEntryDirectory(model)!, [], '请把沿河出发改成沿河散步')
-  expect(named?.related?.[0]).toMatchObject({ path: expect.stringMatching(/\.authoring\.json$/), text: '"text": "沿河出发"', place: '#title' })
-})
-
-it('distinguishes selecting a whole canvas from an internal drawing and locates its drawing context', async () => {
-  const { id, model } = await program('<canvas id="path"></canvas><script>const ctx=document.getElementById("path").getContext("2d")</script>')
-  const target = courseAuthorFieldTarget(id, { instanceId: id, kind: 'image', authorKey: 'drawing', initialValue: '', bindingStatus: 'bound',
-    binding: { kind: 'dom', baseline: '', path: [{ tag: 'body', index: 1 }, { tag: 'canvas', index: 0, attributes: { id: 'path' } }] } })
-  const context = programSelectionContext(model, projectEntryDirectory(model)!, [target], '把这张图的折线改成蓝色')
-  expect(context?.focus[0]).toMatchObject({ graphic: 'Canvas', editable: expect.stringContaining('整图'),
-    element: { path: 'entry.html', text: '<canvas id="path"></canvas>' } })
-  expect(context?.related?.[0].text).toContain('getContext')
+it('verifies the actual block source and project relation commits independently of an equal parent caption', async () => {
+  const { human, tool } = await fixture(true)
+  const updated = await tool('file.patch', { source: 'project', path, oldText: '沿河出发', newText: '沿河散步' })
+  expect(updated.result).toMatchObject({ kind: 'read', data: { status: 'applied', verification: { source: {
+    selectedPaths: [path], members: { changed: [path], totalChanged: 1 },
+  } } } })
+  expect(programVerificationSummary(updated)).toContain(path)
+  expect(human.snapshot().files).toMatchObject({ 'intro.html': parent, 'route.html': parent, [path]: child.replace('沿河出发', '沿河散步') })
+  const move = await tool('project.edit', { operationId: randomUUID(), expectedRevision: human.revision,
+    operations: [{ op: 'block.move', blockId: 'card', x: 180, y: 35 }] })
+  expect(move.result).toMatchObject({ kind: 'read', data: { status: 'applied', verification: {
+    source: { changed: ['画布布局'] },
+  } } })
+  expect(programVerificationSummary(move)).toContain('画布布局')
+  expect(programSelectionContext(human.snapshot(), human.revision, selected).blocks[0]?.frame)
+    .toMatchObject({ x: 180, y: 35 })
 })

@@ -1,17 +1,8 @@
+// @vitest-environment node
 /**
- * 022 / 060 的发布物数据边界：AI 消息、trace、凭据与本机个人路径不得进入
- * `.h5lesson`、Published payload 与导出 HTML。
- *
- * `docs/development-plan/reviews/2026-09-21-r20-contextual-acceptance.md:85`
- * 记录当时「没有任何测试或脚本证明消息/trace/凭据不进入发布物」，仓库里只有
- * 一次人工扫描结论。这个文件把那句话变成可重复执行的断言。
- *
- * 一个永远通过的检查器没有价值，所以本文件同时证明三件事：
- * 1. 每条规则都有样本，样本确实会开火（新增规则而不补样本会让本文件变红）；
- * 2. 把凭据/会话记录/trace/个人路径注入真实产物后，真实 producer 的输出会被拒绝；
- * 3. 真实干净产物 0 命中，且压缩代码里形似凭据的表达式不会误报。
- *
- * 本文件只读产物，不运行 `refresh:*`，不改写 `examples/`。
+ * Check both directions with real artifacts. Inject credentials, local paths
+ * and diagnostics, then verify the clean project and both reader formats.
+ * Public historical samples stay read-only inputs to the release scan.
  */
 import { createPackage, createPackageWithOptions, getRawHeader } from '@electron/asar'
 import {
@@ -43,16 +34,8 @@ import {
   scanReleaseArtifactText,
   scanReleaseArtifactTree,
 } from '../../scripts/releaseArtifactBoundary'
-import { componentPackagesFromArchive } from '@/renderer/components/componentPackageStore'
-import { buildPublishedCourseStandaloneHtml } from '@/renderer/export/course/buildCoursePackages'
-import { buildPublishedCourseV2Payload } from '@/renderer/export/course/buildPublishedCourse'
-import {
-  createCourseProjectArchive,
-  openCourseProjectArchive,
-} from '../../src/core/drivers/codecs/courseProjectArchive'
-import type { CoursePublishSources } from '@/renderer/export/course/buildPublishedCourse'
-
-const PLAYER_BUNDLE = 'window.__COURSE_PLAYER_PLACEHOLDER__=true;'
+import { glxOfficeSession } from '../helpers/glxOfficeSession'
+import { exportGlxReader } from '../../src/main/workbench/glx/GlxDelivery'
 const SAMPLE_PROJECT = path.join(
   releaseArtifactRepositoryRoot,
   'examples',
@@ -71,16 +54,17 @@ function readArtifact(absolutePath: string): Uint8Array {
   return new Uint8Array(readFileSync(absolutePath))
 }
 
-function sampleProjectSources(): { archive: ReturnType<typeof openCourseProjectArchive>; sources: CoursePublishSources } {
-  const archive = openCourseProjectArchive(readArtifact(SAMPLE_PROJECT))
-  return {
-    archive,
-    sources: {
-      project: archive.project,
-      assetFiles: archive.assetFiles,
-      components: componentPackagesFromArchive(archive.project, archive.componentFiles),
-    },
-  }
+async function buildArtifacts(body = '干净工程') {
+  const h = await glxOfficeSession({
+    'index.html': '<!doctype html><html><head><title>交付</title></head><body><h1>' + body +
+      '</h1><button onclick="this.textContent=1">开始</button></body></html>',
+  })
+  const project = path.join(h.root, '工程.glx')
+  await h.host.saveGlx(h.documentId, project)
+  const reader = async (name: string) => (await exportGlxReader(h.owner, h.owner.read(), path.join(h.root, name), {})).path
+  const html = await reader('读者版.html')
+  const zip = await reader('离线包.zip')
+  return { project, html, zip }
 }
 
 function ruleIdsIn(findings: ReturnType<typeof scanReleaseArtifactText>): string[] {
@@ -265,79 +249,38 @@ describe('注入 fixture 必须被拒绝（检查器非空转）', () => {
     expect(pathFinding?.entry).toBe('C:/Users/teacher/notes.json')
   })
 
-  it('会话记录信封注入 Published payload 会被拒绝', () => {
-    const { sources } = sampleProjectSources()
-    const published = buildPublishedCourseV2Payload(sources)
-    const text = JSON.stringify(published)
-    expect(ruleIdsIn(scanReleaseArtifactText(text, { artifact: 'Published V2' }))).toEqual([])
-
-    const injected = text.replace(
-      '"format":',
-      `"conversationId":"${FAKE_CONVERSATION_ID}","sessionIds":["${FAKE_CONVERSATION_ID}"],"format":`,
-    )
-    expect(() =>
-      assertReleaseArtifactBoundaryClean(
-        scanReleaseArtifactText(injected, { artifact: 'Published V2' }),
-        'Published payload',
-      ),
-    ).toThrow(/Published payload 发现 \d+ 处[\s\S]*conversation\.record-field/u)
+  it('会话记录信封混入工程原件时能定位到实际条目', async () => {
+    const { project } = await buildArtifacts(JSON.stringify({ conversationId: FAKE_CONVERSATION_ID, sessionIds: [FAKE_CONVERSATION_ID] }))
+    const { findings } = await scanReleaseArtifactPath(project)
+    expect(findings).toContainEqual(expect.objectContaining({
+      entry: 'index.html', location: 'entry-content', ruleId: 'conversation.record-field',
+    }))
+    expect(() => assertReleaseArtifactBoundaryClean([...findings], '工程')).toThrow(/conversation\.record-field/u)
   })
 
-  it('trace 与诊断日志片段注入导出 HTML 会被拒绝', () => {
-    const { sources } = sampleProjectSources()
-    const html = buildPublishedCourseStandaloneHtml(sources, PLAYER_BUNDLE)
+  it('trace 与诊断日志片段注入导出 HTML 会被拒绝', async () => {
+    const artifacts = await buildArtifacts()
+    const html = readFileSync(artifacts.html, 'utf8')
     expect(ruleIdsIn(scanReleaseArtifactText(html, { artifact: '导出 HTML' }))).toEqual([])
-
-    const injected = html.replace(
-      '</body>',
-      '<script>/* editor-diagnostics.jsonl */</script>' +
-        '<script>{"kind":"turn-ended","status":"completed"}</script></body>',
-    )
-    expect(() =>
-      assertReleaseArtifactBoundaryClean(
-        scanReleaseArtifactText(injected, { artifact: '导出 HTML' }),
-        '导出 HTML',
-      ),
-    ).toThrow(/导出 HTML 发现 \d+ 处[\s\S]*trace\.diagnostic-log-file/u)
+    const injected = html.replace('</body>', '<script>/* editor-diagnostics.jsonl */</script>' +
+      '<script>{"kind":"turn-ended","status":"completed"}</script></body>')
+    expect(() => assertReleaseArtifactBoundaryClean(scanReleaseArtifactText(injected, { artifact: '导出 HTML' }), '导出 HTML'))
+      .toThrow(/导出 HTML 发现 \d+ 处[\s\S]*trace\.diagnostic-log-file/u)
   })
 
-  it('把凭据写进真实工程后，真实 producer 的三种产物都会被拒绝', () => {
-    const { archive } = sampleProjectSources()
-    const tampered = {
-      ...archive,
-      project: { ...archive.project, title: `示例互动课件 ${FAKE_OPENAI_KEY}` },
-    }
-    const tamperedSources: CoursePublishSources = {
-      project: tampered.project,
-      assetFiles: tampered.assetFiles,
-      components: componentPackagesFromArchive(tampered.project, tampered.componentFiles),
-    }
+  it('凭据写入作者原件后，实际保存的 GLX、导出网页与 ZIP 都会被拒绝', async () => {
+    const { project, html, zip } = await buildArtifacts(FAKE_OPENAI_KEY)
+    expect(readFileSync(project, 'utf8')).not.toContain(FAKE_OPENAI_KEY)
+    expect(readFileSync(html, 'utf8')).toContain(FAKE_OPENAI_KEY)
+    expect(strFromU8(unzipSync(readArtifact(zip))['index.html'])).toContain(FAKE_OPENAI_KEY)
+    for (const artifact of [project, html, zip])
+      await expect(assertReleaseArtifactPathClean(artifact)).rejects.toThrow(/credential\.openai-api-key/u)
+  })
 
-    const archiveBytes = createCourseProjectArchive(tampered)
-    expect(() =>
-      assertReleaseArtifactBoundaryClean(
-        scanReleaseArtifactBytes(archiveBytes, { artifact: '篡改后的 .h5lesson' }),
-        '篡改后的 .h5lesson',
-      ),
-    ).toThrow(/credential\.openai-api-key/u)
-
-    const publishedText = JSON.stringify(buildPublishedCourseV2Payload(tamperedSources))
-    expect(publishedText).toContain(FAKE_OPENAI_KEY)
-    expect(() =>
-      assertReleaseArtifactBoundaryClean(
-        scanReleaseArtifactText(publishedText, { artifact: '篡改后的 Published V2' }),
-        '篡改后的 Published V2',
-      ),
-    ).toThrow(/credential\.openai-api-key/u)
-
-    const html = buildPublishedCourseStandaloneHtml(tamperedSources, PLAYER_BUNDLE)
-    expect(html).toContain(FAKE_OPENAI_KEY)
-    expect(() =>
-      assertReleaseArtifactBoundaryClean(
-        scanReleaseArtifactText(html, { artifact: '篡改后的导出 HTML' }),
-        '篡改后的导出 HTML',
-      ),
-    ).toThrow(/credential\.openai-api-key/u)
+  it('截断的 GLX 无法读取时不得判为干净', async () => {
+    const { project } = await buildArtifacts()
+    writeFileSync(project, readArtifact(project).slice(0, 80))
+    await expect(assertReleaseArtifactPathClean(project)).rejects.toThrow()
   })
 
   it('带 ZIP 签名却解不开时失败关闭，不把压缩内容判成干净', () => {
@@ -379,24 +322,16 @@ describe('真实产物 0 命中', () => {
     }
   })
 
-  it('真实 producer 重新生成的工程 / Published / 导出 HTML 干净', () => {
-    const { archive, sources } = sampleProjectSources()
-
-    const archiveBytes = createCourseProjectArchive(archive)
-    expect(unzipSync(archiveBytes)['project.json']).toBeDefined()
-    expect(
-      scanReleaseArtifactBytes(archiveBytes, { artifact: '重新生成的 .h5lesson' }),
-    ).toEqual([])
-
-    const published = buildPublishedCourseV2Payload(sources)
-    expect(published.title).toBe(archive.project.title)
-    expect(
-      scanReleaseArtifactText(JSON.stringify(published), { artifact: '重新生成的 Published V2' }),
-    ).toEqual([])
-
-    const html = buildPublishedCourseStandaloneHtml(sources, PLAYER_BUNDLE)
-    expect(html.length).toBeGreaterThan(1000)
-    expect(scanReleaseArtifactText(html, { artifact: '重新生成的导出 HTML' })).toEqual([])
+  it('真实保存的 GLX、导出网页与 ZIP 全部干净，工程内实际条目也已检查', async () => {
+    const { project, html, zip } = await buildArtifacts()
+    const coverage = await assertReleaseArtifactPathClean(project)
+    expect(coverage.archives).toBe(1)
+    expect(coverage.entries).toBeGreaterThanOrEqual(5)
+    expect(coverage.bytes).toBeGreaterThan(0)
+    expect(readFileSync(html, 'utf8')).toContain('干净工程')
+    expect(strFromU8(unzipSync(readArtifact(zip))['index.html'])).toContain('干净工程')
+    await assertReleaseArtifactPathClean(html)
+    await assertReleaseArtifactPathClean(zip)
   })
 
   it('压缩条目必须解压后才能命中：不解压的扫描会漏掉条目内容', () => {
@@ -463,12 +398,10 @@ describe('发布边界目标清单只有一处定义', () => {
 
   it('verify-release.ts 从同一来源取目标，没有第二份平行清单', () => {
     // 正例：发布脚本的边界调用点必须用派生结果，而不是就地拼一份清单。
-    expect(verifyReleaseSource).toContain(
-      'releaseArtifactBoundaryTargetPaths(projectRoot)',
+    expect(verifyReleaseSource).toMatch(
+      /await verifyReleaseArtifactBoundary\(\s*'发布物数据边界',\s*releaseArtifactBoundaryTargetPaths\(projectRoot\),?\s*\)/u,
     )
     // 反例：这 6 个文件名不得再出现在任何 `path.join(...)` 字面量里。
-    // 只禁 `path.join` 形式 —— `benchmarkNotices.includes('render-host-benchmark-v2.html')`
-    // 是「第三方声明文件必须提到该文件名」的内容断言，不是路径定义。
     for (const relative of RELEASE_ARTIFACT_BOUNDARY_DEFAULT_TARGETS) {
       const fileName = path
         .basename(relative)
@@ -477,15 +410,8 @@ describe('发布边界目标清单只有一处定义', () => {
         new RegExp(`path\\.join\\([^()]*'${fileName}'`, 'su'),
       )
     }
-    // 具名引用只能走同一个取值函数，且 key 必须都是已声明的 key。
-    const referencedKeys = [
-      ...verifyReleaseSource.matchAll(
-        /releaseArtifactBoundaryTargetPath\(\s*'([A-Za-z]+)'/gu,
-      ),
-    ].map((match) => match[1])
-    expect(referencedKeys.length).toBeGreaterThanOrEqual(5)
-    const declaredKeys = Object.keys(RELEASE_ARTIFACT_BOUNDARY_DEFAULT_TARGET_FILES)
-    for (const key of referencedKeys) expect(declaredKeys).toContain(key)
+    // 旧样件仅参与整批扫描，现役工作流无需再按 key 取旧组件或旧工程。
+    expect(verifyReleaseSource).not.toMatch(/releaseArtifactBoundaryTargetPath\(/u)
   })
 
   it('verify-release.ts 里不出现仓库相对路径字面量', () => {

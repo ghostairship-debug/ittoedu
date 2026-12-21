@@ -1,6 +1,6 @@
 // @vitest-environment node
-import { existsSync } from 'node:fs'
-import { chromium, type Browser, type Page } from '@playwright/test'
+import type { Browser, Page } from '@playwright/test'
+import { launchTestChromium } from '../../helpers/launchTestChromium'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { applyElementDragToSource, proveHitTransformChain } from '../../../src/shared/html/v2/dragHitSync'
 
@@ -295,13 +295,7 @@ function expectMoved(before: { x: number; y: number }, after: { x: number; y: nu
 describe('headless Chromium mouse hit testing', () => {
   let browser: Browser
   beforeAll(async () => {
-    const executablePath = [
-      'C:/Program Files/Google/Chrome/Application/chrome.exe',
-      'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-      'C:/Users/74755/AppData/Local/ms-playwright/chromium-1255/chrome-win64/chrome.exe',
-    ].find(path => existsSync(path))
-    if (!executablePath) throw new Error('未找到本机 Chrome、Edge 或 Playwright Chromium 1255')
-    browser = await chromium.launch({ headless: true, executablePath })
+    browser = await launchTestChromium()
   }, 30_000)
   afterAll(async () => { await browser?.close() })
 

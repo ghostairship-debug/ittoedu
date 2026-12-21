@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "const": "project"
+        },
+        "project": {
+          "$ref": "#/$defs/__schema0"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "refresh": {
+          "type": "boolean"
+        },
+        "path": {
+          "$ref": "#/$defs/__schema1"
+        },
+        "version": {
+          "$ref": "#/$defs/__schema1"
+        },
+        "query": {
+          "$ref": "#/$defs/__schema1"
+        },
+        "full": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "const": "project"
+        },
+        "project": {
+          "$ref": "#/$defs/__schema0"
+        },
+        "section": {
+          "type": "string",
+          "enum": [
+            "deck",
+            "canvas",
+            "bindings"
+          ]
+        }
+      },
+      "required": [
+        "source",
+        "section"
+      ],
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "__schema0": {
+      "$ref": "#/$defs/__schema1"
+    },
+    "__schema1": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

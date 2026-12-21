@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { workbookScale } from '../../src/core/course/workbookScale'
+import { workbookScale } from '../../src/shared/html/workbookScale'
 
 const html = `<style>#pool::after { background-size:calc(100% / var(--blocks)) 100% }</style>
 <div id="pool"><b class="red"></b><b class="blue"></b><i id="cut"></i></div>

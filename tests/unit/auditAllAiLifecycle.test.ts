@@ -6,6 +6,7 @@ import path from 'node:path'
 import { transformSync } from 'esbuild'
 import { parse, type Node } from 'acorn'
 import { afterEach, expect, it, vi } from 'vitest'
+import { freezeComputeInputs, freezeTaskInputs } from '../../src/main/workbench/delegation/freezeTaskInputs'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
@@ -29,7 +30,7 @@ it.each(['source', 'inline'])('CA-153 reads one full snapshot when preparing 40 
   const directory = await fixture(), service = new AttachmentService({ directory, extractor: { extract: async () => ({ material: { version: 1, extractorVersion: 'fixture', format: 'docx', fragments: Array.from({ length: 40 }, (_, i) => ({ id: `p${i}`, kind: 'text' as const, text: `page${i}`, locator: { part: 'word/document.xml', paragraph: i + 1 } })), assets: [], gaps: [] }, pageImages: [] }) } })
   const source = await service.receiveBytes({ name: 'a.docx', bytes: new TextEncoder().encode('PK fixture'), source: { kind: 'paste' } }), snapshot = await service.extract(source.id)
   const attachments = snapshot.representations.map(rep => ({ attachmentId: snapshot.id, representationId: rep.id, delivery: delivery as any }))
-  const readSnapshot = vi.spyOn(service, 'readSnapshot'), current = { workspaceId: 'w', conversationId: 'c' }
+  const readSnapshot = vi.spyOn(service, 'readSnapshot'), current = { workspaceId: 'w', conversationId: 'c', messages: [] }
   const h = Object.assign(Object.create(ExecutionDesktopService.prototype), { attachments: service, required: async () => current, timing: () => {},
     conversations: { readWorkspace: async () => ({ rootPath: directory }) }, options: { settings: { snapshot: async () => selection, read: async () => ({ profile: { roles: {} } }) } } }) as any
   await h.prepareSubmission({ workspaceId: 'w', conversationId: 'c', submissionId: 's', text: 'read', documents: [], attachments }, current, 'digest', [])
@@ -41,8 +42,14 @@ it.each(['source', 'inline'])('CA-153 reads one full snapshot when preparing 40 
 it('CA-214 freezes actual immutable CSV attachment bytes by granted material ID without treating the UUID as a path', async () => {
   const directory = await fixture(), attachments = new AttachmentService({ directory }), original = await attachments.receiveBytes({ name: 'data.csv', bytes: new TextEncoder().encode('a,b\n1,2'), source: { kind: 'paste' } })
   const pathRead = vi.fn(async () => { throw new Error('Material ID is not a file path') })
-  const freeze = expression('src/main/workbench/workbenchToolServices.ts', node => node.type === 'Property' && node.key.name === 'computeInputs' ? node.value.properties.find((property: any) => property.key.name === 'freeze')?.value : undefined,
-    { host: { agentFiles: { readAuthorizedFile: pathRead } }, fileContext: () => ({ assertActive: () => {} }), materialIds: new Map([['r', new Set([original.id])]]), attachmentsDesktopService: async () => ({ attachments }) })
+  const ports = { host: { agentFiles: { authorizeTaskInput: pathRead, readAuthorizedFile: pathRead } },
+    fileContext: () => ({ assertActive: () => {} }), materialIds: new Map([['r', new Set([original.id])]]),
+    attachmentsDesktopService: async () => ({ attachments }), deliverySignals: new Map(), freezeTaskInputs }
+  const source = 'src/main/workbench/workbenchToolServices.ts'
+  const action = (name: string) => (node: any) => node.type === 'Property' && node.key.name === name
+    ? node.value.properties.find((property: any) => property.key.name === 'freeze')?.value : undefined
+  const services = { taskInputs: { freeze: expression(source, action('taskInputs'), ports) } }
+  const freeze = expression(source, action('computeInputs'), { ...ports, services, freezeComputeInputs })
   expect(await freeze('r', [original.id])).toEqual([{ name: 'data.csv', bytes: new TextEncoder().encode('a,b\n1,2') }]); expect(pathRead).not.toHaveBeenCalled()
 })
 it('CA-279 registers actual tool-derived sources in the existing conversation owner and releases both managed snapshots on deletion', async () => {

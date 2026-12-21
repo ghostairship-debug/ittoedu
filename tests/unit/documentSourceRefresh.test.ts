@@ -25,7 +25,7 @@ describe('source refresh receipts', () => {
     const session = await DocumentSession.create({ documentId: 'refresh', epoch: 'first', model: text(base), saved: true,
       binding: { kind: 'file', path: '/draft.html', version: 'old', bindingVersion: 1 } }, createTextDriver(), persistence)
     await session.reconcileFile({ epoch: 'first', baseRevision: 0, bindingVersion: 1 }, async () => ({ model: text(next), version: 'new', matchesDisk: true }))
-    expect(durable.operations[0]!.sourceChange).toMatchObject({ kind: 'edits', edits: [{ from: 0, removed: base, text: next }] })
+    expect(durable.operations[0]!.effect).toMatchObject({ kind: 'source', documentKind: 'text', edits: [{ from: 0, removed: base, text: next }] })
     expect(durable.operations[0]!.textChanges).toBeUndefined()
     const restored = await DocumentSession.restore(durable, 'restored', createTextDriver(), persistence)
     expect(restored.read()).toMatchObject({ revision: 1, dirty: false, undoDepth: 1, model: { source: next } })
@@ -40,7 +40,7 @@ describe('source refresh receipts', () => {
     }
     await restored.execute({ documentId: restored.documentId, epoch: 'restored', operationId: 'typing', baseRevision: restored.read().revision,
       actor: 'human', mutation: { type: 'command', command: { type: 'markdown.splice', from: 10, to: 11, text: 'typed' } } })
-    expect(durable.operations.at(-1)!.sourceChange).toMatchObject({ kind: 'edits', edits: [{ from: 10, removed: next.slice(10, 11), text: 'typed' }] })
+    expect(durable.operations.at(-1)!.effect).toMatchObject({ kind: 'source', documentKind: 'text', edits: [{ from: 10, removed: next.slice(10, 11), text: 'typed' }] })
     expect(durable.operations.at(-1)!.textChanges?.source).toEqual([{ from: 10, to: 11, inserted: 5 }])
   })
 })

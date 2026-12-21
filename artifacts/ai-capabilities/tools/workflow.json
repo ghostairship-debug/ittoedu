@@ -207,6 +207,10 @@
                           "minLength": 1,
                           "type": "string"
                         },
+                        "projectFormat": {
+                          "const": "glx-v2",
+                          "type": "string"
+                        },
                         "save": {
                           "const": true,
                           "type": "boolean"
@@ -240,6 +244,10 @@
                               "minLength": 1,
                               "type": "string"
                             },
+                            "projectFormat": {
+                              "const": "glx-v2",
+                              "type": "string"
+                            },
                             "save": {
                               "const": true,
                               "type": "boolean"
@@ -259,7 +267,7 @@
                               "type": "string"
                             },
                             "firstPage": {
-                              "description": "新建工程首个空白页的正式结构 path，可用 file.list 传 source=project 获取。",
+                              "description": "已有空白 GLX 工程的首页原件 path，例如 index.html。",
                               "minLength": 1,
                               "type": "string"
                             },
@@ -279,7 +287,7 @@
                           "type": "object"
                         }
                       ],
-                      "description": "按稿装配原生 Slides。授权新建和保存时只需 create 和 save:true，已有空白稿沿用 project 和 firstPage。"
+                      "description": "按稿装配标准 HTML 页面。授权新建和保存时只需 create 和 save:true，已有空白稿沿用 project 和 firstPage。"
                     }
                   },
                   "required": [
@@ -367,9 +375,13 @@
                 "pattern": "\\.html$",
                 "type": "string"
               },
+              "projectFormat": {
+                "const": "glx-v2",
+                "type": "string"
+              },
               "workbook": {
                 "additionalProperties": false,
-                "description": "内嵌 Excel 用附件 attachmentId 或工作空间相对路径 from，指定 sheet 与本工作簿的 read（如 [\"B2\",\"另一表!C3\"]）。网页用 workbook.sheet(\"表名\").cell(\"B2\") 读取，原表改动后会重算。另加一本用 project.apply，关联参数加 append:true。",
+                "description": "内嵌 Excel 用附件 attachmentId 或工作空间相对路径 from，指定 sheet 与本工作簿的 read（如 [\"B2\",\"另一表!C3\"]）。网页用 workbook.sheet(\"表名\").cell(\"B2\") 读取，原表改动后会重算。",
                 "properties": {
                   "append": {
                     "description": "给已有程序另加一本时设为 true，保留已关联工作簿。",
@@ -385,7 +397,7 @@
                     "type": "string"
                   },
                   "live": {
-                    "description": "以后靠原表更新时，用工作空间中已保存的 from 路径并设为 true。只跟随保存，不写回。",
+                    "description": "GLX v2 将工作簿内嵌为可编辑原件，当前不支持跟随工程外的文件保存。",
                     "type": "boolean"
                   },
                   "read": {
@@ -651,7 +663,7 @@
                   "additionalProperties": false,
                   "properties": {
                     "control": {
-                      "description": "该页内唯一的对象名称，由制作组用 object.insert label 或 object.update properties.label 设置。",
+                      "description": "该页内唯一的按钮文字或 aria-label，由制作组在页面原件中提供。",
                       "minLength": 1,
                       "type": "string"
                     },
@@ -1336,7 +1348,7 @@
     ],
     "type": "object"
   },
-  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
+  "invocation": "普通连接启动时确定核心工具。专业工具按真实授权和当前任务发现，离线索引只提供查询。",
   "name": "workflow",
   "version": 1
 }

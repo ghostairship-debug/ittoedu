@@ -1,79 +1,69 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createCourseDocumentHost, deferred } from '../helpers/courseDocumentHost'
-import { createEditorStoreKernel } from '../../src/renderer/store/editorStoreKernel'
-import { insertCourseElement } from '../../src/renderer/media/commitCourseMediaAuthoring'
-import { useDocumentTabsController, type CourseDocumentsPort } from '../../src/renderer/lessonWorkspace/controller/useDocumentTabsController'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import type { DocumentSnapshot } from '../../src/shared/workbench/document'
+import type { RecoverableDocumentFilePort } from '../../src/renderer/documentFiles/documentFileSession'
+import { useLessonWorkspaceController } from '../../src/renderer/lessonWorkspace/controller/useLessonWorkspaceController'
+import { useDocumentTabsController } from '../../src/renderer/lessonWorkspace/controller/useDocumentTabsController'
 import { WorkspaceFilesTree } from '../../src/renderer/lessonWorkspace/view/WorkspaceFilesTree'
 import type { WorkspaceFilesAPI, WorkspaceFilesRequest } from '../../src/shared/workbench/workspaceFiles'
 
-afterEach(cleanup)
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-it.each(['open', 'create'] as const)('CA177 late course %s attaches its tab without stealing the later navigation', async action => {
-  const h = await createCourseDocumentHost(), gate = deferred(), started = deferred()
-  const previous = h.bridge.read().activeDocumentId!
-  if (action === 'open') {
-    await h.seedFile('late.h5lesson', 'late')
-    const original = h.api.open
-    h.api.open = async path => { started.resolve(); await gate.promise; return original(path) }
-  } else {
-    const original = h.api.create
-    h.api.create = async (...args) => { started.resolve(); await gate.promise; return original(...args) }
-  }
-  const pending = action === 'open' ? h.bridge.open('late.h5lesson') : h.bridge.create()
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+function snapshot(documentId: string): DocumentSnapshot {
+  return { documentId, epoch: 'one', model: createGlxModel({ title: documentId }),
+    binding: { kind: 'untitled', suggestedName: documentId + '.glx' }, revision: 0,
+    dirty: true, saving: false, undoDepth: 0, redoDepth: 0, recoverable: true }
+}
+
+it.each(['open', 'create'] as const)('CA177 late GLX %s attaches its tab without stealing later navigation', async action => {
+  const gate = deferred(), started = deferred()
+  const glx = vi.fn(async () => { started.resolve(); await gate.promise; return snapshot('late') })
+  vi.stubGlobal('desktopAPI', { glx })
+  const lessonOperation = async () => ({ recent: [] })
+  const { result } = renderHook(() => {
+    const tabs = useDocumentTabsController({ documentPort: {} as RecoverableDocumentFilePort })
+    const workspace = useLessonWorkspaceController({ lessonOperation, tabs })
+    return { tabs, workspace }
+  })
+  act(() => { result.current.tabs.attachGlx(snapshot('previous'), true) })
+  let opening!: Promise<void | boolean>
+  act(() => { opening = action === 'open' ? result.current.workspace.actions.openFile({ path: 'late.glx', name: 'late.glx', kind: 'file' })
+    : result.current.workspace.actions.newStandaloneProject() })
   await started.promise
-  await h.bridge.activate(previous)
-  gate.resolve(); await pending
-  expect(h.bridge.read().activeDocumentId).toBe(previous)
-  expect(h.bridge.read().documents).toHaveLength(2)
-  h.dispose()
+  act(() => { result.current.tabs.setActiveTab('previous') })
+  await act(async () => { gate.resolve(); await opening })
+  expect(result.current.tabs.activeTab).toBe('previous')
+  expect(result.current.tabs.tabs.map(t => t.id)).toEqual(['previous', 'late'])
 })
 
 it('CA177 focus read and close ACK preserve the current tab chosen during their waits', async () => {
-  const h = await createCourseDocumentHost()
-  await h.seedFile('b.h5lesson', 'B'); await h.seedFile('c.h5lesson', 'C')
-  const a = h.bridge.read().activeDocumentId!, b = (await h.api.open('b.h5lesson')).documentId, c = (await h.api.open('c.h5lesson')).documentId
-  const closeGate = deferred(), closeStarted = deferred()
-  const courses: CourseDocumentsPort = { documents: await h.api.list(), activeDocumentId: a, activation: 1,
-    activate: id => h.bridge.activate(id), close: async () => { closeStarted.resolve(); await closeGate.promise; return true } }
-  const unavailable = async (): Promise<never> => { throw new Error('Unexpected legacy path') }
-  const { result } = renderHook(() => useDocumentTabsController({ courseDocuments: courses,
-    documentPort: { documents: h.api, openDocument: unavailable, saveDocument: unavailable, watchDocument: () => () => {} } }))
-  let closing!: Promise<boolean>
-  act(() => { closing = result.current.closeTab(result.current.tabs.find(tab => tab.id === a)!) })
-  await closeStarted.promise
-  await act(async () => { result.current.setActiveTab(b); await Promise.resolve() })
-  await act(async () => { closeGate.resolve(); await closing })
-  expect(result.current.activeTab).toBe(b)
-  expect(result.current.tabs.some(tab => tab.id === a)).toBe(false)
-  const readGate = deferred(), readStarted = deferred(), originalRead = h.api.read
-  h.api.read = async id => { readStarted.resolve(); await readGate.promise; return originalRead(id) }
-  let focusing!: Promise<void | boolean>
-  act(() => { focusing = result.current.focusDocument(c) }); await readStarted.promise
-  await act(async () => { result.current.setActiveTab(b); await Promise.resolve() })
-  await act(async () => { readGate.resolve(); await focusing })
-  expect(result.current.activeTab).toBe(b)
-  expect(h.bridge.read().activeDocumentId).toBe(b)
-  h.dispose()
-})
-
-it('CA178 insertion commits to its captured course but a changed state keeps its selection', async () => {
-  const h = await createCourseDocumentHost(), kernel = createEditorStoreKernel({ bridge: h.bridge, commit() {} })
-  const initial = h.bridge.captureTarget(), surfaceId = initial.surfaceId!
-  await h.bridge.edit([{ type: 'surface.presentation.set', surfaceId, presentation: { initialStateId: 'a', states: [
-    { id: 'a', title: 'A', overrides: {} }, { id: 'b', title: 'B', overrides: {} },
-  ] } }])
-  h.bridge.selectPresentationState(initial.documentId, 'a', surfaceId)
-  const target = h.bridge.captureTarget(), gate = deferred(), started = deferred()
-  h.controls.beforeAppend = async () => { started.resolve(); await gate.promise }
-  const inserting = insertCourseElement(kernel, target, 'text')
-  await started.promise
-  h.bridge.selectPresentationState(target.documentId, 'b', surfaceId)
-  gate.resolve(); const inserted = await inserting
-  expect(h.bridge.read().activeStateId).toBe('b')
-  expect(h.bridge.read().selectedInstanceIds).toEqual(target.instanceIds)
-  expect(h.bridge.read().project!.instances[inserted.instanceIds[0]!]).toBeDefined()
-  h.dispose()
+  const closeGate = deferred(), readGate = deferred()
+  const read = vi.fn(async (id: string) => { await readGate.promise; return snapshot(id) })
+  const port = { documents: { subscribe: () => () => {}, read } } as unknown as RecoverableDocumentFilePort
+  const { result } = renderHook(() => useDocumentTabsController({ documentPort: port }))
+  act(() => {
+    result.current.attachGlx(snapshot('a'), true)
+    result.current.attachGlx(snapshot('b'), false)
+    result.current.registerEditor('a', { session: { documentId: 'a', subscribe: () => () => {} },
+      close: async () => { await closeGate.promise; return true } } as unknown as Parameters<typeof result.current.registerEditor>[1])
+  })
+  const closing = result.current.closeTab(result.current.tabs[0])
+  act(() => { result.current.setActiveTab('b') })
+  await act(async () => { closeGate.resolve(); expect(await closing).toBe(true) })
+  expect(result.current.activeTab).toBe('b')
+  expect(result.current.tabs.some(tab => tab.id === 'a')).toBe(false)
+  const focusing = result.current.focusDocument('c')
+  expect(read).toHaveBeenCalledWith('c')
+  act(() => { result.current.setActiveTab('b') })
+  await act(async () => { readGate.resolve(); expect(await focusing).toBe(false) })
+  expect(result.current.activeTab).toBe('b')
 })
 
 it('CA134 a directory resolve from the previous workspace cannot navigate the new workspace', async () => {

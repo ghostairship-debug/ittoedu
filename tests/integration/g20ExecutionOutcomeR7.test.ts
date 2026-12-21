@@ -1,17 +1,13 @@
 // @vitest-environment node
-import { setRootContainers } from '../helpers/glxWorkFixture'
 import { describe, expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { TEXT_DEFINITION, textDataEdit } from '../../src/components/text/adapters'
-import { createTextComponentData } from '../../src/components/text/data'
 import { executionCompletionIssues, executionExitDecision, hasUnresolvedToolFailure, newFileDeliveryFacts, persistedToolWork, runEndSummary, serviceToolOutcome, toolFailed, unrecoveredReconcileRuntimeFailure } from '../../src/main/workbench/execution/executionOutcome'
 import { applicationEventFacts, committedFact } from '../../src/main/workbench/execution/executionToolFacts'
-import type { ContentApplyResult } from '../../src/core/contentApply/planning/types'
+import type { PublicContentApplyReceipt } from '../../src/core/tools/publicWriteReceipt'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../src/shared/workbench/execution'
 import { modelToolResult } from '../../src/core/tools/modelToolResult'
 
@@ -249,8 +245,8 @@ describe('M26 R7 receipt-based settlement', () => {
 })
 
 
-const createdLesson = () => tool('file.create', { name: 'lesson.h5lesson' }, { kind: 'read', data: {
-  documentId: 'lesson', path: 'C:/fixture/lesson.h5lesson', operation: { status: 'success' },
+const createdLesson = () => tool('file.create', { name: 'lesson.glx' }, { kind: 'read', data: {
+  documentId: 'lesson', path: 'C:/fixture/lesson.glx', operation: { status: 'success' },
 } }, 0)
 const appliedLesson = (revision = 1) => tool('html.import', {}, { kind: 'document-operation', affected: [], result: {
   status: 'applied', documentId: 'lesson', operationId: `import-${revision}`, beforeRevision: revision - 1,
@@ -316,7 +312,7 @@ it('keeps definite content attempts as warnings while missing saves and unknown 
 })
 
 it('settles the current saved result without requiring a rejected page title to be replayed', () => {
-  const failed = { ...tool('project.apply', { project: 'lesson.h5lesson', path: 'pages', intent: 'surface.title', title: '01｜桌面上的两盏灯' },
+  const failed = { ...tool('project.apply', { project: 'lesson.glx', path: 'pages', intent: 'surface.title', title: '01｜桌面上的两盏灯' },
     error('target-not-found'), 1),
     requestId: 'wrong-page' }
   expectCompletedWithWarnings(run(createdLesson(), failed, projectSaved()), failed)
@@ -330,7 +326,7 @@ it('does not settle a new course from recoverable edits or from saving the sourc
   const record = run(createdLesson(), appliedLesson(), savedLesson('source-html', 16))
   expect(hasUnresolvedToolFailure(record)).toBe(true)
   record.status = 'stopped'
-  expect(runEndSummary(record)).toContain('lesson.h5lesson（文档版本 1）')
+  expect(runEndSummary(record)).toContain('lesson.glx（文档版本 1）')
   expect(runEndSummary(record)).toContain('可恢复状态不等于目标文件已写盘')
   expect(hasUnresolvedToolFailure(run(...record.tools, savedLesson('lesson', 1)))).toBe(false)
 })
@@ -348,17 +344,19 @@ it('preserves ordinary unsaved editing and an intentionally empty new file witho
   expect(hasUnresolvedToolFailure(run(appliedLesson()))).toBe(false)
   expect(hasUnresolvedToolFailure(run(createdLesson()))).toBe(false)
   const stopped = run(createdLesson()); stopped.status = 'stopped'
-  expect(runEndSummary(stopped)).toContain('仅有创建回执、未见课件内容提交：lesson.h5lesson')
+  expect(runEndSummary(stopped)).toContain('仅有创建回执、未见课件内容提交：lesson.glx')
 })
 
 it('reads cancelled and committed HTML import history and preserves the delivery failure', () => {
   expect(serviceToolOutcome('html.import', error('html-import-cancelled'))).toMatchObject({ status: 'stopped' })
   const applied = appliedLesson().result!
   expect(committedFact('html.import', applied)).toMatchObject({ documentId: 'lesson', status: 'applied' })
-  const parent = { kind: 'read' as const, data: { status: 'imported', saved: false, import: applied, saveError: '目标路径暂不可写' } }
-  expect(committedFact('course.createFromHtml', parent)).toMatchObject({ documentId: 'lesson', status: 'applied' })
-  expect(persistedToolWork('course.createFromHtml', parent)).toBe(true)
-  expect(serviceToolOutcome('course.createFromHtml', parent)).toMatchObject({ status: 'failed', message: '目标路径暂不可写' })
+  expect(persistedToolWork('html.import', applied)).toBe(true)
+  const imported = tool('html.import', {}, applied, 1)
+  const denied = { ...tool('file.save', { target: 'lesson-handle' }, error('save-conflict'), 2),
+    effectTargets: [{ documentId: 'lesson', target: { kind: 'document' as const } }] }
+  expect(hasUnresolvedToolFailure(run(imported, denied))).toBe(true)
+  expect(hasUnresolvedToolFailure(run(imported, denied, savedLesson('lesson', 3)))).toBe(false)
 })
 
 it('settles a renewed save reference for the same document, not a different successful save', () => {
@@ -382,8 +380,8 @@ it.each(['file.write', 'file.patch'])('tracks unsaved new-document revisions fro
   expect(hasUnresolvedToolFailure(run(createdLesson(), mutation, savedLesson('lesson', 2)))).toBe(false)
 })
 
-const applyResult = (commit: ContentApplyResult['commit'], usability: ContentApplyResult['usability'], receipt = true): ExecutionToolRecord['result'] => ({
-  kind: 'read', data: { commit, usability, delivery: 'not_requested', diagnostics: [], input: {}, insertedIds: [],
+const applyResult = (commit: PublicContentApplyReceipt['commit'], usability: PublicContentApplyReceipt['usability'], receipt = true): ExecutionToolRecord['result'] => ({
+  kind: 'read', data: { commit, usability, delivery: 'not_requested', diagnostics: [], insertedIds: [],
     ...(receipt && (commit === 'committed' || commit === 'unchanged') ? { receipt: {
       status: commit === 'committed' ? 'applied' : 'unchanged', documentId: 'lesson', operationId: 'content-one',
       beforeRevision: 0, revision: commit === 'committed' ? 1 : 0, persistence: 'recoverable',
@@ -394,8 +392,8 @@ it('keeps the real MCP committed SVG warning receipt successful while retaining 
   // then saved at revision 17; its only finding was a conditional SVG color warning.
   const diagnostic = { code: 'unsupported-dynamic-url-sink', level: 'warning' as const,
     message: '无法静态解析stroke的资源内容', repairable: true, instanceId: '54c59c57-3ffc-4f6c-b231-5bb2c4e11016' }
-  const data: ContentApplyResult = { commit: 'committed', usability: 'partial', delivery: 'not_requested', diagnostics: [diagnostic],
-    input: { intent: 'canonical', edits: [] }, insertedIds: [], receipt: { status: 'applied',
+  const data: PublicContentApplyReceipt = { commit: 'committed', usability: 'partial', delivery: 'not_requested', diagnostics: [diagnostic],
+    insertedIds: [], receipt: { status: 'applied',
       documentId: 'cddeeb43-5e83-4a8f-94c6-26806cc05db4',
       operationId: 'tool:4cb99b5e8532348b23e05ece47275296d53c380d030b5247f914a1b162b035e3',
       beforeRevision: 15, revision: 16, persistence: 'recoverable' } }
@@ -406,7 +404,7 @@ it('keeps the real MCP committed SVG warning receipt successful while retaining 
   expect(persistedToolWork('project.apply', projected)).toBe(true)
   expect(hasUnresolvedToolFailure(run(tool('project.apply', {}, projected, 1)))).toBe(false)
   expect(projected).toMatchObject({ data: { usability: 'partial', diagnostics: [diagnostic] } })
-  const failed = (patch: Partial<ContentApplyResult>) => ({ kind: 'read' as const, data: { ...data, ...patch } })
+  const failed = (patch: Partial<PublicContentApplyReceipt>) => ({ kind: 'read' as const, data: { ...data, ...patch } })
   expect(serviceToolOutcome('project.apply', failed({ diagnostics: [{ ...diagnostic, level: 'error', message: '交互模块不能运行' }] })))
     .toEqual({ status: 'applied-with-diagnostics', message: '交互模块不能运行' })
   expect(serviceToolOutcome('project.apply', failed({ usability: 'unusable' }))?.status).toBe('applied-with-diagnostics')
@@ -420,7 +418,7 @@ it.each([
   ['unchanged', 'usable', false, true], ['unchanged', 'unverified', false, true], ['unchanged', 'unusable', false, true],
   ['not_committed', 'usable', true, false], ['not_committed', 'unverified', true, false], ['unknown', 'unverified', true, false],
 ] as const)('settles nested %s/%s without conflating commit and usability', (commit, usability, failed, kept) => {
-  const result = applyResult(commit, usability), operation = tool('project.apply', { path: 'theme.css', content: 'A' }, result, 1)
+  const result = applyResult(commit, usability), operation = tool('file.write', { source: 'project', mode: 'replace', path: 'theme.css', content: 'A' }, result, 1)
   expect(toolFailed(operation.call.name, result)).toBe(failed)
   expect(hasUnresolvedToolFailure(run(operation))).toBe(commit === 'unknown' || commit === 'not_committed')
   if (commit === 'unknown') expect(executionExitDecision(run(operation))).toMatchObject({ status: 'continue',
@@ -471,7 +469,7 @@ it('retains rejected content audit facts without requiring matching write scopes
   expect(toolFailed(failed.call.name, failed.result)).toBe(true)
   expect(failed.result).toMatchObject({ data: { commit: 'not_committed' } })
 })
-const projectSaved = (documentId = 'lesson', savedRevision = 1, currentRevision = savedRevision, path = 'C:/fixture/lesson.h5lesson', epoch = 'lesson-epoch') =>
+const projectSaved = (documentId = 'lesson', savedRevision = 1, currentRevision = savedRevision, path = 'C:/fixture/lesson.glx', epoch = 'lesson-epoch') =>
   tool('project.save', {}, { kind: 'read', data: { status: 'saved', documentId, savedRevision, currentRevision,
     dirty: savedRevision !== currentRevision, path, epoch, warnings: [] } }, 10)
 it('keeps terminal export fresh after correcting metadata, without letting an ordinary save replace export or forcing ordinary unsaved editing', () => {
@@ -501,11 +499,11 @@ it('keeps terminal export fresh after correcting metadata, without letting an or
 })
 it('settles project.save from the current course document, revision and actual binding', () => {
   const record = run(createdLesson(), tool('project.apply', {}, applyResult('committed', 'unverified'), 1))
-  record.documentBindings = { lesson: { kind: 'course-v10', path: 'C:/fixture/lesson.h5lesson', projectId: 'lesson-project',
+  record.documentBindings = { lesson: { kind: 'glx-v2', path: 'C:/fixture/lesson.glx', projectId: 'lesson-project',
     epoch: 'lesson-epoch', savedRevision: 0, fileVersion: null } }
   expect(hasUnresolvedToolFailure(record)).toBe(true)
-  for (const save of [projectSaved('source-html'), projectSaved('lesson', 0, 1), projectSaved('lesson', 1, 1, 'C:/other.h5lesson'),
-    projectSaved('lesson', 1, 1, 'C:/fixture/lesson.h5lesson', 'other-epoch')])
+  for (const save of [projectSaved('source-html'), projectSaved('lesson', 0, 1), projectSaved('lesson', 1, 1, 'C:/other.glx'),
+    projectSaved('lesson', 1, 1, 'C:/fixture/lesson.glx', 'other-epoch')])
     expect(hasUnresolvedToolFailure({ ...record, tools: [...record.tools, save] })).toBe(true)
   expect(hasUnresolvedToolFailure({ ...record, tools: [...record.tools, projectSaved()] })).toBe(false)
   expect(newFileDeliveryFacts({ ...record, tools: [...record.tools, projectSaved('lesson', 0, 1)] })).toMatchObject([{ revision: 1, savedRevision: 0 }])
@@ -517,20 +515,20 @@ it('recovers a requested project save only after a current save of that document
   expect(hasUnresolvedToolFailure(run(failed, projectSaved('lesson', 0, 1)))).toBe(true)
   expect(hasUnresolvedToolFailure(run(failed, projectSaved()))).toBe(false)
   expect(hasUnresolvedToolFailure(run(projectSaved('lesson', 0, 1)))).toBe(true)
-  const requestedSave = { ...tool('task.delivery', { destination: 'C:/fixture/lesson.h5lesson' }, error('target-conflict'), 1),
+  const requestedSave = { ...tool('task.delivery', { destination: 'C:/fixture/lesson.glx' }, error('target-conflict'), 1),
     effectTargets: [{ documentId: 'lesson', epoch: 'lesson-epoch', target: { kind: 'document' as const } }] }
-  const wrongBinding = run(requestedSave, projectSaved('lesson', 1, 1, 'C:/other.h5lesson'))
-  wrongBinding.documentBindings = { lesson: { kind: 'course-v10', path: 'C:/fixture/lesson.h5lesson', projectId: 'lesson-project',
+  const wrongBinding = run(requestedSave, projectSaved('lesson', 1, 1, 'C:/other.glx'))
+  wrongBinding.documentBindings = { lesson: { kind: 'glx-v2', path: 'C:/fixture/lesson.glx', projectId: 'lesson-project',
     epoch: 'lesson-epoch', savedRevision: 0, fileVersion: null } }
   expect(hasUnresolvedToolFailure(wrongBinding)).toBe(true)
 })
 it('keeps proved saves and current course delivery settled across formal rename or Save As', () => {
-  const currentBinding = { kind: 'course-v10' as const, path: 'C:/fixture/renamed.h5lesson', projectId: 'lesson-project',
+  const currentBinding = { kind: 'glx-v2' as const, path: 'C:/fixture/renamed.glx', projectId: 'lesson-project',
     epoch: 'lesson-epoch', savedRevision: 1, fileVersion: null }
   const renamedAfterSave = run(createdLesson(), tool('project.apply', {}, applyResult('committed', 'unverified'), 1), projectSaved())
   renamedAfterSave.documentBindings = { lesson: currentBinding }
   expect(hasUnresolvedToolFailure(renamedAfterSave)).toBe(false)
-  expect(newFileDeliveryFacts(renamedAfterSave)).toMatchObject([{ label: 'renamed.h5lesson', revision: 1, savedRevision: 1 }])
+  expect(newFileDeliveryFacts(renamedAfterSave)).toMatchObject([{ label: 'renamed.glx', revision: 1, savedRevision: 1 }])
   const savedAfterRename = run(createdLesson(), tool('project.apply', {}, applyResult('committed', 'unverified'), 1),
     projectSaved('lesson', 1, 1, currentBinding.path))
   savedAfterRename.documentBindings = { lesson: currentBinding }
@@ -583,37 +581,27 @@ it('settles an actual workspace file writer receipt after the requested UTF-8 fi
 it('retains a failed field as a warning while an empty patch preserves content and a real edit has one History entry', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-outcome-empty-patch-'))
   const host = new DocumentHostService(path.join(directory, 'documents'))
-  const project = createBlankCourseProjectV10('恢复当前正文')
-  project.definitions[TEXT_DEFINITION.id] = TEXT_DEFINITION
-  project.instances.body = { id: 'body', definitionId: TEXT_DEFINITION.id, data: textDataEdit('body', createTextComponentData('原稿')).value }
-  setRootContainers(project, [{ id: 'flow', kind: 'flow', title: '讲义', childIds: ['body'] }])
-  const initial = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'lesson.h5lesson')
+  const initial = await host.internalAPI.create({ kind: 'markdown', source: '原稿', resources: { assets: {}, components: {} } }, 'lesson.md')
   try {
-    await host.tools.beginRun({ runId: 'field-correction', actor: 'agent', documents: [
-      { documentId: initial.documentId, writable: [{ kind: 'document' }] },
-    ] })
-    const target = await host.tools.issueTarget('field-correction', initial.documentId,
-      { kind: 'course-instance', surfaceId: 'flow', instanceId: 'body' })
-    const failedInput = { target, properties: { data: createTextComponentData('修正后的正文') } }
-    const failed = { ...tool('object.update', failedInput, error('invalid-operation'), 0),
-      writeScopes: await host.tools.effectWriteScopes('field-correction', { name: 'object.update', input: failedInput }) }
+    const runId = 'field-correction'
+    await host.tools.beginRun({ runId, actor: 'agent', documents: [{ documentId: initial.documentId, writable: [{ kind: 'document' }] }] })
+    const target = await host.tools.issueTarget(runId, initial.documentId, { kind: 'markdown-range', from: 0, to: 2 })
+    const replacement = (content: string) => ({ name: 'text.replace', input: { target, content } })
+    const failedCall = replacement('修正后的正文')
+    const failed = { ...tool(failedCall.name, failedCall.input, error('invalid-operation'), 0),
+      writeScopes: await host.tools.effectWriteScopes(runId, failedCall) }
     expect(failed.writeScopes?.length).toBeGreaterThan(0)
-    const emptyCall = { name: 'object.update', input: { target, properties: { data: {} } } }
-    const empty = { ...tool(emptyCall.name, emptyCall.input, await host.tools.execute('field-correction', 'empty', emptyCall), 1),
-      writeScopes: await host.tools.effectWriteScopes('field-correction', emptyCall) }
+    const emptyCall = replacement('原稿')
+    const empty = { ...tool(emptyCall.name, emptyCall.input, await host.tools.execute(runId, 'empty', emptyCall), 1),
+      writeScopes: await host.tools.effectWriteScopes(runId, emptyCall) }
     expect(empty.result).toMatchObject({ kind: 'document-operation', result: { status: 'unchanged' } })
     expectCompletedWithWarnings(run(failed, empty), failed)
-    expect(toolFailed(failed.call.name, failed.result)).toBe(true)
-    expect(await host.internalAPI.read(initial.documentId)).toMatchObject({ undoDepth: 0,
-      model: { project: { instances: { body: { data: createTextComponentData('原稿') } } } } })
-    const correctedCall = { name: 'object.update', input: failedInput }
-    const corrected = { ...tool(correctedCall.name, correctedCall.input,
-      await host.tools.execute('field-correction', 'corrected', correctedCall), 2),
-      writeScopes: await host.tools.effectWriteScopes('field-correction', correctedCall) }
+    expect(await host.internalAPI.read(initial.documentId)).toMatchObject({ undoDepth: 0, model: { source: '原稿' } })
+    const corrected = { ...tool(failedCall.name, failedCall.input, await host.tools.execute(runId, 'corrected', failedCall), 2),
+      writeScopes: await host.tools.effectWriteScopes(runId, failedCall) }
     expect(corrected.result).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
     expectCompletedWithWarnings(run(failed, empty, corrected), failed)
-    expect(await host.internalAPI.read(initial.documentId)).toMatchObject({ undoDepth: 1,
-      model: { project: { instances: { body: { data: createTextComponentData('修正后的正文') } } } } })
+    expect(await host.internalAPI.read(initial.documentId)).toMatchObject({ undoDepth: 1, model: { source: '修正后的正文' } })
   } finally {
     expect(path.resolve(directory).startsWith(path.resolve(os.tmpdir()) + path.sep)).toBe(true)
     await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })

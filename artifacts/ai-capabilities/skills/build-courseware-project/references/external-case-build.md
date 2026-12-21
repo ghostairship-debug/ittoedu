@@ -1,17 +1,13 @@
-# 明确使用外部 Builder V2 的任务
+# 第三方网页和构建产物
 
-仅保留给明确选择历史 V9 外部案例构建、且当前环境确有产品仓库和 Builder V2 的任务。该历史入口不输出当前 V10 `.glx` 工程；当前 HTML 导入使用主 Skill 的 `course.createFromHtml`，工程内创作使用当前 Gateway。
+用户给出网站目录时，先确认真正展示作品的 HTML 入口。保留主题、字体、图像、媒体、数据、模块、嵌入页面及其相对路径。已有构建产物且用户要导入该版本时，直接交给软件。例如工作区里已有 `展示/dist/index.html`，可调用 `workflow` 并传入
 
-教师课例目录存放内容和交付物；产品仓库只提供实际安装的构建工具。可运行 `node <skill目录>/scripts/resolve-editor-root.mjs` 定位产品，不改变教师工作目录。该脚本只定位现有入口，不执行导入或保存。
-
-外部模块导出 `apiVersion = 2` 和默认构建函数。使用注入的 `context.api`、`documents`、`readAsset`、`encodeBase64`；从当前 `api.discover()` / `session.discover()` 与具体能力卡取得实际可用的操作。通过受管会话构建并返回 `await session.finish()`。模块不导入产品内部源码或直接写正式工程。
-
-现有命令入口：
-
-```text
-npm --prefix <editor-root> run --silent build:courseware-case -- --case-dir <case-dir> --builder implementation/build.ts --project <relative.h5lesson> --html <relative.html>
+```json
+{"action":"start","program":{"from":"展示/dist/index.html","create":"展示.glx","offline":"展示-读者.html"}}
 ```
 
-输出路径相对课例目录；只有用户要求覆盖相应已有交付物时使用该命令的 `--force`。此命令负责它实际提供的打包、保存和离线输出。它不证明其他工具也有相同导出能力。
+上例包含用户要求的离线交付。只需工程时去掉 `offline`。核对最终入口与预期版本，保留原始工程目录。采用已构建页面不表示已在果铃工程里保留全部开发源码。
 
-不要为普通创作新建 Worker 流程、能力索引副本或逐页手写参数。出现具体运行或资源失败时修复对应输入；检查通过后完成交付，不机械扩大验证范围。
+遇到 React、JSX、Vue 或 Vite 工程，先判断是否依赖开发服务器、编译、包解析或后端接口。普通导入不自动安装依赖或执行未知构建脚本。有对应的预览与构建能力、授权和本地依赖时，使用现有项目的实际入口，按需要检查产出的页面与资源。缺少权限、依赖或服务时，说明具体缺口，保留可用的原件和现有输出。
+
+出现白屏、漏图或互动失效时，先区分入口错误、相对路径丢失、导入映射、编译诊断及网络依赖，修复实际出错的一处。需要离线交付时应在断网打开成品后操作关键路径。已有线上版本能运行，只能说明该线上环境的表现。

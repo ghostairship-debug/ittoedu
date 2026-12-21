@@ -1,4 +1,4 @@
-import type { ComponentAuthorBinding } from '../contracts/component-platform/runtime'
+import type { ComponentAuthorBinding } from './preview/contracts'
 
 /** Capture the siblings before their first removal or insertion in the middle.
  * Parser appends need no copy. The observer starts before the author's scripts

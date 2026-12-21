@@ -1,1 +1,0 @@
-export { spatialWorldTargets } from './targets'

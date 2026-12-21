@@ -3,10 +3,8 @@ export interface WindowsSourceLaunchScripts {
   'build:desktop'?: string
 }
 
-// build:desktop 可在三步之外追加其它前置（如 check:built-in-components、
-// build:clipboard-helper），但必须始终包含 Player、renderer 与 Electron 构建。
+// GLX 读者运行时代码随交付模块构建。桌面版仍需要渲染器和主进程。
 const requiredBuildDesktopSteps = [
-  'build:player',
   'build:renderer',
   'build:electron',
 ]
@@ -39,7 +37,7 @@ export function windowsSourceLaunchContractIssues(
       (step) => !new RegExp(`\\bnpm\\s+run\\s+${step}\\b`, 'iu').test(buildDesktop),
     )
   ) {
-    issues.push('build:desktop 未按约定构建 Player、renderer 与 Electron')
+    issues.push('build:desktop 未按约定构建 renderer 与 Electron')
   }
 
   return issues

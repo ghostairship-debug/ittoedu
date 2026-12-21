@@ -9,6 +9,8 @@ export interface WorkbenchSurface {
   section: StudioSection | null
   studioTabs: readonly StudioSection[]
   studioReference: RefObject<(() => string) | null>
+  composerRef?: RefObject<HTMLTextAreaElement | null>
+  addMaterialsRef?: RefObject<HTMLButtonElement | null>
   studioEdit?: RefObject<((instruction: string) => void) | null>
   canvasReference?: RefObject<(() => string) | null>
   studioTitle?: string

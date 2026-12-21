@@ -1,22 +1,43 @@
 // @vitest-environment jsdom
+import { createRef } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { discardPropertiesDrafts, flushPropertiesDrafts, hasPropertiesDrafts } from '../../src/renderer/ui/properties/PropertyControls'
+import { GlxSourceEditor, type GlxSourceEditorHandle } from '../../src/renderer/glx/GlxSourceEditor'
 
-const fixture = vi.hoisted(() => ({ write: vi.fn(async () => ({ ok: true, changed: true })) }))
-vi.mock('../../src/renderer/composition/runtime/runtimeLightEditCommands', () => ({
-  useRuntimeLightEditView: () => ({ documentId: 'page-copy', pageCopy: ['original'], overrides: [], locked: false }),
-  runtimeLightEditCommands: { capturePageCopy: (documentId: string, instanceId: string, original: string) => ({ documentId, instanceId, original }), setPageCopy: fixture.write },
-}))
-import { RuntimePageTextList } from '../../src/renderer/workbench/RuntimePageText'
-afterEach(() => { cleanup(); discardPropertiesDrafts('page-copy'); fixture.write.mockClear() })
+afterEach(cleanup)
 
-it('CA286 preserves page copy when its popover closes without blur and flushes after reopening', async () => {
-  const ui = () => <RuntimePageTextList itemId="runtime" onError={() => {}} />
-  const first = render(ui()); fireEvent.change(screen.getByLabelText('页面文字：original'), { target: { value: 'teacher draft' } })
-  expect(hasPropertiesDrafts('page-copy')).toBe(true); first.unmount()
-  expect(fixture.write).not.toHaveBeenCalled()
-  render(ui()); expect(screen.getByLabelText('页面文字：original')).toHaveValue('teacher draft')
-  await act(async () => { expect(await flushPropertiesDrafts('page-copy')).toBe(true) })
-  expect(fixture.write).toHaveBeenCalledExactlyOnceWith({ documentId: 'page-copy', instanceId: 'runtime', original: 'original' }, 'teacher draft')
+it('CA286 retains picked copy across blur and a failed return, then applies the page-wide replacement exactly once', async () => {
+  const source = '<main><p>original</p><p id="selected">original</p><aside>保持</aside></main>'
+  const ref = createRef<GlxSourceEditorHandle>(), onClose = vi.fn()
+  const onCommit = vi.fn(async (_source: string, _revision: number) => {}).mockRejectedValueOnce(new Error('未写入'))
+  render(<GlxSourceEditor ref={ref} path="index.html" source={source} revision={4}
+    previewUrl="about:blank" point={{ x: .5, y: .5 }} onDirtyChange={() => {}} onClose={onClose} onCommit={onCommit} />)
+  const frame = screen.getByTitle<HTMLIFrameElement>('原件画面')
+  const post = vi.spyOn(frame.contentWindow!, 'postMessage')
+  fireEvent.load(frame)
+  const { request } = post.mock.calls[0][0]
+  const path = [
+    { name: 'html', index: 0, id: '', className: '' }, { name: 'body', index: 1, id: '', className: '' },
+    { name: 'main', index: 0, id: '', className: '' }, { name: 'p', index: 1, id: 'selected', className: '' },
+  ]
+  const data = { type: 'glx.edit.hit', request, path, box: path, text: 'original', display: 'block', translate: 'none',
+    inverse: [1, 0, 0, 1], rect: { x: 0, y: 32, width: 144, height: 32 } }
+  act(() => { window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data })) })
+  post.mockRestore()
+  const field = screen.getByRole('textbox', { name: '选中文字' })
+  fireEvent.change(field, { target: { value: 'teacher draft' } })
+  fireEvent.blur(field)
+  expect(onCommit).not.toHaveBeenCalled()
+  expect(screen.getByLabelText('原件源码')).toHaveValue(source.replace('>original</p><aside>', '>teacher draft</p><aside>'))
+  fireEvent.click(screen.getByRole('button', { name: /在整个网页原件中替换/ }))
+  const expected = source.replaceAll('original', 'teacher draft')
+  expect(screen.getByLabelText('原件源码')).toHaveValue(expected)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: /返回画布/ })) })
+  expect(onClose).not.toHaveBeenCalled()
+  expect(screen.getByRole('alert')).toHaveTextContent('未写入')
+  expect(screen.getByLabelText('原件源码')).toHaveValue(expected)
+  await act(async () => { expect(await ref.current!.flush()).toBe(true) })
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: /返回画布/ })) })
+  expect(onCommit.mock.calls).toEqual([[expected, 4], [expected, 4]])
+  expect(onClose).toHaveBeenCalledOnce()
 })

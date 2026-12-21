@@ -3,7 +3,7 @@ import { createServer } from 'node:http'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
-import { closeSelectionApp, launchSelectionApp, openSelectionFile, readSelectionDocument, selectVisibleText, setupSelectionUI } from './helpers/g20SelectionHarness'
+import { closeSelectionApp, launchSelectionApp, openSelectionCard, openSelectionFile, readSelectionDocument, selectionCardTarget, selectVisibleText, setupSelectionUI } from './helpers/g20SelectionHarness'
 
 const root = resolve(__dirname, '../..')
 const original = '前段。\n\n原段文字\n\n后段。\n'
@@ -18,7 +18,7 @@ function gate() {
 
 test('S06-T01 real Electron Markdown body shows Chinese, emoji and line break before complete, then commits once', async () => {
   test.setTimeout(120_000)
-  const output = join(root, 'output/g20/s06/real-text-streaming'); mkdirSync(output, { recursive: true })
+  const output = join(process.env.AI_SCRATCH ?? join(root, 'output'), 'g20/s06/real-text-streaming'); mkdirSync(output, { recursive: true })
   const directory = mkdtempSync(join(output, 'run-')), workspace = join(directory, 'workspace'); mkdirSync(workspace)
   const filename = join(workspace, '流式正文.md'); writeFileSync(filename, original)
   const gates = Array.from({ length: 5 }, gate), requests: any[] = [], serverErrors: string[] = []
@@ -29,23 +29,21 @@ test('S06-T01 real Electron Markdown body shows Chinese, emoji and line break be
     const data = JSON.parse(raw); requests.push(data)
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
     if (requests.length === 1) {
-      const prefix = '本次固定文档与权限（切换界面不改变它们）：'
-      const frozen = data.messages.find((item: any) => typeof item.content === 'string' && item.content.startsWith(prefix))
-      if (!frozen) throw new Error('Missing real frozen document reference')
-      const refs = JSON.parse(frozen.content.slice(prefix.length))
-      if (refs.length !== 1 || refs[0].writable.length !== 1 || refs[0].writable[0].kind !== 'markdown-range') throw new Error('UI selection did not freeze one writable Markdown range')
-      const wire = modelToolWireName('read')
+      const target = selectionCardTarget(data.messages)
+      if (!target) throw new Error('Missing real frozen Markdown selection')
+      const wire = modelToolWireName('file.read')
       if (!data.tools.some((tool: any) => tool.function.name === wire)) throw new Error('Missing canonical read tool')
       response.write(sse({ role: 'assistant', tool_calls: [{ index: 0, id: 'read-selection', type: 'function',
-        function: { name: wire, arguments: JSON.stringify({ target: refs[0].writable[0].target, limit: 100 }) } }] }, 'tool_calls'))
+        function: { name: wire, arguments: JSON.stringify({ target, limit: 100 }) } }] }, 'tool_calls'))
     } else if (requests.length === 2) {
       const readMessage = data.messages.find((item: any) => item.role === 'tool' && item.tool_call_id === 'read-selection')
       const result = readMessage ? JSON.parse(readMessage.content) : null
       if (result?.kind !== 'read' || result.data?.text !== '原段文字' || result.data?.truncated) throw new Error('The real selected source was not read before editing')
-      const target = JSON.parse(data.messages.find((item: any) => typeof item.content === 'string' && item.content.startsWith('本次固定文档')).content.split('：')[1])[0].writable[0].target
-      const wire = modelToolWireName('text.replace')
-      if (!data.tools.some((tool: any) => tool.function.name === wire)) throw new Error('Missing canonical text.replace tool')
-      const args = JSON.stringify({ target, content: replacement })
+      const target = selectionCardTarget(data.messages)
+      if (!target || target !== selectionCardTarget(requests[0].messages)) throw new Error('Frozen selection changed before replacement')
+      const wire = modelToolWireName('file.write')
+      if (!data.tools.some((tool: any) => tool.function.name === wire)) throw new Error('Missing canonical file.write tool')
+      const args = JSON.stringify({ target, mode: 'replace', content: replacement })
       const emoji = args.indexOf('😀'), newline = args.indexOf('\\n', emoji), explanation = args.indexOf('解释结论', newline)
       if (emoji < 0 || newline < 0 || explanation < 0) throw new Error('Fixture did not split the intended Unicode content')
       // The split inside the surrogate pair and immediately after the JSON escape
@@ -82,9 +80,8 @@ test('S06-T01 real Electron Markdown body shows Chinese, emoji and line break be
     const editor = page.getByRole('textbox', { name: '正文编辑', exact: true }).filter({ visible: true })
     await expect(editor).toBeVisible()
     await selectVisibleText(page, editor, '原段文字')
-    const card = page.getByLabel('当前编辑目标', { exact: true })
-    await expect(card).toBeVisible()
-    await card.getByLabel('AI 指令', { exact: true }).fill('把选中文字改为先预测，再观察并解释结论')
+    const card = await openSelectionCard(page)
+    await card.getByLabel('AI 修改要求', { exact: true }).fill('把选中文字改为先预测，再观察并解释结论')
     await card.getByRole('button', { name: '发送', exact: true }).click()
     await expect(page.getByRole('dialog', { name: '发送前的服务与范围说明' })).toHaveCount(0)
     await expect.poll(() => requests.length).toBe(2).catch(async error => {
@@ -117,7 +114,7 @@ test('S06-T01 real Electron Markdown body shows Chinese, emoji and line break be
     await expect.poll(previewSequence).toBeGreaterThan(fourthSequence)
     await expect.poll(previewValue).toBe(replacement)
     const region = page.getByRole('region', { name: '教学文档 流式正文.md', exact: true })
-    await region.getByRole('button', { name: '源文', exact: true }).click()
+    await region.getByRole('button', { name: '源码', exact: true }).click()
     await expect.poll(() => preview.textContent()).toBe(replacement)
     await region.getByRole('button', { name: '正文', exact: true }).click()
     await expect(preview).toContainText('解释结论。')
@@ -131,7 +128,8 @@ test('S06-T01 real Electron Markdown body shows Chinese, emoji and line break be
     await expect(page.getByText('流式正文已应用。', { exact: true })).toBeVisible()
     await expect(preview).toHaveCount(0)
     const after = await readSelectionDocument(page, document.documentId)
-    expect(after).toMatchObject({ revision: before.revision + 1, undoDepth: before.undoDepth + 1, model: { source: original.replace('原段文字', replacement) } })
+    expect(after).toMatchObject({ revision: before.revision + 1, undoDepth: before.undoDepth + 1,
+      model: { source: original.replace('原段文字', replacement.replace('\n', '  \n')) } })
     expect((await editor.innerText()).split('先预测😀').length - 1).toBe(1)
     expect(requests).toHaveLength(3)
     expect(serverErrors).toEqual([])

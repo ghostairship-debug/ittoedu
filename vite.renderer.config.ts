@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
@@ -16,22 +15,6 @@ function productIdentityPlugin(): Plugin {
     name: 'product-identity',
     transformIndexHtml(html) {
       return html.replaceAll('__APP_NAME__', APP_NAME)
-    },
-  }
-}
-
-function playerBundlePlugin(): Plugin {
-  const bundles: Record<string, string> = { 'virtual:player-bundle': 'player.iife.js', 'virtual:compiled-player-bundle': 'compiled-player.iife.js' }
-  return {
-    name: 'embedded-player-bundle',
-    resolveId(id) {
-      return Object.hasOwn(bundles, id) ? `\0${id}` : undefined
-    },
-    load(id) {
-      const filename = bundles[id.slice(1)]
-      if (!id.startsWith('\0') || !filename) return undefined
-      const bundlePath = resolve(__dirname, 'dist-player', filename)
-      return `export default ${JSON.stringify(readFileSync(bundlePath, 'utf8'))}`
     },
   }
 }
@@ -75,7 +58,7 @@ function bundledFontsPlugin(): Plugin {
 export default defineConfig({
   publicDir: false,
   base: './',
-  plugins: [productIdentityPlugin(), react(), playerBundlePlugin(), bundledFontsPlugin(), htmlPreviewAgentPlugin()],
+  plugins: [productIdentityPlugin(), react(), bundledFontsPlugin(), htmlPreviewAgentPlugin()],
   resolve: {
     alias: {
       '@': resolve(__dirname, 'src'),
@@ -83,7 +66,7 @@ export default defineConfig({
   },
   worker: { format: 'es' },
   build: {
-    rollupOptions: { input: { main: resolve(__dirname, 'index.html'), admission: resolve(__dirname, 'admission.html'), observation: resolve(__dirname, 'observation.html'), attachmentExtraction: resolve(__dirname, 'attachment-extraction.html'), nativeTextMeasurement: resolve(__dirname, 'native-text-measurement.html'), documentExport: resolve(__dirname, 'document-export.html'), pptxImport: resolve(__dirname, 'pptx-import.html') } },
+    rollupOptions: { input: { main: resolve(__dirname, 'index.html'), observation: resolve(__dirname, 'observation.html'), attachmentExtraction: resolve(__dirname, 'attachment-extraction.html'), pptxImport: resolve(__dirname, 'pptx-import.html') } },
     outDir: 'dist-renderer',
     emptyOutDir: true,
     sourcemap: true,

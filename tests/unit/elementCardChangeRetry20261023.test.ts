@@ -14,7 +14,8 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 async function settle() { for (let index = 0; index < 20; index++) await Promise.resolve() }
 
 async function cardFixture() {
-  const target = { kind: 'course-instance' as const, surfaceId: 'surface', instanceId: 'title' }
+  const target = { kind: 'html-author-field' as const, authorKey: 'title', field: 'text' as const,
+    record: { kind: 'text' as const, binding: { kind: 'dom' as const, path: [{ tag: 'h1', index: 0 }], textIndex: 0, baseline: '标题' }, overrides: {} } }
   const captured: SelectionCapture = { documentId: 'doc', epoch: 'epoch', revision: 1, targets: [target], label: '标题' }
   const conversation: ConversationRecord = { conversationId: 'conversation', workspaceId: 'workspace', title: '标题',
     messages: [], attachmentIds: [], runIndex: { builtinRunIds: [], externalRunIds: [], externalPortIds: [] },

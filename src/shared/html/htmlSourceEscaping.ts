@@ -1,5 +1,7 @@
 export function escapeHtmlText(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  // HTML normalizes literal CR and CRLF before tokenizing. Preserve the DOM
+  // value from the clipboard so the next hit, undo and cold open agree.
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replaceAll('\r', '&#13;')
 }
 
 export function escapeHtmlAttribute(value: string, quote: '"' | "'" | ''): string {

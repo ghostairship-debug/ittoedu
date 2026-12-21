@@ -4,6 +4,18 @@ import { isFunction, number, property, scripts, string, syntax, type Syntax } fr
 
 export type Scalar = string | number | boolean
 export type ProgramCell = { sheet: string; cell: string }
+export type ProgramReading = {
+  reading: ProgramCell
+  address: string
+  assetId?: string
+  current?: ProgramCell
+  value: number | boolean | string
+}
+
+export function selectedProgramCell(cells: ProgramReading[], ref?: ProgramCell) {
+  return ref && cells.find(({ reading }) => reading.sheet === ref.sheet && reading.cell === ref.cell)
+}
+
 type Field = { key: string; value: Scalar; source?: string; area?: ClickArea; reading?: ProgramCell }
 type Span = { start: number; end: number; subtract?: boolean
   term?: { start: number; end: number; origin: string } }

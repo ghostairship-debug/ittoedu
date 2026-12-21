@@ -177,3 +177,29 @@ it('preserves the original empty link separating same-context wrappers when merg
   expect(result.edits.filter(edit => source.slice(edit.from, edit.to).includes('example.org'))).toEqual([])
   expect(parse(result.afterSource).document.content.blocks[0]).toMatchObject({ content: { inlines: [{ type: 'text', text: '甲乙', style: { bold: true } }] } })
 })
+
+it.each([
+  ['https://e.com', 'https://e.com', 'https://sample.org/a_b?q=a+b&lang=zh#first-part'],
+  ['https://e.com/old?x=1', 'e.com', 'new-site.example.org'],
+  ['https://e.com/?q=old', 'old', 'one_two&next=a+b#notes'],
+  ['<https://e.com>', 'https://e.com', 'https://new.example.org/?x=1&v=2'],
+])('preserves the actual autolink destination while editing %s', (link, selection, replacement) => {
+  const source = '**引导**\r\n\r\n> 见 ' + link + '\r\n'
+  const from = source.indexOf(selection)
+  const result = check(source, replacement, source.replace(selection, replacement), fragments(source, from, from + selection.length))
+  const expected = link.replace(selection, replacement).replace(/^<|>$/g, '')
+  const block = parse(result.afterSource).document.content.blocks.at(-1)!
+  const atoms = documentTextSlots(block).flatMap(slot => slot.content.inlines)
+  expect(atoms.find(atom => atom.link)).toMatchObject({ text: expected, link: { href: expected } })
+  expect(result.selectedRanges.map(range => result.afterSource.slice(range.from, range.to)).join('')).toBe(replacement)
+})
+
+it('preserves a formatted label and its relative target when the replacement contains Markdown punctuation', () => {
+  const source = '前 [**旧标签**](../guide/page.md?foo=bar&n=2#part) 后'
+  const from = source.indexOf('旧标签')
+  const result = check(source, '新[标签]', source.replace('旧标签', '新\\[标签\\]'), fragments(source, from, from + '旧标签'.length))
+  const block = parse(result.afterSource).document.content.blocks[0]!
+  expect(documentTextSlots(block)[0]!.content.inlines.find(atom => atom.link)).toMatchObject({
+    text: '新[标签]', style: { bold: true }, link: { href: '../guide/page.md?foo=bar&n=2#part' },
+  })
+})

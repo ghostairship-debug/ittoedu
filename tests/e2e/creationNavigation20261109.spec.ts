@@ -2,9 +2,7 @@ import { test, expect, type ElectronApplication, type ElementHandle, type Frame,
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
-import { createCourseProjectV10Archive, openCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
-import { unzipFlatArchive } from '../../src/core/drivers/codecs/flatArchive'
-import type { DocumentResources } from '../../src/shared/workbench/document'
+import { active } from './helpers/glxDesktopFiles'
 import { assertActualOfficeRunModel, configureActualOfficeModel } from './helpers/actualOfficeModel'
 import { launchM20, chooseM20Workspace, m20Row, closeM20 } from './helpers/g20M20Harness'
 import { resolveOAuthAcceptanceConcurrency, resolveOAuthAcceptanceSelection } from './helpers/oauthLunaLaunch'
@@ -12,7 +10,7 @@ import { navigationPosteriorRequirements, readNavigationPosteriorPlan, type Navi
 import { installLimitedCreationObservation, captureLimitedCreationObservation } from './helpers/limitedCreationObservation20261110'
 import { observeRemediationModelPolicy, observeRemediationPlanning, observeRemediationQuality,
   readCreationRemediationExpectations, type CreationRemediationExpectations } from './helpers/creationRemediationPolicy20261111'
-import { observeRemediationAuthoring } from './helpers/creationRemediationAuthoring20261111'
+import { author, diskProject, observeRemediationAuthoring, projectIdentity } from './helpers/creationRemediationAuthoring20261111'
 
 // Explicitly selected real creation/repair, then zero-model observation.
 // Only the product assistant authors the work. A posterior plan contains real
@@ -46,32 +44,14 @@ function readCreationCase(value: unknown): CreationCase {
 }
 const json = (filename: string, value: unknown) => writeFileSync(filename, JSON.stringify(value, null, 2) + '\n', 'utf8')
 const sha = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex')
-function archiveMembers(bytes: Uint8Array) {
-  return Object.entries(unzipFlatArchive(bytes)).sort(([a], [b]) => a.localeCompare(b))
-    .map(([path, content]) => ({ path, bytes: content.byteLength, sha256: sha(content) }))
-}
-function resources(resources: DocumentResources) {
-  return { assets: Object.fromEntries(Object.entries(resources.assets).map(([id, bytes]) => [id, [...bytes]])),
-    components: Object.fromEntries(Object.entries(resources.components).map(([id, files]) => [id, Object.fromEntries(Object.entries(files).map(([name, bytes]) => [name, [...bytes]]))])) }
-}
-async function author(page: Page, documentId: string) {
-  return page.evaluate(async id => {
-    const state = await window.desktopAPI.documents!.read(id)
-    if (state.model.kind !== 'course-v10') throw new Error('Expected formal GLX')
-    return { documentId: state.documentId, epoch: state.epoch, revision: state.revision, dirty: state.dirty,
-      saving: state.saving, saveError: state.saveError ?? null,
-      project: state.model.project, resources: state.model.resources }
-  }, documentId)
-}
-
 /** Prove the software's original delivery without issuing a save or rebuilding its bytes. */
 async function originalGlxSave(app: ElectronApplication, before: Awaited<ReturnType<typeof author>>,
   filename: string, records: any, sameSession: boolean) {
-  const bytes = readFileSync(filename), fileVersion = sha(bytes), disk = openCourseProjectV10Archive(new Uint8Array(bytes))
+  const bytes = readFileSync(filename), fileVersion = sha(bytes), disk = await diskProject(bytes)
   expect({ dirty: before.dirty, saving: before.saving, saveError: before.saveError })
     .toEqual({ dirty: false, saving: false, saveError: null })
   expect(disk.project, 'The original file already contains the current formal model').toEqual(before.project)
-  expect(resources(disk.resources)).toEqual(resources(before.resources))
+  expect(disk.members).toEqual(before.members)
   const owner = await app.evaluate(async ({ app }, documentId) => {
     const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json')
     const host = load('./dist-electron/main/workbench/documentHost.js').documentHost(), session = host.registry.get(documentId)
@@ -92,9 +72,9 @@ async function originalGlxSave(app: ElectronApplication, before: Awaited<ReturnT
   expect(owner.durable).toMatchObject({ documentId: before.documentId, epoch: before.epoch, revision: before.revision,
     sequence: owner.first.sequence, savedRevision: before.revision, binding: owner.first.binding })
   expect(owner.durableSavedModelMatches).toBe(true)
-  expect(owner.savedModel?.kind).toBe('course-v10')
-  expect(owner.savedModel.project).toEqual(before.project)
-  expect(resources(owner.savedModel.resources)).toEqual(resources(before.resources))
+  const saved = projectIdentity(owner.savedModel)
+  expect(saved.project).toEqual(before.project)
+  expect(saved.members).toEqual(before.members)
   const canonical = (value: string) => process.platform === 'win32' ? resolve(value).toLowerCase() : resolve(value)
   expect(owner.first.binding.kind).toBe('file')
   expect(canonical(owner.first.binding.path)).toBe(canonical(filename))
@@ -124,7 +104,7 @@ async function originalGlxSave(app: ElectronApplication, before: Awaited<ReturnT
     && typeof event.savedBinding?.path === 'string' && canonical(event.savedBinding.path) === canonical(filename)
     && event.time >= operation.startedAt && event.time <= operation.receiptTime)
   expect(receipt, 'The original owner saved event must match this workflow operation and disk version').toBeTruthy()
-  expect(receipt.savedBinding).toMatchObject({ kind: 'course-v10', projectId: before.project.id,
+  expect(receipt.savedBinding).toMatchObject({ kind: 'glx-v2', projectId: before.project.manifest.projectId,
     epoch: result.epoch, savedRevision: before.revision, fileVersion })
   const started = events.find((event: any) => event.status === 'saving' && event.saveId === receipt.saveId
     && event.revision === before.revision && event.time >= operation.startedAt && event.time <= receipt.time)
@@ -146,7 +126,7 @@ function safeSelection(selection: any) {
 }
 function authoredNode(element: Node) {
     for (let node: Element | null = element instanceof Element ? element : null; node;) {
-      if (node.matches('[data-playback-chrome],.scene-thumbnail,[data-testid^="bottom-scene-"],.bottom-scene-card,.workspace-document-tabs')) return false
+      if (node.matches('.glx-actions,.glx-page-rail,.glx-surface-tools,.workspace-document-tabs')) return false
       node = node.parentElement ?? ((node.getRootNode() as ShadowRoot).host || null)
     }
     return true
@@ -167,12 +147,13 @@ async function observedFrame(page: Page, frame: Frame) {
   if (!previewPages.has(page) || frame === page.mainFrame()) return true
   let outer = frame
   while (outer.parentFrame() && outer.parentFrame() !== page.mainFrame()) outer = outer.parentFrame()!
-  return (await outer.frameElement()).evaluate(element => element instanceof Element && !!element.closest('[data-testid="course-preview-host"]'))
+  return (await outer.frameElement()).evaluate(element => element instanceof Element && !!element.closest('.glx-workspace[data-active="true"][data-preview="true"] .glx-surface-page'))
 }
 async function find(page: Page, match: Match): Promise<Locator | null> {
   for (const frame of page.frames()) {
     if (!await observedFrame(page, frame)) continue
-    const scope = previewPages.has(page) && frame === page.mainFrame() ? page.getByTestId('course-preview-host') : frame
+    const scope = frame !== page.mainFrame() ? frame : previewPages.has(page)
+      ? active(page).locator('.glx-surface-page') : page.locator('body > section[data-page]:not([hidden])')
     const list = match.selector ? scope.locator(match.selector)
       : match.label ? scope.getByLabel(match.label, { exact: true })
       : match.role ? scope.getByRole(match.role, { name: match.name, exact: true })
@@ -192,21 +173,19 @@ async function need(page: Page, match: Match) {
   return found!
 }
 async function visibleRoots(page: Page, rootIds: string[]) {
-  if (previewPages.has(page)) return page.getByTestId('course-preview-host').locator('[data-component-surface],[data-component-program-root]').evaluateAll((elements, ids) => elements
-    .filter(element => ids.includes(element.getAttribute('data-component-surface') ?? element.getAttribute('data-component-program-root') ?? '') && element.getClientRects().length
-      && getComputedStyle(element).display !== 'none' && getComputedStyle(element).visibility !== 'hidden')
-    .map(element => (element.getAttribute('data-component-surface') ?? element.getAttribute('data-component-program-root'))!), rootIds)
-  return page.locator('[data-compiled-surface],[data-compiled-program-root]').evaluateAll((elements, ids) => elements
-    .filter(element => ids.includes(element.getAttribute('data-compiled-surface') ?? element.getAttribute('data-compiled-program-root') ?? '') && element.getClientRects().length
-      && getComputedStyle(element).display !== 'none' && getComputedStyle(element).visibility !== 'hidden')
-    .map(element => (element.getAttribute('data-compiled-surface') ?? element.getAttribute('data-compiled-program-root'))!), rootIds)
+  const preview = previewPages.has(page)
+  const surfaces = preview ? active(page).locator('.glx-surface-page') : page.locator('body > section[data-page]:not([hidden])')
+  return surfaces.filter({ visible: true }).evaluateAll((elements, opts) => elements
+    .map(element => element.getAttribute(opts.attribute)!)
+    .filter(id => opts.rootIds.includes(id)), { rootIds, attribute: preview ? 'data-page-id' : 'data-page' })
 }
 async function inventory(page: Page) {
   const result: any[] = []
   for (const frame of page.frames()) {
     if (!await observedFrame(page, frame)) continue
-    const scope = previewPages.has(page) && frame === page.mainFrame() ? page.getByTestId('course-preview-host') : frame
-    const candidates = scope.locator('button,a,input,select,textarea,[role="button"],[role="link"],[tabindex],[data-navigation]')
+    const scope = frame !== page.mainFrame() ? frame : previewPages.has(page)
+      ? active(page).locator('.glx-surface-page') : page.locator('body > section[data-page]:not([hidden])')
+    const candidates = scope.locator('button,a,input,select,textarea,[role="button"],[role="link"],[tabindex],[data-jump],[data-state],[data-camera]')
     for (let index = 0; index < await candidates.count(); index++) {
       const item = candidates.nth(index)
       if (!await item.isVisible() || !await authored(item)) continue
@@ -293,7 +272,7 @@ test('Creation navigation 20261109: actual work and authored export path', async
     acceptanceBoundary: 'Model terminal state, saved files, authored path and independent visual quality are distinct facts.' }
   const persist = () => json(evidence, facts)
   let app: ElectronApplication | undefined, page: Page | undefined, exported: Page | undefined, rootRunId = '', collecting = model
-  const editor = () => page!.locator('.course-editor-frame').filter({ visible: true })
+  const editor = () => active(page!)
   const shot = async (target: Page | Locator, label: string) => {
     const path = join(directory, label + '.png')
     await target.screenshot({ path }); facts.screenshots.push({ label, path, at: Date.now() }); persist()
@@ -342,11 +321,8 @@ test('Creation navigation 20261109: actual work and authored export path', async
     persist()
   }
   const open = async () => {
-    const preview = page!.getByTestId('course-preview-overlay')
-    if (await preview.isVisible()) {
-      await preview.getByRole('button', { name: '关闭预览', exact: true }).click()
-      await expect(preview).toHaveCount(0)
-    }
+    if (await editor().getAttribute('data-preview', { timeout: 500 }).catch(() => undefined) === 'true')
+      await editor().getByRole('button', { name: '返回编辑', exact: true }).click()
     await m20Row(page!, basename(filename)).dblclick()
     await expect(editor()).toBeVisible({ timeout: 45000 })
     const id = await editor().getAttribute('data-document-id'); expect(id).toBeTruthy(); return id!
@@ -359,15 +335,16 @@ test('Creation navigation 20261109: actual work and authored export path', async
       if (mode === 'posterior' || mode === 'repair') {
         expect(prior.candidate?.path, 'Posterior requires the retained exact author candidate').toBeTruthy()
         const expectedBytes = readFileSync(prior.candidate.path), actualBytes = readFileSync(filename)
-        const expected = openCourseProjectV10Archive(new Uint8Array(expectedBytes)), actual = openCourseProjectV10Archive(new Uint8Array(actualBytes))
+        if (prior.candidate.sha256) expect(sha(expectedBytes), 'Retained author candidate').toBe(prior.candidate.sha256)
+        if (prior.exportedHtml?.sha256) expect(facts.priorBytes.htmlSha256, 'Retained original delivery').toBe(prior.exportedHtml.sha256)
+        const expected = await diskProject(expectedBytes), actual = await diskProject(actualBytes)
         facts.priorIntegrity = { recordedSaveSha256: prior.saved?.sha256 ?? null, currentSha256: sha(actualBytes),
           recordedSaveByteIdentity: prior.saved ? prior.saved.sha256 === sha(actualBytes) : null,
-          expectedMembers: prior.saved?.archiveMembers ?? archiveMembers(expectedBytes), actualMembers: archiveMembers(actualBytes),
-          boundary: 'Exact author data, resources and uncompressed ZIP members; ZIP timestamps are recorded separately.' }
+          expectedMembers: expected.members, actualMembers: actual.members,
+          boundary: 'GLX v2 author data, source files and media identities are compared separately from container bytes.' }
         persist()
         expect(actual.project, 'Retained author project is unchanged').toEqual(expected.project)
-        expect(resources(actual.resources), 'Retained complete resources are unchanged').toEqual(resources(expected.resources))
-        expect(facts.priorIntegrity.actualMembers, 'Every retained ZIP member is unchanged').toEqual(facts.priorIntegrity.expectedMembers)
+        expect(facts.priorIntegrity.actualMembers, 'Every retained GLX member is unchanged').toEqual(facts.priorIntegrity.expectedMembers)
       }
       if (mode === 'repair') {
         const snapshotDirectory = join(directory, 'before-repair')
@@ -463,9 +440,10 @@ test('Creation navigation 20261109: actual work and authored export path', async
     } else facts.phases.posterior = { startedAt: Date.now(), modelCalls: 0 }
     expect(existsSync(filename), 'Actual model delivered GLX').toBe(true)
     const id = await open(), before = await author(page!, id)
-    expect(before.project.rootIds).toHaveLength(creationCase.expectedRootCount)
-    facts.author = { id: before.project.id, revision: before.revision, rootIds: before.project.rootIds, entry: before.project.entry,
-      global: before.project.global, playback: before.project.playback }
+    const rootIds = before.project.deck.pages.map(item => item.id)
+    expect(rootIds).toHaveLength(creationCase.expectedRootCount)
+    facts.author = { id: before.project.manifest.projectId, revision: before.revision, rootIds,
+      entry: before.project.manifest.entry, deck: before.project.deck }
     const candidatePath = join(directory, 'candidate.glx')
     let original: Awaited<ReturnType<typeof originalGlxSave>> | undefined
     if (creationCase.requireHtml === false) {
@@ -480,11 +458,13 @@ test('Creation navigation 20261109: actual work and authored export path', async
         started: original.started, receipt: original.receipt, operation: original.operation, owner: original.owner }
       json(join(directory, 'original-glx-save-facts.json'), facts.originalSave)
       facts.observerActions = { documentSaveRequests: 0, documentEditsRequested: 0, exportsRequested: 0 }
-    } else {
-      writeFileSync(candidatePath, createCourseProjectV10Archive({ project: before.project, resources: before.resources }))
+    } else if (!model) {
+      const bytes = readFileSync(filename)
+      expect((await diskProject(bytes)).members).toEqual(before.members)
+      expect(before.dirty).toBe(false)
+      writeFileSync(candidatePath, bytes, { flag: 'wx' })
     }
-    facts.candidate = { path: candidatePath, sha256: sha(readFileSync(candidatePath)), revision: before.revision,
-      archiveMembers: archiveMembers(readFileSync(candidatePath)),
+    facts.candidate = { path: candidatePath, revision: before.revision, archiveMembers: before.members,
       documentId: before.documentId, capturedAt: Date.now(), qualityAccepted: false,
       ...(original ? { source: 'original-formal-saved-bytes', originalSaveId: original.receipt.saveId } : {}) }; persist()
     await shot(editor(), 'hot-editor-entry')
@@ -495,7 +475,12 @@ test('Creation navigation 20261109: actual work and authored export path', async
         persistenceWallMs: original.receipt.time - original.started.time,
         completionBasis: 'original workflow receipt, original owner saving/saved facts, settled unlocked owner and exact original file bytes',
         source: 'original-workflow-save', observerSaveRequests: 0, saveId: original.receipt.saveId,
-        receipt: original.receipt, sha256: original.fileVersion, archiveMembers: archiveMembers(original.bytes) }
+        receipt: original.receipt, sha256: original.fileVersion, archiveMembers: before.members }
+    } else if (!model) {
+      // A posterior review must never generate another save or alter the
+      // container it was given, even when the original also delivered HTML.
+      facts.saved = { ...prior.saved, path: filename, revision: before.revision, sha256: sha(readFileSync(candidatePath)),
+        source: 'retained-original', archiveMembers: before.members, observerSaveRequests: 0 }
     } else {
       // A clean document may already report dirty=false while a newly clicked UI
       // save is still pending. Observe this save's owner-issued identity and terminal
@@ -509,7 +494,7 @@ test('Creation navigation 20261109: actual work and authored export path', async
         })
       }, { documentId: id, epoch: before.epoch })
       const saveStartedAt = Date.now()
-      await editor().getByRole('button', { name: '保存', exact: true }).click()
+      await editor().locator('.glx-actions').getByRole('button', { name: /^(?:已)?保存$/ }).click()
       let saveStart: any, saveReceipt: any
       await expect.poll(async () => {
         facts.explicitSaveEvents = await app!.evaluate(() => (globalThis as any).__navigationSaveFacts ?? [])
@@ -526,17 +511,19 @@ test('Creation navigation 20261109: actual work and authored export path', async
       }).toEqual({ dirty: false, saving: false, saveError: null })
       await app!.evaluate(() => { (globalThis as any).__navigationSaveOff?.(); (globalThis as any).__navigationSaveOff = undefined })
       saved = await author(page!, id)
-      const savedBytes = readFileSync(filename), disk = openCourseProjectV10Archive(new Uint8Array(savedBytes))
+      const savedBytes = readFileSync(filename), disk = await diskProject(savedBytes)
       expect(saveReceipt.savedRevision).toBe(before.revision)
       expect(saveReceipt.savedBinding?.fileVersion, 'Completed save receipt identifies actual published bytes').toBe(sha(savedBytes))
       expect(saved.project).toEqual(before.project); expect(disk.project).toEqual(saved.project)
-      expect(resources(disk.resources)).toEqual(resources(saved.resources))
-      expect(archiveMembers(savedBytes), 'Explicit save preserves every author candidate ZIP member').toEqual(facts.candidate.archiveMembers)
+      expect(disk.members).toEqual(saved.members)
+      expect(disk.members, 'Explicit save preserves every GLX source and media identity').toEqual(facts.candidate.archiveMembers)
+      writeFileSync(candidatePath, savedBytes, { flag: 'wx' })
       facts.saved = { path: filename, revision: saved.revision, startedAt: saveStartedAt, finishedAt: saveReceipt.time,
         observedCompletedAt: Date.now(), wallMs: saveReceipt.time - saveStartedAt, persistenceWallMs: saveReceipt.time - saveStart.time,
         completionBasis: 'matching owner-issued saving/saved receipt, settled session and actual published fileVersion',
-        saveId: saveReceipt.saveId, receipt: saveReceipt, sha256: sha(savedBytes), archiveMembers: archiveMembers(savedBytes) }
+        saveId: saveReceipt.saveId, receipt: saveReceipt, sha256: sha(savedBytes), archiveMembers: disk.members }
     }
+    facts.candidate.sha256 = sha(readFileSync(candidatePath))
     if (creationCase.requireHtml !== false) {
       expect(existsSync(html), 'Actual model delivered requested HTML; observer never exports or rewrites it').toBe(true)
       facts.exportedHtml = { path: html, bytes: readFileSync(html).length, sha256: sha(readFileSync(html)) }
@@ -550,8 +537,10 @@ test('Creation navigation 20261109: actual work and authored export path', async
     expect(facts.coldRuntime.buildInfo).toEqual(facts.runtime.buildInfo)
     await chooseM20Workspace(app!, page!, workspace)
     const coldId = await open(), cold = await author(page!, coldId)
-    expect(cold.project).toEqual(saved.project); expect(resources(cold.resources)).toEqual(resources(saved.resources))
-    expect(cold.dirty).toBe(false); await shot(editor(), 'cold-editor-entry')
+    expect(cold.project).toEqual(saved.project); expect(cold.members).toEqual(saved.members)
+    expect(cold).toMatchObject({ revision: facts.saved.revision, dirty: false, saving: false, locked: false,
+      saveError: null, binding: { kind: 'file', version: facts.saved.sha256 } })
+    await shot(editor(), 'cold-editor-entry')
     facts.cold = { documentId: coldId, revision: cold.revision, privateSessionOffline: true, checkedAt: Date.now() }
     if (acceptance) {
       const originals = JSON.parse(readFileSync(facts.limitedObservation?.originals ?? prior?.limitedObservation?.originals, 'utf8'))
@@ -575,13 +564,13 @@ test('Creation navigation 20261109: actual work and authored export path', async
         return { revision: state.revision, dirty: state.dirty, saving: state.saving,
           humanEditingBlocked: state.humanEditingBlocked, binding: state.binding }
       }, coldId)
-      expect(coldHead).toMatchObject({ revision: facts.saved.revision, dirty: false, saving: false, humanEditingBlocked: false })
+      expect(coldHead).toMatchObject({ revision: cold.revision, dirty: false, saving: false, humanEditingBlocked: false })
       expect(coldHead.binding).toMatchObject({ kind: 'file', version: facts.saved.sha256 })
       facts.cold = { ...facts.cold, ...coldHead }
       const finalBytes = readFileSync(filename)
       facts.finalDiskIntegrity = { savedSha256: facts.saved.sha256, currentSha256: sha(finalBytes),
         archiveByteIdentical: facts.saved.sha256 === sha(finalBytes),
-        savedMembers: facts.saved.archiveMembers, currentMembers: archiveMembers(finalBytes) }
+        savedMembers: facts.saved.archiveMembers, currentMembers: (await diskProject(finalBytes)).members }
       expect(facts.finalDiskIntegrity.archiveByteIdentical, 'Read-only observation leaves the original GLX bytes unchanged').toBe(true)
       expect(facts.finalDiskIntegrity.currentMembers).toEqual(facts.saved.archiveMembers)
       if (!acceptance) {
@@ -595,15 +584,10 @@ test('Creation navigation 20261109: actual work and authored export path', async
     if (acceptance && creationCase.requireHtml === false) {
       exported = page!; previewPages.add(exported)
       exported.on('pageerror', error => pageErrors.push(error.message))
-      const previewButton = editor().getByRole('button', { name: '整课预览', exact: true }).filter({ visible: true })
-      if (await previewButton.count()) await previewButton.click()
-      else {
-        await editor().getByRole('button', { name: '更多工具', exact: true }).click()
-        await editor().getByRole('menuitem', { name: '整课预览', exact: true }).click()
-      }
-      await expect(exported.getByRole('dialog', { name: '整课预览', exact: true })).toBeVisible()
-      await expect(exported.getByTestId('course-preview-host')).toBeVisible()
-      facts.posteriorEntry = { kind: 'actual-formal-whole-course-preview', openedBy: 'actual 整课预览 button',
+      await editor().locator('.glx-actions').getByRole('button', { name: '预览', exact: true }).click()
+      await expect(editor()).toHaveAttribute('data-preview', 'true')
+      await expect(editor().locator('.glx-surface-page')).toBeVisible()
+      facts.posteriorEntry = { kind: 'actual-glx-preview', openedBy: 'actual 预览 button',
         observerExports: 0, observerAuthorEdits: 0 }
     } else {
     const opened = app!.waitForEvent('window').then(window => {
@@ -621,26 +605,26 @@ test('Creation navigation 20261109: actual work and authored export path', async
     await exported.waitForLoadState('load')
     // A program root may render entirely inside an iframe; parent text is not
     // a readiness signal. The exact visible authored root is checked below.
-    await expect(exported.locator('#course-root')).toBeVisible()
+    await expect(exported.locator('body > section[data-page]:not([hidden])')).toBeVisible()
     }
-    const entryRootId = saved.project.entry?.rootInstanceId ?? saved.project.rootIds[0]
-    expect(saved.project.rootIds, 'The formal playback entry belongs to this work').toContain(entryRootId)
-    await expect.poll(() => visibleRoots(exported!, saved.project.rootIds)).toEqual([entryRootId])
-    facts.entry = { at: Date.now(), roots: await visibleRoots(exported, saved.project.rootIds), controls: await inventory(exported) }
+    const entryRootId = saved.project.deck.pages.find(item => item.path === saved.project.manifest.entry)?.id ?? rootIds[0]
+    expect(rootIds, 'The formal playback entry belongs to this work').toContain(entryRootId)
+    await expect.poll(() => visibleRoots(exported!, rootIds)).toEqual([entryRootId])
+    facts.entry = { at: Date.now(), roots: await visibleRoots(exported, rootIds), controls: await inventory(exported) }
     await shot(exported, 'offline-entry')
     if (plan) {
-      const requirements = navigationPosteriorRequirements(plan, saved.project.rootIds)
+      const requirements = navigationPosteriorRequirements(plan, rootIds)
       facts.plan = { path: resolve(planPath!), sha256: sha(readFileSync(resolve(planPath!))), description: plan.description,
         terminal: plan.terminal ?? null, requirements }
-      if (requirements.hostNavigation !== undefined) {
-        expect(saved.project.playback?.hostNavigation, 'The declared author host-navigation choice is saved explicitly').toBe(requirements.hostNavigation)
-      }
+      facts.plan.deckNavigation = saved.project.deck.navigation ?? 'auto'
+      const requireHidden = requirements.requireFallbackAbsent || requirements.hostNavigation === 'intentionally-hidden'
       facts.path = { startedAt: Date.now(), steps: [], visited: [entryRootId], returnedToVisitedPage: false,
         fallbackObservations: [], fallbackObservationReuses: [] }
-      const fallbackNodes = () => previewPages.has(exported!) ? exported!.getByTestId('course-preview-host').locator('[data-playback-chrome="navigation"]')
-        : exported!.locator('[data-playback-chrome="navigation"]')
+      const preview = previewPages.has(exported)
+      const navigationSelector = preview ? '.glx-actions > button:not(.glx-primary)' : 'body > nav > :is(#back,#next,#jump)'
+      const fallbackNodes = () => (preview ? active(exported!) : exported!).locator(navigationSelector)
       const observeFallback = async (label: string) => {
-        const roots = await visibleRoots(exported!, saved.project.rootIds)
+        const roots = await visibleRoots(exported!, rootIds)
         expect(roots, 'One actual authored root owns the fallback observation').toHaveLength(1)
         const rootId = roots[0]
         const previous = facts.path.fallbackObservations.find((item: any) => item.rootId === rootId)
@@ -648,18 +632,17 @@ test('Creation navigation 20261109: actual work and authored export path', async
           const count = await fallbackNodes().count()
           facts.path.fallbackObservationReuses.push({ label, rootId, originalLabel: previous.label, observedAt: Date.now(), currentCount: count })
           persist()
-          if (requirements.requireFallbackAbsent) expect(count, 'The declared absence requirement still holds on this observed root').toBe(0)
+          if (requireHidden) expect(count, 'The declared absence requirement still holds on this observed root').toBe(0)
           return
         }
-        const observation = await exported!.evaluate(({ rootIds, rootId, durationMs, preview }) => new Promise<any>(resolve => {
+        const observation = await exported!.evaluate(({ rootIds, rootId, durationMs, preview, navigationSelector }) => new Promise<any>(resolve => {
           const startedAt = Date.now(), start = performance.now(), samples: Array<{ elapsedMs: number; kind: string; count: number }> = []
-          const scope = preview ? document.querySelector('[data-testid="course-preview-host"]')! : document
-          const surfaceSelector = preview ? '[data-component-surface],[data-component-program-root]' : '[data-compiled-surface],[data-compiled-program-root]'
-          const surfaceId = (element: Element) => preview ? element.getAttribute('data-component-surface') ?? element.getAttribute('data-component-program-root')
-            : element.getAttribute('data-compiled-surface') ?? element.getAttribute('data-compiled-program-root')
+          const scope = preview ? document.querySelector('.glx-workspace[data-active="true"][data-preview="true"]')! : document
+          const surfaceSelector = preview ? '.glx-surface-page[data-page-id]' : 'body > section[data-page]:not([hidden])'
+          const surfaceId = (element: Element) => element.getAttribute(preview ? 'data-page-id' : 'data-page')
           let frames = 0, maxCount = 0, addedFallbackNodes = 0, rootChanged = false
           const sample = (kind: string) => {
-            const count = scope.querySelectorAll('[data-playback-chrome="navigation"]').length
+            const count = scope.querySelectorAll(navigationSelector).length
             maxCount = Math.max(maxCount, count)
             const visible = [...scope.querySelectorAll(surfaceSelector)].filter(element =>
               rootIds.includes(surfaceId(element) ?? '') && element.getClientRects().length
@@ -670,7 +653,7 @@ test('Creation navigation 20261109: actual work and authored export path', async
           }
           const observer = new MutationObserver(records => {
             for (const record of records) for (const node of record.addedNodes) if (node instanceof Element) {
-              addedFallbackNodes += Number(node.matches('[data-playback-chrome="navigation"]')) + node.querySelectorAll('[data-playback-chrome="navigation"]').length
+              addedFallbackNodes += Number(node.matches(navigationSelector)) + node.querySelectorAll(navigationSelector).length
             }
             sample('mutation')
           })
@@ -685,20 +668,20 @@ test('Creation navigation 20261109: actual work and authored export path', async
               rootChanged, samples })
           }
           requestAnimationFrame(frame)
-        }), { rootIds: saved.project.rootIds, rootId, durationMs: 2200, preview: previewPages.has(exported!) })
+        }), { rootIds, rootId, durationMs: 2200, preview, navigationSelector })
         facts.path.fallbackObservations.push({ label, rootId, ...observation })
         persist() // Preserve the full observation before any absence assertion can fail.
-        expect(observation.elapsedMs, 'Observe beyond the default two-second registration grace').toBeGreaterThanOrEqual(2200)
+        expect(observation.elapsedMs, 'Observe the entire host-navigation interval').toBeGreaterThanOrEqual(2200)
         expect(observation.frames, 'Continuous browser frame observation').toBeGreaterThan(1)
         expect(observation.rootChanged, 'Observation remains attributed to the same authored root').toBe(false)
-        if (requirements.requireFallbackAbsent) {
+        if (requireHidden) {
           expect(observation.everSawFallback, 'The declared absence requirement holds throughout the observation').toBe(false)
           expect(observation.maxCount).toBe(0)
         }
       }
       await observeFallback('entry-before-actions')
       for (const [index, step] of plan.steps.entries()) {
-        const beforeRoots = await visibleRoots(exported, saved.project.rootIds), startedAt = Date.now()
+        const beforeRoots = await visibleRoots(exported, rootIds), startedAt = Date.now()
         if (step.action) {
           if (!step.target) throw new Error('Action requires an observed authored target')
           const target = await need(exported, step.target)
@@ -709,16 +692,16 @@ test('Creation navigation 20261109: actual work and authored export path', async
           else await target.uncheck()
         }
         if (step.expectRootIndex !== undefined) {
-          const expected = saved.project.rootIds[step.expectRootIndex]
+          const expected = rootIds[step.expectRootIndex]
           expect(expected, 'Expected actual root index').toBeTruthy()
-          await expect.poll(() => visibleRoots(exported!, saved.project.rootIds)).toEqual([expected])
+          await expect.poll(() => visibleRoots(exported!, rootIds)).toEqual([expected])
         }
         for (const text of step.expectText ?? []) await need(exported, { text })
         if (step.expectTarget) await need(exported, step.expectTarget)
         for (const item of step.expectValues ?? []) await expect(await need(exported, item.target)).toHaveValue(item.value)
         for (const item of step.expectAttributes ?? []) await expect(await need(exported, item.target)).toHaveAttribute(item.name, item.value)
         await observeFallback('step-' + (index + 1) + ': ' + step.label)
-        const afterRoots = await visibleRoots(exported, saved.project.rootIds)
+        const afterRoots = await visibleRoots(exported, rootIds)
         if (afterRoots[0] !== beforeRoots[0] && facts.path.visited.includes(afterRoots[0])) facts.path.returnedToVisitedPage = true
         for (const root of afterRoots) if (!facts.path.visited.includes(root)) facts.path.visited.push(root)
         const controls = await inventory(exported)
@@ -733,14 +716,14 @@ test('Creation navigation 20261109: actual work and authored export path', async
       ? 'saved-cold-actual-preview-entry-observed-posterior-plan-pending' : 'saved-cold-export-entry-observed-authored-path-pending'
     facts.offline = { privateElectronHttpAndHttpsBlocked: true, chromiumOffline: true, hostNetworkDisabled: false, pageErrors }
     expect(pageErrors).toEqual([])
-    const finalBytes = readFileSync(filename), finalArchive = openCourseProjectV10Archive(new Uint8Array(finalBytes))
+    const finalBytes = readFileSync(filename), finalArchive = await diskProject(finalBytes)
     facts.finalDiskIntegrity = { savedSha256: facts.saved.sha256, currentSha256: sha(finalBytes),
       archiveByteIdentical: facts.saved.sha256 === sha(finalBytes), savedMembers: facts.saved.archiveMembers,
-      currentMembers: archiveMembers(finalBytes), boundary: 'Complete project/resources and every uncompressed ZIP member must remain identical; archive envelope identity is a separate recorded fact.' }
+      currentMembers: finalArchive.members, boundary: 'Check the full decoded GLX project, all original files and the published container identity.' }
     persist()
     expect(finalArchive.project, 'Posterior leaves the complete author project unchanged').toEqual(saved.project)
-    expect(resources(finalArchive.resources), 'Posterior leaves every author resource unchanged').toEqual(resources(saved.resources))
-    expect(facts.finalDiskIntegrity.currentMembers, 'Posterior leaves every ZIP member unchanged').toEqual(facts.saved.archiveMembers)
+    expect(facts.finalDiskIntegrity.archiveByteIdentical, 'Read-only observation preserves the published GLX bytes').toBe(true)
+    expect(facts.finalDiskIntegrity.currentMembers, 'Posterior leaves every GLX member unchanged').toEqual(facts.saved.archiveMembers)
     if (creationCase.requireHtml !== false) expect(sha(readFileSync(html)), 'Posterior leaves delivered HTML unchanged').toBe(facts.exportedHtml.sha256)
     if (acceptance) {
       const after = await app!.evaluate(async ({ app }) => {
@@ -752,7 +735,6 @@ test('Creation navigation 20261109: actual work and authored export path', async
       facts.posteriorRunFinal = after; persist()
       expect(ordered(after), 'Cold author audit and actual playback do not start a run or model request').toEqual(ordered(facts.posteriorRunBaseline))
       expect((await author(page!, coldId)).project, 'Actual playback does not author the work').toEqual(saved.project)
-      expect(facts.finalDiskIntegrity.archiveByteIdentical, 'New remediation posterior preserves original saved bytes').toBe(true)
     }
     facts.phases.posterior = { ...(facts.phases.posterior ?? {}), coldExportStartedAt: posteriorStartedAt,
       finishedAt: Date.now(), coldExportWallMs: Date.now() - posteriorStartedAt, modelCalls: 0 }

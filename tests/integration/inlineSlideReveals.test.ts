@@ -1,137 +1,54 @@
 // @vitest-environment node
-import { build } from 'esbuild'
-import { chromium } from 'playwright'
+import { randomUUID } from 'node:crypto'
 import { expect, it } from 'vitest'
-import { authorSpotEdit } from '../../src/core/components/authoring/componentAuthorEdits'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { applyComponentOperation, captureComponentOperation, presentationComponentEdits } from '../../src/core/drivers/courseV10Operations'
-import { buildPublishedCourseV4 } from '../../src/core/publish/componentPlatform/buildPublishedCourseV3'
-import { resolveWorkflowDefinition } from '../../src/core/tools/WorkflowTools'
-import { coursePresentationEdits } from '../../src/core/tools/coursePresentationEdits'
-import { pageDraftRevealEdits } from '../../src/main/workbench/contentApply/application/pageDraftReveals'
-import type { mountPublishedCourseV4 } from '../../src/player/componentPlatform/publishedPlayer'
-import { componentSurface, resolveComponentPresentation } from '../../src/shared/contracts/component-platform/project'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { pageFromHtml } from '../../src/shared/html/presentationScriptPages'
+import { htmlGlxFixture } from '../helpers/htmlGlxFixture'
 
 const steps = '<!doctype html><body><h1>拼图</h1><section style="display:flex">' +
   '<article data-guoling-reveal="边角" aria-label="边角"><b>STEP 1 · 找到边角</b><p>线索甲</p></article>' +
   '<article data-guoling-reveal="图案" aria-label="中间"><b>STEP 2 · 完成图案</b><p>线索乙</p></article></section></body>'
 
-function slides(html: string[]) {
-  const workflow = resolveWorkflowDefinition({ action: 'start', program: { create: '拼图.glx', html } })!
-  const assembly = workflow.nodes[1]!
-  if (assembly.kind !== 'tool') throw Error('Missing slide batch')
-  return (assembly.call.input as { pages: { content: string }[] }).pages.map(page => page.content)
-}
-
-it('keeps numbering and layout distinct from existing reveal bindings', () => {
+it('keeps printed numbering and layout distinct from explicit reveal steps', () => {
   const numbered = '<section class="steps"><div>STEP 1 · 拼图</div><div>STEP 2 · 检查</div></section>'
-  const [first, second] = slides([numbered, steps])
-  expect(first).toBe(numbered)
-  expect(pageFromHtml(first!, '', 0, 2, [], 'inline').reveals).toBeUndefined()
-  expect(pageFromHtml(second!, '', 1, 2, [], 'inline').reveals).toEqual([
+  expect(pageFromHtml(numbered, '', 0, 2, [], 'inline').reveals).toBeUndefined()
+  expect(pageFromHtml(steps, '', 1, 2, [], 'inline').reveals).toEqual([
     { title: '边角', show: ['边角'] }, { title: '图案', show: ['中间'] },
   ])
 })
 
-function revealPage(definitionId: string) {
-  const [html] = slides([steps])
-  const project = createBlankCourseProjectV10(), surfaceId = project.rootIds[0]!
-  project.definitions[definitionId] = { id: definitionId, role: 'content', implementation: { kind: 'builtin', key: definitionId } }
-  project.instances[surfaceId]!.childIds = ['web']
-  const web = project.instances.web = { id: 'web', definitionId, data: { html: html!, css: 'article{width:45vw}' } }
-  const bindings = pageFromHtml(html!, '', 0, 1, [], 'inline').reveals!
-  let n = 0
-  const edits = pageDraftRevealEdits(componentSurface(project, surfaceId), [web], bindings, () => 'step-' + ++n, [])
-  return { project: applyComponentOperation(project, captureComponentOperation(project, edits)), surfaceId }
-}
-
-it('keeps one shared source until the author deliberately edits a specific state', () => {
-  const { project, surfaceId } = revealPage('guoling.html-program')
-  const states = componentSurface(project, surfaceId)!.presentation!.states
-  expect(states).toHaveLength(2)
-  expect(states.every(state => !state.overrides.web?.data)).toBe(true)
-  const change = (source: typeof project, initialValue: string, value: string) => {
-    const html = (source.instances.web!.data as { html: string }).html, start = html.indexOf(initialValue)
-    return authorSpotEdit(source, { kind: 'text', instanceId: 'web', initialValue,
-      sourceRegion: { kind: 'data', path: ['html'], encoding: 'html-text', start, end: start + initialValue.length } }, value)
+it('keeps one editable HTML source through undo, redo and cold reopen, then reveals both cards in place before turning', async () => {
+  const f = await htmlGlxFixture('')
+  const { documentId } = await f.workflow({ slides: [steps, '<h1>拼图完成</h1>'] })
+  const session = f.host.registry.get(documentId)
+  const source = () => modelToProjectData(session.read().model).files['index.html']
+  expect(source()).not.toContain('data-guoling-reveal')
+  const edit = await f.edit(documentId)
+  await edit('file.patch', { path: 'index.html', oldText: '线索甲', newText: '修改后的线索' })
+  expect(source()).toContain('修改后的线索')
+  for (const type of ['undo', 'redo'] as const) {
+    const { epoch, revision } = session.read()
+    expect(await session.execute({ documentId, epoch, actor: 'human', baseRevision: revision,
+      operationId: randomUUID(), mutation: { type } })).toMatchObject({ status: 'applied' })
+    expect(source()).toContain(type === 'undo' ? '线索甲' : '修改后的线索')
+    expect(source()).toContain('线索乙')
   }
-  const master = applyComponentOperation(project, captureComponentOperation(project, [change(project, '线索乙', '母版改字')]))
-  const edit = presentationComponentEdits(master, surfaceId, 'step-1', [change(master, '线索甲', '局部改字')])
-  const changed = applyComponentOperation(master, captureComponentOperation(master, edit))
-  const view = (id: string) => resolveComponentPresentation(changed, surfaceId, id).instances.web!
-  expect(view('step-1').data).toMatchObject({ html: expect.stringMatching(/局部改字.*母版改字/) })
-  expect(view('step-2').data).toEqual(master.instances.web!.data)
-  expect(view('step-1').style).toEqual(states[0]!.overrides.web!.style)
-})
-
-it('keeps all content after removing either or both steps, without overwriting a manual state or breaking undo', async () => {
-  const { project, surfaceId } = revealPage('guoling.html-program')
-  const presentation = project.instances[surfaceId]!.container!.presentation!
-  presentation.states.push({ id: 'manual', title: '自定样式', overrides: { web: { style: { color: 'red' } } } })
-  const driver = new CourseV10Driver()
-  const registry = new DocumentRegistry({ drivers: [driver], createId: () => crypto.randomUUID(), bindingKey: binding => binding.path,
-    persistence: { async append() {}, async save() { throw Error('Unexpected save') } } })
-  const session = await registry.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'steps.glx')
-  const read = () => {
-    const { model } = session.read()
-    if (model.kind !== 'course-v10') throw Error('Expected a course')
-    return model.project
+  const page = await f.offline(await f.reopen(documentId))
+  const frame = page.frameLocator('[data-page="start"] iframe')
+  const cards = frame.locator('article')
+  expect(await cards.locator('p').allTextContents()).toEqual(['修改后的线索', '线索乙'])
+  const visible = () => cards.evaluateAll(items => items.map(item => getComputedStyle(item).visibility === 'visible'))
+  const positions = () => cards.evaluateAll(items => items.map(item => item.getBoundingClientRect().x))
+  const before = await positions()
+  expect(before[1]).toBeGreaterThan(before[0]!)
+  expect(await visible()).toEqual([false, false])
+  for (const [name, expected] of [
+    ['下一步', [true, false]], ['下一步', [true, true]], ['上一步', [true, false]], ['上一步', [false, false]],
+  ] as const) {
+    await frame.getByRole('button', { name }).click()
+    expect(await visible()).toEqual(expected)
+    expect(await positions()).toEqual(before)
   }
-  const change = async (state?: string) => {
-    const { documentId, epoch, revision } = session.read()
-    expect(await session.execute({ documentId, epoch, actor: 'human', baseRevision: revision, operationId: crypto.randomUUID(),
-      mutation: state ? { type: 'command', command: captureComponentOperation(read(), coursePresentationEdits(read(),
-        { kind: 'course-surface', surfaceId }, { action: 'delete', state })) } : { type: 'undo' } })).toMatchObject({ status: 'applied' })
-  }
-  const style = (state: string | null) => resolveComponentPresentation(read(), surfaceId, state).instances.web!.style
-  const visible = style('step-2')
-  await change('step-1')
-  expect(style('step-2')).toEqual(visible)
-  await change()
-  expect(componentSurface(read(), surfaceId)!.presentation).toEqual(presentation)
-  await change('step-2')
-  expect(style('step-1')).toEqual(visible)
-  await change('step-1')
-  expect(style(null)).toEqual(visible)
-  expect(style('manual')).toEqual({ ...visible, color: 'red' })
-  expect(read().instances.web!.data).toEqual(project.instances.web!.data)
-  await change()
-  await change()
-  expect(read().instances).toEqual(project.instances)
-})
-
-it('shows both cards for capture, then reveals them in place during playback and hides them on return', async () => {
-  const { project } = revealPage('guoling.web')
-  const { payload } = await buildPublishedCourseV4({ project, assetBytes: {} })
-  const bundle = await build({ entryPoints: ['src/player/componentPlatform/publishedPlayer.ts'], platform: 'browser',
-    format: 'iife', bundle: true, write: false, target: 'es2022', globalName: 'testPlayer' })
-  type Fixture = Window & { testPlayer: { mountPublishedCourseV4: typeof mountPublishedCourseV4 }; player: Awaited<ReturnType<typeof mountPublishedCourseV4>> }
-  const browser = await chromium.launch({ executablePath: process.env.GUOLING_TEST_CHROMIUM_EXECUTABLE })
-  try {
-    for (const capture of [true, false]) {
-      const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
-      await page.setContent('<!doctype html><main style="width:1280px;height:720px"></main>')
-      await page.addScriptTag({ content: bundle.outputFiles[0]!.text })
-      await page.evaluate<void, { payload: unknown; capture: boolean }>(async ({ payload, capture }) => {
-        const fixture = window as unknown as Fixture, root = document.querySelector('main')!
-        fixture.player = await fixture.testPlayer.mountPublishedCourseV4(payload, root, { capture })
-        await fixture.player.ready
-        if (capture) await fixture.player.waitForCaptureReady(root)
-      }, { payload, capture })
-      const cards = page.frameLocator('iframe').locator('article')
-      const visible = () => cards.evaluateAll(values => values.map(node => getComputedStyle(node).visibility === 'visible'))
-      await expect.poll(visible).toEqual([capture, capture])
-      if (capture) continue
-      const positions = () => cards.evaluateAll(values => values.map(node => node.getBoundingClientRect().x))
-      const before = await positions()
-      for (const [direction, expected] of [['next', [true, false]], ['next', [true, true]], ['previous', [true, false]], ['previous', [false, false]]] as const) {
-        await page.evaluate(direction => (window as unknown as Fixture).player[direction](), direction)
-        await expect.poll(visible).toEqual(expected)
-        expect(await positions()).toEqual(before)
-      }
-    }
-  } finally { await browser.close() }
-}, 30_000)
+  for (let i = 0; i < 3; i++) await frame.getByRole('button', { name: '下一步' }).click()
+  expect(await page.frameLocator('[data-page="page-2"] iframe').getByText('拼图完成').isVisible()).toBe(true)
+}, 30000)

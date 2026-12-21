@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { projectHostNavigationSchema } from '../../../src/shared/contracts/playback-v1/schema'
+// Preserve the two recorded expectations on existing posterior plans.
+const projectHostNavigationSchema = z.enum(['auto', 'intentionally-hidden'])
 
 const nonempty = z.string().refine(value => value.trim().length > 0, 'Expected nonempty observed text')
 const matchSchema = z.object({

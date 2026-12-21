@@ -9,7 +9,7 @@ import { literalTextMatches } from '../../src/core/tools/literalTextSearch'
 import { agentFileReceipt, modelToolResult } from '../../src/core/tools/modelToolResult'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { legacyHtml } from '../helpers/legacyHtml'
 
 async function fixture(source: string) {
   const root = await mkdtemp(path.join(tmpdir(), 'grep-'))
@@ -65,7 +65,7 @@ it('pages literal alternatives in source order, including tied and nested matche
 
 it('resumes a multi-term author search at a detached edit without giving it a patch location', async () => {
   const text = '17 日南门大堂', detachedText = '18 日南门大堂'
-  const { grep } = await fixture(patchHtmlAuthoringRecords('<html><body><p>18 日梧桐小厅</p></body></html>', {
+  const { grep } = await fixture(legacyHtml('<html><body><p>18 日梧桐小厅</p></body></html>', {
     label: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0 }],
       baseline: '17 日梧桐小厅', textRevision: { baseline: '18 日梧桐小厅', text: detachedText } }, overrides: { text } },
   }))
@@ -81,12 +81,12 @@ it('resumes a multi-term author search at a detached edit without giving it a pa
 })
 
 it('shares overlapping author excerpts while keeping raw patch coordinates, hand edits, pagination and the public receipt', async () => {
-  const base = '<html><body><p>Harbour</p>' + '.'.repeat(390) + '</body></html>'
+  const base = '<html><body><p id="label">Harbour</p>' + '.'.repeat(390) + '</body></html>'
   const footer = '<footer>Harbour Road' + '.'.repeat(117) + 'Harbour</footer>'
-  const raw = patchHtmlAuthoringRecords(base, {
+  const raw = base.replace('</body>', legacyHtml('', {
     label: { kind: 'text', binding: { kind: 'dom', textIndex: 0, baseline: 'Harbour',
-      path: [{ tag: 'body', index: 0 }, { tag: 'p', index: 0 }] }, overrides: { text: 'Green Quay' } },
-  }).replace('</body>', footer + '</body>')
+      path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0, attributes: { id: 'label' } }] }, overrides: { text: 'Green Quay' } },
+  }) + footer + '</body>')
   const { filename, call, grep } = await fixture(raw)
   const query = ['Harbour', 'Road', 'Green', 'Quay']
   const data = await grep(query, { limit: 4 })

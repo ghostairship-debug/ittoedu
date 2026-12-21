@@ -1,29 +1,39 @@
 // @vitest-environment node
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
-import { join, relative, resolve, sep } from 'node:path'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { discoverNativeCodexExecutable } from '../../src/main/workbench/delegation/CodexDelegationRunner'
+import { LocalToolRunner } from '../../src/main/workbench/delegation/LocalToolRunner'
 import { WindowsCodexSandboxBoundary } from '../../src/main/workbench/delegation/WindowsCodexSandboxBoundary'
 
-it('probes both real Windows profiles and rejects an unsafe CLI launch', async () => {
+it('probes both Windows profiles, runs only the approved local command and rejects an unsafe CLI launch', async () => {
   if (process.platform !== 'win32') return
   const executable = await discoverNativeCodexExecutable()
   expect(executable).toBeTruthy()
-  const base = resolve('output/g20/b23')
-  await fs.mkdir(base, { recursive: true })
-  const root = await fs.mkdtemp(join(base, 'codex-boundary-'))
+  const base = await fs.mkdtemp(join(tmpdir(), 'codex-boundary-'))
+  const root = join(base, 'copy'), temp = join(base, 'temp')
   const boundary = new WindowsCodexSandboxBoundary({ nodeExecutable: process.execPath })
   try {
-    expect(await boundary.assertReady(root, 'workspace', executable!)).toBe(true)
+    await Promise.all([fs.mkdir(root), fs.mkdir(temp)])
+    // Workspace mode may write to its own TEMP. Keep both probe locations
+    // outside that separate grant even in an isolated test worker.
+    for (const name of ['TEMP', 'TMP', 'TMPDIR']) vi.stubEnv(name, temp)
+    const local = new LocalToolRunner({ boundary, sandboxExecutable: executable! })
+    const command = { cwd: root, sandboxExecutable: executable!, executable: process.execPath, timeoutMs: 10_000,
+      args: ['-e', 'require("node:fs").writeFileSync("result.txt", "approved", { flag: "wx" })'] }
+    const outcome = await local.run('local-probe', command)
+    expect(outcome, outcome.reason).toMatchObject({ status: 'verified', exitCode: 0 })
+    expect(await fs.readFile(join(root, 'result.txt'), 'utf8')).toBe('approved')
+    expect(() => boundary.launchToolRestricted({ ...command, copyRoot: root, options: { cwd: root, windowsHide: true, shell: false } }))
+      .toThrow('当次探针')
     expect(await boundary.assertReady(root, 'read-only', executable!)).toBe(true)
     expect(() => boundary.launchRestricted({ copyRoot: root, permission: 'read-only', executable: executable!,
       args: ['exec', '--dangerously-bypass-approvals-and-sandbox'],
-      options: { cwd: root, windowsHide: true, shell: false, env: { ...process.env } } }))
+      options: { cwd: root, windowsHide: true, shell: false } }))
       .toThrow('委派命令未固定 Luna Fast、权限与工作副本')
   } finally {
-    const actualBase = await fs.realpath(base), actualRoot = await fs.realpath(root)
-    const rel = relative(actualBase, actualRoot)
-    if (!rel || rel === '..' || rel.startsWith(`..${sep}`)) throw new Error('测试清理目录超出 b23')
-    await fs.rm(actualRoot, { recursive: true, force: true })
+    vi.unstubAllEnvs()
+    await fs.rm(base, { recursive: true, force: true, maxRetries: 5 })
   }
 }, 45_000)

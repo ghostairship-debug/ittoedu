@@ -1,46 +1,31 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { CourseEditorChromeContext } from '../../src/renderer/documents/CourseEditorChromeContext'
-import { useContextMenu, type MenuCommand } from '../../src/renderer/editing/commands/CommandMenu'
-import { multiObjectCommands, singleObjectCommands, type ObjectCommandPorts } from '../../src/renderer/editing/commands/objectCommands'
-import { requestObjectContextMenu } from '../../src/renderer/editing/commands/objectContextMenu'
-import { selectActiveCourseLocationId, selectSelectedNodeId, selectSelectedNodeIds, useEditorStore } from '../../src/renderer/store/editorStore'
-import { NativeSelectionContext } from '../../src/renderer/workbench/NativeSelectionContext'
-import { createCourseDocumentHost } from '../helpers/courseDocumentHost'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { useContextMenu } from '../../src/renderer/editing/commands/CommandMenu'
+import { createDocumentBlock, documentBlockMenu } from '../../src/renderer/document/documentBlockCommands'
+import { GlxSurface } from '../../src/renderer/glx/GlxSurface'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { createNamedSelectionFixture } from '../helpers/g20NamedSelectionFixture'
 
-const store = () => useEditorStore.getState()
-const previousDesktopAPI = window.desktopAPI
-afterEach(() => {
-  cleanup(); if (store().courseView.project) store().cancelTextEdit(); store().courseBridge.dispose()
-  Object.defineProperty(window, 'desktopAPI', { configurable: true, value: previousDesktopAPI })
-})
+beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }) })
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-function ports(overrides: Partial<ObjectCommandPorts> = {}): ObjectCommandPorts {
-  return { copy: vi.fn(), paste: vi.fn(), duplicate: vi.fn(), remove: vi.fn(), canReorder: () => true, reorder: vi.fn(), ...overrides }
-}
-const state = (overrides: Partial<Parameters<typeof singleObjectCommands>[0]> = {}) =>
-  ({ locked: false, visible: true, setLocked: vi.fn(), setVisible: vi.fn(), ...overrides })
-const reasons = (items: readonly MenuCommand[]) => Object.fromEntries(items.map(item => [item.id, item.disabledReason ?? null]))
-
-it('M21 lists one object\'s commands once, keeping unavailable ones in place with the reason', () => {
-  const editText = vi.fn()
-  const full = singleObjectCommands(state({ editText }), ports({ canReorder: move => move !== 'front' && move !== 'forward' }), { primary: true })
-  expect(full.map(item => item.label)).toEqual(['编辑文字', '复制', '粘贴', '创建副本', '删除', '上移一层', '下移一层', '置于顶层', '置于底层', '锁定', '隐藏'])
-  expect(reasons(full)).toMatchObject({ 'object.order.forward': '已在最上层', 'object.order.front': '已在最上层', 'object.order.back': null, 'object.delete': null })
-  // The quick bar's "⋯" is the same list without the main action, which is already a button on the bar.
-  expect(singleObjectCommands(state({ editText }), ports()).map(item => item.id)).toEqual(full.slice(1).map(item => item.id))
-
-  const locked = singleObjectCommands(state({ locked: true }), ports())
-  expect(reasons(locked)).toMatchObject({ 'object.delete': '对象已锁定，请先解锁', 'object.copy': null, 'object.order.back': '对象已锁定，请先解锁', 'object.unlock': null })
-  expect(locked.some(item => item.id === 'object.lock')).toBe(false)
-  expect(singleObjectCommands(state({ visible: false }), ports()).some(item => item.id === 'object.show')).toBe(true)
-
-  // An object owned elsewhere can still be copied and pasted from; everything else says why not.
-  const blocked = singleObjectCommands(state({ disabledReason: '此对象属于母版' }), ports())
-  expect(reasons(blocked)).toMatchObject({ 'object.copy': '此对象属于母版', 'object.paste': null, 'object.hide': '此对象属于母版' })
-
-  const items = multiObjectCommands({ count: 2, unlocked: 2, allHidden: false, duplicate: null, remove: vi.fn(), distribute: vi.fn(), setLocked: vi.fn(), setVisible: vi.fn() }, ports())
-  expect(reasons(items)).toMatchObject({ 'objects.duplicate': '所选对象不能一起复制', 'objects.delete': null, 'objects.distribute.horizontal': '至少需要 3 个未锁定对象' })
+it('M21 offers one set of block commands and keeps unavailable items in place with the reason', () => {
+  const first = createDocumentBlock('paragraph', () => 'first')
+  const second = createDocumentBlock('paragraph', () => 'second')
+  const port = { blockId: first.id, content: { blocks: [first, second] }, apply: vi.fn(), onError: vi.fn() }
+  const items = documentBlockMenu(port)
+  expect(new Set(items.map(item => item.id)).size).toBe(items.length)
+  expect(items.filter(item => item.group === '段落' || item.group === '排序').map(item => item.label))
+    .toEqual(['复制段落', '删除段落', '上移段落', '下移段落'])
+  expect(items.find(item => item.id === 'move-up')?.disabledReason).toBe('已在顶部')
+  expect(items.find(item => item.id === 'move-down')?.disabledReason).toBeFalsy()
+  const locked = documentBlockMenu({ ...port, disabledReason: '原稿只读' })
+  expect(locked.map(item => item.id)).toEqual(items.map(item => item.id))
+  expect(locked.every(item => item.disabledReason === '原稿只读')).toBe(true)
+  const captured = documentBlockMenu({ ...port, readContent: () => ({ blocks: [second] }) })
+  captured.find(item => item.id === 'delete')!.run()
+  expect(port.onError).toHaveBeenCalledWith('段落已变化，请重新选择')
+  expect(port.apply).not.toHaveBeenCalled()
 })
 
 it('M21 right-click menu: unavailable items show why and do nothing; others run once and close the menu', () => {
@@ -75,61 +60,33 @@ it('M21 right-click menu: unavailable items show why and do nothing; others run 
   expect(screen.queryByRole('menu')).toBeNull()
 })
 
-it('M21 the selection owner answers a right-click with the same commands as its quick bar', async () => {
-  const host = await createCourseDocumentHost()
-  await store().connectCourseDocuments(host.api); store().setEditingScope('scene')
-  store().addTextNode(); await store().drainCourseDocument()
-  const documentId = store().courseView.activeDocumentId!
-  const first = selectSelectedNodeId(store())!
-  Object.defineProperty(window, 'desktopAPI', { configurable: true, value: { documents: host.api } })
-  const item = () => {
-    const model = host.registry.get(documentId).read().model
-    if (model.kind !== 'course-v10') throw new Error('course fixture')
-    return model.project.instances[first]
-  }
-  function CurrentSelection() {
-    const revision = useEditorStore(state => state.courseView.snapshot?.revision ?? 0)
-    const itemIds = useEditorStore(selectSelectedNodeIds)
-    const locationId = useEditorStore(selectActiveCourseLocationId)
-    return <CourseEditorChromeContext.Provider value={{ documentId }}>
-      <main data-testid="workspace"><NativeSelectionContext documentId={documentId} revision={revision} locationId={locationId} itemIds={itemIds} enabled bounds={() => ({ left: 200, top: 200, width: 120, height: 40 })} /></main>
-    </CourseEditorChromeContext.Provider>
-  }
-  render(<CurrentSelection />)
-  await screen.findByRole('toolbar', { name: '选中对象快捷工具' })
-  const root = screen.getByTestId('workspace')
-  // A request for objects that are not the selection opens nothing.
-  expect(requestObjectContextMenu(root, { x: 10, y: 10, itemIds: ['someone-else'] })).toBe(false)
-  expect(screen.queryByRole('menu', { name: '对象操作' })).toBeNull()
-
-  let handled = false
-  const extra = vi.fn()
-  act(() => { handled = requestObjectContextMenu(root, { x: 300, y: 260, itemIds: [first], extra: [{ id: 'spot', label: '编辑此处文字', group: 'spot', run: extra }] }) })
-  expect(handled).toBe(true)
-  const menu = screen.getByRole('menu', { name: '对象操作' })
-  expect(within(menu).getAllByRole('menuitem').map(element => element.getAttribute('aria-label'))).toEqual(
-    ['编辑此处文字', '编辑文字', '复制', '粘贴', '创建副本', '删除', '上移一层', '下移一层', '置于顶层', '置于底层', '锁定', '隐藏'])
-  await act(async () => { fireEvent.click(within(menu).getByRole('menuitem', { name: '锁定' })); await store().drainCourseDocument() })
-  expect(item()?.locked).toBe(true)
-  expect(screen.queryByRole('menu', { name: '对象操作' })).toBeNull()
-  // Now locked: the menu offers 解锁 in place and says why deleting waits.
-  act(() => { requestObjectContextMenu(root, { x: 300, y: 260, itemIds: [first] }) })
-  const lockedMenu = screen.getByRole('menu', { name: '对象操作' })
-  expect(within(lockedMenu).getByRole('menuitem', { name: '删除' }).getAttribute('aria-disabled')).toBe('true')
-  await act(async () => { fireEvent.click(within(lockedMenu).getByRole('menuitem', { name: '解锁' })); await store().drainCourseDocument() })
-  expect(item()?.locked).toBe(false)
-  expect(extra).not.toHaveBeenCalled()
-  await act(async () => { await store().addRectangleNode(); await store().courseBridge.drain() })
-  const shape = selectSelectedNodeId(store())!
-  await screen.findByRole('toolbar', { name: '选中对象快捷工具' })
-  act(() => { requestObjectContextMenu(screen.getByTestId('workspace'), { x: 300, y: 260, itemIds: [shape] }) })
-  const labels = within(screen.getByRole('menu', { name: '对象操作' })).getAllByRole('menuitem').map(element => element.getAttribute('aria-label'))
-  expect(labels[0]).toBe('复制')
-  expect(labels).not.toContain('编辑文字')
-  // Ctrl+A changes the live selection; the old shape menu must disappear
-  // before its Delete command can consume that new selection.
-  await act(async () => { store().selectNodes([first, shape]) })
-  expect(screen.queryByRole('menu', { name: '对象操作' })).toBeNull()
-  expect(item()).toBeDefined()
-  expect(store().courseView.project?.instances[shape]).toBeDefined()
+it('M21 binds GLX layer and selection tools only to the current visible objects', async () => {
+  const project = modelToProjectData(createNamedSelectionFixture())
+  const onEdit = vi.fn(async () => {}), onOpen = vi.fn()
+  const draw = (selected: string[]) => <GlxSurface project={project} pageId="start" stateId="a"
+    preview={false} selected={selected} onSelect={vi.fn()} onOpen={onOpen} onEdit={onEdit}
+    onError={message => { throw new Error(message) }} renderFile={path => path} />
+  const { rerender } = render(draw(['first']))
+  const tools = within(screen.getByRole('group', { name: '画布工具' }))
+  const click = (name: string) => fireEvent.click(tools.getByRole('button', { name }))
+  click('编辑原件')
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith('first.html')
+  expect(tools.queryByRole('button', { name: '组合' })).toBeNull()
+  click('置于底层')
+  expect(onEdit).not.toHaveBeenCalled()
+  await act(async () => { click('置于顶层') })
+  expect(onEdit).toHaveBeenCalledExactlyOnceWith([
+    { op: 'block.move', blockId: 'first', x: 100, y: 100, z: 2 },
+    { op: 'block.move', blockId: 'second', x: 400, y: 100, z: 0 },
+  ])
+  rerender(draw(['first', 'common']))
+  expect(tools.queryByRole('button', { name: '编辑原件' })).toBeNull()
+  await act(async () => { click('组合') })
+  expect(onEdit).toHaveBeenLastCalledWith([{ op: 'block.group', groupId: expect.any(String), blockIds: ['first', 'common'] }])
+  rerender(draw(['common']))
+  await act(async () => { click('移出画布') })
+  expect(onEdit).toHaveBeenLastCalledWith([{ op: 'block.remove', blockId: 'common' }])
+  rerender(draw(['second']))
+  expect(tools.queryByRole('button', { name: '移出画布' })).toBeNull()
+  expect(tools.queryByRole('button', { name: '编辑原件' })).toBeNull()
 })

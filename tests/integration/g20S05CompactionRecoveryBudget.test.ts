@@ -32,7 +32,7 @@ const selection: ModelSelection = { model: 'local-fixture', connection: {
 const refs = (request: ModelRequest) => JSON.parse(String(request.messages[1].content).split('：')[1]) as {
   documentId: string; target: string; writable: { target: string }[]
 }[]
-function complete(request: ModelRequest, calls: { id: string; name: string; input: unknown }[] = [], content = ''): Extract<ModelEvent, { type: 'response.completed' }> {
+function complete(request: ModelRequest, calls: { id: string; name: string; input: unknown }[] = [], content = calls.length ? '' : '完成。'): Extract<ModelEvent, { type: 'response.completed' }> {
   return { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: `response-${request.requestId}`,
     actualModel: 'local-fixture', nativeResponse: {}, finishReason: calls.length ? 'tool_calls' : 'stop',
     toolCalls: calls.map(call => ({ id: call.id, name: call.name, argumentsText: JSON.stringify(call.input) })),
@@ -53,7 +53,7 @@ async function markdownFixture(name: string, provider: ModelProvider) {
   return { host, document, runs, events, engine, input }
 }
 async function writeEvidence(name: string, value: unknown) {
-  const directory = path.join(process.cwd(), 'output', 'g20', 's05', 't09')
+  const directory = path.join(process.env.AI_SCRATCH ?? process.cwd(), 'output', 'g20', 's05', 't09')
   await mkdir(directory, { recursive: true })
   await writeFile(path.join(directory, name), `${JSON.stringify(value, null, 2)}\n`)
 }
@@ -81,20 +81,23 @@ it('keeps committed and unresolved facts through compaction, lost tool ACK, netw
     const reference = refs(request)[0]!
     switch (requests.length) {
       case 1:
-        yield complete(request, [{ id: 'first', name: 'text.replace', input: { target: reference.writable[0]!.target, content: 'FIRST' } }], '冗长过程。'.repeat(20_000))
+        yield complete(request, [{ id: 'first', name: 'file.patch', input: { target: reference.writable[0]!.target, oldText: 'AAA', newText: 'FIRST' } }], '冗长过程。'.repeat(20_000))
         return
       case 2:
-        yield complete(request, [{ id: 'lost-read', name: 'read', input: { target: reference.target } }])
+        yield complete(request, [{ id: 'lost-read', name: 'file.read', input: { target: reference.target } }])
         return
       case 3:
+        yield complete(request, [], '首段已提交，读取结果尚未确认。')
+        return
       case 4:
+      case 5:
         yield* serviceErrorProvider.stream(request, options)
         return
-      case 5:
-        yield complete(request, [{ id: 'fresh-read', name: 'read', input: { target: reference.target } }])
-        return
       case 6:
-        yield complete(request, [{ id: 'remaining', name: 'text.replace', input: { target: reference.writable[0]!.target, content: 'SECOND' } }])
+        yield complete(request, [{ id: 'fresh-read', name: 'file.read', input: { target: reference.target } }])
+        return
+      case 7:
+        yield complete(request, [{ id: 'remaining', name: 'file.patch', input: { target: reference.writable[0]!.target, oldText: 'BBB', newText: 'SECOND' } }])
         return
       default:
         yield complete(request, [], '剩余工作已完成')
@@ -118,7 +121,7 @@ it('keeps committed and unresolved facts through compaction, lost tool ACK, netw
   vi.spyOn(host.tools, 'execute').mockImplementation(async (runId, callId, call) => {
     oldCalls.push(`${runId}:${callId}:${call.name}`)
     const result = await execute(runId, callId, call)
-    if (call.name === 'read') {
+    if (call.name === 'file.read') {
       expect(result.kind).toBe('read')
       throw new Error('fixture: read ran, but its acknowledgement was lost')
     }
@@ -132,7 +135,7 @@ it('keeps committed and unresolved facts through compaction, lost tool ACK, netw
   expect(partial.compacted?.facts).toContain('"status":"applied"')
   expect(partial.tools.map(tool => tool.result?.kind), JSON.stringify({ failure: partial.failure, requests: partial.requests, toolStates: partial.tools.map(t => [t.call.name, t.state]) })).toEqual(['document-operation', 'error'])
   expect(partial.tools[1]?.result).toMatchObject({ kind: 'error', code: 'tool-outcome-unknown' })
-  expect(requests).toHaveLength(2)
+  expect(requests).toHaveLength(3)
   expect((await host.internalAPI.read(document.documentId))).toMatchObject({ revision: 1, undoDepth: 1, model: { source: 'FIRST BBB' } })
 
   const restoredHost = new DocumentHostService(documentDirectory)
@@ -147,7 +150,7 @@ it('keeps committed and unresolved facts through compaction, lost tool ACK, netw
   const restored = new ExecutionEngine({ registry: restoredHost.registry, gateway: restoredHost.tools, provider,
     runs: new ExecutionRunStore(runDirectory), events: restoredEvents })
   expect(await restored.recover()).toEqual([])
-  expect(requests).toHaveLength(2)
+  expect(requests).toHaveLength(3)
   expect(oldCalls).toHaveLength(2)
   expect(resumedCalls).toEqual([])
   const remainingInput: ExecutionStart = { ...input, taskId: 't09-continue',
@@ -155,22 +158,22 @@ it('keeps committed and unresolved facts through compaction, lost tool ACK, netw
   const second = await restored.resume(first.runId, remainingInput)
   const serviceFailed = await restored.wait(second.runId)
   expect(serviceFailed).toMatchObject({ status: 'failed', requests: [{ state: 'failed', failure: { outcome: 'unknown', kind: 'server', code: 'http-503' } }] })
-  expect(requests).toHaveLength(3) // Neither recover nor upstream failure starts an automatic model retry.
+  expect(requests).toHaveLength(4) // Neither recover nor upstream failure starts an automatic model retry.
   expect(serviceErrorRequests).toBe(1)
   expect(disconnectedRequests).toBe(0)
-  const firstContinuation = requests[2]!.messages.map(message => String(message.content)).join('\n')
+  const firstContinuation = requests[3]!.messages.map(message => String(message.content)).join('\n')
   expect(firstContinuation).toContain('"status":"applied"')
   expect(firstContinuation).toContain('"pending"')
 
   const third = await restored.resume(second.runId, { ...remainingInput, taskId: 't09-after-service-error' })
   const disconnected = await restored.wait(third.runId)
   expect(disconnected).toMatchObject({ status: 'failed', requests: [{ state: 'failed', failure: { outcome: 'unknown', kind: 'transport', code: 'transport' } }] })
-  expect(requests).toHaveLength(4)
+  expect(requests).toHaveLength(5)
   expect(disconnectedRequests).toBe(1)
-  const secondContinuation = requests[3]!.messages.map(message => String(message.content)).join('\n')
+  const secondContinuation = requests[4]!.messages.map(message => String(message.content)).join('\n')
   const fourth = await restored.resume(third.runId, { ...remainingInput, taskId: 't09-after-disconnect' })
   const final = await restored.wait(fourth.runId)
-  const finalContinuation = requests[4]!.messages.map(message => String(message.content)).join('\n')
+  const finalContinuation = requests[5]!.messages.map(message => String(message.content)).join('\n')
   const snapshot = await restoredHost.internalAPI.read(document.documentId)
   const evidence = {
     scenario: 'S05-T09 local provider fault injection; no paid request',
@@ -194,12 +197,12 @@ it('keeps committed and unresolved facts through compaction, lost tool ACK, netw
     maxEstimatedRequestTokens: Math.max(...requests.map(request => estimateSerializedTokens(serializeModelRequest(request)))),
     modelInputTokens: modelContextBudget(input.selection).inputTokens,
   }
-  const evidenceDirectory = path.join(process.cwd(), 'output', 'g20', 's05', 't09')
+  const evidenceDirectory = path.join(process.env.AI_SCRATCH ?? process.cwd(), 'output', 'g20', 's05', 't09')
   await mkdir(evidenceDirectory, { recursive: true })
   await writeFile(path.join(evidenceDirectory, 'compaction-recovery-budget.json'), `${JSON.stringify(evidence, null, 2)}\n`)
 
   expect(final.status).toBe('completed')
-  expect(final.tools.map(tool => tool.call.name)).toEqual(['read', 'text.replace'])
+  expect(final.tools.map(tool => tool.call.name)).toEqual(['file.read', 'file.patch'])
   expect(snapshot).toMatchObject({ revision: 2, undoDepth: 2, model: { source: 'FIRST SECOND' } })
   expect(evidence.secondContinuationRetainsOriginalGoal).toBe(true)
   expect(evidence.secondContinuationRetainsCommit).toBe(true)
@@ -227,10 +230,10 @@ it('does not release an unresolved side effect after a no-op continuation and an
       yield { requestId: request.requestId, sequence: 1, type: 'response.failed',
         failure: { outcome: 'unknown', kind: 'transport', code: 'fixture-response-lost', message: '结果未知' } }
     } else if (phase === 'replay' && turn === 1) {
-      yield complete(request, [{ id: 'observe', name: 'read', input: { target: reference.target } }])
+      yield complete(request, [{ id: 'observe', name: 'file.read', input: { target: reference.target } }])
     } else if (phase === 'replay' && turn === 2) {
-      yield complete(request, [{ id: 'duplicate-attempt', name: 'text.replace',
-        input: { target: reference.writable[0]!.target, content: 'DUPLICATE' } }])
+      yield complete(request, [{ id: 'duplicate-attempt', name: 'file.patch',
+        input: { target: reference.writable[0]!.target, oldText: 'AAA', newText: 'DUPLICATE' } }])
     } else yield complete(request)
   } }
   const directory = await mkdtemp(path.join(tmpdir(), 'g20-s05-t09-side-effect-'))
@@ -248,7 +251,8 @@ it('does not release an unresolved side effect after a no-op continuation and an
   // A crash after the invocation checkpoint can leave a side-effecting call without an ACK.
   const crashed = (await runs.read(first.runId))!
   crashed.tools.push({ callId: 'unconfirmed-call', providerCallId: 'provider-unconfirmed', requestId: crashed.requests[0]!.requestId,
-    call: { name: 'text.replace', input: { target: 'old-run-handle', content: 'DUPLICATE' } }, state: 'executing' })
+    call: { name: 'file.patch', input: { target: 'old-run-handle', oldText: 'AAA', newText: 'DUPLICATE' } }, state: 'executing',
+    effectTargets: [{ documentId: document.documentId, target: { kind: 'markdown-range', from: 0, to: 3 } }] })
   await runs.save(crashed)
   const execute = vi.spyOn(host.tools, 'execute')
   phase = 'noop'
@@ -258,12 +262,12 @@ it('does not release an unresolved side effect after a no-op continuation and an
   const third = await engine.resume(second.runId, { ...input, taskId: 'second-continuation' })
   const final = await engine.wait(third.runId)
   expect(final.status).toBe('partial')
-  expect(final.tools.map(tool => tool.call.name)).toEqual(['read', 'text.replace'])
+  expect(final.tools.map(tool => tool.call.name)).toEqual(['file.read', 'file.patch'])
   expect(final.tools[1]?.result).toMatchObject({ kind: 'error', code: 'unresolved-prior-tool' })
   expect(execute).toHaveBeenCalledTimes(1) // The fresh read only; neither old nor new write executes.
   const snapshot = await host.internalAPI.read(document.documentId)
   expect(snapshot).toMatchObject({ revision: 0, undoDepth: 0, model: { source: 'AAA BBB' } })
-  const evidenceDirectory = path.join(process.cwd(), 'output', 'g20', 's05', 't09')
+  const evidenceDirectory = path.join(process.env.AI_SCRATCH ?? process.cwd(), 'output', 'g20', 's05', 't09')
   await mkdir(evidenceDirectory, { recursive: true })
   await writeFile(path.join(evidenceDirectory, 'unresolved-side-effect.json'), `${JSON.stringify({
     scenario: 'S05-T09 crash-window side effect preserved across two continuations; no paid request',
@@ -283,12 +287,12 @@ it('lets a pending, never-invoked write proceed after the earlier read ACK was l
     observed.push(structuredClone(request))
     const reference = refs(request)[0]!
     if (++requestCount === 1) yield complete(request, [
-      { id: 'lost-read', name: 'read', input: { target: reference.target } },
-      { id: 'pending-write', name: 'text.replace', input: { target: reference.writable[0]!.target, content: 'FIRST' } },
+      { id: 'lost-read', name: 'file.read', input: { target: reference.target } },
     ])
-    else if (requestCount === 2) yield complete(request, [{ id: 'fresh-read', name: 'read', input: { target: reference.target } }])
-    else if (requestCount === 3) yield complete(request, [{ id: 'remaining-write', name: 'text.replace',
-      input: { target: reference.writable[0]!.target, content: 'FIRST' } }])
+    else if (requestCount === 2) yield complete(request, [], '执行回执不完整，已停止本轮操作。')
+    else if (requestCount === 3) yield complete(request, [{ id: 'fresh-read', name: 'file.read', input: { target: reference.target } }])
+    else if (requestCount === 4) yield complete(request, [{ id: 'remaining-write', name: 'file.patch',
+      input: { target: reference.writable[0]!.target, oldText: 'AAA', newText: 'FIRST' } }])
     else yield complete(request, [], '完成')
   } }
   const h = await markdownFixture('pending-not-invoked', provider)
@@ -298,22 +302,28 @@ it('lets a pending, never-invoked write proceed after the earlier read ACK was l
   vi.spyOn(h.host.tools, 'execute').mockImplementation(async (runId, callId, call) => {
     calls.push({ runId, name: call.name })
     const result = await execute(runId, callId, call)
-    if (call.name === 'read' && loseReadAck) { loseReadAck = false; throw new Error('fixture: read ACK lost') }
+    if (call.name === 'file.read' && loseReadAck) { loseReadAck = false; throw new Error('fixture: read ACK lost') }
     return result
   })
   const first = await h.engine.start(h.input)
   const failed = await h.engine.wait(first.runId)
-  expect(failed.status).toBe('failed')
-  expect(failed.tools.map(tool => [tool.call.name, tool.state]), JSON.stringify({ failure: failed.failure, requests: failed.requests })).toEqual([['read', 'returned'], ['text.replace', 'pending']])
-  expect(calls.map(call => call.name)).toEqual(['read'])
+  expect(failed.tools).toMatchObject([{ result: { kind: 'error', code: 'tool-outcome-unknown' } }])
+  // Persist the crash boundary before dispatch of the known second call.
+  const pending = { name: 'file.patch', input: { target: refs(observed[0]!)[0]!.writable[0]!.target, oldText: 'AAA', newText: 'FIRST' } }
+  failed.tools.push({ callId: 'pending-write', providerCallId: 'pending-write', requestId: failed.requests[0]!.requestId,
+    call: pending, state: 'pending' })
+  failed.status = 'interrupted'
+  await h.runs.save(failed)
+  expect(failed.tools.map(tool => [tool.call.name, tool.state]), JSON.stringify({ failure: failed.failure, requests: failed.requests })).toEqual([['file.read', 'returned'], ['file.patch', 'pending']])
+  expect(calls.map(call => call.name)).toEqual(['file.read'])
   const second = await h.engine.resume(first.runId, { ...h.input, taskId: 'resume' })
   const final = await h.engine.wait(second.runId)
   const snapshot = await h.host.internalAPI.read(h.document.documentId)
   expect(final.status).toBe('completed')
   expect(final.tools[1]?.result).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
-  expect(calls.map(call => call.name)).toEqual(['read', 'read', 'text.replace'])
+  expect(calls.map(call => call.name)).toEqual(['file.read', 'file.read', 'file.patch'])
   expect(calls.filter(call => call.runId === first.runId)).toHaveLength(1)
-  expect(observed[1]!.messages.map(message => String(message.content)).join('\n')).toContain('"kind":"not-invoked"')
+  expect(observed[2]!.messages.map(message => String(message.content)).join('\n')).toContain('"kind":"not-invoked"')
   expect(snapshot).toMatchObject({ revision: 1, undoDepth: 1, model: { source: 'FIRST BBB' } })
   await writeEvidence('pending-not-invoked.json', { firstStatus: failed.status, firstToolStates: failed.tools.map(tool => tool.state),
     finalStatus: final.status, finalWrite: final.tools[1]?.result, invocations: calls, revision: snapshot.revision, undoDepth: snapshot.undoDepth })
@@ -321,11 +331,16 @@ it('lets a pending, never-invoked write proceed after the earlier read ACK was l
   await h.events.readTiming(h.input.conversationId, 'resume')
 })
 
+function updateRange(name: 'file.write' | 'file.patch', target: string, content: string, variant = 'direct') {
+  if (name === 'file.write') return { name, input: { target, mode: 'replace', content } }
+  const patch = { oldText: 'AAA', newText: content }
+  return { name, input: variant === 'edits' ? { target, edits: [patch] } : { target, ...patch } }
+}
 it.each([
-  ['text.replace', 'batch', 'direct'],
-  ['batch', 'text.replace', 'direct'],
-  ['text.replace', 'batch', 'dependencies'],
-  ['batch', 'text.replace', 'plain-format'],
+  ['file.patch', 'file.write', 'direct'],
+  ['file.write', 'file.patch', 'direct'],
+  ['file.patch', 'file.write', 'edits'],
+  ['file.write', 'file.patch', 'edits'],
 ] as const)(
   'blocks an unknown %s side effect replayed through %s after a fresh read (%s)', async (oldName, newName, variant) => {
     let requestCount = 0
@@ -333,28 +348,25 @@ it.each([
       const reference = refs(request)[0]!
       if (++requestCount === 1) yield { requestId: request.requestId, sequence: 1, type: 'response.failed',
         failure: { outcome: 'unknown', kind: 'transport', code: 'fixture-response-lost', message: '结果未知' } }
-      else if (requestCount === 2) yield complete(request, [{ id: 'fresh-read', name: 'read', input: { target: reference.target } }])
+      else if (requestCount === 2) yield complete(request, [{ id: 'fresh-read', name: 'file.read', input: { target: reference.target } }])
       else if (requestCount === 3) {
-        const mutation = { name: 'text.replace', input: { target: reference.writable[0]!.target, content: 'DUPLICATE',
-          ...(variant === 'plain-format' ? { format: 'text' } : {}) } }
-        yield complete(request, [{ id: 'replay-attempt', name: newName,
-          input: newName === 'batch' ? { operations: [mutation], ...(variant === 'dependencies' ? { dependsOn: [] } : {}) } : mutation.input }])
+        yield complete(request, [{ id: 'replay-attempt', ...updateRange(newName, reference.writable[0]!.target, 'DUPLICATE', variant) }])
       } else yield complete(request, [], '已保留未确认的写入。')
     } }
     const h = await markdownFixture(`${oldName}-to-${newName}`, provider)
     const first = await h.engine.start(h.input)
     expect((await h.engine.wait(first.runId)).status).toBe('failed')
     const crashed = (await h.runs.read(first.runId))!
-    const mutation = { name: 'text.replace', input: { target: 'old-run-handle', content: 'DUPLICATE' } }
     crashed.tools.push({ callId: 'unconfirmed-call', providerCallId: 'provider-unconfirmed', requestId: crashed.requests[0]!.requestId,
-      call: { name: oldName, input: oldName === 'batch' ? { operations: [mutation] } : mutation.input }, state: 'executing' })
+      call: updateRange(oldName, 'old-run-handle', 'DUPLICATE', variant), state: 'executing',
+      effectTargets: [{ documentId: h.document.documentId, target: { kind: 'markdown-range', from: 0, to: 3 } }] })
     await h.runs.save(crashed)
     const execute = vi.spyOn(h.host.tools, 'execute')
     const second = await h.engine.resume(first.runId, { ...h.input, taskId: 'resume' })
     const final = await h.engine.wait(second.runId)
     const snapshot = await h.host.internalAPI.read(h.document.documentId)
     expect(final.status).toBe('partial')
-    expect(final.tools.map(tool => tool.call.name)).toEqual(['read', newName])
+    expect(final.tools.map(tool => tool.call.name)).toEqual(['file.read', newName])
     expect(final.tools[1]?.result).toMatchObject({ kind: 'error', code: 'unresolved-prior-tool' })
     expect(execute).toHaveBeenCalledTimes(1)
     expect(snapshot).toMatchObject({ revision: 0, undoDepth: 0, model: { source: 'AAA BBB' } })
@@ -366,17 +378,16 @@ it.each([
   },
 )
 
-it.each([['text.replace', 'batch'], ['batch', 'text.replace']] as const)(
+it.each([['file.patch', 'file.write'], ['file.write', 'file.patch']] as const)(
   'blocks %s to %s when execution returned a real tool-outcome-unknown record', async (oldName, newName) => {
     let requestCount = 0
     const provider: ModelProvider = { async *stream(request) {
       const reference = refs(request)[0]!
-      const mutation = { name: 'text.replace', input: { target: reference.writable[0]!.target, content: 'FIRST' } }
-      if (++requestCount === 1) yield complete(request, [{ id: 'lost-write', name: oldName,
-        input: oldName === 'batch' ? { operations: [mutation] } : mutation.input }])
-      else if (requestCount === 2) yield complete(request, [{ id: 'fresh-read', name: 'read', input: { target: reference.target } }])
-      else if (requestCount === 3) yield complete(request, [{ id: 'replay-attempt', name: newName,
-        input: newName === 'batch' ? { operations: [mutation] } : mutation.input }])
+      const target = reference.writable[0]!.target
+      if (++requestCount === 1) yield complete(request, [{ id: 'lost-write', ...updateRange(oldName, target, 'FIRST') }])
+      else if (requestCount === 2) yield complete(request, [], '执行回执不完整，已停止本轮操作。')
+      else if (requestCount === 3) yield complete(request, [{ id: 'fresh-read', name: 'file.read', input: { target: reference.target } }])
+      else if (requestCount === 4) yield complete(request, [{ id: 'replay-attempt', ...updateRange(newName, target, 'FIRST') }])
       else yield complete(request)
     } }
     const h = await markdownFixture(`returned-${oldName}-to-${newName}`, provider)
@@ -393,13 +404,13 @@ it.each([['text.replace', 'batch'], ['batch', 'text.replace']] as const)(
     })
     const first = await h.engine.start(h.input)
     const failed = await h.engine.wait(first.runId)
-    expect(failed).toMatchObject({ status: 'failed', tools: [{ state: 'returned', result: { kind: 'error', code: 'tool-outcome-unknown' } }] })
+    expect(failed).toMatchObject({ status: 'partial', tools: [{ state: 'returned', result: { kind: 'error', code: 'tool-outcome-unknown' } }] })
     const second = await h.engine.resume(first.runId, { ...h.input, taskId: 'resume' })
     const final = await h.engine.wait(second.runId)
     const snapshot = await h.host.internalAPI.read(h.document.documentId)
     expect(final.status).toBe('partial')
     expect(final.tools[1]?.result).toMatchObject({ kind: 'error', code: 'unresolved-prior-tool' })
-    expect(calls).toEqual([oldName, 'read'])
+    expect(calls).toEqual([oldName, 'file.read'])
     expect(snapshot).toMatchObject({ revision: 0, undoDepth: 0, model: { source: 'AAA BBB' } })
     await writeEvidence(`returned-${oldName}-to-${newName}.json`, { oldName, newName,
       firstResult: failed.tools[0]?.result, finalResult: final.tools[1]?.result,

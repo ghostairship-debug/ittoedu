@@ -1,11 +1,13 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { unzipSync } from 'fflate'
-import { openCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
+import { createHash } from 'node:crypto'
+import { inspectHtmlSource, type HtmlSourceNode } from '../../src/shared/html/htmlSourceStructure'
+import type { ProjectData } from '../../src/core/v2/guolingProject'
+import { active } from './helpers/glxDesktopFiles'
 import { chooseM20Workspace, closeM20, launchM20, m20Row } from './helpers/g20M20Harness'
 import { configureActualOfficeModel } from './helpers/actualOfficeModel'
-import { activateObservedPage } from './helpers/creationRemediationAuthoring20261111'
+import { activateObservedPage, author, diskProject, observePageOriginals } from './helpers/creationRemediationAuthoring20261111'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { resolveOAuthAcceptanceSelection } from './helpers/oauthLunaLaunch'
 
@@ -45,10 +47,11 @@ async function observeRuns(profile: string, ids: string[]) {
       const request = input?.request as Record<string, unknown> | undefined
       return { name: tool.call.name, state: tool.state, at: tool.receiptTime,
         result: tool.result?.kind, action: input?.action, intent: input?.intent,
-        outputPath: tool.call.name === 'file.write' || tool.call.name === 'file.create' ? input?.path : undefined,
+        outputPath: tool.call.name === 'file.write' ? input?.path ?? input?.name : undefined,
         scope: input?.scope ?? request?.scope, requestKind: request?.kind,
         replacements: request?.replacements ? Object.keys(request.replacements).length : undefined,
         template: input?.templateId, pageCount: Array.isArray(input?.pages) ? input.pages.length : undefined,
+        operations: Array.isArray(input?.operations) ? input.operations.map(item => item.op) : undefined,
         error: tool.result?.kind === 'error' ? { code: tool.result.code, message: tool.result.message } : undefined }
     }),
     failure: run.failure?.message,
@@ -58,40 +61,57 @@ async function observeRuns(profile: string, ids: string[]) {
 async function coldReview(app: ElectronApplication, page: Page, workspace: string, sample: Case, out: string) {
   await chooseM20Workspace(app, page, workspace)
   await m20Row(page, sample.outputName).dblclick()
-  const editor = page.locator('.course-editor-frame').filter({ visible: true })
+  const editor = active(page)
   await expect(editor).toBeVisible({ timeout: 45000 })
   const documentId = await editor.getAttribute('data-document-id')
-  const doc = await app.evaluate(({ app }, id) => {
-    const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json')
-    const state = load('./dist-electron/main/workbench/documentHost.js').documentHost().registry.get(id).read()
-    if (state.model.kind !== 'course-v10') throw new Error('Expected an editable GLX document')
-    return { revision: state.revision, dirty: state.dirty, locked: state.humanEditingBlocked === true,
-      project: state.model.project, resourceIds: Object.keys(state.model.resources.assets) }
-  }, documentId)
-  const disk = openCourseProjectV10Archive(new Uint8Array(readFileSync(join(workspace, sample.outputName))))
-  expect(doc.project.rootIds).toEqual(disk.project.rootIds)
-  expect(doc.dirty).toBe(false)
-  expect(doc.locked).toBe(false)
-  expect(doc.resourceIds.sort()).toEqual(Object.keys(disk.resources.assets).sort())
+  if (!documentId) throw new Error('GLX editor did not identify its document')
+  const doc = await author(page, documentId)
+  const bytes = readFileSync(join(workspace, sample.outputName))
+  const fileVersion = createHash('sha256').update(bytes).digest('hex')
+  const disk = await diskProject(bytes)
+  expect(doc.project).toEqual(disk.project)
+  expect(doc.members).toEqual(disk.members)
+  expect(doc).toMatchObject({ dirty: false, saving: false, locked: false, saveError: null,
+    binding: { kind: 'file', version: fileVersion } })
   const pages = []
-  for (const [index, id] of doc.project.rootIds.entries()) {
-    const meta = { id, name: doc.project.instances[id].name, childCount: doc.project.instances[id].childIds?.length }
-    if (sample.route === 'template' && ![0, Math.floor(doc.project.rootIds.length / 2), doc.project.rootIds.length - 1].includes(index)) {
+  for (const [index, item] of doc.project.deck.pages.entries()) {
+    const meta = { id: item.id, name: item.title, path: item.path,
+      childCount: doc.project.canvas.blocks.filter(block => block.pageId === item.id).length }
+    if (sample.route === 'template' && ![0, Math.floor(doc.project.deck.pages.length / 2), doc.project.deck.pages.length - 1].includes(index)) {
       pages.push(meta)
       continue
     }
-    await activateObservedPage(editor, id)
-    const stage = editor.locator('.canvas-stage--authoring,.flow-workspace').filter({ visible: true }).first()
-    await expect(stage).toBeVisible()
-    await stage.evaluate(async element => {
-      await element.ownerDocument.fonts.ready
-      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-    })
+    const navigation = await activateObservedPage(editor, doc.project, item.id)
+    const stage = editor.locator('.glx-surface-page')
+    const originals = await observePageOriginals(stage, doc.project)
     const screenshot = join(out, 'page-' + String(index + 1).padStart(2, '0') + '.png')
     await stage.screenshot({ path: screenshot, timeout: 20000 })
-    pages.push({ ...meta, visibleText: await stage.innerText(), screenshot })
+    pages.push({ ...meta, navigation, visibleText: originals.map(file => file.visibleText).join('\n'),
+      editableText: originals.flatMap(file => file.paint.filter(text => text.range)
+        .map(text => ({ path: file.path, range: text.range, text: text.text }))), screenshot })
   }
-  return { pid: await app.evaluate(() => process.pid), revision: doc.revision, humanEditingBlocked: doc.locked, resourceIds: doc.resourceIds, pages }
+  const after = await author(page, documentId)
+  expect(after.revision).toBe(doc.revision)
+  expect(after.dirty).toBe(false)
+  return { pid: await app.evaluate(() => process.pid), revision: doc.revision, fileVersion, humanEditingBlocked: doc.locked,
+    projectId: doc.project.manifest.projectId, resourceIds: doc.members.map(member => member.path), pages }
+}
+
+// Source presence is an early measurement only. Reader content and editability
+// are observed separately after a real cold open.
+function populatedOriginals(project: ProjectData) {
+  const substantive = (node: HtmlSourceNode): boolean => {
+    if (['head', 'script', 'style', 'template', 'noscript'].includes(node.name)) return false
+    if (node.kind === 'text') return !!node.value?.trim()
+    return ['img', 'video', 'audio', 'canvas', 'svg', 'iframe'].includes(node.name) || node.children.some(substantive)
+  }
+  const populated = (path: string) => {
+    const file = project.files[path]
+    if (typeof file !== 'string') return !!file?.byteLength || project.manifest.media?.includes(path)
+    return /\.html?$/i.test(path) ? inspectHtmlSource(file).roots.some(substantive) : !!file.trim()
+  }
+  return project.deck.pages.map(page => [page.path, ...project.canvas.blocks.filter(b => b.pageId === page.id).map(b => b.path)]
+    .filter(populated).length)
 }
 
 test('normal creation request through persisted GLX and cold editor', async () => {
@@ -161,7 +181,8 @@ test('normal creation request through persisted GLX and cold editor', async () =
         })
         host.subscribeSaves((save: any) => {
           if (save.status === 'saved' && save.savedBinding?.path) add({ type: 'save', at: save.time, path: save.savedBinding.path,
-            revision: save.savedRevision, currentRevision: save.currentRevision, documentId: save.documentId, saveId: save.saveId })
+            revision: save.savedRevision, currentRevision: save.currentRevision, documentId: save.documentId, saveId: save.saveId,
+            projectId: save.savedBinding.projectId, fileVersion: save.savedBinding.fileVersion })
         })
       }, logPath)
       await input.fill(sample.prompt)
@@ -174,20 +195,30 @@ test('normal creation request through persisted GLX and cold editor', async () =
       facts.status = 'running'; persist()
       const events = () => readFileSync(logPath, 'utf8').split('\n').slice(0, -1).map(line => JSON.parse(line))
       const checkedSaves = new Set<string>()
-      const rootEnded = () => {
+      const rootEnded = async () => {
         const rows = events()
-        const latestSave = rows.filter(event => event.type === 'save' && resolve(event.path).toLowerCase() === filename.toLowerCase()).at(-1)
-        if (sample.route === 'freeform' && !facts.firstFullSave && latestSave && !checkedSaves.has(latestSave.saveId)) {
-          checkedSaves.add(latestSave.saveId)
+        const pending = rows.filter(event => event.type === 'save' && resolve(event.path).toLowerCase() === filename.toLowerCase()
+          && !checkedSaves.has(event.saveId))
+        const latestSave = pending.at(-1)
+        if (sample.route === 'freeform' && !facts.firstFullSave && latestSave) {
+          for (const event of pending) checkedSaves.add(event.saveId)
           const bytes = readFileSync(filename)
-          const entry = unzipSync(bytes, { filter: item => item.name === 'project.json' })['project.json']
-          const project = entry && JSON.parse(Buffer.from(entry).toString('utf8'))
-          if (project?.rootIds?.length === sample.pages && project.revision === latestSave.revision) {
-            const savedCopy = join(out, 'first-saved-r' + latestSave.revision + '.glx')
+          // Revision belongs to the Session, not the container manifest. Only
+          // attribute the captured bytes to their own published save receipt.
+          const version = createHash('sha256').update(bytes).digest('hex')
+          const current = version === latestSave.fileVersion ? await diskProject(bytes) : undefined
+          const project = current?.project
+          const missed = current ? pending.slice(0, -1) : pending
+          if (missed.length) {
+            facts.unobservedSaveIds = [...facts.unobservedSaveIds ?? [], ...missed.map(event => event.saveId)]
+            persist()
+          }
+          if (project && project.deck.pages.length === sample.pages && project.manifest.projectId === latestSave.projectId) {
+            const savedCopy = join(out, 'first-saved-r' + latestSave.revision + '-' + version.slice(0, 12) + '.glx')
             if (!existsSync(savedCopy)) writeFileSync(savedCopy, bytes, { flag: 'wx' })
-            // A surface batch can save its empty shells while every content draft is unresolved.
-            const pageObjectCounts = project.rootIds.map((id: string) => project.instances[id]?.childIds?.length ?? 0)
-            const snapshot = { ...latestSave, pages: project.rootIds.length, pageObjectCounts, savedCopy }
+            const pageObjectCounts = populatedOriginals(project)
+            const snapshot = { ...latestSave, pages: project.deck.pages.length, pageObjectCounts, savedCopy,
+              basis: 'Observed published source files and placed originals. Dynamic-only content requires cold review.' }
             facts.firstPageCountMatch ??= snapshot
             // A page count and a partial draft are useful observations but do not establish six populated slides.
             if (pageObjectCounts.some((count: number) => count > 0)) facts.firstContentSave ??= snapshot
@@ -200,10 +231,10 @@ test('normal creation request through persisted GLX and cold editor', async () =
       }
       try {
         const deadline = facts.submittedAt + timeoutMs
-        while (!rootEnded() && Date.now() < deadline) {
+        while (!await rootEnded() && Date.now() < deadline) {
           await new Promise(resolve => setTimeout(resolve, Math.min(1000, deadline - Date.now())))
         }
-        if (!rootEnded()) {
+        if (!await rootEnded()) {
           const rootId = events().find(event => event.runId)?.runId
           if (rootId) {
             facts.stopRequestedAt = Date.now(); persist()
@@ -250,6 +281,10 @@ test('normal creation request through persisted GLX and cold editor', async () =
     expect(await app.evaluate(() => process.pid)).not.toBe(facts.creationPid)
     facts.cold = await coldReview(app, page, workspace, sample, out)
     facts.coldReviewedAt = Date.now()
+    const saved = facts.saves?.filter((save: any) => resolve(save.path).toLowerCase() === filename.toLowerCase()).at(-1)
+    if (saved?.fileVersion) expect(facts.cold, 'Cold editor opened the published owner revision').toMatchObject({
+      revision: saved.revision, projectId: saved.projectId, fileVersion: saved.fileVersion,
+    })
     expect(facts.cold.pages).toHaveLength(sample.pages)
     facts.status = 'cold-opened-awaiting-content-review'
     const rootRun = facts.runs?.find((run: any) => !run.parent)

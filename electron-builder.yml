@@ -10,18 +10,12 @@ directories:
 files:
   - dist-electron/**
   - dist-renderer/**
-  # Export player code is embedded by the renderer build; do not ship it twice.
   - "!**/*.map"
   - "!dist-renderer/vendor/compute-runtime/**"
   - "!dist-electron/main/workbench/compute/PyodideComputeBackend.js"
   - "!dist-electron/preload/compute.js"
   - resources/icons/icon.png
   - resources/icons/icon.ico
-  # Built-in catalog, packages and thumbnails are application resources.
-  # Authoring sources, build tools and historical evidence stay in the repository.
-  - resources/built-in-components/catalog.json
-  - resources/built-in-components/packages/*.h5component
-  - resources/built-in-components/components/**/thumbnail.svg
   - package.json
 extraResources:
   - from: resources/third-party
@@ -32,6 +26,11 @@ extraResources:
     filter:
       - creative-reference/README.md
       - creative-reference/design-choices.md
+      - creative-reference/harbor.md
+      - creative-reference/samples/自然馆原稿.glx
+      - creative-reference/samples/自然馆改稿.glx
+      - creative-reference/samples/纸桥实验室.glx
+      - creative-reference/samples/雾港夜报·闭版前二十分钟.glx
       - creative-reference/samples/*.md
       - creative-reference/samples/sketches/*.json
       - creative-reference/samples/drawings/*.json
@@ -41,16 +40,10 @@ extraResources:
       - creative-reference/samples/drawings/*/*.md
       - creative-reference/samples/drawings/*/*.svg
       - creative-reference/samples/drawings/*/*.png
-      # Direct links in samples/native-composition.md, including both editable versions.
-      - docs/creative-production/quality/round4/evidence/transfer/play.html
-      - docs/creative-production/quality/round4/evidence/transfer/original.glx
-      - docs/creative-production/quality/round4/evidence/transfer/changed.glx
-      - docs/creative-production/quality/round4/evidence/transfer/source/final.cjs
+      # Preserve the referenced artwork. Only the editable GLX v2 copies above ship.
       - docs/creative-production/quality/round4/evidence/transfer/page.png
       - docs/creative-production/quality/round4/evidence/wheat/after.png
       - docs/creative-production/quality/round4/evidence/exchange/after.png
-      - docs/creative-production/quality/round4/README.md
-      - docs/creative-production/quality/evidence/bridge/纸桥实验室.glx
       - docs/creative-production/quality/evidence/bridge/04.jpg
       - docs/creative-production/quality/evidence/word/M.docx
       - docs/creative-production/quality/evidence/word/M-print-1.png
@@ -60,47 +53,18 @@ extraResources:
       - docs/creative-production/quality/evidence/ppt/E-overview.png
       - docs/creative-production/quality/evidence/xlsx/雨水花园.xlsx
       - docs/creative-production/quality/evidence/xlsx/base.png
-      - docs/creative-production/README.md
-      - docs/creative-production/editions/2026-12-13/README.md
-      - docs/creative-production/editions/2026-12-13/雾港夜报·闭版前二十分钟.glx
       - docs/creative-production/editions/2026-12-13/雾港夜报·少了17班准点船.pptx
       - docs/creative-production/editions/2026-12-13/雾港夜报·闭版桌（调查材料）.docx
       - docs/creative-production/editions/2026-12-13/雾港夜报·闭版桌（主持人专用）.docx
       - docs/creative-production/editions/2026-12-13/雾港夜报·听证席.docx
       - docs/creative-production/editions/2026-12-13/雾港夜报·值班算台.xlsx
-      - docs/creative-production/METHODOLOGY-2026-10-20.md
-      - docs/creative-production/templates/interactive-slides/README.md
-      - docs/creative-production/templates/interactive-slides/*/README.md
-      - docs/creative-production/templates/interactive-slides/*/*.glx
-      - docs/creative-production/templates/interactive-slides/continuous-stage-evidence/runtime.mjs
-      - docs/creative-production/templates/interactive-slides/same-moment-evidence/stage.mjs
-      - docs/creative-production/templates/interactive-slides/same-moment-evidence/stage-runtime.js
-      - docs/creative-production/templates/interactive-slides/controlled-experiment/instrument.html
-      - docs/creative-production/templates/interactive-slides/controlled-experiment/scenes.mjs
-      - docs/creative-production/briefs/brief-story.md
-      - docs/creative-production/briefs/brief-market.md
-      - docs/creative-production/works/sound-shapes/README.md
-      - docs/creative-production/works/sound-shapes/DELIVERY.json
-      - docs/creative-production/works/sound-shapes/听见形状.glx
-      - docs/creative-production/works/sound-shapes/听见形状.html
-      - docs/creative-production/works/sound-shapes/热浪中的一间房.glx
-      - docs/creative-production/works/sound-shapes/热浪中的一间房.html
-      - docs/creative-production/works/sound-shapes/同轴读数器-创作母稿.glx
-      - docs/creative-production/works/sound-shapes/source/*
-      - docs/creative-production/works/sound-shapes/assets/paired-trace/README.md
-      - docs/creative-production/works/sound-shapes/assets/paired-trace/*.js
-      - docs/creative-production/works/sound-shapes/assets/paired-trace/view.html
-      - docs/creative-production/works/sound-shapes/assets/paired-trace/*.h5component
-      - docs/creative-production/works/coffee-journey/runtime-first-system-20261025/METHOD.md
-      - docs/creative-production/works/coffee-journey/runtime-first-system-20261025/ASSET_INDEX.md
-      - docs/creative-production/works/coffee-journey/runtime-first-system-20261025/FEEDBACK.md
-      - docs/creative-production/works/coffee-journey/runtime-first-system-20261025/assets/continuous-background/*
-      - docs/creative-production/works/coffee-journey/design/v08-runtime-first/final-20261025/README.md
-      - docs/creative-production/works/coffee-journey/design/v08-runtime-first/final-20261025/coffee-journey-v08-runtime-first-final.glx
-      - docs/creative-production/works/coffee-journey/design/v08-runtime-first/final-20261025/coffee-journey-v08-runtime-first-final.html
-      - docs/creative-production/works/coffee-journey/design/v08-runtime-first/final-20261025/DELIVERY_MANIFEST.json
-      - docs/development-plan/20261028-productivity-acp/RESULT.md
-      - docs/development-plan/20261026-product-execution/RESULT.md
+      - docs/creative-production/works/light-boundary/production/02-视觉与动效重做策划.md
+      - docs/creative-production/works/earthrise/03-视觉与动效重做策划.md
+      - docs/creative-production/works/market-street-1906/01-创作策划.md
+      - docs/creative-production/works/sound-shapes/source/02-air.html
+      - docs/creative-production/works/sound-shapes/source/03-tone.html
+      - docs/creative-production/works/sound-shapes/source/04-beats.html
+      - docs/creative-production/works/sound-shapes/source/05-harmonics.html
   - from: resources/mcp-bootstrap
     to: mcp-bootstrap
   - from: resources/office-extractor/win-x64

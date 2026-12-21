@@ -1,178 +1,104 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
-import type { DesktopAPI, PreserveAndCloseResult } from '@/shared/ipcTypes'
-import type { CourseProjectV10 } from '@/shared/contracts/component-platform/project'
-import { createBlankCourseProjectV10 } from '@/core/course/createCourseProjectV10'
-import { textComponentDataSchema } from '@/components/text/data'
-import { TextComponentEditor } from '@/components/text/editor'
-import { selectHasUnsavedCourseChanges, useEditorStore } from '@/renderer/store/editorStore'
-import * as sessions from '@/renderer/document/editorSession'
-import { createV10StoreHost, deferred } from '../helpers/courseV10StoreHost'
+// @vitest-environment jsdom
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { mountGlxWorkspace } from '../helpers/mountGlxWorkspace'
+import { readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { operateGlx } from '../../src/main/workbench/glx/GlxDesktopService'
 
-vi.mock('pdfjs-dist/build/pdf.worker.min.mjs?url', () => ({ default: '/pdf.worker.min.mjs' }))
-// Keep the real professional text editor and App save/close wiring; drawing and navigation are irrelevant to persistence.
-vi.mock('@/renderer/ui/Workspace', () => ({ Workspace: function DraftWorkspace() {
-  const draft = useEditorStore(state => state.slideContentEdit)
-  return draft ? <TextComponentEditor data={textComponentDataSchema.parse(draft.data)} revision={`${draft.target.epoch}:${draft.instanceId}`}
-    onChange={data => useEditorStore.getState().updateSlideDataDraft(data)}
-    onCompositionChange={active => useEditorStore.getState().setSlideTextEditComposing(active)}
-    onUndo={() => useEditorStore.getState().undo()} onRedo={() => useEditorStore.getState().redo()} /> : <div />
-} }))
-vi.mock('@/renderer/ui/ScenePanel', () => ({ ScenePanel: () => <div /> }))
-vi.mock('@/renderer/ui/BottomSceneNavigator', () => ({ CourseBottomNavigation: () => null }))
-vi.mock('@/renderer/ui/ProjectHealthPanel', () => ({ ProjectHealthPanel: () => null }))
-vi.mock('@/renderer/ui/RightSidebar', () => ({ RightSidebar: () => null }))
-vi.mock('@/renderer/export/loadPlayerBundle', () => ({ loadPlayerBundle: () => '/* persistence fixture */' }))
-vi.mock('@/renderer/export/loadCompiledPlayerBundle', () => ({ loadCompiledPlayerBundle: () => '/* persistence fixture */' }))
-vi.mock('@/renderer/ui/coursePlayerTryRun', () => ({ attachPublishedCourseStageFit: vi.fn(() => () => {}), mountPublishedCourseTryRun: vi.fn(async () => ({ destroy: async () => {} })) }))
-import App from '@/renderer/App'
+vi.mock('electron', () => ({ app: {}, dialog: {} }))
 
-let host: Awaited<ReturnType<typeof createV10StoreHost>>
-let factory: MockInstance<typeof sessions.createLayoutEditor>
-let closeHandler: ((documentIds?: readonly string[]) => Promise<PreserveAndCloseResult>) | undefined
-const releases: (() => void)[] = []
-
-function desktopHarness(): DesktopAPI {
-  const unused = async (): Promise<never> => { throw new Error('Unused desktop dialog') }
-  return { documents: host.api, legacyPpt: async () => null, materials: async () => [], openProject: async () => null,
-    compileComponent: unused, listRecentProjects: async () => [], openRecentProject: unused, confirmProjectOpen: async () => {},
-    saveProject: vi.fn(async () => null), writeRecoveryProject: vi.fn(async () => {}), readRecoveryProject: async () => null, clearRecoveryProject: vi.fn(async () => {}),
-    selectImage: async () => null, selectImages: async () => null, selectAudio: async () => null, selectAudios: async () => null,
-    selectVideo: async () => null, selectVideos: async () => null, selectComponentPackage: async () => null, selectComponentPackages: async () => null,
-    loadComponentCatalog: async () => ({ sources: [], packages: [], issues: [] }), selectComponentCatalogSource: async () => null,
-    setComponentCatalogSourceTrust: unused, readComponentCatalogPackage: unused, installComponentLibraryEntry: unused, deleteComponentCatalogPackage: unused,
-    exportHtml: async () => null, exportWebPackage: async () => null, peekProjectArchive: async () => null, exportBinary: async () => null, exportPdf: async () => null,
-    setPreviewNetworkPolicy: async () => {}, releasePreviewNetworkPolicy: async () => {}, setDirtyState: async () => {}, onRequestSave: () => () => {},
-    onRequestSaveAndClose: handler => { closeHandler = handler; return () => { closeHandler = undefined } },
-    reportDiagnostic: async () => {}, exportDiagnostics: async () => null }
+function gate() {
+  let resume!: () => void
+  const ready = new Promise<void>(resolve => { resume = resolve })
+  return { resume, ready }
 }
 
-beforeEach(async () => {
-  vi.stubGlobal('ResizeObserver', class { observe() {}; disconnect() {} })
-  if (useEditorStore.getState().courseView.project) useEditorStore.getState().cancelTextEdit()
-  useEditorStore.getState().courseBridge.dispose()
-  useEditorStore.getState().setError(null)
-  host = await createV10StoreHost(createBlankCourseProjectV10('保存事务'), { assets: {}, components: {} }, false)
-  factory = vi.spyOn(sessions, 'createLayoutEditor')
-  window.desktopAPI = desktopHarness()
-})
-afterEach(async () => {
-  for (const release of releases.splice(0)) release()
-  cleanup()
-  await useEditorStore.getState().drainAllCourseDocuments().catch(() => {})
-  if (useEditorStore.getState().courseView.project) useEditorStore.getState().cancelTextEdit()
-  useEditorStore.getState().courseBridge.dispose(); host.bridge.dispose()
-  vi.restoreAllMocks(); vi.unstubAllGlobals(); delete (window as Partial<Window>).desktopAPI
-})
+type Mounted = Awaited<ReturnType<typeof mountGlxWorkspace>>
+async function saved(h: Mounted) {
+  return modelToProjectData(await readGlxModel(h.filename, h.host.glx(h.documentId).key)).files['index.html']
+}
+const type = (input: HTMLTextAreaElement, value: string) => fireEvent.change(input, { target: { value } })
 
-function textOf(project: CourseProjectV10, id: string): string {
-  return textComponentDataSchema.parse(project.instances[id].data).content.inlines.map(inline => inline.type === 'text' ? inline.text : '').join('')
-}
-function formalProject(documentId = host.first.documentId): CourseProjectV10 {
-  const model = host.registry.get(documentId).read().model
-  if (model.kind !== 'course-v10') throw new Error('Expected V10')
-  return model.project
-}
-function savedProject(): CourseProjectV10 {
-  const bytes = host.disk.get('saved.glx')
-  if (!bytes) throw new Error('Expected a saved archive')
-  const model = host.driver.load(bytes)
-  if (model.kind !== 'course-v10') throw new Error('Expected V10 archive')
-  return model.project
-}
-const courseTools = () => within(screen.getByTestId('top-toolbar'))
-async function mountApp() {
-  render(<App />)
-  await waitFor(() => expect(useEditorStore.getState().courseView.activeDocumentId).toBe(host.first.documentId))
-  await act(async () => { await useEditorStore.getState().addTextNode() })
-  const id = useEditorStore.getState().courseView.selectedInstanceId!
-  await act(async () => { await useEditorStore.getState().saveCourseDocument() })
-  return id
-}
-async function typeDraft(id: string, value: string) {
-  await act(async () => { useEditorStore.getState().beginTextEdit(id, 'canvas') })
-  const editor = factory.mock.results.at(-1)!.value as ReturnType<typeof sessions.createLayoutEditor>
-  await act(async () => {
-    editor.view.focus()
-    editor.view.dispatch(editor.view.state.tr.insertText(value, 1, editor.view.state.doc.content.size - 1))
+it('saves the focused source, retains newer input during the write, then saves that input on the next request', async () => {
+  const h = await mountGlxWorkspace()
+  const input = await h.open()
+  const pause = gate()
+  const driver = h.host.glx(h.documentId)
+  const save = driver.saveContainer.bind(driver)
+  const writing = vi.spyOn(driver, 'saveContainer').mockImplementationOnce(async (...args) => {
+    await pause.ready
+    return save(...args)
   })
-  expect(document.activeElement).toBe(editor.view.dom)
-  expect(useEditorStore.getState().slideContentEdit?.instanceId).toBe(id)
-}
-
-it('saves the focused draft, retains newer input during the write, then saves that input on the next request', async () => {
-  const id = await mountApp(), gate = deferred()
-  releases.push(gate.resolve)
-  await typeDraft(id, '写盘版本 A')
-  host.controls.save = () => gate.promise
-  const calls = vi.spyOn(host.api, 'save')
-  fireEvent.click(courseTools().getByLabelText('保存'))
-  await waitFor(() => expect(calls).toHaveBeenCalledOnce())
-  expect(textOf(formalProject(), id)).toBe('写盘版本 A')
-  await typeDraft(id, '写盘期间版本 B')
-  await act(async () => { gate.resolve(); await gate.promise })
-  await waitFor(() => expect(courseTools().getByLabelText('保存')).not.toBeDisabled())
-  expect(textOf(savedProject(), id)).toBe('写盘版本 A')
-  expect(textOf(formalProject(), id)).toBe('写盘版本 A')
-  expect(selectHasUnsavedCourseChanges(useEditorStore.getState())).toBe(true)
-  expect(useEditorStore.getState().statusMessage).toBe('已保存启动保存时的版本；后续修改尚未保存')
-  fireEvent.click(courseTools().getByLabelText('保存'))
-  await waitFor(() => expect(calls).toHaveBeenCalledTimes(2))
-  await waitFor(() => expect(selectHasUnsavedCourseChanges(useEditorStore.getState())).toBe(false))
-  expect(textOf(savedProject(), id)).toBe('写盘期间版本 B')
-  expect(useEditorStore.getState().slideContentEdit).toBeNull()
-  expect(window.desktopAPI.saveProject).not.toHaveBeenCalled(); expect(window.desktopAPI.clearRecoveryProject).not.toHaveBeenCalled()
+  try {
+    type(input, '写盘版本 A')
+    fireEvent.click(screen.getByTitle(/Ctrl\+S/))
+    await waitFor(() => expect(writing).toHaveBeenCalledOnce())
+    expect(h.snapshot().files['index.html']).toBe('写盘版本 A')
+    expect(input.readOnly).toBe(false)
+    type(input, '写盘期间版本 B')
+    await act(async () => { pause.resume(); await writing.mock.results[0].value })
+    await waitFor(() => expect(h.owner.read().saving).toBeFalsy())
+    expect(await saved(h)).toBe('写盘版本 A')
+    expect(input.value).toBe('写盘期间版本 B')
+    expect(h.ref.current!.session.getSnapshot().dirty).toBe(true)
+    await act(async () => { expect(await h.ref.current!.flush()).toBe(true) })
+    expect(await saved(h)).toBe('写盘期间版本 B')
+    expect(h.saveWithDialog).toHaveBeenCalledTimes(2)
+    expect(h.ref.current!.session.getSnapshot().dirty).toBe(false)
+  } finally { pause.resume(); writing.mockRestore() }
 })
 
-it('refuses closing when newer focused input appears during preparation and preserves both versions on the original document', async () => {
-  const gate = deferred(); releases.push(gate.resolve)
-  const id = await mountApp()
-  await typeDraft(id, '关闭版本 A')
-  const save = vi.spyOn(host.api, 'save')
-  // Pause after the owner's draft capture, before its final input comparison.
-  const bridge = useEditorStore.getState().courseBridge
-  const flush = bridge.flushInput.bind(bridge)
-  const flushing = vi.spyOn(bridge, 'flushInput').mockImplementationOnce(async ids => {
-    await flush(ids)
-    await gate.promise
+it('refuses to close when newer focused input appears during preparation, preserving both versions', async () => {
+  const h = await mountGlxWorkspace()
+  const input = await h.open()
+  type(input, '关闭版本 A')
+  const pause = gate()
+  const read = h.api.read.bind(h.api)
+  const preparing = vi.spyOn(h.api, 'read').mockImplementationOnce(async id => {
+    const captured = await read(id)
+    await pause.ready
+    return captured
   })
-  const pending = closeHandler!([host.first.documentId])
-  await waitFor(() => expect(flushing).toHaveBeenCalledWith([host.first.documentId]))
-  await typeDraft(id, '关闭期间版本 B')
-  gate.resolve()
-  await expect(pending).resolves.toMatchObject({ ready: false })
-  expect(useEditorStore.getState().errorMessage).toMatch(/保全期间又有新输入/)
-  expect(textOf(formalProject(), id)).toBe('关闭版本 A')
-  expect(useEditorStore.getState().slideContentEdit).toMatchObject({ instanceId: id, target: { documentId: host.first.documentId } })
-  expect(selectHasUnsavedCourseChanges(useEditorStore.getState())).toBe(true)
-  expect(host.registry.list().map(snapshot => snapshot.documentId)).toContain(host.first.documentId)
-  expect(save).not.toHaveBeenCalled()
+  try {
+    let pending!: Promise<boolean>
+    act(() => { pending = h.ref.current!.close() })
+    await waitFor(() => { expect(preparing).toHaveBeenCalledOnce(); expect(input.readOnly).toBe(false) })
+    expect(h.snapshot().files['index.html']).toBe('关闭版本 A')
+    type(input, '关闭期间版本 B')
+    await act(async () => { pause.resume(); expect(await pending).toBe(false) })
+    expect(h.closeWithDialog).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert').textContent).toContain('又有新输入')
+    expect(h.saveWithDialog).not.toHaveBeenCalled()
+    expect(input.value).toBe('关闭期间版本 B')
+    expect(h.ref.current!.session.getSnapshot().dirty).toBe(true)
+    expect(h.host.registry.has(h.documentId)).toBe(true)
+  } finally { pause.resume(); preparing.mockRestore() }
 })
 
-it('keeps a failed save recoverable, retries it, and admits the original draft before New switches documents', async () => {
-  const id = await mountApp()
-  const previousArchive = host.disk.get('saved.glx')!.slice()
-  await typeDraft(id, '写盘失败仍保留')
-  host.controls.save = async () => { throw new Error('disk full') }
-  fireEvent.click(courseTools().getByLabelText('保存'))
-  await waitFor(() => expect(useEditorStore.getState().errorMessage).toMatch(/disk full/))
-  expect(textOf(formalProject(), id)).toBe('写盘失败仍保留')
-  expect(host.first.read().dirty).toBe(true)
-  const recovery = (await host.api.recoverable()).find(snapshot => snapshot.documentId === host.first.documentId)
-  if (recovery?.model.kind !== 'course-v10') throw new Error('Expected recoverable V10 document')
-  expect(recovery.dirty).toBe(true); expect(textOf(recovery.model.project, id)).toBe('写盘失败仍保留')
-  expect(host.disk.get('saved.glx')).toEqual(previousArchive)
-  host.controls.save = undefined
-  fireEvent.click(courseTools().getByLabelText('保存'))
-  await waitFor(() => expect(host.first.read().dirty).toBe(false))
-  expect(textOf(savedProject(), id)).toBe('写盘失败仍保留')
-  await typeDraft(id, '新建前原文保留')
-  fireEvent.click(courseTools().getByLabelText('课件'))
-  fireEvent.click(courseTools().getByText('更多创作方式'))
-  fireEvent.click(courseTools().getByTestId('new-flow-project'))
-  await waitFor(() => expect(useEditorStore.getState().courseView.activeDocumentId).not.toBe(host.first.documentId))
-  expect(textOf(formalProject(), id)).toBe('新建前原文保留'); expect(host.first.read().dirty).toBe(true)
-  expect(useEditorStore.getState().courseView.project!.instances[id]).toBeUndefined()
-  expect(useEditorStore.getState().slideContentEdit).toBeNull()
-  expect(window.desktopAPI.clearRecoveryProject).not.toHaveBeenCalled()
+it('keeps a failed save recoverable, retries it, and admits the original draft before switching documents', async () => {
+  const h = await mountGlxWorkspace()
+  const input = await h.open()
+  const original = await saved(h)
+  type(input, '写盘失败仍保留')
+  const failure = vi.spyOn(h.host.glx(h.documentId), 'saveContainer').mockRejectedValueOnce(new Error('disk full'))
+  try {
+    await act(async () => { expect(await h.ref.current!.flush()).toBe(false) })
+    expect(screen.getByRole('alert').textContent).toMatch(/disk full/)
+    expect(h.snapshot().files['index.html']).toBe('写盘失败仍保留')
+    expect(h.owner.read().dirty).toBe(true)
+    const recovered = await h.host['journal'].recover(h.documentId)
+    expect(modelToProjectData(recovered!.model).files['index.html']).toBe('写盘失败仍保留')
+    expect(await saved(h)).toBe(original)
+  } finally { failure.mockRestore() }
+  await act(async () => { expect(await h.ref.current!.flush()).toBe(true) })
+  expect(h.owner.read().dirty).toBe(false)
+  expect(await saved(h)).toBe('写盘失败仍保留')
+  type(input, '新建前原文保留')
+  await act(async () => { expect(await h.ref.current!.preserveDraft('preserve')).toBe(true) })
+  await operateGlx(h.host, {} as Electron.BrowserWindow, { type: 'new' })
+  expect(h.host.registry.list()).toHaveLength(2)
+  expect(h.owner.read().dirty).toBe(true)
+  expect(h.snapshot().files['index.html']).toBe('新建前原文保留')
+  expect(await saved(h)).toBe('写盘失败仍保留')
 })

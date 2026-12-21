@@ -246,10 +246,10 @@ describe('F0 actual draft ACK boundary', () => {
     } finally { editor.destroy(); host.remove() }
   })
 
-  it.each(['copy', 'move'] as const)('prepares empty-manifest V10 %s and waits through decoration refreshes', async identity => {
+  it.each(['copy', 'move'] as const)('keeps an embedded object during %s and waits only for new resource preparation', async identity => {
     const host = document.createElement('div'); document.body.append(host)
     const gate = deferred<void>(), change = vi.fn((_document: MarkdownDocument, _operation: sessions.DocumentOperation) => {})
-    const context = vi.fn((_resources: MarkdownDocument['resources'], content: MarkdownDocument['content']) => ({ kind: 'cw-course-v10-resources', content }))
+    const context = vi.fn((_resources: MarkdownDocument['resources'], content: MarkdownDocument['content']) => ({ kind: 'cw-document-resources', content }))
     const prepareResources = vi.fn(async (input: { identity?: 'copy' | 'move' }) => {
       await gate.promise
       return { resources: emptyDocumentResources(), assetIds: {}, components: [], identities: { formal: input.identity === 'move' ? 'formal' : 'cloned' }, prepared: {} }
@@ -265,15 +265,20 @@ describe('F0 actual draft ACK boundary', () => {
       expect(context.mock.calls[0][1].blocks).toEqual([{ id: 'formal', type: 'course-instance' }])
       view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.doc.content.size - 1)))
       view.someProp('handlePaste', run => run(view, event, Slice.empty))
-      expect(prepareResources.mock.calls[0][0].identity).toBe(identity)
-      expect(editor.flush()).toBe(false)
-      let drained = false
-      const waiting = editor.drain().then(result => { drained = true; return result })
-      view.dispatch(view.state.tr.setMeta('decoration-only', true))
-      await Promise.resolve()
-      expect(drained).toBe(false)
-      gate.resolve()
-      expect(await waiting).toBe(true)
+      if (identity === 'move') {
+        expect(prepareResources).not.toHaveBeenCalled()
+        expect(await editor.drain()).toBe(true)
+      } else {
+        expect(prepareResources.mock.calls[0][0].identity).toBe('copy')
+        expect(editor.flush()).toBe(false)
+        let drained = false
+        const waiting = editor.drain().then(result => { drained = true; return result })
+        view.dispatch(view.state.tr.setMeta('decoration-only', true))
+        await Promise.resolve()
+        expect(drained).toBe(false)
+        gate.resolve()
+        expect(await waiting).toBe(true)
+      }
       const last = change.mock.calls.at(-1)![0]
       expect(last.content.blocks.filter(block => block.type === 'course-instance').map(block => block.id)).toEqual(identity === 'move' ? ['formal'] : ['formal', 'cloned'])
       expect(change).toHaveBeenCalledTimes(identity === 'move' ? 2 : 1)

@@ -1,26 +1,29 @@
 import { expect, it, vi } from 'vitest'
-import { chromium } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
+import { legacyHtml } from '../helpers/legacyHtml'
+import { sourceElementStyleChange } from '../../src/renderer/documentFiles/html/htmlEditingTarget'
+import { HtmlSourceAnalysis } from '../../src/renderer/documentFiles/html/htmlSourceAnalysis'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { TextDriver } from '../../src/core/drivers/TextDriver'
 import { HtmlSourceEditService } from '../../src/main/workbench/htmlPreview/HtmlSourceEditService'
-import { createDomAuthoring } from '../../src/components/web/authoringDom'
-import { equalComponentValue } from '../../src/shared/componentValue'
-import { jsonValueSchema } from '../../src/shared/contracts/component-platform/schema'
-import type { ComponentAuthorRecord } from '../../src/shared/contracts/component-platform/runtime'
+import { createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
+import { ownJsonValueSchema as jsonValueSchema } from '../../src/shared/ownRecordSchema'
+import type { ComponentAuthorRecord } from '../../src/shared/html/preview/contracts'
 import { HTML_AUTHORING_CONSUMER_ID, extractHtmlAuthoringRecords, patchHtmlAuthoringRecords, readHtmlAuthoringRecords, refreshHtmlAuthoringConsumer } from '../../src/shared/html/htmlAuthoringRecords'
 import { HtmlTextDrafts } from '../../src/renderer/documentFiles/html/htmlTextDrafts'
 import type { HtmlSelectedTarget } from '../../src/renderer/documentFiles/html/htmlPreviewController'
 import type { HtmlPreviewEditContext } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
 import { inspectHtmlSource, flattenHtmlSourceNodes } from '../../src/shared/html/htmlSourceStructure'
-import { createFlowBilateralDom } from '../../src/shared/flowBilateralLayout'
+import { createFlowBilateralDom } from '../../src/shared/html/paragraphImageLayout'
 import { htmlImageLayout } from '../../src/shared/html/htmlInlineImageStyle'
-import { mountHtmlPreviewAgent } from '../../src/player/htmlPreview/htmlPreviewAgent'
+import { mountHtmlPreviewAgent } from '../../src/shared/html/preview/htmlPreviewAgent'
 import { createElement } from 'react'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { HtmlPreviewPane } from '../../src/renderer/documentFiles/html/HtmlPreviewPane'
+import { HtmlTargetAiButton } from '../../src/renderer/documentFiles/html/HtmlTargetAiButton'
 import { HtmlLightEditOverlay } from '../../src/renderer/documentFiles/html/HtmlLightEditOverlay'
 import { workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
 import { elementCards } from '../../src/renderer/workbench/elementCards/elementCardController'
@@ -63,30 +66,27 @@ function observation() {
     path: [{ tag: 'body', index: 1 }, ...value.record.binding.path] } } }
 }
 
-it('saves an inert author data region plus the shared consumer and strips it once on import', () => {
+it('saves escaped native text and imports historical author data without executing a consumer', () => {
   const value = observation(), source = '<html><body><p data-item-id="a">same</p><p data-item-id="b">same</p></body></html>'
   const records = { [value.authorKey]: { ...value.record, overrides: { text: 'changed </script> only B' } } }
   const saved = patchHtmlAuthoringRecords(source, records)
-  expect(saved).toContain('type="application/json"')
+  expect(saved).not.toContain('cw-html-authoring-')
   expect(saved).not.toContain('id="cw-html-frame-bootstrap"')
   expect(saved).not.toContain('cw-author-input-')
   expect(refreshHtmlAuthoringConsumer(saved)).toBe(saved)
   expect(saved).not.toContain('changed </script>')
-  expect(readHtmlAuthoringRecords(saved)).toEqual(records)
-  expect(extractHtmlAuthoringRecords(saved)).toEqual({ source, authoringRecords: records, frameSources: {} })
+  expect(readHtmlAuthoringRecords(saved)).toEqual({})
+  expect(extractHtmlAuthoringRecords(legacyHtml(source, records))).toEqual({ source, authoringRecords: records, frameSources: {} })
   const frame = document.createElement('iframe'); document.body.append(frame)
   const doc = frame.contentDocument!
   doc.open(); doc.write(saved); doc.close()
-  const script = doc.getElementById(HTML_AUTHORING_CONSUMER_ID)!.textContent!
-  new Function('window', 'document', script)(doc.defaultView!, doc)
+  expect(doc.getElementById(HTML_AUTHORING_CONSUMER_ID)).toBeNull()
   expect([...doc.querySelectorAll('p')].map(node => node.textContent)).toEqual(['same', 'changed </script> only B'])
-  const replay = Reflect.get(doc.defaultView!, '__cwHtmlAuthoringConsumer')
-  expect(replay.hit).toBeUndefined()
-  replay.dispose()
+  expect(Reflect.get(doc.defaultView!, '__cwHtmlAuthoringConsumer')).toBeUndefined()
   frame.remove()
 })
 
-it('ships the frame bridge for child or shadow targets but reuses the main document adapter otherwise', () => {
+it('does not redirect a child or shadow edit into a same-word main document', () => {
   const { record } = observation()
   const source = '<html><body><p data-item-id="b">same</p></body></html>'
   const local = { ...record, overrides: { text: 'updated' } }
@@ -97,13 +97,18 @@ it('ships the frame bridge for child or shadow targets but reuses the main docum
   const bridge = 'id="cw-html-frame-bootstrap"'
   const single = patchHtmlAuthoringRecords(source, { local })
   expect(single).not.toContain(bridge)
-  expect(patchHtmlAuthoringRecords(single, { local, embedded })).toContain(bridge)
-  expect(patchHtmlAuthoringRecords(single, { shadow })).toContain(bridge)
-  expect(patchHtmlAuthoringRecords(single, { local }, { sources: { frame: { html: '<p>keep</p>', base: 'frame.html' } } })).toContain(bridge)
+  expect(single).toContain('>updated</p>')
+  expect(() => patchHtmlAuthoringRecords(source, { embedded })).toThrow(/源码/)
+  expect(() => patchHtmlAuthoringRecords(source, { shadow })).toThrow(/源码/)
+  expect(patchHtmlAuthoringRecords(source, { local }, { sources: { frame: { html: '<p>keep</p>', base: 'frame.html' } } })).toBe(single)
 })
 
+const dynamicSource = '<html><body><p></p><script>document.querySelector("p").textContent="same"</script><img src="old.png"></body></html>'
+const dynamicField = { authorKey: 'program-field', record: { kind: 'text' as const, overrides: {},
+  binding: { kind: 'dom' as const, path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0 }], textIndex: 0, baseline: 'same' } } }
+
 it('keeps dynamic IME input as a document draft until ACK, including typing after Save', () => {
-  const value = observation(), source = '<html><body></body></html>'
+  const value = dynamicField, source = dynamicSource
   const target: HtmlSelectedTarget = { report: { handle: 'dynamic', kind: 'text', domPath: [], rawText: 'same', sectionOrder: null,
     attributeName: null, rect: { x: 0, y: 0, width: 20, height: 10 }, scriptCreated: true, authoring: value },
   resolved: { handle: 'dynamic', status: 'editable', locator: { documentId: 'doc', epoch: 'epoch', revision: 0,
@@ -111,23 +116,26 @@ it('keeps dynamic IME input as a document draft until ACK, including typing afte
     expectedRaw: 'same', authoring: value } } }
   const drafts = new HtmlTextDrafts()
   drafts.change(target, source, '中文中段输入')
-  const rebound = patchHtmlAuthoringRecords(source, { [value.authorKey]: { ...value.record, scope: { 'dom:0:data-item-id': 'other' } } })
+  const rebound = legacyHtml(source, { [value.authorKey]: { ...value.record, scope: { 'dom:0:data-item-id': 'other' } } })
   expect(drafts.prepare(rebound).ready).toBe(false)
   expect(readHtmlAuthoringRecords(rebound)[value.authorKey].overrides.text).toBeUndefined()
   expect(drafts.read()[0].value).toBe('中文中段输入')
+  const unresolved = source.replace('"same"', 'readFromRuntime()')
+  expect(drafts.prepare(unresolved)).toEqual({ ready: false, source: unresolved })
+  expect(drafts.read()[0].value).toBe('中文中段输入')
   const first = drafts.prepare(source)
-  expect(first.ready).toBe(true)
+  expect(first).toEqual({ ready: true, source: source.replace('same', '中文中段输入') })
   expect(drafts.prepare(first.source)).toEqual(first)
   expect(drafts.find(target, source)?.value).toBe('中文中段输入')
   expect(drafts.read()).toHaveLength(1)
   drafts.change(target, source, '中文中段输入继续')
   const optimistic = drafts.prepare(first.source)
   expect(optimistic.ready).toBe(true)
-  expect(readHtmlAuthoringRecords(optimistic.source)[value.authorKey].overrides.text).toBe('中文中段输入继续')
+  expect(optimistic.source).toBe(source.replace('same', '中文中段输入继续'))
   drafts.reconcile(first.source)
   expect(drafts.read()[0]).toMatchObject({ original: '中文中段输入', value: '中文中段输入继续', issue: undefined })
   const second = drafts.prepare(first.source)
-  expect(readHtmlAuthoringRecords(second.source)[value.authorKey].overrides.text).toBe('中文中段输入继续')
+  expect(second).toEqual(optimistic)
   drafts.reconcile(second.source)
   expect(drafts.read()).toHaveLength(0)
 })
@@ -135,7 +143,7 @@ it('keeps dynamic IME input as a document draft until ACK, including typing afte
 it('commits dynamic text through the same HTML Session, undo/redo and normal disk SaveAs', async () => {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'html-author-records-'))
   const filename = path.join(folder, 'original.html'), copied = path.join(folder, 'saved-as.html')
-  const source = '<html><body><script>document.body.dataset.keep="interaction"</script><img src="old.png"></body></html>'
+  const source = dynamicSource
   await fs.writeFile(filename, source)
   const driver = new TextDriver()
   const session = await DocumentSession.create({ documentId: 'doc', epoch: 'epoch', model: driver.load(new TextEncoder().encode(source)),
@@ -147,7 +155,7 @@ it('commits dynamic text through the same HTML Session, undo/redo and normal dis
     },
   })
   const service = new HtmlSourceEditService({ async readDocument() { return session.read() }, execute: op => session.execute(op), withFileAccess: work => work() })
-  const value = observation()
+  const value = dynamicField
   const context: HtmlPreviewEditContext = { lease: { leaseId: 'lease', documentId: 'doc', epoch: 'epoch', revision: 0, bindingVersion: 1, loadId: 'load', url: 'https://preview.invalid' },
     tabId: 'tab', entryRealPath: filename, rootRealPath: folder, bindingPath: filename, snapshot: session.read() }
   try {
@@ -161,7 +169,7 @@ it('commits dynamic text through the same HTML Session, undo/redo and normal dis
     expect(session.read().model).toMatchObject({ source })
     await session.execute({ documentId: 'doc', epoch: 'epoch', baseRevision: 2, operationId: 'redo', actor: 'human', mutation: { type: 'redo' } })
     await service.resolveTarget({ type: 'html-preview.resolve-target', leaseId: 'lease', loadId: 'load', revision: 3,
-      targets: [{ handle: 'image', kind: 'image', domPath: [{ name: 'html', index: 0 }, { name: 'body', index: 1 }, { name: 'img', index: 1 }],
+      targets: [{ handle: 'image', kind: 'image', domPath: [{ name: 'html', index: 0 }, { name: 'body', index: 1 }, { name: 'img', index: 2 }],
         sectionOrder: null, rawText: 'old.png', attributeName: 'src', rect: { x: 0, y: 0, width: 1, height: 1 }, scriptCreated: false }] },
       { ...context, snapshot: session.read() })
     const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZQmcAAAAASUVORK5CYII=', 'base64'))
@@ -172,7 +180,9 @@ it('commits dynamic text through the same HTML Session, undo/redo and normal dis
     const cold = driver.load(await fs.readFile(copied))
     expect(cold.kind).toBe('text')
     if (cold.kind === 'text') {
-      expect(readHtmlAuthoringRecords(cold.source)[value.authorKey].overrides.text).toBe('正式作者修改')
+      expect(readHtmlAuthoringRecords(cold.source)).toEqual({})
+      expect(cold.source).toContain('textContent="正式作者修改"')
+      expect(cold.source).toContain('<script>document.querySelector("p").textContent="正式作者修改"</script>')
       expect(cold.source).toContain(`src="data:image/png;base64,${Buffer.from(png).toString('base64')}"`)
     }
     expect(await fs.readdir(folder)).toEqual(['original.html', 'saved-as.html'])
@@ -200,14 +210,16 @@ it('keeps manual geometry when an exactly mapped HTML text value changes', async
   const drafts = new HtmlTextDrafts()
   drafts.change({ report: targets[0]!, resolved }, source, 'normal draft save')
   const prepared = drafts.prepare(source)
-  expect(extractHtmlAuthoringRecords(prepared.source).source).toContain('<p data-item-id="b">normal draft save</p>')
-  expect(readHtmlAuthoringRecords(prepared.source)[value.authorKey]).toMatchObject({ binding: { baseline: 'normal draft save' }, overrides: { geometry: record.overrides.geometry } })
+  const native = (html: string) => new DOMParser().parseFromString(html, 'text/html').querySelector<HTMLElement>('[data-item-id=b]')!
+  expect(native(prepared.source).textContent).toBe('normal draft save')
+  expect(native(prepared.source).style).toMatchObject({ color: 'red', width: '180px', translate: '20px 10px' })
+  expect(readHtmlAuthoringRecords(prepared.source)).toEqual({})
   await service.edit({ type: 'html-preview.edit', operationId: 'source-text', documentId: 'doc', epoch: 'epoch', baseRevision: 0,
     bindingVersion: 1, leaseId: 'lease', loadId: 'load', target: 'static', change: { kind: 'text', value: 'new value' } }, context)
   const saved = session.read().model
   if (saved.kind !== 'text') throw new Error('text')
-  expect(extractHtmlAuthoringRecords(saved.source).source).toContain('<p data-item-id="b">new value</p>')
-  expect(readHtmlAuthoringRecords(saved.source)[value.authorKey]).toMatchObject({ binding: { baseline: 'new value' }, overrides: { geometry: { translateX: 20, translateY: 10 } } })
+  expect(native(saved.source).textContent).toBe('new value')
+  expect(native(saved.source).style).toMatchObject({ color: 'red', width: '180px', translate: '20px 10px' })
   // A committed session update can reach the renderer before the edit ACK.
   // Only the exact source occurrence can settle the active input.
   const active = new HtmlTextDrafts()
@@ -218,20 +230,20 @@ it('keeps manual geometry when an exactly mapped HTML text value changes', async
   notApplied.change({ report: targets[0]!, resolved }, source, 'new value')
   notApplied.reconcile(saved.source.replace('>new value</p>', '>same</p>'))
   expect(notApplied.read()).toHaveLength(1)
-  const nextRecord = readHtmlAuthoringRecords(saved.source)[value.authorKey]
+  const nextRecord = { ...value.record, binding: { ...value.record.binding, baseline: 'new value' } }
   await service.resolveTarget({ type: 'html-preview.resolve-target', leaseId: 'lease', loadId: 'load', revision: 1,
     targets: [{ ...targets[0]!, rawText: 'new value', authoring: { authorKey: value.authorKey, record: nextRecord } }] }, { ...context, snapshot: session.read() })
   await service.edit({ type: 'html-preview.edit', operationId: 'record-style', documentId: 'doc', epoch: 'epoch', baseRevision: 1,
     bindingVersion: 1, leaseId: 'lease', loadId: 'load', target: 'static', change: { kind: 'style', patch: { width: '140px' } } }, { ...context, snapshot: session.read() })
   const restyled = session.read().model
   if (restyled.kind !== 'text') throw new Error('text')
-  expect(readHtmlAuthoringRecords(restyled.source)[value.authorKey].overrides).toMatchObject({ style: { width: '140px' }, geometry: { translateX: 20, translateY: 10 } })
-  expect(readHtmlAuthoringRecords(restyled.source)[value.authorKey].overrides.geometry?.width).toBeUndefined()
+  expect(native(restyled.source).style).toMatchObject({ color: 'red', width: '140px', translate: '20px 10px' })
+  expect(readHtmlAuthoringRecords(restyled.source)).toEqual({})
 })
 
 // The ordinary export can apply an offset through CSS or Web Animations.
 async function coldParagraphs(source: string) {
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage()
     const errors: string[] = []
@@ -246,7 +258,7 @@ async function coldParagraphs(source: string) {
   } finally { await browser.close() }
 }
 
-it('anchors a repeated static object and keeps its geometry through structure text, style and move on a cold consumer', async () => {
+it('targets a repeated static object and keeps its geometry through structure text, style and move on cold open', async () => {
   const original = '<html><body><p>same</p><p>same</p></body></html>'
   const frame = document.createElement('iframe'); document.body.append(frame)
   const doc = frame.contentDocument!
@@ -269,7 +281,7 @@ it('anchors a repeated static object and keeps its geometry through structure te
       baseRevision: revision, bindingVersion: 1, leaseId: 'lease', loadId: 'load', command }, context())).toMatchObject({ status: 'applied' })
   }
   const targetNode = () => flattenHtmlSourceNodes(inspectHtmlSource(currentSource()).roots)
-    .find(node => node.attributes['data-cw-author-key'] === selected.authorKey)!
+    .filter(node => node.name === 'p')[1]!
   try {
     await service.resolveTarget({ type: 'html-preview.resolve-target', leaseId: 'lease', loadId: 'load', revision: 0,
       targets: [{ handle: 'static', kind: 'text', domPath: [{ name: 'html', index: 0 }, { name: 'body', index: 1 }, { name: 'p', index: 1 }],
@@ -278,10 +290,10 @@ it('anchors a repeated static object and keeps its geometry through structure te
     expect(await service.edit({ type: 'html-preview.edit', operationId: 'geometry', documentId: 'doc', epoch: 'epoch', baseRevision: 0,
       bindingVersion: 1, leaseId: 'lease', loadId: 'load', target: 'static', change: { kind: 'geometry', geometry: { translateX: 25, width: 180 } } }, context()))
       .toMatchObject({ status: 'applied' })
-    expect(readHtmlAuthoringRecords(currentSource())[selected.authorKey].binding.path.at(-1)?.attributes)
-      .toMatchObject({ 'data-cw-author-key': selected.authorKey })
+    expect(currentSource()).not.toContain('data-cw-author-key')
+    expect(targetNode().attributes.style).toContain('25px')
     await sourceEdit({ type: 'text', target: targetNode().children[0].address!, text: 'source changed' })
-    const currentRecord = readHtmlAuthoringRecords(currentSource())[selected.authorKey]
+    const currentRecord = { ...selected.record, binding: { ...selected.record.binding, baseline: 'source changed' } }
     await service.resolveTarget({ type: 'html-preview.resolve-target', leaseId: 'lease', loadId: 'load', revision: session.read().revision,
       targets: [{ handle: 'light-style', kind: 'text', domPath: [{ name: 'html', index: 0 }, { name: 'body', index: 1 }, { name: 'p', index: 1 }],
         sectionOrder: null, rawText: 'source changed', attributeName: null, rect: { x: 0, y: 0, width: 20, height: 10 }, scriptCreated: false,
@@ -292,9 +304,8 @@ it('anchors a repeated static object and keeps its geometry through structure te
     await sourceEdit({ type: 'style', target: targetNode().address!, patch: { 'line-height': '1.6' } })
     const body = flattenHtmlSourceNodes(inspectHtmlSource(currentSource()).roots).find(node => node.name === 'body')!
     await sourceEdit({ type: 'move', target: targetNode().address!, parent: body.address!, index: 0 })
-    const records = readHtmlAuthoringRecords(currentSource())
-    expect(records[selected.authorKey]).toMatchObject({ binding: { baseline: 'source changed' }, overrides: { geometry: { translateX: 25 } } })
-    expect(records[selected.authorKey].overrides.geometry?.width).toBeUndefined()
+    expect(readHtmlAuthoringRecords(currentSource())).toEqual({})
+    expect(currentSource()).toMatch(/line-height:\s*1.6/)
     expect(await coldParagraphs(currentSource())).toMatchObject([
       { text: 'source changed', translate: '25px', width: '140px' },
       { text: 'same', translate: 'none' },
@@ -337,13 +348,15 @@ it('applies the first static anchor ACK to the same live handle without rerunnin
     if (result.status !== 'applied') throw new Error('geometry')
     const stored = session.read().model
     if (stored.kind !== 'text') throw new Error('expected HTML source')
-    const savedBinding = readHtmlAuthoringRecords(stored.source)[report.authoring.authorKey].binding
-    const liveBinding = result.patch.authoringRecords?.[report.authoring.authorKey]?.binding
-    expect(equalComponentValue(liveBinding, savedBinding)).toBe(true)
-    expect(jsonValueSchema.safeParse(liveBinding).success).toBe(true)
-    message({ type: 'html-preview.patch', loadId: 'load', ...result.patch, expected: report.rawText })
-    message({ type: 'html-preview.authoring-records', loadId: 'load', records: result.patch.authoringRecords })
-    expect(target.getAttribute('data-cw-author-key')).toBe(report.authoring.authorKey)
+    expect(result.patch.authoringRecords).toBeUndefined()
+    const apply = (prior: string, next: string) => {
+      const change = sourceElementStyleChange(new HtmlSourceAnalysis(prior), new HtmlSourceAnalysis(next))
+      expect(change).toBeDefined()
+      expect(jsonValueSchema.safeParse(change).success).toBe(true)
+      message({ type: 'html-preview.styles', loadId: 'load', styles: [], inline: [change] })
+    }
+    apply(source, stored.source)
+    expect(target.getAttribute('data-cw-author-key')).toBeNull()
     expect(target.style.translate).toContain('25px')
     expect(document.querySelector('p')!.style.translate).toBe('')
     expect(session.read().undoDepth).toBe(1)
@@ -363,7 +376,7 @@ it('applies the first static anchor ACK to the same live handle without rerunnin
       expect(wrapped.rawText).toBe('same')
       expect(wrapped.authoring?.authorKey).toBe(report.authoring.authorKey)
     } finally { layout.destroy(); image.remove() }
-    message({ type: 'html-preview.authoring-records', loadId: 'load', records: {} })
+    apply(stored.source, source)
     expect(target.style.translate).toBe('')
     message({ type: 'html-preview.edit-mode', loadId: 'load', requestId: 'finish', enabled: false })
     target.click()
@@ -399,7 +412,9 @@ it('keeps runtime classes through an unrelated source edit and a move into a run
   }
   let nodes = flattenHtmlSourceNodes(inspectHtmlSource(current()).roots)
   await apply({ type: 'text', target: nodes.find(node => node.name === 'h1')!.children[0].address!, text: 'New heading' })
-  expect(readHtmlAuthoringRecords(current())[key].binding.path).toEqual(record.binding.path)
+  expect(current()).toContain('<h1>New heading</h1>')
+  expect(current()).toContain('id="b" class="loading"')
+  expect(readHtmlAuthoringRecords(current())).toEqual({})
   nodes = flattenHtmlSourceNodes(inspectHtmlSource(current()).roots)
   await apply({ type: 'move', target: nodes.find(node => node.attributes.id === 'b')!.address!, parent: nodes.find(node => node.attributes.id === 'dest')!.address!, index: 0 })
   expect(await coldParagraphs(current())).toMatchObject([
@@ -462,7 +477,8 @@ it('compiles one real HTML pointer stream through the iframe and parent matrices
     expect(requests.filter(type => type === 'html-preview.edit')).toHaveLength(1)
     const saved = session.read().model
     if (saved.kind !== 'text') throw new Error('text')
-    expect(readHtmlAuthoringRecords(saved.source)['title-key'].overrides.geometry).toMatchObject({ translateX: 20, translateY: 10 })
+    expect(new DOMParser().parseFromString(saved.source, 'text/html').querySelector('p')!.style.translate).toBe('20px 10px')
+    expect(readHtmlAuthoringRecords(saved.source)).toEqual({})
     const previews = posted.mock.calls.map(call => call[0]).filter(item => item.type === 'html-preview.authoring-preview')
     expect(previews.filter(item => item.geometry !== null).at(-1).geometry).toMatchObject({ translateX: 20, translateY: 10 })
     expect(previews.at(-1).geometry).toBeNull()
@@ -487,20 +503,21 @@ it('keeps the other anchored object width when moving a repeated sibling then st
       tabId: 'tab', entryRealPath: 'sample.html', rootRealPath: '.', bindingPath: 'sample.html', snapshot })
   }
   let nodes = flattenHtmlSourceNodes(inspectHtmlSource(current()).roots)
-  await apply({ type: 'move', target: nodes.find(node => node.attributes['data-cw-author-key'] === 'b')!.address!,
+  await apply({ type: 'move', target: nodes.filter(node => node.name === 'p')[1]!.address!,
     parent: nodes.find(node => node.name === 'body')!.address!, index: 0 })
   nodes = flattenHtmlSourceNodes(inspectHtmlSource(current()).roots)
-  await apply({ type: 'style', target: nodes.find(node => node.attributes['data-cw-author-key'] === 'b')!.address!, patch: { width: '140px' } })
-  expect(readHtmlAuthoringRecords(current()).a.overrides.geometry?.width).toBe(90)
-  expect(readHtmlAuthoringRecords(current()).b.overrides.geometry?.width).toBeUndefined()
+  await apply({ type: 'style', target: nodes.find(node => node.name === 'p')!.address!, patch: { width: '140px' } })
+  const copy = new DOMParser().parseFromString(current(), 'text/html')
+  expect([...copy.querySelectorAll('p')].map(p => p.style.width)).toEqual(['140px', '90px'])
+  expect(readHtmlAuthoringRecords(current())).toEqual({})
 })
 
 it('opens the exact HTML author field after preparing pending input and refuses a rebound key', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const value = observation(), key = value.authorKey, driver = new TextDriver()
   const record = { ...value.record, overrides: { text: '人工起始文字', geometry: { translateX: 25 }, style: { color: 'red' } } }
-  const original = '<html><body><script>/* dynamic program stays */</script></body></html>'
-  const source = patchHtmlAuthoringRecords(original, { [key]: record })
+  const original = '<html><body><p data-item-id="a">same</p><p data-item-id="b">same</p><script>/* dynamic program stays */</script></body></html>'
+  const source = legacyHtml(original, { [key]: record })
   const session = await DocumentSession.create({ documentId: 'html-ai', epoch: 'epoch', model: driver.load(new TextEncoder().encode(source)),
     binding: { kind: 'file', path: 'sample.html', version: null, bindingVersion: 1 } }, driver,
     { async append() {}, async save(input) { return input.binding as Extract<typeof input.binding, { kind: 'file' }> } })
@@ -512,35 +529,42 @@ it('opens the exact HTML author field after preparing pending input and refuses 
     authoring: { authorKey: key, record } }
   const resolution = await service.resolveTarget({ type: 'html-preview.resolve-target', leaseId: 'lease', loadId: 'load', revision: 0, targets: [report] }, context)
   const target: HtmlSelectedTarget = { report, resolved: resolution.targets[0]! }
-  const prepare = vi.fn(async () => {
-    await service.edit({ type: 'html-preview.edit', operationId: 'pending-human-text', documentId: 'html-ai', epoch: 'epoch', baseRevision: 0,
+  const prepareTarget = async (): Promise<HtmlSelectedTarget> => {
+    if (session.read().revision === 0) await service.edit({ type: 'html-preview.edit', operationId: 'pending-human-text', documentId: 'html-ai', epoch: 'epoch', baseRevision: 0,
       bindingVersion: 1, leaseId: 'lease', loadId: 'load', target: 'dynamic', change: { kind: 'text', value: '人工最终文字' } }, context)
-    view.rerender(createElement(HtmlLightEditOverlay, { target, committed: session.read(), position: { left: 0, top: 0 },
-      value: '人工最终文字', onValue() {}, async onText() { return { status: 'unchanged' as const, revision: 0 } },
-      async onImage() { return { status: 'unchanged' as const, revision: 0 } }, onClose() {} }))
-    return session.read()
-  })
+    const latest = { ...report, rawText: '人工最终文字', scriptCreated: false,
+      domPath: [{ name: 'html', index: 0 }, { name: 'body', index: 1 }, { name: 'p', index: 1 }],
+      authoring: { authorKey: key, record: { ...value.record, binding: { ...value.record.binding, baseline: '人工最终文字' } } } }
+    const resolved = await service.resolveTarget({ type: 'html-preview.resolve-target', leaseId: 'lease', loadId: 'load',
+      revision: session.read().revision, targets: [latest] }, { ...context, snapshot: session.read() })
+    return { report: latest, resolved: resolved.targets[0]! }
+  }
+  const prepare = vi.fn(async () => session.read())
   let unregister = workbenchSelection.register('html-ai', prepare)
   const opened = vi.spyOn(elementCards, 'openText')
-  const view = render(createElement(HtmlLightEditOverlay, { target, committed: session.read(), position: { left: 0, top: 0 },
-    value: '人工最终文字', onValue() {}, async onText() { return { status: 'unchanged' as const, revision: 0 } },
-    async onImage() { return { status: 'unchanged' as const, revision: 0 } }, onClose() {} }))
+  const view = render(createElement(HtmlTargetAiButton, { target, committed: session.read(), prepareTarget }))
   try {
     fireEvent.click(view.getByRole('button', { name: 'AI 修改' }))
     await waitFor(() => expect(opened).toHaveBeenCalledOnce())
     expect(prepare).toHaveBeenCalledOnce()
     expect(opened.mock.calls[0][0]).toMatchObject({ documentId: 'html-ai', content: '人工最终文字', target: {
-      kind: 'html-author-field', authorKey: key, field: 'text', record: { binding: record.binding, scope: record.scope, overrides: { text: '人工最终文字' } } } })
+      kind: 'html-author-field', authorKey: key, field: 'text', record: { binding: { ...record.binding, baseline: '人工最终文字' }, scope: record.scope, overrides: {} } } })
     const address = opened.mock.calls[0][0].target
     if (address.kind !== 'html-author-field') throw new Error('exact author field')
-    expect(address.record.overrides).toEqual({ text: '人工最终文字' })
+    expect(address.record.overrides).toEqual({})
     expect(session.read().undoDepth).toBe(1)
     const model = session.read().model
     if (model.kind !== 'text') throw new Error('text')
-    expect(extractHtmlAuthoringRecords(model.source).source).toBe(original)
+    expect(address.source).toEqual({ from: model.source.indexOf('人工最终文字'), to: model.source.indexOf('人工最终文字') + '人工最终文字'.length })
+    expect(readHtmlAuthoringRecords(model.source)).toEqual({})
+    const selected = new DOMParser().parseFromString(model.source, 'text/html').querySelector<HTMLElement>('[data-item-id=b]')!
+    expect(selected.textContent).toBe('人工最终文字')
+    expect(selected.style.color).toBe('red')
+    expect(selected.style.translate).toBe('25px 0px')
+    expect(model.source).toContain('<script>/* dynamic program stays */</script>')
     unregister()
     unregister = workbenchSelection.register('html-ai', async () => ({ ...session.read(), model: { ...model,
-      source: patchHtmlAuthoringRecords(model.source, { [key]: { ...record, scope: { 'dom:0:data-item-id': 'other' } } }) } }))
+      source: legacyHtml(model.source, { [key]: { ...record, scope: { 'dom:0:data-item-id': 'other' } } }) } }))
     fireEvent.click(view.getByRole('button', { name: 'AI 修改' }))
     await view.findByText('对象已变化，请重新选择；输入已保留。')
     expect(opened).toHaveBeenCalledOnce()

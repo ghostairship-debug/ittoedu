@@ -1,0 +1,340 @@
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ArrowDown, ArrowLeft, ArrowUp, Check, Code2, MousePointer2, Play, RotateCcw } from 'lucide-react'
+import { replacePageCopy } from '../../shared/html/pageCopy'
+import { renderDocumentMath } from '../../shared/document/render'
+import { inspectHtmlSource, styleRules, type HtmlSourceStyleRule } from '../../shared/html/htmlSourceStructure'
+import { inspectProgramRoutes, applyProgramRouteEdit } from '../../shared/html/programRoutes'
+import { cssField, cssTargets, editorHit, fieldAt, formulaFields, moveHit, styleField, type EditorHit, type Field } from './glxSourceEditing'
+import './GlxSourceEditor.css'
+
+type Point = { x: number; y: number; width?: number; height?: number }
+interface Props {
+  path: string
+  source: string
+  revision: number
+  previewUrl?: string
+  point?: Point
+  onOrganize?(): Promise<void>
+  onClose(): void
+  onDirtyChange(dirty: boolean): void
+  onCommit(source: string, expectedRevision: number): Promise<void>
+}
+export interface GlxSourceEditorHandle { flush(): Promise<boolean> }
+type Selection = { field: Field; label: string; value: string; rule?: HtmlSourceStyleRule }
+const message = (error: unknown) => error instanceof Error ? error.message : '修改未提交，输入已保留。'
+
+export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function GlxSourceEditor(
+  { source, revision, path, previewUrl, point, onClose, onDirtyChange, onCommit, onOrganize }, ref) {
+  const html = /\.html?$/i.test(path), css = /\.css$/i.test(path)
+  const frame = useRef<HTMLIFrameElement>(null), stage = useRef<HTMLDivElement>(null)
+  const code = useRef<HTMLTextAreaElement>(null), input = useRef<HTMLTextAreaElement>(null)
+  const [scale, setScale] = useState(1)
+  const [base, setBase] = useState({ source, revision, path })
+  const [draft, setDraft] = useState(source), [selection, setSelection] = useState<Selection>()
+  const [hit, setHit] = useState<EditorHit>(), [playing, setPlaying] = useState(false)
+  const [issue, setIssue] = useState(''), [busy, setBusy] = useState(false)
+  const [offset, setOffset] = useState({ x: 0, y: 0 })
+  const [pageIndex, setPageIndex] = useState(0)
+  const previewIndex = useRef<number | null>(null)
+  const composing = useRef(false)
+  const request = useRef(0), pending = useRef<Promise<boolean> | null>(null)
+  const submitted = useRef<string | undefined>(undefined)
+  const initialPick = useRef(point)
+  const drag = useRef<{ x: number; y: number; request: number; pointer: number } | null>(null)
+  const width = point?.width || 1280, height = point?.height || 720
+  const tree = useMemo(() => html ? inspectHtmlSource(base.source) : undefined, [html, base.source])
+  const program = useMemo(() => html ? inspectProgramRoutes(base.source)
+    : /\.[cm]?js$/i.test(path) ? inspectProgramRoutes(base.source, 'module') : undefined, [html, path, base.source])
+  const page = program ? Math.min(pageIndex, program.pages.length - 1) : 0
+  const formulas = useMemo(() => html ? formulaFields(base.source) : [], [html, base.source])
+  const rules = useMemo(() => tree?.rules ?? (css ? styleRules(base.source) : []), [tree, css, base.source])
+  const targets = useMemo(() => selection?.rule ? cssTargets(selection.rule) : [], [selection?.rule])
+  const edit = useMemo(() => {
+    if (!selection || selection.value === selection.field.value) return { source: draft }
+    try { return { source: selection.field.replace(selection.value) } }
+    catch (error) { return { source: draft, error: message(error) } }
+  }, [draft, selection])
+  const dirty = edit.source !== base.source || !!edit.error
+  const stale = base.path !== path || base.revision !== revision && source !== base.source
+  const preview = useMemo(() => {
+    if (selection?.field.display === undefined || edit.error) return
+    try { return renderDocumentMath(selection.value, selection.field.display) } catch { return }
+  }, [selection, edit.error])
+  const reset = () => {
+    request.current++
+    drag.current = null
+    setOffset({ x: 0, y: 0 })
+    setHit(undefined)
+    setSelection(undefined)
+    setDraft(source)
+    setBase({ source, revision, path })
+    setIssue('')
+  }
+  useLayoutEffect(() => {
+    if (source === submitted.current || !dirty) reset()
+    else if (source === base.source && path === base.path) setBase({ source, revision, path })
+  }, [source, revision, path])
+  useLayoutEffect(() => { onDirtyChange(dirty) }, [dirty, onDirtyChange])
+  // Main can ask to preserve the draft again before React has published
+  // the accepted source. Reuse that receipt until the editor catches up.
+  useLayoutEffect(() => {
+    if (!busy && submitted.current === undefined) pending.current = null
+  })
+
+  const commit = (next: string): Promise<boolean> => {
+    if (composing.current) {
+      setIssue('请先完成输入法选字，再应用修改。')
+      return Promise.resolve(false)
+    }
+    if (pending.current) return pending.current
+    if (stale || edit.error) return Promise.resolve(false)
+    if (next === base.source) return Promise.resolve(true)
+    setBusy(true)
+    setIssue('')
+    submitted.current = next
+    const result = Promise.resolve().then(() => onCommit(next, base.revision)).then(() => {
+      setDraft(next)
+      setBase(current => current.source === next ? current : { source: next, revision: base.revision, path })
+      setSelection(undefined)
+      setHit(undefined)
+      setOffset({ x: 0, y: 0 })
+      // The tab can finish a close/save check before React runs layout effects.
+      onDirtyChange(false)
+      return true
+    }, error => { pending.current = null; setIssue(message(error)); return false })
+      .finally(() => { submitted.current = undefined; setBusy(false) })
+    pending.current = result
+    return result
+  }
+  const flush = () => commit(edit.source)
+  useImperativeHandle(ref, () => ({ flush }))
+  const showPage = (index: number) => {
+    if (program?.previewFunction) frame.current?.contentWindow?.postMessage({ type: 'glx.edit.page', index }, '*')
+  }
+  const reorder = async (to: number) => {
+    if (!program || program.orderIssue || to === page || busy || dirty) return
+    const ids = program.pages.map(row => row.id)
+    ids.splice(to, 0, ids.splice(page, 1)[0]!)
+    const next = applyProgramRouteEdit(base.source, { kind: 'order', ids }, html ? 'html' : 'module')
+    if (!next) { setIssue('内页来源已改变，请核对当前稿的页序。'); return }
+    setDraft(next)
+    setSelection(undefined)
+    const prior = previewIndex.current
+    previewIndex.current = to
+    if (await commit(next)) setPageIndex(to)
+    else previewIndex.current = prior
+  }
+  const select = (field: Field, label: string, focus = true, rule?: HtmlSourceStyleRule) => {
+    setSelection({ field, label, value: field.value, rule })
+    setIssue('')
+    const area = code.current
+    if (area) {
+      area.setSelectionRange(field.from, field.to)
+      area.scrollTop = Math.max(0, (base.source.slice(0, field.from).split('\n').length - 3) * 19)
+    }
+    if (focus) requestAnimationFrame(() => { input.current?.focus(); input.current?.select() })
+  }
+
+  useLayoutEffect(() => {
+    const box = stage.current
+    if (!box) return
+    const fit = () => {
+      const scale = Math.min(box.clientWidth / width, box.clientHeight / height)
+      if (scale > 0) setScale(scale)
+    }
+    fit()
+    if (typeof ResizeObserver === 'undefined') return
+    const resize = new ResizeObserver(fit)
+    resize.observe(box)
+    return () => resize.disconnect()
+  }, [width, height, previewUrl, html])
+
+  const pick = (x: number, y: number) => {
+    const id = ++request.current
+    frame.current?.contentWindow?.postMessage({ type: 'glx.edit.activate', request: id, x, y }, '*')
+    return id
+  }
+  useEffect(() => {
+    const receive = (event: MessageEvent) => {
+      if (!tree || !frame.current || event.source !== frame.current.contentWindow || event.data?.type !== 'glx.edit.hit'
+        || event.data.request !== request.current || dirty || busy || playing) return
+      const parsed = editorHit.safeParse(event.data)
+      if (!parsed.success) return
+      const next = parsed.data
+      setHit(next)
+      if (next.pageIndex !== undefined && next.pageIndex >= 0) {
+        previewIndex.current = next.pageIndex
+        setPageIndex(next.pageIndex)
+      }
+      try {
+        const field = fieldAt(base.source, tree, next, formulas)
+        const style = styleField(base.source, tree, next)
+        if (field) select(field, field.display === undefined ? '选中文字' : '公式 LaTeX')
+        else if (style) {
+          select(style, '行内 CSS', false)
+          if (next.text || next.latex) {
+            const content = next.latex ? '公式' : '文字'
+            setIssue(`无法唯一定位这处${content}的源码。仍可编辑样式，请在右侧源码中修改${content}。`)
+          }
+        } else { setSelection(undefined); setIssue('无法唯一定位这处内容，请在右侧源码中修改。') }
+      } catch (error) { setIssue(message(error)) }
+    }
+    window.addEventListener('message', receive)
+    return () => window.removeEventListener('message', receive)
+  }, [tree, base.source, dirty, formulas, busy, playing])
+  const style = tree && hit && styleField(base.source, tree, hit)
+  const label = hit?.box.at(-1)
+  const blocked = dirty || busy || stale
+  const error = edit.error || (stale && '源文件已在其他地方改变。请复制需要保留的内容，再还原至最新稿。') || issue
+  return <section className="glx-source-editor" aria-label="网页与源码"
+    onCompositionStart={() => { composing.current = true }}
+    onCompositionEnd={() => { composing.current = false }}>
+    <div className="glx-source-tools">
+      <button disabled={busy} onClick={async () => { if (await flush()) onClose() }}><ArrowLeft />返回画布</button>
+      <strong title={path}>{path}</strong>
+      {html && onOrganize && <button disabled={blocked}
+        title={dirty ? '先应用当前修改' : '把整理要求和当前原件引用加入助手草稿，确认后再发送'}
+        onClick={async () => {
+          try { await onOrganize() }
+          catch (error) { setIssue(message(error)) }
+        }}>AI 整理源码</button>}
+      {html && previewUrl && <button disabled={blocked} aria-pressed={playing} onClick={() => {
+        setPlaying(!playing); setHit(undefined); setSelection(undefined); setIssue(''); request.current++
+      }}>{playing ? <><MousePointer2 />点选编辑</> : <><Play />运行交互</>}</button>}
+      <button disabled={busy || !dirty} onClick={reset}><RotateCcw />还原输入</button>
+      <button className="glx-source-apply" disabled={busy || !dirty || stale || !!edit.error}
+        onClick={() => void flush()}><Check />{busy ? '正在写入' : '应用修改'}</button>
+    </div>
+    {error && <div role="alert" className="glx-source-issue">{error}</div>}
+    <div className="glx-source-body">
+      {html && previewUrl && <div className="glx-source-scene">
+        <div ref={stage} className="glx-source-stage">
+          <div style={{ width: width * scale, height: height * scale, position: 'relative' }}>
+            <iframe ref={frame} title="原件画面" sandbox="allow-scripts" src={previewUrl}
+              style={{ width, height, transform: 'scale(' + scale + ')' }}
+              onLoad={() => {
+                const point = initialPick.current
+                initialPick.current = undefined
+                if (point && !dirty && !playing) pick(point.x, point.y)
+                else if (previewIndex.current !== null) showPage(previewIndex.current)
+              }} />
+            {!playing && <div className="glx-source-pick" data-testid="glx-source-pick"
+              onPointerDown={event => {
+                if (event.button !== 0 || blocked) return
+                const { left, top, width, height } = event.currentTarget.getBoundingClientRect()
+                setSelection(undefined); setHit(undefined); setIssue('')
+                const id = pick((event.clientX - left) / width, (event.clientY - top) / height)
+                drag.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, request: id }
+                event.currentTarget.setPointerCapture(event.pointerId)
+              }}
+              onPointerMove={event => {
+                const start = drag.current
+                if (start?.pointer === event.pointerId) setOffset({ x: event.clientX - start.x, y: event.clientY - start.y })
+              }}
+              onPointerCancel={() => { drag.current = null; setOffset({ x: 0, y: 0 }) }}
+              onPointerUp={event => {
+                const start = drag.current
+                drag.current = null; setOffset({ x: 0, y: 0 })
+                if (start?.pointer !== event.pointerId || !tree || blocked) return
+                const x = event.clientX - start.x, y = event.clientY - start.y
+                if (Math.hypot(x, y) < 3) return
+                if (!hit || hit.request !== start.request) { setIssue('尚未定位目标，请点选后重试。'); return }
+                try {
+                  const next = moveHit(base.source, tree, hit, x / scale, y / scale)
+                  setDraft(next); setSelection(undefined); void commit(next)
+                } catch (error) { setIssue(message(error)) }
+              }}>
+              {hit && <div className="glx-source-outline" style={{ left: hit.rect.x * scale + offset.x, top: hit.rect.y * scale + offset.y,
+                width: hit.rect.width * scale, height: hit.rect.height * scale }} />}
+            </div>}
+          </div>
+        </div>
+        <small>{playing ? '可操作页面中的按钮和交互。' : dirty ? '应用修改后刷新画面。' : '点选文字或公式进行修改，拖动可移动对象。'}</small>
+      </div>}
+      <div className="glx-source-panel">
+        {program && program.pages.length > 1 && <div className="glx-source-order">
+          <div>{program.previewFunction ? '程序内页' : '选择调序对象'} · 共 {program.pages.length} 页</div>
+          <div className="glx-source-fields">
+            <select aria-label="选择程序内页" disabled={blocked} value={page} onChange={event => {
+              request.current++
+              setHit(undefined)
+              setSelection(undefined)
+              const index = Number(event.target.value)
+              previewIndex.current = index
+              setPageIndex(index)
+              showPage(index)
+            }}>
+              {program.pages.map((row, i) => <option key={row.id} value={i}>{i + 1} · {row.title}</option>)}
+            </select>
+            <button title="上移内页" aria-label="上移内页" disabled={blocked || !!program.orderIssue || page === 0}
+              onClick={() => void reorder(page - 1)}><ArrowUp /></button>
+            <button title="下移内页" aria-label="下移内页" disabled={blocked || !!program.orderIssue || page === program.pages.length - 1}
+              onClick={() => void reorder(page + 1)}><ArrowDown /></button>
+            <select aria-label="移至内页位置" value="" disabled={blocked || !!program.orderIssue}
+              onChange={event => void reorder(Number(event.target.value))}>
+              <option value="" disabled>移至…</option>
+              {program.pages.map((row, i) => <option key={row.id} value={i} disabled={page === i}>第 {i + 1} 页</option>)}
+            </select>
+          </div>
+          {program.orderIssue && <small>{program.orderIssue}</small>}
+        </div>}
+        <div className="glx-source-fields">
+          {style && <button disabled={blocked} onClick={() => select(style, '行内 CSS')}>{label?.name} 样式</button>}
+          {rules.length > 0 && <select aria-label="CSS 规则" value="" disabled={blocked} onChange={event => {
+            const rule = rules[Number(event.target.value)]!
+            select({ ...rule.address, value: rule.declarations, replace(value) {
+              return base.source.slice(0, rule.address.from) + value + base.source.slice(rule.address.to)
+            } }, 'CSS · ' + rule.selector, true, rule)
+          }}>
+            <option value="" disabled>CSS 规则</option>
+            {rules.map((rule, i) => <option key={i} value={i}>{[...rule.context, rule.selector].join(' ')}</option>)}
+          </select>}
+          {selection?.rule && targets.length > 0 && <select aria-label="CSS 属性" value="" disabled={blocked} onChange={event => {
+            const target = targets[Number(event.target.value)]!
+            try { select(cssField(base.source, selection.rule!, target), [target.property, target.part].filter(Boolean).join(' '), true, selection.rule) }
+            catch (error) { setIssue(message(error)) }
+          }}>
+            <option value="" disabled>属性</option>
+            {targets.map((t, i) => <option key={i} value={i}>{[t.property, t.part].filter(Boolean).join(' ')}</option>)}
+          </select>}
+          {formulas.length > 0 && <select aria-label="选择公式" value="" disabled={blocked}
+            onChange={event => select(formulas[Number(event.target.value)]!, '公式 LaTeX')}>
+            <option value="" disabled>公式</option>
+            {formulas.map((f, i) => <option key={f.from} value={i}>{f.display ? '块级' : '行内'} · {f.value}</option>)}
+          </select>}
+        </div>
+        {selection && <label className="glx-source-field">{selection.label}
+          <textarea ref={input} value={selection.value} spellCheck={false} disabled={busy} rows={3}
+            onChange={event => { setIssue(''); setSelection({ ...selection, value: event.target.value }) }}
+            onKeyDown={event => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing && !event.shiftKey &&
+                (selection.label === '选中文字' || event.ctrlKey || event.metaKey)) {
+                event.preventDefault(); void flush()
+              }
+            }} />
+        </label>}
+        {html && selection?.label === '选中文字' && dirty && !edit.error &&
+          <button disabled={busy || stale} onClick={() => {
+            const result = replacePageCopy({ html: base.source }, {}, selection.field.value, selection.value)
+            const next = result.sources[0]?.value
+            if (!next || next === edit.source) { setIssue('未找到其他可一同替换的文字。'); return }
+            // The selected field must be among the replacements. Script
+            // templates may look identical while belonging to a different key.
+            const remaining = replacePageCopy({ html: edit.source }, {}, selection.field.value, selection.value)
+            if (remaining.sources[0]?.value !== next) { setIssue('此处请单独修改。'); return }
+            setDraft(next)
+            setSelection(undefined)
+            setHit(undefined)
+            setIssue('')
+          }}>在整个网页原件中替换相同文案并预览源码</button>}
+        {preview && <div className="glx-source-formula" dangerouslySetInnerHTML={{ __html: preview }} />}
+        <label className="glx-source-code"><span><Code2 />源码{dirty && ' · 待应用'}</span>
+          <textarea aria-label="原件源码" ref={code} spellCheck={false} wrap="off" value={edit.source}
+            readOnly={busy || !!edit.error} onChange={event => {
+              setDraft(event.target.value); setSelection(undefined); setHit(undefined); setIssue('')
+            }} />
+        </label>
+      </div>
+    </div>
+  </section>
+})

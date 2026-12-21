@@ -1,13 +1,12 @@
-import { appendRootContainers, setRootContainers, createTestPublishedFromLegacy } from '../helpers/glxWorkFixture'
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest'
-import type { PublishedCourseV3 } from '../../src/shared/contracts/component-platform/published'
+import { glxObservationFixture } from '../helpers/glxObservationFixture'
+import { glxObservationTarget } from '../../src/shared/workbench/viewObservation'
 import { ViewObservationDesktopService } from '../../src/main/workbench/observation/ViewObservationDesktopService'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 
 const state = vi.hoisted(() => ({ windows: [] as any[], clearStorage: vi.fn(async () => undefined), unhandle: vi.fn(),
   load: () => new Promise<void>(() => undefined), execute: async (_source: string): Promise<unknown> => undefined,
+  handlers: new Map<string, (request: Request) => Promise<Response>>(),
   resource: undefined as undefined | ((url: URL, request: Request) => Promise<Response | undefined>) }))
 vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events')
@@ -16,7 +15,7 @@ vi.mock('electron', async () => {
     size: [number, number]
     readonly contents = Object.assign(new EventEmitter(), { id: 1, setWindowOpenHandler() {}, executeJavaScript: vi.fn((source: string) => state.execute(source)),
       capturePage: vi.fn(async () => ({ getSize: () => ({ width: 320, height: 180 }), isEmpty: () => false, toPNG: () => new Uint8Array([1, 2, 3]) })),
-      mainFrame: { detached: false, processId: 1, frameToken: 'frame', isDestroyed: () => false } })
+      mainFrame: { detached: false, processId: 1, frameToken: 'frame', frames: [], isDestroyed: () => false } })
     get webContents() {
       if (this.destroyed) throw new TypeError('Object has been destroyed')
       return this.contents
@@ -29,10 +28,10 @@ vi.mock('electron', async () => {
     destroy() { if (!this.destroyed) { this.destroyed = true; this.emit('closed') } }
   }
   return { BrowserWindow: Window, session: { fromPartition: () => ({
-    protocol: { unhandle: state.unhandle }, clearStorageData: state.clearStorage,
+    protocol: { unhandle: state.unhandle, handle: state.handlers.set.bind(state.handlers) }, clearStorageData: state.clearStorage,
   }) } }
 })
-vi.mock('../../src/main/protocols', () => ({ installEditorProtocol(_session: unknown, resource: typeof state.resource) { state.resource = resource } }))
+vi.mock('../../src/main/protocols', () => ({ HTML_PREVIEW_SCHEME: 'courseware-preview', installEditorProtocol(_session: unknown, resource: typeof state.resource) { state.resource = resource } }))
 vi.mock('../../src/main/security', () => ({ configureRestrictedSession() {} }))
 vi.mock('../../src/main/workbench/observation/captureFramePaint', () => ({ waitForCaptureFramePaint: async () => undefined }))
 
@@ -42,19 +41,22 @@ afterEach(() => {
   state.unhandle.mockClear()
   state.load = () => new Promise<void>(() => undefined)
   state.execute = async () => undefined
+  state.handlers.clear()
   state.resource = undefined
   vi.useRealTimers()
 })
 
-async function interactive() {
-  const project = createBlankCourseProjectV10('Observation fault lifecycle')
-  setRootContainers(project, [{ ...componentSurfaces(project)[0], id: 'page' }])
-  appendRootContainers(project, { id: 'other', kind: 'slide', title: 'Other', childIds: [], designSize: { width: 320, height: 180 } })
-  const snapshot = { documentId: 'document', epoch: 'epoch', revision: 0, model: { kind: 'course-v10', project, resources: { assets: {}, components: {} } } } as any
-  const identity = { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: 0, projectId: project.id, locationId: 'page', stateId: null }
+async function interactive(renderOffice?: () => Promise<string>) {
+  const { snapshot } = glxObservationFixture('Observation fault lifecycle', ['page', 'other'], data => {
+    if (!renderOffice) return
+    data.files['lesson.docx'] = new Uint8Array([1])
+    data.canvas.blocks.push({ id: 'lesson', pageId: 'page', path: 'lesson.docx', shared: true,
+      frame: { x: 30, y: 40, w: 100, h: 100, z: 1 } })
+  })
+  const identity = glxObservationTarget(snapshot)!
   state.load = async () => undefined
   state.execute = async () => ({ locationId: 'page', stateId: null, structure: ['ready'], diagnostics: [] })
-  const service = new ViewObservationDesktopService({ rendererEntryUrl: 'courseware-editor://app/index.html', snapshot: async () => snapshot })
+  const service = new ViewObservationDesktopService({ rendererEntryUrl: 'courseware-editor://app/index.html', renderOffice, snapshot: async () => snapshot })
   const context = await service.contextForTarget({ runId: 'run', snapshot, identity })
   return { service, context, snapshot, identity }
 }
@@ -84,29 +86,25 @@ it('ends an unresponsive page selection using the existing local operation fault
   expect(state.windows[0].isDestroyed()).toBe(true)
 })
 
-it('does not register bootstrap content if the host closed while its request body was arriving', async () => {
-  const { service, context } = await interactive()
+it('does not deliver a late Office preview after its isolation window closed', async () => {
   let finish!: (html: string) => void
-  // Use the live owner's exact bootstrap prefix rather than inventing a separate lease.
+  const { service, context } = await interactive(() => new Promise(resolve => { finish = resolve }))
   const payloadUrl = /__COURSEWARE_OBSERVATION_RUN__\("([^"]+)"\)/.exec(state.windows[0].contents.executeJavaScript.mock.calls[0][0])![1]
-  const input = await (await state.resource!(new URL(payloadUrl), new Request(payloadUrl)))!.json()
-  const actual = new URL('component-fixture', input.bootstrapBaseUrl)
-  const pending = state.resource!(actual, { method: 'POST', headers: new Headers({ Origin: 'courseware-editor://app' }), text: () => new Promise<string>(resolve => { finish = resolve }) } as Request)
+  const payload = await (await state.resource!(new URL(payloadUrl), new Request(payloadUrl)))!.json()
+  const request = new Request(payload.frames.find((frame: { blockId?: string }) => frame.blockId === 'lesson').url)
+  const preview = state.handlers.get('courseware-preview')!
+  const pending = preview(request)
   service.releaseContext(context)
   finish('<!doctype html><p>late source</p>')
-  expect((await pending)!.status).toBe(410)
-  expect((await state.resource!(actual, new Request(actual)))!.status).toBe(410)
+  expect((await pending).status).toBe(410)
+  expect((await preview(request)).status).toBe(410)
 })
 
 it('keeps the observation timeout after destroying its window and still releases its isolated session', async () => {
   vi.useFakeTimers()
-  const published: PublishedCourseV3 = createTestPublishedFromLegacy({
-    schemaVersion: 3, id: 'cleanup-course', title: 'Cleanup', definitions: {}, instances: {}, assets: {},
-    surfaces: [{ id: 'page', kind: 'slide', title: 'Page', childIds: [], designSize: { width: 320, height: 180 } }],
-    global: { underlay: [], overlay: [] },
-  })
+  const { snapshot } = glxObservationFixture('Cleanup')
   const service = new ViewObservationDesktopService({ rendererEntryUrl: 'courseware-editor://app/index.html' })
-  const work = service.capturePublished({ published, locationId: 'page' })
+  const work = service.captureIsolated({ snapshot, identity: glxObservationTarget(snapshot)! })
   const rejected = expect(work).rejects.toThrow('观察宿主准备或截图无响应')
   await vi.advanceTimersByTimeAsync(20_000)
   await rejected
@@ -123,60 +121,50 @@ it('reads the private payload by nonce URL without putting publication content i
   const source = state.windows[0].contents.executeJavaScript.mock.calls[0][0] as string
   const payloadUrl = /__COURSEWARE_OBSERVATION_RUN__\("([^"]+)"\)/.exec(source)![1]
   expect(source.length).toBeLessThan(512)
-  expect(source).not.toContain(snapshot.model.project.title)
+  expect(source).not.toContain(JSON.parse(snapshot.model.source).title)
   expect((await state.resource!(new URL(payloadUrl), new Request(payloadUrl, { headers: { Origin: 'https://foreign.invalid' } })))!.status).toBe(403)
   const response = (await state.resource!(new URL(payloadUrl), new Request(payloadUrl)))!
   expect(response.headers.get('Cache-Control')).toBe('no-store')
-  expect((await response.json()).published.id).toBe(snapshot.model.project.id)
+  const payload = await response.json()
+  expect(payload.manifest.projectId).toBe(context.identity.projectId)
+  expect(payload.files).toBeUndefined()
+  const preview = state.handlers.get('courseware-preview')!
+  const page = await preview(new Request(payload.frames[0].url))
+  expect(page.headers.get('Cache-Control')).toContain('no-store')
+  expect(await page.text()).toContain('<button>page</button>')
   service.releaseContext(context)
   expect((await state.resource!(new URL(payloadUrl), new Request(payloadUrl)))!.status).toBe(410)
 })
 
-function exportPublication(): PublishedCourseV3 {
-  return createTestPublishedFromLegacy({ schemaVersion: 3, id: 'capture-job-course', title: 'Capture job', definitions: {}, instances: {}, assets: {},
-    surfaces: [{ id: 'page', kind: 'slide', title: 'Page', childIds: [], designSize: { width: 320, height: 180 } },
-      { id: 'other', kind: 'spatial', title: 'Other', childIds: [], designSize: { width: 640, height: 360 } }], global: { underlay: [], overlay: [] } })
-}
-
-it('reuses one hidden window inside a capture job while sending every target through a fresh render', async () => {
-  state.load = async () => undefined
-  const inputs: any[] = []
-  state.execute = async source => {
-    const payloadUrl = /__COURSEWARE_OBSERVATION_RUN__\("([^"]+)"\)/.exec(source)![1]
-    const input = await (await state.resource!(new URL(payloadUrl), new Request(payloadUrl)))!.json()
-    inputs.push(input)
-    return { locationId: input.locationId, stateId: input.stateId, structure: [input.locationId], diagnostics: [] }
-  }
-  const service = new ViewObservationDesktopService({ rendererEntryUrl: 'courseware-editor://app/index.html' })
-  const published = exportPublication(), job = service.createPublishedCaptureJob()
-  try {
-    await job.capture({ published, locationId: 'page', instanceId: 'target', stateId: null, staticExport: true })
-    await job.capture({ published, locationId: 'other', spatialFrameId: 'camera', stateId: 'state', staticExport: true })
-    expect(state.windows).toHaveLength(1)
-    expect(state.windows[0].loadURL).toHaveBeenCalledOnce()
-    expect(state.windows[0].setContentSize).toHaveBeenLastCalledWith(640, 360)
-    expect(inputs.map(input => [input.locationId, input.stateId, input.instanceId, input.spatialFrameId, input.staticExport])).toEqual([
-      ['page', null, 'target', undefined, true], ['other', 'state', undefined, 'camera', true],
-    ])
-  } finally { await job.close() }
+it('keeps one isolated window when switching pages and releases it between runs', async () => {
+  const { service, snapshot, identity, context } = await interactive()
+  const other = { locationId: 'other', stateId: null, structure: ['Other'], diagnostics: [] }
+  state.execute = async source => source.includes('__COURSEWARE_OBSERVATION_SELECT__')
+    ? other : { ...other, locationId: 'page' }
+  const next = await service.contextForTarget({ runId: 'run', snapshot, identity: { ...identity, locationId: 'other' } })
+  expect(next.identity.viewGeneration).toBe(context.identity.viewGeneration)
+  expect(state.windows).toHaveLength(1)
+  expect(state.windows[0].loadURL).toHaveBeenCalledOnce()
+  expect(state.windows[0].setContentSize).toHaveBeenLastCalledWith(640, 360)
+  expect(state.windows[0].contents.executeJavaScript).toHaveBeenCalledWith(expect.stringContaining('SELECT__("other",null,'))
+  service.releaseRun('run')
   expect(state.windows[0].isDestroyed()).toBe(true)
-  const otherJob = service.createPublishedCaptureJob()
-  try { await otherJob.capture({ published, locationId: 'page' }); expect(state.windows).toHaveLength(2) }
-  finally { await otherJob.close() }
+  const fresh = await service.contextForTarget({ runId: 'other', snapshot, identity })
+  expect(fresh.identity.viewGeneration).not.toBe(context.identity.viewGeneration)
+  expect(state.windows).toHaveLength(2)
+  service.dispose()
 })
 
-it('cancels the active reset and queued captures when their export job stops', async () => {
-  state.load = async () => undefined
-  state.execute = async () => ({ locationId: 'page', stateId: null, structure: [], diagnostics: [] })
-  const service = new ViewObservationDesktopService({ rendererEntryUrl: 'courseware-editor://app/index.html' })
-  const controller = new AbortController(), job = service.createPublishedCaptureJob(controller.signal), published = exportPublication()
-  await job.capture({ published, locationId: 'page' })
+it('stops a pending read and prevents another capture from starting on a released run', async () => {
+  const { service, snapshot, identity, context } = await interactive()
   state.execute = () => new Promise(() => undefined)
-  const resetting = job.capture({ published, locationId: 'page' }), resetFailure = expect(resetting).rejects.toThrow(/观察已取消|观察宿主已关闭/)
-  const queued = job.capture({ published, locationId: 'other' }), queueFailure = expect(queued).rejects.toThrow('输出捕获已结束')
-  await vi.waitFor(() => expect(state.windows[0].contents.executeJavaScript).toHaveBeenCalledTimes(2))
-  controller.abort()
-  await Promise.all([resetFailure, queueFailure, job.close()])
+  state.windows[0].contents.executeJavaScript.mockClear()
+  const pending = service.readState(context)
+  const rejected = expect(pending).rejects.toThrow('观察宿主已关闭')
+  await vi.waitFor(() => expect(state.windows[0].contents.executeJavaScript).toHaveBeenCalledOnce())
+  service.releaseRun('run')
+  await rejected
+  await expect(service.contextForTarget({ runId: 'run', snapshot, identity })).rejects.toThrow('观察已停止')
   expect(state.windows).toHaveLength(1)
   expect(state.windows[0].isDestroyed()).toBe(true)
   expect(state.clearStorage).toHaveBeenCalledOnce()

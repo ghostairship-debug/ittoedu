@@ -2,9 +2,9 @@
 import { describe, expect, it } from 'vitest'
 import { parse } from 'acorn'
 import { runInNewContext } from 'node:vm'
-import { extractHtmlResources } from '../../src/main/workbench/htmlImport/extractHtmlResources'
+import { extractHtmlResources } from '../../src/core/htmlImport/extractHtmlResources'
 import { validateHtmlImport } from '../../src/main/workbench/htmlImport/validateHtmlImport'
-import { MODULE_SOURCE } from '../../src/main/workbench/htmlImport/frameworks/react1927'
+import { MODULE_SOURCE } from '../../src/core/htmlImport/frameworks/react1927'
 
 const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 const sound = 'data:audio/mpeg;base64,SUQzAwAAAAAA'
@@ -321,28 +321,46 @@ describe('audited framework resource closure', () => {
     expect(validateHtmlImport(extractHtmlResources({ html: `<script>${vendor + app()}</script>` })).map(item => item.code)).toContain('unsupported-dynamic-url-sink')
   })
 
-  it('warns and preserves the previously misclassified DOM sink', () => {
+  it('preserves resolved form destinations and identifies the remote address through aliases and constructors', () => {
+    const reference = 'https://example.invalid/submit'
     for (const code of [
       'const f=document.createElement("form");let url="https://example.invalid/submit";f.action=url;document.body.append(f);f.submit()',
+      'const s={queue:document.createElement("form")};let url="https://example.invalid/submit";s.queue.action=url',
+      'const s={queue:document.createElement("form")};var q=s.queue,d=q.dispatch;let url="https://example.invalid/submit";q.action=url',
+      'function Make(){return document.createElement("form")}const f=new Make();let url="https://example.invalid/submit";f.action=url',
+      'function factory(){function Make(){this.pending=null;return document.createElement("form")}return Make}const Make=factory(),f=new Make();let url="https://example.invalid/submit";f.action=url',
+    ]) {
+      const html = `<script type="module">${code}</script>`
+      const result = extractHtmlResources({ html })
+      expect(result.html).toBe(html)
+      expect(result.resources).toEqual([])
+      expect(validateHtmlImport(result), code).toEqual([
+        expect.objectContaining({ level: 'warning', code: 'remote-resource', reference }),
+      ])
+    }
+  })
+
+  it('warns and preserves DOM sinks whose destinations remain unresolved', () => {
+    for (const code of [
       'const o=document.createElement("object");o.data=chooseData()',
       'const f=document.createElement("form");function setAction(t){t.action=chooseAction()}setAction(f)',
       'const f=document.createElement("form");function setAction(t){t.action=chooseAction()}setAction.bind(null,f)()',
       'const f=document.createElement("form");function setAction(t){t.action=chooseAction()}setAction.call(null,f)',
       'const f=document.createElement("form");function setAction(t){t.action=chooseAction()}setAction.apply(null,[f])',
       'let f={};f=document.createElement("form");f.action=chooseAction()',
-      'const s={queue:document.createElement("form")};let url="https://example.invalid/submit";s.queue.action=url',
-      'const s={queue:document.createElement("form")};var q=s.queue,d=q.dispatch;let url="https://example.invalid/submit";q.action=url',
-      'function Make(){return document.createElement("form")}const f=new Make();let url="https://example.invalid/submit";f.action=url',
       'function Make(){this.pending=null;return document.createElement("form")}const f=new Make();f.action=chooseAction()',
-      'function factory(){function Make(){this.pending=null;return document.createElement("form")}return Make}const Make=factory(),f=new Make();let url="https://example.invalid/submit";f.action=url',
       'function update(e){var n=e.memoizedProps,r=e.stateNode;switch(e.type){case "img":r.src=n.src}}update({type:"img",memoizedProps:{src:chooseImage()},stateNode:document.createElement("img")})',
       'function update(e){var n=e.memoizedProps,r=e.stateNode;switch(e.type){case "img":r.src=n.src}}const props={type:"img",memoizedProps:{src:"https://example.invalid/a.png"},stateNode:document.createElement("img")};const alias=props;update(alias)',
       'function update(e){var n=e.memoizedProps,r=e.stateNode;switch(e.type){case "img":r.src=n.src}}update(source())',
       'function update(e){var n=e.memoizedProps,r=e.stateNode;switch(e.type){case "img":r.src=n.src}}function apply(x){update(x)}apply({type:"img",memoizedProps:{src:"https://example.invalid/a.png"},stateNode:document.createElement("img")})',
     ]) {
-      try {
-        expect(warnings(code)).toContain('unsupported-dynamic-url-sink')
-      } catch (error) { throw new Error('Resource proof input: ' + JSON.stringify(code), { cause: error }) }
+      const html = `<script type="module">${code}</script>`
+      const result = extractHtmlResources({ html })
+      expect(result.html).toBe(html)
+      expect(result.resources).toEqual([])
+      const issues = validateHtmlImport(result)
+      expect(issues.filter(item => item.level === 'error'), code).toEqual([])
+      expect(issues, code).toContainEqual(expect.objectContaining({ level: 'warning', code: 'unsupported-dynamic-url-sink' }))
     }
   })
 })

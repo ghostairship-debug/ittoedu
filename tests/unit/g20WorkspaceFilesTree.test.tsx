@@ -1,4 +1,3 @@
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -10,7 +9,8 @@ import { LessonDirectoryTree } from '../../src/renderer/lessonWorkspace/view/Les
 import { LessonWorkspaceShell, type LessonWorkspaceShellHandle } from '../../src/renderer/lessonWorkspace/LessonWorkspaceShell'
 import { createMarkdownTestHost } from '../helpers/markdownDocumentHost'
 import { dispatchRevealInExplorer } from '../../src/renderer/workbench/revealInExplorer'
-import { createCourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
+import { readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { createLessonDocumentFiles } from '../../src/main/lessonDocumentFiles'
 import type { WorkspaceFilesAPI, WorkspaceFilesRequest, WorkspaceListItem } from '../../src/shared/workbench/workspaceFiles'
 
@@ -172,7 +172,7 @@ it('renames a dirty open tab without replacing its editor, preserves History, an
   const service = new WorkspaceFilesDesktopService(host.files); services.push(service); await service.authorizeRoot(directory)
   const files = { ...createLessonDocumentFiles({ recoveryDirectory: path.join(directory, 'ai'), validateTarget: async () => {}, documents }), documents }
   const handle = createRef<LessonWorkspaceShellHandle>()
-  render(<LessonWorkspaceShell ref={handle} workspaceFiles={service.operate} documentPort={files} lessonOperation={async request => request.operation === 'choose-workspace' ? { directory } : { lessons: [], projects: [], conversations: [] }} projectPath={null} onOpenProject={async () => true} onNewProject={async () => true}>课件</LessonWorkspaceShell>)
+  render(<LessonWorkspaceShell ref={handle} workspaceFiles={service.operate} documentPort={files} lessonOperation={async request => request.operation === 'choose-workspace' ? { directory } : { lessons: [], projects: [], conversations: [] }} />)
   fireEvent.click(screen.getByRole('button', { name: '选择其他工作空间文件夹…' }))
   fireEvent.dblClick(await screen.findByRole('button', { name: 'note.md' }))
   fireEvent.click(screen.getByRole('button', { name: 'note.md' }))
@@ -230,7 +230,7 @@ it('keeps keyboard commands scoped to the tree and performs multi-file clipboard
   fireEvent.keyDown(screen.getByLabelText('文件名称'), { key: 'Escape' }); expect(await fs.readFile(path.join(directory, 'external.txt'), 'utf8')).toBe('external')
   fireEvent.click(screen.getByRole('button', { name: 'child' })); fireEvent.click(screen.getByRole('menuitem', { name: '新建 果铃工程' }))
   fireEvent.change(screen.getByLabelText('文件名称'), { target: { value: 'new-course' } }); fireEvent.click(screen.getByRole('button', { name: '确认' }))
-  await waitFor(async () => { const model = await createCourseV10Driver().load(await fs.readFile(path.join(directory, 'child', 'new-course.glx'))); expect(model.kind).toBe('course-v10') })
+  await waitFor(async () => { const model = await readGlxModel(path.join(directory, 'child', 'new-course.glx')); expect(model.resources.glx).toBeDefined() })
   await waitFor(() => expect(screen.getByRole('menuitem', { name: '新建 MD 文档' })).not.toHaveAttribute('aria-disabled', 'true'))
   const dropped = Object.assign(new File(['payload'], 'photo.png'), { arrayBuffer: async () => new TextEncoder().encode('payload').buffer })
   let reads = 0
@@ -423,7 +423,6 @@ it('M19 creates a course with the Slide canvas size chosen in the creation dialo
   fireEvent.click(screen.getByRole('button', { name: '确认' }))
   await waitFor(() => expect(requests).toContainEqual(expect.objectContaining({ type: 'create-course', name: 'tall.glx', canvas: { width: 720, height: 1280 } })))
   await waitFor(() => fs.access(path.join(directory, 'tall.glx')))
-  const archive = await createCourseV10Driver().load(new Uint8Array(await fs.readFile(path.join(directory, 'tall.glx'))))
-  if (archive.kind !== 'course-v10') throw new Error('course fixture')
-  expect(componentSurfaces(archive.project).find(surface => surface.kind === 'slide')).toMatchObject({ designSize: { width: 720, height: 1280 } })
+  const archive = await readGlxModel(path.join(directory, 'tall.glx'))
+  expect(modelToProjectData(archive).deck.pages[0]).toMatchObject({ width: 720, height: 1280 })
 })

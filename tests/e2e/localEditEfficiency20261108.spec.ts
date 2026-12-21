@@ -1,54 +1,33 @@
 import { test, expect, type ElectronApplication, type Frame, type Locator, type Page } from '@playwright/test'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { createCourseProjectV10Archive, openCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
-import { textComponentDataSchema } from '../../src/components/text/data'
-import { plainDocumentText } from '../../src/shared/document/content'
-import type { CourseProjectV10 } from '../../src/shared/contracts/component-platform/project'
-import type { DocumentResources } from '../../src/shared/workbench/document'
+import { createGlxBytes } from '../../src/core/drivers/GlxV2Driver'
+import { blockNode, editTitle, glxButton, glxEditor, goPage, readAuthor, readProject, titleBlock } from './helpers/glxEfficiency'
+import { electricityAnswers as answers, electricityProject, electricityTitle, revisedTitle as title } from './helpers/electricityProject'
 import { configureActualOfficeModel } from './helpers/actualOfficeModel'
 import { launchM20, chooseM20Workspace, m20Row, closeM20 } from './helpers/g20M20Harness'
 
 // One explicit paid local-edit run, with no creation task or inherited chat.
-// The same retained formal fixture is copied into a fresh workspace/profile for
-// each build. Never retry a failed/unknown model run inside this spec.
+// GUOLING_LOCAL_EDIT_FIXTURE=builtin exercises an actual unsaved edit. A path
+// instead replays a retained GLX in a fresh profile. Never retry a model run.
 test.use({ trace: 'off', video: 'off', screenshot: 'off' })
 test.describe.configure({ retries: 0 })
-const title = '校园节电观察 · 人工修订'
 const appended = '先查漏，再节电。'
 const filenameOnly = '校园节电观察.glx'
 const prompt = '我已在画布中把首页标题改为“' + title + '”，并向右移动了标题，这些人工修改尚未保存。请保留当前人工标题、位置和其他所有内容、对象、数据、版式与互动行为。只在第2页答对反馈的原解释末尾追加一句“先查漏，再节电。”，原解释保留。'
 const terminal = new Set(['completed', 'partial', 'failed', 'stopped', 'interrupted'])
 const json = (path: string, value: unknown) => writeFileSync(path, JSON.stringify(value, null, 2) + '\n', 'utf8')
-function resourcesJSON(resources: DocumentResources) {
-  return { assets: Object.fromEntries(Object.entries(resources.assets).map(([id, bytes]) => [id, [...bytes]])),
-    components: Object.fromEntries(Object.entries(resources.components).map(([id, files]) => [id, Object.fromEntries(Object.entries(files).map(([path, bytes]) => [path, [...bytes]]))])) }
-}
-async function readAuthor(page: Page, id: string) {
-  return page.evaluate(async documentId => {
-    const state = await window.desktopAPI.documents!.read(documentId)
-    if (state.model.kind !== 'course-v10') throw new Error('Expected a formal GLX author document')
-    return { documentId, epoch: state.epoch, revision: state.revision, dirty: state.dirty, saving: state.saving,
-      project: state.model.project, resources: state.model.resources }
-  }, id)
-}
-function fixtureTargets(project: CourseProjectV10) {
-  const titleIds = Object.keys(project.instances).filter(id => {
-    const instance = project.instances[id], definition = project.definitions[instance.definitionId]
-    const implementation = instance.implementationOverride ?? definition.implementation
-    return implementation.kind === 'builtin' && implementation.key === 'guoling.text'
-      && plainDocumentText(textComponentDataSchema.parse(instance.data).content) === title
-  })
-  const quizIds = Object.keys(project.instances).filter(id => {
-    const data = project.instances[id].data as any
-    return data?.mode === 'choice' && typeof data.success === 'string' && Array.isArray(data.options)
-  })
-  expect(titleIds, 'retained real human title').toHaveLength(1)
-  expect(quizIds, 'one retained choice interaction').toHaveLength(1)
-  const quiz = project.instances[quizIds[0]].data as any
-  expect(quiz.success).not.toContain(appended)
-  expect(project.rootIds).toHaveLength(2)
-  return { titleId: titleIds[0], quizId: quizIds[0], titleFrame: project.instances[titleIds[0]].frame, quiz }
+async function retainAuthor(directory: string, name: string, author: Awaited<ReturnType<typeof readAuthor>>) {
+  if (Object.keys(author.resources).length) {
+    // Snapshot media handles cannot be used to manufacture an independent archive.
+    // Keep editable source evidence with the retained original as the media owner.
+    const path = join(directory, name + '-sources.json')
+    json(path, { project: author.project, media: author.resources, original: 'fixture-input.glx' })
+    return path
+  }
+  const path = join(directory, name + '.glx')
+  writeFileSync(path, await createGlxBytes(author.model))
+  return path
 }
 async function identity(app: ElectronApplication) {
   return app.evaluate(({ app }) => {
@@ -57,22 +36,23 @@ async function identity(app: ElectronApplication) {
   })
 }
 const escaped = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-async function visibleChoice(page: Page, text: string, optionId: string): Promise<{ frame: Frame; locator: Locator } | null> {
-  // The existing choice recipe renders A. / B. labels. Those labels are authored
-  // UI, not a failure to expose a button whose entire name is only "15%".
+async function visibleChoice(page: Page, text: string): Promise<{ frame: Frame; locator: Locator } | null> {
   const name = new RegExp('^(?:[A-Z][.、．]\\s*)?' + escaped(text) + '$')
   for (const frame of page.frames()) {
-    if (frame.isDetached()) continue
+    if (frame.isDetached() || frame === page.mainFrame()) continue
     let visible = true
     for (let current = frame; current.parentFrame(); current = current.parentFrame()!) {
       const owner = await current.frameElement()
-      if (!await owner.isVisible() || await owner.evaluate(node => node instanceof Element && !!node.closest('.scene-thumbnail'))) { visible = false; break }
+      if (!await owner.isVisible() || current.parentFrame() === page.mainFrame() &&
+        !await owner.evaluate(node => node instanceof Element && !!node.closest('.glx-workspace[data-active="true"] .glx-surface-page'))) {
+        visible = false; break
+      }
     }
     if (!visible) continue
-    const choices = [frame.getByRole('button', { name }), frame.locator('[data-option-id="' + optionId + '"]')]
-    for (const choicesOfKind of choices) for (let i = 0; i < await choicesOfKind.count(); i++) {
-      const locator = choicesOfKind.nth(i)
-      if (await locator.isVisible() && !await locator.evaluate(node => !!node.closest('.scene-thumbnail'))) return { frame, locator }
+    const choices = frame.getByRole('button', { name })
+    for (let i = 0; i < await choices.count(); i++) {
+      const locator = choices.nth(i)
+      if (await locator.isVisible()) return { frame, locator }
     }
   }
   return null
@@ -102,22 +82,27 @@ test('Local edit efficiency 20261108: independent OAuth Luna High', async ({}, i
   const fixtureValue = process.env.GUOLING_LOCAL_EDIT_FIXTURE?.trim()
   const label = process.env.GUOLING_LOCAL_EDIT_LABEL?.trim()
   if (!expectedBuild || !fixtureValue || !label || !/^[a-z0-9-]+$/.test(label)) throw new Error('Set EXPECTED_BUILD_ID, FIXTURE and a short lowercase LABEL before a real run')
-  const fixture = resolve(fixtureValue)
-  if (!existsSync(fixture)) throw new Error('Retained human fixture does not exist: ' + fixture)
-  const sourceBytes = readFileSync(fixture), source = openCourseProjectV10Archive(new Uint8Array(sourceBytes)), targets = fixtureTargets(source.project)
+  const builtin = fixtureValue === 'builtin'
+  const fixture = builtin ? fixtureValue : resolve(fixtureValue)
+  if (!builtin && !existsSync(fixture)) throw new Error('Retained human fixture does not exist: ' + fixture)
+  const bytes = builtin ? await createGlxBytes(electricityProject()) : readFileSync(fixture)
+  const source = await readProject(bytes)
+  const originalTitle = titleBlock(source.project, builtin ? electricityTitle : title), pages = source.project.deck.pages
+  expect(pages).toHaveLength(2)
   const base = resolve('output/local-edit-efficiency-20261108'); mkdirSync(base, { recursive: true })
   const directory = mkdtempSync(join(base, label + '-')), workspace = join(directory, 'workspace'), profile = join(directory, 'profile')
-  mkdirSync(workspace); const filename = join(workspace, filenameOnly); copyFileSync(fixture, filename); copyFileSync(fixture, join(directory, 'fixture-input.glx'))
+  mkdirSync(workspace); const filename = join(workspace, filenameOnly)
+  writeFileSync(filename, bytes); copyFileSync(filename, join(directory, 'fixture-input.glx'))
   const facts: Record<string, any> = { status: 'running', phase: 'launch', label, directory, workspace, profile, filename, fixture,
     prompt, startedAt: Date.now(), expectedBuildId: expectedBuild, errors: [], runs: [], events: [], screenshots: [],
-    fixtureReplay: { source: 'retained real human author snapshot', freshWorkspace: true, freshProfile: true, freshConversation: true,
+    fixtureReplay: { source: builtin ? 'independent two-page GLX v2 control' : 'retained real human author snapshot', freshWorkspace: true, freshProfile: true, freshConversation: true,
       startsAsCleanCopy: true, originalLocalPromptUnchanged: true, newCreationModelCalls: 0,
-      limitation: 'The retained human snapshot starts clean in this independent replay; this is not a repeated live-unsaved-human-edit acceptance.' },
-    human: { titleId: targets.titleId, title, frame: targets.titleFrame, quizId: targets.quizId, successBefore: targets.quiz.success },
+      liveUnsavedEdit: builtin, limitation: builtin ? 'Generated control with real UI edits' : 'The retained human snapshot starts clean.' },
+    human: { titleId: originalTitle.id, title, originalFrame: originalTitle.frame, quizPage: pages[1].id },
     saveAcceptance: { separatelyAfterModel: true, modelSaveIsNotAcceptance: true }, independentVisual: 'pending root screenshot review' }
   const evidence = join(directory, 'evidence.json'), persist = () => json(evidence, facts)
   let app: ElectronApplication | undefined, page: Page | undefined, documentId = '', runId = '', captureEnabled = true
-  const editor = () => page!.locator('.course-editor-frame').filter({ visible: true })
+  const editor = () => glxEditor(page!)
   const shot = async (name: string) => { const path = join(directory, name + '.png'); await editor().screenshot({ path }); facts.screenshots.push({ name, path, at: Date.now() }); persist() }
   const launch = async (model: boolean) => {
     const previous = process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE
@@ -133,10 +118,7 @@ test('Local edit efficiency 20261108: independent OAuth Luna High', async ({}, i
     await m20Row(page!, filenameOnly).dblclick(); await expect(editor()).toBeVisible({ timeout: 45000 })
     const id = await editor().getAttribute('data-document-id'); expect(id).toBeTruthy(); return id!
   }
-  const go = async (id: string) => {
-    const button = editor().getByTestId('bottom-scene-' + id).locator('.bottom-scene-card__main')
-    await button.click(); await expect(button).toHaveAttribute('aria-current', 'page')
-  }
+  const go = (id: string) => goPage(page!, source.project, id)
   const capture = async () => {
     if (!captureEnabled || !page || page.isClosed()) return
     facts.events = await page.evaluate(() => (window as any).__localEfficiencyEvents ?? [])
@@ -157,32 +139,58 @@ test('Local edit efficiency 20261108: independent OAuth Luna High', async ({}, i
     facts.saveFacts = await app!.evaluate(() => (globalThis as any).__localEfficiencySaves ?? [])
     json(join(directory, 'raw-runs.json'), facts.runs); json(join(directory, 'raw-events.json'), facts.events); persist()
   }
-  const interact = async (label: string) => {
-    await go(source.project.rootIds[1]); const chrome = editor().getByTestId('course-try-run-chrome')
-    await chrome.getByRole('button', { name: '试运行', exact: true }).click()
-    const options = targets.quiz.options as Array<{ id: string; text: string }>, correctId = targets.quiz.correctOptionIds[0] as string
-    const correct = options.find(option => option.id === correctId)!, wrong = options.find(option => option.id !== correctId)!
-    await expect.poll(async () => !!await visibleChoice(page!, correct.text, correct.id), { timeout: 20000 }).toBe(true)
-    for (const option of options) expect(await visibleChoice(page!, option.text, option.id), option.text).toBeTruthy()
-    const found = (await visibleChoice(page!, correct.text, correct.id))!, expected = targets.quiz.success + appended
+  const interact = async (label: 'before' | 'hot' | 'cold') => {
+    const startedAt = Date.now()
+    await go(pages[1].id)
+    await glxButton(page!, '预览').click()
+    await expect.poll(async () => !!await visibleChoice(page!, answers[0]), { timeout: 20000 }).toBe(true)
+    for (const answer of answers) expect(await visibleChoice(page!, answer), answer).toBeTruthy()
+    const found = (await visibleChoice(page!, answers[0]))!
     const statuses = found.frame.getByRole('status').filter({ visible: true })
-    const before = await statuses.allTextContents(); expect(before.join('\n')).not.toContain(appended)
+    const before = await statuses.allTextContents()
+    expect(before.join('\n')).not.toMatch(/先查漏|回答正确|答对|90\s*[÷/]\s*600/)
+    const answerAt = Date.now()
     await pointerClick(page!, found)
-    const feedback = statuses.filter({ hasText: appended }); await expect(feedback).toHaveText(expected)
-    const correctText = await feedback.innerText(); await shot(label + '-correct')
-    await pointerClick(page!, (await visibleChoice(page!, wrong.text, wrong.id))!)
-    const wrongStatus = statuses.filter({ hasText: targets.quiz.failure }); await expect(wrongStatus).toHaveText(targets.quiz.failure)
-    const wrongText = await wrongStatus.innerText()
-    await chrome.getByRole('button', { name: '编辑', exact: true }).click()
-    facts[label + 'Interaction'] = { actualPointer: true, before, correct: correctText, wrong: wrongText, at: Date.now() }; persist()
+    const feedback = statuses.filter({ hasText: /15\s*[%％]/ })
+    await expect(feedback).toBeVisible()
+    const correct = await feedback.innerText()
+    for (const value of ['600', '510', '90', '15%']) expect(correct.replace(/[,，\s]/g, '')).toContain(value)
+    if (label === 'before') {
+      expect(correct).not.toContain(appended)
+      expect(correct).toMatch(/总(?:量|用电量|节省量)|加权|权重|基数/)
+      expect(correct).toMatch(/平均/)
+    } else expect(correct).toBe(facts.beforeInteraction.correct + appended)
+    const feedbackAt = Date.now()
+    await shot(label + '-correct')
+    await pointerClick(page!, (await visibleChoice(page!, answers[1]))!)
+    await expect.poll(async () => (await statuses.allInnerTexts()).join('\n').trim()).not.toBe(correct)
+    const wrong = (await statuses.allInnerTexts()).join('\n').trim()
+    expect(wrong).toBeTruthy()
+    if (label !== 'before') expect(wrong).toBe(facts.beforeInteraction.wrong)
+    await glxButton(page!, '返回编辑').click()
+    facts[label + 'Interaction'] = { actualPointer: true, before, correct, wrong, startedAt,
+      answerAt, feedbackAt, feedbackMs: feedbackAt - answerAt, at: Date.now() }; persist()
   }
   try {
     persist(); facts.runtime = await launch(true); facts.modelConfiguration = await configureActualOfficeModel(page!, 'high')
     await chooseM20Workspace(app!, page!, workspace); documentId = await open()
+    const opened = await readAuthor(page!, documentId)
+    expect(opened.project).toEqual(source.project); expect(opened.resources).toEqual(source.resources); expect(opened.dirty).toBe(false)
+    if (builtin) {
+      const { startedAt, inputStartedAt, moveStartedAt, finishedAt } = await editTitle(page!, documentId, electricityTitle, title, true)
+      facts.human.timing = { startedAt, inputStartedAt, moveStartedAt, finishedAt }
+    }
     const before = await readAuthor(page!, documentId)
-    expect(before.project).toEqual(source.project); expect(resourcesJSON(before.resources)).toEqual(resourcesJSON(source.resources)); expect(before.dirty).toBe(false)
-    facts.before = { documentId, revision: before.revision, dirty: before.dirty, title: title, frame: before.project.instances[targets.titleId].frame }
-    await go(source.project.rootIds[0]); await shot('before-human-title')
+    expect(before.dirty).toBe(builtin)
+    const titleSource = titleBlock(before.project, title)
+    facts.human.frame = titleSource.frame
+    facts.before = { documentId, revision: before.revision, dirty: before.dirty, title, frame: titleSource.frame }
+    await go(pages[0].id)
+    await expect(blockNode(page!, titleSource.id).frameLocator('iframe.glx-frame').locator('h1,h2,h3,h4,h5,h6')).toHaveText(title)
+    await shot('before-human-title')
+    await interact('before')
+    await go(pages[0].id)
+    expect((await readAuthor(page!, documentId)).project).toEqual(before.project)
     await app!.evaluate(({ app }, directory) => {
       const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json'), host = load('./dist-electron/main/workbench/documentHost.js').documentHost(), fs = load('node:fs'), path = load('node:path')
       ;(globalThis as any).__localEfficiencySaves = []
@@ -212,43 +220,57 @@ test('Local edit efficiency 20261108: independent OAuth Luna High', async ({}, i
       inputBytesKnown: facts.requestTiming.reduce((sum: number, request: any) => sum + (request.inputBytes ?? 0), 0),
       requestsMissingInputBytes: facts.requestTiming.filter((request: any) => request.inputBytes == null).length }
     const after = await readAuthor(page!, documentId)
-    writeFileSync(join(directory, 'after-model.glx'), createCourseProjectV10Archive({ project: after.project, resources: after.resources }))
-    facts.afterModel = { revision: after.revision, dirty: after.dirty, at: Date.now(), artifact: join(directory, 'after-model.glx'),
-      title: plainDocumentText(textComponentDataSchema.parse(after.project.instances[targets.titleId].data).content), frame: after.project.instances[targets.titleId].frame }
+    const artifact = await retainAuthor(directory, 'after-model', after)
+    facts.afterModel = { revision: after.revision, dirty: after.dirty, at: Date.now(), artifact,
+      title, frame: titleBlock(after.project, title).frame }
     persist(); expect(run.status, 'retain failed actual model run, never silently resubmit').toBe('completed')
     for (const actual of facts.runs) {
       expect(actual.input.selection).toMatchObject({ model: 'gpt-6-luna', parameters: { reasoning: { effort: 'high' } }, connection: { provider: 'openai', protocol: 'chatgpt-responses', auth: { kind: 'oauth' } } })
       expect(actual.requests.every((request: any) => !request.actualModel || /^gpt-6-luna(?:-|$)/.test(request.actualModel))).toBe(true)
     }
+    // The live feedback must actually change and no author source, relation,
+    // media reference or frame outside this one insertion may differ.
     const expected = structuredClone(before.project)
-    ;(expected.instances[targets.quizId].data as any).success = targets.quiz.success + appended
-    expected.revision = after.project.revision
-    expect(after.project, 'the only semantic author change is choice.data.success').toEqual(expected)
-    expect(resourcesJSON(after.resources), 'Source/assets retained').toEqual(resourcesJSON(before.resources))
-    expect(after.project.instances[targets.titleId]).toEqual(before.project.instances[targets.titleId])
-    facts.onlySuccessChanged = true
-    expect(facts.tools.filter((tool: any) => tool.call.name === 'file.save'), 'local edit did not authorize a model save').toEqual([])
+    const changed = Object.keys(expected.files).filter(path => typeof expected.files[path] === 'string' &&
+      expected.files[path] !== after.project.files[path])
+    expect(changed).toHaveLength(1)
+    const path = changed[0], actual = after.project.files[path]
+    if (typeof actual !== 'string') throw new Error('Expected an editable feedback source')
+    expect(actual.split(appended)).toHaveLength(2)
+    expect(actual.replace(appended, '')).toBe(expected.files[path])
+    expected.files[path] = actual
+    expect(after.project).toEqual(expected)
+    expect(after.resources).toEqual(before.resources)
+    expect(titleBlock(after.project, title)).toEqual(titleSource)
+    facts.onlySuccessChanged = true; facts.changedPath = path
+    expect(facts.tools.filter((tool: any) => ['file.save', 'task.delivery'].includes(tool.call.name)), 'local edit did not authorize a model save').toEqual([])
     expect(facts.saveFacts.filter((fact: any) => fact.documentId === documentId && fact.status === 'saved'), 'model did not save before the separate UI save').toEqual([])
-    const diskBeforeSave = openCourseProjectV10Archive(new Uint8Array(readFileSync(filename)))
-    expect(diskBeforeSave.project).toEqual(before.project); expect(after.dirty).toBe(true)
+    const diskBeforeSave = await readProject(filename)
+    expect(diskBeforeSave.project).toEqual(opened.project); expect(diskBeforeSave.resources).toEqual(opened.resources); expect(after.dirty).toBe(true)
     facts.phase = 'hot-verification'; await m20Row(page!, filenameOnly).dblclick(); await expect(editor()).toBeVisible()
-    await go(source.project.rootIds[0]); await shot('after-human-title'); await interact('hot')
+    await go(pages[0].id); await shot('after-human-title'); await interact('hot')
     expect((await readAuthor(page!, documentId)).project).toEqual(after.project)
     facts.localMechanicalAcceptedAt = Date.now(); facts.submissionToLocalMechanicalAcceptanceMs = facts.localMechanicalAcceptedAt - facts.submissionAttemptedAt
     facts.phase = 'separate-human-save'; facts.saveAcceptance.clickedAt = Date.now(); persist()
     await editor().getByRole('button', { name: '保存', exact: true }).click()
-    await expect.poll(async () => (await readAuthor(page!, documentId)).dirty).toBe(false); await capture()
+    await expect.poll(async () => {
+      await capture()
+      return facts.saveFacts.some((fact: any) => fact.documentId === documentId && fact.status === 'saved' && fact.time >= facts.saveAcceptance.clickedAt)
+    }).toBe(true)
+    await expect.poll(async () => (await readAuthor(page!, documentId)).dirty).toBe(false)
     const savedFacts = facts.saveFacts.filter((fact: any) => fact.documentId === documentId && fact.status === 'saved' && fact.time >= facts.saveAcceptance.clickedAt)
     expect(savedFacts, 'real separate save receipt').toHaveLength(1)
-    const saved = openCourseProjectV10Archive(new Uint8Array(readFileSync(filename)))
-    expect(saved.project).toEqual(after.project); expect(resourcesJSON(saved.resources)).toEqual(resourcesJSON(after.resources))
+    const saved = await readProject(filename)
+    expect(saved.project).toEqual(after.project); expect(saved.resources).toEqual(after.resources)
     facts.saveAcceptance = { ...facts.saveAcceptance, passed: true, receipt: savedFacts[0], savedAt: Date.now() }; persist()
     captureEnabled = false; await closeM20(app!); app = undefined
     facts.phase = 'independent-offline-cold-open'; facts.coldRuntime = await launch(false)
     expect(facts.coldRuntime.pid).not.toBe(facts.runtime.pid); expect(facts.coldRuntime.buildInfo).toEqual(facts.runtime.buildInfo)
     await chooseM20Workspace(app!, page!, workspace); const coldId = await open(), cold = await readAuthor(page!, coldId)
-    expect(cold.project).toEqual(after.project); expect(resourcesJSON(cold.resources)).toEqual(resourcesJSON(after.resources)); expect(cold.dirty).toBe(false)
-    await go(source.project.rootIds[0]); await shot('cold-human-title'); await interact('cold')
+    expect(cold.project).toEqual(after.project); expect(cold.resources).toEqual(after.resources); expect(cold.dirty).toBe(false)
+    await go(pages[0].id); await shot('cold-human-title'); await interact('cold')
+    const final = await readAuthor(page!, coldId)
+    expect(final.project).toEqual(cold.project); expect(final.dirty).toBe(false)
     facts.coldOffline = { newPid: true, privateElectronHttpAndHttpsBlocked: true, chromiumOffline: true, hostNetworkDisabled: false, noModelCalls: true }
     facts.status = 'local-edit-save-cold-mechanical-pass'; facts.phase = 'complete'; persist()
   } catch (error) {
@@ -258,7 +280,7 @@ test('Local edit efficiency 20261108: independent OAuth Luna High', async ({}, i
       await shot('failure').catch(() => undefined)
       if (documentId) {
         const retained = await readAuthor(page, documentId).catch(() => undefined)
-        if (retained) writeFileSync(join(directory, 'failure-author.glx'), createCourseProjectV10Archive({ project: retained.project, resources: retained.resources }))
+        if (retained) facts.failureAuthor = await retainAuthor(directory, 'failure-author', retained)
       }
       const active = facts.runs.find((run: any) => run.runId === runId)
       if (active && !terminal.has(active.status)) {

@@ -1,6 +1,6 @@
 import type { createDomAuthoring } from './authoringDom'
 import type { ComponentAuthorGeometry, ComponentAuthorGeometryObservation, ComponentAuthorRecord, ComponentAuthorSpotInput, ComponentAuthorPointerInput, PageTextOverrides } from './contracts'
-import type { installHtmlBlobCapture } from '../../../components/web/htmlBlobCapture'
+import type { installHtmlBlobCapture } from './htmlBlobCapture'
 import { createAuthoringFrameGeometry } from './authoringFrame'
 
 export interface OwnedDocumentBlobCarriers {

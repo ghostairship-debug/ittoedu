@@ -2,11 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { createPortal } from 'react-dom'
 import { ArrowUpRight, History, Link2, RotateCw, X } from 'lucide-react'
 import type { LessonDirectoryEntry } from '../../../shared/lessonDesktopContract'
-import type { EmbeddedWorkbookOrigin } from '../../../shared/contracts/component-platform/project'
+import type { EmbeddedWorkbookOrigin } from '../../../shared/workbench/workbookStructureSchema'
 import type { RegisteredWorkspaceRoot, WorkspaceFilesAPI } from '../../../shared/workbench/workspaceFiles'
 import type { WorkspaceEmbeddedSource, WorkspaceLinkInspection, WorkspaceLinkTarget, WorkspaceReference } from '../../../shared/workbench/workspaceLinks'
 import { parsedMergedRanges, position, rangeContains } from '../../../shared/workbench/xlsxCoordinates'
-import { splitWorkbookAddress } from '../../../shared/workbench/workbookRuntime'
+import { splitWorkbookAddress } from '../../../shared/workbench/workbookAddress'
 import './WorkspaceLinksDialog.css'
 
 const modeLabel = { live: '实时跟随', manual: '手动刷新', pinned: '固定版本' }

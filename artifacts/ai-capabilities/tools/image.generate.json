@@ -1,6 +1,6 @@
 {
   "catalog": "service",
-  "description": "通过任务开始时冻结的 GPT OAuth 或已显式启用的 OpenAI Images API 连接生成图片。target 只绑定获授权文档，不代表应用；省略返回工作空间候选。用户明确生成并插入或替换时，传 application:{mode:insert|replace,target:已观察句柄}，软件冻结目标，生成后一次正式应用并返回独立 generation/application/save 结果；人工同目标变更或停止不覆盖，图片保留，无需再生成。候选可用 project.apply from 或 media.apply，也可将 htmlSource 用作局部 HTML 图片/CSS URL。当前请求 PNG、auto/low/medium/high 画质。",
+  "description": "通过任务开始时冻结的 GPT OAuth 或已显式启用的 OpenAI Images API 连接生成图片。target 只绑定获授权文档，不代表应用；省略返回工作空间候选。用户明确生成并插入或替换时，传 application:{mode:insert|replace,target:已观察句柄}，软件冻结目标，生成后一次正式应用并返回独立 generation/application/save 结果；人工同目标变更或停止不覆盖，图片保留，无需再生成。候选可用 file.save 保存，也可将 htmlSource 用作局部 HTML 图片或 CSS URL。当前请求 PNG、auto/low/medium/high 画质。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
@@ -83,14 +83,13 @@
     ],
     "type": "object"
   },
-  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
+  "invocation": "普通连接启动时确定核心工具。专业工具按真实授权和当前任务发现，离线索引只提供查询。",
   "manual": {
     "group": "edit",
     "label": "image.generate",
     "targetKinds": [
       "document",
-      "course-surface",
-      "course-instance"
+      "course-surface"
     ]
   },
   "name": "image.generate",

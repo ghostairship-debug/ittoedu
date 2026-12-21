@@ -8,16 +8,13 @@ import { DocumentHostService } from '../../src/main/workbench/DocumentHostServic
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { HostToolCoordinator, type HostToolServices } from '../../src/core/tools/HostToolServices'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform'
-import { TEXT_DEFINITION } from '../../src/components/text/adapters'
-import { createTextComponentData } from '../../src/components/text/data'
-import { testContainerInstance } from '../helpers/glxWorkFixture'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { delegationArtifactSource } from '../../src/core/tools/HostArtifactTools'
 import { resolveTaskSourceBindings } from '../../src/shared/workbench/taskSourceBindings'
 import type { PreparedTaskSource } from '../../src/shared/workbench/toolPorts'
 import { delegationArtifactClosure } from '../../src/main/workbench/delegation/delegationArtifactClosure'
-import { readComponentSourceClosure, type ComponentSourceAnalysisCache } from '../../src/main/workbench/projectFiles/componentSourceClosure'
+import { readSourceClosure, type SourceAnalysisCache } from '../../src/main/workbench/projectFiles/sourceClosure'
 import { captureCreationCandidate, currentCreationScopes, recoverCreationCandidate, validateCreationDelivery } from '../../src/main/workbench/execution/creationWorkflow'
 import type { CreationCandidate } from '../../src/shared/workbench/creationWorkflow'
 
@@ -48,28 +45,24 @@ async function snapshot(service: DelegationJobService, jobId: string, input: rea
   return service.wait('parent', jobId, 10000)
 }
 
-it('consumes actual builtin and authored owner bindings from Gateway capture through the original snapshot seal', async () => {
-  const root = await directory(), host = new DocumentHostService(path.join(root, 'documents'))
-  const project = createBlankCourseProjectV10('binding capture')
-  project.definitions[TEXT_DEFINITION.id] = TEXT_DEFINITION
-  project.definitions.custom = { ...TEXT_DEFINITION, id: 'custom', implementation: { kind: 'source', language: 'javascript',
-    source: "import helper from './implementation'; export default helper;", moduleBindings: { './implementation': 'helper', './dormant': 'missing-unused' } } }
-  project.definitions.helper = { ...TEXT_DEFINITION, id: 'helper', implementation: { kind: 'source', language: 'javascript',
-    source: 'export default { mount() { return { dispose() {} }; } };' } }
-  for (const [id, definitionId] of [['native-text', TEXT_DEFINITION.id], ['custom-text', 'custom']])
-    project.instances[id!] = { id: id!, definitionId: definitionId!, data: JSON.parse(JSON.stringify(createTextComponentData(id!))),
-      frame: { width: 100, height: 40, transform: [1, 0, 0, 1, 0, 0] } }
-  testContainerInstance(project, 0).childIds = ['native-text', 'custom-text']
-  const opened = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'capture.glx')
-  cleanups.push(async () => { await host.tools.stop('parent'); await host.settleSaveObservations()
-    await host.operate({ type: 'close', documentId: opened.documentId, discardDirty: true }) })
+async function capturePage(root: string) {
+  const host = new DocumentHostService(path.join(root, 'documents'))
+  const html = '<h1>原始手稿</h1><script type="module">document.body.dataset.loaded = "yes"</script>'
+  const opened = await host.createGlx(createGlxModel({ title: '原始手稿', files: { 'index.html': bytes(html) } }))
+  cleanups.push(async () => { await host.tools.stop('parent'); await closeTestDocuments(host) })
   await host.tools.beginRun({ runId: 'parent', actor: 'agent', documents: [{ documentId: opened.documentId, writable: [{ kind: 'document' }] }] })
-  await host.tools.execute('parent', 'list', { name: 'project.list', input: {} })
-  const page = componentProjectFiles(project, { assets: {}, components: {} }).find(file => file.kind === 'structure' && file.path.startsWith('pages/'))!
-  const captured = await host.tools.prepareTaskTargetInputs('parent', { path: page.path })
+  const target = { project: opened.documentId, path: 'index.html' }
+  const capture = await host.tools.prepareTaskTargetInputs('parent', target, undefined, sources(), true)
+  expect(capture.context.target.container).toEqual({ kind: 'page', pageId: 'start' })
+  expect(new TextDecoder().decode(capture.sources[0].bytes)).toBe(html)
+  return capture
+}
+
+it('keeps a Gateway GLX page and authorized source bindings together through the snapshot seal', async () => {
+  const root = await directory(), page = await capturePage(root)
+  const captured = { sources: [...page.sources, ...sources()] }
   const bound = captured.sources.filter(source => source.moduleBindings)
-  expect(bound.length).toBeGreaterThan(2)
-  expect(bound.some(source => source.modelRole === 'author-content')).toBe(true)
+  expect(bound.map(item => item.name)).toEqual(['entry.js'])
   for (const source of bound) for (const reference of Object.values(source.moduleBindings!))
     expect(captured.sources.filter(target => target.source === reference.source && target.version === reference.version)).toHaveLength(1)
   const { service, locations } = await jobs(root), sealed = await snapshot(service, 'actual-owner', captured.sources)
@@ -121,7 +114,7 @@ it('carries sealed aliases through the real Host source group and a second Job a
   expect(entry.moduleBindings).toEqual({ './implementation': { source: delegationArtifactSource('delegate-original', 'definitions/a.js'), version: hash(original[1]!.bytes) } })
   expect(ready.artifacts.find(file => file.name === entry.name)?.moduleBindings).toEqual({ './implementation': {
     name: 'jobs/delegate-original/definitions/a.js', digest: hash(original[1]!.bytes) } })
-  expect((await cold.logs('parent', jobId)).entries.filter(entry => entry.message.includes('无法读取组件源码'))).toEqual([])
+  expect((await cold.logs('parent', jobId)).entries.filter(entry => entry.message.includes('无法读取源码'))).toEqual([])
 })
 
 it.each(['missing', 'wrong-version', 'conflicting-bytes', 'conflicting-bindings', 'conflicting-mime', 'conflicting-loader'] as const)('fails an unresolvable captured binding before executing (%s)', async mode => {
@@ -191,32 +184,37 @@ it('rejects changed alias targets and duplicate binding owners, while old relati
 })
 
 it('reuses only exact text and loader analysis while resolving identical entries against each distinct base', async () => {
-  const root = await directory(), text = "import value from './dep.js'; export default value;", cache: ComponentSourceAnalysisCache = new Map()
+  const root = await directory(), text = "import value from './dep.js'; export default value;", cache: SourceAnalysisCache = new Map()
   for (const name of ['left', 'right']) {
     await fs.mkdir(path.join(root, name)); await fs.writeFile(path.join(root, name, 'entry.js'), text)
     await fs.writeFile(path.join(root, name, 'dep.js'), `export default '${name}';`)
-    const closure = await readComponentSourceClosure({ rootDir: root, filename: path.join(root, name, 'entry.js'), text, bytes: bytes(text), analysisCache: cache })
+    const closure = await readSourceClosure({ rootDir: root, filename: path.join(root, name, 'entry.js'), text, bytes: bytes(text), analysisCache: cache })
     expect(new TextDecoder().decode(closure.files.get(`${name}/dep.js`))).toBe(`export default '${name}';`)
     expect(closure.files.has(`${name === 'left' ? 'right' : 'left'}/dep.js`)).toBe(false)
   }
   expect(cache.get('js')?.size).toBe(3)
   await fs.writeFile(path.join(root, 'left/entry.ts'), text)
-  await readComponentSourceClosure({ rootDir: root, filename: path.join(root, 'left/entry.ts'), text, bytes: bytes(text), analysisCache: cache })
+  await readSourceClosure({ rootDir: root, filename: path.join(root, 'left/entry.ts'), text, bytes: bytes(text), analysisCache: cache })
   expect(cache.get('ts')?.size).toBe(1)
 })
 
 it('includes interpretation in candidate scope versions and verifies original manifest bindings on cold recovery', async () => {
   const root = await directory(), { service, locations } = await jobs(root)
-  const prepared = (which: string, revision = 1) => ({ context: { documentId: 'doc', epoch: 'epoch', revision, path: 'page.json',
-    target: { kind: 'container', container: { kind: 'surface', surfaceId: 'page' } } }, sources: sources(which) })
-  const scopeInput = { project: 'project', paths: ['page.json'] }
+  const page = await capturePage(root)
+  const { documentId, epoch, target } = page.context
+  const prepared = (which: string, revision = 1) => ({
+    context: { documentId, epoch, revision, path: 'index.html', target },
+    glx: { ...page.glx!, snapshot: { ...page.glx!.snapshot, revision } },
+    sources: [...page.sources, ...sources(which)],
+  })
+  const scopeInput = { project: documentId, paths: ['index.html'] }
   const left = await currentCreationScopes(scopeInput, async () => prepared('a'))
   const right = await currentCreationScopes(scopeInput, async () => prepared('b'))
   expect(left[0]!.version).not.toBe(right[0]!.version)
   expect((await currentCreationScopes(scopeInput, async () => prepared('a', 9)))[0]!.version).toBe(left[0]!.version)
   const result = await captureCreationCandidate({ ...scopeInput, producer: 'producer', production: { kind: 'read', data: {
-    status: 'ready', candidateComplete: true, documentDelivery: { documentId: 'doc', epoch: 'epoch', status: 'committed',
-      target: { kind: 'course-surface', surfaceId: 'page' }, commits: [{ status: 'applied' }] } } } }, {
+    status: 'ready', candidateComplete: true, documentDelivery: { documentId, epoch, status: 'committed',
+      target: { kind: 'course-surface', surfaceId: 'start' }, commits: [{ status: 'applied' }] } } } }, {
     prepareTarget: async () => prepared('a'), seal: async input => {
       const ready = await snapshot(service, 'delegate-candidate', input)
       expect(ready, ready.reason).toMatchObject({ status: 'ready' })
@@ -231,9 +229,9 @@ it('includes interpretation in candidate scope versions and verifies original ma
   // Historical format stays readable; missing historical interpretation cannot
   // authorize a current delivery merely because its source bytes look familiar.
   const legacy = await captureCreationCandidate({ ...scopeInput, producer: 'legacy-producer', production: { kind: 'read', data: {
-    status: 'ready', candidateComplete: true, documentDelivery: { documentId: 'doc', epoch: 'epoch', status: 'committed',
-      target: { kind: 'course-surface', surfaceId: 'page' }, commits: [{ status: 'applied' }] } } } }, {
-    prepareTarget: async () => ({ ...prepared('a'), sources: sources().map(({ moduleBindings: _bindings, ...source }) => source) }),
+    status: 'ready', candidateComplete: true, documentDelivery: { documentId, epoch, status: 'committed',
+      target: { kind: 'course-surface', surfaceId: 'start' }, commits: [{ status: 'applied' }] } } } }, {
+    prepareTarget: async () => ({ ...prepared('a'), sources: prepared('a').sources.map(({ moduleBindings: _bindings, ...source }) => source) }),
     seal: async input => { const ready = await snapshot(service, 'delegate-legacy', input)
       expect(ready.status).toBe('ready')
       return ready.artifacts.map(file => ({ ...file, source: delegationArtifactSource(ready.jobId, file.name) })) },
@@ -242,7 +240,7 @@ it('includes interpretation in candidate scope versions and verifies original ma
   const legacyManifest = await cold.readArtifact('parent', 'delegate-legacy', '__creation_candidate.json')
   expect(recoverCreationCandidate(legacyManifest.bytes, legacyReady.artifacts.map(file => ({ ...file,
     source: delegationArtifactSource('delegate-legacy', file.name) })))).toEqual(legacy)
-  await expect(validateCreationDelivery({ project: 'project', units: [{ name: 'legacy', attempts: [{ candidate: 'candidate' }] }] }, {
+  await expect(validateCreationDelivery({ project: documentId, units: [{ name: 'legacy', attempts: [{ candidate: 'candidate' }] }] }, {
     status: () => 'succeeded', output: () => legacy, currentScopes: input => currentCreationScopes(input, async () => prepared('a')),
   })).rejects.toMatchObject({ code: 'creation-candidate-interpretation-unverified' })
   const manifestFile = path.join(locations.directory, hash('delegate-candidate'), 'state.json')

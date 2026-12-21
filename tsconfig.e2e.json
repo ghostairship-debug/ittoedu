@@ -10,8 +10,6 @@
     "tests/helpers/**/*.ts",
     "playwright.config.ts",
     "src/shared/**/*.ts",
-    "src/player/global.d.ts",
-    "src/player/runtime-global.d.ts",
     "src/renderer/vite-env.d.ts"
   ],
   "exclude": ["release", "dist-*", "node_modules"]

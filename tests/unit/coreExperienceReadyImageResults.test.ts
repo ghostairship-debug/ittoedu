@@ -37,26 +37,26 @@ it('reads an existing ready workspace image through generic jobs in a new run wh
   const begin = (runId: string, workspaceRoot: string) => gateway.beginRun({ runId, actor: 'agent', documents: [],
     fileAccess: { permission: 'workspace', workspaceRoot } })
   await begin('new-run', root)
-  expect(await gateway.execute('new-run', 'read-old-ready', { name: 'job.status', input: { job: job.jobId } }))
+  expect(await gateway.execute('new-run', 'read-old-ready', { name: 'file.read', input: { source: 'jobs', job: job.jobId } }))
     .toMatchObject({ kind: 'read', data: { kind: 'image', status: 'ready', snapshot: { runId: 'original-run' } } })
-  expect(await gateway.execute('new-run', 'wait-old-ready', { name: 'job.wait', input: { job: job.jobId, milliseconds: 1 } }))
+  expect(await gateway.execute('new-run', 'wait-old-ready', { name: 'file.read', input: { source: 'jobs', job: job.jobId, waitMs: 1 } }))
     .toMatchObject({ kind: 'read', data: { kind: 'image', status: 'ready', snapshot: { resources: [{
       source: `${job.jobId}@${job.resources[0]!.resourceId}`, htmlSource: `cw-result:${encodeURIComponent(`${job.jobId}@${job.resources[0]!.resourceId}`)}`,
     }] } } })
-  expect(await gateway.execute('new-run', 'log-old-ready', { name: 'job.logs', input: { job: job.jobId } }))
+  expect(await gateway.execute('new-run', 'log-old-ready', { name: 'file.read', input: { source: 'jobs', job: job.jobId, after: 0 } }))
     .toMatchObject({ kind: 'read', data: { entries: [{ cursor: 1, time: 100 }], nextCursor: 1 } })
   expect(wait).toHaveBeenCalledWith('original-run', job.jobId, 1, undefined)
-  expect(await gateway.execute('new-run', 'cancel-old-ready', { name: 'job.cancel', input: { job: job.jobId } }))
+  expect(await gateway.cancelWorkflowJob('new-run', 'cancel-old-ready', job.jobId))
     .toMatchObject({ kind: 'error' })
   expect(stop).not.toHaveBeenCalled()
   await begin('other-root', 'D:/workspace/another')
-  expect(await gateway.execute('other-root', 'read-foreign-ready', { name: 'job.status', input: { job: job.jobId } }))
+  expect(await gateway.execute('other-root', 'read-foreign-ready', { name: 'file.read', input: { source: 'jobs', job: job.jobId } }))
     .toMatchObject({ kind: 'error' })
   job.status = 'running'
-  expect(await gateway.execute('new-run', 'read-unfinished', { name: 'job.status', input: { job: job.jobId } }))
+  expect(await gateway.execute('new-run', 'read-unfinished', { name: 'file.read', input: { source: 'jobs', job: job.jobId } }))
     .toMatchObject({ kind: 'error' })
   job.status = 'ready'; job.stopped = true
-  expect(await gateway.execute('new-run', 'read-stopped', { name: 'job.status', input: { job: job.jobId } }))
+  expect(await gateway.execute('new-run', 'read-stopped', { name: 'file.read', input: { source: 'jobs', job: job.jobId } }))
     .toMatchObject({ kind: 'error' })
   expect(generate).not.toHaveBeenCalled()
 })

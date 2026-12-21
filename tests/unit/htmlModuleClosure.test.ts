@@ -1,21 +1,16 @@
-import { createTestProjectFromLegacy } from '../helpers/glxWorkFixture'
 // @vitest-environment node
 import path from 'node:path'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { afterEach, expect, it } from 'vitest'
-import { z } from 'zod'
+import { createGlxModel, createGlxBytes, readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData, projectDataToGlxModel } from '../../src/core/v2/glxDocumentModel'
+import { ProjectEditSession } from '../../src/core/v2/projectEdit'
+import { executeGlxSourceTool } from '../../src/main/workbench/glx/GlxSourceTools'
 import { readHtmlClosure } from '../../src/main/workbench/htmlImport/readHtmlClosure'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform/projection'
-import { componentFileContentSource } from '../../src/core/projectFiles/componentPlatform/coordinator'
-import { HTML_PROGRAM_DEFINITION, webDataSchema } from '../../src/components/web/data'
-import { projectWebModuleGraph } from '../../src/components/web/moduleGraph'
-import { buildPublishedCourseV3 } from '../../src/core/publish/componentPlatform/buildPublishedCourseV3'
-import { InMemoryComponentCompilation } from '../../src/core/components/compilation/InMemoryComponentCompilation'
-import { createEsbuildComponentCompiler } from '../../src/main/workbench/contentApply/compilation/esbuildComponentCompiler'
-import type { DocumentModel } from '../../src/shared/workbench/document'
+import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
+import { extractHtmlResources } from '../../src/core/htmlImport/extractHtmlResources'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 
 const roots: string[] = []
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }) })
@@ -24,8 +19,8 @@ it('retains recursive editable HTML modules through archive, same-writer edits a
   const root = await mkdtemp(path.join(tmpdir(), 'html-local-modules-')); roots.push(root)
   const files = {
     'lesson.html': '<!doctype html><html class="dark" dir="rtl"><body data-body-clicks="0"><script type="module" src="./scripts/first.js"></script><script type="module" src="./scripts/second.js"></script></body></html>',
-    'scripts/first.js': 'import {count} from "./shared/state.js";import "./cycle/a.js";window.first=count;',
-    'scripts/second.js': 'import {count} from "./shared/state.js";window.second=count;export const later=()=>import("./lazy.js");',
+    'scripts/first.js': 'import {count} from "./shared/state.js";import "./cycle/a.js";window.first=count;import {increment} from "./shared/state.js";increment();',
+    'scripts/second.js': 'import {count} from "./shared/state.js";window.second=count;document.body.addEventListener("click",async()=>{document.body.dataset.bodyClicks=(await import("./lazy.js")).loaded});',
     'scripts/shared/state.js': 'export let count = 0;export function increment(){count+=1;}',
     'scripts/cycle/a.js': 'import {b} from "./b.js";export function a(){return b;}',
     'scripts/cycle/b.js': 'import {a} from "./a.js";export function b(){return a;}',
@@ -44,39 +39,32 @@ it('retains recursive editable HTML modules through archive, same-writer edits a
   expect(closure.modules).toHaveProperty(['scripts/shared/state.js'])
   expect(closure.modules).toHaveProperty(['scripts/cycle/b.js'])
   expect(closure.modules).toHaveProperty(['scripts/lazy.js'])
-  const model: Extract<DocumentModel, { kind: 'course-v10' }> = { kind: 'course-v10', resources: { assets: {}, components: {} }, project: createTestProjectFromLegacy({
-    schemaVersion: 10, id: 'local-modules', revision: 0, title: '本地模块', definitions: { 'guoling.html-program': HTML_PROGRAM_DEFINITION },
-    instances: { program: { id: 'program', definitionId: 'guoling.html-program', data: { html: closure.html, modules: closure.modules! },
-      frame: { width: 960, height: 640, transform: [1, 0, 0, 1, 30, 40] } } },
-    surfaces: [{ id: 'slide', kind: 'slide', title: '本地模块', childIds: ['program'] }], global: { underlay: [], overlay: [] }, assets: {},
-  }) }
-  const driver = new CourseV10Driver(), reopened = driver.load(driver.serialize(model))
-  if (reopened.kind !== 'course-v10') throw new Error('Unexpected document format')
-  expect(reopened.project.instances.program!.data).toEqual(model.project.instances.program!.data)
-  const file = componentProjectFiles(reopened.project, reopened.resources).find(file => file.path.endsWith('.data.json') && file.target?.kind === 'instance' && file.target.instanceId === 'program')!
-  const edited = webDataSchema.parse(JSON.parse(file.content!))
-  edited.modules!['scripts/shared/state.js'] = edited.modules!['scripts/shared/state.js']!.replace('let count = 0', 'let count = 10')
-  const source = componentFileContentSource(file, JSON.stringify(edited))
-  if (source.kind !== 'data') throw new Error('Expected normal component data edits')
-  const updated = driver.apply(reopened, captureComponentOperation(reopened.project,
-    source.fields.map(field => ({ type: 'data.set', instanceId: 'program', ...field }))))
-  if (updated.kind !== 'course-v10') throw new Error('Unexpected document format')
-  expect(updated.project.instances.program!.frame).toEqual(model.project.instances.program!.frame)
-  expect(webDataSchema.parse(updated.project.instances.program!.data).html).toBe(closure.html)
-  const compilation = new InMemoryComponentCompilation(createEsbuildComponentCompiler())
-  const runtime = await projectWebModuleGraph(updated.project.instances.program!, input => compilation.compile(input))
-  const published = await buildPublishedCourseV3({ project: updated.project, assetBytes: {} }, { compilation })
-  expect(published.diagnostics).toEqual([])
-  const { publishedModuleBundle, ...publishedData } = published.payload.instances.program!.data as Record<string, unknown>
-  expect(publishedData).toEqual(runtime.data)
-  expect(publishedModuleBundle).toEqual(expect.any(String))
-  expect((publishedModuleBundle as string).length).toBeGreaterThan(0)
-  const graph = z.object({ moduleGraph: z.object({ modules: z.record(z.string(), z.object({
-    code: z.string(), imports: z.array(z.object({ path: z.string(), start: z.number(), end: z.number() })),
-  })) }) }).parse(runtime.data).moduleGraph
-  expect(graph.modules['scripts/first.js']!.imports.some(item => item.path === 'scripts/shared/state.js')).toBe(true)
-  expect(graph.modules['scripts/second.js']!.imports.some(item => item.path === 'scripts/shared/state.js')).toBe(true)
-  expect(graph.modules['scripts/second.js']!.imports.some(item => item.path === 'scripts/lazy.js')).toBe(true)
-  expect(graph.modules['scripts/shared/state.js']!.code).toContain('count = 10')
-  expect(updated.project.instances.program!.data).not.toHaveProperty('moduleGraph')
-})
+  const modules = Object.fromEntries(Object.entries(closure.modules!).map(([name, source]) => [name, Buffer.from(source)]))
+  const model = createGlxModel({ title: '本地模块', entry: 'lesson.html', files: { 'lesson.html': Buffer.from(closure.html), ...modules } })
+  const reopened = await readGlxModel(await createGlxBytes(model))
+  const session = new ProjectEditSession(modelToProjectData(reopened))
+  const input = { source: 'project', path: 'scripts/shared/state.js', oldText: 'let count = 0', newText: 'let count = 10' }
+  expect(await executeGlxSourceTool(session, { name: 'file.patch', input })).toMatchObject({ kind: 'read', data: { status: 'applied' } })
+  expect(session.undoDepth).toBe(1)
+  const updated = projectDataToGlxModel(session.snapshot(), reopened)
+  const cold = modelToProjectData(await readGlxModel(await createGlxBytes(updated)))
+  expect(cold.files['lesson.html']).toBe(closure.html)
+  expect(cold.files['scripts/shared/state.js']).toContain('let count = 10')
+  const siblingFiles = new Map(Object.keys(modules).map(name => [name, Buffer.from(cold.files[name]!)]))
+  const revised = extractHtmlResources({ html: closure.html, siblingFiles, portableData: true })
+  const output = await preparePortableHtml({ filename: 'lesson.html', text: closure.html, closure: revised }, [],
+    { readerProfile: 'uncompressed' })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true })
+    const errors: string[] = []
+    page.on('pageerror', e => errors.push(e.message))
+    await page.setContent(new TextDecoder().decode(output))
+    expect(await page.evaluate(() => [Reflect.get(window, 'first'), Reflect.get(window, 'second')])).toEqual([10, 11])
+    await page.evaluate(() => document.body.click())
+    await expect.poll(() => page.locator('body').getAttribute('data-body-clicks')).toBe('lazy')
+    expect(await page.locator('html').getAttribute('dir')).toBe('rtl')
+    expect(await page.locator('html').getAttribute('class')).toBe('dark')
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 30_000)

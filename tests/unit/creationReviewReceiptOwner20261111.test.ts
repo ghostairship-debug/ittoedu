@@ -29,7 +29,7 @@ it.each([false, true])('consumes only the original replyNode Job despite an extr
       review: original.legacy.review }] })
   const record = langGraphHostRecord('.', definition.nodes, currentRun)
   record.workflow!.runtime!.ownerRunId = originalRun
-  const checker = definition.nodes.find(node => node.kind === 'tool' && node.call.name === 'delegate.readonly')!
+  const checker = definition.nodes.find(node => node.kind === 'tool' && node.call.name === 'workflow.interaction-review')!
   const gate = definition.nodes.find(node => node.kind === 'tool' && node.call.name === 'workflow.review-gate'
     && (node.call.input as { mode?: string }).mode === 'review')!
   Object.assign(record.workflow!.nodes[checker.id]!, { status: 'succeeded', runId: originalRun, callId: 'original-launch',
@@ -40,15 +40,15 @@ it.each([false, true])('consumes only the original replyNode Job despite an extr
   const gateInput = { mode: 'review', candidate: structuredClone(original.candidate), review: structuredClone(original.legacy.review),
     attempt: 0, replyNode: checker.id, reply: inlineReply }
   record.tools = [
-    receipt('original-launch', 'delegate.readonly', { goal: '检查原候选', sources: [] },
+    receipt('original-launch', 'workflow.interaction-review', { goal: '检查原候选', sources: [] },
       { kind: 'read', data: { job: originalJob, status: 'preparing' } }, originalRun),
-    receipt('other-launch', 'delegate.readonly', { goal: '另一独立检查', sources: [] },
+    receipt('other-launch', 'workflow.interaction-review', { goal: '另一独立检查', sources: [] },
       { kind: 'read', data: { job: otherJob, status: 'preparing' } }, currentRun),
     // A flattened continuation can contain the same callId under another run.
     // It cannot substitute for the graph's original resultRunId owner.
-    ...(recovered ? [receipt('original-ready-receipt', 'job.wait', { job: otherJob },
+    ...(recovered ? [receipt('original-ready-receipt', 'file.read', { source: 'jobs', job: otherJob },
       structuredClone(inlineReply), currentRun)] : []),
-    receipt('original-ready-receipt', 'job.wait', { job: originalJob }, structuredClone(original.legacy.reply), receiptRun),
+    receipt('original-ready-receipt', 'file.read', { source: 'jobs', job: originalJob }, structuredClone(original.legacy.reply), receiptRun),
     receipt('original-gate', 'workflow.review-gate', gateInput, structuredClone(original.legacy.result), currentRun),
   ]
   const before = structuredClone(record)

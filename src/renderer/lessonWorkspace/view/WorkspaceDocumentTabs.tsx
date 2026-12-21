@@ -242,7 +242,7 @@ export function distinguishTabNames(tabs: readonly LessonFileTab[]): string[] {
 export function TabIcon({ tab }: { tab: LessonFileTab }) {
   const Icon = tab.kind === 'presentation' ? Presentation
     : tab.kind === 'spreadsheet' ? Table2
-    : tab.kind === 'course' ? Layers
+    : tab.glx ? Layers
     : tab.kind === 'media' ? Images
     : /\.html?$/i.test(tab.name) ? FileCode2 : FileText
   return <Icon size={15} aria-hidden="true" className="workspace-tab-icon" data-format={tab.kind} />

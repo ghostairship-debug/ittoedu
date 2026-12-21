@@ -1,104 +1,47 @@
 {
-  "componentCatalog": "component-catalog.snapshot.json",
-  "componentRoles": [
-    "content",
-    "behavior",
-    "mixed"
+  "carriers": [
+    "glx-v2",
+    "workspace",
+    "office",
+    "html",
+    "markdown"
   ],
   "discovery": "discovery.json",
   "manifestVersion": 1,
+  "owners": [
+    "project",
+    "page",
+    "block"
+  ],
   "protocols": {
-    "component": {
-      "source": "protocols/component-api5.json",
-      "version": 5
-    },
     "project": {
-      "schema": "schemas/course-project-v11.json",
-      "version": 11
-    },
-    "published": {
-      "schema": "schemas/published-course-v4.json",
-      "version": 4
+      "schemas": {
+        "bindings": "schemas/glx-v2-bindings.json",
+        "canvas": "schemas/glx-v2-canvas.json",
+        "deck": "schemas/glx-v2-deck.json",
+        "manifest": "schemas/glx-v2-manifest.json"
+      },
+      "version": 2
     }
   },
-  "scope": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
-  "semanticVersion": "b1f2b1b96d9c3e2bc996c1a06141938f2397f3394d5f4a9d04523db8d905610b",
+  "scope": "普通连接启动时确定核心工具。专业工具按真实授权和当前任务发现，离线索引只提供查询。",
+  "semanticVersion": "700dd62e4072680aadd72a6a2ee512b889f9741c15807da503cc00cc9d518f3d",
   "skills": "skills/manifest.json",
   "surfaces": [
-    "slide",
-    "flow",
-    "spatial"
+    "page",
+    "canvas",
+    "source"
   ],
   "tools": [
     {
-      "catalog": "extension",
-      "id": "asset.delete",
-      "path": "tools/asset.delete.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "asset.import",
-      "path": "tools/asset.import.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "asset.save",
-      "path": "tools/asset.save.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "asset.search",
-      "path": "tools/asset.search.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "asset.update",
-      "path": "tools/asset.update.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "asset.use",
-      "path": "tools/asset.use.json"
+      "catalog": "core",
+      "id": "ask_user",
+      "path": "tools/ask_user.json"
     },
     {
       "catalog": "core",
       "id": "compute.run",
       "path": "tools/compute.run.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "course.configure",
-      "path": "tools/course.configure.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "course.createFromHtml",
-      "path": "tools/course.createFromHtml.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "course.importPptx",
-      "path": "tools/course.importPptx.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "course.logic",
-      "path": "tools/course.logic.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "course.media",
-      "path": "tools/course.media.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "course.productivity",
-      "path": "tools/course.productivity.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "course.recipes",
-      "path": "tools/course.recipes.json"
     },
     {
       "catalog": "service",
@@ -232,11 +175,6 @@
     },
     {
       "catalog": "extension",
-      "id": "interaction.update",
-      "path": "tools/interaction.update.json"
-    },
-    {
-      "catalog": "extension",
       "id": "listChildren",
       "path": "tools/listChildren.json"
     },
@@ -251,64 +189,14 @@
       "path": "tools/mcp.invoke.json"
     },
     {
-      "catalog": "extension",
-      "id": "media.apply",
-      "path": "tools/media.apply.json"
-    },
-    {
-      "catalog": "extension",
+      "catalog": "service",
       "id": "media.discover",
       "path": "tools/media.discover.json"
     },
     {
-      "catalog": "extension",
-      "id": "media.insert",
-      "path": "tools/media.insert.json"
-    },
-    {
-      "catalog": "extension",
+      "catalog": "service",
       "id": "media.start",
       "path": "tools/media.start.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "object.author",
-      "path": "tools/object.author.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "object.compose",
-      "path": "tools/object.compose.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "object.convert",
-      "path": "tools/object.convert.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "object.insert",
-      "path": "tools/object.insert.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "object.layout",
-      "path": "tools/object.layout.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "object.place",
-      "path": "tools/object.place.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "object.structure",
-      "path": "tools/object.structure.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "object.update",
-      "path": "tools/object.update.json"
     },
     {
       "catalog": "extension",
@@ -332,6 +220,11 @@
     },
     {
       "catalog": "extension",
+      "id": "office.importPptx",
+      "path": "tools/office.importPptx.json"
+    },
+    {
+      "catalog": "extension",
       "id": "office.inspect",
       "path": "tools/office.inspect.json"
     },
@@ -341,54 +234,19 @@
       "path": "tools/office.save.json"
     },
     {
-      "catalog": "extension",
-      "id": "presentation.update",
-      "path": "tools/presentation.update.json"
-    },
-    {
       "catalog": "service",
       "id": "programmatic.execute",
       "path": "tools/programmatic.execute.json"
     },
     {
       "catalog": "extension",
-      "id": "project.apply",
-      "path": "tools/project.apply.json"
+      "id": "project.edit",
+      "path": "tools/project.edit.json"
     },
     {
       "catalog": "extension",
       "id": "read",
       "path": "tools/read.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "surface.configure",
-      "path": "tools/surface.configure.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "surface.duplicate",
-      "path": "tools/surface.duplicate.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "surface.recipe",
-      "path": "tools/surface.recipe.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "surface.remix",
-      "path": "tools/surface.remix.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "surface.remix.inspect",
-      "path": "tools/surface.remix.inspect.json"
-    },
-    {
-      "catalog": "extension",
-      "id": "teacher.ensure",
-      "path": "tools/teacher.ensure.json"
     },
     {
       "catalog": "extension",
@@ -399,6 +257,11 @@
       "catalog": "extension",
       "id": "text.replace",
       "path": "tools/text.replace.json"
+    },
+    {
+      "catalog": "service",
+      "id": "tools.load",
+      "path": "tools/tools.load.json"
     },
     {
       "catalog": "core",

@@ -9,7 +9,9 @@ export interface JournalBindingMetadata {
   kind: DocumentKind; binding: DocumentBinding; offset: number; identity: string
   disposition: DocumentDisposition
   title?: string
-  projectId?: string
+  /** Non-secret routing facts for the recovery picker. */
+  glx?: boolean
+  locked?: boolean
   undoDepth?: number
   redoDepth?: number
   dirty?: boolean
@@ -49,7 +51,7 @@ export class JournalBindingIndex {
         || !Number.isSafeInteger(entry.offset) || entry.offset < 0
         || !Number.isSafeInteger(entry.sequence) || entry.sequence < 0
         || !Number.isSafeInteger(entry.revision) || !entry.epoch
-        || !['text', 'markdown', 'course-v9', 'course-v10'].includes(entry.kind)
+        || !['text', 'markdown'].includes(entry.kind)
         || !entry.binding || !['file', 'untitled'].includes(entry.binding.kind)
         || entry.binding.kind === 'file' && (!path.isAbsolute(entry.binding.path)
           || !Number.isSafeInteger(entry.binding.bindingVersion))) return null
@@ -58,15 +60,14 @@ export class JournalBindingIndex {
     } catch { return null /* Missing/stale index must be rebuilt from the authoritative journal. */ }
   }
 
-  async update(filename: string, state: DurableDocumentState, offset: number, capturedIdentity?: string | null): Promise<void> {
+  async update(filename: string, state: DurableDocumentState, offset: number, capturedIdentity?: string | null, locked = false): Promise<void> {
     const identity = capturedIdentity === undefined ? await journalIdentity(filename) : capturedIdentity
     if (!identity) { this.memory.delete(filename); this.pending.delete(filename); return }
     const entry: JournalBindingMetadata = { documentId: state.documentId, sequence: state.sequence,
       epoch: state.epoch, revision: state.revision, savedRevision: state.savedRevision,
       kind: state.model.kind, binding: structuredClone(state.binding), offset, identity, disposition: state.disposition ?? 'active',
-      title: state.model.kind === 'course-v9' || state.model.kind === 'course-v10' ? state.model.project.title
-        : state.binding.kind === 'untitled' ? state.binding.suggestedName : path.basename(state.binding.path),
-      ...(state.model.kind === 'course-v9' || state.model.kind === 'course-v10' ? { projectId: state.model.project.id } : {}),
+      title: state.binding.kind === 'untitled' ? state.binding.suggestedName : path.basename(state.binding.path),
+      ...(state.model.resources.glx ? { glx: true, ...(locked ? { locked: true } : {}) } : {}),
       undoDepth: state.past.length, redoDepth: state.future.length, dirty: documentHasUnsavedChanges(state) }
     this.memory.set(filename, entry)
     // The journal and its captured identity are already durable. Only the small,

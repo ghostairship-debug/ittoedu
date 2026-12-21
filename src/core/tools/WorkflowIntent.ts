@@ -15,10 +15,11 @@ const relativePath = text.refine(value => !/^(?:[a-z]:|[\\/])/i.test(value)
   && !value.replace(/\\/g, '/').split('/').some(part => !part || part === '.' || part === '..')
   && !value.includes(':') && !value.includes('\0'), 'Use an explicit relative output file without traversal')
 const inlineHtml = z.string().refine(value => value.trim().length > 0)
+const projectFormat = z.literal('glx-v2').optional()
 export const programWorkbookSchema = z.strictObject({
   attachmentId: text.optional(),
   from: relativePath.regex(/\.xlsx$/i).optional(),
-  live: z.boolean().optional().describe('以后靠原表更新时，用工作空间中已保存的 from 路径并设为 true。只跟随保存，不写回。'),
+  live: z.boolean().optional().describe('GLX v2 将工作簿内嵌为可编辑原件，当前不支持跟随工程外的文件保存。'),
   sheet: text,
   read: z.array(text).min(1),
   append: z.boolean().optional().describe('给已有程序另加一本时设为 true，保留已关联工作簿。'),
@@ -27,12 +28,13 @@ export const programWorkbookSchema = z.strictObject({
 export const manuscriptSource = {
   html: z.union([inlineHtml, z.array(inlineHtml).min(1)]).optional().describe('完整 HTML 或按页排列的 HTML 数组。与 from 二选一。'),
   from: relativePath.regex(/\.html?$/i).optional().describe('已有多文件网页只交工作空间中的 HTML 入口相对路径，连同引用文件保存为可编辑工程。'),
-  workbook: programWorkbookSchema.optional().describe('内嵌 Excel 用附件 attachmentId 或工作空间相对路径 from，指定 sheet 与本工作簿的 read（如 ["B2","另一表!C3"]）。网页用 workbook.sheet("表名").cell("B2") 读取，原表改动后会重算。另加一本用 project.apply，关联参数加 append:true。'),
+  workbook: programWorkbookSchema.optional().describe('内嵌 Excel 用附件 attachmentId 或工作空间相对路径 from，指定 sheet 与本工作簿的 read（如 ["B2","另一表!C3"]）。网页用 workbook.sheet("表名").cell("B2") 读取，原表改动后会重算。'),
 }
 export const hasOneManuscript = ({ html, from }: { html?: string | string[]; from?: string }) =>
   (html === undefined) !== (from === undefined)
 export const inlineProgramSchema = z.object({
   create: relativePath.regex(/\.glx$/i).describe('工作空间中要新建的 .glx 相对路径。'),
+  projectFormat,
   ...manuscriptSource,
   offline: relativePath.regex(/\.html$/i).optional().describe('用户同时要离线网页时，填写要另存的 .html 相对路径。'),
   finish: z.literal(true).optional().describe('只需交付工程和已选的离线网页时设 true，软件按实际回执结束。仍需其他操作或验证时省略。'),
@@ -67,18 +69,19 @@ export const workflowPlanSchema = z.object({
     materials: z.array(text).optional().describe('Override shared materials for this task; [] passes none. Dependency results are automatic.'),
     output: z.object({
       path: relativePath.describe('工作文件的相对路径。指定 program 时为封存组内的 HTML 入口，只在父工作区交付对应 GLX。'),
-      program: z.object({ create: relativePath, save: z.literal(true) }).strict().optional()
+      program: z.object({ create: relativePath, save: z.literal(true), projectFormat }).strict().optional()
         .describe('经授权新建、保存可连续运行的 GLX，create 填 .glx 相对路径。按入口引用装配同组文件，无需分页。'),
       format: z.enum(['json', 'text']).optional(),
       requiredKeys: z.array(text).optional().describe('Optional top-level JSON keys; business correctness still needs its own evidence.'),
       slides: z.union([z.object({
         create: relativePath.describe('新讲演的工作区相对文件名，如 展览.glx。软件在呈现稿就绪后创建工程、绑定首个空白页。'),
+        projectFormat,
         assetBase: text.optional(), save: z.literal(true),
       }).strict(), z.object({
         project: fileSaveInputSchema.shape.target.unwrap(),
-        firstPage: text.describe('新建工程首个空白页的正式结构 path，可用 file.list 传 source=project 获取。'),
+        firstPage: text.describe('已有空白 GLX 工程的首页原件 path，例如 index.html。'),
         assetBase: text.optional(), save: z.boolean().optional(),
-      }).strict()]).optional().describe('按稿装配原生 Slides。授权新建和保存时只需 create 和 save:true，已有空白稿沿用 project 和 firstPage。'),
+      }).strict()]).optional().describe('按稿装配标准 HTML 页面。授权新建和保存时只需 create 和 save:true，已有空白稿沿用 project 和 firstPage。'),
     }).strict().optional(),
     check: z.object({ name: text, input: z.json() }).strict().optional()
       .describe('Optional existing deterministic tool call after delivery; reusable procedures should supply this.'),
@@ -91,47 +94,43 @@ export class WorkflowIntentError extends Error {
   readonly code = 'workflow-protocol'
 }
 export function workflowTaskIdentity(name: string): string { return 'task:' + documentDigest(name) }
-const slidePlaybackChecks = ['reveal', 'choice'] as const
-function savedSlideOutputs(id: string): string[] {
-  return [id + ':save-slides', ...slidePlaybackChecks.map(kind => id + ':check-' + kind)]
-}
 
-function newProjectNode(id: string, label: string, destination: string, kind: 'program' | 'slides', after?: string): WorkflowNode {
-  const parts = destination.replace(/\\/g, '/').split('/'), name = parts.pop()!
-  if (!/\.glx$/i.test(name)) throw new WorkflowIntentError(kind === 'program' ? 'program.create 需要新作品的 .glx 文件名。' : 'slides.create 需要新讲演的 .glx 文件名。')
-  return { id: id + ':create-' + kind, label: label + (kind === 'program' ? ' · 新建互动作品' : ' · 新建讲演'),
-    kind: 'tool', ...(after ? { needs: [after] } : {}),
-    call: { name: 'file.write', input: { mode: 'create', kind: 'course-v10', content: '',
-      path: parts.join('/') || '.', name, ...(parts.length ? { prepareParent: true } : {}) } } }
-}
+/** Source bytes belong to the create operation. The next node receives only
+ * project.edit metadata and the revision of the document just created. */
+export const glxWorkflowCreateSchema = z.strictObject({
+  mode: z.literal('create'), kind: z.literal('glx-v2'), destination: relativePath.regex(/\.glx$/i),
+  manuscript: z.union([
+    z.strictObject({ content: inlineHtml, workbook: programWorkbookSchema.optional() }),
+    z.strictObject({ slides: z.array(inlineHtml).min(1) }),
+    z.strictObject({ from: text, workbook: programWorkbookSchema.optional() }),
+    z.strictObject({ pagesFrom: relativePath, assetBase: text.optional() }),
+  ]),
+})
+export type GlxWorkflowManuscript = z.infer<typeof glxWorkflowCreateSchema>['manuscript']
 
-// Inline authors and sealed workers share the same guarded create → apply → save receipts.
-function newWorkNodes(id: string, label: string, destination: string,
-  source: { content: string } | { from: WorkflowArtifactReference | string } | { slides: string[] },
-  workbook?: z.infer<typeof programWorkbookSchema>): WorkflowNode[] {
-  const kind = 'slides' in source ? 'slides' : 'program'
-  const name = kind === 'slides' ? '讲演' : '互动作品'
-  const creation = newProjectNode(id, label, destination, kind, 'from' in source && typeof source.from !== 'string' ? source.from.$artifact.node : undefined)
-  const created = (...path: string[]) => ({ $ref: { node: creation.id, path: ['data', ...path] } })
-  const project = created('target')
-  const input = 'slides' in source
-    ? { project, path: 'pages', intent: 'surface.add', firstPage: created('course', 'surfaces', '0', 'path'),
-      pages: source.slides.map(content => ({ kind: 'slide', content })) }
-    : { project, path: 'entry.html', intent: 'program.set', ...source, ...(workbook && { workbook }) }
+function glxWorkNodes(id: string, label: string, destination: string,
+  manuscript: GlxWorkflowManuscript | { from: WorkflowArtifactReference }
+    | { pagesFrom: WorkflowArtifactReference; assetBase?: string }, after?: string): WorkflowNode[] {
+  if (!/\.glx$/i.test(destination)) throw new WorkflowIntentError('请指定新建工程的 .glx 文件名。')
+  const kind = 'slides' in manuscript || 'pagesFrom' in manuscript ? 'slides' : 'program'
+  const creation = id + ':create-' + kind, edit = id + ':' + kind
+  const created = (key: string) => ({ $ref: { node: creation, path: ['data', key] } })
   return [
-    creation,
-    { id: id + ':' + kind, label: label + ' · 装配' + name, kind: 'tool', needs: [creation.id],
-      call: { name: 'project.apply', input } },
-    { id: id + ':save-' + kind, label: label + ' · 保存' + name, kind: 'tool', needs: [id + ':' + kind],
-      call: { name: 'file.save', input: { target: project } } },
+    { id: creation, label: label + ' · 新建工程', kind: 'tool', ...(after && { needs: [after] }),
+      call: { name: 'file.write', input: { mode: 'create', kind: 'glx-v2', destination, manuscript } } },
+    { id: edit, label: label + ' · 装配页面', kind: 'tool', needs: [creation],
+      call: { name: 'project.edit', input: { operationId: created('operationId'),
+        expectedRevision: created('revision'), operations: created('operations') } } },
+    { id: id + ':save-' + kind, label: label + ' · 保存工程', kind: 'tool', needs: [edit],
+      call: { name: 'file.save', input: { target: created('target') } } },
   ]
 }
 
 export function compileInlineProgram({ create, html, from, workbook, offline }: z.infer<typeof inlineProgramSchema>): WorkflowDefinition {
   const content = typeof html === 'string' && !workbook ? independentHtmlSlides(html) ?? html : html
   const id = workflowTaskIdentity(create)
-  const nodes = newWorkNodes(id, create, create, content === undefined ? { from: from! }
-    : typeof content === 'string' ? { content } : { slides: content }, workbook)
+  const nodes = glxWorkNodes(id, create, create, Array.isArray(content) ? { slides: content }
+    : { ...(content === undefined ? { from: from! } : { content }), ...(workbook && { workbook }) })
   if (offline) {
     const kind = Array.isArray(content) ? 'slides' : 'program'
     nodes.push({ id: id + ':export-' + kind, label: create + ' · 导出离线网页', kind: 'tool', needs: [id + ':save-' + kind],
@@ -153,7 +152,7 @@ export function compileExistingDelivery(target: string, saveAs?: string, offline
 }
 
 /** Compile once into the existing graph. This owns no execution state or permissions. */
-export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefinition, supportsSlidePlayback = true): WorkflowDefinition {
+export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefinition, _supportsSlidePlayback = true): WorkflowDefinition {
   const plan = workflowPlanSchema.parse(raw)
   const tasks = new Map(plan.tasks.map(task => [task.name, task]))
   const priorTasks = new Map((previous?.nodes ?? []).filter(node => node.kind === 'worker' && node.label
@@ -169,13 +168,12 @@ export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefini
     if (task) {
       if (task.check) return [id + ':check']
       if (task.output?.program) return [id + ':save-program']
-      if (task.output?.slides) return !task.output.slides.save ? [id + ':slides']
-        : supportsSlidePlayback ? savedSlideOutputs(id) : [id + ':save-slides']
+      if (task.output?.slides) return [id + (task.output.slides.save ? ':save-slides' : ':slides')]
       return task.output ? [id + ':save'] : []
     }
     if (previousIds.has(id + ':check')) return [id + ':check']
     if (previousIds.has(id + ':save-program')) return [id + ':save-program']
-    if (previousIds.has(id + ':save-slides')) return savedSlideOutputs(id).filter(nodeId => previousIds.has(nodeId))
+    if (previousIds.has(id + ':save-slides')) return [id + ':save-slides']
     return [id + ':slides', id + ':save'].filter(nodeId => previousIds.has(nodeId)).slice(0, 1)
   }
   const visiting = new Set<string>(), visited = new Set<string>()
@@ -214,9 +212,9 @@ export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefini
       : product ? '\n交付文件：' + product.file + (format === 'json' ? '。写入完整有效 JSON，不含 Markdown 围栏。' : '。')
       + (product.requiredKeys?.length ? 'JSON 顶层必须是对象并含字段：' + product.requiredKeys.join('、') + '。' : '')
       + '宿主已预备声明路径的父目录。写好候选文件后结束本项，宿主封存、验证并保存到父工作区。' : ''
-    const slideManuscript = slides ? '\n这份 Markdown 直接形成可播放的 Slides。每幕用标题命名，在独立的顶层 html 围栏内自由构图。共用样式放在 css 围栏，讲者说明放在围栏外。'
-      + '按钮 data-guoling-nav="step.next" 推进一步，data-guoling-nav="step.previous" 回看。整作第一步不能再回退，末页重新开始用 data-guoling-nav="course.restart"（重置进度）。'
-      + '将 aria-label 和 data-guoling-reveal="步骤名" 标在要稍后出现的证据正文上，触发按钮另用 step.next，展示后继续到下一幕。原生选择题自带题干。只收集初判用 inputs.choice.graded:false 且不标答案。评分题给正确项标 correct:true，或用 rule:{traits:[…],match:"all"|"any"|"exactlyOne"} 配 options:[[实际属性],…] 自动生成文字、答案和理由，选不符合的在 rule 加 not:true。给反馈和重置留空间。隔离页面不能用 localStorage。跨幕取回初判用共享程序，需要关闭后继续时查阅学习进度接口。' : ''
+    const slideManuscript = slides
+      ? '\n每幕用标题命名，在独立的顶层 html 围栏内写完整标准网页。共用样式放在 css 围栏，讲者说明放在围栏外。页内交互直接用 HTML、CSS 和 JavaScript。跨页按钮用 data-jump="start" 或 data-jump="page-2" 等页标识。'
+      : ''
     nodes.push({ id, label: task.name, kind: 'worker', task: task.task + contract + slideManuscript,
       ...(needs.length ? { needs } : {}), ...(plan.shared ? { shared: plan.shared } : {}),
       ...(task.capabilityProfile ? { capabilityProfile: task.capabilityProfile } : {}),
@@ -232,35 +230,23 @@ export function compileWorkflowPlan(raw: WorkflowPlan, previous?: WorkflowDefini
     }
     if (program && product) {
       // Use the sealed entry and its own dependencies, never a same-named workspace draft.
-      nodes.push(...newWorkNodes(id, task.name, program.create, { from: { $artifact: { node: id, name: product.file } } }))
+      nodes.push(...glxWorkNodes(id, task.name, program.create, { from: { $artifact: { node: id, name: product.file } } }, id))
       delivered = id + ':save-program'
     }
     if (slides && product) {
+      const manuscript = { pagesFrom: { $artifact: { node: id, name: product.file } },
+        ...(slides.assetBase ? { assetBase: slides.assetBase } : {}) }
       if ('create' in slides) {
-        const creation = newProjectNode(id, task.name, slides.create, 'slides', delivered)
-        nodes.push(creation)
-        delivered = creation.id
-      }
-      const created = (...path: string[]) => ({ $ref: { node: delivered, path: ['data', ...path] } })
-      const project = 'create' in slides ? created('target') : slides.project
-      const firstPage = 'create' in slides ? created('course', 'surfaces', '0', 'path') : slides.firstPage
-      nodes.push({ id: id + ':slides', label: task.name + ' · 装配 Slides', kind: 'tool', needs: [delivered],
-        call: { name: 'project.apply', input: { project, path: 'pages', intent: 'surface.add',
-          firstPage, pagesFrom: product.file, ...(slides.assetBase ? { assetBase: slides.assetBase } : {}) } } })
-      delivered = id + ':slides'
-      if (slides.save) {
-        const label = task.name + ' · 保存 Slides' + (supportsSlidePlayback ? '' : '（当前宿主未提供观察能力，未执行播放检查）')
-        nodes.push({ id: id + ':save-slides', label, kind: 'tool', needs: [delivered],
-          call: { name: 'file.save', input: { target: project } } })
+        nodes.push(...glxWorkNodes(id, task.name, slides.create, manuscript, delivered))
         delivered = id + ':save-slides'
-        // The run has one active preview. Each available check observes and acts before the next starts.
-        for (const kind of supportsSlidePlayback ? slidePlaybackChecks : []) {
-          const path = ['data', 'playbackChecks', kind]
-          const checkId = id + ':check-' + kind
-          nodes.push({ id: checkId, label: task.name + (kind === 'reveal' ? ' · 验证作者导航' : ' · 验证选择反馈'),
-            kind: 'tool', needs: [delivered], when: { node: id + ':slides', path: [...path, 'available'], equals: true },
-            call: { name: 'view.check', input: { $ref: { node: id + ':slides', path: [...path, 'input'] } } } })
-          delivered = checkId
+      } else {
+        nodes.push({ id: id + ':slides', label: task.name + ' · 装配页面', kind: 'tool', needs: [delivered],
+          call: { name: 'project.edit', input: { project: slides.project, firstPage: slides.firstPage, ...manuscript } } })
+        delivered = id + ':slides'
+        if (slides.save) {
+          nodes.push({ id: id + ':save-slides', label: task.name + ' · 保存讲演', kind: 'tool', needs: [delivered],
+            call: { name: 'file.save', input: { target: slides.project } } })
+          delivered = id + ':save-slides'
         }
       }
     }

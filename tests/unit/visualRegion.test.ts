@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { captureRegionFrame } from '../../src/renderer/workbench/regions/captureRegionFrame'
 import { maskBounds, maskSamples, selectionBounds, type Mask } from '../../src/renderer/workbench/regions/regionGeometry'
 import { freezeRegionTargets, resolveRegionTargets } from '../../src/renderer/workbench/regions/regionTargets'
 import { visualRegionSchema } from '../../src/shared/workbench/visualRegion'
@@ -15,8 +16,9 @@ describe('visual citations', () => {
     expect(maskBounds(mask, { x: 20, y: 21, width: 50, height: 40 })).toBeUndefined()
     expect(maskSamples(mask, mask.crop)).toEqual([{ x: 8.5, y: 10.5 }, { x: 87.5, y: 69.5 }])
     const root = document.createElement('div')
-    for (const [x, y, name, value] of [[8, 10, 'component-instance', 'front'], [40, 40, 'paragraph-index', '1'], [85, 68, 'flow-block-id', 'end']] as const) {
+    for (const [x, y, name, value] of [[8, 10, 'block-id', 'front'], [40, 40, 'paragraph-index', '1'], [85, 68, 'block-id', 'end']] as const) {
       const node = document.createElement('div')
+      if (name === 'block-id') node.className = 'glx-surface-block'
       node.setAttribute('data-' + name, value); node.textContent = 'private body'
       node.getBoundingClientRect = () => new DOMRect(x + 50, y + 100, 10, 10)
       root.append(node)
@@ -28,6 +30,27 @@ describe('visual citations', () => {
     expect(result.candidates.map(item => item.id)).toEqual(['front', 'end'])
     expect(result.candidates[0].cropPermille).toEqual({ x: 0, y: 0, width: 100, height: 100 })
     expect(JSON.stringify(result)).not.toContain('private body')
+  })
+  it('captures the visible GLX page and rejects a frame when its state has changed', async () => {
+    const host = document.createElement('div')
+    host.className = 'lesson-workspace-workbench'
+    host.innerHTML = '<div class="lesson-file-tab" hidden></div><div class="lesson-file-tab">' +
+      '<div class="glx-workspace" data-active="true" data-document-id="doc" data-revision="4" ' +
+      'data-active-page="intro" data-page-index="2" data-state-id="open"></div></div>'
+    document.body.append(host)
+    const tab = host.lastElementChild!, glx = tab.firstElementChild!
+    tab.getBoundingClientRect = () => new DOMRect(10, 20, 500, 300)
+    const capture = vi.fn(async () => ({ dataUrl: 'blob:frame', capturedAt: 1 }))
+    vi.stubGlobal('desktopAPI', { captureAuthoringObservation: capture })
+    vi.stubGlobal('Image', class { async decode() {} })
+    try {
+      const frame = await captureRegionFrame([])
+      expect(frame.location).toMatchObject({ documentId: 'doc', surfaceId: 'intro', stateId: 'open', page: 2, revision: 4 })
+      expect(capture).toHaveBeenCalledWith({ x: 10, y: 20, width: 500, height: 300 })
+      const stale = captureRegionFrame([])
+      glx.setAttribute('data-state-id', 'closed')
+      await expect(stale).rejects.toThrow('画面已切换')
+    } finally { host.remove(); vi.unstubAllGlobals() }
   })
   it('refuses invalid crops and authorization fields', () => {
     const input = { mode: 'brush', viewport: { width: 10, height: 10 }, crop: { x: 2, y: 4, width: 8, height: 6 }, candidates: [], capturedAt: 1 }

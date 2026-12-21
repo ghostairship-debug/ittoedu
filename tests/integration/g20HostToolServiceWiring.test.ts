@@ -58,14 +58,19 @@ describe('M27-M29 host service wiring', () => {
   it('cancels a compute submission that returns after Stop while retaining its durable job receipt', async () => {
     let resolveStart!: (value: { jobId: string; runId: string; requestDigest: string; status: 'running'; createdAt: string;
       updatedAt: string; stopped: boolean; outputNames: readonly string[]; artifacts: [] }) => void
-    const start = vi.fn((_input: ComputeJobInput) => new Promise<Parameters<typeof resolveStart>[0]>(resolve => { resolveStart = resolve }))
+    let entered!: () => void
+    const dispatched = new Promise<void>(resolve => { entered = resolve })
+    const start = vi.fn((_input: ComputeJobInput) => new Promise<Parameters<typeof resolveStart>[0]>(resolve => {
+      resolveStart = resolve
+      entered()
+    }))
     const cancel = vi.fn(async (runId: string, jobId: string) => ({ jobId, runId, requestDigest: 'digest', status: 'cancelled' as const,
       createdAt: '', updatedAt: '', stopped: true, outputNames: [], artifacts: [] }))
     const cancelRun = vi.fn(async () => {})
     const host = coordinator({ compute: { start, cancel, cancelRun, readArtifact: vi.fn() } })
     await host.beginRun(grant())
     const submitted = host.runCompute('host-run', 'submit-1', { language: 'python', code: 'print(1)' })
-    await Promise.resolve()
+    await Promise.race([dispatched, submitted.then(result => { throw new Error(JSON.stringify(result)) })])
     expect(start).toHaveBeenCalledTimes(1)
     const requested = start.mock.calls[0]?.[0]
     if (!requested) throw new Error('compute owner did not receive a job')

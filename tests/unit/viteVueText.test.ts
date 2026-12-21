@@ -3,8 +3,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { it, expect } from 'vitest'
-import { instrumentVuePreview } from '../../src/main/workbench/htmlPreview/viteVueText'
-import { locateJsxText, rememberJsxMap, type ViteJsxMaps } from '../../src/main/workbench/htmlPreview/viteJsxText'
+import { instrumentVuePreview } from '../../src/shared/html/modules/viteVueText'
+import { locateJsxText, rememberJsxMap, type ViteJsxMaps } from '../../src/shared/html/modules/viteJsxText'
 import { replaceJsxText } from '../../src/renderer/documentFiles/html/HtmlJsxTextEditor'
 
 it('maps one rendered Vue site, preserves template escaping and follows the actual keyed row', async () => {

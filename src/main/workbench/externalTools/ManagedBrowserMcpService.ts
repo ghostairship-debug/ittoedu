@@ -451,12 +451,36 @@ export class ManagedBrowserMcpService {
     return { paths }
   }
 
-  private async collectDownloads(run: BrowserRun, before: ReadonlySet<string>, result: McpCallResult): Promise<{ downloads: BrowserDownload[]; issues: { name: string; reason: string }[] }> {
+  private async collectDownloads(run: BrowserRun, input: { runId: string; signal?: AbortSignal },
+    before: ReadonlySet<string>, result: McpCallResult): Promise<{ downloads: BrowserDownload[]; issues: { name: string; reason: string }[] }> {
     const out: BrowserDownload[] = [], issues: { name: string; reason: string }[] = []
-    const announced = new Set<string>()
-    if (result.status === 'returned') for (const item of result.content) if (item.type === 'text') {
-      for (const match of item.text.matchAll(/(?:^|\n)- Downloaded file [^\n]*? to "(?:\.\/)?([^"\\/]+)"/g)) announced.add(match[1]!)
+    const announced = new Set<string>(), pending = new Set<string>()
+    const observe = (reply: McpCallResult) => {
+      if (reply.status !== 'returned') return
+      for (const item of reply.content) if (item.type === 'text') {
+        for (const match of item.text.matchAll(/(?:^|\n)- Downloading file ([^\r\n]+?) \.\.\./g)) pending.add(match[1]!)
+        for (const match of item.text.matchAll(/(?:^|\n)- Downloaded file ([^\r\n]+?) to "(?:\.\/)?([^"\\/]+)"/g)) {
+          pending.delete(match[1]!)
+          announced.add(match[2]!)
+        }
+      }
     }
+    observe(result)
+    // Edge MCP can deliver download-start with the click and download-finish only on
+    // a later observation. Wait for its saveAs receipt without repeating the click.
+    for (const time of [0.1, 0.25, 0.5, 1, 2]) {
+      if (!run.client || !pending.size || run.stopped || run.control !== 'agent' || input.signal?.aborted) break
+      const next = await run.client.invoke({ runId: input.runId, operationId: `host-download-${randomUUID()}`,
+        name: 'mcp.browser.browser_wait_for', arguments: { time }, signal: input.signal })
+      if (next.status !== 'returned' || run.stopped || input.signal?.aborted) break
+      const url = this.observedUrl(next)
+      if (url && url !== 'about:blank' && !this.allowedUrl(run.grant, url)) {
+        await this.stopRun(input.runId)
+        return { downloads: [], issues: [] }
+      }
+      observe(next)
+    }
+    for (const name of pending) issues.push({ name, reason: '下载尚未确认完成，请稍后读取浏览器快照，不要重复点击。' })
     for (const name of announced) {
       if (name === 'uploads' || before.has(name) || run.downloads.has(name)) continue
       const path = join(run.scratch!, name)
@@ -550,7 +574,7 @@ export class ManagedBrowserMcpService {
       else if (effect === 'write' || tool === 'browser_navigate') run.fileChooserSnapshotId = undefined
       if (effect === 'write' || tool === 'browser_navigate') run.snapshotId = undefined
       if (tool === 'browser_snapshot') run.snapshotId = randomUUID()
-      const { downloads, issues } = await this.collectDownloads(run, before, result)
+      const { downloads, issues } = await this.collectDownloads(run, input, before, result)
       for (const item of result.content) if (item.type === 'binary')
         run.resources.set(item.resourceId, { mimeType: item.mimeType, byteLength: item.byteLength })
       return { ...result, ...(run.snapshotId && tool === 'browser_snapshot' ? { snapshotId: run.snapshotId } : {}),

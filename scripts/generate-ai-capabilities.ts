@@ -6,13 +6,12 @@ import { stripTypeScriptTypes } from 'node:module'
 import { z } from 'zod'
 import { ordinaryTools, ordinaryToolRoute } from '../src/core/tools/ordinaryTools'
 import { describeExtensionTools } from '../src/core/tools/ToolCatalog'
-import { createCourseFromHtmlInputSchema, createCourseFromHtmlTool } from '../src/core/tools/HtmlImportTools'
+import { loadToolsDefinition } from '../src/core/tools/ToolRegistration'
 import { workflowTool } from '../src/core/tools/WorkflowTools'
-import { builtinComponentSourceKeys } from '../src/core/components/source/builtinSources'
+import { projectDocumentSchemas } from '../src/core/v2/guolingProject'
 import { courseAgentBundledSkills } from '../src/shared/courseAgentSkills'
-import { courseAgentCapabilityDiskIndex, courseAgentCapabilityQueryHelp, type CourseAgentCapabilityData, type CourseAgentCapabilityEntry } from '../src/shared/courseAgentCapabilities'
-import { componentDefinitionSchema, componentImplementationSchema, componentSurfaceSchema, courseProjectV10Schema } from '../src/shared/contracts/component-platform/schema'
-import { publishedCourseV3Schema } from '../src/shared/contracts/component-platform/published'
+import { capabilityCarriers as carriers, capabilityOwners as owners, capabilitySurfaces as surfaces,
+  courseAgentCapabilityDiskIndex, courseAgentCapabilityQueryHelp, type CourseAgentCapabilityData, type CourseAgentCapabilityEntry } from '../src/shared/courseAgentCapabilities'
 
 export const AI_CAPABILITY_INDEX_RECOMMENDED_BYTES = 16_384
 export const AI_CAPABILITY_DISCOVERY_MAX_BYTES = 8_192
@@ -25,7 +24,6 @@ export interface AiCapabilityGenerationResult {
   capabilityBundle: string
   bundledSkillBundle: string
   indexBytes: number
-  componentCatalogStatus: 'runtime-discovery'
 }
 
 function normalizeJson(value: unknown): unknown {
@@ -115,71 +113,44 @@ export async function generateAiCapabilityArtifacts(
   const resources = new Map<string, string>(skills.files)
   resources.set('skills/manifest.json', readableResourceJson(skills.manifest))
   const entries: CourseAgentCapabilityEntry[] = []
-  const surfaces = componentSurfaceSchema.shape.kind.options
-  const allScopes = [...surfaces.flatMap(surface => ['surface', 'global', 'instance'].map(owner => `${surface}:${owner}`)), 'program:global', 'program:instance']
-  const carriers = ['component']
-  const scopeNote = '普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。'
-
-  // Only the offline reference joins both sources. Questions stay in the built-in conversation.
-  const serviceNamespaces = new Set(['web', 'image', 'delegate', 'programmatic', 'mcp', 'workflow'])
+  const allScopes = surfaces.flatMap(surface => owners.map(owner => `${surface}:${owner}`))
+  const scopeNote = '普通连接启动时确定核心工具。专业工具按真实授权和当前任务发现，离线索引只提供查询。'
+  const serviceNamespaces = new Set(['web', 'image', 'delegate', 'programmatic', 'mcp', 'workflow', 'media', 'tools'])
   const extensions = [
     ...describeExtensionTools().map(({ name, description, schema, manual }) => ({
       name, description, inputSchema: schema, manual,
     })),
-    // These composites are supplied directly by the host.
-    { ...createCourseFromHtmlTool, inputSchema: z.toJSONSchema(createCourseFromHtmlInputSchema) },
+    loadToolsDefinition,
     workflowTool,
   ]
   const tools = [
-    ...ordinaryTools.filter(tool => ordinaryToolRoute(tool.name) !== 'question')
-      .map(tool => ({ ...tool, catalog: 'core' })),
-    ...extensions.map(tool => ({ ...tool, catalog: serviceNamespaces.has(tool.name.split('.')[0]) ? 'service' : 'extension' })),
+    ...ordinaryTools.map(tool => ({ ...tool, catalog: 'core' as const })),
+    ...extensions.map(tool => ({ ...tool, catalog: serviceNamespaces.has(tool.name.split('.')[0]) ? 'service' as const : 'extension' as const })),
   ].sort((a, b) => a.name.localeCompare(b.name, 'en')).map(tool => {
     const reference = { id: tool.name, path: `tools/${tool.name}.json`, catalog: tool.catalog }
-    resources.set(reference.path, readableResourceJson({ version: 1, ...tool, invocation: scopeNote }))
-    entries.push({ ...reference, kind: 'tool', label: tool.name, scopes: allScopes, carriers, summary: tool.description })
+    const invocation = ordinaryToolRoute(tool.name) === 'question' ? '仅内置会话可向用户提问。'
+      : tool.name === 'project.edit' ? '需要整份 GLX v2 工程的编辑授权，目录写权限不足以修改工程关系。'
+      : scopeNote
+    resources.set(reference.path, readableResourceJson({ version: 1, ...tool, invocation }))
+    const targets = tool.name === 'project.edit' ? ['glx-v2'] : tool.name.startsWith('office.') ? ['office', 'glx-v2', 'workspace'] : carriers
+    entries.push({ ...reference, kind: 'tool', label: tool.name, scopes: allScopes, carriers: [...targets], summary: tool.description })
     return reference
   })
 
-  const schemaResources = [
-    { id: 'course-project-v11', path: 'schemas/course-project-v11.json', schema: courseProjectV10Schema,
-      source: 'src/shared/contracts/component-platform/schema.ts', summary: '正式 Project V11 作者数据结构；rootIds/entry 和实例容器共同表达作品，修改通过当前工程工具和文档事务提交。' },
-    { id: 'published-course-v4', path: 'schemas/published-course-v4.json', schema: publishedCourseV3Schema,
-      source: 'src/shared/contracts/component-platform/published.ts', summary: 'Published V4 播放数据结构；由正式工程生成，包含程序根、嵌套容器与实际运行资源。' },
-  ]
-  for (const protocol of schemaResources) {
-    // Catalogs describe submitted JSON. Canonical parsers still normalize and
-    // validate inputs such as document text colors after this discovery step.
-    resources.set(protocol.path, readableResourceJson(z.toJSONSchema(protocol.schema, { io: 'input' })))
-    entries.push({ id: protocol.id, kind: 'protocol', label: protocol.id, path: protocol.path,
-      scopes: allScopes, carriers, summary: protocol.summary })
+  const summaries = {
+    manifest: '工程标识、入口、导出策略和媒体原件。',
+    deck: '页面、章节目录和导航。',
+    canvas: '画布原件块、镜头和命名状态。',
+    bindings: '跨文件联动、工作簿变更、公开单元格和试算。',
   }
-  const runtimeSources = [
-    'src/shared/contracts/component-platform/runtime.ts',
-    'src/shared/contracts/component-platform/project.ts',
-    'src/shared/contracts/component-platform/frame.ts',
-    'src/shared/contracts/component-platform/motion.ts',
-    'src/shared/contracts/component-platform/navigationMotion.ts',
-    'src/shared/contracts/component-platform/teacherController.ts',
-    'src/shared/contracts/interaction-v1/types.ts',
-  ]
-  resources.set('protocols/component-api5.json', readableResourceJson({
-    apiVersion: 5,
-    definitionSchema: z.toJSONSchema(componentDefinitionSchema, { io: 'input' }),
-    implementationSchema: z.toJSONSchema(componentImplementationSchema, { io: 'input' }),
-    types: Object.fromEntries(await Promise.all(runtimeSources.map(async source => [source, await fs.readFile(path.join(projectRoot, source), 'utf8')]))),
-    source: 'src/shared/contracts/component-platform/runtime.ts',
-    note: '组件 mount/update/dispose、可选 suspend/resume 和 scope、目标、事件、状态、媒体、互动、教师控制器端口取自正式合同。__runtime.activity 按实例回放 active/visible/playing，暂时离屏保留同一 mount；暂停为程序协作，不是任意网页硬冻结。相关类型保留原源码引用路径；实际端口由当前宿主提供。',
+  const schemas = Object.fromEntries(Object.entries(projectDocumentSchemas).map(([key, schema]) => {
+    const id = `glx-v2-${key}`
+    const location = `schemas/${id}.json`
+    resources.set(location, readableResourceJson(z.toJSONSchema(schema, { io: 'input', reused: 'ref' })))
+    entries.push({ id, kind: 'protocol', label: `.guoling/${key}.json`, path: location,
+      scopes: allScopes, carriers: ['glx-v2'], summary: summaries[key as keyof typeof summaries] })
+    return [key, location]
   }))
-  entries.push({ id: 'component-api5', kind: 'protocol', label: 'Component API 5', path: 'protocols/component-api5.json',
-    scopes: allScopes, carriers, summary: '统一组件源码运行接口、生命周期和实际宿主端口；作者数据使用 Project V11。', dependencies: ['course-project-v11'] })
-  resources.set('component-catalog.snapshot.json', readableResourceJson({
-    version: 1, status: 'runtime-discovery', builtinSourceKeys: [...builtinComponentSourceKeys].sort(),
-    tools: ['asset.search', 'asset.use', 'asset.save'],
-    note: '列出的 key 来自本次构建的默认组件源码登记。已安装资产库、授权、可用资源和宿主句柄须通过本轮公共工具发现，不由静态快照声明。',
-  }))
-  entries.push({ id: 'component-catalog', kind: 'reference', label: '组件源码与资产目录', path: 'component-catalog.snapshot.json',
-    scopes: allScopes, carriers, summary: '当前默认源码 key 及资产发现入口；目录可用性以当前宿主为准。', dependencies: ['asset.search', 'asset.use', 'asset.save'] })
 
   for (const [location, content] of skills.files) {
     const [, skillName, ...relativeParts] = location.split('/')
@@ -187,7 +158,7 @@ export async function generateAiCapabilityArtifacts(
     const label = content.match(/^# (.+)$/m)?.[1] ?? sourcePath
     const isEntry = sourcePath === 'SKILL.md'
     entries.push({ id: isEntry ? `skill:${skillName}` : `reference:${skillName}/${sourcePath.startsWith('scripts/') ? 'script-' : ''}${path.posix.basename(sourcePath, path.posix.extname(sourcePath))}`,
-      kind: isEntry ? 'skill' : 'reference', label, path: location, scopes: allScopes, carriers,
+      kind: isEntry ? 'skill' : 'reference', label, path: location, scopes: allScopes, carriers: [...carriers],
       summary: isEntry ? content.match(/^description: (.+)$/m)?.[1]?.slice(0, 300) ?? label : label,
       keywords: content.split('\n').filter(line => /^#{1,3} /.test(line)).join(' '),
     })
@@ -204,11 +175,10 @@ export async function generateAiCapabilityArtifacts(
   entries.sort((a, b) => a.id.localeCompare(b.id, 'en'))
   const semanticVersion = createHash('sha256').update(canonicalJson({ version: 1, entries,
     files: Object.fromEntries([...resources].sort(([a], [b]) => a.localeCompare(b, 'en'))) })).digest('hex')
-  const protocols = { project: { version: 11, schema: 'schemas/course-project-v11.json' },
-    published: { version: 4, schema: 'schemas/published-course-v4.json' }, component: { version: 5, source: 'protocols/component-api5.json' } }
+  const protocols = { project: { version: 2, schemas } }
   const discovery = { version: 1, semanticVersion, query: 'query.mjs', data: 'discovery-data.json',
     usage: courseAgentCapabilityQueryHelp, scope: scopeNote,
-    groups: { tools: 'query --kind tool', components: 'query --id component-catalog', skills: 'query --kind skill', references: 'query --kind reference' },
+    groups: { tools: 'query --kind tool', protocols: 'query --kind protocol', skills: 'query --kind skill', references: 'query --kind reference' },
     tools,
     protocols: entries.filter(entry => entry.kind === 'protocol').map(entry => ({ id: entry.id, path: entry.path })),
     cache: 'Reuse only with the same semanticVersion and the same query scope; source/material/observation versions are separate.',
@@ -218,17 +188,17 @@ export async function generateAiCapabilityArtifacts(
   const files = new Map(resources)
   files.set('discovery-data.json', courseAgentCapabilityDiskIndex(data))
   const index = { manifestVersion: AI_CAPABILITY_MANIFEST_VERSION, semanticVersion, protocols,
-    surfaces, componentRoles: componentDefinitionSchema.shape.role.options,
-    discovery: 'discovery.json', skills: 'skills/manifest.json', componentCatalog: 'component-catalog.snapshot.json',
+    surfaces, owners, carriers,
+    discovery: 'discovery.json', skills: 'skills/manifest.json',
     tools: discovery.tools, scope: scopeNote }
   files.set('index.json', readableResourceJson(index))
   const sizeWarning = indexSizeWarning(index)
   if (sizeWarning) console.warn(sizeWarning)
   return { files, capabilityBundle: canonicalJson(data), bundledSkillBundle: skills.bundle,
-    indexBytes: Buffer.byteLength(files.get('index.json')!, 'utf8'), componentCatalogStatus: 'runtime-discovery' }
+    indexBytes: Buffer.byteLength(files.get('index.json')!, 'utf8') }
 }
 
-async function listJsonFiles(rootPath: string): Promise<string[]> {
+async function listResourceFiles(rootPath: string): Promise<string[]> {
   const output: string[] = []
   const visit = async (directory: string): Promise<void> => {
     let entries: import('node:fs').Dirent[]
@@ -241,7 +211,7 @@ async function listJsonFiles(rootPath: string): Promise<string[]> {
     for (const entry of entries) {
       const absolute = path.join(directory, entry.name)
       if (entry.isDirectory()) await visit(absolute)
-      else if (entry.isFile() && /\.(json|md|mjs|py|ps1)$/.test(entry.name)) {
+      else if (entry.isFile() && /\.(json|md|mjs|py|ps1|html)$/.test(entry.name)) {
         output.push(path.relative(rootPath, absolute).replaceAll('\\', '/'))
       }
     }
@@ -260,7 +230,7 @@ export async function writeAiCapabilityArtifacts(
     await fs.writeFile(absolute, content, 'utf8')
   }
   const expectedPaths = new Set(generated.files.keys())
-  for (const relativePath of await listJsonFiles(outputRoot)) {
+  for (const relativePath of await listResourceFiles(outputRoot)) {
     if (expectedPaths.has(relativePath)) continue
     await fs.rm(path.join(outputRoot, ...relativePath.split('/')), { force: true })
   }
@@ -296,7 +266,7 @@ export async function checkAiCapabilityArtifacts(
     failures.push('来源溯源证据过期 generation-evidence.json')
   }
   const expectedPaths = new Set(generated.files.keys())
-  for (const relativePath of await listJsonFiles(outputRoot)) {
+  for (const relativePath of await listResourceFiles(outputRoot)) {
     if (!expectedPaths.has(relativePath)) failures.push(`多余 ${relativePath}`)
   }
   if (failures.length > 0) {
@@ -354,7 +324,7 @@ async function main(): Promise<void> {
       if (skills !== generated.bundledSkillBundle) throw new Error('打包 Skill 资源过期，请运行 generate:ai-capabilities')
     }
     console.log(
-      `AI 能力清单已是最新状态；索引 ${generated.indexBytes} 字节（建议 ${AI_CAPABILITY_INDEX_RECOMMENDED_BYTES} 字节），组件目录 ${generated.componentCatalogStatus}。`,
+      `AI 能力清单已是最新状态；索引 ${generated.indexBytes} 字节（建议 ${AI_CAPABILITY_INDEX_RECOMMENDED_BYTES} 字节）。`,
     )
     return
   }
@@ -366,7 +336,7 @@ async function main(): Promise<void> {
     await fs.writeFile(path.join(options.projectRoot, 'src/shared/generated/bundledSkills.json'), generated.bundledSkillBundle, 'utf8')
   }
   console.log(
-    `已生成 ${generated.files.size} 个 AI 能力文件；索引 ${generated.indexBytes} 字节（建议 ${AI_CAPABILITY_INDEX_RECOMMENDED_BYTES} 字节），组件目录 ${generated.componentCatalogStatus}。`,
+    `已生成 ${generated.files.size} 个 AI 能力文件；索引 ${generated.indexBytes} 字节（建议 ${AI_CAPABILITY_INDEX_RECOMMENDED_BYTES} 字节）。`,
   )
 }
 

@@ -243,14 +243,14 @@ it('sends a fixed GLX object with the active Office page and freezes both during
   }))
   render(<ExecutionAssistant root="C:/workspace" api={api([], { send })} settingsAPI={settingsAPI()}
     captureDocuments={captureDocuments} prepareSend={prepareSend} />)
-  fireEvent.click(await screen.findByRole('button', { name: /^固定 .*所选对象$/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /^固定 .*所选内容块$/ }))
   showGlx = false
   act(() => {
     officeFocus.setOpenFiles([{ path, name: '讲义.pptx', format: 'pptx' }], path)
     officeFocus.updateLocation(path, { page: 2 })
   })
   await waitFor(() => expect(screen.queryByRole('button', { name: /移除引用.*当前页面/ })).toBeNull())
-  expect(screen.getByRole('button', { name: /^取消固定 .*所选对象$/ })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /^取消固定 .*所选内容块$/ })).toBeInTheDocument()
   expect(screen.getByLabelText('切换引用范围：讲义.pptx，第 3 页')).toBeInTheDocument()
   fireEvent.change(screen.getByRole('textbox', { name: '给果铃AI发消息' }), { target: { value: '参考这两个位置' } })
   fireEvent.click(screen.getByRole('button', { name: '发送' }))

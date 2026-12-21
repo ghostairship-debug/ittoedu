@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { openCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
+import { readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
 import { serializeOpenAIResponsesRequest } from '../../src/main/workbench/providers/ChatGPTResponsesProvider'
@@ -55,7 +56,6 @@ async function fixture(step: (request: ModelRequest, turn: number) => Promise<Mo
     authorize: async () => {},
     resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested, id => host.tools.runFileAccess(id)),
     resolveExportDestination: async () => { throw new Error('No export requested') },
-    build: { build: async () => { throw new Error('No export requested') } },
     writer: { writeNew: async () => { throw new Error('No export requested') }, inspect: async () => null },
   })
   const unused = async (): Promise<never> => { throw new Error('Unexpected external call') }
@@ -69,21 +69,38 @@ async function fixture(step: (request: ModelRequest, turn: number) => Promise<Mo
   const provider: ModelProvider = { async *stream(request) { yield response(request, await step(request, ++turn)) } }
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider, initialCompiler,
     runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
-  cleanups.push(() => engine.shutdown())
+  let current = host
+  cleanups.push(async () => {
+    if (current === host) await engine.shutdown()
+    for (const { documentId } of current.registry.list()) await current.operate({ type: 'close', documentId, discardDirty: true })
+  })
+  async function recover(documentId: string) {
+    await engine.shutdown()
+    await host.glx(documentId).close(false)
+    current = new DocumentHostService(journal)
+    return current.restoreGlx(documentId)
+  }
   const run = async (instruction = '新建并生成演示') => {
     const started = await engine.start({ conversationId: randomUUID(), taskId: randomUUID(), instruction,
       documents: [], workspaceRoot: workspace, permission: 'workspace', selection })
     return engine.wait(started.runId)
   }
-  const disk = async (name = '演示.glx') => openCourseProjectV10Archive(await readFile(path.join(workspace, name)))
-  return { directory, workspace, journal, host, engine, run, disk }
+  const disk = async (name = '演示.glx') => modelToProjectData(await readGlxModel(path.join(workspace, name))).files['index.html']
+  return { directory, workspace, host, engine, run, disk, recover }
 }
 
+const blank = '<!doctype html><meta charset="utf-8">'
+const source = (snapshot: DocumentSnapshot) => modelToProjectData(snapshot.model).files['index.html']
+const create = (): ModelToolCall => ({ name: 'file.write', input: { name: '演示.glx', kind: 'glx-v2', mode: 'create', content: '' } })
+const read = (project: string): ModelToolCall => ({ name: 'file.read', input: { source: 'project', project, path: 'index.html' } })
+const edit = (project: string, newText: string, oldText = blank): ModelToolCall => ({ name: 'file.patch',
+  input: { source: 'project', project, path: 'index.html', oldText, newText } })
+
 it.each([
-  { format: 'glx', families: ['build', 'office', 'content'] },
-  { format: 'html', families: ['build', 'office', 'content'] },
-  { format: 'glx', families: [] },
-])('keeps a new $format draft editable from opening chat with families $families', async ({ format, families }) => {
+  { format: 'glx', withServices: true },
+  { format: 'html', withServices: true },
+  { format: 'glx', withServices: false },
+])('keeps a new $format draft editable from opening chat with services $withServices', async ({ format, withServices }) => {
   const name = '新展.' + format, html = '<main>本季首展</main>', catalogs: ModelRequest['tools'][] = []
   let target = ''
   const h = await fixture((request, turn) => {
@@ -93,160 +110,148 @@ it.each([
       expect(request.messages.slice(index + 1, index + 1 + message.tool_calls.length).map(m => m.tool_call_id))
         .toEqual((message.tool_calls as { id: string }[]).map(call => call.id))
     }
-    if (turn === 1) return { name: 'tools.load', input: { ...(families.length && { families }), names: ['file.create'] } }
-    if (turn === 2) return { name: 'file.create', input: { name } }
-    if (turn === 3) {
+    if (turn === 1) return { name: 'file.write', input: { name, mode: 'create', content: '', kind: format === 'glx' ? 'glx-v2' : 'html' } }
+    if (turn === 2) {
       target = lastData(request).target
-      return format === 'glx'
-        ? { name: 'project.apply', input: { project: target, path: 'entry.html', intent: 'program.set', content: html } }
-        : { name: 'file.write', input: { path: name, mode: 'replace', content: html } }
+      return format === 'glx' ? edit(target, html) : { name: 'file.write', input: { target, mode: 'replace', content: html } }
     }
-    if (turn === 4) return format === 'glx'
-      ? { name: 'project.read', input: { project: target, path: 'entry.html' } }
-      : { name: 'file.read', input: { path: name } }
-    if (turn === 5) return { name: 'tools.load', input: { names: ['file.search'] } }
-    if (turn === 6) return { name: 'file.search', input: { query: name } }
-    if (turn === 7) return { name: 'file.save', input: { target } }
-  }, new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
-    serializePayload: serializeModelPayload }))
+    if (turn === 3) return format === 'glx' ? read(target) : { name: 'file.read', input: { path: name } }
+    if (turn === 4) return { name: 'file.list', input: { query: name } }
+    if (turn === 5) return { name: 'file.save', input: { target } }
+  }, withServices ? new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
+    serializePayload: serializeModelPayload }) : undefined)
   const run = await h.run('创建并保存' + name)
-  expect(run.status, JSON.stringify(run.failure)).toBe('completed')
-  expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { unavailable: [] } })
-  expect(run.tools[3].result).toMatchObject({ kind: 'read', data: format === 'glx' ? { content: html } : { text: html } })
-  expect(run.tools[5].result).toMatchObject({ kind: 'read', data: { matches: [path.join(h.workspace, name)] } })
-  expect(run.tools[6].result).toMatchObject({ kind: 'read', data: { status: 'saved', dirty: false } })
-  const saved = format === 'glx' ? JSON.stringify((await h.disk(name)).project) : await readFile(path.join(h.workspace, name), 'utf8')
-  expect(saved).toContain(html)
-  console.info('DRAFT_DISCLOSURE', format, JSON.stringify(catalogs.map(tools => {
+  expect(run.status, JSON.stringify(run.failure ?? run.tools.map(t => t.result))).toBe('completed')
+  expect(run.tools[2].result).toMatchObject({ kind: 'read', data: format === 'glx' ? { content: html } : { text: html } })
+  expect(run.tools[3].result).toMatchObject({ kind: 'read', data: { matches: [path.join(h.workspace, name)] } })
+  expect(run.tools[4].result).toMatchObject({ kind: 'read', data: { status: 'saved', dirty: false } })
+  expect(format === 'glx' ? await h.disk(name) : await readFile(path.join(h.workspace, name), 'utf8')).toBe(html)
+  for (const tools of catalogs) {
+    const names = tools!.map(t => t.name)
+    expect(names).toEqual(expect.arrayContaining(['file.list', 'file.write', 'file.read', 'file.patch', 'file.save', 'document.export']))
+    expect(names.length).toBeLessThanOrEqual(12)
+    expect(names).not.toContain('web.search')
     const wire = JSON.parse(serializeOpenAIResponsesRequest({ selection: { ...selection,
       connection: { ...selection.connection, protocol: 'openai-responses' } }, messages: [{ role: 'user', content: name }], tools }))
-    return [tools!.length, Buffer.byteLength(JSON.stringify(wire.tools))]
-  })))
-  for (const [i, tools] of catalogs.entries()) {
-    const names = tools!.map(t => t.name)
-    if (i >= 1) expect(names).toContain('file.create')
-    if (i >= 1 && families.length) expect(names).toEqual(expect.arrayContaining(['office.inspect', 'project.apply', 'project.read']))
-    if (i >= 2 && format === 'glx') expect(names).toEqual(expect.arrayContaining(['project.apply', 'project.read', 'project.list']))
-    if (i >= 2) expect(names).toEqual(expect.arrayContaining(['file.write', 'file.read', 'file.save', 'document.export', 'tools.load']))
-    if (i < 5) {
-      expect(names).not.toContain('file.search')
-      // Opening discovery offers names or a directory, not an exhaustive list.
-      expect(tools!.find(t => t.name === 'tools.load')!.inputSchema.properties).toHaveProperty('names')
-    } else expect(names).toContain('file.search')
-    expect(names).not.toContain('web.search')
+    expect(wire.tools).toHaveLength(names.length)
   }
 }, 20_000)
 
 it('saves a new GLX once when initial generation ends and leaves later-run edits unsaved', async () => {
   let target = '', documentId = ''
   const h = await fixture(async (request, turn) => {
-    if (turn === 1) return { name: 'file.create', input: { name: '演示', kind: 'course-v10' } }
+    if (turn === 1) return create()
     if (turn === 2) {
       target = lastData(request).target; documentId = lastData(request).documentId
-      expect((await h.disk()).project.title).toBe('演示')
-      return { name: 'project.read', input: { project: target, path: 'project.json' } }
+      expect(await h.disk()).toBe(blank)
+      return read(target)
     }
-    if (turn === 3) return { name: 'project.apply', input: { project: target, path: 'project.json', content: JSON.stringify({ title: '生成中的框架' }) } }
+    if (turn === 3) return edit(target, '生成中的框架')
     if (turn === 4) {
-      expect((await h.disk()).project.title).toBe('演示')
-      return { name: 'project.read', input: { project: target, path: 'project.json' } }
+      expect(await h.disk()).toBe(blank)
+      return read(target)
     }
-    if (turn === 5) return { name: 'project.apply', input: { project: target, path: 'project.json', content: JSON.stringify({ title: 'AI 已生成的演示内容' }) } }
-    if (turn === 6) { expect((await h.disk()).project.title).toBe('演示'); return }
-    if (turn === 7) return { name: 'file.open', input: { path: '演示.glx' } }
-    if (turn === 8) { target = lastData(request).target; return { name: 'project.read', input: { project: target, path: 'project.json' } } }
-    if (turn === 9) return { name: 'project.apply', input: { project: target, path: 'project.json', content: JSON.stringify({ title: '后续未保存编辑' }) } }
+    if (turn === 5) return edit(target, 'AI 已生成的演示内容', '生成中的框架')
+    if (turn === 6) { expect(await h.disk()).toBe(blank); return }
+    if (turn === 7) return { name: 'file.read', input: { detail: 'object', path: '演示.glx' } }
+    if (turn === 8) { target = lastData(request).target; return read(target) }
+    if (turn === 9) return edit(target, '后续未保存编辑', 'AI 已生成的演示内容')
   })
   const result = await h.run()
-  expect(result.status).toBe('completed')
+  expect(result.status, JSON.stringify(result.failure ?? result.tools.map(t => t.result))).toBe('completed')
   expect(result.tools.filter(tool => tool.origin === 'host')).toMatchObject([{ call: { name: 'task.delivery', input: { target } },
     result: { kind: 'read', data: { status: 'saved', documentId, savedRevision: 2, dirty: false } } }])
-  expect((await h.disk()).project.title).toBe('AI 已生成的演示内容')
+  expect(await h.disk()).toBe('AI 已生成的演示内容')
   expect(h.host.registry.get(documentId).read()).toMatchObject({ dirty: false, revision: 2, undoDepth: 2 })
-  const reopened = await new DocumentHostService(path.join(h.directory, 'independent-open')).open(path.join(h.workspace, '演示.glx'))
-  expect(reopened).toMatchObject({ dirty: false, model: { kind: 'course-v10', project: { title: 'AI 已生成的演示内容' } } })
+  const cold = new DocumentHostService(path.join(h.directory, 'independent-open'))
+  const reopened = await cold.open(path.join(h.workspace, '演示.glx'))
+  try {
+    expect(reopened.dirty).toBe(false)
+    expect(source(reopened)).toBe('AI 已生成的演示内容')
+  } finally { await cold.operate({ type: 'close', documentId: reopened.documentId }) }
   const edited = await h.run('修改已有演示，暂不保存')
   expect(edited.status).toBe('completed')
   expect(edited.tools.some(tool => tool.call.name === 'task.delivery' || tool.call.name === 'file.save')).toBe(false)
-  expect(h.host.registry.get(documentId).read()).toMatchObject({ dirty: true, revision: 3, undoDepth: 3,
-    model: { project: { title: '后续未保存编辑' } } })
-  expect((await h.disk()).project.title).toBe('AI 已生成的演示内容')
+  expect(h.host.registry.get(documentId).read()).toMatchObject({ dirty: true, revision: 3, undoDepth: 3 })
+  expect(source(h.host.registry.get(documentId).read())).toBe('后续未保存编辑')
+  expect(await h.disk()).toBe('AI 已生成的演示内容')
 })
 
 it('saves the created course target after opening other files, leaving an existing course edit unsaved', async () => {
   let first = '', firstId = '', second = '', secondId = ''
   const h = await fixture(async (request, turn) => {
-    if (turn === 1) return { name: 'file.create', input: { name: '演示.glx' } }
+    if (turn === 1) return create()
     if (turn === 2) {
       first = lastData(request).target; firstId = lastData(request).documentId
-      return { name: 'file.open', input: { path: '其他演示.glx' } }
+      return { name: 'file.read', input: { detail: 'object', path: '其他演示.glx' } }
     }
-    if (turn === 3) { second = lastData(request).target; secondId = lastData(request).documentId; return { name: 'file.open', input: { path: '教学策划.md' } } }
-    if (turn === 4) return { name: 'project.read', input: { project: first, path: 'project.json' } }
-    if (turn === 5) return { name: 'project.apply', input: { project: first, path: 'project.json', content: JSON.stringify({ title: '正确的演示内容' }) } }
-    if (turn === 6) return { name: 'project.read', input: { project: second, path: 'project.json' } }
-    if (turn === 7) return { name: 'project.apply', input: { project: second, path: 'project.json', content: JSON.stringify({ title: '既有工程的待保存修改' }) } }
+    if (turn === 3) { second = lastData(request).target; secondId = lastData(request).documentId; return { name: 'file.read', input: { detail: 'object', path: '教学策划.md' } } }
+    if (turn === 4) return read(first)
+    if (turn === 5) return edit(first, '正确的演示内容')
+    if (turn === 6) return read(second)
+    if (turn === 7) return edit(second, '既有工程的待保存修改')
   })
   await h.host.agentFiles.execute({ runId: 'fixture', workspaceRoot: h.workspace, permission: 'workspace' },
-    'file.create', { name: '其他演示.glx' }, 'existing-course')
+    'file.write', { name: '其他演示.glx', mode: 'create', content: '', kind: 'glx-v2' }, 'existing-course')
   await writeFile(path.join(h.workspace, '教学策划.md'), '# 人工策划', 'utf8')
   const result = await h.run()
-  expect(result.status).toBe('completed')
-  expect((await h.disk()).project.title).toBe('正确的演示内容')
-  expect((await h.disk('其他演示.glx')).project.title).toBe('其他演示')
+  expect(result.status, JSON.stringify(result.failure ?? result.tools.map(t => t.result))).toBe('completed')
+  expect(await h.disk()).toBe('正确的演示内容')
+  expect(await h.disk('其他演示.glx')).toBe(blank)
   expect(await readFile(path.join(h.workspace, '教学策划.md'), 'utf8')).toBe('# 人工策划')
   expect(result.tools.filter(tool => tool.origin === 'host')).toMatchObject([{ result: { kind: 'read', data: { documentId: firstId } } }])
-  expect(h.host.registry.get(secondId).read()).toMatchObject({ dirty: true, revision: 1, model: { project: { title: '既有工程的待保存修改' } } })
+  expect(h.host.registry.get(secondId).read()).toMatchObject({ dirty: true, revision: 1 })
+  expect(source(h.host.registry.get(secondId).read())).toBe('既有工程的待保存修改')
 })
 
 it('saves initial generation after an interrupted task continues with a fresh run and document grant', async () => {
   let target = '', documentId = ''
   const h = await fixture((request, turn) => {
-    if (turn === 1) return { name: 'file.create', input: { name: '演示.glx' } }
+    if (turn === 1) return create()
     if (turn === 2) {
       target = lastData(request).target; documentId = lastData(request).documentId
-      return { name: 'project.read', input: { project: target, path: 'project.json' } }
+      return read(target)
     }
-    if (turn === 3) return { name: 'project.apply', input: { project: target, path: 'project.json', content: JSON.stringify({ title: '中断前的框架' }) } }
+    if (turn === 3) return edit(target, '中断前的框架')
     if (turn === 4) throw new Error('fixture: model connection interrupted')
-    if (turn === 5) return { name: 'project.read', input: { project: '演示.glx', path: 'project.json' } }
-    if (turn === 6) return { name: 'project.apply', input: { project: '演示.glx', path: 'project.json', content: JSON.stringify({ title: '继续后完成的首次成果' }) } }
+    if (turn === 5) return read(documentId)
+    if (turn === 6) return edit(documentId, '继续后完成的首次成果', '中断前的框架')
   })
   const interrupted = await h.run()
   expect(interrupted.status).toBe('partial')
   expect(interrupted.tools.some(tool => tool.call.name === 'task.delivery')).toBe(false)
   expect(h.host.registry.get(documentId).read()).toMatchObject({ dirty: true, revision: 1 })
-  expect((await h.disk()).project.title).toBe('演示')
+  expect(await h.disk()).toBe(blank)
   const resumed = await h.engine.resume(interrupted.runId, { ...interrupted.input,
     documents: [{ documentId, writable: [{ kind: 'document' }] }] })
   const completed = await h.engine.wait(resumed.runId)
   expect(completed.taskContinuedFrom).toBe(interrupted.runId)
   expect(completed.status).toBe('completed')
-  expect(completed.tools.some(tool => tool.call.name === 'file.create')).toBe(false)
+  expect(completed.tools.some(tool => tool.call.name === 'file.write')).toBe(false)
   expect(completed.tools.filter(tool => tool.call.name === 'task.delivery')).toMatchObject([{ result: { kind: 'read',
     data: { status: 'saved', documentId, savedRevision: 2, dirty: false } } }])
-  expect((await h.disk()).project.title).toBe('继续后完成的首次成果')
+  expect(await h.disk()).toBe('继续后完成的首次成果')
   expect(h.host.registry.get(documentId).read()).toMatchObject({ dirty: false, revision: 2, undoDepth: 2 })
 })
 
 it('keeps one committed edit recoverable and reports a failed save without replaying the content', async () => {
   let target = '', documentId = ''
   const h = await fixture((request, turn) => {
-    if (turn === 1) return { name: 'file.create', input: { name: '演示.glx' } }
-    if (turn === 2) { target = lastData(request).target; documentId = lastData(request).documentId; return { name: 'project.read', input: { project: target, path: 'project.json' } } }
-    if (turn === 3) return { name: 'project.apply', input: { project: target, path: 'project.json', content: JSON.stringify({ title: '保留的生成内容' }) } }
+    if (turn === 1) return create()
+    if (turn === 2) { target = lastData(request).target; documentId = lastData(request).documentId; return read(target) }
+    if (turn === 3) return edit(target, '保留的生成内容')
   })
   const saving = vi.spyOn(h.host, 'saveWithFact').mockRejectedValue(new DocumentSaveFailure('not-published', new Error('保存文件被占用')))
   const result = await h.run()
   expect(result.status).toBe('partial')
   expect(result.requests).toHaveLength(4)
   expect(saving).toHaveBeenCalledOnce()
-  expect(result.tools.filter(tool => tool.call.name === 'project.apply')).toHaveLength(1)
+  expect(result.tools.filter(tool => tool.call.name === 'file.patch')).toHaveLength(1)
   expect(result.tools.filter(tool => tool.origin === 'host')).toMatchObject([{ result: { kind: 'error', code: 'delivery-rejected', message: '保存文件被占用' } }])
-  expect((await h.disk()).project.title).toBe('演示')
-  expect(h.host.registry.get(documentId).read()).toMatchObject({ dirty: true, revision: 1, undoDepth: 1,
-    model: { kind: 'course-v10', project: { title: '保留的生成内容' } } })
-  const recovery = new DocumentHostService(h.journal)
-  const recovered = await recovery.operate({ type: 'restore', documentId }) as DocumentSnapshot
-  expect(recovered).toMatchObject({ dirty: true, revision: 1, undoDepth: 1, model: { project: { title: '保留的生成内容' } } })
+  expect(await h.disk()).toBe(blank)
+  expect(h.host.registry.get(documentId).read()).toMatchObject({ dirty: true, revision: 1, undoDepth: 1 })
+  expect(source(h.host.registry.get(documentId).read())).toBe('保留的生成内容')
+  const recovered = await h.recover(documentId)
+  expect(recovered).toMatchObject({ dirty: true, revision: 1, undoDepth: 1 })
+  expect(source(recovered)).toBe('保留的生成内容')
 })

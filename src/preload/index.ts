@@ -2,14 +2,10 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { DesktopAPI, OfficeProjectionRequest } from '../shared/ipcTypes'
 import type { LessonMaterialImportProgress } from '../shared/lessonMaterialDesktop'
 import type { AttachmentReadProgress } from '../shared/workbench/attachmentsDesktop'
-import type { SpatialViewportRequest } from '../shared/workbench/spatialViewport'
 
 // Sandboxed preloads cannot require local CommonJS modules at runtime. Keep this
 // whitelist self-contained; the shared declaration remains the source of API types.
 const IPC_CHANNELS = {
-  componentCompilation: 'component:compile',
-  htmlImport: 'html-import:operate',
-  flowImport: 'flow-import:read',
   imageResults: 'image-results:operate',
   imageResultsChanged: 'image-results:changed',
   externalMcp: 'external-mcp:operate',
@@ -17,18 +13,19 @@ const IPC_CHANNELS = {
   externalMcpUiStateReply: 'external-mcp:ui-state-reply',
   attachments: 'attachments:operate',
   execution: 'execution:operate',
-  dynamicContentTargets: 'dynamic-content:publish-targets',
   executionEvent: 'execution:event',
   acpEvent: 'execution:acp-event',
   executionEdit: 'execution:edit',
   executionSettings: 'execution-settings:operate',
   pixabaySettings: 'pixabay-settings:operate',
   workspaceFiles: 'workspace-files:operate',
+  studioFiles: 'studio-files:operate',
+  pickWorkspaceFile: 'workspace:pick-file',
+  glx: 'glx:operate',
   skillCatalog: 'skills:catalog',
   officeDocument: 'office-document:operate',
   xlsxTrialSeries: 'office-document:xlsx-trial-series',
   embeddedWorkbook: 'office-document:embedded-workbook',
-  embeddedProgram: 'component:embedded-program-files',
   extractWorkbook: 'office-document:extract-workbook',
   embeddedOffice: 'office-document:embedded-office',
   extractOffice: 'office-document:extract-office',
@@ -44,12 +41,8 @@ const IPC_CHANNELS = {
   documentEvent: 'documents:event',
   requestPrepareDocumentInput: 'document-input:prepare-request',
   prepareDocumentInputResult: 'document-input:prepare-result',
-  requestCaptureSpatialViewport: 'spatial-viewport:capture-request',
-  captureSpatialViewportResult: 'spatial-viewport:capture-result',
   requestRenderOffice: 'embedded-office:render-request',
   renderOfficeResult: 'embedded-office:render-result',
-  requestRenderDesign: 'embedded-design:render-request',
-  renderDesignResult: 'embedded-design:render-result',
   requestCaptureMediaCopy: 'media-copy:capture-request',
   captureMediaCopyResult: 'media-copy:capture-result',
   mediaArtifactBindingChanged: 'media-file:binding-changed',
@@ -58,32 +51,13 @@ const IPC_CHANNELS = {
   lesson: 'lesson:operate',
   materials: 'materials:operate',
   captureAuthoringObservation: 'local-agent:capture-observation',
-  dynamicAdmission: 'dynamic-admission:operate',
   legacyPpt: 'ppt:resave-import',
-  openProject: 'project:open',
-  listRecentProjects: 'project:list-recent',
-  openRecentProject: 'project:open-recent',
-  confirmProjectOpen: 'project:confirm-open',
-  saveProject: 'project:save',
-  writeRecoveryProject: 'project:write-recovery',
-  readRecoveryProject: 'project:read-recovery',
-  clearRecoveryProject: 'project:clear-recovery',
   selectImage: 'asset:select-image',
   selectImages: 'asset:select-images',
   selectAudio: 'asset:select-audio',
   selectAudios: 'asset:select-audios',
   selectVideo: 'asset:select-video',
   selectVideos: 'asset:select-videos',
-  selectComponent: 'component:select-package',
-  selectComponents: 'component:select-packages',
-  loadComponentCatalog: 'component-catalog:load',
-  selectComponentCatalogSource: 'component-catalog:select-source',
-  setComponentCatalogSourceTrust: 'component-catalog:set-source-trust',
-  readComponentCatalogPackage: 'component-catalog:read-package',
-  installComponentLibraryEntry: 'component-catalog:install-entry',
-  deleteComponentCatalogPackage: 'component-catalog:delete-package',
-  deleteComponentCatalogHtmlComponent: 'component-catalog:delete-html-component',
-  peekProjectArchive: 'project:peek-archive',
   exportHtml: 'export:write-html',
   htmlBuildStarted: 'export:html-build-started',
   cancelHtmlBuild: 'export:cancel-html-build',
@@ -92,19 +66,11 @@ const IPC_CHANNELS = {
   exportPdf: 'export:write-pdf',
   cancelPdfExport: 'export:cancel-pdf',
   pdfExportPrepared: 'export:pdf-prepared',
-  documentExportBuildRequest: 'document-export:build-request',
-  documentExportBuildReply: 'document-export:build-reply',
-  frozenDeliveryBuild: 'document-export:frozen-build',
-  frozenDeliveryCancel: 'document-export:frozen-cancel',
   pptxImportBuild: 'pptx-import:build',
   pptxImportCancel: 'pptx-import:cancel',
-  documentExportBuildCancel: 'document-export:build-cancel',
-  documentExportBuildProgress: 'document-export:build-progress',
   previewNetworkDocumentToken: 'preview-network:document-token',
   setPreviewNetworkPolicy: 'preview-network:set',
   releasePreviewNetworkPolicy: 'preview-network:release',
-  createComponentBootstrap: 'component-bootstrap:create',
-  releaseComponentBootstrap: 'component-bootstrap:release',
   dirtyState: 'app:dirty-state',
   editorClipboard: 'editor:clipboard',
   requestSave: 'app:request-save',
@@ -214,8 +180,6 @@ async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
 }
 
 const desktopAPI = Object.freeze<DesktopAPI>({
-  htmlImport: { import: input => invoke(IPC_CHANNELS.htmlImport, input) },
-  flowImport: { read: input => invoke(IPC_CHANNELS.flowImport, input ?? {}) },
   externalMcp: {
     status: () => invoke(IPC_CHANNELS.externalMcp, { type: 'status' }),
     configure: patch => invoke(IPC_CHANNELS.externalMcp, { type: 'configure', patch }),
@@ -347,7 +311,6 @@ const desktopAPI = Object.freeze<DesktopAPI>({
   },
   documents: {
     list: () => invoke(IPC_CHANNELS.documents, { type: 'list' }),
-    bootstrapCourse: () => invoke(IPC_CHANNELS.documents, { type: 'bootstrap-course' }),
     rename: (documentId, epoch, name) => invoke(IPC_CHANNELS.documents, { type: 'rename', documentId, epoch, name }),
     reveal: documentId => invoke(IPC_CHANNELS.documents, { type: 'reveal', documentId }),
     create: (model, suggestedName) => invoke(IPC_CHANNELS.documents, { type: 'create', model, suggestedName }),
@@ -405,12 +368,14 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     preserveDraft: (ref, source, expectedVersion, attachments) => invoke(IPC_CHANNELS.lessonDocument, { operation: 'preserve', ref, source, expectedVersion, attachments }),
   },
   workspaceFiles: input => invoke(IPC_CHANNELS.workspaceFiles, input),
+  studioFiles: input => invoke(IPC_CHANNELS.studioFiles, input),
+  pickWorkspaceFile: () => invoke(IPC_CHANNELS.pickWorkspaceFile),
+  glx: input => invoke(IPC_CHANNELS.glx, input),
   skillCatalog: input => invoke(IPC_CHANNELS.skillCatalog, input),
   officeDocument: input => invoke(IPC_CHANNELS.officeDocument, input),
   xlsxTrialSeries: input => invoke(IPC_CHANNELS.xlsxTrialSeries, input),
   getPathForFile: file => webUtils.getPathForFile(file),
   embeddedWorkbook: input => invoke(IPC_CHANNELS.embeddedWorkbook, input),
-  embeddedProgram: input => invoke(IPC_CHANNELS.embeddedProgram, input),
   extractWorkbook: input => invoke(IPC_CHANNELS.extractWorkbook, input),
   embeddedOffice: input => invoke(IPC_CHANNELS.embeddedOffice, input),
   extractOffice: input => invoke(IPC_CHANNELS.extractOffice, input),
@@ -433,48 +398,15 @@ const desktopAPI = Object.freeze<DesktopAPI>({
   lesson: (input) => invoke(IPC_CHANNELS.lesson, input),
   legacyPpt: (input) => invoke(IPC_CHANNELS.legacyPpt, input),
   captureAuthoringObservation: (input) => invoke(IPC_CHANNELS.captureAuthoringObservation, input),
-  buildFrozenDelivery: input => invoke(IPC_CHANNELS.frozenDeliveryBuild, input),
-  cancelFrozenDelivery: input => invoke(IPC_CHANNELS.frozenDeliveryCancel, input),
   buildPptxImport: input => invoke(IPC_CHANNELS.pptxImportBuild, input),
   cancelPptxImport: input => invoke(IPC_CHANNELS.pptxImportCancel, input),
-  dynamicAdmission: (input) => invoke(IPC_CHANNELS.dynamicAdmission, input),
   materials: (input) => invoke(IPC_CHANNELS.materials, input),
-  openProject: () => invoke(IPC_CHANNELS.openProject),
-  compileComponent: input => invoke(IPC_CHANNELS.componentCompilation, input),
-  listRecentProjects: () => invoke(IPC_CHANNELS.listRecentProjects),
-  openRecentProject: (input) => invoke(IPC_CHANNELS.openRecentProject, input),
-  confirmProjectOpen: (input) => invoke(IPC_CHANNELS.confirmProjectOpen, input),
-  saveProject: (input) => invoke(IPC_CHANNELS.saveProject, input),
-  writeRecoveryProject: (input) => invoke(IPC_CHANNELS.writeRecoveryProject, input),
-  readRecoveryProject: () => invoke(IPC_CHANNELS.readRecoveryProject),
-  clearRecoveryProject: () => invoke(IPC_CHANNELS.clearRecoveryProject),
-  peekProjectArchive: (input) => invoke(IPC_CHANNELS.peekProjectArchive, input),
   selectImage: () => invoke(IPC_CHANNELS.selectImage),
   selectImages: () => invoke(IPC_CHANNELS.selectImages),
   selectAudio: () => invoke(IPC_CHANNELS.selectAudio),
   selectAudios: () => invoke(IPC_CHANNELS.selectAudios),
   selectVideo: () => invoke(IPC_CHANNELS.selectVideo),
   selectVideos: () => invoke(IPC_CHANNELS.selectVideos),
-  selectComponentPackage: () => invoke(IPC_CHANNELS.selectComponent),
-  selectComponentPackages: () => invoke(IPC_CHANNELS.selectComponents),
-  loadComponentCatalog: () => invoke(IPC_CHANNELS.loadComponentCatalog),
-  selectComponentCatalogSource: () => invoke(
-    IPC_CHANNELS.selectComponentCatalogSource,
-  ),
-  setComponentCatalogSourceTrust: (input) => invoke(
-    IPC_CHANNELS.setComponentCatalogSourceTrust,
-    input,
-  ),
-  readComponentCatalogPackage: (input) => invoke(
-    IPC_CHANNELS.readComponentCatalogPackage,
-    input,
-  ),
-  deleteComponentCatalogHtmlComponent: (input) => invoke(
-    IPC_CHANNELS.deleteComponentCatalogHtmlComponent,
-    input,
-  ),
-  installComponentLibraryEntry: input => invoke(IPC_CHANNELS.installComponentLibraryEntry, input),
-  deleteComponentCatalogPackage: input => invoke(IPC_CHANNELS.deleteComponentCatalogPackage, input),
   exportHtml: (input) => invoke(IPC_CHANNELS.exportHtml, input),
   onHtmlBuildStarted: handler => {
     const receive = (_event: Electron.IpcRendererEvent, value: { documentId: string; requestId: string }) => handler(value)
@@ -493,27 +425,6 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     ipcRenderer.on(IPC_CHANNELS.pdfExportPrepared, listener)
     return () => ipcRenderer.removeListener(IPC_CHANNELS.pdfExportPrepared, listener)
   },
-  onDocumentExportBuildRequest: handler => {
-    const listener = (_event: Electron.IpcRendererEvent, request: unknown) => {
-      if (request && typeof request === 'object' && 'requestId' in request && typeof request.requestId === 'string')
-        handler(request as import('../shared/workbench/toolPorts').ExportBuildRequest)
-    }
-    ipcRenderer.on(IPC_CHANNELS.documentExportBuildRequest, listener)
-    return () => ipcRenderer.removeListener(IPC_CHANNELS.documentExportBuildRequest, listener)
-  },
-  sendDocumentExportBuildReply: reply => ipcRenderer.send(IPC_CHANNELS.documentExportBuildReply, reply),
-  onDocumentExportBuildCancel: handler => {
-    const listener = (_event: Electron.IpcRendererEvent, cancel: import('../shared/workbench/toolPorts').ExportBuildCancel) => handler(cancel)
-    ipcRenderer.on(IPC_CHANNELS.documentExportBuildCancel, listener)
-    return () => ipcRenderer.removeListener(IPC_CHANNELS.documentExportBuildCancel, listener)
-  },
-  sendDocumentExportBuildProgress: progress => ipcRenderer.send(IPC_CHANNELS.documentExportBuildProgress, progress),
-  createComponentBootstrap: input => invoke(IPC_CHANNELS.createComponentBootstrap, {
-    ...input, documentToken: requirePreviewNetworkDocumentToken(),
-  }),
-  releaseComponentBootstrap: input => invoke(IPC_CHANNELS.releaseComponentBootstrap, {
-    ...input, documentToken: requirePreviewNetworkDocumentToken(),
-  }),
   setPreviewNetworkPolicy: (input) => invoke(IPC_CHANNELS.setPreviewNetworkPolicy, {
     ...input,
     documentToken: requirePreviewNetworkDocumentToken(),
@@ -566,19 +477,6 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     ipcRenderer.on(IPC_CHANNELS.requestPrepareDocumentInput, listener)
     return () => { ipcRenderer.removeListener(IPC_CHANNELS.requestPrepareDocumentInput, listener) }
   },
-  onRequestCaptureSpatialViewport: handler => {
-    const listener = (_event: Electron.IpcRendererEvent, requestId: unknown, raw: unknown) => {
-      if (typeof requestId !== 'string' || !raw || typeof raw !== 'object') return
-      const input = raw as SpatialViewportRequest
-      if (typeof input.documentId !== 'string' || typeof input.epoch !== 'string' || typeof input.surfaceId !== 'string') return
-      void Promise.resolve().then(() => handler(input)).then(
-        value => ipcRenderer.send(IPC_CHANNELS.captureSpatialViewportResult, requestId, true, value),
-        error => ipcRenderer.send(IPC_CHANNELS.captureSpatialViewportResult, requestId, false, error instanceof Error ? error.message : String(error)),
-      )
-    }
-    ipcRenderer.on(IPC_CHANNELS.requestCaptureSpatialViewport, listener)
-    return () => { ipcRenderer.removeListener(IPC_CHANNELS.requestCaptureSpatialViewport, listener) }
-  },
   onRequestCaptureMediaCopy: handler => {
     const listener = (_event: Electron.IpcRendererEvent, requestId: unknown, input: unknown) => {
       if (typeof requestId !== 'string' || !input || typeof input !== 'object') return
@@ -593,7 +491,6 @@ const desktopAPI = Object.freeze<DesktopAPI>({
     return () => { ipcRenderer.removeListener(IPC_CHANNELS.requestCaptureMediaCopy, listener) }
   },
   onRequestRenderOffice: projectionReceiver<OfficeProjectionRequest>(IPC_CHANNELS.requestRenderOffice, IPC_CHANNELS.renderOfficeResult),
-  onRequestRenderDesign: projectionReceiver<Uint8Array>(IPC_CHANNELS.requestRenderDesign, IPC_CHANNELS.renderDesignResult),
   onMediaArtifactBindingChanged: handler => {
     const listener = (_event: Electron.IpcRendererEvent, change: import('../shared/workbench/mediaFiles').MediaArtifactBindingChanged) => handler(change)
     ipcRenderer.on(IPC_CHANNELS.mediaArtifactBindingChanged, listener)

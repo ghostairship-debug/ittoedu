@@ -4,7 +4,7 @@ import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { ContextualEditTarget } from '../../../shared/document/ports'
-import type { LessonDocumentEditorHandle } from '../../documentFiles/LessonDocumentEditor'
+import type { LessonDocumentEditorHandle as SourceEditor } from '../../documentFiles/LessonDocumentEditor'
 import type { RecoverableDocumentFilePort } from '../../documentFiles/documentFileSession'
 import type { LessonWorkspace } from '../../../shared/lessonWorkspace'
 import type { MediaFileEditorHandle } from '../../documentFiles/media/MediaFileEditor'
@@ -13,16 +13,27 @@ import type { DocxPreviewSnapshot, PptxPreviewRequest, PptxPreviewSnapshot } fro
 import type { PptxObjectEdit, OfficeEditContent } from '../../../shared/workbench/officeFiles'
 import type { OfficeDocumentRequest, OfficeDocumentSnapshot } from '../../../shared/workbench/officeDocument'
 import type { OfficeEditorHandle } from '../../documentFiles/office/officeEditorHandle'
-import type { WorkspaceCellTarget, WorkspaceWordTarget } from '../../../shared/workbench/workspaceLinks'
+import type { GlxImportSource } from '../../../shared/workbench/glxDesktop'
+import type { WorkspaceCellTarget, WorkspaceObjectTarget, WorkspaceWordTarget } from '../../../shared/workbench/workspaceLinks'
 
+export type GlxDestination = WorkspaceObjectTarget | WorkspaceCellTarget
 type OfficeDestination = { id: string } | WorkspaceCellTarget | WorkspaceWordTarget
+
+// Only tab lifecycle and the last committed view are shared between text and GLX.
+export type LessonDocumentEditorHandle = Omit<SourceEditor, 'session'> & {
+  insertGlx?(source: () => Promise<GlxImportSource | undefined>): Promise<void>
+  glxSelection?(): { pageId: string; blockIds: string[] } | undefined
+  session: Pick<SourceEditor['session'], 'documentId' | 'committedDocument' | 'subscribe' | 'drain' | 'dispose'
+    | 'suspendForClose' | 'resumeAfterCloseCancelled'> & { getSnapshot(): { dirty: boolean } }
+}
 
 export type LessonFileTab = {
   id: string
+  glx?: boolean
   documentId?: string
   path: string
   name: string
-  kind: 'document' | 'material' | 'course' | 'media' | 'presentation' | 'word' | 'spreadsheet'
+  kind: 'document' | 'material' | 'media' | 'presentation' | 'word' | 'spreadsheet'
   mediaSnapshot?: MediaFileSnapshot
   pptxSnapshot?: PptxPreviewSnapshot
   docxSnapshot?: DocxPreviewSnapshot
@@ -42,15 +53,6 @@ export type LessonFileTab = {
   lesson: LessonWorkspace | null
 }
 
-export interface CourseDocumentsPort {
-  activation?: number
-  documents: readonly DocumentSnapshot[]
-  activeDocumentId: string | null
-  /** Reads the current course view/selection scope without changing it. */
-  captureScope?(): () => boolean
-  activate(documentId: string, activateIf?: () => boolean): Promise<void | boolean>
-  close(documentId: string): Promise<boolean>
-}
 export interface ActiveDocumentTarget {
   name: string
   getEditor(): LessonDocumentEditorHandle | null
@@ -58,7 +60,6 @@ export interface ActiveDocumentTarget {
 }
 export interface DocumentTabsController {
   setDocumentVisible(visible: boolean): void
-  isCourseActive: boolean
   createMarkdown(name?: string): Promise<void>
   createText(name?: string): Promise<void>
   createHtml(name?: string): Promise<void>
@@ -67,8 +68,8 @@ export interface DocumentTabsController {
   /** Reads the existing navigation request identity without starting a navigation. */
   captureNavigationIdentity(): string
   cancelNavigation(): void
-  showCurrentCourse(foreground?: () => boolean): void
   setActiveTab(tab: string): void
+  attachGlx(snapshot: DocumentSnapshot, foreground: boolean): void
   focusDocument(documentId: string): Promise<void | boolean>
   openTab(tab: Omit<LessonFileTab, 'dirty' | 'id' | 'documentId'>): Promise<void>
   closeTab(tab: LessonFileTab): Promise<boolean>
@@ -91,14 +92,16 @@ export interface DocumentTabsController {
   updateDirty(path: string, dirty: boolean): void
   flushAll(): Promise<boolean>
   prepareOfficeFiles(paths: readonly string[]): Promise<boolean>
-  captureOfficeForImport(id: string): Promise<LessonFileTab | null>
+  captureOfficeForImport(id: string, options?: { background?: boolean }): Promise<LessonFileTab | null>
+  revealGlx(path: string, target: GlxDestination): void
+  glxTarget?: { tabId: string; target: GlxDestination; handled(): void }
   revealOfficeField(path: string, target: OfficeDestination): Promise<void>
   officeFieldTarget?: { tabId: string; handled(): void } & OfficeDestination
   saveOffice(id: string): Promise<boolean>
   saveOfficeAs(id: string): Promise<boolean>
   setOfficeAutoSave(id: string, enabled: boolean): void
   resolveOfficeClose(id: string, choice: 'save' | 'discard' | 'cancel'): Promise<boolean>
-  saveActiveDocument(): Promise<'course' | 'document' | 'none'>
+  saveActiveDocument(): Promise<'document' | 'none'>
   drainAll(documentIds?: readonly string[]): Promise<boolean>
   captureMediaDrafts(source: string, kind: 'file' | 'directory'): MediaFileDraftInput[]
   preserveAll(mode?: 'save' | 'preserve', documentIds?: readonly string[], canFinalize?: () => boolean): Promise<boolean>
@@ -113,75 +116,36 @@ export interface DocumentTabsController {
 }
 
 /** Owns only transient document-tab state and document-session lifecycles. */
-export function useDocumentTabsController({ documentPort, courseDocuments, mediaFiles }: {
-  courseDocuments?: CourseDocumentsPort
+export function useDocumentTabsController({ documentPort, mediaFiles }: {
   documentPort: RecoverableDocumentFilePort
   mediaFiles?(request: MediaFilesRequest): Promise<MediaFileSnapshot>
 }): DocumentTabsController {
   const [tabs, setTabs] = useState<LessonFileTab[]>([])
   const [activeTab, setActiveState] = useState('')
+  const [glxTarget, setGlxTarget] = useState<DocumentTabsController['glxTarget']>()
   const [officeFieldTarget, setOfficeFieldTarget] = useState<DocumentTabsController['officeFieldTarget']>()
   // Switching to Studio or chat keeps live editors mounted, without giving hidden files keyboard commands.
   const documentVisible = useRef(true)
   const activeTabRef = useRef(activeTab)
   function setActive(id: string) {
-    if (id !== activeTabRef.current) setOfficeFieldTarget(undefined)
+    if (id !== activeTabRef.current) { setOfficeFieldTarget(undefined); setGlxTarget(undefined) }
     activeTabRef.current = id
     setActiveState(id)
   }
+  function revealGlx(path: string, target: GlxDestination) {
+    const tab = tabsRef.current.find(item => item.id === activeTabRef.current && item.glx && normalized(item.path) === normalized(path))
+    if (!tab) return
+    const request = { tabId: tab.id, target, handled() {
+      setGlxTarget(previous => previous === request ? undefined : previous)
+    } }
+    setGlxTarget(request)
+  }
   const navigation = useRef(0)
-  const courseRef = useRef(courseDocuments); courseRef.current = courseDocuments
-  const previousCourse = useRef<string | null>(null)
-  const previousActivation = useRef<number | undefined>(undefined)
-  const pendingCourse = useRef<{ id: string; ticket: number } | null>(null)
-  function cancelNavigation() { ++navigation.current; pendingCourse.current = null }
-  function showCurrentCourse(foreground?: () => boolean) {
-    if (foreground?.() === false) return
-    const course = courseRef.current, active = course?.activeDocumentId
-    if (!active || !course.documents.some(snapshot => snapshot.documentId === active)) return
-    if (!foreground) cancelNavigation()
-    else pendingCourse.current = null
-    setActive(active)
-  }
+  function cancelNavigation() { ++navigation.current }
   function setActiveTab(id: string) {
-    const course = courseRef.current
-    if (id === 'course') {
-      const active = course?.activeDocumentId
-      if (!active || !course?.documents.some(item => item.documentId === active)) return
-      id = active
-    }
-    const ticket = ++navigation.current
-    const tab = tabsRef.current.find(value => value.id === id)
-    if (tab?.kind === 'course' && course) {
-      const pending = { id, ticket }; pendingCourse.current = pending
-      const isCurrent = () => ticket === navigation.current
-      const scope = course.captureScope?.()
-      const canActivate = () => isCurrent() && scope?.() !== false
-      void course.activate(id, canActivate).then(activated => { if (activated !== false && isCurrent()) setActive(id) })
-        .catch(() => { /* The course lifecycle retains the draft and reports its error. */ })
-        .finally(() => { if (pendingCourse.current === pending) pendingCourse.current = null })
-    } else { pendingCourse.current = null; setActive(id) }
+    cancelNavigation()
+    setActive(id)
   }
-  useEffect(() => {
-    const snapshots = courseDocuments?.documents ?? []
-    setTabs(current => [...current.filter(tab => tab.kind !== 'course'), ...snapshots.map(snapshot => ({
-      id: snapshot.documentId, documentId: snapshot.documentId, kind: 'course' as const,
-      path: snapshot.binding.kind === 'file' ? snapshot.binding.path : '',
-      name: snapshot.binding.kind === 'file' ? snapshot.binding.path.split(/[\\/]/).pop()! : snapshot.binding.suggestedName,
-      dirty: snapshot.dirty, lesson: null,
-    }))])
-    const active = courseDocuments?.activeDocumentId ?? null
-    if ((active !== previousCourse.current || courseDocuments?.activation !== previousActivation.current) && snapshots.some(item => item.documentId === active)) {
-      const pending = pendingCourse.current
-      const explicit = pending?.id === active && pending.ticket === navigation.current
-      const current = activeTabRef.current
-      const showingCourse = !current || tabsRef.current.some(tab => tab.id === current && tab.kind === 'course')
-      if (explicit || !pending && showingCourse) setActive(active!)
-      if (pending?.id === active) pendingCourse.current = null
-    }
-    previousCourse.current = active
-    previousActivation.current = courseDocuments?.activation
-  }, [courseDocuments?.documents, courseDocuments?.activeDocumentId, courseDocuments?.activation])
   const tabsRef = useRef(tabs); tabsRef.current = tabs
   const subscriptions = useRef(new Map<string, () => void>())
   const documents = useRef(new Map<string, LessonDocumentEditorHandle>())
@@ -236,11 +200,10 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
     if (unregistered) { setActiveTab(unregistered.id); return false }
     return true
   }
-  async function saveActiveDocument(): Promise<'course' | 'document' | 'none'> {
+  async function saveActiveDocument(): Promise<'document' | 'none'> {
     if (!documentVisible.current) return 'none'
     const tab = tabsRef.current.find(item => item.id === activeTab)
     if (!tab) return 'none'
-    if (tab.kind === 'course') return 'course'
     if (tab.kind === 'material') return 'none'
     if (tab.kind === 'presentation' || tab.kind === 'word' || tab.kind === 'spreadsheet') {
       if (!await saveOffice(tab.id)) throw new Error('当前 Office 修改尚未保存，请处理编辑区提示')
@@ -335,6 +298,7 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
     // The document host owns the source. Replace only its read-only preview, after opening succeeded.
     const preview = path && tabsRef.current.find(tab => isSvgPreview(tab) && normalized(tab.path) === normalized(path))
     const opened: LessonFileTab = { id, documentId: id, path, name, kind: 'document', dirty: snapshot.dirty,
+      ...(snapshot.model.resources.glx && { glx: true }),
       lesson: requested?.lesson ?? (preview ? preview.lesson : null) }
     const attach = (current: LessonFileTab[]) => {
       if (current.some(tab => tab.id === id)) return current
@@ -396,29 +360,20 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
   const createMarkdown = (name = '未命名 MD 文档') => createSource(name, 'markdown')
   const createText = (name = '未命名 TXT 文档') => createSource(name, 'text')
   const createHtml = (name = '未命名 HTML 网页') => createSource(name, 'html')
+  function attachGlx(snapshot: DocumentSnapshot, foreground: boolean) {
+    if (!snapshot.model.resources.glx) throw new Error('暂不支持旧版 .glx 文件，请打开 GLX v2 工程。')
+    attachSourceTab(snapshot)
+    if (foreground) setActive(snapshot.documentId)
+  }
   async function focusDocument(documentId: string) {
     const api = documentPort.documents
     if (!api) throw new Error('文档服务尚未连接')
     const ticket = ++navigation.current
-    pendingCourse.current = null
-    const isCurrent = () => ticket === navigation.current
-    const scope = courseRef.current?.captureScope?.()
-    const canActivate = () => isCurrent() && scope?.() !== false
     const snapshot = await api.read(documentId)
-    if (!canActivate()) return false
-    if (snapshot.model.kind === 'course-v10') {
-      if (!courseRef.current) throw new Error('果铃工程视图尚未连接')
-      const pending = { id: documentId, ticket }; pendingCourse.current = pending
-      try {
-        const activated = await courseRef.current.activate(documentId, canActivate)
-        if (activated !== false && isCurrent()) { setActive(documentId); return true }
-        return false
-      } finally { if (pendingCourse.current === pending) pendingCourse.current = null }
-      return
-    }
+    if (ticket !== navigation.current) return false
     attachSourceTab(snapshot)
-    if (isCurrent()) { setActive(documentId); return true }
-    return false
+    setActive(documentId)
+    return true
   }
   async function closeTab(tab: LessonFileTab) {
     if (isOfficeTab(tab)) {
@@ -433,9 +388,7 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
       }
       return resolveOfficeClose(tab.id, 'save')
     }
-    if (tab.kind === 'course') {
-      if (!courseRef.current || !await courseRef.current.close(tab.id)) return false
-    } else if (tab.kind === 'media') {
+    if (tab.kind === 'media') {
       const editor = mediaEditors.current.get(tab.id)
       if (!editor && tab.dirty) return false
       if (editor && !await editor.close()) { setActiveTab(tab.id); return false }
@@ -868,13 +821,13 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
     if (!background) setActiveTab(dirty.id)
     return false
   }
-  async function prepareOfficeFiles(paths: readonly string[]): Promise<boolean> {
+  async function prepareOfficeFiles(paths: readonly string[], background = false): Promise<boolean> {
     const selected = new Set(paths.map(normalized))
     // Freeze file identities before waiting: a later tab click must neither skip
     // a captured Office draft nor add the newly focused file to this submission.
     const ids = tabsRef.current.filter(tab => selected.has(normalized(tab.path))
       && (tab.kind === 'presentation' || tab.kind === 'word' || tab.kind === 'spreadsheet')).map(tab => tab.id)
-    for (const id of ids) if (!await drainOfficeInputs(id)) return false
+    for (const id of ids) if (!await drainOfficeInputs(id, background)) return false
     // Earlier files remain editable while a later file is saving. Refuse this
     // submission if a captured draft changed again; do not silently send an
     // older disk version or loop while the user is still typing.
@@ -882,18 +835,19 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
       const tab = tabsRef.current.find(item => item.id === id)
       if (!tab) return false
       if (tab.officeInputDirty || tab.officePending || officeMutations.current.has(id)) {
-        setActiveTab(id); return false
+        if (!background) setActiveTab(id)
+        return false
       }
     }
     return true
   }
-  async function captureOfficeForImport(id: string): Promise<LessonFileTab | null> {
+  async function captureOfficeForImport(id: string, { background = false } = {}): Promise<LessonFileTab | null> {
     const before = tabsRef.current.find(tab => tab.id === id)
     const ticket = navigation.current
-    if (!before || activeTabRef.current !== id || !await prepareOfficeFiles([before.path])) return null
+    if (!before || (!background && activeTabRef.current !== id) || !await prepareOfficeFiles([before.path], background)) return null
     // Flush can replace the binding. Read it from the live owner, never a captured render.
     const tab = tabsRef.current.find(item => item.id === id)
-    if (!tab || tab.path !== before.path || ticket !== navigation.current || activeTabRef.current !== id
+    if (!tab || tab.path !== before.path || ticket !== navigation.current || (!background && activeTabRef.current !== id)
       || tab.officeClosePending || tab.officeCloseLocked || tab.officeWindowSuspended || tab.officeSaveAsPending) return null
     if (tab.officeStale) throw new Error('当前文件版本已改变，请重新读取再导入。')
     return tab
@@ -952,7 +906,7 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
     }
     window.addEventListener('keydown', keydown, true)
     return () => window.removeEventListener('keydown', keydown, true)
-  }, [activeTab, courseDocuments])
+  }, [activeTab])
   const drainAll = async (documentIds?: readonly string[]) => {
     if (!documentIds && !await drainOfficeInputs()) return false
     for (const editor of [...documents.current.values()]) {
@@ -976,7 +930,7 @@ export function useDocumentTabsController({ documentPort, courseDocuments, media
     }
     return drafts
   }
-  return { tabs, activeTab, revealOfficeField, officeFieldTarget, setDocumentVisible(visible) { documentVisible.current = visible }, captureNavigationIdentity: () => String(navigation.current), cancelNavigation, showCurrentCourse, isCourseActive: tabs.some(tab => tab.id === activeTab && tab.kind === 'course'), createMarkdown, createText, createHtml, setActiveTab, focusDocument, openTab, closeTab, removeTab, registerEditor, editorRef, mediaEditorRef, mediaFiles: requestMediaFiles, updateMediaSnapshot, reloadPptx, editPptx, commitPptx, officeEditorRef, movePptxHistory, reloadDocx, cancelDocxPreview, reloadOffice, editOffice, moveOfficeHistory, updateDirty, flushAll, prepareOfficeFiles, captureOfficeForImport, saveOffice, saveOfficeAs, setOfficeAutoSave, resolveOfficeClose, saveActiveDocument, drainAll, captureMediaDrafts, preserveAll, hasDirtyInputs, suspendForClose, resumeAfterCloseCancelled, closeAll, disposeDocuments, activeDocumentTarget, selectionChanged, sendContextualCommand }
+  return { tabs, activeTab, revealGlx, glxTarget, revealOfficeField, officeFieldTarget, setDocumentVisible(visible) { documentVisible.current = visible }, captureNavigationIdentity: () => String(navigation.current), cancelNavigation, createMarkdown, createText, createHtml, setActiveTab, attachGlx, focusDocument, openTab, closeTab, removeTab, registerEditor, editorRef, mediaEditorRef, mediaFiles: requestMediaFiles, updateMediaSnapshot, reloadPptx, editPptx, commitPptx, officeEditorRef, movePptxHistory, reloadDocx, cancelDocxPreview, reloadOffice, editOffice, moveOfficeHistory, updateDirty, flushAll, prepareOfficeFiles, captureOfficeForImport, saveOffice, saveOfficeAs, setOfficeAutoSave, resolveOfficeClose, saveActiveDocument, drainAll, captureMediaDrafts, preserveAll, hasDirtyInputs, suspendForClose, resumeAfterCloseCancelled, closeAll, disposeDocuments, activeDocumentTarget, selectionChanged, sendContextualCommand }
 }
 
 function isOfficeTab(tab: LessonFileTab) {

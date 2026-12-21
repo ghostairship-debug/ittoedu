@@ -327,7 +327,7 @@ describe('durable execution submissions', () => {
       return new Promise<Response>((resolve, reject) => {
         releaseFirst = () => resolve(new Response(`data: ${JSON.stringify({ id: 'old-operation', model: 'fixture-model', choices: [{ index: 0,
           delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'old-write', type: 'function', function: {
-            name: modelToolWireName('text.replace'), arguments: JSON.stringify({ target: oldTarget, content: '迟到写入' }),
+            name: modelToolWireName('file.patch'), arguments: JSON.stringify({ target: oldTarget, oldText: '保持原文', newText: '迟到写入' }),
           } }] }, finish_reason: 'tool_calls' }] })}\n\ndata: [DONE]\n\n`, { headers: { 'Content-Type': 'text/event-stream' } }))
         const abort = () => { firstAborted = true; reject(new DOMException('stopped', 'AbortError')) }
         if (init?.signal?.aborted) abort(); else init?.signal?.addEventListener('abort', abort, { once: true })
@@ -358,8 +358,8 @@ describe('durable execution submissions', () => {
     expect(firstAborted).toBe(false)
     releaseFirst()
     const settled = await service.engine.wait(adjusted.run!.runId)
-    expect(settled.tools[0]).toMatchObject({ call: { name: 'text.replace' }, state: 'returned', notInvokedReason: 'steering' })
-    const lateResult = await documents.tools.execute(first.run!.runId, 'late-after-terminal', { name: 'text.replace', input: { target: oldTarget, content: '迟到写入' } })
+    expect(settled.tools[0]).toMatchObject({ call: { name: 'file.patch' }, state: 'returned', notInvokedReason: 'steering' })
+    const lateResult = await documents.tools.execute(first.run!.runId, 'late-after-terminal', { name: 'file.patch', input: { target: oldTarget, oldText: '保持原文', newText: '迟到写入' } })
     await waitUntil(async () => (await service.operate({ type: 'submission', workspaceId: conversation.workspaceId, conversationId: conversation.conversationId,
       submissionId: queuedA.submission.submissionId }) as ExecutionSubmissionRecord).state === 'accepted')
     await waitUntil(async () => fetchMock.mock.calls.length === 3)

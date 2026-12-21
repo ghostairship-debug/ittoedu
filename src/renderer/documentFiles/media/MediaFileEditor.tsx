@@ -5,7 +5,7 @@ import { MediaFileDraft } from './mediaFileDraft'
 import { bindMediaRegion, mediaRegionTarget, type MediaRegionTarget } from './mediaRegionTarget'
 import { PdfPagePreview } from './PdfPagePreview'
 import { editorShortcut } from '../../../shared/editorShortcuts'
-import { isEditorTextInputEvent } from '../../course/editorActionRouting'
+import { isEditorNativeHistoryEvent, isEditorTextInputEvent } from '../../editing/inputFocus'
 import { Hand, Redo2, RefreshCw, RotateCw, Undo2 } from 'lucide-react'
 import { FitRow } from '../../ui/FitRow'
 import { useDocumentCanvas } from '../DocumentCanvas'
@@ -242,11 +242,17 @@ export const MediaFileEditor = forwardRef<MediaFileEditorHandle, MediaFileEditor
   return <section className="media-file-editor" ref={editor}
     aria-label={content.kind === 'glb' ? '三维模型编辑' : content.kind === 'pdf' ? 'PDF 查看与编辑' : '图片查看与编辑'} inert={closeInputSuspended || undefined}
     onKeyDown={event => {
-      if (event.defaultPrevented || isEditorTextInputEvent(event.nativeEvent)) return
-      if (event.key === 'Escape') { event.preventDefault(); clearGesture(); setMode('select'); return }
+      if (event.defaultPrevented) return
       const shortcut = editorShortcut(event.nativeEvent)
+      if (shortcut === 'undo' || shortcut === 'redo') {
+        if (isEditorNativeHistoryEvent(event.nativeEvent)) return
+        event.preventDefault()
+        void draft[shortcut]()
+        return
+      }
+      if (isEditorTextInputEvent(event.nativeEvent)) return
+      if (event.key === 'Escape') { event.preventDefault(); clearGesture(); setMode('select'); return }
       if (shortcut === 'save' || shortcut === 'save-as') { event.preventDefault(); void (shortcut === 'save-as' ? saveAs() : save()) }
-      if (shortcut === 'undo' || shortcut === 'redo') { event.preventDefault(); void (shortcut === 'redo' ? draft.redo() : draft.undo()) }
     }}>
     <div className={content.kind === 'glb' ? 'media-file-editor__model-bar' : 'media-file-editor__bars'}>
       <FitRow className="document-toolbar media-file-editor__toolbar" outerClassName="document-toolbar-shell" role="toolbar" aria-label="文件轻编辑">

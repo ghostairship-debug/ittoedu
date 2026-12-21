@@ -5,6 +5,7 @@ import {
   type OfficeRunner, type WorkbookRunner,
 } from '../office/linkage'
 import { resourceContentSha256 } from '../../shared/resourceContent'
+import type { EmbeddedOfficeSnapshot } from '../../shared/workbench/embeddedOffice'
 import { embeddedWorkbookCell, type EmbeddedWorkbookResult } from '../../shared/workbench/embeddedWorkbook'
 import { readLinkedCell } from '../../shared/workbench/officeCellValue'
 import type { OfficeEditContent } from '../../shared/workbench/officeFiles'
@@ -20,7 +21,9 @@ export interface GuolingLinkageAdapters {
   office: OfficeRunner
 }
 
-type Change = { path: string; expectedRevision: number; content: Extract<OfficeEditContent, { format: 'xlsx' }> }
+type Change = { path: string; expectedRevision: number } & (
+  | { content: Extract<OfficeEditContent, { format: 'xlsx' }>; prepared?: never }
+  | { content?: never; prepared: EmbeddedWorkbookResult })
 type TextBinding = { path: string; key: string; ref: OfficeCellReference }
 type GuardedText = Extract<LinkagePlanOperation, { kind: 'text' }> & { expectedConsumers: readonly string[] }
 
@@ -39,7 +42,7 @@ function addOffice(project: ProjectData, model: LinkageProjectSnapshot, path: st
   return model.assets[path].officeCells!
 }
 
-function checkedOffice(run: OfficeRunner): OfficeRunner {
+export function checkedOffice(run: OfficeRunner): OfficeRunner {
   return async request => {
     const result = await run(request)
     if (request.fieldEdit?.type === 'refresh') {
@@ -52,6 +55,40 @@ function checkedOffice(run: OfficeRunner): OfficeRunner {
     }
     return result
   }
+}
+
+type Link = ProjectData['bindings']['links'][number]
+export function wordReference(from: Link['from']) {
+  return { assetId: from.path, target: from.wordTarget ?? { kind: 'field' as const, id: from.field } }
+}
+
+const noLegacyView = async () => { throw new Error('原件联动意外请求旧视图。') }
+
+/** Commit the detached source plus any newly bound fields and dependent
+ * presentation changes in one history entry. Never resolve a disk path. */
+export async function commitGuolingOffice(session: ProjectSessionPort, project: ProjectData, expectedRevision: number,
+  path: string, snapshot: EmbeddedOfficeSnapshot, run: OfficeRunner) {
+  if (session.revision !== expectedRevision) throw new LinkageConflictError('工程版本已变化。')
+  project.files[path] = snapshot.bytes
+  const model: LinkageProjectSnapshot = { assets: Object.create(null), bytes: Object.create(null), placements: Object.create(null) }
+  const markers = new Map(snapshot.fieldInfo?.fields.map(field => [field.id, field]))
+  for (const { from, to } of project.bindings.links) {
+    if (to.path === path) {
+      const field = markers.get(to.field)
+      if (!field || field.source || field.duplicateId)
+        throw new LinkageConflictError('修改会移除或重复关联字段，请先断开关联：' + to.field)
+    }
+    if (from.path !== path || snapshot.inspection.format !== 'docx' || !/\.pptx$/i.test(to.path)) continue
+    addOffice(project, model, path)
+    addOffice(project, model, to.path)[to.field] = wordReference(from)
+  }
+  if (model.assets[path]) {
+    const office = await planOfficeReadings(model, new Map(), checkedOffice(run), noLegacyView,
+      { id: path, snapshot }, Object.values(model.assets))
+    if (office.notices.length) throw new LinkageConflictError(office.notices.join('；'))
+    Object.assign(project.files, applyLinkagePlan(model, office.edits).snapshot.bytes)
+  }
+  return session.commit(project, expectedRevision)
 }
 
 function numeric(result: EmbeddedWorkbookResult, { sheet, cell }: OfficeCellReference) {
@@ -107,19 +144,19 @@ function projectText(project: ProjectData, model: LinkageProjectSnapshot, result
 /** Stage originals, shifted relationships and standard sources together on
  * the detached effective draft. Only the final CAS adds a history entry. */
 export async function applyGuolingLinkage(session: ProjectSessionPort,
-  { path: requested, expectedRevision, content }: Change, adapters: GuolingLinkageAdapters) {
+  { path: requested, expectedRevision, content, prepared }: Change, adapters: GuolingLinkageAdapters) {
   if (session.revision !== expectedRevision) throw new LinkageConflictError('工程版本已变化。')
   const base = session.snapshot()
   const project = { ...base, bindings: structuredClone(base.bindings), files: { ...base.files } }
   const path = sourceIndex(Object.keys(project.files))(requested)
-  if (!/\.xlsx$/i.test(path) || content.format !== 'xlsx') throw new Error('请选择 Excel 工作簿。')
+  if (!/\.xlsx$/i.test(path) || content && content.format !== 'xlsx') throw new Error('请选择 Excel 工作簿。')
   const bytes = original(project, path)
   const workbookVersion = resourceContentSha256(bytes)
   const asset = { id: path, path, filename: path.split('/').at(-1), workbookVersion }
   const request = { id: path, name: asset.filename, bytes, expectedVersion: workbookVersion }
-  const result = await adapters.workbook({ ...request, content })
+  const result = prepared ?? await adapters.workbook({ ...request, content })
   const { snapshot } = result
-  const edits = [...structuralWorkbookEdits(content) ?? [], ...result.rowMoves ?? []]
+  const edits = [...(content && structuralWorkbookEdits(content)) ?? [], ...result.rowMoves ?? []]
   const moves = { format: 'xlsx' as const, edits }
   const refs = trackWorkbookReferences(project.bindings, path, bytes, snapshot.bytes, moves)
   if (edits.length) {
@@ -149,7 +186,7 @@ export async function applyGuolingLinkage(session: ProjectSessionPort,
   // An unplaced Word original can still supply a paragraph to a slide.
   for (const { from, to } of project.bindings.links) {
     if (readings.has(from.path) && /\.docx$/i.test(from.path) && /\.pptx$/i.test(to.path))
-      addOffice(project, model, to.path)[to.field] = { assetId: from.path, target: { kind: 'field', id: from.field } }
+      addOffice(project, model, to.path)[to.field] = wordReference(from)
   }
   const replacement = replaceOriginal(model, { ...asset, workbookVersion: snapshot.binding.fileVersion }, snapshot.bytes)
   if (replacement.kind !== 'replace' || !replacement.expectedConsumers) throw new Error('缺少工作簿引用快照。')
@@ -160,8 +197,7 @@ export async function applyGuolingLinkage(session: ProjectSessionPort,
 
   // The neutral planner reads Word before refreshing dependent slides.
   // There are no legacy view placements to render into .guoling/.
-  const office = await planOfficeReadings(bound, readings, checkedOffice(adapters.office),
-    async () => { throw new Error('原件联动意外请求旧视图。') })
+  const office = await planOfficeReadings(bound, readings, checkedOffice(adapters.office), noLegacyView)
   const web = refreshWebTextFields(bound, webWorkbookFields(Object.values(bound.placements), path), snapshot, moves)
   if (office.notices.length) throw new LinkageConflictError(office.notices.join('；'))
   // applyLinkagePlan validates expectedConsumers on replace, reads on text.
@@ -171,5 +207,5 @@ export async function applyGuolingLinkage(session: ProjectSessionPort,
   Object.assign(project.files, next.bytes)
   projectText(project, next, result, targets)
   const revision = await session.commit(project, expectedRevision)
-  return { revision, notices: [...new Set([...notices, ...web.notices])], diagnostics: snapshot.diagnostics ?? [] }
+  return { revision, snapshot, notices: [...new Set([...notices, ...web.notices])], diagnostics: snapshot.diagnostics ?? [] }
 }

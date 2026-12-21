@@ -3,8 +3,8 @@ import type { NativeChartContent, TextRunStyle } from '../contracts/native-v1/ty
 import { assetReferencePath, componentReferenceName, courseComponentNameIssue } from '../composition/projectReferences'
 import { parse, type DefaultTreeAdapterTypes } from 'parse5'
 import type { DocumentBlock as FlowBlock } from './content'
-import { chartDataSchema, chartSeriesValues, createChartData } from '../../components/chart/data'
-import { changeChartType, chartSeriesColors, retainedChartIds } from '../../components/chart/contentOperations'
+import { chartDataSchema, chartSeriesValues, createChartData } from '../nativeChartData'
+import { changeChartType, chartSeriesColors, retainedChartIds } from '../nativeChartOperations'
 import { normalizeDocumentText, type FlowInline, type FlowTextContent, type MathStyle } from './content'
 type CourseAssetMeta = { id: string; path: string; filename?: string; kind?: 'image' | 'audio' | 'video' | 'font' }
 type PageDiagnostic = { level: 'info' | 'warning' | 'error'; code: string; message: string }
@@ -44,9 +44,6 @@ export interface FlowHtmlContext {
   assets: Assets
   /** Component package display names, for blocks that embed a component. */
   packageName(packageId: string): string
-  /** Undefined children keep an opaque reference. An empty string is an expanded,
-   * empty reading group; the output owner retains that distinction in its wrapper. */
-  instanceHtml?(instanceId: string, childrenHtml?: string): string
 }
 
 const escapeText = (value: string) => value.replace(/&/g, '&amp;').replace(/ /g, '&nbsp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -163,16 +160,14 @@ export function blockHtml(block: Block, context: FlowHtmlContext): string {
     case 'chart': return `<guoling-chart data-height="${block.height}"><script type="application/json">${scriptJson(chartPayload(block.chart))}</script></guoling-chart>`
     case 'formula': {
       const css = [block.style?.fontSize !== undefined ? `font-size:${block.style.fontSize}px` : '', block.style?.color ? `color:${block.style.color}` : ''].filter(Boolean).join(';')
-      const label = block.accessibleText === defaultAccessibleText(block.latex) ? '' : ` aria-label="${escapeAttribute(block.accessibleText)}"`
+      const label = block.accessibleText === defaultAccessibleText(block.latex, true) ? '' : ` aria-label="${escapeAttribute(block.accessibleText)}"`
       return `<div class="math"${label}${css ? ` style="${css}"` : ''}>\\[${escapeText(block.latex)}\\]</div>`
     }
     case 'code': return `<pre><code${block.language ? ` class="language-${escapeAttribute(block.language)}"` : ''}>${escapeText(block.code)}</code></pre>`
     case 'callout': return `<aside data-tone="${block.tone}">${block.title ? `<header>${inlineHtml(block.title)}</header>` : ''}<p>${inlineHtml(block.body)}</p></aside>`
     case 'section': return `<details${block.collapsedByDefault ? '' : ' open'}>\n<summary>${inlineHtml(block.title)}</summary>\n${block.blocks.map(child => blockHtml(child, context)).join('\n')}\n</details>`
     case 'component': return `<guoling-component name="${escapeAttribute(context.packageName(block.component.packageId))}"${block.wrap ? ` data-wrap="${block.wrap}"` : ''}></guoling-component>`
-    case 'course-instance':
-      if (!context.instanceHtml) throw new FlowContentError(`正式实例尚未连接 HTML 输出：${block.id}`)
-      return context.instanceHtml(block.id, block.blocks?.map(child => blockHtml(child, context)).join('\n'))
+    case 'course-instance': throw new FlowContentError(`旧正文对象“${block.title || block.id}”没有独立 HTML 源文，原件已保留。`)
     case 'course-component': return `<iframe src="../components/${escapeAttribute(block.name)}.html"${block.title ? ` title="${escapeAttribute(block.title)}"` : ''}${
       block.height !== undefined ? ` height="${block.height}"` : ''}${block.wrap ? ` data-wrap="${block.wrap}"` : ''}></iframe>`
   }
@@ -192,7 +187,7 @@ export interface FlowParseResult { blocks: Block[]; diagnostics: PageDiagnostic[
 export class FlowContentError extends Error {}
 
 /** Model HTML -> Flow blocks with fresh identities. Unsupported pieces are reported, never silently dropped. */
-export function parseFlowHtml(html: string, options: { parse?: PageParsePort; assets: Assets; requireResolvedAssets?: boolean; preserveMissingTableHeader?: boolean; instanceByPath?(path: string): string | undefined }): FlowParseResult {
+export function parseFlowHtml(html: string, options: { parse?: PageParsePort; assets: Assets; requireResolvedAssets?: boolean; preserveMissingTableHeader?: boolean }): FlowParseResult {
   const diagnostics: PageDiagnostic[] = []
   const warn = (code: string, message: string) => { if (!diagnostics.some(item => item.message === message)) diagnostics.push({ level: 'warning', code, message }) }
   const parsed = (options.parse ?? parseDocumentHtml)({ html })
@@ -251,7 +246,7 @@ export function parseFlowHtml(html: string, options: { parse?: PageParsePort; as
     const match = /^\\\[([\s\S]+)\\\]$/.exec(text) ?? /^\$\$([\s\S]+)\$\$$/.exec(text)
     if (!match) return undefined
     const latex = match[1]!.trim()
-    const accessibleText = element.attributes['aria-label'] || defaultAccessibleText(latex)
+    const accessibleText = element.attributes['aria-label'] || defaultAccessibleText(latex, true)
     if (!accessibleText) { warn('flow-math', `公式无法识别：${latex.slice(0, 60)}`); return undefined }
     const style: MathStyle = {}, css = applyCss({}, element)
     if (css.fontSize !== undefined) style.fontSize = css.fontSize
@@ -528,12 +523,9 @@ export function parseFlowHtml(html: string, options: { parse?: PageParsePort; as
           } catch (error) { warn('flow-chart', error instanceof Error ? error.message : String(error)) }
         }
       } else if (tag === 'guoling-instance') {
-        const id = options.instanceByPath?.(node.attributes.path ?? '')
-        if (!id) throw new FlowContentError(`正文引用的正式对象已不存在：${node.attributes.path ?? ''}`)
-        const expanded = node.attributes['data-flow-layout-group'] === 'true'
-          || node.children.some(child => child.kind === 'element' || child.kind === 'text' && Boolean(child.text.trim()))
-        block({ id, type: 'course-instance', ...(node.attributes.title ? { title: node.attributes.title } : {}),
-          ...(expanded ? { blocks: blocks(node.children) } : {}) })
+        flush()
+        warn('legacy-document-object', '粘贴内容含旧工程的对象引用，已保留可独立读取的正文，引用的原件不在剪贴板中。')
+        result.push(...blocks(node.children))
       } else if (tag === 'guoling-component') {
         // Matched to an existing block by the caller; a new one cannot be created from text.
         block({ id: stableFlowId('block'), type: 'component', component: { packageId: '', version: '' }, props: {}, staticFallbackAssetId: '',
@@ -635,11 +627,11 @@ function adoptChart(next: NativeChartContent, previous: NativeChartContent): Nat
 export function alignFlowBlocks(next: readonly Block[], previous: readonly Block[], context: FlowHtmlContext): { blocks: Block[]; unresolved: string[] } {
   const unresolved: string[] = []
   const signature = (block: Block) => {
-    const html = (block as Record<string, unknown>)[UNRESOLVED_COMPONENT] !== undefined
+    // An opaque Markdown fence keeps its saved ID without invoking an external HTML renderer.
+    if (block.type === 'course-instance') return JSON.stringify(block)
+    return (block as Record<string, unknown>)[UNRESOLVED_COMPONENT] !== undefined
       ? `<guoling-component name="${escapeAttribute(String((block as Record<string, unknown>)[UNRESOLVED_COMPONENT]))}"${'wrap' in block && block.wrap ? ` data-wrap="${block.wrap}"` : ''}></guoling-component>`
       : blockHtml(normalized(block), context)
-    // An instance ID is a formal reference, not parser-assigned prose identity.
-    return block.type === 'course-instance' ? JSON.stringify([block.id, html]) : html
   }
   const normalized = (block: Block): Block => {
     const clone = structuredClone(block) as Block & Record<string, unknown>

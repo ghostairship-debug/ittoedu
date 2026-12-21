@@ -17,6 +17,8 @@ import type { AttachmentReadProgress, AttachmentsDesktopAPI } from '../../src/sh
 import type { InputAttachmentReference } from '../../src/shared/workbench/attachments'
 import type { ModelSelection } from '../../src/shared/workbench/modelProvider'
 
+vi.mock('electron', () => ({ app: { isPackaged: true }, dialog: {} }))
+
 const roots: string[] = []
 afterEach(async () => {
   cleanup(); vi.restoreAllMocks()
@@ -102,8 +104,9 @@ it('M08-T04 keeps good snapshots while a failed read is retried, another failed 
     input: { id: 'm08', capturedAt: 1, instruction: '', context: [], attachments: sent }, selection, tools: [],
   })
   expect(compiled.manifest.explicitAttachments).toHaveLength(2)
-  // Composer text files go as a source index the model reads on demand; the index names the kept snapshots.
-  expect(compiled.manifest.explicitAttachments.every(item => item.delivery === 'source')).toBe(true)
+  expect(compiled.manifest.explicitAttachments.every(item => item.delivery !== 'source')).toBe(true)
+  expect(compiled.serialized).toContain('GOOD ORIGINAL')
+  expect(compiled.serialized).toContain('BAD RECOVERED')
   const delivered = await Promise.all(compiled.manifest.explicitAttachments.map(async item =>
     Buffer.from((await store.readRepresentation(item.attachmentId, item.representationId)).bytes).toString()))
   expect(delivered.sort()).toEqual(['BAD RECOVERED', 'GOOD ORIGINAL'])

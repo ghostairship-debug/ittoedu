@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { chromium } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { expect, it } from 'vitest'
 import { hasAnimationControls, setAnimationControls } from '../../src/renderer/documentFiles/html/htmlAnimationControls'
 
@@ -19,7 +19,7 @@ it('adds only one local script and removes only the owned source span', () => {
 })
 
 it('picks up DOMContentLoaded and onload openings once without taking over later answer effects', async () => {
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined })
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage({ offline: true })
     page.setDefaultTimeout(2500)
@@ -50,7 +50,7 @@ it('picks up DOMContentLoaded and onload openings once without taking over later
 }, 20000)
 
 it('scrubs finite CSS effects offline on one clock, preserving game inputs and independent animation clocks', async () => {
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined })
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage({ offline: true, viewport: { width: 760, height: 500 } })
     page.setDefaultTimeout(3000)

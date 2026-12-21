@@ -35,7 +35,7 @@ export type DocumentBlock = { id: string } & (
   | { type: 'callout'; tone: 'note' | 'example' | 'warning' | 'conclusion'; title?: FlowTextContent; body: FlowTextContent }
   | { type: 'section'; title: FlowTextContent; collapsedByDefault: boolean; blocks: DocumentBlock[] }
   | { type: 'component'; component: { packageId: string; version: string }; props: Record<string, unknown>; staticFallbackAssetId: string; wrap?: 'none' | 'left' | 'right' | 'both' }
-  /** A V10 editor projection. `id` is the formal instance identity; the host owns content and geometry. */
+  /** A previously saved Markdown object fence. Keep its opaque identity and any authored children. */
   | { type: 'course-instance'; title?: string; blocks?: DocumentBlock[] }
   /**
    * A named course component (`components/<name>.html`). `project.components` owns its definition; the block
@@ -44,6 +44,7 @@ export type DocumentBlock = { id: string } & (
   | { type: 'course-component'; name: string; title?: string; height?: number; wrap?: 'none' | 'left' | 'right' | 'both' }
 )
 
+export type DocumentTable = Extract<DocumentBlock, { type: 'table' }>
 export const documentIdSchema = z.string().min(1)
 const color = z.string().transform((value, context) => {
   const normalized = normalizeDocumentColor(value)
@@ -59,14 +60,14 @@ export const documentTextStyleSchema = z.object({
 }).strict()
 export const documentMathStyleSchema = documentTextStyleSchema.pick({ fontSize: true, color: true })
 export const inlineLinkSchema = z.object({ href: z.string().min(1), title: z.string().optional() }).strict()
-const latexSchema = z.string().min(1).max(16384).superRefine((value, ctx) => {
-  try { parseDocumentMath(value) } catch (error) { ctx.addIssue({ code: 'custom', message: error instanceof Error ? error.message : '无效公式' }) }
+const latexSchema = (display: boolean) => z.string().min(1).max(16384).superRefine((value, ctx) => {
+  try { parseDocumentMath(value, undefined, display) } catch (error) { ctx.addIssue({ code: 'custom', message: error instanceof Error ? error.message : '无效公式' }) }
 })
 const rangeFields = { rangeIds: z.array(documentIdSchema).optional() }
-const mathFields = { formulaId: documentIdSchema, latex: latexSchema, accessibleText: z.string().trim().min(1).max(4000), style: documentMathStyleSchema.optional() }
+const mathFields = { formulaId: documentIdSchema, accessibleText: z.string().trim().min(1).max(4000), style: documentMathStyleSchema.optional() }
 export const documentInlineSchema: z.ZodType<FlowInline> = z.discriminatedUnion('type', [
   z.object({ type: z.literal('text'), ...rangeFields, text: z.string(), style: documentTextStyleSchema.optional(), code: z.boolean().optional(), link: inlineLinkSchema.optional() }).strict(),
-  z.object({ type: z.literal('math'), ...rangeFields, ...mathFields, link: inlineLinkSchema.optional() }).strict(),
+  z.object({ type: z.literal('math'), ...rangeFields, ...mathFields, latex: latexSchema(false), link: inlineLinkSchema.optional() }).strict(),
   z.object({ type: z.literal('component'), ...rangeFields, instanceId: documentIdSchema, accessibleText: z.string(), style: documentTextStyleSchema.optional(), link: inlineLinkSchema.optional() }).strict(),
 ])
 export const documentTextContentSchema = z.object({ inlines: z.array(documentInlineSchema) }).strict()
@@ -117,12 +118,12 @@ export const documentBlockSchema: z.ZodType<DocumentBlock> = z.lazy(() => z.disc
   media,
   table,
   z.object({ ...base, type: z.literal('chart'), chart: chartNativeContentObjectSchema, height: z.number().finite().min(160).max(1600) }).strict(),
-  z.object({ ...base, type: z.literal('formula'), ...mathFields }).strict(),
+  z.object({ ...base, type: z.literal('formula'), ...mathFields, latex: latexSchema(true) }).strict(),
   z.object({ ...base, type: z.literal('code'), code: z.string().max(5000000), language: z.string().trim().min(1).max(100).optional() }).strict(),
   z.object({ ...base, type: z.literal('callout'), tone: z.enum(['note', 'example', 'warning', 'conclusion']), title: documentTextContentSchema.optional(), body: documentTextContentSchema }).strict(),
   z.object({ ...base, type: z.literal('section'), title: documentTextContentSchema, collapsedByDefault: z.boolean(), blocks: z.array(documentBlockSchema).max(100000) }).strict(),
   z.object({ ...base, type: z.literal('component'), component: z.object({ packageId: documentIdSchema, version: z.string().trim().min(1).max(100) }).strict(), props: ownRecordSchema(z.string(), ownJsonValueSchema), staticFallbackAssetId: documentIdSchema, wrap: z.enum(['none', 'left', 'right', 'both']).optional() }).strict(),
-  // Match the formal V10 identity contract, without a filename or display-name restriction.
+  // An opaque fence ID is independent of display names and filenames.
   z.object({ id: z.string().min(1), type: z.literal('course-instance'), title: z.string().optional(), blocks: z.array(documentBlockSchema).max(100000).optional() }).strict(),
   z.object({ ...base, type: z.literal('course-component'),
     name: z.string().superRefine((value, ctx) => { const issue = courseComponentNameIssue(value); if (issue) ctx.addIssue({ code: 'custom', message: issue }) }),

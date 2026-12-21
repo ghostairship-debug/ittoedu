@@ -4,6 +4,9 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DelegationJobService, type DelegationJobSnapshot } from '../../src/main/workbench/delegation/DelegationJobService'
+import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
+import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { NativeTaskRunner, type NativeExecutionEnginePort } from '../../src/main/workbench/delegation/NativeTaskRunner'
 import type { ExecutionRunRecord, ExecutionStart } from '../../src/shared/workbench/execution'
 import { modelToolResult, serviceToolOutcome } from '../../src/core/tools/modelToolResult'
@@ -89,11 +92,6 @@ it('publishes the ACP job on its own operation and stops only the matching worke
   const unsubscribe = service.subscribeChildren(job => cards.push(job))
   cleanups.push(() => fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
   cleanups.push(async () => { unsubscribe(); await service.cancelRun('parent') })
-  const [{ ExecutionDesktopService }, { ExecutionSettingsStore }, { DocumentHostService }] = await Promise.all([
-    import('../../src/main/workbench/execution/ExecutionDesktopService'),
-    import('../../src/main/workbench/providers/ExecutionSettingsStore'),
-    import('../../src/main/workbench/DocumentHostService'),
-  ])
   const documents = new DocumentHostService(path.join(root, 'documents'))
   const settings = new ExecutionSettingsStore({ directory: path.join(root, 'settings'), encryption: {
     isEncryptionAvailable: () => true, encryptString: text => Buffer.from(text), decryptString: bytes => bytes.toString(),
@@ -350,7 +348,7 @@ it('passes frozen identity to the current target owner across parent runs instea
   const resume = { job: 'regional', goal: 'Repair the control', outputs: ['result.html'] }
   expect(typeof agent.effect === 'function' && agent.effect(resume)).toBe('delegation-job')
   const result = await agent.handler({ host, runId: 'continued-parent', operationId: 'resume-local',
-    fetchImage: vi.fn(), useAsset: vi.fn(), saveAsset: vi.fn(), importAsset: vi.fn(), deleteAsset: vi.fn(), updateAsset: vi.fn() }, resume)
+    fetchImage: vi.fn() }, resume)
   const nextJob = (result.kind === 'read' ? result.data as { job: string } : null)!.job
   await vi.waitFor(async () => expect((await h.service.status('continued-parent', nextJob)).childRunId).toBeTruthy())
   expect(targetContext).toHaveBeenCalledExactlyOnceWith('continued-parent', undefined, frozen)

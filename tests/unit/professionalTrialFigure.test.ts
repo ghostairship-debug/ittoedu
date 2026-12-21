@@ -2,16 +2,11 @@
 import { JSDOM } from 'jsdom'
 import { expect, it } from 'vitest'
 import { createProfessionalTrialFigure } from '../../src/renderer/documentFiles/html/professionalTrialFigure'
-import { editGlxTrialFigure, readGlxTrialFigure, refreshGlxTrialFigure, trialFeedbackForField } from '../../src/core/course/trialFigure'
-import { editTrialText, trialTextFields } from '../../src/core/course/trialFigureText'
-import { applyTrialFieldEdit } from '../../src/core/course/trialAuthorField'
+import { editGlxTrialFigure, readGlxTrialFigure, refreshGlxTrialFigure, trialFeedbackForField } from '../../src/shared/html/trialFigure'
+import { editTrialText, trialTextFields } from '../../src/shared/html/trialFigureText'
 import { xlsxTrialDecision } from '../../src/shared/workbench/xlsxTrialDecision'
 import { parseXlsxSelectionRange } from '../../src/shared/workbench/xlsxSelection'
 import { xlsxTrialDataScript } from '../../src/shared/workbench/xlsxTrialData'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { WEB_DEFINITION } from '../../src/components/web/data'
-import { courseAuthorFieldTarget, targetFootprint } from '../../src/core/tools/ToolTargets'
-import { testContainerInstance } from '../helpers/glxWorkFixture'
 
 const table = {
   rows: [['分区', '等待'], ['西', '90.0%'], ['东', '57.5%'], ['全区', '68.3%']],
@@ -52,31 +47,19 @@ it('uses declared units on the referenced input, without treating a caption or a
   const dom = new JSDOM(updated, { runScripts: 'dangerously' })
   try { expect(dom.window.document.getElementById('trial-gap')?.textContent).toBe('比分界值 42 少 1份') }
   finally { dom.window.close() }
-  expect(() => applyTrialFieldEdit(updated, { kind: 'text', authorKey: 'tick', initialValue: '50%',
-    scope: { 'dom:4:data-id': 'chart-x' }, binding: { kind: 'dom', baseline: '50%', path: [
-      { tag: 'div', index: 1, attributes: { id: 'trial-chart' } }, { tag: 'svg', index: 0 },
-      { tag: 'text', index: 2, attributes: { 'data-chart-value-tick': 'true' } },
-    ] } }, '42%')).toThrow('数值轴')
+  const trial = readGlxTrialFigure(updated, '')!
+  expect(trialFeedbackForField(trial, 'trial-chart-value-tick')).toBeUndefined()
+  expect(() => editGlxTrialFigure(updated, '', 'chart-x', { feedback: { result: '50%', text: '42%' } })).toThrow()
 })
 
 it('distinguishes a changed condition from a new color while an embedded explanation is being rewritten', () => {
-  const project = createBlankCourseProjectV10('判断')
-  project.definitions[WEB_DEFINITION.id] = structuredClone(WEB_DEFINITION)
-  const root = testContainerInstance(project, 0)
-  root.childIds = ['figure']
   const path = 'key:selected', source = frame(original), id = 'chart-x'
-  const binding = courseAuthorFieldTarget(project.rootIds[0], { instanceId: 'figure', kind: 'text',
-    initialValue: readGlxTrialFigure(source, path)!.feedback![0].text, authorKey: 'feedback',
-    binding: { kind: 'dom', path: [{ tag: 'span', index: 0, attributes: { id: 'trial-feedback-0' } }], baseline: '' },
-    scope: { 'document:path': path, 'dom:2:data-id': id } })
-  function key(html: string) {
-    project.instances.figure = { id: 'figure', definitionId: WEB_DEFINITION.id, data: { html },
-      frame: { width: 320, height: 500, transform: [1,0,0,1,0,0] } }
-    return targetFootprint({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, binding)
-  }
-  const baseline = key(source)
-  expect(key(editGlxTrialFigure(source, path, id, { color: '#123456' }))).toBe(baseline)
-  expect(key(refreshGlxTrialFigure(source, path, id, table, results(.75)).html)).not.toBe(baseline)
+  const feedback = (html: string) => trialFeedbackForField(readGlxTrialFigure(html, path)!, 'trial-feedback-0')
+  const baseline = feedback(source)!
+  expect(feedback(editGlxTrialFigure(source, path, id, { color: '#123456' }))).toEqual(baseline)
+  const revised = feedback(refreshGlxTrialFigure(source, path, id, table, results(.75)).html)!
+  expect(revised.result).toBe(baseline.result)
+  expect(revised.values).not.toEqual(baseline.values)
 })
 
 it('uses native SVG point identities and one worksheet result series offline, including a reader-only reset', () => {

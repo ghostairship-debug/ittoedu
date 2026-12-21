@@ -2,7 +2,8 @@
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { chromium, type Browser } from 'playwright'
+import type { Browser } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { expect, it, vi } from 'vitest'
 import { PreviewNetworkPolicy } from '../../src/main/previewNetworkPolicy'
 import { HtmlPreviewService } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
@@ -200,7 +201,7 @@ it('reloads Vite React code and reports only GLB files actually served to the ac
     lease = await open()
     const url = lease.url.replace(/^courseware-preview:/, 'https:')
     let origin = new URL(url).origin
-    browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined })
+    browser = await launchTestChromium()
     const page = await browser.newPage()
     page.setDefaultTimeout(8_000)
     const errors: string[] = [], paths = new Set<string>()

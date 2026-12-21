@@ -1,71 +1,91 @@
-import { testContainerInstance } from '../helpers/glxWorkFixture'
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { expect, it } from 'vitest'
-import { promises as fs } from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
+import userEvent from '@testing-library/user-event'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { CHART_DEFINITION } from '../../src/components/chart'
-import { createChartData } from '../../src/components/chart/data'
-import { useEditorStore } from '../../src/renderer/store/editorStore'
-import { usePropertiesAuthoringBinding } from '../../src/renderer/composition/properties/usePropertiesAuthoringBinding'
-import { ChartProperties } from '../../src/renderer/ui/properties/ChartProperties'
-import { discardPropertiesDrafts, flushPropertiesDrafts, hasPropertiesDrafts } from '../../src/renderer/ui/properties/PropertyControls'
-import type { DocumentHostAPI } from '../../src/shared/workbench/desktop'
+import { HtmlTableChart } from '../../src/renderer/documentFiles/html/HtmlTableChart'
+import { HtmlSourceAnalysis } from '../../src/renderer/documentFiles/html/htmlSourceAnalysis'
+import { workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
 import type { DocumentOperationResult } from '../../src/shared/workbench/document'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
+import { documentHostAPI } from '../helpers/documentHostAPI'
 
-function ChartPanel() {
-  const context = usePropertiesAuthoringBinding({ onReplaceImage() {} })
-  if (context.kind !== 'slide-native' || context.view.type !== 'chart' || !context.commands.chart) throw new Error('Expected chart inspector')
-  return <ChartProperties node={context.view} bindingKey={context.draftBindingKey} commands={context.commands.chart} />
-}
-
-it('keeps professional chart input dirty while its real submit is pending and preserves it when ACK is refused', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'chart-draft-ack-'))
-  let documentId = ''
+it('preserves a pending chart draft after a rejected submission and applies it once on explicit retry', async () => {
+  if (!HTMLDialogElement.prototype.showModal) {
+    HTMLDialogElement.prototype.showModal = function () { this.open = true }
+    onTestFinished(() => { Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal') })
+  }
+  const root = await mkdtemp(join(tmpdir(), 'chart-draft-ack-'))
+  const host = new DocumentHostService(root)
+  const api = documentHostAPI(host)
+  const source = '<!doctype html><html><body><h1>成绩</h1></body></html>'
+  const committed = await api.create({ kind: 'text', source, resources: { assets: {}, components: {} } }, 'chart.html')
+  const { documentId } = committed
+  const unregister = workbenchSelection.register(documentId, () => api.read(documentId))
   try {
-    const host = new DocumentHostService(root), project = createBlankCourseProjectV10()
-    project.definitions[CHART_DEFINITION.id] = CHART_DEFINITION
-    project.instances.chart = { id: 'chart', definitionId: CHART_DEFINITION.id, data: JSON.parse(JSON.stringify(createChartData())),
-      frame: { transform: [1, 0, 0, 1, 20, 20], width: 600, height: 400 } }
-    testContainerInstance(project, 0).childIds.push('chart')
-    const snapshot = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'chart.h5lesson')
-    documentId = snapshot.documentId
-    let resolveAck!: (result: DocumentOperationResult) => void, operationId = ''
+    let resolveAck!: (result: DocumentOperationResult) => void
     const ack = new Promise<DocumentOperationResult>(resolve => { resolveAck = resolve })
-    const unavailable = async (): Promise<never> => { throw new Error('Outside chart fixture') }
-    const api: DocumentHostAPI = { ...host.internalAPI, bootstrapCourse: async () => snapshot, subscribe: host.subscribeEvents.bind(host),
-      dispatch: async operation => { operationId = operation.operationId; return ack },
-      saveWithDialog: unavailable, closeWithDialog: unavailable, close: unavailable, discardRecovery: unavailable }
-    await useEditorStore.getState().connectCourseDocuments(api)
-    useEditorStore.getState().selectNode('chart')
-    render(<ChartPanel />)
-    const input = screen.getByLabelText('系列一 在 甲 的值')
-    fireEvent.change(input, { target: { value: '42' } })
-    fireEvent.click(screen.getByRole('button', { name: '应用数据' }))
-    await waitFor(() => expect(operationId).not.toBe(''))
-    expect(hasPropertiesDrafts(documentId)).toBe(true)
-    expect(input).toHaveValue('42')
-    expect((await host.internalAPI.read(documentId)).undoDepth).toBe(0)
-    let flush: Promise<boolean> | undefined, finished = false
-    await act(async () => {
-      flush = flushPropertiesDrafts(documentId).then(ready => { finished = true; return ready })
-      await Promise.resolve()
+    let resume!: () => void
+    const retry = new Promise<void>(resolve => { resume = resolve })
+    const dispatch = vi.fn(api.dispatch).mockImplementationOnce(() => ack).mockImplementationOnce(async operation => {
+      await retry
+      return api.dispatch(operation)
     })
-    expect(finished).toBe(false)
+    render(<HtmlTableChart analysis={new HtmlSourceAnalysis(source)} committed={committed} documents={{ ...api, dispatch }} />)
+    fireEvent.click(screen.getByRole('button', { name: '表格作图' }))
+    const dialog = screen.getByRole('dialog', { name: '表格作图' })
+    const input = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '粘贴表格选区' })
+    const draft = '分类\t系列一\n甲\t42\n乙\t35'
+    fireEvent.change(input, { target: { value: draft } })
+    const controls = [input, screen.getByRole('checkbox', { name: '首行是表头' }),
+      ...['分类列', '数值列', '重点读数'].map(name => screen.getByRole('combobox', { name }))]
+    const apply = screen.getByRole('button', { name: '插入图表和读数' })
+    fireEvent.click(apply)
+    await waitFor(() => expect(dispatch).toHaveBeenCalledTimes(1))
+    const { operationId } = dispatch.mock.calls[0]![0]
+    expect(apply).toBeDisabled()
+    for (const control of controls) expect(control).toBeDisabled()
+    expect(screen.getByRole('button', { name: '关闭作图' })).toBeDisabled()
+    fireEvent(dialog, new Event('cancel', { cancelable: true }))
+    expect(input).toBeInTheDocument()
+    expect(input).toHaveValue(draft)
+    expect(await api.read(documentId)).toEqual(committed)
+
     await act(async () => {
       resolveAck({ status: 'failed', documentId, operationId, code: 'chart-refused', message: '图表正式提交被拒绝', applied: false })
-      expect(await flush).toBe(false)
+      await ack
     })
-    expect(screen.getByTestId('chart-data-apply-error')).toHaveTextContent('图表正式提交被拒绝')
-    expect(screen.getByLabelText('系列一 在 甲 的值')).toBe(input)
-    expect(input).toHaveValue('42')
-    expect(hasPropertiesDrafts(documentId)).toBe(true)
-    expect((await host.internalAPI.read(documentId)).undoDepth).toBe(0)
+    expect(screen.getByRole('alert')).toHaveTextContent('图表正式提交被拒绝')
+    expect(screen.getByRole('textbox', { name: '粘贴表格选区' })).toBe(input)
+    expect(input).toHaveValue(draft)
+    expect(apply).toBeEnabled()
+    for (const control of controls) expect(control).toBeEnabled()
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    expect(await api.read(documentId)).toEqual(committed)
+
+    fireEvent.click(apply)
+    await waitFor(() => expect(dispatch).toHaveBeenCalledTimes(2))
+    await userEvent.type(input, '0')
+    const lastVisibleValue = input.value.split('\t').at(-1)
+    resume()
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(dispatch).toHaveBeenCalledTimes(2)
+    expect(dispatch.mock.calls[1]![0].operationId).not.toBe(operationId)
+    const applied = await api.read(documentId)
+    expect(applied).toMatchObject({ revision: committed.revision + 1, undoDepth: 1 })
+    if (applied.model.kind !== 'text') throw new Error('Expected an HTML source document')
+    const html = new DOMParser().parseFromString(applied.model.source, 'text/html')
+    expect(html.querySelectorAll('figure')).toHaveLength(1)
+    expect(html.querySelector('figcaption strong')?.textContent).toBe('系列一')
+    expect(html.querySelector('tbody tr:last-child td:last-child')?.textContent).toBe(lastVisibleValue)
+    expect(Array.from(html.querySelectorAll('tbody td'), cell => cell.textContent)).toEqual(['甲', '42', '乙', '35'])
   } finally {
-    cleanup(); discardPropertiesDrafts(documentId); useEditorStore.getState().courseBridge.dispose()
-    await fs.rm(root, { recursive: true, force: true })
+    cleanup()
+    unregister()
+    await closeTestDocuments(host)
+    await rm(root, { recursive: true, force: true })
   }
 })

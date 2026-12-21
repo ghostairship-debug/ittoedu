@@ -56,7 +56,7 @@ it.each(['automatic', 'stepwise'] as const)('a stored %s selector does not becom
   expect(ended.input.permission).toBe('read-only')
   expect(requests).toHaveLength(1)
   expect(requests[0]).toContain(text)
-  expect(requests[0]).toContain('不要询问用户选择自动或逐步模式')
+  expect(ended.tools.map(tool => tool.call.name)).not.toContain('ask_user')
   expect(requests[0]).not.toContain('先用 ask_user purpose=advancement-mode')
   const persisted = await h.service.operate({ type: 'conversation', ...h.identity }) as ConversationRecord
   expect(persisted.advancementMode).toBe(advancementMode)

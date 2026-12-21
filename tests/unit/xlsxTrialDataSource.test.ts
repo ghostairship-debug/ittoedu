@@ -1,6 +1,5 @@
 import { expect, it } from 'vitest'
 import { xlsxTrialDataScript } from '../../src/shared/workbench/xlsxTrialData'
-import { readTrialDataSource, refreshTrialDataSource } from '../../src/core/course/trialDataSource'
 import { createProfessionalTrialFigure } from '../../src/renderer/documentFiles/html/professionalTrialFigure'
 
 const table = {
@@ -20,20 +19,21 @@ function data(threshold: number) {
   }
 }
 
-it('refreshes only the generated data in a hand-drawn program and flags independent text for review', () => {
-  const figure = createProfessionalTrialFigure(table, { headers: 1, category: 0, value: 1, reading: 2 }, 'table-a', data(.7))
-  const script = xlsxTrialDataScript(figure)
-  const author = '<script>const draw = () => window.trialData.rows[1].I1</script>'
-  const source = '<p>达到 70% 即出发</p><script>' + script + '</script>' + author
-  const selected = readTrialDataSource(source)!
-  expect(selected).toMatchObject({ id: 'table-a', input: 'C4', source: 'Excel 选区 H1:I3' })
-  const result = refreshTrialDataSource(source + '<p>教师新写的提示</p>', selected.id, table, data(.8), selected.snapshot)
-  expect(result.review).toEqual([{ line: 1, text: '达到 70% 即出发' }])
-  expect(result.html.endsWith(author + '<p>教师新写的提示</p>')).toBe(true)
-  expect(readTrialDataSource(result.html)?.snapshot).toContain('"value":4,"I1":"待定","I3":"70.0%"')
-  expect(() => refreshTrialDataSource(result.html, selected.id, table, data(.7), selected.snapshot)).toThrow('试算数据已变化')
-  expect(() => refreshTrialDataSource(source, selected.id, { ...table, coordinates: { rows: [2, 3, 4], columns: [8, 9] } }, data(.8))).toThrow('原选区')
-  expect(readTrialDataSource(source + source)).toBeUndefined()
-  expect(readTrialDataSource(source.replace(';</script>', ';draw();</script>'))).toBeUndefined()
-  expect(readTrialDataSource('<script>window.trialData={"rows":[]};</script>')).toBeUndefined()
+it('publishes trial series for the exact selection and updates the threshold without running the author script', () => {
+  const figure = (minimum: number) => createProfessionalTrialFigure(table,
+    { headers: 1, category: 0, value: 1, reading: 2 }, 'table-a', data(minimum))
+  const author = '<script>throw Error("do not execute")</script>'
+  const read = (threshold: number) => {
+    const script = xlsxTrialDataScript('<p>达到 70% 即出发</p>' + figure(threshold) + author)!
+    expect(script.startsWith('window.trialData=')).toBe(true)
+    expect(script).not.toContain('达到 70%')
+    expect(script).not.toContain('do not execute')
+    return JSON.parse(script.slice('window.trialData='.length, -1))
+  }
+  expect(read(.7)).toMatchObject({ input: 'C4', threshold: .7, original: 3,
+    origin: { id: 'table-a', range: 'H1:I3', cell: 'I1', reading: 'I3' } })
+  expect(read(.7).rows[1]).toMatchObject({ value: 4, I1: '出发', I3: '70.0%', achieved: true })
+  expect(read(.8).rows[1]).toMatchObject({ value: 4, I1: '待定', I3: '70.0%', achieved: false })
+  expect(xlsxTrialDataScript(figure(.7) + figure(.8))).toBeUndefined()
+  expect(xlsxTrialDataScript(author + '<script>window.trialData={"rows":[]};</script>')).toBeUndefined()
 })

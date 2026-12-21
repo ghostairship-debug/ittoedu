@@ -1,15 +1,15 @@
 // @vitest-environment node
 import { afterAll, beforeAll, expect, it } from 'vitest'
-import { chromium, type Browser, type Page } from 'playwright'
-import { domAuthoringFactorySource, type createDomAuthoring } from '../../src/components/web/authoringDom'
-import { IDENTITY_MATRIX, frameToSpaceMatrix, transformPoint } from '../../src/core/components/geometry'
-import { LocalAuthorTransformGesture } from '../../src/renderer/componentPlatform/surfaces/slide/freeTransformGesture'
-import { componentAuthorGeometryObservationSchema } from '../../src/shared/contracts/component-platform/schema'
-import type { ComponentAuthorRecord } from '../../src/shared/contracts/component-platform/runtime'
+import type { Browser, Page } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
+import { domAuthoringFactorySource, type createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
+import { IDENTITY_MATRIX, frameToSpaceMatrix, transformPoint } from '../../src/shared/affineGeometry'
+import { LocalAuthorTransformGesture } from '../../src/shared/html/authorTransform'
+import { componentAuthorGeometryObservationSchema, type ComponentAuthorRecord } from '../../src/shared/html/preview/contracts'
 
 type Harness = Window & typeof globalThis & { adapter: ReturnType<typeof createDomAuthoring>; records: Record<string, ComponentAuthorRecord> }
 let browser: Browser
-beforeAll(async () => { browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined }) })
+beforeAll(async () => { browser = await launchTestChromium() })
 afterAll(async () => { await browser?.close() })
 
 async function mount(page: Page) {

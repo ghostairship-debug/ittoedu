@@ -1,7 +1,7 @@
 import { serialize, deserialize } from 'node:v8'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
-import type { ComponentAuthorRecord } from '../../src/shared/contracts/component-platform/runtime'
+import type { ComponentAuthorRecord } from '../../src/shared/html/preview/contracts'
 import type { DurableDocumentState, DocumentOperation, DocumentPersistence } from '../../src/shared/workbench/document'
 import type { HtmlPreviewEditContext } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
@@ -39,8 +39,8 @@ it('preserves the real wrapper patch execution facts across accepted effects, Un
   expect(await service.edit({ type: 'html-preview.edit', operationId: 'wrapper-text', documentId: 'doc', epoch: 'epoch', baseRevision: 0,
     bindingVersion: 1, leaseId: 'lease', loadId: 'load', target: 'dynamic', change: { kind: 'text', value: 'After 中😀' } }, context)).toMatchObject({ status: 'applied' })
   const updated = (session.read().model as { source: string }).source
-  expect(extractHtmlAuthoringRecords(updated).source).toBe(authorSource)
-  expect(readHtmlAuthoringRecords(updated).selected.overrides.text).toBe('After 中😀')
+  expect(extractHtmlAuthoringRecords(updated).source).toBe(authorSource.replace('Original', 'After 中😀'))
+  expect(readHtmlAuthoringRecords(updated)).toEqual({})
   expect(execute.mock.calls[0]![0].textChanges!.source.length).toBeGreaterThan(3)
   const effect = durable.past[0]!.effects![0]!
   if (effect.kind !== 'source') throw new Error('Expected source facts')

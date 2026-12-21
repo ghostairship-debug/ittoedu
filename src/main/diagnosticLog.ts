@@ -129,10 +129,10 @@ export async function exportDiagnosticReport(
   if (consent.response !== 0) return null
   let attachments: string[] = []
   if (consent.checkboxChecked) {
-    const selected = await dialog.showOpenDialog(window, { title: '主动选择附加到诊断的文档', properties: ['openFile', 'multiSelections'], filters: [{ name: '果铃工程与 Markdown 文档', extensions: ['glx', 'h5lesson', 'md'] }] })
+    const selected = await dialog.showOpenDialog(window, { title: '主动选择附加到诊断的文档', properties: ['openFile', 'multiSelections'], filters: [{ name: '果铃工程与 Markdown 文档', extensions: ['glx', 'md'] }] })
     if (selected.canceled || !selected.filePaths.length) return null
     attachments = selected.filePaths
-    if (attachments.some(file => !['.glx', '.h5lesson', '.md'].includes(path.extname(file).toLowerCase()))) throw new Error('诊断附件仅支持主动选择的 果铃工程与 Markdown 文档。')
+    if (attachments.some(file => !['.glx', '.md'].includes(path.extname(file).toLowerCase()))) throw new Error('诊断附件仅支持主动选择的 果铃工程与 Markdown 文档。')
   }
   const extension = attachments.length ? 'zip' : 'txt'
   const result = await dialog.showSaveDialog(window, {

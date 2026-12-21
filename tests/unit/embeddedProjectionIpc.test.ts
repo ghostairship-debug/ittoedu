@@ -14,36 +14,28 @@ import '../../src/preload/index'
 
 it('renders only the requested embedded source and always answers Main across editor mounts', async () => {
   const api = ipc.expose.mock.calls.find(([name]) => name === 'desktopAPI')![1] as DesktopAPI
-  const design = ipc.listeners.get(IPC_CHANNELS.requestRenderDesign)!
   const office = ipc.listeners.get(IPC_CHANNELS.requestRenderOffice)!
-  const bytes = new TextEncoder().encode('{"layers":[]}')
-  await design({}, 'early', bytes)
-  expect(ipc.send).toHaveBeenLastCalledWith(IPC_CHANNELS.renderDesignResult, 'early', false, expect.any(String))
-
-  let finish!: (html: string) => void
-  const draw = vi.fn(() => new Promise<string>(resolve => { finish = resolve }))
-  const preview = vi.fn(async () => '<article></article>')
-  const removeOffice = api.onRequestRenderOffice!(preview)
-  const removeDesign = api.onRequestRenderDesign!(draw)
-  // One workbook operation can need both projections. Office need not wait
-  // for the board to finish decoding its images.
-  const pending = design({}, 'board', bytes)
-  expect(draw).toHaveBeenCalledWith(bytes)
-  expect(preview).not.toHaveBeenCalled()
   const request = { snapshot: {}, view: { format: 'docx' } }
-  await office({}, 'word', request)
+  await office({}, 'early', request)
+  expect(ipc.send).toHaveBeenLastCalledWith(IPC_CHANNELS.renderOfficeResult, 'early', false, expect.any(String))
+  let finish!: (html: string) => void
+  const preview = vi.fn(async () => '<article></article>')
+    .mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve }))
+  const remove = api.onRequestRenderOffice!(preview)
+  const first = office({}, 'word', request)
   expect(preview).toHaveBeenCalledWith(request)
-  expect(draw).toHaveBeenCalledTimes(1)
-  expect(ipc.send).toHaveBeenLastCalledWith(IPC_CHANNELS.renderOfficeResult, 'word', true, '<article></article>')
-  finish('<img>')
-  await pending
-  expect(ipc.send).toHaveBeenLastCalledWith(IPC_CHANNELS.renderDesignResult, 'board', true, '<img>')
-
-  draw.mockRejectedValueOnce(new Error('图层无法绘制'))
-  await design({}, 'bad', bytes)
-  expect(ipc.send).toHaveBeenLastCalledWith(IPC_CHANNELS.renderDesignResult, 'bad', false, '图层无法绘制')
-  removeDesign()
-  removeOffice()
-  await design({}, 'late', bytes)
-  expect(ipc.send).toHaveBeenLastCalledWith(IPC_CHANNELS.renderDesignResult, 'late', false, expect.any(String))
+  const deck = { snapshot: {}, view: { format: 'pptx', slidePart: 'ppt/slides/slide1.xml' } }
+  await office({}, 'deck', deck)
+  expect(preview).toHaveBeenLastCalledWith(deck)
+  expect(ipc.send).toHaveBeenLastCalledWith(IPC_CHANNELS.renderOfficeResult, 'deck', true, '<article></article>')
+  finish('<p>通知</p>')
+  await first
+  expect(ipc.send).toHaveBeenLastCalledWith(IPC_CHANNELS.renderOfficeResult, 'word', true, '<p>通知</p>')
+  preview.mockRejectedValueOnce(new Error('原件读取失败'))
+  await office({}, 'bad', request)
+  expect(ipc.send).toHaveBeenLastCalledWith(IPC_CHANNELS.renderOfficeResult, 'bad', false, '原件读取失败')
+  remove()
+  await office({}, 'late', request)
+  expect(ipc.send).toHaveBeenLastCalledWith(IPC_CHANNELS.renderOfficeResult, 'late', false, expect.any(String))
+  expect(preview).toHaveBeenCalledTimes(3)
 })

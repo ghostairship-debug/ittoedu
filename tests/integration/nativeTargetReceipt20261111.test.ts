@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { documentDigest } from '../../src/core/documents/documentDigest'
+import { freezeGlxPage, glxWorkflowPage } from '../../src/core/tools/GlxWorkflowScope'
+import { glxObservationFixture } from '../helpers/glxObservationFixture'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { NativeTaskRunner, type NativeExecutionEnginePort } from '../../src/main/workbench/delegation/NativeTaskRunner'
 import { frozenNativeTaskTargetContexts } from '../../src/main/workbench/delegation/frozenNativeTaskTargetContexts'
@@ -24,20 +26,24 @@ it.each(['ordinary', 'isolated'] as const)('compacts the %s two-page Job brief a
     input, status: 'running', createdAt: 1, updatedAt: 1, messages: [], initialMessageCount: 0, requests: [], tools: [] })
   const parent = record(runId, { conversationId: 'parent', taskId: 'parent-task', instruction: 'Original full parent requirements', selection,
     permission: 'workspace', documents: [{ documentId: grant.documentId, epoch: grant.epoch, revision: grant.revision, writable: [{ kind: 'document' }] }] })
-  const sources: PreparedTaskSource[] = [], version = 'document:document:original-epoch:6'
+  const sources: PreparedTaskSource[] = []
   sources.push({ source: 'facts.md', name: 'facts.md', version: 'facts-v1',
     mimeType: 'text/plain', bytes: new TextEncoder().encode('Explicit facts for both pages') })
-  const shared = { projectPath: 'project.json', path: '__target/project.json', kind: 'structure' }
-  sources.push({ source: 'project:document#project:project.json', name: shared.path, version,
-    mimeType: 'application/json', bytes: new TextEncoder().encode('{}') })
+  const { snapshot } = glxObservationFixture('Two pages', ['page-a', 'page-b'], project => {
+    project.manifest.entry = paths[0]
+    project.files['theme.css'] = 'main { color: teal }'
+    project.deck.pages.forEach((page, index) => {
+      delete project.files[page.path]
+      page.path = paths[index]
+      project.files[page.path] = '<link rel="stylesheet" href="../theme.css"><main>Draft</main><script src="' + page.id + '.js"></script>'
+      project.files['pages/' + page.id + '.js'] = 'console.log("' + page.id + '")'
+    })
+  })
+  Object.assign(snapshot, { documentId: grant.documentId, epoch: grant.epoch, revision: grant.revision })
   for (const [index, logical] of paths.entries()) {
-    const files = [logical, logical.replace(/html$/, 'json')].map((projectPath, offset) => ({ projectPath,
-      path: '__target/' + projectPath, kind: offset ? 'structure' : 'page' }))
-    for (const file of files) sources.push({ source: 'project:document#project:' + file.projectPath, name: file.path, version,
-      mimeType: file.kind === 'page' ? 'text/html' : 'application/json', bytes: new TextEncoder().encode(file.kind === 'page' ? '<main></main>' : '{}') })
-    const context = { documentId: grant.documentId, epoch: grant.epoch, revision: 6, path: logical, fileKind: 'page',
-      target: { kind: 'container', container: { kind: 'surface', surfaceId: grant.targets![index]!.surfaceId } },
-      inputs: { access: 'frozen-input', entry: { ...files[0]!, read: { tool: 'file.read', path: files[0]!.path } }, files: [...files, shared] } }
+    const frozen = freezeGlxPage(snapshot, glxWorkflowPage(snapshot, logical).context, sources)
+    const { context } = frozen
+    sources.push(...frozen.sources)
     sources.push({ source: 'task-target:parent:' + index, name: '__task_target-' + index + '.json', mimeType: 'application/json',
       version: documentDigest(context), bytes: new TextEncoder().encode(JSON.stringify(context)) })
   }
@@ -75,10 +81,11 @@ it.each(['ordinary', 'isolated'] as const)('compacts the %s two-page Job brief a
         expect(manifest.inputs.files).toHaveLength(3)
         expect(documentDigest(manifest)).toBe(target.version)
       }
-      const tools = [7, 8].map((revision, index): ExecutionToolRecord => ({ callId: 'insert-' + index,
-        providerCallId: 'insert-' + index, requestId: 'fixture', call: { name: 'object.insert', input: {} }, state: 'returned',
-        result: { kind: 'document-operation', result: { documentId: grant.documentId, operationId: 'commit-' + index,
-          status: 'applied', beforeRevision: revision - 1, revision, persistence: 'recoverable' }, affected: [] } }))
+      const tools = [7, 8].map((revision, index): ExecutionToolRecord => ({ callId: 'patch-' + index,
+        providerCallId: 'patch-' + index, requestId: 'fixture', call: { name: 'file.patch',
+          input: { source: 'project', path: paths[index], oldText: 'Draft', newText: 'Final' } }, state: 'returned',
+        result: { kind: 'read', data: { documentId: grant.documentId, epoch: grant.epoch, operationId: 'commit-' + index,
+          path: paths[index], status: 'applied', beforeRevision: revision - 1, revision, persistence: 'recoverable' } } }))
       child = { ...child, status: 'completed', tools }
       return child
     }),

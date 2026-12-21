@@ -1,62 +1,70 @@
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ReactNode } from 'react'
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdtemp, rm } from 'node:fs/promises'
+import path from 'node:path'
+import { tmpdir } from 'node:os'
 import type { DesktopAPI } from '../../src/shared/ipcTypes'
 import type { LessonDesktopRequest } from '../../src/shared/lessonDesktopContract'
 import type { LessonWorkspace } from '../../src/shared/lessonWorkspace'
-import type { DocumentTabsController } from '../../src/renderer/lessonWorkspace/controller/useDocumentTabsController'
+import { useDocumentTabsController } from '../../src/renderer/lessonWorkspace/controller/useDocumentTabsController'
 import { useLessonWorkspaceController } from '../../src/renderer/lessonWorkspace/controller/useLessonWorkspaceController'
-import { createCourseDocumentHost } from '../helpers/courseDocumentHost'
-import { useEditorStore } from '../../src/renderer/store/editorStore'
+import type { RecoverableDocumentFilePort } from '../../src/renderer/documentFiles/documentFileSession'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import type { GlxDesktopRequest } from '../../src/shared/workbench/glxDesktop'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { createMarkdownTestHost } from '../helpers/markdownDocumentHost'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
+import App from '../../src/renderer/App'
 
 const inputOwners = vi.hoisted(() => ({
+  intercept: false,
   preserveAll: vi.fn(async (_mode?: 'save' | 'preserve', _ids?: readonly string[], _canFinalize?: () => boolean) => true),
   suspendForClose: vi.fn(), resumeAfterCloseCancelled: vi.fn(),
 }))
 
-// Keep App's actual composition, lifecycle and canonical course bridge. Only the
-// expensive editor paint and outer shell chrome are outside this mount check.
-vi.mock('../../src/renderer/app/LessonWorkspaceHost', async () => {
-  const { forwardRef, useImperativeHandle, useRef } = await import('react')
-  return { LessonWorkspaceHost: forwardRef(({ children, onNewProject }: { children: ReactNode; onNewProject(): Promise<boolean> }, ref) => {
-    const navigation = useRef(0)
+vi.mock('../../src/renderer/app/LessonWorkspaceHost', async importOriginal => {
+  const { forwardRef, useImperativeHandle } = await import('react')
+  const actual = await importOriginal<typeof import('../../src/renderer/app/LessonWorkspaceHost')>()
+  const Scene = forwardRef((_props, ref) => {
     useImperativeHandle(ref, () => ({
-      captureNavigationIdentity: () => String(navigation.current),
-      cancelNavigation: () => { navigation.current++ },
       preserveAll: inputOwners.preserveAll, hasDirtyInputs: () => false,
       suspendForClose: inputOwners.suspendForClose, resumeAfterCloseCancelled: inputOwners.resumeAfterCloseCancelled,
-      flushAll: async () => true, prepareOfficeFiles: async () => true,
-      showProject() {}, detachLesson() {},
     }), [])
-    return <><button onClick={() => void onNewProject()}>新建测试课件</button>{children}</>
-  }) }
+    return <div data-testid="close-input-owner" />
+  })
+  return { LessonWorkspaceHost: forwardRef<import('../../src/renderer/lessonWorkspace/LessonWorkspaceShell').LessonWorkspaceShellHandle,
+    import('../../src/renderer/app/LessonWorkspaceHost').LessonWorkspaceHostProps>((props, ref) =>
+      inputOwners.intercept ? <Scene ref={ref} /> : <actual.LessonWorkspaceHost {...props} ref={ref} />) }
 })
-vi.mock('../../src/renderer/ui/Workspace', () => ({ Workspace: () => <div data-testid="course-paint" /> }))
-vi.mock('../../src/renderer/ui/ScenePanel', () => ({ ScenePanel: () => null }))
-vi.mock('../../src/renderer/ui/BottomSceneNavigator', () => ({ CourseBottomNavigation: () => null }))
-vi.mock('../../src/renderer/ui/RightSidebar', () => ({ RightSidebar: () => null }))
-vi.mock('../../src/renderer/ui/TopToolbar', () => ({ TopToolbar: () => null }))
-vi.mock('../../src/renderer/export/loadPlayerBundle', () => ({ loadPlayerBundle: () => '/* not exercised by entry tests */' }))
-vi.mock('../../src/renderer/export/loadCompiledPlayerBundle', () => ({ loadCompiledPlayerBundle: () => '/* not exercised by entry tests */' }))
-import App from '../../src/renderer/App'
 
-afterEach(() => { cleanup(); vi.clearAllMocks(); useEditorStore.getState().courseBridge.dispose(); localStorage.clear(); Reflect.deleteProperty(window, 'desktopAPI') })
+let root: string, h: ReturnType<typeof createMarkdownTestHost>
+beforeEach(async () => {
+  vi.stubGlobal('Uint8Array', Object.getPrototypeOf(Buffer.prototype).constructor)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  root = await mkdtemp(path.join(tmpdir(), 'default-workspace-'))
+  h = createMarkdownTestHost(root)
+})
+afterEach(async () => {
+  cleanup(); vi.clearAllMocks(); localStorage.clear()
+  inputOwners.intercept = false
+  await closeTestDocuments(h.host)
+  vi.unstubAllGlobals()
+  await rm(root, { recursive: true, force: true })
+})
 
 describe('G20 default workspace entry has no embedded CLI dependency', () => {
   it('passes the final close attempt to the scoped input owner and invalidates it on cancellation', async () => {
-    const host = await createCourseDocumentHost()
+    inputOwners.intercept = true
     let save!: Parameters<DesktopAPI['onRequestSaveAndClose']>[0]
     let resume!: Parameters<NonNullable<DesktopAPI['onRequestResumeClose']>>[0]
     const desktop = {
-      documents: host.api,
-      listRecentProjects: async () => [], setDirtyState: async () => {}, onRequestSave: () => () => {},
+      documents: h.documents, setDirtyState: async () => {},
       onRequestSaveAndClose: handler => { save = handler; return () => {} },
       onRequestResumeClose: handler => { resume = handler; return () => {} },
-      loadComponentCatalog: async () => ({ sources: [], packages: [], issues: [] }),
     } satisfies Partial<DesktopAPI>
-    Object.defineProperty(window, 'desktopAPI', { configurable: true, value: desktop })
+    vi.stubGlobal('desktopAPI', desktop)
     render(<App />)
-    await screen.findByTestId('course-paint')
+    await screen.findByTestId('close-input-owner')
     const ids = ['other-file']
     await act(async () => { expect(await save(ids)).toMatchObject({ ready: true }) })
     expect(inputOwners.preserveAll).toHaveBeenNthCalledWith(1, 'save', ids, undefined)
@@ -80,39 +88,42 @@ describe('G20 default workspace entry has no embedded CLI dependency', () => {
     expect(inputOwners.suspendForClose).not.toHaveBeenCalled()
   })
 
-  it('mounts the actual App and creates a canonical course without probing or starting an old agent', async () => {
-    const host = await createCourseDocumentHost()
-    const original = host.read()
-    const localAgent = vi.fn(async () => ({ enabled: true }))
-    const lesson = vi.fn(async () => { throw new Error('File creation must not create a legacy conversation') })
-    const desktop = {
-      documents: host.api, localAgent, lesson,
-      listRecentProjects: async () => [], setDirtyState: async () => {},
-      onRequestSave: () => () => {}, onRequestSaveAndClose: () => () => {},
-      loadComponentCatalog: async () => ({ sources: [], packages: [], issues: [] }),
-    } satisfies Partial<DesktopAPI> & { localAgent: typeof localAgent }
-    Object.defineProperty(window, 'desktopAPI', { configurable: true, value: desktop })
+  it('mounts the actual App and creates a GLX without probing or starting an old agent', async () => {
+    const original = await h.host.createGlx(createGlxModel({ title: '原工程' }))
+    const localAgent = vi.fn()
+    const lesson = vi.fn(async (request: LessonDesktopRequest) => {
+      if (request.operation === 'recent-workspaces') return { recent: [] }
+      throw new Error('Unexpected lesson operation ' + request.operation)
+    })
+    const glx = vi.fn(async (request: GlxDesktopRequest) => {
+      if (request.type === 'new') return h.host.createGlx(createGlxModel({ title: '新工程' }))
+      if (request.type === 'preview') return 'about:blank'
+      if (request.type === 'protection') return false
+      throw new Error('Unexpected GLX operation ' + request.type)
+    })
+    vi.stubGlobal('desktopAPI', { documents: h.documents, lessonFiles: {}, workspaceFiles: vi.fn(), lesson,
+      localAgent, glx, setDirtyState: async () => {} })
     render(<App />)
-    // The metric-sensitive editor mounts once the bundled fonts have loaded.
-    expect(await screen.findByTestId('course-paint')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '新建测试课件' }))
-    await waitFor(() => expect(useEditorStore.getState().courseView.documents).toHaveLength(2))
-    const active = useEditorStore.getState().courseView.activeDocumentId
-    if (!active) throw new Error('Expected the newly created course to be active')
-    expect(active).not.toBe(original.documentId)
-    expect(host.registry.get(active).read().model.kind).toBe('course-v10')
-    expect(host.registry.get(original.documentId).read()).toEqual(original)
+    const home = within(screen.getByRole('region', { name: '没有打开的文件' }))
+    fireEvent.click(home.getByRole('button', { name: '自然语言创作' }))
+    fireEvent.click(home.getByRole('button', { name: '新建 果铃工程' }))
+    expect(await screen.findByRole('tab', { name: /新工程\.glx/ })).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByRole('button', { name: '插入原件' })).toBeEnabled()
+    expect(glx).toHaveBeenCalledWith({ type: 'new' })
+    expect((await h.documents.list()).filter(item => item.model.resources.glx)).toHaveLength(2)
+    expect(h.host.registry.get(original.documentId).read()).toEqual(original)
     expect(localAgent).not.toHaveBeenCalled()
-    expect(lesson).not.toHaveBeenCalled()
-    expect(screen.queryByRole('button', { name: '创作助手' })).not.toBeInTheDocument()
+    expect(lesson.mock.calls.some(([request]) => request.operation.includes('conversation'))).toBe(false)
   })
 
-  it('opens a workspace and a registered course, then creates a new course without v1 conversation reads or writes', async () => {
-    const host = await createCourseDocumentHost()
-    await host.seedFile('/workspace/lesson/course.h5lesson', 'registered course')
+  it('opens a registered GLX and creates another project without v1 conversation reads or writes', async () => {
+    const registered = await h.host.createGlx(createGlxModel({ title: 'registered course' }))
+    const glx = vi.fn(async (request: GlxDesktopRequest) => request.type === 'new'
+      ? h.host.createGlx(createGlxModel({ title: 'new' })) : registered)
+    vi.stubGlobal('desktopAPI', { glx })
     const lesson: LessonWorkspace = {
       identity: { schemaVersion: 1, lessonId: 'lesson-a', normalizedDirectory: '/workspace/lesson' },
-      manifest: { schemaVersion: 1, lessonId: 'lesson-a', title: 'registered', documents: {}, coursePath: 'course.h5lesson' },
+      manifest: { schemaVersion: 1, lessonId: 'lesson-a', title: 'registered', documents: {}, coursePath: 'course.glx' },
     }
     const operation = vi.fn(async (request: LessonDesktopRequest) => {
       switch (request.operation) {
@@ -123,42 +134,21 @@ describe('G20 default workspace entry has no embedded CLI dependency', () => {
         default: throw new Error(`Unexpected legacy operation: ${request.operation}`)
       }
     })
-    const tabs: DocumentTabsController = {
-      setDocumentVisible: vi.fn(),
-      captureNavigationIdentity: () => '0',
-      cancelNavigation: vi.fn(),
-      showCurrentCourse: vi.fn(),
-      isCourseActive: true, tabs: [], activeTab: 'course',
-      createMarkdown: vi.fn(async () => {}), createText: vi.fn(async () => {}), createHtml: vi.fn(async () => {}), setActiveTab: vi.fn(), focusDocument: vi.fn(async () => {}),
-      openTab: vi.fn(async () => {}), closeTab: vi.fn(async () => true), removeTab: vi.fn(),
-      registerEditor: vi.fn(), editorRef: () => () => {}, mediaEditorRef: () => () => {},
-      mediaFiles: async () => { throw new Error('Media is outside this workspace entry check') },
-      reloadPptx: async () => { throw new Error('PPTX preview is outside this workspace entry check') },
-      editPptx: vi.fn(), commitPptx: vi.fn(), officeEditorRef: () => vi.fn(), movePptxHistory: vi.fn(), reloadDocx: vi.fn(), cancelDocxPreview: vi.fn(), reloadOffice: vi.fn(), editOffice: vi.fn(), moveOfficeHistory: vi.fn(),
-      updateMediaSnapshot: vi.fn(), updateDirty: vi.fn(), flushAll: vi.fn(async () => true),
-      captureMediaDrafts: vi.fn(() => []), hasDirtyInputs: vi.fn(() => false), suspendForClose: vi.fn(), resumeAfterCloseCancelled: vi.fn(),
-      saveActiveDocument: vi.fn(async (): Promise<'course'> => 'course'), drainAll: vi.fn(async () => true),
-      prepareOfficeFiles: vi.fn(async () => true), captureOfficeForImport: vi.fn(async () => null),
-      revealOfficeField: vi.fn(async () => {}),
-      saveOffice: vi.fn(async () => true), saveOfficeAs: vi.fn(async () => true), setOfficeAutoSave: vi.fn(), resolveOfficeClose: vi.fn(async () => true),
-      preserveAll: vi.fn(async () => true), closeAll: vi.fn(async () => true), disposeDocuments: vi.fn(async () => {}),
-      activeDocumentTarget: () => undefined, selectionChanged: vi.fn(), sendContextualCommand: vi.fn(),
-    }
-    const { result } = renderHook(() => useLessonWorkspaceController({
-      lessonOperation: operation, projectPath: null, tabs,
-      onOpenProject: async path => { await host.documents.open(path); return true },
-      onNewProject: async () => { await host.documents.create('slide'); return true },
-    }))
+    const port: RecoverableDocumentFilePort = { documents: h.documents, openDocument: vi.fn(), saveDocument: vi.fn(), watchDocument: () => () => {} }
+    const { result } = renderHook(() => {
+      const tabs = useDocumentTabsController({ documentPort: port })
+      return { tabs, ...useLessonWorkspaceController({ lessonOperation: operation, tabs }) }
+    })
     await act(async () => { await result.current.actions.openWorkspace() })
     expect(result.current.state.workspace).toBe('/workspace')
-    await act(async () => { await result.current.actions.openFile({ kind: 'file', name: 'course.h5lesson', path: '/workspace/lesson/course.h5lesson' }) })
-    expect(host.read().model).toMatchObject({ kind: 'course-v10', project: { title: 'registered course' } })
+    await act(async () => { await result.current.actions.openFile({ kind: 'file', name: 'course.glx', path: '/workspace/lesson/course.glx' }) })
     expect(result.current.state.lesson).toEqual(lesson)
-    expect(tabs.showCurrentCourse).toHaveBeenCalledWith(expect.any(Function))
-    const opened = host.read().documentId
+    expect(glx).toHaveBeenCalledExactlyOnceWith({ type: 'open', path: '/workspace/lesson/course.glx' })
+    expect(result.current.tabs.activeTab).toBe(registered.documentId)
     await act(async () => { await result.current.actions.newStandaloneProject() })
-    expect(host.read().documentId).not.toBe(opened)
-    expect(host.registry.get(opened).read().model).toMatchObject({ project: { title: 'registered course' } })
+    expect(result.current.tabs.activeTab).not.toBe(registered.documentId)
+    expect(result.current.state.lesson).toBeNull()
+    expect(modelToProjectData(h.host.registry.get(registered.documentId).read().model).manifest.title).toBe('registered course')
     expect(operation.mock.calls.some(([request]) => request.operation.includes('conversation'))).toBe(false)
   })
 })

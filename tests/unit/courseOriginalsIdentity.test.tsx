@@ -1,206 +1,188 @@
-import { EditorView } from '@codemirror/view'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
-import { afterEach, expect, it, vi } from 'vitest'
-import { HTML_PROGRAM_DEFINITION } from '../../src/components/web/data'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { planProgramAdoption } from '../../src/core/course/embeddedProgram'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { prepareWorkspaceProgram } from '../../src/main/workbench/contentApply/workspaceProgram'
-import { prepareEmbeddedProgramFiles } from '../../src/main/workbench/htmlImport/embeddedProgramFiles'
-import { captureProgramOriginal } from '../../src/main/workbench/htmlImport/programOriginal'
-import { readVersionProgramFiles } from '../../src/main/workbench/htmlImport/workspaceProgramFiles'
-import { currentEmbeddedSources } from '../../src/main/workbench/workspaceEmbeddedReferences'
-import { CourseOriginalsDialog } from '../../src/renderer/documents/CourseOriginalsDialog'
-import { WorkspaceMediaSourceProvider } from '../../src/renderer/lessonWorkspace/workspaceMediaSourceContext'
-import type { WorkspaceFilesAPI, WorkspaceFilesRequest } from '../../src/shared/workbench/workspaceFiles'
-import { useEditorStore } from '../../src/renderer/store/editorStore'
-import type { DocumentModel } from '../../src/shared/workbench/document'
-import { createV10StoreHost } from '../helpers/courseV10StoreHost'
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useState } from 'react'
+import { afterEach, expect, it, onTestFinished } from 'vitest'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData, projectDataToGlxModel } from '../../src/core/v2/glxDocumentModel'
+import { ProjectEditSession } from '../../src/core/v2/projectEdit'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { exportGlxOriginal } from '../../src/main/workbench/glx/GlxDelivery'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
+import { GlxDeliveryDialog } from '../../src/renderer/glx/GlxDeliveryDialog'
+import { GlxInspector } from '../../src/renderer/glx/GlxInspector'
+import { GlxSourceEditor } from '../../src/renderer/glx/GlxSourceEditor'
+import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { mergeCoeditHtml } from '../../src/shared/html/v2/coeditThreeWayMerge'
 
-afterEach(() => {
-  cleanup()
-  useEditorStore.getState().courseBridge.dispose()
-  vi.unstubAllGlobals()
-  Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
-  Reflect.deleteProperty(HTMLDialogElement.prototype, 'close')
-})
+afterEach(cleanup)
 
-async function setup() {
-  Object.assign(HTMLDialogElement.prototype, {
-    showModal(this: HTMLDialogElement) { this.open = true }, close(this: HTMLDialogElement) { this.open = false },
-  })
-  const exported: string[] = [], entry = 'index.html'
-  vi.stubGlobal('desktopAPI', { embeddedProgram: prepareEmbeddedProgramFiles,
-    async exportBinary({ bytes }: { bytes: Uint8Array }) {
-      exported.push(strFromU8(unzipSync(bytes)[entry]))
-      return true
-    } })
-  const project = createBlankCourseProjectV10(), driver = new CourseV10Driver()
-  project.definitions[HTML_PROGRAM_DEFINITION.id] = HTML_PROGRAM_DEFINITION
-  project.instances[project.rootIds[0]].childIds = ['a', 'b']
-  for (const id of ['a', 'b']) project.instances[id] = { id, definitionId: HTML_PROGRAM_DEFINITION.id, data: { html: '' } }
-  let model: Extract<DocumentModel, { kind: 'course-v10' }> = { kind: 'course-v10', project, resources: { assets: {}, components: {} } }
-  for (const id of ['a', 'b']) {
-    const instance = model.project.instances[id]
-    const read = await readVersionProgramFiles({ paths: [entry], async read() { return new TextEncoder().encode('<p>' + id + '</p>') } }, entry)
-    const prepared = await prepareWorkspaceProgram({ ...read, instance, assetVersions: {} })
-    const { edits } = planProgramAdoption(model, instance, { source: { ...prepared, version: read.version,
-      paths: read.paths, original: captureProgramOriginal(entry, read.entryBytes, read.siblingFiles) } })
-    model = driver.apply(model, captureComponentOperation(model.project, edits)) as typeof model
-  }
-  const host = await createV10StoreHost(model.project, model.resources, false)
-  await useEditorStore.getState().connectCourseDocuments(host.api)
-  const inspect = async () => ({ projectId: project.id, revision: host.first.read().revision, internal: currentEmbeddedSources(host.model()) })
-  function open(files?: WorkspaceFilesAPI) {
-    const dialog = render(<WorkspaceMediaSourceProvider directory={files ? 'workspace' : null} files={files}>
-      <CourseOriginalsDialog documentId={host.first.documentId} epoch={host.first.read().epoch}
-        inspect={inspect} place={true} close={() => dialog.unmount()} />
-    </WorkspaceMediaSourceProvider>)
-  }
-  return { host, open, exported }
+const first = '第一组/index.html', second = '第二组/index.html'
+const one = '<p id="item">甲</p>', two = '<p id="item">乙</p>'
+
+function project() {
+  const blocks = [first, second].map((path, i) => ({
+    id: 'card-' + i, pageId: 'start', path, shared: true,
+    frame: { x: 20 + 160 * i, y: 30, w: 120, h: 80, z: i + 1 },
+  }))
+  return new ProjectEditSession(modelToProjectData(createGlxModel({ title: '同名原件', files: {
+    'index.html': Buffer.from('<h1>合集</h1>'), [first]: Buffer.from(one), [second]: Buffer.from(two),
+    '.guoling/canvas.json': Buffer.from(JSON.stringify({ blocks, cameras: [], states: [] })),
+  } })))
 }
 
-it.each(['HTML', 'ZIP'])('merges a returned entry against its original %s and undoes the adoption as one edit', async format => {
-  const { host, open, exported } = await setup()
-  open()
-  const row = (await screen.findByText('网页程序（1）')).closest('details')!
-  fireEvent.click(row.querySelector('summary')!)
-  fireEvent.click(within(row).getByText('合回独立网页改动'))
-  for (const [label, html] of [['取出时的 HTML', '<p>a</p>'], ['外部改后的 HTML', '<p>新版</p>']]) {
-    const zip = format === 'ZIP' && label.startsWith('取出')
-    const data = zip ? zipSync({ 'dist/index.html': strToU8('<p>别的页面</p>'), 'index.html': strToU8(html) }) : strToU8(html)
-    const file = new File([], zip ? '网页原稿.ZIP' : 'index.html')
-    Object.assign(file, { arrayBuffer: async () => data.buffer })
-    if (zip) expect(within(row).getByLabelText(label).getAttribute('accept')).toContain('.zip')
-    fireEvent.change(within(row).getByLabelText(label), { target: { files: [file] } })
+function card(path: string) {
+  const result = screen.getAllByTitle(path).find(element => element.tagName === 'BUTTON')
+  if (!result) throw new Error('没有找到原件 ' + path)
+  return result
+}
+
+function setup() {
+  const session = project()
+  function Inspector() {
+    const [selection, select] = useState<string[]>([])
+    const [focus, open] = useState<string>()
+    const [revision, update] = useState(session.revision)
+    const data = session.snapshot()
+    return <>
+      <GlxInspector project={data} pageId="start" selected={selection} onSelect={select} onOpen={open}
+        onCamera={() => {}} onState={() => {}} onError={message => { throw new Error(message) }}
+        onEdit={async operations => {
+          const result = session.edit({ operationId: 'place-' + revision, expectedRevision: revision, operations })
+          update(result.revision)
+        }} />
+      {focus && <GlxSourceEditor key={focus} path={focus} source={data.files[focus] as string} revision={revision}
+        onDirtyChange={() => {}} onClose={() => open(undefined)} onCommit={async (next, expected) => {
+          data.files[focus] = next
+          update(session.commit(data, expected))
+        }} />}
+    </>
   }
-  fireEvent.submit(within(row).getByText('对比改动').closest('form')!)
-  fireEvent.click(await screen.findByText('应用到工程并重载网页'))
-  await screen.findByText(/已合回网页改动/)
-  expect(host.model().project.instances.a.data).toMatchObject({ html: '<p>新版</p>' })
-  expect(host.model().project.instances.b.data).toMatchObject({ html: '<p>b</p>' })
-  fireEvent.click(within(row).getByText('取出采用时源码'))
-  await waitFor(() => expect(exported).toEqual(['<p>新版</p>']))
-  await act(async () => { await useEditorStore.getState().courseBridge.undo() })
-  expect(host.model().project.instances.a.data).toMatchObject({ html: '<p>a</p>' })
-})
-
-it('compares just the returned HTML in a fresh profile and leaves the choice to the author', async () => {
-  const { host, open } = await setup()
-  open()
-  const row = (await screen.findByText('网页程序（1）')).closest('details')!
-  fireEvent.click(row.querySelector('summary')!)
-  fireEvent.click(within(row).getByText('合回独立网页改动'))
-  const file = new File([], 'index.html')
-  Object.assign(file, { arrayBuffer: async () => strToU8('<p>回件</p>').buffer })
-  fireEvent.change(within(row).getByLabelText('外部改后的 HTML'), { target: { files: [file] } })
-  fireEvent.submit(within(row).getByText('对比改动').closest('form')!)
-  const remote = await within(row).findByRole('button', { name: /采用外部/ })
-  expect(within(row).queryByText('应用到工程并重载网页')).toBeNull()
-  fireEvent.click(within(row).getByRole('button', { name: /保留工程/ }))
-  expect(within(row).queryByText('应用到工程并重载网页')).toBeNull()
-  fireEvent.click(remote)
-  expect(host.first.read().undoDepth).toBe(0)
-  fireEvent.click(within(row).getByText('应用到工程并重载网页'))
-  await screen.findByText(/已合回网页改动/)
-  expect(host.model().project.instances.a.data).toMatchObject({ html: '<p>回件</p>' })
-  expect(host.first.read().undoDepth).toBe(1)
-  await act(async () => { await useEditorStore.getState().courseBridge.undo() })
-  expect(host.model().project.instances.a.data).toMatchObject({ html: '<p>a</p>' })
-})
-
-it('imports a selected snapshot into both displays without linking or changing an independent copy', async () => {
-  const { host, open } = await setup()
-  open()
-  const summary = await screen.findByText('网页程序（1）')
-  fireEvent.click(summary)
-  fireEvent.click(within(summary.closest('details')!).getByText('共享展示到当前页'))
-  await waitFor(() => expect(host.model().project.instances.a.authoring?.programView).toBeDefined())
-  const path = '移动后/index.html'
-  const files = (async (input: WorkspaceFilesRequest) => {
-    if (input.type === 'root') return { workspaceId: 'workspace' }
-    if (input.type !== 'workspace-links') throw new Error(input.type)
-    const { request } = input
-    if (request.action === 'sources') return ['同名/index.html', path]
-    if (request.action !== 'program' || request.path !== path || !request.instance) throw new Error(request.action)
-    const source = { [path]: '<p>新版</p><script src="lib/add.js"></script>', '移动后/lib/add.js': 'let n=11;' }
-    const read = await readVersionProgramFiles({ paths: Object.keys(source),
-      async read(name) { return new TextEncoder().encode(source[name as keyof typeof source]) } }, path)
-    const prepared = await prepareWorkspaceProgram({ ...read, instance: request.instance, assetVersions: request.assetVersions ?? {} })
-    return { ...prepared, version: read.version, paths: read.paths, original: captureProgramOriginal(path, read.entryBytes, read.siblingFiles) }
-  }) as WorkspaceFilesAPI
-  open(files)
-  const row = (await screen.findByText(/2 个视图共享/)).closest('details')!
-  fireEvent.click(row.querySelector('summary')!)
-  fireEvent.click(within(row).getByText('从工作空间更新共享源码'))
-  const select = await screen.findByLabelText('共享源码入口')
-  const apply = screen.getByText('更新 2 处共享展示')
-  expect(apply).toBeDisabled()
-  fireEvent.change(select, { target: { value: path } })
-  fireEvent.click(apply)
-  await screen.findByText(/已从「移动后\/index.html」更新共享源码/)
-  const views = currentEmbeddedSources(host.model()).find(item => item.views.length === 2)!.views
-  for (const { instanceId } of views) {
-    const instance = host.model().project.instances[instanceId]
-    expect(instance.data).toMatchObject({ html: '<p>新版</p><script>let n=11;</script>' })
-    expect(instance.authoring?.programLink).toBeUndefined()
+  render(<Inspector />)
+  const button = (name: string) => screen.getByRole('button', { name })
+  const choose = (path: string) => fireEvent.click(card(path))
+  const edit = async (source: string) => {
+    fireEvent.click(button('打开原件'))
+    const field = screen.getByRole('textbox', { name: '原件源码' })
+    fireEvent.change(field, { target: { value: source } })
+    fireEvent.click(button('应用修改'))
+    await waitFor(() => expect(button('应用修改')).toBeDisabled())
+    await waitFor(() => expect(screen.getByText('源码')).toBeInTheDocument())
   }
-  expect(host.model().project.instances.b.data).toMatchObject({ html: '<p>b</p>' })
-  await act(async () => { await useEditorStore.getState().courseBridge.undo() })
-  for (const { instanceId } of views) expect(host.model().project.instances[instanceId].data).toMatchObject({ html: '<p>a</p>' })
+  return { session, choose, button, edit }
+}
+
+it('selects and edits only the second same-name HTML, and hands its precise path to the delivery dialog', async () => {
+  const { session, choose, edit } = setup()
+  choose(second)
+  expect(card(second)).toHaveAttribute('aria-pressed', 'true')
+  expect(card(first)).toHaveAttribute('aria-pressed', 'false')
+  expect(screen.getByLabelText('工程原件')).toHaveValue(second)
+  const changed = two.replace('乙', '乙改')
+  await edit(changed)
+  expect(session.snapshot().files).toMatchObject({ [first]: one, [second]: changed })
+  const root = await mkdtemp(join(tmpdir(), 'glx-selected-original-'))
+  // The journal and structuredClone both receive Node byte arrays, while jsdom supplies a different realm.
+  const browserBytes = globalThis.Uint8Array
+  globalThis.Uint8Array = Object.getPrototypeOf(Buffer.prototype).constructor
+  onTestFinished(() => { globalThis.Uint8Array = browserBytes })
+  const host = new DocumentHostService(join(root, 'host'))
+  onTestFinished(async () => {
+    await closeTestDocuments(host)
+    await rm(root, { recursive: true, force: true })
+  })
+  const model = projectDataToGlxModel(session.snapshot(), createGlxModel({ title: '同名原件' }))
+  const snapshot = await host.createGlx(model)
+  const live = host.registry.get(snapshot.documentId)
+  const output = join(root, '取出.html')
+  render(<GlxDeliveryDialog files={Object.keys(session.snapshot().files)} protectedByPassword={false} onClose={() => {}}
+    deliver={async request => {
+      if (request.type !== 'original') throw new Error('Expected an original')
+      return { path: await exportGlxOriginal(live, snapshot, request.sourcePath, output) }
+    }} />)
+  fireEvent.click(screen.getByLabelText('单个原件'))
+  fireEvent.change(screen.getByLabelText('选择原件'), { target: { value: second } })
+  fireEvent.click(screen.getByRole('button', { name: '导出原件' }))
+  await screen.findByText('已保存到')
+  expect(await readFile(output, 'utf8')).toBe(changed)
 })
 
-it('locates the second same-name program, marks the canvas selection and edits and extracts only that original', async () => {
-  const { open, exported } = await setup()
-  open()
-  const second = async () => (await screen.findByText('网页程序（2）')).closest('details')!
-  fireEvent.click((await second()).querySelector('summary')!)
-  fireEvent.click(screen.getByRole('button', { name: /定位 网页程序（2）/ }))
-  await waitFor(() => expect(useEditorStore.getState().courseView.selectedInstanceIds).toEqual(['b']))
-  open()
-  const row = await second()
-  expect(row.querySelector('summary')).toHaveTextContent('画布已选')
-  const first = screen.getByText('网页程序（1）').closest('details')!
-  expect(first.querySelector('summary')).not.toHaveTextContent('画布已选')
-  fireEvent.click(row.querySelector('summary')!)
-  fireEvent.click(within(row).getByText('编辑内嵌源码'))
-  const editor = EditorView.findFromDOM(await screen.findByRole('textbox', { name: '纯文本编辑' }))!
-  expect(editor.state.doc.toString()).toEqual('<p>b</p>')
-  act(() => editor.dispatch({ changes: { from: 3, to: 4, insert: '改' } }))
-  fireEvent.click(screen.getByText('应用到工程'))
-  await screen.findByText(/已更新工程内的网页和源码/)
-  fireEvent.click(within(row).getByText('取出采用时源码'))
-  await waitFor(() => expect(exported).toEqual(['<p>改</p>']))
-  fireEvent.click(first.querySelector('summary')!)
-  fireEvent.click(within(first).getByText('取出采用时源码'))
-  await waitFor(() => expect(exported).toEqual(['<p>改</p>', '<p>a</p>']))
+it('edits the current source behind two canvas references and undoes the revision for both', async () => {
+  const { session, choose, button, edit } = setup()
+  choose(first)
+  fireEvent.click(button('共享引用'))
+  await waitFor(() => expect(session.snapshot().canvas.blocks).toHaveLength(3))
+  const values = () => {
+    const data = session.snapshot()
+    return data.canvas.blocks.map(b => data.files[b.path])
+  }
+  expect(values()).toEqual([one, two, one])
+  await edit('<p>更新</p>')
+  expect(values()).toEqual(['<p>更新</p>', two, '<p>更新</p>'])
+  expect(session.undo()).toBe(true)
+  expect(values()).toEqual([one, two, one])
+  expect(session.undo()).toBe(true)
+  expect(values()).toEqual([one, two])
 })
 
-it('places a shared display, updates both from the dialog and undoes the source revision together', async () => {
-  const { host, open, exported } = await setup()
-  open()
-  const summary = await screen.findByText('网页程序（1）')
-  fireEvent.click(summary)
-  fireEvent.click(within(summary.closest('details')!).getByText('共享展示到当前页'))
-  await waitFor(() => expect(host.model().project.instances.a.authoring?.programView).toBeDefined())
-  open()
-  const row = (await screen.findByText(/2 个视图共享/)).closest('details')!
-  const ids = currentEmbeddedSources(host.model()).find(item => item.views.length === 2)!.views.map(item => item.instanceId)
-  const values = () => ids.map(id => (host.model().project.instances[id].data as { html: string }).html)
-  fireEvent.click(row.querySelector('summary')!)
-  fireEvent.click(within(row).getByText('编辑共享源码'))
-  const editor = EditorView.findFromDOM(await screen.findByRole('textbox', { name: '纯文本编辑' }))!
-  act(() => editor.dispatch({ changes: { from: 3, to: 4, insert: '共用' } }))
-  fireEvent.click(screen.getByText('应用到工程'))
-  await screen.findByText(/已更新工程内的网页和源码/)
-  expect(values()).toEqual(['<p>共用</p>', '<p>共用</p>'])
-  expect(host.model().project.instances.b.data).toMatchObject({ html: '<p>b</p>' })
-  fireEvent.click(within(row).getByText('取出采用时源码'))
-  await waitFor(() => expect(exported).toEqual(['<p>共用</p>']))
-  await act(async () => { await useEditorStore.getState().courseBridge.undo() })
-  expect(values()).toEqual(['<p>a</p>', '<p>a</p>'])
-  await act(async () => { await useEditorStore.getState().courseBridge.redo() })
-  expect(values()).toEqual(['<p>共用</p>', '<p>共用</p>'])
+it('keeps an independent same-page copy separate from the selected shared owner', async () => {
+  const { session, choose, button, edit } = setup()
+  choose(first)
+  fireEvent.click(button('独立副本'))
+  await waitFor(() => expect(session.snapshot().canvas.blocks).toHaveLength(3))
+  const copy = session.snapshot().canvas.blocks[2]
+  expect(copy.shared).toBe(false)
+  expect(copy.path).not.toBe(first)
+  expect(button('共享引用')).toBeDisabled()
+  await edit('<p>副本手改</p>')
+  expect(session.snapshot().files).toMatchObject({ [first]: one, [second]: two, [copy.path]: '<p>副本手改</p>' })
+  expect(session.undo()).toBe(true)
+  expect(session.snapshot().files[copy.path]).toBe(one)
+})
+
+it('keeps an unfinished local draft visible if the same source changed before applying', () => {
+  const session = project()
+  const editor = () => <GlxSourceEditor path={first} source={session.snapshot().files[first] as string}
+    revision={session.revision} onClose={() => {}} onDirtyChange={() => {}} onCommit={async (next, revision) => {
+      const data = session.snapshot()
+      data.files[first] = next
+      session.commit(data, revision)
+    }} />
+  const { rerender } = render(editor())
+  const field = screen.getByRole('textbox', { name: '原件源码' })
+  fireEvent.change(field, { target: { value: '<p>本地改</p>' } })
+  const next = session.snapshot()
+  next.files[first] = '<p>外部更新</p>'
+  session.commit(next, session.revision)
+  rerender(editor())
+  expect(screen.getByRole('alert')).toHaveTextContent('源文件已在其他地方改变')
+  expect(screen.getByText('应用修改')).toBeDisabled()
+  expect(field).toHaveValue('<p>本地改</p>')
+  expect(session.snapshot().files[first]).toBe('<p>外部更新</p>')
+  fireEvent.click(screen.getByText('还原输入'))
+  expect(field).toHaveValue('<p>外部更新</p>')
+})
+
+it.each(['第一组/index.html', '第二组/index.html'])('merges only %s against its own initial source and undoes in one step', path => {
+  const session = project()
+  const current = session.snapshot(), base = current.files[path] as string
+  const local = patchHtmlAuthoringRecords(base, {
+    item: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'p', index: 0, attributes: { id: 'item' } }],
+      baseline: path === first ? '甲' : '乙' }, overrides: { style: { color: 'blue' } } },
+  })
+  const external = base.replace(/甲|乙/, '返回稿')
+  current.files[path] = local
+  session.commit(current, session.revision)
+  const result = mergeCoeditHtml({ base, human: local, ai: external })
+  expect(result.status).toBe('merged')
+  const updated = session.snapshot()
+  updated.files[path] = result.html
+  session.commit(updated, session.revision)
+  expect(session.snapshot().files[path]).toMatch(/color:\s*blue.*返回稿/)
+  expect(session.snapshot().files[path === first ? second : first]).toBe(path === first ? two : one)
+  expect(session.undo()).toBe(true)
+  expect(session.snapshot().files[path]).toBe(local)
 })

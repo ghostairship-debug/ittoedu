@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import Ajv2020 from 'ajv/dist/2020.js'
 import { ListToolsResultSchema } from '@modelcontextprotocol/sdk/types.js'
 import { mcpObjectInputSchema } from '../../src/main/workbench/external/mcpObjectInputSchema'
-import { describeTools } from '../../src/core/tools/ToolCatalog'
+import { ordinaryProjectSchemas } from '../../src/core/tools/ordinaryProject'
+import { describeInput } from '../../src/core/tools/ToolCatalog'
 
 const variants = {
   type: 'object',
@@ -23,22 +24,20 @@ function sameAcceptance(schema: Record<string, unknown>, examples: Array<[unknow
   return projected
 }
 describe('MCP object-union field discovery', () => {
-  it('exposes the real object.insert referenced branches without changing accepted arguments', () => {
-    const schema = describeTools(['object.insert'])[0].schema
+  it('exposes file.read source and section branches without changing accepted arguments', () => {
+    const schema = describeInput(ordinaryProjectSchemas['file.read'])
     const output = sameAcceptance(schema, [
-      [{ target: 'page', kind: 'text', text: '标题' }, true],
-      [{ project: 'lesson', path: 'pages/one', kind: 'shape', width: 120 }, true],
-      [{ target: 'page', kind: 'text', width: -1 }, false],
-      [{ target: 'page', kind: 'unknown' }, false],
-      [{ kind: 'text' }, false],
-      [{ target: 'page', kind: 'text', extra: 1 }, false],
+      [{ source: 'project', section: 'deck' }, true],
+      [{ source: 'project', path: 'pages/index.html', limit: 120 }, true],
+      [{ path: 'pages/index.html', limit: -1 }, false],
+      [{ source: 'project', section: 'unknown' }, false],
+      [{ section: 'canvas' }, false],
+      [{ source: 'project', section: 'bindings', path: 'bad' }, false],
     ])
-    expect(output.properties).toHaveProperty('kind')
-    expect(output.properties).toHaveProperty('target')
-    expect(output.properties).toHaveProperty('path')
+    for (const key of ['source', 'path', 'section']) expect(output.properties).toHaveProperty(key)
     expect(output.anyOf).toBe(schema.anyOf)
     expect(output.$defs).toBe(schema.$defs)
-    expect(() => ListToolsResultSchema.parse({ tools: [{ name: 'object.insert', inputSchema: output }] })).not.toThrow()
+    expect(() => ListToolsResultSchema.parse({ tools: [{ name: 'file.read', inputSchema: output }] })).not.toThrow()
   })
   it('preserves values accepted through patternProperties and leaves unevaluated roots alone', () => {
     const schema = { type: 'object', anyOf: [

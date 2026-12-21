@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ImageResultCard } from '../../src/renderer/workbench/ImageResultCard'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import type { DocumentHostAPI } from '../../src/shared/workbench/desktop'
 import type { DocumentHostEvent, DocumentSnapshot, DocumentSnapshotHead } from '../../src/shared/workbench/document'
 import type { ImageResultView, ImageResultsDesktopAPI } from '../../src/shared/workbench/imageResultsDesktop'
@@ -9,14 +9,14 @@ import type { ImageResultView, ImageResultsDesktopAPI } from '../../src/shared/w
 afterEach(cleanup)
 const head = (snapshot: DocumentSnapshot): DocumentSnapshotHead => {
   const { model, ...facts } = snapshot
-  if (model.kind !== 'course-v10') throw new Error('expected work project')
-  return { ...facts, sequence: snapshot.sequence ?? 0, kind: model.kind, projectId: model.project.id }
+  return { ...facts, sequence: snapshot.sequence ?? 0, kind: model.kind,
+    ...(model.resources.glx && { projectId: JSON.parse(model.source).projectId }) }
 }
 
 it('updates image target facts without full state reads and ignores a late list or closed epoch', async () => {
-  const owner = { workspaceId: 'w', conversationId: 'c', runId: 'r', jobId: 'j' }, project = createBlankCourseProjectV10('Image target')
+  const owner = { workspaceId: 'w', conversationId: 'c', runId: 'r', jobId: 'j' }
   const original: DocumentSnapshot = { documentId: 'document', epoch: 'epoch', sequence: 0, revision: 0,
-    model: { kind: 'course-v10', project, resources: { assets: {}, components: {} } }, binding: { kind: 'untitled', suggestedName: 'before.glx' },
+    model: createGlxModel({ title: 'Image target' }), binding: { kind: 'untitled', suggestedName: 'before.glx' },
     dirty: false, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
   let current = { ...original, sequence: 1, binding: { kind: 'untitled' as const, suggestedName: 'after.glx' } }
   const view: ImageResultView = { ...owner, source: 'builtin', applications: [], job: { version: 1, ...owner, documentId: 'document',
@@ -33,19 +33,25 @@ it('updates image target facts without full state reads and ignores a late list 
   await screen.findByText('图片已生成')
   act(() => emit({ type: 'state', head: head(current) }))
   await screen.findByRole('option', { name: 'after.glx' })
-  fireEvent.change(screen.getByLabelText('应用到 果铃工程'), { target: { value: current.documentId } })
-  const root = project.rootIds[0]
-  current = { ...current, sequence: 2, revision: 1, model: { kind: 'course-v10', project: { ...project,
-    revision: 1, instances: { ...project.instances, [root]: { ...project.instances[root], name: 'New container' } } }, resources: original.model.resources } }
-  act(() => emit({ type: 'updated', head: head(current), baseRevision: 0, baseSequence: 1, model: { kind: 'course-v10', revision: 1,
-    changes: { changes: [{ path: ['instances', root, 'name'], exists: true, value: 'New container' }], affectedTargets: [root] }, resources: { assets: {}, components: {} } } }))
-  await screen.findByRole('option', { name: 'New container' })
+  fireEvent.change(screen.getByLabelText('应用到文档'), { target: { value: current.documentId } })
+  current = { ...current, sequence: 2, revision: 1, model: createGlxModel({ title: 'New page title' }) }
+  act(() => emit({ type: 'changed', snapshot: current }))
+  await screen.findByRole('option', { name: '1 · New page title' })
+  const web: DocumentSnapshot = { ...original, documentId: 'web', epoch: 'web-epoch', binding: { kind: 'untitled', suggestedName: 'test.html' },
+    model: { kind: 'text', source: '<p>a</p>', resources: { assets: {}, components: {} } } }
+  act(() => emit({ type: 'changed', snapshot: web }))
+  act(() => emit({ type: 'updated', head: head({ ...web, sequence: 1, revision: 1, binding: { kind: 'untitled', suggestedName: 'updated.html' } }),
+    baseSequence: 0, baseRevision: 0, model: { kind: 'source', documentKind: 'text', edits: [{ from: 3, removed: 'a', text: 'b' }],
+      resources: { assets: {}, components: {} } } }))
+  await screen.findByRole('option', { name: 'updated.html' })
   act(() => emit({ type: 'closed', documentId: current.documentId, epoch: 'old-epoch' }))
   expect(screen.getByRole('option', { name: 'after.glx' })).toBeInTheDocument()
   act(() => emit({ type: 'closed', documentId: current.documentId, epoch: current.epoch }))
   await waitFor(() => expect(screen.queryByRole('option', { name: 'after.glx' })).not.toBeInTheDocument())
   await act(async () => { finishList([original]); await Promise.resolve() })
   expect(screen.queryByRole('option', { name: 'before.glx' })).not.toBeInTheDocument()
+  act(() => emit({ type: 'changed', snapshot: { ...current, epoch: 'reopened' } }))
+  expect(screen.getByLabelText('应用到文档')).toHaveValue('')
   expect(read).toHaveBeenCalledTimes(1)
   expect(api.apply).not.toHaveBeenCalled()
 })

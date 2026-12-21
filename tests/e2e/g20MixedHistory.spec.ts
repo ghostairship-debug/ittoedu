@@ -1,13 +1,13 @@
-import { _electron as electron, expect, test } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type ServerResponse } from 'node:http'
 import { join, resolve } from 'node:path'
-import { BACKGROUND_E2E_ENV } from '../../src/main/windowVisibility'
-import { openCourseProjectArchive } from '../../src/core/drivers/codecs/courseProjectArchive'
+import { createGlxBytes, createGlxModel, readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { closeSelectionApp, launchSelectionApp, openSelectionFile, setupSelectionUI } from './helpers/g20SelectionHarness'
 import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
 
 const root = resolve(__dirname, '../..')
-const chunk = (id: string, delta: unknown, finish: string | null = null) => `data: ${JSON.stringify({ id, model: 'fixture-mixed-history',
+const chunk = (id: string, delta: unknown, finish: string | null = null) => `data: ${JSON.stringify({ id, model: 'fixture-selection',
   choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`
 const toolMessages = (payload: any) => payload.messages.filter((message: any) => message.role === 'tool').map((message: any) => JSON.parse(message.content))
 const wire = (payload: any, toolName: string) => {
@@ -26,15 +26,29 @@ function final(response: ServerResponse, id: string, text: string) {
   response.end('data: [DONE]\n\n')
 }
 
+const web = (title: string) => `<!doctype html><meta charset="utf-8">
+<body style="background-image:url(diagram.svg)"><h1>${title}</h1><img alt="现场照片" src="photo.png"></body>`
+
+type Reference = { name: string; target: string; documentId: string; revision: number }
+
 test('S02-T03/S03-T03 real Engine reads two dirty documents and preserves AI-human-AI History plus course resources', async ({}, info) => {
   test.setTimeout(180_000)
-  const output = join(root, 'output/g20/b01/mixed-history'); mkdirSync(output, { recursive: true })
+  const output = join(process.env.AI_SCRATCH ?? join(root, 'output'), 'g20/b01/mixed-history')
+  mkdirSync(output, { recursive: true })
   const directory = mkdtempSync(join(output, 'run-')), workspace = join(directory, 'workspace'); mkdirSync(workspace)
-  const markdownPath = join(workspace, '双目标教案.md'), coursePath = join(workspace, '双目标课件.h5lesson')
-  writeFileSync(markdownPath, '# 磁盘初稿\n'); copyFileSync(join(root, 'tests/fixtures/course-project-v9/multi-asset.h5lesson'), coursePath)
-
-  const requests: any[] = [], serverErrors: string[] = []
-  const state = [{ md: '', location: '', object: '' }, { md: '', location: '', object: '' }]
+  const markdownPath = join(workspace, '双目标教案.md'), coursePath = join(workspace, '双目标课件.glx')
+  writeFileSync(markdownPath, '# 磁盘初稿\n')
+  writeFileSync(coursePath, await createGlxBytes(createGlxModel({ title: '双目标课件', files: {
+    'index.html': Buffer.from(web('磁盘初稿')),
+    'photo.png': readFileSync(join(root, 'tests/fixtures/g20M17/local-media.png')),
+    'diagram.svg': readFileSync(join(root, 'tests/fixtures/r18CommonTasks/materials/parabola-red.svg')),
+  } })))
+  const audio = join(workspace, 'voice.wav'), clip = join(workspace, 'motion.webm')
+  // Two PCM samples are sufficient for a real WAV imported through the streaming media path.
+  writeFileSync(audio, Buffer.from('UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQIAAACAgA==', 'base64'))
+  copyFileSync(join(root, 'tests/fixtures/r18CommonTasks/materials/motion.webm'), clip)
+  const serverErrors: string[] = []
+  let active: { md: Reference; course: Reference }
   const expectedRead = [
     { markdown: '# 未保存准备稿\n\n需要 AI A 同时读取。\n', course: '未保存准备页' },
     { markdown: '# 人工 B\n\nAI A 后的人工改稿。\n', course: '人工 B 课件标题' },
@@ -46,45 +60,42 @@ test('S02-T03/S03-T03 real Engine reads two dirty documents and preserves AI-hum
   let requestNumber = 0
   const server = createServer(async (request, response) => {
     try {
+      if (request.method === 'GET' && request.url === '/v1/models') {
+        response.writeHead(200, { 'Content-Type': 'application/json' })
+        response.end(JSON.stringify({ data: [{ id: 'fixture-selection' }] }))
+        return
+      }
       let body = ''; for await (const part of request) body += part.toString()
-      const payload = JSON.parse(body); requests.push(payload); requestNumber += 1
-      expect(request.method).toBe('POST'); expect(request.url).toBe('/v1/chat/completions'); expect(payload.model).toBe('fixture-mixed-history')
+      const payload = JSON.parse(body); requestNumber += 1
+      expect(request.method).toBe('POST'); expect(request.url).toBe('/v1/chat/completions'); expect(payload.model).toBe('fixture-selection')
       response.writeHead(200, { 'Content-Type': 'text/event-stream' })
-      const run = requestNumber <= 5 ? 0 : 1, phase = (requestNumber - 1) % 5 + 1, id = `mixed-${run}-${phase}`
+      const run = requestNumber <= 3 ? 0 : 1, phase = (requestNumber - 1) % 3 + 1, id = `mixed-${run}-${phase}`
+      const before = expectedRead[run]!, after = replacement[run]!
       if (phase === 1) {
-        const fixed = payload.messages.find((message: any) => typeof message.content === 'string' && message.content.startsWith('本次固定文档与权限'))
-        const references = JSON.parse(fixed.content.slice(fixed.content.indexOf('：') + 1)) as Array<{ name: string; target: string }>
-        const markdown = references.find(reference => reference.name.endsWith('.md'))!, course = references.find(reference => reference.name.endsWith('.h5lesson'))!
-        expect(markdown).toBeTruthy(); expect(course).toBeTruthy()
+        const prefix = '本次固定文档与权限（切换界面不改变它们）：'
+        const fixed = payload.messages.find((message: any) => typeof message.content === 'string' && message.content.startsWith(prefix))
+        const refs = JSON.parse(fixed.content.slice(prefix.length).split('\n')[0]) as Reference[]
+        expect(refs).toHaveLength(2)
+        active = { md: refs.find(ref => ref.name.endsWith('.md'))!, course: refs.find(ref => ref.name.endsWith('.glx'))! }
         tools(response, id, [
-          { id: `${id}-md-children`, name: wire(payload, 'listChildren'), input: { target: markdown.target } },
-          { id: `${id}-course-children`, name: wire(payload, 'listChildren'), input: { target: course.target } },
+          { id: `${id}-read-md`, name: wire(payload, 'file.read'), input: { target: active.md.target, limit: 500 } },
+          { id: `${id}-read-course`, name: wire(payload, 'file.read'), input: { source: 'project', project: active.course.target, path: 'index.html' } },
         ])
       } else if (phase === 2) {
-        const results = toolMessages(payload).slice(-2)
-        state[run]!.md = results[0].data[0].target; state[run]!.location = results[1].data[0].target
+        const [md, course] = toolMessages(payload).slice(-2)
+        expect(md).toMatchObject({ kind: 'read', data: { text: before.markdown } })
+        expect(course).toMatchObject({ kind: 'read', data: { documentId: active.course.documentId, content: web(before.course),
+          revision: active.course.revision, version: expect.any(String) } })
         tools(response, id, [
-          { id: `${id}-read-md`, name: wire(payload, 'read'), input: { target: state[run]!.md } },
-          { id: `${id}-list-course`, name: wire(payload, 'listChildren'), input: { target: state[run]!.location } },
-        ])
-      } else if (phase === 3) {
-        const results = toolMessages(payload).slice(-2)
-        expect(results[0].data.text).toBe(expectedRead[run]!.markdown)
-        state[run]!.object = results[1].data.find((item: any) => item.label === 'slide-title').target
-        tools(response, id, [{ id: `${id}-read-course`, name: wire(payload, 'read'), input: { target: state[run]!.object, limit: 100 } }])
-      } else if (phase === 4) {
-        const course = toolMessages(payload).at(-1)
-        expect(course.data.truncated).toBe(false)
-        expect(JSON.parse(course.data.text).item.content).toMatchObject({ nativeType: 'text', data: { text: expectedRead[run]!.course } })
-        tools(response, id, [
-          { id: `${id}-write-md`, name: wire(payload, 'text.replace'), input: { target: state[run]!.md, content: replacement[run]!.markdown } },
-          { id: `${id}-write-course`, name: wire(payload, 'text.replace'), input: { target: state[run]!.object, content: replacement[run]!.course } },
+          { id: `${id}-write-md`, name: wire(payload, 'file.write'), input: { target: active.md.target, mode: 'replace', content: after.markdown } },
+          { id: `${id}-write-course`, name: wire(payload, 'file.patch'), input: { source: 'project', project: active.course.target, path: 'index.html',
+            expectedVersion: course.data.version, oldText: `<h1>${before.course}</h1>`, newText: `<h1>${after.course}</h1>` } },
         ])
       } else {
-        const results = toolMessages(payload).slice(-2)
-        expect(results).toHaveLength(2)
-        expect(results.every((result: any) => result.kind === 'document-operation' && result.result?.status === 'applied')).toBe(true)
-        final(response, id, replacement[run]!.final)
+        const [md, course] = toolMessages(payload).slice(-2)
+        expect(md).toMatchObject({ kind: 'document-operation', result: { documentId: active.md.documentId, status: 'applied' } })
+        expect(course).toMatchObject({ kind: 'read', data: { documentId: active.course.documentId, status: 'applied', path: 'index.html' } })
+        final(response, id, after.final)
       }
     } catch (error) {
       serverErrors.push(error instanceof Error ? error.stack ?? error.message : String(error))
@@ -94,152 +105,129 @@ test('S02-T03/S03-T03 real Engine reads two dirty documents and preserves AI-hum
   })
   await new Promise<void>(resolveListen => server.listen(0, '127.0.0.1', resolveListen))
   const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`
-  const app = await electron.launch({ cwd: root, args: ['.', `--user-data-dir=${join(directory, 'profile')}`],
-    env: { ...process.env, VITE_DEV_SERVER_URL: '', [BACKGROUND_E2E_ENV]: '1' } })
+  const app = await launchSelectionApp(directory)
   try {
     const page = await app.firstWindow(); page.setDefaultTimeout(15_000)
     const rendererErrors: string[] = []; page.on('pageerror', error => rendererErrors.push(error.message))
-    await page.evaluate(async endpoint => {
-      const settings = window.desktopAPI!.executionSettings!
-      const connection = await settings.saveConnection({ apiKey: 'fixture-key-not-a-real-account', connection: {
-        provider: 'fixture-controlled-http', protocol: 'openai-chat', baseURL: endpoint, accountId: 'local-fixture', authKind: 'api-key', billing: { kind: 'unknown' },
-      } })
-      await settings.saveProfile({ expectedRevision: 0, roles: {
-        conversation: { connectionId: connection.connection.id, model: 'fixture-mixed-history' }, vision: null, imageGenerate: null, imageEdit: null,
-      } })
-    }, endpoint)
-    await app.evaluate(({ dialog }, directory) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] }) }, workspace)
-    await page.getByLabel('切换工作空间', { exact: true }).click()
-    await page.getByRole('button', { name: '选择其他工作空间文件夹…', exact: true }).click()
+    await setupSelectionUI(app, page, endpoint, workspace)
     const tree = page.locator('.lesson-directory-tree')
     await expect(tree.getByRole('button', { name: '双目标教案.md', exact: true })).toBeVisible()
-
     const prepared = await page.evaluate(async input => {
-      const documents = window.desktopAPI!.documents!, execution = window.desktopAPI!.execution!
-      const markdown = await documents.open(input.markdownPath), course = await documents.open(input.coursePath)
-      const mdReceipt = await documents.dispatch({ documentId: markdown.documentId, epoch: markdown.epoch, baseRevision: markdown.revision,
-        actor: 'human', operationId: 'prepare-dirty-markdown', mutation: { type: 'command', command: { type: 'markdown.replace', source: '# 未保存准备稿\n\n需要 AI A 同时读取。\n' } } })
-      const courseReceipt = await documents.dispatch({ documentId: course.documentId, epoch: course.epoch, baseRevision: course.revision,
-        actor: 'human', operationId: 'prepare-dirty-course', mutation: { type: 'command', command: { type: 'course.object.patch', locationId: 'location-scene-1', itemId: 'slide-title', patch: { nativeData: { text: '未保存准备页' } } } } })
-      if (mdReceipt.status !== 'applied' || courseReceipt.status !== 'applied') throw new Error('dirty preparation failed')
-      const [md, cw] = await Promise.all([documents.read(markdown.documentId), documents.read(course.documentId)])
+      const documents = window.desktopAPI.documents!, glx = window.desktopAPI.glx!, execution = window.desktopAPI.execution!
+      const markdown = await documents.open(input.markdownPath)
+      const opened = await glx({ type: 'open', path: input.coursePath })
+      if (opened === 'locked') throw new Error('Unexpected password prompt')
+      let course = opened
+      for (const path of [input.audio, input.clip]) {
+        const next = await glx({ type: 'insert', documentId: course.documentId, epoch: course.epoch,
+          baseRevision: course.revision, pageId: 'start', source: { path } })
+        if (!next) throw new Error('Media import canceled')
+        course = next
+      }
+      await documents.save(course.documentId)
       const space = await execution.workspace(input.workspace), conversation = space.conversations[0] ?? await execution.createConversation(space.workspace.workspaceId)
-      const saved = await execution.draft({ workspaceId: space.workspace.workspaceId, conversationId: conversation.conversationId, expectedRevision: conversation.revision,
-        text: 'AI A：先读取两份未保存文档，再分别修改正文和课件标题。', documents: [md, cw].map(snapshot => ({ documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, writable: [{ kind: 'document' as const }] })), attachments: [] })
-      return { workspaceId: space.workspace.workspaceId, conversationId: saved.conversationId, markdownId: md.documentId, courseId: cw.documentId,
-        dirty: { markdown: md.dirty, course: cw.dirty } }
-    }, { workspace, markdownPath, coursePath })
-    expect(prepared.dirty).toEqual({ markdown: true, course: true })
-    await page.reload()
-    await expect(page.getByLabel('给创作助手发消息')).toHaveValue('AI A：先读取两份未保存文档，再分别修改正文和课件标题。')
-    await expect(page.getByLabel('本条消息的引用', { exact: true })).toContainText('双目标教案.md')
-    await expect(page.getByLabel('本条消息的引用', { exact: true })).toContainText('双目标课件.h5lesson')
-    await page.getByRole('button', { name: '发送', exact: true }).click()
-    await expect(page.getByText('AI A 已应用到两份文档。', { exact: true })).toBeVisible()
-    await expect.poll(() => requests.length).toBe(5); expect(serverErrors).toEqual([])
-    await expect.poll(() => page.evaluate(async input => {
-      const conversation = await window.desktopAPI!.execution!.conversation(input.workspaceId, input.conversationId)
-      return conversation?.messages.some(message => message.role === 'assistant' && message.text === 'AI A 已应用到两份文档。') ?? false
-    }, prepared)).toBe(true)
+      return { workspaceId: space.workspace.workspaceId, conversationId: conversation.conversationId,
+        markdownId: markdown.documentId, courseId: course.documentId }
+    }, { workspace, markdownPath, coursePath, audio, clip })
 
-    const humanB = await page.evaluate(async input => {
-      const documents = window.desktopAPI!.documents!
-      const markdown = await documents.read(input.markdownId), course = await documents.read(input.courseId)
-      const md = await documents.dispatch({ documentId: markdown.documentId, epoch: markdown.epoch, baseRevision: markdown.revision,
-        actor: 'human', operationId: 'human-b-markdown', mutation: { type: 'command', command: { type: 'markdown.replace', source: '# 人工 B\n\nAI A 后的人工改稿。\n' } } })
-      const cw = await documents.dispatch({ documentId: course.documentId, epoch: course.epoch, baseRevision: course.revision,
-        actor: 'human', operationId: 'human-b-course', mutation: { type: 'command', command: { type: 'course.object.patch', locationId: 'location-scene-1', itemId: 'slide-title', patch: { nativeData: { text: '人工 B 课件标题' } } } } })
-      return { md, cw }
+    const sendAfterHumanEdit = async (run: 0 | 1, request: string) => {
+      const before = expectedRead[run]!, answer = replacement[run]!.final
+      await page.evaluate(async input => {
+        const documents = window.desktopAPI.documents!, execution = window.desktopAPI.execution!
+        const [markdown, course, conversation] = await Promise.all([documents.read(input.markdownId), documents.read(input.courseId),
+          execution.conversation(input.workspaceId, input.conversationId)])
+        if (!conversation) throw new Error('Conversation missing')
+        const changed = await documents.dispatch({ documentId: markdown.documentId, epoch: markdown.epoch, baseRevision: markdown.revision,
+          actor: 'human', operationId: crypto.randomUUID(), mutation: { type: 'command', command: { type: 'markdown.replace', source: input.markdown } } })
+        if (changed.status !== 'applied') throw new Error('Markdown did not change')
+        const cw = await window.desktopAPI.glx!({ type: 'source', documentId: course.documentId, epoch: course.epoch,
+          baseRevision: course.revision, path: 'index.html', source: input.source })
+        const md = await documents.read(markdown.documentId)
+        if (!md.dirty || !cw.dirty) throw new Error('Both documents must be dirty')
+        await execution.draft({ workspaceId: input.workspaceId, conversationId: input.conversationId, expectedRevision: conversation.revision,
+          text: input.request, documents: [md, cw].map(snapshot => ({ documentId: snapshot.documentId, epoch: snapshot.epoch,
+            revision: snapshot.revision, pinned: true, writable: [{ kind: 'document' as const }] })), attachments: [] })
+      }, { ...prepared, request, markdown: before.markdown, source: web(before.course) })
+      await page.reload()
+      const composer = page.getByLabel('给果铃AI发消息')
+      await expect(composer).toHaveValue(request)
+      await expect(page.getByRole('button', { name: '取消固定 双目标教案.md', exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: '取消固定 双目标课件.glx', exact: true })).toBeVisible()
+      await page.getByRole('button', { name: '发送', exact: true }).click()
+      await expect.poll(() => serverErrors[0] ?? requestNumber, { timeout: 20_000 }).toBe((run + 1) * 3)
+      expect(serverErrors).toEqual([])
+      await expect(page.getByText(answer, { exact: true })).toBeVisible()
+      await expect.poll(() => page.evaluate(async input => {
+        const conversation = await window.desktopAPI.execution!.conversation(input.workspaceId, input.conversationId)
+        return conversation?.messages.some(message => message.role === 'assistant' && message.text === input.answer) ?? false
+      }, { ...prepared, answer })).toBe(true)
+    }
+    await sendAfterHumanEdit(0, 'AI A：先读取两份未保存文档，再分别修改正文和课件标题。')
+    await sendAfterHumanEdit(1, 'AI C：读取人工 B 的结果后继续修改两份文档。')
+    expect(rendererErrors).toEqual([])
+    expect(readFileSync(markdownPath, 'utf8')).toBe('# 磁盘初稿\n')
+    expect(Buffer.from((await readGlxModel(coursePath)).resources.assets['index.html']!).toString()).toBe(web('磁盘初稿'))
+
+    const history = await page.evaluate(async input => {
+      const documents = window.desktopAPI.documents!
+      const walk = async (documentId: string, type: 'undo' | 'redo') => {
+        const values: string[] = []
+        for (let index = 0; index < 3; index++) {
+          const snapshot = await documents.read(documentId)
+          const result = await documents.dispatch({ documentId, epoch: snapshot.epoch, baseRevision: snapshot.revision,
+            actor: 'human', operationId: crypto.randomUUID(), mutation: { type } })
+          if (result.status !== 'applied') throw new Error(type + ' failed')
+          const { model } = await documents.read(documentId)
+          values.push(model.kind === 'markdown' ? model.source : new TextDecoder().decode(model.resources.assets['index.html']))
+        }
+        return values
+      }
+      return { markdown: { undo: await walk(input.markdownId, 'undo'), redo: await walk(input.markdownId, 'redo') },
+        course: { undo: await walk(input.courseId, 'undo'), redo: await walk(input.courseId, 'redo') } }
     }, prepared)
-    expect(humanB).toMatchObject({ md: { status: 'applied' }, cw: { status: 'applied' } })
+    const [initial, human] = expectedRead, [first, finalDraft] = replacement
+    const undo = [human!, first!, initial!], redo = [first!, human!, finalDraft!]
+    expect(history.markdown.undo).toEqual(undo.map(draft => draft.markdown))
+    expect(history.markdown.redo).toEqual(redo.map(draft => draft.markdown))
+    expect(history.course.undo).toEqual(undo.map(draft => web(draft.course)))
+    expect(history.course.redo).toEqual(redo.map(draft => web(draft.course)))
 
     await page.evaluate(async input => {
-      const documents = window.desktopAPI!.documents!, execution = window.desktopAPI!.execution!
-      const [md, cw, conversation] = await Promise.all([documents.read(input.markdownId), documents.read(input.courseId), execution.conversation(input.workspaceId, input.conversationId)])
-      if (!conversation) throw new Error('conversation missing')
-      await execution.draft({ workspaceId: input.workspaceId, conversationId: input.conversationId, expectedRevision: conversation.revision,
-        text: 'AI C：读取人工 B 的结果后继续修改两份文档。', documents: [md, cw].map(snapshot => ({ documentId: snapshot.documentId, epoch: snapshot.epoch,
-          revision: snapshot.revision, writable: [{ kind: 'document' as const }] })), attachments: [] })
-    }, prepared)
-    await page.reload()
-    await expect(page.getByLabel('给创作助手发消息')).toHaveValue('AI C：读取人工 B 的结果后继续修改两份文档。')
-    await page.getByRole('button', { name: '发送', exact: true }).click()
-    await expect(page.getByText('AI C 已在人工 B 之后应用。', { exact: true })).toBeVisible()
-    await expect.poll(() => requests.length).toBe(10); expect(serverErrors).toEqual([]); expect(rendererErrors).toEqual([])
-    await expect.poll(() => page.evaluate(async input => {
-      const conversation = await window.desktopAPI!.execution!.conversation(input.workspaceId, input.conversationId)
-      return conversation?.messages.some(message => message.role === 'assistant' && message.text === 'AI C 已在人工 B 之后应用。') ?? false
-    }, prepared)).toBe(true)
-
-    // Human B and the per-item undo/redo below use the formal DocumentHost IPC.
-    // AI A/C are the two real ExecutionEngine HTTP/tool loops above.
-    const history = await page.evaluate(async input => {
-      const documents = window.desktopAPI!.documents!
-      const text = (snapshot: any) => snapshot.model.kind === 'markdown' ? snapshot.model.source
-        : snapshot.model.project.surfaces[0].scenes[0].layerItems.find((item: any) => item.layerItemId === 'slide-title').content.data.text
-      const walk = async (documentId: string) => {
-        const undo: string[] = [], redo: string[] = []
-        for (let index = 0; index < 3; index += 1) {
-          const snapshot = await documents.read(documentId)
-          await documents.dispatch({ documentId, epoch: snapshot.epoch, baseRevision: snapshot.revision, actor: 'human', operationId: `history-undo-${documentId}-${index}`, mutation: { type: 'undo' } })
-          undo.push(text(await documents.read(documentId)))
-        }
-        for (let index = 0; index < 3; index += 1) {
-          const snapshot = await documents.read(documentId)
-          await documents.dispatch({ documentId, epoch: snapshot.epoch, baseRevision: snapshot.revision, actor: 'human', operationId: `history-redo-${documentId}-${index}`, mutation: { type: 'redo' } })
-          redo.push(text(await documents.read(documentId)))
-        }
-        return { undo, redo }
-      }
-      return { markdown: await walk(input.markdownId), course: await walk(input.courseId) }
-    }, prepared)
-    expect(history.markdown.undo).toEqual(['# 人工 B\n\nAI A 后的人工改稿。\n', '# AI A\n\n两份未保存文档已共同读取。\n', '# 未保存准备稿\n\n需要 AI A 同时读取。\n'])
-    expect(history.markdown.redo).toEqual(['# AI A\n\n两份未保存文档已共同读取。\n', '# 人工 B\n\nAI A 后的人工改稿。\n', '# AI C\n\n已读取人工 B 后继续完成。\n'])
-    expect(history.course.undo).toEqual(['人工 B 课件标题', 'AI A 课件标题', '未保存准备页'])
-    expect(history.course.redo).toEqual(['AI A 课件标题', '人工 B 课件标题', 'AI C 课件标题'])
-
-    const reopened = await page.evaluate(async input => {
-      const documents = window.desktopAPI!.documents!
+      const documents = window.desktopAPI.documents!
       await documents.save(input.markdownId); await documents.save(input.courseId)
       await documents.close(input.markdownId); await documents.close(input.courseId)
-      return { markdown: await documents.open(input.markdownPath), course: await documents.open(input.coursePath) }
-    }, { ...prepared, markdownPath, coursePath })
-    expect(reopened.markdown).toMatchObject({ dirty: false, model: { kind: 'markdown', source: '# AI C\n\n已读取人工 B 后继续完成。\n' } })
-    expect(reopened.course).toMatchObject({ dirty: false, model: { kind: 'course-v9', project: { assets: {
-      photo: expect.any(Object), diagram: expect.any(Object), voice: expect.any(Object), clip: expect.any(Object),
-    } } } })
-    const archive = openCourseProjectArchive(new Uint8Array(readFileSync(coursePath)))
-    expect(Object.keys(archive.assetFiles).sort()).toEqual(['clip', 'diagram', 'photo', 'voice'])
-    for (const bytes of Object.values(archive.assetFiles)) expect(bytes.byteLength).toBeGreaterThan(0)
-    const surface = archive.project.surfaces[0]!
-    if (surface.type !== 'slide') throw new Error('reopened fixture is not slide')
-    expect(surface.scenes[0]!.backgroundAssetId).toBe('diagram')
-    expect(surface.scenes[0]!.layerItems.find(item => item.layerItemId === 'slide-title')).toMatchObject({ content: { data: { text: 'AI C 课件标题' } } })
-    expect(surface.scenes[0]!.layerItems.find(item => item.layerItemId === 'slide-photo')).toMatchObject({ content: { data: { assetId: 'photo' } } })
+    }, prepared)
+    expect(readFileSync(markdownPath, 'utf8')).toBe(finalDraft!.markdown)
+    const archive = await readGlxModel(coursePath)
+    const { assets, glx } = archive.resources
+    for (const path of ['photo.png', 'diagram.svg']) expect(assets[path]!.byteLength).toBeGreaterThan(0)
+    for (const path of ['media/voice.wav', 'media/motion.webm']) expect(glx!.media[path]!.size).toBeGreaterThan(0)
+    expect(Buffer.from(assets['index.html']!).toString()).toBe(web(finalDraft!.course))
+    const canvas = JSON.parse(Buffer.from(assets['.guoling/canvas.json']!).toString())
+    expect(canvas.blocks.map((block: { path: string }) => block.path).sort()).toEqual(['media/motion.webm', 'media/voice.wav'])
 
-    await tree.getByRole('button', { name: '双目标教案.md', exact: true }).dblclick()
+    const md = await openSelectionFile(page, workspace, '双目标教案.md')
+    expect(md).toMatchObject({ dirty: false, model: { kind: 'markdown', source: finalDraft!.markdown } })
     const editor = page.getByRole('region', { name: '教学文档 双目标教案.md', exact: true })
-    await expect(editor).toBeVisible()
-    await editor.getByRole('button', { name: '源文', exact: true }).click()
-    await expect(editor.getByLabel('正文源文编辑')).toContainText('AI C')
-    await tree.getByRole('button', { name: '双目标课件.h5lesson', exact: true }).dblclick()
-    await expect(page.getByTestId('canvas-stage')).toBeVisible()
-    await expect(page.locator('.canvas-viewport[data-observation-source="authoring"]')).toHaveAttribute('data-observation-ready', 'true')
-    await expect(page.getByText('正在准备编辑画布', { exact: true })).toHaveCount(0)
-    await page.evaluate(async () => { await document.fonts.ready; await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))) })
+    await editor.getByRole('button', { name: '源码', exact: true }).click()
+    await expect(editor.getByRole('textbox', { name: '正文源文编辑' })).toContainText('AI C')
+    const course = await openSelectionFile(page, workspace, '双目标课件.glx')
+    expect(course).toMatchObject({ dirty: false, model: { kind: 'text' } })
+    const frame = page.frameLocator('.glx-workspace[data-active="true"] .glx-surface-page iframe.glx-frame').first()
+    await expect(frame.locator('h1')).toHaveText(finalDraft!.course)
+    await expect.poll(() => frame.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
     await page.screenshot({ path: join(directory, 'reopened-ai-human-ai.png'), fullPage: true })
-    writeFileSync(join(directory, 'evidence.json'), JSON.stringify({ provider: 'fixture-controlled-http', model: 'fixture-mixed-history',
-      requests: requests.length, history, resources: Object.fromEntries(Object.entries(archive.assetFiles).map(([id, bytes]) => [id, bytes.byteLength])), rendererErrors, serverErrors }, null, 2))
+    writeFileSync(join(directory, 'evidence.json'), JSON.stringify({ provider: 'fixture-controlled-http', model: 'fixture-selection',
+      requests: requestNumber, history, media: Object.keys(glx!.media), rendererErrors, serverErrors }, null, 2))
     await info.attach('mixed-history-evidence', { path: join(directory, 'evidence.json'), contentType: 'application/json' })
     await info.attach('reopened-ui', { path: join(directory, 'reopened-ai-human-ai.png'), contentType: 'image/png' })
   } catch (error) {
     const page = app.windows()[0]
     if (page) await page.screenshot({ path: join(directory, 'failure.png'), fullPage: true }).catch(() => undefined)
-    writeFileSync(join(directory, 'failure.json'), JSON.stringify({ requests: requests.length, serverErrors }, null, 2))
+    writeFileSync(join(directory, 'failure.json'), JSON.stringify({ requests: requestNumber, serverErrors }, null, 2))
     throw error
   } finally {
-    await app.evaluate(({ app, BrowserWindow }) => { BrowserWindow.getAllWindows().forEach(window => window.destroy()); app.exit(0) }).catch(() => undefined)
-    await app.close().catch(() => undefined)
+    await closeSelectionApp(app)
     server.closeAllConnections(); await new Promise<void>(resolveClose => server.close(() => resolveClose()))
   }
 })

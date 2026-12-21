@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/__schema0"
+        },
+        "name": {
+          "$ref": "#/$defs/__schema2"
+        },
+        "kind": {
+          "$ref": "#/$defs/__schema3"
+        },
+        "prepareParent": {
+          "$ref": "#/$defs/__schema4"
+        },
+        "source": {
+          "$ref": "#/$defs/__schema5"
+        },
+        "mode": {
+          "$ref": "#/$defs/__schema6"
+        },
+        "content": {
+          "$ref": "#/$defs/__schema7"
+        },
+        "from": {
+          "$ref": "#/$defs/__schema9"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/__schema5"
+        },
+        "path": {
+          "$ref": "#/$defs/__schema1"
+        },
+        "expectedVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mode": {
+          "type": "string",
+          "const": "replace"
+        },
+        "content": {
+          "$ref": "#/$defs/__schema8"
+        }
+      },
+      "required": [
+        "path",
+        "mode",
+        "content"
+      ],
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "__schema0": {
+      "$ref": "#/$defs/__schema1"
+    },
+    "__schema1": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32767
+    },
+    "__schema2": {
+      "type": "string",
+      "minLength": 1
+    },
+    "__schema3": {
+      "type": "string",
+      "enum": [
+        "markdown",
+        "text",
+        "html",
+        "glx-v2",
+        "docx",
+        "xlsx",
+        "pptx"
+      ]
+    },
+    "__schema4": {
+      "type": "boolean"
+    },
+    "__schema5": {
+      "type": "string",
+      "const": "workspace"
+    },
+    "__schema6": {
+      "type": "string",
+      "const": "create"
+    },
+    "__schema7": {
+      "$ref": "#/$defs/__schema8"
+    },
+    "__schema8": {
+      "type": "string"
+    },
+    "__schema9": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

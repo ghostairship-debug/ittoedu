@@ -1,7 +1,6 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from 'react'
-import { registerAuthoringObservationDraft } from '../authoring/generation/authoringObservation'
-import { componentClientMatrix } from '../../player/components/runtime/componentClientMatrix'
-import { invertMatrix, transformVector } from '../../core/components/geometry'
+import { componentClientMatrix } from '../../shared/html/clientMatrix'
+import { invertMatrix, transformVector } from '../../shared/affineGeometry'
 import { editorShortcut, type TextFormatShortcut } from '../../shared/editorShortcuts'
 
 export interface CanvasPlainTextBounds {
@@ -108,8 +107,6 @@ export function CanvasPlainTextEditor({
     if (cancel) onCancel()
     else onCommit(draft)
   }
-  const observationRef = useRef({ label, value: draft, initialValue: value, bounds })
-  observationRef.current = { label, value: draft, initialValue: value, bounds }
   const finishRef = useRef(finish)
   finishRef.current = finish
 
@@ -197,15 +194,6 @@ export function CanvasPlainTextEditor({
     doc.addEventListener('pointermove', move, true); doc.addEventListener('pointerup', up, true)
     return () => { doc.removeEventListener('pointermove', move, true); doc.removeEventListener('pointerup', up, true) }
   }, [])
-
-  useEffect(() => {
-    const control = controlRef.current
-    if (!control || onDraftChange) return
-    return registerAuthoringObservationDraft(control, {
-      read: () => ({ ...observationRef.current, composing: composingRef.current }),
-      commit: () => finishRef.current(false),
-    })
-  }, [onDraftChange])
 
   useEffect(() => {
     const control = controlRef.current

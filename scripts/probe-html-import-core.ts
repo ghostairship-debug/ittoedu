@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { extractHtmlResources } from '../src/main/workbench/htmlImport/extractHtmlResources'
+import { extractHtmlResources } from '../src/core/htmlImport/extractHtmlResources'
 
 const file = process.argv[2]
 if (!file) {

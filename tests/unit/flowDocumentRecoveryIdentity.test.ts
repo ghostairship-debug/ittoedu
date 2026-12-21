@@ -12,7 +12,7 @@ afterEach(async () => { await Promise.all(roots.splice(0).map(root => fs.rm(root
 async function setup() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'flow-recovery-'))
   roots.push(root)
-  const owner = { documentId: 'document-1', epoch: 'session-1', model: { kind: 'course-v10', project: { id: 'same-id' }, resources: { assets: {}, components: {} } }, binding: { kind: 'file', path: 'C:\\Lessons\\A.h5lesson', version: 'disk', bindingVersion: 1 } } as Pick<DocumentSnapshot, 'documentId' | 'epoch' | 'model' | 'binding'>
+  const owner = { documentId: 'document-1', epoch: 'session-1', model: { kind: 'text', source: 'draft', resources: { assets: {}, components: {} } }, binding: { kind: 'file', path: 'C:\\Lessons\\A.h5lesson', version: 'disk', bindingVersion: 1 } } as Pick<DocumentSnapshot, 'documentId' | 'epoch' | 'model' | 'binding'>
   return { root, owner, store: new DocumentInputRecovery(path.join(root, 'raw'), path.join(root, 'legacy')) }
 }
 const identity = { projectId: 'same-id', surfaceId: 'flow', projectPath: 'C:\\Lessons\\A.h5lesson', epoch: 'session-1' }
@@ -57,7 +57,8 @@ describe('Flow input migration into the document owner', () => {
     expect(candidates).toHaveLength(1)
     expect(candidates[0]!.documentId).toMatch(/^unclaimed-flow:/)
     expect(candidates[0]!.documentId).not.toBe(owner.documentId)
-    expect((await store.read(owner))?.flow?.[0]?.source).toBe('$unfinished')
+    expect(await store.read(owner)).toBeNull()
+    expect(store.material(candidates[0]!).source).toContain('$unfinished')
   })
   it('current surface clearing does not remove another surface or a different file owner', async () => {
     const { store, owner } = await setup()

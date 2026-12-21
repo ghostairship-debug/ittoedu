@@ -4,6 +4,8 @@ import type { GlxContainer } from '../../../core/glx/container'
 import type { MediaBlobRef } from '../../../shared/workbench/document'
 import { attachmentMediaType } from '../../../shared/workbench/attachments'
 
+export const GLX_MEDIA_SCHEME = 'glx-media'
+
 interface MediaGrant {
   ref: MediaBlobRef
   resolve(): GlxContainer | undefined
@@ -28,6 +30,18 @@ function parseRange(header: string | null, size: number) {
  * authorized handles. A URL is a revocable capability, never a filesystem path. */
 export class GlxMediaRangeProtocol {
   private readonly grants = new Map<string, MediaGrant>()
+  private readonly previews = new WeakMap<DocumentSession, Map<string, string>>()
+
+  /** A layout edit or save must not reset a playing element to time zero. */
+  previewUrl(session: DocumentSession, mediaId: string) {
+    let urls = this.previews.get(session)
+    if (!urls) this.previews.set(session, urls = new Map())
+    const active = urls.get(mediaId)
+    if (active) return active
+    const { url } = this.authorize(session, mediaId)
+    urls.set(mediaId, url)
+    return url
+  }
 
   /** Resolve the current document's own handle, never client-supplied metadata.
    * Follow atomic saves, revoke on media replacement, removal or Session close. */
@@ -35,8 +49,13 @@ export class GlxMediaRangeProtocol {
     const ref = session.readMediaRef(mediaId)
     if (!ref || !session.glx?.mediaSource(ref) || !attachmentMediaType(ref.mime))
       throw new Error('无效或未授权的媒体句柄')
-    const url = `glx-media://stream/${randomUUID()}`
-    const revoke = () => { this.grants.delete(url); unsubscribe() }
+    const url = `${GLX_MEDIA_SCHEME}://stream/${randomUUID()}`
+    const revoke = () => {
+      const urls = this.previews.get(session)
+      if (urls?.get(mediaId) === url) urls.delete(mediaId)
+      this.grants.delete(url)
+      unsubscribe()
+    }
     const unsubscribe = session.subscribeVersion(event => {
       const next = event.type === 'changed' && session.readMediaRef(mediaId)
       if (!next || next.digest !== ref.digest || next.storageRef !== ref.storageRef || next.size !== ref.size || next.mime !== ref.mime)
@@ -100,3 +119,5 @@ export class GlxMediaRangeProtocol {
     }
   }
 }
+
+export const desktopGlxMedia = new GlxMediaRangeProtocol()

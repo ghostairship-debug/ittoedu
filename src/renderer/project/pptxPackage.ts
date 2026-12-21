@@ -41,6 +41,14 @@ export function openPptxPackage(bytes: Uint8Array, mainPart = 'ppt/presentation.
       return !entry.name.endsWith('/')
     } })
   } catch (error) { if (error instanceof PptxImportError) throw error; return pptxReject('ZIP 结构', 'PPTX 压缩包损坏') }
+  const pkg = pptxPackageFromParts(files)
+  const root = pkg.relationships('').find(r => r.type.endsWith('/officeDocument'))
+  if (!root || root.external || root.target !== mainPart) pptxReject('Office XML 结构', `需要标准主文档 ${mainPart}`)
+  return pkg
+}
+
+/** Use the SDK's existing OPC parts when the presentation is already open. */
+export function pptxPackageFromParts(files: Readonly<Record<string, Uint8Array>>): PptxPackage {
   const cache = new Map<string, Document>()
   // The package is immutable during conversion. Master/layout parts and slides with
   // many objects can request the same relationship table hundreds of times.
@@ -79,7 +87,5 @@ export function openPptxPackage(bytes: Uint8Array, mainPart = 'ppt/presentation.
       return entries
     },
   }
-  const root = pkg.relationships('').find(r => r.type.endsWith('/officeDocument'))
-  if (!root || root.external || root.target !== mainPart) pptxReject('Office XML 结构', `需要标准主文档 ${mainPart}`)
   return pkg
 }

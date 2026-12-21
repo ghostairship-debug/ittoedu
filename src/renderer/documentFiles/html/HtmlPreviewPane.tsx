@@ -3,7 +3,7 @@ import { editorShortcut } from '../../../shared/editorShortcuts'
 import { entryStyleChanges } from '../../../shared/html/developmentEntryStyles'
 import { applyStyles } from './HtmlDevelopmentService'
 import { previewSandbox } from '../../../shared/html/localForms'
-import { isEditorTextInputEvent, isEditorTextInputTarget } from '../../course/editorActionRouting'
+import { isEditorTextInputEvent, isEditorTextInputTarget } from '../../editing/inputFocus'
 import { decodeHtmlEntities } from '../../../shared/html/htmlSourceScanner'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { DocumentHostAPI } from '../../../shared/workbench/desktop'
@@ -19,12 +19,12 @@ import type { HtmlTextDrafts } from './htmlTextDrafts'
 import './htmlPreview.css'
 import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 import { commitProgramEdit, programModules, programTextField } from './htmlProgramSources'
-import { LocalAuthorTransformGesture, type FreeResizeHandle } from '../../componentPlatform/surfaces/slide/freeTransformGesture'
-import { frameToSpaceMatrix, transformPoint } from '../../../core/components/geometry'
-import type { ComponentFrame } from '../../../shared/contracts/component-platform/frame'
-import type { ComponentAuthorGeometry } from '../../../shared/contracts/component-platform/runtime'
+import { LocalAuthorTransformGesture, type FreeResizeHandle } from '../../../shared/html/authorTransform'
+import { frameToSpaceMatrix, transformPoint } from '../../../shared/affineGeometry'
+import type { HtmlFrame, ComponentAuthorGeometry } from '../../../shared/html/preview/contracts'
 import { captureSelection, workbenchSelection } from '../../workbench/SelectionContextController'
 import { htmlFieldAddress } from './HtmlTargetAiButton'
+import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
 import { htmlNodePath, htmlTargetFromPreview, htmlTargetNode, sourceElementStyleChange, sourceTextChange, type HtmlEditingTarget } from './htmlEditingTarget'
 import { CanvasPlainTextEditor, type CanvasPlainTextEditorHandle, type PlainTextSelectionIntent } from '../../ui/CanvasPlainTextEditor'
 import { HtmlSelectionToolbar, type HtmlSelectionToolbarHandle } from './HtmlSelectionToolbar'
@@ -36,9 +36,26 @@ import { useHtmlImageDrop, type ImageChange } from './useHtmlImageDrop'
 const HtmlStructureEditor = lazy(() => import('./HtmlStructureEditor').then(module => ({ default: module.HtmlStructureEditor })))
 
 type Patch = Extract<HtmlPreviewEditOutcome, { status: 'applied' }>['patch']
+type InlineSubmission = {
+  target: HtmlSelectedTarget
+  source: string
+  value: string
+  composing: boolean
+  resume?: () => void
+  result: Promise<string | null>
+}
 type ChangeRecord = { revision: number; beforeSource: string; afterSource?: string; beforeValue: string; patch: Patch }
   | (ImageChange & { revision?: never })
 const targetStamp = (target: HtmlEditingTarget, loadId: string) => `${loadId}:${target.revision}:${target.source?.kind ?? ''}:${target.source?.from ?? ''}:${target.source?.to ?? ''}:${target.authorKey ?? ''}`
+
+function previewAssets({ assets, components }: DocumentSnapshot['model']['resources']) {
+  if (!Object.keys(components).length) return assets
+  const files = { ...assets }
+  for (const [dir, entries] of Object.entries(components)) {
+    for (const [path, bytes] of Object.entries(entries)) if (/\.html?$/i.test(path)) files[dir + '/' + path] = bytes
+  }
+  return files
+}
 
 /** Patch a selected text node only when the canonical change is exactly that source span. */
 function selectedTextChange(before: string, after: string, selected: HtmlSelectedTarget | null,
@@ -108,7 +125,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   const source = committed.model.kind === 'text' ? committed.model.source : ''
   const analysis = useMemo(() => providedAnalysis?.source === source ? providedAnalysis : new HtmlSourceAnalysis(source), [providedAnalysis, source])
   const latestSource = useRef(source)
-  const latestAssets = useRef(committed.model.resources.assets)
+  const assets = useMemo(() => previewAssets(committed.model.resources), [committed.model.resources])
+  const latestAssets = useRef(assets)
   const latestAnalysis = useRef(analysis)
   const history = useRef<ChangeRecord[]>([])
   // An answer can arrive after the author clicks another field. Keep only
@@ -204,24 +222,26 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   const span = selected?.resolved.status === 'editable' ? selected.resolved.locator.valueSpan : undefined
   const locatingPartialText = sourceSelection && (sourceSelection.kind !== 'text'
     || sourceSelection.from !== span?.start || sourceSelection.to !== span?.end)
-  const textSelection = inspectedText ?? (editMode && !contentEditing && !locatingPartialText ? selected : null)
+  const fieldSelection = inspectedText ?? (editMode && !contentEditing && !locatingPartialText ? selected : null)
   useLayoutEffect(() => {
     if (!active) return
     const id = committed.documentId
-    if (textSelection?.report.kind === 'text' && textSelection.resolved.status === 'editable'
-      && textSelection.resolved.locator.revision === committed.revision) {
-      textHits.current.set(textSelection.report.handle, textSelection)
-      workbenchSelection.observeSnapshot(id, committed.revision, committed, snapshot =>
-        captureSelection(snapshot, [htmlFieldAddress(snapshot, textSelection)], '所选文字'))
+    if (fieldSelection?.resolved.status === 'editable' && fieldSelection.resolved.locator.revision === committed.revision) {
+      if (fieldSelection.report.kind === 'text') textHits.current.set(fieldSelection.report.handle, fieldSelection)
+      workbenchSelection.observeSnapshot(id, committed.revision, committed, snapshot => {
+        const address = htmlFieldAddress(snapshot, fieldSelection)
+        if (authorInlineGraphic(address.record)) return null
+        return captureSelection(snapshot, [address], address.field === 'src' ? '所选图片' : '所选文字')
+      })
     } else if (workbenchSelection.getManual(id)?.targets[0]?.kind === 'html-author-field') {
       workbenchSelection.setManual(id, null)
     }
-  }, [active, textSelection, committed])
+  }, [active, fieldSelection, committed])
   const contentEditingRef = useRef(false)
   const finishInlineRef = useRef<(value: string, retainSelection?: boolean) => Promise<boolean>>(async () => true)
   const handleGestureRef = useRef<(gesture: HtmlPreviewGesture, target: HtmlSelectedTarget) => void>(() => {})
   const [inlineSelection, setInlineSelection] = useState<PlainTextSelectionIntent | undefined>(undefined)
-  const inlineSubmitting = useRef<Promise<boolean> | null>(null)
+  const inlineSubmitting = useRef<InlineSubmission | null>(null)
   const clipboardWrite = useRef<Promise<void> | null>(null)
   const clipboardScope = useRef({})
   const [composition, setComposition] = useState<{ target: HtmlSelectedTarget; source: string; leftPage: boolean } | null>(null)
@@ -289,9 +309,9 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   }, [canInspect, committed.revision])
   const [structureOpen, setStructureOpen] = useState(false)
   const [structureMounted, setStructureMounted] = useState(false)
-  const [gestureFrame, setGestureFrame] = useState<ComponentFrame | null>(null)
+  const [gestureFrame, setGestureFrame] = useState<HtmlFrame | null>(null)
   const transform = useRef<{ pointerId: number; authorKey: string; broker: HtmlPreviewController; gesture: LocalAuthorTransformGesture;
-    target: HtmlSelectedTarget; origin: { x: number; y: number }; started: boolean; frame: ComponentFrame | null; geometry: ComponentAuthorGeometry | null } | null>(null)
+    target: HtmlSelectedTarget; origin: { x: number; y: number }; started: boolean; frame: HtmlFrame | null; geometry: ComponentAuthorGeometry | null } | null>(null)
   const transformFrame = useRef(0)
   const [phone, setPhone] = useState(false)
   const canvasBusy = contentEditing || inspecting || !!transform.current
@@ -372,6 +392,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     transform.current = null
     try {
       if (current.geometry && Object.keys(current.geometry).length) {
+        // Restore the exact pre-drag style before the source patch checks it.
+        current.broker.previewGeometry(current.authorKey, null)
         const result = await current.broker.editGeometry(current.geometry, current.target, current.frame ?? undefined)
         if (result?.status === 'rejected') setIssue('对象已变化，位置未应用；请重新选择。')
       }
@@ -449,7 +471,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     setModePending(editModeRef.current)
     setEditMode(false)
     latestSource.current = source
-    latestAssets.current = committed.model.resources.assets
+    latestAssets.current = assets
     latestAnalysis.current = analysis
     textHits.current.clear()
     history.current = []
@@ -467,7 +489,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         if (changed && !synchronizingTarget.current) appliedJsx.current = null
         // A cleared field can still be waiting for its post-write refresh.
         // Its receipt owns the old draft, never the next field's editor.
-        if (changed) inlineSubmitting.current = null
+        if (changed) { inlineSubmitting.current?.resume?.(); inlineSubmitting.current = null }
         if (changed || target?.resolved.status !== 'editable') selectAllOnEdit.current = false
         if (!synchronizingTarget.current) {
           if (target) {
@@ -491,7 +513,8 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         // A selected HTML field has a keyboard owner too. Repeated target
         // refreshes must not pull focus out of a toolbar or another input.
         const focused = iframe.ownerDocument.activeElement
-        if (target && changed && (focused === iframe || !isEditorTextInputTarget(focused))) container.current?.focus({ preventScroll: true })
+        if (target && (focused === iframe && target.intent || changed && !isEditorTextInputTarget(focused)))
+          container.current?.focus({ preventScroll: true })
       },
       onReady(count, isAmbiguous) {
         setScriptChanges(current => current.filter(item => item.loadId === lease.loadId))
@@ -564,7 +587,12 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       onImageFileDrag(point, file) { imageDrop.fileDrag.current(point, file) },
     })
     controller.current = instance
-    return () => { instance.dispose(); if (controller.current === instance) controller.current = null }
+    return () => {
+      inlineSubmitting.current?.resume?.()
+      inlineSubmitting.current = null
+      instance.dispose()
+      if (controller.current === instance) controller.current = null
+    }
     // The lease/load owns the frame. A source revision is reconciled below.
   }, [lease.leaseId, lease.loadId])
 
@@ -572,7 +600,6 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     const instance = controller.current
     // A script, stylesheet or data file can change without touching the entry
     // HTML. Full snapshots also clone unchanged buffers across IPC.
-    const assets = committed.model.resources.assets
     const previousAssets = latestAssets.current
     latestAssets.current = assets
     if (assets !== previousAssets && (Object.keys(assets).length !== Object.keys(previousAssets).length
@@ -711,10 +738,10 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     const html = analysis.authoring.source
     return programTextField(html, programModules(html, committed, lease), selected.report)
   }, [selected, dynamic, selectedOverrides?.text, analysis, committed.model, lease])
-  const finishInline = (value: string, retainSelection?: boolean): Promise<boolean> => {
-    if (inlineSubmitting.current) return inlineSubmitting.current
+  const finishInline = (value: string, retainSelection?: boolean): Promise<string | null> => {
+    if (inlineSubmitting.current) return inlineSubmitting.current.result
     const target = selectedTarget.current, broker = controller.current
-    if (!target || target.report.kind !== 'text' || !broker) return Promise.resolve(true)
+    if (!target || target.report.kind !== 'text' || !broker) return Promise.resolve(value)
     const inputSource = latestSource.current
     textDrafts.change(target, inputSource, value)
     const complete = () => {
@@ -726,29 +753,49 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       broker.setContentEditing(false)
       if (retainSelection === false) { contentEditingRef.current = false; setContentEditing(false) }
     }
-    if (value === target.report.rawText) { complete(); return Promise.resolve(true) }
+    if (value === target.report.rawText) { complete(); return Promise.resolve(value) }
     const field = target.report.handle === selected?.report.handle && programField
-    const write = field ? commitProgramEdit(committed, lease, field.file, { field, value }, true).then(result => {
-      if (result.notice) setIssue(result.notice)
-      if (result.reload) setStale(true)
-      return { status: 'applied' as const }
-    }) : broker.editText(value, target)
-    const pending: Promise<boolean> = write.then(result => {
-      if (result.status === 'applied' || result.status === 'unchanged') {
-        textDrafts.applied(target, inputSource, value)
-        if (inlineSubmitting.current === pending) complete()
-        return true
+    const submit = async (): Promise<string | null> => {
+      let destination = target, submitted = value
+      for (;;) {
+        let revision: number | undefined
+        if (field) {
+          const result = await commitProgramEdit(committed, lease, field.file, { field, value: submitted }, true)
+          if (result.notice) setIssue(result.notice)
+          if (result.reload) setStale(true)
+        } else {
+          const result = await broker.editText(submitted, destination)
+          if (result.status === 'rejected') break
+          revision = result.revision
+        }
+        // More input can arrive while the document is accepting the previous
+        // value. Keep the editor alive and use only its newly confirmed address.
+        if (inlineSubmitting.current === pending && pending.composing)
+          await new Promise<void>(resume => { pending.resume = resume })
+        if (pending.value === submitted) {
+          textDrafts.applied(target, inputSource, submitted)
+          if (inlineSubmitting.current === pending) complete()
+          return submitted
+        }
+        const current = selectedTarget.current
+        if (inlineSubmitting.current !== pending || !current || current.report.handle !== target.report.handle
+          || current.report.rawText !== submitted || current.resolved.status !== 'editable'
+          || current.resolved.locator.revision !== revision) break
+        destination = current
+        submitted = pending.value
       }
       if (inlineSubmitting.current === pending) setIssue('这处文字尚未应用，原稿已保留；可重新定位，其他内容可继续编辑。')
-      return false
-    }).catch(() => {
-      if (inlineSubmitting.current === pending) setIssue('这处文字尚未应用，原稿已保留；可稍后重试或在源码中修改。')
-      return false
-    }).finally(() => { if (inlineSubmitting.current === pending) inlineSubmitting.current = null })
+      return null
+    }
+    const pending: InlineSubmission = { target, source: inputSource, value, composing: false,
+      result: submit().catch(() => {
+        if (inlineSubmitting.current === pending) setIssue('这处文字尚未应用，原稿已保留；可稍后重试或在源码中修改。')
+        return null
+      }).finally(() => { if (inlineSubmitting.current === pending) inlineSubmitting.current = null }) }
     inlineSubmitting.current = pending
-    return pending
+    return pending.result
   }
-  finishInlineRef.current = finishInline
+  finishInlineRef.current = async (value, retain) => (await finishInline(value, retain)) !== null
   const setEditing = async (next: boolean) => {
     if (inlineComposing) return
     // The mode button is disabled during the switch. Return history shortcuts
@@ -805,8 +852,9 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   const prepareSelectedTarget = async () => {
     const captured = selectedTarget.current
     if (!captured) throw new Error('对象已变化，请重新选择。')
-    const value = textDrafts.find(captured, latestSource.current)?.value ?? captured.report.rawText
-    if (contentEditingRef.current && captured.report.kind === 'text' && !await finishInline(value, true)) throw new Error('文字尚未应用，输入已保留。')
+    const draft = textDrafts.find(captured, latestSource.current)?.value ?? captured.report.rawText
+    const value = contentEditingRef.current && captured.report.kind === 'text' ? await finishInline(draft, true) : draft
+    if (value === null) throw new Error('文字尚未应用，输入已保留。')
     const current = selectedTarget.current
     if (!current || current.report.handle !== captured.report.handle) throw new Error('对象已变化，请重新选择；输入已保留。')
     if (current.report.rawText !== value || current.resolved.status === 'editable' && current.resolved.locator.revision !== currentRevision.current) {
@@ -1007,10 +1055,16 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
           <CanvasPlainTextEditor key={inlineTarget.report.handle} editorRef={inlineEditor} presentation="inline" bounds={{ x: 0, y: 0, width: inlineTarget.report.rect.width, height: inlineTarget.report.rect.height }}
             onFormatShortcut={!departing && inlineTarget.report.geometry ? format => selectionCommands.current?.toggleFormat(format) : undefined}
             multiline label="编辑此处文字" textStyle={inlineTarget.report.textStyle} selectionIntent={departing ? undefined : inlineSelection} initialCaret={inlineTarget.report.selection?.anchor}
-            value={inlineDraft?.value ?? inlineTarget.report.rawText}
+            value={inlineSubmitting.current?.value ?? inlineDraft?.value ?? inlineTarget.report.rawText}
             onDraftChange={(value, composing) => {
               setComposition(input => composing ? input ?? { target: inlineTarget, source: inlineSource, leftPage: false } : null)
-              textDrafts.change(inlineTarget, inlineSource, value)
+              const pending = inlineSubmitting.current
+              if (pending && !departing && pending.target.report.handle === inlineTarget.report.handle) {
+                pending.value = value
+                pending.composing = composing
+                textDrafts.change(pending.target, pending.source, value, true)
+                if (!composing) { pending.resume?.(); pending.resume = undefined }
+              } else textDrafts.change(inlineTarget, inlineSource, value)
             }}
             onCommit={value => { if (!departing && selectedTarget.current?.report.handle === inlineTarget.report.handle) void finishInline(value) }}
             onCancel={finishContentEditing} />

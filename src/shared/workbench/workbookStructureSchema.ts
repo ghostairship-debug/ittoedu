@@ -4,6 +4,7 @@ import { position } from './xlsxCoordinates'
 export const embeddedWorkbookOriginSchema = z.strictObject({
   projectId: z.string().min(1), assetId: z.string().min(1), name: z.string().min(1),
 })
+export type EmbeddedWorkbookOrigin = z.infer<typeof embeddedWorkbookOriginSchema>
 
 // The XLSX editor and the saved position history use the same operations.
 export const workbookStructureOperations = [

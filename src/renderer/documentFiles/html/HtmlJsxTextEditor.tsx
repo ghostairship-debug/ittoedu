@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { readHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
+import { mapJsxTextEdit } from '../../../shared/html/v2/directEditFacade'
 import type { HtmlJsxText, HtmlPreviewLease, HtmlPreviewRequest } from '../../../shared/workbench/htmlPreview'
 import { captureSelection, workbenchSelection } from '../../workbench/SelectionContextController'
 import { commitHtmlSource } from './commitHtmlSource'
@@ -57,7 +58,7 @@ export function updateJsxCall(location: HtmlJsxText, value?: string) {
   return { source, from, to: from + text.length }
 }
 
-export function HtmlJsxTextEditor({ lease, call, tag, original, openDocument, entry, localEditable }: {
+export function HtmlJsxTextEditor({ lease, call, tag, original, openDocument, entry }: {
   lease: HtmlPreviewLease; call: Call; tag: string; original: string; entry: string; localEditable: boolean
   openDocument(path: string, appliedText?: string): Promise<void>
 }) {
@@ -65,6 +66,8 @@ export function HtmlJsxTextEditor({ lease, call, tag, original, openDocument, en
   const [value, setValue] = useState(original)
   const [issue, setIssue] = useState('')
   const [applying, setApplying] = useState(false)
+  const itemKey = call.reactKey ?? call.vueKey
+  const mapping = location === undefined ? undefined : mapJsxTextEdit(location?.source ?? '', location, itemKey)
   const local = useMemo(() => Object.values(readHtmlAuthoringRecords(entry)).filter(record =>
     record.kind === 'text' && record.binding.baseline === original), [entry, original])
   useEffect(() => {
@@ -78,13 +81,14 @@ export function HtmlJsxTextEditor({ lease, call, tag, original, openDocument, en
     call.owner?.url, call.owner?.line, call.owner?.column, tag, original])
 
   const open = async (action: 'apply' | 'reference' | 'local' | 'inherit') => {
-    if (!location || applying) return
+    if (!location || applying || mapping?.status !== 'mapped') return
     setApplying(true); setIssue('')
     try {
       const snapshot = await window.desktopAPI.documents!.open(location.path)
-      if (snapshot.binding.kind !== 'file' || snapshot.binding.path !== location.path
-        || snapshot.model.kind !== 'text' || snapshot.model.source !== location.source)
+      if (snapshot.binding.kind !== 'file' || snapshot.binding.path !== location.path || snapshot.model.kind !== 'text')
         throw new Error('源码与画面已不同。请保留输入，刷新当前稿后再改。')
+      const current = mapJsxTextEdit(snapshot.model.source, location, itemKey)
+      if (current.status === 'rejected') throw new Error(current.reason)
       const localEdit = action === 'local' || action === 'inherit'
         ? updateJsxCall(location, action === 'local' ? value : undefined) : undefined
       const source = localEdit?.source ?? (action === 'apply' ? replaceJsxText(location, value) : location.source)
@@ -100,16 +104,13 @@ export function HtmlJsxTextEditor({ lease, call, tag, original, openDocument, en
     finally { setApplying(false) }
   }
   return <div className="html-preview-extra-style html-preview-jsx-text">
-    {location ? <>
-      <strong>{location.name} · 第 {location.line} 行</strong>
+    {location && mapping?.status === 'mapped' ? <>
+      <strong>{mapping.level} · {location.name} · 第 {location.line} 行</strong>
       <code dir="ltr">{location.source.slice(Math.max(0, location.from - 32), location.from)}
         <mark>{location.source.slice(location.from, location.to)}</mark>{location.source.slice(location.to, location.to + 28)}</code>
       <span>{location.declaration ?? (location.callEdit
-        ? '改默认文案会更新所有沿用默认值的调用。' : '所有使用这段源码的实例都会更新。')}
-        {localEditable && '只改当前这一处可双击文字。'}</span>
-      {local.some(record => !record.binding.jsxLiteral)
-        ? <strong>网页里有相同原文的局部修改。更新后，相关改字、位置或样式可能失效。</strong>
-        : local.length > 0 && <span>有唯一标识的列表项会保留单独改过的文字和位置。</span>}
+        ? '改默认文案会更新所有沿用默认值的调用。' : '所有使用这段源码的实例都会更新。')}</span>
+      {local.length > 0 && <strong>旧网页里有相同原文的局部修改。请核对原有文字、位置和样式。</strong>}
       <textarea aria-label="源码中的文字" rows={2} value={value} disabled={applying} onChange={e => setValue(e.target.value)} />
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
         <button type="button" disabled={applying || original === value} onClick={() => void open('apply')}>
@@ -123,7 +124,7 @@ export function HtmlJsxTextEditor({ lease, call, tag, original, openDocument, en
           title="打开源文件并把选中的源码加入助手草稿，填写要求后再发送">选中源码加入对话</button>
       </div>
       <span>在源码标签撤销或保存。返回网页后点“{lease.development?.currentDraft ? '刷新当前稿' : '预览当前稿'}”查看，页面互动将重置。</span>
-    </> : location === null ? <span>没有定位到可直接修改的源文字。{localEditable && '可双击局部改字，或'}打开项目文件修改程序。</span>
+    </> : mapping?.status === 'rejected' ? <span>L3 · {mapping.reason}请打开项目源码修改，或请助手整理后重新定位。</span>
       : !issue && <span>正在定位源文字…</span>}
     {issue && <span role="alert">{issue}</span>}
   </div>

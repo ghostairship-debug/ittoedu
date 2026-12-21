@@ -3,9 +3,8 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
-import { WEB_DEFINITION } from '../../src/components/web/data'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { createCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
+import { createGlxModel, createGlxBytes } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData, projectDataToGlxModel } from '../../src/core/v2/glxDocumentModel'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { OfficeFileService } from '../../src/main/workbench/office/OfficeFileService'
@@ -29,26 +28,27 @@ async function fixture() {
   const { workspaceId, rootEntryId } = await host.files.registerRoot(root)
   const run = (binding: FileArtifactBinding, request: WorkspaceOfficeLinksRequest['request']) => operateWorkspaceOfficeLinks(
     host.files, workspaceOfficeLinksRequestSchema.parse({ type: 'workspace-office-links', workspaceId, binding, request }), office, versions)
-  const project = createBlankCourseProjectV10()
-  project.definitions[WEB_DEFINITION.id] = WEB_DEFINITION
+  const model = createGlxModel({ title: '活动' }), project = modelToProjectData(model)
+  const histories = new Map<string, WorkbookStructureCommand[]>()
   const base = await applyOfficeContent(undefined, { format: 'xlsx', operation: 'create',
     sheets: [{ name: sheet, rows: [['班级', '计划', '实报'], ['甲', 30, 18], ['乙', 30, 23]] }] })
-  const embedded = (assetId: string) => ({ projectId: project.id, assetId, name })
+  const embedded = (id: string) => ({ projectId: project.manifest.projectId, assetId: id + '/' + name, name })
   const assets: Record<string, Uint8Array> = {}
   async function replace(id: string, moves: WorkbookStructureCommand[], cell: string, value: number, page = sheet) {
     const { bytes } = await applyOfficeContent(base.bytes, { format: 'xlsx', operation: 'edit',
       edits: [...moves, { sheet: page, cell, value }] })
     assets[id] = bytes
-    project.assets[id] = { id, path: 'workbooks/' + id + '.xlsx', filename: name, workbookMoves: moves, workbookVersion: resourceContentSha256(bytes) }
+    project.files[embedded(id).assetId] = bytes
+    histories.set(embedded(id).assetId, moves)
   }
-  const save = (file = projectFile) => fs.writeFile(path.join(root, file), createCourseProjectV10Archive({
-    project, resources: { assets, components: {} },
-  }))
+  const save = async (file = projectFile) => {
+    project.bindings.workbookMoves = [...histories].map(([path, edits]) => ({ path, edits }))
+    await fs.writeFile(path.join(root, file), await createGlxBytes(projectDataToGlxModel(project, model)))
+  }
   for (const id of ['a', 'b']) {
     await replace(id, [insert], 'C2', 10)
-    project.instances[id] = { id, definitionId: WEB_DEFINITION.id, data: { html: '<table></table>' },
-      authoring: { workbook: { assetId: id, sheet, range: 'A1' } } }
-    project.instances[project.rootIds[0]].childIds!.push(id)
+    project.canvas.blocks.push({ id, pageId: 'start', path: embedded(id).assetId, shared: true,
+      frame: { x: 0, y: 0, w: 240, h: 180, z: project.canvas.blocks.length } })
   }
   await save()
   return { office, root, host, workspaceId, rootEntryId, versions, embedded, assets, run, replace, save }

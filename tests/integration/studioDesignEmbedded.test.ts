@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import sharp from 'sharp'
 import { expect, it } from 'vitest'
 
@@ -36,7 +36,7 @@ it('edits a host-owned board with the Studio tools, flushes input and never open
     jsx: 'automatic', bundle: true, format: 'iife', write: false, outfile: 'embedded.js',
     define: { 'process.env.NODE_ENV': '"production"' },
   })
-  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined })
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage({ viewport: { width: 940, height: 680 } })
     const errors: string[] = []

@@ -21,7 +21,7 @@ function fixture(options: { advancementMode?: ExecutionAdvancementMode; run?: 'r
     runIndex: { builtinRunIds: options.run ? ['run'] : [], externalRunIds: [], externalPortIds: [] }, inputDraft: options.draft ?? '', inputAttachments: [],
     frozenContextRefs: [], revision: 1, createdAt: 1, updatedAt: 1, ...(options.advancementMode ? { advancementMode: options.advancementMode } : {}) }
   let run: ExecutionRunRecord | null = options.run ? { schemaVersion: 1, runId: 'run', version: 1,
-    input: { conversationId: conversation.conversationId, taskId: 'original', instruction: '原任务', selection, documents: [], ...(options.advancementMode ? { advancementMode: options.advancementMode } : {}) },
+    input: { ...(options.run === 'running' ? { permission: 'full' as const } : {}), conversationId: conversation.conversationId, taskId: 'original', instruction: '原任务', selection, documents: [], ...(options.advancementMode ? { advancementMode: options.advancementMode } : {}) },
     status: options.run, createdAt: 1, updatedAt: 1, messages: [], initialMessageCount: 0, tools: [],
     requests: options.run === 'failed' ? [{ requestId: 'request', state: 'failed',
       failure: { kind: 'protocol', code: 'provider-unknown-sse', message: 'fixture failure', outcome: 'rejected' } }] : [],
@@ -109,7 +109,9 @@ it('keeps an unsent draft through a running mode event and adjusts using the act
   await act(async () => f.changeFromModel('stepwise'))
   expect(composer).toHaveValue('先让我确认当前图示')
   expect(f.api.draft).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: '调整当前任务' }))
+  const adjust = screen.getByRole('button', { name: '调整当前任务' })
+  expect(adjust).toBeEnabled()
+  fireEvent.click(adjust)
   await waitFor(() => expect(f.api.send).toHaveBeenCalledTimes(1))
   expect(vi.mocked(f.api.send).mock.calls[0][0]).toMatchObject({ mode: 'adjust', text: '先让我确认当前图示', documents: [], attachments: [] })
   expect(vi.mocked(f.api.send).mock.calls[0][0].advancementMode).toBeUndefined()

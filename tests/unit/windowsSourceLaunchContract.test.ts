@@ -96,6 +96,13 @@ describe('Windows source launch contract', () => {
     expect(windowsSourceLaunchContractIssues(packageJson.scripts)).toEqual([])
   })
 
+  it('requires both current desktop targets', () => {
+    const check = (steps: string) => windowsSourceLaunchContractIssues({ ...packageJson.scripts, 'build:desktop': steps })
+    expect(check('npm run build:renderer && npm run build:electron')).toEqual([])
+    expect(check('npm run build:renderer')).toContain('build:desktop 未按约定构建 renderer 与 Electron')
+    expect(check('npm run build:electron')).toContain('build:desktop 未按约定构建 renderer 与 Electron')
+  })
+
   it('does not tie the contract to the current TypeScript command runner', () => {
     expect(windowsSourceLaunchContractIssues({
       ...packageJson.scripts,
@@ -123,39 +130,52 @@ it('reuses a matching source build and accepts a completed dependency reinstall 
   const { prepareSourceLaunch } = await import(moduleURL)
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'source-launch-reuse-'))
   const calls: string[] = []
-  await fs.mkdir(path.join(root, 'node_modules'), { recursive: true })
-  await fs.writeFile(path.join(root, 'package-lock.json'), 'first lock')
-  await fs.writeFile(path.join(root, 'node_modules/.package-lock.json'), 'first installation')
-  const outputs: Record<string, string> = { 'build:player:raw': 'dist-player/index.js', 'build:renderer:raw': 'dist-renderer/index.js',
+  const lockfile = path.join(root, 'package-lock.json')
+  const receipt = path.join(root, 'node_modules/.package-lock.json')
+  const manifest = path.join(root, 'node_modules/renderer/package.json')
+  const packages = { 'node_modules/renderer': { version: '1.0.0', integrity: 'first' } }
+  const old = { ...packages, 'node_modules/retired': { version: '1.0.0' } }
+  await fs.mkdir(path.dirname(manifest), { recursive: true })
+  await fs.mkdir(path.join(root, 'node_modules/retired'))
+  await fs.writeFile(path.join(root, 'node_modules/retired/package.json'), JSON.stringify({ version: '1.0.0' }))
+  await fs.writeFile(manifest, JSON.stringify({ version: '1.0.0' }))
+  await fs.writeFile(lockfile, JSON.stringify({ packages: old }))
+  await fs.writeFile(receipt, JSON.stringify({ packages: old }))
+  const outputs: Record<string, string> = { 'build:renderer:raw': 'dist-renderer/index.js',
     'build:electron:raw': 'dist-electron/index.js', 'build:clipboard-helper': 'resources/clipboard-file-list/clipboard-file-list.exe',
     'build:file-publish-helper': 'resources/file-publish/file-publish.exe' }
   const run = async (script: string) => {
     calls.push(script)
-    if (script === 'generate:component-sources') { const file = path.join(root, 'src/shared/generated/componentBuiltinSourceLoaders.ts'); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.mkdir(path.join(root, 'src/shared/generated/componentBuiltinSources'), { recursive: true }); await fs.writeFile(file, 'generated sources') }
     if (outputs[script]) { const file = path.join(root, outputs[script]); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, 'fixture output') }
   }
   try {
-    expect(await prepareSourceLaunch(root, run)).toHaveLength(6)
-    expect(calls).toEqual(['generate:component-sources', 'check:built-in-components', 'build:player:raw', 'build:renderer:raw', 'build:electron:raw', 'build:clipboard-helper', 'build:file-publish-helper'])
+    expect(await prepareSourceLaunch(root, run)).toEqual(['renderer', 'electron', 'clipboard', 'publish'])
+    expect(calls).toEqual(['build:renderer:raw', 'build:electron:raw', 'build:clipboard-helper', 'build:file-publish-helper'])
     calls.length = 0
     expect(await prepareSourceLaunch(root, run, ['renderer'])).toEqual([])
     expect(await prepareSourceLaunch(root, run, ['electron'])).toEqual([])
     const stat = vi.spyOn(fs, 'stat')
     try {
       expect(await prepareSourceLaunch(root, run)).toEqual([])
-      for (const input of ['src/shared', 'src/core', 'src/components', 'dist-player', 'node_modules/.package-lock.json']) {
+      for (const input of ['src/shared', 'src/core', 'node_modules/.package-lock.json']) {
         expect(stat.mock.calls.filter(([filename]) => filename === path.join(root, input))).toHaveLength(1)
       }
     } finally { stat.mockRestore() }
     expect(calls).toEqual([])
-    for (const input of ['src/components/text/render.ts', 'scripts/generate-component-builtin-sources.ts', 'src/renderer/interactions/componentInteractionRuntime.ts', 'src/player/surfaces/publishedCourseState.ts']) {
+    for (const [input, expected] of [
+      ['src/shared/workbench/glxDesktop.ts', ['renderer', 'electron']],
+      ['src/core/delivery/index.ts', ['renderer', 'electron']],
+      ['src/renderer/glx/GlxWorkspace.tsx', ['renderer']],
+      ['src/main/workbench/glx/GlxDesktopService.ts', ['electron']],
+    ] as const) {
       const file = path.join(root, input)
       await fs.mkdir(path.dirname(file), { recursive: true })
       await fs.writeFile(file, 'changed source input')
-      expect(await prepareSourceLaunch(root, run)).toEqual(['sources', 'player', 'renderer', 'electron'])
+      expect(await prepareSourceLaunch(root, run)).toEqual(expected)
+      expect(calls).toEqual(expected.map(target => 'build:' + target + ':raw'))
       calls.length = 0
     }
-    for (const input of ['index.html', 'document-export.html', 'pptx-import.html', 'compute.html']) {
+    for (const input of ['index.html', 'observation.html', 'pptx-import.html', 'attachment-extraction.html']) {
       await fs.writeFile(path.join(root, input), '<html>new worker input</html>')
       expect(await prepareSourceLaunch(root, run)).toEqual(['renderer'])
       expect(calls).toEqual(['build:renderer:raw'])
@@ -169,11 +189,33 @@ it('reuses a matching source build and accepts a completed dependency reinstall 
     expect(await prepareSourceLaunch(root, run, ['renderer'])).toEqual([])
     expect(await prepareSourceLaunch(root, run, ['electron'])).toEqual(['electron'])
     calls.length = 0
-    await fs.writeFile(path.join(root, 'package-lock.json'), 'new requested lock')
+    // Only an unused dependency disappeared. npm's existing install is still
+    // valid, but the remaining package must be present even if its receipt is stale.
+    await fs.writeFile(lockfile, JSON.stringify({ packages: {
+      ...packages, 'node_modules/other-platform': { version: '1.0.0', optional: true, os: ['unused'] },
+    } }))
+    await fs.unlink(manifest)
     await expect(prepareSourceLaunch(root, run)).rejects.toThrow('npm ci')
     expect(calls).toEqual([])
-    await fs.writeFile(path.join(root, 'node_modules/.package-lock.json'), 'updated installed lock after reinstall')
-    expect(await prepareSourceLaunch(root, run)).toEqual(['sources', 'player', 'renderer', 'electron'])
+    await fs.writeFile(manifest, JSON.stringify({ version: '1.0.0' }))
+    await expect(prepareSourceLaunch(root, run, ['renderer'])).resolves.toEqual(['renderer'])
+    expect(await prepareSourceLaunch(root, run)).toEqual(['electron'])
+    expect(await prepareSourceLaunch(root, run)).toEqual([])
+    calls.length = 0
+    if (process.platform === 'win32') {
+      await fs.writeFile(lockfile, JSON.stringify({ packages: {
+        ...packages, 'node_modules/backend': { version: '1.0.0', optional: true, os: ['win32'], cpu: [process.arch] },
+      } }))
+      await expect(prepareSourceLaunch(root, run)).rejects.toThrow('node_modules/backend')
+      expect(calls).toEqual([])
+    }
+    const updated = { 'node_modules/renderer': { version: '2.0.0', integrity: 'second' } }
+    await fs.writeFile(lockfile, JSON.stringify({ packages: updated }))
+    await expect(prepareSourceLaunch(root, run)).rejects.toThrow('npm ci')
+    expect(calls).toEqual([])
+    await fs.writeFile(manifest, JSON.stringify({ version: '2.0.0' }))
+    await fs.writeFile(receipt, JSON.stringify({ packages: updated }))
+    expect(await prepareSourceLaunch(root, run)).toEqual(['renderer', 'electron'])
     expect(await prepareSourceLaunch(root, run)).toEqual([])
   } finally { await fs.rm(root, { recursive: true, force: true }) }
 })

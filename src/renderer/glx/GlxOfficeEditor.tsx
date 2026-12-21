@@ -1,0 +1,408 @@
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { workbookSheetHtml } from '../../core/office/linkage/workbook'
+import type { OfficeDocumentSnapshot } from '../../shared/workbench/officeDocument'
+import type { OfficeContentInspection, OfficeEditContent, PptxObjectInspection } from '../../shared/workbench/officeFiles'
+import { cellName, parsedMergedRanges, position, rangeContains } from '../../shared/workbench/xlsxCoordinates'
+import { buildEmbeddedOfficeHtml } from '../composition/officePreview'
+import { wordBodyHtml } from '../composition/officePreviewWord'
+import { DocxFileEditor } from '../documentFiles/office/DocxFileEditor'
+import { PptxFileEditor } from '../documentFiles/office/PptxFileEditor'
+import { XlsxFileEditor } from '../documentFiles/office/XlsxFileEditor'
+import type { OfficeEditorHandle } from '../documentFiles/office/officeEditorHandle'
+import type { OfficeLeafEditorProps } from '../documentFiles/office/officeLeafEditorProps'
+import './glxOfficeEditor.css'
+
+type Hit = { x: number; y: number; width?: number; height?: number; page?: number; cell?: string; paragraph?: number; shapeId?: string; shapeKind?: 'shape' | 'table' }
+type Focus = Parameters<NonNullable<OfficeLeafEditorProps['onFocusChange']>>[0] & {
+  shapeId?: string; shapeKind?: Hit['shapeKind']; shapeIds?: string[]; slide?: number; tableCells?: { row: number; column: number }[]
+}
+type OfficeData = Pick<OfficeDocumentSnapshot, 'binding' | 'diagnostics'> & {
+  revision: number; inspection?: OfficeContentInspection; writable?: boolean; notices?: string[]; bytes?: Uint8Array
+}
+type Opened = OfficeData & { inspection: OfficeContentInspection; bytes: Uint8Array }
+interface Props {
+  path: string
+  bytes?: Uint8Array
+  active?: boolean
+  draftDirty?: boolean
+  onSave?(): Promise<boolean>
+  point?: Hit
+  revision: number
+  inspect(input: unknown): Promise<OfficeData>
+  edit(input: unknown, expectedRevision: number): Promise<OfficeData>
+  onClose(): void
+  onDirtyChange?(dirty: boolean): void
+  onSelectionChange?(focus: Focus): void
+  canUndo?: boolean
+  canRedo?: boolean
+  onUndo?(): Promise<void>
+  onRedo?(): Promise<void>
+}
+type Inspection<F extends OfficeContentInspection['format']> = Extract<OfficeContentInspection, { format: F }>
+const message = (error: unknown) => error instanceof Error ? error.message : String(error)
+const empty = new Uint8Array()
+
+// renderOffice puts a 36px page strip above multi-sheet and multi-slide previews.
+function pagePoint(hit: Hit, count: number) {
+  const top = count > 1 && hit.height && hit.height > 36 ? 36 : 0
+  const height = hit.height && hit.height - top
+  return { ...hit, height, y: height && hit.height ? (hit.y * hit.height - top) / height : hit.y }
+}
+
+// The canvas cannot expose its isolated DOM. Measure the same static projection
+// at its original viewport size. A long table can extend far below this viewport.
+function TextTarget({ doc, hit, ready }: {
+  doc: Inspection<'docx' | 'xlsx'>; hit: Hit; ready(value: Hit): void
+}) {
+  const sheets = doc.format === 'xlsx' ? doc.sheets.filter(sheet => !sheet.state) : []
+  const sheet = sheets[hit.page ?? 0] ?? sheets[0]
+  const point = pagePoint(hit, sheets.length)
+  const view = useMemo(() => {
+    try {
+      const html = doc.format === 'xlsx' ? workbookSheetHtml({ inspection: doc }, sheet)
+        : '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">' +
+          wordBodyHtml(doc, { assetId: 'word', format: 'docx' }) + '</html>'
+      return { html }
+    } catch (error) { return { error: message(error) } }
+  }, [doc, sheet])
+  function select(node?: HTMLElement) {
+    ready({ ...hit, cell: node?.dataset.cell ?? 'A1', paragraph: Number(node?.dataset.paragraphIndex ?? 0) })
+  }
+  if (!view.html) return <p role="alert">{view.error} <button type="button" onClick={() => select()}>直接打开原件</button></p>
+  return <iframe className="glx-office-probe" title="定位原件选区" aria-hidden tabIndex={-1}
+    sandbox="allow-same-origin" width={point.width} height={point.height} srcDoc={view.html}
+    onLoad={event => {
+      const frame = event.currentTarget, root = frame.contentDocument
+      if (root?.URL === 'about:blank') return
+      const x = point.x * frame.clientWidth, y = point.y * frame.clientHeight
+      let nearest: HTMLElement | undefined, distance = Infinity
+      const selector = doc.format === 'docx' ? '[data-paragraph-index]' : '[data-cell]'
+      for (const node of root?.querySelectorAll<HTMLElement>(selector) ?? []) {
+        const box = node.getBoundingClientRect()
+        const d = Math.hypot(Math.max(box.left - x, x - box.right, 0), Math.max(box.top - y, y - box.bottom, 0))
+        if (d < distance) { nearest = node; distance = d }
+        if (!distance) break
+      }
+      select(nearest)
+    }} />
+}
+
+function shapeAt(deck: Inspection<'pptx'>, shapes: PptxObjectInspection[], hit?: Hit) {
+  if (!hit) return
+  if (hit.shapeId) {
+    const kind = hit.cell ? 'table' : hit.shapeKind
+    const matches = shapes.filter(shape => shape.shapeId === hit.shapeId && (!kind || shape.kind === kind))
+    return matches.length === 1 ? matches[0] : undefined
+  }
+  const p = pagePoint(hit, deck.slides.length)
+  const width = p.width || deck.width, height = p.height || deck.height
+  const scale = Math.min(width / deck.width, height / deck.height)
+  const x = (p.x - .5) * width / scale + deck.width / 2
+  const y = (p.y - .5) * height / scale + deck.height / 2
+  return [...shapes].reverse().find(({ frame, groupPath }) => {
+    if (!frame || groupPath.length) return false
+    const angle = frame.rotation * Math.PI / 180
+    const dx = x - frame.x - frame.width / 2, dy = y - frame.y - frame.height / 2
+    return Math.abs(dx * Math.cos(angle) + dy * Math.sin(angle)) <= frame.width / 2 &&
+      Math.abs(dy * Math.cos(angle) - dx * Math.sin(angle)) <= frame.height / 2
+  })
+}
+
+function editableText(shape: PptxObjectInspection) {
+  return shape.editable.includes('text') || shape.editable.includes('tableCell') && !!shape.cells?.length
+}
+
+function slideCell(shape?: PptxObjectInspection, cell?: string) {
+  const at = cell && position(cell)
+  if (at && shape?.cells?.[at.row - 1]?.[at.column - 1] !== undefined)
+    return { row: at.row - 1, column: at.column - 1 }
+}
+
+type SlideProps = Pick<Props, 'point' | 'onSelectionChange'> & Pick<OfficeLeafEditorProps, 'onEdit' | 'onDirtyChange'> & {
+  snapshot: OfficeDocumentSnapshot & { inspection: Inspection<'pptx'> }
+}
+type SlideDraft = { slide: number; part: string; partVersion: string; shapeId: string; text: string } & (
+  { type?: 'text' } | { type: 'tableCell'; row: number; column: number }
+)
+const SlideText = forwardRef<OfficeEditorHandle, SlideProps>(function SlideText({
+  snapshot, onEdit, onDirtyChange, onSelectionChange, point,
+}, ref) {
+  const deck = snapshot.inspection
+  const [page, setPage] = useState(point?.page ?? 0)
+  const slide = deck.slides[page] ?? deck.slides[0]
+  const shapes = slide?.shapes.filter(editableText) ?? []
+  // A select option identifies one inspected row, even when the PPT repeats
+  // a shape ID. Only the versioned slide, ID and command kind go to the writer.
+  const [target, setTarget] = useState(() => {
+    const initial = shapeAt(deck, shapes, point)
+    return initial ? shapes.indexOf(initial) : 0
+  })
+  const shape = shapes[target] ?? shapes[0]
+  const ambiguous = shape && slide?.shapes.some(item => item !== shape && item.shapeId === shape.shapeId && item.kind === shape.kind)
+  const [position, setPosition] = useState(() => {
+    const at = slideCell(shape, point?.cell)
+    return at ? at.row + ',' + at.column : '0,0'
+  })
+  const [row, column] = position.split(',').map(Number)
+  const cell = shape?.cells?.[row]?.[column]
+  const select = (index = 0) => { setTarget(index); setPosition('0,0') }
+  const field = useRef<HTMLTextAreaElement>(null), composing = useRef(false)
+  const [drafts, setDrafts] = useState(new Map<string, SlideDraft>())
+  const [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const [preview, setPreview] = useState(''), [previewError, setPreviewError] = useState('')
+  const selection = useRef(onSelectionChange); selection.current = onSelectionChange
+  useEffect(() => {
+    if (!slide) return
+    selection.current?.({ slide: slide.index, part: slide.part, shapeId: ambiguous ? undefined : shape?.shapeId,
+      shapeKind: shape?.kind === 'table' ? 'table' : 'shape',
+      ...(cell !== undefined && { cell: cellName({ row: row + 1, column: column + 1 }) }) })
+    field.current?.select()
+  }, [slide?.part, shape?.shapeId, target, ambiguous, position])
+  useEffect(() => {
+    let current = true
+    setPreview(''); setPreviewError('')
+    if (!slide || !snapshot.bytes.length) return
+    void buildEmbeddedOfficeHtml(snapshot, { format: 'pptx', assetId: snapshot.binding.path, slidePart: slide.part })
+      .then(html => { if (current) setPreview(html) }, reason => { if (current) setPreviewError(message(reason)) })
+    return () => { current = false }
+  }, [snapshot.bytes, slide?.part])
+
+  async function flush() {
+    if (busy || composing.current) return false
+    if (!drafts.size) return true
+    setBusy(true); setError('')
+    try {
+      await onEdit(snapshot.binding, { format: 'pptx', edits: [...drafts.values()] })
+      setDrafts(new Map()); onDirtyChange?.(false)
+      return true
+    } catch (reason) { setError(message(reason)); return false }
+    finally { setBusy(false) }
+  }
+  useImperativeHandle(ref, () => ({ flush }))
+  if (!slide) return <p role="status">此演示文稿没有幻灯片。</p>
+  const key = (item: PptxObjectInspection, at = position) => JSON.stringify([slide.part, item.shapeId, item.kind, item.cells && at])
+  return <div className="glx-slide-text">
+    <div className="glx-slide-stage">
+      <div className="glx-slide-page" style={{ aspectRatio: deck.width / deck.height }}>
+        {preview && <iframe title="原件幻灯片" sandbox="" tabIndex={-1} srcDoc={preview} />}
+        {shapes.map((item, index) => {
+          const frame = item.frame
+          if (!frame || item.groupPath.length) return null
+          const text = item.cells ? item.name : drafts.get(key(item))?.text ?? item.text
+          return <button type="button" key={index} aria-pressed={shape === item}
+            aria-label={item.name + ' · ' + text} title={text}
+            style={{ left: frame.x / deck.width * 100 + '%', top: frame.y / deck.height * 100 + '%',
+              width: frame.width / deck.width * 100 + '%', height: frame.height / deck.height * 100 + '%',
+              transform: 'rotate(' + frame.rotation + 'deg)' }}
+            onClick={() => { select(index); field.current?.select() }}>
+            {!preview && text}
+          </button>
+        })}
+      </div>
+    </div>
+    <div className="glx-slide-fields">
+      <select aria-label="幻灯片" value={slide.index} onChange={event => { setPage(Number(event.target.value)); select() }}>
+        {deck.slides.map(item => <option key={item.part} value={item.index}>第 {(item.sourceIndex ?? item.index) + 1} 页</option>)}
+      </select>
+      {shape ? <>
+        <select aria-label="文字对象" value={shapes.indexOf(shape)} onChange={event => select(Number(event.target.value))}>
+          {shapes.map((item, index) => <option key={index} value={index}>{item.name || '文本框'} · {item.text.slice(0, 24)}</option>)}
+        </select>
+        {shape.cells && <select aria-label="表格单元格" value={position} onChange={event => setPosition(event.target.value)}>
+          {shape.cells.flatMap((line, r) => line.map((value, c) => {
+            const at = r + ',' + c
+            return <option key={at} value={at}>第 {r + 1} 行，第 {c + 1} 列 · {(drafts.get(key(shape, at))?.text ?? value).slice(0, 24)}</option>
+          }))}
+        </select>}
+        {ambiguous && <p role="alert">本页有多个同类对象共用编号 {shape.shapeId}，无法唯一定位。这个对象暂时只读。</p>}
+        <textarea aria-label={cell === undefined ? '幻灯片文字' : '单元格 第 ' + (row + 1) + ' 行，第 ' + (column + 1) + ' 列'}
+          ref={field} readOnly={busy || ambiguous} value={drafts.get(key(shape))?.text ?? cell ?? shape.text}
+          onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void flush() }
+          }}
+          onChange={event => {
+            const next = new Map(drafts), text = event.target.value, id = key(shape)
+            if (text === (cell ?? shape.text)) next.delete(id)
+            else if (cell !== undefined) next.set(id, { type: 'tableCell', slide: slide.index, shapeId: shape.shapeId,
+              part: slide.part, partVersion: slide.partVersion, row, column, text })
+            else next.set(id, { slide: slide.index, part: slide.part, partVersion: slide.partVersion, shapeId: shape.shapeId, text })
+            setDrafts(next); onDirtyChange?.(!!next.size)
+          }} />
+      </> : <p>此页没有可直接改写的文本框。</p>}
+      {error && <p role="alert">{error}</p>}
+      {previewError && <p role="status">原页预览失败，当前仅显示文字位置。{previewError}</p>}
+    </div>
+  </div>
+})
+
+function open(data: OfficeData, path: string, bytes: Uint8Array = empty): Opened {
+  if (!data.inspection || data.binding.path !== path) throw new Error('无法确认工程中的 Office 原件，请重新读取。')
+  if (data.writable === false) throw new Error('当前工程只读，不能编辑 Office 原件。')
+  return { ...data, inspection: data.inspection, bytes: data.bytes instanceof Uint8Array ? data.bytes : bytes }
+}
+
+/** Input belongs to the native editor until acknowledged by the project session.
+ * A concurrent revision may refresh a clean view, never a pending input. */
+export const GlxOfficeEditor = forwardRef<OfficeEditorHandle, Props>(function GlxOfficeEditor(props, ref) {
+  return <OfficeSource key={props.path} {...props} ref={ref} />
+})
+
+const OfficeSource = forwardRef<OfficeEditorHandle, Props>(function OfficeSource(props, ref) {
+  const { revision, path, point, onClose } = props
+  const latest = useRef(props); latest.current = props
+  const editor = useRef<OfficeEditorHandle>(null)
+  const [file, setFile] = useState<Opened>()
+  const [dirty, setDirty] = useState(false), [writing, setWriting] = useState(false)
+  const [error, setError] = useState(''), [discard, setDiscard] = useState(false)
+  const [hit, setHit] = useState(point)
+  const [quick, setQuick] = useState<boolean>()
+  const selection = useRef<Focus>(undefined)
+  const panel = useRef<HTMLElement>(null)
+  useLayoutEffect(() => { panel.current?.focus({ preventScroll: true }) }, [])
+  const [retry, setRetry] = useState(0)
+  const current = file?.binding.path === path ? file : undefined
+  const changed = current && revision > current.revision
+  const name = path.split('/').at(-1) ?? path
+  const deck = current?.inspection.format === 'pptx' ? current.inspection : undefined
+  const slide = deck?.slides[hit?.page ?? 0] ?? deck?.slides[0]
+  const target = deck && slide && shapeAt(deck, slide.shapes, hit)
+  const quickText = !!deck && (!current?.bytes.length || (quick ?? !!(target && editableText(target))))
+  useEffect(() => {
+    if (dirty || writing || current && !changed) return
+    let active = true
+    setError('')
+    const { inspect, bytes } = latest.current
+    void inspect({ path }).then(data => {
+      if (active) setFile(open(data, path, bytes))
+    }).catch(reason => { if (active) setError(message(reason)) })
+    return () => { active = false }
+  }, [path, revision, current, changed, dirty, writing, retry])
+
+  function draft(value: boolean) {
+    setDirty(value); latest.current.onDirtyChange?.(value)
+    if (!value) setDiscard(false)
+  }
+  const snapshot = (source: Opened): OfficeDocumentSnapshot => ({
+    binding: source.binding, inspection: source.inspection, diagnostics: source.diagnostics,
+    // The bytes and inspection belong to one acknowledged project revision.
+    // Keep both while the editor owns unsaved changes, even on a host refresh.
+    bytes: source.bytes, draftDirty: latest.current.draftDirty,
+    history: { entries: [], undoDepth: latest.current.canUndo ? 1 : 0, redoDepth: latest.current.canRedo ? 1 : 0 },
+  })
+  async function write(binding: Opened['binding'], content: OfficeEditContent | { format: 'pptx'; replacement: Uint8Array }) {
+    if (!current || binding.path !== path || binding.fileVersion !== current.binding.fileVersion || latest.current.revision > current.revision)
+      throw new Error('工程已更新，当前输入已保留。请核对新版本后再修改。')
+    setWriting(true)
+    try {
+      const data = await latest.current.edit({ path, expectedVersion: binding.fileVersion, content }, current.revision)
+      const next = open(data, path, 'replacement' in content ? content.replacement :
+        latest.current.revision === data.revision ? latest.current.bytes : current.bytes)
+      setFile(next)
+      return snapshot(next)
+    } finally { setWriting(false) }
+  }
+  async function flush() {
+    return editor.current ? editor.current.flush() : !dirty && !writing
+  }
+  useImperativeHandle(ref, () => ({ flush }))
+
+  function focus(value: Focus) {
+    selection.current = value
+    latest.current.onSelectionChange?.(value)
+  }
+  async function switchMode() {
+    if (!await flush()) return
+    const at = selection.current
+    if (at) {
+      // The SDK can select a read-only table without reporting its cell.
+      // Retain the previous address only when returning to that same table.
+      const sameTable = at.shapeKind === 'table' && at.slide === hit?.page && at.shapeId === hit?.shapeId
+      setHit({ x: 0, y: 0, page: at.slide, shapeId: at.shapeId, shapeKind: at.shapeKind,
+        cell: at.cell ?? (sameTable ? hit?.cell : undefined) })
+    }
+    setQuick(!quickText)
+  }
+  async function history(redo: boolean) {
+    if (!await flush()) return
+    try { await (redo ? props.onRedo : props.onUndo)?.() }
+    catch (reason) { setError(message(reason)) }
+  }
+  function renderFile(source: Opened) {
+    const doc = source.inspection, model = snapshot(source)
+    const common = {
+      ref: editor, name, active: props.active, onSave: props.onSave, onDirtyChange: draft,
+      onUndo: async () => { await latest.current.onUndo?.() }, onRedo: async () => { await latest.current.onRedo?.() },
+    }
+    if (doc.format === 'xlsx') {
+      const sheets = doc.sheets.filter(sheet => !sheet.state)
+      const sheet = sheets[hit?.page ?? 0] ?? sheets[0]
+      if (hit && !hit.cell && sheet) return <TextTarget doc={doc} hit={hit} ready={setHit} />
+      const at = position(hit?.cell ?? 'A1') ?? { row: 1, column: 1 }
+      const merged = parsedMergedRanges(sheet?.mergedRanges).find(range => rangeContains(range, at))
+      return <XlsxFileEditor {...common} snapshot={model} onEdit={write} onFocusChange={focus} embedded={sheet && {
+        sheet: sheet.name, cell: cellName(merged?.first ?? at), bindingKey: 'glx-office:' + path,
+      }} />
+    }
+    if (doc.format === 'docx') {
+      if (hit && hit.paragraph === undefined) return <TextTarget doc={doc} hit={hit} ready={setHit} />
+      return <DocxFileEditor {...common} snapshot={model} onEdit={write} onFocusChange={focus}
+        initialParagraph={hit?.paragraph ?? doc.paragraphs[0]?.index} />
+    }
+    const presentation = { ...model, inspection: doc }
+    if (quickText) return <SlideText ref={editor} snapshot={presentation} point={hit} onEdit={write}
+      onDirtyChange={draft} onSelectionChange={focus} />
+    const cell = slideCell(target, hit?.cell)
+    return <PptxFileEditor {...common} snapshot={presentation}
+      initialSelection={slide && { page: slide.index, part: slide.part, shapeIds: target ? [target.shapeId] : [],
+        shapeKind: target?.kind === 'shape' || target?.kind === 'table' ? target.kind : undefined,
+        ...(cell && { tableCells: [cell] }) }}
+      onFocusChange={({ page, part, shapeIds, tableCells }, shapeKind) => {
+        const at = tableCells?.[0]
+        focus({ slide: page, part, shapeIds, tableCells, shapeKind, shapeId: shapeIds.length === 1 ? shapeIds[0] : undefined,
+          cell: at && cellName({ row: at.row + 1, column: at.column + 1 }) })
+      }}
+      onCommit={async (binding, replacement) => {
+        const saved = await write(binding, { format: 'pptx', replacement })
+        if (saved.inspection.format !== 'pptx') throw new Error('原件已更换，请核对当前工程。')
+        return { ...saved, inspection: saved.inspection }
+      }}
+      onEdit={async (edits, chartText) => { await write(source.binding, { format: 'pptx', edits, chartText }) }}
+      onReload={async () => {
+        try { setFile(open(await props.inspect({ path }), path, props.bytes)) }
+        catch (reason) { setError(message(reason)) }
+      }} />
+  }
+
+  return <section ref={panel} tabIndex={-1} className="glx-office-editor embedded-workbook" aria-label={name + ' 工程原件'} aria-busy={writing}
+    onKeyDown={event => {
+      if (event.defaultPrevented || event.nativeEvent.isComposing || !(event.ctrlKey || event.metaKey)) return
+      const key = event.key.toLowerCase()
+      if (key === 's' && props.onSave) {
+        event.preventDefault(); event.stopPropagation(); void props.onSave()
+      } else if (quickText && !dirty && (key === 'z' || key === 'y')) {
+        event.preventDefault(); event.stopPropagation(); void history(key === 'y' || event.shiftKey)
+      }
+    }}>
+    <div className="glx-office-actions">
+      <strong title={path}>{name}</strong>
+      <span role="status">{writing ? '正在更新工程…' : dirty ? '有未应用的输入' : '修改写入当前工程，保存工程后落盘'}</span>
+      {deck && !!current?.bytes.length && <button type="button" disabled={writing} onClick={() => void switchMode()}>
+        {quickText ? '完整编辑' : '快速改字'}
+      </button>}
+      {quickText && props.onUndo && <button type="button" disabled={writing || !dirty && !props.canUndo} onClick={() => void history(false)}>撤销</button>}
+      {quickText && props.onRedo && <button type="button" disabled={writing || dirty || !props.canRedo} onClick={() => void history(true)}>重做</button>}
+      {quickText && props.onSave && <button type="button" disabled={writing} onClick={() => void props.onSave?.()}>保存工程</button>}
+      {dirty && <button type="button" disabled={writing} onClick={() => setDiscard(!discard)}>放弃输入</button>}
+      {discard && <button type="button" disabled={writing} onClick={() => { draft(false); onClose() }}>确认放弃并关闭</button>}
+      <button type="button" disabled={!dirty || writing} onClick={() => void flush()}>应用到工程</button>
+      <button type="button" disabled={writing} onClick={async () => { if (await flush()) onClose() }}>完成</button>
+    </div>
+    {changed && dirty && !writing && <p role="alert">工程已有更新，当前输入仍在编辑器中。请先复制需要保留的内容，再放弃输入并重新打开。</p>}
+    {error && <p role="alert">{error} <button type="button" onClick={() => setRetry(value => value + 1)}>重新读取</button></p>}
+    {current?.notices?.map((notice, i) => <p role="status" key={i}>{notice}</p>)}
+    <div className="glx-office-body" key={path}>
+      {current ? renderFile(current) : !error && <p role="status">正在读取工程原件…</p>}
+    </div>
+  </section>
+})

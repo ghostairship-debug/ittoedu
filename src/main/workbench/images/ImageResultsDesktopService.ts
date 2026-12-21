@@ -9,15 +9,17 @@ import type { ImageJobSnapshot, ImageModelSelection } from '../../../shared/work
 import { imageResultsRequestSchema, type ImageResultEvent, type ImageResultOwner, type ImageResultView, type WorkspaceImageChoice } from '../../../shared/workbench/imageResultsDesktop'
 import { imageThumbnail } from '../imageThumbnail'
 import type { DocumentOperationResult } from '../../../shared/workbench/document'
-import type { ModelToolCall, ToolResult } from '../../../shared/workbench/tools'
+import type { ToolResult } from '../../../shared/workbench/tools'
 import { documentDigest } from '../../../core/documents/documentDigest'
 import { committedFact } from '../../../core/tools/modelToolResult'
-import { readTarget } from '../../../core/tools/ToolTargets'
-import { componentDefinitionBuiltinKey } from '../../../shared/contracts/component-platform/project'
+import { prepareHtmlAuthorFieldEdit, readHtmlAuthorField } from '../../../core/tools/ToolTargets'
+import { locateHtmlAuthorRecordSource } from '../../../shared/html/htmlSourceLocator'
+import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
+import { prepareGlxImage } from '../../../core/v2/glxImage'
 
 type Request = ReturnType<typeof imageResultsRequestSchema.parse>
 type ActionRequest = Extract<Request, { type: 'apply' | 'edit' }>
-interface Action { version: 1; input: ActionRequest; digest: string; runId: string; source: ImageResultEvent['source']; call?: ModelToolCall; result?: DocumentOperationResult; childJobId?: string }
+interface Action { version: 1; input: ActionRequest; digest: string; runId: string; source: ImageResultEvent['source']; result?: DocumentOperationResult; childJobId?: string }
 interface ReleaseIntent { version: 1; workspaceId: string; conversationId: string; runIds: string[] }
 export interface ImageResultsDesktopOptions {
   directory: string
@@ -28,6 +30,13 @@ export interface ImageResultsDesktopOptions {
   onError?(error: unknown): void
 }
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const imageOperations = new Set(['image.generate', 'image.edit', 'image.status', 'file.read'])
+function applicationReceipt(name: string, result: ToolResult | undefined, jobId: string) {
+  if (!imageOperations.has(name) || result?.kind !== 'read') return
+  const data = result.data as { job?: unknown; jobId?: unknown; kind?: unknown } | null
+  if (name === 'file.read' ? data?.kind !== 'image' || data.jobId !== jobId : data?.job !== jobId) return
+  return committedFact(name, result)
+}
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
 const labels = { preparing: '正在准备图片', running: '正在生成图片', ready: '图片已生成', unapplied: '任务停止后取得图片，尚未应用', stopped: '已停止', unknown: '结果未知，不自动重试', failed: '图片请求失败' }
 
@@ -35,7 +44,6 @@ const labels = { preparing: '正在准备图片', running: '正在生成图片',
 export class ImageResultsDesktopService {
   private sink?: (event: ImageResultEvent) => void
   private readonly pending = new Map<string, { digest: string; promise: Promise<unknown>; workspaceId: string; conversationId: string }>()
-  private readonly liveRuns = new Set<string>()
   private readonly ownerCache = new Map<string, ImageResultOwner>()
   private readonly deleting = new Set<string>()
   private tail = Promise.resolve()
@@ -108,7 +116,10 @@ export class ImageResultsDesktopService {
     if (!/^[a-f0-9-]{36}$/i.test(actionId)) return
     try {
       const value = JSON.parse(await fs.readFile(this.actionFile(actionId), 'utf8')) as Action
-      const parsed = imageResultsRequestSchema.parse(value.input)
+      // Receipt history only needs a document identity. Older addresses must
+      // never execute, but must not block reading independent jobs either.
+      const parsed = value.input.type === 'apply' && typeof value.input.target?.documentId === 'string'
+        ? value.input : imageResultsRequestSchema.parse(value.input)
       if (value.version !== 1 || !['apply', 'edit'].includes(parsed.type) || !('actionId' in parsed) || parsed.actionId !== actionId || value.digest !== digest(parsed) || value.runId !== `image-result:${actionId}`) throw new Error('图片操作票据无效，未重新执行')
       return value
     } catch (error) { if (missing(error)) return; throw error }
@@ -187,9 +198,7 @@ export class ImageResultsDesktopService {
     // reading it does not create another application/action store.
     const run = source === 'builtin' ? await this.options.execution.runs.read(job.runId) : undefined
     for (const tool of run?.tools ?? []) {
-      if (!['image.generate', 'image.edit', 'image.status'].includes(tool.call.name) || tool.result?.kind !== 'read'
-        || (tool.result.data as { job?: unknown } | null)?.job !== job.jobId) continue
-      const receipt = committedFact(tool.call.name, tool.result)
+      const receipt = applicationReceipt(tool.call.name, tool.result, job.jobId)
       if (receipt && !applications.some(value => value.result.operationId === receipt.operationId))
         applications.push({ actionId: receipt.operationId, documentId: receipt.documentId, result: receipt })
     }
@@ -197,14 +206,16 @@ export class ImageResultsDesktopService {
       const projection = await this.options.execution.events.snapshot(owner.conversationId)
       for (const item of projection.items) {
         if (item.source !== 'external-mcp' || item.runId !== job.runId || item.type !== 'tool'
-          || !['image.generate', 'image.edit', 'image.status'].includes(item.data.toolName ?? '')) continue
+          || !imageOperations.has(item.data.toolName ?? '')) continue
+        // Ordinary file reads have no application receipt. Avoid pulling their
+        // potentially large source blobs into every image card refresh.
+        if (item.data.toolName === 'file.read' && !item.data.operationId) continue
         const output = item.data.output ?? (item.data.outputRef
           ? Buffer.from(await this.options.execution.events.readBlob(owner.conversationId, item.data.outputRef)).toString('utf8') : undefined)
         if (!output) continue
         let result: ToolResult
         try { result = JSON.parse(output) as ToolResult } catch { continue }
-        if (result?.kind !== 'read' || (result.data as { job?: unknown } | null)?.job !== job.jobId) continue
-        const receipt = committedFact(item.data.toolName!, result)
+        const receipt = applicationReceipt(item.data.toolName!, result, job.jobId)
         if (receipt && !applications.some(value => value.result.operationId === receipt.operationId))
           applications.push({ actionId: receipt.operationId, documentId: receipt.documentId, result: receipt })
       }
@@ -221,7 +232,10 @@ export class ImageResultsDesktopService {
     return results
   }
   async preview(owner: ImageResultOwner & { resourceId: string }) {
-    const view = await this.read(owner), resource = view.job.resources.find(value => value.resourceId === owner.resourceId)
+    return this.resultImage(await this.read(owner), owner.resourceId)
+  }
+  private async resultImage(view: ImageResultView, resourceId: string) {
+    const resource = view.job.resources.find(value => value.resourceId === resourceId)
     if (!resource) throw new Error('资源不属于该图片成果')
     const image = await this.options.images.readOwnedResultResourceFromJob({ jobId: view.job.jobId,
       sourceRunId: view.job.runId, sourceDocumentId: view.job.documentId, resourceId: resource.resourceId })
@@ -277,25 +291,27 @@ export class ImageResultsDesktopService {
     try { return await work } finally { this.pending.delete(input.actionId) }
   }
   private async perform(input: ActionRequest): Promise<unknown> {
-    const view = await this.read(input), image = await this.preview(input)
+    const view = await this.read(input)
     const gateway = this.options.documents.tools, prior = await this.action(input.actionId)
     if (prior) {
       if (prior.digest !== digest(input)) throw new Error('同一操作编号不能用于不同图片请求')
       if (input.type === 'edit' && prior.childJobId) return this.read({ ...input, runId: prior.runId, jobId: prior.childJobId })
       if (prior.result) return prior.result
-      if (prior.call && input.type === 'apply') {
-        if (!this.liveRuns.has(prior.runId)) { gateway.recoverRun({ runId: prior.runId, actor: 'human', documents: [{ documentId: input.target.documentId, writable: [] }] }); this.liveRuns.add(prior.runId) }
-        const receipt = await gateway.lookup(prior.runId, input.actionId, prior.call)
-        if (receipt?.kind === 'document-operation') { prior.result = receipt.result; await this.store(prior); return receipt.result }
+      if (input.type === 'apply') {
+        const { documentId } = input.target
+        const result = this.options.documents.registry.get(documentId).lookupRequest({ documentId,
+          actor: 'human', operationId: input.actionId, requestDigest: prior.digest })
+        if (result) { prior.result = result; await this.store(prior); return result }
       }
       throw new Error('上次图片操作结果未知；未重新请求模型或重复应用，请重新观察文档。')
     }
+    const image = await this.resultImage(view, input.resourceId)
     const action: Action = { version: 1, input, digest: digest(input), runId: `image-result:${input.actionId}`, source: view.source }
     if (input.type === 'edit') {
       action.childJobId = `image-edit:${input.actionId}`
       await this.store(action)
       // Freeze the human action's existing image roles without inventing a course document.
-      await gateway.beginRun({ runId: action.runId, actor: 'human', documents: [] }); this.liveRuns.add(action.runId)
+      await gateway.beginRun({ runId: action.runId, actor: 'human', documents: [] })
       try {
         const selection = await this.options.selection(action.runId, 'edit')
         await this.options.images.editFromResult({ jobId: action.childJobId, runId: action.runId, documentId: view.job.documentId,
@@ -303,37 +319,40 @@ export class ImageResultsDesktopService {
         return this.read({ ...input, runId: action.runId, jobId: action.childJobId })
       } finally { await gateway.stop(action.runId).catch(error => this.report(error)) }
     }
-    const documentId = input.target.documentId
-    const current = await this.options.documents.registry.get(documentId).drain()
-    if (current.model.kind !== 'course-v10') throw new Error('图片应用需要 Project V10 课件')
-    if (current.epoch !== input.target.epoch || current.revision !== input.target.revision) throw new Error('目标文档已改变，请重新选择图片应用位置')
-    const requested = input.target.address, project = current.model.project
-    const instance = requested.kind === 'course-instance' ? project.instances[requested.instanceId] : undefined
-    const programInsertion = Boolean(requested.kind === 'course-instance' && !requested.authorField && instance && project.rootIds.includes(instance.id) && !instance.container
-      && componentDefinitionBuiltinKey(project.definitions[instance.definitionId]) === 'guoling.html-program')
-    if (requested.kind === 'course-instance' && input.frame && !programInsertion) throw new Error('替换图片不接受插入位置与尺寸')
-    if (requested.kind === 'course-instance' && !requested.surfaceId && !programInsertion) throw new Error('图片替换需要捕获的所属容器或程序根')
-    const address = requested.kind === 'course-instance' ? { ...requested, surfaceId: requested.surfaceId ?? requested.instanceId } : requested
-    if (address.kind === 'course-instance' && address.authorField && readTarget(current.model, address) !== address.authorField.initialValue)
-      throw new Error('所选内部图片已改变，请重新选择')
-    await this.store(action)
-    await gateway.beginRun({ runId: action.runId, actor: 'human', documents: [{ documentId, writable: [address] }] }); this.liveRuns.add(action.runId)
-    try {
-      // Bind the click's original selection before asynchronous image preparation.
-      const target = await gateway.issueTarget(action.runId, documentId, address, { observed: current })
-      const resource = await gateway.provideImage(action.runId, documentId, { ...image, filename: `${input.resourceId}.${image.mimeType === 'image/jpeg' ? 'jpg' : image.mimeType.split('/')[1]}` })
-      action.call = address.kind === 'course-surface' || programInsertion
-        ? { name: 'media.insert', input: { target, resource, fit: 'contain', ...(input.frame ? { frame: {
-          width: input.frame.width, height: input.frame.height, transform: [1, 0, 0, 1, input.frame.x, input.frame.y],
-        } } : {}) } }
-        : { name: 'media.apply', input: { target, resource } }
+    const { documentId, epoch, revision, address } = input.target
+    if (input.frame && address.kind !== 'glx-page') throw new Error('替换图片不接受插入位置与尺寸')
+    const session = this.options.documents.registry.get(documentId)
+    const current = await session.drain()
+    if (current.epoch !== epoch || current.revision !== revision) throw new Error('目标文档已改变，请重新选择图片应用位置')
+    const identity = { documentId, epoch, actor: 'human' as const, operationId: input.actionId, requestDigest: action.digest }
+    let result: DocumentOperationResult
+    if (address.kind === 'html-author-field') {
+      if (!isHtmlDocument(current) || current.model.resources.glx) throw new Error('请选择网页中的图片')
+      const { value } = readHtmlAuthorField(current.model, address)
+      if (value !== (address.record.overrides.src ?? address.record.binding.baseline)) throw new Error('所选图片已改变，请重新选择')
+      if (address.source) {
+        const span = locateHtmlAuthorRecordSource(current.model.source, address.record, address.authorKey)?.valueSpan
+        if (!span || span.start !== address.source.from || span.end !== address.source.to) throw new Error('所选图片位置已改变，请重新选择')
+      }
+      const url = `data:${image.mimeType};base64,${Buffer.from(image.bytes).toString('base64')}`
+      const { source, splices } = prepareHtmlAuthorFieldEdit(current.model, address, url)
       await this.store(action)
-      const result = await gateway.execute(action.runId, input.actionId, action.call)
-      if (result.kind !== 'document-operation') throw new Error(result.kind === 'error' ? result.message : '图片操作未返回正式文档回执')
-      action.result = result.result; await this.store(action)
-      if ('revision' in result.result) await this.options.execution.appendExternalEvent({ eventId: `image-apply:${input.actionId}`, itemId: `image-apply:${input.actionId}`, conversationId: input.conversationId, runId: input.runId, taskId: input.jobId, source: view.source,
-        type: 'document.commit', update: 'snapshot', time: Date.now(), data: { label: '用户应用图片', documentId, revision: result.result.revision, operationId: result.result.operationId, applicationStatus: result.result.status, jobId: input.jobId } }).catch(error => this.report(error))
-      return result.result
-    } finally { await gateway.stop(action.runId).catch(error => this.report(error)) }
+      result = await session.execute({ ...identity, baseRevision: revision, mutation: {
+        type: 'command', command: { type: 'markdown.replace', source },
+      } }, { sourceChangeHints: splices })
+    } else {
+      if (!current.model.resources.glx) throw new Error('请选择果铃工程中的页面')
+      await this.store(action)
+      result = await session.executeGlx(identity, latest => {
+        if (latest.revision !== revision) throw new Error('目标文档已改变，请重新选择图片应用位置')
+        return prepareGlxImage(latest.model, { pageId: address.pageId,
+          blockId: address.kind === 'glx-block' ? address.blockId : undefined, frame: input.frame }, image, input.actionId)
+      })
+    }
+    action.result = result
+    await this.store(action)
+    if ('revision' in result) await this.options.execution.appendExternalEvent({ eventId: `image-apply:${input.actionId}`, itemId: `image-apply:${input.actionId}`, conversationId: input.conversationId, runId: input.runId, taskId: input.jobId, source: view.source,
+      type: 'document.commit', update: 'snapshot', time: Date.now(), data: { label: '用户应用图片', documentId, revision: result.revision, operationId: result.operationId, applicationStatus: result.status, jobId: input.jobId } }).catch(error => this.report(error))
+    return result
   }
 }

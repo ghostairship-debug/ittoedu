@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { readFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -8,12 +9,9 @@ import { BundledSkillService } from '@/main/workbench/skills/BundledSkillService
 import { ScopedSkillService } from '@/main/workbench/skills/ScopedSkillService'
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
-import { createBlankCourseProjectV10 } from '@/core/course/createCourseProjectV10'
-import { CourseV10Driver } from '@/core/drivers/CourseV10Driver'
-import { captureComponentOperation } from '@/core/drivers/courseV10Operations'
-import { componentRuleEdits } from '@/shared/componentInteractionData'
-import { ComponentPlatformRuntime } from '@/player/components/ComponentPlatformRuntime'
-import type { InteractionRule } from '@/shared/interactionTypes'
+import { inlineProgramStart } from '@/core/tools/WorkflowTools'
+import { compileDelivery } from '@/core/delivery'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 const repoRoot = process.cwd()
 const read = (name: string) => readFile(path.join(repoRoot, name), 'utf8')
 const coursewareStageReferences = [
@@ -23,20 +21,27 @@ const coursewareStageReferences = [
 ] as const
 
 describe('courseware skill contracts: staged project authoring and external import', () => {
-  it('rejects an invalid explicit product root before consulting a cached alternate product', async () => {
-    let failure: { stdout?: string } | undefined
-    try { await promisify(execFile)(process.execPath, [path.join(repoRoot, '.agents/skills/build-courseware-project/scripts/resolve-editor-root.mjs'), '--no-cache'],
-      { windowsHide: true, env: { ...process.env, COURSEWARE_EDITOR_ROOT: path.join(repoRoot, 'output', `missing-product-${crypto.randomUUID()}`) } }) }
-    catch (error) { failure = error as { stdout?: string } }
-    expect(JSON.parse(failure?.stdout ?? '{}')).toMatchObject({ ok: false, error: 'explicit_editor_root_invalid' })
+  it('distributes the HTML import method without requiring a local editor checkout or retired tool', async () => {
+    const { files } = JSON.parse(await read('src/shared/generated/bundledSkills.json')) as { files: Record<string, string> }
+    const resources = Object.entries(files).filter(([location]) => location.startsWith('skills/build-courseware-project/'))
+    expect(resources.length).toBeGreaterThan(1)
+    expect(files['skills/build-courseware-project/scripts/resolve-editor-root.mjs']).toBeUndefined()
+    for (const [, text] of resources) expect(text).not.toMatch(/resolve-editor-root|COURSEWARE_EDITOR_ROOT|course\.createFromHtml|project\.apply/)
   })
   it('keeps the default task entry short and makes opt-in engineering references readable from the installed bundle', async () => {
     const entry = await read('.agents/skills/build-courseware-project/SKILL.md')
     const method = await read('.agents/skills/build-courseware-project/references/build-method.md')
     expect(entry).toContain('[build-method.md](references/build-method.md)')
-    expect(entry).toContain('course.createFromHtml')
-    expect(entry).not.toContain('file.create → html.import → file.save')
-    expect(method).toContain('外部 Builder V2')
+    expect(entry).toContain('workflow')
+    expect(method).toContain('program.from')
+    const example = (text: string) => {
+      const body = /```json\r?\n([^`]+)```/.exec(text)?.[1]
+      if (!body) throw new Error('Missing HTML import example')
+      return inlineProgramStart.parse(JSON.parse(body)).program
+    }
+    expect(example(entry)).toEqual({ from: '课例/lesson.html', create: '斜抛运动.glx', finish: true })
+    expect(example(await read('.agents/skills/build-courseware-project/references/external-case-build.md')))
+      .toMatchObject({ from: '展示/dist/index.html', create: '展示.glx', offline: '展示-读者.html' })
     const bundle = JSON.parse(await read('src/shared/generated/bundledSkills.json'))
     const service = new BundledSkillService(bundle)
     for (const reference of ['references/build-method.md', 'references/external-case-build.md', 'references/page-design.md']) {
@@ -78,7 +83,7 @@ describe('courseware skill contracts: staged project authoring and external impo
   })
   it('discovers a shared guide and resolves registered method links inside the bundle', async () => {
     const bundle = JSON.parse(await read('src/shared/generated/bundledSkills.json'))
-    const service = new BundledSkillService(bundle)
+    const service = new BundledSkillService(bundle, { referenceRoot: repoRoot })
     expect((await service.catalog()).map(skill => skill.name)).toContain('workbench-usage')
     for (const { name } of courseAgentMethodSkills) {
       const entry = await service.read({ skill: name, path: 'SKILL.md', offset: 0, limit: 64_000 })
@@ -87,11 +92,17 @@ describe('courseware skill contracts: staged project authoring and external impo
       const links = [...entry.content.matchAll(/\]\(([^)]+\.md)\)/g)].map(match => match[1]!)
       expect(links.length).toBeGreaterThan(0)
       for (const link of links) {
+        if (path.isAbsolute(link)) {
+          const relative = path.relative(repoRoot, link).replaceAll('\\', '/')
+          expect(relative).toMatch(/^creative-reference\//)
+          expect(await read(relative)).not.toHaveLength(0)
+          continue
+        }
         const resolved = path.posix.normalize(`skills/${name}/${link}`)
         const [, skill, ...parts] = resolved.split('/')
         const resourcePath = parts.join('/')
         const result = await service.read({ skill: skill!, path: resourcePath, offset: 0, limit: 64_000 })
-        expect(result).toMatchObject({ status: 'read', content: await read(`.agents/${resolved}`), truncated: false })
+        expect(result).toMatchObject({ status: 'read', content: (await read(`.agents/${resolved}`)).replaceAll('{{CREATIVE_REFERENCE_ROOT}}', repoRoot.replaceAll('\\', '/')), truncated: false })
       }
     }
     const edit = await service.read({ skill: 'edit-content', path: 'SKILL.md', offset: 0, limit: 64_000 })
@@ -125,55 +136,40 @@ describe('courseware skill contracts: staged project authoring and external impo
       }
     } finally { await rm(destination, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }) }
   })
-  it('retains the real declarative state constraints without forcing them onto every draft page', async () => {
-    const progression = await read('.agents/skills/build-courseware-project/references/main-progression.md')
-    let project = createBlankCourseProjectV10('自主学习状态')
-    project.logic = { navigationGuards: [], courseState: [
-      { key: 'ready', valueType: 'boolean', defaultValue: false },
-      { key: 'existsSeen', valueType: 'boolean', defaultValue: false },
-      { key: 'comparedTrue', valueType: 'boolean', defaultValue: false },
-    ] }
-    const rules: InteractionRule[] = [
-      { id: 'exists', name: '已声明', enabled: true, trigger: { type: 'presenter.command', command: 'next' },
-        conditions: [{ type: 'course-state.exists', key: 'ready', exists: true }],
-        actions: [{ id: 'exists-action', start: 'after-previous', delayMs: 0,
-          action: { type: 'course-state.set', key: 'existsSeen', value: true } }] },
-      { id: 'compare', name: '已完成', enabled: true, trigger: { type: 'presenter.command', command: 'previous' },
-        conditions: [{ type: 'course-state.compare', key: 'ready', operator: 'eq', value: true }],
-        actions: [{ id: 'compare-action', start: 'after-previous', delayMs: 0,
-          action: { type: 'course-state.set', key: 'comparedTrue', value: true } }] },
-    ]
-    const driver = new CourseV10Driver(), resources = { assets: {}, components: {} }
-    const applyRules = () => {
-      const result = driver.apply({ kind: 'course-v10', project, resources },
-        captureComponentOperation(project, componentRuleEdits(project, { kind: 'project' }, rules)))
-      if (result.kind !== 'course-v10') throw new Error('Expected V10 state authoring')
-      project = result.project
-    }
-    applyRules()
-    const world = new ComponentPlatformRuntime('skill-state-contract')
+  it('runs the documented state-gated jump on actual GLX pages and allows a stateless destination', async () => {
+    const bundle = JSON.parse(await read('src/shared/generated/bundledSkills.json'))
+    const guide: string = bundle.files['skills/orchestrate-courseware/references/teacher-controller.md']
+    const state = guide.match(/<button data-state="detail">[^<]+<\/button>/)?.[0]
+    const jump = guide.match(/<button data-jump="repair" data-state="bench">[^<]+<\/button>/)?.[0]
+    const when = guide.match(/data-jump-when='\["detail"\]'/)?.[0]
+    if (!state || !jump || !when) throw new Error('Missing state and navigation examples in installed guide')
+    const pages = ['hall', 'repair', 'summary'].map(id => ({ id, title: id, path: id + '.html', width: 800, height: 600 }))
+    const { html } = await compileDelivery({
+      manifest: { schemaVersion: 2, projectId: 'skills', title: '检修', entry: 'hall.html' },
+      deck: { pages, toc: [{ pageIds: pages.map(page => page.id) }] },
+      canvas: { blocks: [], cameras: [], states: [
+        { id: 'start', name: '起点', pageId: 'hall', initial: true }, { id: 'detail', name: '磨损', pageId: 'hall' },
+        { id: 'bench', name: '检查台', pageId: 'repair' },
+      ] },
+      bindings: { links: [] },
+      files: { 'hall.html': state + jump.replace('<button ', `<button ${when} `),
+        'repair.html': '<button data-jump="summary">总结</button>', 'summary.html': '<p>完成</p>' },
+    })
+    const browser = await launchTestChromium()
     try {
-      await world.sync(project, resources)
-      expect(world.getState('ready')).toBe(false)
-      expect(await world.dispatchPresenterCommand('previous')).toBe(false)
-      expect(world.getState('comparedTrue')).toBe(false)
-      expect(await world.dispatchPresenterCommand('next')).toBe(true)
-      expect(world.getState('existsSeen')).toBe(true)
-      expect(world.getState('ready')).toBe(false)
-      rules.push({ id: 'complete', name: '完成任务', enabled: true, trigger: { type: 'presenter.command', command: 'next' },
-        conditions: [{ type: 'course-state.compare', key: 'ready', operator: 'eq', value: false }],
-        actions: [{ id: 'complete-action', start: 'after-previous', delayMs: 0,
-          action: { type: 'course-state.set', key: 'ready', value: true } }] })
-      applyRules()
-      await world.sync(project, resources)
-      expect(await world.dispatchPresenterCommand('next')).toBe(true)
-      expect(world.getState('ready')).toBe(true)
-      expect(world.getState('comparedTrue')).toBe(false)
-      expect(await world.dispatchPresenterCommand('previous')).toBe(true)
-      expect(world.getState('comparedTrue')).toBe(true)
-    } finally { await world.dispose() }
-    expect(progression).toContain('自主学习确需状态时')
-    expect(progression).toContain('不要把 `exists` 误当“已完成”')
-    expect(progression).toContain('不直接改 document 绕过正式命令')
-  })
+      const page = await browser.newPage({ offline: true })
+      page.setDefaultTimeout(3000)
+      await page.setContent(html)
+      const hall = page.frameLocator('[data-page="hall"] iframe')
+      const current = page.locator('section:not([hidden])')
+      await hall.locator('[data-jump]').click()
+      expect(await current.getAttribute('data-state')).toBe('start')
+      await hall.locator('[data-state="detail"]').click()
+      expect(await current.getAttribute('data-state')).toBe('detail')
+      await hall.locator('[data-jump]').click()
+      expect(await current.getAttribute('data-state')).toBe('bench')
+      await page.frameLocator('[data-page="repair"] iframe').getByText('总结').click()
+      expect(await current.getAttribute('data-page')).toBe('summary')
+    } finally { await browser.close() }
+  }, 30_000)
 })

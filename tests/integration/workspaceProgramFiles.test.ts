@@ -1,20 +1,17 @@
 // @vitest-environment node
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { strFromU8, unzipSync } from 'fflate'
 import { expect, it } from 'vitest'
-import { HTML_PROGRAM_DEFINITION } from '../../src/components/web/data'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { planProgramAdoption } from '../../src/core/course/embeddedProgram'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { exportGlxOriginal } from '../../src/main/workbench/glx/GlxDelivery'
+import { importGlxOriginal } from '../../src/main/workbench/glx/GlxInsert'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { WorkspaceFiles } from '../../src/main/workbench/WorkspaceFiles'
 import { operateWorkspaceVersions } from '../../src/main/workbench/workspaceVersions'
-import { prepareUntitledProgram } from '../../src/main/workbench/htmlImport/embeddedProgramFiles'
 import { readWorkspaceProgramFiles } from '../../src/main/workbench/htmlImport/workspaceProgramFiles'
 import { readWorkspaceProgramSource } from '../../src/main/workbench/workspaceLinks'
-import { packProgramOriginal } from '../../src/renderer/composition/programOriginal'
 import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 
 async function scene(home: string, sources: Record<string, string>) {
@@ -44,36 +41,40 @@ async function scene(home: string, sources: Record<string, string>) {
   return { root, files, workspaceId, put, capture, save, restore }
 }
 
-it('embeds an untitled HTML draft with its manual edit and extracts the original files without a disk source', async () => {
+it('embeds an untitled HTML draft with its manual edit and extracts the original files without a disk source', async ({ onTestFinished }) => {
   const records = { title: { kind: 'text' as const, binding: { kind: 'dom' as const,
     path: [{ tag: 'body', index: 1 }, { tag: 'h1', index: 0 }], baseline: '今天' }, overrides: { text: '本周' } } }
   const html = patchHtmlAuthoringRecords('<html><body><h1>今天</h1><img src="图.svg">' +
     '<script type="module" src="card/start.js"></script></body></html>', records)
   const script = 'document.querySelector("h1").onclick = () => document.body.classList.toggle("active")'
   const image = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle r="8"/></svg>'
-  const project = createBlankCourseProjectV10()
-  project.definitions[HTML_PROGRAM_DEFINITION.id] = HTML_PROGRAM_DEFINITION
-  const instance = project.instances.page = { id: 'page', definitionId: HTML_PROGRAM_DEFINITION.id, data: { html: '' } }
-  project.instances[project.rootIds[0]].childIds = [instance.id]
-  const source = await prepareUntitledProgram(instance, {
-    documentId: 'draft', epoch: 'epoch', revision: 2, binding: { kind: 'untitled', suggestedName: '未命名.html' },
-    dirty: true, saving: false, recoverable: true, undoDepth: 2, redoDepth: 0,
-    model: { kind: 'text', source: html, resources: { assets: { '图.svg': Buffer.from(image) },
-      components: { card: { 'start.js': Buffer.from(script) } } } },
+  const root = await mkdtemp(join(tmpdir(), 'untitled-glx-'))
+  const host = new DocumentHostService(join(root, 'draft')), cold = new DocumentHostService(join(root, 'reopened'))
+  onTestFinished(async () => {
+    await closeTestDocuments(host)
+    await closeTestDocuments(cold)
+    await rm(root, { recursive: true, force: true, maxRetries: 3 })
   })
-  const target = { project, resources: { assets: {}, components: {} } }
-  const { edits } = planProgramAdoption(target, instance, { source })
-  const driver = new CourseV10Driver()
-  const applied = driver.apply({ kind: 'course-v10', ...target }, captureComponentOperation(project, edits))
-  const reopened = driver.load(driver.serialize(applied))
-  if (reopened.kind !== 'course-v10') throw new Error('重开工程类型错误')
-  const page = reopened.project.instances.page
-  expect(page.authoring?.records).toEqual(records)
-  expect(page.data).toMatchObject({ html: expect.stringContaining('cw-resource:'), modules: { 'card/start.js': script } })
-  const originals = unzipSync((await packProgramOriginal(reopened, page.id)).bytes)
-  expect(strFromU8(originals['未命名.html'])).toBe(html)
-  expect(strFromU8(originals['card/start.js'])).toBe(script)
-  expect(strFromU8(originals['图.svg'])).toBe(image)
+  const { documentId, epoch } = await host.internalAPI.create({ kind: 'text', source: html, resources: {
+    assets: { '图.svg': Buffer.from(image) }, components: { card: { 'start.js': Buffer.from(script) } },
+  } }, '未命名.html')
+  const project = await importGlxOriginal(host, { documentId, epoch }, async () => { throw new Error('No disk source') })
+  const file = join(root, '转入.glx')
+  await host.saveGlx(project.documentId, file)
+  await closeTestDocuments(host)
+  const snapshot = await cold.open(file)
+  const { manifest: { entry }, files } = modelToProjectData(snapshot.model)
+  expect(entry.endsWith('/未命名.html')).toBe(true)
+  expect(files[entry]).toContain('<h1>本周</h1>')
+  expect(files[entry]).not.toContain('cw-html-authoring')
+  const live = cold.registry.get(snapshot.documentId)
+  for (const [name, content] of [['未命名.html', '\uFEFF' + html], ['card/start.js', script], ['图.svg', image]]) {
+    const path = entry.slice(0, entry.lastIndexOf('/') + 1) + name
+    expect(files[path]).toBe(content)
+    const output = join(root, name.replace('/', '-'))
+    await exportGlxOriginal(live, snapshot, path, output)
+    expect(await readFile(output, 'utf8')).toBe(content)
+  }
 })
 
 it('embeds the open entry and its newly referenced draft script together without changing the saved version', async ({ onTestFinished }) => {
@@ -87,15 +88,39 @@ it('embeds the open entry and its newly referenced draft script together without
   const draft = '<h1>本周</h1><script src="week.js"></script>'
   const sources = new Map([[join(root, path), draft], [join(root, '轮值/week.js'), 'window.step = 2']])
   const readDraft = async (filename: string) => sources.get(filename)
-  const request = { action: 'program' as const, path,
-    instance: { id: 'page', definitionId: 'web', data: { html: '' } } }
+  const request = { action: 'program' as const, path, includeOriginal: true as const }
   const copy = await readWorkspaceProgramSource(files, workspaceId, { ...request, includeDrafts: true }, undefined, readDraft)
-  expect(copy.data).toMatchObject({ html: expect.stringContaining('本周') })
   expect(copy.original?.files.map(file => [file.path, new TextDecoder().decode(file.bytes)]))
     .toEqual([['index.html', draft], ['week.js', 'window.step = 2']])
   const saved = await readWorkspaceProgramSource(files, workspaceId, request, undefined, readDraft)
-  expect(saved.data).toMatchObject({ html: expect.stringContaining('今天') })
+  expect(new TextDecoder().decode(saved.original?.files[0].bytes)).toContain('今天')
   expect(saved.original?.files.map(file => file.path)).toEqual(['index.html', 'today.js'])
+})
+
+it('keeps an open nested script ahead of disk when importing the active HTML document', async ({ onTestFinished }) => {
+  const root = await mkdtemp(join(tmpdir(), 'glx-script-draft-'))
+  const host = new DocumentHostService(join(root, 'recovery'))
+  onTestFinished(async () => {
+    await closeTestDocuments(host)
+    await rm(root, { recursive: true, force: true, maxRetries: 3 })
+  })
+  const filename = join(root, '网页.html'), nested = join(root, 'lib', 'step.js')
+  await mkdir(dirname(nested))
+  await writeFile(filename, '<script type="module" src="./lib/step.js"></script>')
+  await writeFile(nested, 'export const step = 1')
+  const first = await host.open(filename), script = await host.open(nested)
+  const draft = 'export const step = 3'
+  expect(await host.internalAPI.dispatch({ documentId: script.documentId, epoch: script.epoch, baseRevision: script.revision,
+    operationId: 'edit-step', actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source: draft } },
+  })).toMatchObject({ status: 'applied' })
+  const source = { documentId: first.documentId, epoch: first.epoch }
+  const imported = await importGlxOriginal(host, source, async () => { throw new Error('Not a picker grant') })
+  const project = modelToProjectData(imported.model)
+  const key = project.manifest.entry.replace(/网页\.html$/, 'lib/step.js')
+  expect(project.files[key]).toBe(draft)
+  expect((await host.readOpenedSource(nested))?.dirty).toBe(true)
+  expect(await readFile(nested, 'utf8')).toBe('export const step = 1')
+  await expect(importGlxOriginal(host, { ...source, epoch: 'prior' }, async () => filename)).rejects.toThrow('重新打开')
 })
 
 it('captures Vite root JSON imports, unused source modules and lock files without unrelated root data', async ({ onTestFinished }) => {

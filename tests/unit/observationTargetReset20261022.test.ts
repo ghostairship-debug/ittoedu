@@ -1,78 +1,90 @@
-import { expect, it, vi } from 'vitest'
-import { createTestPublishedFromLegacy } from '../helpers/glxWorkFixture'
+// @vitest-environment jsdom
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { act, fireEvent, screen } from '@testing-library/react'
+import { glxObservationFixture } from '../helpers/glxObservationFixture'
+import { mountGlxWorkspace } from '../helpers/mountGlxWorkspace'
+import { renderObservationSnapshot, type ObservationWorkerInput, type ObservationWorkerResult } from '../../src/renderer/authoring/generation/observationWorker'
 
-type OutputTarget = { surfaceId: string; instanceId?: string; spatialFrameId?: string; staticExport?: true }
-const observed = vi.hoisted(() => ({ order: [] as string[], mounts: vi.fn(), prepare: vi.fn(async (_input: OutputTarget) => ({ x: 0, y: 0, width: 320, height: 180 })) }))
-vi.mock('../../src/shared/fonts/installBundledFontFaces', () => ({ installBundledFontFaces: vi.fn() }))
-vi.mock('../../src/shared/fonts/installedBundledFontFaceCss', () => ({ installedBundledFontFaceCss: () => '' }))
-vi.mock('../../src/player/componentPlatform/outputCapture', () => ({ prepareComponentOutputRegion: observed.prepare }))
-vi.mock('../../src/player/componentPlatform/publishedPlayer', () => ({
-  mountPublishedCourseV3: observed.mounts.mockImplementation(async (_payload, _root, options) => {
-    const location = options.initialSurfaceId
-    observed.order.push(`mount:${location}`)
-    return { navigation: { read: () => ({ locationId: location, interactive: false }), readControls: () => ({ actions: [] }), currentStateId: () => options.initialStateId },
-      runtime: { runtimeDiagnostics: () => [] },
-      dispose: async () => { observed.order.push(`dispose:${location}`) } }
-  }),
-}))
-import { renderObservationSnapshot, type ObservationWorkerResult } from '../../src/renderer/authoring/generation/observationWorker'
-import type { TeacherControllerAction } from '../../src/shared/contracts/component-platform/teacherController'
+vi.mock('electron', () => ({ app: {}, dialog: {} }))
+const read = Reflect.get(window, '__COURSEWARE_OBSERVATION_READ__') as () => Promise<ObservationWorkerResult>
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  onTestFinished(() => { vi.unstubAllGlobals() })
+})
 
-it('disposes the previous noninteractive Player before remounting each requested output target', async () => {
-  const published = createTestPublishedFromLegacy({ schemaVersion: 3, id: 'reset-course', title: 'Reset', definitions: {}, instances: {}, assets: {},
-    surfaces: [{ id: 'first', kind: 'slide', title: 'First', childIds: [], designSize: { width: 320, height: 180 } },
-      { id: 'second', kind: 'spatial', title: 'Second', childIds: [], designSize: { width: 640, height: 360 } }], global: { underlay: [], overlay: [] } })
-  await renderObservationSnapshot({ published, locationId: 'first', instanceId: 'local-object', staticExport: true })
+function input(locationId: string): ObservationWorkerInput {
+  const { project: { manifest, canvas, deck } } = glxObservationFixture('Reset', ['first', 'second'], data => {
+    data.canvas.states.push({ id: 'named-state', name: 'Named', pageId: 'second', visibleBlockIds: ['card'] })
+    data.canvas.blocks.push({ id: 'card', pageId: 'second', shared: true, path: 'card.html',
+      frame: { x: 100, y: 40, w: 200, h: 140, z: 1 } })
+    data.files['card.html'] = '<p>side</p>'
+  })
+  return { manifest, canvas, deck, locationId, frames: [
+    ...deck.pages.map(page => ({ pageId: page.id, url: 'courseware-preview://test/' + page.path })),
+    { pageId: 'second', blockId: 'card', url: 'courseware-preview://test/card.html' },
+  ] }
+}
+
+function loadFrames() {
+  const frames = Array.from(document.querySelectorAll('iframe'))
+  for (const frame of frames) frame.dispatchEvent(new Event('load'))
+  return frames
+}
+
+it('unmounts the old GLX canvas and loads the actual requested page and state', async () => {
+  const first = renderObservationSnapshot(input('first'))
+  const [original] = loadFrames()
+  expect((await first).locationId).toBe('first')
   const oldRoot = document.getElementById('observation-root')!
-  oldRoot.append(document.createElement('aside'))
-  await renderObservationSnapshot({ published, locationId: 'second', stateId: 'named-state', spatialFrameId: 'camera', staticExport: true })
-  expect(observed.order).toEqual(['mount:first', 'dispose:first', 'mount:second'])
+  const second = renderObservationSnapshot({ ...input('second'), stateId: 'named-state' })
+  const frames = loadFrames()
+  await expect(second).resolves.toMatchObject({ locationId: 'second', stateId: 'named-state',
+    structure: ['second', 'second.html', 'Named', 'card.html'] })
   expect(oldRoot.isConnected).toBe(false)
+  expect(original!.isConnected).toBe(false)
   expect(document.getElementById('observation-root')!.style.width).toBe('640px')
-  expect(observed.mounts.mock.calls.map(([, , options]) => [options.initialSurfaceId, options.initialStateId, options.capture])).toEqual([
-    ['first', null, true], ['second', 'named-state', true],
-  ])
-  expect(observed.prepare.mock.calls.map(([input]) => [input.surfaceId, input.instanceId, input.spatialFrameId, input.staticExport])).toEqual([
-    ['first', 'local-object', undefined, true], ['second', undefined, 'camera', true],
+  expect(frames.map(frame => [frame.title, frame.getAttribute('sandbox')])).toEqual([
+    ['second.html', 'allow-scripts'], ['card.html', 'allow-scripts'],
   ])
 })
 
-it('reports current mounted author-navigation gaps and clears them after real binding facts change', async () => {
-  const published = createTestPublishedFromLegacy({ schemaVersion: 3, id: 'navigation-course', title: 'Navigation', definitions: {}, instances: {}, assets: {},
-    surfaces: [{ id: 'first', kind: 'slide', title: 'First', childIds: [] }, { id: 'second', kind: 'slide', title: 'Second', childIds: [] }],
-    global: { underlay: [], overlay: [] } })
-  let actions: TeacherControllerAction[] = []
-  let locationId = 'first'
-  observed.mounts.mockImplementationOnce(async () => ({
-    navigation: { read: () => ({ locationId, interactive: true, scenes: [{ id: 'first', name: 'First' }, { id: 'second', name: 'Second' }],
-      progress: { sceneIndex: locationId === 'first' ? 0 : 1, sceneCount: 2, sceneName: locationId, stepIndex: 0, stepCount: 1, stepName: '' } }),
-      readControls: () => ({ actions }), currentStateId: () => null },
-    runtime: { runtimeDiagnostics: () => [], readPresenterCommands: () => [] }, waitForCaptureReady: async () => {}, dispose: async () => {},
-  }))
-  const before = await renderObservationSnapshot({ published, locationId: 'first', interactive: true })
-  expect(before.navigation?.hostFallback.supplements).toEqual(['next', 'directory'])
-  expect(before.diagnostics[0]).toContain('宿主补充入口：next、directory')
-  expect(before.diagnostics[0]).toContain('不是作品必备按钮清单')
-  expect(before.diagnostics[0]).toContain('window.courseNavigationReady.then(nav =>')
-  expect(before.diagnostics[0]).toContain('nav.bindControl(element, action)')
-  expect(before.diagnostics[0]).toContain('context.teacherController.bindControl(element, action)')
-  expect(before.diagnostics[0]).toContain('file.read({source:"skill",sourceId:"orchestrate-courseware",path:"references/teacher-controller.md"})')
-  const read = Reflect.get(window, '__COURSEWARE_OBSERVATION_READ__') as () => Promise<ObservationWorkerResult>
-  // A visible conditional/disabled control still registers its legitimate action.
-  actions = [{ type: 'scene.next' }]
-  const bound = await read()
-  expect(bound.navigation?.formalBindings).toEqual(actions)
-  expect(bound.navigation?.hostFallback.supplements).toEqual([])
-  expect(bound.diagnostics).toEqual([])
-  actions = []
-  locationId = 'second'
-  const second = await read()
-  expect(second.locationId).toBe('second')
-  expect(second.diagnostics).toEqual([expect.stringContaining('宿主补充入口：previous、directory')])
-  actions = [{ type: 'scene.previous' }]
-  expect((await read()).diagnostics).toEqual([])
-  actions = []
-  published.playback = { controls: 'none', keyboardNavigation: false, presenter: { enabled: true, strategy: 'scene-navigation', additionalBindings: [] },
-    hostNavigation: 'intentionally-hidden' }
-  expect((await read()).diagnostics).toEqual([])
+it('follows trusted page and state messages while preserving visited frames and ignoring inactive senders', async () => {
+  const first = renderObservationSnapshot(input('first'))
+  const [one] = loadFrames()
+  await first
+  const navigate = (source: Window, data: object) => window.dispatchEvent(new MessageEvent('message',
+    { source, data: { type: 'glx.navigate', ...data } }))
+  navigate(window, { pageId: 'second' })
+  expect((await read()).locationId).toBe('first')
+  navigate(one!.contentWindow!, { step: 1 })
+  const [, two] = loadFrames()
+  expect((await read()).locationId).toBe('second')
+  navigate(one!.contentWindow!, { pageId: 'first' })
+  expect((await read()).locationId).toBe('second')
+  navigate(two!.contentWindow!, { stateId: 'named-state' })
+  expect((await read()).stateId).toBe('named-state')
+  navigate(two!.contentWindow!, { step: -1 })
+  expect((await read()).locationId).toBe('first')
+  expect(one!.isConnected).toBe(true)
+  expect(one!.closest('[hidden]')).toBeNull()
+  expect(two!.closest('[hidden]')).not.toBeNull()
+  navigate(two!.contentWindow!, { restart: true })
+  expect(one!.isConnected).toBe(true)
+  navigate(one!.contentWindow!, { restart: true })
+  expect(one!.isConnected).toBe(false)
+  expect(two!.isConnected).toBe(false)
+  expect(loadFrames().map(frame => frame.title)).toEqual(['first.html'])
+  expect(await read()).toMatchObject({ locationId: 'first', stateId: null })
+})
+
+it('remounts the live preview even when restarting on its entry page and leaves the author document clean', async () => {
+  const h = await mountGlxWorkspace()
+  fireEvent.click(screen.getByText('预览'))
+  const frame = await screen.findByTitle('index.html') as HTMLIFrameElement
+  await act(async () => {
+    window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data: { type: 'glx.navigate', restart: true } }))
+  })
+  expect(frame.isConnected).toBe(false)
+  expect((await screen.findByTitle('index.html')).isConnected).toBe(true)
+  expect(h.owner.read()).toMatchObject({ dirty: false, undoDepth: 0 })
 })

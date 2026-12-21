@@ -5,8 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
-import { createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { projectEditToolDefinition } from '../../src/core/tools/ProjectFileTools'
+import { describeTools } from '../../src/core/tools/ToolCatalog'
 import { committedFact } from '../../src/core/tools/modelToolResult'
 import { ordinaryTools, type OrdinaryToolName } from '../../src/core/tools/ordinaryTools'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
@@ -20,7 +22,8 @@ import { DocumentDeliveryOperationStore } from '../../src/main/workbench/deliver
 import { resolveSaveDestination, workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
 import { modelToolWireName as wire } from '../../src/main/workbench/providers/OpenAIChatProvider'
-import { patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { legacyHtml } from '../helpers/legacyHtml'
 import type { ConversationRecord } from '../../src/shared/workbench/conversations'
 import type { ExecutionSendInput, ExecutionSendResult, ExecutionWorkspace } from '../../src/shared/workbench/executionDesktop'
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
@@ -37,16 +40,22 @@ const parameters = (body: Body, name: string) => body.tools?.find(tool => tool.f
 
 // Derive the contract from services installed by each fixture, independently of the wire.
 const deliveryTools = ['file.save', 'document.export'] as const
-function expectStaticTools(packets: (Body | Wire)[], extra: readonly OrdinaryToolName[] = []) {
+function expectStaticTools(packets: (Body | Wire)[], extra: readonly OrdinaryToolName[] = [], scoped?: 'glx' | 'element') {
   const first = packets[0]
   const names: OrdinaryToolName[] = ['file.list', 'file.read', 'file.grep', 'file.write', 'file.patch', ...extra, 'ask_user']
   const definitions = ordinaryTools.filter(tool => names.includes(tool.name)).map(tool => ({
     name: wire(tool.name), description: tool.description, parameters: tool.inputSchema,
   }))
   expect(definitions.map(tool => tool.name)).toEqual(names.map(name => wire(name)))
+  const base = definitions.slice()
+  if (scoped === 'glx') definitions.push({ name: wire(projectEditToolDefinition.name),
+    description: projectEditToolDefinition.description, parameters: projectEditToolDefinition.inputSchema })
+  if (scoped === 'element') for (const tool of describeTools(['read', 'text.replace', 'html.update'])) {
+    definitions.push({ name: wire(tool.name), description: tool.description, parameters: tool.schema as typeof definitions[number]['parameters'] })
+  }
   if ('input' in first) expect(first.tools).toEqual(definitions.map(tool => ({ ...tool, type: 'function', strict: false })))
   else expect(first.tools).toEqual(definitions.map(tool => ({ type: 'function', function: tool })))
-  expect(Buffer.byteLength(JSON.stringify(first.tools), 'utf8')).toBeLessThanOrEqual(15_000)
+  expect(Buffer.byteLength(JSON.stringify(first.tools?.slice(0, base.length)), 'utf8')).toBeLessThanOrEqual(15_000)
   for (const packet of packets) {
     expect(packet.tools).toEqual(first.tools)
     if ('input' in packet) expect(packet.input.some(item => item.type === 'additional_tools')).toBe(false)
@@ -77,7 +86,6 @@ function enableDelivery({ documents, root, workspace }: Pick<Awaited<ReturnType<
     resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested,
       () => ({ permission: 'workspace', workspaceRoot: workspace.rootPath })),
     resolveExportDestination: async () => null, writer: workbenchExportWriter,
-    build: { build: async () => { throw new Error('Unexpected export') } },
   }) })
 }
 
@@ -148,7 +156,8 @@ async function desktop(reply: (body: Body, index: number) => Reply | Response | 
     sends.push({ text, runId: run.runId, status: run.status, reply: run.messages.at(-1)?.content, receipt: receipt?.data,
       documents: documents.registry.list().map(({ documentId, epoch, revision, binding, dirty, model, undoDepth }) =>
         ({ documentId, epoch, revision, binding, dirty, undoDepth, source: model.kind === 'text' ? model.source : undefined })) })
-    expect(run.status, run.failure?.message ?? JSON.stringify(executionCompletionIssues(run))).toBe(expectedStatus)
+    expect(run.status, run.failure?.message ?? JSON.stringify([executionCompletionIssues(run),
+      run.tools.flatMap(tool => tool.result?.kind === 'error' ? [tool.result] : [])])).toBe(expectedStatus)
     return run
   }
   return { documents, workspace, bodies, send, service, root, conversationId: primaryId }
@@ -202,7 +211,7 @@ it.each(['ask', 'workspace'] as const)('requires a separate image grant under %s
 })
 
 it('refuses retired provider calls and an undisclosed file creation inside a custom workflow', async () => {
-  const create = { name: 'file.create', input: { name: 'unrequested.glx', kind: 'course-v10' } }
+  const create = { name: 'file.create', input: { name: 'unrequested.glx', kind: 'glx-v2' } }
   const h = await desktop((_, i) => i === 0 ? [
     create, { name: 'file.reconcile', input: {} }, { name: 'batch', input: { operations: [] } },
     { name: 'workflow', input: { action: 'start', definition: { schemaVersion: 1, name: 'test',
@@ -362,31 +371,25 @@ it('patches the current untitled web page from the human revision without needin
 })
 
 it('keeps a read-only GLX source inspectable without changing the project', async () => {
-  await loadBuiltinComponentSource('guoling.html-program')
-  const project = createBlankProgramProject()
-  project.instances[project.rootIds[0]!]!.data = { html: page }
   const { send, documents, bodies } = await desktop((body, i) => i ? '已查到。' : {
-    name: 'file.list', input: { project: frozenPage(body).target },
+    name: 'file.list', input: { source: 'project', project: frozenPage(body).target },
   })
-  const { documentId, epoch, revision } = await documents.internalAPI.create({ kind: 'course-v10', project,
-    resources: { assets: {}, components: {} } }, '开放日.glx')
+  const { documentId, epoch, revision } = await documents.createGlx(createGlxModel({ title: '开放日', files: { 'index.html': Buffer.from(page) } }))
   const run = await send('只读查看这个工程有哪些来源。', { permission: 'read-only', documents: [{ documentId, epoch, revision, writable: [] }] })
   expect(run.tools).toMatchObject([{ call: { name: 'file.list', input: { project: expect.any(String) } },
-    result: { kind: 'read', data: { revision, files: expect.arrayContaining([expect.objectContaining({ path: 'project.json' })]) } } }])
-  expect(documents.registry.get(documentId).read()).toMatchObject({ revision, model: { project } })
+    result: { kind: 'read', data: { revision, files: expect.arrayContaining([expect.objectContaining({ path: 'index.html' })]) } } }])
+  const current = documents.registry.get(documentId).read()
+  expect(current.revision).toBe(revision)
+  expect(modelToProjectData(current.model).files['index.html']).toBe(page)
   expectStaticTools(bodies)
 })
 
 it('keeps the static preview tools through GLX viewports with and without controls', async () => {
-  await loadBuiltinComponentSource('guoling.html-program')
-  const project = createBlankProgramProject()
-  project.instances[project.rootIds[0]!]!.data = { html: page }
   const widths = [960, 360]
   const { send, documents, bodies } = await desktop((body, i) => i < widths.length ? {
     name: 'view.observe', input: { target: frozenPage(body).target, detail: 'state', viewport: { width: widths[i], height: 640 } },
   } : '已查看两种尺寸。')
-  const { documentId, epoch, revision } = await documents.internalAPI.create({ kind: 'course-v10', project,
-    resources: { assets: {}, components: {} } }, '开放日.glx')
+  const { documentId, epoch, revision } = await documents.createGlx(createGlxModel({ title: '开放日', files: { 'index.html': Buffer.from(page) } }))
   documents.tools.configureHostServices({ observations: {
     observe: async ({ documentId, epoch, revision, locationId, viewport }) => ({
       source: 'live', identity: { documentId, epoch, revision, locationId }, coverage: viewport!,
@@ -403,7 +406,7 @@ it('keeps the static preview tools through GLX viewports with and without contro
     { kind: 'read', data: { identity: { documentId, epoch, revision }, elements: [{ handle: 'only-first', editable: true }] } },
     { kind: 'read', data: { identity: { documentId, epoch, revision }, elements: [] } },
   ])
-  expectStaticTools(bodies, ['view.observe'])
+  expectStaticTools(bodies, ['view.observe'], 'glx')
 })
 
 it('searches the current file and creates one draft directly', async () => {
@@ -804,10 +807,10 @@ it.each([
   { save: true, writable: true, copyFromDraft: true }, { save: false, writable: true, copyFromDraft: true },
   { save: false, writable: true, copyFromDraft: false }, { save: true, writable: true, copyFromDraft: false },
 ])('keeps the pinned human draft and receives a distinct family page (save=$save, writable=$writable, source=$copyFromDraft)', async ({ save, writable, copyFromDraft }) => {
-  const authored = (save ? linkedRegistration : page).replace('开放日', '校园开放日')
-  const human = patchHtmlAuthoringRecords(authored, {
+  const authored = (save ? linkedRegistration : page).replace('<h1>开放日', '<h1 id="intro">校园开放日')
+  const human = legacyHtml(authored, {
     heading: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 },
-      { tag: 'h1', index: 0 }], textIndex: 0, baseline: '校园开放日' }, overrides: { geometry: { translateX: 55 } } },
+      { tag: 'h1', index: 0, attributes: { id: 'intro' } }], textIndex: 0, baseline: '校园开放日' }, overrides: { geometry: { translateX: 55 } } },
   })
   const copy = authored.replace('9 席', '6 席')
   const { documents, workspace, send, bodies, service } = await desktop((body, i) => {
@@ -846,8 +849,8 @@ it.each([
   const received = documents.registry.get(htmlDraftDocumentId(receipt!)!).read().model
   if (received.kind !== 'text') throw new Error('missing HTML copy')
   expect(received.source).toContain('报名 6 席')
-  if (copyFromDraft) expect(readHtmlAuthoringRecords(received.source)).toMatchObject({ heading: { overrides: { geometry: { translateX: 55 } } } })
-  else expect(readHtmlAuthoringRecords(received.source)).toEqual({})
+  expect(readHtmlAuthoringRecords(received.source)).toEqual({})
+  expect(/translate:\s*55px/.test(received.source)).toBe(copyFromDraft)
 })
 
 it.each([true, false])('copies the pinned dirty document and only patches the copy (writable=%s)', async writable => {
@@ -1226,56 +1229,53 @@ it.each(['file', 'untitled'].flatMap(binding => ['unrelated', 'keep', 'apply'].m
 
 function movedHeading() {
   const marked = page.replace('<h1>', '<h1 id="intro" data-cw-author-key="heading">')
-  return patchHtmlAuthoringRecords(marked, {
+  return legacyHtml(marked, {
     heading: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 },
       { tag: 'h1', index: 0, attributes: { 'data-cw-author-key': 'heading' } }], textIndex: 0, baseline: '开放日' },
       overrides: { geometry: { translateX: 51 } } },
   })
 }
 
-it('undoes a replacement and its immediate hand-edit repair together', async () => {
+it('keeps a hand edit through a corrected replacement and undoes the combined result in one step', async () => {
   const path = 'notice.html'
   const moved = movedHeading()
-  const h = await desktop((body, i) => {
+  const h = await desktop((_, i) => {
     if (!i) return readFileCall(path)
-    if (i === 1) return { name: 'file.write', input: { path, mode: 'replace', content: page.replace('9 席', '4 席') } }
-    if (i === 2) {
-      const result = JSON.parse(String(body.messages.filter(m => m.role === 'tool').at(-1)!.content))
-      expect(result.data.advisories).toMatchObject([{ message: expect.stringMatching(/#intro.*位移/) }])
-      return { name: 'file.patch', input: { path, oldText: '<h1>', newText: '<h1 id="intro">' } }
+    if (i === 1 || i === 2) {
+      const copy = page.replace('9 席', '4 席')
+      return { name: 'file.write', input: { path, mode: 'replace', content: i === 1 ? copy : copy.replace('<h1>', '<h1 id="intro">') } }
     }
     return '已更新。'
   })
   await writeFile(join(h.workspace.rootPath, path), moved)
   await h.documents.internalAPI.open(join(h.workspace.rootPath, path))
-  await h.send('把通知里的名额改为四席，保留标题位置。')
+  const run = await h.send('把通知里的名额改为四席，保留标题位置。')
+  expect(run.tools[1].result).toMatchObject({ kind: 'error', message: expect.stringContaining('#intro') })
   const [current] = h.documents.registry.list()
-  expect(current).toMatchObject({ revision: 2, undoDepth: 1, model: { source: expect.stringContaining('<h1 id="intro">') } })
+  expect(current).toMatchObject({ revision: 1, undoDepth: 1, model: { source: expect.stringMatching(/translate:\s*51px/) } })
+  expect(current.model).toMatchObject({ source: expect.stringContaining('4 席') })
   await h.documents.internalAPI.dispatch({ documentId: current.documentId, epoch: current.epoch, baseRevision: current.revision,
     operationId: randomUUID(), actor: 'human', mutation: { type: 'undo' } })
   expect(h.documents.registry.list()).toMatchObject([{ undoDepth: 0, model: { source: moved } }])
 })
 
-it('returns the actual unplaced human edit with a new draft without retrying or altering its source', async () => {
+it('preserves the unplaced human edit and the proposed copy without creating an incomplete draft or retrying', async () => {
   const moved = movedHeading()
   const copy = page.replace('9 席', '4 席')
   const { documents, send, bodies } = await desktop((body, i) =>
-    i === 0 ? draftCall(copy, frozenPage(body).target) : '新稿已创建，标题位移尚未定位。')
+    i === 0 ? draftCall(copy, frozenPage(body).target) : '标题位移尚未定位，已保留原稿和提案。')
   const original = await documents.registry.create({ kind: 'text', source: moved, resources: { assets: {}, components: {} } }, '通知.html')
   const { documentId, epoch, revision } = original.read()
   const run = await send('用原稿做一份 4 席的副本，保留标题位置。', {
     documents: [{ documentId, epoch, revision, pinned: true, writable: [] }],
-  })
+  }, 'partial')
   expect(bodies).toHaveLength(2)
-  expect(run.tools).toHaveLength(1)
+  expect(run.tools).toMatchObject([{ call: { input: { content: copy } },
+    result: { kind: 'error', message: expect.stringContaining('#intro') } }])
+  expect(documents.registry.list()).toHaveLength(1)
   expect(original.read()).toMatchObject({ revision, undoDepth: 0, model: { source: moved } })
-  const created = documents.registry.list().find(doc => doc.documentId !== documentId)!
-  if (created.model.kind !== 'text') throw Error('Expected an HTML copy')
-  expect(readHtmlAuthoringRecords(created.model.source).heading.overrides.geometry).toEqual({ translateX: 51 })
-  const receipt = bodies[1].messages.find(m => m.role === 'tool')!
-  expect(JSON.parse(String(receipt.content)).data.advisories).toEqual([{
-    code: 'authoring-preserved', message: expect.stringMatching(/#intro.*位移.*无法定位/),
-  }])
+  expect(readHtmlAuthoringRecords(moved).heading.overrides.geometry).toEqual({ translateX: 51 })
+  expect(bodies[1].messages.find(m => m.role === 'tool')?.content).toContain('无法安全转接')
 })
 
 it('shows the author draft and the human change while patching the actual untitled source', async () => {
@@ -1286,7 +1286,7 @@ it('shows the author draft and the human change while patching the actual untitl
   })
   await send('做一页开放日网页。')
   const [{ documentId, epoch, revision }] = documents.registry.list()
-  const human = patchHtmlAuthoringRecords(authored, {
+  const human = legacyHtml(authored, {
     heading: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 },
       { tag: 'h1', index: 0, attributes: { 'data-cw-author-key': 'heading' } }], textIndex: 0, baseline: '开放日' },
       overrides: { text: '校园开放日' } },
@@ -1304,23 +1304,22 @@ it('shows the author draft and the human change while patching the actual untitl
   expect(material).not.toContain(human)
   expect(String(bodies[3].messages[1].content)).toContain('校园开放日')
   const edited = session.read()
-  expect(edited).toMatchObject({ revision: before.revision + 1, model: { source: human.replace('报名 9 席', '报名 4 席') } })
+  expect(edited).toMatchObject({ revision: before.revision + 1, model: {
+    source: page.replace('开放日', '校园开放日').replace('报名 9 席', '报名 4 席'),
+  } })
   await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: edited.revision, operationId: randomUUID(), actor: 'human', mutation: { type: 'undo' } })
   expect(session.read()).toMatchObject({ model: { source: human }, undoDepth: before.undoDepth })
 })
 
-it('carries the merged caption beside its original when the program can render either version', async () => {
+it('preserves a hand-edited location in a program literal across a time change and a fresh search', async () => {
   const path = '剧场.html'
   const html = '<html><body><!--' + 'x'.repeat(25000) + '--><main></main><script>document.querySelector("main").innerHTML='
     + "'<p class=\"show\">Morning / East</p>'</script></body></html>"
-  const source = patchHtmlAuthoringRecords(html, {
-    show: { kind: 'text', binding: { kind: 'dom', path: [
-      { tag: 'body', index: 1 }, { tag: 'main', index: 0 }, { tag: 'p', index: 0, attributes: { class: 'show' } },
-    ], textIndex: 0, baseline: 'Morning / East' }, overrides: { text: 'Morning / South' } },
-  })
+  const source = html.replace('Morning / East', 'Morning / South')
   const { documents, send, bodies, workspace } = await desktop((_, i) => !i
-    ? { name: 'file.patch', input: { path, oldText: 'Morning', newText: 'Evening' } }
-    : i === 1 ? { name: 'file.grep', input: { path, query: 'Evening / South' } } : '好的。')
+    ? { name: 'file.grep', input: { path, query: 'Morning' } }
+    : i === 1 ? { name: 'file.patch', input: { path, oldText: 'Morning', newText: 'Evening' } }
+    : i === 2 || i === 4 ? { name: 'file.grep', input: { path, query: 'Evening / South' } } : '好的。')
   const filename = join(workspace.rootPath, path)
   await writeFile(filename, source)
   const { documentId, epoch, revision } = await documents.open(filename)
@@ -1332,19 +1331,16 @@ it('carries the merged caption beside its original when the program can render e
   expect(current).toMatchObject({ dirty: true, undoDepth: 1, revision: revision + 1 })
   expect(current.model).toMatchObject({ source: expect.stringContaining('Evening / South') })
   await ask('现在票面会显示什么？', current.revision)
-  for (const material of [String(bodies[1].messages.at(-1)?.content), bodies[3].messages.map(m => String(m.content)).join('\n')]) {
-    expect(material).toContain('Morning / South')
-    expect(material).toContain('Evening / East')
-    expect(material).toContain('Evening / South')
-  }
-  expect(run.tools[1].result).toMatchObject({ kind: 'read', data: { matches: [],
-    handEdits: [{ key: 'show', textRevision: { baseline: 'Evening / East', text: 'Evening / South' } }] } })
+  expect(JSON.stringify(bodies[1].messages)).toContain('Morning / South')
+  for (const i of [3, 5]) expect(JSON.stringify(bodies[i].messages.at(-1))).toContain('Evening / South')
+  expect(current.model).toMatchObject({ source: source.replace('Morning', 'Evening') })
+  expect(run.tools[2].result).toMatchObject({ kind: 'read', data: { matches: [expect.anything()] } })
   expect(await readFile(filename, 'utf8')).toBe(source)
 })
 
-it('shows the parent of a local caption and patches its source apart from the playback copy', async () => {
+it('shows the parent of an unresolved legacy caption and keeps both versions when the source is ambiguous', async () => {
   const page = '<html><body><button id="first"></button><script>const caption="上午班";const label=document.createElement("span");label.textContent=caption;document.querySelector("button").append(label)</script></body></html>'
-  const raw = patchHtmlAuthoringRecords(page, {
+  const raw = legacyHtml(page, {
     caption: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 },
       { tag: 'button', index: 0, attributes: { id: 'first' } }, { tag: 'span', index: 0 }], textIndex: 0, baseline: '上午班' },
       overrides: { text: '上午体验班' } },
@@ -1352,15 +1348,16 @@ it('shows the parent of a local caption and patches its source apart from the pl
   const { documents, send, bodies } = await desktop((body, i) => i ? '已修改名称。' : patchCall(body, '上午班', '上午体验班'))
   const session = await documents.registry.create({ kind: 'text', source: raw, resources: { assets: {}, components: {} } }, '日程.html')
   const { documentId, epoch, revision, undoDepth } = session.read()
-  await send('把手动改的班名也同步到原数据。', {
+  const run = await send('把手动改的班名也同步到原数据。', {
     documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
-  })
+  }, 'partial')
   const material = bodies[0].messages.map(m => String(m.content)).find(text => text.includes(page))
   expect(material).toContain('"attributes":{"id":"first"}')
   expect(material).toContain('"baseline":"上午班","text":"上午体验班"')
   expect(material).toContain('画面文字')
-  expect(session.read()).toMatchObject({ revision: revision + 1, undoDepth: undoDepth + 1,
-    model: { source: raw.replace('caption="上午班"', 'caption="上午体验班"') } })
+  expect(run.tools).toMatchObject([{ call: { input: { newText: '上午体验班' } },
+    result: { kind: 'error', message: expect.stringContaining('无法安全转接') } }])
+  expect(session.read()).toMatchObject({ revision, undoDepth, model: { source: raw } })
 })
 
 it('keeps the draft target across calls and does not insert the same prefix twice', async () => {
@@ -1468,7 +1465,8 @@ it.each(['selection', 'page', 'deferred'])('uses the picked button as focus with
     return
   }
   expect(bodies).toHaveLength(4)
-  expectStaticTools(bodies)
+  expectStaticTools(bodies.slice(0, 2))
+  expectStaticTools(bodies.slice(2), [], 'element')
   expect(run.tools).toMatchObject([{ result: { kind: 'document-operation', result: { status: 'applied', documentId } } }])
   const material = bodies[2].messages.find(m => String(m.content).includes(source))
   expect(material?.content).toContain(JSON.stringify(button))

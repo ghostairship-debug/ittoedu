@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
@@ -19,7 +20,11 @@ vi.mock('../../src/main/workbench/execution/modelGenerationRetry', async importO
 })
 
 const roots: string[] = []
+const hosts: DocumentHostService[] = []
+const engines: ExecutionEngine[] = []
 afterEach(async () => {
+  for (const engine of engines.splice(0)) await engine.shutdown()
+  for (const host of hosts.splice(0)) await closeTestDocuments(host)
   for (const root of roots.splice(0)) {
     if (!path.resolve(root).startsWith(path.resolve(tmpdir()) + path.sep)) throw new Error('Unsafe cleanup')
     await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
@@ -35,7 +40,7 @@ function reply(request: ModelRequest, call?: { id: string; name: string; input: 
   return { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: `reply-${request.requestId}`,
     actualModel: 'local-fixture', nativeResponse: {}, finishReason: call ? 'tool_calls' : 'stop',
     toolCalls: call ? [{ id: call.id, name: call.name, argumentsText }] : [],
-    assistant: { role: 'assistant', content: '', ...(call ? { tool_calls: [{ id: call.id, type: 'function' as const,
+    assistant: { role: 'assistant', content: call ? '' : '核对结束。', ...(call ? { tool_calls: [{ id: call.id, type: 'function' as const,
       function: { name: call.name, arguments: argumentsText } }] } : {}) } }
 }
 
@@ -45,9 +50,14 @@ async function fixture() {
   const filename = path.join(root, 'outside.md')
   await writeFile(filename, 'OLD text')
   const host = new DocumentHostService(path.join(root, 'journals'))
+  hosts.push(host)
   const document = await host.open(filename)
-  const engine = (provider: ModelProvider) => new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider,
-    runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }) })
+  const engine = (provider: ModelProvider) => {
+    const instance = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider,
+      runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }) })
+    engines.push(instance)
+    return instance
+  }
   return { filename, host, document, engine }
 }
 
@@ -58,13 +68,13 @@ it('rejects a fabricated mutation in a read-only run even when the model calls a
   const h = await fixture()
   let turn = 0
   const provider: ModelProvider = { async *stream(request) {
-    yield reply(request, turn++ === 0 ? { id: 'forged-write', name: 'text.replace', input: { target: frozen(request)[0]!.target, content: 'BAD' } } : undefined)
+    yield reply(request, turn++ === 0 ? { id: 'forged-write', name: 'file.write', input: { mode: 'replace', target: frozen(request)[0]!.target, content: 'BAD' } } : undefined)
   } }
   const engine = h.engine(provider)
   const started = await engine.start({ conversationId: 'read-only', taskId: 'read-only', instruction: '查看', selection,
     permission: 'read-only', documents: [{ documentId: h.document.documentId, writable: [] }] })
   const result = await engine.wait(started.runId)
-  expect(result.tools[0]?.result).toMatchObject({ kind: 'error', code: 'not-authorized' })
+  expect(result.tools[0]?.result).toMatchObject({ kind: 'read', data: { applied: false, notice: '本次只读，未执行修改。' } })
   expect(h.host.registry.get(h.document.documentId).read()).toMatchObject({ revision: 0, undoDepth: 0, model: { source: 'OLD text' } })
   expect(await readFile(h.filename, 'utf8')).toBe('OLD text')
 })
@@ -73,8 +83,8 @@ it('full access to an external file still commits through its DocumentSession an
   const h = await fixture()
   let turn = 0
   const provider: ModelProvider = { async *stream(request) {
-    yield reply(request, turn++ === 0 ? { id: 'formal-edit', name: 'text.replace',
-      input: { target: frozen(request)[0]!.writable[0]!.target, content: 'NEW' } } : undefined)
+    yield reply(request, turn++ === 0 ? { id: 'formal-edit', name: 'file.write',
+      input: { mode: 'replace', target: frozen(request)[0]!.writable[0]!.target, content: 'NEW' } } : undefined)
   } }
   const engine = h.engine(provider)
   const started = await engine.start({ conversationId: 'full', taskId: 'full', instruction: '修改外部文件', selection,

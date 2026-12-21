@@ -1,15 +1,14 @@
 // @vitest-environment node
 import { expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { glxObservationFixture } from '../helpers/glxObservationFixture'
 import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
 import { ViewObservationService } from '../../src/main/workbench/observation/ViewObservationService'
-import type { ViewObservationCapture, ViewObservationSnapshot } from '../../src/shared/workbench/viewObservation'
+import type { ViewObservationCapture } from '../../src/shared/workbench/viewObservation'
 
 it('stops every in-flight frozen capture and waits for its retirement without consulting or selecting the active preview', async () => {
-  const project = createBlankCourseProjectV10('停止候选观察')
-  const snapshot: ViewObservationSnapshot = { documentId: 'frozen-document', epoch: 'epoch', revision: 3,
-    model: { kind: 'course-v10', project, resources: { assets: {}, components: {} } },
-    binding: { kind: 'untitled', suggestedName: 'frozen' }, dirty: true, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
+  const { snapshot, project } = glxObservationFixture('停止候选观察')
+  snapshot.documentId = 'frozen-document'
+  snapshot.revision = 3
   const signals: AbortSignal[] = [], retired: string[] = []
   const forbidden = vi.fn(async (): Promise<never> => { throw new Error('Frozen capture touched active document or preview') })
   const service = new ViewObservationService({ snapshot: forbidden, currentIdentity: forbidden,
@@ -20,7 +19,7 @@ it('stops every in-flight frozen capture and waits for its retirement without co
         retired.push(input.identity.locationId); reject(new Error('carrier stopped'))
       }, { once: true })
     }) })
-  const locationId = project.rootIds[0]!
+  const locationId = project.deck.pages[0]!.id
   const results = ['first', 'second'].map(requestId => service.observeFrozen({ runId: 'run', requestId, snapshot, locationId })
     .then(() => 'unexpected success', error => error.message as string))
   expect(signals).toHaveLength(2)

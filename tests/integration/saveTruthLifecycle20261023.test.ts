@@ -35,7 +35,7 @@ async function fixture() {
       lookupSave: (id, identity) => host.lookupSave(id, identity),
       withFileLease: (id, work) => host.registry.get(id).withFileLease(lease => work(() => lease.read())) },
     operations, authorize: async () => {}, resolveSaveDestination: async input => input.requested,
-    resolveExportDestination: async () => null, build: { build: async () => { throw new Error('unused export') } },
+    resolveExportDestination: async () => null,
     writer: { writeNew: async () => { throw new Error('unused export') }, inspect: async () => null } as DocumentDeliveryServiceOptions['writer'],
   })
   return { root, filename, directory, host, journal, opened, service }

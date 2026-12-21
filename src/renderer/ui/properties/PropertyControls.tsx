@@ -1,5 +1,4 @@
 import { Check, ChevronDown } from 'lucide-react'
-import { isCourseComponentInputFailure, settleCourseComponentInput, type CourseComponentInputFailure } from '../../documents/CourseV10DocumentBridge'
 import {
   createContext,
   Fragment,
@@ -33,8 +32,19 @@ export interface PropertyDraftRecovery {
   readonly baseline?: string
   readonly composing: boolean
 }
+/** A retained property draft can only settle the operation which returned this error. */
+interface PropertyInputFailure extends Error {
+  readonly operationId: string
+  resolveInput(action: 'retry' | 'cancel'): Promise<'ready' | 'applied' | 'pending'>
+}
+
+export function isPropertyInputFailure(value: unknown): value is PropertyInputFailure {
+  return value instanceof Error && 'operationId' in value && typeof value.operationId === 'string'
+    && 'resolveInput' in value && typeof value.resolveInput === 'function'
+}
+
 export interface PropertyCommitFailure {
-  readonly error: CourseComponentInputFailure
+  readonly error: PropertyInputFailure
   readonly value: string
   readonly bindingKey: string
   readonly label: string
@@ -478,9 +488,9 @@ function BufferedPropertyInput({
       return session.phase === 'idle'
     }
     const fail = (error: unknown) => {
-      if (isCourseComponentInputFailure(error)) { session.failure = { error, value: next, bindingKey: session.bindingKey, label, kind: type }; session.failureEdited = false }
+      if (isPropertyInputFailure(error)) { session.failure = { error, value: next, bindingKey: session.bindingKey, label, kind: type }; session.failureEdited = false }
       setCommitError(error instanceof Error ? error.message : String(error))
-      if (isCourseComponentInputFailure(error)) return settleCourseComponentInput(error).then(outcome => outcome === 'applied' && session.failure?.error === error ? finish() : false,
+      if (isPropertyInputFailure(error)) return error.resolveInput('cancel').then(outcome => outcome === 'applied' && session.failure?.error === error ? finish() : false,
         reason => { setCommitError(reason instanceof Error ? reason.message : String(reason)); return false })
       return false
     }
@@ -841,9 +851,9 @@ export function RangeField({
     const finish = () => { session.failure = undefined; session.baseline = clamped; if (session.draft === clamped) session.active = false
       setCommitError(''); setSessionEpoch(epoch => epoch + 1); return !session.active }
     const fail = (error: unknown) => {
-      if (isCourseComponentInputFailure(error)) session.failure = { error, value: String(clamped), bindingKey: session.bindingKey, label, kind: 'range' }
+      if (isPropertyInputFailure(error)) session.failure = { error, value: String(clamped), bindingKey: session.bindingKey, label, kind: 'range' }
       setCommitError(error instanceof Error ? error.message : String(error))
-      return isCourseComponentInputFailure(error) ? settleCourseComponentInput(error).then(outcome => outcome === 'applied' && session.failure?.error === error ? finish() : false,
+      return isPropertyInputFailure(error) ? error.resolveInput('cancel').then(outcome => outcome === 'applied' && session.failure?.error === error ? finish() : false,
         reason => { setCommitError(reason instanceof Error ? reason.message : String(reason)); return false }) : false
     }
     try {
@@ -1574,9 +1584,9 @@ export function FontFamilyPicker({ value, placeholder, onCommit }: {
       setInputEpoch(epoch => epoch + 1); return session.phase === 'idle'
     }
     const fail = (error: unknown) => {
-      if (isCourseComponentInputFailure(error)) { session.failure = { error, value: next, bindingKey: session.bindingKey, label: '字体', kind: 'text' }; session.failureEdited = false }
+      if (isPropertyInputFailure(error)) { session.failure = { error, value: next, bindingKey: session.bindingKey, label: '字体', kind: 'text' }; session.failureEdited = false }
       setCommitError(error instanceof Error ? error.message : String(error))
-      return isCourseComponentInputFailure(error) ? settleCourseComponentInput(error).then(outcome => outcome === 'applied' && session.failure?.error === error ? finish() : false,
+      return isPropertyInputFailure(error) ? error.resolveInput('cancel').then(outcome => outcome === 'applied' && session.failure?.error === error ? finish() : false,
         reason => { setCommitError(reason instanceof Error ? reason.message : String(reason)); return false }) : false
     }
     try {

@@ -7,8 +7,10 @@ import { captureDocumentHtml } from '../../src/main/workbench/documentSourceReso
 import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
 import type { HtmlPreviewEditContext } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
 import { HtmlSourceEditService } from '../../src/main/workbench/htmlPreview/HtmlSourceEditService'
-import { extractHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import type { DocumentResources } from '../../src/shared/workbench/document'
+import { HtmlSourceAnalysis } from '../../src/renderer/documentFiles/html/htmlSourceAnalysis'
+import { sourceElementStyleChange } from '../../src/renderer/documentFiles/html/htmlEditingTarget'
 
 const identity = { documentId: 'draft', epoch: 'epoch', leaseId: 'lease', loadId: 'load', bindingVersion: 0 }
 const paragraph = { handle: 'p', kind: 'text' as const, rawText: '原文', sectionOrder: null, scriptCreated: false,
@@ -56,7 +58,8 @@ it('edits text, styles, geometry and images in one untitled HTML session and und
   const authoring = { authorKey: 'title', record: { kind: 'text' as const, overrides: {},
     binding: { kind: 'dom' as const, path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0 }], textIndex: 0, baseline: updated.rawText } } }
   expect(await edit({ ...updated, authoring }, { kind: 'geometry', geometry })).toMatchObject({ status: 'applied' })
-  expect(readHtmlAuthoringRecords(current()).title!.overrides.geometry).toEqual(geometry)
+  expect(current()).toContain('translate: 15px -5px')
+  expect(readHtmlAuthoringRecords(current())).toEqual({})
   history.push(current())
   const image = { ...paragraph, kind: 'image' as const, handle: 'img', attributeName: 'src', rawText: 'old.svg',
     domPath: [...paragraph.domPath.slice(0, 2), { name: 'img', index: 1 }] }
@@ -72,7 +75,7 @@ it('edits text, styles, geometry and images in one untitled HTML session and und
   }
 })
 
-it('adds a dropped image to bound dynamic text as one undoable edit without rewriting the program', async () => {
+it('edits a proven assignment and groups a native image beside the paragraph without changing its script', async () => {
   const source = '<html><body><p></p><script>document.querySelector("p").textContent="原文"</script></body></html>'
   const { session, edit, current } = await draft(source)
   const target = { ...paragraph, scriptCreated: true, bindingStatus: 'bound' as const, authoring: {
@@ -84,26 +87,56 @@ it('adds a dropped image to bound dynamic text as one undoable edit without rewr
   expect(await edit({ ...target, bindingStatus: 'unmounted' }, drop)).toMatchObject({ status: 'rejected' })
   expect(await edit(target, { kind: 'text', value: '改过的说明' })).toMatchObject({ status: 'applied', revision: 1 })
   const beforeDrop = current()
-  const overrides = { text: '改过的说明', inlineImage }
-  expect(await edit({ ...target, rawText: overrides.text }, drop)).toMatchObject({
-    status: 'applied', revision: 2, patch: { kind: 'text', value: overrides.text, authoringRecords: { story: { overrides } } },
-  })
-  expect(extractHtmlAuthoringRecords(current()).source).toBe(source)
+  expect(beforeDrop).toBe(source.replace('原文', '改过的说明'))
+  const updated = { ...target, rawText: '改过的说明', authoring: { ...target.authoring, record: { ...target.authoring.record,
+    binding: { ...target.authoring.record.binding, baseline: '改过的说明' } } } }
+  expect(await edit(updated, drop)).toMatchObject({ status: 'applied', revision: 2 })
+  expect(current()).toContain('document.querySelector("p").textContent="改过的说明"')
   expect(session.read()).toMatchObject({ dirty: true, undoDepth: 2 })
+  const rendered = () => new JSDOM(current(), { runScripts: 'dangerously' }).window.document
+  expect(rendered().querySelector('figure p')?.textContent).toBe('改过的说明')
+  expect(rendered().querySelector('figure img')?.getAttribute('src')).toBe(svgUrl)
   const history = (type: 'undo' | 'redo') => session.execute({ documentId: identity.documentId, epoch: identity.epoch,
     baseRevision: session.read().revision, operationId: type, actor: 'human', mutation: { type } })
   await history('undo')
   expect(current()).toBe(beforeDrop)
   await history('redo')
-  expect(readHtmlAuthoringRecords(current()).story!.overrides).toEqual(overrides)
-  const free = { x: -112.5, y: 14 }
-  const moved = { ...target, rawText: overrides.text }
-  expect(await edit(moved, { ...drop, free })).toMatchObject({ status: 'applied' })
-  expect(session.read().undoDepth).toBe(3)
-  expect(readHtmlAuthoringRecords(current()).story!.overrides).toEqual({ text: overrides.text, inlineImage: { ...inlineImage, free } })
-  expect(extractHtmlAuthoringRecords(current()).source).toBe(source)
+  const path = [{ tag: 'body', index: 1 }, { tag: 'figure', index: 0 }, { tag: 'p', index: 1 }]
+  const moved = { ...updated, domPath: [{ name: 'html', index: 0 }, ...path.map(s => ({ name: s.tag, index: s.index }))],
+    authoring: { ...updated.authoring, record: { ...updated.authoring.record,
+      binding: { ...updated.authoring.record.binding, path } } } }
+  expect(await edit(moved, { ...drop, free: { x: -112.5, y: 14 } })).toMatchObject({ status: 'applied' })
+  expect(rendered().images[0]!.style.left).toBe('-112.5px')
   expect(await edit(moved, drop)).toMatchObject({ status: 'applied' })
-  expect(readHtmlAuthoringRecords(current()).story!.overrides).toEqual(overrides)
+  expect(rendered().images[0]!.style.float).toBe('right')
+  expect(readHtmlAuthoringRecords(current())).toEqual({})
+  const specific = await draft(source.replace('querySelector("p")', 'querySelector("body > p")'))
+  expect(await specific.edit(target, drop)).toMatchObject({ status: 'rejected' })
+  expect(specific.session.read().undoDepth).toBe(0)
+  const plain = await draft('<p>原文</p>')
+  expect(await plain.edit({ ...target, scriptCreated: false }, drop)).toMatchObject({ status: 'applied' })
+  const element = new JSDOM(plain.current()).window.document.querySelector('p')!
+  expect(element.textContent).toBe('原文')
+  expect(element.querySelector('img')?.src).toBe(svgUrl)
+  expect(readHtmlAuthoringRecords(plain.current())).toEqual({})
+  expect(plain.session.read().undoDepth).toBe(1)
+})
+
+it('composes two drags into CSS and undoes the second against the first native translation', async () => {
+  const { edit, current, session } = await draft('<html><body><p>原文</p></body></html>')
+  const target = { ...paragraph, bindingStatus: 'bound' as const, authoring: { authorKey: 'title',
+    record: { kind: 'text' as const, overrides: {}, binding: { kind: 'dom' as const, baseline: paragraph.rawText,
+      path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0 }], textIndex: 0 } } } }
+  const move = (translateX: number, translateY: number) => edit(target, { kind: 'geometry', geometry: { translateX, translateY } })
+  expect(await move(15, -5)).toMatchObject({ status: 'applied' })
+  const first = current()
+  expect(first).toContain('translate: 15px -5px')
+  expect(await move(5, 0)).toMatchObject({ status: 'applied' })
+  expect(current()).toBe('<html><body><p style="translate: 20px -5px;">原文</p></body></html>')
+  expect(session.read().undoDepth).toBe(2)
+  await session.execute({ documentId: identity.documentId, epoch: identity.epoch, baseRevision: 2,
+    operationId: 'undo-second', actor: 'human', mutation: { type: 'undo' } })
+  expect(current()).toBe(first)
 })
 
 it('keeps one block transform across drags on different lines and still edits the hit line', async () => {
@@ -115,16 +148,16 @@ it('keeps one block transform across drags on different lines and still edits th
   const first = line(0, '起点'), second = line(1, '终点')
   const move = { textBlock: true, translateX: 80 } as const
   expect(await edit(first, { kind: 'geometry', geometry: move })).toMatchObject({ status: 'applied' })
-  const binding = readHtmlAuthoringRecords(current())['line-0']!.binding
+  expect(current()).toContain('translate: 80px 0px')
+  const binding = first.authoring.record.binding
   const target: Parameters<typeof edit>[0] = { ...second, geometry: {
     frame: { width: 100, height: 48, transform: [1, 0, 0, 1, 80, 0] }, parentToInstance: [1, 0, 0, 1, 0, 0],
-    boxInsets: { width: 0, height: 0 }, author: move, textBlock: { authorKey: 'line-0', binding, runIndex: 1 },
+    boxInsets: { width: 0, height: 0 }, author: {}, textBlock: { authorKey: 'line-0', binding, runIndex: 1, height: 200 },
   } }
-  expect(await edit(target, { kind: 'geometry', geometry: { textBlock: true, translateY: -20 } }))
+  expect(await edit(target, { kind: 'geometry', geometry: { textBlock: true, fractionY: -.1 } }))
     .toMatchObject({ status: 'applied', patch: { handle: second.handle, value: '终点' } })
-  expect(readHtmlAuthoringRecords(current())).toEqual({
-    'line-0': { kind: 'text', binding, overrides: { geometry: { ...move, translateY: -20 } } },
-  })
+  expect(readHtmlAuthoringRecords(current())).toEqual({})
+  expect(current()).toContain('translate: 80px -20px')
   expect(await edit(second, { kind: 'text', value: '终点站' })).toMatchObject({ status: 'applied' })
   expect(current()).toContain('起点<br>终点站</p>')
 })
@@ -142,7 +175,7 @@ it('applies source commands only to the current draft version and epoch', async 
   expect(current()).toBe('<p>已编辑</p>')
 })
 
-it('replays a self-contained legacy page with the current consumer only in the offline copy', async () => {
+it('materializes a self-contained legacy page without replay only in the offline copy', async () => {
   const records = { title: { kind: 'text', overrides: { text: '已修改' },
     binding: { kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0 }], textIndex: 0, baseline: '原文' } } }
   const data = `<script id="cw-html-authoring-records" type="application/json">${JSON.stringify({ version: 1, records })}</script>`
@@ -154,14 +187,14 @@ it('replays a self-contained legacy page with the current consumer only in the o
   if (model.kind !== 'text') throw new Error('Expected text')
   const closure = await captureDocumentHtml(model, binding)
   expect(closure.localReferences).toHaveLength(0)
-  const bytes = await preparePortableHtml({ filename: 'page.html', text: model.source, closure },
-    { async compile() { throw new Error('Unexpected module') } })
+  const bytes = await preparePortableHtml({ filename: 'page.html', text: model.source, closure })
   const { window } = new JSDOM(bytes, { runScripts: 'dangerously' })
   try {
     expect(window.document.querySelector('p')!.textContent).toBe('已修改')
     expect(window.document.body.dataset.marker).toBe('cw-html-authoring-consumer')
     expect(window.document.body.dataset.obsolete).toBeUndefined()
-    expect(window.document.getElementById('cw-html-authoring-consumer')!.dataset.keep).toBe('yes')
+    expect(window.document.getElementById('cw-html-authoring-consumer')).toBeNull()
+    expect(window.document.getElementById('cw-html-authoring-records')).toBeNull()
     expect(current()).toBe(source)
   } finally { window.close() }
 })
@@ -178,8 +211,7 @@ it('keeps the moved and resized image bound when the offline page embeds its rel
   const { model, binding } = session.read()
   if (model.kind !== 'text') throw new Error('Expected text')
   const closure = await captureDocumentHtml(model, binding)
-  const bytes = await preparePortableHtml({ filename: 'page.html', text: model.source, closure },
-    { async compile() { throw new Error('Unexpected module') } })
+  const bytes = await preparePortableHtml({ filename: 'page.html', text: model.source, closure })
   const { window } = new JSDOM(bytes, { runScripts: 'dangerously' })
   try {
     const [other, edited] = window.document.images
@@ -187,13 +219,14 @@ it('keeps the moved and resized image bound when the offline page embeds its rel
     expect(edited!.style.width).toBe('123px')
     expect(edited!.style.translate).toContain('23px')
     expect(other!.style.width).toBe('')
-    expect(readHtmlAuthoringRecords(current()).photo!.binding.baseline).toBe(src)
+    expect(readHtmlAuthoringRecords(current())).toEqual({})
+    expect(current()).toContain('src="' + src + '" style="translate: 23px 0px; width: 123px;"')
   } finally { window.close() }
 })
 
 it('keeps nested frame resources from the draft when editing a child page', async () => {
   const html = '<p>原文</p><img src="../图片.svg"><img src="missing.svg">'
-  const { context, current, edit } = await draft('<iframe src="pages/child.html"></iframe>', {
+  const { context, current, edit, session } = await draft('<iframe src="pages/child.html"></iframe>', {
     assets: { '图片.svg': svg }, components: { pages: { 'child.html': new TextEncoder().encode(html) } },
   })
   const authoring = { authorKey: 'nested', record: { kind: 'text' as const, overrides: {},
@@ -202,7 +235,62 @@ it('keeps nested frame resources from the draft when editing a child page', asyn
   const frameSources = { 'pages/child.html': { html, base: 'pages/child.html' } }
   expect(await edit({ ...paragraph, scriptCreated: true, authoring }, { kind: 'text', value: '子页' },
     { ...context(), frameSources })).toMatchObject({ status: 'applied' })
-  const edited = extractHtmlAuthoringRecords(current())
-  expect(edited.authoringRecords.nested!.overrides.text).toBe('子页')
-  expect(edited.frameSources['pages/child.html']!.resources).toEqual({ '图片.svg': svgUrl })
+  expect(current()).toBe('<iframe src="pages/child.html"></iframe>')
+  const child = () => new TextDecoder().decode(session.read().model.resources.components.pages!['child.html'])
+  expect(child()).toBe(html.replace('原文', '子页'))
+  expect(session.read().model.resources.assets['图片.svg']).toEqual(svg)
+  expect(session.read().undoDepth).toBe(1)
+  await session.execute({ documentId: identity.documentId, epoch: identity.epoch,
+    baseRevision: session.read().revision, operationId: 'undo', actor: 'human', mutation: { type: 'undo' } })
+  expect(child()).toBe(html)
+})
+
+it('writes a nested image against its own <base> while undo restores both sources', async () => {
+  const html = '<base href="assets/"><p>原文</p><img src="old.svg">'
+  const entry = '<img src="old.svg"><iframe id="child" src="pages/child.html"></iframe>'
+  const { context, current, edit, session } = await draft(entry, {
+    assets: { 'pages/child.html': new TextEncoder().encode(html) }, components: {},
+  })
+  const authoring = { authorKey: 'nested', record: { kind: 'image' as const, overrides: {},
+    scope: { 'html:frame': '/id:child@pages/child.html' },
+    binding: { kind: 'dom' as const, path: [{ tag: 'body', index: 1 }, { tag: 'img', index: 1 }], baseline: 'pages/assets/old.svg' } } }
+  const frameSources = { 'pages/child.html': { html, base: 'pages/child.html' } }
+  expect(await edit({ ...paragraph, rawText: 'old.svg', kind: 'image', attributeName: 'src', scriptCreated: true, authoring },
+    { kind: 'image', name: 'new.svg', mimeType: 'image/svg+xml', bytes: svg }, { ...context(), frameSources })).toMatchObject({ status: 'applied' })
+  expect(current()).toBe(entry)
+  const child = () => new TextDecoder().decode(session.read().model.resources.assets['pages/child.html'])
+  expect(child()).toBe(html.replace('old.svg', svgUrl))
+  expect(session.read().undoDepth).toBe(1)
+  await session.execute({ documentId: identity.documentId, epoch: identity.epoch,
+    baseRevision: session.read().revision, operationId: 'undo', actor: 'human', mutation: { type: 'undo' } })
+  expect(child()).toBe(html)
+  expect(current()).toBe(entry)
+})
+
+it('cuts and pastes an exact inline frame leaf and sends only its style to the live frame', async () => {
+  const child = '<p>原文</p><p>不要改</p>'
+  const twin = '<iframe id="other" srcdoc="' + child + '"></iframe>'
+  const entry = '<html><body><p>原文</p>' + twin + '<iframe id="chosen" srcdoc="' + child + '"></iframe></body></html>'
+  const { current, edit, session } = await draft(entry)
+  const target = (baseline: string, route = '/id:chosen') => ({ ...paragraph, rawText: baseline, scriptCreated: true, authoring: {
+    authorKey: 'inline', record: { kind: 'text' as const, overrides: {}, scope: { 'html:frame': route },
+      binding: { kind: 'dom' as const, path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0 }], baseline } },
+  } })
+  expect(await edit(target('原文', '/id:missing'), { kind: 'text', value: '错误' })).toMatchObject({ status: 'rejected' })
+  expect(current()).toBe(entry)
+  expect(await edit(target('原文'), { kind: 'text', value: '' })).toMatchObject({ status: 'applied' })
+  expect(await edit(target(''), { kind: 'text', value: 'A & B' })).toMatchObject({ status: 'applied' })
+  const before = current()
+  expect(await edit(target('A & B', '/html:0/body:1/iframe:2'), { kind: 'style', patch: { color: 'red' } })).toMatchObject({ status: 'applied' })
+  expect(current()).toContain('<body><p>原文</p>' + twin)
+  expect(readHtmlAuthoringRecords(current())).toEqual({})
+  const dom = new JSDOM(current())
+  try {
+    const html = dom.window.document.querySelector<HTMLIFrameElement>('#chosen')!.srcdoc
+    expect(html).toBe('<p style="color: red;">A &amp; B</p><p>不要改</p>')
+  } finally { dom.window.close() }
+  const change = sourceElementStyleChange(new HtmlSourceAnalysis(before), new HtmlSourceAnalysis(current()))
+  expect(change?.framePaths?.[0]?.at(-1)).toMatchObject({ name: 'iframe', index: 2 })
+  expect(change?.domPath.at(-1)).toMatchObject({ name: 'p', index: 0 })
+  expect(session.read().undoDepth).toBe(3)
 })

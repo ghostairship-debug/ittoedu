@@ -20,7 +20,7 @@
     "properties": {
       "state": {
         "$ref": "#/$defs/__schema0",
-        "description": "页面或对象的展示状态名称或身份；null读取母版。返回句柄固定此状态，不改变编辑器选择。"
+        "description": "页面命名状态的身份，null 读取全部原件。"
       },
       "target": {
         "maxLength": 100,
@@ -33,7 +33,7 @@
     ],
     "type": "object"
   },
-  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
+  "invocation": "普通连接启动时确定核心工具。专业工具按真实授权和当前任务发现，离线索引只提供查询。",
   "manual": {
     "group": "read",
     "label": "检查目标",
@@ -41,10 +41,8 @@
       "document",
       "markdown-range",
       "html-author-field",
-      "course-instance",
       "text-selection",
-      "course-surface",
-      "course-asset"
+      "course-surface"
     ]
   },
   "name": "inspect",

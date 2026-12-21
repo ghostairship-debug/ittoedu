@@ -1,10 +1,11 @@
+// @vitest-environment jsdom
+import { parse, slideToSvgFile } from '@web-ppt/core'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import sharp from 'sharp'
 import { expect, it } from 'vitest'
 import { pptxImportFixture } from '../fixtures/pptxImport'
-import { createCourseFromPptx } from '../../src/renderer/project/pptxCourseCreation'
-import { parseTableData } from '../../src/components/table/data'
-import { renderTableSvg } from '../../src/components/table/render'
+
+import { pptxGlx } from '../helpers/pptxGlx'
 
 it('keeps white table text visible on a dark background and overrides only specified run properties', async () => {
   const files = unzipSync(pptxImportFixture())
@@ -22,17 +23,20 @@ it('keeps white table text visible on a dark background and overrides only speci
       </a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>`
   const path = 'ppt/slides/slide1.xml'
   files[path] = strToU8(strFromU8(files[path]!).replace('</p:spTree>', table + '</p:spTree>'))
-  const { project } = await createCourseFromPptx(zipSync(files), 'Header')
-  const instance = Object.values(project.instances).find(item => item.name === 'Header')!
-  const svg = renderTableSvg(parseTableData(instance.data), instance.frame!.width, instance.frame!.height, instance.id)
-  const nodes = new DOMParser().parseFromString(svg, 'image/svg+xml').querySelectorAll('text')
-  const styles = Array.from(nodes, node => [node.textContent, node.getAttribute('fill')?.toLowerCase(),
-    Math.round(Number(node.getAttribute('font-size'))), node.getAttribute('font-weight'), node.getAttribute('font-style'), node.getAttribute('font-family')])
+
+  const deck = await parse(await pptxGlx(zipSync(files)), { edit: true })
+  let svg: string
+  try { svg = await slideToSvgFile(deck, deck.slides[0], []) }
+  finally { deck.dispose?.() }
+  const nodes = new DOMParser().parseFromString(svg, 'image/svg+xml').querySelectorAll('tspan')
+  const styles = Array.from(nodes).filter(n => ['Header', 'Size', 'Color', 'Regular'].includes(n.textContent ?? '')).map(n =>
+    [n.textContent, n.getAttribute('fill'), Number(n.getAttribute('font-size')), n.getAttribute('font-weight') ?? '400',
+      n.getAttribute('font-style') ?? 'normal', n.getAttribute('font-family')?.split(',')[0].replaceAll("'", '')])
   expect.soft(styles).toEqual([
-    ['Header', '#ffffff', 28, '700', 'italic', 'Arial'],
-    ['Size', '#ffffff', 20, '700', 'italic', 'Arial'],
-    ['Color', '#ffd700', 28, '700', 'italic', 'Arial'],
-    ['Regular', '#ffffff', 28, '400', 'normal', 'Arial'],
+    ['Header', 'rgb(255,255,255)', 28, '700', 'italic', 'Arial'],
+    ['Size', 'rgb(255,255,255)', 20, '700', 'italic', 'Arial'],
+    ['Color', 'rgb(255,215,0)', 28, '700', 'italic', 'Arial'],
+    ['Regular', 'rgb(255,255,255)', 28, '400', 'normal', 'Arial'],
   ])
   // Exclude the grid borders so a bright pixel here comes from the text.
   const pixels = await sharp(Buffer.from(svg)).extract({ left: 4, top: 4, width: 170, height: 60 })

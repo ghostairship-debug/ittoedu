@@ -1,21 +1,14 @@
 // @vitest-environment node
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
-import { testContainerInstance, setRootContainers } from '../helpers/glxWorkFixture'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { createGlxProjectSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
+import type { ProjectData } from '../../src/core/v2/guolingProject'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { createCourseProjectV10Archive, type CourseProjectV10ArchiveData } from '../../src/core/drivers/codecs/courseProjectV10Archive'
-import { TEXT_DEFINITION } from '../../src/components/text/adapters'
-import { createTextComponentData, type TextComponentData } from '../../src/components/text/data'
-import { createImageData, type ImageData } from '../../src/components/image/data'
-import { WEB_DEFINITION } from '../../src/components/web/data'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import type { ComponentEdit } from '../../src/shared/contracts/component-platform/operations'
-import type { CourseProjectV10 as CourseProjectDocument, ComponentInstance, JsonObject } from '../../src/shared/contracts/component-platform/project'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
@@ -26,46 +19,53 @@ import type { ElementChangeView, ElementRevertResult, ExecutionDocumentReference
 
 const modelOperation = new AsyncLocalStorage<string>()
 const operationActor = () => modelOperation.getStore() ? { actor: 'agent' as const, runId: modelOperation.getStore()! } : { actor: 'human' as const }
+const failures: unknown[] = []
+const hosts: DocumentHostService[] = []
 const roots: string[] = []
 afterEach(async () => {
   vi.restoreAllMocks()
+  for (const host of hosts.splice(0)) await closeTestDocuments(host)
   for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
+  if (failures.length) throw failures.splice(0)[0]
 })
 
 const reply = () => new Response(`data: ${JSON.stringify({ id: randomUUID(), model: 'fixture-model', choices: [{ index: 0,
   delta: { role: 'assistant', content: '好的' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`, { headers: { 'Content-Type': 'text/event-stream' } })
 
-/** A course with texts on its first scene, open in the document host, and one ordinary session. */
-async function fixture(model: (request: { instruction: string }) => Promise<void> = async () => {}, archive?: CourseProjectV10ArchiveData) {
+
+async function fixture(model: (request: { instruction: string }) => Promise<void> = async () => {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-m15-element-')); roots.push(root)
-  const project = createBlankCourseProjectV10('卡片课件')
-  project.global.overlay = []; project.instances = { ...project.instances }; project.definitions = { ...project.definitions,  [TEXT_DEFINITION.id]: structuredClone(TEXT_DEFINITION)  }
-  const surface = componentSurfaces(project)[0]
-  testContainerInstance(project, 0).childIds = ['a', 'b', 'c']
-  for (const [id, text, y] of [['a', '标题', 40], ['b', '要点', 160], ['c', '结语', 280]] as const) {
-    project.instances[id] = { id, definitionId: TEXT_DEFINITION.id, data: JSON.parse(JSON.stringify(createTextComponentData(text))),
-      frame: { width: 400, height: 80, transform: [1, 0, 0, 1, 40, y] } }
-  }
-  const filename = path.join(root, 'lesson.h5lesson')
-  await fs.writeFile(filename, createCourseProjectV10Archive(archive ?? { project, resources: { assets: {}, components: {} } }))
   const documents = new DocumentHostService(path.join(root, 'documents'))
-  const opened = await documents.open(filename)
+  hosts.push(documents)
+  const blocks = ['a', 'b', 'c'].map((id, i) => ({ id, pageId: 'start', path: id + '.html',
+    frame: { x: 40, y: 40 + i * 120, w: 400, h: 80, z: i + 1 } }))
+  const created = await documents.createGlx(createGlxModel({ title: '卡片课件', entry: 'index.html', files: {
+    'a.html': Buffer.from('<p>标题</p>'),
+    'b.html': Buffer.from('<p>要点</p>'),
+    'c.html': Buffer.from('<p>结语</p>'),
+    '.guoling/canvas.json': Buffer.from(JSON.stringify({ blocks, cameras: [], states: [] })),
+  } }))
+  const opened = await documents.saveGlx(created.documentId, path.join(root, 'lesson.glx'))
   const settings = new ExecutionSettingsStore({ directory: path.join(root, 'settings'), encryption: { isEncryptionAvailable: () => true,
     encryptString: text => Buffer.from(text), decryptString: bytes => Buffer.from(bytes).toString() } })
-  const connection = await settings.saveConnection({ apiKey: 'fixture', connection: { provider: 'fixture', protocol: 'openai-chat', baseURL: 'https://fixture.invalid/v1',
+  const connection = await settings.saveConnection({ apiKey: 'fixture', connection: { provider: 'fixture', protocol: 'openai-chat', baseURL: 'http://127.0.0.1:1/v1',
     accountId: 'account', authKind: 'api-key', billing: { kind: 'token-plan' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unknown', reasoning: 'unknown' } } })
   await settings.saveProfile({ roles: { conversation: { connectionId: connection.connection.id, model: 'fixture-model' }, vision: null, imageGenerate: null, imageEdit: null } })
   // The model's turn: `model` may change the document the way a run's tools would, then the model replies.
   const respond = async (_url: unknown, init?: { body?: unknown }) => {
     const body = JSON.parse(String(init?.body ?? '{}')) as { messages?: Array<{ role: string; content: unknown }> }
-    const last = body.messages?.filter(message => message.role === 'user').at(-1)?.content
-    const instruction = typeof last === 'string' ? last : JSON.stringify(last ?? '')
-    const active = (await service.runs.list()).find(run => instruction.includes(run.input.instruction) && !['completed', 'failed', 'partial', 'stopped'].includes(run.status))
-    if (!active) throw new Error('fixture lost its actual run identity')
+    const requests = body.messages?.filter(message => message.role === 'user').map(message => JSON.stringify(message.content)).join('\n') ?? ''
+    const activeRuns = (await service.runs.list()).filter(run => !['completed', 'failed', 'partial', 'stopped'].includes(run.status))
+    const active = activeRuns.find(run => requests.includes(run.input.instruction))
+    if (!active) throw new Error(JSON.stringify({ requests: requests.slice(0, 240), active: activeRuns.map(run => run.input.instruction.slice(0, 120)) }))
+    const instruction = active.input.instruction
     await modelOperation.run(active.runId, () => model({ instruction }))
     return reply()
   }
-  const options = { directory: path.join(root, 'execution'), documents, settings, fetch: vi.fn(respond) as unknown as typeof fetch,
+  const options = { directory: path.join(root, 'execution'), documents, settings, fetch: (url: unknown, init?: RequestInit) => respond(url, init).catch(error => {
+      failures.push(error)
+      return new Response('Local fixture failed', { status: 400 })
+    }),
     authorizeWorkspaceRoot: async (value: string) => ({ resolvedPath: value }) }
   const service = new ExecutionDesktopService(options)
   const space = await service.operate({ type: 'workspace', root }) as { workspace: { workspaceId: string } }
@@ -74,34 +74,18 @@ async function fixture(model: (request: { instruction: string }) => Promise<void
   return { root, documents, opened, options, service, workspaceId, session }
 }
 
-const locationOf = (snapshot: DocumentSnapshot) => {
-  if (snapshot.model.kind !== 'course-v10') throw new Error('course')
-  return componentSurfaces(snapshot.model.project)[0]!.id
-}
 /** The object an element card edits, as its reference: readable and the only writable target. */
 function objectReference(snapshot: DocumentSnapshot, itemId: string): ExecutionDocumentReference {
-  const target = { kind: 'course-instance' as const, surfaceId: locationOf(snapshot), instanceId: itemId }
+  const target = { kind: 'course-instance' as const, surfaceId: 'start', instanceId: itemId }
   return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, writable: [target], selection: [target] }
 }
-/** A human edit of the course that does not touch `keep`. */
-async function edit(documents: DocumentHostService, documentId: string, change: (project: CourseProjectDocument) => void) {
-  const session = documents.registry.get(documentId), snapshot = await session.drain()
-  if (snapshot.model.kind !== 'course-v10') throw new Error('course')
-  const project = structuredClone(snapshot.model.project); change(project)
-  const edits: ComponentEdit[] = []
-  for (const [id, before] of Object.entries(snapshot.model.project.instances)) {
-    const after = project.instances[id]
-    if (!after) { edits.push({ type: 'instance.remove', instanceId: id }); continue }
-    if (JSON.stringify(before.data) !== JSON.stringify(after.data)) edits.push({ type: 'data.set', instanceId: id, path: [], value: after.data })
-    if (JSON.stringify(before.frame) !== JSON.stringify(after.frame)) edits.push({ type: 'frame.set', instanceId: id, frame: after.frame ?? null })
-    if (JSON.stringify(before.flowLayout) !== JSON.stringify(after.flowLayout)) edits.push({ type: 'instance.flowLayout.set', instanceId: id, flowLayout: after.flowLayout ?? null })
-  }
-  const result = await session.execute({ documentId, epoch: snapshot.epoch, baseRevision: snapshot.revision, operationId: randomUUID(), ...operationActor(),
-    mutation: { type: 'command', command: captureComponentOperation(snapshot.model.project, edits) } })
-  expect(result.status).toBe('applied')
+
+async function edit(documents: DocumentHostService, documentId: string, change: (project: ProjectData) => void) {
+  const port = createGlxProjectSession(documents.registry.get(documentId), operationActor())
+  const next = port.snapshot()
+  change(next)
+  await port.commit(next, port.revision)
 }
-const textData = (instance: ComponentInstance) => instance.data as unknown as TextComponentData
-const words = (instance: ComponentInstance) => textData(instance).content.inlines.map(inline => inline.type === 'text' ? inline.text : '').join('')
 
 it('R11 unsubmitted card input survives restart as a visible draft without sending or losing frozen references', async () => {
   const f = await fixture()
@@ -173,7 +157,7 @@ it('M15 a request for an object is judged by that object: other edits do not ref
   const reference = objectReference(captured, 'a')
   // Someone changes another object after the card captured "a"; the whole document's revision moves on.
   await edit(f.documents, f.opened.documentId, project => {
-    textData(project.instances.b).content = createTextComponentData('要点（已改）').content
+    project.files['b.html'] = '<p>要点（已改）</p>'
   })
   const accepted = await f.service.operate({ type: 'send', workspaceId: f.workspaceId, conversationId: card.conversationId, submissionId: randomUUID(),
     expectedRevision: card.revision, text: '改成红色', documents: [reference], attachments: [] }) as ExecutionSendResult
@@ -185,9 +169,7 @@ it('M15 a request for an object is judged by that object: other edits do not ref
 
   // Once "a" is gone, a request captured before is refused as changed.
   await edit(f.documents, f.opened.documentId, project => {
-    const surface = componentSurfaces(project)[0]
-    testContainerInstance(project, 0).childIds = surface.childIds.filter(id => id !== 'a')
-    delete project.instances.a
+    project.canvas.blocks = project.canvas.blocks.filter(block => block.id !== 'a')
   })
   const latest = await f.service.conversations.readConversation({ workspaceId: f.workspaceId, conversationId: card.conversationId })
   const refused = await f.service.operate({ type: 'send', workspaceId: f.workspaceId, conversationId: card.conversationId, submissionId: randomUUID(),
@@ -195,20 +177,12 @@ it('M15 a request for an object is judged by that object: other edits do not ref
   expect(isExecutionInputError(refused, 'document-range-changed')).toBe(true)
 })
 
-/** A text object's words, colour and place on the course's first scene. */
-function textOf(project: CourseProjectDocument, itemId: string) {
-  const item = project.instances[itemId]
-  return { text: words(item), color: textData(item).appearance.color, x: item.frame!.transform[4] }
-}
-
-it('M15 a card undoes only what its request changed, asks before overwriting later edits of the same fields, and every step is one ordinary edit', async () => {
+it('M15 a card undoes only what its request changed, preserves later edits to the same source, and every step is one ordinary edit', async () => {
   let releaseA!: () => void
   const aRunning = new Promise<void>(resolve => { releaseA = resolve })
   let f!: Awaited<ReturnType<typeof fixture>>
-  const recolor = (itemId: string, color: string, text?: string) => edit(f.documents, f.opened.documentId, project => {
-    const item = project.instances[itemId]
-    textData(item).appearance.color = color
-    if (text !== undefined) textData(item).content = createTextComponentData(text).content
+  const recolor = (id: string, color: string, text?: string) => edit(f.documents, f.opened.documentId, project => {
+    project.files[id + '.html'] = `<p style="color:${color}">${text ?? '结语'}</p>`
   })
   // What each request's run does to the course while the model works.
   f = await fixture(async ({ instruction }) => {
@@ -217,9 +191,10 @@ it('M15 a card undoes only what its request changed, asks before overwriting lat
     if (instruction.includes('C-改蓝')) await recolor('c', '#2563eb')
   })
   const current = async (itemId: string) => {
-    const snapshot = await f.documents.registry.get(f.opened.documentId).drain()
-    if (snapshot.model.kind !== 'course-v10') throw new Error('course')
-    return textOf(snapshot.model.project, itemId)
+    const session = f.documents.registry.get(f.opened.documentId)
+    await session.drain()
+    const project = createGlxProjectSession(session).snapshot()
+    return { source: project.files[itemId + '.html'], x: project.canvas.blocks.find(b => b.id === itemId)!.frame.x }
   }
   const original = { b: await current('b'), c: await current('c') }
   const card = (label: string) => f.service.operate({ type: 'create-conversation', workspaceId: f.workspaceId,
@@ -245,12 +220,12 @@ it('M15 a card undoes only what its request changed, asks before overwriting lat
   const slow = await send(a, 'a', 'A-慢')
   const toB = await send(b, 'b', 'B-改红')
   expect(toB.submission.state).toBe('accepted')
-  expect(await settle(toB)).toMatchObject({ state: 'applied', fields: expect.arrayContaining(['文字', '文字颜色']) })
+  expect(await settle(toB)).toMatchObject({ state: 'applied', fields: ['原件源码'] })
   releaseA()
   expect(await settle(slow)).toMatchObject({ state: 'none', fields: [] })
 
   // The teacher moves B; undoing B's request restores its words and colour and keeps the move. C stays.
-  await edit(f.documents, f.opened.documentId, project => { project.instances.b.frame!.transform[4] = 300 })
+  await edit(f.documents, f.opened.documentId, project => { project.canvas.blocks.find(block => block.id === 'b')!.frame.x = 300 })
   expect(await revert(toB, 'undo')).toMatchObject({ status: 'applied', change: { state: 'undone' } })
   expect(await current('b')).toEqual({ ...original.b, x: 300 })
   expect(await current('c')).toEqual(original.c)
@@ -262,69 +237,21 @@ it('M15 a card undoes only what its request changed, asks before overwriting lat
     return session.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch, baseRevision: snapshot.revision, operationId: randomUUID(), ...operationActor(), mutation: { type } })
   }
   expect((await history('undo')).status).toBe('applied')
-  expect(await current('b')).toEqual({ text: '要点（AI）', color: '#dc2626', x: 300 })
+  expect(await current('b')).toEqual({ source: '<p style="color:#dc2626">要点（AI）</p>', x: 300 })
   expect((await history('redo')).status).toBe('applied')
   expect(await current('b')).toEqual({ ...original.b, x: 300 })
   // The card redoes its request.
   expect(await revert(toB, 'redo')).toMatchObject({ status: 'applied', change: { state: 'applied' } })
-  expect(await current('b')).toEqual({ text: '要点（AI）', color: '#dc2626', x: 300 })
+  expect(await current('b')).toEqual({ source: '<p style="color:#dc2626">要点（AI）</p>', x: 300 })
 
   // C's colour is changed again by hand: the card's undo asks first and overwrites only when confirmed.
   const toC = await send(c, 'c', 'C-改蓝')
-  expect(await settle(toC)).toMatchObject({ state: 'applied', fields: ['文字颜色'] })
+  expect(await settle(toC)).toMatchObject({ state: 'applied', fields: ['原件源码'] })
   await recolor('c', '#16a34a')
-  expect(await revert(toC, 'undo')).toEqual({ status: 'conflict', fields: ['文字颜色'] })
-  expect((await current('c')).color).toBe('#16a34a')
-  expect(await revert(toC, 'undo', true)).toMatchObject({ status: 'applied', change: { state: 'undone' } })
-  expect(await current('c')).toEqual(original.c)
-  expect(await current('b')).toEqual({ text: '要点（AI）', color: '#dc2626', x: 300 })
-})
-
-it('M15 a document block card undoes only the fields its request changed and asks before overwriting', async () => {
-  const project = createBlankCourseProjectV10('Flow 图片卡')
-  project.global.overlay = []; project.instances = { ...project.instances }; project.definitions = { ...project.definitions,  image: { id: 'image', role: 'content', implementation: { kind: 'builtin', key: 'guoling.image' } }  }
-  setRootContainers(project, [{ id: 'flow', kind: 'flow', title: '讲义', childIds: ['flow-media'] }])
-  project.assets.image = { id: 'image', path: 'assets/image.svg', mimeType: 'image/svg+xml', kind: 'image' }
-  project.instances['flow-media'] = { id: 'flow-media', definitionId: 'image', data: JSON.parse(JSON.stringify(createImageData('image', '原插图'))),
-    flowLayout: { width: 'content-width', caption: { inlines: [{ type: 'text', text: '原说明' }] } } }
-  const source = { project, resources: { assets: { image: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>') }, components: {} } }
-  let f!: Awaited<ReturnType<typeof fixture>>
-  const change = (apply: (instance: ComponentInstance) => void) => edit(f.documents, f.opened.documentId, project => apply(project.instances['flow-media']))
-  f = await fixture(async ({ instruction }) => {
-    if (instruction.includes('图片-改')) await change(instance => { (instance.data as unknown as ImageData).alt = '新插图'; instance.flowLayout!.width = 'wide' })
-  }, source)
-  const current = async () => {
-    const snapshot = await f.documents.registry.get(f.opened.documentId).drain()
-    if (snapshot.model.kind !== 'course-v10') throw new Error('course')
-    const instance = snapshot.model.project.instances['flow-media']
-    return { altText: (instance.data as unknown as ImageData).alt, layout: instance.flowLayout!.width, caption: JSON.stringify(instance.flowLayout!.caption) }
-  }
-  const original = await current()
-  const card = await f.service.operate({ type: 'create-conversation', workspaceId: f.workspaceId,
-    element: { kind: 'element', documentId: f.opened.documentId, label: '图片' } }) as ConversationRecord
-  const snapshot = await f.documents.registry.get(f.opened.documentId).drain()
-  if (snapshot.model.kind !== 'course-v10') throw new Error('course')
-  const target = { kind: 'course-instance' as const, surfaceId: 'flow', instanceId: 'flow-media' }
-  const sent = await f.service.operate({ type: 'send', workspaceId: f.workspaceId, conversationId: card.conversationId, submissionId: randomUUID(), expectedRevision: card.revision,
-    text: '图片-改', documents: [{ documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, writable: [target], selection: [target] }], attachments: [] }) as ExecutionSendResult
-  if (sent.run) await f.service.engine.wait(sent.run.runId)
-    if (sent.run) await vi.waitFor(async () => expect((await f.service.conversations.readConversation({ workspaceId: f.workspaceId, conversationId: sent.submission.conversationId }))!.messages.some(message => message.role === 'assistant' && message.runId === sent.run!.runId)).toBe(true))
-  const read = () => f.service.operate({ type: 'element-change', submissionId: sent.submission.submissionId }) as Promise<ElementChangeView>
-  await vi.waitFor(async () => expect((await read()).state).not.toBe('pending'))
-  expect(await read()).toMatchObject({ state: 'applied', fields: ['替代文字', '排版'] })
-
-  // The teacher rewrites the caption; undoing the request restores the alt text and the layout and keeps the caption.
-  await change(instance => { instance.flowLayout!.caption = { inlines: [{ type: 'text', text: '老师的说明' }] } })
-  const caption = (await current()).caption
-  const revert = (direction: 'undo' | 'redo', force?: boolean) => f.service.operate({ type: 'element-revert', submissionId: sent.submission.submissionId, direction, ...(force ? { force } : {}) }) as Promise<ElementRevertResult>
-  expect(await revert('undo')).toMatchObject({ status: 'applied', change: { state: 'undone' } })
-  expect(await current()).toEqual({ altText: original.altText, layout: original.layout, caption })
-  // Redone, then the layout changed by hand: undo asks first.
-  expect(await revert('redo')).toMatchObject({ status: 'applied' })
-  await change(instance => { instance.flowLayout!.width = 'full-width' })
-  expect(await revert('undo')).toEqual({ status: 'conflict', fields: ['排版'] })
-  expect(await revert('undo', true)).toMatchObject({ status: 'applied' })
-  expect(await current()).toEqual({ altText: original.altText, layout: original.layout, caption })
+  expect(await revert(toC, 'undo')).toMatchObject({ status: 'unavailable' })
+  expect(await revert(toC, 'undo', true)).toMatchObject({ status: 'unavailable' })
+  expect((await current('c')).source).toBe('<p style="color:#16a34a">结语</p>')
+  expect(await current('b')).toEqual({ source: '<p style="color:#dc2626">要点（AI）</p>', x: 300 })
 })
 
 it('M15 a Markdown text card follows its text through follow-ups and undoes and redoes it where the text is now', async () => {
@@ -377,100 +304,11 @@ it('M15 a Markdown text card follows its text through follow-ups and undoes and 
   expect(await revert(second.submissionId, 'undo')).toMatchObject({ status: 'unavailable' })
 })
 
-it('M15 a Flow text card traces its range in the paragraph and undoes the paragraph text only', async () => {
-  const project = createBlankCourseProjectV10('Flow 文字卡')
-  project.global.overlay = []; project.instances = { ...project.instances }; project.definitions = { ...project.definitions,  [TEXT_DEFINITION.id]: structuredClone(TEXT_DEFINITION)  }
-  setRootContainers(project, [{ id: 'flow', kind: 'flow', title: '讲义', childIds: ['flow-paragraph'] }])
-  project.instances['flow-paragraph'] = { id: 'flow-paragraph', definitionId: TEXT_DEFINITION.id,
-    data: JSON.parse(JSON.stringify(createTextComponentData('这是一段可编辑正文。'))) }
-  let f!: Awaited<ReturnType<typeof fixture>>
-  f = await fixture(async ({ instruction }) => {
-    if (instruction.includes('一段-改')) await edit(f.documents, f.opened.documentId, project => {
-      textData(project.instances['flow-paragraph']).content = createTextComponentData('这是两段文字可编辑正文。').content
-    })
-  }, { project, resources: { assets: {}, components: {} } })
-  const snapshot = await f.documents.registry.get(f.opened.documentId).drain()
-  if (snapshot.model.kind !== 'course-v10') throw new Error('course')
-  const target = { kind: 'course-instance' as const, surfaceId: 'flow', instanceId: 'flow-paragraph', dataPath: ['content'], from: 2, to: 4 }
-  const card = await f.service.operate({ type: 'create-conversation', workspaceId: f.workspaceId, element: { kind: 'element', documentId: f.opened.documentId, label: '一段' } }) as ConversationRecord
-  const sent = await f.service.operate({ type: 'send', workspaceId: f.workspaceId, conversationId: card.conversationId, submissionId: randomUUID(), expectedRevision: card.revision,
-    text: '一段-改', documents: [{ documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, writable: [target], selection: [target] }], attachments: [] }) as ExecutionSendResult
-  if (sent.run) await f.service.engine.wait(sent.run.runId)
-    if (sent.run) await vi.waitFor(async () => expect((await f.service.conversations.readConversation({ workspaceId: f.workspaceId, conversationId: sent.submission.conversationId }))!.messages.some(message => message.role === 'assistant' && message.runId === sent.run!.runId)).toBe(true))
-  const read = () => f.service.operate({ type: 'element-change', submissionId: sent.submission.submissionId }) as Promise<ElementChangeView>
-  await vi.waitFor(async () => expect((await read()).state).not.toBe('pending'))
-  const changed = await read()
-  expect(changed).toMatchObject({ state: 'applied', fields: ['文字'], target: { ...target, from: 2, to: 6 } })
-  expect(JSON.parse(changed.content!)).toMatchObject({ inlines: [{ type: 'text', text: '两段文字' }] })
-  const undone = await f.service.operate({ type: 'element-revert', submissionId: sent.submission.submissionId, direction: 'undo' }) as ElementRevertResult
-  expect(undone).toMatchObject({ status: 'applied', change: { state: 'undone', target: { from: 2, to: 4 } } })
-  const after = await f.documents.registry.get(f.opened.documentId).drain()
-  if (after.model.kind !== 'course-v10') throw new Error('course')
-  expect(textData(after.model.project.instances['flow-paragraph']).content).toEqual(textData(snapshot.model.project.instances['flow-paragraph']).content)
-})
-
-it.each([
-  { mode: 'static matched region', region: 'h2', dynamic: false, nested: false, lost: ['听录音，选图片'] },
-  { mode: 'unproven region', region: 'unmounted>h2', dynamic: false, nested: false, lost: undefined },
-  { mode: 'program-rendered content', region: 'h2', dynamic: true, nested: false, lost: undefined },
-  { mode: 'unproven child document', region: 'h2', dynamic: false, nested: true, lost: undefined },
-])('M15 a Web card reports only proved lost light edits and restores its source without losing later edits: $mode', async ({ region, dynamic, nested, lost }) => {
-  const project = createBlankCourseProjectV10('Web 卡')
-  project.global.overlay = []; project.instances = { ...project.instances }; project.definitions = { ...project.definitions,  [WEB_DEFINITION.id]: structuredClone(WEB_DEFINITION)  }
-  testContainerInstance(project, 0).childIds = ['quiz']
-  const program = dynamic ? '<script type="  text/javascript  ">window.renderLater=()=>document.querySelector("h2").textContent="听录音，选图片"</script>' : nested ? '<iframe srcdoc="&lt;h2&gt;听录音，选图片&lt;/h2&gt;"></iframe>' : ''
-  const originalHtml = '<h2>听录音，选图片</h2><p>听录音，选图片</p><p>第 1 题</p>' + program
-  const overrides: JsonObject[] = [{ original: '听录音，选图片', region, text: '人工改的标题' },
-    { original: '第 1 题', text: '第一题' }, { original: '稍后动态呈现', text: '人工动态文案' }]
-  project.instances.quiz = { id: 'quiz', definitionId: WEB_DEFINITION.id,
-    data: { html: originalHtml, textOverrides: overrides },
-    frame: { width: 640, height: 360, transform: [1, 0, 0, 1, 40, 40] } }
-  let f!: Awaited<ReturnType<typeof fixture>>
-  f = await fixture(async ({ instruction }) => edit(f.documents, f.opened.documentId, project => {
-    if (instruction.includes('只改样式')) { project.instances.quiz.frame!.width = 642; return }
-    const data = project.instances.quiz.data as { html: string }
-    data.html = '<h2>看图说话</h2><p>听录音，选图片</p><p>第 1 题</p>' + program
-  }), { project, resources: { assets: {}, components: {} } })
-  const card = await f.service.operate({ type: 'create-conversation', workspaceId: f.workspaceId,
-    element: { kind: 'element', documentId: f.opened.documentId, label: '小测验' } }) as ConversationRecord
-  const sent = await f.service.operate({ type: 'send', workspaceId: f.workspaceId, conversationId: card.conversationId,
-    submissionId: randomUUID(), expectedRevision: card.revision, text: '换题目', documents: [objectReference(f.opened, 'quiz')], attachments: [] }) as ExecutionSendResult
-  if (sent.run) await f.service.engine.wait(sent.run.runId)
-  const view = () => f.service.operate({ type: 'element-change', submissionId: sent.submission.submissionId }) as Promise<ElementChangeView>
-  await vi.waitFor(async () => expect((await view()).state).not.toBe('pending'))
-  expect(await view()).toMatchObject({ state: 'applied' })
-  expect((await view()).lostTexts).toEqual(lost)
-  await vi.waitFor(async () => expect((await f.service.conversations.readConversation({ workspaceId: f.workspaceId, conversationId: card.conversationId }))!
-    .messages.some(message => message.role === 'assistant' && message.runId === sent.run?.runId)).toBe(true))
-  const latest = await f.service.conversations.readConversation({ workspaceId: f.workspaceId, conversationId: card.conversationId })
-  const styled = await f.service.operate({ type: 'send', workspaceId: f.workspaceId, conversationId: card.conversationId,
-    submissionId: randomUUID(), expectedRevision: latest!.revision, text: '只改样式',
-    documents: [objectReference(await f.documents.registry.get(f.opened.documentId).drain(), 'quiz')], attachments: [] }) as ExecutionSendResult
-  if (styled.run) await f.service.engine.wait(styled.run.runId)
-  const styleView = () => f.service.operate({ type: 'element-change', submissionId: styled.submission.submissionId }) as Promise<ElementChangeView>
-  await vi.waitFor(async () => expect((await styleView()).state).not.toBe('pending'))
-  expect((await styleView()).lostTexts).toBeUndefined()
-
-  await edit(f.documents, f.opened.documentId, project => {
-    const data = project.instances.quiz.data as { textOverrides: Array<{ original: string; text: string }> }
-    data.textOverrides = data.textOverrides.map(rule => rule.original === '第 1 题' ? { ...rule, text: '人工改为第一道题' } : rule)
-  })
-  expect(await f.service.operate({ type: 'element-revert', submissionId: sent.submission.submissionId, direction: 'undo' }))
-    .toMatchObject({ status: 'applied', change: { state: 'undone' } })
-  expect((await view()).lostTexts).toBeUndefined()
-  const current = await f.documents.registry.get(f.opened.documentId).drain()
-  if (current.model.kind !== 'course-v10') throw new Error('course')
-  expect(current.model.project.instances.quiz).toMatchObject({ id: 'quiz', frame: { width: 642 }, data: {
-    html: originalHtml, textOverrides: overrides.map(rule => rule.original === '第 1 题' ? { ...rule, text: '人工改为第一道题' } : rule),
-  } })
-})
-
-
 it('does not attribute human edits made during an AI request to that request', async () => {
   let f!: Awaited<ReturnType<typeof fixture>>
   f = await fixture(async () => {
     await modelOperation.run('', () => edit(f.documents, f.opened.documentId, project => {
-      textData(project.instances.a).content = createTextComponentData('人工重要修改').content
+      project.files['a.html'] = '<p>人工重要修改</p>'
     }))
   })
   const card = await f.service.operate({ type: 'create-conversation', workspaceId: f.workspaceId,
@@ -484,5 +322,5 @@ it('does not attribute human edits made during an AI request to that request', a
   expect(await change()).toMatchObject({ state: 'none', fields: [] })
   expect(await f.service.operate({ type: 'element-revert', submissionId: sent.submission.submissionId, direction: 'undo' })).toMatchObject({ status: 'unavailable' })
   const model = (await f.documents.registry.get(f.opened.documentId).drain()).model
-  expect(model.kind === 'course-v10' && textOf(model.project, 'a').text).toBe('人工重要修改')
+  expect(Buffer.from(model.resources.assets['a.html']!).toString()).toBe('<p>人工重要修改</p>')
 })

@@ -1,78 +1,115 @@
 // @vitest-environment node
-import { strToU8, zipSync } from 'fflate'
-import { expect, it } from 'vitest'
-import { compareProgramCopies, programCopyFiles, resolvedCopyEdits } from '../../src/renderer/documents/programCopyFiles'
-import { commonCopyFiles, recordCopy, type ProgramCopyOrigin } from '../../src/renderer/documents/programCopyHistory'
-import { workbookProjectionPath } from '../../src/shared/workbench/workbookRuntime'
+import { rename, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { expect, it, onTestFinished } from 'vitest'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { ProjectEditSession } from '../../src/core/v2/projectEdit'
+import { GlxWorkingCopyBridge } from '../../src/main/workbench/external/GlxWorkingCopyBridge'
+import { mergedDocumentSource } from '../../src/shared/document/sourceMerge'
 import { applyProgramDataEdit, inspectProgramDataRows } from '../../src/shared/html/programDataRows'
-import type { ComponentAuthoring } from '../../src/shared/contracts/component-platform'
-import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { planProgramScriptMerge } from '../../src/shared/html/programScriptMerge'
 
 const entry = 'index.html'
-const pack = (files: Record<string, string>) => zipSync(Object.fromEntries(
-  Object.entries(files).map(([path, text]) => [path, strToU8(text)])))
+const original = '<main><h1 id="title">夏季展览</h1><p id="entrance">北门</p></main>'
 
-it('keeps an unambiguous member usable when other exported files have forked', () => {
-  const file = 'src/name.js', script = 'const name = "West"'
-  const first = programCopyFiles(entry, '', pack({ [entry]: 'one', [file]: script, 'former.js': '1' }))
-  const second = programCopyFiles(entry, '', pack({ [entry]: 'two', [file]: script, 'new.js': '2' }))
-  const common = commonCopyFiles(commonCopyFiles(first, second), second)
-  expect(common.get(entry)).toBeNull()
-  expect(common.get('former.js')).toBeNull()
-  expect(common.get('new.js')).toBeNull()
-  const incoming = programCopyFiles(entry, '', pack({
-    [entry]: 'changed', [file]: 'const name = "North"', 'former.js': '3', 'new.js': '2',
-  }))
-  const result = compareProgramCopies(entry, [file, 'new.js'], '', common, incoming, () => script)
-  expect(result.comparisons.map(row => row.path)).toEqual([file])
-  expect(result.notices).toEqual(['index.html', 'former.js', 'new.js'].map(name => expect.stringContaining(name)))
-  expect(resolvedCopyEdits(result.comparisons)).toEqual([{ path: file, before: script, next: 'const name = "North"' }])
-  expect(compareProgramCopies(entry, [file], '', common, incoming, () => 'const name = "East"')
-    .comparisons[0].plan.conflicts.length).toBeGreaterThan(0)
+function workspace(files: Record<string, string> = {}) {
+  const project = createGlxModel({ title: '展览', entry, files: {
+    [entry]: Buffer.from(original), ...Object.fromEntries(Object.entries(files).map(([name, text]) => [name, Buffer.from(text)])),
+  } })
+  const session = new ProjectEditSession(modelToProjectData(project))
+  async function checkout() {
+    const copy = await GlxWorkingCopyBridge.materialize(session)
+    onTestFinished(() => copy.release())
+    return copy
+  }
+  function change(path: string, next: string) {
+    const project = session.snapshot()
+    project.files[path] = next
+    session.commit(project, session.revision)
+  }
+  return { session, checkout, change }
+}
+
+it('uses the base of each checkout when separate proposals and human drafts modify different members', async () => {
+  const { session, checkout, change } = workspace({ 'theme.css': 'body{color:red}' })
+  const first = await checkout()
+  const human = original.replace('夏季', '秋季')
+  change(entry, human)
+  const second = await checkout()
+  await writeFile(join(first.root, entry), original.replace('北门', '南门'))
+  await writeFile(join(second.root, 'theme.css'), 'body{color:navy}')
+  expect(await first.merge()).toMatchObject({ status: 'applied', paths: [entry] })
+  expect(await second.merge()).toMatchObject({ status: 'applied', paths: ['theme.css'] })
+  expect(session.snapshot().files).toEqual({ [entry]: human.replace('北门', '南门'), 'theme.css': 'body{color:navy}' })
+  expect(session.undo()).toBe(true)
+  expect(session.snapshot().files).toEqual({ [entry]: human.replace('北门', '南门'), 'theme.css': 'body{color:red}' })
+  expect(session.undo()).toBe(true)
+  expect(session.snapshot().files[entry]).toBe(human)
 })
 
-it('keeps distinct exported sources selectable without promoting the last export to the base', () => {
-  const origin: ProgramCopyOrigin = { key: ['work', 'project', 'app', entry], revision: 20, saved: 'v', source: 's', epoch: 'e' }
-  const packFiles = (text: string) => new Map([[entry, strToU8(text)], ['a.ts', strToU8('common')]])
-  const first = recordCopy(origin, undefined, packFiles('first'))
-  const next = recordCopy({ ...origin, revision: 21 }, first, packFiles('second'))
-  const saved = structuredClone(recordCopy({ ...origin, revision: 22 }, next, packFiles('second')))
-  expect(saved.files.get(entry)).toBeNull()
-  expect(saved.editions?.map(e => e.revision)).toEqual([22, 20])
-  const [latest, older] = saved.editions!
-  expect(latest.files.get('a.ts')).toBe(older.files.get('a.ts'))
-  const incoming = packFiles('second')
-  const run = (files: typeof saved.files) => compareProgramCopies(entry, ['a.ts'], '', files, incoming, () => 'first')
-  expect(run(saved.files).comparisons).toEqual([])
-  expect(run(latest.files).comparisons).toEqual([])
-  expect(resolvedCopyEdits(run(older.files).comparisons)[0].next).toBe('second')
-  const legacy = recordCopy(origin, { ...next, editions: undefined }, packFiles('third'))
-  expect(legacy.editions?.map(e => e.revision)).toEqual([20])
-  expect(legacy.files.get(entry)).toBeNull()
+it('keeps both versions of a renamed member when its local counterpart has unsaved changes', async () => {
+  const old = 'list/morning.json', next = 'list/evening.json'
+  const { session, checkout, change } = workspace({ [old]: '{"start":8}' })
+  const copy = await checkout()
+  change(old, '{"start":10}')
+  await rename(join(copy.root, old), join(copy.root, next))
+  await writeFile(join(copy.root, next), '{"start":18}')
+  const report = await copy.merge()
+  if (report.status !== 'conflict') throw new Error('Expected a conflict on deletion')
+  expect(report.conflicts).toMatchObject([{ path: old, reason: 'create-delete', base: '{"start":8}', human: '{"start":10}' }])
+  expect(report.pending).toContainEqual({ path: next, external: '{"start":18}' })
+  expect(session.snapshot().files).toEqual({ [entry]: original, [old]: '{"start":10}' })
 })
 
-it('only protects an unclaimed workbook projection, keeping the authored sibling editable', () => {
-  const entry = 'day/index.html', path = 'day/Workbook.json'
-  const original = '{"ref":"before"}', changed = '{"ref":"after"}'
-  const base = strToU8(original), incoming = strToU8(changed)
-  const run = (files: string[]) => compareProgramCopies(entry, files, path, base, incoming, () => original,
-    workbookProjectionPath(entry, files))
-  expect(resolvedCopyEdits(run([path]).comparisons)).toEqual([{ path, before: original, next: changed }])
-  const generated = run(['other/workbook.json'])
-  expect(generated.comparisons).toEqual([])
-  expect(generated.notices[0]).toContain('工作簿维护')
+it('keeps the entire return pending if a heading conflicts, including independent TSX and JS changes', async () => {
+  const page = 'src/Page.tsx'
+  const jsx = 'export const Page = () => <main><h1>夏季展览</h1><h1>夏季展览</h1></main>'
+  const { session, checkout, change } = workspace({ [page]: jsx })
+  const copy = await checkout()
+  const human = original.replace('夏季', '春季')
+  change(entry, human)
+  const incoming = original.replace('夏季', '秋季')
+  await writeFile(join(copy.root, entry), incoming)
+  await writeFile(join(copy.root, page), jsx.replace('夏季', '秋季'))
+  await writeFile(join(copy.root, 'extra.js'), 'export const value=4')
+  const report = await copy.merge()
+  if (report.status !== 'conflict') throw new Error('Expected conflicting edits to the same heading')
+  expect(report.conflicts).toMatchObject([{ path: entry, reason: 'same-field', base: original, human, external: incoming }])
+  expect(report.pending).toContainEqual({ path: page, external: jsx.replace('夏季', '秋季') })
+  expect(report.pending).toContainEqual({ path: 'extra.js', external: 'export const value=4' })
+  expect(session.snapshot().files).toEqual({ [entry]: human, [page]: jsx })
+})
+
+it('preserves a human drag when an incoming label changes and keeps new source dependencies in the same undo step', async () => {
+  const { session, checkout, change } = workspace({ 'start.js': 'export const value=1' })
+  const copy = await checkout()
+  const moved = original.replace('id="title"', 'id="title" style="translate:15px 0"')
+  change(entry, moved)
+  await writeFile(join(copy.root, entry), original.replace('夏季', '秋季'))
+  await writeFile(join(copy.root, 'start.js'), 'export {value} from "./panel.js"')
+  await writeFile(join(copy.root, 'panel.js'), 'export const value=2')
+  const checked: string[] = []
+  const result = await copy.merge(async paths => { checked.push(...paths) })
+  expect(result.status).toBe('applied')
+  expect(checked.sort()).toEqual([entry, 'panel.js', 'start.js'])
+  expect(session.snapshot().files).toEqual({
+    [entry]: moved.replace('夏季', '秋季'), 'start.js': 'export {value} from "./panel.js"', 'panel.js': 'export const value=2',
+  })
+  expect(session.undo()).toBe(true)
+  expect(session.snapshot().files).toEqual({ [entry]: moved, 'start.js': 'export const value=1' })
 })
 
 it('merges new display labels with an unsaved amount on the same record', () => {
   const base = 'const rows=[{id:"A",label:"west",amount:1},{id:"B",label:"east",amount:1}];' +
     'const get=k=>rows.find(r=>r.id===k).amount;const featured=rows.map(r=>r.label).join("-")'
   const local = base.replace('amount:1', 'amount:9')
-  const incoming = base.replace('west', 'West door').replace('east', 'East door'), path = 'rows.js'
-  const { comparisons } = compareProgramCopies(entry, [path], path, strToU8(base), strToU8(incoming), () => local)
-  expect(comparisons[0].plan.conflicts).toEqual([])
-  const [edit] = resolvedCopyEdits(comparisons)
-  expect(edit.next).toBe(incoming.replace('amount:1', 'amount:9'))
-  expect(Function(edit.next + ';return [get("A"),get("B"),featured]')()).toEqual([9, 1, 'West door-East door'])
+  const incoming = base.replace('west', 'West door').replace('east', 'East door')
+  const plan = planProgramScriptMerge(base, local, incoming)
+  expect(plan.conflicts).toEqual([])
+  const next = mergedDocumentSource(plan)
+  expect(next).toBe(incoming.replace('amount:1', 'amount:9'))
+  expect(Function(next + ';return [get("A"),get("B"),featured]')()).toEqual([9, 1, 'West door-East door'])
 })
 
 it.each([
@@ -85,12 +122,12 @@ it.each([
     'const rows=[{id:"A",code:"' + a + '",amount:1},{id:"B",code:"' + b + '",amount:1}];' + read +
     ';const featured=rows.find(r=>r.code==="01").id;const heading="' + heading + '"'
   const base = source('01', '02', 'Before'), local = base.replace('amount:1', 'amount:9')
-  const incoming = source('02', '01', 'After'), path = 'rows.js'
-  const { comparisons } = compareProgramCopies(entry, [path], path, strToU8(base), strToU8(incoming), () => local)
-  expect(comparisons[0].plan.conflicts).toMatchObject([{ resolution: null, label: expect.stringContaining('rows') }])
-  const [edit] = resolvedCopyEdits(comparisons)
-  expect(edit.next).toBe(local.replace('Before', 'After'))
-  expect(Function(edit.next + ';return [get("A"),get("B"),featured,heading]')()).toEqual([9, 1, 'A', 'After'])
+  const incoming = source('02', '01', 'After')
+  const plan = planProgramScriptMerge(base, local, incoming)
+  expect(plan.conflicts).toMatchObject([{ resolution: null, label: expect.stringContaining('rows') }])
+  const next = mergedDocumentSource(plan)
+  expect(next).toBe(local.replace('Before', 'After'))
+  expect(Function(next + ';return [get("A"),get("B"),featured,heading]')()).toEqual([9, 1, 'A', 'After'])
 })
 
 it.each([
@@ -112,223 +149,11 @@ it.each([
     const local = applyProgramDataEdit(base, { kind: 'field', group: list.key, id: list.rows[0].id,
       key: 'amount', value: 9 }, kind)!
     const remote = wrap(source([row('B', '01', !first), row('A', '02', !first)]))
-    const { comparisons } = compareProgramCopies(entry, path === entry ? undefined : [path], path,
-      strToU8(base), strToU8(remote), () => local)
-    expect(comparisons[0].plan.conflicts).toEqual([])
-    const [edit] = resolvedCopyEdits(comparisons)
-    expect(edit.before).toBe(local)
-    if (edit.next === null) throw Error('Expected the edited script')
-    const script = edit.next.replace(/^<script>|<\/script>$/g, '')
+    const plan = planProgramScriptMerge(base, local, remote, kind)
+    expect(plan.conflicts).toEqual([])
+    const next = mergedDocumentSource(plan)
+    const script = next.replace(/^<script>|<\/script>$/g, '')
     expect(Function(script + ';return [pick("A"),pick("B")]')()).toEqual([9, 1])
-    expect(edit.next).toBe(remote.replace('amount:1}]', 'amount:9}]'))
+    expect(next).toBe(remote.replace('amount:1}]', 'amount:9}]'))
   }
-})
-
-it('accepts the exported ZIP for a standalone page, without treating another member as its HTML', () => {
-  const base = pack({ [entry]: '<p>旧文</p>', 'workbook.json': '{"people":15}' })
-  const next = pack({ 'out/new.js': '1', 'out/workbook.json': '{}', 'out/index.html': '<p>新文</p>' })
-  const { comparisons, notices } = compareProgramCopies(entry, undefined, '', base, next, path => {
-    expect(path).toBe(entry)
-    return '<p>旧文</p>'
-  }, 'workbook.json')
-  expect(resolvedCopyEdits(comparisons)).toEqual([{ path: entry, before: '<p>旧文</p>', next: '<p>新文</p>' }])
-  expect(notices.join('')).toContain('new.js')
-  expect(notices.join('')).toContain('工作簿')
-})
-
-it('selects new dependencies used by the merged modules without selecting other additions or overriding a choice', () => {
-  const original = { [entry]: 'original', 'src/start.ts': 'export const n = 1' }
-  const returned = { ...original, 'src/start.ts': [
-    'import type { Extra } from "./types"',
-    'export { n } from "./panel"',
-    '// import "../extra.json"',
-  ].join('\n'), 'src/panel.tsx': 'import limits from "../limits.json"; export const n = limits.max',
-    'src/types.ts': 'export type Extra = string', 'limits.json': '{"max":3}', 'extra.json': '{"max":8}' }
-  const { comparisons } = compareProgramCopies(entry, ['src/start.ts'], '', pack(original), pack(returned), () => original['src/start.ts'])
-  const picked = () => resolvedCopyEdits(comparisons).map(edit => edit.path).sort()
-  expect(picked()).toEqual(['limits.json', 'src/panel.tsx', 'src/start.ts'])
-  comparisons.find(item => item.path === 'limits.json')!.selected = false
-  expect(picked()).toEqual(['src/panel.tsx', 'src/start.ts'])
-})
-
-it('offers a missing member only as an explicit removal alongside a renamed file', () => {
-  const html = '<main></main>'
-  const old = 'list/morning.json', next = 'list/evening.json', local = '{"start":10}'
-  const original = pack({ [entry]: html, [old]: '{"start":8}', 'list/empty.txt': '', 'table.json': '{}' })
-  const returned = pack({ [entry]: html, [next]: '{"start":18}' })
-  const rows = compareProgramCopies(entry, [old, 'list/empty.txt', 'table.json'], '', original, returned,
-    path => path === old ? local : '', 'table.json').comparisons
-  expect(resolvedCopyEdits(rows)).toEqual([])
-  const removed = rows.find(row => row.path === old)
-  expect(removed).toMatchObject({ selected: false, remove: true, initial: '{"start":8}', before: local })
-  expect(rows.some(row => row.path === 'table.json' || row.path === entry)).toBe(false)
-  const added = rows.find(row => row.path === next)!
-  added.selected = true
-  expect(resolvedCopyEdits(rows)).toEqual([{ path: next, next: '{"start":18}' }])
-  removed!.selected = true
-  expect(resolvedCopyEdits(rows)).toContainEqual({ path: old, before: local, next: null })
-  const empty = rows.find(row => row.path === 'list/empty.txt')!
-  empty.selected = true
-  expect(resolvedCopyEdits(rows)).toContainEqual({ path: empty.path, before: '', next: null })
-  const partial = compareProgramCopies(entry, [old], '', original, pack({ [next]: '{}' }), () => local)
-  expect(partial.comparisons.map(row => row.path)).toEqual([next])
-})
-
-it('matches a rewrapped project, preserving local changes and leaving new text for explicit selection', () => {
-  const original = { [entry]: '<h1>讲座</h1>', 'src/a.ts': 'export const max = 3',
-    'src/b.ts': 'export const max = 3', 'workbook.json': '{"value":4}' }
-  const updated = pack({ '回件/index.html': original[entry], '回件/src/a.ts': 'export const max = 1',
-    '回件/src/new.json': '{"max":2}', '回件/workbook.json': '{"value":9}' })
-  const result = compareProgramCopies(entry, ['src/a.ts', 'src/b.ts'], '', pack(original), updated, path => {
-    if (path === 'src/b.ts') return original['src/b.ts']
-    expect(path).toBe('src/a.ts')
-    return original['src/a.ts'] + '\n// 人工注释'
-  }, 'workbook.json')
-  expect(result.notices.join('')).toContain('工作簿')
-  expect(resolvedCopyEdits(result.comparisons)).toMatchObject([{ path: 'src/a.ts', next: 'export const max = 1\n// 人工注释' }])
-  result.comparisons[1]!.selected = true
-  expect(resolvedCopyEdits(result.comparisons)[1]).toEqual({ path: 'src/new.json', before: undefined, next: '{"max":2}' })
-})
-
-it('retains the single member workflow and does not apply an unchecked conflict', () => {
-  const { comparisons } = compareProgramCopies(entry, ['src/main.ts'], 'src/main.ts',
-    strToU8('const n = 19'), strToU8('const n = 29'), () => 'const n = 18')
-  expect(comparisons[0]!.plan.conflicts[0]!.resolution).toBeNull()
-  comparisons[0]!.selected = false
-  expect(resolvedCopyEdits(comparisons)).toEqual([])
-})
-
-it('merges the authored page separately from the portable replay of a canvas edit', () => {
-  const html = '<html><head><title>夏季</title></head><body><main></main></body></html>'
-  const copy = (source: string, baseline: string) => strToU8(patchHtmlAuthoringRecords(source, {
-    label: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'main', index: 0 }], baseline },
-      overrides: { text: '新展览' } },
-  }))
-  const initial = copy(html, '夏季展览')
-  const revised = copy(html.replace('夏季', '秋季'), '秋季展览')
-  const current = html.replace('<main>', '<main class="large">')
-  const component = 'src/banner.tsx'
-  const original = 'export const title = <b>夏季展览</b>'
-  const updated = 'export const title = <b>秋季展览</b>'
-  const withComponent = (html: Uint8Array, text: string) => zipSync({ [entry]: html, [component]: strToU8(text) })
-  const { comparisons } = compareProgramCopies(entry, [component], '', withComponent(initial, original),
-    withComponent(revised, updated), path => path === entry ? current : original)
-  expect(comparisons[0]!.plan.conflicts).toEqual([])
-  const page = { path: entry, before: current, next: current.replace('夏季', '秋季') }
-  const label = { path: component, before: original, next: updated,
-    rebindings: [{ key: 'label', from: '夏季展览', to: '秋季展览' }] }
-  expect(resolvedCopyEdits(comparisons)).toEqual([page, label])
-  expect(resolvedCopyEdits(comparisons.map(row => ({ ...row, selected: row.path === entry })))).toEqual([page])
-  expect(resolvedCopyEdits(comparisons.map(row => ({ ...row, selected: row.path === component })))).toEqual([label])
-  const clash = compareProgramCopies(entry, [], entry, initial, revised, () => html.replace('夏季', '冬季'))
-  expect(clash.comparisons[0]!.plan.conflicts[0]!.resolution).toBeNull()
-})
-
-const canvasTitle = () => ({
-  title: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'main', index: 0 }, { tag: 'h1', index: 0 }],
-    baseline: '夏季展览' }, overrides: { text: '画布手改标题' } },
-} satisfies ComponentAuthoring['records'])
-
-it('keeps a returned ZIP with no known base local until each differing span is chosen', () => {
-  const image = '<img src="cw-resource:local">'
-  const local = ['<p>未存手改</p>', image, 'const fee = 12;', '<footer>手改尾注</footer>'].join('\n')
-  const show = (html: string, number: number, title: string) => strToU8(patchHtmlAuthoringRecords(
-    '<script data-guoling-workbook-snapshot>' + number + '</script>' + html.replace('cw-resource:local', 'data:image/png;base64,AAAA'),
-    { ...canvasTitle(), title: { ...canvasTitle().title, overrides: { text: title } } }))
-  const returned = zipSync({ [entry]: show(local.replace('未存手改', '旧稿').replace('12', '14'), 18, '旧标题'),
-    'workbook.json': strToU8('{}'), 'new.js': strToU8('run()') })
-  const { comparisons, notices } = compareProgramCopies(entry, ['keep.js'], '', undefined, returned, () => local,
-    'workbook.json', canvasTitle(), show(local, 21, '手改标题'))
-  expect(notices.join('')).toContain('本地手改')
-  expect(comparisons.map(c => c.path)).toEqual([entry, 'new.js'])
-  expect(comparisons[1]?.selected).toBe(false)
-  const page = comparisons[0]!
-  expect(page.changedSnapshot).toBe(true)
-  expect(resolvedCopyEdits(comparisons)).toEqual([])
-  expect(page.plan.conflicts.map(c => c.remote)).toEqual(['<p>旧稿</p>\n', 'const fee = 14;\n'])
-  for (const c of page.plan.conflicts) c.resolution = c.remote.includes('fee') ? c.remote : c.local
-  expect(resolvedCopyEdits(comparisons)).toEqual([{ path: entry, before: local, next: local.replace('12', '14') }])
-})
-
-it.each([true, false])('does not rebind a retained entry through an unrelated selected file, base present %s', known => {
-  const title = '夏季展览', next = '秋季展览'
-  const source = (text: string) => '<main></main><script>document.querySelector("main").textContent="' + text + '"</script>'
-  const records = (text: string) => ({ label: { kind: 'text' as const,
-    binding: { kind: 'dom' as const, path: [{ tag: 'main', index: 0 }], baseline: text }, overrides: { text: '手改标题' } } })
-  const files = (text: string) => ({ [entry]: patchHtmlAuthoringRecords(source(text), records(text)),
-    'archive.json': JSON.stringify({ past: text }) })
-  const { comparisons } = compareProgramCopies(entry, ['archive.json'], '', known ? pack(files(title)) : undefined,
-    pack(files(next)), path => path === entry ? source(title) : files(title)['archive.json'],
-    undefined, records(title), known ? undefined : strToU8(files(title)[entry]))
-  const [page, data] = comparisons
-  for (const c of data!.plan.conflicts) c.resolution = c.remote
-  const json = { path: 'archive.json', before: files(title)['archive.json'], next: files(next)['archive.json'] }
-  page!.selected = false
-  expect(resolvedCopyEdits(comparisons)).toEqual([json])
-  if (!known) {
-    page!.selected = true
-    for (const c of page!.plan.conflicts) c.resolution = c.local
-    expect(resolvedCopyEdits(comparisons)).toEqual([json])
-  }
-})
-
-it('follows only accepted TSX changes for a canvas title edited after handoff', () => {
-  const page = 'src/Page.tsx', footer = 'src/Footer.tsx'
-  const original = { [entry]: '<div id="root"></div>',
-    [page]: 'export const Page = () => <main><h1>夏季展览</h1><p>北门</p></main>',
-    [footer]: 'export const Footer = () => <footer>周六开放</footer>' }
-  const updated = { ...original, [page]: original[page].replace('夏季', '秋季').replace('北门', '南门'),
-    [footer]: original[footer].replace('周六', '周日') }
-  const records = canvasTitle()
-  const { comparisons } = compareProgramCopies(entry, [page, footer], '', pack(original), pack(updated),
-    path => original[path as keyof typeof original], undefined, records)
-  const accept = (selected?: string) => resolvedCopyEdits(comparisons.map(row => ({ ...row, selected: row.path === selected })))
-  expect(accept(page)).toEqual([{ path: page, before: original[page], next: updated[page],
-    rebindings: [{ key: 'title', from: '夏季展览', to: '秋季展览' }] }])
-  expect(accept(footer)).toEqual([{ path: footer, before: original[footer], next: updated[footer] }])
-  expect(accept()).toEqual([])
-  expect(records).toEqual(canvasTitle())
-})
-
-it('does not guess a canvas rebinding between identical TSX headings', () => {
-  const path = 'src/Page.tsx'
-  const before = 'export const Page = () => <main><h1>夏季展览</h1><h1>夏季展览</h1></main>'
-  const next = before.replace('夏季', '秋季')
-  const { comparisons } = compareProgramCopies(entry, [path], path, strToU8(before), strToU8(next),
-    () => before, undefined, canvasTitle())
-  const notices: string[] = []
-  expect(resolvedCopyEdits(comparisons, notices).flatMap(edit => edit.rebindings ?? [])).toEqual([])
-  expect(notices.join('')).toContain('画布手改标题')
-})
-
-it('follows the rendered JSX label while flagging changes to the container', () => {
-  const path = 'src/Page.tsx'
-  const before = 'export const Page = () => <main><h1>夏季展览</h1></main>'
-  const plan = (heading: string, notices: string[]) => resolvedCopyEdits(compareProgramCopies(entry, [path], path,
-    strToU8(before), strToU8('export const Page = () => <main>' + heading + '</main>'),
-    () => before, undefined, canvasTitle()).comparisons, notices)
-  const notices: string[] = []
-  expect(plan('<h1>\n    秋季展览\n  </h1>', notices)[0]?.rebindings?.[0]?.to).toBe('秋季展览')
-  expect(notices).toHaveLength(0)
-  expect(plan('<section><h1>秋季展览</h1></section>', notices)[0]?.rebindings).toBeUndefined()
-  expect(notices.join('')).toContain('画布手改标题')
-  const returned = plan('<section><h1>秋季展览</h1></section><h1>夏季展览</h1>', notices)
-  expect(returned[0]?.unplaced).toEqual([{ key: 'title', from: '夏季展览' }])
-  expect(notices.at(-1)).toContain('在此处恢复手改')
-})
-
-it('keeps movement after the caption has already been written into JSX', () => {
-  const path = 'src/Label.tsx', before = 'export const Label = () => <h1>夏季展览</h1>'
-  const title = { ...canvasTitle().title, overrides: { geometry: { translateX: 15 } } }
-  const plan = (body: string, selected = true) => {
-    const { comparisons } = compareProgramCopies(entry, [path], path, strToU8(before),
-      strToU8('export const Label = () => ' + body), () => before, undefined, { title })
-    comparisons[0].selected = selected
-    return resolvedCopyEdits(comparisons)
-  }
-  expect(plan('<h1>秋季展览</h1>')[0].rebindings).toEqual([{ key: 'title', from: '夏季展览', to: '秋季展览' }])
-  expect(plan('<h1>秋季展览</h1>', false)).toEqual([])
-  expect(plan('<div><h1>秋季展览</h1></div><h1>夏季展览</h1>')[0].unplaced)
-    .toEqual([{ key: 'title', from: '夏季展览' }])
-  expect(title.overrides).toEqual({ geometry: { translateX: 15 } })
 })

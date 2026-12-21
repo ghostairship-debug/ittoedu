@@ -1,133 +1,86 @@
-// @vitest-environment node
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
 import { expect, it } from 'vitest'
-import { createTableData, parseTableData, tableCellContent, tableContentInputSchema, toNativeTableData } from '../../src/components/table/data'
-import { createTableContentData, replaceTableContentData } from '../../src/components/table/content'
-import { editTableCellText } from '../../src/components/table/edit'
-import { plainDocumentText } from '../../src/shared/document/content'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { prepareCourseElementEdits } from '../../src/core/course/courseElementInsertion'
-import { componentDataEdits, componentTableDataEdits } from '../../src/core/course/componentDataEdits'
-import { applyComponentOperation, captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { createCourseProjectV10Archive, openCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
+import { changeFlowTableStructure } from '../../src/core/tools/flowTableContentOperations'
+import { documentBlockSchema, plainDocumentText, type DocumentTable, type FlowTextContent } from '../../src/shared/document/content'
+import { alignFlowBlocks, blockHtml } from '../../src/shared/document/html'
+import { replaceDocumentText } from '../../src/shared/document/textInteraction'
+import { htmlTable, readTable, tableSource } from '../helpers/markdownTable'
 
-const values = (data: ReturnType<typeof parseTableData>) => data.rows.map(row => row.cells.map(cell => plainDocumentText(tableCellContent(cell))))
-const ids = (data: ReturnType<typeof parseTableData>) => ({ columns: data.columns.map(column => column.id),
-  rows: data.rows.map(row => row.id), cells: data.rows.map(row => row.cells.map(cell => cell.id)) })
+const context = { assets: {}, packageName: (id: string) => id }
+const values = (data: DocumentTable) => data.rows.map(row => data.columns.map(column => plainDocumentText(row.cells[column.id])))
+const text = (value: string): FlowTextContent => ({ inlines: [{ type: 'text', text: value }] })
+const header = '<tr><th>题目</th><th>数量</th></tr>'
+const first = '<tr><td>甲</td><td>3</td></tr>'
+const second = '<tr><td>乙</td><td>4</td></tr>'
 
-it('creates rectangular plain content through the professional insertion planner with software identities', () => {
-  const project = createBlankCourseProjectV10('普通表格'), surfaceId = componentSurfaces(project)[0]!.id
-  const before = structuredClone(project)
-  const input = { rows: [['项目', '数量'], ['甲 😀', '20'], ['乙', '35'], ['丙', '18']], headerRowCount: 1 }
-  const prepared = prepareCourseElementEdits(project, surfaceId, null, 'table', { table: input, x: 25, y: 35, width: 520, height: 260 })
-  const inserted = applyComponentOperation(project, captureComponentOperation(project, prepared.edits))
-  const instance = inserted.instances[prepared.instanceIds[0]!]!, data = parseTableData(instance.data)
-  expect(values(data)).toEqual(input.rows)
-  expect(data.headerRowCount).toBe(1)
-  expect(new Set([...ids(data).columns, ...ids(data).rows, ...ids(data).cells.flat()]).size).toBe(14)
-  expect(instance.frame).toEqual({ width: 520, height: 260, transform: [1, 0, 0, 1, 25, 35] })
-  expect(project).toEqual(before)
+function rebind(source: DocumentTable, html: string) {
+  const { blocks, unresolved } = alignFlowBlocks([htmlTable(html)], [source], context)
+  expect(unresolved).toEqual([])
+  const result = blocks[0]
+  if (result.type !== 'table') throw new Error('Expected table')
+  return result
+}
+
+it('creates a rectangular table with independent header and stable row and column IDs', () => {
+  const table = htmlTable(header + first + second)
+  expect(values(table)).toEqual([['甲', '3'], ['乙', '4']])
+  expect(table.columns.map(column => plainDocumentText(column.header))).toEqual(['题目', '数量'])
+  expect(new Set([...table.columns, ...table.rows].map(item => item.id)).size).toBe(4)
+  expect(readTable(tableSource(table))).toEqual(table)
 })
 
-it('rejects nonrectangular content and impossible headers at the same semantic adapter', () => {
-  for (const input of [{ rows: [] }, { rows: [[]] }, { rows: [['甲'], ['乙', '丙']] }, { rows: [['甲']], headerRowCount: 2 }])
-    expect(tableContentInputSchema.safeParse(input).success).toBe(false)
-  expect(() => createTableContentData({ rows: [['甲'], ['乙', '丙']] })).toThrow('表格每行')
+it('rejects missing cells and duplicate column identities in canonical data', () => {
+  const table = htmlTable(header + first)
+  const broken = structuredClone(table)
+  delete broken.rows[0].cells[broken.columns[1].id]
+  expect(documentBlockSchema.safeParse(broken).success).toBe(false)
+  expect(documentBlockSchema.safeParse({ ...table, columns: [table.columns[0], table.columns[0]] }).success).toBe(false)
 })
 
-it('retains positional identities, existing dimensions, appearance and unchanged rich content while growing', () => {
-  let sequence = 0
-  const source = createTableData({ rows: 2, columns: 2, idFactory: () => String(++sequence) })
-  source.columns[0]!.width = 280; source.rows[0]!.height = 65; source.style.fillColor = '#dbeafe'
-  source.caption = { inlines: [{ type: 'text', text: '保留题注', style: { italic: true } }] }
-  const first = source.rows[0]!.cells[0]!
-  source.rows[0]!.cells[0] = { id: first.id, columnId: first.columnId, style: { fillColor: '#fde68a' },
-    content: { inlines: [{ type: 'text', text: '强调', style: { bold: true } }, { type: 'text', text: '内容' }] } }
-  const snapshot = structuredClone(source), beforeIds = ids(source)
-  const result = replaceTableContentData(source, { rows: [['强调内容', '二', '新增列'], ['三', '四', '五'], ['新增行', '六', '七']] }, () => String(++sequence))
-  expect(result.columns.slice(0, 2)).toEqual(source.columns)
-  expect(ids(result).rows.slice(0, 2)).toEqual(beforeIds.rows)
-  expect(ids(result).cells.slice(0, 2).map(row => row.slice(0, 2))).toEqual(beforeIds.cells)
-  expect(result.rows[0]!.height).toBe(65)
-  expect(result.rows[0]!.cells[0]).toEqual(source.rows[0]!.cells[0])
-  expect(result.style).toEqual(source.style); expect(result.caption).toEqual(source.caption)
-  expect(source).toEqual(snapshot)
+it('keeps existing row and column identities, rich cells and captions when growing the body', () => {
+  const table = htmlTable('<caption>样本</caption>' + header + first.replace('甲', '<strong>甲</strong>') + second)
+  const before = structuredClone(table)
+  const added = changeFlowTableStructure(table, { kind: 'insert-row', afterId: table.rows[1].id })
+  const changed = changeFlowTableStructure(added, { kind: 'insert-column', afterId: table.columns[1].id })
+  expect(changed.columns.slice(0,2)).toEqual(table.columns)
+  expect(changed.rows.slice(0,2).map(item => item.id)).toEqual(table.rows.map(item => item.id))
+  expect(changed.rows[0].cells[table.columns[0].id]).toEqual(table.rows[0].cells[table.columns[0].id])
+  expect(changed.caption).toEqual(table.caption)
+  expect(values(changed)).toEqual([['甲','3',''], ['乙','4',''], ['','','']])
+  expect(table).toEqual(before)
 })
 
-it('keeps valid merges and exposes newly supplied covered content without discarding it', () => {
-  const source = createTableContentData({ rows: [['合并甲', '', '末列'], ['合并乙', '', '尾列'], ['末行', '', '末格']] })
-  const first = { rowIds: [source.rows[0]!.id], columnIds: source.columns.slice(0, 2).map(column => column.id) }
-  const second = { rowIds: [source.rows[1]!.id], columnIds: source.columns.slice(0, 2).map(column => column.id) }
-  source.merges = [first, second]
-  const changed = replaceTableContentData(source, { rows: [['新甲', '', '末列'], ['新乙', '可见正文', '尾列']] })
-  expect(changed.merges).toEqual([first])
-  expect(values(changed)).toEqual([['新甲', '', '末列'], ['新乙', '可见正文', '尾列']])
-  const narrowed = replaceTableContentData(source, { rows: [['单列'], ['下一行']] })
-  expect(narrowed.merges).toEqual([])
-  expect(values(narrowed)).toEqual([['单列'], ['下一行']])
+it('keeps an unchanged merge but exposes new text when a previously covered cell becomes independent', () => {
+  const merged = '<tr><td colspan="2">甲</td></tr>'
+  const table = htmlTable(header + merged + merged.replace('甲', '乙'))
+  const changed = rebind(table, header + merged + '<tr><td>新乙</td><td>可见正文</td></tr>')
+  expect(changed.merges).toEqual([table.merges![0]])
+  expect(values(changed)).toEqual([['甲', ''], ['新乙', '可见正文']])
+  expect(blockHtml(changed, context)).toContain('可见正文')
 })
 
-it('removes only a merge crossing an explicitly changed header boundary', () => {
-  const source = createTableContentData({ rows: [['跨行', '甲'], ['', '乙'], ['尾行', '丙']] })
-  source.merges = [{ rowIds: source.rows.slice(0, 2).map(row => row.id), columnIds: [source.columns[0]!.id] }]
-  const changed = replaceTableContentData(source, { rows: values(source), headerRowCount: 1 })
-  expect(changed.merges).toEqual([])
-  expect(changed.headerRowCount).toBe(1)
-  expect(values(changed)).toEqual(values(source))
+it('preserves a spanning heading in the physical grid without shifting later body cells', () => {
+  const table = htmlTable('<thead><tr><th colspan="2">两列</th></tr></thead>' + first)
+  expect(table.headerEnabled).toBe(false)
+  expect(values(table)).toEqual([['两列', ''], ['甲', '3']])
+  expect(table.merges).toEqual([{ rowIds: [table.rows[0].id], columnIds: table.columns.map(c => c.id) }])
 })
 
-it('treats an existing synthetic Flow header as the first visible input row', () => {
-  const source = createTableContentData({ rows: [['原正文', '2']] })
-  source.columns[0]!.header = { inlines: [{ type: 'text', text: '原表头', style: { bold: true } }] }
-  source.columns[1]!.header = { inlines: [{ type: 'text', text: '数量' }] }
-  const data = replaceTableContentData(source, { rows: [['新表头', '数量'], ['新正文', '3']], headerRowCount: 1 })
-  expect(toNativeTableData(data).rows.map(row => row.cells.map(cell => cell.text))).toEqual([['新表头', '数量'], ['新正文', '3']])
-  expect(toNativeTableData(data).headerRowCount).toBe(1)
-  expect(data.rows[0]!.id).toBe(source.rows[0]!.id)
-  expect(data.columns[1]!.header).toEqual(source.columns[1]!.header)
-  const noHeader = replaceTableContentData(source, { rows: [['新首行', '值'], ['新正文', '4']], headerRowCount: 0 })
-  expect(toNativeTableData(noHeader).rows.map(row => row.cells.map(cell => cell.text))).toEqual([['新首行', '值'], ['新正文', '4']])
-  expect(toNativeTableData(noHeader).headerRowCount).toBe(0)
-  expect(noHeader.columns.every(column => !column.header)).toBe(true)
-  expect(noHeader.rows[1]!.id).toBe(source.rows[0]!.id)
+it('changes the header display independently of row content and reuses untouched column IDs', () => {
+  const table = htmlTable(header + first)
+  const changed = rebind(table, header.replace('题目', '新表头') + first)
+  expect(changed.columns[1]).toEqual(table.columns[1])
+  expect(changed.rows).toEqual(table.rows)
+  const withoutHeader = htmlTable(first + second)
+  expect(withoutHeader.headerEnabled).toBe(false)
+  expect(values(withoutHeader)).toEqual([['甲','3'],['乙','4']])
 })
 
-it('preserves formula and inline-component atoms when appending at their text boundaries', () => {
-  const formula = { inlines: [{ type: 'math' as const, formulaId: 'formula', latex: 'x+y', accessibleText: 'x+y' }] }
-  const appended = editTableCellText(formula, 'x+yz')
-  expect(appended.inlines[0]).toEqual(formula.inlines[0])
-  expect(plainDocumentText(appended)).toBe('x+yz')
-  const component = { inlines: [{ type: 'component' as const, instanceId: 'inline', accessibleText: 'abc' }, { type: 'text' as const, text: 'DEF' }] }
-  const inserted = editTableCellText(component, 'abcZDEF')
-  expect(inserted.inlines[0]).toEqual(component.inlines[0])
-  expect(plainDocumentText(inserted)).toBe('abcZDEF')
-  expect(plainDocumentText(editTableCellText(component, 'abXDEF'))).toBe('abXDEF')
-  const emptyAtom = editTableCellText({ inlines: [{ type: 'component', instanceId: 'empty-inline', accessibleText: '' }] }, 'z')
-  expect(plainDocumentText(emptyAtom)).toBe('z')
-  expect(emptyAtom.inlines.filter(inline => inline.type === 'component' && inline.instanceId === 'empty-inline')).toHaveLength(1)
-  const source = createTableData({ rows: 1, columns: 1 })
-  const first = source.rows[0]!.cells[0]!
-  source.rows[0]!.cells[0] = { id: first.id, columnId: first.columnId, content: formula }
-  expect(plainDocumentText(tableCellContent(replaceTableContentData(source, { rows: [['x+yz']] }).rows[0]!.cells[0]!))).toBe('x+yz')
-})
-
-it('uses one canonical data edit for whole-table content and preserves explicit-ID rich local editing', () => {
-  const project = createBlankCourseProjectV10('接力表格'), surfaceId = componentSurfaces(project)[0]!.id
-  const prepared = prepareCourseElementEdits(project, surfaceId, null, 'table', { table: { rows: [['表头', '列二'], ['正文', '2']], headerRowCount: 1 } })
-  const inserted = applyComponentOperation(project, captureComponentOperation(project, prepared.edits))
-  const instanceId = prepared.instanceIds[0]!, instance = inserted.instances[instanceId]!, before = parseTableData(instance.data)
-  const edits = componentDataEdits(inserted, { surfaceId, instanceId }, { kind: 'patch', data: { rows: [['标题', '列二'], ['正文', '22'], ['新增', '3']], style: { fontSize: 24 } } })
-  const changed = applyComponentOperation(inserted, captureComponentOperation(inserted, edits))
-  const data = parseTableData(changed.instances[instanceId]!.data)
-  expect(ids(data).columns).toEqual(ids(before).columns)
-  expect(ids(data).rows.slice(0, 2)).toEqual(ids(before).rows)
-  expect(data.style.fontSize).toBe(24); expect(data.style.fillColor).toBe(before.style.fillColor)
-  expect(data.headerRowCount).toBe(1); expect(changed.instances[instanceId]!.frame).toEqual(instance.frame)
-  const rich = { inlines: [{ type: 'text' as const, text: '加粗正文', style: { bold: true } }] }
-  const local = componentTableDataEdits(changed, { surfaceId, instanceId }, { kind: 'cell-content', cellId: data.rows[1]!.cells[0]!.id, content: rich })
-  const localized = applyComponentOperation(changed, captureComponentOperation(changed, local))
-  expect(parseTableData(localized.instances[instanceId]!.data).rows[1]!.cells[0]!.content).toEqual(rich)
-  expect(values(parseTableData(localized.instances[instanceId]!.data))[2]).toEqual(['新增', '3'])
-  const reopened = openCourseProjectV10Archive(createCourseProjectV10Archive({ project: localized, resources: { assets: {}, components: {} } }))
-  expect(reopened.project.instances[instanceId]).toEqual(localized.instances[instanceId])
+it('preserves formula and inline object identity when appending at an atom boundary', () => {
+  const formula: FlowTextContent = { inlines: [{ type: 'math', formulaId: 'f', latex: 'x+y', accessibleText: 'x+y' }] }
+  const component: FlowTextContent = { inlines: [{ type: 'component', instanceId: 'a', accessibleText: 'abc' }, { type: 'text', text: 'DEF' }] }
+  for (const [value, expected] of [[formula,'x+yZ'], [component,'abcZDEF']] as const) {
+    const appended = replaceDocumentText(value, 1, 1, text('Z'))
+    expect(appended.inlines[0]).toEqual(value.inlines[0])
+    expect(plainDocumentText(appended)).toBe(expected)
+  }
 })

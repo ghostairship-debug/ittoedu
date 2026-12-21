@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { BrowserWindow } from 'electron'
-import { chromium } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { exportHtmlDocument } from '../../src/main/workbench/htmlImport/exportHtmlDocument'
@@ -48,7 +48,7 @@ it('downloads only the requested current trial from an offline srcdoc and refuse
   })
   expect(result?.path).toBe(output)
 
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined })
+  const browser = await launchTestChromium()
   onTestFinished(() => browser.close())
   const page = await browser.newPage({ offline: true, acceptDownloads: true })
   page.setDefaultTimeout(5000)

@@ -17,7 +17,6 @@ import { walkDocument, type DocumentBlock, type DocumentContent } from '../../sh
 import { prepareDocumentClipboard, type DocumentClipboardResourcePort } from './documentClipboard'
 import { documentResourceReferences } from '../../shared/document/resources'
 import { resolveFlowParagraphPresentation } from '../../shared/flowBodyPresentation'
-import { resolveSectionPresentation } from '../../shared/componentPresentation'
 import { flowFormulaBlockElement, flowInlineFormulaHtml } from '../../shared/document/render'
 import { previewCaretTransaction } from './editPreviewWidgets'
 import { createDocumentInputRuleResult, matchDocumentInputRule, type DocumentFormulaDraftRequest } from './documentInputRules'
@@ -27,7 +26,7 @@ import { editorTextChangeBlockIds } from './documentTransactionChanges'
 import { DocumentInsertionTargetError } from '../../shared/document/blockInsertion'
 import { flowSelectionSlice, flowSelectionTransaction, isFlowCompositionPreparation, preserveFlowTextTransaction, withFlowSelection } from './documentFlowEditing'
 import { editorShortcut, type TextFormatShortcut } from '../../shared/editorShortcuts'
-import { observeFlowBilateralLayout, createFlowBilateralGap } from '../../shared/flowBilateralLayout'
+import { observeFlowBilateralLayout, createFlowBilateralGap } from '../../shared/html/paragraphImageLayout'
 
 /** Sent from a document object (picture, chart, component) that was right-clicked, after selecting it (M21). */
 export const DOCUMENT_OBJECT_CONTEXT_MENU_EVENT = 'document-object-context-menu'
@@ -384,7 +383,7 @@ export function createLayoutEditor(element: HTMLElement, initial: LayoutEditorOp
         heading: (node: import('prosemirror-model').Node) => textView(node, `h${node.attrs.data.level}`),
         section: (node: import('prosemirror-model').Node) => {
           const dom = flowBlockElement(node, 'details') as HTMLDetailsElement
-          dom.open = resolveSectionPresentation(node.attrs.data, 'author').open
+          dom.open = true // Keep collapsed-by-default sections editable in the author view.
           return { dom, contentDOM: dom }
         },
         slot: (node: import('prosemirror-model').Node, current: EditorView, getPos: () => number | undefined) => {
@@ -576,9 +575,8 @@ export function createLayoutEditor(element: HTMLElement, initial: LayoutEditorOp
         }
         const slice = Slice.fromJSON(schema, payload.slice)
         const formalInstances = formalDocumentSlice(slice)
-        const formalContext = payload.context?.kind === 'cw-course-v10-resources'
         const needsPreparation = payload.resources.assets.length || payload.resources.components.length || formalInstances
-        const requiresPreparation = payload.editorId !== editorId || formalInstances && !moved || formalContext && Boolean(needsPreparation)
+        const requiresPreparation = payload.editorId !== editorId || formalInstances && !moved
         if (needsPreparation && options.clipboardResourcePort && requiresPreparation) {
           const preparation = pastePrepared(payload, moved ? 'move' : 'copy')
           preparations.add(preparation)

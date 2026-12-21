@@ -1,11 +1,12 @@
 import { expect, test } from '@playwright/test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { openCourseProjectArchive } from '../../src/core/drivers/codecs/courseProjectArchive'
+import { readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { chooseG20M24Workspace, closeG20M24App, configureG20M24Roles, createG20M24Connection,
   launchG20M24App } from './helpers/g20M24Harness'
 import { m23Row, openM23Html } from './helpers/g20M23Harness'
-import { M18_HTML, M18_MATERIAL, M18_MODEL, M18_PLAN, M18_REPRESENTATION, M18_SCRIPT,
+import { M18_HTML, M18_MATERIAL, M18_MODEL, M18_PAGES, M18_PLAN, M18_REPRESENTATION, M18_SCRIPT,
   startG20M18Model } from './helpers/g20M18Model'
 
 const root = resolve(__dirname, '../..')
@@ -14,13 +15,13 @@ for (const mode of ['default', 'automatic'] as const) {
   test(`M18-T04 local fake model completes ${mode} course creation through real tools and save/reopen`, async ({}, info) => {
     test.skip(process.platform !== 'win32', 'M18-T04 requires the Windows Electron workbench.')
     test.setTimeout(480_000)
-    const base = join(root, 'output/g20/m18/creation-chain')
+    const base = join(process.env.AI_SCRATCH ?? root, 'output/g20/m18/creation-chain')
     mkdirSync(base, { recursive: true })
     const directory = mkdtempSync(join(base, `${mode}-`))
     const workspace = join(directory, 'workspace')
     mkdirSync(workspace)
     writeFileSync(join(workspace, 'material.md'), M18_MATERIAL, 'utf8')
-    const fixture = { directory, workspace, profile: join(directory, 'profile'), courseFile: join(workspace, 'assembled.h5lesson') }
+    const fixture = { directory, workspace, profile: join(directory, 'profile'), courseFile: join(workspace, 'assembled.glx') }
     const model = await startG20M18Model(mode)
     const evidence: Record<string, unknown> = { case: 'M18-T04', mode, workspace, status: 'running' }
     let app: Awaited<ReturnType<typeof launchG20M24App>>['app'] | undefined
@@ -32,36 +33,44 @@ for (const mode of ['default', 'automatic'] as const) {
       await configureG20M24Roles(page, connectionId, M18_MODEL, M18_MODEL, true)
       await chooseG20M24Workspace(app, page, workspace)
       const instruction = mode === 'automatic'
-        ? '请根据 material.md 根据材料自动创作两页互动课件，完成中间文件、按页导入、逐页视觉精修、保存，并列出假设。'
+        ? '请根据 material.md 自动创作两页互动课件，完成中间文件、按页组装、逐页视觉精修、保存，并列出假设。'
         : '请根据 material.md 创作两页互动课件；当前教学策划和框架 HTML 各给我审阅确认一次，然后完成后置表示规划、按页组装、视觉精修与保存。'
-      await page.getByLabel('给创作助手发消息', { exact: true }).fill(instruction)
+      await page.getByRole('textbox', { name: '给果铃AI发消息', exact: true }).fill(instruction)
       await page.getByRole('button', { name: '发送', exact: true }).click()
-      const conversation = await page.evaluate(async path => {
+      const latest = () => page!.evaluate(async path => {
         const scope = await window.desktopAPI.execution!.workspace(path)
-        return scope.conversations[0] ?? await window.desktopAPI.execution!.createConversation(scope.workspace.workspaceId)
+        return scope.conversations.flatMap(conversation => conversation.runIndex.builtinRunIds)
       }, workspace)
-      const runId = await expect.poll(async () => (await page!.evaluate(async input =>
-        (await window.desktopAPI.execution!.conversation(input.workspaceId, input.conversationId))?.runIndex.builtinRunIds.at(-1) ?? null,
-      { workspaceId: conversation.workspaceId, conversationId: conversation.conversationId })), { timeout: 60_000 }).not.toBeNull()
-        .then(() => page!.evaluate(async input => (await window.desktopAPI.execution!.conversation(input.workspaceId, input.conversationId))!
-          .runIndex.builtinRunIds.at(-1)!, { workspaceId: conversation.workspaceId, conversationId: conversation.conversationId }))
+      await expect.poll(latest, { timeout: 60_000 }).toHaveLength(1)
+      const runId = (await latest())[0]!
       evidence.runId = runId
 
       const card = page.getByRole('region', { name: 'AI 的提问', exact: true })
+      const waitFor = async (ready: () => boolean) => {
+        await expect.poll(() => model.error || ready(), { timeout: 90_000 }).not.toBe(false)
+        if (model.error) throw new Error(model.error)
+      }
+      const showQuestion = async (index: number, path: string) => {
+        await waitFor(() => model.calls.filter(call => call.name === 'ask_user').length >= index)
+        const expand = page!.getByRole('button', { name: '展开对话', exact: true })
+        if (await expand.isVisible()) await expand.click()
+        await expect(card).toContainText(path)
+      }
       if (mode === 'default') {
-        await expect(card).toBeVisible({ timeout: 90_000 })
-        await expect(card).toContainText('01-teaching-plan.md')
+        await showQuestion(1, '01-teaching-plan.md')
         expect(readFileSync(join(workspace, '01-teaching-plan.md'), 'utf8')).toBe(M18_PLAN)
         await card.getByRole('group', { name: '可选答案', exact: true })
           .getByRole('button', { name: '确认当前教学策划', exact: true }).click()
-        await expect(card).toContainText('02-course-frame.html', { timeout: 90_000 })
+        await showQuestion(2, '02-course-frame.html')
       } else {
-        await expect.poll(() => model.error ?? model.previewReady, { timeout: 90_000 }).toBe(true)
-        if (model.error) throw new Error(model.error)
+        await waitFor(() => model.previewReady)
         await expect(card).toHaveCount(0)
       }
 
+      expect(readFileSync(join(workspace, '01-teaching-plan.md'), 'utf8')).toBe(M18_PLAN)
       const htmlRegion = await openM23Html(page, '02-course-frame.html')
+      const collapse = page.getByRole('button', { name: '收起对话', exact: true })
+      if (await collapse.isVisible()) await collapse.click()
       const preview = htmlRegion.frameLocator('iframe[title="HTML 预览"]')
       const toolbar = htmlRegion.getByRole('toolbar', { name: 'HTML 分页', exact: true })
       await expect(toolbar).toContainText('1 / 2')
@@ -75,6 +84,7 @@ for (const mode of ['default', 'automatic'] as const) {
       expect(readFileSync(join(workspace, '02-course-frame.html'), 'utf8')).toBe(M18_HTML)
       expect(readFileSync(join(workspace, '02-presentation-script.md'), 'utf8')).toBe(M18_SCRIPT)
       if (mode === 'default') {
+        await showQuestion(2, '02-course-frame.html')
         await card.getByRole('group', { name: '可选答案', exact: true })
           .getByRole('button', { name: '确认当前框架 HTML', exact: true }).click()
       } else model.releasePreview()
@@ -89,55 +99,87 @@ for (const mode of ['default', 'automatic'] as const) {
           tool.result?.kind === 'read' ? (tool.result.data as { status?: string })?.status : undefined,
         code: tool.result?.kind === 'error' ? tool.result.code : undefined }))
       evidence.error = model.error
-      expect(run.status, JSON.stringify(evidence.tools)).toBe('completed')
       expect(model.error).toBeUndefined()
+      expect(run.status, JSON.stringify(evidence.tools)).toBe('completed')
       const names = run.tools.map(tool => tool.call.name)
       const ask = run.tools.filter(tool => tool.call.name === 'ask_user')
       expect(ask).toHaveLength(mode === 'default' ? 2 : 0)
-      expect(names[0]).toBe('skills.read')
-      const capability = run.tools.findIndex(tool => tool.call.name === 'skills.read'
-        && (tool.call.input as { path?: string }).path === 'references/representation-capabilities.md')
+      const skillAt = (path: string) => run.tools.findIndex(tool => tool.call.name === 'file.read'
+        && (tool.call.input as { source?: string }).source === 'skill'
+        && (tool.call.input as { path?: string }).path === path)
+      expect(skillAt('SKILL.md')).toBe(0)
+      const capability = skillAt('references/representation-capabilities.md')
       expect(capability).toBeGreaterThan(0)
-      expect(capability).toBeLessThan(names.indexOf('html.import'))
-      expect(names.indexOf('html.import')).toBeGreaterThan(names.indexOf('tools.load'))
-      expect(names.filter(name => name === 'view.observe')).toHaveLength(2)
-      expect(names.filter(name => name === 'native.insert')).toHaveLength(2)
-      expect(names.filter(name => name === 'file.save')).toHaveLength(5)
+      expect(capability).toBeLessThan(names.indexOf('project.edit'))
+      const created = run.tools.findIndex(tool => tool.call.name === 'file.write' && (tool.call.input as { kind?: string }).kind === 'glx-v2')
+      expect(created).toBeGreaterThan(capability)
+      expect(names.indexOf('project.edit')).toBeGreaterThan(created)
+      expect(names.filter(name => name === 'view.observe' || name === 'project.edit')).toEqual([
+        'project.edit', 'view.observe', 'project.edit', 'view.observe', 'project.edit',
+      ])
+      expect(names.filter(name => name === 'file.save')).toHaveLength(1)
       expect(names).not.toContain('build.write')
       expect(names).not.toContain('image.generate')
-      expect(run.tools.filter(tool => tool.call.name === 'html.import' || tool.call.name === 'native.insert')
-        .every(tool => tool.result?.kind === 'document-operation' && tool.result.result.status === 'applied')).toBe(true)
-      expect(run.tools.filter(tool => tool.call.name === 'file.save')
-        .every(tool => tool.result?.kind === 'read' && (tool.result.data as { status?: string }).status === 'saved')).toBe(true)
+      for (const tool of run.tools.filter(tool => tool.call.name === 'project.edit'))
+        expect(tool.result).toMatchObject({ kind: 'read', data: { status: 'applied' } })
+      expect(run.tools.find(tool => tool.call.name === 'file.save')?.result).toMatchObject({ kind: 'read', data: { status: 'saved' } })
       if (mode === 'default') {
         expect(ask.every(tool => tool.result?.kind === 'read' && (tool.result.data as { status?: string }).status === 'answered')).toBe(true)
-        expect(names.indexOf('ask_user')).toBeLessThan(names.indexOf('html.import'))
+        expect(names.lastIndexOf('ask_user')).toBeLessThan(capability)
       }
       expect(readFileSync(join(workspace, '03-representation-plan.md'), 'utf8')).toBe(M18_REPRESENTATION)
       expect(existsSync(fixture.courseFile)).toBe(true)
-      const persisted = openCourseProjectArchive(new Uint8Array(readFileSync(fixture.courseFile)))
-      const slide = persisted.project.surfaces.find(surface => surface.type === 'slide')
-      if (!slide || slide.type !== 'slide') throw new Error('Saved course lacks a Slide surface')
-      expect(slide.scenes).toHaveLength(2)
-      for (const scene of slide.scenes) {
-        expect(scene.layerItems.some(item => item.kind === 'runtime')).toBe(true)
-        expect(scene.layerItems.some(item => item.kind === 'native')).toBe(true)
+      const persisted = modelToProjectData(await readGlxModel(fixture.courseFile))
+      expect(persisted.deck.pages.map(item => item.id)).toEqual(M18_PAGES.map(item => item.id))
+      for (const { id, path, title, note } of M18_PAGES) {
+        expect(persisted.deck.pages.find(item => item.id === id)).toMatchObject({ path, title })
+        const noteBlock = persisted.canvas.blocks.find(item => item.pageId === id)!
+        expect(persisted.files[noteBlock.path]).toContain(note)
+        expect(persisted.files[path]).toContain(title)
       }
-      await m23Row(page, 'assembled.h5lesson').dblclick()
-      const tab = page.locator('.workspace-document-tabs').getByRole('tab', { name: /^assembled\.h5lesson/ })
+      await m23Row(page, 'assembled.glx').dblclick()
+      const tab = page.locator('.workspace-document-tabs').getByRole('tab', { name: /^assembled\.glx/ })
       await expect(tab).toHaveAttribute('aria-selected', 'true')
-      await page.getByRole('button', { name: '关闭 assembled.h5lesson', exact: true }).click()
-      await m23Row(page, 'assembled.h5lesson').dblclick()
+      await page.getByRole('button', { name: '关闭 assembled.glx', exact: true }).click()
+      await expect(tab).toHaveCount(0)
+      await m23Row(page, 'assembled.glx').dblclick()
       await expect(tab).toHaveAttribute('aria-selected', 'true')
       const reopened = await page.evaluate(async filename => (await window.desktopAPI.documents!.list())
-        .find(item => item.binding.kind === 'file' && item.binding.path.endsWith(filename)), 'assembled.h5lesson')
-      expect(reopened?.model.kind).toBe('course-v9')
-      expect(reopened?.dirty).toBe(false)
+        .find(item => item.binding.kind === 'file' && item.binding.path.endsWith(filename)), 'assembled.glx')
+      if (!reopened) throw new Error('Reopened GLX was not registered')
+      expect(reopened.model.kind).toBe('text')
+      expect(reopened.dirty).toBe(false)
+      expect(modelToProjectData(reopened.model)).toEqual(persisted)
+      const glx = page.locator('.glx-workspace:visible')
+      await glx.getByRole('button', { name: '预览', exact: true }).click()
+      await expect(glx.frameLocator('iframe[title="index.html"]').locator('#predict')).toBeVisible()
+      await glx.getByRole('button', { name: '下一页', exact: true }).click()
+      const second = glx.frameLocator('iframe[title="explain.html"]')
+      const reveal = second.getByRole('button', { name: '揭示结论', exact: true })
+      await expect(reveal).toBeVisible()
+      await expect(second.locator('#conclusion')).toHaveCount(1)
+      await expect(second.locator('#conclusion')).toBeHidden()
+      // Flush the hidden window's cross-process frame and hit-test its zoomed canvas in screen coordinates.
+      const screenshot = await app.evaluate(async ({ BrowserWindow }) => {
+        const image = await BrowserWindow.getAllWindows()[0]!.webContents.capturePage(undefined, { stayHidden: false, stayAwake: true })
+        return image.toPNG().toString('base64')
+      })
+      await info.attach(`M18 ${mode} reopened GLX`, { body: Buffer.from(screenshot, 'base64'), contentType: 'image/png' })
+      const position = await reveal.evaluate(element => {
+        const box = element.getBoundingClientRect()
+        return { x: (box.left + box.width / 2) / innerWidth, y: (box.top + box.height / 2) / innerHeight }
+      })
+      const frame = await glx.locator('iframe[title="explain.html"]').boundingBox()
+      if (!frame) throw new Error('Reopened GLX preview frame is not visible')
+      await page.mouse.click(frame.x + position.x * frame.width, frame.y + position.y * frame.height)
+      await expect(second.locator('#conclusion')).toBeVisible()
       expect(capture.pageErrors).toEqual([])
-      evidence.reopened = { revision: reopened?.revision, dirty: reopened?.dirty, pages: slide.scenes.length }
+      evidence.reopened = { revision: reopened.revision, dirty: reopened.dirty, pages: persisted.deck.pages.length, revealed: true }
       evidence.status = 'passed'
     } catch (error) {
       evidence.status = 'failed'
+      evidence.pageText = await page?.locator('body').innerText().catch(() => '')
+      evidence.errors = capture?.pageErrors
       evidence.failure = error instanceof Error ? error.stack ?? error.message : String(error)
       throw error
     } finally {

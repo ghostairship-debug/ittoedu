@@ -1,77 +1,87 @@
-import { interactionBehavior, interactionRules } from '../../shared/componentInteractionData'
-import { componentSurface, type CourseProjectV10 } from '../../shared/contracts/component-platform/project'
+import { parse, type DefaultTreeAdapterTypes } from 'parse5'
+import { escapeHtmlAttribute } from '../../shared/html/htmlSourceEscaping'
+import type { DocumentModel } from '../../shared/workbench/document'
 import type { CreationEntryCheck, CreationSceneLink } from '../../shared/workbench/creationWorkflow'
-import { instanceWithinScope } from './ToolTargets'
-import type { BatchMutationCall } from './ToolCatalog'
+import { modelToProjectData } from '../v2/glxDocumentModel'
+import type { ProjectData } from '../v2/guolingProject'
 
-type LinkRule = Extract<Extract<BatchMutationCall, { name: 'interaction.update' }>['input']['change'], { rule: unknown }>['rule']
-export type CreationLinkOperation = { surfaceId: string; stateId?: string; rule: LinkRule }
+export type CreationLinkOperation = { pageId: string; path: string; at: number; attributes: string }
 
-type Scene = NonNullable<ReturnType<typeof componentSurface>>
-function namedSceneState(page: Scene, name: string) {
-  const matches = (page.presentation?.states ?? []).filter(state => state.id === name || state.title === name)
-  if (matches.length !== 1) throw new Error(`“${page.title}”的命名状态“${name}”缺失或重名`)
+function namedSceneState(project: ProjectData, pageId: string, name: string) {
+  const matches = project.canvas.states.filter(state => state.pageId === pageId && (state.id === name || state.name === name))
+  if (matches.length !== 1) throw new Error(`“${pageId}”的命名状态“${name}”缺失或重名`)
   return matches[0]!.id
 }
 
-export function planCreationEntryCheck(project: CourseProjectV10, input: CreationEntryCheck,
+export function planCreationEntryCheck(model: DocumentModel, input: CreationEntryCheck,
   pageId: (path: string) => string | undefined) {
+  const project = modelToProjectData(model)
   return input.steps.map(step => {
     if (!('path' in step.expect)) return { ...step, expect: step.expect }
-    const id = pageId(step.expect.path), destination = id && componentSurface(project, id)
-    if (!destination) throw new Error(`播放预期“${step.expect.path}”缺少正式场景身份`)
-    const stateId = step.expect.state === undefined ? undefined : namedSceneState(destination, step.expect.state)
-    return { ...step, expect: { locationId: destination.id, ...(stateId === undefined ? {} : { stateId }) } }
+    const id = pageId(step.expect.path)
+    if (!id || !project.deck.pages.some(p => p.id === id)) throw new Error(`播放预期“${step.expect.path}”缺少正式场景身份`)
+    const stateId = step.expect.state === undefined ? undefined : namedSceneState(project, id, step.expect.state)
+    return { ...step, expect: { locationId: id, ...(stateId === undefined ? {} : { stateId }) } }
   })
 }
 
-/** Resolve exact author names published to the participating producers. */
-export function planCreationSceneLinks(project: CourseProjectV10, links: readonly CreationSceneLink[],
-  pageId: (path: string) => string | undefined): CreationLinkOperation[] {
-  const fail = (message: string): never => { throw Object.assign(new Error(message), { code: 'creation-link-unresolved' }) }
-  const surface = (path: string) => {
-    const id = pageId(path), page = id && componentSurface(project, id)
-    return page || fail(`接线页面“${path}”缺少本次正式交付身份`)
+function namedControl(source: string, name: string) {
+  const matches: DefaultTreeAdapterTypes.Element[] = []
+  const text = (node: DefaultTreeAdapterTypes.Node): string => {
+    if ('value' in node) return node.value
+    if (!('childNodes' in node)) return ''
+    if (!('tagName' in node)) return node.childNodes.map(text).join('')
+    const attr = (key: string) => node.attrs.find(a => a.name === key)?.value
+    if (['template', 'style', 'script', 'noscript'].includes(node.tagName)
+      || attr('hidden') !== undefined || attr('disabled') !== undefined) return ''
+    const visible = node.childNodes.map(text).join('')
+    const label = attr('aria-label') ?? (node.tagName === 'input' ? attr('value') : undefined) ?? visible
+    if ((['button', 'a', 'summary'].includes(node.tagName) || attr('role') === 'button'
+      || node.tagName === 'input' && ['button','submit'].includes(attr('type') ?? ''))
+      && label.trim() === name) matches.push(node)
+    return visible
   }
-  const controls = new Map<string, Array<readonly string[]>>()
+  text(parse(source, { sourceCodeLocationInfo: true }))
+  const control = matches[0], start = control?.sourceCodeLocation?.startTag
+  if (matches.length !== 1 || !start) throw new Error(`页面需要一个名称或文字为“${name}”的明确控件`)
+  if (control.attrs.some(a => ['data-jump', 'data-jump-when', 'data-state', 'data-camera', 'onclick'].includes(a.name)
+    || a.name === 'href' && a.value && a.value !== '#'))
+    throw new Error(`“${name}”已有点击动作，未覆盖原跳转`)
+  return start.startOffset + 1 + control.tagName.length
+}
+
+/** Insert only navigation attributes into the original start tags. The graph
+ * stores offsets against a checked revision. It never stores an alternate HTML document. */
+export function planCreationSceneLinks(model: DocumentModel, links: readonly CreationSceneLink[],
+  pageId: (path: string) => string | undefined): CreationLinkOperation[] {
+  const project = modelToProjectData(model)
   const operations: CreationLinkOperation[] = []
   for (const link of links) {
-    const source = surface(link.from.path), destination = surface(link.to.path)
-    const candidates = Object.values(project.instances).filter(instance => instance.name === link.from.control
-      && instance.id !== source.id && instanceWithinScope(project, instance.id, source.id))
-    if (candidates.length !== 1) fail(`“${source.title}”的接线对象“${link.from.control}”缺失或重名`)
-    const nodeId = candidates[0]!.id
-    const states = [...new Set((link.from.states ?? []).map(name => namedSceneState(source, name)))]
-    const overlaps = (other: readonly string[]) => !states.length || !other.length || states.some(state => other.includes(state))
-    const seen = controls.get(nodeId) ?? []
-    const duplicate = () => fail(`“${source.title}”的“${link.from.control}”在同一状态已有跳转，请保留一个规则归属`)
-    if (seen.some(overlaps)) duplicate()
-    seen.push(states)
-    controls.set(nodeId, seen)
-    const targetStateId = link.to.state === undefined ? undefined : namedSceneState(destination, link.to.state)
-    const rule: LinkRule = {
-      name: link.from.control, enabled: true, trigger: { type: 'node.click', nodeId },
-      conditions: states.length ? [{ type: 'presentation.in', stateIds: states }] : [],
-      actions: [{ start: 'after-previous', delayMs: 0, action: { type: 'scene.go', sceneId: destination.id,
-        ...(targetStateId === undefined ? {} : { targetStateId }) } }],
-    }
-    const behavior = interactionBehavior(project, { kind: 'surface', surfaceId: source.id })
-    const overridden = behavior ? (source.presentation?.states ?? []).filter(state =>
-      state.overrides[behavior.id]?.data !== undefined && (!states.length || states.includes(state.id))) : []
-    const add = (current: ReturnType<typeof interactionRules>, effectiveStates: readonly string[], stateId?: string) => {
-      const conflicting = current.some(existing => {
-        if (!existing.enabled || existing.trigger.type !== 'node.click' || existing.trigger.nodeId !== nodeId
-          || !existing.actions.some(step => ['scene.go', 'location.go', 'scene.next', 'scene.previous'].includes(step.action.type))) return false
-        const only = existing.conditions.filter(condition => condition.type === 'presentation.in')
-        return !only.length || effectiveStates.some(state => only.every(condition => condition.stateIds.includes(state)))
-      })
-      if (conflicting) duplicate()
-      operations.push({ surfaceId: source.id, ...(stateId ? { stateId } : {}), rule })
-    }
-    const inherited = (states.length ? states : (source.presentation?.states ?? []).map(state => state.id))
-      .filter(id => !overridden.some(state => state.id === id))
-    if (!states.length || inherited.length) add(interactionRules(behavior), inherited)
-    for (const state of overridden) add(interactionRules({ ...behavior!, data: state.overrides[behavior!.id]!.data! }), [state.id], state.id)
+    const from = project.deck.pages.find(page => page.id === pageId(link.from.path))
+    const to = project.deck.pages.find(page => page.id === pageId(link.to.path))
+    if (!from || !to) throw new Error('跨组跳转必须属于已核对的正式页面')
+    const source = project.files[from.path]
+    if (typeof source !== 'string') throw new Error('跨组出口页面不能作为文本读取')
+    const at = namedControl(source, link.from.control)
+    if (operations.some(op => op.path === from.path && op.at === at))
+      throw new Error(`同一控件“${link.from.control}”需要多个出口，请在源页实现完整分支`)
+    const attribute = (name: string, value: string) => ' ' + name + '="' + escapeHtmlAttribute(value, '"') + '"'
+    let attributes = attribute('data-jump', to.id)
+    if (link.to.state) attributes += attribute('data-state', namedSceneState(project, to.id, link.to.state))
+    if (link.from.states) attributes += attribute('data-jump-when', JSON.stringify(link.from.states.map(s => namedSceneState(project, from.id, s))))
+    operations.push({ pageId: from.id, path: from.path, at, attributes })
   }
   return operations
+}
+
+export function applyCreationLinks(model: DocumentModel, operations: readonly CreationLinkOperation[]) {
+  const project = modelToProjectData(model)
+  const files: Record<string, string> = Object.create(null)
+  for (const op of [...operations].sort((a,b) => b.at - a.at)) {
+    const source = files[op.path] ?? project.files[op.path]
+    if (!project.deck.pages.some(page => page.id === op.pageId && page.path === op.path) || typeof source !== 'string')
+      throw new Error('待接线页面与正式工程不一致')
+    files[op.path] = source.slice(0, op.at) + op.attributes + source.slice(op.at)
+  }
+  return files
 }

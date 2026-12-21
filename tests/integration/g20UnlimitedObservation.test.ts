@@ -1,30 +1,27 @@
 // @vitest-environment node
-import { setRootContainers } from '../helpers/glxWorkFixture'
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
+import { glxObservationFixture } from '../helpers/glxObservationFixture'
 import { afterEach, expect, it, vi } from 'vitest'
-import { readFileSync } from 'node:fs'
+import sharp from 'sharp'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import { ViewObservationDesktopService } from '../../src/main/workbench/observation/ViewObservationDesktopService'
 import { TaskHtmlPreview } from '../../src/main/workbench/observation/TaskHtmlPreview'
 import { HtmlPreviewUnavailableError } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
-import { DynamicContentFallbackCaptureService } from '../../src/main/workbench/observation/DynamicContentFallbackCaptureService'
-import { CourseV9Driver } from '../../src/core/drivers/CourseV9Driver'
-import { discoverDynamicContentTargets } from '../../src/core/tools/DynamicContentEditPlanner'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { ViewObservationService } from '../../src/main/workbench/observation/ViewObservationService'
+import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
 
-const state = vi.hoisted(() => ({ windows: [] as any[], load: async () => undefined as void,
-  execute: async (_source: string) => ({ locationId: 'page', structure: ['ready'], diagnostics: [] }) as unknown }))
+const state = vi.hoisted(() => ({ windows: [] as any[], png: Buffer.from('png'), load: async () => undefined as void,
+  execute: async (_source: string) => ({ locationId: 'page', stateId: null, structure: ['ready'], diagnostics: [] }) as unknown }))
 vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events')
   class Window extends EventEmitter {
     destroyed = false
-    webContents = Object.assign(new EventEmitter(), { id: 1, setWindowOpenHandler() {},
+    webContents = Object.assign(new EventEmitter(), { id: 1, setWindowOpenHandler() {}, beginFrameSubscription() {}, endFrameSubscription() {}, isDestroyed: () => this.destroyed,
       executeJavaScript: (source: string) => state.execute(source),
-      mainFrame: { detached: false, processId: 1, frameToken: 'frame',
+      mainFrame: { detached: false, processId: 1, frameToken: 'frame', frames: [],
         executeJavaScript: (source: string) => state.execute(source),
         framesInSubtree: [{ detached: false, executeJavaScript: async () => undefined }] },
       capturePage: async () => ({ getSize: () => ({ width: 1280, height: 720 }), isEmpty: () => false,
-        toPNG: () => Buffer.from('png') }),
+        toPNG: () => state.png }),
     })
     constructor() { super(); state.windows.push(this) }
     loadURL() { return state.load() }
@@ -37,8 +34,6 @@ vi.mock('electron', async () => {
 vi.mock('../../src/main/protocols', () => ({ installEditorProtocol() {}, HTML_PREVIEW_SCHEME: 'courseware-html-preview' }))
 vi.mock('../../src/main/security', () => ({ configureRestrictedSession() {}, hardenWebContents() {},
   isAllowedHtmlPreviewFrameUrl: () => true, isAllowedHtmlPreviewChildFrameUrl: () => true }))
-vi.mock('sharp', () => ({ default: () => ({ metadata: async () => ({ format: 'png', width: 100, height: 100 }),
-  raw: () => ({ toBuffer: async () => Buffer.from('pixels') }) }) }))
 vi.mock('../../src/main/workbench/htmlPreview/HtmlPreviewService', () => {
   class Unavailable extends Error { constructor(readonly reason: string) { super('missing') } }
   class Preview {
@@ -53,7 +48,7 @@ vi.mock('../../src/main/workbench/htmlPreview/HtmlPreviewService', () => {
 afterEach(() => {
   for (const window of state.windows.splice(0)) window.destroy()
   state.load = async () => undefined
-  state.execute = async () => ({ locationId: 'page', structure: ['ready'], diagnostics: [] })
+  state.execute = async () => ({ locationId: 'page', stateId: null, structure: ['ready'], diagnostics: [] })
   vi.useRealTimers()
 })
 function deferred<T>() {
@@ -62,19 +57,23 @@ function deferred<T>() {
   return { promise, resolve }
 }
 const identity = { documentId: 'document', epoch: 'epoch', revision: 0, locationId: 'page', viewGeneration: 'view-1' }
-const project = createBlankCourseProjectV10('Observation lifecycle')
-setRootContainers(project, [{ ...componentSurfaces(project)[0]!, id: identity.locationId }])
-const snapshot = { model: { kind: 'course-v10', project, resources: { assets: {}, components: {} } } } as any
-function fallbackInput() {
-  const candidate = new CourseV9Driver().load(new Uint8Array(readFileSync('tests/fixtures/course-project-v9/surface-runtime.h5lesson')))
-  if (candidate.kind !== 'course-v9') throw new Error('Fixture is not a course')
-  const current = { documentId: 'document', epoch: 'epoch', revision: candidate.project.revision, model: candidate,
-    binding: { kind: 'untitled', suggestedName: 'fixture.h5lesson' }, dirty: false, saving: false, recoverable: true,
-    undoDepth: 0, redoDepth: 0 } as DocumentSnapshot
-  const target = discoverDynamicContentTargets(current, { target: { kind: 'course-object', locationId: 'location-scene-1',
-    itemId: 'slide-surface-runtime' } }).find(value => value.field.kind === 'runtime.value')
-  if (!target) throw new Error('Fixture target missing')
-  return { runId: 'run', documentId: 'document', target, candidate }
+const { snapshot } = glxObservationFixture('Observation lifecycle', ['page'])
+function candidateCapture() {
+  const clip = { x: 20, y: 40, width: 100, height: 100 }
+  const { snapshot: candidate } = glxObservationFixture('Candidate', ['page'], data => {
+    data.deck.pages[0]!.width = 640
+    data.deck.pages[0]!.height = 360
+    data.files['card.html'] = '<button>Observe</button>'
+    data.canvas.blocks.push({ pageId: 'page', id: 'card', path: 'card.html', shared: true,
+      frame: { x: clip.x, y: clip.y, w: clip.width, h: clip.height, z: 1 } })
+  })
+  const desktop = new ViewObservationDesktopService({ rendererEntryUrl: 'courseware-editor://app/index.html' })
+  const service = new ViewObservationService({ snapshot: async () => { throw new Error('No live document') },
+    images: new ObservationImageStore(), captureIsolated: desktop.captureIsolated })
+  state.execute = async source => source.includes('innerWidth') ? { width: 640, height: 360 }
+    : { locationId: 'page', stateId: null, structure: ['card.html'], diagnostics: [] }
+  const capture = () => service.observeFrozen({ runId: 'run', requestId: 'clip', locationId: 'page', snapshot: candidate, clip })
+  return { service, capture }
 }
 
 it('lets an isolated observation finish after healthy loading within the local operation fault wait', async () => {
@@ -149,45 +148,44 @@ it('keeps an awaiting task HTML preview alive within its load fault wait and clo
   expect(state.windows[0].destroyed).toBe(true)
 })
 
-it('allows an exact-layer fallback capture to complete after healthy loading within the local operation fault wait', async () => {
-  const input = fallbackInput(), load = deferred<void>()
+it('completes a slow frozen GLX block capture at the real display scale', async () => {
+  const { service, capture } = candidateCapture(), load = deferred<void>()
+  state.png = Buffer.from(await sharp({ create: { width: 1280, height: 720, channels: 3, background: '#2266cc' } }).png().toBuffer())
   state.load = () => load.promise
-  state.execute = async source => {
-    const encoded = JSON.parse(source.slice(source.indexOf('(') + 1, -1))
-    const request = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'))
-    return { ...request, dataUrl: 'data:image/png;base64,cG5n' }
-  }
-  const service = new DynamicContentFallbackCaptureService({ rendererEntryUrl: () => 'http://localhost:5173/index.html' })
   vi.useFakeTimers()
   let settled = false
-  const work = service.capture(input).then(result => { settled = true; return result })
+  const work = capture().then(result => { settled = true; return result })
   await vi.advanceTimersByTimeAsync(10_000)
   expect(settled).toBe(false)
   expect(state.windows[0].destroyed).toBe(false)
   load.resolve()
-  expect(await work).toMatchObject({ asset: { mimeType: 'image/png', width: 100, height: 100 }, bytes: Uint8Array.from(Buffer.from('png')) })
+  const result = await work
+  expect(result.coverage).toMatchObject({ width: 200, height: 200, scale: { x: 2, y: 2 },
+    clip: { x: 20, y: 40, width: 100, height: 100 } })
+  const { bytes } = await service.readResource({ runId: 'run', resourceId: result.image.resourceId })
+  expect(await sharp(bytes).metadata()).toMatchObject({ width: 200, height: 200 })
   expect(state.windows[0].destroyed).toBe(true)
+  await service.stopRun('run')
 })
 
-it('cancels an exact-layer fallback capture when its task explicitly stops', async () => {
+it('cancels a frozen block capture when its task explicitly stops', async () => {
   state.load = () => new Promise(() => undefined)
-  const service = new DynamicContentFallbackCaptureService({ rendererEntryUrl: () => 'http://localhost:5173/index.html' })
-  const work = service.capture(fallbackInput())
-  const rejected = expect(work).rejects.toThrow('动态图文截图已取消')
-  service.stopRun('run')
+  const { service, capture } = candidateCapture()
+  const rejected = expect(capture()).rejects.toThrow('观察已取消')
+  await service.stopRun('run')
   await rejected
   expect(state.windows[0].destroyed).toBe(true)
 })
 
-it('reports a genuinely unresponsive exact-layer fallback operation', async () => {
+it('reports an unresponsive frozen block capture', async () => {
   state.load = () => new Promise(() => undefined)
   vi.useFakeTimers()
-  const service = new DynamicContentFallbackCaptureService({ rendererEntryUrl: () => 'http://localhost:5173/index.html' })
-  const work = service.capture(fallbackInput())
-  const rejected = expect(work).rejects.toThrow('候选图层截图宿主无响应')
+  const { service, capture } = candidateCapture()
+  const rejected = expect(capture()).rejects.toThrow('观察宿主准备或截图无响应')
   await vi.advanceTimersByTimeAsync(20_000)
   await rejected
   expect(state.windows[0].destroyed).toBe(true)
+  await service.stopRun('run')
 })
 
 it('reports an unresponsive task HTML iframe from its actual load callback script', async () => {

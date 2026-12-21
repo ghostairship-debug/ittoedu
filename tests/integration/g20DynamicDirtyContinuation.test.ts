@@ -41,10 +41,10 @@ it('restores a dirty dynamically opened document before continuing after a proce
     if (requests === 3) return new Response('', { status: 401 }) // Definite failure ends this task; ordinary 504 now retries pure generation.
     const body = JSON.parse(String(init?.body)) as { messages: Array<{ role: string; content: string }> }
     const prior = [...body.messages].reverse().find(message => message.role === 'tool')
-    const target = requests === 2 ? (JSON.parse(String(prior?.content)) as { data: { markdown: { writableTarget: string } } }).data.markdown.writableTarget : undefined
+    const target = requests === 2 ? (JSON.parse(String(prior?.content)) as { data: { target: string } }).data.target : undefined
     const tool = requests === 1 || requests === 4
-      ? { name: 'file.open', input: { path: 'lesson.md' } }
-      : requests === 2 ? { name: 'text.replace', input: { target, content: '已提交但未保存' } } : null
+      ? { name: 'file.read', input: { path: 'lesson.md', detail: 'object' } }
+      : requests === 2 ? { name: 'file.patch', input: { target, oldText: '磁盘原稿', newText: '已提交但未保存' } } : null
     const chunk = { id: `response-${requests}`, model: 'fixture-model', choices: [{ index: 0,
       delta: tool ? { role: 'assistant', tool_calls: [{ index: 0, id: `call-${requests}`, type: 'function',
         function: { name: modelToolWireName(tool.name), arguments: JSON.stringify(tool.input) } }] }
@@ -67,7 +67,7 @@ it('restores a dirty dynamically opened document before continuing after a proce
     submissionId: randomUUID(), expectedRevision: conversation.revision, text: '打开工作区 lesson.md 并修改', documents: [], attachments: [], permission: 'workspace' as const }
   const sent = await first.service.operate(send) as ExecutionSendResult
   const partial = await first.service.engine.wait(sent.run!.runId)
-  expect(partial.status).toBe('partial')
+  expect(partial.status, JSON.stringify([partial.failure, partial.tools.map(tool => tool.result)])).toBe('partial')
   expect(partial.tools.map(tool => tool.result?.kind)).toEqual(['read', 'document-operation'])
   const documentId = (partial.tools[0]!.result as { data: { documentId: string } }).data.documentId
   expect((await first.documents.internalAPI.read(documentId)).model).toMatchObject({ source: '已提交但未保存' })

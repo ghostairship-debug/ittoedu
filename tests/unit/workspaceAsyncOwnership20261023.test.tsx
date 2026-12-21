@@ -16,8 +16,8 @@ function deferred<Value>() {
 
 const project = (directory: string): LessonProject => ({ schemaVersion: 1, normalizedPath: `${directory}/project`, workspaceRoot: directory, name: directory, createdAt: 1 })
 function controllerProps(lessonOperation: LessonWorkspaceControllerProps['lessonOperation']): LessonWorkspaceControllerProps {
-  return { lessonOperation, projectPath: null, onOpenProject: async () => true, onNewProject: async () => true,
-    tabs: { captureNavigationIdentity: () => '0', cancelNavigation: vi.fn(), showCurrentCourse: vi.fn(), drainAll: async () => true, setActiveTab: vi.fn() } as unknown as LessonWorkspaceControllerProps['tabs'] }
+  return { lessonOperation,
+    tabs: { tabs: [], captureNavigationIdentity: () => '0', cancelNavigation: vi.fn(), focusDocument: vi.fn(), drainAll: async () => true, setActiveTab: vi.fn() } as unknown as LessonWorkspaceControllerProps['tabs'] }
 }
 
 it.each(['list-lessons', 'list-projects'] as const)('keeps the newer workspace when the old %s returns late', async phase => {
@@ -81,36 +81,39 @@ it('does not start an old native project open after its input drain finishes in 
   const operation = async (request: LessonDesktopRequest): Promise<LessonDesktopResult> => request.operation === 'open-workspace'
     ? { directory: request.directory } : { recent: [], lessons: [], projects: [] }
   const props = { ...controllerProps(operation), onBeforeWorkspaceChange: vi.fn().mockImplementationOnce(() => drain.promise).mockResolvedValue(undefined),
-    onOpenProject: vi.fn(async () => true) }
+  }
+  const glx = vi.fn()
+  vi.stubGlobal('desktopAPI', { glx })
   const hook = renderHook(() => useLessonWorkspaceController(props))
   let opening!: Promise<void>
   act(() => { opening = hook.result.current.actions.openFile({ name: 'old.glx', path: 'C:/A/old.glx', kind: 'file' }) })
   await waitFor(() => expect(props.onBeforeWorkspaceChange).toHaveBeenCalledTimes(1))
   await act(async () => hook.result.current.actions.openWorkspace('C:/B'))
   await act(async () => { drain.resolve(); await opening })
-  expect(props.onOpenProject).not.toHaveBeenCalled()
+  expect(glx).not.toHaveBeenCalled()
   expect(hook.result.current.state.workspace).toBe('C:/B')
   expect(hook.result.current.state.standalone).toBe(false)
 })
 
-it.each(['cancel', 'workspace', 'unmount'] as const)('aborts only the current PPT import on %s', async exit => {
-  const opened = deferred<boolean>()
-  let signal: AbortSignal | undefined
-  const imported = vi.fn((_file, current?: AbortSignal) => { signal = current; return opened.promise })
+it.each(['cancel', 'workspace', 'unmount'] as const)('discards a late GLX import on %s without stealing focus', async exit => {
+  const opened = deferred<{ documentId: string }>()
+  const imported = vi.fn(() => opened.promise), close = vi.fn()
+  vi.stubGlobal('desktopAPI', { glx: imported, documents: { close } })
   const operation = async (request: LessonDesktopRequest): Promise<LessonDesktopResult> => request.operation === 'open-workspace'
     ? { directory: request.directory } : { recent: [], lessons: [], projects: [] }
-  const props = { ...controllerProps(operation), onNewProjectFromPptx: imported }
+  const props = controllerProps(operation)
   const hook = renderHook(() => useLessonWorkspaceController(props))
-  const file = { name: 'lesson.pptx', arrayBuffer: async () => new Uint8Array([1, 2]).buffer } as File
+  const source = { path: 'C:/A/lesson.pptx' }
   let pending!: Promise<void>
-  act(() => { pending = hook.result.current.actions.run(async () => { await hook.result.current.actions.newCourseFromPptx(file) }) })
-  await waitFor(() => expect(imported).toHaveBeenCalledTimes(1))
-  expect(signal?.aborted).toBe(false)
-  if (exit === 'cancel') act(() => hook.result.current.actions.cancelNewCourseFromPptx())
+  act(() => { pending = hook.result.current.actions.run(async () => { await hook.result.current.actions.importGlx(source) }) })
+  await waitFor(() => expect(imported).toHaveBeenCalledExactlyOnceWith({ type: 'import', source }))
+  expect(hook.result.current.state.importingCourse).toBe(true)
+  if (exit === 'cancel') act(() => hook.result.current.actions.cancelImportGlx())
   else if (exit === 'workspace') await act(async () => hook.result.current.actions.openWorkspace('C:/B'))
   else hook.unmount()
-  expect(signal?.aborted).toBe(true)
-  await act(async () => { opened.resolve(true); await pending })
+  await act(async () => { opened.resolve({ documentId: 'late-import' }); await pending })
+  expect(close).toHaveBeenCalledExactlyOnceWith('late-import', true)
+  expect(props.tabs.focusDocument).not.toHaveBeenCalled()
   if (exit !== 'unmount') {
     expect(hook.result.current.state.importingCourse).toBe(false)
     expect(hook.result.current.state.error).toBeNull()

@@ -1,31 +1,40 @@
 import { expect, test } from '@playwright/test'
-import { sendLive } from './helpers/glxLiveSend'
-import { screenshot } from './helpers/glxLiveCanvas'
-import { runStructureStory } from './helpers/glxStructureStory'
+import { readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { installHostToolTestTransport } from './helpers/g20HostTools'
+import { action, filesFixture, save, withFiles } from './helpers/glxDesktopFiles'
+import { projectEditRun } from './helpers/glxFileTools'
+import { canvasFrame, docState, editText, openLiveCanvas } from './helpers/glxLiveCanvas'
+import { originalOption, originalTitle, revisedOption, revisedTitle, story, visit } from './helpers/glxStructureStory'
 
-test.use({ trace: 'off', screenshot: 'off', video: 'off' })
-test.describe.configure({ retries: 0 })
-test('ordinary selection send edits an unsaved story title before a manual shared edit', async ({}, info) => {
-  const file = process.env.GLX_FILE, dir = process.env.GLX_RECEIPT
-  test.skip(!file || !dir || process.env.GLX_AI_EDIT !== 'yes')
-  if (!file || !dir) return
-  test.setTimeout(600_000)
-  await runStructureStory(info, file, dir, {
-    draft: '结尾二 · 明天我来收书',
-    async send(app, page, dir) {
-      await page.locator('[data-selection-quick-bar]:visible').getByRole('button', { name: 'AI 修改', exact: true }).first().click()
-      const card = page.getByRole('dialog', { name: /^AI 修改：/ }).filter({ visible: true }).last()
-      await card.getByLabel('仅修改此选区').check()
-      await screenshot(app, page, dir, 'unsaved-selection')
-      // The request leaves the new, unsaved title prefix for the model to read.
-      const result = {
-        name: 'story-selection', card: true, directText: false, marks: { start: Date.now() },
-        prompt: '请只把所选结局标题末尾的“收书”改成“关灯”。完整保留我刚手改、尚未保存的标题前半句、空格和标点。不要改其他文字、位置或分支逻辑，不要保存。',
-        status: undefined as string | undefined,
-      }
-      await sendLive(app, page, dir, result)
-      expect(result.status).toBe('completed')
-      await page.keyboard.press('Escape')
-    },
+test('人工未保存结局经真实工具在当前稿续改，人工和工具可逐步撤销后继续手改共用选项', async ({}, info) => {
+  const fixture = filesFixture(info), { file, name } = await story(fixture.workspace)
+  const draft = '结尾二 · 明天我来收书'
+  const onDisk = async (path: string) => Buffer.from((await readGlxModel(file)).resources.assets[path]).toString()
+  await withFiles(fixture, async desktop => {
+    const { app, page } = desktop
+    await installHostToolTestTransport(app, page)
+    await openLiveCanvas(desktop, fixture.workspace, name)
+    await visit(page, '结局2', 'p0')
+    const scope = canvasFrame(page), heading = scope.contentFrame().locator('h1')
+    await editText(scope, 'h1', originalTitle, draft)
+    const human = await docState(page, file)
+    expect(human.dirty).toBe(true)
+    const patch = await projectEditRun(page, human.documentId)
+    // This exact fragment exists only in the human draft. No model, credentials or network.
+    await patch('收书', '关灯')
+    await expect(heading).toHaveText(revisedTitle)
+    expect(await docState(page, file)).toMatchObject({ dirty: true, undoDepth: human.undoDepth + 1 })
+    expect(await onDisk('p0.html')).toContain(originalTitle)
+    for (const [command, expected] of [['撤销', draft], ['撤销', originalTitle], ['重做', draft], ['重做', revisedTitle]]) {
+      await action(page, command).click()
+      await expect(heading).toHaveText(expected)
+    }
+    await visit(page, '值班窗', 'desk')
+    await editText(canvasFrame(page, 'desk-choice'), 'button', originalOption, revisedOption)
+    await visit(page, '屋檐下', 'porch')
+    await expect(canvasFrame(page, 'porch-choice').contentFrame().locator('button')).toHaveText(revisedOption)
+    await save(page)
+    expect(await onDisk('p0.html')).toContain(revisedTitle)
+    expect(await onDisk('choice.html')).toContain(revisedOption)
   })
 })

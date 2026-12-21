@@ -7,7 +7,6 @@ import { WorkspaceContentHost } from '../../src/renderer/lessonWorkspace/view/Wo
 
 vi.mock('../../src/renderer/lessonWorkspace/view/WorkspaceDocumentTabs', () => ({ WorkspaceDocumentTabs: () => null }))
 vi.mock('../../src/renderer/lessonWorkspace/view/WorkspaceDocumentStatus', () => ({ WorkspaceDocumentStatus: () => null }))
-vi.mock('../../src/renderer/lessonWorkspace/view/usePptxPicker', () => ({ usePptxPicker: () => ({ element: null }) }))
 vi.mock('../../src/renderer/documentFiles/office/DocxFileEditor', () => ({ DocxFileEditor: () => <input aria-label="正文" /> }))
 vi.mock('../../src/renderer/documentFiles/office/OfficeSelectionTools', () => ({ OfficeSelectionHost: React.createContext(null) }))
 

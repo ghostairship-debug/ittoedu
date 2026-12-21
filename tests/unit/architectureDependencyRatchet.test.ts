@@ -185,14 +185,17 @@ it('keeps canonical Core independent of renderer Main and Player application lay
   expect(forbiddenImports(filesUnder('src/core'), /^src\/(?:renderer|main|player)\//)).toEqual([])
 })
 
-it('keeps Player independent of renderer Store ownership', () => {
-  expect(forbiddenImports(filesUnder('src/player'), /^src\/renderer\/store\//)).toEqual([])
+it('keeps the offline reader independent of editor and process state', () => {
+  const reader = filesUnder('src/core/delivery')
+  expect(reader).toContain('src/core/delivery/index.ts')
+  expect(forbiddenImports(reader, /^src\/(?:renderer|main|core\/(?:documents|drivers|glx))\//)).toEqual([])
 })
 
-it('keeps Store slices and asynchronous feature owners independent of the root Store and of cyclic Store ownership', () => {
-  const slices = filesUnder('src/renderer/store/slices')
-  const features = ['src/renderer/app/useMediaImport.ts', 'src/renderer/app/useComponentLibrary.ts']
-  expect(forbiddenImports([...slices, ...features, 'src/renderer/store/editorStoreKernel.ts'], /^src\/renderer\/store\/editorStore\.ts$/)).toEqual([])
-  expect(runtimeCyclesAmong(filesUnder('src/renderer/store'))).toEqual([])
+it('keeps GLX views and document controllers independent of archive writers and cyclic ownership', () => {
+  const owners = [...filesUnder('src/renderer/glx'), ...filesUnder('src/renderer/lessonWorkspace/controller')]
+  expect(owners).toContain('src/renderer/glx/GlxWorkspace.tsx')
+  expect(owners).toContain('src/renderer/lessonWorkspace/controller/useDocumentTabsController.ts')
+  expect(forbiddenImports(owners, /^src\/(?:main|core\/(?:documents|drivers|glx))\//)).toEqual([])
+  expect(runtimeCyclesAmong(owners)).toEqual([])
   expect(directedCycles(new Map([['a', ['b']], ['b', ['a']]]))).toEqual(['a -> b -> a'])
 })

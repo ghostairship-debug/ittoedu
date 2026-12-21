@@ -15,7 +15,10 @@ import type { ExecutionEvent } from '../../src/shared/workbench/executionEvents'
 // The carrier's real Edge login/cookie/snapshot behavior is covered separately.
 // Desktop ownership, provider parsing, pause barriers, tool execution and resume remain real here.
 const carrier = vi.hoisted(() => ({ control: vi.fn() }))
-vi.mock('../../src/main/workbench/workbenchToolServices.js', () => ({ controlWorkbenchBrowser: carrier.control }))
+vi.mock('../../src/main/workbench/workbenchToolServices.js', () => ({
+  controlWorkbenchBrowser: carrier.control,
+  installedWorkbenchDelegation: () => undefined,
+}))
 
 const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -55,14 +58,16 @@ async function fixture() {
     await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
   })
   const workspace = path.join(root, 'workspace'); await fs.mkdir(workspace)
+  const note = 'Read the resumed page.'
+  await fs.writeFile(path.join(workspace, 'resume.md'), note)
   const firstRequest = deferred(), releaseFirstResponse = deferred(), firstResponseProcessed = deferred(), waitingObserved = deferred()
   const requests: Array<{ messages: Array<{ role: string; content?: string }> }> = []
   const localFetch: typeof fetch = async (_input, init) => {
     requests.push(JSON.parse(String(init?.body)))
     if (requests.length === 1) {
       firstRequest.resolve(); await releaseFirstResponse.promise
-      return response({ role: 'assistant', tool_calls: [{ index: 0, id: 'after-login-note', type: 'function',
-        function: { name: modelToolWireName('task.note'), arguments: JSON.stringify({ remaining: ['read the resumed page'] }) } }] }, 'tool_calls')
+      return response({ role: 'assistant', tool_calls: [{ index: 0, id: 'after-login-read', type: 'function',
+        function: { name: modelToolWireName('file.read'), arguments: JSON.stringify({ path: 'resume.md' }) } }] }, 'tool_calls')
     }
     return response({ role: 'assistant', content: 'Original task continued.' }, 'stop')
   }
@@ -96,14 +101,19 @@ async function fixture() {
     expectedRevision: conversation.revision, text: 'Continue this task after browser login.', documents: [] }) as { run: ExecutionRunRecord }
   const runId = sent.run.runId
   cleanup.push(async () => { releaseFirstResponse.resolve(); await desktop.engine.stop(runId) })
-  await firstRequest.promise
+  // Report an early run failure instead of waiting for an event that cannot arrive.
+  const finished = desktop.engine.wait(runId)
+  const beforeEnd = (signal: Promise<void>) => Promise.race([signal, finished.then(run => {
+    throw new Error(run.failure?.message ?? `Run ended early (${run.status})`)
+  })])
+  await beforeEnd(firstRequest.promise)
   const control = (action: 'status' | 'takeover' | 'resume') => desktop.operate({ type: 'browser-control', workspaceId, conversationId, runId, action })
   const assertPaused = async () => {
-    releaseFirstResponse.resolve(); await firstResponseProcessed.promise
+    releaseFirstResponse.resolve(); await beforeEnd(firstResponseProcessed.promise)
     // Pause acknowledgement queues display asynchronously; observe its actual durable event.
-    await waitingObserved.promise
+    await beforeEnd(waitingObserved.promise)
     let settled = false
-    void desktop.engine.wait(runId).then(() => { settled = true })
+    void finished.then(() => { settled = true })
     await desktop.events.flushPending()
     expect(settled).toBe(false)
     expect(requests).toHaveLength(1)
@@ -111,11 +121,12 @@ async function fixture() {
     expect(events.some(event => event.type === 'run.state' && event.data.status === 'waiting')).toBe(true)
   }
   const assertCompleted = async () => {
-    const final = await desktop.engine.wait(runId)
+    const final = await finished
     expect(final.status).toBe('completed')
-    expect(final.tools).toMatchObject([{ call: { name: 'task.note' }, state: 'returned' }])
-    expect(final.workingNote?.remaining).toEqual(['read the resumed page'])
+    expect(final.tools).toMatchObject([{ call: { name: 'file.read', input: { path: 'resume.md' } }, state: 'returned',
+      result: { kind: 'read', data: { text: note } } }])
     expect(requests).toHaveLength(2)
+    expect(requests[1].messages.find(message => message.role === 'tool')?.content).toContain(note)
     return final
   }
   return { desktop, runId, requests, events, control, releaseFirstResponse, assertPaused, assertCompleted }

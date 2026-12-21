@@ -5,6 +5,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { describeTools } from '../../src/core/tools/ToolCatalog'
+import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
 import { OAuthDesktopService } from '../../src/main/workbench/providers/OAuthDesktopService'
 import { createElectronCredentialEncryption } from '../../src/main/workbench/providers/providerCredentials'
@@ -17,19 +18,18 @@ import type { ModelJsonObject, ModelRequest, ModelSelection } from '../../src/sh
 export interface W7AffinityConfig {
   profile: string; out: string; phase: 'zero' | 'live'; blocks?: 1 | 2; inputTokenFloor?: number; perRequestTimeoutMs?: number
 }
-const toolNames = ['project.list', 'project.read', 'project.apply', 'file.save', 'read', 'inspect', 'view.observe',
-  'view.click', 'view.input', 'object.insert', 'object.layout', 'interaction.update', 'surface.recipe', 'surface.remix',
-  'image.preview', 'artifact.save', 'delegate.agent', 'delegate.message', 'delegate.read', 'delegate.resume', 'job.status', 'job.wait']
+const toolNames = ['file.list', 'file.read', 'file.grep', 'file.write', 'file.patch', 'file.save', 'document.export',
+  'view.observe', 'view.check', 'project.edit', 'read', 'inspect', 'image.preview', 'delegate.agent']
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 async function save(filename: string, value: unknown) {
   const temporary = `${filename}.tmp`
   await fs.writeFile(temporary, JSON.stringify(value, null, 2)); await fs.rename(temporary, filename)
 }
 export function currentCreativeAffinityPayload(selection: ModelSelection): Omit<ModelRequest, 'requestId'> {
-  const tools = describeTools(toolNames)
-  for (const required of ['project.read', 'project.apply', 'delegate.agent', 'artifact.save']) assert(tools.some(tool => tool.name === required))
-  return { selection, sessionAffinity: { key: 'w7-fixed-creative-experiment-body-only' }, tools: tools.map(tool => ({ name: tool.name,
-    description: tool.description, inputSchema: tool.schema as ModelJsonObject })), messages: [
+  const tools = [...ordinaryTools.filter(tool => toolNames.includes(tool.name)),
+    ...describeTools(toolNames).map(({ name, description, schema }) => ({ name, description, inputSchema: schema as ModelJsonObject }))]
+  assert.deepEqual(tools.map(tool => tool.name).sort(), [...toolNames].sort(), 'Missing or duplicate creative experiment tools')
+  return { selection, sessionAffinity: { key: 'w7-fixed-creative-experiment-body-only' }, tools, messages: [
     { role: 'system', content: '你正在参与一次固定请求体的传输实验。以下真实果铃工具仅供理解创作上下文，本次不执行任何创作、不调用任何工具，不联网，不改文件。只需确认已读输入，严格输出 READY 五个英文字母。不要解释、总结或输出代码。' },
     { role: 'user', content: '只读背景：果铃正在改进五幕互动作品的创作。正式工程需要能局部选中并改写正文，作者模块保持原相对路径及资源闭包；观察必须来自当前有效状态，保存和冷打开要保留人工内容；独立子任务有可回复身份，同组候选先回读再采用；内部机械装配不能冒充用户交付；交互需在真实消费者验证，进度按本设备隔离恢复。工具目录是当前软件生成的同一组 schema 和说明，本次不判断作品质量，不生成作品。本次唯一要求：回复 READY。' },
   ] }

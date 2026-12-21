@@ -1,8 +1,8 @@
 import { readFile, realpath, readdir } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
-import { extractHtmlResources } from './extractHtmlResources'
+import { extractHtmlResources } from '../../../core/htmlImport/extractHtmlResources'
 import { validateHtmlImport } from './validateHtmlImport'
-import type { ExtractHtmlResourcesInput, ExtractHtmlResourcesResult } from './types'
+import type { ExtractHtmlResourcesInput, ExtractHtmlResourcesResult } from '../../../core/htmlImport/types'
 
 export interface ReadHtmlClosureInput {
   portableData?: boolean

@@ -52,7 +52,7 @@ it('keeps the presentation handoff with the requested skill and leaves ordinary 
       expect.objectContaining({ provenance: expect.objectContaining({ id: `task-skill:orchestrate-courseware:SKILL.md@${version}` }) }),
     ]))
     for (const resource of ['references/creation-method.md', 'references/creation-plan.md', 'references/presentation-script.md', 'references/production.md']) {
-      const result = await host.tools.execute(run.runId, `planning:${resource}`, { name: 'skills.read', input: { skill: 'orchestrate-courseware', path: resource, limit: 64000 } })
+      const result = await host.tools.executeOrdinary(run.runId, `planning:${resource}`, { name: 'file.read', input: { source: 'skill', sourceId: 'orchestrate-courseware', path: resource, limit: 64000 } })
       expect(result).toMatchObject({ kind: 'read', data: { status: 'read', path: resource,
         content: await readFile(path.join(projectRoot, '.agents/skills/orchestrate-courseware', resource), 'utf8'), truncated: false } })
     }
@@ -77,17 +77,16 @@ it('keeps the presentation handoff with the requested skill and leaves ordinary 
         if (index === 3) expect(String(selected[0].content)).toContain('references/production.md')
         continue
       }
-      expect(system).toMatch(/默认审阅策划.{0,35}自动推进授权.{0,35}ask_user/)
-      expect(system).toMatch(/内容策划.{0,12}呈现脚本.{0,12}正式制作/)
-      const handoff = request.messages.find(message => message.role === 'system' && String(message.content).includes('output.slides'))
-      const guidance = String(handoff?.content)
-      expect(guidance).toContain('program:{create:"作品名.glx",save:true}')
-      expect(guidance).toContain('默认交付原生 .glx')
-      for (const meaning of [/呈现作者.{0,12}task/i, /每幕.{0,20}html.{0,12}自由构图/i, /上屏正文.{0,15}互动/,
-        /讲者.{0,15}围栏外/, /共用\s*CSS.{0,10}一次/i, /素材.{0,45}已核实的画面/,
-        /明确授权.{0,15}制作.{0,8}保存.{0,15}output\.slides/,
-        /output\.slides.{0,10}create:.{0,20}\.glx.{0,6}save:\s*true/, /稿件保存后.{0,12}装配.{0,8}保存工程/])
-        expect(guidance).toMatch(meaning)
+      const guidance = JSON.parse(content.slice(content.indexOf('\n') + 1)).result.data.content as string
+      expect(guidance).toContain('明确自动推进授权')
+      expect(guidance).toContain('默认先交付内容策划')
+      expect(guidance).toContain('ask_user')
+      expect(guidance).toMatch(/内容策划.{0,12}呈现脚本.{0,12}正式制作/)
+      expect(guidance).toContain('默认交付 GLX v2')
+      for (const meaning of [/呈现作者.{0,12}task/i, /每幕.{0,30}标题/, /屏幕正文.{0,15}自由构图.{0,15}反馈/,
+        /讲者.{0,15}围栏外/, /共用样式.{0,10}css.{0,6}围栏/i, /素材.{0,28}已观察到的裁切/,
+        /已授权自动制作.{0,8}保存.{0,15}output/, /slides:\{create:.{0,20}\.glx.{0,6}save:\s*true/,
+        /宿主保存.{0,15}Markdown.{0,18}下一轮的版本/]) expect(guidance).toMatch(meaning)
     }
   } finally {
     release(); await engine.shutdown()

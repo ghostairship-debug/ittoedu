@@ -1,61 +1,48 @@
 # 制作与交付
 
-在内容策划和呈现脚本已可采用，或已有作品需要续写时读取。直接使用当前任务相关的正文、呈现决定、素材与已有工程，承接设计理由和必要共用决定，未规定的局部表现可自主发展。既有确认和自动推进授权持续有效。发现内容因果或呈现决定确需改变时，反馈并回改受影响部分，其他已成立内容继续使用。
+使用已经成熟的策划、呈现脚本、素材与当前工程，保留用户决定的内容和必要约定。局部表现由制作者结合真实画面完善。发现内容或因果有误时，只反馈并调整受影响部分。已有确认和自动推进授权持续有效。
 
-## 连续互动作品
+## 选择制作方式
 
-同一幅画面内的探索、试算或连续分支可以保留共同程序。用户明确授权新建并保存 GLX，且使用工作流时，在该任务声明 `output:{path:"index.html",program:{create:"作品.glx",save:true}}`。工作者写正常入口文件，按真实相对路径引用随任务提供的材料。软件从同一批封存文件装配入口、脚本和素材，只将 GLX 保存到父工作区。已有工程沿当前选区或原有工程文件修改，不重复新建。
+需要保留学习者的操作、连续空间、动态物件或共享计算时，可以把完整体验保留在同一 HTML 程序里，按需分出 CSS、SVG、脚本、数据或媒体。需要独立进入、调序和回看的章节可用正式页面。希望独立拖放、缩放或联动的原件用画布块。页面内部仍可自由设计排版、游戏、动画和控件。按内容关系和接手方式划分，不规定对象数量、页面数量或模板。
 
-检查最常改的对象能否直接接手。移动标记要连同点击范围，用改字确认独立标签仍在原控件中，用实际互动验证脚本。保存回执只证明文件写入。用户需要独立网页时再按要求导出。
-
-## 表达与编辑
-
-按内容和接手需要选择载体。普通标题、说明、图片、视频及局部布局需要直接接手时，保留相应独立对象；自然长文保持自然滚动。共享计算、控制和排版关系的实验保留合理整体，复杂表达不为可抽取而降级，不设置容器数量或原生化比例门槛。
-
-设计 Slides 时，独立章节或场景用正式页面；同一场景内可独立进入、回看和编辑的揭示、证据对照或选择后果，优先用原生命名状态。拖动、实时计算和连续运动由 Runtime 承担，并按需要联动正式状态。沿本作已确定的空间、锚点和状态约定制作，保持人物、观察记录与操作结果的连续性。
-
-新建或明确重做的自由范围，可以用普通 HTML/CSS/SVG 整体表达构图，由软件测量并装配可保真的独立内容。原生文字、表格、图表和选择题可用 `object.insert` 的业务输入，或有 CSS 尺寸的 `<guoling-native>` 声明；实际组合见[工程文件](../../workbench-usage/references/project-files.md#共同排版的原生组合)。模型决定内容、构图、视觉与操作反馈；软件接续身份、正式目标、资源、测量装配和事务。
-
-已设计好的互动连同题面、证据和反馈一起进入本页首稿。比如照片分类题，在照片旁给控件留出含反馈的实际区域，直接在该处写 `<guoling-native style="display:block;width:100%;height:260px"><script type="application/json">{"nativeType":"choice","inputs":{"choice":{"prompt":"这项判断来自哪里？","options":[{"text":"画面","correct":true},{"text":"记录"}],"feedback":{"success":"说明画面里能看到的依据。","failure":"说明为何仍需要查记录。"}}}}</script></guoling-native>`。只收集立场时给 `inputs.choice` 写 `graded:false`，不标正确答案。提交只确认选择，需要解释时让下一步证据回应。实际题目、选项、理由与尺寸按本作确定。沿已选题意修改同一控件；呈现脚本中的讲者口述、素材限制和排版注记供制作取用，屏幕文字用观众能直接理解的口吻。
+常改的正文保留为文字，照片和音频保留原件，表格和图示保留驱动它们的数据。改变标签后，控件仍能操作。移动标记时，点击区跟随标记。需要讲者控制的揭示可以用命名状态，任意顺序探索可以用独立控件。图像旁的题目、答案和解释一同布局，按约定在选择后给出相应反馈。讲者说明与制作提示留在脚本中。
 
 ## 直接进入当前工程
 
-用户授权制作并保存新讲演时，给呈现任务声明 `output:{path:"作品/02-呈现脚本.md",format:"text",slides:{create:"作品/展览.glx",assetBase:"实际素材目录",save:true}}`。软件保存人读稿、创建工程、绑定空白页、装配画面并保存，再按可用路径实点导航和选择题。已有空白稿时，`slides` 里的 `create` 换成 `project` 和 `firstPage`。
+普通任务用已提供的文件工具。新建空白工程用 `file.write {mode:"create",name:"展览.glx",kind:"glx-v2"}`。已有作品从当前文档继续。工作区文件需要接管时用 `file.read {path:"展览.glx",detail:"object"}`。整工程句柄取实际回执的 `target`，不要从文件名猜测。给出多个工程时确认正在操作的是哪一份。
 
-已有带逐幕 HTML 的脚本时，直接用 `project.apply {project:文档句柄,path:"pages",intent:"surface.add",firstPage:首个空白页路径,pagesFrom:"作品/02-呈现脚本.md",assetBase:"实际素材目录"}` 采用各页及共用样式。新建用 `file.write {mode:"create",content:"",name:"作品名.glx",kind:"course-v10"}`。文档句柄取创建回执的 `data.target`，`firstPage` 取 `data.course.surfaces[0].path` 的页面结构路径（`.json`）。页面正文 `.html` 不能充当结构路径。向已有作品追加页面时省略 `firstPage`。
+1. 已知页面路径可直接 `file.read {source:"project",path:"index.html"}`。需要找路径时用 `file.list {source:"project"}`。`file.read {source:"project",section:"deck"}` 读正式页的 ID、原件路径与顺序。按需把 `section` 换成 `canvas` 或 `bindings`。工程内的文件操作可带 `project` 指定已授权句柄。
+2. 修改当前原件用 `file.patch {source:"project",path:"index.html",oldText:"刚读到的文字",newText:"修订内容"}`。重名时给 `range:{from,to}` 指向同版原文的 UTF-16 区间。新原件用 `file.write {source:"project",mode:"create",path:"repair.html",content:"<h1>维修间</h1>"}`。整份替换用 `mode:"replace"` 和该文件刚读到的 `expectedVersion`。二进制原件沿相应的媒体、Office 或导入入口处理。
+3. 已提供 `project.edit` 时，用它改页面、画布块、镜头、状态或绑定关系。`expectedRevision` 取当前工程最近回执的版本，`operationId` 标识本次操作。下面假设刚创建了 `repair.html`，当前版本恰为 3。
 
-直接制作一组页面时，把 `pagesFrom` 换成 `sharedCss:"共用样式",pages:[{kind:"slide",title:"场景名",content:"本页 HTML"},…]`。已有 HTML 文件用本页的 `from` 直接采用。内联图文有工作区素材时，让 `assetBase` 指向已授权目录，页内按相对路径引用原图。宿主测量并装配正式对象，返回页面路径供接线和续改。Flow、Spatial 和不可拆分的程序沿实际用途选择。
+```json
+{"operationId":"add-repair-room","expectedRevision":3,"operations":[{"op":"page.add","page":{"id":"repair","title":"维修间","path":"repair.html","width":1280,"height":720}}]}
+```
 
-固定画幅里同时有多行实图、图注和来源时，先给标题与页脚留出实际高度，照片按余下空间分配。CSS grid 可用 `auto minmax(0,1fr) auto` 分配三个区，正文里的图片按实际行高缩放。需要出血的画面仍可延伸，图名、按钮反馈与署名留在可读区域。批量回执指出具体遮挡或裁切时，沿该页路径修正。
+已有首页直接沿其原件制作。页面改名、调序或删除分别用 `page.update`、`page.move` 或 `page.remove`。原件正文沿文件工具局部续改。软件维护四份工程关系，无需自己重写 `.guoling` 下的文件。只获授页面的制作组改本组页面，主任务处理跨页关系及整件交付。
 
-把推进写进首稿正文，例如 `<button data-guoling-nav="step.next">接下委托</button>`。按讲者节奏才出现的图注可写成 `<p aria-label="馆方图注">…</p>`，在该页的 `pages[]` 项加 `reveals:[{title:"查阅来源",show:["馆方图注"]}]`。软件按独立对象的名称建立可编辑的命名状态。同一个继续按钮先逐步显示证据，再进入下一幕。可任选先后的入口要各自控制对应内容，不能共用顺序推进。回退一步用 `step.previous`，清空进度重来用 `course.restart`。需要贯穿整作的控件时看[正式导航动作与全局控件](teacher-controller.md)。
+## 使用已有工作流
 
-## 按提交结果续作
+只在当前任务提供 `workflow` 且确需编排时使用。已有完整网页入口并授权新建和保存工程，可用 `workflow {action:"start",program:{create:"展览.glx",from:"展览/index.html"}}`。也可以用 `html` 传完整 HTML 或逐页 HTML 数组，与 `from` 任选其一。另需离线成品时加 `offline:"展览.html"`。已有工程沿当前版本续改。
 
-核对本次装配的 `commit`、采用页数和诊断。工作流摘要的 `pageCount` 只计本次采用的页面，完整回执可沿 `sourceId` 取回。
+连续互动程序由独立任务制作时，可在 `plan.tasks[]` 声明 `output:{path:"index.html",program:{create:"作品.glx",save:true}}`。作者把引用的材料和脚本交成同一组文件，宿主从封存组装配并向父工作区交付 GLX。
 
-- `not_committed` 表示这次输入没写入。沿原稿和已建空白工程修正失败处。若报 `html-native-declaration-unfulfilled`，把 `guoling-native` 放回能独立测量的外层静态布局，局部脚本可隔离在相邻的 `iframe srcdoc` 中。保留原生题和已成立的内容，用修正后的完整输入重新装配这一批，别用网页单选替掉原生对象。回执为 `unknown` 时先查原操作结果，避免重放。
-- 已提交且 `usability:"partial"` 时，沿 `pageDiagnostics` 定位问题页。遇到 `html-navigation-outside-viewport`，按提示的按钮名和初始或展开状态看实图，实点判断能否继续。固定画幅优先收紧该处留白或重排，保留其他页。别重放 `surface.add`，它会新增页面。
-
-向已观察页面或容器加入新内容，用 `project.apply {path,intent:"insert",content}`，也可用 `from` 采用授权文件或子任务成果来源，软件收齐同组相对依赖。图片和视频用 `media.insert`。已有对象先读当前内容，再以 `project.apply {path,content}` 或 `{path,edits:[{old:"已读且唯一的原文",new:"新文"}]}` 续改；普通正文、样式和脚本优先沿实际 `.content.html`／`.data.json` 修改，保留未要求改变的外框、邻居和人工修改。
-
-页面路径已知就用 `file.read`（`source:"project"`）找到当前对象，确需内容地图才 `file.list`（`source:"project"`）。只改外框用 `object.update`，保留当前正文。具体入口见[工程文件](../../workbench-usage/references/project-files.md)。
+分页讲演的呈现任务可用 `output:{path:"作品/02-呈现脚本.md",format:"text",slides:{create:"作品/展览.glx",assetBase:".",save:true}}`。`assetBase:"."` 表示素材在工作区根目录，同稿同目录可省略。每幕有自己的顶层 HTML 围栏，共用样式放一个 CSS 围栏。已有空白稿可把 `create` 换成实际 `project` 和首页原件 `firstPage`。保留现有内容的续作直接修改对应页面。复杂分工见[工作流](../../orchestrate-workflow/SKILL.md)。
 
 ## 检查与交回
 
-看同版首屏及关键动作后的实图。焦点是否落在本题的证据上？题目、反馈和下一步能否同时读清、点到？沿用工作流实图，缺图时用 `view.observe` 看正式页，沿最新 `handle` 用 `view.check` 的点击或输入步骤实试。无图时只报告已有证据。结构里有文字和尺寸，仍可能折叠、被挡或在屏外。
+核对创建、编辑、保存各自回执。`project.edit` 返回 `applied` 说明工程关系已提交。查看本次受影响的页面和诊断，尤其是缺失的脚本或图片。缺件时按实际引用补齐或改正路径。若版本冲突，先取当前稿核对手改。若操作结果不明，先查原记录，避免重复建页或覆盖已有成果。
 
-自动检查的 `mode:"entry"` 表示从首页进入，`mode:"reveal"` 表示先做页内揭示。`passed` 只覆盖已匹配的步骤，`failed` 沿停下处找原因，`unverified` 只补所需证据。直接装配时可用 `playbackChecks` 中 `available:true` 的 `input` 调 `view.check`，看 `data.check.status` 和未匹配步骤。
+看同版首屏和关键动作后的实际画面。`view.observe` 补看缺失画面，`view.check` 可按真实控件名或句柄点击、输入并核对预期。看结果中具体匹配和停下的步骤。需要断网、重开或独立交付时，从实际成品验证该差异。没有图像或实点证据时说明尚未验证的范围。
 
-补查会改变判断的动作。把初态和变化后同一位置的图案、数量与方向对照起来，再点最后出现的出口。例如任选两份记录时先开右侧，看左侧是否仍合着，再开左侧，读完两条能否继续到结语、按约定回看。试算要选一个能区分参照的输入，核对读数、图形和结论一起变化。改后沿同一动作复看受影响处，其他有效证据沿用。
+固定画幅先留出标题、操作和反馈位置，再按余量布置照片。CSS Grid 可用 `auto minmax(0,1fr) auto` 分出三段。测试最占空间的反馈，看按钮和出处能否读到、能否继续。任选两份材料时可先开右侧，看左侧是否仍合着，再开另一份比较。试算选一个能区分参照的输入，核对数据、图形和结论一起变化。改后只复看受影响部分。
 
-按已有授权和分工保存。需要落盘时，用整文档目标调 `file.save`，确认 `savedRevision` 与 `currentRevision` 一致且 `dirty:false`。用户要求重开或离线交付时，从实际文件走相应路径。工作流仍显示部分完成时，分别说明已保存的可用内容、已补实测的动作和仍缺的结果。`workflow.complete` 不能补足未兑现的原生对象或未执行的检查。具体操作见[文件与保存](../../workbench-usage/references/files-and-delivery.md)。
+按授权以整工程句柄调用 `file.save`。核对结果、保存版本与当前版本以及 `dirty`。用户要独立网页时用 `document.export`，按需要选择 `html-offline`、`html-online` 或 `web-package`。留意外部依赖警告，已写出文件时仍可能需要联网。说明已保存内容、已实测路径和仍缺的结果。
 
-## 按当前问题取用方法
+## 按问题取用方法
 
-- 场景、命名状态、分支和正式动作：读[场景与互动](native-scene-interaction.md)；作者控件与导航按需读[导航与控制](teacher-controller.md)。
-- 素材装配、共享 Runtime、空间锚点和原生覆盖：读[装配方法](material-assembly.md)。局部布局或完整体验示例按需读[表达范例](web-composition-examples.md)，不作为必套模板。
-- 需要宿主端口、`enhance` 或完整 Source 深改时，读[工程文件](../../workbench-usage/references/project-files.md)中对应操作；普通内容修改不先展开默认运行器。
-- 需要真实画面或动作证据时，读[运行与观察](../../workbench-usage/references/observation.md)。承诺刷新或关闭后续玩时，按[本设备学习进度](learning-progress.md)显式接入并验证；普通运行状态不会自动成为存档。
-
-原生题和连续格子越界时，沿回执给出的 sourcePath 回到该范围，用实测反馈高度、可用宽度改局部排法。遇到 html-navigation-text-overlap 看按钮后是否还压着句尾。整组外框只改宽高不会重排内部对象。改完实际点开最占空间的反馈并试回程。
+- [装配方法](material-assembly.md)讲解原件、几何、数据联动和素材。
+- [场景与互动](native-scene-interaction.md)与[导航与控制](teacher-controller.md)说明命名状态、镜头和跨组接线。
+- [表达范例](web-composition-examples.md)用于理解构图和互动，也可完全自行设计。
+- 明确要求重开后续玩时再看[学习进度](learning-progress.md)。

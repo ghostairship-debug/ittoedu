@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { parse } from 'yaml'
 import { expect, it } from 'vitest'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { workbenchReferenceLibrary } from '../../src/main/workbench/referenceLibrary'
 import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkillService'
@@ -12,6 +14,7 @@ import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 
 it('follows the staged reference library, opens the editable copies and runs its Office examples', async () => {
   const root = await fs.mkdtemp(path.join(process.env.GUOLING_TEST_WORKSPACE_PARENT ?? tmpdir(), 'editable-guides-'))
+  const hosts: DocumentHostService[] = []
   try {
     const workspaceRoot = path.join(root, 'work'), library = path.join(root, 'reference-library')
     await Promise.all([fs.mkdir(library), fs.mkdir(workspaceRoot)])
@@ -23,7 +26,11 @@ it('follows the staged reference library, opens the editable copies and runs its
     if (guide.status !== 'read') throw new Error(guide.status)
     const index = path.join(location.referenceRoot, 'creative-reference', 'README.md')
     expect(guide.content).toContain(index.replaceAll('\\', '/'))
-    const host = () => new DocumentHostService(path.join(root, 'journal'), {}, { readOnlyFileRoots: location.readOnlyRoots })
+    const host = () => {
+      const service = new DocumentHostService(path.join(root, 'journal-' + hosts.length), {}, { readOnlyFileRoots: location.readOnlyRoots })
+      hosts.push(service)
+      return service
+    }
     const documents = host(), files = documents.agentFiles
     const context = { runId: 'samples', permission: 'workspace' as const, workspaceRoot }
     // Stage only files reached from the guide, with no access to repository siblings.
@@ -39,11 +46,52 @@ it('follows the staged reference library, opens the editable copies and runs its
       return (data as { text: string }).text
     }
     const links = (owner: string, text: string) => [...text.matchAll(/\]\(([^)#]+)\)/g)].map(match => path.resolve(path.dirname(owner), match[1]!))
-    const guides = links(index, await read(index)).filter(file => path.basename(path.dirname(file)) === 'samples')
+    const indexLinks = [...new Set(links(index, await read(index)))]
+    const harbor = indexLinks.find(file => path.basename(file) === 'harbor.md')!
+    const guides = indexLinks.filter(file => path.basename(path.dirname(file)) === 'samples')
+    const packagedProjects = filters.filter(pattern => pattern.endsWith('.glx')).sort()
+    expect(filters.some(pattern => pattern.endsWith('.h5component'))).toBe(false)
+    const openedProjects: string[] = []
+    const cold = host()
+    async function checkEditableCopy(source: string, copy: string) {
+      const label = path.basename(source)
+      openedProjects.push(path.relative(location.referenceRoot, source).replaceAll('\\', '/'))
+      const opened = await files.execute(context, 'file.read', { path: copy }, 'open-' + label)
+      expect(opened.opened).toMatchObject({ writable: true })
+      expect(opened.data).toMatchObject({ kind: 'glx-v2' })
+      const { documentId } = opened.opened!
+      const { model, revision } = await documents.internalAPI.read(documentId)
+      const project = modelToProjectData(model)
+      const observed = await files.execute(context, 'file.observe', { path: copy }, 'observe-' + label)
+      const summary = { kind: 'glx-v2', pages: project.deck.pages.map(({ id, path, title }) => ({ id, path, title })) }
+      expect(observed.data).toMatchObject({ current: summary, disk: summary, changed: false })
+      if (label.startsWith('自然馆')) {
+        expect(project.manifest.title).toBe('自然馆')
+        expect(project.deck.pages).toHaveLength(1)
+        expect(project.files['title.html']).toContain(label === '自然馆原稿.glx' ? '灯熄以后' : '灯熄之后')
+      } else if (label === '纸桥实验室.glx') {
+        expect(project.manifest.title).toBe('纸桥实验室')
+        expect(project.deck.pages.map(page => page.path)).toEqual(['guess.html', 'trial.html', 'result.html'])
+      } else {
+        expect(label).toBe('雾港夜报·闭版前二十分钟.glx')
+        expect(project.deck.pages).toHaveLength(1)
+      }
+      const page = project.deck.pages[0]!, title = page.title + '·副本'
+      const runId = 'edit-' + documentId
+      await documents.tools.beginRun({ runId, actor: 'agent', documents: [{ documentId, writable: [{ kind: 'document' }] }] })
+      try {
+        expect(await documents.tools.execute(runId, 'rename', { name: 'project.edit', input: {
+          operationId: 'rename', expectedRevision: revision, operations: [{ op: 'page.update', pageId: page.id, patch: { title } }],
+        } })).toMatchObject({ kind: 'read', data: { status: 'applied' } })
+      } finally { await documents.tools.stop(runId) }
+      expect((await documents.saveToPath(documentId)).dirty).toBe(false)
+      expect(modelToProjectData((await cold.open(copy)).model).deck.pages[0].title).toBe(title)
+      expect(modelToProjectData((await cold.open(source)).model).deck.pages[0].title).toBe(page.title)
+    }
     expect(guides.map(file => path.basename(file))).toEqual(expect.arrayContaining([
       'docx.md', 'glx.md', 'native-composition.md', 'pptx.md', 'xlsx.md',
     ]))
-    for (const guide of guides) {
+    for (const guide of [...guides, harbor]) {
       const text = await read(guide)
       if (guide.endsWith('pptx.md')) {
         const resources = links(guide, text)
@@ -84,31 +132,28 @@ it('follows the staged reference library, opens the editable copies and runs its
         }
       }
       // Follow the guide's links even when a work lives in a later round of examples.
-      const assets = [...new Set(links(guide, text))].filter(file => file.includes(path.join('creative-production', 'quality')))
+      const assets = [...new Set(links(guide, text))].filter(file => file.endsWith('.glx')
+        || file.includes(path.join('creative-production', 'quality')) || file.includes(path.join('creative-production', 'editions')))
       await Promise.all(assets.map(stage))
       const examples = assets.filter(file => /\.(glx|docx|pptx|xlsx)$/.test(file))
       expect(examples.length).toBeGreaterThan(0)
       const composition = path.basename(guide) === 'native-composition.md'
-      if (composition) expect(examples.map(file => path.basename(file))).toEqual(expect.arrayContaining(['original.glx', 'changed.glx']))
+      if (composition) expect(examples.map(file => path.basename(file))).toEqual(expect.arrayContaining(['自然馆原稿.glx', '自然馆改稿.glx']))
+      if (guide === harbor) expect(examples).toHaveLength(6)
       for (const source of examples) {
         const name = '副本-' + path.basename(source), copy = path.join(workspaceRoot, name)
         const copied = await files.execute(context, 'file.copy', { sources: [source], destination: '.', name }, 'copy-' + name)
         expect(copied.data).toMatchObject({ operation: { status: 'success' } })
         if (source.endsWith('.glx')) {
-          const opened = await files.execute(context, 'file.open', { path: copy }, 'open-' + name)
-          expect(opened.opened).toMatchObject({ kind: 'course-v10', writable: true })
-          const view = await files.execute(context, 'file.observe', { path: copy }, 'observe-' + name)
-          if (composition) {
-            expect(view.data).toMatchObject({ current: { surfaces: 1, title: '自然馆' } })
-            const { model } = await documents.open(copy)
-            if (model.kind !== 'course-v10') throw new Error(model.kind)
-            const text = path.basename(source) === 'original.glx' ? '灯熄以后' : '灯熄之后'
-            expect(model.project.instances.title?.data).toMatchObject({ content: { inlines: [{ type: 'text', text }] } })
-          } else expect(view.data).toMatchObject({ current: { surfaces: 3, title: '纸桥实验室' } })
+          await checkEditableCopy(source, copy)
           continue
         }
         const initial = await files.executeOffice(context, 'office.inspect', { path: copy }, 'inspect-' + name)
         expect(initial.data).toMatchObject({ writable: true })
+        if (guide === harbor) {
+          expect(initial.data).toMatchObject({ inspection: { format: path.extname(source).slice(1) } })
+          continue
+        }
         if (source.endsWith(path.join('museum', 'E.docx'))) {
           expect(initial.data).toMatchObject({ inspection: { tables: [expect.arrayContaining([['榕桥修伞铺的二十秒', '值班员']])] } })
           continue
@@ -132,7 +177,10 @@ it('follows the staged reference library, opens the editable copies and runs its
         }
       }
     }
+    expect(openedProjects.sort()).toEqual(packagedProjects)
+    expect(openedProjects).toHaveLength(4)
   } finally {
+    for (const host of hosts) await closeTestDocuments(host)
     await fs.rm(root, { recursive: true, force: true, maxRetries: 3 })
   }
-}, 30000)
+}, 60_000)

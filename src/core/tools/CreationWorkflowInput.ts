@@ -13,7 +13,7 @@ const work = { name: nonempty, task: nonempty, materials: z.array(nonempty).opti
 const normalized = (path: string) => path.replace(/\\/g, '/').replace(/^\.\//, '')
 const condition = { id: nonempty, description: nonempty, paths: z.array(nonempty).min(1).optional() }
 export const creationSceneLinksSchema = z.array(z.object({
-  from: z.object({ path: nonempty, control: nonempty.describe('该页内唯一的对象名称，由制作组用 object.insert label 或 object.update properties.label 设置。'),
+  from: z.object({ path: nonempty, control: nonempty.describe('该页内唯一的按钮文字或 aria-label，由制作组在页面原件中提供。'),
     states: z.array(nonempty).min(1).optional().describe('限定源页的命名状态；省略时在对象可见的各状态生效。') }).strict(),
   to: z.object({ path: nonempty, state: nonempty.optional().describe('目的页的命名状态；省略时进入作者设置的初始状态。') }).strict(),
 }).strict()).min(1)

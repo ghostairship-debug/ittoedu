@@ -5,13 +5,14 @@ import { closeSelectionApp, launchSelectionApp, selectVisibleText } from './help
 
 const root = resolve(__dirname, '../..')
 const name = 'm30-selection.md'
-const source = '# 选区体验\n\n第一段：先观察叶片，再预测变化。\n\n第二段：解释叶片变化的原因。\n\n'
+const source = '# 选区体验\n\n第一段：先观察叶片，再预测变化。\n\n'
+  + Array.from({ length: 8 }, (_, index) => `观察小组 ${index + 1}：记录叶片颜色。`).join('\n\n') + '\n\n第二段：解释叶片变化的原因。\n\n'
   + Array.from({ length: 80 }, (_, index) => `观察记录 ${index + 1}：这一段用于验证滚动定位。`).join('\n\n') + '\n'
 
 test('M30-T03 text card follows the real desktop selection and keeps its draft through explicit rebind', async () => {
   test.skip(process.platform !== 'win32', 'Windows Electron acceptance path.')
   test.setTimeout(180_000)
-  const base = join(root, 'output/g20/b24/text-card-e2e')
+  const base = join(process.env.AI_SCRATCH ?? join(root, 'output'), 'g20/b24/text-card-e2e')
   mkdirSync(base, { recursive: true })
   const directory = mkdtempSync(join(base, 'run-'))
   const workspace = join(directory, 'workspace')
@@ -44,13 +45,14 @@ test('M30-T03 text card follows the real desktop selection and keeps its draft t
 
     // Selecting a different sentence must not move the old card onto that sentence or guess it is the same target.
     await selectVisibleText(page, editor, '解释叶片变化')
+    await page.getByRole('button', { name: '恢复 AI 草稿：“先观察叶片”', exact: true }).click()
     await expect(card).toBeVisible()
-    await expect(card.getByRole('status')).toContainText('原选区暂不在视图中')
     const beforeRebind = await card.boundingBox()
     expect(beforeRebind?.x).toBeGreaterThanOrEqual(0)
     await expect(card.getByRole('textbox', { name: 'AI 修改要求' })).toHaveValue('改成更简短的观察提示')
-    await card.locator('.element-text-card__binding').getByRole('button', { name: '重新选择文字并保留输入' }).click()
+    await card.getByRole('button', { name: '重新选择文字并保留输入' }).click()
     await expect(card.getByRole('status')).toContainText('请重新选中文字')
+    await selectVisibleText(page, editor, '解释叶片变化')
     await quickBar.getByRole('button', { name: 'AI 修改', exact: true }).click()
     const rebound = page.getByRole('dialog', { name: /^AI 修改：“解释叶片变化”/ }).filter({ visible: true })
     await expect(rebound).toBeVisible()
@@ -73,7 +75,8 @@ test('M30-T03 text card follows the real desktop selection and keeps its draft t
     })
     evidence.scroll = scrolled
     expect(scrolled?.after).toBeGreaterThan(scrolled?.before ?? 0)
-    await expect(rebound.getByRole('status')).toContainText(/原选区暂不在视图中|请重新选中文字/)
+    await expect(rebound.getByRole('status')).toContainText('原选区暂不在视图中')
+    await expect(rebound.getByRole('button', { name: '重新选择文字并保留输入' })).toBeVisible()
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(950, 600))
     const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
     expect(viewport.width).toBeLessThan(initialViewport.width)

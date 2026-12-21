@@ -1,12 +1,13 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { chromium } from '@playwright/test'
-import { webModuleCompilationInput, projectWebModuleGraph, webModuleGraphForDocument, type WebRuntimeData } from '../../src/components/web/moduleGraph'
-import { authoredDocumentBootstrap, installAuthoredDocumentPrograms } from '../../src/components/web/authoredDocumentBootstrap'
-import { InMemoryComponentCompilation } from '../../src/core/components/compilation/InMemoryComponentCompilation'
-import { createEsbuildComponentCompiler } from '../../src/main/workbench/contentApply/compilation/esbuildComponentCompiler'
-import { componentCompilationInputSchema } from '../../src/shared/workbench/componentCompilation'
-import { resolveWebResourceBindings } from '../../src/components/web/resources'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { launchTestChromium } from '../helpers/launchTestChromium'
+import { webModuleCompilationInput, projectWebModuleGraph, webModuleGraphForDocument, type WebRuntimeData } from '../../src/shared/html/modules/moduleGraph'
+import { portablePrograms } from '../../src/shared/html/modules/portablePrograms'
+import { compileHtmlModules } from '../../src/main/workbench/htmlImport/compileHtmlModules'
 
 it('CA037/216: the same authored module resolves each parser document import map independently through the real compiler and native ESM', async () => {
   const doc = (target: string) => `<script type="importmap">{"imports":{"lib":"./${target}.js"}}</script><script type="module" src="./shared.js"></script>`
@@ -17,17 +18,13 @@ it('CA037/216: the same authored module resolves each parser document import map
   const prepared = webModuleCompilationInput(data)!
   expect(prepared.input.htmlModuleBindings).toBeUndefined()
   expect(prepared.input.htmlModuleDocuments!.map(doc => doc.bindings)).toEqual([{ lib: 'a.js' }, { lib: 'b.js' }])
-  const cache = new InMemoryComponentCompilation(createEsbuildComponentCompiler())
-  const projected = await projectWebModuleGraph({ id: 'web', definitionId: 'web', data }, input => cache.compile(componentCompilationInputSchema.parse(input)))
-  const unresolved = (projected.data as unknown as WebRuntimeData).moduleGraph!
-  expect(unresolved.modules['__guoling_parser_doc_0/shared.js']!.code).toContain('guoling-module-url:__guoling_parser_doc_0/worker.js')
-  const resolved = resolveWebResourceBindings(projected, () => undefined)
-  const graph = (resolved.data as unknown as WebRuntimeData).moduleGraph!
+  const projected = await projectWebModuleGraph({ data }, compileHtmlModules)
+  const graph = (projected.data as WebRuntimeData).moduleGraph!
+  expect(graph.modules['__guoling_parser_doc_0/shared.js']!.code).toContain('guoling-module-url:__guoling_parser_doc_0/worker.js')
   const root = webModuleGraphForDocument(graph)!, nested = webModuleGraphForDocument(graph, '0')!
   const rootEntry = root.modules[root.entries['1']!]!, childEntry = nested.modules[nested.entries['0:1']!]!
   expect(rootEntry.imports.map(imported => imported.path)).toEqual(['a.js'])
   expect(childEntry.imports.map(imported => imported.path)).toEqual(['__guoling_parser_doc_0/b.js'])
-  expect(childEntry.code).not.toContain('guoling-module-url:')
   expect(rootEntry.moduleUrls).toEqual(['worker.js'])
   expect(childEntry.moduleUrls).toEqual(['__guoling_parser_doc_0/worker.js'])
   expect(root.modules['worker.js']).toBeDefined()
@@ -35,24 +32,34 @@ it('CA037/216: the same authored module resolves each parser document import map
   expect(childEntry.code.slice(childEntry.imports[0]!.start, childEntry.imports[0]!.end)).toBe('"lib"')
   expect(Object.keys(root.modules)).not.toContain('b.js')
   expect(Object.keys(nested.modules)).not.toContain('a.js')
-  const browser = await chromium.launch({ headless: true })
+  const browser = await launchTestChromium()
+  const directory = await mkdtemp(path.join(tmpdir(), 'offline-importmaps-'))
   try {
     const page = await browser.newPage()
-    await page.setContent(authoredDocumentBootstrap(resolved.data as unknown as WebRuntimeData, { nonce: 'scope-map', instanceId: 'web', resources: {},
-      bridge: programs => `(${installAuthoredDocumentPrograms.toString()})(${JSON.stringify(programs)});` }))
+    await page.context().setOffline(true)
+    const output = await portablePrograms(data.html, data.modules, compileHtmlModules)
+    expect(output).not.toContain('guoling-module-url:')
+    const filename = path.join(directory, 'index.html')
+    await writeFile(filename, output)
+    await page.goto(pathToFileURL(filename).href)
     await page.waitForFunction(() => document.body.dataset.ownerValue === 'ROOT')
     const child = page.frames().find(frame => frame !== page.mainFrame())!
     await child.waitForFunction(() => document.body.dataset.ownerValue === 'CHILD')
     expect(await page.evaluate(() => document.body.dataset.ownerValue)).toBe('ROOT')
     expect(await child.evaluate(() => document.body.dataset.ownerValue)).toBe('CHILD')
-    for (const [frame, path] of [[page.mainFrame(), 'worker.js'], [child, '__guoling_parser_doc_0/worker.js']] as const) {
-      expect(await frame.evaluate(path => {
-        const map = (window as unknown as Record<string, Record<string, string>>).__guoling_module_urls_web!
-        return { installed: map[path], used: document.body.dataset.workerUrl }
-      }, path)).toEqual({ installed: expect.stringMatching(/^blob:/), used: expect.stringMatching(/^blob:/) })
-      expect(await frame.evaluate(path => (window as unknown as Record<string, Record<string, string>>).__guoling_module_urls_web![path]
-        === document.body.dataset.workerUrl, path)).toBe(true)
+    for (const frame of [page.mainFrame(), child]) {
+      const workerUrl = await frame.evaluate(() => document.body.dataset.workerUrl!)
+      expect(workerUrl).toMatch(/^data:text\/javascript/)
+      expect(await (await fetch(workerUrl)).text()).toContain('postMessage(42)')
+      const message = await frame.evaluate(url => new Promise(resolve => {
+        const worker = new Worker(url)
+        worker.onmessage = event => { worker.terminate(); resolve(event.data) }
+      }), workerUrl)
+      expect(message).toBe(42)
     }
-  } finally { await browser.close() }
+  } finally {
+    await browser.close()
+    await rm(directory, { recursive: true, force: true })
+  }
   expect(data.modules['shared.js']).toContain('from "lib"')
 }, 20_000)

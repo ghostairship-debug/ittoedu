@@ -197,22 +197,24 @@ describe('one document input recovery owner', () => {
   })
   it('deduplicates the same Flow original across provider generations while preserving different raw text', async () => {
     const f = await fixture()
-    const owner = { ...f.owner, model: { kind: 'course-v10', project: { id: 'project' }, resources: { assets: {}, components: {} } } } as typeof f.owner
+    const owner = f.owner
     const flow = { projectId: 'project', surfaceId: 'flow', projectPath: 'D:/one.glx', epoch: 'generation-one', documentEpoch: 'epoch-1', revision: 1, source: 'same raw', diagnostics: [], composing: false }
     await f.store.write(owner, { flow: [flow, { ...flow, epoch: 'generation-two' }, { ...flow, epoch: 'generation-three', source: 'different raw' }] })
     expect((await f.store.read(owner))!.flow?.map(value => value.source).sort()).toEqual(['different raw', 'same raw'])
   })
   it('ingests both old Flow active and retained input without overwriting a different retained source', async () => {
-    const f = await fixture(), owner = { ...f.owner, model: { kind: 'course-v10', project: { id: 'project' }, resources: { assets: {}, components: {} } } } as typeof f.owner
+    const f = await fixture(), owner = f.owner
     await fs.mkdir(path.join(f.legacyFlow, 'retained'), { recursive: true })
     const flow = { projectId: 'project', surfaceId: 'flow', projectPath: f.owner.binding.kind === 'file' ? f.owner.binding.path : '', epoch: 'provider-old',
       documentEpoch: 'epoch-1', revision: 4, source: 'active raw', diagnostics: [], composing: false }
     await fs.writeFile(path.join(f.legacyFlow, 'active.json'), JSON.stringify(flow))
     await fs.writeFile(path.join(f.legacyFlow, 'retained', 'retained.json'), JSON.stringify({ ...flow, source: 'retained raw' }))
-    const read = (await f.store.read(owner))!
-    expect(read.flow?.map(value => value.source).sort()).toEqual(['active raw', 'retained raw'])
-    await f.store.write(owner, { flow: [], flowSurfaceId: 'flow' })
-    expect((await f.store.read(owner))!.flow).toHaveLength(2)
+    const [input] = await f.store.list()
+    expect(input).toMatchObject({ binding: { kind: 'untitled' }, kind: 'text' })
+    const source = f.store.material(input!).source
+    expect(source).toContain('active raw')
+    expect(source).toContain('retained raw')
+    expect(await f.store.read(owner)).toBeNull()
     expect(await fs.readdir(path.join(f.legacyFlow, 'retained'))).toEqual([])
   })
 })

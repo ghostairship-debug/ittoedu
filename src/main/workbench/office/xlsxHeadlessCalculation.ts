@@ -3,13 +3,7 @@ import type {} from '@univerjs/engine-formula/facade'
 import type {} from '@univerjs/sheets/facade'
 import type {} from '@univerjs/sheets-formula/facade'
 
-export type XlsxScalar = string | number | boolean | null
-export interface XlsxCalculationCell { row: number; column: number; value: XlsxScalar; formula?: string; error?: boolean }
-export interface XlsxCalculationSheet { id: string; name: string; cells: XlsxCalculationCell[]; hiddenRows?: number[]; filteredRows?: number[]; visibilityUnsupported?: boolean }
-export interface XlsxCalculationName { name: string; formula: string; sheetId?: string }
-export interface XlsxCalculationInput { sheets: XlsxCalculationSheet[]; names: XlsxCalculationName[]; date1904: boolean }
-export interface XlsxCalculationIssue { location?: string; code: string; message: string }
-export interface XlsxCalculatedCell { sheetId: string; row: number; column: number; value: Exclude<XlsxScalar, null>; error: boolean }
+import type { XlsxCalculator, XlsxCalculatedCell, XlsxCalculationIssue, XlsxScalar } from '../../../core/office/xlsxCalculation'
 
 const excelErrors = new Set(['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#SPILL!', '#CALC!', '#GETTING_DATA'])
 // This adapter intentionally projects calculation data, not file-system identity,
@@ -37,7 +31,7 @@ function calculationFormula(formula: string): string {
 
 /** Only an in-memory calculation projection crosses this boundary. The result is
  * returned after its own instance finishes; no callback owns an OfficePackage. */
-export async function calculateXlsxHeadless(input: XlsxCalculationInput, options?: { offlineTrial: boolean }): Promise<{ cells: XlsxCalculatedCell[]; issues: XlsxCalculationIssue[] }> {
+export const calculateXlsxHeadless: XlsxCalculator = async (input, options) => {
   // Keep the CommonJS boundary used by the verified Node-only runtime. No render,
   // browser, network workbook loader, or commercial import/export plugin is loaded.
   const { Univer, LocaleType, DateSystem, CellValueType } = require('@univerjs/core') as typeof import('@univerjs/core')

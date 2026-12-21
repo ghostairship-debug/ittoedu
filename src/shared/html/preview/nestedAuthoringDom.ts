@@ -41,9 +41,8 @@ export function createNestedDomAuthoring(root: HTMLElement, factory: typeof crea
     } catch { return value }
   }
   const frameIdentity = (frame: HTMLIFrameElement) => {
-    const siblings = [...frame.ownerDocument.querySelectorAll('iframe')]
-    if (frame.id && siblings.filter(value => value.id === frame.id).length === 1) return `id:${encodeURIComponent(frame.id)}`
-    if (frame.name && siblings.filter(value => value.name === frame.name).length === 1) return `name:${encodeURIComponent(frame.name)}`
+    const identity = frameFacts.frameIdentity(frame)
+    if (identity) return identity
     const parts: string[] = []
     for (let node: Element | null = frame; node?.parentElement; node = node.parentElement)
       parts.unshift(`${node.localName}:${[...node.parentElement.children].indexOf(node)}`)
@@ -105,7 +104,8 @@ export function createNestedDomAuthoring(root: HTMLElement, factory: typeof crea
             const nested = child.contentDocument
             if (!nested?.documentElement) continue
             const source = child.getAttribute('src')
-            const childScope = `${scope}/${frameIdentity(child)}${source ? `@${reference(source, document)}` : ''}`
+            const target = child.hasAttribute('srcdoc') ? child.getAttribute('data-cw-frame-source') : source && reference(source, document)
+            const childScope = `${scope}/${frameIdentity(child)}${target ? `@${target}` : ''}`
             visit(nested, nested.documentElement, child, childScope)
           } catch { /* Foreign/opaque documents remain outside this content adapter. */ }
         }

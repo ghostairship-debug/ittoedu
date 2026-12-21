@@ -38,12 +38,12 @@ it('observes only actual committed body-tool progression; chat and complete argu
     const provider: ModelProvider = { async *stream(request) {
       requests++
       const target = JSON.parse(String(request.messages[1].content).split('：')[1])[0].writable[0].target
-      const argumentsText = JSON.stringify({ target, content: 'NEW text' })
-      const calls = requests === 1 && mode !== 'chat' ? [{ id: 'provider-operation', name: 'text.replace', argumentsText }] : []
+      const argumentsText = JSON.stringify({ mode: 'replace', target, content: 'NEW text' })
+      const calls = requests === 1 && mode !== 'chat' ? [{ id: 'provider-operation', name: 'file.write', argumentsText }] : []
       yield { type: 'text.delta', requestId: request.requestId, sequence: 0, text: '普通聊天流' }
       if (calls.length && mode !== 'final') {
         const parts = mode === 'progressive' ? [argumentsText.slice(0, -5), argumentsText.slice(-5)] : [argumentsText]
-        for (const [index, argumentsDelta] of parts.entries()) yield { type: 'tool.delta', requestId: request.requestId, sequence: index + 1, index: 0, id: 'provider-operation', name: 'text.replace', argumentsDelta }
+        for (const [index, argumentsDelta] of parts.entries()) yield { type: 'tool.delta', requestId: request.requestId, sequence: index + 1, index: 0, id: 'provider-operation', name: 'file.write', argumentsDelta }
       }
       yield { type: 'response.completed', requestId: request.requestId, sequence: 10, responseId: 'response', actualModel: 'fixture',
         assistant: { role: 'assistant', content: 'done' }, toolCalls: calls, finishReason: calls.length ? 'tool_calls' : 'stop', nativeResponse: {} }

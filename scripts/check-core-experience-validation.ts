@@ -14,15 +14,18 @@ export const fixedBehaviorTests = [
 const dynamicConsumers: readonly [RegExp, readonly string[]][] = [
   [/^src\/(?:main\/ipc\.ts|preload\/|shared\/.*(?:ipc|bridge))/i,
     ['tests/unit/g20M16ClipboardIpc.test.ts', 'tests/unit/g20CrossRealmBytes.test.ts']],
-  [/^src\/(?:core\/(?:tools|course|drivers)\/|renderer\/(?:grapes|documents?|documentFiles|composition|course|store)\/)/,
-    ['tests/unit/tableRichEditing.test.tsx', 'tests/unit/htmlGrapesProjection.test.ts']],
-  [/^src\/(?:main\/workbench\/(?:execution|compute|images|contentApply|projectFiles)\/|core\/(?:tools|components)\/|shared\/(?:contracts|workbench)\/)/,
+  [/^src\/(?:core\/(?:tools|v2|drivers)\/|renderer\/(?:glx|documentFiles|lessonWorkspace)\/)/,
+    ['tests/integration/stage1/1cProjectEditAndLinkage.test.ts', 'tests/unit/htmlGrapesProjection.test.ts']],
+  [/^src\/(?:main\/workbench\/(?:execution|compute|images|glx|projectFiles)\/|core\/tools\/|shared\/(?:contracts|workbench)\/)/,
     ['tests/integration/g20ExecutionOutcomeR7.test.ts', 'tests/integration/g20ComputeJobRecovery.test.ts',
-      'tests/integration/creationWorkspaceImageRecovery.test.ts', 'tests/integration/h1CanonicalContentApply.test.ts']],
+      'tests/integration/creationWorkspaceImageRecovery.test.ts', 'tests/integration/stage1/1jGlxTransactions.test.ts']],
   [/^src\/shared\/(?:contracts|workbench)\//,
-    ['tests/unit/tableRichEditing.test.tsx', 'tests/unit/htmlGrapesProjection.test.ts']],
-  [/^(?:scripts\/|resources\/built-in-components\/|src\/.*componentSource)/i,
-    ['tests/unit/nodeExportHostFontWiring.test.ts', 'tests/unit/componentSourceQ0.test.tsx']],
+    ['tests/integration/stage1/1cProjectEditAndLinkage.test.ts', 'tests/unit/htmlGrapesProjection.test.ts']],
+  [/^scripts\/(?:prepare-source-launch\.mjs|windowsSourceLaunchContract\.ts)$/, ['tests/unit/windowsSourceLaunchContract.test.ts']],
+  [/^(?:scripts\/(?:glxRelease\w*|verify-release|verify-w3-windows-portability)\.ts|docs\/creative-production\/works\/blue-descent\/(?:src|media)\/|src\/core\/delivery\/)/,
+    ['tests/unit/glxReleaseFixture.test.ts']],
+  [/^scripts\/(?:verify-release|releaseArtifactBoundary)\.ts$/, ['tests/unit/releaseArtifactBoundary.test.ts']],
+  [/^electron-builder\.yml$/, ['tests/unit/packagedRuntimeBoundary.test.ts']],
   [/^vendor\/fonts\/.*\/LICENSE$/, ['tests/unit/bundledFonts.test.ts']],
   [/^\.github\/workflows\/check-contracts\.yml$/, ['tests/unit/scopedValidationWorkflow.test.ts']],
 ]
@@ -30,7 +33,6 @@ const dynamicConsumers: readonly [RegExp, readonly string[]][] = [
 // Independently approved first-slice behavior roots. Related is a discovery set,
 // not an instruction to expand ordinary edits into model/installation matrices.
 const niBehaviorRoots: readonly [RegExp, readonly string[]][] = [
-  [/^src\/components\/table\//, ['tests/unit/tableRichEditing.test.tsx']],
   [/^src\/main\/workbench\/htmlPreview\//, ['tests/unit/htmlGrapesProjection.test.ts']],
   [/^src\/main\/workbench\/jobs\/HostJobService\.ts$/, [
     'tests/unit/coreExperienceReadyImageResults.test.ts', 'tests/integration/creationWorkspaceImageRecovery.test.ts',
@@ -75,7 +77,8 @@ export interface ValidationPlan {
 }
 
 export function selectValidation(changed: readonly string[], requiredConsumers: readonly string[] = []): ValidationPlan {
-  const code = changed.some(path => /^(?:src\/|tests\/|scripts\/|resources\/|artifacts\/|vendor\/|\.github\/workflows\/)|^(?:package(?:-lock)?\.json|(?:tsconfig.*\.json)|(?:vite.*\.ts)|playwright\.config\.ts)$/.test(path))
+  const code = changed.some(path => /^(?:src\/|tests\/|scripts\/|resources\/|artifacts\/|vendor\/|\.github\/workflows\/)|^(?:package(?:-lock)?\.json|(?:tsconfig.*\.json)|(?:vite.*\.ts)|playwright\.config\.ts)$/.test(path)
+    || dynamicConsumers.some(([pattern]) => pattern.test(path)))
   if (!code) return { status: 'not-applicable', reason: 'No executable, test, generated-resource or validation input changed', tests: [], importBoundaries: false }
   const tests = new Set<string>([...fixedBehaviorTests, ...requiredConsumers])
   for (const path of changed) {
@@ -239,10 +242,11 @@ export async function discoverValidation(trusted: string, candidate: string, out
 }
 
 /** Bind each suite to its dependency/fixture/config boundary, not the whole candidate. */
+const releaseInputs = ['docs/creative-production/works/blue-descent/src', 'docs/creative-production/works/blue-descent/media']
 const completeReplayInputs: Readonly<Record<string, readonly string[]>> = {
-  'tests/unit/g20DocumentSession.test.ts': ['tests/fixtures/course-project-v9'],
+  'tests/unit/g20DocumentSession.test.ts': [],
   'tests/integration/g20MarkdownRepeatedSelection.test.ts': [], // In-memory fixture, no external file input.
-  'tests/unit/courseProjectArchive.test.ts': ['tests/fixtures/course-project-v9'],
+  'tests/unit/glxReleaseFixture.test.ts': releaseInputs,
   'tests/unit/scopedValidationWorkflow.test.ts': ['.github/workflows/check-contracts.yml'],
 }
 
@@ -279,7 +283,8 @@ export function reusableTests(plan: ValidationPlan, evidence: NonNullable<Execut
 export function candidateManifest(root: string, plan: ValidationPlan) {
   return manifest(root, [...filesUnder(root, 'src'), ...filesUnder(root, 'resources'),
     ...filesUnder(root, 'artifacts'), ...filesUnder(root, 'scripts'), ...filesUnder(root, 'vendor'),
-    ...filesUnder(root, 'tests'), ...filesUnder(root, 'dist-player'), ...plan.tests, ...policyPaths,
+    ...filesUnder(root, 'tests'), ...releaseInputs.flatMap(directory => filesUnder(root, directory)),
+    'electron-builder.yml', ...plan.tests, ...policyPaths,
     ...readdirSync(root).filter(path => /^(?:tsconfig.*\.json|vite.*\.ts)$/.test(path))])
 }
 

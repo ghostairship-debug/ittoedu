@@ -3,10 +3,11 @@ import type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
 import { useWorkbenchLayoutPrefs } from './useWorkbenchLayoutPrefs'
 import { WorkspaceChrome } from './WorkspaceChrome'
 import { WorkspaceResources } from './WorkspaceResources'
-import { useWorkspaceOriginalPlacement } from '../../composition/WorkspaceOriginalPlacement'
+import type { WorkspaceMediaSource } from '../workspaceMediaSourceContext'
 import { WorkspaceContentHost } from './WorkspaceContentHost'
 import { XlsxChartSourceTabs } from '../../documentFiles/html/useXlsxChartSources'
-import { XlsxCourseTables } from '../../composition/XlsxCourseTables'
+import { HtmlTableLinks, useTableLinks } from '../../workbench/xlsxTableLinks'
+import type { ExcelTableSource } from '../../documentFiles/html/htmlTableFigureSource'
 import { WorkspaceSessionHost } from './WorkspaceSessionHost'
 import { WorkspaceGrid } from './WorkspaceGrid'
 import { WorkbenchSessionPortalProvider } from '../../workbench/WorkbenchSessionPortal'
@@ -14,7 +15,6 @@ import { WorkspaceMediaSourceProvider } from '../workspaceMediaSourceContext'
 import { ElementTextCardLayer } from '../../workbench/elementCards/ElementTextCards'
 import { WorkbenchSurfaceContext, type WorkbenchSurface } from './WorkbenchSurface'
 import { WorkspaceStart } from './WorkspaceStart'
-import { usePptxPicker } from './usePptxPicker'
 import type { StudioSection } from '../../workbench/studio/WorkflowStudio'
 export type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
 
@@ -22,6 +22,8 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
   const layout = useWorkbenchLayoutPrefs()
   const { state, tabs, actions } = props
   const studioReference = useRef<(() => string) | null>(null)
+  const composerRef = useRef<HTMLTextAreaElement>(null)
+  const addMaterialsRef = useRef<HTMLButtonElement>(null)
   const studioEdit = useRef<((instruction: string) => void) | null>(null)
   const canvasReference = useRef<(() => string) | null>(null)
   const [studioHost, mountStudio] = useState<HTMLDivElement | null>(null)
@@ -91,10 +93,8 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
     setStudioVisible(false)
     setExpanded(false)
   }, [state.workspace])
-  const pptx = usePptxPicker(file => {
-    void actions.run(async () => { if (await actions.newCourseFromPptx(file)) showDocument() })
-  })
   const surface: WorkbenchSurface = {
+    composerRef, addMaterialsRef,
     mode, hasDocument, section, studioTabs, studioReference, studioEdit, canvasReference, studioHost, mountStudio, openStudio, closeStudio, showChat, showDocument,
     studioTitle, setStudioTitle, studioMenuHost, mountStudioMenu, inspectorHost, storyboardInspectorHost, boardInspectorHost,
     inspectorVisible,
@@ -103,20 +103,32 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
     assistantDock: layout.prefs.assistantDock,
     setAssistantDock: layout.setAssistantDock,
     expand, expanded, setExpanded,
-    welcomeActions: <WorkspaceStart host={props} pickPptx={pptx.pick}
+    welcomeActions: <WorkspaceStart host={props}
       openStudio={window.desktopAPI?.execution ? openStudio : undefined}
       revealFiles={() => { layout.setExplorerOpen(true); actions.setMobilePane('navigation') }} />,
   }
-  const originals = useWorkspaceOriginalPlacement(state.workspace, props.workspaceFiles, mode === 'document' && tabs.isCourseActive)
-  return <WorkspaceMediaSourceProvider directory={state.workspace} files={props.workspaceFiles} workbookTabs={tabs} placeOriginal={originals.placeOriginal}>
-    {originals.dialog}
+  const htmlTables = useTableLinks<ExcelTableSource>(tabs.tabs, state.workspace)
+  const files = props.workspaceFiles
+  const glxActive = mode === 'document' && tabs.tabs.some(tab => tab.id === tabs.activeTab && tab.glx)
+  const placeOriginal: WorkspaceMediaSource['placeOriginal'] = glxActive && files
+    ? (workspaceId, entryId, embedded) => void actions.run(async () => {
+      const editor = tabs.activeDocumentTarget()?.getEditor()
+      if (!editor?.insertGlx) throw new Error('当前工程尚未就绪。')
+      const navigation = tabs.captureNavigationIdentity()
+      await editor.insertGlx(async () => {
+        const entry = await files({ type: 'resolve', workspaceId, entryId })
+        if (navigation !== tabs.captureNavigationIdentity()) return
+        const source = await actions.prepareGlxSource({ path: entry.resolvedPath, embedded })
+        return navigation === tabs.captureNavigationIdentity() ? source : undefined
+      })
+    }) : undefined
+  return <WorkspaceMediaSourceProvider directory={state.workspace} files={files} workbookTabs={tabs} placeOriginal={placeOriginal}>
     <XlsxChartSourceTabs value={tabs.tabs}>
     <WorkbenchSessionPortalProvider><WorkbenchSurfaceContext.Provider value={surface}>
     <div className="lesson-workspace-shell" data-execution={true} data-surface={mode}>
-      <WorkspaceChrome props={props} layout={layout} pickPptx={pptx.pick} />
-      {pptx.element}
+      <WorkspaceChrome props={props} layout={layout} />
       {state.error && <div role="alert" className="lesson-workspace-error">{state.error}</div>}
-      {state.importingCourse && <div role="status" className="lesson-workspace-import-status">正在导入 PPT… <button type="button" onClick={actions.cancelNewCourseFromPptx}>取消导入</button></div>}
+      {state.importingCourse && <div role="status" className="lesson-workspace-import-status">正在导入原件… <button type="button" onClick={actions.cancelImportGlx}>取消导入</button></div>}
       <WorkspaceGrid layout={layout} mobilePane={state.mobilePane} selectPane={actions.setMobilePane}
         inspectors={<>
           {studioTabs.includes('design') && <div className="studio studio-side-host" hidden={section !== 'design'} ref={mountInspector} />}
@@ -124,9 +136,9 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
           {studioTabs.includes('board') && <div className="studio studio-side-host" hidden={section !== 'board'} ref={mountBoard} />}
         </>}
         resources={<WorkspaceResources props={props} layout={layout} />}
-        content={<XlsxCourseTables tabs={tabs.tabs} workspace={state.workspace}>
+        content={<HtmlTableLinks.Provider value={htmlTables}>
           <WorkspaceContentHost props={props} layout={layout} />
-        </XlsxCourseTables>}
+        </HtmlTableLinks.Provider>}
         assistant={<WorkspaceSessionHost props={props} />} />
       <ElementTextCardLayer />
     </div>

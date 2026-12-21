@@ -31,6 +31,19 @@ it('confirms visible input first, then sends only the settled identity and repor
   } finally { view.unmount(); unregister(); vi.unstubAllGlobals() }
 })
 
+it('submits the chosen reader protection profile from the current HTML toolbar', async () => {
+  const unregister = workbenchSelection.register('doc', async () => committed)
+  const exportHtml = vi.fn(async () => ({ path: 'copy.html', warning: '已回退安全档' }))
+  vi.stubGlobal('desktopAPI', { exportHtml })
+  const view = render(<Toolbar />)
+  try {
+    fireEvent.change(screen.getByLabelText('网页交付保护'), { target: { value: 'enhanced' } })
+    fireEvent.click(screen.getByRole('button', { name: '导出离线网页' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('已回退安全档')
+    expect(exportHtml).toHaveBeenCalledWith(expect.objectContaining({ documentId: 'doc', readerProfile: 'enhanced' }))
+  } finally { view.unmount(); unregister(); vi.unstubAllGlobals() }
+})
+
 it('keeps the warning and selectable export path in the document until dismissed across view changes', async () => {
   const unregister = workbenchSelection.register('doc', async () => committed)
   const path = 'D:/共享目录/' + '导出项目'.repeat(30) + '.html'

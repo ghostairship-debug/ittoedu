@@ -12,14 +12,15 @@ it('binds a no-UI resident to its explicit root while a later GUI cannot replace
   try {
     const first = path.join(directory, 'first'), second = path.join(directory, 'second')
     await mkdir(first); await mkdir(second)
-    const f = await residentMcpFixture({ host: new DocumentHostService(path.join(directory, 'documents')), directory, workspaceRoot: first })
+    const f = await residentMcpFixture({ host: new DocumentHostService(path.join(directory, 'documents')), directory, workspaceRoot: first,
+      settings: { permission: 'workspace' } })
     close = f.close
     await f.conversations.registerWorkspace({ workspaceId: 'second', rootPath: await realpath(second), managed: false, authorization: 'user-selected' })
     await f.service.setInitialWorkspace('second')
     f.ui.state = null
     expect(await f.service.connectionInfo()).toMatchObject({ workspaceId: 'second', workspace: await realpath(second), permission: 'workspace' })
     const client = await f.connect()
-    expect((await f.service.status()).sessions[0]).toMatchObject({ workspaceId: 'second' })
+    expect((await f.service.status()).sessions[0]).toMatchObject({ workspaceId: 'second', permission: 'workspace' })
     f.ui.state = { workspaceId: 'space' }
     expect(await f.service.connectionInfo()).toMatchObject({ workspaceId: 'second', workspace: await realpath(second) })
     // A GUI-started host follows the existing UI owner when no CLI root was frozen.

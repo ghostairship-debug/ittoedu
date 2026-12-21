@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { exportHtmlDocument } from '../../src/main/workbench/htmlImport/exportHtmlDocument'
-import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { legacyHtml } from '../helpers/legacyHtml'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 
 const dialog = vi.hoisted(() => ({ showMessageBox: vi.fn(), showSaveDialog: vi.fn() }))
@@ -38,12 +38,15 @@ async function fixture(initial = source) {
 }
 
 it('asks before using dist and carries only current authoring records into the offline copy', async () => {
-  const { root, entry, dist, output, host, opened, publish } = await fixture()
-  await Promise.all([fs.writeFile(dist, built),
+  const heading = '<h1 id="title">原稿</h1>'
+  const initial = source.replace('<main id="app"></main>', '<main id="app">' + heading + '</main>')
+  const { root, entry, dist, output, host, opened, publish } = await fixture(initial)
+  const outputPage = built.replace('<main id="app"></main>', '<main id="app">' + heading + '</main>')
+  await Promise.all([fs.writeFile(dist, outputPage),
     fs.writeFile(path.join(root, 'dist/assets/app.css'), 'main{color:blue}'),
-    fs.writeFile(path.join(root, 'dist/assets/app.js'), 'document.getElementById("app").innerHTML=\'<h1 id="title">原稿</h1>\''),
+    fs.writeFile(path.join(root, 'dist/assets/app.js'), 'document.getElementById("app").onclick=()=>{document.title="ok"}'),
   ])
-  const edited = patchHtmlAuthoringRecords(source.replace('<main', '<p>源码独有改动</p><main'), {
+  const edited = legacyHtml(initial.replace('<main', '<p>源码独有改动</p><main'), {
     title: { kind: 'text', binding: { kind: 'dom', path: [
       { tag: 'body', index: 1 }, { tag: 'main', index: 0, attributes: { id: 'app' } }, { tag: 'h1', index: 0, attributes: { id: 'title' } },
     ], textIndex: 0, baseline: '原稿' }, overrides: { text: '教师修订', style: { color: 'teal' } } },
@@ -60,15 +63,19 @@ it('asks before using dist and carries only current authoring records into the o
   }))
   const html = await fs.readFile(output, 'utf8')
   expect(html).not.toMatch(/src\/main\.tsx|源码独有改动/)
-  expect(html).toContain('main{color:blue}')
+  expect(html).not.toContain('cw-html-authoring-consumer')
   const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true })
   try {
+    expect(dom.window.getComputedStyle(dom.window.document.querySelector('main')!).color).toBe('rgb(0, 0, 255)')
     const title = dom.window.document.querySelector('h1')!
     expect(title.textContent).toBe('教师修订')
     expect(title.style.color).toBe('teal')
+    title.click()
+    expect(dom.window.document.title).toBe('ok')
+    expect(html).not.toContain('cw-html-authoring-')
   } finally { dom.window.close() }
-  expect(await fs.readFile(entry, 'utf8')).toBe(source)
-  expect(await fs.readFile(dist, 'utf8')).toBe(built)
+  expect(await fs.readFile(entry, 'utf8')).toBe(initial)
+  expect(await fs.readFile(dist, 'utf8')).toBe(outputPage)
   expect((await host.internalAPI.read(documentId)).dirty).toBe(true)
 })
 
@@ -78,7 +85,7 @@ it('rebinds a banner moved after the build by its unique id and flags an absent 
   const { dist, output, host, opened, publish } = await fixture(initial)
   const build = '<!doctype html><html><head></head><body>' + banner + '<main id="app"></main></body></html>'
   await fs.writeFile(dist, build)
-  const edited = patchHtmlAuthoringRecords(initial.replace('id="banner"', 'id="banner" data-cw-author-key="move"'), {
+  const edited = legacyHtml(initial.replace('id="banner"', 'id="banner" data-cw-author-key="move"'), {
     move: { kind: 'text', binding: { kind: 'dom', path: [
       { tag: 'body', index: 1 }, { tag: 'h1', index: 0, attributes: { 'data-cw-author-key': 'move' } },
     ], textIndex: 0, baseline: '活动' }, overrides: { geometry: { translateX: 42, translateY: 8 } } },
@@ -92,12 +99,14 @@ it('rebinds a banner moved after the build by its unique id and flags an absent 
     try { return Array.from(dom.window.document.querySelectorAll('h1'), node => node.style.translate) }
     finally { dom.window.close() }
   }
-  expect(await publish(current)).toEqual({ path: output })
+  expect(await publish(current)).toMatchObject({ path: output, warning: expect.stringContaining('已有构建') })
   expect(await positions()).toEqual([expect.stringMatching(/42px.*8px/)])
   expect(await fs.readFile(dist, 'utf8')).toBe(build)
   await fs.writeFile(dist, build.replace(banner, '<h1>活动</h1><h1>活动</h1>'))
-  expect(await publish(current)).toMatchObject({ path: output, warning: expect.stringMatching(/1 处.*无法定位/) })
-  expect(await positions()).toEqual(['', ''])
+  const previous = await fs.readFile(output, 'utf8')
+  await expect(publish(current)).rejects.toThrow(/无法安全转接|核对源码/)
+  expect(await fs.readFile(output, 'utf8')).toBe(previous)
+  expect(await fs.readFile(dist, 'utf8')).toBe(build.replace(banner, '<h1>活动</h1><h1>活动</h1>'))
 })
 
 it('cancels before reading the build and never delivers a missing or unbuilt entry as an offline page', async () => {

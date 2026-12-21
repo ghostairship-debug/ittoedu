@@ -1,14 +1,15 @@
 import { z } from 'zod'
 import type { PortableOfficePreview, PortableOfficeSelection, IndependentCopyReceipt } from './portableOffice'
 import type { WorkspaceEmbeddedSource } from './workspaceLinks'
-import { ownRecordSchema } from '../ownRecordSchema'
+import { ownJsonValueSchema, ownRecordSchema } from '../ownRecordSchema'
 import { flowDocumentRecoverySchema } from '../flowDocumentRecovery'
-import { componentOperationBatchSchema, courseProjectV10Schema, jsonValueSchema } from '../contracts/component-platform/schema'
 import type { DocumentBinding, DocumentDispatchOptions, DocumentHostEvent, DocumentKind, DocumentModel, DocumentOperation, DocumentOperationResult, DocumentSnapshot, DocumentSnapshotHead } from './document'
 export type { DocumentDispatchOptions } from './document'
 
 /** Recovery discovery is metadata. The model and its History are read only by restore. */
 export interface DocumentRecoverySummary {
+  glx?: boolean
+  locked?: boolean
   documentId: string
   epoch: string
   revision: number
@@ -42,7 +43,7 @@ export interface ReconcileDocumentFile {
 const id = z.string().min(1).max(512)
 /** Auxiliary input recovery only. These records never apply a command or enter History. */
 export const advancedDraftRecoverySchema = z.object({ kind: z.enum(['source', 'json', 'surface-content']), projectId: id,
-  documentId: id, epoch: id, key: z.string().min(1), payload: jsonValueSchema }).strict()
+  documentId: id, epoch: id, key: z.string().min(1), payload: ownJsonValueSchema }).strict()
 export type AdvancedDraftRecovery = z.infer<typeof advancedDraftRecoverySchema>
 export const propertyDraftRecoverySchema = z.object({ bindingKey: z.string().min(1), label: z.string(),
   kind: z.enum(['text', 'number', 'range', 'chart', 'structured']), raw: z.string(), baseline: z.string().optional(), composing: z.boolean() }).strict()
@@ -70,14 +71,10 @@ const resources = z.object({ assets: ownRecordSchema(z.string(), bytes), compone
 const model = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('markdown'), source: z.string(), resources }).strict(),
   z.object({ kind: z.literal('text'), source: z.string(), resources }).strict(),
-  z.object({ kind: z.literal('course-v10'), project: courseProjectV10Schema, resources }).strict(),
 ])
-const command = z.union([
-  componentOperationBatchSchema,
-  z.discriminatedUnion('type', [
+const command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('markdown.splice'), from: z.number().int().nonnegative(), to: z.number().int().nonnegative(), text: z.string(), resources: resources.optional() }).strict(),
   z.object({ type: z.literal('markdown.replace'), source: z.string(), resources: resources.optional() }).strict(),
-  ]),
 ])
 const operation = z.object({
   documentId: id, epoch: id, operationId: id, baseRevision: z.number().int().nonnegative(),
@@ -93,7 +90,6 @@ export type SaveDirectoryContext = z.infer<typeof saveDirectoryContextSchema>
 
 export const documentHostRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('list') }).strict(),
-  z.object({ type: z.literal('bootstrap-course') }).strict(),
   z.object({ type: z.literal('create'), model, suggestedName: id }).strict(),
   z.object({ type: z.literal('open'), path: z.string().min(1).max(32767) }).strict(),
   z.object({ type: z.literal('read'), documentId: id }).strict(),
@@ -128,7 +124,6 @@ export type DocumentHostRequest = z.infer<typeof documentHostRequestSchema>
 
 export interface DocumentHostAPI {
   list(): Promise<DocumentSnapshot[]>
-  bootstrapCourse(): Promise<DocumentSnapshot>
   create(model: DocumentModel, suggestedName: string): Promise<DocumentSnapshot>
   open(path: string): Promise<DocumentSnapshot>
   read(documentId: string): Promise<DocumentSnapshot>

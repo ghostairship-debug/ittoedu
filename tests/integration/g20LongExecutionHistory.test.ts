@@ -14,8 +14,12 @@ it('keeps 10000 durable events searchable across snapshots/blobs/restart and sha
     const inputs: ExecutionEventInput[] = Array.from({ length: 10000 }, (_, index) => ({ eventId: `event-${index}`, conversationId: 'long', taskId: 'task', runId: 'run', itemId: `item-${index}`, source: 'builtin', type: 'text', update: 'snapshot', time: index,
       data: { text: index === 123 ? '旧快照唯一关键词' : index === 4567 ? '大输出'.repeat(1000) + '深处唯一关键词' : `中文历史片段 ${index}` } }))
     inputs[9999] = { ...inputs[9999], itemId: 'item-123', data: { text: '最终替换的内容' } }
+    // The running task and timeline view each hold their own projection until released.
+    store.retain('long', 'run:run')
     for (let offset = 0; offset < inputs.length; offset += 500) await store.batchAppend(inputs.slice(offset, offset + 500))
+    await store.release('long', 'run:run')
     const seedAndWriteMs = performance.now() - start, reopened = new ExecutionEventStore({ directory })
+    reopened.retain('long', 'view:timeline')
     let projection = emptyExecutionProjection('long'), count = 0, cursor = 0
     const readStart = performance.now()
     do { const page = await reopened.readPage({ conversationId: 'long', after: cursor, limit: 137 }); projection = foldExecutionEvents(projection, page.events); count += page.events.length; cursor = page.cursor; if (!page.hasMore) break } while (true)
@@ -52,5 +56,6 @@ it('keeps 10000 durable events searchable across snapshots/blobs/restart and sha
     const folder = path.join(directory, (await fs.readdir(directory))[0]), segment = (await fs.readdir(folder)).filter(name => name.endsWith('.events')).sort()[0]
     const filename = path.join(folder, segment), damaged = await fs.readFile(filename); damaged[49] ^= 1; await fs.writeFile(filename, damaged)
     await expect(reopened.readPage({ conversationId: 'long', limit: 1 })).rejects.toMatchObject({ code: 'event-corrupt' })
+    await reopened.release('long', 'view:timeline')
   } finally { if (!path.resolve(directory).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('invalid fixture'); await fs.rm(directory, { recursive: true, force: true }) }
 }, 30000)

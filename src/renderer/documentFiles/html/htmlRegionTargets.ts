@@ -1,9 +1,11 @@
 import type { HtmlElementProbe } from '../../../shared/workbench/htmlPreview'
 import type { HtmlSourceNode } from '../../../shared/html/htmlSourceStructure'
+import { applyElementDragToSource, proveHitTransformChain } from '../../../shared/html/v2/directEditFacade'
+import { parseHtmlStartTag } from '../../../shared/html/htmlSourceScanner'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 import type { HtmlPreviewController } from './htmlPreviewController'
-import { splitCssAxes } from '../../../components/web/authoringDom'
-import { invertMatrix, transformVector } from '../../../core/components/geometry'
+import { splitCssAxes } from '../../../shared/html/preview/authoringDom'
+import { invertMatrix, transformVector } from '../../../shared/affineGeometry'
 
 type Point = { x: number; y: number }
 interface Owner {
@@ -86,6 +88,12 @@ export async function beginElementDrag(frame: HTMLIFrameElement, start: Point, s
   const inline = document.createElement('span').style
   inline.cssText = node.attributes.style ?? ''
   const computed = probe.styles.find(([name]) => name === 'translate')?.[1] ?? 'none'
+  const selector = probeSelector(probe)
+  const options = { computedTranslate: computed, computedDisplay: probe.styles.find(([name]) => name === 'display')?.[1] }
+  const source = owner.analysis.source
+  const proof = proveHitTransformChain(source, selector, options)
+  const needsHit = probe.receiver || ['button', 'a', 'input', 'select', 'textarea', 'summary', 'canvas', 'g'].includes(node.name)
+    || node.attributes.role === 'button'
   // Preserve relative units from inline CSS. Where an author override exists,
   // the committed source absorbs the visible offset as the old override exits.
   const base = inline.translate && !node.attributes['data-cw-author-key'] && !/^(initial|inherit|unset|revert(-layer)?)$/.test(inline.translate)
@@ -94,15 +102,28 @@ export async function beginElementDrag(frame: HTMLIFrameElement, start: Point, s
   const offset = (value: string | undefined, delta: number) =>
     value ? `calc(${value} + ${delta}px)` : `${delta}px`
   return {
-    node, probe,
+    node, probe, hitSync: proof,
     preview(delta: Point) {
       const { x, y } = transformVector(inverse, delta)
       owner.broker.previewGeometry(authorKey, { translateX: x, translateY: y })
     },
     clear() { owner.broker.previewGeometry(authorKey, null) },
-    style(delta: Point) {
+    style(delta: Point): Record<string, string> {
       const { x, y } = transformVector(inverse, delta)
       const css = document.createElement('span').style
+      // A purely visual item can move without claiming click synchronization.
+      // Known split hit boxes and unproved controls need a source edit.
+      if (!proof.provable && (needsHit || proof.category !== 'unproven')) throw new Error(proof.reason)
+      if (proof.provable) {
+        if (proof.start !== node.address?.from) throw new Error('拖动目标已变化，请重新拾取。')
+        const result = applyElementDragToSource(source, selector, { dx: x, dy: y }, options)
+        if (!result.applied) throw new Error(result.reason)
+        const tag = parseHtmlStartTag(result.source, proof.start)
+        css.cssText = tag?.attributes.find(attr => attr.name === 'style')?.decodedValue ?? ''
+        if (!css.translate) throw new Error('无法保留元素原有位移，请在源码中调整。')
+        return { translate: css.translate + (proof.important ? ' !important' : ''),
+          ...(proof.inlineBox && { display: 'inline-block' }) }
+      }
       css.translate = [offset(axes[0], x), offset(axes[1], y), ...axes.slice(2)].join(' ')
       if (!css.translate) throw new Error('无法保留元素原有位移，请在源码中调整。')
       return { translate: css.translate + (inline.getPropertyPriority('translate') ? ' !important' : '') }

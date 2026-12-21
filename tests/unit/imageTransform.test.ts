@@ -2,9 +2,8 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { crc32, inflateSync } from 'node:zlib'
-import { unzipSync } from 'fflate'
+import { createGlxBytes, createGlxModel, readGlxModel } from '@/core/drivers/GlxV2Driver'
 import sharp from 'sharp'
-import { buildArchitectureBaselineFixtureOutputs } from '../../scripts/build-architecture-baseline-fixtures'
 import { imageTransformInputSchema, MAX_IMAGE_TRANSFORM_PIXELS } from '@/shared/imageTransformContract'
 import { decodeImageTransformPng, encodeImageTransformPng, inspectImageTransformSource, transformImageAsset, transformImagePixels } from '@/renderer/project/imageTransform'
 
@@ -15,20 +14,19 @@ const red = [255, 0, 0, 255], green = [34, 197, 94, 255]
 const corruptBaselinePng = () => new Uint8Array(readFileSync(new URL('../fixtures/image-validation/architecture-baseline-corrupt-idat.png', import.meta.url)))
 
 describe('deterministic original-image transforms', () => {
-  it('generates decodable and recolorable PNG assets in every architecture baseline archive', async () => {
-    const built = buildArchitectureBaselineFixtureOutputs()
-    for (const fixture of built.manifest.fixtures) {
-      const images = Object.entries(unzipSync(built.outputs[fixture.filename]!)).filter(([path]) => path.endsWith('.png'))
-      expect(images.length, fixture.filename).toBeGreaterThan(0)
-      for (const [path, bytes] of images) {
-        const original = await sharp(bytes, { failOn: 'warning' }).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
-        expect(original.info, `${fixture.filename}/${path}`).toMatchObject({ width: 1, height: 1, channels: 4 })
-        expect([...original.data]).toEqual(red)
-        await expect(inspectImageTransformSource(bytes, 'image/png')).resolves.toEqual({ status: 'ready', width: 1, height: 1 })
-        const transformed = await transformImageAsset(bytes, 'image/png', redToGreen())
-        expect([...await sharp(transformed.bytes, { failOn: 'warning' }).ensureAlpha().raw().toBuffer()]).toEqual(green)
-      }
-    }
+  it('keeps PNG assets decodable and recolorable across a GLX save and cold open', async () => {
+    const png = await sharp(Buffer.from(red), { raw: { width: 1, height: 1, channels: 4 } }).png().toBuffer()
+    const model = createGlxModel({ title: '图像', files: {
+      'index.html': Buffer.from('<img src="images/pixel.png">'), 'images/pixel.png': png,
+    } })
+    const saved = await readGlxModel(await createGlxBytes(model))
+    const bytes = saved.resources.assets['images/pixel.png']!
+    const original = await sharp(bytes, { failOn: 'warning' }).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+    expect(original.info).toMatchObject({ width: 1, height: 1, channels: 4 })
+    expect([...original.data]).toEqual(red)
+    await expect(inspectImageTransformSource(bytes, 'image/png')).resolves.toEqual({ status: 'ready', width: 1, height: 1 })
+    const transformed = await transformImageAsset(bytes, 'image/png', redToGreen())
+    expect([...await sharp(transformed.bytes, { failOn: 'warning' }).ensureAlpha().raw().toBuffer()]).toEqual(green)
   })
 
   it('rejects the retained baseline PNG with its original corrupt IDAT checksum', async () => {

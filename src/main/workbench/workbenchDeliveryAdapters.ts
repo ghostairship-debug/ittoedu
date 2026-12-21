@@ -8,22 +8,35 @@ import type { ExportFormat } from '../../shared/workbench/toolPorts'
 import type { ToolRunGrant } from '../../shared/workbench/tools'
 import { isInsideRoot } from '../../shared/workbench/executionPermission'
 import { startDirectory } from './execution/AgentFileService'
-import { prepareComponentDeliveryParent } from './delivery/componentProjectDelivery'
 
 type FileAccess = ToolRunGrant['fileAccess']
 
-async function authorizedPath(candidate: string, scope: FileAccess, bindingDirectory?: string): Promise<string> {
-  if (!path.isAbsolute(candidate) || candidate.includes('\u0000')) throw new Error('目标必须是有效的绝对路径')
-  const parent = await prepareComponentDeliveryParent(candidate, scope)
-  if (!(await fs.lstat(parent)).isDirectory()) throw new Error('目标文件夹不可用')
-  if (scope?.permission === 'read-only') throw new Error('只读任务不能写入文件')
+async function authorizedPath(filename: string, scope: FileAccess, bindingDirectory?: string): Promise<string> {
+  if (!path.isAbsolute(filename) || filename.includes('\u0000')) throw new Error('保存目标必须是有效绝对路径。')
+  if (scope?.permission === 'read-only') throw new Error('只读任务不能创建保存目录。')
+  const parent = path.dirname(path.resolve(filename))
+  let ancestor = parent
+  for (;;) {
+    try { await fs.realpath(ancestor); break }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || path.dirname(ancestor) === ancestor) throw error
+      ancestor = path.dirname(ancestor)
+    }
+  }
+  const actualAncestor = await fs.realpath(ancestor)
+  const projectedParent = path.resolve(actualAncestor, path.relative(ancestor, parent))
+  if (!scope && ancestor !== parent) throw new Error('当前连接没有新建保存目录的授权。')
   if (scope?.permission === 'workspace') {
-    if (!scope.workspaceRoot || !isInsideRoot(await fs.realpath(scope.workspaceRoot), parent))
-      throw new Error('目标位于工作空间外；当前工具没有此文件夹的写入授权')
-  } else if (!scope && (!bindingDirectory || parent !== bindingDirectory)) {
+    if (!scope.workspaceRoot || !isInsideRoot(await fs.realpath(scope.workspaceRoot), projectedParent)) throw new Error('保存目录位于授权工作空间外。')
+  }
+  await fs.mkdir(parent, { recursive: true })
+  const actualParent = await fs.realpath(parent)
+  if (scope?.permission === 'workspace' && !isInsideRoot(await fs.realpath(scope.workspaceRoot!), actualParent)) throw new Error('保存目录实际位置已移到授权工作空间外。')
+  if (!(await fs.lstat(actualParent)).isDirectory()) throw new Error('目标文件夹不可用')
+  if (!scope && (!bindingDirectory || actualParent !== bindingDirectory)) {
     throw new Error('外部连接没有此导出目录的写入授权')
   }
-  return path.join(parent, path.basename(candidate))
+  return path.join(actualParent, path.basename(filename))
 }
 
 async function preferredDirectory(scope: NonNullable<FileAccess>): Promise<string> {
@@ -86,8 +99,6 @@ export async function resolveExportDestination(
   return authorizedPath(desired, scope)
 }
 
-function sha256(bytes: Uint8Array): string { return createHash('sha256').update(bytes).digest('hex') }
-
 const exportWrites = new Map<string, Promise<unknown>>()
 function serializeExport<T>(filename: string, work: () => Promise<T>): Promise<T> {
   const key = process.platform === 'win32' ? path.resolve(filename).toLowerCase() : path.resolve(filename)
@@ -98,8 +109,8 @@ function serializeExport<T>(filename: string, work: () => Promise<T>): Promise<T
 }
 
 /** The byte writer alone knows whether the publication syscall was entered. */
-async function publishExport(filename: string, bytes: Uint8Array, expectedVersion: string | undefined,
-  signal?: AbortSignal, prepared?: (identity: string | null) => Promise<void>): Promise<{ fileVersion: string }> {
+async function publishExport(filename: string, bytes: Uint8Array | AsyncIterable<Uint8Array>, expectedVersion: string | undefined,
+  signal?: AbortSignal, prepared?: (identity: string | null, sha256: string) => Promise<void>): Promise<{ fileVersion: string }> {
   const temporary = path.join(path.dirname(filename), `.${path.basename(filename)}.${randomUUID()}.tmp`)
   let enteringPublication = false, published = false, retain = false
   const check = async () => {
@@ -107,17 +118,28 @@ async function publishExport(filename: string, bytes: Uint8Array, expectedVersio
       throw Object.assign(new Error('导出目标已改变；原文件保留，请重新核对'), { code: 'export-version-conflict' })
   }
   try {
-    if (!bytes.byteLength) throw new Error('导出字节大小无效')
     signal?.throwIfAborted(); await check()
     const handle = await fs.open(temporary, 'wx')
-    try { await handle.writeFile(bytes); await handle.sync() } finally { await handle.close() }
-    await prepared?.(await publicationIdentity(temporary))
+    const hash = createHash('sha256')
+    try {
+      let written = 0
+      for await (const chunk of (bytes instanceof Uint8Array ? [bytes] : bytes)) {
+        signal?.throwIfAborted()
+        await handle.writeFile(chunk)
+        hash.update(chunk)
+        written += chunk.byteLength
+      }
+      if (!written) throw new Error('导出字节大小无效')
+      await handle.sync()
+    } finally { await handle.close() }
+    const fileVersion = hash.digest('hex')
+    await prepared?.(await publicationIdentity(temporary), fileVersion)
     await check(); signal?.throwIfAborted()
     enteringPublication = true
     if (expectedVersion === undefined) await publishNewFile(temporary, filename)
     else await fs.rename(temporary, filename)
     published = true
-    return { fileVersion: sha256(bytes) }
+    return { fileVersion }
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
     const knownRejection = ['EEXIST', 'EACCES', 'EPERM', 'EROFS', 'ENOSPC', 'EXDEV', 'ENOENT', 'EBUSY', 'ENOTSUP', 'export-version-conflict'].includes(code ?? '')
@@ -131,6 +153,10 @@ async function publishExport(filename: string, bytes: Uint8Array, expectedVersio
 }
 
 export const workbenchExportWriter = {
+  async writeStream(filename: string, chunks: AsyncIterable<Uint8Array>, expectedVersion: string | undefined, signal?: AbortSignal,
+    prepared?: (identity: string | null, sha256: string) => Promise<void>): Promise<{ fileVersion: string }> {
+    return serializeExport(filename, () => publishExport(filename, chunks, expectedVersion, signal, prepared))
+  },
   async replaceExisting(filename: string, bytes: Uint8Array, expectedVersion: string, signal?: AbortSignal,
     prepared?: (identity: string | null) => Promise<void>): Promise<{ fileVersion: string }> {
     return serializeExport(filename, () => publishExport(filename, bytes, expectedVersion, signal, prepared))
@@ -146,7 +172,9 @@ export const workbenchExportWriter = {
       const before = await handle.stat({ bigint: true })
       if (before.dev !== stat.dev || before.ino !== stat.ino || before.size !== stat.size || before.mtimeNs !== stat.mtimeNs)
         throw new Error('导出目标在查证期间改变，请重新查询原操作')
-      const digest = sha256(await handle.readFile()), after = await handle.stat({ bigint: true })
+      const hash = createHash('sha256')
+      for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk)
+      const digest = hash.digest('hex'), after = await handle.stat({ bigint: true })
       if (after.size !== before.size || after.mtimeNs !== before.mtimeNs || after.ctimeNs !== before.ctimeNs
         || await publicationIdentity(filename) !== identity) throw new Error('导出目标在查证期间改变，请重新查询原操作')
       return { fileVersion: digest, sha256: digest, publicationIdentity: identity }

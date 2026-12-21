@@ -40,6 +40,11 @@ it('M30 follows a visible selection on scroll, then explicitly rebinds a detache
   act(() => { fireEvent.scroll(document) })
   await waitFor(() => expect(card).toHaveStyle({ left: '180px', top: '298px' }))
 
+  anchor = box(180, -100)
+  act(() => { fireEvent.scroll(document) })
+  await waitFor(() => expect(within(card).getByRole('status')).toHaveTextContent('原选区暂不在视图中'))
+  expect(within(card).getByRole('textbox', { name: 'AI 修改要求' })).toHaveValue('改成更简短的标题')
+
   fireEvent.click(within(card).getByRole('button', { name: '重新选择文字并保留输入' }))
   expect(within(card).getByRole('status')).toHaveTextContent('请重新选中文字')
   rerender(view(30))
@@ -60,14 +65,15 @@ it('M30 follows a visible selection on scroll, then explicitly rebinds a detache
 })
 
 it('folds on an outside pointer, keeps input inside open, and restores the same unsent draft', async () => {
-  render(<>
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(box(40, 100))
+  render(<div className="document-editor">
     <TextAiButton documentId="doc" selectionIdentity="selected" start={async () => ({
       target: { kind: 'markdown-range', from: 1, to: 3 }, label: '文字', content: '文字',
       capture: { documentId: 'doc', epoch: 'epoch', revision: 1, targets: [{ kind: 'markdown-range', from: 1, to: 3 }], label: '文字' },
     })} />
     <button type="button">outside</button>
     <ElementTextCardLayer />
-  </>)
+  </div>)
   fireEvent.click(screen.getByRole('button', { name: 'AI 修改' }))
   const card = await screen.findByRole('dialog', { name: 'AI 修改：文字' })
   const input = within(card).getByRole('textbox', { name: 'AI 修改要求' })
@@ -88,7 +94,8 @@ it('restores a folded draft after unrelated revision changes and reselecting the
   let snapshot: DocumentSnapshot = { binding: { kind: 'untitled', suggestedName: 'card.md' }, dirty: false, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0, documentId: 'draft-recovery', epoch: 'original-session', revision: 1,
     model: { kind: 'markdown', source: 'text END', resources: { assets: {}, components: {} } } }
   const unregister = workbenchSelection.register('draft-recovery', async () => snapshot)
-  const view = () => <>
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(box(40, 100))
+  const view = () => <div className="document-editor">
     <TextAiButton documentId="draft-recovery" selectionIdentity={String(snapshot.revision)} start={() => {
       if (snapshot.model.kind !== 'markdown') throw new Error('markdown fixture')
       const from = snapshot.revision === 1 ? 0 : 7
@@ -96,7 +103,7 @@ it('restores a folded draft after unrelated revision changes and reselecting the
         source: snapshot.model.source, label: '原目标', selection: null, ranges: [{ from, to: from + 4, before: 'text' }] }, captureMarkdownSelection)
     }} />
     <button type="button">outside</button><ElementTextCardLayer />
-  </>
+  </div>
   try {
     const rendered = render(view())
     fireEvent.click(screen.getByRole('button', { name: 'AI 修改' }))

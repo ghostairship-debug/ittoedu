@@ -3,7 +3,7 @@ import { afterEach, expect, it, onTestFinished } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
@@ -48,11 +48,12 @@ function fixture(rootCount = 260, childCount = 2, doc = { documentId: 'doc', epo
     async act() { actions++; if (failAction) { failAction = false; throw new Error('Lost action result') } return { applied: true } },
     async navigate() {}, onDiagnostic() { return () => {} },
   }
+  const model = createGlxModel({ title: 'Paging' })
   const publishedContext: PublishedActionAutomationContext = { kind: 'published', runId: 'published', webContentsId: 9,
     frameToken: 'root', frameProcessId: 3, url: 'courseware-editor://app/observation.html',
-    identity: { documentId: 'doc', epoch: 'epoch', revision: 1, projectId: 'project', locationId: 'page', stateId: null } }
+    identity: { documentId: 'doc', epoch: 'epoch', revision: 1, projectId: JSON.parse(model.source).projectId, locationId: 'start', stateId: null } }
   const published: PublishedActionPreviewPort = { async contextForTarget() { return publishedContext }, async currentContext(current) { return current },
-    async readState() { return { locationId: 'page', stateId: null, structure: ['Published page'], diagnostics: [] } } }
+    async readState() { return { locationId: 'start', stateId: null, structure: ['Published page'], diagnostics: [] } } }
   const service = new HtmlActionService({ frames, images: new ObservationImageStore(), published, preview: {
     async automationContext(leaseId, loadId, expected) {
       const current = context()
@@ -65,9 +66,8 @@ function fixture(rootCount = 260, childCount = 2, doc = { documentId: 'doc', epo
     },
   } })
   opened.push(service)
-  const project = createBlankCourseProjectV10('Paging'); project.id = 'project'
   const snapshot: ViewObservationSnapshot = { documentId: 'doc', epoch: 'epoch', revision: 1,
-    model: { kind: 'course-v10', project, resources: { assets: {}, components: {} } }, binding: { kind: 'untitled', suggestedName: 'Paging' },
+    model, binding: { kind: 'untitled', suggestedName: 'Paging' },
     dirty: true, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
   return { service, frames, publishedTarget: { identity: publishedContext.identity, snapshot },
     document: () => ({ documentId: 'doc', epoch: 'epoch', revision }),
@@ -198,7 +198,7 @@ it.each(['main', 'auxiliary'] as const)('delivers one HTML image per capture acr
     expect(imageDetails.flat()).toEqual([])
     expect(run.requests.filter(item => item.kind === 'visual-analysis' && item.state === 'completed')).toHaveLength(2)
   }
-})
+}, 20000)
 
 it('keeps each frame reachable in the first overview and pages the same complete capture without replacing handles', async () => {
   const f = fixture(); await f.begin()

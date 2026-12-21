@@ -1,158 +1,32 @@
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
-import { testContainerInstance } from '../helpers/glxWorkFixture'
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
-import { WEB_DEFINITION, webDataSchema } from '../../src/components/web/data'
-import type { ComponentEdit } from '../../src/shared/contracts/component-platform/operations'
 import { TextDriver } from '../../src/core/drivers/TextDriver'
 import { readHtmlAuthoringRecords, patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { mapHtmlAuthorFieldTarget, prepareExecutionContentOutput, readEditableTargetContent, targetFootprint } from '../../src/core/tools/ToolTargets'
 import type { ToolTarget } from '../../src/shared/workbench/tools'
 import { JSDOM } from 'jsdom'
-import { createInputData, inputDataSchema, INPUT_DEFINITION } from '../../src/components/input/data'
-import { buildInputRuleFamily, inspectInputRuleFamily } from '../../src/core/tools/inputRuleFamily'
-import { inputAuthoringContent } from '../../src/components/input/authoring'
-import { createComponentInteractionRuntime } from '../../src/renderer/interactions/componentInteractionRuntime'
-import { interactionBehavior, interactionRules } from '../../src/renderer/interactions/componentInteractionAuthoring'
-import type { ComponentRuntimeContext } from '../../src/shared/contracts/component-platform/runtime'
-import type { JsonValue } from '../../src/shared/contracts/component-platform/project'
-import type { InteractionRule } from '../../src/shared/interactionTypes'
 
-it('updates managed text answers through an object-only Gateway grant with live grading and one undo', async () => {
-  const project = createBlankCourseProjectV10('局部改判题答案'), driver = new CourseV10Driver(), surfaceId = componentSurfaces(project)[0].id
-  project.definitions[INPUT_DEFINITION.id] = INPUT_DEFINITION
-  project.definitions[WEB_DEFINITION.id] = WEB_DEFINITION
-  project.definitions.interactions = { id: 'interactions', role: 'behavior', implementation: { kind: 'builtin', key: 'guoling.interactions' } }
-  const motion = (nodeId: string, show: boolean): InteractionRule['actions'][number]['action'] => ({ type: show ? 'node.enter' : 'node.exit', nodeId,
-    effect: 'none', durationMs: 0, easing: 'linear' })
-  let id = 0
-  const config = { answerType: 'text' as const, answers: ['42'], correct: [motion('yes', true), motion('no', false)], error: [motion('yes', false), motion('no', true)] }
-  const keys = { stateKey: 'input:answer:value', validityKey: 'input:answer:valid' }
-  const family = buildInputRuleFamily('answer', keys, config, () => `original-${++id}`)
-  project.instances.answer = { id: 'answer', definitionId: INPUT_DEFINITION.id, data: createInputData({ placeholder: '保留提示', acceptedAnswers: ['42'],
-    answer: { type: 'text', ...keys, ruleFamilyRuleIds: family.map(rule => rule.id) } }) as unknown as JsonValue }
-  for (const nodeId of ['yes', 'no']) project.instances[nodeId] = { id: nodeId, definitionId: WEB_DEFINITION.id, data: { html: nodeId }, visible: false }
-  const other: InteractionRule = { id: 'other', enabled: true, trigger: { type: 'node.click', nodeId: 'yes' }, conditions: [],
-    actions: [{ id: 'other-action', start: 'after-previous', delayMs: 0, action: motion('no', true) }] }
-  project.instances.behavior = { id: 'behavior', definitionId: 'interactions', data: { rules: [...family, other] } as unknown as JsonValue,
-    attachments: [{ instanceId: 'behavior', target: { kind: 'surface', surfaceId } }] }
-  testContainerInstance(project, 0).childIds = ['answer', 'yes', 'no', 'behavior']
-  project.logic = { courseState: [{ key: keys.stateKey, valueType: 'string', defaultValue: '' }, { key: keys.validityKey, valueType: 'boolean', defaultValue: false }], navigationGuards: [] }
-  const registry = new DocumentRegistry({ drivers: [driver], createId: () => crypto.randomUUID(), bindingKey: binding => binding.path,
-    persistence: { async append() {}, async save() { throw new Error('unused') } } })
-  const session = await registry.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, '判题.h5lesson')
-  const gateway = new DocumentToolGateway(registry, [driver], () => crypto.randomUUID())
-  const target = { kind: 'course-instance' as const, surfaceId, instanceId: 'answer' }
-  await gateway.beginRun({ runId: 'answer-ai', actor: 'agent', documents: [{ documentId: session.documentId, writable: [target] }] })
-  const handle = await gateway.issueTarget('answer-ai', session.documentId, target)
-  expect(await gateway.execute('answer-ai', 'answer-only', { name: 'object.update', input: { target: handle, properties: { data: { acceptedAnswers: ['84'] } } } }))
-    .toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
-  const snapshot = session.read()
-  if (snapshot.model.kind !== 'course-v10') throw new Error('Expected V10')
-  const updated = snapshot.model.project, input = inputDataSchema.parse(updated.instances.answer.data)
-  const behavior = interactionBehavior(updated, { kind: 'surface', surfaceId })!, rules = interactionRules(behavior)
-  expect(input.placeholder).toBe('保留提示'); expect(input.acceptedAnswers).toEqual(['84'])
-  expect(inspectInputRuleFamily('answer', inputAuthoringContent(updated.instances.answer), rules))
-    .toMatchObject({ conflict: false, managed: true, config: { ...config, answers: ['84'] } })
-  expect(rules.find(rule => rule.id === 'other')).toEqual(other)
-  expect(updated.instances.yes).toEqual(project.instances.yes); expect(updated.instances.no).toEqual(project.instances.no)
-  const values = new Map<string, unknown>([[keys.stateKey, '84'], [keys.validityKey, true]]), visible = new Map<string, boolean>()
-  let submit: (() => unknown) | undefined
-  const runtime = createComponentInteractionRuntime(() => ({ currentSurfaceId: () => surfaceId, currentStateId: () => null,
-    courseState: { get: key => values.get(key), set: (key, value) => { values.set(key, value) } },
-    subscribeTrigger(trigger, listener) { if (trigger.type === 'input.submit' && trigger.nodeId === 'answer') submit = listener; return () => {} },
-    executeAction(action) { if (action.type === 'node.enter' || action.type === 'node.exit') visible.set(action.nodeId, action.type === 'node.enter'); return true },
-    report(message) { throw new Error(message) } }))
-  const mounted = await runtime.mount({ instance: behavior, scope: { signal: new AbortController().signal, isActive: () => true, cleanup() {}, events: { subscribe: () => () => {} } } } as unknown as ComponentRuntimeContext)
-  try {
-    submit?.(); await new Promise(resolve => setTimeout(resolve, 0))
-    expect(visible.get('yes')).toBe(true); expect(visible.get('no')).toBe(false)
-    values.set(keys.stateKey, '42'); submit?.(); await new Promise(resolve => setTimeout(resolve, 0))
-    expect(visible.get('yes')).toBe(false); expect(visible.get('no')).toBe(true)
-  } finally { await mounted.dispose() }
-  const reopened = driver.load(driver.serialize(snapshot.model))
-  expect(reopened.kind === 'course-v10' && reopened.project.instances.answer.data).toEqual(updated.instances.answer.data)
-  expect(snapshot.undoDepth).toBe(1)
-  expect(await session.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch, operationId: 'undo-answer', actor: 'human', baseRevision: snapshot.revision,
-    mutation: { type: 'undo' } })).toMatchObject({ status: 'applied' })
-  const restored = session.read().model
-  expect(restored.kind === 'course-v10' && restored.project.instances).toEqual(project.instances)
+it('preserves dynamic HTML if the rendered field cannot be located in editable source', () => {
+  const original = '<body><div id="app"></div><script>app.textContent="Original"</script></body>'
+  expect(() => patchHtmlAuthoringRecords(original, { a: {
+    kind: 'text', scope: { item: 'one' }, binding: { kind: 'dom', baseline: 'Original',
+      path: [{ tag: 'body', index: 1 }, { tag: 'div', index: 0, attributes: { id: 'app' } }] },
+    overrides: { text: 'Ambiguous', geometry: { translateX: 70 } },
+  } })).toThrow('无法确定唯一可写的源码位置')
+  expect(readHtmlAuthoringRecords(original)).toEqual({})
 })
 
-it('applies a delayed local AI reply through Gateway while preserving human geometry and another object, and retains final CAS', async () => {
-  const project = createBlankCourseProjectV10('在途共编'), driver = new CourseV10Driver()
-  project.definitions[WEB_DEFINITION.id] = WEB_DEFINITION
-  project.instances.a = { id: 'a', definitionId: WEB_DEFINITION.id, data: { html: '<p>Original</p>' }, authoring: { records: {
-    local: { kind: 'text', scope: { item: 'one' }, binding: { kind: 'dom', path: [{ tag: 'p', index: 0 }], baseline: 'Original' }, overrides: { text: 'Human text' } },
-  } } }
-  project.instances.b = { id: 'b', definitionId: WEB_DEFINITION.id, data: { html: 'Other original' } }
-  testContainerInstance(project, 0).childIds = ['a', 'b']
-  const registry = new DocumentRegistry({ drivers: [driver], createId: () => crypto.randomUUID(), bindingKey: binding => binding.path,
-    persistence: { async append() {}, async save() { throw new Error('unused') } } })
-  const session = await registry.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, '共编.h5lesson')
-  const gateway = new DocumentToolGateway(registry, [driver], () => crypto.randomUUID())
-  const target = { kind: 'course-instance' as const, surfaceId: componentSurfaces(project)[0].id, instanceId: 'a', fieldScope: 'authoring' as const, dataPath: ['records', 'local', 'overrides', 'text'] }
-  await gateway.beginRun({ runId: 'ai', actor: 'agent', documents: [{ documentId: session.documentId, writable: [target] }] })
-  const handle = await gateway.issueTarget('ai', session.documentId, target)
-  let release!: () => void
-  const wait = new Promise<void>(resolve => { release = resolve })
-  const ai = wait.then(() => gateway.execute('ai', 'reply', { name: 'text.replace', input: { target: handle, content: 'AI continued' } }))
-  const human = async (edits: ComponentEdit[]) => {
-    const current = session.read()
-    if (current.model.kind !== 'course-v10') throw new Error('Expected V10')
-    return session.execute({ documentId: current.documentId, epoch: current.epoch, baseRevision: current.revision,
-      operationId: crypto.randomUUID(), actor: 'human', mutation: { type: 'command', command: captureComponentOperation(current.model.project, edits) } })
-  }
-  expect(await human([{ type: 'authoring.set', instanceId: 'a', path: ['records', 'local', 'overrides', 'geometry'], value: { translateX: 40, width: 220 } },
-    { type: 'data.set', instanceId: 'b', path: ['html'], value: 'Human changed B' }])).toMatchObject({ status: 'applied' })
-  release()
-  expect(await ai).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
-  const current = session.read()
-  if (current.model.kind !== 'course-v10') throw new Error('Expected V10')
-  expect(current.model.project.instances.a.authoring!.records!.local.overrides).toEqual({ text: 'AI continued', geometry: { translateX: 40, width: 220 } })
-  expect(webDataSchema.parse(current.model.project.instances.b.data).html).toBe('Human changed B')
-  const stale = await gateway.issueTarget('ai', session.documentId, target)
-  expect(await human([{ type: 'authoring.set', instanceId: 'a', path: target.dataPath, value: 'Human changed same text' }])).toMatchObject({ status: 'applied' })
-  expect(await gateway.execute('ai', 'conflicted-reply', { name: 'text.replace', input: { target: stale, content: 'Stale AI' } })).toMatchObject({ kind: 'error', code: 'target-conflict' })
-  expect(await session.execute({ documentId: current.documentId, epoch: current.epoch, baseRevision: current.revision, operationId: 'stale-final-cas', actor: 'agent',
-    mutation: { type: 'command', command: captureComponentOperation(current.model.project, [{ type: 'authoring.set', instanceId: 'a', path: target.dataPath, value: 'Stale AI' }]) } })).toMatchObject({ status: 'conflict', code: 'stale-revision' })
-})
-
-it('edits the effective text of a geometry-only author record through its original scoped Gateway target', async () => {
-  const project = createBlankCourseProjectV10('先移动后续写'), driver = new CourseV10Driver()
-  project.definitions[WEB_DEFINITION.id] = WEB_DEFINITION
-  project.instances.a = { id: 'a', definitionId: WEB_DEFINITION.id, data: { html: '<p>Original</p>' }, authoring: { records: {
-    local: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'p', index: 0 }], baseline: 'Original' }, overrides: { geometry: { translateX: 40 } } },
-  } } }
-  testContainerInstance(project, 0).childIds = ['a']
-  const registry = new DocumentRegistry({ drivers: [driver], createId: () => crypto.randomUUID(), bindingKey: binding => binding.path,
-    persistence: { async append() {}, async save() { throw new Error('unused') } } })
-  const session = await registry.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, '先移动后续写.h5lesson')
-  const gateway = new DocumentToolGateway(registry, [driver], () => crypto.randomUUID())
-  const target = { kind: 'course-instance' as const, surfaceId: componentSurfaces(project)[0].id, instanceId: 'a',
-    fieldScope: 'authoring' as const, dataPath: ['records', 'local', 'overrides', 'text'] }
-  await gateway.beginRun({ runId: 'ai', actor: 'agent', documents: [{ documentId: session.documentId, writable: [target] }] })
-  const handle = await gateway.issueTarget('ai', session.documentId, target)
-  expect(await gateway.execute('ai', 'reply', { name: 'text.replace', input: { target: handle, content: 'AI continued' } })).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
-  const current = session.read()
-  if (current.model.kind !== 'course-v10') throw new Error('Expected V10')
-  expect(current.model.project.instances.a.authoring!.records!.local.overrides).toEqual({ geometry: { translateX: 40 }, text: 'AI continued' })
-  expect(webDataSchema.parse(current.model.project.instances.a.data).html).toBe('<p>Original</p>')
-})
-
-it('edits a dynamic HTML author field through the real Gateway without losing concurrent geometry or another field', async () => {
-  const driver = new TextDriver(), original = '<!doctype html><html><body><div id="app"></div><p>Static B</p><script>app.textContent = "Original"</script></body></html>'
+it('applies an authorized HTML reply without losing concurrent geometry, a second field or script source', async () => {
+  const driver = new TextDriver(), original = '<!doctype html><html><body><div id="app">Original</div><p>Static B</p><script>const aux = "untouched"</script></body></html>'
   const registry = new DocumentRegistry({ drivers: [driver], createId: () => crypto.randomUUID(), bindingKey: binding => binding.path,
     persistence: { async append() {}, async save() { throw new Error('unused') } } })
   const session = await registry.create(driver.load(new TextEncoder().encode(original)), 'dynamic.html')
   const gateway = new DocumentToolGateway(registry, [driver], () => crypto.randomUUID())
   const target: Extract<ToolTarget, { kind: 'html-author-field' }> = { kind: 'html-author-field', authorKey: 'a', field: 'text',
-    record: { kind: 'text', scope: { item: 'one' }, binding: { kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag: 'div', index: 0, attributes: { id: 'app' } }], baseline: 'Original' }, overrides: {} } }
+    source: { from: original.indexOf('Original'), to: original.indexOf('Original') + 8 },
+    record: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag: 'div', index: 0, attributes: { id: 'app' } }], baseline: 'Original' }, overrides: {} } }
   const before = session.read()
   const contentOutput = prepareExecutionContentOutput(before, target)!
   expect(contentOutput.target).toEqual(target)
@@ -164,35 +38,35 @@ it('edits a dynamic HTML author field through the real Gateway without losing co
   const pending = new Promise<void>(resolve => { release = resolve }).then(() => gateway.execute('html-ai', 'reply', {
     name: 'text.replace', input: { target: handle, content: 'AI </script> & "continued"' },
   }))
-  const human = async (edit: (records: ReturnType<typeof readHtmlAuthoringRecords>) => void) => {
-    const snapshot = session.read()
-    if (snapshot.model.kind !== 'text') throw new Error('Expected text')
-    const records = readHtmlAuthoringRecords(snapshot.model.source); edit(records)
-    return session.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch, baseRevision: snapshot.revision,
-      operationId: crypto.randomUUID(), actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace',
-        source: patchHtmlAuthoringRecords(snapshot.model.source.replace('<p>Static B</p>', '<p>Human static B</p>'), records) } } })
-  }
-  expect(await human(records => {
-    records.a = { ...target.record, overrides: { geometry: { translateX: 70, width: 260 } } }
-    records.b = { ...target.record, scope: { item: 'two' }, overrides: { text: 'Human B' } }
-  })).toMatchObject({ status: 'applied' })
+  const moved = patchHtmlAuthoringRecords(original.replace('Static B','Human static B'), {
+    a: { ...target.record, overrides: { geometry: { translateX: 70, width: 260 } } },
+  })
+  expect(await session.execute({ documentId: before.documentId, epoch: before.epoch, baseRevision: before.revision,
+    operationId: 'human', actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source: moved } } }))
+    .toMatchObject({ status: 'applied' })
   release()
   const result = await pending
   expect(result, JSON.stringify(result)).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
   const current = session.read()
   if (current.model.kind !== 'text') throw new Error('Expected text')
-  expect(readHtmlAuthoringRecords(current.model.source).a.overrides).toEqual({ text: 'AI </script> & "continued"', geometry: { translateX: 70, width: 260 } })
-  expect(readHtmlAuthoringRecords(current.model.source).b.overrides.text).toBe('Human B')
-  expect(current.model.source).toContain('<script>app.textContent = "Original"</script>')
-  expect(current.model.source).toContain('<p>Human static B</p>')
+  const edited = new JSDOM(current.model.source).window.document
+  const element = edited.getElementById('app')!
+  expect(element.textContent).toBe('AI </script> & "continued"')
+  expect(element.style.width).toBe('260px')
+  expect(element.style.translate).toContain('70px')
+  expect(edited.querySelector('p')!.textContent).toBe('Human static B')
+  expect(edited.querySelector('script')!.textContent).toBe('const aux = "untouched"')
   expect(driver.load(driver.serialize(current.model))).toEqual(current.model)
-  const stale = await gateway.issueTarget('html-ai', session.documentId, target)
-  await human(records => { records.a.overrides.text = 'Human same field' })
+  const updated = mapHtmlAuthorFieldTarget(moved, current.model.source, mapHtmlAuthorFieldTarget(original, moved, target), true)
+  const stale = await gateway.issueTarget('html-ai', session.documentId, updated)
+  expect(await session.execute({ documentId: current.documentId, epoch: current.epoch, baseRevision: current.revision,
+    operationId: 'human-same', actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace',
+      source: current.model.source.replace('AI ', 'Human ') } } })).toMatchObject({ status: 'applied' })
   expect(await gateway.execute('html-ai', 'stale', { name: 'text.replace', input: { target: stale, content: 'Stale AI' } })).toMatchObject({ kind: 'error', code: 'target-conflict' })
 })
 
-it('conflicts a delayed dynamic HTML reply after undo removes the human text record', async () => {
-  const driver = new TextDriver(), original = '<body><div id="app"></div><script>app.textContent="Original"</script></body>'
+it('conflicts a delayed HTML reply after undo removes the human text edit', async () => {
+  const driver = new TextDriver(), original = '<body><div id="app">Original</div></body>'
   const registry = new DocumentRegistry({ drivers: [driver], createId: () => crypto.randomUUID(), bindingKey: binding => binding.path,
     persistence: { async append() {}, async save() { throw new Error('unused') } } })
   const session = await registry.create(driver.load(new TextEncoder().encode(original)), 'undo-dynamic.html')
@@ -202,24 +76,34 @@ it('conflicts a delayed dynamic HTML reply after undo removes the human text rec
   const before = session.read()
   expect(await session.execute({ documentId: before.documentId, epoch: before.epoch, baseRevision: before.revision, operationId: 'human-text', actor: 'human',
     mutation: { type: 'command', command: { type: 'markdown.replace', source: patchHtmlAuthoringRecords(original, { a: target.record }) } } })).toMatchObject({ status: 'applied' })
+  const edited = session.read().model
+  if (edited.kind !== 'text') throw new Error('Expected text')
+  const changedTarget: typeof target = { ...target, record: { ...target.record,
+    binding: { ...target.record.binding, baseline: 'Human prior' }, overrides: {} },
+    source: { from: edited.source.indexOf('Human prior'), to: edited.source.indexOf('Human prior') + 11 } }
   const gateway = new DocumentToolGateway(registry, [driver], () => crypto.randomUUID())
-  await gateway.beginRun({ runId: 'undo-ai', actor: 'agent', documents: [{ documentId: session.documentId, writable: [target] }] })
-  const handle = await gateway.issueTarget('undo-ai', session.documentId, target), human = session.read()
+  await gateway.beginRun({ runId: 'undo-ai', actor: 'agent', documents: [{ documentId: session.documentId, writable: [changedTarget] }] })
+  const handle = await gateway.issueTarget('undo-ai', session.documentId, changedTarget), human = session.read()
   expect(await session.execute({ documentId: human.documentId, epoch: human.epoch, baseRevision: human.revision, operationId: 'undo-human', actor: 'human',
     mutation: { type: 'undo' } })).toMatchObject({ status: 'applied' })
   const undone = session.read()
-  expect(readEditableTargetContent(undone.model, target)).toEqual({ text: 'Original', format: 'text' })
+  const initialTarget: typeof target = { ...target, record: { ...target.record, overrides: {} },
+    source: { from: original.indexOf('Original'), to: original.indexOf('Original') + 8 } }
+  expect(readEditableTargetContent(undone.model, initialTarget)).toEqual({ text: 'Original', format: 'text' })
   expect(await gateway.execute('undo-ai', 'stale-reply', { name: 'text.replace', input: { target: handle, content: 'AI stale' } }))
     .toMatchObject({ kind: 'error', code: 'target-conflict' })
   expect(session.read().revision).toBe(undone.revision)
   expect(session.read().model).toEqual(driver.load(new TextEncoder().encode(original)))
   // A fresh first edit remains legal and must not resurrect the undone geometry.
-  const fresh = await gateway.issueTarget('undo-ai', session.documentId, target)
-  expect(await gateway.execute('undo-ai', 'fresh-reply', { name: 'text.replace', input: { target: fresh, content: 'Fresh edit' } }))
+  await gateway.beginRun({ runId: 'fresh-ai', actor: 'agent', documents: [{ documentId: session.documentId, writable: [initialTarget] }] })
+  const fresh = await gateway.issueTarget('fresh-ai', session.documentId, initialTarget)
+  expect(await gateway.execute('fresh-ai', 'fresh-reply', { name: 'text.replace', input: { target: fresh, content: 'Fresh edit' } }))
     .toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
   const current = session.read()
   if (current.model.kind !== 'text') throw new Error('Expected text')
-  expect(readHtmlAuthoringRecords(current.model.source).a.overrides).toEqual({ text: 'Fresh edit' })
+  const app = new JSDOM(current.model.source).window.document.getElementById('app')!
+  expect(app.textContent).toBe('Fresh edit')
+  expect(app.style.translate).toBe('')
 })
 
 it('does not treat an ambiguous static sibling as the content of a dynamic scoped field', () => {
@@ -281,8 +165,7 @@ it('retains a first static drag while a source-field AI reply is in flight and k
   await gateway.beginRun({ runId: 'static-drag', actor: 'agent', documents: [{ documentId: session.documentId, writable: [target] }] })
   const handle = await gateway.issueTarget('static-drag', session.documentId, target), snapshot = session.read()
   const geometry = { translateX: 40, translateY: 30, width: 250 }
-  // The existing HtmlSourceEditService's first geometry transaction adds this exact
-  // software anchor and record together, without changing the selected body field.
+  // Geometry is stored directly in the authored HTML.
   const moved = patchHtmlAuthoringRecords(source.replace('<p>Original', '<p data-cw-author-key="a">Original').replace('<p>B</p>', '<p>Human B</p>'), {
     a: { ...target.record, binding: { ...target.record.binding, path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0, attributes: { 'data-cw-author-key': 'a' } }] }, overrides: { geometry } },
   })
@@ -292,9 +175,9 @@ it('retains a first static drag while a source-field AI reply is in flight and k
   expect(result, JSON.stringify(result)).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
   const current = session.read()
   if (current.model.kind !== 'text') throw new Error('Expected text')
-  const records = readHtmlAuthoringRecords(current.model.source)
-  expect(records.a.overrides).toEqual({ geometry })
-  expect(records.a.binding.baseline).toBe('AI <safe> & text')
+  const first = new JSDOM(current.model.source).window.document.querySelector('p')!
+  expect(first.style.translate).toBe('40px 30px')
+  expect(first.style.width).toBe('250px')
   expect([...new JSDOM(current.model.source).window.document.querySelectorAll('p')].map(node => node.textContent)).toEqual(['AI <safe> & text', 'Human B'])
   const followed = mapHtmlAuthorFieldTarget(moved, current.model.source, mapHtmlAuthorFieldTarget(source, moved, target), true)
   expect(readEditableTargetContent(current.model, followed).text).toBe('AI <safe> & text')

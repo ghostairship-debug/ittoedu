@@ -33,38 +33,18 @@ async function fixture(run: NativeTaskRunner['run']) {
   return { root, directory: path.join(root, 'jobs'), copyRootBase, service }
 }
 
-it('materializes a cold formal GLX projection with aggregate directories, full builtin sources and occupied index names', async () => {
-  // Reload the real projection/source loader graph: this must not rely on an
-  // earlier project.read having prepared a builtin author implementation.
-  vi.resetModules()
+it('materializes the entire unsaved GLX project with original source paths, including occupied index names', async () => {
   const { freezeTaskInputs } = await import('../../src/main/workbench/delegation/freezeTaskInputs')
-  const { hasBuiltinComponentSource } = await import('../../src/core/components/source/builtinSources')
-  const { createBlankCourseProjectV10 } = await import('../../src/core/course/createCourseProjectV10')
-  const { createTextComponentData } = await import('../../src/components/text/data')
-  const { testContainerInstance } = await import('../helpers/glxWorkFixture')
-  const project = createBlankCourseProjectV10('Current unsaved GLX')
-  project.definitions.text = { id: 'text', title: 'Text', role: 'content', implementation: { kind: 'builtin', key: 'guoling.text' } }
-  project.instances.body = { id: 'body', definitionId: 'text', data: JSON.parse(JSON.stringify(createTextComponentData('Current page content'))) }
-  testContainerInstance(project, 0).childIds = ['body']
-  project.instances.rootText = { id: 'rootText', definitionId: 'text', data: JSON.parse(JSON.stringify(createTextComponentData('Independent work root'))) }
-  project.rootIds.push('rootText')
-  project.assets.first = { id: 'first', path: 'pages/index.json', mimeType: 'image/svg+xml' }
-  project.assets.second = { id: 'second', path: 'pages/index-2.json/retained.svg', mimeType: 'image/svg+xml' }
-  const resources = { assets: { first: encode('<svg id="first"/>'), second: encode('<svg id="second"/>') }, components: {} }
-  expect(hasBuiltinComponentSource('guoling.text')).toBe(false)
+  const { taskModel } = await import('../helpers/glxTaskProject')
+  const model = taskModel(800, 'start', { 'pages/index.json': encode('{"draft":"未存稿"}'),
+    'pages/index-2.json/retained.svg': encode('<svg id="second"/>') })
   let captured: readonly PreparedTaskSource[] = []
   const run = vi.fn<NativeTaskRunner['run']>(async (request, options = {}) => {
     captured = request.sources
-    const pages = captured.find(file => file.source.endsWith('#project:pages'))!
-    const roots = captured.find(file => file.source.endsWith('#project:roots'))!
-    expect(pages.name).toBe('course.glx.current/pages/index-3.json')
-    expect(roots.name).toBe('course.glx.current/roots/index.json')
-    expect((await fs.stat(path.join(request.copyRoot, 'course.glx.current/pages'))).isDirectory()).toBe(true)
-    expect((await fs.stat(path.join(request.copyRoot, 'course.glx.current/roots'))).isDirectory()).toBe(true)
-    const implementation = captured.find(file => file.source.includes('/01-Text.dependencies/implementation.view.js'))
-    expect(implementation, 'cold builtin implementation must enter the complete copy').toBeDefined()
-    expect(implementation!.bytes.byteLength).toBeGreaterThan(100)
-    expect(captured.some(file => file.source.endsWith('/01-Text.view.js'))).toBe(true)
+    const names = captured.map(file => file.name)
+    for (const name of ['pages/index.json', 'pages/index-2.json/retained.svg', 'pages/start.html', 'pages/app.js', 'pages/lib.js',
+      'pages/theme.css', 'card.html', '.guoling/manifest.json', '.guoling/deck.json', '.guoling/canvas.json', '.guoling/bindings.json'])
+      expect(names).toContain('course.glx.current/' + name)
     for (const file of captured) {
       options.signal?.throwIfAborted()
       const actual = await fs.readFile(path.join(request.copyRoot, file.name))
@@ -76,7 +56,7 @@ it('materializes a cold formal GLX projection with aggregate directories, full b
   const { root, service } = await fixture(run)
   const snapshot: DocumentSnapshot = { documentId: 'current-glx', epoch: 'epoch', revision: 7, dirty: true,
     binding: { kind: 'file', path: path.join(root, 'course.glx'), version: 'disk-v1', bindingVersion: 1 },
-    model: { kind: 'course-v10', project, resources }, saving: false, recoverable: true, undoDepth: 1, redoDepth: 0 }
+    model, saving: false, recoverable: true, undoDepth: 1, redoDepth: 0 }
   const before = structuredClone(snapshot)
   const disk = vi.fn(async () => { throw new Error('Current GLX capture must not require disk bytes') })
   await service.startNative({ ...input('cold-glx'), prepareSources: signal => freezeTaskInputs(['course.glx'], {
@@ -86,10 +66,9 @@ it('materializes a cold formal GLX projection with aggregate directories, full b
   const ready = await service.wait('parent', 'cold-glx', 10_000)
   expect(ready, ready.reason).toMatchObject({ status: 'ready', terminal: true, candidateComplete: true })
   expect(run).toHaveBeenCalledOnce()
-  expect(hasBuiltinComponentSource('guoling.text')).toBe(true)
   expect(disk).not.toHaveBeenCalled()
-  expect(snapshot).toEqual(before)
-  expect(captured.find(file => file.source.endsWith('#project:pages/index.json'))?.bytes).toEqual(resources.assets.first)
+  expect(structuredClone(snapshot)).toEqual(before)
+  expect(decode(captured.find(file => file.source.endsWith('#project:pages/index.json'))!.bytes)).toContain('未存稿')
   expect(decode((await service.readArtifact('parent', 'cold-glx', 'candidate.md')).bytes)).toContain('Complete current GLX sources')
 })
 

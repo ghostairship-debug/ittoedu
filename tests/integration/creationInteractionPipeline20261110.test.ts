@@ -4,9 +4,8 @@ import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { delegationArtifactSource } from '../../src/core/tools/HostArtifactTools'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
@@ -16,7 +15,6 @@ import { buildCreationWorkflow, captureCreationCandidate, creationCandidateValue
 import type { CreationCandidate, CreationReviewGate, CreationReviewIntent } from '../../src/shared/workbench/creationWorkflow'
 import type { ToolResult } from '../../src/shared/workbench/tools'
 import type { ViewObservationSnapshot } from '../../src/shared/workbench/viewObservation'
-import { appendRootContainers, testContainerInstance } from '../helpers/glxWorkFixture'
 
 const review: CreationReviewIntent = { criteria: '内容正确，实际选择后显示正确状态。', checks: ['content', 'visual', 'interaction'], maxRepairs: 1 }
 const data = (result: ToolResult) => (result as { kind: 'read'; data: Record<string, any> }).data
@@ -37,11 +35,10 @@ const seal: CreationCandidateCapturePort['seal'] = async sources => {
   return files
 }
 async function insert(surfaceId: string, text: string, index = 0) {
-  const target = await host.tools.issueTarget('parent', documentId, { kind: 'course-surface', surfaceId })
-  const result = await host.tools.execute('parent', 'insert-' + surfaceId + '-' + index, { name: 'object.insert',
-    input: { target, kind: 'text', text, width: 600, height: 80, x: 40, y: 50 + index * 100 } })
-  expect(result.kind, JSON.stringify(result)).toBe('document-operation')
-  return (result as Extract<ToolResult, { kind: 'document-operation' }>).result
+  const result = await host.tools.executeOrdinary('parent', 'insert-' + surfaceId + '-' + index, { name: 'file.patch',
+    input: { source: 'project', path: surfaceId + '.html', oldText: '</main>', newText: '<p>' + text + '</p></main>' } })
+  expect(result.kind, JSON.stringify(result)).toBe('read')
+  return data(result)
 }
 const input = () => ({ project: projectHandle, paths, producer: 'producer', production,
   review, reviewContext: { task: '为两个真实范围制作独立可用内容。', design: { mode: 'open' as const, summary: '按实际设计使用。' } } })
@@ -50,36 +47,36 @@ beforeAll(async () => {
   directory = await fs.mkdtemp(path.join(tmpdir(), 'creation-interaction-'))
   cleanups.push(() => fs.rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 30 }))
   host = new DocumentHostService(path.join(directory, 'documents'))
-  const project = createBlankCourseProjectV10('frozen interaction')
-  testContainerInstance(project, 0).container.presentation = { states: [
-    { id: 'before', title: '操作前', overrides: {} }, { id: 'after', title: '操作后', overrides: {} },
-  ] }
-  appendRootContainers(project, { id: 'second', kind: 'slide', title: '第二页', childIds: [], designSize: { width: 1280, height: 720 } })
-  const opened = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'runtime.glx')
+  const pages = ['first', 'second'].map(id => ({ id, path: id + '.html', title: id, width: 1280, height: 720 }))
+  paths = pages.map(page => page.path)
+  const opened = await host.createGlx(createGlxModel({ title: 'frozen interaction', entry: paths[0], files: {
+    '.guoling/deck.json': Buffer.from(JSON.stringify({ pages, toc: [{ pageIds: pages.map(page => page.id) }] })),
+    '.guoling/canvas.json': Buffer.from(JSON.stringify({ blocks: [], cameras: [], states: [
+      { id: 'before', pageId: 'first', name: '操作前', initial: true }, { id: 'after', pageId: 'first', name: '操作后' },
+    ] })),
+    ...Object.fromEntries(paths.map(name => [name, Buffer.from('<main></main><script type="module" src="main.js"></script>')])),
+    'main.js': Buffer.from("import { label } from './label.js'; document.title = label"),
+    'label.js': Buffer.from("export const label = '共享脚本'"),
+  } }))
   documentId = opened.documentId
   cleanups.push(async () => { await host.tools.stop('parent'); await host.settleSaveObservations()
     await host.operate({ type: 'close', documentId, discardDirty: true }) })
   await host.tools.beginRun({ runId: 'parent', actor: 'agent', documents: [{ documentId, writable: [{ kind: 'document' }] }] })
   projectHandle = await host.tools.issueTarget('parent', documentId, { kind: 'document' })
-  const commits = [await insert(project.rootIds[0]!, '原第一页'), await insert('second', '原第二页')]
-  await host.tools.execute('parent', 'list', { name: 'project.list', input: {} })
+  const commits = [await insert('first', '原第一页'), await insert('second', '原第二页')]
   const current = host.registry.get(documentId).read()
-  if (current.model.kind !== 'course-v10') throw new Error('expected GLX')
-  paths = componentProjectFiles(current.model.project, current.model.resources)
-    .filter(file => file.kind === 'structure' && !file.editingContext && file.target?.kind === 'container' && file.target.container.kind === 'surface')
-    .map(file => file.path)
   expect(paths).toHaveLength(2)
   production = { kind: 'read', data: { status: 'ready', terminal: true, candidateComplete: true,
     documentDelivery: { documentId, epoch: current.epoch, revision: current.revision, status: 'committed',
-      target: { kind: 'course-surface', surfaceId: project.rootIds[0] },
-      targets: project.rootIds.map(surfaceId => ({ kind: 'course-surface', surfaceId })), commits } } }
+      target: { kind: 'course-surface', surfaceId: pages[0]!.id },
+      targets: pages.map(({id}) => ({ kind: 'course-surface', surfaceId: id })), commits } } }
   jobs = new DelegationJobService({ directory: path.join(directory, 'jobs'), copyRootBase: path.join(directory, 'copies') })
   cleanups.push(() => jobs.cancelRun('parent'))
   captured = await captureCreationCandidate(input(), {
     prepareTarget: async target => {
       const prepared = await host.tools.prepareTaskTargetInputs('parent', target, undefined, [], true)
-      if (!prepared.snapshot) throw new Error('actual Gateway capture must include its snapshot')
-      originalSnapshots.push(structuredClone(prepared.snapshot))
+      if (!prepared.glx) throw new Error('actual Gateway capture must include its snapshot')
+      originalSnapshots.push(structuredClone(prepared.glx.snapshot))
       // The later scope has a genuinely newer snapshot. Reusing the first
       // snapshot for every page would silently discard this actual edit.
       if (target.path === paths[0]) await insert('second', '仅后一个冻结版本包含此内容', 1)
@@ -94,17 +91,21 @@ it('seals each actual Gateway capture as its own original Job runtime and recove
   expect(data(captured)).toMatchObject({ reviewReady: true })
   expect(candidate.evidence).toEqual([])
   expect(candidate.runtimes).toHaveLength(2)
-  expect(candidate.scopes.every(scope => scope.moduleBindingsVersion === 1)).toBe(true)
+  for (const scope of candidate.scopes) {
+    expect(scope.files.some(file => file.endsWith('/main.js'))).toBe(true)
+    expect(scope.files.some(file => file.endsWith('/label.js'))).toBe(true)
+  }
   expect(candidate.runtimes![1]!.revision).toBeGreaterThan(candidate.runtimes![0]!.revision)
   const cold = new DelegationJobService({ directory: path.join(directory, 'jobs'), copyRootBase: path.join(directory, 'copies') })
   for (const [index, runtime] of candidate.runtimes!.entries()) {
     const actual = await cold.readArtifact('parent', 'delegate-runtime-1', runtime.file)
     expect(actual.artifact.digest).toBe(candidate.files.find(file => file.name === runtime.file)!.digest)
     expect(hash(actual.bytes)).toBe(actual.artifact.digest)
-    expect(new CourseV10Driver().load(actual.bytes)).toEqual(originalSnapshots[index]!.model)
+    const reopened = await host.glx(documentId).load(actual.bytes)
+    expect(modelToProjectData(reopened)).toEqual(modelToProjectData(originalSnapshots[index]!.model))
     expect(creationReviewSources(candidate, review)).not.toContain(delegationArtifactSource('delegate-runtime-1', runtime.file))
   }
-  const serialized = originalSnapshots.map(snapshot => JSON.stringify(snapshot.model))
+  const serialized = originalSnapshots.map(snapshot => JSON.stringify(modelToProjectData(snapshot.model).files))
   expect(serialized[0]).not.toContain('仅后一个冻结版本包含此内容')
   expect(serialized[1]).toContain('仅后一个冻结版本包含此内容')
   const original = seals.get('delegate-runtime-1')!
@@ -126,17 +127,15 @@ it('keeps ordinary candidates free of runtime packages and leaves legacy interac
 }, 20000)
 
 it('does not substitute another scope snapshot when one runtime is missing or stale', async () => {
-  const incomplete = await captureCreationCandidate(input(), {
+  await expect(captureCreationCandidate(input(), {
     prepareTarget: async target => {
       const actual = await host.tools.prepareTaskTargetInputs('parent', target, undefined, [], true)
-      return target.path === paths[1] ? { ...actual, snapshot: undefined } : actual
+      return target.path === paths[1] ? { ...actual, glx: undefined } : actual
     }, seal,
-  })
-  expect(data(incomplete)).toMatchObject({ reviewReady: false, reviewMissing: ['visual', 'interaction'] })
-  expect(data(incomplete).candidate.runtimes).toHaveLength(1)
+  })).rejects.toMatchObject({ code: 'creation-production-scope' })
   await expect(captureCreationCandidate(input(), {
     prepareTarget: async target => ({ ...await host.tools.prepareTaskTargetInputs('parent', target, undefined, [], true),
-      snapshot: originalSnapshots[0] }), seal,
+      glx: { snapshot: originalSnapshots[0]!, driver: host.glx(documentId) } }), seal,
   })).rejects.toMatchObject({ code: 'creation-candidate-protocol' })
 }, 20000)
 
@@ -324,4 +323,3 @@ it('reuses the original sequential observations and distinguishes a matched resu
   result.summary = JSON.stringify(blockedReport)
   expect(draftReview()).toMatchObject({ verdict: 'unverified', next: 'stop' })
 })
-

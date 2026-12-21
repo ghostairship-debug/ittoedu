@@ -1,10 +1,11 @@
 // @vitest-environment node
 import { afterAll, beforeAll, expect, it } from 'vitest'
-import { chromium, type Browser, type Page } from 'playwright'
-import { componentPaintStack } from '../../src/components/web/paintHit'
+import type { Browser, Page } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
+import { componentPaintStack } from '../../src/shared/html/preview/paintHit'
 
 let browser: Browser, page: Page
-beforeAll(async () => { browser = await chromium.launch({ headless: true }); page = await browser.newPage() })
+beforeAll(async () => { browser = await launchTestChromium(); page = await browser.newPage() })
 afterAll(async () => { await browser?.close() })
 
 async function painted(html: string, x: number, y: number) {

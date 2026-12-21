@@ -1,6 +1,8 @@
 # 果铃工作台下一代架构可执行实施方案（RFC v4 · 冻结基线）
 
-- **状态**：架构已冻结（2026-12-21），完成用户拍板与三方独立终审（Gemini / Codex / GPT Pro），可按 Stage 0A 起步执行。
+> 2026-12-22 更新。接手时 Stage 1、2 的局部验证曾漏掉正式入口。现按[集成修复与产品验收](GLX_V2_INTEGRATION.md)复核，原方案中的基线、文件名和早期测量仅供追溯。旧栈已退场。三路实测包含超时失交，不能把完成对照解作三路均无失败。
+
+- **状态**：架构已冻结（2026-12-21），完成用户拍板与三方独立终审（Gemini / Codex / GPT Pro），实施结果见第七章。
 - **主线基线**：`origin/main @ 2541a96b6`（已完成普通 12 工具静态化、检查点热文件 < 2 MiB、MCP 零重复正文与 ACP 原生会话授权透传）。
 - **治理衔接**：遵循根 [AGENTS.md](../../AGENTS.md)、[DEVELOPMENT.md](../../DEVELOPMENT.md) 与 [WORKING_PROTOCOL.md](WORKING_PROTOCOL.md)。任何新会话接手本文档即可冷启动推进，无需回看旧版讨论记录。
 - **费用与变更门禁（Owner 2026-12-22 最新授权）**：
@@ -211,7 +213,7 @@
 | **文档会话、大媒体与加密容器** | `DocumentHostService.ts:647`、`DocumentSession.ts:711`、`AttachmentService.ts:171-204`、`DocumentResources`、`documentJournal.ts`、`DocumentInputRecovery.ts`、`executionRunCheckpoint.ts:102`、`ChangeReviewStore.ts:49`、`buildHtml.ts:118` | **原位升级为流式分块 AEAD 加密 `.glx v2` + `MediaBlobRef` 句柄 + 加密恢复/快照治理** | 150 MiB 视频 5 项实测过关；关闭清理残留、磁盘辅助路径无未控明文泄漏 |
 | **Agent 核心、工程/Office 工具与缓存** | `ordinaryTools.ts`、`ProjectFileTools.ts:19`、`AgentFileService.ts:696-710,792-900`、`ExecutionEngine.ts:796,4457,5194`、`ResponsesTurn.ts:46-103`、`ExecutionModelImageProjection.ts:25-46`、`ExternalMcpService.ts:676`、`AcpPageContext.ts:15`、`ExecutionDesktopService.ts:442` | 补空白新建跃迁；落地 `project.edit` 并替旧同名；按需固定挂 `office.inspect/edit`；修复 `observationWindow` 前缀；落地外接 Agent 未存稿工作副本与三方合并 | 纯网页维持 12 工具；空白可建 GLX/Office；Office 定点精准；前缀稳定 |
 | **工作流消费者迁移** | `WorkflowIntent.ts:104-124`、`creationWorkflow.ts:315`、`LangGraphWorkflowHost.ts`、`RunStoreCheckpointSaver.ts`、`WorkflowStudio.tsx` | **保留 LangGraph 调度与恢复**，将旧 `course-v10` / `project.apply` / `CourseV10Driver` 消费点迁到 `.glx v2` + `project.edit` | 删除旧栈前实测走通新工程工作流建稿、改页、交付、冷开 |
-| **Stage 4 硬切口退场项** | `courseProjectV10Archive.ts`、旧 `src/player/` 播放器与运行时、旧 `src/core/course/` 与 `src/core/publish/` 剩余文件、旧 `src/components/` 与 `src/core/components/` 私有组件库、`componentBuiltinSources*`、`src/renderer/phaser/`、`FlowWorkspace.tsx`、约 35 个旧课件工具、`professionalTools.ts` 遗留壳、旧生成钩子 | **待全部现役消费者迁移并验证通过后，一次性物理删除** | 全仓零活跃引用残留，编译、三基准与三方对照全通 |
+| **Stage 4 硬切口退场项** | `courseProjectV10Archive.ts`、旧 `src/player/` 播放器与运行时、旧 `src/core/course/` 与 `src/core/publish/` 剩余文件、旧 `src/components/` 与 `src/core/components/` 私有组件库、`componentBuiltinSources*`、`src/renderer/phaser/`、`FlowWorkspace.tsx`、约 35 个旧课件工具、`professionalTools.ts` 遗留壳、旧生成钩子 | **已切换现役消费者，旧栈物理删除** | 编译、三基准与[三方实测结果](GLX_V2_G27.md) |
 
 ---
 
@@ -247,26 +249,30 @@
 - [x] **1-3 · 工程关系与跨原件联动落地**：落地 `.guoling/{manifest,deck,canvas,bindings}.json`、`project.edit` 正式版（清除旧同名 `ProjectFileTools.ts:19`）、Office 跨原件联动事务（含改造 `workspaceLinks*` 经授权工程接口读取）。（实证：`src/core/v2/{guolingProject,projectPaths,projectDirectory,projectEdit,guolingLinkage,guolingLinkageTargets}.ts`、`ProjectFileTools.ts` 正式 `project.edit` Schema **8,622 B**、`ExecutionEngine.ts` 授权 GLX v2 固定挂载且纯网页维持 12 工具；`1cProjectEditAndLinkage.test.ts` **6/6 passed**、`workspaceEmbeddedReferences.test.ts` **4/4 passed**、`projectFilesSpacesRoundTrip.test.ts` 已校准 **4/4 passed**）
 - [x] **1-4 · 外接原生 Agent 同稿工作副本**：实现受管外部 Agent 读取含未存手改的标准工作副本、禁止绕过 `.guoling/`、修改回流按基稿三方合并。（实证：`src/main/workbench/external/GlxWorkingCopyBridge.ts`、`ExternalMcpService.ts`、`AcpPageContext.ts`；`1dExternalAgentWorkingCopyMerge.test.ts` **8/8 passed**，含未存手改完整物化、`.guoling/`/`.GUOLING/` 大小写与硬链接拒收、冲突保留双方与撤权清理）
 - [x] **1-5 · 按需交付编译器与 `esbuild` 安全防扒导出**：实现复合工程读者包基础交付编译（画布块、共享原件、Excel 预计算试算）与默认安全档 / 可选增强档无头自检。（实证：`src/core/delivery/{index,html,workbook}.ts` 零 `mangleProps`、零 `domTextOverrides`、零旧播放器依赖；`1fHostWiringAndChromeCheck.test.ts` **2/2 passed (1.4s)** 含真实 Headless Chrome 安全档/增强档/水印/防复制/交互点击验收，且增强档自检失败自动回退安全档）
-- [x] **1-6 · 基准 1 验收 + 初期小额模型顺手度验证**：通关 **基准 1（《票房联动》+ 开放日有限参数试算）**；按用户 2026-12-22 已授小额模型权限直接执行少量真实模型调用（无需停顿请示），早验 `project.edit` 与 `office.edit` 的实际首轮准确率与上下文开销，通过后直接转入 Stage 2。（实证：`1eDeliveryCompilerAndBenchmark1.test.ts` **8/8 passed** 真实四原件复制临时目录实测 Excel `135→160 / 10,800→12,800` → Word/PPT/HTML 同步刷新、独立副本保持 `10,800`、单步撤销恢复各自初值、开放日参数 `1/2/3→40/69/98`；本地订阅 `codex exec --skip-git-repo-check -s read-only` 1 轮核验（14s）：`project.edit` 8,622 B 与 `office.edit` 1,550 B 首轮均 **100% 合法通过真实 Zod** 且 `project.edit` 直接应用至 `ProjectEditSession`（`revision: 1`, `["p3","p1","p2"]`）；真实回报用量：`input_tokens: 24,560`, `cached_input_tokens: 11,392`, `cache_write_input_tokens: 0`, `output_tokens: 292`, `reasoning_output_tokens: 8`）
+- [x] **1-6 · 基准 1 验收 + 初期小额模型顺手度验证**：通关 **基准 1（《票房联动》+ 开放日有限参数试算）**；按用户 2026-12-22 已授小额模型权限直接执行少量真实模型调用（无需停顿请示），早验 `project.edit` 与 `office.edit` 的实际首轮准确率与上下文开销，通过后直接转入 Stage 2。后续已在桌面真实会话[调用两种正式工具并保存复核](GLX_V2_INTEGRATION.md#真实模型调用与桌面工具)。原模块实证（`1eDeliveryCompilerAndBenchmark1.test.ts` **8/8 passed** 真实四原件复制临时目录实测 Excel `135→160 / 10,800→12,800` → Word/PPT/HTML 同步刷新、独立副本保持 `10,800`、单步撤销恢复各自初值、开放日参数 `1/2/3→40/69/98`；本地订阅 `codex exec --skip-git-repo-check -s read-only` 1 轮核验（14s）：`project.edit` 8,622 B 与 `office.edit` 1,550 B 首轮均 **100% 合法通过真实 Zod** 且 `project.edit` 直接应用至 `ProjectEditSession`（`revision: 1`, `["p3","p1","p2"]`）；真实回报用量：`input_tokens: 24,560`, `cached_input_tokens: 11,392`, `cache_write_input_tokens: 0`, `output_tokens: 292`, `reasoning_output_tokens: 8`）
 
 ### Stage 2 · 页面级能力 + HTML 直编映射收口 + 富媒体与工作流迁移
 
-- [ ] **2-1 · 页面级能力与读者编译补齐**：落地页面增删/复制/真实调序（稳定 ID 固定跳转 + 相对翻页）、目录树管理、空间镜头、页面级命名状态，并补齐按需交付编译器对上述能力的读者端装配。
-- [ ] **2-2 · HTML 直编映射完整收口**：固化 L1/L2/L3 诚实分级、通用模板字符串定位、CSS 主题变量与动效直编、AI 一次性整理源码后软件重映射+断模验真链路，彻底清除所有新持久回放写入路径。
-- [ ] **2-3 · 公式、长文与音视频迁移**：落地 KaTeX 单源编/导（解除 `math.ts` 13 构型拦截）；将 `storyboardStorage` / `designStorage` 从 IndexedDB 迁入受控工作区标准文件 + `.vtt` 轻量裁剪。
-- [ ] **2-4 · 工作流旧消费者迁移**：将 `WorkflowIntent.ts`、`creationWorkflow.ts` 迁至 `.glx v2` 与 `project.edit`，实测跑通新工程工作流建稿、改页、交付与冷开。
-- [ ] **2-5 · 基准 2 & 3 通关**：通关 **基准 2（《深蓝之下》）** 与 **基准 3（未经优译 22 页外部原稿三段量化实测）**。
+- [x] **2-1 · 页面级能力与读者编译补齐**：落地页面增删/复制/真实调序（稳定 ID 固定跳转 + 相对翻页）、目录树管理、空间镜头、页面级命名状态，并补齐按需交付编译器对上述能力的读者端装配。（实证：`src/core/v2/{guolingProject,projectEdit,htmlLocation}.ts`、`src/core/delivery/{index,html,navigation}.ts`；`2aPagesCamerasStatesAndDelivery.test.ts` **10/10 passed**，`project.edit` Schema **9,240 B**，按需裁剪零 `domTextOverrides`/零 `mangleProps`）
+- [x] **2-2 · HTML 直编映射完整收口**：固化 L1/L2/L3 诚实分级、通用模板字符串定位、CSS 主题变量与动效直编、AI 一次性整理源码后软件重映射+断模验真链路，彻底清除所有新持久回放写入路径。（实证：`src/shared/html/v2/{directEditFacade,cssThemeAndMotionEdit,organizeRemapVerify,documentWrites,legacyReplay,templateStringSourceMap}.ts`、切断 `htmlAuthoringRecords.ts`/`programOriginal.ts`/`authoredDocumentBootstrap.ts`/`contentRealmImplementation.ts` 持久回放写入并在 `src/core/delivery/html.ts` 接入 `legacyReplay` 剥离守卫；`2dHtmlDirectEditAndZeroReplay.test.ts` **9/9 passed**；遗留外围 `RuntimePageText.tsx`/`SandboxComponentRuntime.ts` 等已随 Stage 4 清理）
+- [x] **2-3 · 公式、长文与音视频迁移**：落地 KaTeX 单源编/导（解除 `math.ts` 13 构型拦截）；将 `storyboardStorage` / `designStorage` 从 IndexedDB 迁入受控工作区标准文件 + `.vtt` 轻量裁剪。（实证：`src/shared/document/math.ts`、`src/renderer/ui/LatexFormulaAuthoringEditor.tsx`、`src/renderer/workbench/studio/{storyboardStorage,designStorage}.ts`；`2eKatexAndWorkspaceMediaMigration.test.ts` **8/8 passed**、`sharedDocumentMath.test.ts` **26/26 passed**）
+- [x] **2-4 · 工作流旧消费者迁移**：将 `WorkflowIntent.ts`、`creationWorkflow.ts` 迁至 `.glx v2` 与 `project.edit`，实测跑通新工程工作流建稿、改页、交付与冷开。（实证：`src/core/tools/WorkflowIntent.ts`、`src/main/workbench/execution/{creationWorkflow,workflowExecution}.ts` 保留 `LangGraphWorkflowHost.ts`/`RunStoreCheckpointSaver.ts` 不动；`2bWorkflowMigrationToGlxV2.test.ts` **3/3 passed**，真实 LangGraph 暂停恢复 4 节点各派发 1 次无重放、rev `0→1`、撤销深度 `1`、保存 `dirty: false`、全新宿主冷开保留；产品默认入口 `ExecutionEngine.ts` `bindGlxWorkflowNode()` 已接通并通过 2b 正式入口测试）
+- [x] **2-5 · 基准 2 & 3 通关**：通关 **基准 2（《深蓝之下》）** 与 **基准 3（未经优译 22 页外部原稿三段量化实测）**。（实证：`2cBenchmark2BlueDescent.test.ts` **2/2 passed** 真实 Chrome `159.0.8154.58` 离线 1600×900 安全档 **44,684 B** / 0 错误：20→22→20、第 8→第 5 幕固定跳转 `opening→pressure` & `pressure→evidence`、相对翻页 `twilight→pressure→colour→pressure`、目录/镜头/状态/压力实验/第 18 幕三选项反馈全绿；`2fBenchmark3External22Pages.test.ts` **1/1 passed** 22 页外部原稿 **35,419 B** / 905 目标：① 原稿直开 L1 **651 (71.93%)** / L2 0 / L3 254（文字与模板 **36.65%**）、回放 **0 B**；② 一次整理 (+13 B) 后 L1 **653 (72.15%)**（文字与模板 **37.17%**）、回放 **0 B**；③ 4 轮断模反复改字/调序/冷开/撤销字节变化 `-15/+6/0/+21 B`，回放 **0 B**）
 
 ### Stage 3 · 统一极简工作台 UI 壳
 
-- [ ] **3-1 · 三入口与统一自由画布界面**：重构 `WorkspaceStart.tsx` / `OfficeCreateMenu.tsx` 14 入口为 3 入口；清理 `TopToolbar.tsx` 等旧课件术语与三表面割裂，退场 `FlowWorkspace.tsx`。
-- [ ] **3-2 · 三出口交付中心**：重构 `CourseExportSettingsDialog.tsx`，清晰区分 **普通 `.glx` / 口令保护 `.glx` / 防扒读者 HTML / 纯原件** 及对应诚实安全提示。
-- [ ] **3-3 · UI 端到端回归**：在全新统一界面下完整重跑基准 1–3 桌面端核心操作流。
+桌面依据见[集成验收表](GLX_V2_INTEGRATION.md#作品实测范围)。下列文件名标明切换前的入口，现役界面在 `renderer/glx/`。
+
+- [x] **3-1 · 三入口与统一自由画布界面**：重构 `WorkspaceStart.tsx` / `OfficeCreateMenu.tsx` 14 入口为 3 入口；清理 `TopToolbar.tsx` 等旧课件术语与三表面割裂，退场 `FlowWorkspace.tsx`。
+- [x] **3-2 · 三出口交付中心**：重构 `CourseExportSettingsDialog.tsx`，清晰区分 **普通 `.glx` / 口令保护 `.glx` / 防扒读者 HTML / 纯原件** 及对应诚实安全提示。
+- [x] **3-3 · UI 端到端回归**：在全新统一界面下完整重跑基准 1–3 桌面端核心操作流。
 
 ### Stage 4 · 硬切口遗产清场 + 终局三方真实对照
 
-- [ ] **4-1 · 硬切口物理删除旧栈**：确认全部现役消费者（含工作流、外接链接、预览与导出）均已迁移通过后，按第六章表一次性物理删除旧 `course-v10/v11` 私有容器、旧播放器、旧私有组件库、Phaser、Flow、约 35 个旧课件工具、遗留 `professionalTools.ts` 与旧构建钩子；全仓类型检查、构建与回归测试绿灯。
-- [ ] **4-2 · 终局全新题三方外部对照（遵循既有订阅额度与小额边界）**：原生 Codex vs 果铃内置 vs 受管 ACP，完成连续首创、人工直编、未存手改下 AI 续改、断模再编与交付冷开，按真实 API 费用（`cached_tokens` / 非缓存输入）、耗时、质量与接手成本客观核算并收口 G27。
+[切换依据](GLX_V2_CUTOVER.md) · [测试迁移与退役](GLX_V2_TEST_MIGRATION.md) · [构建与复验](GLX_V2_INTEGRATION.md#合并后本机复核) · [三路结果及限制](GLX_V2_G27.md)
+
+- [x] **4-1 · 硬切口物理删除旧栈**：确认全部现役消费者（含工作流、外接链接、预览与导出）均已迁移通过后，按第六章表一次性物理删除旧 `course-v10/v11` 私有容器、旧播放器、旧私有组件库、Phaser、Flow、约 35 个旧课件工具、遗留 `professionalTools.ts` 与旧构建钩子；全仓类型检查、构建与回归测试绿灯。
+- [x] **4-2 · 终局全新题三方外部对照（遵循既有订阅额度与小额边界）**：原生 Codex vs 果铃内置 vs 受管 ACP，完成连续首创、人工直编、未存手改下 AI 续改、断模再编与交付冷开，按真实用量（`cached_tokens` / 非缓存输入）、耗时、质量与接手成本核算。订阅未提供金额，未换算 API 费用。G27 本轮完成两组实测，长期普遍收益和真实陌生人交接仍未证实。
 
 ---
 

@@ -1,30 +1,46 @@
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { createTextComponentData, TEXT_DEFINITION } from '../../src/components/text'
-import type { JsonValue } from '../../src/shared/contracts/component-platform/project'
-import type { DocumentModel } from '../../src/shared/workbench/document'
-import { componentSurface } from '../../src/shared/contracts/component-platform/project'
-import { appendRootContainers, setRootContainers, testContainerInstance } from './glxWorkFixture'
+import { join } from 'node:path'
+import sharp from 'sharp'
+import { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
+import { imageProvenance } from '../../src/main/workbench/images/imageRoute'
+import type { ImageModelSelection } from '../../src/shared/workbench/images'
+import { block } from './glxProgramSession'
+import { glxOfficeSession } from './glxOfficeSession'
 
-/** Shared current owners for selection/grant integration; no Gateway or writer shortcuts. */
-export function createCurrentSelectionFixture() {
-  const project = createBlankCourseProjectV10('当前选区')
-  setRootContainers(project,[{ id: 'page', kind: 'slide', title: '第 1 页', childIds: [], designSize: { width: 1280, height: 720 } }])
-  const surface = testContainerInstance(project,'page')
-  project.definitions[TEXT_DEFINITION.id] = structuredClone(TEXT_DEFINITION)
-  const data = (value: string) => JSON.parse(JSON.stringify(createTextComponentData(value))) as JsonValue
-  for (const [id, value] of [['scene-text', '基础态正文'], ['scene-other', '另一个对象'], ['global-text', '全局基础对象'],
-    ['flow-paragraph', '这是原始可编辑正文。'], ['flow-neighbor', '相邻正文'], ['spatial-label', '空间原文']]) {
-    project.instances[id] = { id, definitionId: TEXT_DEFINITION.id, name: id, data: data(value),
-      ...(!id.startsWith('flow-') ? { frame: { width: 400, height: 90, transform: [1, 0, 0, 1, 120, 120] } } : {}) }
-  }
-  surface.childIds.push('scene-text', 'scene-other')
-  surface.container.presentation = { states: [
-    { id: 'named-a', title: '命名态 A', overrides: { 'scene-text': { data: data('命名态 A 正文'), frame: { width: 400, height: 90, transform: [1, 0, 0, 1, 160, 120] } } } },
-    { id: 'named-b', title: '命名态 B', overrides: { 'scene-text': { data: data('命名态 B 正文'), frame: { width: 400, height: 90, transform: [1, 0, 0, 1, 640, 120] } } } },
-  ] }
-  project.global.overlay.push('global-text')
-  appendRootContainers(project,{ id: 'flow', kind: 'flow', title: 'Flow', childIds: ['flow-paragraph', 'flow-neighbor'] },
-    { id: 'spatial', kind: 'spatial', title: 'Spatial', childIds: ['spatial-label'] })
-  const model: Extract<DocumentModel, { kind: 'course-v10' }> = { kind: 'course-v10', project, resources: { assets: {}, components: {} } }
-  return { model, project, surface: componentSurface(project,surface.id)!, surfaceId: surface.id }
+const selection: ImageModelSelection = { imageModel: 'local-image-fixture', connection: {
+  id: 'fixture', revision: 1, provider: 'openai', protocol: 'openai-chat', imageProtocol: 'openai-images',
+  baseURL: 'https://fixture.invalid', accountId: 'fixture',
+  auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' },
+  capabilities: { tools: 'unknown', vision: 'unknown', stream: 'unknown', reasoning: 'unknown' },
+} }
+
+export async function createCurrentSelectionFixture(generate?: () => Promise<void>) {
+  const pixel = async (color: string, width: number) => new Uint8Array(await sharp({ create: {
+    width, height: 12, channels: 4, background: color,
+  } }).png().toBuffer())
+  const image = await pixel('#125694', 12), replacement = await pixel('#994410', 18)
+  const blocks = [block('caption', 'caption.html'), { ...block('picture', 'photo.png'), frame: { x: 100, y: 180, w: 150, h: 70, z: 2 } },
+    { ...block('sibling', 'photo.png'), frame: { x: 400, y: 300, w: 200, h: 100, z: 3 } }]
+  const states = [
+    { id: 'a', pageId: 'start', name: '展示', initial: true, visibleBlockIds: ['picture', 'caption'] },
+    { id: 'b', pageId: 'start', name: '另一张', visibleBlockIds: ['sibling'] },
+  ]
+  const h = await glxOfficeSession({
+    'page.html': '<button>进入</button><img src="photo.png">', 'caption.html': '<h2>原有标题</h2><p>先看图</p>',
+    'photo.png': image, '.guoling/canvas.json': JSON.stringify({ blocks, states,
+      cameras: [{ id: 'explain', name: '聚焦', pageId: 'start', blockId: 'picture' }] }),
+  })
+  let calls = 0
+  const images = new ImageGenerationService({ directory: join(h.root, 'images'), provider: {
+    async generate(request, refs) {
+      calls++
+      await generate?.()
+      return { status: 'completed', images: [{ bytes: replacement, mimeType: 'image/png', filename: 'new.png' }],
+        provenance: imageProvenance(request, refs) }
+    },
+  } })
+  const tools = h.host.tools
+  tools.configureHostServices({ images: { selection: () => selection, run: images.run.bind(images),
+    read: images.read.bind(images), stop: images.stop.bind(images), readResource: images.readResource.bind(images),
+    readReadyResourceFromJob: images.readReadyResourceFromJob.bind(images) } })
+  return { ...h, ...await h.gateway(), tools, calls: () => calls, image }
 }

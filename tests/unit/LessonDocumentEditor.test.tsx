@@ -33,7 +33,6 @@ function attachTextRendererHost(port: RecoverableDocumentFilePort, fixedRef: Doc
     },
   })
   const documents: DocumentHostAPI = {
-    async bootstrapCourse() { throw new Error('unused') },
     list: async () => registry.list(),
     create: async (initial, name) => (await registry.create(initial, name)).read(),
     open: async filename => {

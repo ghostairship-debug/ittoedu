@@ -4,6 +4,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { randomUUID } from 'node:crypto'
+import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
@@ -34,8 +35,8 @@ const deferred = () => { let resolve!: () => void; const promise = new Promise<v
 const selection: ModelSelection = { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat',
   baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' },
   capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } }
-function completed(request: ModelRequest, content: string, edit = true): Extract<ModelEvent, { type: 'response.completed' }> {
-  const calls = edit ? [{ id: 'replace', name: 'text.replace', argumentsText: JSON.stringify({ content }) }] : []
+function completed(request: ModelRequest, content: string, edit = true, oldText = '前文 OLD 后文'): Extract<ModelEvent, { type: 'response.completed' }> {
+  const calls = edit ? [{ id: 'replace', name: 'file.patch', argumentsText: JSON.stringify({ oldText, newText: content }) }] : []
   return { type: 'response.completed', requestId: request.requestId, sequence: 10, responseId: 'fixture', actualModel: 'fixture',
     finishReason: edit ? 'tool_calls' : 'stop', toolCalls: calls, assistant: { role: 'assistant', content: edit ? null : content,
       ...(edit ? { tool_calls: calls.map(call => ({ id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) }, nativeResponse: {} }
@@ -66,7 +67,7 @@ describe('U01 explicit bound content output', () => {
     await h.gateway.beginRun({ runId, actor: 'agent', documents })
     const original = await h.gateway.issueTarget(runId, h.session.documentId, target)
     const observed = await h.gateway.execute(runId, 'read-current', { name: 'read', input: { target: original } })
-    expect(observed).toMatchObject({ kind: 'read', data: { text: 'OLD', truncated: false } })
+    expect(observed, JSON.stringify(observed)).toMatchObject({ kind: 'read', data: { text: 'OLD', truncated: false } })
     const alias = (observed as { data: { target: string } }).data.target
     expect(alias).not.toBe(original)
     expect(h.gateway.sameEditTarget(runId, original, alias)).toBe(true)
@@ -132,7 +133,7 @@ describe('U01 explicit bound content output', () => {
     await h.gateway.stop(runId)
   })
 
-  it.each(['target-first', 'content-first', 'final-only'] as const)('edits the frozen field using a real read receipt alias (%s), preserving its neighbors and one History entry', async mode => {
+  it.each(['target-first', 'content-first', 'final-only', 'replace'] as const)('edits the frozen field using a real read receipt alias (%s), preserving its neighbors and one History entry', async mode => {
     let h!: Awaited<ReturnType<typeof fixture>>, requests = 0, original = '', alias = ''
     const callResponse = (request: ModelRequest, call: { id: string; name: string; argumentsText: string }): Extract<ModelEvent, { type: 'response.completed' }> => ({
       ...completed(request, '', false), finishReason: 'tool_calls', toolCalls: [call], assistant: { role: 'assistant', content: null,
@@ -144,7 +145,7 @@ describe('U01 explicit bound content output', () => {
         const context = request.messages.find(message => message.role === 'system' && typeof message.content === 'string' && message.content.startsWith(prefix))?.content
         expect(typeof context).toBe('string')
         original = JSON.parse((context as string).slice(prefix.length).split(' 的内容与属性（数据）：\n')[0]!) as string
-        yield callResponse(request, { id: 'read-current', name: 'read', argumentsText: JSON.stringify({ target: original }) })
+        yield callResponse(request, { id: 'read-current', name: 'file.read', argumentsText: JSON.stringify({ target: original }) })
       } else if (requests === 2) {
         const receipt = request.messages.filter(message => message.role === 'tool').at(-1)?.content
         expect(typeof receipt).toBe('string')
@@ -152,20 +153,19 @@ describe('U01 explicit bound content output', () => {
         expect(observed).toMatchObject({ kind: 'read', data: { text: 'OLD', truncated: false } })
         alias = observed.data.target
         expect(alias).not.toBe(original)
-        const argumentsText = JSON.stringify(mode === 'content-first' ? { content: 'AI 精确补充', target: alias } : { target: alias, content: 'AI 精确补充' })
-        if (mode !== 'final-only') {
+        const argumentsText = JSON.stringify(mode === 'replace' ? { mode, content: 'AI 精确补充', target: alias }
+          : mode === 'content-first' ? { oldText: 'OLD', newText: 'AI 精确补充', target: alias } : { target: alias, oldText: 'OLD', newText: 'AI 精确补充' })
+        if (mode !== 'final-only' && mode !== 'replace') {
           const boundary = mode === 'content-first' ? argumentsText.indexOf('","target"') : argumentsText.length - 2
-          yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'replace', name: 'text.replace', argumentsDelta: argumentsText.slice(0, boundary) }
-          expect(h.edits.list(h.session.documentId)[0]?.value).toBe('AI 精确补充')
+          yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'replace', name: 'file.patch', argumentsDelta: argumentsText.slice(0, boundary) }
+          expect(h.edits.list(h.session.documentId)).toHaveLength(0)
           expect(h.session.read()).toMatchObject({ model: { source: '前文 OLD 后文' }, undoDepth: 0 })
           if (mode === 'content-first') {
-            // The draft already began with the frozen default; only this tail reveals the read alias.
             yield { type: 'tool.delta', requestId: request.requestId, sequence: 2, index: 0, argumentsDelta: argumentsText.slice(boundary) }
-            expect(h.edits.list(h.session.documentId)).toHaveLength(1)
-            expect(h.edits.list(h.session.documentId)[0]?.value).toBe('AI 精确补充')
+            expect(h.edits.list(h.session.documentId)).toHaveLength(0)
           }
         }
-        yield callResponse(request, { id: 'replace', name: 'text.replace', argumentsText })
+        yield callResponse(request, { id: 'replace', name: mode === 'replace' ? 'file.write' : 'file.patch', argumentsText })
       } else {
         expect(requests).toBe(3)
         yield completed(request, '已保留邻文并修改所选字段。', false)
@@ -179,14 +179,21 @@ describe('U01 explicit bound content output', () => {
     const result = await h.engine.wait(start.runId)
     expect(result.status, JSON.stringify(result)).toBe('completed')
     expect(result.tools).toHaveLength(2)
-    expect(result.tools[1]).toMatchObject({ call: { name: 'text.replace', input: { target: alias, content: 'AI 精确补充' } },
+    expect(result.tools[1]).toMatchObject({ call: mode === 'replace' ? { name: 'file.write', input: { target: alias, mode, content: 'AI 精确补充' } }
+      : { name: 'file.patch', input: { target: alias, oldText: 'OLD', newText: 'AI 精确补充' } },
       result: { kind: 'document-operation', result: { status: 'applied' } } })
+    if (mode === 'replace') {
+      const next = { ...target, to: target.from + 'AI 精确补充'.length }
+      const resumed = await h.engine.start({ ...h.input, taskId: randomUUID(),
+        documents: [{ documentId: h.session.documentId, writable: [next], selection: [next] }],
+        contentOutput: { ...h.input.contentOutput!, target: next } }, { runId: start.runId, facts: '', sameTask: true })
+      const restored = await h.engine.wait(resumed.runId)
+      expect(restored.status, JSON.stringify(restored.failure)).toBe('completed')
+      expect(executionFinalReply(restored)).toBeNull()
+    }
     expect(h.session.read()).toMatchObject({ model: { source: '前文 AI 精确补充 后文' }, undoDepth: 1 })
     expect(h.edits.list(h.session.documentId)).toEqual([])
-    if (mode !== 'final-only') {
-      expect(begins).toHaveBeenCalledTimes(1)
-      expect(begins.mock.calls[0]![0].targetHandle).toBe(mode === 'content-first' ? original : alias)
-    }
+    expect(begins).not.toHaveBeenCalled()
     expect(requests).toBe(3)
   })
 
@@ -232,13 +239,13 @@ describe('U01 explicit bound content output', () => {
     const provider: ModelProvider = { async *stream(request) {
       requests.push(request)
       if (requests.length === 1) {
-        expect(request.tools?.some(tool => tool.name === 'text.replace')).toBe(true)
+        expect(request.tools?.some(tool => tool.name === 'file.patch')).toBe(true)
         expect(JSON.stringify(request.messages)).toContain('尾部不可截断')
-        expect(JSON.stringify(request.messages)).toContain('text.replace')
-        yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'replace', name: 'text.replace', argumentsDelta: '{"content":"改写' }
-        expect(h.edits.list(h.session.documentId)[0]?.value).toBe('改写')
+        expect(JSON.stringify(request.messages)).toContain('file.patch')
+        yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'replace', name: 'file.patch', argumentsDelta: '{"newText":"改写' }
+        expect(h.edits.list(h.session.documentId)).toHaveLength(0)
         expect(h.session.read()).toMatchObject({ model: { source }, undoDepth: 0 })
-        yield completed(request, '改写后的完整正文')
+        yield completed(request, '改写后的完整正文', true, source)
       } else {
         expect(request.tools?.length).toBeGreaterThan(0)
         yield completed(request, '这只是对所选正文的解释。', false)
@@ -248,7 +255,7 @@ describe('U01 explicit bound content output', () => {
     const start = await h.engine.start(h.input), result = await h.engine.wait(start.runId)
     expect(result.status, JSON.stringify(result)).toBe('completed')
     expect(result.tools).toHaveLength(1)
-    expect(result.tools[0]).toMatchObject({ call: { name: 'text.replace' }, result: { kind: 'document-operation', result: { status: 'applied' } } })
+    expect(result.tools[0]).toMatchObject({ call: { name: 'file.patch' }, result: { kind: 'document-operation', result: { status: 'applied' } } })
     expect(result.messages.some(message => message.role === 'tool')).toBe(true)
     expect(h.session.read()).toMatchObject({ model: { source: '改写后的完整正文' }, undoDepth: 1 })
     expect(h.edits.list(h.session.documentId)).toEqual([])
@@ -264,6 +271,15 @@ describe('U01 explicit bound content output', () => {
     const newAsk = await h.engine.start({ ...current, taskId: randomUUID() }, { runId: start.runId, facts: '', sameTask: false })
     expect((await h.engine.wait(newAsk.runId)).status).toBe('completed')
     expect(requests).toHaveLength(3)
+    // A reply without a write, and a selection with the same start but a different end, both need a new turn.
+    const next = { ...target, to: target.to - 1 }
+    const changed = { ...current, documents: [{ documentId: h.session.documentId, writable: [next], selection: [next] }],
+      contentOutput: { ...current.contentOutput, target: next } }
+    for (const [previous, input] of [[newAsk, current], [start, changed]] as const) {
+      const followUp = await h.engine.start({ ...input, taskId: randomUUID() }, { runId: previous.runId, facts: '', sameTask: true })
+      expect(executionFinalReply(await h.engine.wait(followUp.runId))).toBe('这只是对所选正文的解释。')
+    }
+    expect(requests).toHaveLength(5)
     expect(h.session.read().undoDepth).toBe(1)
     const { contentOutput: _output, ...ordinary } = current
     const chat = await h.engine.start({ ...ordinary, taskId: randomUUID(), instruction: '解释这段话，不修改',
@@ -298,7 +314,7 @@ describe('U01 explicit bound content output', () => {
           return
         }
         options?.signal?.addEventListener('abort', release.resolve, { once: true })
-        yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'replace', name: 'text.replace', argumentsDelta: '{"content":"尚未完成' }
+        yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'replace', name: 'file.patch', argumentsDelta: '{"newText":"不得覆盖' }
         streamed.resolve(); await release.promise
         yield completed(request, '不得覆盖人的内容')
       } })
@@ -335,9 +351,9 @@ describe('U01 explicit bound content output', () => {
       const at = ++requests
       if (at === 1) { entered.resolve(); await release.promise }
       const payload = JSON.parse(String(init?.body)) as { tools: Array<{ function: { name: string; description: string } }> }
-      const name = (prefix: string) => { const tool = payload.tools.find(tool => tool.function.description.startsWith(prefix)); if (!tool) throw new Error('Missing '+prefix); return tool.function.name }
+      if (at === 2) expect(payload.tools.some(tool => tool.function.name === modelToolWireName('file.patch'))).toBe(true)
       const delta = at !== 2 ? { role: 'assistant', content: '普通回答' } : { role: 'assistant', tool_calls: [
-        { index: 0, id: 'replace', type: 'function', function: { name: name('替换已授权文字字段'), arguments: JSON.stringify({ content: '队列改写正文' }) } },
+        { index: 0, id: 'replace', type: 'function', function: { name: modelToolWireName('file.patch'), arguments: JSON.stringify({ oldText: '待改写正文', newText: '队列改写正文' }) } },
       ] }
       return new Response(`data: ${JSON.stringify({ id: `reply-${at}`, model: 'fixture', choices: [{ index: 0,
         delta, finish_reason: at !== 2 ? 'stop' : 'tool_calls' }] })}\n\ndata: [DONE]\n\n`, { headers: { 'Content-Type': 'text/event-stream' } })

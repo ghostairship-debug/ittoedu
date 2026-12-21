@@ -88,6 +88,11 @@ export class AgentFileText {
   // A disk hash identifies bytes, but alone cannot identify an occurrence after an edit.
   // Retain only the last whole raw read per file. The caller's delivered version controls its use.
   private readonly diskReads = new Map<string, Map<string, { version: string; text: string }>>()
+  private rememberDiskSource(runId: string, filename: string, version: string, text: string) {
+    const reads = this.diskReads.get(runId) ?? new Map()
+    reads.set(filename, { version, text })
+    this.diskReads.set(runId, reads)
+  }
   releaseRun(runId: string): void {
     this.diskReads.delete(runId)
     for (const [id, value] of this.pages) if (value.runId === runId) this.pages.delete(id)
@@ -99,7 +104,7 @@ export class AgentFileText {
   }
 
   private async source(filename: string): Promise<Source> {
-    if (sourceFileKind(filename) === 'course-v10') throw new Error('果铃工程须通过正式文档工具读取，不能按普通 UTF-8 源文处理')
+    if (sourceFileKind(filename) === 'glx-v2') throw new Error('果铃工程须通过正式文档工具读取，不能按普通 UTF-8 源文处理')
     const snapshot = await this.host.readOpenedSource(filename)
     if (snapshot) return liveSource(snapshot)
     const current = await readUtf8File(filename)
@@ -108,7 +113,7 @@ export class AgentFileText {
 
   async read(context: AgentFileContext, filename: string, limit = 8_000, cursor?: string,
     _operationId: string = randomUUID(), view?: Page['view'], requestedOffset?: number): Promise<AgentFileOutcome> {
-    if (sourceFileKind(filename) === 'course-v10') throw new Error('果铃工程须通过正式文档工具读取')
+    if (sourceFileKind(filename) === 'glx-v2') throw new Error('果铃工程须通过正式文档工具读取')
     if (cursor && requestedOffset !== undefined) throw new Error('offset 和 cursor 不能同时使用')
     // HTML has two views. Other text sources have just one, including
     // when the same read options are used for a page and its companion.
@@ -129,11 +134,7 @@ export class AgentFileText {
       const end = offset + length, truncated = end < current.total
       const nextCursor = truncated ? randomUUID() : undefined
       if (nextCursor) this.pages.set(nextCursor, { runId: context.runId, filename, version: current.version, offset: end, time: Date.now(), view })
-      if (!offset && !truncated) {
-        const reads = this.diskReads.get(context.runId) ?? new Map()
-        reads.set(filename, { version: current.version, text: current.text })
-        this.diskReads.set(context.runId, reads)
-      }
+      if (!offset && !truncated) this.rememberDiskSource(context.runId, filename, current.version, current.text)
       return { data: { path: filename, text: current.text.slice(0, length), offset, total: current.total,
         ...(view ? { view } : html && !offset && htmlAuthorReadHint(current.text)),
         version: current.version, dirty: false, truncated, ...(nextCursor ? { nextCursor } : {}) } }
@@ -186,9 +187,11 @@ export class AgentFileText {
           throw new AgentFileOutcomeUnknown(error instanceof Error ? error.message : String(error))
         })
       const created = receipt.items.find(item => item.status === 'success')
+      const afterVersion = created && hash(Buffer.from(content, 'utf8'))
+      if (afterVersion && !copy) this.rememberDiskSource(context.runId, filename, afterVersion, content)
       return { data: { path: filename, operation: receipt, saved: !!created,
         ...(copy?.notice ? { advisories: [{ code: 'authoring-preserved', message: copy.notice }] } : {}),
-        ...(created ? { afterVersion: hash(Buffer.from(content, 'utf8')) } : {}) } }
+        ...(afterVersion && { afterVersion }) } }
     }
     return this.host.fileCoordinator.withFileOperation(async () => {
       await this.host.assertFileAvailable(filename)
@@ -333,13 +336,18 @@ export class AgentFileText {
       await fs.rename(temporary, filename)
       this.host.fileCoordinator.acknowledgeSourceWrite(filename, current.version, hash(bytes))
     } finally { await fs.rm(temporary, { force: true }).catch(() => {}) }
+    const afterVersion = hash(bytes)
+    // Advance only a complete author-known source. A patch rebased onto an
+    // unseen human change does not turn that change into a new read.
+    if (!rebased && !notices.size && (!edits || this.diskReads.get(context.runId)?.get(filename)?.version === current.version))
+      this.rememberDiskSource(context.runId, filename, afterVersion, next)
     return { data: { path: filename, operationId, status: 'written', beforeVersion: current.version,
       ...(notices.size ? { advisories: [...notices].map(message => ({ code: 'authoring-preserved', message })) } : {}),
-      afterVersion: hash(bytes), saved: true, dirty: false } }
+      afterVersion, saved: true, dirty: false } }
   }
 
   private assertText(filename: string, content: string): void {
-    if (sourceFileKind(filename) === 'course-v10') throw new Error('不能把普通源文写入 果铃工程归档')
+    if (sourceFileKind(filename) === 'glx-v2') throw new Error('不能把普通源文写入 果铃工程归档')
     textDriver.validate({ kind: 'text', source: content, resources: { assets: {}, components: {} } })
   }
 }

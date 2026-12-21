@@ -11,7 +11,7 @@ test('current rainfall export exposes its real parent-facade slider through the 
   test.skip(process.platform !== 'win32', 'Real current Windows export consumer')
   test.setTimeout(120_000)
   const source = resolve('output/goal-correction-20261102/creation-rain/builtin-r2/workspace/雨水去哪儿了.html')
-  const base = resolve('output/goal-correction-20261102/acp-html-facade-regression')
+  const base = resolve(process.env.AI_SCRATCH ?? 'output', 'goal-correction-20261102/acp-html-facade-regression')
   mkdirSync(base, { recursive: true })
   const directory = mkdtempSync(join(base, 'run-')), copy = join(directory, '雨水去哪儿了.html')
   const sourceBefore = digest(source)
@@ -46,17 +46,17 @@ test('current rainfall export exposes its real parent-facade slider through the 
         return matching[0]!.state!
       }
       try {
-        await call('html.observe', {})
+        await call('view.observe', { detail: 'high' })
         const page3 = await call('html.navigate', { index: 2 })
         if (page3.pageIndex !== 2) throw new Error(`Navigation did not reach page 3: ${JSON.stringify(page3.pageIndex)}`)
         const before = await readFrame()
         const rain = page3.elements.find((element: { tag: string; label: string; handle?: string }) => element.tag === 'input' && element.label === '降雨量 P，单位毫米')
         if (!rain?.handle) throw new Error(`Page 3 observation lacks rainfall slider: ${JSON.stringify(page3.observationScope)}`)
-        const adjusted = await call('html.input', { handle: rain.handle, value: '0' })
+        const adjusted = await call('view.check', { steps: [{ action: 'input', target: { handle: rain.handle }, value: '0' }] })
         const zero = await readFrame()
         const reset = adjusted.elements.find((element: { tag: string; label: string; handle?: string }) => element.tag === 'button' && element.label === '重置探索')
         if (!reset?.handle) throw new Error('Fresh post-input observation lacks the reset button')
-        const restored = await call('html.click', { handle: reset.handle })
+        const restored = await call('view.check', { steps: [{ action: 'click', target: { handle: reset.handle } }] })
         const afterReset = await readFrame()
         const document = await host.internalAPI.read(initial.documentId)
         return { before, zero, afterReset, pageIndex: page3.pageIndex, scope: page3.observationScope,

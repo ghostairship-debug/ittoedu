@@ -1,11 +1,12 @@
+import { legacyHtml } from '../helpers/legacyHtml'
 import { afterEach, expect, it, vi } from 'vitest'
-import { domAuthoringFactorySource, createDomAuthoring } from '../../src/components/web/authoringDom'
+import { domAuthoringFactorySource, createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
 import { decorateHtmlFrameAuthoring, installHtmlFrameAuthoring, neededHtmlFrameSources, type HtmlFrameAuthoringBridge } from '../../src/shared/html/htmlFrameAuthoring'
 import { extractHtmlAuthoringRecords, patchHtmlAuthoringRecords, readHtmlAuthoringRecords, readHtmlFrameSources } from '../../src/shared/html/htmlAuthoringRecords'
-import type { ComponentAuthorRecord } from '../../src/shared/contracts/component-platform/runtime'
-import { installAuthoringInputArbitration, authoringCaretOffset } from '../../src/components/web/ownedDocumentAuthoring'
-import { createAuthoringFrameGeometry } from '../../src/components/web/authoringFrame'
-import { installHtmlBlobCapture } from '../../src/components/web/htmlBlobCapture'
+import type { ComponentAuthorRecord } from '../../src/shared/html/preview/contracts'
+import { installAuthoringInputArbitration, authoringCaretOffset } from '../../src/shared/html/preview/ownedDocumentAuthoring'
+import { createAuthoringFrameGeometry } from '../../src/shared/html/preview/authoringFrame'
+import { installHtmlBlobCapture } from '../../src/shared/html/preview/htmlBlobCapture'
 
 const bridges: HtmlFrameAuthoringBridge[] = []
 afterEach(() => { for (const bridge of bridges.splice(0)) bridge.dispose(); document.body.replaceChildren(); vi.restoreAllMocks() })
@@ -30,23 +31,29 @@ it('instruments actual static srcdoc and leaves a fake marker inside authored Ja
   expect(upgraded.head.querySelector('script:not([id])')!.textContent).toBe('const fake="cw-html-frame-bootstrap";')
 })
 
-it('stores edited-child source in the parent software region and prepares it before its original iframe loads', () => {
+it('recovers legacy child data and decorates only the editor while editing native child source', () => {
   const source = '<!doctype html><html><head></head><body><iframe sandbox="allow-scripts" src="sub/child.html"></iframe></body></html>'
   const record: ComponentAuthorRecord = { kind: 'text', scope: { 'html:frame': '/html:0/body:1/iframe:0@sub/child.html', 'html:sources': '["sub/child.html"]' },
     binding: { kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0 }], textIndex: 0, baseline: 'Original' }, overrides: { text: 'Edited' } }
   const sources = { 'sub/child.html': { html: '<p>Original</p><button onclick="this.textContent=String(+this.textContent+1)">0</button>', base: 'sub/child.html' } }
-  const saved = patchHtmlAuthoringRecords(source, { selected: record }, { sources })
-  const parsed = new DOMParser().parseFromString(saved, 'text/html'), frame = parsed.querySelector('iframe')!
+  const saved = legacyHtml(source, { selected: record }, sources)
+  const decorated = decorateHtmlFrameAuthoring(source, undefined, { sources })
+  const parsed = new DOMParser().parseFromString(decorated, 'text/html'), frame = parsed.querySelector('iframe')!
   expect(frame.getAttribute('src')).toBe('sub/child.html')
   expect(frame.dataset.cwFrameSource).toBe('sub/child.html')
   expect(frame.srcdoc).toContain('<p>Original</p>')
   expect(frame.srcdoc).toContain('<base href="sub/child.html">')
-  expect(parsed.head.firstElementChild!.id).toBe('cw-html-authoring-records')
+  expect(parsed.head.firstElementChild!.id).toBe('cw-html-frame-bootstrap')
   expect(readHtmlAuthoringRecords(saved)).toEqual({ selected: record })
   expect(readHtmlFrameSources(saved)).toEqual(sources)
-  const next = patchHtmlAuthoringRecords(saved, { selected: { ...record, overrides: { text: 'Again' } } })
-  expect(readHtmlFrameSources(next)).toEqual(sources)
-  expect(extractHtmlAuthoringRecords(next).frameSources).toEqual(sources)
+  const recovered = extractHtmlAuthoringRecords(saved)
+  expect(recovered.frameSources).toEqual(sources)
+  expect(recovered.source).toBe(source)
+  expect(() => patchHtmlAuthoringRecords(source, { selected: record })).toThrow(/源码/)
+  const child = sources['sub/child.html'].html
+  const next = patchHtmlAuthoringRecords(child, { selected: { ...record, scope: {} } })
+  expect(next).toBe(child.replace('Original', 'Edited'))
+  expect(readHtmlFrameSources(next)).toEqual({})
 })
 
 it('does not mistake software IDs inside an author script for actual record regions', () => {
@@ -55,12 +62,13 @@ it('does not mistake software IDs inside an author script for actual record regi
   expect(readHtmlFrameSources(source)).toEqual({})
 })
 
-it('inserts the saved consumer at the actual body close and preserves authored closing-tag literals', () => {
+it('preserves authored closing-tag literals without inserting a saved consumer', () => {
   const source = '<!doctype html><html><head><script>window.example="</body>";</script></head><body><p>Original</p></BoDy  ></html>'
   const saved = patchHtmlAuthoringRecords(source, {})
   const parsed = new DOMParser().parseFromString(saved, 'text/html')
   expect(parsed.head.querySelector('script:not([id])')!.textContent).toBe('window.example="</body>";')
-  expect(parsed.body.lastElementChild!.id).toBe('cw-html-authoring-consumer')
+  expect(parsed.body.lastElementChild!.outerHTML).toBe('<p>Original</p>')
+  expect(saved).toBe(source)
   expect(extractHtmlAuthoringRecords(saved).source).toBe(source)
   const second = patchHtmlAuthoringRecords(saved, {})
   expect(second).toBe(saved)
@@ -194,9 +202,10 @@ it('refreshes software srcdoc with portable CSS and media while retaining origin
   const html = '<!doctype html><html><head><link rel="stylesheet" href="../theme.css" integrity="sha256-old" media="screen"></head><body><img src="../old.svg" srcset="../old.svg 1x, ../large.svg 2x"><p style="background:url(../旧 图.svg)">Keep</p></body></html>'
   const original = '<iframe sandbox="allow-scripts" src="sub/child.html"></iframe>'
   const sources = { 'sub/child.html': { html, base: 'sub/child.html' } }
-  const first = patchHtmlAuthoringRecords(original, {}, { sources })
+  const first = decorateHtmlFrameAuthoring(original, undefined, { sources })
   const resources = { 'theme.css': 'data:text/css;base64,Ym9keXtjb2xvcjpyZWR9', 'old.svg': 'data:image/svg+xml;base64,YQ==', 'large.svg': 'data:image/svg+xml;base64,Yg==', '旧 图.svg': 'data:image/svg+xml;base64,YQ==' }
-  const saved = patchHtmlAuthoringRecords(first, {}, { sources: { 'sub/child.html': { ...sources['sub/child.html'], resources } } })
+  const updated = { 'sub/child.html': { ...sources['sub/child.html'], resources } }
+  const saved = decorateHtmlFrameAuthoring(first, undefined, { sources: updated })
   const frame = new DOMParser().parseFromString(saved, 'text/html').querySelector('iframe')!
   const child = new DOMParser().parseFromString(frame.srcdoc, 'text/html'), link = child.querySelector('link')!, image = child.querySelector('img')!
   expect(link.getAttribute('href')).toBe(resources['theme.css'])
@@ -205,7 +214,8 @@ it('refreshes software srcdoc with portable CSS and media while retaining origin
   expect(image.getAttribute('src')).toBe(resources['old.svg'])
   expect(image.getAttribute('srcset')).toBe(`${resources['old.svg']} 1x, ${resources['large.svg']} 2x`)
   expect(child.querySelector('p')!.getAttribute('style')).toContain(resources['old.svg'])
-  expect(readHtmlFrameSources(saved)['sub/child.html']).toEqual({ html, base: 'sub/child.html', resources })
+  expect(readHtmlFrameSources(legacyHtml(original, {}, updated))['sub/child.html']).toEqual({ html, base: 'sub/child.html', resources })
+  expect(readHtmlFrameSources(saved)).toEqual({})
 })
 
 it('keeps existing entry-relative image records bound across passive file projection', () => {

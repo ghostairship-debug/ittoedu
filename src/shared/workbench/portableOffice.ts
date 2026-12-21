@@ -1,4 +1,4 @@
-import type { EmbeddedWorkbookOrigin } from '../contracts/component-platform/project'
+import type { EmbeddedWorkbookOrigin } from './workbookStructureSchema'
 
 /** Transfer only references whose values match the adopted document.
  * A workbook read from disk is always an explicit file-level selection. */

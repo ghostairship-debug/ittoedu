@@ -1,6 +1,6 @@
 # 创作参考入口
 
-这里按内容、构思、视觉、交互和编辑问题提供判断参考与既有实现；作品版本、用途与证据统一见[作品导航](../docs/creative-production/README.md)。已有操作入口或明确创意时直接工作；只有需要参考时才读取相关局部，没有可靠匹配可以零候选，不增加一轮专门的候选评审。
+需要参考时，可按读者要做的事选择母稿，或按构思、视觉、交互和编辑问题查找局部做法。已有明确创意时直接创作。
 
 ## 按读者下一步要做的事找母稿
 
@@ -16,9 +16,9 @@
 | [把同一组证据说出两层意思](samples/drawings/evidence.md) | 先做一次判断，再用原生图表和明细同时展示差额与分母 | 简单比较不需要分组拆解 |
 | [只改一格，决定还需补多少 · Excel](samples/xlsx.md) | 雨水花园把输入、余缺与下一步放在一起 | 分组比率要能追到每组的分子分母 |
 
-沿一份材料换媒介，可看[雾港夜报的六份可编辑原件](../docs/creative-production/editions/2026-12-13/README.md)。同一条线索可由观众自己拆开，也可让讲者停页、把证据分给不同角色，或由值班员试算。
+同一份材料换媒介，可看[雾港夜报的可编辑原件](harbor.md)。同一条线索可以让观众在讲演中作判断，可以分发给不同角色，也可以交给值班员试算。
 
-**工作台接手。** 用 `file.read` 读所选说明。相对链接从该说明所在目录解析。用 `file.copy` 将原件的实际路径放入 `sources`，`destination` 填工作区已有目录，单份可用 `name` 同时改名。按回执路径用 `file.open` 打开 GLX 副本，或用 `office.inspect` 定位 Office 副本中的可改对象。样图只用于对照。
+**在副本中继续。** 用 `file.read` 读所选说明。相对链接从该说明所在目录解析。已提供 `file.copy` 时，将原件的实际路径放入 `sources`，`destination` 填工作区已有目录，单份可用 `name` 同时改名。也可在桌面复制。用 `file.read` 打开 GLX 副本，或用 `office.inspect` 定位 Office 副本中的可改对象。保留随附原件，样图只用于对照。
 
 ## 按问题选择
 
@@ -35,37 +35,13 @@
 
 ### 实现与编辑
 
-| 当前需要 | 参考入口 | 可以复用什么 | 适用边界与已有证据 |
-|---|---|---|---|
-| 为原生 Slides 复用页内分支、连续舞台和可回看的观察 | [三套互动 Slides 模板](../docs/creative-production/templates/interactive-slides/README.md) | 共享观测与证据研判、同刻取证与裁片回访、控制变量实验 | 提供可直接复制并编辑的轻量 GLX。按互动任务选用，替换题材、媒体和色彩。 |
-| 参考完整 Slides 怎样用连续镜头组织内容和跨页转场 | [三部原生 Slides 作品](../docs/creative-production/README.md#正式-slides-作品) | 观察对象与档案对位、窗缘与快门和纸封、玻璃闸与实验印样 | 仓库成品和实测记录。适合学习转场、构图和叙事节奏。 |
-| 让独立 HTML 作品的操作改变下一段内容，并把自己的结果带到结尾 | [独立 HTML 作品](../docs/creative-production/README.md#独立-html-作品) | 连续潜航与观测手记、同秒多视角取证、同一装置内的变量实验 | 按互动和题材取用状态、镜头和反馈设计。每部附可编辑源程序及实际播放入口。 |
-| 按讲者节奏呈现档案对照或科学证据 | 仅仓库提供[两套讲演模板](../docs/creative-production/templates/presentations/README.md) | 三段版式、原生可编辑的照片和文字、前后段导航 | 适用于现场讲演、课堂讲解与线性展映。 |
-| 常规图文、分栏、对齐或保留内容重新构图 | 当前工具目录的 `object.insert`、`media.insert`、`object.layout` | 可编辑原生内容与已有布局操作 | 已有目标直接使用；具体支持范围和参数以本轮工具定义及回执为准，无需先找整作模板。 |
-| 章节定位、演示前后步或内容中的跨页跳转 | 当前导航能力、`teacher.ensure`、`interaction.update` | 宿主已有导航状态与动作 | 复用已有控制台与正式目标；按实际设计增加导航，不另写一套页面状态。 |
-| 局部状态变化、共享变量或镜头聚焦与返回 | 当前状态/镜头能力；需要示例时用 `asset.search` 查询“状态切换”或“镜头导航” | 已有状态、镜头与可编辑示例的关系 | 先按本作状态归属选择；示例适用才采用，不复制其整页视觉或对象身份。需要定义时按当前目录精准展开。 |
-| 在共享计算中保留作者输入和深度编辑，或在 Source 内嵌原生文字 | [生产力与 ACP 实证](../docs/development-plan/20261028-productivity-acp/RESULT.md) | 原生表格保存作者输入、Runtime 维护派生状态、图表 get/subscribe；Source 内部原生文字沿原编辑器修改 | 按内容需要选择，不复制实例 ID、整作或新模板；范围及失败记录见来源。 |
-| 判断正文、图片和共享动态效果怎样分工 | [Runtime-first 方法](../docs/creative-production/works/coffee-journey/runtime-first-system-20261025/METHOD.md) | 状态归属、构图、生命周期及视觉连续性的判断方法 | 高频共享状态可放在同一程序，独立内容按实际编辑需要保留边界；不规定原生比例或 Runtime 比例。 |
-| 连续滚动或数值变化时，背景色保持连续且能反向变化 | [连续阶段背景](../docs/creative-production/works/coffee-journey/runtime-first-system-20261025/assets/continuous-background/README.md) | 零主题素材的 API5 组件，或其中的 `runtime-core.js` 插值与事件绘制函数 | 正式检索、跨工程插入、参数及源码依赖迁移、滑杆联动和离线运行已验。它只绘制背景，不负责正文对比、章节或布局；静态图文和硬切场景可以不用。 |
-| 找到已验证的背景、连续变量配方及其操作前提 | [现有资产短索引](../docs/creative-production/works/coffee-journey/runtime-first-system-20261025/ASSET_INDEX.md) | 沿现有资产库查找和采用可靠实现 | 复用现有身份、版本和资源服务。配方的默认排版是采用验证，不是新作艺术方向。 |
-| 用原生正文串联各自独立的科学实验 | [听见形状的方法](../docs/creative-production/works/sound-shapes/README.md) | 预测—操作—解释、图形语义边界、原生正文与局部程序分工 | 按状态关联决定程序边界，完整声学内容按题材需要参考。 |
-| 让持续空间连接直接观测、原生正文与真实档案 | 仅仓库提供[深蓝之下 Runtime-first 重制](../docs/creative-production/works/blue-descent/remake/README.md) | 同一水体的光照、物质路径、可操作区域与原生覆盖。保留各档案独立身份和许可 | 20 幕 r81 的编辑、实际播放及三幕性能对照见仓库[交付记录](../output/runtime-first-blue-descent-20261120/RESULT.md)。 |
-| 把真实档案、条件比较与原生正文组成科学特稿 | 仅仓库提供[深蓝之下 r121](../docs/creative-production/works/blue-descent/README.md) | 单一条件的可操作比较、能量与物质分流、影像证据边界、唯一全局导航与局部动态图解 | 历史功能样本。20 幕的工程核验保留，整体视觉、运动和直接操作低于重制目标。假想路线与实地航次分别标注，局部方法按问题取用。 |
-| 观察持续主体、章节导航和局部实验怎样共同推进 | [咖啡的设计与实现](../docs/creative-production/works/coffee-journey/design/v08-runtime-first/final-20261025/README.md) | 设计关系、必要连续状态和可编辑结构 | 章节、素材与场景源码服务原题材；研究或改造使用副本，不据此固定新作结构。 |
-| 在同一位置比较恰好两条同轴数列，并解释当前差值 | [同轴双曲线读数器](../docs/creative-production/works/sound-shapes/assets/paired-trace/README.md) | 线性插值、同轴读数、差值及自然宽度绘制 | 特定机制，已有温度题材迁移证据；仅在本需求吻合时读取。没有声明 `asset.use.inputs`，采用后修改 `.modules/scenario.js`；不承担拟合、预测、累计计算或任意图表。 |
-| 理解完整 HTML 正式采用与后续局改的得失 | [城市夜线的采用与交付记录](../docs/development-plan/20261026-product-execution/RESULT.md) | 识别源内容问题、采用损耗与返工，选择完整程序或独立页面的现有入口 | 原始 H/G0 与返工 G1 分开记账；保存成功不等于作品合格，修后结果不代表首次生成成功。 |
+| 当前问题 | 参考入口 | 可以采用的做法 |
+|---|---|---|
+| 在同一位置显示两份可比较的证据 | [纸桥实验室](samples/glx.md) | 让两边各自响应，回看当前选择。 |
+| 改字时保留字效和点击反馈 | [自然馆](samples/native-composition.md) | 单独修改标题原件，调整画布块位置时一起带走说明和操作入口。 |
+| 用观察和控制解释一个物理量 | [空气中的纵波](../docs/creative-production/works/sound-shapes/source/02-air.html)、[频率与振幅](../docs/creative-production/works/sound-shapes/source/03-tone.html) | 让读者跟踪一个粒子或一个读数，交替改变条件。 |
+| 比较多条信号叠加后的结果 | [拍频实验](../docs/creative-production/works/sound-shapes/source/04-beats.html)、[谐波合成工作台](../docs/creative-production/works/sound-shapes/source/05-harmonics.html) | 按需查看网页源码中的计算和绘制方法，替换成本作的量和单位。 |
 
-## 查找、采用和修改
+GLX v2 的页面顺序、画布块、镜头、状态和联动分别保存在工程关系中。按需用 `file.read` 传 `source:"project"` 及 `section:"deck"`、`"canvas"` 或 `"bindings"`。改关系用已获授权的 `project.edit`。查找正文和数据用 `file.list`、`file.grep`、`file.read`，按工程内实际路径修改文本用 `file.patch`。保存后重开副本，核对改动、回看和主要操作。
 
-- 需要方法或案例时，使用现有 `file.search` / `file.grep` 查本目录及链接中的资料，再用 `file.read` 读取必要内容。这是仓库内参考文件，不是新的 Skill 注册表。
-- 需要可执行组件时，沿现有 `asset.search` 查询，例如“连续阶段背景”或“连续变量联动”；身份和版本以实际返回为准。确认适合后使用 `asset.use`。未安装的组件按其说明，通过现有 `asset.import` 导入源目录中的归档。
-- 参数、正文和源码修改沿当前工程的 `project.list`、`project.read` / `project.apply` 及既有对象操作完成。目标路径和身份由软件返回；不要从案例复制实例 ID，也不要改完外部整作后覆盖正在共编的工程。
-- 案例只作设计参考也可以。采用成本高于直接实现，或者主题、互动和编辑需求不同，直接原创；不用为每个未采用候选撰写评估。
-
-Markdown 链接相对本文件；用文件工具读取时按实际位置解析。独立安装的可读范围以宿主返回的真实参考入口为准；作品导航明确标为“仓库工程证据”的 GLX、交付记录与根目录研究不属于随附参考包。修改案例或反馈前先复制到当前工作区，保留原件。
-
-## 证据与反馈
-
-采用证据按具体用法、版本与条件理解，一次成功不提升为通用推荐。保留来源中的背景归属、宿主尺寸、共享状态和未验范围；作品身份与用途不在本页重复维护。
-
-采用或拒用的经验写回对应来源的既有反馈位置；现有背景与方法使用 [FEEDBACK.md](../docs/creative-production/works/coffee-journey/runtime-first-system-20261025/FEEDBACK.md)。只记录能够改变下一次选择的信息：实际任务、用了或拒绝什么、必要改造、失败原因及编辑/保存/交付结果。这里不新增评分体系、自动上传、资产 ID 或另一份资源台账。
+参考只提供当前案例的做法。保留来源中的素材归属、授权说明和适用条件。需要更改媒体、内容、页面关系或控制方式时，依据本作重新取舍。仓库的历史作品及验证记录单独保留在 `docs/creative-production`。

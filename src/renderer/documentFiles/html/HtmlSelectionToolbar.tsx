@@ -1,10 +1,9 @@
 import { useImperativeHandle, useState, type Ref } from 'react'
 import type { TextFormatShortcut } from '../../../shared/editorShortcuts'
-import { authorInlineGraphic } from '../../../shared/html/inlineGraphic'
+import { authorInlineGraphic, authorSpotIsSvgText } from '../../../shared/html/inlineGraphic'
 import { CodeXml, MoreHorizontal, Pencil, Check } from 'lucide-react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { HtmlPreviewEditOutcome, HtmlPreviewLease } from '../../../shared/workbench/htmlPreview'
-import { authorSpotIsSvgText } from '../../../core/components/authoring/componentAuthorEdits'
 import { SelectionQuickBar, QuickBarButton, QuickBarLabel, QuickBarPopoverButton, QuickBarSeparator } from '../../editing/quickbar/SelectionQuickBar'
 import type { QuickBarRect, QuickBarBounds } from '../../editing/quickbar/placeQuickBar'
 import { TextFormatActions, textFormatTogglePatch } from '../../editing/quickbar/TextFormatActions'
@@ -56,7 +55,7 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
     selectionKey={`${committed.documentId}:${committed.epoch}:${target.report.handle}`}>
     <QuickBarLabel>{programField ? '程序数据 · ' + programField : editing && displayOnly
       ? <span style={{ display: 'inline-block', verticalAlign: 'middle', lineHeight: '15px' }}>
-        这里只改显示。可在「结构与样式」<br />查看程序数据。
+        需定位源码。未能确认位置时，<br />输入会保留为草稿。
       </span>
       : editing ? '内容编辑' : drawing ?? (target.report.kind === 'text' ? '文字对象' : '图片对象')}</QuickBarLabel>
     <fieldset disabled={busy || composing} style={{ display: 'contents' }}>

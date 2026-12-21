@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { executionSelectionTargetSchema } from './executionDesktop'
+import { executionDocumentReferenceSchema, executionSelectionTargetSchema } from './executionDesktop'
 import { DEFAULT_PERMISSION_MODE, executionPermissionModeSchema, type ExecutionPermissionMode } from './executionPermission'
 
 /** Owner 2026-10-04: one fixed local endpoint for the explicitly started app; the user may change the port. */
@@ -44,10 +44,12 @@ export interface ExternalMcpStatus {
 export const externalUiStateSchema = z.object({
   workspaceId: z.string().min(1).optional(),
   activeDocumentId: z.string().min(1).optional(),
-  selection: z.object({ documentId: z.string().min(1), targets: z.array(executionSelectionTargetSchema).min(1),
+  selection: z.object({ documentId: z.string().min(1), targets: z.array(executionSelectionTargetSchema),
+    glxSelection: executionDocumentReferenceSchema.shape.glxSelection,
     /** Older renderer reports remain readable; unversioned precise ranges cannot become current edit handles. */
     epoch: z.string().min(1).optional(), revision: z.number().int().nonnegative().optional(),
-  }).strict().refine(value => (value.epoch === undefined) === (value.revision === undefined), '选区会话和版本必须同时提供').optional(),
+  }).strict().refine(value => value.targets.length > 0 || !!value.glxSelection, '缺少选区')
+    .refine(value => (value.epoch === undefined) === (value.revision === undefined), '选区会话和版本必须同时提供').optional(),
 }).strict()
 export type ExternalUiState = z.infer<typeof externalUiStateSchema>
 

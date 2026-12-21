@@ -1,4 +1,5 @@
 import { textReplaceInputSchema } from '../tools/TextReplaceInput'
+import { targetWrite } from '../tools/ordinaryInput'
 
 export interface StreamingEditArgumentsSnapshot {
   readonly target?: string
@@ -8,11 +9,12 @@ export interface StreamingEditArgumentsSnapshot {
 }
 export interface StreamingEditArgumentsIdentity {
   readonly toolCallId: string
-  readonly toolName: 'text.replace'
+  readonly toolName: 'text.replace' | 'file.write'
   /** Frozen by the host for content-only calls; never accepted from model metadata. */
   readonly defaultTarget?: string
 }
 export interface TextReplaceArguments { target?: string; content: string; format?: 'text' | 'html'; finish?: boolean }
+type EditArguments = TextReplaceArguments | ReturnType<typeof targetWrite.parse>
 
 export class StreamingEditArgumentsError extends Error {
   constructor(readonly toolCallId: string, readonly code: string, message: string) {
@@ -26,9 +28,9 @@ class ArgumentSyntaxError extends Error {
 }
 const invalid = (code: string, message: string): never => { throw new ArgumentSyntaxError(code, message) }
 
-function validateInput(input: unknown): TextReplaceArguments {
-  const parsed = textReplaceInputSchema.safeParse(input)
-  if (!parsed.success) return invalid('invalid-schema', '编辑参数不符合正式 text.replace 合同')
+function validateInput(input: unknown, fileWrite = false): EditArguments {
+  const parsed = (fileWrite ? targetWrite : textReplaceInputSchema).safeParse(input)
+  if (!parsed.success) return invalid('invalid-schema', fileWrite ? '覆盖选区需要 target、mode="replace" 和 content' : '编辑参数不符合正式 text.replace 合同')
   return parsed.data
 }
 
@@ -86,20 +88,26 @@ class JsonString {
 
 /** The optional completion flag can straddle transport chunks just like the text. */
 class ArgumentParser {
+  constructor(private readonly fileWrite: boolean) {}
   target: string | undefined
+  private mode?: string
+  private expectedVersion?: string
+  private otherWrite = false
   private contentValue: string | undefined
   private formatValue: string | undefined
   private phase: 'root' | 'first-key' | 'key' | 'colon' | 'value' | 'separator' | 'done' = 'root'
-  private field: 'target' | 'content' | 'format' | 'finish' | undefined
+  private field: 'target' | 'content' | 'format' | 'finish' | 'mode' | 'expectedVersion' | undefined
   private flag = ''
   private string: JsonString | undefined
-  private purpose: 'key' | 'target' | 'content' | 'format' | undefined
+  private purpose: 'key' | 'target' | 'content' | 'format' | 'mode' | 'expectedVersion' | undefined
   private seen = new Set<string>()
 
   get complete(): boolean { return this.phase === 'done' }
+  get previewable(): boolean { return !this.fileWrite || !this.otherWrite && this.mode === 'replace' && !!this.target }
   get content(): string | undefined { return this.purpose === 'content' && this.string ? this.string.value : this.contentValue }
 
   feed(fragment: string): void {
+    if (this.otherWrite) return
     // Iterate UTF-16 code units; a literal emoji can itself be split across delta strings.
     for (let index = 0; index < fragment.length; index += 1) {
       const character = fragment[index]!
@@ -109,12 +117,23 @@ class ArgumentParser {
         this.string = undefined; this.purpose = undefined
         if (purpose === 'key') {
           if (this.seen.has(value)) return invalid('duplicate-key', `编辑参数重复定义 ${value}`)
-          if (value !== 'target' && value !== 'content' && value !== 'format' && value !== 'finish') return invalid('unexpected-field', '不支持的文字编辑参数')
+          if (value !== 'target' && value !== 'content') {
+            if (this.fileWrite) {
+              // A file path, project entry or new draft belongs to its own writer.
+              // Leave the entire call to ordinary input validation.
+              if (value !== 'mode' && value !== 'expectedVersion') { this.otherWrite = true; return }
+            } else if (value !== 'format' && value !== 'finish') return invalid('unexpected-field', '不支持的文字编辑参数')
+          }
           this.seen.add(value); this.field = value; this.phase = 'colon'
         } else {
           if (purpose === 'target') {
-            validateInput({ target: value, content: '' })
+            if (!this.fileWrite) validateInput({ target: value, content: '' })
             this.target = value
+          } else if (purpose === 'mode') {
+            if (value !== 'replace') { this.otherWrite = true; return }
+            this.mode = value
+          } else if (purpose === 'expectedVersion') {
+            this.expectedVersion = value
           } else if (purpose === 'format') this.formatValue = value
           else this.contentValue = value
           this.phase = 'separator'
@@ -144,19 +163,19 @@ class ArgumentParser {
       } else if (this.phase === 'separator') {
         if (character === ',') this.phase = 'key'
         else if (character === '}') {
-          validateInput({ target: this.target, content: this.contentValue, format: this.formatValue })
+          if (this.fileWrite) {
+            if (!this.target) { this.otherWrite = true; return }
+            validateInput({ target: this.target, content: this.contentValue, mode: this.mode, expectedVersion: this.expectedVersion }, true)
+          } else validateInput({ target: this.target, content: this.contentValue, format: this.formatValue })
           this.phase = 'done'
         } else return invalid('invalid-json', '编辑参数字段后需要逗号或对象结束符')
       } else return invalid('trailing-json', '编辑参数对象后存在多余内容')
     }
   }
 
-  finish(): TextReplaceArguments {
+  finish(): void {
     if (this.string) return this.string.unfinished()
     if (!this.complete) return invalid('incomplete-json', '编辑参数 JSON 尚未完整结束')
-    return validateInput({ ...(this.target !== undefined ? { target: this.target } : {}), content: this.contentValue,
-      ...(this.flag && { finish: this.flag === 'true' }),
-      ...(this.formatValue !== undefined ? { format: this.formatValue } : {}) })
   }
 }
 
@@ -165,22 +184,23 @@ type Fragment = { kind: 'delta' | 'snapshot'; text: string }
 /** One instance belongs to one host-identified tool call, never to chat/reasoning text. */
 export class StreamingEditArguments {
   readonly identity: StreamingEditArgumentsIdentity
-  private parser = new ArgumentParser()
+  private parser: ArgumentParser
   private buffer = ''
   private nextSequence: number
   private snapshotSequence = -1
   private events = new Map<number, Fragment>()
   private target: string | undefined
   private failure: StreamingEditArgumentsError | undefined
-  private final: TextReplaceArguments | undefined
+  private final: EditArguments | undefined
 
   constructor(identity: StreamingEditArgumentsIdentity, firstSequence = 0,
     /** Host-owned semantic comparison; model strings never establish target equivalence. */
     private readonly sameTarget?: (original: string, candidate: string) => boolean) {
     this.identity = Object.freeze({ ...identity })
-    if (typeof identity.toolCallId !== 'string' || !identity.toolCallId || identity.toolName !== 'text.replace') throw new StreamingEditArgumentsError(identity.toolCallId, 'invalid-tool', '正文参数解析器只接受具有稳定调用身份的 text.replace')
+    if (typeof identity.toolCallId !== 'string' || !identity.toolCallId || !['text.replace', 'file.write'].includes(identity.toolName)) throw new StreamingEditArgumentsError(identity.toolCallId, 'invalid-tool', '正文参数解析器需要稳定的编辑调用身份')
+    this.parser = new ArgumentParser(identity.toolName === 'file.write')
     if (!Number.isSafeInteger(firstSequence) || firstSequence < 0) throw new StreamingEditArgumentsError(identity.toolCallId, 'invalid-sequence', '工具分片起始序号必须为非负整数')
-    if (identity.defaultTarget !== undefined) {
+    if (identity.toolName === 'text.replace' && identity.defaultTarget !== undefined) {
       validateInput({ target: identity.defaultTarget, content: '' })
       this.target = identity.defaultTarget
     }
@@ -198,6 +218,7 @@ export class StreamingEditArguments {
     }
   }
   private read(): StreamingEditArgumentsSnapshot {
+    if (!this.parser.previewable) return { complete: false }
     // Even snapshot recovery must first reconfirm its target before exposing the new buffer.
     const target = this.parser.target ?? this.identity.defaultTarget
     if (this.parser.complete && target === undefined) this.reject('invalid-schema', '编辑调用没有明确目标或宿主默认目标')
@@ -255,7 +276,7 @@ export class StreamingEditArguments {
         if (this.failure) throw this.failure
         return this.read()
       }
-      const parser = new ArgumentParser()
+      const parser = new ArgumentParser(this.identity.toolName === 'file.write')
       parser.feed(fullArgumentsPrefix)
       this.fixedTarget(parser)
       this.parser = parser; this.buffer = fullArgumentsPrefix; this.snapshotSequence = seq
@@ -265,19 +286,18 @@ export class StreamingEditArguments {
   }
 
   /** Final arguments must extend the latest raw prefix, including any unfinished escape. */
-  finish(completeArguments: string): TextReplaceArguments {
+  finish(completeArguments: string): EditArguments {
     if (this.failure) throw this.failure
     return this.protect(() => {
       if (typeof completeArguments !== 'string') this.reject('invalid-fragment', '完整工具参数必须是 JSON 字符串')
-      const parser = new ArgumentParser()
+      const fileWrite = this.identity.toolName === 'file.write'
+      const parser = new ArgumentParser(fileWrite)
       parser.feed(completeArguments)
-      const parsed = parser.finish()
-      if (parsed.target === undefined && this.identity.defaultTarget === undefined) this.reject('invalid-schema', '编辑调用没有明确目标或宿主默认目标')
-      const input = validateInput(JSON.parse(completeArguments))
-      if (!completeArguments.startsWith(this.buffer) || input.target !== parsed.target || input.content !== parsed.content) this.reject('final-mismatch', '完整工具参数与已接收的编辑分片不一致')
+      parser.finish()
+      if (parser.target === undefined && this.identity.defaultTarget === undefined) this.reject('invalid-schema', '编辑调用没有明确目标或宿主默认目标')
+      const input = validateInput(JSON.parse(completeArguments), fileWrite)
+      if (!completeArguments.startsWith(this.buffer) || input.target !== parser.target || input.content !== parser.content) this.reject('final-mismatch', '完整工具参数与已接收的编辑分片不一致')
       this.fixedTarget(parser)
-      if (this.final && (this.final.target !== input.target || this.final.content !== input.content
-        || this.final.finish !== input.finish || this.final.format !== input.format)) this.reject('final-mismatch', '工具调用重复结束时参数改变')
       this.final = input; this.parser = parser; this.buffer = completeArguments
       return { ...input }
     })

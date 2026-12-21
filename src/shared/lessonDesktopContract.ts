@@ -1,4 +1,3 @@
-import type { OpenProjectFileResult } from './ipcTypes'
 import { z } from 'zod'
 import { lessonIdentitySchema, lessonDocumentRoleSchema, lessonRelativePathSchema, type LessonWorkspace, type LessonProject } from './lessonWorkspace'
 
@@ -13,7 +12,6 @@ export const lessonDesktopRequestSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('open-workspace-folder'), workspaceId: z.string().min(1).max(256), entryId: z.string().min(1).max(256) }).strict(),
   z.object({ operation: z.literal('remove-workspace'), directory }).strict(),
   z.object({ operation: z.literal('list-directory'), directory }).strict(),
-  z.object({ operation: z.literal('open-project'), path: directory }).strict(),
   z.object({ operation: z.literal('open-external'), path: directory }).strict(),
   z.object({ operation: z.literal('open-link'), url: z.string().min(1) }).strict(),
   z.object({ operation: z.literal('create-lesson'), directory, name: z.string().min(1).max(200) }).strict(),
@@ -28,7 +26,6 @@ export type LessonDesktopRequest = z.infer<typeof lessonDesktopRequestSchema>
 export type WorkspaceFolderSelection = Pick<Extract<LessonDesktopRequest, { operation: 'open-workspace-folder' }>, 'workspaceId' | 'entryId'>
 export interface LessonDirectoryEntry { name: string; path: string; kind: 'directory' | 'file' }
 export interface LessonDesktopResult {
-  projectFile?: OpenProjectFileResult
   createdFile?: LessonDirectoryEntry
   cancelled?: boolean
   directory?: string

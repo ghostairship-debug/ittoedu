@@ -25,11 +25,17 @@ function tool(runId: string, source: ExecutionEventInput['source'], index: numbe
   update: ExecutionEventInput['update'] = 'append'): ExecutionEventInput {
   return { eventId: `${runId}-${index}`, conversationId: 'conversation', taskId: `${runId}-task`, runId,
     itemId: 'one-call', time: index + 1, source, type: 'tool', update,
-    data: { status: index === 4 ? 'completed' : 'running', toolName: 'read.file', text } }
+    data: { status: index === 4 ? 'completed' : 'running', toolName: 'file.read', text } }
 }
 function expand(card: HTMLElement) {
   const details = card.querySelector('details')!
   act(() => { details.open = true; fireEvent(details, new Event('toggle')) })
+}
+
+function expandToolGroups() {
+  for (const group of screen.getAllByRole('article', { name: '工具组' })) {
+    if (!group.querySelector('details')!.open) expand(group)
+  }
 }
 
 it('S07-T01 delivers three same-status increments per built-in and external call through durable storage to one GUI card each', async () => {
@@ -43,6 +49,7 @@ it('S07-T01 delivers three same-status increments per built-in and external call
   const projection = await reopened.snapshot('conversation')
   expect(projection.items).toHaveLength(2)
   const { rerender } = render(<ExecutionTimeline projection={projection} />)
+  expandToolGroups()
   const cards = screen.getAllByRole('article', { name: '工具执行' })
   expect(cards).toHaveLength(2)
   for (const card of cards) {
@@ -52,9 +59,10 @@ it('S07-T01 delivers three same-status increments per built-in and external call
   expect(within(cards[1]!).getByText('外部 MCP · 仅显示实际工具事实')).toBeInTheDocument()
   expect(projection.items.map(item => item.data.usage)).toEqual([undefined, undefined])
 
-  await events.append(tool('builtin-run', 'builtin', 4, '最终快照', 'snapshot'))
+  await reopened.append(tool('builtin-run', 'builtin', 4, '最终快照', 'snapshot'))
   const completed = await reopened.snapshot('conversation')
   rerender(<ExecutionTimeline projection={completed} />)
+  expandToolGroups()
   const updated = screen.getAllByRole('article', { name: '工具执行' })
   expect(updated).toHaveLength(2)
   const builtinCard = updated.find(card => within(card).queryByText('外部 MCP · 仅显示实际工具事实') === null)!
@@ -76,6 +84,7 @@ it('S07-T04 shows only supplied parent-child facts, replaces a final snapshot, a
   expect(projection.items).toHaveLength(2)
   expect(projection.items[1]!.content).toEqual([{ kind: 'text', text: '检查完成' }])
   const { rerender } = render(<ExecutionTimeline projection={projection} />)
+  expandToolGroups()
   const child = screen.getByRole('article', { name: '工具执行' })
   expand(child)
   expect(within(child).getByText('上游提供的子项 · 受控构建')).toBeInTheDocument()
@@ -85,12 +94,14 @@ it('S07-T04 shows only supplied parent-child facts, replaces a final snapshot, a
 
   await events.append({ eventId: 'reported-usage', conversationId: 'conversation', taskId: 'task', runId: 'run', itemId: 'usage',
     parentItemId: 'parent', time: 4, source: 'builtin', type: 'usage', update: 'snapshot', data: { usage: { outputTokens: 7 } } })
-  rerender(<ExecutionTimeline projection={await events.snapshot('conversation')} />)
-  const usage = screen.getByRole('article', { name: '本次用量' })
-  expand(usage)
-  expect(within(usage).getByText('输出 7')).toBeInTheDocument()
-  expect(within(usage).getByText('上游提供的子项 · 受控构建')).toBeInTheDocument()
-  expect(within(usage).queryByText(/输入 0|合计 7/)).toBeNull()
+  const reported = await events.snapshot('conversation')
+  const usage = reported.items.find(item => item.type === 'usage')
+  expect(usage?.parentItemId).toBe('parent')
+  expect(usage?.data.usage).toEqual({ outputTokens: 7 })
+  // The timeline hides usage cards, while the durable projection preserves the exact reported fields.
+  rerender(<ExecutionTimeline projection={reported} />)
+  expect(screen.queryByRole('article', { name: '本次用量' })).toBeNull()
+  expect(screen.queryByText(/输入 0|合计 7/)).toBeNull()
 })
 
 it('S07-T02 renders interleaved reasoning, reply, edit and tool facts in separate visible places', async () => {
@@ -105,6 +116,7 @@ it('S07-T02 renders interleaved reasoning, reply, edit and tool facts in separat
     itemId, time: index + 1, source: 'builtin', type, update: index === 4 ? 'snapshot' : 'append', data: { text: value } })
   const projection = await events.snapshot('conversation')
   const { container } = render(<ExecutionTimeline projection={projection} />)
+  expandToolGroups()
   const thought = screen.getByRole('article', { name: '模型提供的思考' })
   const reply = screen.getByRole('article', { name: '回复' })
   const edit = screen.getByRole('article', { name: '编辑预览' })
@@ -117,5 +129,5 @@ it('S07-T02 renders interleaved reasoning, reply, edit and tool facts in separat
   expect(within(reply).queryByText('检查目标')).toBeNull()
   expect(within(reply).queryByText('绑定目标的正文预览')).toBeNull()
   expect(within(reply).queryByText('准备修改')).toBeNull()
-  expect(container.querySelectorAll('[data-execution-item]')).toHaveLength(4)
+  expect(container.querySelectorAll('.execution-timeline__card[data-execution-item]')).toHaveLength(4)
 })

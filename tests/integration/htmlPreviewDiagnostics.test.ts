@@ -1,11 +1,11 @@
 // @vitest-environment node
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { expect, it } from 'vitest'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 
 it('shows real preview errors without blocking interaction and retires repaired or scrollable button hints', async () => {
-  const [editor, agent] = await Promise.all(['tests/helpers/htmlShortcutBrowserHarness.tsx', 'src/player/htmlPreview/htmlPreviewAgent.ts']
+  const [editor, agent] = await Promise.all(['tests/helpers/htmlShortcutBrowserHarness.tsx', 'src/shared/html/preview/htmlPreviewAgent.ts']
     .map((file, index) => build({ entryPoints: [file], bundle: true, format: 'iife', platform: 'browser',
       globalName: index ? undefined : 'Preview', target: 'es2022', write: false, outfile: 'fixture.js',
       loader: { '.css': 'css' }, logLevel: 'error' })))
@@ -29,7 +29,7 @@ it('shows real preview errors without blocking interaction and retires repaired 
     dirty: true, saving: false, recoverable: true, undoDepth: 1, redoDepth: 0 } satisfies DocumentSnapshot
   const lease = { leaseId: 'preview', loadId: 'load', documentId: initial.documentId, epoch: initial.epoch,
     revision: initial.revision, bindingVersion: 0, url: 'http://preview.test/frame' }
-  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage()
     page.setDefaultTimeout(4000)

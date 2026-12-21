@@ -1,12 +1,12 @@
 // @vitest-environment node
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { expect, it } from 'vitest'
 import PptxGenJS from 'pptxgenjs'
 import { openEditor } from '@web-ppt/editor'
 import { queryElementLink, querySlideAnimations, querySlideNotes, querySlideTransition } from '@web-ppt/edit-core'
 
-it('edits a real PPTX canvas in Chromium, paints visible thumbnails and hands saved bytes to Slides', async () => {
+it('edits a real PPTX canvas in Chromium and flushes all pending changes before GLX import', async () => {
   const deck = new PptxGenJS()
   deck.layout = 'LAYOUT_WIDE'
   const intro = deck.addSlide()
@@ -28,10 +28,10 @@ it('edits a real PPTX canvas in Chromium, paints visible thumbnails and hands sa
       onDirtyChange={() => {}} onUndo={async () => {}} onRedo={async () => {}} onReload={async () => {}}
       onEdit={async () => {}} onSaveAs={async () => {}} onAutoSaveChange={() => {}}
       onCommit={async (binding, bytes) => { draft = bytes; return { binding, bytes } }}
-      onImportToCourse={() => { window.converted = Array.from(draft) }} />)
+      onImportGlx={() => { window.converted = Array.from(draft) }} />)
   `, resolveDir: process.cwd(), loader: 'tsx' }, jsx: 'automatic', bundle: true, format: 'iife', platform: 'browser',
     target: 'es2022', write: false, outfile: 'deck.js', loader: { '.css': 'css' }, logLevel: 'silent' })
-  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined })
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage({ viewport: { width: 1160, height: 740 } })
     const errors: string[] = []
@@ -80,7 +80,7 @@ it('edits a real PPTX canvas in Chromium, paints visible thumbnails and hands sa
     expect(popup.x + popup.width).toBeLessThanOrEqual(570)
     expect(popup.y + popup.height).toBeLessThanOrEqual(680)
     if (screenshot) await page.screenshot({ path: screenshot })
-    await page.getByRole('button', { name: '转为 Slides' }).click()
+    await page.getByRole('button', { name: '从原件创建工程' }).click()
     await page.waitForFunction(() => Boolean(Reflect.get(window, 'converted')))
     const saved = await page.evaluate(() => Reflect.get(window, 'converted') as number[])
     expect(errors).toEqual([])

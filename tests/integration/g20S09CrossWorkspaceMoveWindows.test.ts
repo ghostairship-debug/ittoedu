@@ -1,6 +1,5 @@
 // @vitest-environment node
 import { constants, promises as fs } from 'node:fs'
-import { createHash } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it } from 'vitest'
@@ -8,13 +7,16 @@ import { DocumentHostService } from '../../src/main/workbench/DocumentHostServic
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 
 const testCase = process.platform === 'win32' ? it : it.skip
-const outputBase = path.resolve(__dirname, '../../output/g20/s09')
+const outputBase = path.resolve(process.env.AI_SCRATCH ?? path.resolve(__dirname, '../../output'), 'g20/s09')
+// The runner may put TEMP on the same volume as the workspace. Exercise a real C: → D: transfer.
+const sourceBase = process.platform === 'win32' && process.env.LOCALAPPDATA
+  ? path.join(process.env.LOCALAPPDATA, 'Temp') : os.tmpdir()
 const evidenceFile = path.join(outputBase, 'cross-volume-move', 'integration-evidence.json')
 
 testCase('S09-T03 moves a mixed batch across actual C: and D: volumes without losing sources or bindings', async () => {
   await fs.mkdir(outputBase, { recursive: true })
   await fs.rm(evidenceFile, { force: true })
-  const sourceRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-s09-source-'))
+  const sourceRoot = await fs.mkdtemp(path.join(sourceBase, 'g20-s09-source-'))
   const destinationRoot = await fs.mkdtemp(path.join(outputBase, 'cross-volume-target-'))
   try {
     const sourceDevice = (await fs.stat(sourceRoot)).dev, destinationDevice = (await fs.stat(destinationRoot)).dev
@@ -105,7 +107,7 @@ testCase('S09-T03 moves a mixed batch across actual C: and D: volumes without lo
         historyRetained: true },
     }, null, 2), 'utf8')
   } finally {
-    const allowedSource = path.resolve(os.tmpdir()) + path.sep
+    const allowedSource = path.resolve(sourceBase) + path.sep
     const allowedDestination = outputBase + path.sep
     if (!path.resolve(sourceRoot).startsWith(allowedSource) || !path.resolve(destinationRoot).startsWith(allowedDestination)) {
       throw new Error('Unsafe S09 cross-volume fixture cleanup')
@@ -170,7 +172,7 @@ testCase('S09-T03 does not delete a source changed after a verified cross-volume
   await fs.mkdir(outputBase, { recursive: true })
   const evidence = path.join(outputBase, 'cross-volume-move', 'source-changed-evidence.json')
   await fs.rm(evidence, { force: true })
-  const sourceRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-s09-source-change-'))
+  const sourceRoot = await fs.mkdtemp(path.join(sourceBase, 'g20-s09-source-change-'))
   const targetRoot = await fs.mkdtemp(path.join(outputBase, 'source-change-target-'))
   try {
     expect((await fs.stat(sourceRoot)).dev).not.toBe((await fs.stat(targetRoot)).dev)
@@ -205,7 +207,7 @@ testCase('S09-T03 does not delete a source changed after a verified cross-volume
         verifiedEarlierCopyRetained: true, openBindingRemainedAtSource: true },
     }, null, 2), 'utf8')
   } finally {
-    if (!path.resolve(sourceRoot).startsWith(path.resolve(os.tmpdir()) + path.sep)
+    if (!path.resolve(sourceRoot).startsWith(path.resolve(sourceBase) + path.sep)
       || !path.resolve(targetRoot).startsWith(outputBase + path.sep)) throw new Error('Unsafe S09 fixture cleanup')
     await fs.rm(sourceRoot, { recursive: true, force: true })
     await fs.rm(targetRoot, { recursive: true, force: true })
@@ -216,7 +218,7 @@ testCase('S09-T03 partial directory deletion rebinds only children actually remo
   await fs.mkdir(outputBase, { recursive: true })
   const evidence = path.join(outputBase, 'cross-volume-move', 'partial-directory-evidence.json')
   await fs.rm(evidence, { force: true })
-  const sourceRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-s09-partial-directory-'))
+  const sourceRoot = await fs.mkdtemp(path.join(sourceBase, 'g20-s09-partial-directory-'))
   const targetRoot = await fs.mkdtemp(path.join(outputBase, 'partial-directory-target-'))
   try {
     expect((await fs.stat(sourceRoot)).dev).not.toBe((await fs.stat(targetRoot)).dev)
@@ -270,7 +272,7 @@ testCase('S09-T03 partial directory deletion rebinds only children actually remo
         removedOldPathNotRecreatedOnSave: true, survivingSourceSaved: true, targetCopyOfSurvivorUntouched: true },
     }, null, 2), 'utf8')
   } finally {
-    if (!path.resolve(sourceRoot).startsWith(path.resolve(os.tmpdir()) + path.sep)
+    if (!path.resolve(sourceRoot).startsWith(path.resolve(sourceBase) + path.sep)
       || !path.resolve(targetRoot).startsWith(outputBase + path.sep)) throw new Error('Unsafe S09 fixture cleanup')
     await fs.rm(sourceRoot, { recursive: true, force: true })
     await fs.rm(targetRoot, { recursive: true, force: true })
@@ -281,7 +283,7 @@ testCase('S09-T03 cold repair resolves each document after a partly deleted sour
   await fs.mkdir(outputBase, { recursive: true })
   const evidence = path.join(outputBase, 'cross-volume-move', 'partial-directory-cold-repair-evidence.json')
   await fs.rm(evidence, { force: true })
-  const sourceRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-s09-cold-partial-'))
+  const sourceRoot = await fs.mkdtemp(path.join(sourceBase, 'g20-s09-cold-partial-'))
   const targetRoot = await fs.mkdtemp(path.join(outputBase, 'cold-partial-target-'))
   try {
     expect((await fs.stat(sourceRoot)).dev).not.toBe((await fs.stat(targetRoot)).dev)
@@ -301,20 +303,21 @@ testCase('S09-T03 cold repair resolves each document after a partly deleted sour
     const bindingA = (await initial.internalAPI.read(a.documentId)).binding
     const bindingBusy = (await initial.internalAPI.read(busy.documentId)).binding
     if (bindingA.kind !== 'file' || bindingBusy.kind !== 'file') throw new Error('Expected file bindings')
-    await fs.cp(source, target, { recursive: true, errorOnExist: true, force: false })
-    await fs.rm(path.join(source, 'a.md'))
     const operationId = 'crash-after-partial-directory-delete'
-    const entries = [
-      { documentId: a.documentId, before: bindingA,
-        after: { ...bindingA, path: path.join(target, 'a.md'), bindingVersion: bindingA.bindingVersion + 1 } },
-      { documentId: busy.documentId, before: bindingBusy,
-        after: { ...bindingBusy, path: path.join(target, 'busy.md'), bindingVersion: bindingBusy.bindingVersion + 1 } },
-    ]
     const intentDirectory = path.join(recovery, 'binding-intents')
-    await fs.mkdir(intentDirectory, { recursive: true })
-    const name = createHash('sha256').update(`${operationId}\0${source}`).digest('hex') + '.json'
-    await fs.writeFile(path.join(intentDirectory, name), JSON.stringify({ schemaVersion: 1, operationId,
-      source, target, kind: 'move', entries }))
+    // Interrupt after copying the directory and deleting just one source child.
+    // The actual coordinator must record enough information to recover both bindings.
+    await expect(initial.fileCoordinator.aroundMutation({
+      operationId, kind: 'move', workspaceId: 'source',
+      sources: [{ resolvedPath: source, kind: 'directory', entryId: 'lesson' }],
+      target: { workspaceId: 'target', directoryEntryId: 'root', resolvedDirectoryPath: targetRoot, resolvedPath: target },
+      affectedPaths: [source, target], overwrite: false,
+    }, async () => {
+      await fs.cp(source, target, { recursive: true, errorOnExist: true, force: false })
+      await fs.rm(path.join(source, 'a.md'))
+      throw new Error('interrupted between child deletions')
+    })).rejects.toThrow('interrupted between child deletions')
+    expect(await fs.readdir(intentDirectory)).toHaveLength(1)
     const restarted = new DocumentHostService(recovery)
     await restarted.fileCoordinator.repairBindings()
     const recoverable = await restarted.operate({ type: 'recoverable' }) as DocumentSnapshot[]
@@ -330,7 +333,7 @@ testCase('S09-T03 cold repair resolves each document after a partly deleted sour
     expect(await fs.readFile(path.join(source, 'busy.md'), 'utf8')).toBe('# Busy recovered\n')
     expect(await fs.readFile(path.join(target, 'busy.md'), 'utf8')).toBe('# Busy disk\n')
     await expect(fs.stat(path.join(source, 'a.md'))).rejects.toMatchObject({ code: 'ENOENT' })
-    await expect(fs.stat(path.join(intentDirectory, name))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await fs.readdir(intentDirectory)).toEqual([])
     await fs.mkdir(path.dirname(evidence), { recursive: true })
     await fs.writeFile(evidence, JSON.stringify({ caseId: 'S09-T03-PARTIAL-DIRECTORY-COLD-REPAIR', result: 'passed',
       capturedAt: new Date().toISOString(), testLayer: 'Windows real C:/D: cold DocumentHostService recovery',
@@ -338,7 +341,7 @@ testCase('S09-T03 cold repair resolves each document after a partly deleted sour
         historiesRetained: true, bothSavedToCorrectPaths: true, oldDeletedPathNotRecreated: true, intentResolved: true },
     }, null, 2), 'utf8')
   } finally {
-    if (!path.resolve(sourceRoot).startsWith(path.resolve(os.tmpdir()) + path.sep)
+    if (!path.resolve(sourceRoot).startsWith(path.resolve(sourceBase) + path.sep)
       || !path.resolve(targetRoot).startsWith(outputBase + path.sep)) throw new Error('Unsafe S09 fixture cleanup')
     await fs.rm(sourceRoot, { recursive: true, force: true })
     await fs.rm(targetRoot, { recursive: true, force: true })

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { BrowserWindow } from 'electron'
-import { singleProgramInstance } from '../../../core/course/embeddedProgram'
+import { glxObservationTarget, observationSnapshotMatches } from '../../../shared/workbench/viewObservation'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ObservationViewport } from '../../../shared/workbench/toolPorts'
 import type { ViewObservationSnapshot } from '../../../shared/workbench/viewObservation'
@@ -116,14 +116,14 @@ interface LayoutHost {
   select(locationId: string, stateId: null, viewport: ObservationViewport): Promise<unknown>
   close(): Promise<void>
 }
-type OpenLayoutHost = (model: ViewObservationSnapshot['model'], target: {
+type OpenLayoutHost = (snapshot: ViewObservationSnapshot, target: {
   locationId: string; viewport: ObservationViewport; signal: AbortSignal
 }) => Promise<LayoutHost>
 
 const sizes = [{ width: 390, height: 844 }, { width: 1280, height: 720 }] as const
-async function sampleViews(open: OpenLayoutHost, model: ViewObservationSnapshot['model'], locationId: string,
+async function sampleViews(open: OpenLayoutHost, snapshot: ViewObservationSnapshot, locationId: string,
   selectors: string[], deadline: ObservationDeadline) {
-  const host = await deadline.wait('layout-open', () => open(model, { locationId, viewport: sizes[0], signal: deadline.signal }),
+  const host = await deadline.wait('layout-open', () => open(snapshot, { locationId, viewport: sizes[0], signal: deadline.signal }),
     late => late.close())
   const samples: (Sample | null)[][] = []
   try {
@@ -136,7 +136,7 @@ async function sampleViews(open: OpenLayoutHost, model: ViewObservationSnapshot[
       }
       const root = contents.mainFrame
       const frames = root.framesInSubtree.filter(frame => !frame.detached &&
-        frame.url.startsWith('courseware-editor://app/_observation/' + host.token + '/bootstrap/'))
+        frame.url.startsWith('courseware-preview://' + host.token + '/'))
       if (frames.length !== 1) { samples.push([]); continue }
       const frame = frames[0]!
       await waitForCaptureFramePaint(root, randomUUID(), [root, frame], deadline)
@@ -155,18 +155,16 @@ export async function measureProgramLayout(input: ProgramLayoutInput, open: Open
   const { before, after, selector } = input
   const selectors = Array.isArray(selector) ? [...new Set(selector)] : [selector]
   const report: ProgramLayoutReport = { status: 'unavailable', viewports: [], issues: [] }
-  if (!selectors.length || !selectors[0] || before.model.kind !== 'course-v10' || after.model.kind !== 'course-v10' ||
-    before.documentId !== after.documentId || before.epoch !== after.epoch) return { ...report, note: '没有同一工程的可比较选区' }
-  // An imported page can own the program as its child. The player navigates
-  // to the containing root while source identity belongs to the child.
-  const id = singleProgramInstance(before.model.project)?.id
-  const location = before.model.project.entry?.rootInstanceId
-  if (!id || id !== singleProgramInstance(after.model.project)?.id || !location ||
-    location !== after.model.project.entry?.rootInstanceId) return { ...report, note: '程序入口已改变' }
+  const original = glxObservationTarget(before), edited = glxObservationTarget(after)
+  if (!selectors.length || !selectors[0] || !original || !edited || before.documentId !== after.documentId
+    || before.epoch !== after.epoch || !observationSnapshotMatches(before, original, original.projectId)
+    || !observationSnapshotMatches(after, edited, original.projectId)) return { ...report, note: '没有同一工程的可比较选区' }
+  const location = original.locationId
+  if (location !== edited.locationId) return { ...report, note: '程序入口已改变' }
   const deadline = new ObservationDeadline(input.signal)
   try {
     const [oldViews, newViews] = await Promise.all([
-      sampleViews(open, before.model, location, selectors, deadline), sampleViews(open, after.model, location, selectors, deadline),
+      sampleViews(open, before, location, selectors, deadline), sampleViews(open, after, location, selectors, deadline),
     ])
     for (const [index, view] of newViews.entries()) for (const [item, current] of view.entries()) {
       const old = oldViews[index]?.[item]

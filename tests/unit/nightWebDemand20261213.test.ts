@@ -1,74 +1,58 @@
 // @vitest-environment node
-import { afterEach, expect, it, vi } from 'vitest'
-import { JSDOM } from 'jsdom'
-import { strFromU8, unzipSync } from 'fflate'
-import { createTestProjectFromLegacy } from '../helpers/glxWorkFixture'
-import { createImageData, IMAGE_DEFINITION } from '../../src/components/image'
-import * as references from '../../src/core/components/library/references'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { buildPublishedCourseV4 } from '../../src/core/publish/componentPlatform/buildPublishedCourseV3'
-import { buildComponentWebPackage } from '../../src/renderer/export/componentPlatform/buildHtml'
-import type { PublishedCourseV4 } from '../../src/shared/contracts/component-platform/published'
-import type { ComponentAsset } from '../../src/shared/contracts/component-platform/project'
-import type { ImageDerivativeDemand } from '../../src/shared/imageDerivative'
-import * as resourceContent from '../../src/shared/resourceContent'
+import { promises as fs } from 'node:fs'
+import { expect, it } from 'vitest'
+import { buildToc, parseProject } from '../../src/core/v2/guolingProject'
+import { htmlGlxFixture } from '../helpers/htmlGlxFixture'
 
-vi.mock('../../src/core/publish/componentPlatform/compileCoursePlayback', () => ({
-  compileCoursePlayback: async (course: PublishedCourseV4) => ({
-    course, title: course.title, staticViews: {}, webPrograms: {}, diagnostics: [], sourceStyles: {},
-    html: '<img src="data:image/svg+xml,%3Csvg%2F%3E#left"><img src="data:image/svg+xml,%3Csvg%2F%3E#right">',
-  }),
-}))
-vi.mock('../../src/renderer/export/loadCompiledPlayerBundle', () => ({ loadCompiledPlayerBundle: () => 'void 0' }))
+const svg = (width: number) => '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="100"><rect width="100%" height="100%"/></svg>'
 
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
-
-it('scans each shared instance once and uses both ancestor scaling and state-only image references', async () => {
-  const frame = { width: 200, height: 100, transform: [1, 0, 0, 1, 0, 0] }
-  const project = createTestProjectFromLegacy({
-    schemaVersion: 10, id: 'demand', title: 'States', revision: 0,
-    definitions: { image: { ...IMAGE_DEFINITION, id: 'image' }, group: { id: 'group', role: 'content', implementation: { kind: 'builtin', key: 'guoling.group' } } },
-    instances: {
-      group: { id: 'group', definitionId: 'group', data: {}, childIds: ['picture'], frame },
-      picture: { id: 'picture', definitionId: 'image', data: { ...createImageData('one'), originalAssetId: 'original' }, frame },
-    },
-    assets: Object.fromEntries(['one', 'two', 'original'].map(id => [id, { id, path: 'assets/' + id + '.png', mimeType: 'image/png', kind: 'image', width: 4000, height: 2000 }])),
-    global: { underlay: [], overlay: [] },
-    surfaces: [{ id: 'slide', title: 'Slide', kind: 'slide', childIds: ['group'], designSize: { width: 1280, height: 720 } }],
+it('uses one image in independently sized blocks and retains the image visible only after a state change', async () => {
+  const html = '<button data-state="second">Change</button>'
+  const f = await htmlGlxFixture(html)
+  const pages = [{ id: 'start', path: 'index.html', title: 'Start', width: 800, height: 600 }]
+  const blocks = ['one.svg', 'one.svg', 'two.svg'].map((path, z) => ({
+    id: 'block' + z, pageId: 'start', path, frame: { x: 10 + 210 * z, y: 90, w: 100 * (z + 1), h: 100, z },
+  }))
+  const project = parseProject({
+    manifest: { schemaVersion: 2, projectId: 'sharedImages', title: 'Images', entry: 'index.html' },
+    deck: { pages, toc: buildToc(pages) },
+    canvas: { blocks, cameras: [], states: [
+      { id: 'first', name: 'First', pageId: 'start', initial: true, visibleBlockIds: ['block0', 'block1'] },
+      { id: 'second', name: 'Second', pageId: 'start', visibleBlockIds: ['block2'] },
+    ] },
+    bindings: { links: [] },
+    files: { 'index.html': html, 'one.svg': svg(120), 'two.svg': svg(240), 'unused.svg': svg(300) },
   })
-  project.instances.slide.container!.presentation = { states: [
-    { id: 'zoom', title: 'Zoom', overrides: { group: { frame: { ...frame, transform: [2, 0, 0, 2, 0, 0] } } } },
-    { id: 'switch', title: 'Switch', overrides: { picture: { data: { ...createImageData('two'), originalAssetId: 'original' } } } },
-  ] }
-  const capture = references.createComponentReferenceCapture
-  const scans: string[] = []
-  vi.spyOn(references, 'createComponentReferenceCapture').mockImplementation((...args) => {
-    const source = capture(...args)
-    return { ...source, componentAssetIds(...input) { scans.push(input[0].id); return source.componentAssetIds(...input) } }
-  })
-  const encode = vi.fn(async (_asset: Readonly<ComponentAsset>, _bytes: Uint8Array, _demand?: ImageDerivativeDemand) => undefined)
-  const result = await buildPublishedCourseV4({ project, assetBytes: { one: new Uint8Array([1]), two: new Uint8Array([2]) } }, { deliveryAsset: encode })
-  expect(Object.keys(result.payload.assets).sort()).toEqual(['one', 'two'])
-  expect(encode.mock.calls.find(([asset]) => asset.id === 'one')?.[2]).toMatchObject({ width: 800, height: 400 })
-  expect(result.diagnostics).toEqual([])
-  // Three base objects, plus a projected slide and one override in each state.
-  expect(scans.sort()).toEqual(['group', 'group', 'picture', 'picture', 'slide', 'slide', 'slide'])
+  const page = await f.offline(project)
+  const images = page.locator('[data-block] img')
+  const dimensions = () => images.evaluateAll(items => items.map(image => ({
+    width: getComputedStyle(image.parentElement!).width, natural: (image as HTMLImageElement).naturalWidth,
+    visible: !image.parentElement!.hidden,
+  })))
+  expect(await dimensions()).toEqual([
+    { width: '100px', natural: 120, visible: true },
+    { width: '200px', natural: 120, visible: true },
+    { width: '300px', natural: 240, visible: false },
+  ])
+  await page.frameLocator('iframe').getByRole('button', { name: 'Change' }).click()
+  expect((await dimensions()).map(i => i.visible)).toEqual([false, false, true])
+  expect(await page.content()).not.toContain(Buffer.from(svg(300)).toString('base64'))
 })
 
-it('uses the same content digest for inline media identification and package writing', async () => {
-  const dom = new JSDOM()
-  vi.stubGlobal('document', dom.window.document)
-  const index = resourceContent.createResourceContentIndex()
-  const add = vi.spyOn(index, 'add')
-  vi.spyOn(resourceContent, 'createResourceContentIndex').mockReturnValue(index)
-  const result = await buildComponentWebPackage({
-    documentId: 'svg', epoch: 'epoch', revision: 0, model: { kind: 'course-v10', project: createBlankCourseProjectV10(), resources: { assets: {}, components: {} } },
-    binding: { kind: 'untitled', suggestedName: 'SVG' }, dirty: false, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0,
-  }, async () => { throw new Error('Unexpected compilation') }).finally(() => dom.window.close())
-  const files = unzipSync(result.bytes)
-  const paths = Object.keys(files).filter(path => path.startsWith('assets/'))
-  expect(paths).toHaveLength(1)
-  expect(strFromU8(files[paths[0]!]!)).toBe('<svg/>')
-  expect(strFromU8(files['course-assets.js']!)).toContain(btoa('<svg/>'))
-  expect(add).toHaveBeenCalledOnce()
+it('keeps distinct SVG fragments attached to the same embedded source after cold open', async () => {
+  const html = '<img src="shape.svg#left"><img src="shape.svg#right">'
+  const f = await htmlGlxFixture(html)
+  await fs.writeFile(f.file('shape.svg'), svg(120).replace('</svg>', '<view id="left" viewBox="0 0 60 100"/><view id="right" viewBox="60 0 60 100"/></svg>'))
+  const project = await f.reopen((await f.workflow({ from: 'entry.html' })).documentId)
+  expect(Object.keys(project.files).filter(name => name.endsWith('shape.svg'))).toHaveLength(1)
+  const page = await f.offline(project)
+  const images = await page.locator('img').evaluateAll(items => items.map(element => {
+    const image = element as HTMLImageElement
+    const url = new URL(image.src)
+    return { url: image.src.split('#')[0], fragment: url.hash, width: image.naturalWidth }
+  }))
+  expect(images.map(i => i.fragment)).toEqual(['#left', '#right'])
+  expect(images[0].url).toMatch(/^data:image\/svg\+xml;base64,/)
+  expect(images[1].url).toBe(images[0].url)
+  expect(images.every(i => i.width > 0)).toBe(true)
 })

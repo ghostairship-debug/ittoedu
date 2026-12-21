@@ -94,3 +94,11 @@
 .story-cues button { justify-self: end; }
 .story-vtt-sources { margin: 0 12px 12px; }
 .story-vtt-sources button { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.studio-clip { width: min(460px, 88vw); border: 1px solid var(--border); border-radius: 12px; background: var(--panel-bg); color: var(--text-primary); overflow-wrap: anywhere; }
+.studio-clip::backdrop { background: #09122066; }
+.studio-clip fieldset { margin: 0; border: 0; padding: 0; display: grid; gap: 12px; min-width: 0; }
+.studio-clip label { display: grid; gap: 4px; min-width: 0; }
+.studio-clip video { width: 100%; max-height: 32vh; background: #111; border-radius: 6px; }
+.studio-clip output { white-space: pre-line; text-align: center; }
+.studio-clip .studio-row { align-items: end; }
+.studio-clip [role=alert] { color: var(--danger); }

@@ -3,9 +3,6 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { newDesign, newLayer } from '../../src/renderer/workbench/studio/designBoard'
 import { loadDesign, saveDesign } from '../../src/renderer/workbench/studio/designStorage'
 import { StudioDesign } from '../../src/renderer/workbench/studio/StudioDesign'
-import { planDesignLink } from '../../src/core/course/embeddedDesign'
-import { WorkspaceViewConflict } from '../../src/core/course/embeddedSourceLink'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 
 vi.mock('../../src/renderer/workbench/studio/designStorage', () => ({ loadDesign: vi.fn(), saveDesign: vi.fn(async () => {}) }))
 vi.mock('../../src/renderer/workbench/studio/designRender', () => ({ renderDesign: () => new Map() }))
@@ -35,26 +32,4 @@ it('opens a design as its original or an independent copy without duplicating lo
   await waitFor(() => expect(saveDesign).toHaveBeenCalledTimes(3))
   expect(saved().boards[2].id).not.toBe(board.id)
   expect(saved().boards[2].layers[0].id).not.toBe(board.layers[0].id)
-})
-
-it('asks before losing a jump and scopes adoption to the reviewed source and placements', async () => {
-  const project = createBlankCourseProjectV10()
-  const layer = board.layers[0].id
-  project.assets.file = { id: 'file', path: 'designs/file.design.json', designVersion: 'old' }
-  const layerJumps = { [layer]: 'garden' }
-  project.instances.map = { id: 'map', definitionId: 'map', data: { html: '' }, authoring: { designView: { assetId: 'file', layerJumps } } }
-  const bytes = new TextEncoder().encode(archive())
-  const model = { project, resources: { assets: { file: bytes }, components: {} } }
-  const replace = (data: typeof board, confirmView?: string) => planDesignLink(model, 'map', {
-    action: 'link', mode: 'manual', path: 'other.design.json', bytes: new TextEncoder().encode(archive(data)), confirmView,
-  }, async (bytes, version) => ({ bytes, version, width: data.width, height: data.height, html: '<body></body>' }))
-  const incoming = { ...board, id: 'another' }
-  const conflict = await replace(incoming).catch(e => e)
-  expect(conflict).toBeInstanceOf(WorkspaceViewConflict)
-  expect(conflict.message).toContain('1 处图层跳转')
-  const edits = await replace(incoming, conflict.version)
-  expect(edits).toContainEqual({ type: 'authoring.set', instanceId: 'map', path: ['designView'], value: { assetId: 'file' } })
-  await expect(replace({ ...board, layers: [] }, conflict.version)).rejects.toBeInstanceOf(WorkspaceViewConflict)
-  layerJumps[layer] = 'park'
-  await expect(replace(incoming, conflict.version)).rejects.toBeInstanceOf(WorkspaceViewConflict)
 })

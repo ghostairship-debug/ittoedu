@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { HtmlSourceAnalysis } from '../../src/renderer/documentFiles/html/htmlSourceAnalysis'
 import { placeHtmlImage } from '../../src/shared/html/htmlImagePlacement'
-import { HTML_AUTHORING_CONSUMER_ID, patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { HTML_AUTHORING_CONSUMER_ID, HTML_IMAGE_LAYOUT_ID, patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 
 const image = { src: 'data:image/svg+xml,%3Csvg%2F%3E', alt: '灯 "亮" & <夜游>', width: 72, height: 88 }
 const intro = '同行的孩子和大人都要计入人数。<em>刚好满员</em>可以报名。'
@@ -15,16 +15,18 @@ it('preserves one editable text and inline marks across center, author edits and
   expect(node.attributes.style).toContain('--flow-bilateral: 1')
   expect(centered.authoring.source.slice(node.address!.to)).toBe(`${intro}</p>${tail}`)
   expect(centered.authoring.source).not.toContain('data-flow-bilateral-gap')
-  expect(centered.source).toContain(`<script id="${HTML_AUTHORING_CONSUMER_ID}">`)
+  expect(centered.source).toContain(`<script id="${HTML_IMAGE_LAYOUT_ID}">`)
+  expect(centered.source).not.toContain(HTML_AUTHORING_CONSUMER_ID)
   const free = placeHtmlImage(centered, node, { x: 15, y: 46 })
   expect(free.source.slice(free.from)).toMatch(/^<img [^>]+><\/body><\/html>$/)
   expect(free.source).not.toContain(HTML_AUTHORING_CONSUMER_ID)
   const withRecords = new HtmlSourceAnalysis(patchHtmlAuthoringRecords(centered.source, {}))
-  expect(withRecords.source.split(`<script id="${HTML_AUTHORING_CONSUMER_ID}">`)).toHaveLength(2)
+  expect(withRecords.source.split(`<script id="${HTML_IMAGE_LAYOUT_ID}">`)).toHaveLength(2)
   expect(withRecords.authoring.source).toBe(centered.authoring.source)
   const right = placeHtmlImage(withRecords, withRecords.nodes.find(n => n.name === 'img')!,
     { paragraph: withRecords.nodes.find(n => n.name === 'p')!, side: 'right' })
-  expect(right.source).toContain(HTML_AUTHORING_CONSUMER_ID)
+  expect(right.source).not.toContain(HTML_AUTHORING_CONSUMER_ID)
+  expect(right.source).not.toContain(HTML_IMAGE_LAYOUT_ID)
   expect(right.source).not.toContain('data-flow-bilateral-gap')
   const rightImage = new HtmlSourceAnalysis(right.source).nodes.find(n => n.address?.from === right.from)!
   expect(rightImage.attributes.style).toContain('float: right')

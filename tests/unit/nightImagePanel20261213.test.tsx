@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createImageNode } from '../../src/core/tools/nativeNodeFactories'
+import { imageAppearance } from '../../src/shared/workbench/glxImageDisplay'
 import { ImageEditControls, ImageEditPanel } from '../../src/renderer/editing/image/ImageEditPanel'
 
 const image = {
-  ...createImageNode({ id: 'pic', assetId: 'source', cornerRadius: 12.3456, opacity: 0.7 }),
+  ...imageAppearance({ cornerRadius: 12.3456, opacity: 0.7 }), width: 320, height: 200,
   filters: { brightness: 3.5, contrast: 1.4, saturation: 1.2, grayscale: 0, blur: 0 },
 }
 const openAdjustments = () => fireEvent.click(screen.getByText('调整'))

@@ -1,89 +1,111 @@
 // @vitest-environment node
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
-import { expect, it, vi } from 'vitest'
-import { WEB_DEFINITION } from '../../src/components/web/data'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { createCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
-import { createDocx } from '../../src/main/workbench/office/docxContent'
-import { OfficePackage } from '../../src/main/workbench/office/officePackage'
-import { projectEmbeddedFields } from '../../src/main/workbench/office/workspaceFields'
-import { createXlsx, inspectXlsx } from '../../src/main/workbench/office/xlsxContent'
-import { readGlxWorkbook, workspaceEmbeddedInventory, workspaceEmbeddedWorkbooks } from '../../src/main/workbench/workspaceEmbeddedReferences'
+import { promises as fs } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { createGlxProjectSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import { createXlsx } from '../../src/main/workbench/office/xlsxContent'
+import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+import { applyOfficeFields } from '../../src/main/workbench/office/workspaceFields'
+import { operateWorkspaceLinks, readWorkspaceSource } from '../../src/main/workbench/workspaceLinks'
+import * as versions from '../../src/main/workbench/workspaceVersions'
 import { resourceContentSha256 } from '../../src/shared/resourceContent'
+import type { WorkspaceLinkInspection } from '../../src/shared/workbench/workspaceLinks'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 
-// Keep the real inflater, observing only which members it actually returns.
-const inflated = vi.hoisted(() => [] as string[])
-vi.mock('fflate', async importOriginal => {
-  const original = await importOriginal<typeof import('fflate')>()
-  return { ...original, unzipSync(...args: Parameters<typeof original.unzipSync>) {
-    const entries = original.unzipSync(...args)
-    inflated.push(...Object.keys(entries))
-    return entries
-  } }
+it('does not silently follow a project moved to a new destination during the input flush', async () => {
+  const { host, read, folder, original } = await fixture()
+  host.setDocumentInputPreparer(async id => {
+    host.setDocumentInputPreparer(undefined)
+    await host.saveGlx(id, path.join(folder, '另一份.glx'))
+  })
+  await expect(read()).rejects.toThrow('工程位置已改变')
+  expect((await read()).version).toBe(resourceContentSha256(original))
 })
 
-const name = '报名.xlsx'
-const origin = { projectId: 'source-project', assetId: 'source-book', name: '上期.xlsx' }
-const rename = { type: 'sheetRename', sheet: '原表', name: '报名' } as const
+vi.mock('electron', () => ({ app: {} }))
 
-async function fixture() {
-  const book = (count: number) => createXlsx({ format: 'xlsx', operation: 'create', sheets: [{ name: '报名', rows: [[count]] }] })
-  const [shown, indirect, doc] = await Promise.all([book(18), book(23),
-    createDocx({ format: 'docx', operation: 'create', blocks: [{ type: 'paragraph', text: '乙班 23 人' }] })])
-  const pkg = new OfficePackage(doc)
-  projectEmbeddedFields(pkg, { type: 'bind', id: 'count', paragraphId: 'p0', start: 3, text: '23', value: '23' })
-  const notice = pkg.save()
-  const project = createBlankCourseProjectV10('春游')
-  project.definitions[WEB_DEFINITION.id] = WEB_DEFINITION
-  const assets = { shown, indirect, notice, unused: indirect }
-  for (const id of ['shown', 'indirect', 'unused'] as const) {
-    project.assets[id] = { id, path: 'workbooks/' + id + '.xlsx', filename: name, workbookVersion: resourceContentSha256(assets[id]) }
+const name = '演示.glx'
+const book = '原件/名单.xlsx'
+const xlsx = (value: number) => createXlsx({ operation: 'create', format: 'xlsx', sheets: [{ name: '人数', rows: [[value]] }] })
+
+async function fixture(password?: string) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'glx-originals-'))
+  const folder = path.join(root, 'workspace')
+  await fs.mkdir(folder)
+  const host = new DocumentHostService(path.join(root, 'data'))
+  onTestFinished(async () => {
+    vi.restoreAllMocks()
+    await closeTestDocuments(host)
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 3 })
+  })
+  const { files } = host
+  const { workspaceId, rootEntryId } = await files.registerRoot(folder)
+  const original = await xlsx(12)
+  const draft = await host.createGlx(createGlxModel({ title: '演示', files: {
+    [book]: original,
+    '.guoling/bindings.json': Buffer.from(JSON.stringify({ links: [{ id: 'read', from: { path: book, field: 'A1', sheet: '人数' },
+      to: { path: 'index.html', field: '总数' } }] })),
+  } }), password)
+  const filename = path.join(folder, name)
+  await host.saveGlx(draft.documentId, filename)
+  const archived = await fs.readFile(filename)
+  const project = createGlxProjectSession(host.registry.get(draft.documentId), { actor: 'human' })
+  const embedded = { projectId: project.snapshot().manifest.projectId, assetId: book, name: '名单.xlsx' }
+  const read = (commit?: string) => readWorkspaceSource(files, workspaceId, name, undefined, embedded, commit)
+  const close = () => host.operate({ type: 'close', documentId: draft.documentId, discardDirty: true })
+  const choices = () => operateWorkspaceLinks(files, { type: 'workspace-links', workspaceId, request: { action: 'project-workbooks' } })
+  const inspect = async (): Promise<WorkspaceLinkInspection> => {
+    const list = await files.listChildren({ workspaceId, directoryEntryId: rootEntryId })
+    const entry = list.entries.find(file => file.name === name)
+    if (entry?.status !== 'accessible') throw new Error('文件不可用')
+    return await operateWorkspaceLinks(files, { type: 'workspace-links', workspaceId,
+      request: { action: 'inspect', entryId: entry.entryId } }) as WorkspaceLinkInspection
   }
-  project.assets.indirect.workbookMoves = [rename]
-  project.assets.shown.workspaceLink = { path: '上期.glx', version: resourceContentSha256(shown), mode: 'manual', embedded: origin }
-  project.assets.notice = { id: 'notice', path: 'office/通知.docx', officeVersion: resourceContentSha256(notice),
-    officeCells: { count: { assetId: 'indirect', sheet: '报名', cell: 'A1' } } }
-  project.instances.table = { id: 'table', definitionId: WEB_DEFINITION.id, data: { html: '<table></table>' },
-    authoring: { workbook: { assetId: 'shown', sheet: '报名', range: 'A1' } } }
-  project.instances.letter = { id: 'letter', definitionId: WEB_DEFINITION.id, data: { html: '<p>乙班 23 人</p>' },
-    authoring: { officeView: { assetId: 'notice', format: 'docx' } } }
-  project.instances[project.rootIds[0]].childIds!.push('table', 'letter')
-  const archive = createCourseProjectV10Archive({ project, resources: { assets, components: {} } })
-  const logical = { 'project.json': strToU8(JSON.stringify(project)),
-    ...Object.fromEntries(Object.entries(assets).map(([id, bytes]) => [project.assets[id].path, bytes])) }
-  const target = { projectId: project.id, assetId: 'indirect', name }
-  return { archive, logical, target, project, assets }
+  const commit = 'a'.repeat(40)
+  // Supply just the historical blob at the version-store boundary. The same
+  // encrypted bytes are decoded by the production pinned-read path.
+  vi.spyOn(versions, 'openWorkspaceVersion').mockImplementation(async (_files, id, selected) => {
+    expect([id, selected]).toEqual([workspaceId, commit])
+    return { paths: [name], read: async file => { expect(file).toBe(name); return archived } }
+  })
+  return { host, files, workspaceId, project, read, close, choices, inspect, original, embedded, folder, commit, filename }
 }
 
-it('lists active GLX originals from the manifest and reads only the selected workbook, including a Word-only dependency', async () => {
-  const { archive, logical, target, assets } = await fixture()
-  const version = resourceContentSha256(assets.indirect)
-  inflated.length = 0
-  expect(workspaceEmbeddedWorkbooks(archive)).toEqual([{ ...target, assetId: 'shown' }, target])
-  expect(inflated).toEqual(['project.json'])
-  for (const [bytes, entry] of [[archive, 'resources/sha256/' + version], [zipSync(logical), 'workbooks/indirect.xlsx']] as const) {
-    inflated.length = 0
-    const result = readGlxWorkbook(bytes, { ...target, name: '改名前.xlsx' })
-    expect(inflated.sort()).toEqual((bytes === archive ? ['project.json', 'resource-index.json', entry] : ['project.json', entry]).sort())
-    expect(result).toMatchObject({ version, name, workbookMoves: [rename] })
-    expect(inspectXlsx(new OfficePackage(result.bytes)).sheets[0].cells[0]).toMatchObject({ cell: 'A1', value: 23 })
-  }
-  const inventory = workspaceEmbeddedInventory(archive)
-  expect(inventory.internal.find(item => item.id === 'shown')?.origin).toMatchObject({ path: '上期.glx', embedded: origin })
-  expect(inventory.internal.find(item => item.id === 'indirect')?.readers).toMatchObject([{ id: 'notice', fields: ['报名!A1 → 第 1 段'] }])
-})
+it('uses the live workbook for reverse lookup, keeps pinned reads independent, and reads the saved project after close', async () => {
+  const { files, workspaceId, project, read, close, choices, inspect, original, embedded, folder, commit } = await fixture()
+  const doc = await applyOfficeContent(undefined, { format: 'docx', operation: 'create', blocks: [{ type: 'paragraph', text: '12' }] })
+  const source = { path: name, embedded, sheet: '人数', cell: 'A1', mode: 'live' } as const
+  const linked = applyOfficeFields(doc.bytes, { type: 'bind', source, value: '12', paragraphId: 'p0', start: 0,
+    text: '12', adoptedVersion: resourceContentSha256(original) })
+  await fs.writeFile(path.join(folder, '通知.docx'), linked.bytes)
+  const current = project.snapshot(), edited = await xlsx(32)
+  current.files[book] = edited
+  current.bindings.workbookMoves = [{ path: book, edits: [{ type: 'insertRows', index: 1, count: 2, sheet: '人数' }] }]
+  await project.commit(current, project.revision)
+  expect(await choices()).toMatchObject([{ embedded, path: name }])
+  expect((await read()).version).toBe(resourceContentSha256(edited))
+  expect((await read()).workbookMoves).toEqual(current.bindings.workbookMoves[0].edits)
+  expect((await read(commit)).version).toBe(resourceContentSha256(original))
+  const snapshots = vi.spyOn(files, 'readOpenGlx')
+  expect((await inspect()).references).toMatchObject([{ source: name, destination: '通知.docx', state: 'changed', embedded }])
+  expect(snapshots).toHaveBeenCalledTimes(1)
+  await expect(readWorkspaceSource(files, workspaceId, name, undefined, { ...embedded, projectId: 'other' })).rejects.toThrow('工程已变化')
+  await close()
+  expect((await read()).version).toBe(resourceContentSha256(original))
+  expect((await inspect()).references[0].state).toBe('current')
+}, 15000)
 
-it('rejects stale identities, recycled names, missing originals and swapped bytes without selecting another workbook', async () => {
-  const { archive, logical, target, assets } = await fixture()
-  expect(() => readGlxWorkbook(archive, { ...target, projectId: 'different' })).toThrow('工程已变化')
-  for (const assetId of ['unused', 'notice', 'deleted'])
-    expect(() => readGlxWorkbook(archive, { ...target, assetId })).toThrow('不再使用')
-  const entries = unzipSync(archive), index = JSON.parse(strFromU8(entries['resource-index.json']))
-  const wanted = 'workbooks/indirect.xlsx'
-  delete entries['resources/sha256/' + index.paths[wanted]]
-  expect(() => readGlxWorkbook(zipSync(entries), target)).toThrow('缺少工作簿原件')
-  index.paths[wanted] = index.paths['workbooks/shown.xlsx']
-  entries['resource-index.json'] = strToU8(JSON.stringify(index))
-  expect(() => readGlxWorkbook(zipSync(entries), target)).toThrow('索引不符')
-  expect(() => readGlxWorkbook(zipSync({ ...logical, [wanted]: assets.shown }), target)).toThrow('版本不符')
+it('uses an unlocked session only for its current path and never for a protected archived or closed copy', async () => {
+  const { host, read, choices, close, inspect, commit, filename } = await fixture('工作区授权')
+  expect((await read()).name).toBe('名单.xlsx')
+  await expect(read(commit)).rejects.toMatchObject({ code: 'passphrase-required' })
+  await close()
+  await expect(read()).rejects.toMatchObject({ code: 'passphrase-required' })
+  await expect(inspect()).rejects.toMatchObject({ code: 'passphrase-required' })
+  expect(await choices()).toEqual([])
+  await host.open(filename, '工作区授权')
+  expect((await read()).name).toBe('名单.xlsx')
 })

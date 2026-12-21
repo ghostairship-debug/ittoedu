@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { beforeAll, expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -15,13 +15,13 @@ beforeAll(async () => {
 })
 
 it('uses the shared document format owner for actual BIU keys and retains Markdown source redo aliases and saved styles', async () => {
-  const output = path.resolve('output/html-shortcuts-20261025')
+  const output = path.resolve(process.env.AI_SCRATCH || 'output', 'html-shortcuts-20261025')
   await fs.mkdir(output, { recursive: true })
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'shared-shortcuts-'))
   const filename = path.join(directory, 'keys.md')
   await fs.writeFile(filename, 'Format current field')
   const host = new DocumentHostService(path.join(directory, 'journal')), initial = await host.open(filename)
-  const browser = await chromium.launch({ headless: true }), page = await browser.newPage({ viewport: { width: 1100, height: 800 } })
+  const browser = await launchTestChromium(), page = await browser.newPage({ viewport: { width: 1100, height: 800 } })
   page.setDefaultTimeout(3000)
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
@@ -46,26 +46,30 @@ it('uses the shared document format owner for actual BIU keys and retains Markdo
     await input.waitFor()
     await input.click()
     await page.keyboard.press('Control+A')
+    // Markdown now uses native emphasis syntax when it represents the mark.
+    // Decode the committed source after each shortcut to test its actual style.
+    const styled = async (flag: 'bold' | 'italic' | 'underline') => {
+      const snapshot = await host.internalAPI.read(initial.documentId)
+      if (snapshot.model.kind !== 'markdown') throw new Error('Expected Markdown')
+      const parsed = parseDocumentMarkdown(snapshot.model.source, { target: 'file', createId: () => randomUUID() })
+      if (parsed.status !== 'valid') throw new Error('Invalid shortcut output')
+      const paragraph = parsed.document.content.blocks[0]
+      if (paragraph?.type !== 'paragraph') throw new Error('Expected paragraph')
+      const text = paragraph.content.inlines[0]
+      if (text?.type !== 'text' || text.text !== 'Format current field') throw new Error('Unexpected formatting range')
+      return text.style?.[flag] === true
+    }
     for (const [key, flag] of [['B', 'bold'], ['I', 'italic'], ['U', 'underline']] as const) {
       await page.keyboard.press(`Control+${key}`)
-      await expect.poll(async () => {
-        const snapshot = await host.internalAPI.read(initial.documentId)
-        return snapshot.model.kind === 'markdown' && snapshot.model.source.includes(`cw:${flag}=true`)
-      }).toBe(true)
+      await expect.poll(() => styled(flag)).toBe(true)
     }
     expect(await input.locator('b,i,u,strong,em').count()).toBe(0)
     expect(await input.textContent()).toBe('Format current field')
     // The toolbar toggles exactly the same formal mark as the keyboard.
     await page.getByRole('button', { name: '粗体', exact: true }).click()
-    await expect.poll(async () => {
-      const snapshot = await host.internalAPI.read(initial.documentId)
-      return snapshot.model.kind === 'markdown' && snapshot.model.source.includes('cw:bold=false')
-    }).toBe(true)
+    await expect.poll(() => styled('bold')).toBe(false)
     await page.keyboard.press('Control+B')
-    await expect.poll(async () => {
-      const snapshot = await host.internalAPI.read(initial.documentId)
-      return snapshot.model.kind === 'markdown' && snapshot.model.source.includes('cw:bold=true')
-    }).toBe(true)
+    await expect.poll(() => styled('bold')).toBe(true)
     await host.internalAPI.save(initial.documentId)
     const cold = await new DocumentHostService(path.join(directory, 'cold-journal')).open(filename)
     if (cold.model.kind !== 'markdown') throw new Error('Expected Markdown')

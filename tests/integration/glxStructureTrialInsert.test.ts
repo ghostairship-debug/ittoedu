@@ -1,76 +1,95 @@
 // @vitest-environment node
-import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
-import { extractComponentLibraryEntry, prepareComponentLibraryInsertion } from '../../src/core/components/library'
-import { openCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { exportGlxOriginal } from '../../src/main/workbench/glx/GlxDelivery'
+import { addGlxPage } from '../../src/main/workbench/glx/GlxInsert'
+import { createGlxProjectSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { readGlxTrialFigure, editGlxTrialFigure } from '../../src/renderer/documentFiles/html/glxTrialFigure'
-import { componentDefinitionBuiltinKey } from '../../src/shared/contracts/component-platform/project'
+import { inlineProject, registrationTrial } from '../helpers/glxInlineSource'
 
-// The two real authoring outputs live outside the checkout. Use a new output directory on each run.
+// A pair of external GLX v2 documents can still be supplied for acceptance.
+// By default build both real files locally, including the source workbook results.
 const { GLX_MIXED_DECK: deck, GLX_MIXED_TRIAL: trial, GLX_MIXED_OUTPUT: out } = process.env
-it.runIf(Boolean(deck && trial && out))('inserts the Excel trial program after slide two and cold-opens the mixed GLX', async () => {
-  const scratch = await mkdtemp(join(tmpdir(), 'glx-mixed-'))
-  const title = '混排验收', copy = join(scratch, title + '.glx')
-  const [sourceBytes] = await Promise.all([readFile(trial!), copyFile(deck!, copy, constants.COPYFILE_EXCL)])
-  const source = openCourseProjectV10Archive(sourceBytes)
-  const sourceId = source.project.entry!.rootInstanceId, original = source.project.instances[sourceId]!
-  const host = new DocumentHostService(join(scratch, 'session'))
-  const initial = await host.internalAPI.open(copy)
-  if (initial.model.kind !== 'course-v10') throw new Error('Expected a GLX deck')
-  const before = initial.model.project, second = before.rootIds[1]!
-  expect(before.instances[second].container?.kind).toBe('slide')
-  const extracted = extractComponentLibraryEntry(source.project, source.resources, {
-    id: 'library_' + randomUUID(), title: source.project.title, kind: 'objects', rootIds: [sourceId],
-  })
-  const insert = prepareComponentLibraryInsertion(before, extracted.entry, {
-    container: { kind: 'surface', surfaceId: second }, placement: 'root', index: 0,
-  })
-  const diagnostics = [...extracted.diagnostics, ...insert.diagnostics]
-  const importedId = insert.identities.instances.get(sourceId)!
-  expect(importedId).not.toBe(sourceId)
-  const command = captureComponentOperation(before, [{ type: 'project.title.set', title }, ...insert.command.edits])
-  const receipt = await host.internalAPI.dispatch({
-    documentId: initial.documentId, epoch: initial.epoch, baseRevision: initial.revision,
-    actor: 'human', operationId: 'insert-trial', mutation: { type: 'command', command },
-  })
-  expect(receipt).toMatchObject({ status: 'applied' })
-  const saved = await host.internalAPI.save(initial.documentId, copy)
-  expect(saved.dirty).toBe(false)
-  await host.registry.close(initial.documentId)
 
-  const workspace = join(out!, 'workspace'), file = join(workspace, title + '.glx')
-  await mkdir(workspace, { recursive: true })
-  await copyFile(copy, file, constants.COPYFILE_EXCL)
-  const cold = await new DocumentHostService(join(scratch, 'cold')).internalAPI.open(file)
-  if (cold.model.kind !== 'course-v10') throw new Error('Expected the saved GLX')
-  expect(cold.dirty).toBe(false)
-  const project = cold.model.project, imported = project.instances[importedId]!
-  expect(project.title).toBe(title)
-  expect(project.entry).toEqual(before.entry)
-  expect(project.rootIds).toEqual([...before.rootIds.slice(0, 2), importedId, ...before.rootIds.slice(2)])
-  for (const [id, instance] of Object.entries(before.instances)) expect(project.instances[id]).toEqual(instance)
-  for (const [id, definition] of Object.entries(before.definitions)) expect(project.definitions[id]).toEqual(definition)
-  expect(imported.container).toBeUndefined()
-  expect(imported.definitionId).toBe(insert.identities.definitions.get(original.definitionId))
-  expect(componentDefinitionBuiltinKey(project.definitions[imported.definitionId])).toBe('guoling.html-program')
-  expect(imported.data).toEqual(original.data)
-  const html = (imported.data as { html: string }).html
-  const figure = readGlxTrialFigure(html, '')
+it('inserts the Excel trial page after slide two, keeps the other pages intact and cold-opens the mixed GLX', async () => {
+  const { root, host, begin, reopen } = await inlineProject()
+  const title = '混排验收', copy = join(root, title + '.glx')
+  const create = await begin([])
+  if (deck) {
+    await copyFile(deck, copy, constants.COPYFILE_EXCL)
+  } else {
+    const slides = ['集合', '报名人数', '行前准备'].map(name => '<!doctype html><h1>' + name + '</h1>')
+    const { session } = await create({ slides }, title + '.glx')
+    await host.saveGlx(session.documentId, copy)
+    await host.operate({ type: 'close', documentId: session.documentId })
+  }
+  const sourceFile = trial ?? join(root, '试算.glx')
+  if (!trial) {
+    const source = await host.createGlx(createGlxModel({ title: '报名结果', files: {
+      'index.html': Buffer.from(await registrationTrial()),
+    } }))
+    await host.saveGlx(source.documentId, sourceFile)
+    await host.operate({ type: 'close', documentId: source.documentId })
+  }
+  const source = await host.open(sourceFile)
+  const original = modelToProjectData(source.model)
+  const entry = original.manifest.entry
+  const html = original.files[entry] as string
+  const filename = join(root, '报名试算.html')
+  await exportGlxOriginal(host.registry.get(source.documentId), source, entry, filename)
+  await host.operate({ type: 'close', documentId: source.documentId })
+
+  const initial = await host.open(copy)
+  const session = host.registry.get(initial.documentId)
+  const port = createGlxProjectSession(session, { actor: 'human' })
+  const before = port.snapshot()
+  const second = before.deck.pages[1]
+  expect(second).toBeDefined()
+  if (before.manifest.title !== title) {
+    const renamed = port.snapshot()
+    renamed.manifest.title = title
+    await port.commit(renamed, port.revision)
+  }
+  const position = { epoch: initial.epoch, pageId: second.id, baseRevision: port.revision, filename }
+  const inserted = await addGlxPage(session, position, host)
+  expect(inserted.revision).toBe(position.baseRevision + 1)
+  const page = port.snapshot().deck.pages[2]
+  expect(page).toMatchObject({ title: '报名试算', width: second.width, height: second.height })
+  expect(page.id).not.toBe(original.deck.pages[0].id)
+  expect(before.deck.pages.some(item => item.id === page.id || item.path === page.path)).toBe(false)
+  await expect(addGlxPage(session, position, host)).rejects.toThrow(/已改变/)
+  expect(port.revision).toBe(inserted.revision)
+  await rm(filename)
+  const { project, snapshot, live } = await reopen(session.documentId, copy)
+  expect(snapshot.dirty).toBe(false)
+  expect(project.manifest).toMatchObject({ title, projectId: before.manifest.projectId, entry: before.manifest.entry })
+  expect(project.deck.pages).toEqual([...before.deck.pages.slice(0, 2), page, ...before.deck.pages.slice(2)])
+  expect(project.canvas).toEqual(before.canvas)
+  expect(project.bindings).toEqual(before.bindings)
+  expect(project.files).toEqual({ ...before.files, [page.path]: html })
+
+  const figure = readGlxTrialFigure(html, '')!
   expect(figure).toMatchObject({ input: 'C3', original: 23, value: 23, minimum: 0, maximum: 40 })
-  // Exercise the actual property editor on a separate value, keeping the saved example at 23.
-  const edited = readGlxTrialFigure(editGlxTrialFigure(html, '', figure!.id, { value: 24 }), '')
-  expect(edited).toMatchObject({ id: figure!.id, original: 23, value: 24 })
-  const identities = Object.fromEntries(Object.entries(insert.identities).map(([key, map]) => [key, Object.fromEntries(map)]))
-  await writeFile(join(out!, 'session.json'), JSON.stringify({
-    deck, trial, file, identities, diagnostics, receipt: receipt.status, revision: cold.revision, dirty: cold.dirty,
-    entry: project.entry, originalRoots: before.rootIds, originalInstances: Object.keys(before.instances).length,
-    roots: project.rootIds.map(id => ({ id, name: project.instances[id].name, kind: project.instances[id].container?.kind ?? 'program' })),
-    savedTrial: figure, editorProbeInMemory: edited,
-  }, null, 2), { flag: 'wx' })
+  const editor = createGlxProjectSession(live, { actor: 'human' })
+  const edit = editor.snapshot()
+  edit.files[page.path] = editGlxTrialFigure(edit.files[page.path] as string, '', figure.id, { value: 24 })
+  await editor.commit(edit, editor.revision)
+  const edited = readGlxTrialFigure(editor.snapshot().files[page.path] as string, '')
+  expect(edited).toMatchObject({ id: figure.id, original: 23, value: 24 })
+  expect(readGlxTrialFigure(project.files[page.path] as string, '')).toEqual(figure)
+
+  if (deck && trial && out) {
+    const workspace = join(out, 'workspace'), file = join(workspace, title + '.glx')
+    await mkdir(workspace, { recursive: true })
+    await copyFile(copy, file, constants.COPYFILE_EXCL)
+    await writeFile(join(out, 'session.json'), JSON.stringify({
+      deck, trial, file, revision: snapshot.revision, dirty: snapshot.dirty, entry: project.manifest.entry,
+      originalPages: before.deck.pages, pages: project.deck.pages, sourcePath: entry, inserted: page,
+      savedTrial: figure, editorProbeInMemory: edited,
+    }, null, 2), { flag: 'wx' })
+  }
 }, 30_000)

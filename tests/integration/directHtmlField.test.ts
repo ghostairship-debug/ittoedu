@@ -5,13 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
-import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
-import { createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { createCourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
 import { TextDriver } from '../../src/core/drivers/TextDriver'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
-import { courseAuthorFieldTarget, prepareExecutionContentOutput, readTarget, replaceCourseAuthorField, type HtmlAuthorFieldTarget } from '../../src/core/tools/ToolTargets'
+import { prepareExecutionContentOutput, type HtmlAuthorFieldTarget } from '../../src/core/tools/ToolTargets'
 import { ElementChangeTracker } from '../../src/main/workbench/execution/ElementChangeTracker'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
@@ -56,9 +52,7 @@ it.each([
   const provider: ModelProvider = { async *stream(request) {
     requests.push(structuredClone(request))
     // The edit lands after the host has frozen the field and before the model returns any text.
-    const records = readHtmlAuthoringRecords(source)
-    records.cover.overrides.geometry = { translateX: 127 }
-    const edited = conflict ? source.replace(encoded, manual) : patchHtmlAuthoringRecords(source, records)
+    const edited = conflict ? source.replace(encoded, manual) : source.replace('translate: 5px', 'translate: 127px')
     await session.execute({ documentId: initial.documentId, epoch: initial.epoch, baseRevision: initial.revision,
       operationId: randomUUID(), actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source: edited } } })
     const terminal: ModelEvent = { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: 'fixture',
@@ -103,7 +97,8 @@ it.each([
     if (model.kind !== 'text') throw new Error('Expected an HTML text document')
     const expected = keep ? manual : proposed
     expect(model.source).toContain(`<h1 id="title">${expected}</h1>`)
-    expect(readHtmlAuthoringRecords(model.source).cover.overrides.geometry?.translateX).toBe(conflict ? 5 : 127)
+    expect(model.source).toContain('translate: ' + (conflict ? 5 : 127) + 'px')
+    expect(readHtmlAuthoringRecords(model.source)).toEqual({})
     expect(undoDepth).toBe(keep ? 1 : 2)
     expect(tracker.view('title')).toMatchObject({ state: keep ? 'none' : 'applied', content: expected })
     expect(result.messages).toContainEqual(expect.objectContaining({ role: 'assistant', content: '过程说明' + proposed }))
@@ -116,27 +111,24 @@ it.each([
 })
 
 it.each(['parallel', 'update again', 'stop before reply', 'stop at comparison', 'scoped tool', 'scoped tool conflict'] as const)(
-  'keeps a GLX author field local while drafting (%s)', async mode => {
-  await loadBuiltinComponentSource('guoling.html-program')
-  const driver = createCourseV10Driver()
+  'keeps an HTML source field local while drafting (%s)', async mode => {
+  const driver = new TextDriver()
   const registry = new DocumentRegistry({ drivers: [driver], createId: randomUUID, bindingKey: binding => binding.path,
     persistence: { append: async () => {}, save: async () => { throw new Error('Unexpected file save') } } })
-  const project = createBlankProgramProject(), instanceId = project.rootIds[0]!
-  const html = '<h1>看花</h1><p id="feedback"></p><script>feedback.textContent="达到目标了吗？"</script>'
-  project.instances[instanceId]!.data = { html }
-  const field = courseAuthorFieldTarget(instanceId, { instanceId, kind: 'text', initialValue: '达到目标了吗？',
-    authorKey: 'feedback', bindingStatus: 'bound', binding: { kind: 'dom', baseline: '达到目标了吗？', textIndex: 0,
-      path: [{ tag: 'p', index: 1, attributes: { id: 'feedback' } }] } })
-  const session = await registry.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, '观察.glx')
+  const html = '<h1>看花</h1><p id="feedback">达到目标了吗？</p>'
+  const field: HtmlAuthorFieldTarget = { kind: 'html-author-field', field: 'text', authorKey: 'feedback',
+    record: { kind: 'text', binding: { kind: 'dom', baseline: '达到目标了吗？', textIndex: 0,
+      path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 1, attributes: { id: 'feedback' } }] }, overrides: {} },
+    source: { from: html.indexOf('达到'), to: html.indexOf('</p>') } }
+  const session = await registry.create(driver.load(new TextEncoder().encode(html)), '观察.html')
   const initial = session.read()
   const { documentId, epoch } = initial
   const human = async (text?: string) => {
     const { model, revision } = session.read()
-    if (model.kind !== 'course-v10') throw new Error('Expected GLX')
-    const command = captureComponentOperation(model.project, text ? replaceCourseAuthorField(model, field, text)
-      : [{ type: 'data.set', instanceId, path: ['html'], value: html.replace('看花', '动手看花') }])
+    if (model.kind !== 'text') throw new Error('Expected HTML')
+    const source = text ? model.source.replace(/>[^<>]*<\/p>/, '>' + text + '</p>') : model.source.replace('看花', '动手看花')
     const outcome = await session.execute({ documentId, epoch, baseRevision: revision, operationId: randomUUID(),
-      actor: 'human', mutation: { type: 'command', command } })
+      actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source } } })
     expect(outcome.status).toBe('applied')
   }
   let finish!: () => void, started!: () => void
@@ -149,6 +141,7 @@ it.each(['parallel', 'update again', 'stop before reply', 'stop at comparison', 
     if (scoped && !sent) {
       sent = true
       const [{ selection: [{ writableTarget: target }] }] = JSON.parse(String(request.messages[1]!.content).split('：')[1]!)
+      expect(target, JSON.stringify(request.messages[1]).slice(0,600)).toBeDefined()
       const call = { id: 'field', name: 'text.replace', argumentsText: JSON.stringify({ target, content: proposed }) }
       yield { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: 'fixture',
         actualModel: 'fixture', nativeResponse: {}, finishReason: 'tool_calls', toolCalls: [call],
@@ -162,7 +155,11 @@ it.each(['parallel', 'update again', 'stop before reply', 'stop at comparison', 
   const events = new ExecutionEventStore({ directory: join(root, 'events') })
   const engine = new ExecutionEngine({ registry, gateway: new DocumentToolGateway(registry, [driver], randomUUID), provider,
     runs: new ExecutionRunStore(join(root, 'runs')), events })
-  const read = () => readTarget(session.read().model, field)
+  const read = () => {
+    const { model } = session.read()
+    if (model.kind !== 'text') throw new Error('Expected HTML')
+    return model.source.match(/<p id="feedback">([^<]*)<\/p>/)?.[1]
+  }
   const question = (current: string) => vi.waitFor(async () => {
     const all = (await events.readPage({ conversationId: 'card' })).events
     const event = all.find(e => e.data.question?.compareText && e.data.question.options[0]?.description === current)
@@ -198,14 +195,14 @@ it.each(['parallel', 'update again', 'stop before reply', 'stop at comparison', 
     if (scoped) {
       const change = result.tools.find(tool => tool.call.name === 'text.replace')
       if (mode === 'scoped tool conflict') {
-        expect(change?.result).toMatchObject({ kind: 'error', code: 'target-conflict' })
+        expect(change?.result, JSON.stringify(change)).toMatchObject({ kind: 'error', code: 'target-conflict' })
         expect(read()).toBe(manual)
         const { events: log } = await events.readPage({ conversationId: 'card' })
         const message = log.find(e => e.data.toolName === 'text.replace' && e.data.error)?.data.error
         expect(message).toContain(manual)
         expect(message).toContain(proposed)
       } else {
-        expect(change?.result).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+        expect(change?.result, JSON.stringify(change)).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
         expect(read()).toBe(proposed)
       }
       expect(session.read()).toMatchObject({ dirty: true, undoDepth: 2 })
@@ -216,8 +213,8 @@ it.each(['parallel', 'update again', 'stop before reply', 'stop at comparison', 
     expect(result.requests).toHaveLength(1)
     expect(read()).toBe(mode === 'stop before reply' ? '达到目标了吗？' : mode === 'stop at comparison' ? manual : proposed)
     const { model, undoDepth, dirty } = session.read()
-    if (model.kind !== 'course-v10') throw new Error('Expected GLX')
-    expect(model.project.instances[instanceId]?.data).toEqual({ html: html.replace('看花', '动手看花') })
+    if (model.kind !== 'text') throw new Error('Expected HTML')
+    expect(model.source).toBe(html.replace('看花', '动手看花').replace('达到目标了吗？', read()!))
     expect(dirty).toBe(true)
     expect(undoDepth).toBe(mode === 'update again' ? 4 : mode === 'stop before reply' ? 1 : 2)
     if (mode === 'parallel') {

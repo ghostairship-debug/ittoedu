@@ -1,15 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import { createChartNode } from '@/core/tools/nativeNodeFactories'
+import { createChartData } from '@/shared/nativeChartData'
 import { buildNativeChartSvg } from '@/shared/nativeChartSvg'
-import { changeChartType } from '@/renderer/course/chartContentOperations'
+import { changeChartType, patchChartStyle, replaceChartTableData, type ChartType } from '@/shared/nativeChartOperations'
 import {
   buildNativeChartView,
   describeNativeChart,
 } from '@/shared/nativeChartView'
 
+function createChart({ chartType, title, style }: { chartType: ChartType; title?: string; style?: Record<string, unknown> }) {
+  const base = createChartData()
+  if (title) base.title = title
+  const chart = replaceChartTableData(base, {
+    type: chartType, categories: ['甲', '乙', '丙'].map(label => ({ label })),
+    series: [{ name: '系列 1', values: [20, 35, 45] }],
+  })
+  return style ? patchChartStyle(chart, style) : chart
+}
+
 describe('nativeChartView buildNativeChartView & describeNativeChart', () => {
   it('renders horizontal signed bars, ordered categories and vertical grid lines; switching type clears direction', () => {
-    const chart = createChartNode({ chartType: 'bar', style: { barDirection: 'horizontal', valueMin: -20, valueMax: 40 } })
+    const chart = createChart({ chartType: 'bar', style: { barDirection: 'horizontal', valueMin: -20, valueMax: 40 } })
     chart.series[0]!.points.forEach((point, index) => { point.value = [-10, 30, 60][index]! })
     const view = buildNativeChartView(chart, { width: 600, height: 400 })
     const area = view.plotArea, bars = view.cartesianSeries![0]!.bars!
@@ -26,7 +36,7 @@ describe('nativeChartView buildNativeChartView & describeNativeChart', () => {
     expect(changeChartType(chart, 'bar').style).toHaveProperty('barDirection', 'horizontal')
   })
   it('builds Cartesian bar chart view with correct bars and accessible description', () => {
-    const chart = createChartNode({
+    const chart = createChart({
       chartType: 'bar',
       title: '季度销售',
     })
@@ -49,26 +59,26 @@ describe('nativeChartView buildNativeChartView & describeNativeChart', () => {
   })
 
   it('builds Cartesian line and area chart views with SVG paths', () => {
-    const lineChart = createChartNode({ chartType: 'line' })
+    const lineChart = createChart({ chartType: 'line' })
     const lineView = buildNativeChartView(lineChart)
     expect(lineView.chartType).toBe('line')
     expect(lineView.cartesianSeries![0]!.linePathD).toMatch(/^M \d+(\.\d+)? \d+(\.\d+)? L/)
 
-    const areaChart = createChartNode({ chartType: 'area' })
+    const areaChart = createChart({ chartType: 'area' })
     const areaView = buildNativeChartView(areaChart)
     expect(areaView.chartType).toBe('area')
     expect(areaView.cartesianSeries![0]!.areaPathD).toMatch(/Z$/)
   })
 
   it('builds Circular pie and donut chart views with accurate arc paths and hole sizes', () => {
-    const pieChart = createChartNode({ chartType: 'pie', title: '市场份额' })
+    const pieChart = createChart({ chartType: 'pie', title: '市场份额' })
     const pieView = buildNativeChartView(pieChart)
     expect(pieView.chartType).toBe('pie')
     expect(pieView.innerRadius).toBe(0)
     expect(pieView.circularSlices).toHaveLength(3)
     expect(pieView.circularSlices![0]!.pathD).toContain('A')
 
-    const donutChart = createChartNode({ chartType: 'donut', title: '占比环形' })
+    const donutChart = createChart({ chartType: 'donut', title: '占比环形' })
     const donutView = buildNativeChartView(donutChart)
     expect(donutView.chartType).toBe('donut')
     expect(donutView.innerRadius).toBeGreaterThan(0)
@@ -79,7 +89,7 @@ describe('nativeChartView buildNativeChartView & describeNativeChart', () => {
     expect(desc).toContain('环形图')
   })
   it('uses the authored font size for readable labels and legends in a 640 by 268 market chart', () => {
-    const chart = createChartNode({ chartType: 'bar', title: '营业额 / 元', style: {
+    const chart = createChart({ chartType: 'bar', title: '营业额 / 元', style: {
       barDirection: 'horizontal', valueMin: 0, valueMax: 6000, fontSize: 20, textColor: '#233F35',
       showLegend: true, legendPosition: 'bottom', showDataLabels: true,
     } })
@@ -113,7 +123,7 @@ describe('nativeChartView buildNativeChartView & describeNativeChart', () => {
   })
 
   it.each(['horizontal', 'vertical'] as const)('keeps zero and signed %s bar labels readable at range edges', direction => {
-    const chart = createChartNode({ chartType: 'bar', style: { barDirection: direction,
+    const chart = createChart({ chartType: 'bar', style: { barDirection: direction,
       valueMin: -1000, valueMax: 1000, fontSize: 20, textColor: '#233F35', showDataLabels: true } })
     chart.series[0]!.color = '#356C59'
     chart.series[0]!.points.forEach((point, index) => { point.value = [-1000, 0, 1000][index]! })

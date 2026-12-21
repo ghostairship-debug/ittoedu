@@ -1,197 +1,181 @@
-import { testContainerInstance } from '../helpers/glxWorkFixture'
-import { documentHostAPI } from '../helpers/documentHostAPI'
-// @vitest-environment node
-import { promises as fs } from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { CourseV10DocumentBridge } from '../../src/renderer/documents/CourseV10DocumentBridge'
-import { createCourseInputLifecycle } from '../../src/renderer/authoring/courseDraftLifecycle'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import type { AuthoringDraftRecovery, DocumentHostAPI } from '../../src/shared/workbench/desktop'
+// @vitest-environment jsdom
+import { act, fireEvent, screen } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { closeDocumentFlow } from '../../src/main/workbench/documentCloseFlow'
 import { DocumentProjection } from '../../src/renderer/documents/DocumentProjection'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { useEditorStore } from '../../src/renderer/store/editorStore'
+import { workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
+import { mountGlxWorkspace } from '../helpers/mountGlxWorkspace'
 
-const roots: string[] = [], bridges: CourseV10DocumentBridge[] = []
-afterEach(async () => {
-  for (const bridge of bridges.splice(0)) bridge.dispose()
-  useEditorStore.getState().courseBridge.dispose()
-  for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true })
+vi.mock('electron', () => ({ app: {}, dialog: {} }))
+
+const entry = 'index.html'
+const change = (input: HTMLTextAreaElement, value: string) => fireEvent.change(input, { target: { value } })
+
+it('publishes a registered input owner and prepares the live GLX revision before handing it to a selection', async () => {
+  const h = await mountGlxWorkspace()
+  const input = await h.open()
+  change(input, '未保存的内容')
+  expect(h.owner.read().dirty).toBe(false)
+  await act(async () => {
+    const snapshot = await workbenchSelection.prepare(h.documentId)
+    expect(snapshot).toMatchObject({ documentId: h.documentId, epoch: h.epoch, dirty: true, revision: 1 })
+    expect(modelToProjectData(snapshot.model).files[entry]).toBe('未保存的内容')
+  })
+  expect(h.owner.read().undoDepth).toBe(1)
+  expect(h.saveWithDialog).not.toHaveBeenCalled()
+  expect(modelToProjectData(await readGlxModel(h.filename)).files[entry]).toBe('<p>保留人工内容</p>')
 })
-async function fixture() {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'course-input-lifecycle-')); roots.push(root)
-  const host = new DocumentHostService(path.join(root, 'recovery'))
-  // Input ownership is independent of an automatically inserted teacher HUD.
-  // A blank V10 project deliberately has no objects; create the subject explicitly.
-  const project = createBlankCourseProjectV10(), instanceId = 'lifecycle-text'
-  project.definitions['lifecycle-text'] = { id: 'lifecycle-text', title: 'Lifecycle text', role: 'content',
-    implementation: { kind: 'source', language: 'javascript', source: 'export default { mount({root,instance}) { root.textContent=instance.data.text; return { update(next) { root.textContent=next.data.text }, dispose() {} } } }' } }
-  project.instances[instanceId] = { id: instanceId, definitionId: 'lifecycle-text', data: { text: '原文' },
-    frame: { width: 200, height: 40, transform: [1, 0, 0, 1, 20, 20] } }
-  testContainerInstance(project, 0).childIds.push(instanceId)
-  const snapshot = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'input.glx')
-  const api: DocumentHostAPI = { ...documentHostAPI(host), bootstrapCourse: async () => snapshot }
-  const bridge = new CourseV10DocumentBridge(); bridges.push(bridge); await bridge.connect(api)
-  let records: AuthoringDraftRecovery = { advanced: [], properties: [] }
-  const error = vi.fn(), drain = vi.fn(async (documentId = snapshot.documentId, _mode?: 'save' | 'preserve') => { await bridge.drain([documentId]) })
-  const recovery = { preserveFlow: vi.fn(async () => true), suspendFlow: vi.fn(), resumeFlow: vi.fn() }
-  const lifecycle = createCourseInputLifecycle(bridge, {
-    capture(id) { return { snapshot: bridge.read().documents.find(value => value.documentId === id)!, records: structuredClone(records), flowDraft: null } },
-    drain, restore: vi.fn(), suspend: ids => bridge.suspendForClose(ids), resume: ids => bridge.resumeAfterCloseCancelled(ids),
-    error, status: vi.fn(),
-  })
-  lifecycle.connect(api, recovery)
-  return { root, host, api, bridge, snapshot, instanceId, lifecycle, drain, recovery, error,
-    setDraft() { records = { advanced: [{ kind: 'json', documentId: snapshot.documentId, epoch: snapshot.epoch, projectId: project.id, key: 'source', payload: '{未完成' }], properties: [] } } }
-}
 
-describe('document input owner and Main close boundary', () => {
-  it('connects recovery before publishing the first document view', async () => {
-    const f = await fixture(), store = useEditorStore.getState(), reads = vi.spyOn(f.api, 'readAuthoringDrafts')
-    const restores: Promise<void>[] = []
-    const stop = store.courseBridge.subscribe(() => {
-      if (store.courseBridge.read().activeDocumentId === f.snapshot.documentId)
-        restores.push(store.courseInputs.restore(f.snapshot.documentId))
-    })
-    try {
-      await store.connectCourseDocuments(f.api)
-      expect(restores.length).toBeGreaterThan(0)
-      await Promise.all(restores)
-      expect(reads).toHaveBeenCalledWith(f.snapshot.documentId)
-    } finally { stop() }
+it('keeps IME dirty before acknowledgement and resumes the same input after cancelled discard', async () => {
+  const h = await mountGlxWorkspace()
+  const input = await h.open()
+  const editor = h.ref.current!
+  fireEvent.compositionStart(input)
+  change(input, '中文选字')
+  expect(editor.session.getSnapshot().dirty).toBe(true)
+  expect(h.owner.read().dirty).toBe(false)
+  await act(async () => {
+    expect(await editor.preserveDraft('preserve')).toBe(false)
+    expect(await editor.flush()).toBe(false)
+    expect(await editor.close()).toBe(false)
+    editor.session.suspendForClose()
   })
-  it('persists input explicitly retained by its owner and does not excuse a genuine failed drain', async () => {
-    const f = await fixture(); f.setDraft()
-    f.drain.mockImplementation(async (_documentId, mode) => {
-      if (mode === 'save') throw new Error('正文提交已拒绝')
-      // This owner's exact raw is in capture().records; it explicitly accepts
-      // preservation rather than asking Lifecycle to swallow an arbitrary error.
-    })
-    const ready = await f.lifecycle.prepare([f.snapshot.documentId], 'preserve')
-    expect(f.error.mock.calls).toEqual([])
-    expect(ready).toBe(true)
-    expect(await f.host.readAuthoringDrafts(f.snapshot.documentId)).toMatchObject({ advanced: [{ epoch: f.snapshot.epoch, payload: '{未完成' }] })
-    expect(await f.lifecycle.prepare([f.snapshot.documentId], 'save')).toBe(false)
-    expect(f.error).toHaveBeenLastCalledWith('正文提交已拒绝')
-    expect((await f.host.internalAPI.read(f.snapshot.documentId)).undoDepth).toBe(0)
-  })
+  expect(h.saveWithDialog).not.toHaveBeenCalled()
+  expect(h.closeWithDialog).not.toHaveBeenCalled()
+  expect(h.owner.read().undoDepth).toBe(0)
+  expect(input).toHaveValue('中文选字')
+  expect(input.closest('.glx-workspace')).toHaveAttribute('inert')
+  act(() => editor.session.resumeAfterCloseCancelled())
+  expect(input.closest('.glx-workspace')).not.toHaveAttribute('inert')
+  fireEvent.compositionEnd(input)
+  change(input, '中文完成')
+  await act(async () => { expect(await editor.preserveDraft('preserve')).toBe(true) })
+  expect(h.owner.read().undoDepth).toBe(1)
+  expect(h.snapshot().files[entry]).toBe('中文完成')
+  expect(h.ref.current!.session.committedDocument?.epoch).toBe(h.epoch)
+})
 
-  it('keeps IME dirty before ACK and resumes the same input owner after cancelled discard', async () => {
-    const f = await fixture()
-    await f.host.saveToPath(f.snapshot.documentId, path.join(f.root, 'saved.h5lesson'))
-    f.bridge.beginComposition(f.instanceId, ['text'])
-    await f.bridge.updateComposition('中文输入')
-    expect(f.bridge.read().documents[0]!.dirty).toBe(true)
-    expect(f.bridge.read().pending).toBe(1)
-    expect((await f.host.internalAPI.read(f.snapshot.documentId)).dirty).toBe(false)
-    await f.lifecycle.suspend([f.snapshot.documentId])
-    await f.bridge.updateComposition('中文完成')
-    await f.bridge.endComposition()
-    expect((await f.host.internalAPI.read(f.snapshot.documentId)).undoDepth).toBe(0)
-    f.lifecycle.resume([f.snapshot.documentId])
-    const [current] = await f.bridge.drain([f.snapshot.documentId])
-    expect(current.undoDepth).toBe(1)
-    expect(current.model).toMatchObject({ project: { instances: { [f.instanceId]: { data: { text: '中文完成' } } } } })
-    expect(f.recovery.resumeFlow).toHaveBeenCalledExactlyOnceWith([f.snapshot.epoch])
+it('retains the exact input and refuses preservation, save and close on a concurrent edit of the same original', async () => {
+  const h = await mountGlxWorkspace()
+  const input = await h.open()
+  change(input, '当前输入')
+  await act(async () => { await h.humanWrite(entry, '另一处手动修改') })
+  expect(screen.getByText(/源文件已在其他地方改变/)).toBeInTheDocument()
+  await act(async () => {
+    expect(await h.ref.current!.preserveDraft('preserve')).toBe(false)
+    expect(await h.ref.current!.flush()).toBe(false)
+    expect(await h.ref.current!.close()).toBe(false)
   })
+  expect(input).toHaveValue('当前输入')
+  expect(h.saveWithDialog).not.toHaveBeenCalled()
+  expect(h.closeWithDialog).not.toHaveBeenCalled()
+  expect(h.owner.read().undoDepth).toBe(1)
+  expect(h.snapshot().files[entry]).toBe('另一处手动修改')
+  fireEvent.click(screen.getByRole('button', { name: '还原输入' }))
+  expect(input).toHaveValue('另一处手动修改')
+})
 
-  it('Main does not save or close after failed preservation, and suspends only the chosen discard', async () => {
-    const f = await fixture(), close = vi.fn(async () => true), save = vi.fn(async () => f.snapshot)
-    const prepare = vi.fn(async () => false)
-    const ports = { read: async () => f.snapshot, hasTaskReferences: () => false,
-      chooseDirty: async () => 'discard' as const, save, closeIfIdle: close, prepareRenderer: prepare }
-    expect(await closeDocumentFlow(ports)).toBe(false)
-    expect(save).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled()
-    prepare.mockResolvedValue(true)
-    expect(await closeDocumentFlow({ ...ports, discardOnly: true })).toBe(true)
-    expect(prepare.mock.calls.at(-1)).toEqual(['discard', true])
-    expect(close).toHaveBeenCalledExactlyOnceWith(f.snapshot, true)
-  })
+it('keeps unsent edits through an unrelated change and commits only to the original page', async () => {
+  const h = await mountGlxWorkspace()
+  const input = await h.open()
+  change(input, '主文档续写')
+  await act(async () => { await h.humanWrite('notes.html', '手工笔记') })
+  expect(input).toHaveValue('主文档续写')
+  await act(async () => { expect(await h.ref.current!.preserveDraft()).toBe(true) })
+  expect(h.snapshot().files).toMatchObject({ [entry]: '主文档续写', 'notes.html': '手工笔记' })
+  expect(h.owner.read().undoDepth).toBe(2)
+})
 
-  it('offers ordinary Discard for an unfinished property draft while strict Save remains refused', async () => {
-    const f = await fixture()
-    await f.host.saveToPath(f.snapshot.documentId, path.join(f.root, 'clean.h5lesson'))
-    f.setDraft(); f.drain.mockImplementation(async (_documentId, mode) => {
-      if (mode === 'save') throw new Error('正文提交已拒绝')
-    })
-    const choose = vi.fn(async () => 'save' as 'save' | 'discard'), save = vi.fn(async () => null)
-    const close = vi.fn((snapshot: Parameters<typeof f.host.closeIdleDocument>[1] & { documentId: string }, discardDirty: boolean) =>
-      f.host.closeIdleDocument(snapshot.documentId, snapshot, discardDirty, () => false))
-    const ports = { read: () => f.host.internalAPI.read(f.snapshot.documentId), hasTaskReferences: () => false,
-      chooseDirty: choose, save, closeIfIdle: close,
-      rendererDirty: () => f.lifecycle.hasDirty([f.snapshot.documentId]),
-      prepareRenderer: async (mode: 'save' | 'preserve' | 'discard') => {
-        if (mode === 'discard') { await f.lifecycle.suspend([f.snapshot.documentId]); return true }
-        return f.lifecycle.prepare([f.snapshot.documentId], mode)
-      } }
-    expect(await closeDocumentFlow(ports)).toBe(false)
-    expect(choose).toHaveBeenCalledOnce(); expect(save).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled()
-    expect((await ports.read()).undoDepth).toBe(0)
-    choose.mockResolvedValue('discard')
-    expect(await closeDocumentFlow(ports)).toBe(true)
-    expect(close).toHaveBeenCalledOnce(); expect(save).not.toHaveBeenCalled()
-    expect(f.host.registry.list()).toEqual([])
-  })
+it('Main refuses a failed preservation and suspends only the confirmed discard', async () => {
+  const h = await mountGlxWorkspace()
+  const saved = h.owner.read()
+  const close = vi.fn(async () => true), save = vi.fn(async () => saved), prepare = vi.fn(async () => false)
+  const ports = { read: async () => saved, hasTaskReferences: () => false,
+    chooseDirty: async () => 'discard' as const, save, closeIfIdle: close, prepareRenderer: prepare }
+  expect(await closeDocumentFlow(ports)).toBe(false)
+  expect(save).not.toHaveBeenCalled()
+  expect(close).not.toHaveBeenCalled()
+  prepare.mockResolvedValue(true)
+  expect(await closeDocumentFlow({ ...ports, discardOnly: true })).toBe(true)
+  expect(prepare.mock.calls.at(-1)).toEqual(['discard', true])
+  expect(close).toHaveBeenCalledExactlyOnceWith(saved, true)
+})
 
-  it('saves the captured revision, keeps later input dirty, and cold opens the saved content', async () => {
-    const f = await fixture()
-    await f.bridge.edit([{ type: 'data.set', instanceId: f.instanceId, path: ['text'], value: '保存前正文' }])
-    const [captured] = await f.bridge.drain([f.snapshot.documentId])
-    const filename = path.join(f.root, 'lesson.h5lesson')
-    let laterInput: Promise<unknown> | undefined, savedRevision: number | undefined
-    await f.host.saveToPath(f.snapshot.documentId, filename, false, progress => {
-      if (progress.status === 'saving') laterInput = f.bridge.edit([{ type: 'data.set', instanceId: f.instanceId, path: ['text'], value: '保存时的新输入' }])
+it('an explicit discard can release an unfinished draft, but a strict save cannot', async () => {
+  const h = await mountGlxWorkspace()
+  await h.host.tools.stop(h.runId)
+  const input = await h.open()
+  fireEvent.compositionStart(input)
+  change(input, '候选字')
+  const choose = vi.fn(async () => 'save' as 'save' | 'discard')
+  const close = vi.fn((snapshot: Pick<typeof h.initial, 'epoch' | 'revision'>, discard: boolean) =>
+    h.host.closeIdleDocument(h.documentId, snapshot, discard, () => false))
+  const editor = h.ref.current!
+  const save = vi.fn(async () => null)
+  const ports = { read: async () => h.owner.read(), hasTaskReferences: () => false,
+    chooseDirty: choose, save, closeIfIdle: close, discardOnly: true,
+    rendererDirty: () => editor.session.getSnapshot().dirty,
+    prepareRenderer: async (mode: 'save' | 'preserve' | 'discard') => {
+      if (mode === 'discard') { editor.session.suspendForClose(); return true }
+      return editor.preserveDraft(mode)
+    } }
+  expect(await closeDocumentFlow(ports)).toBe(false)
+  expect(save).not.toHaveBeenCalled()
+  expect(close).not.toHaveBeenCalled()
+  expect(h.owner.read().undoDepth).toBe(0)
+  choose.mockResolvedValue('discard')
+  await act(async () => { expect(await closeDocumentFlow(ports)).toBe(true) })
+  expect(close).toHaveBeenCalledOnce()
+  expect(h.host.registry.list()).toEqual([])
+})
+
+it('saves the captured GLX revision, keeps later input dirty and cold opens the saved original', async () => {
+  const h = await mountGlxWorkspace()
+  await act(async () => { await h.humanWrite(entry, '保存前正文') })
+  const captured = h.owner.read()
+  let laterInput: Promise<unknown> | undefined, savedRevision: number | undefined
+  await act(async () => {
+    await h.host.saveToPath(h.documentId, undefined, false, progress => {
+      if (progress.status === 'saving') laterInput = Promise.resolve(h.humanWrite(entry, '保存时的新输入'))
       if (progress.status === 'saved') savedRevision = progress.savedRevision
     })
     await laterInput
-    expect(savedRevision).toBe(captured.revision)
-    const [current] = await f.bridge.drain([f.snapshot.documentId])
-    expect(current.revision).toBe(captured.revision + 1)
-    expect(current.dirty).toBe(true)
-    const reopened = await new DocumentHostService(path.join(f.root, 'reopened')).open(filename)
-    expect(reopened.model).toMatchObject({ project: { instances: { [f.instanceId]: { data: { text: '保存前正文' } } } } })
-    expect(reopened.dirty).toBe(false)
-    expect(f.bridge.read().pending).toBe(0)
   })
+  expect(savedRevision).toBe(captured.revision)
+  expect(h.owner.read()).toMatchObject({ revision: captured.revision + 1, dirty: true })
+  expect(h.snapshot().files[entry]).toBe('保存时的新输入')
+  expect(modelToProjectData(await readGlxModel(h.filename)).files[entry]).toBe('保存前正文')
+})
 
-  it('retains the original projection epoch when a formal close arrives before IME ACK', async () => {
-    const f = await fixture()
-    f.bridge.beginComposition(f.instanceId, ['text'])
-    await f.bridge.updateComposition('未确认的原目标输入')
-    await f.host.operate({ type: 'close', documentId: f.snapshot.documentId, discardDirty: true })
-    await Promise.resolve()
-    expect(f.bridge.read().documents).toHaveLength(1)
-    expect(f.bridge.read().documents[0]).toMatchObject({ documentId: f.snapshot.documentId, epoch: f.snapshot.epoch, dirty: true })
-    expect(f.bridge.read().project).toMatchObject({ instances: { [f.instanceId]: { data: { text: '未确认的原目标输入' } } } })
-    expect(f.bridge.read().error).toContain('未确认输入仍保留')
-  })
+it('keeps the original epoch and an unacknowledged draft if Main closes before IME completion', async () => {
+  const h = await mountGlxWorkspace()
+  await h.host.tools.stop(h.runId)
+  const input = await h.open()
+  fireEvent.compositionStart(input)
+  change(input, '未确认的输入')
+  await act(async () => { await h.host.operate({ type: 'close', documentId: h.documentId, discardDirty: true }) })
+  const editor = h.ref.current!
+  expect(editor.session.getSnapshot().dirty).toBe(true)
+  expect(editor.session.committedDocument).toMatchObject({ documentId: h.documentId, epoch: h.epoch })
+  expect(input).toHaveValue('未确认的输入')
+  fireEvent.compositionEnd(input)
+  await act(async () => { expect(await editor.flush()).toBe(false) })
+  expect(input).toHaveValue('未确认的输入')
+  expect(h.saveWithDialog).not.toHaveBeenCalled()
+})
 
-  it('the projection release owner retains a closed precommit even after its gate is released', async () => {
-    const f = await fixture(), projection = await DocumentProjection.attach(f.api, f.snapshot.documentId, new CourseV10Driver())
-    const release = projection.reservePrecommit()
-    try {
-      expect(projection.canRelease()).toBe(false)
-      await f.host.operate({ type: 'close', documentId: f.snapshot.documentId, discardDirty: true })
-      expect(projection.read()).toMatchObject({ pending: [], draft: null, error: { kind: 'closed' } })
-      release()
-      expect(projection.canRelease()).toBe(false)
-    } finally { release(); projection.dispose() }
-  })
-
-  it('a refused host replacement leaves recovery writes with the original document input owner', async () => {
-    const f = await fixture(), state = useEditorStore.getState()
-    await state.connectCourseDocuments(f.api)
-    state.courseBridge.beginComposition(f.instanceId, ['text'])
-    await state.courseBridge.updateComposition('未确认输入')
-    const wrongWriter = vi.fn(async () => {})
-    const replacement = { ...f.api, writeAuthoringDrafts: wrongWriter, clearAuthoringDrafts: wrongWriter }
-    await expect(state.connectCourseDocuments(replacement)).rejects.toThrow('已保留原连接与输入')
-    await state.courseInputs.persist()
-    expect(wrongWriter).not.toHaveBeenCalled()
-    expect(state.courseBridge.read().documents[0]!.epoch).toBe(f.snapshot.epoch)
-    expect(state.courseBridge.read().project).toMatchObject({ instances: { [f.instanceId]: { data: { text: '未确认输入' } } } })
-  })
+it('the projection release owner retains a closed precommit even after releasing its gate', async () => {
+  const h = await mountGlxWorkspace()
+  await h.host.tools.stop(h.runId)
+  const projection = await DocumentProjection.attach(h.api, h.documentId)
+  const release = projection.reservePrecommit()
+  try {
+    expect(projection.canRelease()).toBe(false)
+    await h.host.operate({ type: 'close', documentId: h.documentId, discardDirty: true })
+    expect(projection.read()).toMatchObject({ pending: [], draft: null, error: { kind: 'closed' } })
+    release()
+    expect(projection.canRelease()).toBe(false)
+  } finally { release(); projection.dispose() }
 })

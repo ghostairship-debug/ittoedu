@@ -1,5 +1,4 @@
 import {flowObjectDropPreviewPlugin,showFlowObjectDropPreview,type FlowObjectDropPreview} from './documentFlowObjectPreview'
-import type {FlowObjectDrop} from '../../core/course/courseFlowObjectDrop'
 import { bindMarkdownIdentities, type MarkdownProjection } from '../../shared/document/markdownIdentity'
 import { editMarkdownSource, sameMarkdownContent } from '../../shared/document/markdownSourceEdit'
 import { editorPositionToPoint } from './documentAdapter'
@@ -49,12 +48,11 @@ import { toggleMark } from 'prosemirror-commands'
 import { describeDocumentMath, parseDocumentMath } from '../../shared/document/math'
 import { documentBlockChildren, type DocumentBlock } from '../../shared/document/content'
 import { insertDocumentBlocks, documentInsertionBlockId, DocumentInsertionTargetError } from '../../shared/document/blockInsertion'
-import { prepareProfessionalElement } from '../../core/course/professionalElementDefaults'
-import { chartDataSchema } from '../../components/chart'
+import { createChartData } from '../../shared/nativeChartData'
 import type { DocumentClipboardResourcePort } from './documentClipboard'
 import './sharedDocumentEditor.css'
 import 'katex/dist/katex.min.css'
-import { documentPreviewTarget, layoutPreviewClipboard, layoutPreviewKey, layoutPreviewPlugin, layoutPreviewRange, layoutPreviewRanges, sourcePreviewRanges, sourcePreviewEffect, sourcePreviewExtensions, sourcePreviewField, type DocumentEditPreview } from './editPreviewWidgets'
+import { layoutPreviewClipboard, layoutPreviewKey, layoutPreviewPlugin, layoutPreviewRange, layoutPreviewRanges, sourcePreviewRanges, sourcePreviewEffect, sourcePreviewExtensions, sourcePreviewField, type DocumentEditPreview } from './editPreviewWidgets'
 
 const FORMAT_FLAGS = ['bold', 'italic', 'underline', 'strike', 'emphasis'] as const
 
@@ -162,6 +160,9 @@ export function readDocumentFormatting(state: EditorState, defaults?: DocumentIn
     flags: Object.fromEntries(FORMAT_FLAGS.map(key => [key, values(style => Boolean(style[key]))])) as Record<typeof FORMAT_FLAGS[number], boolean | 'mixed'> }
 }
 
+type FlowObjectDrop = Omit<FlowObjectDropPreview, 'widthPercent' | 'height'> & { widthPercent?: number }
+const isDocumentRange = (target: ExecutionSelectionTarget) => target.kind === 'markdown-range' || target.kind === 'text-selection'
+
 export interface SharedDocumentEditorProps {
   active?: boolean
   toolbarHost?: HTMLElement | null
@@ -240,6 +241,8 @@ export interface SharedDocumentEditorProps {
   pinnedTargets?: readonly ExecutionSelectionTarget[]
   /** The host document identity for floating result cards; not an author field. */
   cardDocumentId?: string
+  cardRevision?: number
+  cardEpoch?: string
   contextualCommandIssue?(target: DocumentContextSelection): string | null
   contextualCardSuppressed?: boolean
   editPreviews?: readonly DocumentEditPreview[]
@@ -251,7 +254,7 @@ export interface SharedDocumentEditorProps {
 
 function editorMarkdownOptions(owner: Pick<SharedDocumentEditorProps, 'target' | 'resolveImage' | 'lightTextFormatting'>): MarkdownOptions {
   return { createId: () => crypto.randomUUID(), target: owner.target, resolveImage: owner.resolveImage, recoverUnsupportedBlocks: owner.target === 'file',
-    preferStandardFormatting: owner.lightTextFormatting }
+    preferStandardFormatting: owner.target === 'file' || owner.lightTextFormatting }
 }
 export interface DocumentObjectPointer { blockId: string; phase: 'start' | 'update' | 'end' | 'cancel'; pointerId: number; point: { x: number; y: number }; button?: number; modifiers?: { shift?: boolean; ctrl?: boolean; meta?: boolean; alt?: boolean } }
 
@@ -407,8 +410,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     return text
   }
   function sourceMapForTargets(targets: readonly ExecutionSelectionTarget[]) {
-    if (deferredLayoutSource && mode === 'layout' && targets.some(target => target.kind === 'markdown-range'
-      || target.kind === 'text-selection' && target.fragments.some(fragment => fragment.target.kind === 'markdown-range'))) materializeSource(true)
+    if (deferredLayoutSource && mode === 'layout' && targets.some(isDocumentRange)) materializeSource(true)
     return mapRef.current
   }
   /** Screen box of the current target: its pinned range when a draft holds it, otherwise the live selection. */
@@ -876,7 +878,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   function clearDocumentSelection(targets?: readonly ExecutionSelectionTarget[]) {
     const raw = source.current
     if (raw && targets) {
-      const removed = targets.flatMap(target => target.kind === 'course-surface' ? [] : sourcePreviewRanges({ editId: 'remove-selection', target, value: '', cancel() {} }, mapRef.current, draft.current, toEditorDocument(projection.current.document.content)))
+      const removed = targets.flatMap(target => !isDocumentRange(target) ? [] : sourcePreviewRanges({ editId: 'remove-selection', target, value: '', cancel() {} }, mapRef.current, draft.current, toEditorDocument(projection.current.document.content)))
       const retained = raw.state.selection.ranges.filter(selected => !removed.some(value => selected.from < value.to && selected.to > value.from))
       if (retained.length === raw.state.selection.ranges.length) return
       raw.dispatch({ selection: retained.length ? SourceSelection.create(retained) : SourceSelection.cursor(raw.state.selection.main.head) })
@@ -890,15 +892,16 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
   useEffect(() => {
     if (!props.cardDocumentId || props.active === false) return
     const range = (target: ExecutionSelectionTarget) => {
-      if (target.kind === 'course-surface') return null
+      if (!isDocumentRange(target)) return null
       sourceMapForTargets([target])
-      const projected = documentPreviewTarget(target)
-      const preview = { editId: 'card-result', target: projected, value: '', cancel() {} }
+      const preview = { editId: 'card-result', target, value: '', cancel() {} }
       const pieces = mode === 'layout' && layout.current ? layoutPreviewRanges(layout.current.view.state.doc, preview, mapRef.current) : sourcePreviewRanges(preview, mapRef.current, draft.current, toEditorDocument(projection.current.document.content))
       return pieces.length ? { from: Math.min(...pieces.map(piece => piece.from)), to: Math.max(...pieces.map(piece => piece.to)), pieces } : null
     }
     const clear = workbenchSelection.registerSelectionClearer(props.cardDocumentId, clearDocumentSelection)
     const unregister = workbenchSelection.registerTargetView(props.cardDocumentId, {
+      matches: (epoch, revision) => latest.current.cardEpoch === epoch && latest.current.cardRevision === revision
+        && latest.current.sourceDraft === draft.current,
       root: () => mode === 'layout' ? layout.current?.view.dom ?? null : source.current?.dom ?? null,
       rect: target => {
         try {
@@ -926,7 +929,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     return () => { clear(); unregister() }
   }, [props.cardDocumentId, props.active, mode])
   useEffect(() => {
-    const pins = (props.pinnedTargets ?? []).filter(target => target.kind !== 'course-object' && target.kind !== 'course-surface').map(target => ({ editId: 'pinned-selection', target, value: '', cancel() {} }))
+    const pins = (props.pinnedTargets ?? []).filter(isDocumentRange).map(target => ({ editId: 'pinned-selection', target, value: '', cancel() {} }))
     sourceMapForTargets(pins.map(pin => pin.target))
     if (layout.current) {
       const view = layout.current.view
@@ -1298,7 +1301,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     const editor = layout.current
     if (!editor || !mathDraft || latex === undefined) return
     try {
-      const parsedMath = parseDocumentMath(latex)
+      const parsedMath = parseDocumentMath(latex, undefined, mathDraft.display)
       const tracked=mathTarget.current?.resolve()
       let from=tracked?.from ?? mathDraft.from,to=tracked?.to ?? mathDraft.to
       if(mathDraft.existing) {
@@ -1328,8 +1331,9 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
     const content = fromEditorDocument(editor.view.state.doc)
     const selection = afterBlockId ? { revision: latest.current.revision, kind: 'object' as const, blockId: afterBlockId } : editor.readSelection()
     try {
-      const professional = kind === 'chart' ? prepareProfessionalElement('chart') : null
-      const block: DocumentBlock = professional ? { id: crypto.randomUUID(), type: 'chart', chart: chartDataSchema.parse(professional.data), height: professional.height } : createDocumentBlock(kind as DocumentBlockKind)
+      const block: DocumentBlock = kind === 'chart'
+        ? { id: crypto.randomUUID(), type: 'chart', chart: createChartData(), height: 320 }
+        : createDocumentBlock(kind)
       applyDocumentContent(insertDocumentBlocks(content, selection, [block]))
       setInsertionFallback(null)
     } catch (error) {
@@ -1444,7 +1448,7 @@ export const SharedDocumentEditor = forwardRef<SharedDocumentEditorHandle, Share
       setLinkDraft(null); editor.view.focus()
     }}><label>链接地址<input aria-label="链接地址" value={linkDraft} onChange={event => setLinkDraft(event.target.value)} /></label><button type="submit">应用链接</button><button type="button" onClick={() => setLinkDraft(null)}>取消</button></form>}
     {mathDraft && <div className="shared-document-form shared-document-form--formula" aria-label="公式编辑">
-      <LatexFormulaAuthoringEditor id={mathDraft.formulaId} latex={mathDraft.latex} accessibleText={mathDraft.accessibleText} autoFocus onCommit={applyMath} onCancel={() => setMathDraft(null)} />
+      <LatexFormulaAuthoringEditor id={mathDraft.formulaId} latex={mathDraft.latex} displayMode={mathDraft.display} accessibleText={mathDraft.accessibleText} autoFocus onCommit={applyMath} onCancel={() => setMathDraft(null)} />
       <label>朗读说明<input value={mathDraft.accessibleText} onChange={event => setMathDraft({ ...mathDraft, accessibleText: event.target.value })} /></label>
       {documentScope && <label><input type="checkbox" checked={mathDraft.display} onChange={event => setMathDraft({ ...mathDraft, display: event.target.checked })} />独立公式</label>}
     </div>}

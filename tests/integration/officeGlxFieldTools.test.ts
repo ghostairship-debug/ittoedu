@@ -3,15 +3,13 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
-import { WEB_DEFINITION } from '../../src/components/web/data'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { createCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
+import { createGlxModel, createGlxBytes } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData, projectDataToGlxModel } from '../../src/core/v2/glxDocumentModel'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { OfficeFileService } from '../../src/main/workbench/office/OfficeFileService'
 import { inspectOfficeFields } from '../../src/main/workbench/office/workspaceFields'
-import type { EmbeddedWorkbookOrigin } from '../../src/shared/contracts/component-platform/project'
-import { resourceContentSha256 } from '../../src/shared/resourceContent'
+import type { EmbeddedWorkbookOrigin } from '../../src/shared/workbench/workbookStructureSchema'
 import type { OfficeFieldInspection, OfficeTableTarget } from '../../src/shared/workbench/officeFields'
 import type { OfficeTableChoice } from '../../src/shared/workbench/officeTableTargets'
 import type { OfficeRangeSource, WorkspaceOfficeLinksResponse } from '../../src/shared/workbench/workspaceOfficeLinks'
@@ -40,21 +38,16 @@ async function fixture(format: 'pptx' | 'docx', rows = [['', ''], ['', '']]) {
   await fs.writeFile(filename, bytes)
   const projectId = 'spring'
   async function save(counts: number[], projectKey = projectId) {
-    const project = createBlankCourseProjectV10('春游')
-    project.id = projectKey
-    project.definitions[WEB_DEFINITION.id] = WEB_DEFINITION
-    const assets: Record<string, Uint8Array> = {}
+    const model = createGlxModel({ title: '春游' }), project = modelToProjectData(model)
+    project.manifest.projectId = projectKey
     const books = await Promise.all(counts.map(count => applyOfficeContent(undefined, { operation: 'create', format: 'xlsx',
       sheets: [{ name: sheet, rows: [['班级', '人数'], ['乙班', count]] }] })))
     books.forEach((book, index) => {
-      const id = 'book' + index, view = 'table' + index
-      assets[id] = book.bytes
-      project.assets[id] = { id, path: 'workbooks/' + id + '.xlsx', filename: name, workbookVersion: resourceContentSha256(book.bytes) }
-      project.instances[view] = { id: view, definitionId: WEB_DEFINITION.id, data: { html: '<table></table>' },
-        authoring: { workbook: { assetId: id, sheet, range: 'A1:B2' } } }
-      project.instances[project.rootIds[0]].childIds!.push(view)
+      const id = 'book' + index, path = id + '/' + name
+      project.files[path] = book.bytes
+      project.canvas.blocks.push({ id, pageId: 'start', path, shared: true, frame: { x: 0, y: 0, w: 300, h: 200, z: index } })
     })
-    await fs.writeFile(path.join(root, glx), createCourseProjectV10Archive({ project, resources: { assets, components: {} } }))
+    await fs.writeFile(path.join(root, glx), await createGlxBytes(projectDataToGlxModel(project, model)))
   }
   let number = 0
   async function inspect(links: object | true) {
@@ -71,21 +64,21 @@ it('keeps observations separate for same-name GLX originals and rejects a change
   const { projectId, save, inspect, change, saved } = await fixture('docx')
   await save([18, 23])
   await expect(inspect({ path: glx, workbook: name })).rejects.toThrow(/book0.*book1/)
-  const first = await inspect({ path: glx, workbook: 'book0' })
-  expect(first.embedded).toEqual({ projectId, assetId: 'book0', name })
+  const first = await inspect({ path: glx, workbook: 'book0/' + name })
+  expect(first.embedded).toEqual({ projectId, assetId: 'book0/' + name, name })
   expect(first.workbook?.cells.at(-1)).toEqual({ cell: 'B2', value: '18' })
   const bind = { action: 'bind', paragraphId: first.paragraphs[0].id, start: 0, text: '待填' }
   const source = { path: glx, sheet, cell: 'B2', mode: 'manual' }
-  await expect(change({ ...bind, source: { ...source, workbook: 'book1' } })).rejects.toThrow('先用 office.inspect')
-  const second = await inspect({ path: glx, workbook: 'book1' })
-  expect(second.embedded.assetId).toBe('book1')
+  await expect(change({ ...bind, source: { ...source, workbook: 'book1/' + name } })).rejects.toThrow('先用 office.inspect')
+  const second = await inspect({ path: glx, workbook: 'book1/' + name })
+  expect(second.embedded.assetId).toBe('book1/' + name)
   await change({ ...bind, source: { ...source, embedded: first.embedded } })
   const [{ id }] = (await saved()).fields
   expect((await saved()).fields).toMatchObject([{ value: '18', source: { embedded: first.embedded } }])
-  const switchBook = { action: 'relink', id, source: { ...source, workbook: 'book1' } }
+  const switchBook = { action: 'relink', id, source: { ...source, workbook: 'book1/' + name } }
   await save([18, 27])
   await expect(change(switchBook)).rejects.toThrow('来源已变化')
-  await inspect({ path: glx, workbook: 'book1' })
+  await inspect({ path: glx, workbook: 'book1/' + name })
   await change(switchBook)
   expect((await saved()).fields).toMatchObject([{ id, value: '27', source: { embedded: second.embedded } }])
   await save([18, 27], 'different')

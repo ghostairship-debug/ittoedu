@@ -1,9 +1,7 @@
 import { nanoid } from 'nanoid'
-import { flowBlockSchema } from '../../shared/courseProjectSchema'
-import type { FlowTableBlock } from '../../shared/courseProjectTypes'
 import { moveTableItem } from './tableStructure'
 import { tableMergeIssues, tableMergeRegionSchema, type TableMergeRegion } from '../../shared/tableMerge'
-import { normalizeDocumentText, type FlowInline } from '../../shared/document/content'
+import { documentBlockSchema, normalizeDocumentText, type DocumentTable, type FlowInline } from '../../shared/document/content'
 
 export type FlowTableStructureOperation =
   | { kind: 'merge'; region: TableMergeRegion }
@@ -15,7 +13,7 @@ export type FlowTableStructureOperation =
   | { kind: 'delete-column'; id: string }
   | { kind: 'move-column'; id: string; direction: -1 | 1 }
 
-export function changeFlowTableStructure(source: FlowTableBlock, operation: FlowTableStructureOperation, idFactory: () => string = nanoid): FlowTableBlock {
+export function changeFlowTableStructure(source: DocumentTable, operation: FlowTableStructureOperation, idFactory: () => string = nanoid): DocumentTable {
   const table = structuredClone(source)
   switch (operation.kind) {
     case 'merge': {
@@ -73,5 +71,5 @@ export function changeFlowTableStructure(source: FlowTableBlock, operation: Flow
       break
     case 'move-column': table.columns = moveTableItem(table.columns, operation.id, operation.direction); break
   }
-  return flowBlockSchema.parse(table) as FlowTableBlock
+  return documentBlockSchema.parse(table) as DocumentTable
 }

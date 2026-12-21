@@ -1,20 +1,15 @@
 // @vitest-environment node
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
 import { expect, it } from 'vitest'
 import sharp from 'sharp'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { glxObservationFixture } from '../helpers/glxObservationFixture'
 import { executeViewObserveTool } from '../../src/core/tools/ViewObserveTools'
 import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
 import { ViewObservationService } from '../../src/main/workbench/observation/ViewObservationService'
 import type { ObservationResult } from '../../src/shared/workbench/toolPorts'
-import type { ViewObservationSnapshot } from '../../src/shared/workbench/viewObservation'
 
 it('crops actual PNG pixels in viewport CSS coordinates, preserves the original and leaves action coordinates unchanged', async () => {
-  const project = createBlankCourseProjectV10('局部观察')
-  const locationId = componentSurfaces(project)[0]!.id
-  const identity = { documentId: 'document', epoch: 'epoch', revision: 0, locationId }
-  const snapshot: ViewObservationSnapshot = { ...identity, model: { kind: 'course-v10', project, resources: { assets: {}, components: {} } },
-    binding: { kind: 'untitled', suggestedName: 'clip.glx' }, dirty: true, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
+  const { snapshot, projectId } = glxObservationFixture('局部观察')
+  const identity = { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, locationId: 'start' }
   const source = await sharp({ create: { width: 200, height: 100, channels: 3, background: '#234567' } }).png().toBuffer()
   const images = new ObservationImageStore()
   const image = await images.put('run', source, 200, 100)
@@ -28,7 +23,7 @@ it('crops actual PNG pixels in viewport CSS coordinates, preserves the original 
   const clip = { x: 20, y: 5, width: 30, height: 20 }
   try {
     const result = await executeViewObserveTool(service, { runId: 'run', operationId: 'observe',
-      resolveTarget: async () => ({ ...identity, projectId: project.id }) }, { target: 'page', clip })
+      resolveTarget: async () => ({ ...identity, projectId }) }, { target: 'page', clip })
     expect(result.kind).toBe('read')
     if (result.kind !== 'read') throw new Error('Expected clipped observation')
     const observation = result.data as ObservationResult
@@ -46,7 +41,7 @@ it('crops actual PNG pixels in viewport CSS coordinates, preserves the original 
     const original = await service.readResource({ runId: 'run', resourceId: observation.originalImage!.resourceId })
     expect(await sharp(original.bytes).metadata()).toMatchObject({ width: 200, height: 100 })
     expect(full.elements![0]!.rect).toBe(originalRect)
-    await expect(service.observe({ runId: 'run', requestId: 'offscreen', ...identity, projectId: project.id,
+    await expect(service.observe({ runId: 'run', requestId: 'offscreen', ...identity, projectId,
       clip: { x: 200, y: 200, width: 10, height: 10 } })).rejects.toThrow('当前viewport')
   } finally { await service.stopRun('run') }
 })

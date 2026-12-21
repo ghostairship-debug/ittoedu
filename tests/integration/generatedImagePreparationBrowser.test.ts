@@ -1,7 +1,8 @@
 // @vitest-environment node
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { chromium, type Browser, type Page } from '@playwright/test'
+import type { Browser, Page } from '@playwright/test'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { createServer, type ViteDevServer } from 'vite'
 import sharp from 'sharp'
 
@@ -17,7 +18,7 @@ beforeAll(async () => {
   await server.listen()
   const address = server.httpServer!.address()
   if (!address || typeof address === 'string') throw new Error('Missing fixture port')
-  browser = await chromium.launch({ headless: true })
+  browser = await launchTestChromium()
   page = await browser.newPage()
   await page.goto(`http://127.0.0.1:${address.port}/__image-preparation-test`)
   await page.waitForFunction(() => typeof Reflect.get(window, 'prepareGeneratedImage') === 'function' || Reflect.get(window, 'preparationLoadError'))

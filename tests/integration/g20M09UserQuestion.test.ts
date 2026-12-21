@@ -80,7 +80,7 @@ describe('M09-T04 built-in option-card questions', () => {
       if (requests.length === 1) { yield complete(request, [{ id: 'ask-1', name: USER_QUESTION_TOOL, argumentsText: JSON.stringify(question) }], '先确认写法。'); return }
       if (requests.length === 2) {
         const reply = toolReply(request) as { kind: string; data: { selected: { label: string }[] } }
-        yield complete(request, [{ id: 'write-1', name: 'text.replace', argumentsText: JSON.stringify({ target: writableTarget(request), content: reply.data.selected[0]!.label }) }]); return
+        yield complete(request, [{ id: 'write-1', name: 'file.patch', argumentsText: JSON.stringify({ target: writableTarget(request), oldText: 'OLD', newText: reply.data.selected[0]!.label }) }]); return
       }
       yield complete(request, [], '已按你的选择改写。')
     } }
@@ -107,7 +107,7 @@ describe('M09-T04 built-in option-card questions', () => {
     const final = await h.engine.wait(started.runId)
     expect(final.status).toBe('completed')
     expect(toolReply(requests[1]!)).toEqual({ kind: 'read', data: { status: 'answered', selected: [{ index: 1, label: '详细版' }] } })
-    expect(final.tools.map(tool => tool.call.name)).toEqual([USER_QUESTION_TOOL, 'text.replace'])
+    expect(final.tools.map(tool => tool.call.name)).toEqual([USER_QUESTION_TOOL, 'file.patch'])
     expect(h.session.read().model).toMatchObject({ source: '前文 详细版 后文' })
     // Repeating the accepted answer is a confirmation; a different late answer is refused.
     await expect(h.engine.answer({ runId: started.runId, callId, answer: { choices: [1] } })).resolves.toMatchObject({ runId: started.runId })
@@ -146,7 +146,7 @@ describe('M09-T04 built-in option-card questions', () => {
     const provider: ModelProvider = { async *stream(request) {
       requests.push(structuredClone(request))
       if (requests.length === 1) {
-        yield complete(request, [{ id: 'ask-bad', name: USER_QUESTION_TOOL, argumentsText: JSON.stringify({ question: '选哪个？', options: [{ label: '唯一' }] }) }]); return
+        yield complete(request, [{ id: 'ask-bad', name: USER_QUESTION_TOOL, argumentsText: JSON.stringify({ question: '  ', options: [{ label: '' }] }) }]); return
       }
       yield complete(request, [], '我会按原要求继续。')
     } }

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { chromium } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { expect, it } from 'vitest'
 import { modelToolResult } from '../../src/core/tools/modelToolResult'
 import { executeViewCheck } from '../../src/core/tools/ViewActionTools'
@@ -19,7 +19,7 @@ const builtin = (data: object, detail = 'state') => projectCurrentToolResult({
 }, [], sourceId)
 
 it('reports a real wrong center hit in a state-only observation even after many clipped buttons', async () => {
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
     await page.setContent(`<style>button{width:120px;height:40px}

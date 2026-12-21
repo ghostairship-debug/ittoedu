@@ -65,6 +65,14 @@ interface HtmlCoursePlayer {
 
 /** Returns false only when this is an ordinary HTML preview, whose pagination stays in charge. */
 export async function htmlCourseNavigateOperation(index: number): Promise<boolean> {
+  const reader = (window as Window & { reader?: { go(id: string): void } }).reader
+  const pages = document.querySelectorAll<HTMLElement>('body > section[data-page]')
+  if (typeof reader?.go === 'function' && pages.length) {
+    const page = pages[Math.max(0, Math.min(pages.length - 1, index))]!
+    reader.go(page.dataset.page!)
+    return true
+  }
+  // Older exported HTML can still be opened as an ordinary web document.
   const courseWindow = window as Window & { coursePlayerReady?: Promise<HtmlCoursePlayer>; coursePlayer?: HtmlCoursePlayer }
   const player = courseWindow.coursePlayerReady ? await courseWindow.coursePlayerReady : courseWindow.coursePlayer
   if (typeof player?.navigation?.read !== 'function' || typeof player.go !== 'function') return false
@@ -88,7 +96,7 @@ export function sameHtmlPreviewDocumentUrl(actual: string, expected: string): bo
 }
 
 /** Kept self-contained so its compiled source can be evaluated by WebFrameMain. */
-export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState | HtmlPageActionResult {
+export function htmlActionPageOperation(input: HtmlPageOperation, entering?: (animation: Animation) => void): HtmlPageState | HtmlPageActionResult {
   const parentOf = (element: Element): Element | null => element.assignedSlot ?? element.parentElement
     ?? (element.parentNode instanceof ShadowRoot ? element.parentNode.host : null)
   const hitAt = (x: number, y: number) => {
@@ -174,9 +182,19 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
     }
     return true
   }
-  const overflowRect = (element: Element, descendant: Element) => element === document.documentElement
-    || element === document.body && (bodyOverflowAtViewport || !bodyOverflowClips(descendant))
-      ? { left: 0, top: 0, right: innerWidth, bottom: innerHeight } : element.getBoundingClientRect()
+  const overflowRect = (element: Element, descendant: Element) => {
+    if (element === document.documentElement || element === document.body && (bodyOverflowAtViewport || !bodyOverflowClips(descendant)))
+      return { left: 0, top: 0, right: innerWidth, bottom: innerHeight }
+    const box = element.getBoundingClientRect()
+    // A control's own border is visible. Its ancestor's border and scrollbar
+    // are outside the area in which that ancestor paints its descendants.
+    if (element === descendant || !(element instanceof HTMLElement)) return box
+    const { offsetWidth, offsetHeight, clientWidth, clientHeight, clientLeft, clientTop } = element
+    if (offsetWidth === clientWidth && offsetHeight === clientHeight) return box
+    const sx = offsetWidth ? box.width / offsetWidth : 1, sy = offsetHeight ? box.height / offsetHeight : 1
+    const left = box.left + clientLeft * sx, top = box.top + clientTop * sy
+    return { left, top, right: left + clientWidth * sx, bottom: top + clientHeight * sy }
+  }
   const visibleRectOf = (element: Element) => {
     const rect = element.getBoundingClientRect()
     let left = Math.max(0, rect.left), top = Math.max(0, rect.top)
@@ -239,6 +257,12 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
     const hit = hitAt(point.x, point.y)
     let hitOwner = hit
     while (hitOwner && hitOwner !== element) hitOwner = parentOf(hitOwner)
+    if (!hitOwner && entering && hit === document.documentElement && getComputedStyle(element).pointerEvents === 'none') {
+      for (const animation of element.getAnimations()) {
+        if (animation.playState === 'running' && animation.playbackRate > 0
+          && Number.isFinite(animation.effect?.getComputedTiming().endTime)) entering(animation)
+      }
+    }
     if (!hitOwner) return { applied: false, reason: 'covered-element', point,
       rect: { x: left, y: top, width: right - left, height: bottom - top },
       ...(hit ? { blockedBy: `${hit.localName}${hit.id ? `#${hit.id}` : ''}`.slice(0, 120) } : {}) }
@@ -404,11 +428,13 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
     if (observationIssues.length < 8 && text && clippedTextOwners.has(element))
       observationIssues.push({ kind: 'clipped-text', target: (label || text).slice(0, 120) })
     const width = rect.right - rect.left, height = rect.bottom - rect.top
-    if (label && isControl(element) && box.width > 0 && box.height > 0) {
-      if (element.matches('button, a[href], input, select, textarea, summary, [role="button"], [role="link"]') || isNativeClickTarget(element))
+    if (isControl(element) && box.width > 0 && box.height > 0) {
+      if (label && (element.matches('button, a[href], input, select, textarea, summary, [role="button"], [role="link"]') || isNativeClickTarget(element)))
         controls.set(element, { label: label.slice(0, 120), x: rect.left + width / 2, y: rect.top + height / 2 })
       const visibleFraction = width * height / (box.width * box.height)
-      if (observationIssues.length < 8 && visibleFraction < 0.8) observationIssues.push({ kind: 'clipped-control', target: label.slice(0, 120),
+      // The control can still be visible after its whole caption is clipped.
+      // Identify that geometry by tag without reading hidden text.
+      if (observationIssues.length < 8 && visibleFraction < 0.8) observationIssues.push({ kind: 'clipped-control', target: label.slice(0, 120) || tag,
         visibleFraction: Math.round(100 * visibleFraction) / 100 })
     }
     matchedElements += 1
@@ -463,6 +489,15 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
     diagnostics: diagnostics.slice(0, 32), elements, observationIssues, matchedElements, viewport: { width: innerWidth, height: innerHeight } }
 }
 
-export function htmlActionScript(input: HtmlPageOperation): string {
+export function htmlActionScript(input: HtmlPageOperation, waitForEntry = false): string {
+  // Only the first hit test can wait. It sends no event. A real overlay,
+  // an indefinite animation or a still-disabled control remains blocked.
+  if (waitForEntry) return `(async () => {
+    const prepare = ${htmlActionPageOperation.toString()}, input = ${JSON.stringify(input)}, pending = [];
+    const result = prepare(input, animation => pending.push(animation.finished));
+    if (!pending.length) return result;
+    await Promise.allSettled(pending);
+    return { ...prepare(input), waitedForEntry: true };
+  })()`
   return `(${htmlActionPageOperation.toString()})(${JSON.stringify(input)})`
 }

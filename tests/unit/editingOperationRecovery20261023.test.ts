@@ -6,12 +6,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { DocumentProjection } from '../../src/renderer/documents/DocumentProjection'
-import { settleCourseComponentInput } from '../../src/renderer/documents/CourseV10DocumentBridge'
 import { DocumentFileSession } from '../../src/renderer/documentFiles/documentFileSession'
 import { createLessonDocumentFiles } from '../../src/main/lessonDocumentFiles'
 import { createMarkdownTestHost } from '../helpers/markdownDocumentHost'
-import { createV10StoreHost } from '../helpers/courseV10StoreHost'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import type { DocumentFileObservation, DocumentHostAPI } from '../../src/shared/workbench/desktop'
 import type { DocumentHostEvent, DocumentModel, DocumentOperation, DocumentPersistence } from '../../src/shared/workbench/document'
 
@@ -21,7 +18,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
   for (const directory of directories.splice(0)) {
     if (!path.resolve(directory).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('Unexpected fixture path')
-    await fs.rm(directory, { recursive: true, force: true })
+    await fs.rm(directory, { recursive: true, force: true, maxRetries: 5 })
   }
 })
 const source = (model: DocumentModel | null | undefined) => model?.kind === 'markdown' || model?.kind === 'text' ? model.source : undefined
@@ -174,23 +171,28 @@ describe('editing operation and source input recovery', () => {
     expect(reopened.getSnapshot().conflict).toBeNull()
   })
 
-  it('a non-input error does not claim to resolve another operation', async () => {
-    expect(await settleCourseComponentInput(new Error('local validation'))).toBe('ready')
+  it('retains a blocked operation when a different operation cannot be resolved', async () => {
+    const h = await fixture()
+    vi.mocked(h.api.dispatch).mockRejectedValueOnce(new Error('connection lost'))
+    await expect(h.projection.edit({ type: 'markdown.replace', source: 'pending' })).rejects.toThrow()
+    const before = h.projection.read().pending
+    await expect(h.projection.queryInputResolution('unrelated')).rejects.toThrow('不可定位')
+    expect(h.projection.read().pending).toEqual(before)
+    expect(h.api.dispatch).toHaveBeenCalledOnce()
   })
 
-  it('settles only a known course refusal even if its follow-up read failed, then recovers on a new edit', async () => {
-    const h = await createV10StoreHost(createBlankCourseProjectV10('Definite rejection'))
-    dispose.push(() => h.bridge.dispose())
-    const rootId = h.model().project.rootIds[0]!
-    vi.spyOn(h.api, 'dispatch').mockImplementationOnce(async operation => ({ status: 'failed', applied: false,
+  it('settles a known refusal even if its follow-up read failed, then recovers on a new edit', async () => {
+    const h = await fixture()
+    vi.mocked(h.api.dispatch).mockImplementationOnce(async operation => ({ status: 'failed', applied: false,
       documentId: operation.documentId, operationId: operation.operationId, code: 'known-refused', message: 'Known refusal' }))
-    vi.spyOn(h.api, 'read').mockRejectedValueOnce(new Error('temporary read failure'))
-    const failure = await h.bridge.edit([{ type: 'style.set', instanceId: rootId, path: ['gap'], value: 18 }]).catch(error => error)
-    expect(await settleCourseComponentInput(failure)).toBe('ready')
-    expect(h.bridge.read().pending).toBe(0)
-    await h.bridge.edit([{ type: 'style.set', instanceId: rootId, path: ['gap'], value: 24 }])
-    expect(h.model().project.instances[rootId]!.style?.gap).toBe(24)
-    expect(h.first.read().undoDepth).toBe(1)
+    vi.mocked(h.api.read).mockRejectedValueOnce(new Error('temporary read failure'))
+    const failure = await h.projection.edit({ type: 'markdown.replace', source: 'first' })
+    expect(failure.status).toBe('failed')
+    await h.projection.releaseRejectedOperation(failure.operationId)
+    expect(h.projection.read().pending).toHaveLength(0)
+    await h.projection.recoverConnectionIfIdle()
+    await h.projection.edit({ type: 'markdown.replace', source: 'corrected' })
+    expect(h.session.read()).toMatchObject({ undoDepth: 1, model: { source: 'corrected' } })
   })
 
   it('keeps an edit made during the actual Main save capture when disk then changes independently', async () => {

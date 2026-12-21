@@ -1,68 +1,19 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from 'vitest'
-import {
-  createRectangleNode,
-  createTextNode,
-} from '@/core/tools/nativeNodeFactories'
 import { BlobUrlRegistry } from '@/renderer/project/blobUrlRegistry'
 import {
+  buildAssetContentHashIndex,
   createImageAssetImport,
   createRuntimeAssetMap,
   fitImageSize,
 } from '@/renderer/project/assetManager'
-import { createBlankCourseProject } from '@/core/course/createCourseProject'
 
-function v9AssetProject() {
-  const project = createBlankCourseProject({
-    includeDefaultController: false,
-    controls: 'none',
-  })
-  const imageBytes = new Uint8Array([137, 80, 78, 71, 0, 255, 128])
-  project.assets.asset_image = {
-    id: 'asset_image',
-    filename: '课堂图片.png',
-    mimeType: 'image/png',
-    kind: 'image',
-    path: 'assets/asset_image.png',
-    byteLength: imageBytes.byteLength,
-    width: 800,
-    height: 450,
-  }
-  return {
-    project,
-    assetFiles: { asset_image: imageBytes },
-  }
+function classroomImage(id = 'asset_image') {
+  return createImageAssetImport(
+    { name: '课堂图片.png', mimeType: 'image/png', bytes: Uint8Array.of(137, 80, 78, 71, 0, 255, 128) },
+    { id, dimensions: { width: 800, height: 450 } },
+  )
 }
-
-describe('project factories', () => {
-  it('creates isolated node values without a V8 project document', () => {
-    const text = createTextNode({ id: 'text_1' })
-    const rectangle = createRectangleNode({ id: 'rectangle_1' })
-    expect(text.style).toEqual({
-      fontFamily: '"Microsoft YaHei", "PingFang SC", sans-serif',
-      fontSize: 42,
-      color: '#1f2937',
-      bold: false,
-      italic: false,
-      underline: false,
-      strike: false,
-      emphasis: false,
-      highlightColor: null,
-      align: 'left',
-      verticalAlign: 'top',
-      writingMode: 'horizontal',
-      lineSpacing: 6,
-      letterSpacing: 0,
-      padding: 0,
-      overflow: 'auto-height',
-      backgroundColor: '#ffffff',
-      backgroundOpacity: 0,
-      cornerRadius: 0,
-    })
-    expect(rectangle).toMatchObject({ type: 'shape', shapeType: 'rectangle' })
-    expect(text.playbackInitialVisibility).toBe('inherit')
-    expect(rectangle.playbackInitialVisibility).toBe('inherit')
-  })
-})
 
 describe('asset helpers and BlobUrlRegistry', () => {
   it('sanitises the source name, copies bytes, and derives a portable asset path', () => {
@@ -125,16 +76,40 @@ describe('asset helpers and BlobUrlRegistry', () => {
       createObjectURL: () => `blob:asset-${++sequence}`,
       revokeObjectURL: vi.fn(),
     })
-    const source = v9AssetProject()
+    const source = classroomImage()
     const runtimeAssets = createRuntimeAssetMap(
-      source.project,
-      source.assetFiles,
+      { assets: { asset_image: source.meta } },
+      { asset_image: source.bytes },
       registry,
     )
-    source.assetFiles.asset_image[0] = 0
+    source.bytes[0] = 0
 
     expect(runtimeAssets.asset_image?.url).toBe('blob:asset-1')
     expect(runtimeAssets.asset_image?.bytes[0]).toBe(137)
+    expect(runtimeAssets.asset_image?.meta).toEqual(source.meta)
+    expect(runtimeAssets.asset_image?.meta).not.toBe(source.meta)
+    registry.dispose()
+  })
+
+  it('rejects a missing or truncated file without substituting a different image or creating a URL', () => {
+    const { bytes, meta } = classroomImage()
+    const registry = new BlobUrlRegistry({ createObjectURL: vi.fn(), revokeObjectURL: vi.fn() })
+    const project = { assets: { asset_image: meta } }
+    const invalid: Record<string, Uint8Array>[] = [{ other: bytes }, { other: bytes, asset_image: bytes.slice(1) }]
+    for (const files of invalid) {
+      expect(() => createRuntimeAssetMap(project, files, registry))
+        .toThrowError(expect.objectContaining({ title: '素材加载失败' }))
+    }
+    expect(registry.size).toBe(0)
+  })
+
+  it('indexes identical image contents under the first available asset', async () => {
+    const first = classroomImage('first')
+    const second = classroomImage('second')
+    const index = await buildAssetContentHashIndex('image',
+      { missing: classroomImage('missing').meta, first: first.meta, second: second.meta },
+      { first: first.bytes, second: second.bytes })
+    expect([...index.values()]).toEqual([first])
   })
 
   it('gives a Chinese error for unsupported image types', () => {

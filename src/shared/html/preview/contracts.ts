@@ -54,7 +54,20 @@ export type ComponentAuthorRecord = z.infer<typeof componentAuthorRecordSchema>
 export type ComponentAuthorScope = NonNullable<ComponentAuthorRecord['scope']>
 export type ComponentAuthorBinding = ComponentAuthorRecord['binding']
 export type ComponentAuthorGeometry = NonNullable<ComponentAuthorRecord['overrides']['geometry']>
+export type HtmlFrame = z.infer<typeof componentFrameSchema>
 export type ComponentAuthorGeometryObservation = z.infer<typeof componentAuthorGeometryObservationSchema>
+
+/** Only the author address travels to HTML source resolvers. */
+export interface HtmlAuthorField {
+  kind: ComponentAuthorRecord['kind']
+  binding?: ComponentAuthorBinding
+  scope?: ComponentAuthorScope
+}
+export interface HtmlAuthorHit extends HtmlAuthorField {
+  authorKey?: string
+  bindingStatus?: HtmlPreviewTargetReport['bindingStatus']
+  geometry?: ComponentAuthorGeometryObservation
+}
 
 export interface ComponentAuthorSpotInput {
   layerPath?: ComponentAuthorBinding['path']
@@ -143,7 +156,7 @@ export type HtmlPointProbeRequest = {
 const generatedPoint = z.object({
   url: id, line: z.number().int().positive(), column: z.number().int().positive(),
 }).strict()
-const jsxCallSite = generatedPoint.extend({
+export const jsxCallSite = generatedPoint.extend({
   child: z.number().int().nonnegative(), count: z.number().int().positive(),
   reactKey: z.string().optional(),
   owner: generatedPoint.optional(),
@@ -206,7 +219,8 @@ export const htmlPreviewTargetReportSchema = z.object({
 export type HtmlPreviewTargetReport = z.infer<typeof htmlPreviewTargetReportSchema>
 export type HtmlEntryStylePatch = { expected: string; css: string }
 export type HtmlPreviewStylePatch = HtmlEntryStylePatch
-  | { domPath: HtmlPreviewTargetReport['domPath']; attributes: Record<string, string>; style: string | null }
+  | { domPath: HtmlPreviewTargetReport['domPath']; framePaths?: HtmlPreviewTargetReport['domPath'][]
+    attributes: Record<string, string>; style: string | null }
 
 export type PlacedImageState = {
   path: Array<{ name: string; index: number }>

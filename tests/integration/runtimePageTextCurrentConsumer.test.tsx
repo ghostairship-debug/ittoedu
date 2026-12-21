@@ -1,106 +1,121 @@
-// @vitest-environment jsdom
-import { testContainerInstance } from '../helpers/glxWorkFixture'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { promises as fs } from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { WEB_DEFINITION } from '../../src/components/web/data'
-import { useEditorStore } from '../../src/renderer/store/editorStore'
-import { registerRuntimeLightEditDocument } from '../../src/renderer/composition/runtime/runtimeLightEditCommands'
-import { RuntimePageTextList } from '../../src/renderer/workbench/RuntimePageText'
-import type { ComponentAuthorSpot } from '../../src/shared/contracts/component-platform'
-import type { ComponentPlatformRuntime } from '../../src/player/components/ComponentPlatformRuntime'
-import type { DocumentHostAPI } from '../../src/shared/workbench/desktop'
+// @vitest-environment node
+import { build } from 'esbuild'
+import { expect, it, onTestFinished } from 'vitest'
+import { compileDelivery } from '../../src/core/delivery'
+import { renderGlxSource } from '../../src/main/workbench/glx/GlxPreview'
+import { createGlxProjectSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import { launchTestChromium } from '../helpers/launchTestChromium'
+import { teacherEdit, withProject } from './productFollowup/glxFixture'
 
-const dispose: (() => Promise<unknown> | void)[] = []
-afterEach(async () => { cleanup(); for (const stop of dispose.splice(0).reverse()) await stop(); vi.restoreAllMocks() })
+const html = '<!doctype html><style>body,p{margin:0}p{width:200px;line-height:80px;text-align:center}</style>' +
+  '<p id="first">同一文字</p><p id="second">同一文字</p><button id="show">下一步</button>' +
+  '<script>document.getElementById("show").onclick=()=>document.getElementById("second").textContent="后来出现"</script>'
+const updated = html.replaceAll('同一文字', '全部同文修改')
+const files = { 'index.html': html }
 
-async function fixture() {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'runtime-text-consumer-'))
-  // Only this fixture's allocated directory is removed, after its bridge and world close.
-  dispose.push(() => fs.rm(root, { recursive: true, force: true }))
-  const host = new DocumentHostService(root), project = createBlankCourseProjectV10('页面文字')
-  project.definitions[WEB_DEFINITION.id] = WEB_DEFINITION
-  const html = '<p id="first">同一文字</p><p id="second">同一文字</p><script>window.laterCopy = ["后来出现"];</script>'
-  const spots: ComponentAuthorSpot[] = ['first', 'second'].map((id, index) => ({ id, instanceId: 'web', kind: 'text', mountGeneration: 1,
-    authorKey: id, bindingStatus: 'bound', binding: { kind: 'dom', path: [{ tag: 'p', index, attributes: { id } }], baseline: '同一文字' },
-    initialValue: '同一文字', localBounds: { width: 200, height: 30, transform: [1, 0, 0, 1, 0, index * 40] } }))
-  project.instances.web = { id: 'web', definitionId: WEB_DEFINITION.id, data: { html }, authoring: {
-    records: Object.fromEntries(spots.map(spot => [spot.authorKey!, { kind: 'text' as const, binding: spot.binding!, overrides: { text: '同一文字' } }])) } }
-  testContainerInstance(project, 0).childIds = ['web']
-  const snapshot = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'text.h5lesson')
-  let release = () => {}, entered = () => {}, delayed = false
-  const unavailable = async (): Promise<never> => { throw new Error('Outside Runtime text fixture') }
-  const api: DocumentHostAPI = { ...host.internalAPI, bootstrapCourse: async () => snapshot, subscribe: host.subscribeEvents.bind(host),
-    saveWithDialog: unavailable, closeWithDialog: unavailable, close: unavailable, discardRecovery: unavailable,
-    dispatch: async input => {
-      if (delayed) { entered(); await new Promise<void>(resolve => { release = resolve }) }
-      return host.internalAPI.dispatch(input)
-    } }
-  await useEditorStore.getState().connectCourseDocuments(api)
-  const bridge = useEditorStore.getState().courseBridge
-  dispose.push(() => bridge.dispose())
-  const listeners = new Set<() => void>()
-  // The observed mount supplies real typed spots; the text owner, bridge, Session,
-  // author-record planner and disk journal are production implementations.
-  const world = { authorSpots: () => {
-    const model = host.registry.get(snapshot.documentId).read().model
-    if (model.kind !== 'course-v10') throw new Error('Expected V10')
-    const records = model.project.instances.web.authoring!.records!
-    return spots.map(spot => ({ ...spot, initialValue: records[spot.authorKey!].overrides.text! }))
-  }, subscribeAuthorSpots: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } } } as unknown as ComponentPlatformRuntime
-  dispose.push(registerRuntimeLightEditDocument(snapshot.documentId, world, bridge))
-  dispose.push(host.subscribeEvents(() => { for (const listener of listeners) listener() }))
-  const onError = vi.fn()
-  render(<RuntimePageTextList itemId="web" onError={onError} />)
-  return { host, bridge, snapshot, onError, html,
-    delay: () => { delayed = true; return new Promise<void>(resolve => { entered = resolve }) }, release: () => { delayed = false; release() } }
+const editor = `
+  import { useState } from 'react'
+  import { createRoot } from 'react-dom/client'
+  import { GlxSourceEditor } from './src/renderer/glx/GlxSourceEditor'
+  function Editor() {
+    const [view, setView] = useState(window.initial)
+    window.showRevision = setView
+    return <GlxSourceEditor {...view} path="index.html" point={{ x:.125, y:.08, width:800, height:500 }}
+      onClose={()=>{}} onDirtyChange={()=>{}}
+      onCommit={async (next, revision) => setView(await window.commit(next, revision))} />
+  }
+  createRoot(document.querySelector('main')).render(<Editor/>)
+`
+
+async function previewReplacement({ host, initial }: Parameters<Parameters<typeof withProject>[1]>[0]) {
+  const session = createGlxProjectSession(host.registry.get(initial.documentId), { actor: 'human' })
+  const previews = new Map<string, string>()
+  const view = async () => {
+    const project = session.snapshot(), revision = session.revision
+    const previewUrl = 'https://preview.invalid/' + revision
+    previews.set(previewUrl, await renderGlxSource(project, 'index.html', {
+      editing: true, mediaUrl: path => path, renderOffice: async () => '',
+    }))
+    return { source: project.files['index.html'] as string, revision, previewUrl }
+  }
+  const bundle = await build({ stdin: { contents: editor, loader: 'tsx', resolveDir: process.cwd() },
+    outdir: 'in-memory', write: false, bundle: true, platform: 'browser', jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"production"' } })
+  const browser = await launchTestChromium()
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 1200, height: 720 }, offline: true })
+  page.setDefaultTimeout(5000)
+  let release!: () => void, attempts = 0
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await page.exposeFunction('commit', async (next: string, revision: number) => {
+    attempts++
+    await pending
+    const project = session.snapshot()
+    project.files['index.html'] = next
+    await session.commit(project, revision)
+    return view()
+  })
+  await page.route('**/*', route => {
+    const body = previews.get(route.request().url())
+    return body ? route.fulfill({ body, contentType: 'text/html; charset=utf-8' }) : route.abort()
+  })
+  await page.setContent('<style>body{margin:0}main{height:100vh}</style><main></main>')
+  await page.evaluate(initial => { Object.assign(window, { initial }) }, await view())
+  await page.addStyleTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.css'))!.text })
+  await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js'))!.text })
+  const field = page.getByLabel('选中文字')
+  expect(await field.inputValue()).toBe('同一文字')
+  await field.fill('全部同文修改')
+  const code = page.getByLabel('原件源码')
+  expect(await code.inputValue()).toBe(html.replace('同一文字', '全部同文修改'))
+  await page.getByRole('button', { name: /替换相同文案/ }).click()
+  expect(await code.inputValue()).toBe(updated)
+  return { page, code, release, attempts: () => attempts,
+    refresh: async () => page.evaluate(value => Reflect.get(window, 'showRevision')(value), await view()) }
 }
 
-it('connects the live Runtime page-copy panel to source states and one real rule ACK/Undo without rewriting its source', async () => {
-  const value = await fixture()
-  fireEvent.click(screen.getByText('同文批量替换'))
-  const fields = screen.getAllByRole('textbox', { name: '页面文字：同一文字' })
-  expect(fields).toHaveLength(1)
-  expect(screen.getByRole('textbox', { name: '页面文字：后来出现' })).toHaveValue('后来出现')
-  fireEvent.focus(fields[0]); fireEvent.change(fields[0], { target: { value: '全部同文修改' } })
-  const pending = value.delay()
-  fireEvent.keyDown(fields[0], { key: 'Enter' })
-  await pending
-  expect(fields[0]).toBeDisabled(); expect(fields[0]).toHaveValue('全部同文修改')
-  expect(value.host.registry.get(value.snapshot.documentId).read().undoDepth).toBe(0)
-  await act(async () => value.release())
-  await waitFor(() => expect(fields[0]).not.toBeDisabled())
-  const saved = value.host.registry.get(value.snapshot.documentId).read()
-  expect(saved.undoDepth).toBe(1)
-  if (saved.model.kind !== 'course-v10') throw new Error('Expected V10')
-  expect(saved.model.project.instances.web.data).toMatchObject({ html: value.html,
-    textOverrides: [{ original: '同一文字', text: '全部同文修改' }] })
-  expect(saved.model.project.instances.web.authoring).toMatchObject({
-    records: { first: { overrides: { text: '同一文字' } }, second: { overrides: { text: '同一文字' } } } })
-  expect(value.onError).not.toHaveBeenCalled()
-  await act(async () => value.bridge.undo(value.snapshot.documentId))
-  const restored = value.host.registry.get(value.snapshot.documentId).read()
-  if (restored.model.kind !== 'course-v10') throw new Error('Expected V10')
-  expect(restored.model.project.instances.web.data).toMatchObject({ html: value.html })
-  expect(restored.model.project.instances.web.authoring).toMatchObject({
-    records: { first: { overrides: { text: '同一文字' } }, second: { overrides: { text: '同一文字' } } } })
-})
+it('submits an explicit same-copy preview once, saves and reopens runnable HTML, and undoes both occurrences', async () => {
+  await withProject(files, async fixture => {
+    const { page, code, release, attempts } = await previewReplacement(fixture)
+    try {
+      await page.getByRole('button', { name: '应用修改' }).click()
+      await expect.poll(attempts).toBe(1)
+      expect(await page.getByRole('button', { name: '正在写入' }).isDisabled()).toBe(true)
+      expect(await code.isEditable()).toBe(false)
+      expect(await code.inputValue()).toBe(updated)
+      expect((await fixture.current()).undoDepth).toBe(0)
+    } finally { release() }
+    await page.frameLocator('iframe').locator('#second').filter({ hasText: '全部同文修改' }).waitFor()
+    expect((await fixture.current()).undoDepth).toBe(1)
+    const saved = await fixture.reopen()
+    expect(saved.files['index.html']).toBe(updated)
+    const exported = await compileDelivery(saved)
+    expect(exported.html).not.toMatch(/textOverrides|cw-html-authoring|__cwPageTextOverrides/)
+    await page.setContent(exported.html)
+    expect(await page.locator('p').allTextContents()).toEqual(['全部同文修改', '全部同文修改'])
+    await page.getByRole('button', { name: '下一步' }).click()
+    expect(await page.locator('p').allTextContents()).toEqual(['全部同文修改', '后来出现'])
+    await fixture.history('undo')
+    expect((await fixture.inspect()).files['index.html']).toBe(html)
+    expect(attempts()).toBe(1)
+  })
+}, 30_000)
 
-it('retains the frozen page-copy draft when a human changes that exact rule before blur, with no stale write or extra History', async () => {
-  const value = await fixture()
-  fireEvent.click(screen.getByText('同文批量替换'))
-  const field = screen.getByRole('textbox', { name: '页面文字：同一文字' })
-  fireEvent.focus(field); fireEvent.change(field, { target: { value: '迟到的草稿' } })
-  await act(async () => value.bridge.edit([{ type: 'data.set', instanceId: 'web', path: ['textOverrides'], value: [{ original: '同一文字', text: '人工更新' }] }]))
-  fireEvent.blur(field)
-  await waitFor(() => expect(value.onError).toHaveBeenCalled())
-  expect(field).toHaveValue('迟到的草稿'); expect(field).not.toBeDisabled()
-  const current = value.host.registry.get(value.snapshot.documentId).read()
-  expect(current.undoDepth).toBe(1)
-  if (current.model.kind !== 'course-v10') throw new Error('Expected V10')
-  expect(current.model.project.instances.web.data).toMatchObject({ textOverrides: [{ original: '同一文字', text: '人工更新' }] })
-})
+it('keeps both the pending replacement and a competing human change without a stale write or extra history', async () => {
+  await withProject(files, async fixture => {
+    const { page, code, release, attempts, refresh } = await previewReplacement(fixture)
+    release()
+    const manual = html.replace('同一文字', '人工更新')
+    await teacherEdit(fixture.host, fixture.initial, project => { project.files['index.html'] = manual })
+    await refresh()
+    expect(await page.getByRole('alert').innerText()).toContain('源文件已在其他地方改变')
+    expect(await page.getByRole('button', { name: '应用修改' }).isDisabled()).toBe(true)
+    expect(await code.inputValue()).toBe(updated)
+    expect(await code.isEditable()).toBe(true)
+    await page.getByRole('button', { name: '返回画布' }).click()
+    expect(await code.inputValue()).toBe(updated)
+    expect(attempts()).toBe(0)
+    expect((await fixture.current()).undoDepth).toBe(1)
+    expect((await fixture.inspect()).files['index.html']).toBe(manual)
+  })
+}, 30_000)

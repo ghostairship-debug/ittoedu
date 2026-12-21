@@ -71,7 +71,7 @@ it('S06-T02 edits ordinary Markdown from layout selections without changing unse
     if (mapped.status !== 'mapped') throw new Error(`Layout selection did not map: ${edit.id}`)
     expect(mapped.ranges.map(range => range.before), edit.id).toEqual([edit.selected])
     const capture = captureMarkdownSelection(before, { mode: 'layout', source: before.model.source, revision: String(before.revision), label: edit.id, selection, ranges: mapped.ranges })
-    const reference = selectionReference(capture, true)
+    const reference = selectionReference(capture, true, true)
     expect(reference.writable, edit.id).toHaveLength(1)
     const runId = `s06-fidelity-${index}`
     await gateway.beginRun({ runId, actor: 'agent', documents: [{ documentId: session.documentId, writable: reference.writable }] })

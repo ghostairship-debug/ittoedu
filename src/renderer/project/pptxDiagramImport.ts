@@ -102,6 +102,9 @@ export function expandPptxDiagram(object: Element, pkg: PptxPackage, sourcePath:
     const shape = clone(source), geometry = child(shape, 'spPr'), xfrm = child(geometry, 'xfrm')
     const size = child(xfrm, 'ext')
     if (!geometry || !xfrm || !size) return reject('缓存形状缺少显式几何')
+    const preset = child(geometry, 'prstGeom')
+    if (preset && !/^[a-z][a-z0-9]*$/i.test(preset.getAttribute('prst') ?? ''))
+      return reject('缓存图形包含无效的预设几何名称。')
     // A cache path without w/h uses its shape's EMU coordinate system.
     for (const path of xmlAll(geometry, 'path')) {
       if (!path.hasAttribute('w')) path.setAttribute('w', size.getAttribute('cx')!)

@@ -4,13 +4,13 @@ import path from 'node:path'
 import { marked } from 'marked'
 import { captureHtmlDirectoryClosure, readHtmlClosure } from '../htmlImport/readHtmlClosure'
 import { fileResourceMime } from '../../../shared/document/fileResourceMime'
-import type { ImportDiagnostic } from '../htmlImport/types'
-import { readComponentSourceClosure, type ComponentSourceAnalysisCache } from '../projectFiles/componentSourceClosure'
+import type { ImportDiagnostic } from '../../../core/htmlImport/types'
+import { readSourceClosure, type SourceAnalysisCache } from '../projectFiles/sourceClosure'
 import { decodeHtmlSource } from '../../../shared/html/sourceEncoding'
 import { TaskSourceBindingError, validateSealedTaskModuleBindings, type FrozenTaskSourceBindings } from '../../../shared/workbench/taskSourceBindings'
-import { componentModuleSpecifier } from '../../../core/components/source/moduleSpecifier'
+import { modulePathname } from '../../../shared/html/modules/modulePath'
 import type { SnapshotCaptureMetrics } from './snapshotCaptureMetrics'
-import type { JavaScriptAnalysisCache } from '../htmlImport/extractHtmlResources'
+import type { JavaScriptAnalysisCache } from '../../../core/htmlImport/extractHtmlResources'
 
 const SOURCE = new Set(['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx'])
 const inside = (root: string, target: string) => {
@@ -59,7 +59,7 @@ export async function delegationArtifactClosure(copyRoot: string, entries: reado
   }
   const pool = [...expected].map(([name, digest]) => ({ name, digest }))
   for (const source of sourceBindings) validateSealedTaskModuleBindings(source.moduleBindings, pool)
-  const analysisCache: ComponentSourceAnalysisCache = new Map()
+  const analysisCache: SourceAnalysisCache = new Map()
   const mediaAnalysisCache: JavaScriptAnalysisCache = new Map()
   const analyzed = new Set<string>()
   const readBytes = readFile ?? (async (filename: string) => {
@@ -83,7 +83,7 @@ export async function delegationArtifactClosure(copyRoot: string, entries: reado
     }
   }
   const boundModule = async (name: string, reference: string) => {
-    const owner = bindings.get(name), pathname = componentModuleSpecifier(reference).pathname
+    const owner = bindings.get(name), pathname = modulePathname(reference)
     const binding = owner && (Object.hasOwn(owner, reference) ? owner[reference] : Object.hasOwn(owner, pathname) ? owner[pathname] : undefined)
     return binding ? readBound(binding.name) : undefined
   }
@@ -107,7 +107,7 @@ export async function delegationArtifactClosure(copyRoot: string, entries: reado
       const text = html ? decodeHtmlSource(bytes).text
         : new TextDecoder('utf-8', { fatal: true }).decode(bytes)
       if (SOURCE.has(extension)) {
-        const closure = await readComponentSourceClosure({ filename, rootDir: root, bytes, text, signal, analysisCache, boundModule, readFile: readBytes,
+        const closure = await readSourceClosure({ filename, rootDir: root, bytes, text, signal, analysisCache, boundModule, readFile: readBytes,
           onAnalysis: metrics?.analysis, mediaAnalysisCache, onMediaAnalysis: metrics?.mediaAnalysis })
         for (const relative of closure.files.keys()) {
           add(path.resolve(root, relative))

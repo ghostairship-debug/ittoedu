@@ -4,34 +4,24 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
+import { createGlxModel, readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { compileDelivery } from '../../src/core/delivery'
+import { resolveGlxWorkflowSources } from '../../src/main/workbench/execution/creationWorkflow'
+import { launchTestChromium } from '../helpers/launchTestChromium'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
+import { block, page } from '../helpers/glxProgramSession'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform'
 import { computeArtifactSource, delegationArtifactSource } from '../../src/core/tools/HostArtifactTools'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
 import { fileResourceMime } from '../../src/shared/document/fileResourceMime'
-import type { DocumentSnapshot } from '../../src/shared/workbench/document'
-import { IMAGE_DEFINITION } from '../../src/components/image'
-import { TEXT_DEFINITION, textDataEdit } from '../../src/components/text/adapters'
-import { createTextComponentData } from '../../src/components/text/data'
-import { testContainerInstance } from '../helpers/glxWorkFixture'
 
 const encode = (text: string) => new TextEncoder().encode(text)
-function model(snapshot: DocumentSnapshot) {
-  if (snapshot.model.kind !== 'course-v10') throw new Error('Expected V10')
-  return snapshot.model
-}
-
 async function fixture(kind: 'delegation' | 'compute') {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'guoling-artifact-route-'))
   const host = new DocumentHostService(path.join(root, 'documents'))
-  const project = createBlankCourseProjectV10('Direct sealed group')
-  project.definitions[TEXT_DEFINITION.id] = TEXT_DEFINITION
-  project.instances.teacher = { id: 'teacher', definitionId: TEXT_DEFINITION.id,
-    data: textDataEdit('teacher', createTextComponentData('保留人工标题')).value,
-    frame: { width: 300, height: 70, transform: [1, 0, 0, 1, 40, 30] } }
-  testContainerInstance(project, 0).childIds.push('teacher')
-  const initial = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'source.glx')
+  const initial = await host.createGlx(createGlxModel({ title: 'Direct sealed group',
+    files: { 'index.html': encode('<h1>保留人工标题</h1>') } }))
   const jobId = kind === 'delegation' ? 'delegate-sealed-fixture' : 'compute-sealed-fixture'
   const source = (name: string) => (kind === 'delegation' ? delegationArtifactSource : computeArtifactSource)(jobId, name)
   const imageBytes = await fs.readFile(path.resolve('tests/fixtures/g20M17/local-media.png'))
@@ -67,24 +57,18 @@ async function fixture(kind: 'delegation' | 'compute') {
       : { compute: { start: unused, readArtifact, cancel: unused, cancelRun: async () => undefined } }),
   }
   host.tools.configureHostServices(services)
-  let serial = 0
-  const tool = (name: string, input: unknown, runId = 'owner') => host.tools.execute(runId, `route-${++serial}`, { name, input })
-  const current = () => host.internalAPI.read(initial.documentId)
-  const pagePath = async () => {
-    const snapshot = await current(), entry = componentProjectFiles(model(snapshot).project, model(snapshot).resources).find(file => file.kind === 'structure')!
-    return entry.path
-  }
+  const current = () => host.registry.get(initial.documentId).read()
+  const resolve = (name: string, runId = 'owner') => resolveGlxWorkflowSources(host.tools, runId)({ from: source(name) })
   const begin = async (runId: string) => {
     await host.tools.beginRun({ runId, actor: 'agent', documents: [{ documentId: initial.documentId, writable: [{ kind: 'document' }] }], fileAccess: { permission: 'workspace', workspaceRoot: root } })
-    await host.tools.loadToolFamilies(runId, ['content'])
-    await tool('project.read', { path: await pagePath() }, runId)
   }
   await begin('owner')
-  return { root, host, initial, source, files, tool, current, pagePath, begin, readArtifact,
+  return { root, host, initial, source, files, resolve, current, begin, readArtifact,
     setOutcome: (next: string, isStopped = false) => { status = next; stopped = isStopped },
     failRead: (error: Error | undefined) => { readFailure = error },
     close: async () => {
       await Promise.allSettled(['owner', 'stranger'].map(runId => host.tools.stop(runId)))
+      await closeTestDocuments(host)
       await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
     },
   }
@@ -93,51 +77,59 @@ async function fixture(kind: 'delegation' | 'compute') {
 it.each(['delegation', 'compute'] as const)('inserts %s HTML directly with its sealed relative dependencies and still inserts its real image as an image', async kind => {
   const f = await fixture(kind)
   try {
-    const applied = await f.tool('project.apply', { path: await f.pagePath(), intent: 'insert', from: f.source('pages/experiment.html') })
-    expect(applied, JSON.stringify(applied)).toMatchObject({ kind: 'read', data: { commit: 'committed' } })
-    const inserted = await f.current(), content = model(inserted)
-    expect(inserted.undoDepth).toBe((f.initial.undoDepth ?? 0) + 1)
-    expect(content.project.instances.teacher).toEqual(model(f.initial).project.instances.teacher)
-    const savedText = [JSON.stringify(content.project), ...Object.values(content.resources.components).flatMap(files => Object.values(files).map(bytes => new TextDecoder().decode(bytes)))].join('\n')
-    expect(savedText).toContain('子任务实验')
-    expect(savedText).toContain('sealed-helper-label-v1')
-    expect(savedText).toContain('#194f68')
-    expect(Object.values(content.resources.assets).some(bytes => Buffer.from(bytes).equals(Buffer.from(f.files.get('moon.png')!)))).toBe(true)
+    const entry = 'pages/experiment.html'
+    const routed = await f.resolve(entry)
+    expect(routed.pages).toMatchObject([{ path: entry }])
     expect(new Set(f.readArtifact.mock.calls.map(call => call[2]))).toEqual(new Set(f.files.keys()))
-    await expect(fs.stat(path.join(f.root, 'pages', 'experiment.html'))).rejects.toMatchObject({ code: 'ENOENT' })
-
-    const beforeImages = Object.values(content.project.instances).filter(instance => instance.definitionId === IMAGE_DEFINITION.id).length
-    f.readArtifact.mockClear()
-    await f.tool('project.read', { path: await f.pagePath() })
-    const image = await f.tool('project.apply', { path: await f.pagePath(), intent: 'insert', from: f.source('moon.png') })
-    expect(image, JSON.stringify(image)).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
-    const finished = model(await f.current())
-    expect(Object.values(finished.project.instances).filter(instance => instance.definitionId === IMAGE_DEFINITION.id)).toHaveLength(beforeImages + 1)
-    expect(f.readArtifact.mock.calls.every(call => call[2] === 'moon.png')).toBe(true)
+    const model = createGlxModel({ title: '实验', entry, files: routed.files })
+    const input = { operationId: 'with-sealed-sources', expectedRevision: f.initial.revision,
+      operations: [{ op: 'page.add', page: page('experiment', entry) },
+        { op: 'block.place', block: block('moon', 'moon.png') }] }
+    const applied = await f.host.tools.executeWorkflowSlides('owner', 'sealed', { name: 'project.edit', input },
+      { documentId: f.initial.documentId, epoch: f.initial.epoch, revision: f.initial.revision }, modelToProjectData(model).files)
+    expect(applied, JSON.stringify(applied)).toMatchObject({ kind: 'read', data: { status: 'applied' } })
+    expect(f.current().undoDepth).toBe(1)
     const filename = path.join(f.root, 'delivered.glx')
-    await f.host.internalAPI.save(f.initial.documentId, filename)
-    const reopened = await new DocumentHostService(path.join(f.root, 'cold')).internalAPI.open(filename)
-    expect(model(reopened)).toEqual(finished)
+    await f.host.saveGlx(f.initial.documentId, filename)
+    const reopened = modelToProjectData(await readGlxModel(filename, f.host.glx(f.initial.documentId).key))
+    expect(reopened.files['index.html']).toBe('<h1>保留人工标题</h1>')
+    expect(reopened.files[entry]).toContain('子任务实验')
+    expect(reopened.files['helper.js']).toContain('sealed-helper-label-v1')
+    expect(reopened.files['style.css']).toContain('#194f68')
+    expect(Buffer.from(reopened.files['moon.png'] as Uint8Array)).toEqual(f.files.get('moon.png'))
+    expect(reopened.canvas.blocks).toMatchObject([{ id: 'moon', path: 'moon.png' }])
+    await expect(fs.stat(path.join(f.root, entry))).rejects.toMatchObject({ code: 'ENOENT' })
+    const browser = await launchTestChromium()
+    try {
+      const reader = await browser.newPage()
+      await reader.setContent((await compileDelivery(reopened)).html)
+      const target = reader.frameLocator('iframe').nth(1)
+      const button = target.locator('#result')
+      await button.waitFor({ state: 'attached', timeout: 3000 })
+      expect(await target.locator('body').evaluate(el => getComputedStyle(el).color)).toBe('rgb(25, 79, 104)')
+      expect(await target.locator('img').evaluate(el => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+      await button.evaluate(el => (el as HTMLButtonElement).click())
+      expect(await button.textContent()).toBe('sealed-helper-label-v1')
+    } finally { await browser.close() }
   } finally { await f.close() }
-})
+}, 20000)
 
 it.each(['delegation', 'compute'] as const)('keeps %s foreign, unknown, stopped and unreadable owners rejected without fallback writes', async kind => {
   const f = await fixture(kind)
   try {
-    const before = await f.current(), input = { path: await f.pagePath(), intent: 'insert', from: f.source('pages/experiment.html') }
+    const before = f.current(), entry = 'pages/experiment.html'
     await f.begin('stranger')
-    expect(await f.tool('project.apply', input, 'stranger')).toMatchObject({ kind: 'error', message: expect.stringContaining('not authorized') })
+    await expect(f.resolve(entry, 'stranger')).rejects.toThrow('not authorized')
     expect(f.readArtifact).not.toHaveBeenCalled()
     f.setOutcome('unknown')
-    expect(await f.tool('project.apply', input)).toMatchObject({ kind: 'error' })
+    await expect(f.resolve(entry)).rejects.toThrow('尚未完成')
     expect(f.readArtifact).not.toHaveBeenCalled()
     f.setOutcome('ready', true)
-    expect(await f.tool('project.apply', input)).toMatchObject({ kind: 'error' })
+    await expect(f.resolve(entry)).rejects.toThrow('已停止')
     expect(f.readArtifact).not.toHaveBeenCalled()
     f.setOutcome('ready')
     f.failRead(new Error('fixture media read outcome unknown'))
-    expect(await f.tool('project.apply', { ...input, from: f.source('moon.png') }))
-      .toMatchObject({ kind: 'error', message: expect.stringContaining('fixture media read outcome unknown') })
-    expect(await f.current()).toEqual(before)
+    await expect(f.host.tools.workflowSource('owner', f.source('moon.png'))).rejects.toThrow('fixture media read outcome unknown')
+    expect(f.current()).toEqual(before)
   } finally { await f.close() }
 })

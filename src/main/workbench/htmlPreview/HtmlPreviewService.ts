@@ -4,7 +4,7 @@ import type { HtmlSourceEditOutcome } from '../../../shared/html/sourceEditComma
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { markTextOrigins } from '../../../shared/html/htmlTextOrigin'
 import { refreshHtmlAuthoringConsumer } from '../../../shared/html/htmlAuthoringRecords'
-import { projectSiteEntry } from '../htmlImport/siteEntry'
+import { projectSiteEntry } from '../../../core/htmlImport/siteEntry'
 import { LocalDevelopment, readViteDevScript, type ConfirmDevelopment } from './localDevelopment'
 import type { ProjectSource } from '../viteProjectCopy'
 import { developmentEntry, developmentResource, refreshDevelopmentStyles } from './developmentPreview'
@@ -15,7 +15,6 @@ import path from 'node:path'
 import type { DocumentBinding, DocumentSnapshot } from '../../../shared/workbench/document'
 import { normalizeWorkspacePath } from '../../../shared/workspaceIdentity'
 import { htmlPreviewBindingVersion } from '../../../shared/workbench/htmlPreview'
-import type { ComponentBootstrapInput, ComponentBootstrapLease } from '../../../shared/ipcTypes'
 import type {
   HtmlPreviewEditOutcome, HtmlPreviewHost, HtmlPreviewLease, HtmlPreviewRequest,
   HtmlPreviewResolvedTarget,
@@ -25,8 +24,7 @@ import { registerHtmlPreviewFrameEntry } from '../../security'
 import { HTML_PREVIEW_AGENT_PATH, htmlPreviewFileUrl, htmlPreviewOrigin, isContainedPath, parseHtmlPreviewProtocolUrl, siteRootTarget } from './htmlPreviewProtocol'
 import { htmlPreviewResponse } from './htmlPreviewResponse'
 import { sourceDocumentFormat } from '../documentSourceResources'
-import type { HtmlResourceSource } from '../htmlImport/types'
-import { BundledFontRealmResources, type BundledFontRealmFile } from './bundledFontRealmResources'
+import type { HtmlResourceSource } from '../../../core/htmlImport/types'
 import { projectCompiledHtmlPreviewAssets, type CompiledHtmlPreviewAsset } from './compiledHtmlPreviewAssets'
 import {
   createDraftHtmlPreviewResources, createHtmlPreviewResourceCollector, htmlPreviewContentType, normalizeCssPreviewMediaReferences,
@@ -99,7 +97,6 @@ export interface HtmlPreviewServiceOptions {
   /** Exact application-bundled B4 agent file, never a renderer-controlled path. */
   agentBundlePath?: string
   editPort?: HtmlPreviewEditPort
-  bundledFontResources?: BundledFontRealmResources
 }
 
 interface ActiveLease {
@@ -130,19 +127,6 @@ interface ActiveLease {
   entryProjection?: { source: string; resourceUrls: readonly string[]; body: string;
     assets: ReadonlyMap<string, CompiledHtmlPreviewAsset> }
   unregisterFrame: () => void
-}
-
-interface ActiveBootstrapLease {
-  public: ComponentBootstrapLease
-  token: string
-  entryHtml: string
-  webContentsId: number
-  owner: PreviewNetworkDocumentOwner
-  connectOrigins: string[]
-  mediaOrigins: string[]
-  resourceSources: HtmlResourceSource[]
-  unregisterFrame(): void
-  fonts: Map<string, BundledFontRealmFile>
 }
 
 function sameOwner(a: PreviewNetworkDocumentOwner, b: PreviewNetworkDocumentOwner | null): boolean {
@@ -183,8 +167,7 @@ function injectEarlyPreviewAgent(source: string, script: string): string {
 
 export class HtmlPreviewService implements HtmlPreviewHost {
   private readonly leases = new Map<string, ActiveLease>()
-  private readonly bootstrapLeases = new Map<string, ActiveBootstrapLease>()
-  private readonly byToken = new Map<string, ActiveLease | ActiveBootstrapLease>()
+  private readonly byToken = new Map<string, ActiveLease>()
   private readonly policy: PreviewNetworkPolicy
   private readonly registerFrame: typeof registerHtmlPreviewFrameEntry
   private editPort: HtmlPreviewEditPort | null
@@ -193,12 +176,8 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     | { kind: 'source'; promise: Promise<HtmlSourceEditOutcome> }
   )>()
   private disposed = false
-  private readonly fonts: BundledFontRealmResources
 
   constructor(private readonly options: HtmlPreviewServiceOptions) {
-    const application = path.resolve(__dirname, '../../../..')
-    this.fonts = options.bundledFontResources ?? new BundledFontRealmResources({ rendererDirectory: path.join(application, 'dist-renderer'),
-      dependencyDirectory: path.join(application, 'node_modules'), developmentOrigin: process.env.VITE_DEV_SERVER_URL || undefined })
     this.policy = options.networkPolicy ?? mainPreviewNetworkPolicy
     this.registerFrame = options.registerFrameEntry ?? registerHtmlPreviewFrameEntry
     this.editPort = options.editPort ?? null
@@ -274,44 +253,6 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     finally {
       try { this.policy.releasePreviewLease(lease.public.leaseId, lease.owner) } catch { /* A new top document already cleared its leases. */ }
     }
-  }
-
-  private removeBootstrap(lease: ActiveBootstrapLease): void {
-    if (this.bootstrapLeases.get(lease.public.leaseId) !== lease) return
-    this.bootstrapLeases.delete(lease.public.leaseId); this.byToken.delete(lease.token)
-    try { lease.unregisterFrame() }
-    finally {
-      try { this.policy.releasePreviewLease(lease.public.leaseId, lease.owner) } catch { /* Navigation already retired this owner. */ }
-    }
-  }
-
-  /** A component's in-memory content realm uses the existing isolated preview origin. */
-  createComponentBootstrap(input: ComponentBootstrapInput & { resourceSources?: HtmlResourceSource[] }, owner: PreviewNetworkDocumentOwner): ComponentBootstrapLease {
-    if (this.disposed) throw new Error('HTML preview service is disposed')
-    const current = this.currentOwner()
-    if (!current || !sameOwner(owner, current.owner)) throw new Error('Component bootstrap main document is not active')
-    if (this.bootstrapLeases.has(input.leaseId) || this.leases.has(input.leaseId)) throw new Error('Component bootstrap lease already exists')
-    const token = randomBytes(32).toString('hex')
-    const result = { leaseId: input.leaseId, url: htmlPreviewFileUrl(token, 'component.html') }
-    const fontProjection = this.fonts.project(input.html, name => htmlPreviewFileUrl(token, name))
-    const connectOrigins = [...input.connectOrigins ?? []], mediaUrls = [...input.remoteAssetUrls ?? []]
-    const resourceSources = (input.resourceSources ?? []).map(source => ({ ...source }))
-    const resourceUrls = [...new Set([...mediaUrls, ...resourceSources.map(source => source.url)])]
-    this.policy.replacePreviewLease({ leaseId: result.leaseId, connectOrigins, remoteAssetUrls: resourceUrls }, owner)
-    let unregisterFrame: () => void
-    try { unregisterFrame = this.registerFrame(result.url, current.frame.webContentsId) }
-    catch (error) { this.policy.releasePreviewLease(result.leaseId, owner); throw error }
-    const lease: ActiveBootstrapLease = { public: result, token,
-      entryHtml: normalizeHtmlPreviewMediaReferences(fontProjection.html, resourceUrls), fonts: fontProjection.files, webContentsId: current.frame.webContentsId,
-      owner: { ...owner }, connectOrigins, resourceSources,
-      mediaOrigins: [...new Set(mediaUrls.map(value => new URL(value).origin))], unregisterFrame }
-    this.bootstrapLeases.set(result.leaseId, lease); this.byToken.set(token, lease)
-    return result
-  }
-
-  releaseComponentBootstrap(leaseId: string, owner: PreviewNetworkDocumentOwner): void {
-    const lease = this.bootstrapLeases.get(leaseId)
-    if (lease && sameOwner(lease.owner, owner)) this.removeBootstrap(lease)
   }
 
   private async discoverDevelopment(root: string, entryName: string) {
@@ -546,7 +487,6 @@ export class HtmlPreviewService implements HtmlPreviewHost {
 
   releaseAll(): void {
     for (const lease of this.leases.values()) this.removeLease(lease)
-    for (const lease of this.bootstrapLeases.values()) this.removeBootstrap(lease)
   }
   dispose(): void { this.releaseAll(); this.disposed = true }
 
@@ -645,10 +585,9 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     if (!target) return notFound(method)
     const lease = this.byToken.get(target.token)
     if (!lease) return notFound(method)
-    if ('development' in lease && lease.public.development?.running
+    if (lease.public.development?.running
       && lease.public.development.origin !== lease.development?.status.origin) return notFound(method)
     if (target.kind === 'site') {
-      if ('entryHtml' in lease) return notFound(method)
       if (lease.development && lease.public.development?.running) {
         if (!await this.snapshotFor(lease)) return notFound(method)
         return developmentResource(lease.development, target.path, request, lease.resourceSources, lease.developmentModels, lease.jsxMaps, lease.styles)
@@ -656,24 +595,6 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       if (!/\.(?:json|csv|txt|glb)$/i.test(target.path.split('?', 1)[0])) return notFound(method)
       target = parseHtmlPreviewProtocolUrl(`${htmlPreviewOrigin(lease.token)}/${lease.token}/file${target.path}`)
       if (!target || target.kind !== 'file') return notFound(method)
-    }
-    if ('entryHtml' in lease) {
-      const current = this.currentOwner()
-      if (!current || current.frame.webContentsId !== lease.webContentsId || !sameOwner(lease.owner, current.owner)) {
-        this.removeBootstrap(lease); return notFound(method)
-      }
-      if (target.kind !== 'file' || target.hasQuery) return notFound(method)
-      const font = lease.fonts.get(target.relativePath)
-      if (font) {
-        const bytes = await this.fonts.read(font), current = this.currentOwner()
-        if (!bytes || this.byToken.get(target.token) !== lease || !current || !sameOwner(lease.owner, current.owner)) return notFound(method)
-        const response = htmlPreviewResponse(bytes, { contentType: 'font/woff2', method })
-        response.headers.set('Access-Control-Allow-Origin', '*')
-        return response
-      }
-      if (target.relativePath !== 'component.html') return notFound(method)
-      return htmlPreviewResponse(lease.entryHtml, { contentType: 'text/html; charset=utf-8', method, componentBootstrap: true,
-        mediaOrigins: lease.mediaOrigins, connectOrigins: lease.connectOrigins, resourceSources: lease.resourceSources })
     }
     const snapshot = await this.snapshotFor(lease)
     if (!snapshot) { this.removeLease(lease); return notFound(method) }

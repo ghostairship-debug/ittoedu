@@ -35,7 +35,7 @@ it.each(['notes.txt', 'invalid.json', 'comments.jsonc', 'main.ts', 'README'])('m
     } } })
   const authoringDrafts = new Map<string, AuthoringDraftRecovery>()
   const documents: DocumentHostAPI = {
-    bootstrapCourse: async () => { throw new Error('unused') }, list: async () => registry.list(),
+    list: async () => registry.list(),
     create: async () => { throw new Error('unused') },
     open: async () => {
       const session = await registry.open({ kind: 'file', path, version, bindingVersion: 1 }, async () => model(disk))

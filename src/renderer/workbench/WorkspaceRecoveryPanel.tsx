@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { FitRow } from '../ui/FitRow'
+import { unlockGlx } from '../glx/openGlx'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import type { DocumentHostAPI, DocumentRecoverySummary } from '../../shared/workbench/desktop'
 import { workspaceFormatMatches } from '../../shared/workbench/workspaceLinks'
@@ -20,8 +21,9 @@ function nameOf(snapshot: DocumentRecoverySummary): string {
   return snapshot.name || snapshot.binding.suggestedName
 }
 
-function typeLabel({ kind, binding }: DocumentRecoverySummary): string {
-  if (kind === 'course-v10') return '果铃工程'
+function typeLabel({ kind, binding, glx, locked }: DocumentRecoverySummary): string {
+  if (locked) return '口令保护的工程'
+  if (glx) return '果铃工程'
   if (kind !== 'text') return 'Markdown 文档'
   const filename = binding.kind === 'file' ? binding.path : binding.suggestedName
   return workspaceFormatMatches(filename, 'html') ? 'HTML 网页' : '纯文本文档'
@@ -29,9 +31,10 @@ function typeLabel({ kind, binding }: DocumentRecoverySummary): string {
 
 function recoverySummary(snapshot: DocumentSnapshot): DocumentRecoverySummary {
   const name = snapshot.binding.kind === 'file' ? snapshot.binding.path.split(/[\\/]/).pop() || snapshot.binding.path
-    : snapshot.model.kind === 'course-v10' ? `${snapshot.model.project.title}.glx` : snapshot.binding.suggestedName
+    : snapshot.binding.suggestedName
   return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, binding: snapshot.binding,
     kind: snapshot.model.kind, name, dirty: snapshot.dirty, recoverable: snapshot.recoverable,
+    ...(snapshot.model.resources.glx && { glx: true }),
     ...(snapshot.rawInputOnly ? { rawInputOnly: true } : {}), ...(snapshot.recoveryUnavailable ? { recoveryUnavailable: snapshot.recoveryUnavailable } : {}) }
 }
 
@@ -47,6 +50,7 @@ export function WorkspaceRecoveryPanel({ api, onRestored, captureNavigationIdent
   const [open, setOpen] = useState(false)
   const container = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLElement>(null)
+  const unlocking = useRef(false)
   const inFlight = useRef<string | null>(null)
   const request = useRef(0)
   const operationGeneration = useRef(0)
@@ -84,10 +88,11 @@ export function WorkspaceRecoveryPanel({ api, onRestored, captureNavigationIdent
   useEffect(() => {
     if (!open) return
     const dismiss = (event: PointerEvent) => {
+      if (unlocking.current) return
       if (event.target instanceof Node && !container.current?.contains(event.target) && !panel.current?.contains(event.target)) setOpen(false)
     }
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { setOpen(false); container.current?.querySelector('button')?.focus() }
+      if (!unlocking.current && event.key === 'Escape') { setOpen(false); container.current?.querySelector('button')?.focus() }
     }
     panel.current?.focus()
     window.addEventListener('pointerdown', dismiss)
@@ -118,7 +123,17 @@ export function WorkspaceRecoveryPanel({ api, onRestored, captureNavigationIdent
     inFlight.current = documentId; operationGeneration.current++; setBusy(documentId)
     try {
       if (!alreadyRestored) {
-        const snapshot = mode ? await api.restore(documentId, mode) : await api.restore(documentId)
+        const item = items.find(value => value.snapshot.documentId === documentId)
+        // The native dialog is mounted outside the recovery panel. Its own
+        // pointer and Escape gestures must not dismiss the draft list.
+        unlocking.current = !!item?.snapshot.locked && mode !== 'saved'
+        const snapshot = item?.snapshot.locked && mode !== 'saved'
+          ? await unlockGlx(nameOf(item.snapshot), async passphrase => {
+            if (!window.desktopAPI?.glx) throw new Error('工程恢复服务尚未就绪。')
+            return window.desktopAPI.glx({ type: 'restore', documentId, passphrase, unbound: mode === 'unbound' })
+          })
+          : mode ? await api.restore(documentId, mode) : await api.restore(documentId)
+        if (!snapshot) return
         if (mode === 'saved' || snapshot.documentId !== documentId) {
           operationGeneration.current++
           setItems(current => current.filter(item => item.snapshot.documentId !== snapshot.documentId || item.snapshot.documentId === documentId)
@@ -133,7 +148,7 @@ export function WorkspaceRecoveryPanel({ api, onRestored, captureNavigationIdent
     } catch (error) {
       setItems(current => current.map(item => item.snapshot.documentId === documentId
         ? { ...item, error: `恢复失败：${message(error, '请稍后重试')}` } : item))
-    } finally { operationGeneration.current++; inFlight.current = null; setBusy(null) }
+    } finally { unlocking.current = false; operationGeneration.current++; inFlight.current = null; setBusy(null) }
   }
 
   const discard = async (documentIds: string[]) => {

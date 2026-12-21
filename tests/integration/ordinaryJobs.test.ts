@@ -22,20 +22,20 @@ it('recognizes the host draft and project receipts but never counts an ordinary 
   const draft = tool('file.write', { mode: 'create', content: '初稿' }, { documentResult: receipt, saved: false })
   const mutation = { ...receipt, appliedChanges: { affectedTargets: [], changes: [{ path: ['source'], exists: true, value: '初稿' }] } }
   const projected = modelToolResult('file.write', { kind: 'read', data: { documentResult: mutation, saved: false } })
-  expect(projected).toMatchObject({ data: { saved: false, documentResult: { ...receipt,
-    appliedChanges: { changes: [{ path: ['source'], exists: true }] } } } })
+  expect(projected).toEqual({ kind: 'read', data: { saved: false, documentResult: receipt } })
   expect(JSON.stringify(projected)).not.toContain('初稿')
   expect(mutation.appliedChanges.changes[0].value).toBe('初稿')
-  const project = { commit: 'committed', usability: 'usable', delivery: 'not_requested', diagnostics: [], insertedIds: [],
-    receipt: { ...receipt, documentId: 'project' } }
-  const patch = tool('file.patch', { source: 'project' }, project)
-  const read = tool('file.read', { path: 'task.glx' }, { kind: 'course-v10', path: 'task.glx', documentId: 'opened' })
+  const project = { ...receipt, documentId: 'project', operationId: 'patch', projectSource: { path: 'index.html', version: 'v2' } }
+  const patch = tool('file.patch', { source: 'project', path: 'index.html' }, { documentResult: project, saved: false })
+  const read = tool('file.read', { path: 'task.glx' }, { kind: 'glx-v2', path: 'task.glx', documentId: 'opened' })
   const opened = tool('file.read', { path: 'notes.md', detail: 'object' }, { kind: 'markdown', path: 'notes.md', documentId: 'notes' })
   const text = tool('file.read', { path: 'plain.txt' }, { kind: 'text', path: 'plain.txt', documentId: 'plain' })
   expect(trustedRunDocumentIds(record(draft, patch, read, opened, text))).toEqual(['draft', 'project', 'opened', 'notes'])
   expect(committedFact('file.write', draft.result)).toEqual(receipt)
-  expect(committedFact('file.write', patch.result)).toEqual(project.receipt)
-  expect(committedFact('file.patch', { kind: 'read', data: { ...project, commit: 'not_committed' } })).toBeNull()
+  expect(committedFact('file.patch', patch.result)).toEqual(project)
+  expect(modelToolResult('file.patch', patch.result!)).toEqual(patch.result)
+  expect(committedFact('file.patch', { kind: 'read', data: { documentResult: { documentId: 'project', operationId: 'patch',
+    status: 'conflict', code: 'stale-revision', message: '原件已有新修改', applied: false } } })).toBeNull()
   expect(committedFact('file.read', draft.result)).toBeNull()
   expect(committedFact('file.read', patch.result)).toBeNull()
 })

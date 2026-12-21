@@ -1,141 +1,118 @@
-import { randomUUID } from 'node:crypto'
-import sharp from 'sharp'
+// @vitest-environment jsdom
+import { createRef } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
-import { prepareImageResource } from '../../src/main/workbench/admittedImageResource'
-import { SelectionQuickBar } from '../../src/renderer/editing/quickbar/SelectionQuickBar'
-import { ElementAiButton } from '../../src/renderer/workbench/elementCards/ElementAiCard'
-import { captureCompositionSelection, captureCourseObjectSelection, workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
-import { elementCardKey, elementCards } from '../../src/renderer/workbench/elementCards/elementCardController'
+import type { DocumentHostAPI } from '../../src/shared/workbench/desktop'
 import type { ConversationRecord } from '../../src/shared/workbench/conversations'
-import type { DocumentPersistence, DocumentSnapshot } from '../../src/shared/workbench/document'
-import { executionDocumentReferenceSchema, type ExecutionSelectionTarget, type ExecutionSendInput } from '../../src/shared/workbench/executionDesktop'
-import { currentCompositionGatewayFixture, currentFragmentPrompt } from '../helpers/currentCompositionGatewayFixture'
+import type { ExecutionDesktopAPI, ExecutionSendInput } from '../../src/shared/workbench/executionDesktop'
+import type { ExecutionSettingsAPI } from '../../src/shared/workbench/executionSettingsDesktop'
+import { emptyExecutionProjection } from '../../src/shared/workbench/executionEvents'
+import { GlxWorkspace } from '../../src/renderer/glx/GlxWorkspace'
+import type { LessonDocumentEditorHandle } from '../../src/renderer/lessonWorkspace/controller/useDocumentTabsController'
+import { ExecutionAssistant } from '../../src/renderer/workbench/ExecutionAssistant'
+import { captureDocumentReference, captureSelection, workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import type { DocumentSnapshot } from '../../src/shared/workbench/document'
+import { sceneTarget } from '../helpers/g20NamedSelectionFixture'
 
-const openDocuments: string[] = []
-const roots: HTMLElement[] = []
-afterEach(() => {
-  cleanup()
-  for (const id of openDocuments.splice(0)) { elementCards.forgetDocument(id); workbenchSelection.setManual(id, null) }
-  for (const root of roots.splice(0)) root.remove()
-  elementCards.setWorkspace(null)
-  vi.restoreAllMocks(); vi.unstubAllGlobals()
-})
+afterEach(() => { cleanup(); workbenchSelection.closeDocument('doc'); localStorage.clear(); vi.unstubAllGlobals() })
 
-it('sends selected component text and image from current AI cards, preserves narrow writes and returns to the original card after a late canvas read', async () => {
-  const source = currentCompositionGatewayFixture({ professionalText: true }), driver = new CourseV10Driver()
-  const persistence: DocumentPersistence = { async append() {}, async save() { throw new Error('Not saving in this UI check') } }
-  const registry = new DocumentRegistry({ drivers: [driver], persistence, createId: randomUUID, bindingKey: binding => binding.path })
-  const session = await registry.create(source.model, 'selected-content.glx')
-  openDocuments.push(session.documentId)
-  const gateway = new DocumentToolGateway(registry, [driver], randomUUID, { prepareImage: prepareImageResource })
-  const conversations = new Map<string, ConversationRecord>(), requests: ExecutionSendInput[] = []
+function selectedDocument(): DocumentSnapshot {
+  const blocks = ['caption', 'picture', 'sibling'].map((id, index) => ({ id, pageId: 'start',
+    path: id === 'picture' ? 'picture.svg' : id + '.html',
+    frame: { x: 100 + index * 320, y: 100, w: 220, h: 150, z: index } }))
+  const model = createGlxModel({ title: '选中原件', files: {
+    'page.html': Buffer.from('<h1>首页</h1>'), 'caption.html': Buffer.from('<p>原文</p>'), 'sibling.html': Buffer.from('<p>旁文</p>'),
+    'picture.svg': Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="50" height="50"><circle cx="25" cy="25" r="20"/></svg>'),
+    '.guoling/canvas.json': Buffer.from(JSON.stringify({ blocks, cameras: [], states: [] })),
+  } })
+  return { documentId: 'doc', epoch: 'epoch', revision: 1, model, dirty: true, saving: false, recoverable: true,
+    binding: { kind: 'untitled', suggestedName: '选中原件.glx' }, undoDepth: 0, redoDepth: 0 }
+}
+
+it.each(['caption', 'picture'])('sends the selected GLX %s block, retaining it through focus changes and late reads', async selected => {
+  const snapshot = selectedDocument(), { documentId } = snapshot
+  const workspace = { workspaceId: 'workspace', rootPath: 'C:/workspace', managed: false,
+    authorization: 'user-selected', revision: 1, createdAt: 1, updatedAt: 1 }
+  let conversation: ConversationRecord = { workspaceId: workspace.workspaceId, conversationId: 'conversation', title: '选中内容',
+    messages: [], attachmentIds: [], runIndex: { builtinRunIds: [], externalRunIds: [], externalPortIds: [] },
+    inputDraft: '', inputAttachments: [], frozenContextRefs: [], revision: 1, createdAt: 1, updatedAt: 1 }
+  const send = vi.fn(async (input: ExecutionSendInput) => ({
+    conversation: { ...conversation, revision: conversation.revision + 1, inputDraft: '' },
+    submission: { ...input, state: 'queued', model: { provider: 'fixture', model: 'fixture-model', accountId: 'account', billing: 'token-plan' },
+      createdAt: 1, updatedAt: 1 },
+  }))
   const execution = {
-    createConversation: vi.fn(async (workspaceId: string, title: string) => {
-      const record: ConversationRecord = { workspaceId, conversationId: randomUUID(), title, messages: [], attachmentIds: [],
-        runIndex: { builtinRunIds: [], externalRunIds: [], externalPortIds: [] }, inputDraft: '', inputAttachments: [], frozenContextRefs: [],
-        revision: 1, createdAt: 1, updatedAt: 1 }
-      conversations.set(record.conversationId, record); return record
-    }),
-    conversation: vi.fn(async (_workspace: string, id: string) => conversations.get(id)),
-    send: vi.fn(async (input: ExecutionSendInput) => {
-      requests.push(structuredClone(input))
-      return { conversation: conversations.get(input.conversationId)!, submission: {
-        ...input, state: 'queued', model: { provider: 'fixture', model: 'fixture-model', accountId: 'account', billing: 'token-plan' }, createdAt: 1, updatedAt: 1 } }
-    }),
-    subscribe: () => () => {},
-  }
-  vi.stubGlobal('desktopAPI', { execution, documents: { read: async () => session.read(), subscribe: () => () => {} }, executionSettings: {
-    read: async () => ({ secureStorageAvailable: true, connections: [{ connection: {
+    workspace: async () => ({ workspace, conversations: [structuredClone(conversation)] }),
+    conversation: async () => structuredClone(conversation),
+    draft: async (input: Parameters<ExecutionDesktopAPI['draft']>[0]) => {
+      conversation = { ...conversation, revision: conversation.revision + 1, inputDraft: input.text,
+        frozenContextRefs: input.documents.map((item, index) => ({ contextRefId: 'ref-' + index, documentId, epoch: item.epoch,
+          revision: item.revision, writeScope: item.writable, selection: item.selection })) }
+      return structuredClone(conversation)
+    },
+    send, submissions: async () => [], run: async () => null,
+    events: async () => ({ events: [], cursor: 0, hasMore: false }), timeline: async () => emptyExecutionProjection('conversation'),
+    edits: async () => [], subscribe: () => () => {}, subscribeEdits: () => () => {},
+  } as unknown as ExecutionDesktopAPI
+  const settings = {
+    read: async () => ({ secureStorageAvailable: true, modelFavorites: [], connections: [{ connection: {
       id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat', baseURL: 'https://fixture.invalid/v1', accountId: 'account',
       auth: { kind: 'api-key', credentialRef: 'private' }, billing: { kind: 'token-plan' }, capabilities: {} }, hasCredential: true, revoked: false }],
       profile: { revision: 1, updatedAt: '2026-10-03T00:00:00.000Z', roles: {
-        conversation: { connectionId: 'fixture', model: 'fixture-model' }, vision: null, imageGenerate: null, imageEdit: null } } }) } })
-  elementCards.setWorkspace('workspace'); elementCards.setPermission('workspace')
-
-  const rootId = source.target.instanceId, surfaceId = source.target.surfaceId
-  const capture = (id: string) => captureCompositionSelection(session.read(), surfaceId, rootId, id, null,
-    id === 'paragraph' ? '所选文字' : '所选图片')
-  const textTarget: ExecutionSelectionTarget = { ...source.instanceTarget('paragraph'), stateId: null }
-  const imageTarget: ExecutionSelectionTarget = { ...source.instanceTarget('native-picture'), stateId: null }
-  const selected = (id: string) => <SelectionQuickBar key={id} label="选中内容快捷工具"
-    anchor={{ left: 100, top: 120, width: 330, height: 90 }} bounds={{ left: 0, top: 0, right: 1000, bottom: 700 }} selectionKey={id}>
-    <ElementAiButton documentId={session.documentId} target={source.instanceTarget(id)}
-      label={id === 'paragraph' ? '所选文字' : '所选图片'} capture={async () => capture(id)} />
-  </SelectionQuickBar>
-  await act(async () => { workbenchSelection.setManual(session.documentId, capture('paragraph')) })
-  const ui = render(selected('paragraph'))
-  await waitFor(() => expect(screen.getByRole('button', { name: 'AI 修改' })).toBeEnabled())
-  expect(workbenchSelection.getManual(session.documentId)?.targets).toEqual([textTarget])
-  const submit = async (instruction: string) => {
-    fireEvent.click(screen.getByRole('button', { name: 'AI 修改' }))
-    await waitFor(() => expect(screen.getByLabelText('AI 修改要求')).toBeTruthy())
-    fireEvent.change(screen.getByLabelText('AI 修改要求'), { target: { value: instruction } })
-    await act(async () => { fireEvent.submit(screen.getByLabelText('AI 修改要求').closest('form')!) })
+        conversation: { connectionId: 'fixture', model: 'fixture-model' }, vision: null, imageGenerate: null, imageEdit: null } } }),
+    knownModels: async () => [],
+  } as unknown as ExecutionSettingsAPI
+  const api = { read: async () => snapshot, subscribe: () => () => {} } as unknown as DocumentHostAPI
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.stubGlobal('desktopAPI', { documents: api, execution, executionSettings: settings, glx: async () => 'about:blank' })
+  const ref = createRef<LessonDocumentEditorHandle>()
+  let resume!: () => void
+  const gate = new Promise<void>(resolve => { resume = resolve })
+  const prepare = vi.fn(async () => { await gate; return true })
+  const capture = async (writable: boolean) => {
+    const editor = ref.current, current = editor?.session.committedDocument
+    return current ? [{ ...captureDocumentReference(current, writable), glxSelection: editor?.glxSelection?.() }] : []
   }
-  await submit('把这句话改为先预测再比较证据')
-  expect(requests).toHaveLength(1)
-  expect(executionDocumentReferenceSchema.parse(requests[0]!.documents[0]).writable).toEqual([textTarget])
-  expect(requests[0]!.documents[0]!.selection).toEqual([textTarget])
-
-  const current = () => { const model = session.read().model; if (model.kind !== 'course-v10') throw new Error('Current component model required'); return model }
-  const before = session.read()
-  const applyFromCard = async (request: ExecutionSendInput, kind: 'text' | 'image') => {
-    const reference = request.documents[0]!, runId = randomUUID(), selected = reference.selection![0]!
-    await gateway.beginRun({ runId, actor: 'agent', documents: [{ documentId: reference.documentId, writable: reference.writable }] })
-    // Read visibility never widens the selected child's frozen write grant.
-    const untouched = session.read()
-    const sibling = await gateway.issueTarget(runId, reference.documentId, { ...source.instanceTarget('heading'), dataPath: ['content'] })
-    expect(await gateway.execute(runId, randomUUID(), { name: 'text.replace', input: { target: sibling, content: 'Unauthorized sibling edit' } }))
-      .toMatchObject({ kind: 'error' })
-    expect(session.read()).toEqual(untouched)
-    const handle = await gateway.issueTarget(runId, reference.documentId, kind === 'text'
-      ? { ...source.instanceTarget('paragraph'), dataPath: ['content'] } : selected)
-    const input = kind === 'text' ? { target: handle, content: '先预测，再比较证据。' } : { target: handle,
-      resource: await gateway.provideImage(runId, reference.documentId, { filename: 'replacement.png', mimeType: 'image/png',
-        bytes: new Uint8Array(await sharp({ create: { width: 8, height: 8, channels: 4, background: '#246ab0' } }).png().toBuffer()) }) }
-    const applied = await gateway.execute(runId, randomUUID(), { name: kind === 'text' ? 'text.replace' : 'media.apply', input })
-    expect(applied, JSON.stringify(applied)).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
-    await gateway.stop(runId)
+  const view = render(<>
+    <GlxWorkspace ref={ref} active documentId={documentId} api={api} onDirtyChange={() => {}} />
+    <ExecutionAssistant root={workspace.rootPath} api={execution} settingsAPI={settings} captureDocuments={capture} prepareSend={prepare} />
+  </>)
+  const canvas = await screen.findByRole('region', { name: '自由画布' })
+  canvas.setPointerCapture = vi.fn()
+  const select = (id: string) => {
+    const block = canvas.querySelector('[data-block-id="' + id + '"]')!
+    fireEvent.pointerDown(block, { pointerId: 3, button: 0, clientX: 12, clientY: 12 })
+    fireEvent.pointerUp(canvas, { pointerId: 3, button: 0, clientX: 12, clientY: 12 })
+    expect(ref.current?.glxSelection?.()?.blockIds).toEqual([id])
   }
-  await applyFromCard(requests[0]!, 'text')
-  expect(JSON.stringify(current().project.instances.paragraph.data)).toContain('先预测，再比较证据。')
-  expect(JSON.stringify(current().project.instances.paragraph.data)).not.toContain(currentFragmentPrompt)
-  expect(current().project.instances.heading).toEqual(source.project.instances.heading)
-  ui.rerender(selected('native-picture'))
-  await submit('只替换这张图片')
-  expect(requests).toHaveLength(2)
-  expect(requests[1]!.documents[0]!.writable).toEqual([imageTarget])
-  expect(elementCardKey(session.documentId, imageTarget)).not.toBe(elementCardKey(session.documentId, textTarget))
-  await applyFromCard(requests[1]!, 'image')
-  expect(current().project.instances['native-picture'].data).toMatchObject({ alt: '原生图片', assetId: expect.not.stringMatching(/^source-photo$/) })
-  for (const id of ['heading', 'picture', 'shared-picture', 'interaction', 'chart'])
-    expect(current().project.instances[id]).toEqual(source.project.instances[id])
-  expect(current().resources.components).toEqual(before.model.resources.components)
-  expect(session.read().undoDepth).toBe(2)
-  ui.rerender(<></>)
-  await act(async () => { workbenchSelection.setManual(session.documentId, null) })
-  expect(workbenchSelection.getManual(session.documentId)).toBeNull()
-  expect(screen.queryByRole('button', { name: 'AI 修改' })).toBeNull()
+  select(selected)
+  await screen.findByRole('button', { name: /固定 .*所选内容块/ })
+  fireEvent.change(screen.getByRole('textbox', { name: '给果铃AI发消息' }), { target: { value: '只改所选内容' } })
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(prepare).toHaveBeenCalledOnce())
+  select('sibling')
+  await act(async () => { resume() })
+  await waitFor(() => expect(send).toHaveBeenCalledOnce())
+  const submitted = send.mock.calls[0][0].documents
+  const block = submitted.find(doc => doc.glxSelection?.blockIds.length)
+  expect(block).toMatchObject({ documentId, glxSelection: { pageId: 'start', blockIds: [selected] },
+    selection: [sceneTarget(selected)], writable: [{ kind: 'document' }, sceneTarget(selected)] })
+  expect(JSON.stringify(submitted)).not.toContain('sibling')
+  expect(ref.current?.glxSelection?.()?.blockIds).toEqual(['sibling'])
+  view.unmount()
+})
 
-  // The current indicator opens the same persistent card after canvas navigation.
-  // A late read of the prior parent selection cannot replace that explicit child selection.
-  const snapshot = session.read(), restored = capture('paragraph')
-  let finishOldRead!: (snapshot: DocumentSnapshot) => void
-  vi.spyOn(window.desktopAPI!.documents!, 'read').mockReturnValueOnce(new Promise<DocumentSnapshot>(resolve => { finishOldRead = resolve }))
-  const oldRead = workbenchSelection.observe(session.documentId, snapshot.revision,
-    value => captureCourseObjectSelection(value, surfaceId, [rootId]))
-  await act(async () => {
-    workbenchSelection.setManual(session.documentId, restored)
-    elementCards.requestOpen(elementCardKey(session.documentId, textTarget))
-  })
-  await act(async () => { finishOldRead(snapshot); await oldRead })
-  expect(workbenchSelection.getManual(session.documentId)?.targets).toEqual([textTarget])
-  ui.rerender(selected('paragraph'))
-  await waitFor(() => expect(screen.getByLabelText('AI 修改要求')).toBeTruthy())
-  expect(screen.getByText('把这句话改为先预测再比较证据')).toBeTruthy()
-  expect(requests).toHaveLength(2)
+it('keeps a later manual GLX focus when an older read finishes after it', async () => {
+  const current = selectedDocument(), { documentId } = current
+  let finish!: (snapshot: DocumentSnapshot) => void
+  vi.stubGlobal('desktopAPI', { documents: { read: () => new Promise<typeof current>(resolve => { finish = resolve }) } })
+  const late = workbenchSelection.observe(documentId, current.revision,
+    value => captureSelection(value, [sceneTarget('sibling')], '另一张图片'))
+  const caption = captureSelection(current, [sceneTarget('caption')], '标题')
+  workbenchSelection.setManual(documentId, caption)
+  finish(current)
+  await late
+  expect(workbenchSelection.getManual(documentId)?.targets).toEqual(caption.targets)
+  workbenchSelection.closeDocument(documentId)
 })

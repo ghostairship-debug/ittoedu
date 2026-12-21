@@ -19,7 +19,7 @@ test('default execution passes 24 requests and 120 tools in the Electron assista
     requests.push({ tools: payload.tools?.map(tool => tool.function.name) ?? [], text })
     const number = requests.length
     const list = modelToolWireName('file.list')
-    if (number <= 24 && !requests[number - 1]!.tools.includes(list)) throw new Error('Local file.list tool missing')
+    if (number <= 25 && !requests[number - 1]!.tools.includes(list)) throw new Error('Local file.list tool missing')
     const delta = number <= 25
       ? { role: 'assistant', tool_calls: Array.from({ length: 5 }, (_, index) => ({ index, id: `list-${number}-${index}`, type: 'function',
         function: { name: list, arguments: JSON.stringify({ path: `folder-${number}` }) } })) }
@@ -38,8 +38,9 @@ test('default execution passes 24 requests and 120 tools in the Electron assista
     await openSelectionFile(page, fixture.workspace, 'selection.md')
     const assistant = page.getByRole('region', { name: '创作助手', exact: true })
     const text = '请按步骤检查工作空间并给出结果'
-    await assistant.getByRole('textbox', { name: '给创作助手发消息' }).fill(text)
-    await expect(assistant.getByRole('textbox', { name: '给创作助手发消息' })).toHaveValue(text)
+    const composer = assistant.getByRole('textbox', { name: '给果铃AI发消息' })
+    await composer.fill(text)
+    await expect(composer).toHaveValue(text)
     await expect(assistant.getByRole('button', { name: '发送', exact: true })).toBeEnabled()
     await assistant.getByRole('button', { name: '发送', exact: true }).click()
     await expect(assistant.getByText('长任务已完成', { exact: true })).toBeVisible({ timeout: 120_000 })

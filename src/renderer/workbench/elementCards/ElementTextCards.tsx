@@ -3,12 +3,10 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { createPortal } from 'react-dom'
 import { QuickBarButton } from '../../editing/quickbar/SelectionQuickBar'
 import type { ExecutionSelectionTarget } from '../../../shared/workbench/executionDesktop'
-import { captureSelection, workbenchSelection } from '../SelectionContextController'
-import { useEditorStore } from '../../store/editorStore'
+import { workbenchSelection } from '../SelectionContextController'
 import { ElementAiCard } from './ElementAiCard'
 import { elementCards, keptCurrentText, useVisibleCards, type ElementCardView, type TextCardStart } from './elementCardController'
 import './elementCards.css'
-import { authorFieldIdentity } from '../../documents/interactionSelection'
 import { selectElementCardField } from './elementCardSelection'
 
 /** What a text card starts from: the selected range, a name for it, and what the range holds now. */
@@ -38,22 +36,14 @@ function attachAnchor(key: string, node: HTMLElement | null, target?: ExecutionS
 }
 function locateTarget(card: ElementCardView): { node: HTMLElement | null; rect: DOMRect | null } {
   const target = card.target, registered = workbenchSelection.targetView(card.documentId)
-  if (target.kind === 'course-instance' && (target.authorField || target.dataPath)) {
-    const anchor = [...document.querySelectorAll<HTMLElement>('[data-element-card-anchor]')].find(node => node.dataset.elementCardAnchor === card.key)
-    if (anchor) return { node: anchor, rect: anchor.getBoundingClientRect() }
+  if (registered) {
+    if (card.epoch !== undefined && card.revision !== undefined && registered.matches?.(card.epoch, card.revision) === false)
+      return { node: null, rect: null }
+    const measured = registered.rect(target)
+    if (measured || target.kind === 'html-author-field') return { node: registered.root(), rect: measured }
   }
-  const identity = target.kind === 'course-instance' && (target.authorField ? authorFieldIdentity(target.instanceId, target.authorField)
-    : target.dataPath && target.fieldScope !== 'flowLayout' && target.from === undefined && target.to === undefined ? authorFieldIdentity(target.instanceId, { kind: 'text', dataPath: target.dataPath, fieldScope: target.fieldScope ?? 'data', initialValue: '' }) : '')
-  const fieldNode = identity ? [...document.querySelectorAll<HTMLElement>('[data-author-field-identity]')].find(value => value.dataset.authorFieldIdentity === identity) : null
-  if (fieldNode) return { node: fieldNode, rect: fieldNode.getBoundingClientRect() }
-  const measured = target.kind === 'course-instance' && target.authorField ? null : registered?.rect(target)
-  if (measured) return { node: registered!.root(), rect: measured }
-  const precise = target.kind === 'course-instance' && Boolean(target.authorField || target.dataPath || target.from !== undefined || target.to !== undefined)
-  const id = target.kind === 'course-instance' && !precise ? target.instanceId : target.kind === 'course-object' ? target.itemId
-    : target.kind === 'flow-block' || target.kind === 'flow-range' ? target.blockId : null
-  const node = id ? [...document.querySelectorAll<HTMLElement>('[data-component-instance],[data-layer-item-id],[data-flow-block-id],[data-block-id]')]
-    .find(node => node.dataset.componentInstance === id || node.dataset.layerItemId === id || node.dataset.flowBlockId === id || node.dataset.blockId === id) ?? null : null
-  if (node) return { node, rect: node.getBoundingClientRect() }
+  const anchor = [...document.querySelectorAll<HTMLElement>('[data-element-card-anchor]')].find(node => node.dataset.elementCardAnchor === card.key)
+  if (anchor) return { node: anchor, rect: anchor.getBoundingClientRect() }
   const linked = textAnchors.get(card.key)
   if (linked && !linked.node.isConnected) { textAnchors.delete(card.key); return { node: null, rect: null } }
   return { node: linked?.node ?? null, rect: linked?.node.isConnected ? linked.node.getBoundingClientRect() : null }
@@ -101,7 +91,7 @@ export function openTextCard(value: TextCardStart, anchor: HTMLElement | null, s
 }
 
 /**
- * The quick bar's "AI 修改" for selected text in a Markdown document or a Flow page (M15): it opens a text card
+ * The quick bar's "AI 修改" for selected text in a Markdown, text or HTML document: it opens a text card
  * under the bar. The card stays until it is closed, so follow-ups and undo keep working while the AI changes the
  * text; selecting text again later opens a new card.
  */
@@ -130,10 +120,12 @@ export function TextAiButton({ documentId, selectionIdentity, start, disabledRea
       const selection = window.getSelection()
       const selectedNode = selection?.rangeCount ? selection.getRangeAt(0).commonAncestorContainer : null
       const selectedElement = selectedNode instanceof HTMLElement ? selectedNode : selectedNode?.parentElement
-      const textAnchor = selectedElement?.closest<HTMLElement>('.ProseMirror p,.ProseMirror h1,.ProseMirror h2,[data-block-id],.cm-line') ?? selectedElement
+      const root = workbenchSelection.targetView(documentId)?.root()
+      const textAnchor = root && selectedElement && root.contains(selectedElement)
+        ? selectedElement.closest<HTMLElement>('.ProseMirror p,.ProseMirror h1,.ProseMirror h2,[data-block-id],.cm-line') : null
       const rect = anchor.current?.getBoundingClientRect()
       void start().then(value => {
-        if (latestIdentity.current !== openingIdentity || value.capture.documentId !== documentId) throw new Error('选区已变化，请重新选中文字再试。')
+        if (latestIdentity.current !== openingIdentity || value.capture.documentId !== documentId || requestedKey !== rebindKey) throw new Error('选区已变化，请重新选中文字再试。')
         openTextCard(value, textAnchor ?? anchor.current, openingIdentity, Boolean(textAnchor), rect)
       }).catch(reason => setError(reason instanceof Error ? reason.message : String(reason)))
         .finally(() => { if (requestedKey && rebindKey === requestedKey) setRebind(null) })
@@ -146,17 +138,19 @@ function TextCardPanel({ card }: { card: ElementCardView }) {
   const holder = useRef<HTMLDivElement>(null)
   const pendingRebind = useSyncExternalStore(subscribeRebind, requestedRebind, () => null) === card.key
   const [position, setPosition] = useState<ReturnType<typeof cardPosition>>(null)
+  const targetView = useSyncExternalStore(workbenchSelection.subscribe, () => workbenchSelection.targetView(card.documentId))
+  const [detached, setDetached] = useState(false)
   const [selectionError, setSelectionError] = useState('')
   useEffect(() => {
     const dismiss = (event: PointerEvent) => {
-      if (event.composedPath().includes(holder.current!) || (event.target as HTMLElement)?.closest?.('.element-text-card,.selection-quick-bar')) return
+      if (pendingRebind || event.composedPath().includes(holder.current!) || (event.target as HTMLElement)?.closest?.('.element-text-card,.selection-quick-bar')) return
       // Only cancelling a selection in the original editor ends idle interaction; navigation merely hides it.
       const owner = locateTarget(card).node?.closest('.workspace,.document-editor,.ProseMirror,.cm-editor')
       if (owner?.contains(event.target as Node)) elementCards.dismiss(card.key)
     }
     document.addEventListener('pointerdown', dismiss)
     return () => document.removeEventListener('pointerdown', dismiss)
-  }, [card.key, card.target])
+  }, [card.key, card.target, pendingRebind])
   useEffect(() => {
     const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
     let observed: HTMLElement | null = null
@@ -165,45 +159,49 @@ function TextCardPanel({ card }: { card: ElementCardView }) {
       if (target.node !== observed) { if (observed) resize?.unobserve(observed); observed = target.node; if (observed) resize?.observe(observed) }
       const box = holder.current?.getBoundingClientRect()
       const next = cardPosition(card, target.node, target.rect, box?.width || 320, box?.height || 300)
+      // A live selection can scroll outside its clipping ancestor while the
+      // author is still drafting. Do not expose another tab's hidden card.
+      setDetached(!target.node && !target.rect || !next && Boolean(target.node?.isConnected
+        && target.rect?.width && target.rect.height && getComputedStyle(target.node).visibility === 'visible'))
       setPosition(current => JSON.stringify(current) === JSON.stringify(next) ? current : next)
     }
     const observer = new MutationObserver(update); observer.observe(document.body, { childList: true, subtree: true })
     document.addEventListener('scroll', update, true); window.addEventListener('resize', update); window.addEventListener(anchorChanged, update)
     update()
     return () => { observer.disconnect(); resize?.disconnect(); document.removeEventListener('scroll', update, true); window.removeEventListener('resize', update); window.removeEventListener(anchorChanged, update) }
-  }, [card.key, JSON.stringify(card.target), card.textLost, pendingRebind])
+  }, [card.key, card.epoch, card.revision, JSON.stringify(card.target), card.textLost, pendingRebind, targetView])
   const completed = card.entries.some(entry => ['completed', 'partial'].includes(entry.state) && !keptCurrentText(card, entry))
   const selectResult = () => {
-    const field = card.target.kind === 'course-instance' && (card.target.authorField
-      || card.target.dataPath && card.target.from === undefined && card.target.to === undefined && card.target.fieldScope !== 'flowLayout')
-    try { if (!field && workbenchSelection.targetView(card.documentId)?.select(card.target)) return } catch (error) { setSelectionError(error instanceof Error ? error.message : '结果暂不可定位，请重新选择。'); return }
     setSelectionError('')
-    void workbenchSelection.prepare(card.documentId).then(snapshot => {
-      if (card.epoch && snapshot.epoch !== card.epoch) throw new Error('这份作品已经重新打开，请重新定位当前内容。')
-      const selected = captureSelection(snapshot, [card.target], card.label)
-      if (card.target.kind === 'course-instance') {
-        const owner = useEditorStore.getState(), target = card.target
-        if (!selectElementCardField(owner.courseBridge, snapshot, target)
-          && !target.dataPath && target.from === undefined && target.to === undefined) owner.selectNodes([target.instanceId])
-      }
-      else if (card.target.kind === 'course-object') useEditorStore.getState().selectNodes([card.target.itemId])
-      workbenchSelection.setManual(card.documentId, selected)
-    }).catch(error => setSelectionError(error instanceof Error ? error.message : '结果暂不可定位，请重新选择。'))
+    void selectElementCardField(card)
+      .catch(error => setSelectionError(error instanceof Error ? error.message : '结果暂不可定位，请重新选择。'))
   }
-  if (card.dismissed) return position ? <button type="button" className="element-card-result-select" style={{ left: position.target.left, top: position.target.top }}
-    aria-label={`恢复 AI 草稿：${card.label}`} title={card.draft} onClick={() => elementCards.reveal(card.key)}>AI 草稿</button> : null
+  const fallback = card.anchor && (pendingRebind || detached && card.draft.trim()) ? { ...card.anchor } : null
+  if (fallback) {
+    const { width, height } = holder.current?.getBoundingClientRect() ?? { width: 320, height: 300 }
+    if (pendingRebind) {
+      const quickBar = document.querySelector('[data-selection-quick-bar]')?.getBoundingClientRect()
+      if (quickBar && quickBar.bottom > fallback.top && quickBar.top < fallback.top + height)
+        fallback.top = quickBar.bottom + 8
+    }
+    fallback.left = Math.max(8, Math.min(fallback.left, window.innerWidth - width - 8))
+    fallback.top = Math.max(8, Math.min(fallback.top, window.innerHeight - height - 8))
+  }
+  const placement = position ?? fallback
   return <>
     {completed && position && <>
       <span className="element-card-result-highlight" aria-hidden="true" style={position.target} />
       <button type="button" className="element-card-result-select" aria-label={`选中 AI 修改结果：${card.label}`} style={{ left: position.target.left, top: position.target.top }} onClick={selectResult}>AI</button>
     </>}
-    <div ref={holder} className="element-text-card" style={position ? { left: position.left, top: position.top }
+    <div ref={holder} className="element-text-card" style={placement ? { left: placement.left, top: placement.top }
       : card.question?.question.compareText ? { right: 12, bottom: 12 } : { display: 'none' }}
       role="dialog" aria-label={`AI 修改：${card.label}`}>{selectionError && <p role="alert">{selectionError}</p>}
-      {card.textLost && <div className="element-text-card__binding" role="status">原文字已改变，请重新选择要修改的文字。</div>}
+      {pendingRebind ? <div className="element-text-card__binding" role="status">请重新选中文字，再点“AI 修改”保留当前输入。</div>
+        : card.textLost ? <div className="element-text-card__binding" role="status">原文字已改变，请重新选择要修改的文字。</div>
+        : fallback && <div className="element-text-card__binding" role="status">原选区暂不在视图中，修改要求已保留。</div>}
       <ElementAiCard cardKey={card.key} capture={card.kind === 'element' ? () => elementCards.captureCurrent(card.key) : undefined}
         onRebind={card.kind === 'text' ? () => setRebind(card.key) : undefined}
-        onClose={() => { if (card.kind === 'text') void elementCards.closeText(card.key).catch(() => undefined); else elementCards.dismiss(card.key) }} />
+        onClose={() => { if (pendingRebind) setRebind(null); if (card.kind === 'text') void elementCards.closeText(card.key).catch(() => undefined); else elementCards.dismiss(card.key) }} />
     </div>
   </>
 }
@@ -227,5 +225,11 @@ export function ElementTextCardLayer() {
     const stop = elementCards.subscribe(prune)
     return () => { stop(); close() }
   }, [])
-  return createPortal(<>{cards.map(card => <TextCardPanel key={card.key} card={card} />)}</>, document.body)
+  const drafts = cards.filter(card => card.dismissed)
+  return createPortal(<>{cards.filter(card => !card.dismissed).map(card => <TextCardPanel key={card.key} card={card} />)}
+    {drafts.length > 0 && <div className="element-text-card-drafts" aria-label="已收起的修改要求">
+      {drafts.map(card => <button key={card.key} type="button" aria-label={`恢复 AI 草稿：${card.label}`} title={card.draft}
+        onClick={() => elementCards.reveal(card.key)}><span>{card.label}</span><small>{card.draft}</small></button>)}
+    </div>}
+  </>, document.body)
 }

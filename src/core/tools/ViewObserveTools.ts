@@ -17,6 +17,7 @@ export interface ViewObserveToolContext {
   runId: string
   operationId: string
   resolveTarget(handle: string): Promise<ObserveTarget | null>
+  resolveCurrent?(): Promise<ObserveTarget | null>
   resolveFileTarget?(project: string | undefined, path: string): Promise<ObserveTarget | null>
 }
 
@@ -26,7 +27,7 @@ export async function executeViewObserveTool(service: ObservationServicePort,
   if (!parsed.success) return { kind: 'error', code: 'invalid-input', message: '查看页面参数无效：' + parsed.error.issues.map(issue => issue.message).join('；') }
   if (parsed.data.detail === 'errors') return { kind: 'error', code: 'invalid-input', message: 'errors 只适用于当前 HTML 预览' }
   const target = 'target' in parsed.data ? await context.resolveTarget(parsed.data.target)
-    : 'path' in parsed.data ? await context.resolveFileTarget?.(parsed.data.project, parsed.data.path) : null
+    : 'path' in parsed.data ? await context.resolveFileTarget?.(parsed.data.project, parsed.data.path) : await context.resolveCurrent?.()
   if (!target) return { kind: 'error', code: 'target-not-found', message: '页面目标不存在、已过期或没有读取授权' }
   try {
     const observation = await service.observe({ runId: context.runId, requestId: context.operationId, ...target,

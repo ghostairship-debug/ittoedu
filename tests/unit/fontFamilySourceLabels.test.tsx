@@ -55,7 +55,7 @@ describe('font family source classification', () => {
     expect(fontFamilySource('sans-serif')).toBe('system')
     expect(fontFamilySource('Custom Legacy Font, sans-serif')).toBe('system')
 
-    expect(FONT_FAMILY_SOURCE_TAGS.bundled.cost).toMatch(/嵌入/)
+    expect(FONT_FAMILY_SOURCE_TAGS.bundled.cost).toMatch(/@font-face.*本地字体文件.*才会嵌入/)
     expect(FONT_FAMILY_SOURCE_TAGS.bundled.cost).toMatch(/文件更大/)
     expect(FONT_FAMILY_SOURCE_TAGS.system.cost).toMatch(/不嵌入/)
     expect(FONT_FAMILY_SOURCE_TAGS.system.cost).toMatch(/变样/)

@@ -4,10 +4,10 @@ import path from 'node:path'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { sourceResourceFiles } from '../documentSourceResources'
-import { htmlResourceSources } from '../htmlImport/extractHtmlResources'
+import { htmlResourceSources } from '../../../core/htmlImport/extractHtmlResources'
 import { analyzeHtmlResources } from '../htmlImport/htmlResourceAnalysis'
 import { captureHtmlClosure } from '../htmlImport/readHtmlClosure'
-import type { HtmlResourceSource } from '../htmlImport/types'
+import type { HtmlResourceSource } from '../../../core/htmlImport/types'
 import { isContainedPath } from './htmlPreviewProtocol'
 
 const TYPES: Record<string, string> = {

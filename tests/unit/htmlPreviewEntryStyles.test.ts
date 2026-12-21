@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
-import { mountHtmlPreviewAgent } from '../../src/player/htmlPreview/htmlPreviewAgent'
+import { mountHtmlPreviewAgent } from '../../src/shared/html/preview/htmlPreviewAgent'
 import { entryStyleChanges } from '../../src/shared/html/developmentEntryStyles'
 import { HtmlSourceAnalysis } from '../../src/renderer/documentFiles/html/htmlSourceAnalysis'
 import { sourceElementStyleChange } from '../../src/renderer/documentFiles/html/htmlEditingTarget'

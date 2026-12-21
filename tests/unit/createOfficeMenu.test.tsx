@@ -30,14 +30,13 @@ function mount(cancel?: 'folder' | 'save') {
   const port: RecoverableDocumentFilePort = {
     openDocument: vi.fn(), saveDocument: vi.fn(), watchDocument: () => () => {},
   }
-  render(<LessonWorkspaceShell lessonOperation={operation} documentPort={port} projectPath={null}
-    onOpenProject={async () => false} onNewProject={async () => false}>课程</LessonWorkspaceShell>)
+  render(<LessonWorkspaceShell lessonOperation={operation} documentPort={port} />)
   return { operation, open, pptx }
 }
 
 function fromHome(format: string) {
   const home = within(screen.getByRole('region', { name: '没有打开的文件' }))
-  fireEvent.click(home.getByText('新建 Office'))
+  fireEvent.click(home.getByRole('button', { name: '自然语言创作' }))
   fireEvent.click(home.getByRole('button', { name: new RegExp(format) }))
 }
 
@@ -50,6 +49,10 @@ it('uses the folder picker once and opens new originals from home and the tab me
     const toggle = screen.getByLabelText('新建标签页')
     fireEvent.click(toggle)
     const menu = within(toggle.closest('details')!)
+    const choices = within(menu.getByRole('group', { name: '作品入口' }))
+    expect(choices.getAllByRole('button').map(button => button.textContent)).toEqual(['自然语言创作', '打开作品', '导入原件与资料'])
+    expect(menu.queryByLabelText('文档名')).not.toBeInTheDocument()
+    fireEvent.click(choices.getByRole('button', { name: '自然语言创作' }))
     fireEvent.change(menu.getByLabelText('文档名'), { target: { value: '计划' } })
     const choice = menu.getByRole('button', { name: new RegExp(format.toUpperCase()) })
     await waitFor(() => expect(choice).toBeEnabled())
@@ -66,7 +69,7 @@ it.each(['folder','save'] as const)('does not open an editor when the %s dialog 
   const { operation, open, pptx } = mount(cancel)
   fromHome('XLSX')
   await waitFor(() => expect(operation).toHaveBeenCalledWith(expect.objectContaining({ operation: cancel === 'folder' ? 'choose-workspace' : 'create-office' })))
-  await waitFor(() => expect(screen.getByText('新建 Office')).toHaveAttribute('aria-disabled', 'false'))
+  await waitFor(() => expect(screen.getByRole('button', { name: /XLSX/ })).toBeEnabled())
   expect(operation.mock.calls.filter(([request]) => request.operation === 'create-office')).toHaveLength(cancel === 'folder' ? 0 : 1)
   expect(open).not.toHaveBeenCalled()
   expect(pptx).not.toHaveBeenCalled()

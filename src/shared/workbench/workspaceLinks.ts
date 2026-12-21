@@ -1,9 +1,6 @@
 import { z } from 'zod'
 import { documentRelativePathSchema } from '../document/resources'
-import { componentInstanceSchema } from '../contracts/component-platform/schema'
-import { embeddedWorkbookOriginSchema } from './workbookStructureSchema'
-import type { ComponentEdit } from '../contracts/component-platform/operations'
-import type { ComponentInstance, EmbeddedWorkbookOrigin, WorkbookView, WorkbookProgram } from '../contracts/component-platform/project'
+import { embeddedWorkbookOriginSchema, type EmbeddedWorkbookOrigin } from './workbookStructureSchema'
 import type { WorkbookChanges, WorkbookStructureEdit } from './workbookStructure'
 import type { OfficeWordSource } from './officeFields'
 
@@ -11,7 +8,7 @@ const id = z.string().min(1).max(256)
 export const workspaceSourceFormat = z.enum(['xlsx', 'docx', 'pptx', 'design.json', 'html', 'image'])
 export type WorkspaceSourceFormat = z.infer<typeof workspaceSourceFormat>
 export function workspaceFormatMatches(path: string, format: WorkspaceSourceFormat) {
-  if (format === 'image') return /\.(png|jpe?g|webp|gif|svg)$/i.test(path)
+  if (format === 'image') return /\.(png|jpe?g|webp|gif|avif|svg)$/i.test(path)
   return format === 'html' ? /\.html?$/i.test(path) : path.toLowerCase().endsWith('.' + format)
 }
 export const workspaceSourceType = (path: string) => workspaceSourceFormat.options.find(format => workspaceFormatMatches(path, format))
@@ -26,10 +23,8 @@ export const workspaceLinksRequestSchema = z.strictObject({
     z.strictObject({ action: z.literal('read'), path: documentRelativePathSchema, workbookFrom: z.array(z.string().min(1)).optional(),
       embedded: embeddedWorkbookOriginSchema.optional(), commit: z.string().regex(/^[0-9a-f]{40}$/).optional() }),
     z.strictObject({ action: z.literal('program'), path: documentRelativePathSchema.refine(name => workspaceFormatMatches(name, 'html')),
-      includeDrafts: z.literal(true).optional(),
-      commit: z.string().regex(/^[0-9a-f]{40}$/).optional(), instance: componentInstanceSchema.optional(),
-      priorFiles: z.record(id, z.custom<Uint8Array>(value => value instanceof Uint8Array)).optional(),
-      assetVersions: z.record(id, z.string()).optional(), current: z.string().optional(), overwrite: z.boolean().optional() }),
+      includeDrafts: z.literal(true).optional(), includeOriginal: z.literal(true).optional(),
+      commit: z.string().regex(/^[0-9a-f]{40}$/).optional() }),
     z.strictObject({ action: z.literal('inspect'), entryId: id }),
     z.strictObject({ action: z.literal('scope'), path: documentRelativePathSchema }),
   ]),
@@ -49,9 +44,9 @@ export type WorkspaceCellTarget = { sheet: string; cell: string; version: string
 export type WorkspaceWordTarget = { word: OfficeWordSource['target'] }
 export type WorkspaceLinkTarget = WorkspaceObjectTarget | { fieldId: string } | WorkspaceCellTarget | WorkspaceWordTarget
 /** Search visible ranges and explicit program inputs without enumerating cells. */
-export function workbookAreas(book: WorkbookView | WorkbookProgram) {
+export function workbookAreas(book: { sheet: string; range?: string; read?: string[]; input?: string }) {
   const ranges = book.range ? [book.range] : []
-  if ('read' in book) {
+  if (book.read) {
     if (book.input) ranges.push(book.input)
     ranges.push(...book.read)
   }
@@ -100,24 +95,10 @@ export interface WorkspaceProgramOriginal {
   files: Array<{ path: string; bytes: Uint8Array }>
 }
 export interface WorkspaceProgramSource {
-  originalAdopted?: string
   original?: WorkspaceProgramOriginal
   version: string
   paths: string[]
-  edits?: ComponentEdit[]
-  data?: ComponentInstance['data']
   unavailable?: string
   notices: string[]
-}
-/** Recover old standalone baselines from their own files. For programs with
- * author overrides, only the old entry is needed to identify inherited values. */
-export function priorProgramFiles(instance: ComponentInstance, assets: Record<string, Uint8Array>) {
-  const original = instance.authoring?.programOriginal
-  if (!original) return {}
-  const legacy = !instance.authoring?.programLink && !original.adopted
-  if (!legacy && !Object.keys(instance.authoring?.records ?? {}).length) return {}
-  const files = legacy ? original.files : original.files.filter(file => file.path === original.entry)
-  return { priorFiles: Object.fromEntries(files.flatMap(({ assetId }) =>
-    assets[assetId] ? [[assetId, assets[assetId]]] : [])) as Record<string, Uint8Array> }
 }
 export type WorkspaceLinksResponse<T extends WorkspaceLinksRequest> = LinksResponse[T['request']['action']]

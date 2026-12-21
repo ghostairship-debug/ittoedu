@@ -1,4 +1,3 @@
-import { componentSurfaces } from '../../../shared/contracts/component-platform/project'
 import { isNativeProjectFilename, nativeProjectFilename, nativeProjectStem } from '../../../shared/nativeProjectFile'
 import { FileBrowsePages } from './FileBrowsePages'
 import { FileGrepPages } from './FileGrepPages'
@@ -13,7 +12,7 @@ import { promises as fs, realpathSync } from 'node:fs'
 import type { AgentFileContext, AgentFileMutationName, AgentFileOutcome, AgentFileService as AgentFilePort, AgentFileToolName } from '../../../core/tools/AgentFileTools'
 import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas, officeFileFormat, namedFile, sourceDraft } from '../../../core/tools/AgentFileTools'
 import { scopedArtifactParent } from './HostArtifactDeliveryService'
-import { officeContentSchemas, type OfficeContentToolName } from '../../../core/tools/OfficeContentTools'
+import { docxToolInspection, officeContentSchemas, type OfficeContentToolName } from '../../../core/tools/OfficeContentTools'
 import type { FileArtifactBinding } from '../../../shared/workbench/mediaFiles'
 import type { ExecutionFileContext, ExecutionFileReference } from '../../../shared/workbench/fileContext'
 import { xlsxSelectionRectangles } from '../../../shared/workbench/xlsxSelection'
@@ -35,28 +34,30 @@ import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import type { DocumentHostService } from '../DocumentHostService'
-import { createBlankCourseProjectV10 } from '../../../core/course/createCourseProjectV10'
 import { documentDigest } from '../../../core/documents/documentDigest'
-import { createCourseProjectV10Archive } from '../../../core/drivers/codecs/courseProjectV10Archive'
+import { createBlankGlxBytes, createGlxBytes, createGlxModel, isGlxV2Model } from '../../../core/drivers/GlxV2Driver'
+import { projectSummary } from '../../../core/v2/guolingProject'
+import { modelToProjectData } from '../glx/GlxV2ProjectAdapter'
 import { transferEntryName, validateWorkspaceEntryName } from '../WorkspaceFiles'
 
 export function startDirectory(context: Pick<AgentFileContext, 'workspaceRoot' | 'conversationHomeRoot' | 'conversationHome'>): { directory: string; fallback: boolean } {
   return { directory: context.workspaceRoot, fallback: false }
 }
 
-function createKind(name: string, requested?: 'markdown' | 'text' | 'html' | 'course-v10'): 'markdown' | 'text' | 'html' | 'course-v10' {
-  const detected = /\.html?$/i.test(name) ? 'html' : sourceFileKind(name)
+type CreationKind = NonNullable<ReturnType<typeof namedFile.parse>['kind']>
+function createKind(name: string, requested?: CreationKind): CreationKind {
+  const detected = isNativeProjectFilename(name) ? 'glx-v2'
+    : /\.html?$/i.test(name) ? 'html' : sourceFileKind(name) === 'markdown' ? 'markdown' : 'text'
   const kind = requested ?? detected
-  if (kind === 'course-v9') throw new Error('此入口只创建 Project V10，旧格式原件不转换')
-  if (kind !== detected && !(kind === 'text' && sourceFileKind(name) === 'text')) throw new Error(`文件名与${kind}格式不符`)
+  if (kind !== detected && !(kind === 'text' && detected === 'html')) throw new Error(`文件名与${kind}格式不符`)
   return kind
 }
 function creationInput(raw: unknown) {
   const input = namedFile.parse(raw)
   validateWorkspaceEntryName(input.name)
-  const extension = input.kind === 'course-v10' ? '.glx' : input.kind === 'markdown' ? '.md' : input.kind === 'html' ? '.html' : ''
-  if ((input.kind === 'course-v10' && path.extname(input.name) === '')
-    || ((input.kind === 'course-v10' || !input.kind) && isNativeProjectFilename(input.name)))
+  const project = input.kind === 'glx-v2'
+  const extension = input.kind === 'markdown' ? '.md' : input.kind === 'html' ? '.html' : ''
+  if ((project && path.extname(input.name) === '') || ((project || !input.kind) && isNativeProjectFilename(input.name)))
     return { ...input, name: nativeProjectFilename(input.name) }
   return extension && path.extname(input.name) === '' ? { ...input, name: input.name + extension } : input
 }
@@ -348,7 +349,7 @@ export class AgentFileService implements AgentFilePort {
       if (input.mode === 'create') {
         const format = officeFileFormat(input)
         if (!input.name && !input.path && !format) {
-          sourceDraft.parse(input)
+          if (input.kind !== 'glx-v2') sourceDraft.parse(input)
           return { paths: [], outside: false }
         }
         const directory = input.path && !input.name ? path.dirname(input.path) : input.path
@@ -359,7 +360,8 @@ export class AgentFileService implements AgentFilePort {
           if (officeFormat(filename) !== format || (input.kind && input.kind !== format)) throw new Error('Office 文件名与指定格式不符。')
         } else {
           const target = creationInput({ name: filename, kind: input.kind })
-          if (createKind(target.name, target.kind) === 'course-v10' && input.content !== '')
+          const kind = createKind(target.name, target.kind)
+          if (kind === 'glx-v2' && input.content !== '')
             throw new Error('新建果铃工程请传空正文，不能把普通源文写入工程归档')
           filename = target.name
         }
@@ -452,9 +454,14 @@ export class AgentFileService implements AgentFilePort {
   private openedFile(context: AgentFileContext, filename: string, snapshot: DocumentSnapshot): NonNullable<AgentFileOutcome['opened']> {
     return { documentId: snapshot.documentId, kind: snapshot.model.kind, name: filename, writable: this.mayWrite(context, filename) }
   }
+  private glxInfo(snapshot: DocumentSnapshot) {
+    if (!isGlxV2Model(snapshot.model)) return
+    return { kind: 'glx-v2', epoch: snapshot.epoch, revision: snapshot.revision,
+      project: projectSummary(modelToProjectData(snapshot.model), snapshot.revision) }
+  }
   private async openFile(context: AgentFileContext, filename: string): Promise<AgentFileOutcome> {
     const snapshot = await this.host.open(filename)
-    return { data: { path: filename, documentId: snapshot.documentId, kind: snapshot.model.kind },
+    return { data: { path: filename, documentId: snapshot.documentId, kind: snapshot.model.kind, ...this.glxInfo(snapshot) },
       opened: this.openedFile(context, filename, snapshot) }
   }
   async observeFile(context: AgentFileContext, raw: unknown): Promise<AgentFileOutcome> {
@@ -471,10 +478,12 @@ export class AgentFileService implements AgentFilePort {
     if (!observations) { observations = new Map(); this.fileObservations.set(context.runId, observations) }
     observations.set(this.officeKey(filename), { documentId: current.documentId, epoch: current.epoch,
       baseRevision: current.revision, bindingVersion: disk.bindingVersion, version: disk.version })
-    const summary = (model: DocumentSnapshot['model'] | null) => !model ? null : isSourceDocumentModel(model)
+    const summary = (model: DocumentSnapshot['model'] | null) => !model ? null : isGlxV2Model(model)
+      ? { kind: 'glx-v2', pages: modelToProjectData(model).deck.pages.map(({ id, title, path }) => ({ id, title, path })) }
+      : isSourceDocumentModel(model)
       ? { kind: model.kind, source: model.source.slice(0, input.limit ?? 8000), total: model.source.length,
         truncated: model.source.length > (input.limit ?? 8000) }
-      : { kind: model.kind, title: model.project.title, surfaces: model.kind === 'course-v10' ? componentSurfaces(model.project).length : model.project.surfaces.length }
+      : null
     return { data: { path: filename, current: { ...summary(current.model), revision: current.revision, dirty: current.dirty },
       disk: { ...summary(disk.model), version: disk.version, exists: !!disk.model },
       changed: current.binding.kind === 'file' && current.binding.version !== disk.version,
@@ -654,11 +663,7 @@ export class AgentFileService implements AgentFilePort {
         if (textFormulas.length) return { ...outcome, data: { ...data, formulaText: { cells: textFormulas,
           notice: '这些格以 = 开头，但保存的是文字，不会重算。若意在计算，请用 office.edit 的 {sheet,cell,value:{formula:"A1+B1"}}。原本要展示公式文字则保留。' } } }
       }
-      if (inspection?.format === 'docx') return { ...outcome, data: { ...data, inspection: { ...inspection,
-        paragraphs: inspection.paragraphs.map(paragraph => ({ ...paragraph, ...(paragraph.images ? {
-          images: paragraph.images.map(({ dataUrl: _pixels, ...metadata }) => metadata),
-        } : {}) })),
-      } } }
+      if (inspection?.format === 'docx') return { ...outcome, data: { ...data, inspection: docxToolInspection(inspection) } }
     }
     return outcome
   }
@@ -970,6 +975,18 @@ export class AgentFileService implements AgentFilePort {
           context = await this.prepareHtmlCopy(context, input.from, input.content)
       }
       if (!filename) {
+        if (input.mode === 'create' && input.kind === 'glx-v2') {
+          context.assertActive?.()
+          const snapshot = await this.host.createGlx(context.glxDraft?.model ?? createGlxModel({ title: '未命名' }))
+          const { documentId, binding, dirty, epoch, revision } = snapshot
+          try { context.assertActive?.() } catch (error) {
+            await this.host.operate({ type: 'close', documentId, discardDirty: true, expected: { epoch, revision } })
+            throw error
+          }
+          const name = binding.kind === 'untitled' ? binding.suggestedName : path.basename(binding.path)
+          return { data: { documentId, name, saved: false, dirty, status: 'created', ...this.glxInfo(snapshot) },
+            opened: { documentId, name, kind: snapshot.model.kind, writable: true } }
+        }
         const draft = sourceDraft.parse(input)
         return this.createDraft(context, context.htmlCopy ? { ...draft, content: context.htmlCopy.source } : draft, operationId)
       }
@@ -987,7 +1004,7 @@ export class AgentFileService implements AgentFilePort {
       }
       if (input.mode === 'create' && isNativeProjectFilename(filename))
         return this.createBlankFile(context, { name: path.basename(filename), path: path.dirname(filename),
-          kind: 'course-v10', prepareParent: scope.prepareParent }, operationId)
+          kind: 'glx-v2', prepareParent: scope.prepareParent }, operationId)
       if (input.mode === 'create' && context.draftResources) {
         const directory = path.dirname(filename)
         let resources = context.draftResources
@@ -1048,20 +1065,20 @@ export class AgentFileService implements AgentFilePort {
   private async createBlankFile(context: AgentFileContext, raw: unknown, operationId: string): Promise<AgentFileOutcome> {
     const input = creationInput(raw)
     const kind = createKind(input.name, input.kind)
-    const bytes = kind === 'course-v10' ? (() => {
-      const project = createBlankCourseProjectV10(nativeProjectStem(input.name))
-      return createCourseProjectV10Archive({ project, resources: { assets: {}, components: {} } })
-    })() : Buffer.from('', 'utf8')
+    let bytes: Uint8Array
+    if (kind === 'glx-v2') {
+      bytes = context.glxDraft ? await createGlxBytes(context.glxDraft.model) : await createBlankGlxBytes(nativeProjectStem(input.name))
+    } else bytes = Buffer.from('', 'utf8')
     return this.createPreparedFile(context, input, kind, bytes, operationId)
   }
-  /** The actual PPTX converter supplies a complete V10 archive; file identity and publication stay here. */
+  /** The PPTX converter supplies a complete GLX v2 file. The owner retains exclusive publication. */
   async createPreparedCourse(context: AgentFileContext, input: { path?: string; name: string; bytes: Uint8Array }, operationId: string,
     receipt?: { requestDigest: string; issues: readonly { page?: number; type: string; message: string }[] }): Promise<AgentFileOutcome> {
     if (receipt) {
       const previous = await this.lookupPreparedCourse(context.runId, operationId, receipt.requestDigest)
       if (previous) return previous
     }
-    return this.createPreparedFile(context, { path: input.path, name: input.name, kind: 'course-v10' }, 'course-v10', input.bytes, operationId, receipt)
+    return this.createPreparedFile(context, { path: input.path, name: input.name, kind: 'glx-v2' }, 'glx-v2', input.bytes, operationId, receipt)
   }
   async lookupPreparedCourse(runId: string, operationId: string, requestDigest: string): Promise<AgentFileOutcome | null> {
     const receipt = await this.host.files.lookupCreation({ runId, operationId, requestDigest })
@@ -1069,7 +1086,7 @@ export class AgentFileService implements AgentFilePort {
       historical: true, currentContentVerified: false } } : null
   }
   private async createPreparedFile(context: AgentFileContext, input: ReturnType<typeof creationInput>,
-    kind: 'markdown' | 'text' | 'html' | 'course-v10', bytes: Uint8Array, operationId: string,
+    kind: CreationKind, bytes: Uint8Array, operationId: string,
     creation?: { requestDigest: string; issues: readonly { page?: number; type: string; message: string }[] }): Promise<AgentFileOutcome> {
     if (context.permission === 'read-only') throw new Error('只读任务不能创建文件')
     input = creationInput(input)
@@ -1089,7 +1106,7 @@ export class AgentFileService implements AgentFilePort {
     const root = await this.host.files.registerRoot(directory)
     context.assertActive?.()
     const receipt = await this.host.files.createFile({ operationId, workspaceId: root.workspaceId, targetDirectoryId: root.rootEntryId, exclusive: true,
-      name: input.name, format: kind === 'course-v10' ? 'course-v10' : kind === 'markdown' && /\.md$/i.test(input.name) ? 'markdown' : 'file', bytes,
+      name: input.name, format: kind === 'glx-v2' ? 'glx-v2' : kind === 'markdown' && /\.md$/i.test(input.name) ? 'markdown' : 'file', bytes,
       ...(creation ? { creationReceipt: { runId: context.runId, requestDigest: creation.requestDigest,
         details: { issues: creation.issues, homeMissingFallback: fallback } } } : {}) }, context.assertActive)
       .catch(error => { throw new AgentFileOutcomeUnknown(error instanceof Error ? error.message : String(error)) })
@@ -1097,15 +1114,14 @@ export class AgentFileService implements AgentFilePort {
     if (!created?.targetPath) return { data: { operation: receipt, homeMissingFallback: fallback } }
     // A cold replay carries no live entry handle and must not reopen a later version of the file.
     if (creation && !created.entryId) return (await this.lookupPreparedCourse(context.runId, operationId, creation.requestDigest))!
-    return this.openCreatedFile(context, created.targetPath, { operation: receipt, path: created.targetPath, saved: true, homeMissingFallback: fallback })
+    return this.openCreatedFile(context, created.targetPath, { operation: receipt, path: created.targetPath, saved: true, homeMissingFallback: fallback,
+      ...(kind === 'glx-v2' && context.glxDraft && { operations: context.glxDraft.operations, operationId: operationId + ':assemble',
+        ...(context.glxDraft.sourceDiagnostics && { sourceDiagnostics: context.glxDraft.sourceDiagnostics }) }) })
   }
   private async openCreatedFile(context: AgentFileContext, filename: string, data: object): Promise<AgentFileOutcome> {
     const snapshot = await this.host.open(filename).catch(() => null)
     if (!snapshot) return { data: { ...data, openError: '文件已创建，但暂时无法打开，请检查目录后重试' } }
-    const course = snapshot.model.kind === 'course-v10' ? { surfaceCount: componentSurfaces(snapshot.model.project).length,
-      surfaces: componentSurfaces(snapshot.model.project).map(surface => ({ title: surface.title, kind: surface.kind, childCount: surface.childIds.length })),
-      note: '这些页面已在新建工程内，已有空白页可以命名和填入框架。' } : undefined
-    return { data: { ...data, documentId: snapshot.documentId, ...(course ? { course } : {}) },
+    return { data: { ...data, documentId: snapshot.documentId, ...this.glxInfo(snapshot) },
       opened: this.openedFile(context, filename, snapshot) }
   }
   private async rootFor(context: AgentFileContext, paths: string[]) {

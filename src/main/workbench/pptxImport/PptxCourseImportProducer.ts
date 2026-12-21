@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { BrowserWindow } from 'electron'
-import { validateCourseProjectV10Archive } from '../../../core/drivers/codecs/courseProjectV10Archive'
-import type { PptxImportBuildInput, PptxImportBuildResult, PptxImportConversionInput, PptxImportConversionReply, PreparedPptxCourse, PptxImportDraft } from '../../../shared/workbench/pptxImport'
+import { createCourseFromPptx } from './pptxCourseCreation'
+import type { PptxImportBuildInput, PptxImportBuildResult, PptxImportConversionInput, PptxImportConversionReply, PreparedPptxCourse } from '../../../shared/workbench/pptxImport'
 export type { PptxImportConversionInput, PptxImportConversionReply, PreparedPptxCourse } from '../../../shared/workbench/pptxImport'
 
 /** Converts authorized, frozen bytes only. File/Session owners create, open and save the result. */
@@ -17,14 +17,9 @@ export class PptxCourseImportProducer {
     if (result.mode !== 'course') throw new Error('PPTX 转换没有产生工程')
     return result.course
   }
-  async parse(input: { bytes: Uint8Array; filename: string; canvas: { width: number; height: number } }, signal?: AbortSignal): Promise<PptxImportDraft> {
-    const result = await this.convert({ ...input, mode: 'draft', requestId: randomUUID() }, signal)
-    if (result.mode !== 'draft') throw new Error('PPTX 转换没有产生页面草稿')
-    return result.draft
-  }
   private async convert(input: PptxImportBuildInput, signal?: AbortSignal): Promise<PptxImportBuildResult> {
     if (this.disposed || signal?.aborted) throw new Error('PPTX 导入已取消')
-    const request: PptxImportConversionInput = { ...input, ...(input.mode === 'draft' ? { canvas: { ...input.canvas } } : {}),
+    const request: PptxImportConversionInput = { ...input,
       filename: path.basename(input.filename), bytes: Uint8Array.from(input.bytes) }
     const worker = new BrowserWindow({ width: 32, height: 32, show: false, skipTaskbar: true,
       webPreferences: { preload: path.join(__dirname, '..', '..', '..', 'preload', 'pptxImport.js'),
@@ -57,18 +52,9 @@ export class PptxCourseImportProducer {
         try {
           signal?.throwIfAborted()
           if (reply.mode !== request.mode) throw new Error('PPTX 转换结果模式与请求不一致')
-          if (reply.mode === 'course') {
-            const { model } = reply.course
-            if (model.kind !== 'course-v10') throw new Error('PPTX 转换没有产生工程')
-            // Preserve the original archive boundary's schema and resource
-            // closure checks without manufacturing and then reopening a ZIP.
-            validateCourseProjectV10Archive({ project: model.project, resources: model.resources })
-            finish(undefined, { mode: 'course', course: reply.course })
-          } else {
-            if (!Array.isArray(reply.draft.slides) || !Array.isArray(reply.draft.assets) || !Array.isArray(reply.draft.notes)
-              || !Array.isArray(reply.draft.issues) || reply.draft.assets.some(asset => !(asset.bytes instanceof Uint8Array))) throw new Error('PPTX 页面草稿未返回完整结果')
-            finish(undefined, { mode: 'draft', draft: reply.draft })
-          }
+          // Only the original, frozen file is embedded. The renderer reports its canvas.
+          const course = createCourseFromPptx(request.bytes, request.filename, reply.canvas)
+          finish(undefined, { mode: 'course', course: { ...course, issues: reply.issues ?? [] } })
         } catch (error) { finish(error) }
       })
       if (signal?.aborted || this.disposed) { abort(); return }

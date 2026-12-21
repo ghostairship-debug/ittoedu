@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { build } from 'esbuild'
-import { chromium, type Page } from 'playwright'
+import type { Page } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -14,11 +15,11 @@ import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 async function withInspector(source: string, test: (input: {
   page: Page; filename: string; root: string; host: DocumentHostService; initial: DocumentSnapshot; read(): Promise<DocumentSnapshot>
 }) => Promise<void>) {
-  const [bundle, agent] = await Promise.all(['tests/helpers/htmlShortcutBrowserHarness.tsx', 'src/player/htmlPreview/htmlPreviewAgent.ts']
+  const [bundle, agent] = await Promise.all(['tests/helpers/htmlShortcutBrowserHarness.tsx', 'src/shared/html/preview/htmlPreviewAgent.ts']
     .map((file, i) => build({ entryPoints: [path.resolve(file)], bundle: true, format: 'iife', platform: 'browser',
       globalName: i ? undefined : 'HtmlShortcutFixture', target: 'es2022', write: false, outfile: 'fixture.js',
       loader: { '.css': 'css' }, logLevel: 'silent' })))
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined })
+  const browser = await launchTestChromium()
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'html-inspect-'))
   try {
     const page = await browser.newPage({ viewport: { width: 1050, height: 720 } })
@@ -64,6 +65,11 @@ async function withInspector(source: string, test: (input: {
   }
 }
 
+async function beginPick(page: Page) {
+  await page.getByRole('button', { name: '拾取元素' }).click()
+  await page.getByLabel('从预览拾取元素').waitFor()
+}
+
 it('controls only the live animation picked on the stage and leaves its replacement alone', async () => {
   const source = '<style>@keyframes glow{50%{opacity:.5}}div{width:140px;height:90px;background:teal;animation:glow 2s infinite}</style>' +
     '<div id="first"></div><div id="second" style="animation-play-state:paused"></div>'
@@ -74,7 +80,7 @@ it('controls only the live animation picked on the stage and leaves its replacem
       const motion = el.getAnimations()[0]!
       return { state: motion.playState, time: Number(motion.currentTime) }
     })
-    await page.getByRole('button', { name: '拾取元素' }).click()
+    await beginPick(page)
     const box = await target.boundingBox()
     if (!box) throw new Error('No hit area')
     await page.mouse.click(box.x + 20, box.y + 20)
@@ -106,7 +112,7 @@ it('applies inspected links, hands the updated element to a visible AI card and 
       if (!box) throw new Error('No hit area')
       await page.mouse.click(box.x + 12, box.y + 10)
     }
-    await page.getByRole('button', { name: '拾取元素' }).click()
+    await beginPick(page)
     await pick('#daily')
     await page.getByText(/运行时元素或结构已变化/).waitFor()
     expect(await page.getByRole('button', { name: '应用到元素' }).count()).toBe(0)
@@ -122,7 +128,7 @@ it('applies inspected links, hands the updated element to a visible AI card and 
     expect(await frame.locator('a:first-child').evaluate(el => getComputedStyle(el).borderRadius)).toBe('14px')
     expect(await frame.locator('a:nth-child(2)').getAttribute('href')).toBe('#keep')
     expect(await fs.readFile(filename, 'utf8')).toBe(source)
-    await page.getByRole('button', { name: '拾取元素' }).click()
+    await beginPick(page)
     await pick('a:nth-child(2)')
     await page.getByLabel('链接地址').fill('javascript:void(0)')
     const applyAndOpen = page.getByRole('button', { name: '应用并交给 AI' })
@@ -172,7 +178,6 @@ it('moves the nearest SVG group and transformed HTML box in pointer coordinates,
     'style="width:150px;height:55px;background:orange;transform:rotate(4deg);translate:10% 0"><span>Box</span></button></div></body></html>'
   await withInspector(source, async ({ page, read }) => {
     const frame = page.frameLocator('iframe[title="HTML 预览"]')
-    const picker = page.getByRole('button', { name: '拾取元素' })
     const box = async (selector: string) => (await frame.locator(selector).boundingBox())!
     const start = async (selector: string) => {
       const { x, y, width, height } = await box(selector)
@@ -184,7 +189,7 @@ it('moves the nearest SVG group and transformed HTML box in pointer coordinates,
       await expect.poll(async () => Math.round((await box(selector)).x - from.x)).toBe(64)
       expect(Math.round((await box(selector)).y - from.y)).toBe(28)
     }
-    await picker.click()
+    await beginPick(page)
     const rect = await box('rect'), label = await box('text')
     await start('rect')
     await moved('text', label)
@@ -199,7 +204,7 @@ it('moves the nearest SVG group and transformed HTML box in pointer coordinates,
     await moved('rect', rect)
     await moved('text', label)
     expect(await frame.locator('#group').getAttribute('transform')).toBe('translate(40 40) scale(1.2)')
-    await picker.click()
+    await beginPick(page)
     const text = await box('text')
     await page.mouse.click(text.x + text.width / 2, text.y + text.height / 2)
     await page.getByLabel('文字', { exact: true }).fill('New & longer')
@@ -209,7 +214,7 @@ it('moves the nearest SVG group and transformed HTML box in pointer coordinates,
     expect(await page.getByLabel('文字', { exact: true }).inputValue()).toBe('New & longer')
     await page.getByRole('button', { name: '应用到元素' }).click()
     await frame.getByText('New & longer').waitFor()
-    await picker.click()
+    await beginPick(page)
     const html = await box('#box')
     await page.mouse.click(html.x + html.width / 2, html.y + html.height / 2)
     await page.getByLabel('元素属性与定位').waitFor()

@@ -37,18 +37,18 @@ it('Main derives existing user and authorized workspace Skill roots without extr
     const skills = new ScopedSkillService(bundled, async () => active ? workbenchSkillRootsForGrant(grant) : workbenchSkillRootsForGrant({ ...grant, fileAccess: undefined }))
     const host = new DocumentHostService(path.join(root, 'documents')); host.tools.configureHostServices({ skills })
     await host.tools.beginRun(grant)
-    const listed = await host.tools.execute(grant.runId, 'list', { name: 'skills.list', input: {} })
+    const listed = await host.tools.executeOrdinary(grant.runId, 'list', { name: 'file.list', input: { source: 'skill' } })
     expect(listed).toMatchObject({ kind: 'read', data: { entries: [expect.objectContaining({ name: 'built-in' }),
       expect.objectContaining({ name: 'user/用户方法' }), expect.objectContaining({ name: 'workspace/工作空间方法' })] } })
     expect(JSON.stringify(listed)).not.toContain('BODY_'); expect(JSON.stringify(listed)).not.toContain('无授权方法')
-    expect(await host.tools.execute(grant.runId, 'read', { name: 'skills.read', input: { skill: 'workspace/工作空间方法' } }))
+    expect(await host.tools.executeOrdinary(grant.runId, 'read', { name: 'file.read', input: { source: 'skill', sourceId: 'workspace/工作空间方法' } }))
       .toMatchObject({ kind: 'read', data: { content: expect.stringContaining('BODY_工作空间方法') } })
     active = false
     await expect(skills.read({ skill: 'workspace/工作空间方法', path: 'SKILL.md', offset: 0, limit: 200 }, grant.runId)).rejects.toMatchObject({ code: 'skill-authority-revoked' })
     expect(await skills.read({ skill: 'user/用户方法', path: 'SKILL.md', offset: 0, limit: 200 }, grant.runId))
       .toMatchObject({ status: 'read', content: expect.stringContaining('BODY_用户方法') })
     await host.tools.stop(grant.runId)
-    expect(await host.tools.execute(grant.runId, 'late', { name: 'skills.read', input: { skill: 'user/用户方法' } })).toMatchObject({ kind: 'error', code: 'run-stopped' })
+    expect(await host.tools.executeOrdinary(grant.runId, 'late', { name: 'file.read', input: { source: 'skill', sourceId: 'user/用户方法' } })).toMatchObject({ kind: 'error', code: 'run-stopped' })
     for (const filename of sources) expect(await fs.readFile(filename, 'utf8')).toContain('BODY_')
   } finally {
     vi.unstubAllEnvs()

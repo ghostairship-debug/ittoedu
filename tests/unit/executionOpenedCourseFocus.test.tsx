@@ -13,14 +13,18 @@ const conversation = (conversationId: string, title: string): ConversationRecord
   conversationId, title, workspaceId: workspace.workspaceId, messages: [], attachmentIds: [], inputDraft: '', inputAttachments: [],
   frozenContextRefs: [], runIndex: { builtinRunIds: [], externalRunIds: [], externalPortIds: [] }, revision: 1, createdAt: 1, updatedAt: 1,
 })
-const opened = (name: 'file.create' | 'file.open', documentId = 'new-course', writable = true) => ({ kind: 'read', data: {
+const opened = (name: 'file.write' | 'file.read', documentId = 'new-course', writable = true) => ({ kind: 'read', data: {
   documentId, target: 'host-issued-target', writable,
-  ...(name === 'file.create' ? { course: { surfaceCount: 1, surfaces: [{ title: '第 1 页', kind: 'slide', childCount: 0 }] } } : { kind: 'course-v10' }),
+  kind: 'glx-v2', epoch: 'epoch', revision: 0, project: { pages: [{ id: 'page', title: '第 1 页' }] },
+  ...(name === 'file.write' ? { status: 'created', saved: false, dirty: true } : { path: 'lesson.glx' }),
 } })
-const resultEvent = (sequence: number, toolName: string, result: unknown, changes: Partial<ExecutionEvent> = {}): ExecutionEvent => ({
+const resultEvent = (sequence: number, toolName: string, result: { kind: string; data?: Record<string, unknown>; code?: string; message?: string } | null,
+  changes: Partial<ExecutionEvent> = {}): ExecutionEvent => ({
   eventId: `event-${sequence}`, conversationId: 'a', taskId: 'task', runId: 'run', itemId: `call-${sequence}`,
   time: sequence, sequence, source: 'builtin', type: 'tool', update: 'snapshot',
-  data: { status: toolName === 'file.create' ? 'written' : 'completed', toolName, output: JSON.stringify(result) }, ...changes,
+  data: { status: toolName === 'file.write' ? 'draft-applied' : 'completed', toolName, output: JSON.stringify(result),
+    ...(toolName === 'file.read' && result?.data?.path && typeof result.data.documentId === 'string'
+      ? { documentId: result.data.documentId } : {}) }, ...changes,
 })
 
 function fixture(history: ExecutionEvent[] = []) {
@@ -77,39 +81,43 @@ it('opens a live webpage draft once and offers the same document from history wi
   expect(value.locate.mock.calls).toEqual([['展览'], ['展览']])
 })
 
-it('shows a newly created formal course, and an explicit live open of the same course, through the existing document locator', async () => {
+it('shows a new GLX draft and a subsequent live open through the existing document locator', async () => {
   const value = fixture()
   await mount(value)
-  act(() => value.emit(resultEvent(1, 'file.create', opened('file.create'))))
+  act(() => value.emit(resultEvent(1, 'file.write', opened('file.write'))))
   await waitFor(() => expect(value.locate).toHaveBeenCalledWith('new-course'))
-  act(() => value.emit(resultEvent(2, 'file.open', opened('file.open'))))
+  act(() => value.emit(resultEvent(2, 'file.read', opened('file.read'))))
   await waitFor(() => expect(value.locate.mock.calls).toEqual([['new-course'], ['new-course']]))
+  const created = opened('file.read', 'named-course')
+  act(() => value.emit(resultEvent(3, 'file.write', null, { data: { toolName: 'file.write', status: 'written',
+    output: JSON.stringify({ ...created, data: { ...created.data, operation: { status: 'success' }, saved: true } }) } })))
+  await waitFor(() => expect(value.locate).toHaveBeenLastCalledWith('named-course'))
 })
 
 it('keeps readonly, reference, text, failed, external MCP and background results from changing the foreground document', async () => {
   const value = fixture()
   await mount(value)
   const ignored = [
-    resultEvent(1, 'file.open', opened('file.open', 'reference-course', false)),
+    resultEvent(1, 'file.read', opened('file.read', 'reference-course', false)),
     resultEvent(2, 'file.read', { kind: 'read', data: { text: '参考正文', documentId: 'reference', writable: true } }),
-    resultEvent(3, 'file.open', { kind: 'read', data: { kind: 'text', documentId: 'notes', target: 'target', writable: true } }),
-    resultEvent(4, 'file.create', { kind: 'read', data: { path: 'saved.glx', openError: '文件已创建，但暂时无法打开' } }),
-    resultEvent(5, 'file.open', { kind: 'error', code: 'file-tool-failed', message: '无法打开' }, { data: { toolName: 'file.open', status: 'failed' } }),
-    resultEvent(6, 'file.open', opened('file.open'), { source: 'external-mcp' }),
+    resultEvent(3, 'file.read', { kind: 'read', data: { kind: 'text', documentId: 'notes', target: 'target', writable: true } }),
+    resultEvent(4, 'file.write', { kind: 'read', data: { path: 'saved.glx', openError: '文件已创建，但暂时无法打开' } }),
+    resultEvent(5, 'file.read', { kind: 'error', code: 'file-tool-failed', message: '无法打开' }, { data: { toolName: 'file.read', status: 'failed' } }),
+    resultEvent(6, 'file.read', opened('file.read'), { source: 'external-mcp' }),
   ]
   act(() => ignored.forEach(value.emit))
-  act(() => value.emit(resultEvent(1, 'file.open', opened('file.open', 'background-course'), { eventId: 'background', conversationId: 'b', runId: 'background-run' })))
+  act(() => value.emit(resultEvent(1, 'file.read', opened('file.read', 'background-course'), { eventId: 'background', conversationId: 'b', runId: 'background-run' })))
   await act(async () => {})
   expect(value.locate).not.toHaveBeenCalled()
-  act(() => value.emit(resultEvent(7, 'file.create', opened('file.create'))))
+  act(() => value.emit(resultEvent(7, 'file.write', opened('file.write'))))
   await waitFor(() => expect(value.locate).toHaveBeenCalledOnce())
 })
 
 it('does not navigate for loaded history or repeat a consumed result after rerendering or switching conversations', async () => {
-  const prior = resultEvent(1, 'file.create', opened('file.create', 'old-course'))
+  const prior = resultEvent(1, 'file.write', opened('file.write', 'old-course'))
   const value = fixture([prior]), view = await mount(value)
   expect(value.locate).not.toHaveBeenCalled()
-  const live = resultEvent(2, 'file.create', opened('file.create'))
+  const live = resultEvent(2, 'file.write', opened('file.write'))
   act(() => value.emit(live))
   await waitFor(() => expect(value.locate).toHaveBeenCalledOnce())
   view.rerender(<ExecutionAssistant {...value.props} onLocateDocument={id => value.locate(id)} />)
@@ -126,12 +134,12 @@ it('discards a delayed open result after the selected conversation changes', asy
   let resolve!: (output: string) => void
   value.api.blob.mockImplementationOnce(() => new Promise<string>(done => { resolve = done }))
   await mount(value)
-  const pending = resultEvent(1, 'file.open', null, { data: { toolName: 'file.open', status: 'completed',
+  const pending = resultEvent(1, 'file.read', null, { data: { toolName: 'file.read', status: 'completed', documentId: 'pending',
     outputRef: { id: 'a'.repeat(64), bytes: 50000, mime: 'text/plain;charset=utf-8' } } })
   act(() => value.emit(pending))
   await waitFor(() => expect(value.api.blob).toHaveBeenCalledOnce())
   await switchConversation('其他会话')
-  await act(async () => resolve(JSON.stringify(opened('file.open'))))
+  await act(async () => resolve(JSON.stringify(opened('file.read'))))
   expect(value.locate).not.toHaveBeenCalled()
   await switchConversation('当前会话')
   act(() => value.emit(pending))
@@ -145,10 +153,10 @@ it('does not let an older asynchronous receipt pull focus back from a newer open
   let resolve!: (output: string) => void
   value.api.blob.mockImplementationOnce(() => new Promise<string>(done => { resolve = done }))
   await mount(value)
-  act(() => value.emit(resultEvent(1, 'file.open', null, { data: { toolName: 'file.open', status: 'completed',
+  act(() => value.emit(resultEvent(1, 'file.read', null, { data: { toolName: 'file.read', status: 'completed', documentId: 'pending',
     outputRef: { id: 'a'.repeat(64), bytes: 50000, mime: 'text/plain;charset=utf-8' } } })))
-  act(() => value.emit(resultEvent(2, 'file.open', opened('file.open', 'latest-course'))))
+  act(() => value.emit(resultEvent(2, 'file.read', opened('file.read', 'latest-course'))))
   await waitFor(() => expect(value.locate.mock.calls).toEqual([['latest-course']]))
-  await act(async () => resolve(JSON.stringify(opened('file.open', 'older-course'))))
+  await act(async () => resolve(JSON.stringify(opened('file.read', 'older-course'))))
   expect(value.locate.mock.calls).toEqual([['latest-course']])
 })

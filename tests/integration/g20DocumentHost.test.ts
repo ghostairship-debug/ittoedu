@@ -3,7 +3,8 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { afterEach, expect, it } from 'vitest'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
+import { createBlankGlxBytes } from '../../src/core/drivers/GlxV2Driver'
+import { createGlxProjectSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 
@@ -27,23 +28,49 @@ async function edit(host: DocumentHostService, snapshot: DocumentSnapshot, opera
   return host.operate({ type: 'dispatch', operation: { documentId: snapshot.documentId, epoch: snapshot.epoch, baseRevision: snapshot.revision, operationId, actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source } } } })
 }
 
-it('G20 automatic starter is pristine, reuses one writer and becomes recoverable after a real edit', async () => {
-  const { host, recovery } = await setup()
-  const [a, b] = await Promise.all([host.bootstrapCourse(), host.bootstrapCourse()])
+it('opens a saved GLX once, exposes only a real draft on restart, and rejects forged pristine input', async () => {
+  const { host, directory, recovery } = await setup()
+  const filename = path.join(directory, '起稿.glx')
+  await fs.writeFile(filename, await createBlankGlxBytes('起稿'))
+  const [a, b] = await Promise.all([host.open(filename), host.open(filename)])
   expect(a.documentId).toBe(b.documentId)
-  expect(a).toMatchObject({ dirty: false, binding: { kind: 'untitled' }, undoDepth: 0 })
+  expect(a).toMatchObject({ dirty: false, binding: { kind: 'file' }, undoDepth: 0 })
   expect(await host.operate({ type: 'recoverable' })).toEqual([])
-  if (a.model.kind !== 'course-v10') throw new Error('starter kind')
-  expect(await host.operate({ type: 'dispatch', operation: { documentId: a.documentId, epoch: a.epoch,
-    operationId: 'edit-starter', baseRevision: a.revision, actor: 'human',
-    mutation: { type: 'command', command: captureComponentOperation(a.model.project, [{ type: 'project.title.set', title: '有内容的课件' }]) },
-  } })).toMatchObject({ status: 'applied' })
-  expect(await host.bootstrapCourse()).toMatchObject({ documentId: a.documentId, dirty: true, undoDepth: 1 })
+  if (a.binding.kind !== 'file') throw new Error('Expected a file')
+  const proposed = JSON.stringify({ ...JSON.parse(a.model.source), title: '非法正文合并' })
+  expect(await edit(host, a, 'raw-replace', proposed)).toMatchObject({ status: 'denied', code: 'project-edit-required' })
+  await expect(host.reconcileFile({ documentId: a.documentId, epoch: a.epoch, baseRevision: a.revision, choice: 'local',
+    bindingVersion: a.binding.bindingVersion, version: a.binding.version, source: proposed })).rejects.toThrow('合并正文')
+  expect(await host.internalAPI.read(a.documentId)).toMatchObject({ revision: a.revision, undoDepth: 0 })
+  const project = createGlxProjectSession(host.registry.get(a.documentId), { actor: 'human' })
+  const model = project.snapshot()
+  model.manifest.title = '已改稿'
+  await project.commit(model, project.revision)
+  for (const type of ['undo', 'redo'] as const) {
+    const operation = { documentId: a.documentId, epoch: a.epoch, operationId: type, actor: 'human',
+      baseRevision: project.revision, mutation: { type } }
+    expect(await host.operate({ type: 'dispatch', operation })).toMatchObject({ status: 'applied' })
+    expect(project.snapshot().manifest.title).toBe(type === 'undo' ? '起稿' : '已改稿')
+  }
+  expect(await host.open(filename)).toMatchObject({ documentId: a.documentId, dirty: true, undoDepth: 1 })
   expect(await host.operate({ type: 'recoverable' })).toEqual([])
-  expect(await new DocumentHostService(recovery).operate({ type: 'recoverable' })).toMatchObject([{ documentId: a.documentId, dirty: true }])
-  const created = await host.operate({ type: 'create', model: a.model, suggestedName: '用户新建.h5lesson' }) as DocumentSnapshot
-  expect(created.dirty).toBe(true)
-  await expect(host.operate({ type: 'create', model: a.model, suggestedName: '不可假保存.h5lesson', pristine: true })).rejects.toThrow()
+  await host.glx(a.documentId).close(false)
+  const cold = new DocumentHostService(recovery)
+  expect(await cold.operate({ type: 'recoverable' })).toMatchObject([{ documentId: a.documentId, dirty: true }])
+  await expect(cold.operate({ type: 'create', model: a.model, suggestedName: '不可假保存.glx', pristine: true })).rejects.toThrow()
+})
+
+it('retains a GLX draft when an external edit changes the file to plain text', async () => {
+  const { host, directory } = await setup()
+  const filename = path.join(directory, '替换.glx')
+  await fs.writeFile(filename, await createBlankGlxBytes('原稿'))
+  const current = await host.open(filename)
+  try {
+    await fs.writeFile(filename, 'raw text')
+    await expect(host.observeFile(current.documentId)).rejects.toThrow('GLX v2')
+    expect((await host.internalAPI.read(current.documentId)).model.source).toBe(current.model.source)
+    expect(await fs.readFile(filename, 'utf8')).toBe('raw text')
+  } finally { await host.glx(current.documentId).close(false) }
 })
 
 it('G20 real FileService bridge preserves source, conflicts, Save As, reopen and explicit discard', async () => {

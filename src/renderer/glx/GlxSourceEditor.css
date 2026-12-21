@@ -1,0 +1,100 @@
+.glx-source-editor {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+  background: var(--panel-bg, white);
+  color: var(--text-primary, #233339);
+  font-size: 13px;
+  --source-border: var(--border, #dce2e6);
+  --source-accent: #087e71;
+}
+.glx-source-tools, .glx-source-fields, .glx-source-code span {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.glx-source-tools {
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--source-border);
+}
+.glx-source-tools strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.glx-source-editor :is(button,select) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--source-border);
+  color: inherit;
+  background: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.glx-source-editor :is(button,select):disabled { opacity: .5; cursor: default }
+.glx-source-editor button:hover:enabled, .glx-source-editor button[aria-pressed="true"] { border-color: var(--source-accent) }
+.glx-source-editor .glx-source-apply { background: var(--source-accent); color: white; border-color: transparent }
+.glx-source-editor svg { width: 15px; height: 15px }
+.glx-source-issue { padding: 8px 12px; background: #fff3e7; color: #904219; overflow-wrap: anywhere }
+.glx-source-body, .glx-source-scene, .glx-source-panel, .glx-source-code {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex: 1;
+}
+.glx-source-scene, .glx-source-panel, .glx-source-code { flex-direction: column; gap: 10px }
+.glx-source-scene {
+  flex: 2;
+  padding: 16px;
+  background: var(--canvas-workspace, #f0f3f5);
+  border-right: 1px solid var(--source-border);
+  overflow: hidden;
+}
+.glx-source-scene small { color: var(--text-secondary, #506366); font-size: 12px }
+.glx-source-stage { flex: 1; min-height: 0; display: grid; place-items: center; grid-template: minmax(0,1fr) / minmax(0,1fr) }
+.glx-source-stage iframe {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: top left;
+  border: 0;
+  background: white;
+  box-shadow: 0 6px 22px #1a293716;
+}
+.glx-source-pick { position: absolute; inset: 0; overflow: hidden; cursor: crosshair; touch-action: none }
+.glx-source-outline { position: absolute; pointer-events: none; outline: 2px solid #07978b; background: #15af9714 }
+.glx-source-panel { min-width: min(310px, 100%); padding: 12px; overflow: auto }
+.glx-source-fields:empty { display: none }
+.glx-source-fields select { flex: 1 }
+.glx-source-order { display: flex; flex-direction: column; gap: 6px }
+.glx-source-order select:first-child { flex: 2 }
+.glx-source-order select:last-child { flex: 0 0 88px }
+.glx-source-order small { color: var(--text-secondary, #506366) }
+.glx-source-field { display: flex; flex-direction: column; gap: 5px; overflow-wrap: anywhere }
+.glx-source-editor textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--source-border);
+  font: 13px/19px Consolas, monospace;
+  color: inherit;
+  background: inherit;
+  resize: vertical;
+}
+.glx-source-editor textarea:focus { outline: 2px solid var(--source-accent); outline-offset: -1px }
+.glx-source-formula { font-size: 20px; overflow: auto; padding: 9px 0; flex-shrink: 0 }
+.glx-source-code { min-height: 140px; gap: 6px }
+.glx-source-code textarea { flex: 1; resize: none; tab-size: 2; background: var(--canvas-workspace, #f7f9fb) }
+@container (max-width: 740px) {
+  .glx-source-body { flex-direction: column }
+  .glx-source-scene { flex: 1; padding: 8px 12px }
+  .glx-source-panel { flex: 1.2; padding: 8px 12px }
+}

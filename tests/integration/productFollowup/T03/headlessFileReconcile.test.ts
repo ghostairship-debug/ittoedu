@@ -22,7 +22,7 @@ it('headless public MCP compares real disk changes, reconciles disk or local the
       withFileLease: (id, work) => host.registry.get(id).withFileLease(lease => work(() => lease.read())) },
       operations: new DocumentDeliveryOperationStore(path.join(directory, 'delivery')), authorize: async () => undefined,
       resolveSaveDestination: async ({ snapshot }) => snapshot.binding.kind === 'file' ? snapshot.binding.path : undefined,
-      resolveExportDestination: async () => null, build: { build: unused }, writer: { writeNew: unused, inspect: unused } })
+      resolveExportDestination: async () => null, writer: { writeNew: unused, inspect: unused } })
     host.tools.configureHostServices({ deliveries })
     let reachedStop!: () => void
     const stopping = new Promise<void>(resolve => { reachedStop = resolve })

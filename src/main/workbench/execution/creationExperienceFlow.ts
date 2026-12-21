@@ -46,7 +46,7 @@ export function rebindExperienceFlowDecisions(decisions: readonly ExperienceFlow
  * only distinguish recorded evidence from the current draft; no gate is added.
  */
 export function creationExperienceFlowFacts(
-  documents: readonly { documentId: string; kind: string; epoch?: string; revision?: number }[],
+  documents: readonly { documentId: string; kind: string; glx?: boolean; epoch?: string; revision?: number }[],
   created: readonly { documentId: string; sourceId: string }[],
   decisions: readonly ExperienceFlowDecision[] | undefined,
   currentIds: ReadonlyMap<string, string> = new Map(),
@@ -57,9 +57,9 @@ export function creationExperienceFlowFacts(
   const choices = new Map((decisions ?? []).map(item => [currentId(item.documentId), item]))
   return documents.flatMap(document => {
     const source = sources.get(document.documentId), choice = choices.get(document.documentId)
-    if (document.kind !== 'course-v10' || !source && !choice) return []
+    if (!document.glx || !source && !choice) return []
     const relevant = observations.filter(item => currentId(item.identity.documentId) === document.documentId)
-    const observation = relevant.at(-1), action = relevant.findLast(item => item.actionReceipt)
+    const observation = relevant.at(-1), action = relevant.filter(item => item.actionReceipt).at(-1)
     const evidence = (item: CreationExperienceObservation) => ({ sourceId: item.sourceId,
       identity: item.identity, atCurrentRevision: item.identity.documentId === document.documentId
         && item.identity.epoch === document.epoch && item.identity.revision === document.revision })

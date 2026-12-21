@@ -5,9 +5,9 @@ export type ArchiveKind = 'project' | 'component'
 function archiveError(kind: ArchiveKind, message: string): UserFacingError {
   if (kind === 'component') {
     return new UserFacingError(
-      '组件包无效',
+      '资源包无效',
       message,
-      '请确认文件来自可信来源，并重新导出 .h5component 组件包。',
+      '请确认资源来源并重新导出。',
     )
   }
 
@@ -66,12 +66,4 @@ export function assertSafeArchivePath(
 
 export function isArchiveDirectory(path: string): boolean {
   return path.endsWith('/')
-}
-
-export function componentPackageKey(packageId: string, version: string): string {
-  return `${packageId}@${version}`
-}
-
-export function componentArchiveRoot(packageId: string, version: string): string {
-  return `components/${componentPackageKey(packageId, version)}`
 }

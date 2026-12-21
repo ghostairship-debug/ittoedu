@@ -1,6 +1,5 @@
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
-import { requireWorkspaceRoot } from '../helpers/workspaceGrant'
 // @vitest-environment node
+import { requireWorkspaceRoot } from '../helpers/workspaceGrant'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -19,12 +18,14 @@ import type { ImageModelSelection } from '../../src/shared/workbench/images'
 import type { ImageGenerationRequest } from '../../src/shared/workbench/images'
 import type { ImageProviderReference } from '../../src/main/workbench/images/ImageProviderPort'
 import type { ToolResult } from '../../src/shared/workbench/tools'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { importGlxMedia } from '../../src/main/workbench/glx/GlxInsert'
+import { operateGlx } from '../../src/main/workbench/glx/GlxDesktopService'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
 import { dispatchMaterialTool, readMaterialImageSource } from '../../src/main/workbench/execution/MaterialReadTools'
-import { mediaFileInput } from '../../src/main/workbench/admittedMediaResource'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
@@ -48,10 +49,6 @@ const selection: ImageModelSelection = { imageModel: 'offline-fixture', connecti
 function data(result: ToolResult): any {
   if (result.kind !== 'read') throw new Error(JSON.stringify(result))
   return result.data
-}
-function course(snapshot: DocumentSnapshot) {
-  if (snapshot.model.kind !== 'course-v10') throw new Error('Expected Project V10')
-  return snapshot.model
 }
 async function fixture(pending = false) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ni02-recovered-')); roots.push(root)
@@ -203,7 +200,30 @@ it('returns directly consumable image sources from durable lookup without rebuil
   expect(await f.images.read(created.job)).toMatchObject({ runId: 'original', status: 'ready', stopped: false })
 })
 
-it('applies a material image source from its immutable directory entry as one background transaction without a read-and-copy relay', async () => {
+const pageId = 'start', blockId = 'cover'
+const frame = { x: 43, y: 71, w: 619, h: 311, z: 2 }
+const windowStub = {} as Parameters<typeof operateGlx>[1]
+const imageDocument = (host: DocumentHostService) => host.createGlx(createGlxModel({ title: '封面', files: {
+  'cover.svg': Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>'),
+  '.guoling/canvas.json': Buffer.from(JSON.stringify({ blocks: [{ id: blockId, pageId, path: 'cover.svg', frame }], cameras: [], states: [] })),
+} }))
+
+// Pass the admitted original to the same desktop image command as an explicit replacement.
+async function replaceImage(host: DocumentHostService, doc: DocumentSnapshot, runId: string, source: string) {
+  const { filename, mimeType, bytes } = await host.tools.readImageResource(runId, doc.documentId, source)
+  await operateGlx(host, windowStub, { type: 'image', documentId: doc.documentId, epoch: doc.epoch,
+    baseRevision: doc.revision, pageId, blockId, change: { kind: 'replace', filename, mimeType, bytes } })
+  const applied = await host.internalAPI.read(doc.documentId)
+  expect(applied.undoDepth).toBe(doc.undoDepth + 1)
+  expect(applied.revision).toBe(doc.revision + 1)
+  const block = modelToProjectData(applied.model).canvas.blocks[0]
+  expect(block).toMatchObject({ id: blockId, pageId, frame })
+  expect(block.path).not.toBe('cover.svg')
+  expect(applied.model.resources.assets['cover.svg']).toEqual(doc.model.resources.assets['cover.svg'])
+  return { applied, path: block.path }
+}
+
+it('uses the immutable material image directory entry, respects revoked access and reopens the changed GLX cover', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ni02-material-')); roots.push(root)
   const host = new DocumentHostService(path.join(root, 'documents'))
   const attachments = new AttachmentService({ directory: path.join(root, 'attachments') })
@@ -215,75 +235,75 @@ it('applies a material image source from its immutable directory entry as one ba
     read: async (_runId, name, input) => ({ kind: 'read', data: (await dispatchMaterialTool(attachments, ids, name, input)).data }),
     readResource: ({ resourceId }) => readMaterialImageSource(attachments, ids, resourceId),
   } })
-  const doc = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10('材料背景'),
-    resources: { assets: {}, components: {} } }, 'material.h5lesson')
+  const doc = await imageDocument(host)
   await host.tools.beginRun({ runId: 'material', actor: 'agent', documents: [{ documentId: doc.documentId, writable: [{ kind: 'document' }] }],
     materialIds: [original.id], fileAccess: { permission: 'workspace', workspaceRoot: root } })
   const listed = data(await host.tools.execute('material', 'list', { name: 'file.list', input: { source: 'material', sourceId: original.id } }))
   const source = listed.representations.find((item: { kind: string }) => item.kind === 'image').source
-  const target = await host.tools.issueTarget('material', doc.documentId, { kind: 'course-surface', surfaceId: componentSurfaces(course(doc).project)[0]!.id })
-  expect(await host.tools.execute('material', 'background', { name: 'surface.configure',
-    input: { target, settings: { background: { mode: 'own', source, fit: 'cover' } } } }))
-    .toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
-  const applied = await host.internalAPI.read(doc.documentId), model = course(applied)
-  expect(applied.undoDepth).toBe(doc.undoDepth + 1)
-  expect(applied.revision).toBe(doc.revision + 1)
-  const assetId = componentSurfaces(model.project)[0]!.background!.assetId!
-  expect(model.project.assets[assetId]).toMatchObject({ kind: 'image', mimeType: 'image/png' })
-  expect(model.resources.assets[assetId]!.byteLength).toBe(original.byteLength)
-  ids.clear()
-  expect(await host.tools.execute('material', 'denied-source', { name: 'surface.configure',
-    input: { target, settings: { background: { mode: 'own', source } } } })).toMatchObject({ kind: 'error' })
-  expect((await host.internalAPI.read(doc.documentId)).revision).toBe(applied.revision)
-  const filename = path.join(root, 'material.h5lesson')
-  await host.internalAPI.save(doc.documentId, filename)
-  const reopened = course(await new DocumentHostService(path.join(root, 'cold')).internalAPI.open(filename))
-  expect(componentSurfaces(reopened.project)[0]!.background!.assetId).toBe(assetId)
-  expect(reopened.resources.assets[assetId]!.byteLength).toBe(original.byteLength)
+  const cold = new DocumentHostService(path.join(root, 'cold'))
+  try {
+    const { applied, path: name } = await replaceImage(host, doc, 'material', source)
+    expect(applied.model.resources.assets[name]!.byteLength).toBe(original.byteLength)
+    ids.clear()
+    await expect(replaceImage(host, applied, 'material', source)).rejects.toThrow()
+    expect((await host.internalAPI.read(doc.documentId)).revision).toBe(applied.revision)
+    const filename = path.join(root, 'material.glx')
+    await host.internalAPI.save(doc.documentId, filename)
+    const reopened = await cold.open(filename)
+    expect(modelToProjectData(reopened.model).canvas.blocks[0].path).toBe(name)
+    expect(reopened.model.resources.assets[name]!.byteLength).toBe(original.byteLength)
+  } finally { await host.tools.stop('material'); await closeTestDocuments(cold); await closeTestDocuments(host) }
 })
 
-it('imports and replaces an authorized local video through the formal media consumer while preserving manual geometry and playback settings', async () => {
+it('imports authorized media originals and retains manual placement and both video streams through replacement and reopen', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ni02-video-')); roots.push(root)
   const host = new DocumentHostService(path.join(root, 'documents'))
   for (const name of ['motion.webm', 'motion-blue.webm']) await fs.copyFile(path.resolve('tests/fixtures/r18CommonTasks/materials', name), path.join(root, name))
-  host.tools.configureHostServices({ mediaFiles: { read: async (runId, source) => mediaFileInput(await host.agentFiles.readAuthorizedFile({
-    runId, workspaceRoot: root, permission: 'workspace',
-  }, source)) } })
-  const doc = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10('原视频导入'),
-    resources: { assets: {}, components: {} } }, 'video.h5lesson')
-  await host.tools.beginRun({ runId: 'video', actor: 'agent', documents: [{ documentId: doc.documentId, writable: [{ kind: 'document' }] }],
-    fileAccess: { permission: 'workspace', workspaceRoot: root } })
-  const surfaceId = componentSurfaces(course(doc).project)[0]!.id
-  const surface = await host.tools.issueTarget('video', doc.documentId, { kind: 'course-surface', surfaceId })
-  expect(await host.tools.execute('video', 'insert', { name: 'media.insert', input: { target: surface, source: 'motion.webm' } }))
-    .toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
-  const inserted = await host.internalAPI.read(doc.documentId), original = course(inserted)
-  const instanceId = componentSurfaces(original.project)[0]!.childIds[0]!, instance = original.project.instances[instanceId]!
-  expect(instance.definitionId).toBe('guoling.video')
-  const oldAssetId = (instance.data as { assetId: string }).assetId
-  const frame = { width: 619, height: 311, transform: [1, .1, 0, 1, 43, 71] as [number, number, number, number, number, number] }
-  expect(await host.internalAPI.dispatch({ documentId: doc.documentId, epoch: inserted.epoch, baseRevision: inserted.revision,
-    operationId: 'manual-video', actor: 'human', mutation: { type: 'command', command: captureComponentOperation(original.project, [
-      { type: 'frame.set', instanceId, frame }, { type: 'data.set', instanceId, path: ['volume'], value: .37 },
-    ]) } })).toMatchObject({ status: 'applied' })
-  const target = await host.tools.issueTarget('video', doc.documentId, { kind: 'course-instance', surfaceId, instanceId })
-  expect(await host.tools.execute('video', 'replace', { name: 'media.apply', input: { target, source: 'motion-blue.webm' } }))
-    .toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
-  const applied = course(await host.internalAPI.read(doc.documentId)), replaced = applied.project.instances[instanceId]!
-  expect(replaced.frame).toEqual(frame)
-  expect(replaced.data).toMatchObject({ volume: .37, showControls: true })
-  const assetId = (replaced.data as { assetId: string }).assetId
-  expect(assetId).not.toBe(oldAssetId)
-  expect(applied.resources.assets[oldAssetId]!.byteLength).toBe(4021)
-  expect(applied.resources.assets[assetId]!.byteLength).toBe(4044)
-  const filename = path.join(root, 'video.h5lesson')
-  await host.internalAPI.save(doc.documentId, filename)
-  const reopened = course(await new DocumentHostService(path.join(root, 'cold')).internalAPI.open(filename))
-  expect(reopened.project.instances[instanceId]).toEqual(replaced)
-  expect(reopened.resources.assets[assetId]!.byteLength).toBe(4044)
+  const cold = new DocumentHostService(path.join(root, 'cold'))
+  const doc = await host.createGlx(createGlxModel({ title: '原视频导入' }))
+  const session = host.registry.get(doc.documentId)
+  const scope = { documentId: doc.documentId, epoch: doc.epoch }
+  const importVideo = async (name: string) => {
+    const file = await host.agentFiles.readAuthorizedFile({ runId: 'video', workspaceRoot: root, permission: 'workspace' }, name)
+    return importGlxMedia(session, file.path, { epoch: doc.epoch, baseRevision: session.read().revision, pageId })
+  }
+  try {
+    const first = await importVideo('motion.webm')
+    const original = modelToProjectData(first.model).canvas.blocks[0]
+    await operateGlx(host, windowStub, { type: 'project', ...scope, baseRevision: first.revision, operations: [
+      { op: 'block.move', blockId: original.id, x: frame.x, y: frame.y, z: frame.z },
+      { op: 'block.resize', blockId: original.id, w: frame.w, h: frame.h },
+    ] })
+    const second = await importVideo('motion-blue.webm')
+    const [placed, replacement] = modelToProjectData(second.model).canvas.blocks
+    expect(placed.frame).toEqual(frame)
+    expect(replacement.path).not.toBe(original.path)
+    await operateGlx(host, windowStub, { type: 'project', ...scope, baseRevision: second.revision, operations: [
+      { op: 'block.remove', blockId: replacement.id }, { op: 'block.remove', blockId: placed.id },
+      { op: 'block.place', block: { ...placed, path: replacement.path } },
+    ] })
+    expect(session.read().undoDepth).toBe(second.undoDepth + 1)
+    const filename = path.join(root, 'video.glx')
+    await host.internalAPI.save(doc.documentId, filename)
+    const reopened = await cold.open(filename)
+    expect(modelToProjectData(reopened.model).canvas.blocks).toEqual([{ ...placed, path: replacement.path }])
+    const media = reopened.model.resources.glx!.media
+    expect(media[original.path]).toMatchObject({ size: 4021, mime: 'video/webm' })
+    expect(media[replacement.path]).toMatchObject({ size: 4044, mime: 'video/webm' })
+    await cold.tools.beginRun({ runId: 'page', actor: 'agent', documents: [
+      { documentId: reopened.documentId, writable: [{ kind: 'course-surface', surfaceId: pageId }] },
+    ] })
+    try {
+      const frozen = await cold.tools.prepareTaskTargetInputs('page', { path: 'index.html' })
+      expect(frozen.context.inputs.media).toEqual([{ projectPath: replacement.path, size: 4044,
+        mimeType: 'video/webm', access: 'metadata-only' }])
+      expect(frozen.sources.map(item => item.name)).toEqual(['__task_target/index.html'])
+      expect(JSON.stringify(frozen.context)).not.toContain(media[replacement.path].storageRef)
+    } finally { await cold.tools.stop('page') }
+  } finally { await closeTestDocuments(cold); await closeTestDocuments(host) }
 })
 
-it('applies the source recovered by actual MCP success lookup without replay or an intermediate resource read and retains its run boundary', async () => {
+it('applies the source recovered by actual MCP success lookup without replay and retains its run boundary', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ni02-mcp-')); roots.push(root)
   const bytes = await fs.readFile(path.resolve('tests/fixtures/g20M17/local-media.png'))
   const server = new Server({ name: 'media-fixture', version: '1.0' }, { capabilities: { tools: {} } })
@@ -304,8 +324,7 @@ it('applies the source recovered by actual MCP success lookup without replay or 
   host.tools.configureHostServices({ mcp, beginRun: async grant => mcp.beginRun(grant.runId, { allowedTools: ['image'], writeAllowed: false }),
     stopRun: runId => mcp.stopRun(runId) })
   try {
-    const doc = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10('MCP 图片'),
-      resources: { assets: {}, components: {} } }, 'mcp.h5lesson')
+    const doc = await imageDocument(host)
     for (const runId of ['mcp', 'unrelated']) await host.tools.beginRun({ runId, actor: 'agent',
       documents: [{ documentId: doc.documentId, writable: [{ kind: 'document' }] }], fileAccess: { permission: 'workspace', workspaceRoot: root } })
     const call = { name: 'mcp.invoke', input: { name: 'mcp.fixture.image', arguments: {} } } as const
@@ -316,18 +335,14 @@ it('applies the source recovered by actual MCP success lookup without replay or 
     const source = recovered.content[0].source
     expect(source).toBe(response.content[0].source)
     expect(await host.tools.lookup('unrelated', 'remote', call)).toBeNull()
-    const surfaceId = componentSurfaces(course(doc).project)[0]!.id
-    const target = await host.tools.issueTarget('mcp', doc.documentId, { kind: 'course-surface', surfaceId })
-    expect(await host.tools.execute('mcp', 'apply', { name: 'media.insert', input: { target, source } }))
-      .toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
-    const applied = await host.internalAPI.read(doc.documentId), model = course(applied)
-    const instance = model.project.instances[componentSurfaces(model.project)[0]!.childIds[0]!]!
-    const assetId = (instance.data as { assetId: string }).assetId
-    expect(model.resources.assets[assetId]!.byteLength).toBe(bytes.byteLength)
-    expect(applied.undoDepth).toBe(doc.undoDepth + 1)
-    const foreignTarget = await host.tools.issueTarget('unrelated', doc.documentId, { kind: 'course-surface', surfaceId })
-    expect(await host.tools.execute('unrelated', 'denied', { name: 'media.insert', input: { target: foreignTarget, source } })).toMatchObject({ kind: 'error' })
+    const { applied, path: name } = await replaceImage(host, doc, 'mcp', source)
+    expect(Buffer.from(applied.model.resources.assets[name]!)).toEqual(bytes)
+    await expect(replaceImage(host, applied, 'unrelated', source)).rejects.toThrow()
     expect((await host.internalAPI.read(doc.documentId)).revision).toBe(applied.revision)
     expect(remoteCalls).toHaveBeenCalledOnce()
-  } finally { await mcp.endRun('mcp'); await mcp.endRun('unrelated'); await server.close() }
+  } finally {
+    await host.tools.stop('mcp'); await host.tools.stop('unrelated')
+    await closeTestDocuments(host)
+    await mcp.endRun('mcp'); await mcp.endRun('unrelated'); await server.close()
+  }
 })

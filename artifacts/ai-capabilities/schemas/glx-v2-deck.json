@@ -1,0 +1,109 @@
+{
+  "$defs": {
+    "__schema0": {
+      "additionalProperties": false,
+      "properties": {
+        "chapter": {
+          "$ref": "#/$defs/__schema1"
+        },
+        "chapterPath": {
+          "items": {
+            "$ref": "#/$defs/__schema1"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "height": {
+          "$ref": "#/$defs/__schema2"
+        },
+        "id": {
+          "$ref": "#/$defs/__schema1"
+        },
+        "nextPageId": {
+          "$ref": "#/$defs/__schema1"
+        },
+        "path": {
+          "type": "string"
+        },
+        "title": {
+          "$ref": "#/$defs/__schema1"
+        },
+        "width": {
+          "$ref": "#/$defs/__schema2"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "path",
+        "width",
+        "height"
+      ],
+      "type": "object"
+    },
+    "__schema1": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "__schema2": {
+      "exclusiveMinimum": 0,
+      "type": "number"
+    },
+    "__schema3": {
+      "additionalProperties": false,
+      "properties": {
+        "chapter": {
+          "$ref": "#/$defs/__schema1"
+        },
+        "children": {
+          "items": {
+            "$ref": "#/$defs/__schema3"
+          },
+          "type": "array"
+        },
+        "pageIds": {
+          "items": {
+            "$ref": "#/$defs/__schema1"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "pageIds"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "navigation": {
+      "enum": [
+        "linear",
+        "authored"
+      ],
+      "type": "string"
+    },
+    "pages": {
+      "items": {
+        "$ref": "#/$defs/__schema0"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "showToc": {
+      "type": "boolean"
+    },
+    "toc": {
+      "items": {
+        "$ref": "#/$defs/__schema3"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "pages",
+    "toc"
+  ],
+  "type": "object"
+}

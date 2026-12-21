@@ -6,14 +6,9 @@ import { MODEL_DELIVERY_BYTES, modelJsonBytes } from '../../src/core/tools/model
 import { projectCurrentToolResult, projectFinalDeliveryContext } from '../../src/main/workbench/execution/ExecutionContextProjection'
 import type { ProgrammaticJournalEntry } from '../../src/shared/workbench/programmatic'
 import type { ToolResult } from '../../src/shared/workbench/tools'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { prepareCourseElementEdits } from '../../src/core/course/courseElementInsertion'
-import { applyComponentOperation, captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
-import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
-import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform'
+import { firstPage, otherPage, openTaskProject } from '../helpers/glxTaskProject'
 
+// Historical operation receipts remain navigable when restoring an existing conversation.
 const sourceId = 'run:receipt-navigation:39'
 const payload = (result: ToolResult): Record<string, any> => {
   expect(result.kind, JSON.stringify(result)).toBe('read')
@@ -99,50 +94,35 @@ it('delivers measured text loss and all twelve page addresses before bulky objec
   }
 })
 
-it('uses the delivered native data paths for actual Gateway read/update without a directory read or adopting an unread human baseline', async () => {
-  let project = createBlankCourseProjectV10('native receipt continuation')
-  const surfaceId = project.rootIds[0]!, added: string[] = []
-  for (const kind of ['chart', 'table', 'text'] as const) {
-    const prepared = prepareCourseElementEdits(project, surfaceId, null, kind, {})
-    project = applyComponentOperation(project, captureComponentOperation(project, prepared.edits))
-    added.push(prepared.instanceIds[0]!)
-  }
-  const [chartId, tableId, humanId] = added as [string, string, string]
-  const driver = new CourseV10Driver(), registry = new DocumentRegistry({ drivers: [driver], createId: randomUUID,
-    bindingKey: binding => binding.path, persistence: { async append() {}, async save() { throw new Error('Not a save test') } } })
-  const session = await registry.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'receipt.glx')
-  const gateway = new DocumentToolGateway(registry, [driver], randomUUID, { componentContent: {
-    async plan() { throw new Error('This continuation must not re-plan content') },
-    async apply() { throw new Error('This continuation uses the actual native Gateway writer') },
-    async source() { throw new Error('This continuation must not read an external source') },
-  } }), runId = randomUUID()
-  await gateway.beginRun({ runId, actor: 'agent', documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }] })
+it('continues paginated GLX file navigation by the returned path without adopting an unread hand edit', async () => {
+  const { run, tools, session, humanEdit, close } = await openTaskProject()
   try {
-    const beforeHuman = session.read()
-    expect(await session.execute({ documentId: beforeHuman.documentId, epoch: beforeHuman.epoch, baseRevision: beforeHuman.revision,
-      operationId: randomUUID(), actor: 'human', mutation: { type: 'command', command: captureComponentOperation(project,
-        [{ type: 'instance.patch', instanceId: humanId, patch: { name: 'unread-human-change' } }]) } })).toMatchObject({ status: 'applied' })
-    const humanBefore = structuredClone((session.read().model as any).project.instances[humanId])
-    const files = componentProjectFiles(project, { assets: {}, components: {} }).filter(f => f.kind === 'data'
-      && f.target?.kind === 'instance' && [chartId, tableId].includes(f.target.instanceId)).map(f => ({ path: f.path, type: f.kind }))
-    const projected = final(apply(files)), navigation = payload(projected).fileNavigation[0]
-    const calls: string[] = []
-    for (const entry of navigation.files) {
-      calls.push('project.read')
-      const read = payload(await gateway.execute(runId, randomUUID(), { name: 'project.read', input: { path: entry.path, full: true } }))
-      expect(JSON.parse(read.content)).toEqual(expect.any(Object))
-      expect(read.target).toEqual(expect.any(String))
-      calls.push('object.update')
-      expect(await gateway.execute(runId, randomUUID(), { name: 'object.update', input: { target: read.target, properties: { label: 'continued from ACK' } } }))
-        .toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+    const call = (name: string, input: Record<string, unknown>) =>
+      tools.execute(run, randomUUID(), { name, input: { source: 'project', ...input } })
+    const paths: string[] = []
+    let offset = 0
+    for (;;) {
+      const list = payload(modelToolResult('file.list', await call('file.list', { offset, limit: 2 })))
+      expect(list.files.length).toBeLessThanOrEqual(2)
+      paths.push(...list.files.map((item: { path: string }) => item.path))
+      if (!list.hasMore) break
+      expect(list.nextOffset).toBeGreaterThan(offset)
+      offset = list.nextOffset
     }
-    const after = (session.read().model as any).project
-    expect(after.instances[chartId].name).toBe('continued from ACK')
-    expect(after.instances[tableId].name).toBe('continued from ACK')
-    expect(after.instances[chartId].data).toEqual(project.instances[chartId]!.data)
-    expect(after.instances[tableId].data).toEqual(project.instances[tableId]!.data)
-    expect(after.instances[humanId]).toEqual(humanBefore)
-    expect(JSON.stringify(projected)).not.toContain('unread-human-change')
-    expect(calls).toEqual(['project.read', 'object.update', 'project.read', 'object.update'])
-  } finally { await gateway.stop(runId) }
+    expect(paths).toContain(firstPage)
+    expect(paths).toContain(otherPage)
+    expect(new Set(paths).size).toBe(paths.length)
+    const path = paths.find(item => item === firstPage)!
+    const original = payload(await call('file.read', { path }))
+    expect(original.content).toContain('开场')
+    await humanEdit({ [otherPage]: Buffer.from('<p>保留手改</p>') })
+    const applied = payload(await call('file.patch', { path, expectedVersion: original.version, oldText: '开场', newText: '完成' }))
+    expect(applied).toMatchObject({ path, status: 'applied' })
+    expect(payload(await call('file.read', { path: applied.path })).content).toContain('完成')
+    expect(Buffer.from(session.read().model.resources.assets[otherPage]).toString()).toBe('<p>保留手改</p>')
+    await humanEdit({ [path]: Buffer.from('<p>与 AI 同处手改</p>') })
+    expect(await call('file.write', { path, mode: 'replace', expectedVersion: applied.version, content: '滞后稿' }))
+      .toMatchObject({ kind: 'error' })
+    expect(Buffer.from(session.read().model.resources.assets[path]).toString()).toBe('<p>与 AI 同处手改</p>')
+  } finally { await close() }
 })

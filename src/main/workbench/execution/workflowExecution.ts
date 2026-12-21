@@ -1,15 +1,189 @@
+import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
+import type { SavedCourseIdentity } from '../../../shared/workbench/documentSave'
 import type { WorkflowNode, WorkflowNodeState, WorkflowState } from '../../../shared/workbench/workflow'
 import type { ToolResult } from '../../../shared/workbench/tools'
-import type { ContentApplyDiagnostic } from '../../../core/contentApply/planning/types'
-import { contentApplyFact, jobViewReceipt } from '../../../core/tools/modelToolResult'
-import { modelJsonFits } from '../../../core/tools/modelDeliveryBudget'
-import type { ViewCheckInput, ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
+import { jobViewReceipt, saveFact } from '../../../core/tools/modelToolResult'
+import type { ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
 import { delegationJobProducer, savedSelection, serviceToolOutcome, toolFailed } from './executionOutcome'
-import { workflowTextProduct } from '../../../core/tools/WorkflowIntent'
+import { glxWorkflowCreateSchema, workflowTextProduct } from '../../../core/tools/WorkflowIntent'
+import { projectEditInputSchema } from '../../../core/v2/projectEdit'
+import type { ProjectData } from '../../../core/v2/guolingProject'
+import { documentOperationDigest } from '../../../core/documents/documentDigest'
+import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
+import { prepareExistingGlxSlides, prepareGlxWorkflowCreation, resolveGlxWorkflowSources } from './creationWorkflow'
 import { contextMessageId, projectModelDeliveryValue } from './ExecutionContextProjection'
 import { resolveWorkflowInput, workflowNodeComplete } from './workflowGraph'
+
+type WorkflowCall = ExecutionToolRecord['call']
+type WorkflowSources = ReadonlyMap<string, ExecutionRunRecord>
+
+/** A graph contains the manuscript. Admission and the file journal see the
+ * ordinary, named create request and therefore the exact path being written. */
+export function glxWorkflowWriteInput(call: WorkflowCall) {
+  const input = call.input as { kind?: string; manuscript?: unknown } | null
+  if (call.name !== 'file.write' || input?.kind !== 'glx-v2' || !Object.hasOwn(input, 'manuscript')) return
+  const { destination } = glxWorkflowCreateSchema.parse(input)
+  const parts = destination.replace(/\\/g, '/').split('/'), name = parts.pop()!
+  return { mode: 'create', kind: 'glx-v2', name, path: parts.join('/') || '.', content: '',
+    ...(parts.length ? { prepareParent: true } : {}) }
+}
+
+/** Resolve authorized source bytes only for the admitted host call. The
+ * graph keeps the recipe and references, never a serialized document or key. */
+export async function glxWorkflowDraft(record: ExecutionRunRecord, tool: ExecutionToolRecord, sources: WorkflowSources,
+  gateway: DocumentToolGateway) {
+  const state = record.workflow!
+  const node = state.definition.nodes.find(n => state.nodes[n.id]?.callId === tool.callId)
+  if (node?.kind !== 'tool' || node.call.name !== 'file.write' || tool.origin !== 'host'
+    || (node.call.input as { kind?: string } | null)?.kind !== 'glx-v2') return
+  const input = resolveWorkflowInput(node.call.input, id => workflowOutputValue(state, id, sources))
+  const approved = glxWorkflowWriteInput({ name: 'file.write', input })
+  if (!approved) return
+  if (!isDeepStrictEqual(approved, tool.call.input)) throw new Error('工作流工程路径与已授权的新建请求不符')
+  return prepareGlxWorkflowCreation(input, resolveGlxWorkflowSources(gateway, record.runId))
+}
+
+const glxOwner = z.object({
+  kind: z.literal('glx-v2'), documentId: z.string().min(1), epoch: z.string().min(1),
+  revision: z.int().nonnegative(), target: z.string().min(1), operationId: z.string().min(1),
+  operations: projectEditInputSchema.shape.operations,
+})
+
+const existingSlides = z.strictObject({
+  project: z.string().min(1), firstPage: z.string().min(1), pagesFrom: z.string().min(1), assetBase: z.string().optional(),
+})
+
+/** Bind the original host's receipt to the existing execution engine. The
+ * engine alone owns journal admission, dispatch, suspension and reconciliation. */
+export async function bindGlxWorkflowNode(record: ExecutionRunRecord, nodeId: string, call: WorkflowCall,
+  sources: WorkflowSources, gateway: DocumentToolGateway,
+  reopen?: (binding: SavedCourseIdentity, documentId: string) => Promise<string>): Promise<{
+    call: WorkflowCall; expectedDocument?: ExecutionToolRecord['hostExpectedDocument']; files?: ProjectData['files']
+  } | undefined> {
+  if (nodeId === 'delivery:connect' && call.name === 'project.edit') {
+    const gate = record.workflow?.nodes['delivery:gate']
+    const receipt = gate?.status === 'succeeded' && workflowToolRecord(gate, sources)
+    if (!receipt || receipt.origin !== 'host' || receipt.call.name !== 'workflow.review-gate' || receipt.result?.kind !== 'read')
+      throw new Error('GLX 接线缺少原交付回执')
+    const { currentDocument: expected, linkOperations } = receipt.result.data as {
+      currentDocument: NonNullable<ExecutionToolRecord['hostExpectedDocument']>
+      linkOperations: import('../../../core/tools/creationSceneLinks').CreationLinkOperation[] }
+    if (!linkOperations?.length || !isDeepStrictEqual(call.input, { operations: linkOperations, expected }))
+      throw new Error('GLX 接线方案与原交付核对不符')
+    const files = await gateway.bindCreationLinkOperations(record.runId, expected, linkOperations)
+    const operationId = 'link:' + documentOperationDigest([record.runId, expected, linkOperations, files])
+    const operations = [...new Set(linkOperations.map(op => op.pageId))].map(pageId => ({ op: 'page.update', pageId, patch: {} }))
+    return { call: { name: 'project.edit', input: { operationId, expectedRevision: expected.revision, operations } },
+      files, expectedDocument: expected }
+  }
+  const write = glxWorkflowWriteInput(call)
+  if (write) return { call: { name: call.name, input: write } }
+  const stage = /^(task:[^:]+):(?:(save|export)-)?(program|slides)$/.exec(nodeId)
+  if (!stage) return
+  const state = record.workflow!, [, task, action, kind] = stage
+  const creation = task + ':create-' + kind
+  const producer = state.definition.nodes.find(n => n.id === creation)
+  if (!producer && kind === 'slides') {
+    const assembly = state.definition.nodes.find(n => n.id === task + ':slides')
+    if (assembly?.kind !== 'tool' || assembly.call.name !== 'project.edit' || !assembly.call.input
+      || typeof assembly.call.input !== 'object' || !Object.hasOwn(assembly.call.input, 'pagesFrom')) return
+    if (!action) {
+      const { project, firstPage, ...manuscript } = existingSlides.parse(call.input)
+      const snapshot = await gateway.workflowSlideDocument(record.runId, project)
+      const { documentId, epoch, revision } = snapshot
+      const { files, operations } = await prepareExistingGlxSlides(snapshot, firstPage, manuscript,
+        resolveGlxWorkflowSources(gateway, record.runId))
+      const operationId = 'assemble:' + documentOperationDigest([record.runId, nodeId, documentId, epoch, revision, operations, files])
+      return { call: { name: 'project.edit', input: { operationId, expectedRevision: revision, operations } },
+        files, expectedDocument: { documentId, epoch, revision } }
+    }
+    const node = state.nodes[assembly.id]
+    const tool = node.status === 'succeeded' ? workflowToolRecord(node, sources) : undefined
+    if (action !== 'save' || tool?.origin !== 'host' || tool.call.name !== 'project.edit' || tool.result?.kind !== 'read'
+      || !tool.hostExpectedDocument || call.name !== 'file.save'
+      || (call.input as { target?: string } | null)?.target !== (assembly.call.input as { project?: string }).project)
+      throw new Error('讲演保存缺少原始装配回执。')
+    const { documentId, epoch, revision } = tool.hostExpectedDocument
+    const edit = editReceipt.safeExtend({ documentId: z.string(), epoch: z.string() }).parse(tool.result.data)
+    if (edit.documentId !== documentId || edit.epoch !== epoch || edit.beforeRevision !== revision)
+      throw new Error('讲演装配回执与原工程不符。')
+    const target = await gateway.issueTarget(record.runId, documentId, { kind: 'document' })
+    return { call: { name: 'file.save', input: { target } }, expectedDocument: { documentId, epoch, revision: edit.revision } }
+  }
+  if (producer?.kind !== 'tool' || producer.call.name !== 'file.write'
+    || (producer.call.input as { kind?: string } | null)?.kind !== 'glx-v2') return
+  const receipt = (id: string, name: string) => {
+    const node = state.nodes[id]
+    const tool = node?.status === 'succeeded' ? workflowToolRecord(node, sources) : undefined
+    if (tool?.origin !== 'host' || tool.state !== 'returned' || tool.call.name !== name
+      || tool.result?.kind !== 'read' || tool.observationFailure || toolFailed(name, tool.result))
+      throw new Error('GLX 工作流缺少原宿主节点回执')
+    return { tool, result: tool.result, runId: node.resultRunId ?? node.runId! }
+  }
+  const original = receipt(creation, 'file.write')
+  const created = glxOwner.parse(original.result.data)
+  const { operationId } = created
+  let { documentId, epoch, revision } = created
+  let predecessor = original
+  let fileVersion = original.tool.hostCreatedCourse?.fileVersion
+  if (!action) {
+    const request = projectEditInputSchema.parse(call.input)
+    if (call.name !== 'project.edit' || request.operationId !== operationId || request.expectedRevision !== revision
+      || request.fileMutations || !isDeepStrictEqual(request.operations, created.operations))
+      throw new Error('GLX 工作流操作与建稿回执不符')
+  } else {
+    predecessor = receipt(task + ':' + kind, 'project.edit')
+    const edit = editReceipt.safeExtend({ documentId: z.string(), epoch: z.string() }).parse(predecessor.result.data)
+    const expected = predecessor.tool.hostExpectedDocument
+    if (edit.documentId !== expected?.documentId || edit.epoch !== expected.epoch || edit.operationId !== operationId
+      || edit.beforeRevision !== revision || edit.beforeRevision !== expected.revision
+      || call.name !== (action === 'save' ? 'file.save' : 'document.export')
+      || (call.input as { target?: string } | null)?.target !== created.target)
+      throw new Error('GLX 保存目标与改页回执不符')
+    documentId = edit.documentId
+    epoch = edit.epoch
+    revision = edit.revision
+    if (action === 'export') {
+      predecessor = receipt(task + ':save-' + kind, 'file.save')
+      const save = saveFact('file.save', predecessor.result)
+      if (save?.documentId !== documentId || save.epoch !== epoch || save.savedRevision !== revision)
+        throw new Error('GLX 导出版本与保存回执不符')
+      fileVersion = save.fileVersion
+    }
+  }
+  const continued = predecessor.runId !== record.runId
+  let target = created.target
+  if (continued) {
+    const binding = sources.get(original.runId)?.documentBindings?.[created.documentId]
+    if (!reopen || binding?.kind !== 'glx-v2' || !fileVersion || binding.projectId !== original.tool.hostCreatedCourse?.projectId)
+      throw new Error('没有原工程的保存绑定，未改写其他工程。')
+    target = await reopen({ ...binding, fileVersion }, documentId)
+  } else if (original.runId !== record.runId) target = await gateway.issueTarget(record.runId, documentId, { kind: 'document' })
+  const current = await gateway.currentDeliveryDocument(record.runId, target)
+  // The unsaved assembly belongs only to its live epoch. A clean saved file
+  // may be reopened in a new session after verifying its version and project.
+  if (current.revision !== revision || (!continued || action === 'save')
+    && (current.documentId !== documentId || current.epoch !== epoch))
+    throw new Error('GLX 工作流目标已改变，未覆盖当前稿')
+  return { call: action ? { ...call, input: { ...call.input as object, target } } : call, expectedDocument: current }
+}
+
+// Public project.edit returns ProjectEditReceipt directly in data, without the
+// legacy content adoption envelope. Never project source files into a summary.
+const editReceipt = z.object({
+  operationId: z.string().min(1), beforeRevision: z.int().nonnegative(), revision: z.int().nonnegative(),
+  overlaps: z.array(z.unknown()), outOfBounds: z.array(z.unknown()), pageCount: z.int().positive().optional(),
+  status: z.enum(['applied', 'unchanged']).optional(),
+}).refine(data => data.revision === data.beforeRevision + (data.status === 'unchanged' ? 0 : 1))
+
+function projectEditSummary(receipt?: ToolResult) {
+  if (receipt?.kind === 'error') return { kind: 'error', code: receipt.code, message: receipt.message }
+  if (receipt?.kind !== 'read') return
+  const parsed = editReceipt.safeParse(receipt.data)
+  return parsed.success ? parsed.data : undefined
+}
 
 export function workflowOutputSource(node: WorkflowNodeState): string | undefined {
   if (!node.runId) return undefined
@@ -18,9 +192,13 @@ export function workflowOutputSource(node: WorkflowNodeState): string | undefine
   return undefined
 }
 
-function workflowToolReceipt(node: WorkflowNodeState, sources: ReadonlyMap<string, ExecutionRunRecord>) {
+function workflowToolRecord(node: WorkflowNodeState, sources: ReadonlyMap<string, ExecutionRunRecord>) {
   const runId = node.resultRunId ?? node.runId, callId = node.resultCallId ?? node.callId
-  const tool = runId && callId ? sources.get(runId)?.tools.find(value => value.callId === callId) : undefined
+  return runId && callId ? sources.get(runId)?.tools.find(value => value.callId === callId) : undefined
+}
+
+function workflowToolReceipt(node: WorkflowNodeState, sources: ReadonlyMap<string, ExecutionRunRecord>) {
+  const tool = workflowToolRecord(node, sources)
   return tool?.state === 'returned' ? tool.result : undefined
 }
 
@@ -35,42 +213,6 @@ export function workflowOutputValue(state: WorkflowState, id: string, sources: R
     return workflowToolReceipt(node, sources)
   }
   return node.messageIndex !== undefined ? source?.messages[node.messageIndex]?.content : undefined
-}
-
-function programAdoptionSummary(receipt?: ToolResult) {
-  if (receipt?.kind === 'error') return { kind: 'error', code: receipt.code, message: receipt.message }
-  const apply = contentApplyFact('project.apply', receipt)
-  if (!apply || receipt?.kind !== 'read') return undefined
-  const { path, rootCount, containerCount, replacedFactoryEmptyRoot } = receipt.data as {
-    path: string; rootCount?: number; containerCount?: number; replacedFactoryEmptyRoot?: boolean }
-  return { path, rootCount, containerCount, replacedFactoryEmptyRoot, commit: apply.commit, usability: apply.usability,
-    diagnostics: apply.diagnostics.filter(issue => issue.level !== 'info').map(({ lineText: _source, ...issue }) => issue) }
-}
-
-function slideAdoptionSummary(receipt: ToolResult | undefined, includeCheckInputs: boolean, budget: number) {
-  if (receipt?.kind === 'error') return { kind: 'error', code: receipt.code, message: receipt.message,
-    ...(receipt.data && typeof receipt.data === 'object' && 'commit' in receipt.data ? { commit: receipt.data.commit } : {}) }
-  const apply = contentApplyFact('project.apply', receipt)
-  if (!apply || receipt?.kind !== 'read') return undefined
-  type PageIssue = ContentApplyDiagnostic & { path?: string; surfaceId?: string }
-  type Check = { available: boolean; input?: ViewCheckInput }
-  const { targets, pageDiagnostics, playbackChecks } = receipt.data as { targets?: unknown[]; pageDiagnostics?: PageIssue[];
-    playbackChecks?: { reveal: Check & { mode?: 'entry' | 'reveal' }; choice: Check } }
-  const located = (pageDiagnostics ?? []).filter(issue => issue.level !== 'info')
-  const key = (issue: PageIssue) => JSON.stringify([issue.level, issue.code, issue.message, issue.sourcePath, issue.file, issue.line, issue.column, issue.reference])
-  const locatedKeys = new Set(located.map(key))
-  const issues: PageIssue[] = [...located, ...apply.diagnostics.filter(issue => issue.level !== 'info' && !locatedKeys.has(key(issue)))]
-  // Keep error locations ahead of warnings when the ordinary model delivery budget truncates the list.
-  const errors = issues.filter(issue => issue.level === 'error')
-  const summary = { commit: apply.commit, usability: apply.usability, ...(targets ? { pageCount: targets.length } : {}),
-    diagnosticCount: issues.length, errorCount: errors.length,
-    ...(issues.length ? { pageDiagnostics: [...errors, ...issues.filter(issue => issue.level !== 'error')]
-      .map(({ lineText: _source, ...location }) => location) } : {}) }
-  if (!playbackChecks) return summary
-  // Each executable input stays whole. When the graph already owns the checks, its result nodes carry the actual observations.
-  if (includeCheckInputs && modelJsonFits({ ...summary, playbackChecks }, budget)) return { ...summary, playbackChecks }
-  const { available, mode } = playbackChecks.reveal
-  return { playbackChecks: { reveal: { available, ...(mode ? { mode } : {}) }, choice: { available: playbackChecks.choice.available } }, ...summary }
 }
 
 function slidePlaybackSummary(receipt?: ToolResult) {
@@ -101,12 +243,17 @@ export function settleWorkflowTool(node: WorkflowNodeState, tool: ExecutionToolR
     && (delegationJobProducer(tool) || ['compute.run', 'image.generate', 'image.edit'].includes(tool.call.name))
   const requiredPlayback = tool.call.name === 'view.check' && (tool.call.input as { purpose?: string } | undefined)?.purpose === 'required'
   const playbackIncomplete = requiredPlayback && data?.check?.status !== 'passed'
-  const failed = !tool.result || tool.observationFailure || playbackIncomplete
+  const edit = tool.call.name === 'project.edit' && tool.result?.kind !== 'error'
+  const parsed = edit && editReceipt.safeParse(data)
+  const requested = tool.call.input as { operationId?: unknown; expectedRevision?: unknown } | undefined
+  const invalidEdit = parsed && (!parsed.success || typeof requested?.operationId === 'string' && requested.operationId !== parsed.data.operationId
+    || typeof requested?.expectedRevision === 'number' && requested.expectedRevision > parsed.data.beforeRevision)
+  const failed = !tool.result || tool.observationFailure || playbackIncomplete || invalidEdit
     || toolFailed(tool.call.name, tool.result) && !acceptedJob && !savedSelection(tool)
   node.status = failed ? 'failed' : 'succeeded'
   node.finishedAt = now
   if (failed) node.error = tool.result?.kind === 'error' ? tool.result.message
-    : tool.observationFailure?.message ?? outcome?.message ?? (playbackIncomplete
+    : tool.observationFailure?.message ?? outcome?.message ?? (invalidEdit ? '工程修改回执不完整或与操作不符，未推进交付。' : playbackIncomplete
       ? data?.check?.status === 'failed' ? '必要播放检查发现实际缺陷，请核对该步骤原回执。'
         : '必要播放检查证据不足。请核对起点、控件和预期结果后补查；仅凭此回执不能判断作品缺陷。'
       : '节点未取得成功回执；已发生的操作保留，未自动重放。')
@@ -117,7 +264,7 @@ export function settleWorkflowTool(node: WorkflowNodeState, tool: ExecutionToolR
     const failure = fact && typeof fact === 'object' && 'phase' in fact && 'code' in fact
       && (fact.phase === 'preparation' || fact.phase === 'execution') && typeof fact.code === 'string' && fact.code
       ? { phase: fact.phase, code: fact.code } : undefined
-    if (outcome?.status === 'unknown' || tool.observationFailure?.outcome === 'unknown') node.failureKind = 'unknown'
+    if (invalidEdit || outcome?.status === 'unknown' || tool.observationFailure?.outcome === 'unknown') node.failureKind = 'unknown'
     else if (failure) {
       // The Job preserves facts from the original owner. Never classify its human-readable reason.
       node.failureKind = ['copy-unknown', 'job-create-unknown', 'resume-execution-unknown'].includes(failure.code) ? 'unknown'
@@ -221,18 +368,22 @@ export function workflowContextData(record: ExecutionRunRecord, sources: Readonl
       ...(state.nodes[node.id].jobId ? { job: state.nodes[node.id].jobId } : {}) })),
     ...(state.definition.schemaVersion === 2 ? { results: Object.fromEntries(state.definition.nodes.flatMap(node => {
       const status = state.nodes[node.id], sourceId = workflowOutputSource(status)
-      const slides = node.kind === 'tool' && node.id.endsWith(':slides') && node.call.name === 'project.apply'
-        && node.call.input && typeof node.call.input === 'object' && ('pagesFrom' in node.call.input || 'pages' in node.call.input)
-      const program = node.kind === 'tool' && node.id.endsWith(':program') && node.call.name === 'project.apply'
-        && node.call.input && typeof node.call.input === 'object' && 'intent' in node.call.input && node.call.input.intent === 'program.set'
-      const playback = node.kind === 'tool' && node.call.name === 'view.check' && /:check-(?:reveal|choice)$/.test(node.id)
+      if (node.kind === 'tool' && node.call.name === 'file.write' && status.status === 'succeeded') {
+        const receipt = workflowToolReceipt(status, sources)
+        const issues = receipt?.kind === 'read' ? (receipt.data as { sourceDiagnostics?: string[] })?.sourceDiagnostics : undefined
+        if (issues?.length) {
+          const output = { sourceDiagnostics: issues }
+          return [[node.id, { sourceId, output: projectOutput && sourceId
+            ? projectModelDeliveryValue(output, sourceId, Math.max(1024, Math.floor(12000 / state.definition.nodes.length))) : output }]]
+        }
+      }
+      const edit = node.kind === 'tool' && node.call.name === 'project.edit'
+      const playback = node.kind === 'tool' && node.call.name === 'view.check'
       const save = node.kind === 'tool' && node.call.name === 'file.save' && (node.id === 'existing:save' || /:save-(?:slides|program)$/.test(node.id))
-      if (status.status !== 'succeeded' && !((slides || program || playback || save) && status.status === 'failed')) return []
-      if (!slides && !program && !playback && !save && node.kind !== 'worker' && state.definition.nodes.some(other => other.needs?.includes(node.id))) return []
+      if (status.status !== 'succeeded' && !((edit || playback || save) && status.status === 'failed')) return []
+      if (!edit && !playback && !save && node.kind !== 'worker' && state.definition.nodes.some(other => other.needs?.includes(node.id))) return []
       const budget = Math.max(1024, Math.floor(12000 / state.definition.nodes.length))
-      const value = slides ? slideAdoptionSummary(workflowToolReceipt(status, sources),
-        !state.nodes[node.id.replace(/:slides$/, ':check-reveal')], projectOutput ? budget : Infinity)
-        : program ? programAdoptionSummary(workflowToolReceipt(status, sources))
+      const value = edit ? projectEditSummary(workflowToolReceipt(status, sources))
         : playback ? slidePlaybackSummary(workflowToolReceipt(status, sources))
           : save ? workflowToolReceipt(status, sources) : workflowOutputValue(state, node.id, sources)
       return [[node.id, { sourceId, output: projectOutput && sourceId

@@ -1,15 +1,9 @@
-import { documentTextLength, normalizeDocumentText, sliceDocumentText, type FlowTextContent } from '../../../shared/document/content'
 import { mapMarkdownRange } from '../../../core/tools/ToolTargets'
-import { sameFieldValue } from '../../../core/drivers/course/elementFields'
 
 type Span = { from: number; to: number }
 export interface TextCodec<T> { length(value: T): number; slice(value: T, from: number, to: number): T; join(values: T[]): T; equal(a: T, b: T): boolean }
 export const sourceTextCodec: TextCodec<string> = {
   length: value => value.length, slice: (value, from, to) => value.slice(from, to), join: values => values.join(''), equal: (a, b) => a === b,
-}
-export const flowTextCodec: TextCodec<FlowTextContent> = {
-  length: documentTextLength, slice: sliceDocumentText,
-  join: values => normalizeDocumentText({ inlines: values.flatMap(value => value.inlines) }), equal: sameFieldValue,
 }
 export interface PeerTextOperation { id: string; direction: 'apply' | 'undo' | 'redo' }
 interface Blocker extends Span { phase: 'applied' | 'undone' }
@@ -26,7 +20,7 @@ export class CardTextEdits<T> {
   }
   private delta(before: T, after: T): Span & { inserted: number } {
     const c = this.codec, a = c.length(before), b = c.length(after)
-    // Prefix/suffix equality is monotone, including rich-text styles and atomic inlines.
+    // Both codecs compare monotone prefixes and suffixes in their own coordinate space.
     let low = 0, high = Math.min(a, b)
     while (low < high) { const mid = Math.ceil((low + high) / 2)
       if (c.equal(c.slice(before, 0, mid), c.slice(after, 0, mid))) low = mid; else high = mid - 1 }

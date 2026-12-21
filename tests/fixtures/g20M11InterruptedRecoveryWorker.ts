@@ -17,17 +17,18 @@ const selection: ModelSelection = { model: 'local-fixture', connection: {
 } }
 
 function targetOf(request: ModelRequest): string {
-  const references = JSON.parse(String(request.messages[1].content).split('：')[1]) as { writable: { target: string }[] }[]
+  const line = request.messages.find(value => value.role === 'system' && String(value.content).startsWith('本次固定文档与权限'))
+  const references = JSON.parse(String(line?.content).split('：').slice(1).join('：')) as { writable: { target: string }[] }[]
   return references[0]!.writable[0]!.target
 }
 
 function complete(request: ModelRequest, target: string): Extract<ModelEvent, { type: 'response.completed' }> {
-  const argumentsText = JSON.stringify({ target, content: 'APPLIED' })
+  const argumentsText = JSON.stringify({ target, mode: 'replace', content: 'APPLIED' })
   return { type: 'response.completed', requestId: request.requestId, sequence: 1, responseId: 'fixture-response',
     actualModel: 'local-fixture', nativeResponse: {}, finishReason: 'tool_calls',
     assistant: { role: 'assistant', content: null, tool_calls: [{ id: 'fixture-call', type: 'function',
-      function: { name: 'text.replace', arguments: argumentsText } }] },
-    toolCalls: [{ id: 'fixture-call', name: 'text.replace', argumentsText }],
+      function: { name: 'file.write', arguments: argumentsText } }] },
+    toolCalls: [{ id: 'fixture-call', name: 'file.write', argumentsText }],
   }
 }
 
@@ -100,9 +101,9 @@ async function main(): Promise<void> {
   const provider: ModelProvider = { async *stream(request) {
     requestCount += 1
     if (point === 'generating') {
-      const raw = JSON.stringify({ target: targetOf(request), content: 'HALF PRODUCT' })
+      const raw = JSON.stringify({ target: targetOf(request), mode: 'replace', content: 'HALF PRODUCT' })
       yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0,
-        id: 'partial-call', name: 'text.replace', argumentsDelta: raw.slice(0, -2) }
+        id: 'partial-call', name: 'file.write', argumentsDelta: raw.slice(0, -2) }
       await new Promise<never>(() => {})
     } else if (requestCount === 1) {
       yield complete(request, targetOf(request))

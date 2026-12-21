@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { extractHtmlResources } from '../../src/main/workbench/htmlImport/extractHtmlResources'
+import { extractHtmlResources } from '../../src/core/htmlImport/extractHtmlResources'
 import { collectRemoteMediaOrigins } from '../../src/main/workbench/htmlImport/remoteHtmlReferences'
 import { validateHtmlImport } from '../../src/main/workbench/htmlImport/validateHtmlImport'
 

@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import ExcelJS from 'exceljs'
 import { expect, it } from 'vitest'
-import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
-import { createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
@@ -13,7 +13,6 @@ import { ComputeJobService } from '../../src/main/workbench/compute/ComputeJobSe
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
-import { dispatchMaterialTool } from '../../src/main/workbench/execution/MaterialReadTools'
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
 import type { ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { attachmentHostToolServices } from '../helpers/attachmentHostToolServices'
@@ -63,16 +62,21 @@ it('gives opening chat the visible recalculated sheet, keeps the original availa
   const materials = new AttachmentService({ directory: join(root, 'materials') })
   const original = await materials.receiveBytes({ name: '周末.xlsx', bytes: new Uint8Array(await book.xlsx.writeBuffer()), source: { kind: 'drop' } })
   const host = new DocumentHostService(join(root, 'documents'))
+  let starts = 0
   const compute = new ComputeJobService({ directory: join(root, 'compute'), backend: {
     kind: 'pyodide', availability: async () => ({ available: true }),
-    start: async () => { throw new Error('Discussion started an unrequested calculation') },
+    start: async () => { starts++; throw new Error('Discussion started an unrequested calculation') },
   } })
   host.tools.configureHostServices({ ...attachmentHostToolServices(materials, host), compute })
   const requests: ModelRequest[] = []
   const provider: ModelProvider = { async *stream(request) {
     requests.push(request)
+    const toolCalls = requests.length === 2 ? [{ id: 'try-compute', name: 'compute.run', argumentsText: '{"code":"print(1)"}' }] : []
     yield { type: 'response.completed', requestId: request.requestId, sequence: 1, responseId: 'local', actualModel: 'fixture',
-      nativeResponse: {}, finishReason: 'stop', toolCalls: [], assistant: { role: 'assistant', content: '可展示余位。' } }
+      nativeResponse: {}, finishReason: toolCalls.length ? 'tool_calls' : 'stop', toolCalls,
+      assistant: { role: 'assistant', content: toolCalls.length ? '' : '可展示余位。', ...(toolCalls.length && {
+        tool_calls: toolCalls.map(call => ({ id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })),
+      }) } }
   } }
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles, materials,
     runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
@@ -86,35 +90,42 @@ it('gives opening chat the visible recalculated sheet, keeps the original availa
     const result = await engine.wait(run.runId)
     expect(result.status, JSON.stringify(result.failure)).toBe('completed')
     expect(result.initialPayload?.explicitAttachments[0]?.previewCharacters).toBeGreaterThan(0)
-    expect(requests[0].tools?.map(tool => tool.name)).toEqual(expect.arrayContaining(['material.read', 'compute.run']))
+    expect(requests[0].tools?.map(tool => tool.name)).toEqual(expect.arrayContaining(['file.read', 'compute.run']))
     expect(result.tools).toEqual([])
     const readOnly = await engine.start({ ...result.input, conversationId: 'readonly', taskId: 'readonly', permission: 'read-only' })
-    await engine.wait(readOnly.runId)
-    expect(requests[1].tools?.map(tool => tool.name)).toContain('material.read')
-    expect(requests[1].tools?.map(tool => tool.name)).not.toContain('compute.run')
+    const denied = await engine.wait(readOnly.runId)
+    expect(requests[1].tools?.map(tool => tool.name)).toContain('file.read')
+    expect(denied.tools[0]?.result).toMatchObject({ kind: 'error' })
+    expect(JSON.stringify(denied.tools[0]?.result)).toMatch(/只读|not-authorized|read-only/)
+    expect(starts).toBe(0)
     const payload = JSON.stringify(requests[0].messages.filter(message => message.role === 'user'))
     expect(payload).toContain('C2 =A2-B2 → 5')
     expect(payload).toContain('仅列开头')
     expect(payload).not.toMatch(/内部记录|隐藏姓名|可按需回读/)
     expect((await readdir(root)).some(name => name.endsWith('.glx'))).toBe(false)
-    const found = await dispatchMaterialTool(materials, new Set([attachmentId]), 'material.find', { attachmentId, query: '可按需回读' })
-    expect(found.data).toMatchObject({ attachmentId, hits: [{ location: { part: 'xl/worksheets/sheet1.xml' } }] })
-    const read = await dispatchMaterialTool(materials, new Set([attachmentId]), 'material.read', { attachmentId })
-    expect(read.data).toMatchObject({ coverage: { format: 'xlsx' }, sections: [{ text: expect.stringContaining('可按需回读') }] })
+    const runId = 'office-reference-access'
+    await host.tools.beginRun({ runId, actor: 'agent', documents: [], materialIds: [attachmentId] })
+    try {
+      const input = { source: 'material', sourceId: attachmentId }
+      const found = await host.tools.execute(runId, 'find', { name: 'file.grep', input: { ...input, query: '可按需回读' } })
+      expect(found).toMatchObject({ kind: 'read', data: { sourceId: attachmentId, hits: [{ location: { part: 'xl/worksheets/sheet1.xml' } }] } })
+      const read = await host.tools.execute(runId, 'read', { name: 'file.read', input })
+      expect(read).toMatchObject({ kind: 'read', data: { coverage: { format: 'xlsx' }, sections: [{ text: expect.stringContaining('可按需回读') }] } })
+      expect(await host.tools.execute(runId, 'denied', { name: 'file.read', input: { ...input, sourceId: 'other' } }))
+        .toMatchObject({ kind: 'error' })
+    } finally { await host.tools.stop(runId) }
 
     // Attaching the same reference to an existing program must not hide
     // the reader named in its preview behind a separate discovery round.
-    await loadBuiltinComponentSource('guoling.html-program')
-    const project = createBlankProgramProject(), surfaceId = project.rootIds[0]!
-    project.instances[surfaceId]!.data = { html: '<h1>活动排期</h1>' }
-    const { documentId } = await host.internalAPI.create({ kind: 'course-v10', project, resources: { components: {}, assets: {} } }, '排期.glx')
+    const { documentId } = await host.createGlx(createGlxModel({ title: '排期', files: {
+      'index.html': Buffer.from('<h1>活动排期</h1>'),
+    } }))
     const program = await engine.start({ conversationId: 'program', taskId: 'program', selection, workspaceRoot: root,
       permission: 'workspace', instruction, inputContext: result.input.inputContext,
-      documents: [{ documentId, writable: [{ kind: 'document' }], selection: [{ kind: 'course-instance', surfaceId, instanceId: surfaceId }] }] })
+      documents: [{ documentId, writable: [{ kind: 'document' }], glxSelection: { pageId: 'start', blockIds: [] } }] })
     expect((await engine.wait(program.runId)).status).toBe('completed')
-    const actions = requests[2].tools?.map(tool => tool.name)
-    expect(actions).toContain('project.read')
-    expect(actions).toContain('material.read')
+    const actions = requests.at(-1)!.tools?.map(tool => tool.name)
+    expect(actions).toEqual(expect.arrayContaining(['file.read', 'file.grep', 'project.edit']))
     expect(host.registry.get(documentId).read().undoDepth).toBe(0)
-  } finally { await engine.shutdown() }
-}, 20_000)
+  } finally { await engine.shutdown(); await closeTestDocuments(host) }
+}, 45000)

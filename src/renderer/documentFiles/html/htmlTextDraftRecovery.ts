@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { componentAuthorRecordSchema, jsonValueSchema } from '../../../shared/contracts/component-platform/schema'
+import { componentAuthorRecordSchema } from '../../../shared/html/preview/contracts'
+import { ownJsonValueSchema } from '../../../shared/ownRecordSchema'
 import type { AdvancedDraftRecovery, AuthoringRecoveryClaim, DocumentHostAPI } from '../../../shared/workbench/desktop'
 import { HtmlTextDrafts, type HtmlTextDraft } from './htmlTextDrafts'
 
@@ -84,7 +85,7 @@ export class HtmlTextDraftRecovery {
       const sources = [...new Set(records.map(baseline))]
       const payload = { version: 1 as const, sources, drafts: records.map(({ id: _id, issue: _issue, ...draft }) => ({ ...draft, source: sources.indexOf(baseline(draft)) })) }
       const advanced: AdvancedDraftRecovery[] = records.length ? [{ kind: 'source', key, projectId: this.owner.documentId,
-        documentId: this.owner.documentId, epoch: this.owner.epoch, payload: jsonValueSchema.parse(payload) }] : []
+        documentId: this.owner.documentId, epoch: this.owner.epoch, payload: ownJsonValueSchema.parse(payload) }] : []
       await this.api.writeAuthoringDrafts(this.owner.documentId, { advanced, ...(this.retained.length ? { retainedRecords: this.retained } : {}) }, this.owner.epoch)
       this.saved = records
       this.issue = null

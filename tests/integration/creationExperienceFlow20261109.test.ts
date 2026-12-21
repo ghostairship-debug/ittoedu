@@ -4,8 +4,8 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { createCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
+import { createBlankGlxBytes } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
@@ -57,8 +57,7 @@ function references(request: ModelRequest): Array<{ documentId: string; target: 
   return JSON.parse(content.slice(content.indexOf('：') + 1))
 }
 function course(snapshot: DocumentSnapshot) {
-  if (snapshot.model.kind !== 'course-v10') throw new Error('Expected the real GLX document model')
-  return snapshot.model
+  return modelToProjectData(snapshot.model)
 }
 
 async function fixture(initialStep: Step) {
@@ -77,23 +76,25 @@ async function fixture(initialStep: Step) {
   } }
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files, provider, runs,
     events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
-  cleanups.push(() => engine.shutdown())
+  cleanups.push(async () => {
+    await engine.shutdown()
+    for (const { documentId } of host.registry.list()) await host.operate({ type: 'close', documentId, discardDirty: true })
+  })
   const prepared = async (record: ExecutionRunRecord) => { runId = record.runId }
   return { directory, workspaceRoot, host, files, engine, runs, requests, providerErrors, get runId() { return runId },
     setStep(value: Step) { step = value },
     async run(patch: Partial<ExecutionStart> = {}, previous?: ExecutionRunRecord) {
       turn = 0
       const input: ExecutionStart = { conversationId: randomUUID(), taskId: randomUUID(), instruction: '完成当前已授权工作',
-        selection, documents: [], workspaceRoot, permission: 'workspace', ...(previous?.input ?? {}), ...patch }
+        selection, documents: [], workspaceRoot, permission: 'workspace', workflow: { schemaVersion: 1, name: '核对作者决定',
+          nodes: [{ id: 'author', kind: 'agent', task: '核对当前工程及已有体验决定，按要求保留记录。' }] },
+        ...(previous?.input ?? {}), ...patch }
       const started = previous ? await engine.resume(previous.runId, input, prepared) : await engine.start(input, undefined, prepared)
       return engine.wait(started.runId)
     },
     async seed(name: string) {
-      const project = createBlankCourseProjectV10(name)
-      project.playback = { controls: 'none', keyboardNavigation: true,
-        presenter: { enabled: true, strategy: 'scene-navigation', additionalBindings: [] }, ...project.playback, hostNavigation: 'auto' }
       const filename = path.join(workspaceRoot, name)
-      await writeFile(filename, createCourseProjectV10Archive({ project, resources: { assets: {}, components: {} } }))
+      await writeFile(filename, await createBlankGlxBytes(name))
       const snapshot = await host.open(filename)
       return { filename, snapshot, documentId: snapshot.documentId, before: course(snapshot), bytes: await readFile(filename) }
     },
@@ -105,12 +106,13 @@ it.each([false, true])('saves a direct GLX without forcing another model turn (a
   const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'))
   let target = '', documentId = ''
   const h = await fixture((request, turn) => {
-    if (turn === 1) return { name: 'file.create', input: { name: '首稿.glx', kind: 'course-v10' } }
+    if (turn === 1) return { name: 'file.write', input: { mode: 'create', content: '', name: '首稿.glx', kind: 'glx-v2' } }
     if (turn === 2) {
       const data = lastReceipt(request).data; target = data.target; documentId = data.documentId
-      return { name: 'project.apply', input: { project: target, path: 'entry.html', intent: 'program.set', content: '<main>灯塔小径</main>' } }
+      return { name: 'file.patch', input: { source: 'project', project: target, path: 'index.html',
+        oldText: '<!doctype html><meta charset="utf-8">', newText: '<main>灯塔小径</main>' } }
     }
-    if (turn === 3 && observedByAuthor) return { name: 'view.observe', input: { target } }
+    if (turn === 3 && observedByAuthor) return { name: 'view.observe', input: { project: target, path: 'index.html' } }
     if (turn === 4) expect(request.messages.flatMap(message => Array.isArray(message.content) ? message.content : [])
       .some(part => part && typeof part === 'object' && !Array.isArray(part) && part.type === 'image_url')).toBe(true)
   })
@@ -126,21 +128,22 @@ it.each([false, true])('saves a direct GLX without forcing another model turn (a
     operations: new DocumentDeliveryOperationStore(path.join(h.directory, 'deliveries')), authorize: async () => {},
     resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested, id => host.tools.runFileAccess(id)),
     resolveExportDestination: async () => null,
-    build: { build: async () => { throw new Error('Unexpected export') } },
     writer: { writeNew: async () => { throw new Error('Unexpected export') }, inspect: async () => null },
   })
   host.tools.configureHostServices({ deliveries, observations: { observe,
     readResource: ({ runId, resourceId }) => images.read(runId, resourceId) } })
-  const result = await h.run({ capabilityProfile: 'glx', selection: { ...selection,
+  const result = await h.run({ capabilityProfile: 'glx', workflow: undefined, selection: { ...selection,
     connection: { ...selection.connection, capabilities: { ...selection.connection.capabilities, vision: 'supported' } } } })
-  expect(h.providerErrors).toEqual([])
+  expect(h.providerErrors, JSON.stringify({ errors: h.providerErrors.map(String), tools: result.tools.map(t => t.result) })).toEqual([])
   expect(result.status, JSON.stringify({ failure: result.failure, tools: result.tools.map(t => [t.call.name, t.result?.kind === 'error' ? t.result : t.result?.kind, t.observationFailure]) })).toBe('completed')
   expect(observe).toHaveBeenCalledTimes(observedByAuthor ? 1 : 0)
   expect(result.requests).toHaveLength(observedByAuthor ? 4 : 3)
-  expect(result.tools.map(tool => tool.call.name)).toEqual(['file.create', 'project.apply', ...(observedByAuthor ? ['view.observe'] : []), 'task.delivery'])
+  expect(result.tools.map(tool => tool.call.name)).toEqual(['file.write', 'file.patch', ...(observedByAuthor ? ['view.observe'] : []), 'task.delivery'])
   expect(await h.host.internalAPI.read(documentId)).toMatchObject({ dirty: false, undoDepth: 1 })
-  const reopened = await new DocumentHostService(path.join(h.directory, 'reopen')).open(path.join(h.workspaceRoot, '首稿.glx'))
-  expect(JSON.stringify(course(reopened).project.instances)).toContain('灯塔小径')
+  const cold = new DocumentHostService(path.join(h.directory, 'reopen'))
+  const reopened = await cold.open(path.join(h.workspaceRoot, '首稿.glx'))
+  try { expect(course(reopened).files['index.html']).toContain('灯塔小径') }
+  finally { await cold.operate({ type: 'close', documentId: reopened.documentId }) }
 })
 
 it('binds a real creation to its receipt, persists the decision through remaining=[] and appends only changed flow facts', async () => {
@@ -148,7 +151,7 @@ it('binds a real creation to its receipt, persists the decision through remainin
   let before: ReturnType<typeof course> | undefined
   const decision = { mode: 'designed' as const, summary: '从比较方案到看到预算反馈，再写建议；内容动作承接推进。', sourceRefs: ['task:instruction'] }
   const h = await fixture(async (request, turn) => {
-    if (turn === 1) return { name: 'file.create', input: { name: '作品.glx', kind: 'course-v10' } }
+    if (turn === 1) return { name: 'file.write', input: { mode: 'create', content: '', name: '作品.glx', kind: 'glx-v2' } }
     if (turn === 2) {
       const data = lastReceipt(request).data; documentId = data.documentId; firstTarget = data.target
       before = course(await h.host.internalAPI.read(documentId))
@@ -164,7 +167,7 @@ it('binds a real creation to its receipt, persists the decision through remainin
     if (turn === 4) {
       expect(lastReceipt(request).data.workingNote).toMatchObject({ remaining: [], experienceFlows: [{ documentId, ...decision }] })
       expect(flowUpdates(request)).toHaveLength(decidedUpdates)
-      return { name: 'file.open', input: { path: '作品.glx' } }
+      return { name: 'file.read', input: { detail: 'object', path: '作品.glx' } }
     }
     if (turn === 5) {
       reopenedTarget = lastReceipt(request).data.target
@@ -175,9 +178,9 @@ it('binds a real creation to its receipt, persists the decision through remainin
     expect(flowUpdates(request)).toHaveLength(decidedUpdates)
   })
   const result = await h.run()
-  expect(result.status).toBe('completed')
+  expect(result.status, JSON.stringify({ errors: h.providerErrors.map(String), tools: result.tools.map(t => t.result) })).toBe('completed')
   expect(h.requests).toHaveLength(6)
-  const created = result.tools.find(tool => tool.call.name === 'file.create')!
+  const created = result.tools.find(tool => tool.call.name === 'file.write')!
   const source = `run:${result.runId}:tool:${encodeURIComponent(created.callId)}`
   const updates = flowUpdates(h.requests.at(-1)!).filter(value => value.length)
   expect(updates).toEqual([[{ documentId, creationSource: source, decision: null }], [{ documentId, creationSource: source, decision }]])
@@ -191,13 +194,13 @@ it('binds a real creation to its receipt, persists the decision through remainin
 
 it('leaves a successful new GLX pending without blocking a natural finish or guessing from its name and instruction', async () => {
   const h = await fixture((request, turn) => {
-    if (turn === 1) return { name: 'file.create', input: { name: '开放游戏-沿用现有导航.glx', kind: 'course-v10' } }
+    if (turn === 1) return { name: 'file.write', input: { mode: 'create', content: '', name: '开放游戏-沿用现有导航.glx', kind: 'glx-v2' } }
     expect(flows(request)).toEqual([{ documentId: lastReceipt(request).data.documentId, creationSource: expect.any(String), decision: null }])
   })
-  const result = await h.run({ instruction: '做一个开放游戏，沿用现有体验，不用导航，不写策划文件。' })
-  expect(result.status).toBe('completed')
+  const result = await h.run({ workflow: undefined, instruction: '做一个开放游戏，沿用现有体验，不用导航，不写策划文件。' })
+  expect(result.status, JSON.stringify({ errors: h.providerErrors.map(String), tools: result.tools.map(t => t.result) })).toBe('completed')
   expect(h.requests).toHaveLength(2)
-  expect(result.tools.map(tool => tool.call.name)).toEqual(['file.create'])
+  expect(result.tools.map(tool => tool.call.name)).toEqual(['file.write'])
   expect(result.workingNote?.experienceFlows).toBeUndefined()
   expect(await readdir(h.workspaceRoot)).toEqual(['开放游戏-沿用现有导航.glx'])
 })
@@ -206,7 +209,7 @@ it.each(['existing', 'open'] as const)('records %s for an opened course without 
   let documentId = ''
   const decision = { mode, summary: mode === 'existing' ? '采用已检查的现有内容动作与反馈。' : '自由探索，无需额外推进。' }
   const h = await fixture((request, turn) => {
-    if (turn === 1) return { name: 'file.open', input: { path: '已有作品.glx' } }
+    if (turn === 1) return { name: 'file.read', input: { detail: 'object', path: '已有作品.glx' } }
     if (turn === 2) {
       documentId = lastReceipt(request).data.documentId
       expect(flows(request)).toEqual([])
@@ -215,8 +218,8 @@ it.each(['existing', 'open'] as const)('records %s for an opened course without 
     expect(flows(request)).toEqual([{ documentId, decision }])
   })
   const seed = await h.seed('已有作品.glx'), result = await h.run()
-  expect(result.status).toBe('completed')
-  expect(result.tools.map(tool => tool.call.name)).toEqual(['file.open', 'task.note'])
+  expect(result.status, JSON.stringify({ errors: h.providerErrors.map(String), tools: result.tools.map(t => t.result) })).toBe('completed')
+  expect(result.tools.map(tool => tool.call.name)).toEqual(['file.read', 'task.note'])
   expect(result.workingNote?.experienceFlows).toEqual([{ documentId: seed.documentId, ...decision }])
   const after = await h.host.internalAPI.read(seed.documentId)
   expect(course(after)).toEqual(seed.before)
@@ -225,28 +228,27 @@ it.each(['existing', 'open'] as const)('records %s for an opened course without 
   expect(await readdir(h.workspaceRoot)).toEqual(['已有作品.glx'])
 })
 
-it('changes host navigation only when a later explicit course.configure actually commits it', async () => {
+it('changes authored navigation only when an explicit project source edit commits it', async () => {
   let target = '', documentId = ''
   const h = await fixture(async (request, turn) => {
     if (turn === 1) {
       const reference = references(request)[0]!; target = reference.target; documentId = reference.documentId
-      return { name: 'task.note', input: { experienceFlow: { target, mode: 'open', summary: '开放探索，决定关闭宿主补充。' } } }
+      return { name: 'task.note', input: { experienceFlow: { target, mode: 'designed', summary: '增加回到起点的控件。' } } }
     }
     if (turn === 2) {
-      expect(course(await h.host.internalAPI.read(documentId)).project.playback?.hostNavigation).toBe('auto')
-      return { name: 'course.configure', input: { target, settings: { playback: { hostNavigation: 'intentionally-hidden' } } } }
+      expect(lastReceipt(request)).toMatchObject({ kind: 'read', data: { workingNote: { experienceFlows: [{ documentId }] } } })
+      expect(course(await h.host.internalAPI.read(documentId)).files['index.html']).not.toContain('回到起点')
+      return { name: 'file.patch', input: { source: 'project', project: target, path: 'index.html',
+        oldText: '<!doctype html><meta charset="utf-8">', newText: '<button data-jump="start">回到起点</button>' } }
     }
-    expect(lastReceipt(request)).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+    expect(lastReceipt(request)).toMatchObject({ kind: 'read', data: { status: 'applied' } })
   })
   const seed = await h.seed('开放作品.glx')
   const result = await h.run({ documents: [{ documentId: seed.documentId, writable: [{ kind: 'document' }] }] })
-  expect(result.status).toBe('completed')
-  expect(result.tools.map(tool => tool.call.name)).toEqual(['task.note', 'course.configure'])
+  expect(result.status, JSON.stringify({ errors: h.providerErrors.map(String), tools: result.tools.map(t => t.result) })).toBe('completed')
+  expect(result.tools.map(tool => tool.call.name)).toEqual(['task.note', 'file.patch'])
   const after = await h.host.internalAPI.read(seed.documentId), expected = structuredClone(seed.before)
-  expected.project.playback = { controls: 'none', keyboardNavigation: true,
-    presenter: { enabled: true, strategy: 'scene-navigation', additionalBindings: [] }, ...expected.project.playback, hostNavigation: 'intentionally-hidden' }
-  // The semantic update increments the author's revision in addition to the session revision.
-  expected.project.revision = course(after).project.revision
+  expected.files['index.html'] = '<button data-jump="start">回到起点</button>'
   expect(course(after)).toEqual(expected)
   expect(after).toMatchObject({ revision: 1, undoDepth: 1, dirty: true })
   expect(await readFile(seed.filename)).toEqual(seed.bytes)
@@ -255,9 +257,9 @@ it('changes host navigation only when a later explicit course.configure actually
 it('does not invent creation facts from Markdown, an existing opened GLX or a failed same-name create', async () => {
   const h = await fixture((request, turn) => {
     expect(flows(request)).toEqual([])
-    if (turn === 1) return { name: 'file.create', input: { name: '新建导航计划.md' } }
-    if (turn === 2) return { name: 'file.open', input: { path: '新建体验.glx' } }
-    if (turn === 3) return { name: 'file.create', input: { name: '新建体验.glx', kind: 'course-v10' } }
+    if (turn === 1) return { name: 'file.write', input: { mode: 'create', content: '', name: '新建导航计划.md' } }
+    if (turn === 2) return { name: 'file.read', input: { detail: 'object', path: '新建体验.glx' } }
+    if (turn === 3) return { name: 'file.write', input: { mode: 'create', content: '', name: '新建体验.glx', kind: 'glx-v2' } }
   })
   const seed = await h.seed('新建体验.glx'), result = await h.run({ instruction: '新建体验并完成使用流程。' })
   expect(result.tools).toHaveLength(3)
@@ -331,7 +333,7 @@ it.each(['page-handle', 'omitted'] as const)('refuses %s when authorization cove
     await expect(h.host.tools.resolveEditTarget(h.runId, reference.writable[0]!.target)).resolves.toMatchObject({ documentId, target: { kind: 'course-surface' } })
   })
   const seed = await h.seed('局部授权.glx'); documentId = seed.documentId
-  const documents: ExecutionStart['documents'] = [{ documentId, writable: [{ kind: 'course-surface', surfaceId: seed.before.project.rootIds[0]! }] }]
+  const documents: ExecutionStart['documents'] = [{ documentId, writable: [{ kind: 'course-surface', surfaceId: seed.before.deck.pages[0]!.id }] }]
   const result = await h.run({ documents })
   expect(result.tools).toHaveLength(1)
   expect(result.tools[0]!.result).toMatchObject({ kind: 'error', code: 'task-note-failed' })
@@ -344,7 +346,7 @@ it('carries the document-bound choice through an explicit real resume and does n
   let documentId = '', originalTarget = ''
   const decision = { mode: 'designed' as const, summary: '保留已确定的内容动作与结果关系。' }
   const h = await fixture((request, turn) => {
-    if (turn === 1) return { name: 'file.create', input: { name: '续作.glx', kind: 'course-v10' } }
+    if (turn === 1) return { name: 'file.write', input: { mode: 'create', content: '', name: '续作.glx', kind: 'glx-v2' } }
     if (turn === 2) {
       documentId = lastReceipt(request).data.documentId; originalTarget = lastReceipt(request).data.target
       return { name: 'task.note', input: { experienceFlow: { target: originalTarget, ...decision }, remaining: ['继续核对'] } }
@@ -354,19 +356,22 @@ it('carries the document-bound choice through an explicit real resume and does n
   const original = await h.run()
   expect(original.status).toBe('partial')
   expect(original.workingNote?.experienceFlows).toEqual([{ documentId, ...decision }])
-  const created = original.tools.find(tool => tool.call.name === 'file.create')!
+  const created = original.tools.find(tool => tool.call.name === 'file.write')!
   const creationSource = `run:${original.runId}:tool:${encodeURIComponent(created.callId)}`
   h.setStep((request, turn) => {
     expect(flows(request)).toEqual([{ documentId, creationSource, decision }])
     if (turn === 1) {
       expect(references(request)[0]!.target).not.toBe(originalTarget)
-      return { name: 'task.note', input: { remaining: [] } }
+      return { name: 'workflow', input: { action: 'resume' } }
     }
+    if (turn === 2) return { name: 'task.note', input: { remaining: [] } }
     expect(lastReceipt(request).data.workingNote.experienceFlows).toEqual([{ documentId, ...decision }])
   })
   const documents: ExecutionStart['documents'] = [{ documentId, writable: [{ kind: 'document' }] }]
   const resumed = await h.run({ documents }, original)
-  expect(resumed.status).toBe('completed')
+  expect(resumed.status, JSON.stringify({ errors: h.providerErrors.map(String), failure: resumed.failure, workflow: resumed.workflow?.nodes,
+    tools: resumed.tools.map(tool => [tool.call.name, tool.result]) })).toBe('completed')
+  expect(resumed.tools.map(tool => tool.call.name)).toEqual(['workflow', 'task.note'])
   expect(resumed.taskContinuedFrom).toBe(original.runId)
   expect(resumed.workingNote).toMatchObject({ remaining: [], experienceFlows: [{ documentId, ...decision }] })
   h.setStep(request => { expect(flows(request)).toEqual([]); return undefined })
@@ -379,7 +384,7 @@ it.each(['resume', 'semantic-continuation'] as const)('rebinds a saved course af
   let originalDocumentId = ''
   const decision = { mode: 'open' as const, summary: '这份作品沿用开放探索，不增加推进控件。' }
   const h = await fixture((request, turn) => {
-    if (turn === 1) return { name: 'file.create', input: { name: '重开续作.glx', kind: 'course-v10' } }
+    if (turn === 1) return { name: 'file.write', input: { mode: 'create', content: '', name: '重开续作.glx', kind: 'glx-v2' } }
     if (turn === 2) {
       originalDocumentId = lastReceipt(request).data.documentId
       return { name: 'task.note', input: { experienceFlow: { target: lastReceipt(request).data.target, ...decision }, remaining: [] } }
@@ -393,7 +398,7 @@ it.each(['resume', 'semantic-continuation'] as const)('rebinds a saved course af
   expect(h.host.registry.has(originalDocumentId)).toBe(false)
   const reopened = await h.host.open(filename)
   expect(reopened.documentId).not.toBe(originalDocumentId)
-  const created = original.tools.find(tool => tool.call.name === 'file.create')!
+  const created = original.tools.find(tool => tool.call.name === 'file.write')!
   const creationSource = `run:${original.runId}:tool:${encodeURIComponent(created.callId)}`
   const originalMessageIndex = original.initialUserMessageIndex ?? original.initialPayload?.userMessageIndex ?? original.initialMessageCount - 1
   expect(original.messages[originalMessageIndex]).toMatchObject({ role: 'user', content: original.input.instruction })
@@ -431,11 +436,11 @@ it.each(['resume', 'semantic-continuation'] as const)('rebinds a saved course af
   expect(await readFile(filename)).toEqual(originalBytes)
 })
 
-it('rebinds a saved course when semantic continuation precedes file.open, before the next model can delegate', async () => {
+it('rebinds a saved course when semantic continuation precedes file.read(detail=object), before the next model can delegate', async () => {
   let oldId = '', newId = ''
   const decision = { mode: 'existing' as const, summary: '继续使用已检查的体验路径。' }
   const h = await fixture((request, turn) => {
-    if (turn === 1) return { name: 'file.create', input: { name: '后打开.glx', kind: 'course-v10' } }
+    if (turn === 1) return { name: 'file.write', input: { mode: 'create', content: '', name: '后打开.glx', kind: 'glx-v2' } }
     if (turn === 2) {
       oldId = lastReceipt(request).data.documentId
       return { name: 'task.note', input: { experienceFlow: { target: lastReceipt(request).data.target, ...decision }, remaining: [] } }
@@ -453,7 +458,7 @@ it('rebinds a saved course when semantic continuation precedes file.open, before
     if (turn === 2) {
       expect(lastReceipt(request)).toMatchObject({ kind: 'read' })
       expect(flows(request)).toEqual([])
-      return { name: 'file.open', input: { path: '后打开.glx' } }
+      return { name: 'file.read', input: { detail: 'object', path: '后打开.glx' } }
     }
     if (turn === 3) {
       newId = lastReceipt(request).data.documentId
@@ -477,11 +482,11 @@ it('rebinds a saved course when semantic continuation precedes file.open, before
   expect(await readFile(filename)).toEqual(bytes)
 })
 
-it('preserves a successful file.open when one advisory goal lookup fails and continues without replaying the open', async () => {
+it('preserves a successful file.read(detail=object) when one advisory goal lookup fails and continues without replaying the open', async () => {
   let oldId = '', newId = '', failNextGoalRead = false, failures = 0, openCalls = 0
   const decision = { mode: 'existing' as const, summary: '保留已经确认的内容动作与结果关系。' }
   const h = await fixture((request, turn) => {
-    if (turn === 1) return { name: 'file.create', input: { name: '判断来源暂不可读.glx', kind: 'course-v10' } }
+    if (turn === 1) return { name: 'file.write', input: { mode: 'create', content: '', name: '判断来源暂不可读.glx', kind: 'glx-v2' } }
     if (turn === 2) {
       oldId = lastReceipt(request).data.documentId
       return { name: 'task.note', input: { experienceFlow: { target: lastReceipt(request).data.target, ...decision }, remaining: [] } }
@@ -497,9 +502,9 @@ it('preserves a successful file.open when one advisory goal lookup fails and con
   const actualExecute = h.files.execute.bind(h.files), actualRead = h.runs.read.bind(h.runs), actualSave = h.runs.save.bind(h.runs)
   const execute = vi.spyOn(h.files, 'execute').mockImplementation(async (...args) => {
     const outcome = await actualExecute(...args)
-    if (args[1] === 'file.open') {
+    if (args[1] === 'file.read' && outcome.opened) {
       openCalls++
-      expect(outcome.opened?.kind).toBe('course-v10')
+      expect(outcome.opened.kind).toBe('text')
       // Arm only after the real file service has opened the GLX. The semantic
       // continuation itself and all earlier provenance reads must stay real.
       failNextGoalRead = true
@@ -518,7 +523,7 @@ it('preserves a successful file.open when one advisory goal lookup fails and con
     // Observe only after the real durable writer succeeds. Persistence is never
     // replaced by a fake successful response, nor caught by this fixture.
     await actualSave(...args)
-    if (record.tools.some(tool => tool.call.name === 'file.open' && tool.state === 'returned'
+    if (record.tools.some(tool => tool.call.name === 'file.read' && tool.state === 'returned'
       && tool.result?.kind === 'read' && typeof (tool.result.data as any)?.experienceFlowNotice === 'string')) {
       durableNotices.push(structuredClone(record))
     }
@@ -528,14 +533,14 @@ it('preserves a successful file.open when one advisory goal lookup fails and con
     if (turn === 1) return { name: 'task.note', input: { continuationRunId: sourceId, remaining: [] } }
     if (turn === 2) {
       expect(lastReceipt(request)).toMatchObject({ kind: 'read', data: { workingNote: { experienceFlows: [{ documentId: oldId, ...decision }] } } })
-      return { name: 'file.open', input: { path: '判断来源暂不可读.glx' } }
+      return { name: 'file.read', input: { detail: 'object', path: '判断来源暂不可读.glx' } }
     }
     if (turn === 3) {
       expect(lastReceipt(request)).toMatchObject({ kind: 'read', data: { writable: true, experienceFlowNotice: expect.any(String) } })
       newId = lastReceipt(request).data.documentId
       expect(newId).not.toBe(oldId)
       expect(failures).toBe(1)
-      return { name: 'project.read', input: { project: lastReceipt(request).data.target, path: 'project.json' } }
+      return { name: 'file.read', input: { source: 'project', project: lastReceipt(request).data.target, section: 'deck' } }
     }
     expect(lastReceipt(request)).toMatchObject({ kind: 'read' })
   })
@@ -546,7 +551,7 @@ it('preserves a successful file.open when one advisory goal lookup fails and con
     providerErrors: h.providerErrors.map(error => error instanceof Error ? error.stack : String(error)) })).toBe('completed')
   expect(continued.goalContinuationRunId).toBe(original.runId)
   expect(failures).toBe(1); expect(failNextGoalRead).toBe(false); expect(openCalls).toBe(1)
-  expect(continued.tools.map(tool => tool.call.name)).toEqual(['task.note', 'file.open', 'project.read'])
+  expect(continued.tools.map(tool => tool.call.name)).toEqual(['task.note', 'file.read', 'file.read'])
   const opened = continued.tools[1]!
   expect(opened.result).toMatchObject({ kind: 'read', data: { documentId: newId, experienceFlowNotice: expect.any(String) } })
   expect(durableNotices.length).toBeGreaterThan(0)

@@ -1,76 +1,77 @@
 // @vitest-environment node
-import { beforeAll as prepareProgramSourceForTests } from 'vitest'
-import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
-prepareProgramSourceForTests(async () => { await loadBuiltinComponentSource('guoling.html-program') })
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it } from 'vitest'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { buildToc } from '../../src/core/v2/guolingProject'
+import { modelToProjectData, projectDataToGlxModel } from '../../src/core/v2/glxDocumentModel'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
-import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform'
-import { componentContainerBuiltinKey, createComponentContainerInstance } from '../../src/shared/contracts/component-platform/project'
-import { TEXT_DEFINITION, textDataEdit } from '../../src/components/text/adapters'
-import { createTextComponentData } from '../../src/components/text/data'
-import type { ToolResult } from '../../src/shared/workbench/tools'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 
 const limit = 128
-const html = `<main><h1>LOCAL BODY</h1><p>${'Only this selected program body. '.repeat(24)}</p></main>`
-const source = `export default { mount(context) { const root = document.createElement('main'); root.textContent = 'LOCAL SOURCE'; context.host.append(root); return { update() {}, dispose() { root.remove() } } } };\n${'// This source belongs only to the selected program.\n'.repeat(12)}`
-const readData = (result: ToolResult) => {
-  if (result.kind !== 'read') throw new Error(JSON.stringify(result))
-  return result.data as { path: string; content: string; total: number; nextOffset: number }
+const html = `<main><h1>LOCAL BODY</h1><p>${'Only this selected program body. '.repeat(24)}</p></main><script type="module" src="./main.js"></script>`
+const source = `document.querySelector('main').dataset.label='LOCAL SOURCE';\n${'// This source belongs only to the selected program.\n'.repeat(12)}`
+const entry = 'selected/index.html', script = 'selected/main.js'
+
+function modelWithPages(count: number) {
+  const model = createGlxModel({ title: 'Selected program', entry, files: {
+    [entry]: Buffer.from(html), [script]: Buffer.from(source),
+  } })
+  const project = modelToProjectData(model)
+  for (let i = 1; i < count; i++) {
+    const id = 'unrelated-' + i, path = 'other/' + id + '.html'
+    project.files[path] = '<main>UNRELATED_BODY_' + i + '</main>'
+    project.deck.pages.push({ id, title: 'UNRELATED_ROOT_' + i, path, width: 1280, height: 720 })
+  }
+  project.deck.toc = buildToc(project.deck.pages)
+  return projectDataToGlxModel(project, model)
 }
 
-it('keeps real project.read body and Source payloads local at one and 500 work roots', async () => {
+it('keeps paged HTML and module reads local to a selected source directory in both 1-page and 500-page GLX projects', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'glx-local-read-scale-'))
-  const facts: Array<Record<string, unknown>> = []
+  const facts = []
   try {
     for (const rootCount of [1, 500]) {
-      let id = 0
-      const project = createBlankProgramProject('Selected program', () => `local-${++id}`), targetId = project.entry!.rootInstanceId
-      project.instances[targetId].data = { html }
-      project.definitions[project.instances[targetId].definitionId].implementation = { kind: 'source', language: 'javascript', source }
-      if (rootCount > 1) {
-        const definitionId = componentContainerBuiltinKey('slide')
-        project.definitions[definitionId] = { id: definitionId, role: 'mixed', title: 'Unrelated container', implementation: { kind: 'builtin', key: definitionId } }
-        for (let index = 1; index < rootCount; index++) {
-          const rootId = `unrelated-${index}`
-          project.rootIds.push(rootId)
-          project.instances[rootId] = createComponentContainerInstance({ id: rootId, kind: 'slide', title: `UNRELATED_ROOT_${index}`,
-            childIds: [], designSize: { width: 1280, height: 720 } }, definitionId)
-        }
-        project.definitions[TEXT_DEFINITION.id] = TEXT_DEFINITION
-        project.instances.unrelatedText = { id: 'unrelatedText', definitionId: TEXT_DEFINITION.id,
-          data: textDataEdit('unrelatedText', createTextComponentData('UNRELATED_BODY_MUST_NOT_BE_RETURNED')).value }
-        project.instances['unrelated-499'].childIds!.push('unrelatedText')
-      }
       const host = new DocumentHostService(path.join(directory, String(rootCount)))
-      const initial = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'local-read.glx')
-      await host.tools.beginRun({ runId: 'read', actor: 'agent', documents: [{ documentId: initial.documentId, writable: [] }] })
+      const { documentId, revision } = await host.createGlx(modelWithPages(rootCount))
+      const session = host.registry.get(documentId)
+      expect(modelToProjectData(session.read().model).deck.pages).toHaveLength(rootCount)
+      await host.tools.beginRun({ runId: 'read', actor: 'agent', documents: [{ documentId, writable: [] }] })
       try {
-        const selector = await host.tools.issueTarget('read', initial.documentId, { kind: 'course-instance', surfaceId: targetId, instanceId: targetId })
-        const files = componentProjectFiles(project, { assets: {}, components: {} })
-        const bodyPath = files.find(file => file.kind === 'html' && file.path.endsWith('.content.html') && file.target?.kind === 'instance' && file.target.instanceId === targetId)!.path
-        const sourcePath = files.find(file => file.kind === 'source' && file.target?.kind === 'instance' && file.target.instanceId === targetId)!.path
-        const body = readData(await host.tools.execute('read', 'body', { name: 'project.read', input: { project: selector, path: bodyPath, limit } }))
-        const implementation = readData(await host.tools.execute('read', 'source', { name: 'project.read', input: { project: selector, path: sourcePath, limit } }))
-        const listing = await host.tools.execute('read', 'list', { name: 'project.list', input: { project: selector, limit: 100 } })
+        const location = { source: 'project', project: documentId }
+        async function read(path: string, text: string) {
+          const result = await host.tools.execute('read', path, { name: 'file.read', input: { ...location, path, limit } })
+          expect(result).toMatchObject({ kind: 'read', data: { documentId, path, content: text.slice(0, limit),
+            total: text.length, nextOffset: limit, hasMore: true } })
+          expect(JSON.stringify(result)).not.toMatch(/UNRELATED_ROOT_|UNRELATED_BODY_|other\/unrelated/)
+          if (result.kind !== 'read') throw new Error('Missing source')
+          const { content, nextOffset, total, version } = result.data as { content: string; nextOffset: number; total: number; version: string }
+          const continuation = await host.tools.execute('read', 'continue-' + path, {
+            name: 'file.read', input: { ...location, path, version, offset: nextOffset, limit },
+          })
+          expect(continuation).toMatchObject({ kind: 'read', data: { path, content: text.slice(limit, 2 * limit), nextOffset: 2 * limit } })
+          return { path, characters: content.length, total, nextOffset }
+        }
+        const body = await read(entry, html)
+        const program = await read(script, source)
+        const listing = await host.tools.execute('read', 'list', { name: 'file.list',
+          input: { ...location, path: 'selected', limit: 100 } })
         if (listing.kind !== 'read') throw new Error(JSON.stringify(listing))
         const listed = listing.data as { files: { path: string }[]; total: number }
-        expect(body.content).toBe(html.slice(0, limit))
-        expect(implementation.content).toBe(source.slice(0, limit))
-        expect(JSON.stringify([body, implementation, listed])).not.toMatch(/UNRELATED_ROOT_|UNRELATED_BODY_/)
-        expect(body.content.length).toBe(limit); expect(implementation.content.length).toBe(limit)
-        facts.push({ rootCount, instanceCount: Object.keys(project.instances).length, limit,
-          body: { path: body.path, characters: body.content.length, total: body.total, nextOffset: body.nextOffset },
-          source: { path: implementation.path, characters: implementation.content.length, total: implementation.total, nextOffset: implementation.nextOffset },
-          localFileCount: listed.total, localPaths: listed.files.map(file => file.path),
-        })
-      } finally { await host.tools.stop('read') }
+        expect(listed.files.map(file => file.path)).toEqual([entry, script])
+        expect(listed.total).toBe(2)
+        expect(JSON.stringify(listed)).not.toMatch(/UNRELATED_ROOT_|UNRELATED_BODY_|other\/unrelated/)
+        expect(await host.tools.execute('read', 'unauthorized', { name: 'file.patch', input: {
+          ...location, path: entry, oldText: 'LOCAL BODY', newText: '不可写',
+        } })).toMatchObject({ kind: 'error' })
+        expect(session.read()).toMatchObject({ revision, undoDepth: 0 })
+        facts.push({ rootCount, limit, body, source: program, localFileCount: listed.total, localPaths: listed.files.map(file => file.path) })
+      } finally {
+        await host.tools.stop('read')
+        await closeTestDocuments(host)
+      }
     }
-    const [small, large] = facts
-    expect(large).toEqual({ ...small, rootCount: 500, instanceCount: 501 })
-    console.info(`GLX_LOCAL_READ_FACTS ${JSON.stringify(facts)}`)
-  } finally { await fs.rm(directory, { recursive: true, force: true }) }
-})
+    expect(facts[1]).toEqual({ ...facts[0], rootCount: 500 })
+  } finally { await fs.rm(directory, { recursive: true, force: true, maxRetries: 3 }) }
+}, 30_000)

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { expect, it } from 'vitest'
 
 it('exports the frames inside each retimed cut even when a display tick misses the entire cut', async () => {
@@ -11,7 +11,7 @@ it('exports the frames inside each retimed cut even when a display tick misses t
     ` },
     bundle: true, write: false, format: 'iife', globalName: 'storyTest', target: 'es2022',
   })
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage({ offline: true })
     await page.route('https://story.invalid/', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }))

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { X } from 'lucide-react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
+import type { HtmlDocumentExportRequest } from '../../../shared/workbench/htmlDocumentExport'
 import { workbenchSelection } from '../../workbench/SelectionContextController'
 
 type ExportState = {
@@ -13,6 +14,7 @@ type ExportState = {
 /** Source and preview have separate toolbar instances. Keep the running export on the tab. */
 export function useHtmlPortableExport(committed: DocumentSnapshot) {
   const [{ busy, requestId, cancelling, notice }, setState] = useState<ExportState>({})
+  const [profile, setProfile] = useState<NonNullable<HtmlDocumentExportRequest['readerProfile']>>('safe')
   async function exportCurrent() {
     setState({ busy: true })
     let unsubscribe: (() => void) | undefined
@@ -26,6 +28,7 @@ export function useHtmlPortableExport(committed: DocumentSnapshot) {
         if (started.documentId === documentId) setState({ busy: true, requestId: started.requestId })
       })
       const result = await api.exportHtml({ type: 'html-document', documentId, epoch, revision,
+        ...(profile !== 'safe' && { readerProfile: profile }),
         bindingVersion: binding.kind === 'file' ? binding.bindingVersion : null })
       setState(result ? { notice: { path: result.path, warning: Boolean(result.warning),
         message: result.warning ? '已写出网页。' + result.warning : '已导出离线网页' } } : {})
@@ -45,8 +48,17 @@ export function useHtmlPortableExport(committed: DocumentSnapshot) {
     button: requestId
       ? <button type="button" disabled={cancelling} onClick={() => void cancelBuild(requestId)}
           title="停止本次构建并取消导出">{cancelling ? '正在取消…' : '取消构建'}</button>
-      : <button type="button" disabled={busy} onClick={() => void exportCurrent()}
-          title="导出可独立打开的 HTML 副本，保留原件">{busy ? '正在导出…' : '导出离线网页'}</button>,
+      : <>
+        <select aria-label="网页交付保护" value={profile} disabled={busy}
+          title="安全档压缩代码。增强档另限制文本选择与复制，自检失败时回退安全档。网页内容仍可被提取。"
+          onChange={event => setProfile(event.target.value as typeof profile)}>
+          <option value="safe">安全档</option>
+          <option value="enhanced">增强档</option>
+          <option value="uncompressed">未压缩副本</option>
+        </select>
+        <button type="button" disabled={busy} onClick={() => void exportCurrent()}
+          title="导出可独立打开的 HTML 副本，保留原件">{busy ? '正在导出…' : '导出离线网页'}</button>
+      </>,
     notice: notice && <div className="html-preview-pane__notice html-preview-pane__diagnostics" role={notice.error ? 'alert' : 'status'}
       style={notice.error ? { background: 'var(--danger-soft)', color: 'var(--danger)' }
         : notice.warning ? undefined : { background: 'var(--panel-bg-elevated)', color: 'var(--text-primary)' }}>

@@ -44,6 +44,7 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
   }
   const question = card.question, approval = card.approval, text = card.kind === 'text', office = card.kind === 'office', studio = card.kind === 'studio', temporary = card.kind !== 'element'
+  const baseline = card.target?.kind === 'html-author-field' ? card.target.record.overrides.text ?? card.target.record.binding?.baseline : undefined
   const sendDisabled = !draft.trim() || sending || card.closing || card.unconfirmed || temporary && (card.busy || Boolean(card.textLost))
   const undoTitle = card.undo ? `撤销 AI 对${card.undo.fields.join('、')}的修改` : card.undoUnavailable ?? '没有可撤销的 AI 修改'
   const redoTitle = card.redo ? `重做 AI 对${card.redo.fields.join('、')}的修改` : '没有可重做的 AI 修改'
@@ -65,9 +66,9 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
         disabled={card.busy || Boolean(card.question || card.approval)} title={card.busy ? '任务结束后可关闭；可先停止任务' : '关闭（修改保留）'} onClick={onClose}>×</button>
     </header>
     <div ref={body} className="element-ai-card__body" onScroll={event => { const node = event.currentTarget; follow.current = node.scrollHeight - node.clientHeight - node.scrollTop < 32 }}>
-    {count === 0 && card.canDirectText && card.target?.kind === 'course-instance' && card.target.authorField &&
-      <p className="element-ai-card__request" title={card.target.authorField.initialValue}>
-        选中的文字「{card.target.authorField.initialValue.trim().slice(0, 100)}{card.target.authorField.initialValue.trim().length > 100 ? '…' : ''}」
+    {count === 0 && card.canDirectText && typeof baseline === 'string' &&
+      <p className="element-ai-card__request" title={baseline}>
+        选中的文字「{baseline.trim().slice(0, 100)}{baseline.trim().length > 100 ? '…' : ''}」
       </p>}
     {process.items.length > 0 && <ExecutionTimeline projection={process}
       readBlob={ref => window.desktopAPI!.execution!.blob(card.projection.conversationId, ref)} workspaceId={card.workspaceId ?? undefined} />}
@@ -122,7 +123,7 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
       {!studio && <label className="element-ai-card__scope"><input type="checkbox" checked={card.restrictToSelection}
         disabled={office && (!canRestrict || card.busy)}
         onChange={event => elementCards.setSelectionRestriction(cardKey, event.target.checked)} />仅修改此选区</label>}
-      {card.canDirectText && card.target?.kind === 'course-instance' && card.restrictToSelection &&
+      {card.canDirectText && card.target?.kind === 'html-author-field' && card.restrictToSelection &&
         <small className="element-ai-card__hint">等待时可继续编辑。改到同一句时保留你的文字。</small>}
       {office && !canRestrict && <small className="element-ai-card__hint">此选区可以作为参考，暂无法限定为精确修改范围。</small>}
       <div className="element-ai-card__actions">

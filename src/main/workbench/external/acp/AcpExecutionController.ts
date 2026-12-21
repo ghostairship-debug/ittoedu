@@ -12,7 +12,7 @@ import { AcpHtmlEntry, type HtmlDocuments } from './AcpHtmlEntry';
 import { acpPagePrompt, boundPage, type AcpPageEnd } from './AcpPageContext';
 
 type Identity = { workspaceId: string; conversationId: string };
-interface Turn { runId: string; taskId: string; messages: Map<string, string>; startedAt: number; generation: number; images: Promise<void>[]; html?: AcpHtmlEntry }
+interface Turn { runId: string; taskId: string; messages: Map<string, string>; startedAt: number; generation: number; images: Promise<void>[]; html?: AcpHtmlEntry; protectedProject: boolean }
 interface SubmissionAuthority { generation: number; segmentId?: string }
 export interface AcpExecutionControllerOptions extends Identity {
   cwd: string;
@@ -153,7 +153,9 @@ export class AcpExecutionController {
     const previousPage = this.lastPage?.generation === authority.generation ? this.lastPage : undefined;
     const currentPage = acpPagePrompt({ ...input, documents }, page, previousPage);
     let accepted = false;
+    const registry = this.options.htmlDocuments?.registry;
     const turn: Turn = { runId: randomUUID(), taskId: input.submissionId, messages: new Map(), startedAt: Date.now(),
+      protectedProject: documents.some(({ documentId }) => registry?.has(documentId) && registry.get(documentId).glx),
       generation: authority.generation, images: [] };
     const conversation = await this.options.update(current => {
       const previous = current.messages.find(message => message.messageId === input.submissionId);
@@ -178,22 +180,24 @@ export class AcpExecutionController {
     if (!this.currentAuthority(authority)) { turn.html?.close(); return this.stopAcceptedBeforePrompt(turn); }
     const documentPrompt = currentPage ? input.text + '\n\n' + currentPage.text
       : documents.length ? input.text + '\n\n果铃文档引用（当前版本与范围，调用领域工具前重新读取）：\n'
-      + JSON.stringify(documents.map(({ documentId, epoch, revision, writable, selection, canvasPoint }) => ({
-        documentId, epoch, revision, writable, selection,
+      + JSON.stringify(documents.map(({ documentId, epoch, revision, writable, selection, canvasPoint, glxSelection }) => ({
+        documentId, epoch, revision, writable, selection, glxSelection,
         canvasPoint: canvasPoint && canvasPoint.epoch === epoch && canvasPoint.revision === revision
-          && selection?.some(scope => scope.kind === 'course-surface' && scope.surfaceId === canvasPoint.surfaceId) ? canvasPoint : undefined,
+          && (glxSelection?.pageId === canvasPoint.surfaceId || selection?.some(scope => scope.kind === 'course-surface' && scope.surfaceId === canvasPoint.surfaceId)) ? canvasPoint : undefined,
       }))) : input.text;
     const fileContext = currentPage?.duplicate ? '' : formatExecutionFileContext(input.fileContext);
     const prompt = documentPrompt + (fileContext ? '\n\n' + fileContext : '');
     const stopObservingSaves = htmlDocuments && turn.html?.excludeWorkbenchSaves(htmlDocuments);
     const segment = this.host.snapshot.segment;
+    let workingCopy: ExecutionEventInput['data'] | undefined;
     this.settlingTurn = acpTurnOutcome(this.host.prompt(prompt, { taskId: turn.taskId, documents, fileContext: input.fileContext,
       ...(currentPage && page && previousPage?.path === page.path && previousPage.source !== page.source
         ? { pageBeforeChanges: previousPage.source } : {}),
-      capabilityProfile: input.capabilityProfile, skills: input.skills })).then(async result => {
+      capabilityProfile: input.capabilityProfile, skills: input.skills }, receipt => { workingCopy = receipt; })).then(async result => {
       const active = () => this.turn === turn && this.authorityGeneration === turn.generation;
       if (result.status === 'cancelled' && active()) ++this.authorityGeneration;
       await Promise.all(turn.images);
+      if (workingCopy) await this.emit(turn, 'glx-working-copy', 'document.commit', workingCopy);
       // Streamed text and tool receipts stay in the timeline on every outcome. Only a completed
       // turn can contribute an assistant history entry or cause a newly written HTML file to open.
       if (result.status === 'completed' && active()) {
@@ -201,7 +205,7 @@ export class AcpExecutionController {
         if (text) await this.options.update(current => !active() || current.messages.some(message => message.messageId === `${turn.taskId}:reply`) ? null : ({
           messages: [...current.messages, { messageId: `${turn.taskId}:reply`, role: 'assistant', text, createdAt: Date.now(), attachmentIds: [], runId: turn.runId }] }));
         let entry = currentPage && documents[0].documentId;
-        if (active() && turn.html && htmlDocuments) {
+        if (!workingCopy && active() && turn.html && htmlDocuments) {
           const receipt = await turn.html.receive(htmlDocuments, turn.runId, active);
           if (receipt && active()) await this.emit(turn, HTML_DRAFT_COMMIT_ITEM_ID, 'edit', receipt);
           if (receipt?.status === 'ready' && receipt.documentId) entry = receipt.documentId;
@@ -211,8 +215,10 @@ export class AcpExecutionController {
           if (end) this.lastPage = { generation: turn.generation, path: end.path, source: end.source };
         }
       }
-      const status = result.status === 'cancelled' || result.status === 'completed' && !active() ? 'stopped' : result.status;
+      const status = result.status === 'cancelled' || result.status === 'completed' && !active() ? 'stopped'
+        : result.status === 'completed' && (workingCopy?.status === 'conflict' || workingCopy?.status === 'failed') ? 'partial' : result.status;
       const label = { stopped: '原生会话已停止', completed: '原生 Agent 本轮结束', failed: '原生 Agent 本轮失败',
+        partial: '原生 Agent 已结束，工作副本未完全合并',
         unknown: '原生 Agent 本轮结果未知，未自动重发' }[status];
       if (status !== 'completed') {
         for (const [id, text] of turn.messages) if (text) await this.emit(turn, id, 'text', { status, label: label + '，以下为已收到的内容' }, 'append');
@@ -297,10 +303,10 @@ export class AcpExecutionController {
       const first = update.sessionUpdate === 'tool_call';
       void this.emit(turn, `native:${update.toolCallId}`, 'tool', {
         ...(first ? { label: '原生工具', toolName: 'native.tool', status: 'running' } : {}),
-        ...(typeof update.title === 'string' ? { label: `原生工具 · ${update.title}` } : {}),
+        ...(!turn.protectedProject && typeof update.title === 'string' ? { label: `原生工具 · ${update.title}` } : {}),
         ...(typeof update.kind === 'string' ? { toolName: `native.${update.kind}` } : {}),
         ...(typeof update.status === 'string' ? { status: update.status === 'in_progress' ? 'running' : update.status } : {}),
-        ...(Array.isArray(update.locations) && update.locations.length ? { output: JSON.stringify({ locations: update.locations }) } : {}),
+        ...(!turn.protectedProject && Array.isArray(update.locations) && update.locations.length ? { output: JSON.stringify({ locations: update.locations }) } : {}),
       }).catch(() => undefined);
     }
   }

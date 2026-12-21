@@ -1,35 +1,22 @@
-import { CourseEditorChromeContext } from '../documents/CourseEditorChromeContext'
 import { captureDocumentReference, workbenchSelection } from '../workbench/SelectionContextController'
 import { prepareSendDocuments } from './prepareSendDocuments'
-import type { CourseDocumentsPort } from '../lessonWorkspace/controller/useDocumentTabsController'
 import { forwardRef, useEffect, useMemo, useRef, useImperativeHandle, useState, type ReactNode } from 'react'
 import type { LessonWorkspace } from '../../shared/lessonWorkspace'
-import { LessonWorkspaceShell, type LessonWorkspaceShellHandle } from '../lessonWorkspace/LessonWorkspaceShell'
+import { LessonWorkspaceShell, type LessonWorkspaceShellHandle, type LessonWorkspaceShellProps } from '../lessonWorkspace/LessonWorkspaceShell'
 import { extractLessonMaterialOffice, importLessonMaterialPdf } from '../lessonMaterials/lessonMaterialPdfImport'
 import { LessonMaterialBrowser } from '../lessonMaterials/LessonMaterialBrowser'
 import type { LessonAuthoringMaterialSelection } from '../../shared/lessonAuthoring'
 import { createDesktopDocumentPort } from './lessonDocumentPort'
 import { ExecutionAssistant, type ExecutionAssistantHandle } from '../workbench/ExecutionAssistant'
 import { WorkspaceRecoveryPanel } from '../workbench/WorkspaceRecoveryPanel'
-import type { ExecutionDocumentReference } from '../../shared/workbench/executionDesktop'
 import type { DocumentHostAPI, SaveDirectoryContext } from '../../shared/workbench/desktop'
 
 export interface LessonWorkspaceHostProps {
-  courseDocuments?: CourseDocumentsPort
-  projectPath: string | null
-  captureCourseDocument?(writable: boolean, prepare?: boolean): Promise<ExecutionDocumentReference[]>
-  prepareCourseDocuments?(documentIds?: readonly string[]): Promise<void>
-  onOpenProject(path: string, foreground?: () => boolean, isInWorkspace?: () => boolean): Promise<boolean>
-  onNewProject(foreground?: () => boolean): Promise<boolean>
-  onNewProjectFromPptx?(file: { name: string; bytes: Uint8Array }, signal?: AbortSignal, foreground?: () => boolean): Promise<boolean>
   onDirtyChange?(dirty: boolean): void
-  onActiveDocumentChange?(active: { kind: 'document' | 'material' | 'course'; name: string } | null): void
+  onActiveDocumentChange?: LessonWorkspaceShellProps['onActiveDocumentChange']
   documents?: DocumentHostAPI
   onSaveDirectoryChange?(directory: SaveDirectoryContext | null): void
-  onImportHtml?(directory: SaveDirectoryContext, sourceEntryId?: string): void
-  onImportFlow?: import('../../shared/workbench/flowImportDesktop').FlowImportHandler
   toolbarExtras?: ReactNode
-  children: ReactNode
 }
 export const LessonWorkspaceHost = forwardRef<LessonWorkspaceShellHandle, LessonWorkspaceHostProps>(function LessonWorkspaceHost(props, ref) {
   const shell = useRef<LessonWorkspaceShellHandle>(null)
@@ -41,8 +28,6 @@ export const LessonWorkspaceHost = forwardRef<LessonWorkspaceShellHandle, Lesson
       if (!shell.current) throw new Error('文档视图尚未就绪')
       return shell.current.captureMediaDrafts(source, kind)
     },
-    showProject: foreground => shell.current?.showProject(foreground),
-    detachLesson: foreground => shell.current?.detachLesson(foreground),
     flushAll: () => shell.current?.flushAll() ?? Promise.resolve(true),
     prepareOfficeFiles: paths => shell.current?.prepareOfficeFiles(paths) ?? Promise.resolve(false),
     saveActiveDocument: () => shell.current?.saveActiveDocument() ?? Promise.resolve('none'),
@@ -67,19 +52,14 @@ export const LessonWorkspaceHost = forwardRef<LessonWorkspaceShellHandle, Lesson
   const documents = props.documents ?? api?.documents
   const port = useMemo(() => api?.lessonFiles && documents ? createDesktopDocumentPort(api.lessonFiles, documents) : null, [api?.lessonFiles, documents])
   useEffect(() => {
-    const flushInput = async (id: string) => {
-      if (props.courseDocuments?.documents.some(document => document.documentId === id)) await props.prepareCourseDocuments?.([id])
-      if (!api?.documents) throw new Error('文档服务尚未就绪')
-    }
-    const stopFallback = workbenchSelection.setFallback(async id => { await flushInput(id); return api!.documents!.read(id) })
+    const stopFallback = workbenchSelection.setFallback(async id => {
+      if (!documents) throw new Error('文档服务尚未就绪')
+      return documents.read(id)
+    })
     const stopClosed = documents?.subscribe(event => { if (event.type === 'closed') workbenchSelection.closeDocument(event.documentId, event.epoch) })
     return () => { stopClosed?.(); stopFallback() }
-  }, [api?.documents, documents, props.courseDocuments?.documents, props.prepareCourseDocuments])
-  if (!api?.lesson || !api.workspaceFiles || !port) return <CourseEditorChromeContext.Provider
-    value={{ documentId: props.courseDocuments?.activeDocumentId ?? null }}>
-    <p role="alert">工作台服务不可用，请重新打开应用。</p>
-    {props.children}
-  </CourseEditorChromeContext.Provider>
+  }, [documents])
+  if (!api?.lesson || !api.workspaceFiles || !port) return <p role="alert">工作台服务不可用，请重新打开应用。</p>
   const material = (sourcePath: string | undefined, lesson: LessonWorkspace | null) => {
     const service = api.lessonMaterials
     if (!lesson || !service) return <p>请先打开课例，再添加或读取材料。</p>
@@ -92,13 +72,13 @@ export const LessonWorkspaceHost = forwardRef<LessonWorkspaceShellHandle, Lesson
       extractOffice={(input, options) => extractLessonMaterialOffice(service, input, options)}
       list={() => service.list(target)} importMaterial={input => service.importMaterial(target, input)} read={input => service.read(target, input)} />
   }
-  return <><LessonWorkspaceShell ref={shell} {...props} onBeforeWorkspaceChange={async () => { await assistant.current?.preserveDraft() }} lessonOperation={api.lesson} workspaceFiles={api.workspaceFiles} documentPort={port}
+  return <LessonWorkspaceShell ref={shell} {...props} onBeforeWorkspaceChange={async () => { await assistant.current?.preserveDraft() }} lessonOperation={api.lesson} workspaceFiles={api.workspaceFiles} documentPort={port}
     toolbarExtras={<>{props.toolbarExtras}<WorkspaceRecoveryPanel api={documents!} captureNavigationIdentity={() => shell.current?.captureNavigationIdentity() ?? ''}
       onRestored={id => shell.current?.focusDocument(id) ?? Promise.reject(new Error('文档视图尚未就绪'))} /></>}
-    renderAssistant={(root, documentTarget, isCourse, drainDocuments, lesson) => {
+    renderAssistant={api.execution ? (root, documentTarget, drainDocuments, lesson) => {
       const lessonKey = lesson ? lesson.identity.normalizedDirectory + ':' + lesson.identity.lessonId : null
       activeLessonKey.current = lessonKey
-      return api.execution ? <ExecutionAssistant ref={assistant} root={root}
+      return <ExecutionAssistant ref={assistant} root={root}
       captureMaterials={async () => {
         if (!lesson || !lessonKey || !api.lessonMaterials) return undefined
         const chosen = structuredClone(selectionsRef.current[lessonKey] ?? [])
@@ -118,7 +98,7 @@ export const LessonWorkspaceHost = forwardRef<LessonWorkspaceShellHandle, Lesson
       captureNavigationIdentity={() => shell.current?.captureNavigationIdentity() ?? ''}
       prepareSend={async (ids = [], officePaths = []) => {
         if (!await prepareSendDocuments(ids, {
-        read: id => api.documents!.read(id), drainDocuments, prepareCourses: props.prepareCourseDocuments,
+        read: id => api.documents!.read(id), drainDocuments,
         reportFailure: (error, context) => api.reportDiagnostic({ source: 'renderer',
           message: error instanceof Error ? error.message : '界面操作未完成', stack: error instanceof Error ? error.stack : undefined,
           details: context }),
@@ -128,19 +108,22 @@ export const LessonWorkspaceHost = forwardRef<LessonWorkspaceShellHandle, Lesson
       captureDocuments={async (writable, prepare = true) => {
         const editor = documentTarget?.getEditor()
         if (editor) {
-          if (prepare && !await editor.session.drain()) throw new Error('当前输入尚未提交，请先完成输入或处理冲突')
           const documentId = editor.session.documentId
           if (!documentId) throw new Error('文档会话尚未就绪')
+          const manual = workbenchSelection.getManual(documentId)
+          const glxSelection = editor.glxSelection?.()
+          if (prepare && !await editor.session.drain()) throw new Error('当前输入尚未提交，请先完成输入或处理冲突')
           // Automatic references only display the already committed editor view.
           // Fetching the complete document on every host render copies large
           // HTML over IPC while switching or closing an unrelated tab.
           const snapshot = prepare ? await api.documents!.read(documentId) : editor.session.committedDocument
           if (!snapshot) return []
-          return [captureDocumentReference(snapshot, writable)]
+          const reference = captureDocumentReference(snapshot, writable, manual)
+          if (snapshot.model.resources.glx) reference.glxSelection = glxSelection
+          return [reference]
         }
-        return isCourse ? props.captureCourseDocument?.(writable, prepare) ?? [] : []
-      }} /> : <p role="alert">创作助手服务不可用，请重新打开应用。</p>
-    }}
+        return []
+      }} />
+    } : undefined}
     renderMaterial={(filename, lesson) => material(filename, lesson)} renderMaterials={lesson => material(undefined, lesson)} />
-  </>
 })

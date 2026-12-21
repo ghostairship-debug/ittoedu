@@ -1,10 +1,32 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { closeSelectionApp, finishRound, heldRound, launchSelectionApp, openSelectionFile, readSelectionDocument, selectionFixtures, selectionServer, selectVisibleText, setupSelectionUI } from './helpers/g20SelectionHarness'
+import { closeSelectionApp, createSelectionDocument, openSelectionCard, finishRound, heldRound, launchSelectionApp, openSelectionFile, readSelectionDocument, selectionFixtures, selectionServer, selectVisibleText, setupSelectionUI } from './helpers/g20SelectionHarness'
 
 const source = '# 标题\r\n\r\n> 引用中文\r\n> 下一行\r\n\r\n后文 https://e.com\r\n'
 const body = (page: Page) => page.getByRole('textbox', { name: '正文编辑', exact: true }).filter({ visible: true })
+
+/** Exercise the real card and hold the last tool argument until the exact selected text has been read. */
+async function replaceSelection(page: Page, server: Awaited<ReturnType<typeof selectionServer>>,
+  documentId: string, id: string, selected: string, replacement: string, instruction: string) {
+  const before = await readSelectionDocument(page, documentId)
+  const card = await openSelectionCard(page)
+  await card.getByRole('checkbox', { name: '仅修改此选区' }).check()
+  await card.getByLabel('AI 修改要求', { exact: true }).fill(instruction)
+  const round = server.arm(id, 'text-selection', replacement)
+  await card.getByRole('button', { name: '发送', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: '发送前的服务与范围说明' })).toHaveCount(0)
+  await heldRound(round)
+  expect(round.defaultTarget).toBeTruthy()
+  expect(round.readText).toBe(selected)
+  expect((await readSelectionDocument(page, documentId)).model).toEqual(before.model)
+  await finishRound(page, round)
+  expect(round.returned).toMatchObject({ result: { documentId } })
+  await expect(card.getByText('已应用修改', { exact: true })).toBeVisible()
+  await card.getByRole('button', { name: '关闭 AI 卡' }).click()
+  expect((await readSelectionDocument(page, documentId)).undoDepth).toBe(before.undoDepth + 1)
+  return round
+}
 
 /** Read DOM text geometry, then make one real mouse selection across visible text. */
 async function selectAcrossVisibleText(page: Page, editor: Locator, firstText: string, lastText: string) {
@@ -47,20 +69,17 @@ test('M05-T02 real Markdown body selection changes CRLF quote and bare URL witho
     const editor = body(page)
     await expect(editor).toBeVisible()
     await selectAcrossVisibleText(page, editor, '引用中文', '下一行')
-    const quoteCard = page.getByLabel('当前编辑目标', { exact: true })
-    await expect(quoteCard).toBeVisible()
-    await quoteCard.getByLabel('AI 指令', { exact: true }).fill('把两行引文分别改成观察结果和说明理由')
-    const quoteRound = server.armMulti('markdown-quote-lines', 'markdown-range', ['观察结果', '说明理由'])
-    await quoteCard.getByRole('button', { name: '发送', exact: true }).click()
-    await expect(page.getByRole('dialog', { name: '发送前的服务与范围说明' })).toHaveCount(0)
-    await expect(page.getByText('markdown-quote-lines 已返回正式结果。', { exact: true })).toBeVisible()
-    expect(quoteRound.error).toBeUndefined()
-    expect(quoteRound.multi?.readTexts).toEqual(['引用中文', '下一行'])
-    expect(quoteRound.references?.[0].writable).toHaveLength(2)
+    // The visible lines are two source fragments submitted as one atomic text selection.
+    const quoteRound = await replaceSelection(page, server, before.documentId, 'markdown-quote-lines',
+      '引用中文\n下一行', '观察结果\n说明理由', '把两行引文分别改成观察结果和说明理由')
     const afterQuote = '# 标题\r\n\r\n> 观察结果\r\n> 说明理由\r\n\r\n后文 https://e.com\r\n'
     await expect.poll(async () => (await readSelectionDocument(page, before.documentId)).model).toMatchObject({ source: afterQuote })
     const region = page.getByRole('region', { name: '教学文档 complex.md', exact: true })
-    await region.getByRole('button', { name: '源文', exact: true }).click()
+    await region.getByRole('button', { name: '撤销', exact: true }).click()
+    await expect.poll(async () => (await readSelectionDocument(page, before.documentId)).model).toMatchObject({ source })
+    await region.getByRole('button', { name: '重做', exact: true }).click()
+    await expect.poll(async () => (await readSelectionDocument(page, before.documentId)).model).toMatchObject({ source: afterQuote })
+    await region.getByRole('button', { name: '源码', exact: true }).click()
     const sourceView = region.getByRole('textbox', { name: '正文源文编辑', exact: true })
     await expect(sourceView).toContainText('> 观察结果')
     await expect(sourceView).toContainText('> 说明理由')
@@ -68,21 +87,15 @@ test('M05-T02 real Markdown body selection changes CRLF quote and bare URL witho
     await region.getByRole('button', { name: '正文', exact: true }).click()
 
     await selectVisibleText(page, body(page), 'https://e.com')
-    const urlCard = page.getByLabel('当前编辑目标', { exact: true })
-    await urlCard.getByLabel('AI 指令', { exact: true }).fill('只把选中的网址改成 https://sample.org')
-    const urlRound = server.arm('markdown-bare-url', 'markdown-range', 'https://sample.org')
-    await urlCard.getByRole('button', { name: '发送', exact: true }).click()
-    await expect(page.getByRole('dialog', { name: '发送前的服务与范围说明' })).toHaveCount(0)
-    await heldRound(urlRound)
-    expect(urlRound.readText).toBe('https://e.com')
-    await finishRound(page, urlRound)
+    const urlRound = await replaceSelection(page, server, before.documentId, 'markdown-bare-url',
+      'https://e.com', 'https://sample.org', '只把选中的网址改成 https://sample.org')
     const afterUrl = afterQuote.replace('https://e.com', 'https://sample.org')
     await expect.poll(async () => (await readSelectionDocument(page, before.documentId)).model).toMatchObject({ source: afterUrl })
-    await region.getByRole('button', { name: '源文', exact: true }).click()
+    await region.getByRole('button', { name: '源码', exact: true }).click()
     await expect(sourceView).toContainText('> 观察结果')
     await expect(sourceView).toContainText('> 说明理由')
     await expect(sourceView).toContainText('后文 https://sample.org')
-    expect((await readSelectionDocument(page, before.documentId)).undoDepth).toBe(before.undoDepth + 3)
+    expect((await readSelectionDocument(page, before.documentId)).undoDepth).toBe(before.undoDepth + 2)
     await region.getByRole('button', { name: '保存', exact: true }).click()
     await expect.poll(() => readFileSync(filename, 'utf8')).toBe(afterUrl)
     await page.screenshot({ path: join(fixture.directory, 'complex-source-after.png') })
@@ -100,9 +113,7 @@ test('M05-T03 an untitled Markdown body accepts typed text and immediate local A
   const page = await app.firstWindow(), errors: string[] = []; page.on('pageerror', error => errors.push(error.message))
   try {
     await setupSelectionUI(app, page, server.endpoint, fixture.workspace)
-    await page.getByLabel('新建标签页').click()
-    await page.getByLabel('Markdown 文档名').fill('未保存改写')
-    await page.getByRole('button', { name: '创建文档', exact: true }).click()
+    await createSelectionDocument(page, 'markdown', '未保存改写')
     const region = page.getByRole('region', { name: '教学文档 未保存改写.md', exact: true })
     const editor = body(page)
     await expect(editor).toBeVisible()
@@ -119,14 +130,8 @@ test('M05-T03 an untitled Markdown body accepts typed text and immediate local A
     if (typed.model.kind !== 'markdown') throw new Error('Untitled document is not Markdown')
     expect(typed.binding.kind).toBe('untitled')
     await selectVisibleText(page, editor, '先预测😀')
-    const card = page.getByLabel('当前编辑目标', { exact: true })
-    await card.getByLabel('AI 指令', { exact: true }).fill('仅把刚输入的选中文字改成先讨论😀')
-    const round = server.arm('untitled-body-selection', 'markdown-range', '先讨论😀')
-    await card.getByRole('button', { name: '发送', exact: true }).click()
-    await expect(page.getByRole('dialog', { name: '发送前的服务与范围说明' })).toHaveCount(0)
-    await heldRound(round)
-    expect(round.readText).toBe('先预测😀')
-    await finishRound(page, round)
+    const round = await replaceSelection(page, server, documentId, 'untitled-body-selection',
+      '先预测😀', '先讨论😀', '仅把刚输入的选中文字改成先讨论😀')
     const expected = typed.model.source.replace('先预测😀', '先讨论😀')
     await expect.poll(async () => (await readSelectionDocument(page, documentId)).model).toMatchObject({ source: expected })
     const changed = await readSelectionDocument(page, documentId)
@@ -134,7 +139,7 @@ test('M05-T03 an untitled Markdown body accepts typed text and immediate local A
     expect(changed.dirty).toBe(true)
     expect(changed.undoDepth).toBe(typed.undoDepth + 1)
     await expect(editor).toContainText('先讨论😀')
-    await expect(page.locator('.workspace-document-status')).toHaveAttribute('data-save-state', 'dirty')
+    await expect(region.getByRole('status')).toContainText('未保存')
     await region.getByRole('button', { name: '撤销', exact: true }).click()
     await expect.poll(async () => (await readSelectionDocument(page, documentId)).model).toMatchObject({ source: typed.model.source })
     await region.getByRole('button', { name: '重做', exact: true }).click()
@@ -148,7 +153,7 @@ test('M05-T03 an untitled Markdown body accepts typed text and immediate local A
 })
 
 test('M05-T02 mapped heading, visible spaces, list continuation, link, table and emoji retain source; an unmapped middle object refuses the edit', async () => {
-  test.setTimeout(240_000)
+  test.setTimeout(300_000)
   const fixture = selectionFixtures(), filename = join(fixture.workspace, 'full-contract.md')
   let expectedSource = '# 标题😀\r\n\r\n\r\n  可见空格  \r\n\r\n- 首行\r\n  续行 [链接](https://e.com)\r\n- 次项\r\n\r\n| 左列 | 右列 |\r\n| --- | --- |\r\n| 表格甲 | 表格乙 |\r\n\r\n前段\r\n\r\n---\r\n\r\n后段\r\n'
   writeFileSync(filename, expectedSource)
@@ -168,20 +173,14 @@ test('M05-T02 mapped heading, visible spaces, list continuation, link, table and
       ['table-cell', '表格乙', '表格丁'],
     ] as const) {
       await selectVisibleText(page, editor, selected)
-      const card = page.getByLabel('当前编辑目标', { exact: true })
-      await card.getByLabel('AI 指令', { exact: true }).fill(`只把选中的 ${selected} 改成 ${replacement}`)
-      const round = server.arm(id, 'markdown-range', replacement)
-      await card.getByRole('button', { name: '发送', exact: true }).click()
-      await expect(page.getByRole('dialog', { name: '发送前的服务与范围说明' })).toHaveCount(0)
-      await heldRound(round)
-      expect(round.readText).toBe(selected)
-      await finishRound(page, round)
+      await replaceSelection(page, server, before.documentId, id, selected, replacement,
+        `只把选中的 ${selected} 改成 ${replacement}`)
       expectedSource = expectedSource.replace(selected, replacement)
       await expect.poll(async () => (await readSelectionDocument(page, before.documentId)).model).toMatchObject({ source: expectedSource })
       edits.push({ id, selected, replacement, source: expectedSource })
     }
     const region = page.getByRole('region', { name: '教学文档 full-contract.md', exact: true })
-    await region.getByRole('button', { name: '源文', exact: true }).click()
+    await region.getByRole('button', { name: '源码', exact: true }).click()
     const sourceView = region.getByRole('textbox', { name: '正文源文编辑', exact: true })
     await expect(sourceView).toContainText('新标题😀')
     await expect(sourceView).toContainText('  空格已核对  ')
@@ -189,18 +188,16 @@ test('M05-T02 mapped heading, visible spaces, list continuation, link, table and
     await expect(sourceView).toContainText('| 表格甲 | 表格丁 |')
     await region.getByRole('button', { name: '正文', exact: true }).click()
 
-    const priorCard = page.getByLabel('当前编辑目标', { exact: true })
-    if (await priorCard.isVisible()) await priorCard.getByRole('button', { name: '保留目标', exact: true }).click()
     const priorRequests = server.requests.length
     await body(page).getByText('前段', { exact: true }).click()
     await page.keyboard.press('Home')
     await page.keyboard.press('Control+Shift+End')
     await expect.poll(() => page.evaluate(() => window.getSelection()?.toString() ?? '')).toContain('前段')
     await expect.poll(() => page.evaluate(() => window.getSelection()?.toString() ?? '')).toContain('后段')
-    const invalidCard = page.getByLabel('当前编辑目标', { exact: true })
-    await expect(invalidCard).toBeVisible()
+    await page.getByRole('toolbar', { name: '选中内容快捷工具' }).getByRole('button', { name: 'AI 修改', exact: true }).click()
+    const invalidCard = page.getByRole('dialog', { name: 'AI 修改所选内容' })
     await expect(invalidCard.getByRole('status')).toContainText('暂时无法精确对应源文')
-    await invalidCard.getByLabel('AI 指令', { exact: true }).fill('改写跨越分隔线的内容')
+    await invalidCard.getByLabel('AI 修改要求', { exact: true }).fill('改写跨越分隔线的内容')
     await expect(invalidCard.getByRole('button', { name: '发送', exact: true })).toBeDisabled()
     expect(server.requests).toHaveLength(priorRequests)
     await expect.poll(async () => (await readSelectionDocument(page, before.documentId)).model).toMatchObject({ source: expectedSource })

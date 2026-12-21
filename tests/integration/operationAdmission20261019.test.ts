@@ -5,10 +5,9 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { selectionReference, captureSelection } from '../../src/renderer/workbench/SelectionContextController'
 import { FileGrepPages } from '../../src/main/workbench/execution/FileGrepPages'
-import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { legacyHtml } from '../helpers/legacyHtml'
 const roots: string[] = []
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 30 }) })
 async function fixture() {
@@ -29,17 +28,24 @@ it('keeps a selected target as focus, while an explicit selection restriction re
   expect(await host.tools.currentDeliveryDocument('narrow', whole)).toMatchObject({ documentId: snapshot.documentId, revision: snapshot.revision })
   expect(host.registry.get(snapshot.documentId).read().model).toMatchObject({ source: '甲乙丙丁' })
 })
-it('parses an authorized undisclosed batch with canonical registrations and commits one undoable transaction', async () => {
+it('admits only authorized canonical operations and commits both ranges as one undoable transaction', async () => {
   const { host } = await fixture()
-  const project = createBlankCourseProjectV10('原名称')
-  const snapshot = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'batch.glx')
-  await host.tools.beginRun({ runId: 'batch-run', actor: 'agent', documents: [{ documentId: snapshot.documentId, writable: [{ kind: 'document' }] }] })
-  const target = await host.tools.issueTarget('batch-run', snapshot.documentId, { kind: 'document' })
-  expect((await host.tools.describeRun('batch-run')).some(tool => tool.name === 'course.configure')).toBe(false)
-  const input = { operations: [{ name: 'course.configure', input: { target, settings: { title: '统一名称' } } }] }
-  expect(await host.tools.preflightBatch('batch-run', input)).toBeNull()
-  expect(await host.tools.execute('batch-run', 'one-batch', { name: 'batch', input })).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
-  expect(host.registry.get(snapshot.documentId).read()).toMatchObject({ model: { project: { title: '统一名称' } }, undoDepth: 1 })
+  const source = '原名称\n原副题'
+  const { documentId } = await host.internalAPI.create({ kind: 'markdown', source, resources: { assets: {}, components: {} } }, 'batch.md')
+  const runId = 'batch-run'
+  await host.tools.beginRun({ runId, actor: 'agent', documents: [{ documentId, writable: [{ kind: 'document' }] }] })
+  const target = (from: number) => host.tools.issueTarget(runId, documentId, { kind: 'markdown-range', from, to: from + 3 })
+  const heading = await target(0), subtitle = await target(4)
+  expect((await host.tools.describeRun(runId)).some(tool => tool.name === 'html.update')).toBe(false)
+  expect(await host.tools.preflightBatch(runId, { operations: [{ name: 'html.update', input: { target: heading, text: '越权' } }] }))
+    .toMatchObject({ kind: 'error', code: 'not-authorized' })
+  const input = { operations: [
+    { name: 'text.replace', input: { target: heading, content: '统一名称' } },
+    { name: 'text.replace', input: { target: subtitle, content: '第一课' } },
+  ] }
+  expect(await host.tools.preflightBatch(runId, input)).toBeNull()
+  expect(await host.tools.execute(runId, 'one-batch', { name: 'batch', input })).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+  expect(host.registry.get(documentId).read()).toMatchObject({ model: { source: '统一名称\n第一课' }, undoDepth: 1 })
 })
 it('binds outside source approval to the original operation lease, and admits a new operation after reopen without widening the run', async () => {
   const { root, workspace, host, files } = await fixture()
@@ -51,7 +57,9 @@ it('binds outside source approval to the original operation lease, and admits a 
   host.tools.captureHostOperation('external', oldOperation, call)
   await host.tools.stopRunDocument('external', snapshot.documentId)
   await host.tools.attachRunDocument('external', snapshot.documentId, false)
-  const context = { runId: 'external', workspaceRoot: workspace, permission: 'workspace' as const, readOnlyRoots: [root], approvedOutsidePaths: [filename] }
+  const context = { runId: 'external', workspaceRoot: workspace, permission: 'workspace' as const, approvedOutsidePaths: [filename] }
+  // An outside-path approval cannot turn a read-only source into a writable file.
+  await expect(files.execute({ ...context, readOnlyRoots: [root] }, 'file.patch', call.input, oldOperation)).rejects.toThrow('只读原件')
   await expect(files.execute(context, 'file.patch', call.input, oldOperation)).rejects.toThrow('停止')
   expect(session.read().model).toMatchObject({ source: '初始原文' })
   const operationId = host.tools.operationIdentity('external', 'after-reopen')
@@ -69,7 +77,7 @@ it('finds a detached caption by shared and revision-only text without offering a
   const context = { runId: 'recover', workspaceRoot: workspace, permission: 'read-only' as const }
   const filename = path.join(workspace, '放映.html')
   const text = '17 日南门大堂', detachedText = '18 日南门大堂'
-  await writeFile(filename, patchHtmlAuthoringRecords('<html><body><p>18 日梧桐小厅</p></body></html>', {
+  await writeFile(filename, legacyHtml('<html><body><p>18 日梧桐小厅</p></body></html>', {
     label: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0 }],
       baseline: '17 日梧桐小厅', textRevision: { baseline: '18 日梧桐小厅', text: detachedText } }, overrides: { text } },
   }))

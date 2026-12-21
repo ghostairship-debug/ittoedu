@@ -1,20 +1,27 @@
 import { _electron as electron, expect, test } from '@playwright/test'
 import { build } from 'esbuild'
+import { observationElectronBuild, prepareObservationElectron } from '../helpers/observationElectronBuild'
 import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
-test('Published observation uses trusted click/fill/range in one persistent task worker', async () => {
-  test.setTimeout(90_000)
-  const root = path.resolve(__dirname, '../..'), base = path.join(root, 'output/authoring-followup-20261017/view-actions-electron')
+async function launchFixture(name: string) {
+  const root = path.resolve(__dirname, '../..'), base = path.join(process.env.AI_SCRATCH ?? path.join(root, 'output'), 'authoring-followup-20261017', name)
   await mkdir(base, { recursive: true })
   const directory = await mkdtemp(path.join(base, 'run-'))
-  // Consume the one final renderer build; this spec never rebuilds the product.
-  await symlink(path.join(root, 'dist-renderer'), path.join(directory, 'dist-renderer'), 'junction')
+  await prepareObservationElectron(directory)
+  await mkdir(path.join(directory, 'profile'))
+  await symlink(process.env.VIEW_TRANSITION_RENDERER_DIR ?? path.join(root, 'dist-renderer'), path.join(directory, 'dist-renderer'), 'junction')
   await build({ entryPoints: [path.join(__dirname, 'helpers/publishedViewActionsMain20261017.ts')], outfile: path.join(directory, 'main.cjs'),
-    bundle: true, platform: 'node', format: 'cjs', packages: 'external' })
+    ...observationElectronBuild })
   const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
   delete env.ELECTRON_RUN_AS_NODE
   const app = await electron.launch({ args: [path.join(directory, 'main.cjs')], env: { ...env, VIEW_ACTIONS_FIXTURE_DIR: directory } })
+  return { app, directory }
+}
+
+test('Published observation uses trusted click/fill/range in one persistent task worker', async () => {
+  test.setTimeout(90_000)
+  const { app, directory } = await launchFixture('view-actions-electron')
   try {
     const facts = await app.evaluate(async () => Reflect.get(globalThis, 'runPublishedViewActions')())
     await writeFile(path.join(directory, 'facts.json'), JSON.stringify(facts, null, 2))
@@ -27,8 +34,8 @@ test('Published observation uses trusted click/fill/range in one persistent task
       secondMarkerVisible: true, firstControlsHidden: true, secondPaintedBlue: true,
       firstSurfaceOutOfLayout: true, secondSurfaceInViewport: true, knownFrameOwners: true,
       repeatedOnlyOnce: true, paintedPower7: true, returnedPaintedPower7: true, newWorkerAfterClose: true, closedTargetRejected: true, spentRejected: true, stopRejected: true,
-      emptyFrameSkipped: true, hostBootstrapShortUrl: true,
-      windowsRestored: true, document: { revision: 0, undoDepth: 0, data: {} } })
+      emptyFrameSkipped: true, hostPreviewShortUrl: true,
+      windowsRestored: true, document: { revision: 0, undoDepth: 0, dirty: true, sourceUnchanged: true } })
     for (const [name, design, image] of [
       ['first', { width: 800, height: 500 }, facts.firstImage],
       ['second', { width: 960, height: 540 }, facts.secondImage],
@@ -46,9 +53,9 @@ test('Published observation uses trusted click/fill/range in one persistent task
       expect(image.height).toBe(Math.round(viewport.actual.height * viewport.actual.scale))
     }
     expect(facts.nestedFrames).toBeGreaterThan(1)
-    const bootstrapReports = facts.reportedFrameUrls.filter((value: string) => new URL(value).pathname.includes('/bootstrap/'))
-    expect(bootstrapReports.length).toBeGreaterThan(0)
-    for (const value of bootstrapReports) expect(new URL(value).searchParams.has('html')).toBe(false)
+    const previewReports = facts.reportedFrameUrls.filter((value: string) => new URL(value).protocol === 'courseware-preview:')
+    expect(previewReports.length).toBeGreaterThan(0)
+    for (const value of previewReports) expect(value).toBe('courseware-preview://glx/original.html')
     expect(facts.reopened).toBe(facts.first)
     expect(facts.resizeFacts).toMatchObject({ actual: { visible: false },
       state: facts.adjusted, sameWorker: true, oneWindow: true, staleAfterResize: true, spentAfterResize: true })
@@ -61,15 +68,7 @@ test('Published observation uses trusted click/fill/range in one persistent task
 
 test('Published rainfall range reaches 40 with its real shared-state repaint loop', async () => {
   test.setTimeout(90_000)
-  const root = path.resolve(__dirname, '../..'), base = path.join(root, 'output/authoring-followup-20261017/rain-range-electron')
-  await mkdir(base, { recursive: true })
-  const directory = await mkdtemp(path.join(base, 'run-'))
-  await symlink(path.join(root, 'dist-renderer'), path.join(directory, 'dist-renderer'), 'junction')
-  await build({ entryPoints: [path.join(__dirname, 'helpers/publishedViewActionsMain20261017.ts')], outfile: path.join(directory, 'main.cjs'),
-    bundle: true, platform: 'node', format: 'cjs', packages: 'external' })
-  const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
-  delete env.ELECTRON_RUN_AS_NODE
-  const app = await electron.launch({ args: [path.join(directory, 'main.cjs')], env: { ...env, VIEW_ACTIONS_FIXTURE_DIR: directory } })
+  const { app, directory } = await launchFixture('rain-range-electron')
   try {
     const facts = await app.evaluate(async () => Reflect.get(globalThis, 'runPublishedRainRangeRegression')())
     await writeFile(path.join(directory, 'facts.json'), JSON.stringify(facts, null, 2))
@@ -96,15 +95,7 @@ test('Published rainfall range reaches 40 with its real shared-state repaint loo
 
 test('Published observation sees a frame inside display contents while retaining hidden, clipped and covered boundaries', async () => {
   test.setTimeout(90_000)
-  const root = path.resolve(__dirname, '../..'), base = path.join(root, 'output/authoring-followup-20261017/contents-frame-electron')
-  await mkdir(base, { recursive: true })
-  const directory = await mkdtemp(path.join(base, 'run-'))
-  await symlink(path.join(root, 'dist-renderer'), path.join(directory, 'dist-renderer'), 'junction')
-  await build({ entryPoints: [path.join(__dirname, 'helpers/publishedViewActionsMain20261017.ts')], outfile: path.join(directory, 'main.cjs'),
-    bundle: true, platform: 'node', format: 'cjs', packages: 'external' })
-  const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
-  delete env.ELECTRON_RUN_AS_NODE
-  const app = await electron.launch({ args: [path.join(directory, 'main.cjs')], env: { ...env, VIEW_ACTIONS_FIXTURE_DIR: directory } })
+  const { app, directory } = await launchFixture('contents-frame-electron')
   try {
     const facts = await app.evaluate(async () => Reflect.get(globalThis, 'runPublishedContentsFrameRegression')())
     await writeFile(path.join(directory, 'facts.json'), JSON.stringify(facts, null, 2))

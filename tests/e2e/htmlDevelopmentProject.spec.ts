@@ -14,7 +14,7 @@ const entry = 'index.html'
 type Service = { pid: number; port: number; lifecycle: string }
 type FixtureMain = typeof globalThis & { devPrompts: string[] }
 
-function createProject(root: string) {
+function writeViteDevFixture(root: string) {
   mkdirSync(join(root, 'src'), { recursive: true })
   writeFileSync(join(root, 'src/双翼.glb'), makeGlb())
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'local-vite-check', private: true, scripts: { dev: 'vite' } }))
@@ -116,7 +116,7 @@ async function checkProject(app: ElectronApplication, editor: Locator, expected:
 test('Vite project requires confirmation, stops with its tab and exports a saved edit over an existing build', async ({}, info) => {
   test.setTimeout(150_000)
   const directory = info.outputDir, project = info.outputPath('project')
-  createProject(project)
+  writeViteDevFixture(project)
   // This fixture predates all edits. The app must use the existing build without running a build command.
   await build({ root: project, configFile: false, envFile: false, cacheDir: '.vite-cache',
     logLevel: 'error', build: { emptyOutDir: false } })

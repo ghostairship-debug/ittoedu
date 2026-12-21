@@ -1,0 +1,671 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "documentId": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "epoch": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "revision": {
+      "$ref": "#/$defs/__schema1"
+    },
+    "writable": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "document"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "$ref": "#/$defs/__schema2"
+          }
+        ]
+      }
+    },
+    "selection": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/__schema2"
+      }
+    },
+    "referenceId": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "pinned": {
+      "type": "boolean"
+    },
+    "displayLabel": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "glxSelection": {
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "$ref": "#/$defs/__schema0"
+        },
+        "blockIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema0"
+          }
+        }
+      },
+      "required": [
+        "pageId",
+        "blockIds"
+      ],
+      "additionalProperties": false
+    },
+    "canvasPoint": {
+      "type": "object",
+      "properties": {
+        "surfaceId": {
+          "$ref": "#/$defs/__schema0"
+        },
+        "stateId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/__schema0"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "epoch": {
+          "$ref": "#/$defs/__schema0"
+        },
+        "revision": {
+          "$ref": "#/$defs/__schema1"
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "rendered": {
+          "type": "string",
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "surfaceId",
+        "stateId",
+        "epoch",
+        "revision",
+        "x",
+        "y"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "documentId",
+    "epoch",
+    "revision",
+    "writable"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "type": "string",
+      "minLength": 1
+    },
+    "__schema1": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "__schema2": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "course-surface"
+            },
+            "surfaceId": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "stateId": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/__schema0"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "surfaceId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "course-instance"
+            },
+            "surfaceId": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "instanceId": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "stateId": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/__schema0"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "surfaceId",
+            "instanceId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "from": {
+              "$ref": "#/$defs/__schema1"
+            },
+            "to": {
+              "$ref": "#/$defs/__schema1"
+            }
+          },
+          "required": [
+            "kind",
+            "from",
+            "to"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "text-selection"
+            },
+            "fragments": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema4"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "fragments"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "html-author-field"
+            },
+            "authorKey": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "field": {
+              "type": "string",
+              "enum": [
+                "text",
+                "src"
+              ]
+            },
+            "record": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "text",
+                    "image"
+                  ]
+                },
+                "workbookField": {
+                  "type": "object",
+                  "properties": {
+                    "assetId": {
+                      "$ref": "#/$defs/__schema6"
+                    },
+                    "sheet": {
+                      "$ref": "#/$defs/__schema6"
+                    },
+                    "cell": {
+                      "$ref": "#/$defs/__schema6"
+                    },
+                    "text": {
+                      "type": "object",
+                      "properties": {
+                        "prefix": {
+                          "type": "string"
+                        },
+                        "suffix": {
+                          "type": "string"
+                        },
+                        "lastValue": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "prefix",
+                        "suffix",
+                        "lastValue"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "assetId",
+                    "sheet",
+                    "cell"
+                  ],
+                  "additionalProperties": false
+                },
+                "workbookReading": {
+                  "type": "object",
+                  "properties": {
+                    "sheet": {
+                      "$ref": "#/$defs/__schema6"
+                    },
+                    "cell": {
+                      "$ref": "#/$defs/__schema6"
+                    }
+                  },
+                  "required": [
+                    "sheet",
+                    "cell"
+                  ],
+                  "additionalProperties": false
+                },
+                "scope": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "binding": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "dom"
+                    },
+                    "path": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/__schema7"
+                      }
+                    },
+                    "textIndex": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "jsxLiteral": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "imageSource": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "string"
+                        },
+                        "unresolved": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "textSlot": {
+                      "type": "object",
+                      "properties": {
+                        "separator": {
+                          "type": "string"
+                        },
+                        "suffix": {
+                          "type": "string"
+                        },
+                        "allStates": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "separator",
+                        "suffix"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "textOrigin": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "textVersion": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "textRevision": {
+                      "type": "object",
+                      "properties": {
+                        "baseline": {
+                          "type": "string"
+                        },
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "baseline"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "baseline": {
+                      "type": "string"
+                    },
+                    "context": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "path": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/$defs/__schema7"
+                            }
+                          },
+                          "value": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "path",
+                          "value"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "path",
+                    "baseline"
+                  ],
+                  "additionalProperties": false
+                },
+                "overrides": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string"
+                    },
+                    "src": {
+                      "type": "string"
+                    },
+                    "style": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "inlineImage": {
+                      "type": "object",
+                      "properties": {
+                        "src": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "alt": {
+                          "type": "string"
+                        },
+                        "side": {
+                          "type": "string",
+                          "enum": [
+                            "left",
+                            "right",
+                            "both"
+                          ]
+                        },
+                        "width": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "free": {
+                          "type": "object",
+                          "properties": {
+                            "x": {
+                              "$ref": "#/$defs/__schema8"
+                            },
+                            "y": {
+                              "$ref": "#/$defs/__schema8"
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "src",
+                        "alt",
+                        "side",
+                        "width"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "geometry": {
+                      "type": "object",
+                      "properties": {
+                        "translateX": {
+                          "type": "number"
+                        },
+                        "translateY": {
+                          "type": "number"
+                        },
+                        "control": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "textBlock": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "fractionX": {
+                          "$ref": "#/$defs/__schema8"
+                        },
+                        "fractionY": {
+                          "$ref": "#/$defs/__schema8"
+                        },
+                        "scaleX": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "scaleY": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "width": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "height": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "rotation": {
+                          "type": "number"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "kind",
+                "binding",
+                "overrides"
+              ],
+              "additionalProperties": false
+            },
+            "source": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "$ref": "#/$defs/__schema1"
+                },
+                "to": {
+                  "$ref": "#/$defs/__schema1"
+                },
+                "quote": {
+                  "$ref": "#/$defs/__schema9"
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "kind",
+            "authorKey",
+            "field",
+            "record"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "__schema3": {
+      "type": "string",
+      "const": "markdown-range"
+    },
+    "__schema4": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "$ref": "#/$defs/__schema5"
+            },
+            "from": {
+              "$ref": "#/$defs/__schema1"
+            },
+            "to": {
+              "$ref": "#/$defs/__schema1"
+            }
+          },
+          "required": [
+            "kind",
+            "from",
+            "to"
+          ],
+          "additionalProperties": false
+        },
+        "separatorBefore": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "additionalProperties": false
+    },
+    "__schema5": {
+      "type": "string",
+      "const": "markdown-range"
+    },
+    "__schema6": {
+      "type": "string",
+      "minLength": 1
+    },
+    "__schema7": {
+      "type": "object",
+      "properties": {
+        "tag": {
+          "type": "string",
+          "minLength": 1
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "attributes": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "tag",
+        "index"
+      ],
+      "additionalProperties": false
+    },
+    "__schema8": {
+      "type": "number"
+    },
+    "__schema9": {
+      "type": "string",
+      "enum": [
+        "\"",
+        "'",
+        ""
+      ]
+    }
+  }
+}

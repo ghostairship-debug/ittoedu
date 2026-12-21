@@ -253,7 +253,7 @@ it('reduces the newest multi-tool round to the real Engine request window withou
         const context = request.messages.find(message => message.role === 'system' && typeof message.content === 'string'
           && message.content.startsWith('本次固定文档与权限（切换界面不改变它们）：'))!
         const target = JSON.parse(String(context.content).split('：')[1])[0].target
-        const calls = Array.from({ length: 4 }, (_, index) => ({ id: `read-${index}`, name: 'read', argumentsText: JSON.stringify({ target }) }))
+        const calls = Array.from({ length: 4 }, (_, index) => ({ id: `read-${index}`, name: 'file.read', argumentsText: JSON.stringify({ target }) }))
         originalArguments = calls.map(call => call.argumentsText)
         yield { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: 'four-reads', nativeResponse: {},
           finishReason: 'tool_calls', toolCalls: calls, assistant: { role: 'assistant', content: '', tool_calls: calls.map(call => ({
@@ -278,7 +278,7 @@ it('reduces the newest multi-tool round to the real Engine request window withou
     expect(final.failure).toBeUndefined()
     expect(turns).toBe(2)
     expect(final.tools).toHaveLength(4)
-    expect(final.tools.every(tool => tool.call.name === 'read' && tool.result?.kind === 'read' && (tool.result.data as any).text === body)).toBe(true)
+    expect(final.tools.every(tool => tool.call.name === 'file.read' && tool.result?.kind === 'read' && (tool.result.data as any).text === body)).toBe(true)
     expect(final.tools.every(tool => modelJsonBytes(tool.result) < MODEL_DELIVERY_BYTES)).toBe(true)
     const original = projectExecutionContext(final.runId, final.messages, final.initialMessageCount).messages
     expect(estimateSerializedTokens(serializeModelPayload({ selection: model, messages: original }))).toBeGreaterThan(modelContextBudget(model).inputTokens)

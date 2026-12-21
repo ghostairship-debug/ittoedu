@@ -17,7 +17,7 @@ it('binds only authored navigation attributes in a newly adopted script, keeping
   const draft = parsePresentationScriptPages(['~~~html', html, '~~~'].join('\n'))
   expect(draft.issues).toBeUndefined()
   expect(bindPresentationNavigation(draft.pages[0]!, ['cover'])).toBe(
-    `<button data-guoling-nav=step.previous>回看</button><button id="continue" data-guoling-nav='step.next' disabled>继续</button>${script}`)
+    `<button onclick="window.reader?.previous?.();return false">回看</button><button id="continue" onclick="window.reader?.next?.();return false" disabled>继续</button>${script}`)
 })
 
 it('leaves custom handlers, unknown actions and nonexistent batch targets with their author', () => {
@@ -37,7 +37,7 @@ it('retains the locally handled action while binding its unrelated sibling', () 
   const html = `<button data-guoling-nav="next">展开</button><button data-guoling-nav="previous">回看</button>
     <script>document.querySelector('[data-guoling-nav="next"]').addEventListener('click', expand)</script>`
   const { pages } = parsePresentationScriptPages(['~~~html', html, '~~~'].join('\n'))
-  expect(bindPresentationNavigation(pages[0]!, ['current'])).toBe(html.replace('"previous"', '"step.previous"'))
+  expect(bindPresentationNavigation(pages[0]!, ['current'])).toBe(html.replace('data-guoling-nav="previous"', 'onclick="window.reader?.previous?.();return false"'))
 })
 
 it('preserves clicks on compound button selectors without overriding a separately enabled next button', () => {
@@ -51,7 +51,7 @@ it('preserves clicks on compound button selectors without overriding a separatel
       closeButton.onclick = collapse;
     </script>`
   const { pages } = parsePresentationScriptPages(['~~~html', html, '~~~'].join('\n'))
-  expect(bindPresentationNavigation(pages[0]!, ['first'])).toBe(html.replace('"next" disabled', '"step.next" disabled'))
+  expect(bindPresentationNavigation(pages[0]!, ['first'])).toBe(html.replace('data-guoling-nav="next" disabled', 'onclick="window.reader?.next?.();return false" disabled'))
 })
 
 it('keeps authored markup and reports unsupported button actions on the affected page only', () => {
@@ -59,7 +59,7 @@ it('keeps authored markup and reports unsupported button actions on the affected
   const ending = '<button data-guoling-nav="step.goTo:1">目录</button><button data-guoling-nav="step.previous">上页</button><button data-guoling-nav="course.restart">重新开始</button>'
   const result = parsePresentationScriptPages(['~~~html', opening, '~~~', '# 终稿', '~~~html', ending, '~~~'].join('\n'))
   expect(result.pages.map(page => page.content)).toEqual([opening, ending])
-  expect(result.issues).toEqual([{ pageIndex: 1, code: 'unsupported-page-navigation', message: expect.stringMatching(/终稿.*step\.goTo:1.*course\.restart/) }])
+  expect(result.issues).toEqual([{ pageIndex: 1, code: 'unsupported-page-navigation', message: expect.stringMatching(/终稿.*step\.goTo:1.*reader\.restart/) }])
 })
 
 it('adopts only top-level html and css fences and preserves the authored page content', () => {
@@ -101,7 +101,7 @@ it.each([
   expect(() => parsePresentationScriptPages(source)).toThrow(diagnostic)
 })
 
-it('keeps useful content and valid reveal steps while reporting each unusable marker on its own page', () => {
+it('binds unnamed elements without requiring extra accessibility labels and reports empty step names', () => {
   const html = [
     '<p data-guoling-reveal="实验">正文</p>',
     '<p data-guoling-reveal aria-label="数据">正文</p>',
@@ -109,10 +109,11 @@ it('keeps useful content and valid reveal steps while reporting each unusable ma
     '<!-- 尚未闭合',
   ].join('\n')
   const result = parsePresentationScriptPages(`~~~html\n${html}\n~~~`)
-  expect(result.pages[0]).toMatchObject({ content: html, reveals: [{ title: '完成', show: ['结论'] }] })
+  expect(result.pages[0]).toMatchObject({ content: html, reveals: [
+    { title: '实验', show: ['实验'] }, { title: '完成', show: ['结论'] },
+  ] })
   expect(result.issues).toEqual([
     { pageIndex: 0, message: expect.stringMatching(/第 1 页.*未闭合的注释/) },
-    { pageIndex: 0, message: expect.stringMatching(/第 1 页.*实验.*aria-label/) },
     { pageIndex: 0, message: expect.stringMatching(/第 1 页.*步骤名/) },
   ])
 })

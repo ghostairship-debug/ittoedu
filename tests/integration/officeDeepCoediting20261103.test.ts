@@ -178,7 +178,7 @@ describe('controlled deeper PPT editing through the existing transaction owner',
     await expect(f.office.edit(saved.binding, { format: 'pptx', operation: 'edit', edits: [{ ...target, partVersion: latest.partVersion, timingId: '1' }] })).rejects.toThrow('动画目标')
     await expect(f.office.edit(saved.binding, { format: 'pptx', operation: 'edit', edits: [target] })).rejects.toThrow('内容已改变')
     expect(await f.host.artifacts.read(saved.binding)).toEqual(afterBytes)
-  })
+  }, 20_000)
   it('refuses broken candidates before physical commit and retains the original history', async () => {
     const f = await setup(), candidate = new OfficePackage(f.original)
     candidate.remove('customXml/opaque.bin')

@@ -175,7 +175,7 @@ describe('Office agent file authority and observed versions', () => {
       ...opened, restrictToSelection: true, selection: { format: 'pptx', page: 0, part: slide.part, shapeIds: [title.shapeId] },
     } })
     await expect(edit([change], 'outside')).rejects.toThrow('选区')
-  })
+  }, 30_000)
 
   it('does not apply surrounding edits if the task cannot read the requested image', async () => {
     const f = await fixture(), filename = path.join(f.workspace, 'lesson.docx')

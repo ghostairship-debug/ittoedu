@@ -1,9 +1,9 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { WorkspaceDocumentStatus } from '../../src/renderer/lessonWorkspace/view/WorkspaceDocumentStatus'
 import type { DocumentHostAPI } from '../../src/shared/workbench/desktop'
 import type { DocumentBinding, DocumentPersistence, DocumentSnapshot } from '../../src/shared/workbench/document'
@@ -16,14 +16,14 @@ function deferred<T>() {
 }
 
 it('renders official untitled/file binding and preserves dirty, saving and failed status priority', async () => {
-  const file: Extract<DocumentBinding, { kind: 'file' }> = { kind: 'file', path: 'D:/fixture/课件.h5lesson', version: 'v1', bindingVersion: 1 }
+  const file: Extract<DocumentBinding, { kind: 'file' }> = { kind: 'file', path: 'D:/fixture/课件.md', version: 'v1', bindingVersion: 1 }
   const firstWrite = deferred<typeof file>()
   let write: DocumentPersistence['save'] = async () => firstWrite.promise
   const persistence: DocumentPersistence = { append: async () => {}, save: input => write(input) }
   // This is a real clean blank Session snapshot. Its suggested filename does not bind it to a file.
   const session = await DocumentSession.create({ documentId: 'status-course', epoch: 'status-epoch',
-    model: { kind: 'course-v10', project: createBlankCourseProjectV10('新建工程'), resources: { assets: {}, components: {} } },
-    binding: { kind: 'untitled', suggestedName: '未命名课件.h5lesson' }, saved: true }, new CourseV10Driver(), persistence)
+    model: { kind: 'markdown', source: '新建', resources: { assets: {}, components: {} } },
+    binding: { kind: 'untitled', suggestedName: '未命名课件.md' }, saved: true }, new MarkdownDriver(), persistence)
   const initial = session.read()
   expect(initial).toMatchObject({ binding: { kind: 'untitled' }, dirty: false, saving: false, undoDepth: 0 })
   // Only transport is adapted. All read and changed-event snapshots come from the real Session.
@@ -47,8 +47,7 @@ it('renders official untitled/file binding and preserves dirty, saving and faile
   expect(session.read()).toMatchObject({ binding: file, dirty: false, saving: false, undoDepth: 0 })
 
   const saved = session.read()
-  if (saved.model.kind !== 'course-v10') throw new Error('Expected V10')
-  const command = captureComponentOperation(saved.model.project, [{ type: 'project.title.set', title: '人工续编辑' }])
+  const command = { type: 'markdown.replace' as const, source: '人工续编辑' }
   await act(async () => { await session.execute({ documentId: saved.documentId, epoch: saved.epoch, baseRevision: saved.revision,
     actor: 'human', operationId: 'change-title', mutation: { type: 'command',
       command } }) })

@@ -13,6 +13,8 @@ import { AttachmentError, AttachmentService, type AttachmentServiceOptions } fro
 import { AttachmentsDesktopService } from '../../src/main/workbench/attachments/attachmentsDesktopService'
 import { attachmentOperationError } from '../../src/main/workbench/attachments/attachmentOperationErrors'
 
+vi.mock('electron', () => ({ app: { isPackaged: false } }))
+
 const roots: string[] = []
 afterEach(async () => {
   vi.restoreAllMocks()

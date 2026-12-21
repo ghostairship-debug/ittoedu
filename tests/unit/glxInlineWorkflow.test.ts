@@ -12,16 +12,18 @@ it('turns a single author submission into the same guarded GLX operations withou
   const state = createWorkflow(resolveWorkflowDefinition(start)!)
   const [creation, assembly, save] = state.definition.nodes
   expect(state.definition.nodes.map(node => node.id)).toEqual([id + ':create-program', id + ':program', id + ':save-program'])
-  const output = (node: string) => node === creation!.id ? { kind: 'read', data: { target: 'new-project' } } : undefined
+  const applied = { operationId: 'host-created', revision: 0,
+    operations: [{ op: 'page.update', pageId: 'start', patch: { title: '展品' } }] }
+  const output = (node: string) => node === creation!.id ? { kind: 'read', data: { target: 'new-project', ...applied } } : undefined
   expect(readyWorkflowNodes(state, output).ready).toEqual([creation])
-  expect(creation).toMatchObject({ kind: 'tool', call: { name: 'file.create',
-    input: { kind: 'course-v10', path: '互动', name: '展品.glx', prepareParent: true } } })
+  expect(creation).toMatchObject({ kind: 'tool', call: { name: 'file.write',
+    input: { mode: 'create', kind: 'glx-v2', destination: create, manuscript: { content: html } } } })
   if (assembly?.kind !== 'tool' || save?.kind !== 'tool') throw Error('Expected host operations')
   state.nodes[creation!.id]!.status = 'succeeded'
   expect(readyWorkflowNodes(state, output).ready).toEqual([assembly])
-  expect(assembly.call.name).toBe('project.apply')
+  expect(assembly.call.name).toBe('project.edit')
   expect(resolveWorkflowInput(assembly.call.input, output)).toEqual({
-    project: 'new-project', path: 'entry.html', intent: 'program.set', content: html,
+    operationId: applied.operationId, expectedRevision: applied.revision, operations: applied.operations,
   })
   state.nodes[assembly.id]!.status = 'succeeded'
   expect(readyWorkflowNodes(state, output).ready).toEqual([save])
@@ -36,7 +38,9 @@ it('preserves sealed program sources and waits for the original worker', () => {
   const graph = createWorkflow(resolveWorkflowDefinition({ action: 'start', plan })!)
   expect(graph.definition.nodes.map(node => node.id)).toEqual([id, id + ':create-program', id + ':program', id + ':save-program'])
   expect(graph.definition.nodes[1]?.needs).toEqual([id])
-  expect(graph.definition.nodes[2]).toMatchObject({ call: { input: { from: { $artifact: { node: id, name: 'entry.html' } } } } })
+  expect(graph.definition.nodes[1]).toMatchObject({ call: { input: { manuscript: {
+    from: { $artifact: { node: id, name: 'entry.html' } },
+  } } } })
 })
 
 it('exposes the same new-project contract in the small and full schemas without accepting an existing target', () => {

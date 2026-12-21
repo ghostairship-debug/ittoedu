@@ -1,12 +1,13 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { modelToolResult } from '../../src/core/tools/modelToolResult'
-import type { ContentApplyRequest, ContentApplyResult, ContentApplySource } from '../../src/core/contentApply/planning/types'
+import { committedFact, contentApplyFact, knownApplication, modelToolResult } from '../../src/core/tools/modelToolResult'
+import type { PublicContentApplyReceipt } from '../../src/core/tools/publicWriteReceipt'
 import type { ToolResult } from '../../src/shared/workbench/tools'
 
 const secret = 'AUTHOR-CONTENT-DO-NOT-ECHO'
 const bytes = new TextEncoder().encode(secret)
-function envelope(input: ContentApplyRequest, commit: ContentApplyResult['commit'] = 'committed'): ToolResult {
+// Retained journals are plain data. Reading them must not require the removed course writer.
+function envelope(input: unknown, commit: PublicContentApplyReceipt['commit'] = 'committed'): ToolResult {
   return { kind: 'read', data: { path: 'pages/02-实验.html', commit,
     usability: commit === 'unknown' ? 'unverified' : commit === 'not_committed' ? 'unusable' : 'usable',
     delivery: 'not_requested', input, insertedIds: ['new-instance'],
@@ -24,18 +25,14 @@ it.each(['committed', 'not_committed', 'unchanged', 'unknown'] as const)(
       editingContext: { surfaceId: 'page-2', stateId: null }, viewport: { width: 1280, height: 720 } }, commit)
     const before = structuredClone(raw)
     const projected = modelToolResult('project.apply', raw) as Extract<ToolResult, { kind: 'read' }>
-    expect(projected.data).toMatchObject({ commit, path: 'pages/02-实验.html', version: 'captured-v1',
-      input: { intent: 'content', target: { kind: 'container', container: { kind: 'surface', surfaceId: 'page-2' } },
-        source: { kind: 'html', scope: 'projection', themeCssChanged: true, siblingFiles: ['module.js'],
-          original: { filename: '实验.html', mimeType: 'text/html' } },
-        projection: { entries: [{ instanceId: 'old-instance', sourcePath: [0, 1] }] },
-        editingContext: { surfaceId: 'page-2', stateId: null }, viewport: { width: 1280, height: 720 } } })
+    expect(projected.data).toMatchObject({ commit, path: 'pages/02-实验.html', version: 'captured-v1' })
+    expect(contentApplyFact('project.apply', projected)?.commit).toBe(commit)
+    expect(knownApplication('project.apply', projected)).toBe(commit === 'committed' || commit === 'unchanged')
+    expect(committedFact('project.apply', projected)).toBeNull()
     const data = projected.data as any, original = (raw as any).data
     for (const key of ['commit', 'usability', 'delivery', 'insertedIds', 'diagnostics', 'nextStep']) expect(data[key]).toEqual(original[key])
     expect(data).not.toHaveProperty('receipt')
-    expect(data.input.source).not.toHaveProperty('html')
-    expect(data.input.source.original).not.toHaveProperty('bytes')
-    expect(data.input.projection).not.toHaveProperty('html')
+    expect(data).not.toHaveProperty('input')
     expect(JSON.stringify(projected)).not.toContain(secret)
     expect(raw).toEqual(before)
     expect(modelToolResult('project.read', raw)).toBe(raw)
@@ -43,12 +40,12 @@ it.each(['committed', 'not_committed', 'unchanged', 'unknown'] as const)(
     // Recovery/run JSON represents Maps and Uint8Arrays as plain objects; projection is also safe on that carrier.
     const recovered = JSON.parse(JSON.stringify(raw))
     const recoveredProjection = modelToolResult('project.apply', recovered) as any
-    expect(recoveredProjection.data.input.source.original).not.toHaveProperty('bytes')
-    expect(recoveredProjection.data.input.source.siblingFiles).toEqual([])
+    expect(recoveredProjection.data).not.toHaveProperty('input')
+    expect(recoveredProjection).toEqual(projected)
     expect(recovered.data.input.source.original.bytes).toEqual(JSON.parse(JSON.stringify(bytes)))
   })
 
-it('projects canonical edits, source implementations and owner files by their contract', () => {
+it('keeps historical canonical edits, source implementations and owner bytes in the recovery journal only', () => {
   const raw = envelope({ intent: 'canonical', edits: [
     { type: 'data.set', instanceId: 'i1', path: ['content', 'html'], value: secret },
     { type: 'component.files.set', ownerId: 'owner', files: { 'main.ts': bytes }, expectedFiles: { 'old.ts': bytes } },
@@ -59,16 +56,8 @@ it('projects canonical edits, source implementations and owner files by their co
     { type: 'frame.set', instanceId: 'i1', frame: null },
   ] })
   const projected = modelToolResult('project.apply', raw) as any
-  expect(projected.data.input.edits).toEqual([
-    { type: 'data.set', instanceId: 'i1', path: ['content', 'html'], fields: ['value'] },
-    { type: 'component.files.set', ownerId: 'owner', fields: ['files', 'expectedFiles'], files: ['main.ts'] },
-    { type: 'definition.set', fields: ['definition'], definition: { id: 'def', role: 'content', version: 'v3',
-      implementation: { kind: 'source', language: 'typescript', moduleBindings: { helper: 'dep' } } } },
-    { type: 'implementation.set', instanceId: 'i2', fields: ['implementation'], implementation: {
-      kind: 'source', language: 'javascript', workspace: { ownerId: 'owner', entry: 'main.ts' } } },
-    { type: 'asset.replace', fields: ['asset', 'bytes', 'expectedBytes'], asset: { id: 'asset', path: 'assets/a.svg', filename: 'a.svg' } },
-    { type: 'frame.set', instanceId: 'i1', fields: ['frame'] },
-  ])
+  expect(projected.data).not.toHaveProperty('input')
+  expect(projected.data).toMatchObject({ commit: 'committed', version: 'captured-v1' })
   expect(JSON.stringify(projected)).not.toContain(secret)
   expect((raw as any).data.input.edits[0].value).toBe(secret)
 })
@@ -79,11 +68,16 @@ it.each([
   { kind: 'objects', objects: [{ definitionId: 'def', data: { html: secret }, style: { css: secret }, children: [{ definitionId: 'child', data: secret }] }],
     definitions: [{ id: 'def', role: 'content', version: 'v1', implementation: { kind: 'source', language: 'javascript', source: secret } }] },
   { kind: 'style', style: { css: secret } },
-] satisfies ContentApplySource[])(
-  'summarizes authored %j values without arbitrary JSON filtering', source => {
+])(
+  'omits retained %j input without changing the original request', source => {
     const raw = envelope({ intent: 'content', target: { kind: 'instance', instanceId: 'i1' }, source })
     const before = structuredClone(raw)
-    expect(JSON.stringify(modelToolResult('project.apply', raw))).not.toContain(secret)
+    for (const name of ['project.apply', 'file.patch', 'file.write']) {
+      const projected = modelToolResult(name, raw)
+      expect(projected).toMatchObject({ kind: 'read', data: { commit: 'committed', version: 'captured-v1' } })
+      expect(projected).not.toHaveProperty('data.input')
+      expect(JSON.stringify(projected)).not.toContain(secret)
+    }
     expect(raw).toEqual(before)
   })
 

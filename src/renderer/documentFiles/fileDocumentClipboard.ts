@@ -1,7 +1,5 @@
-import { zipFlatArchive } from '../../core/drivers/codecs/flatArchive'
 import { documentResourceReferences, type DocumentResources } from '../../shared/document/resources'
 import { walkDocument, type DocumentBlock } from '../../shared/document/content'
-import { importComponentPackage } from '../../core/drivers/codecs/importComponentPackage'
 import { createFileDocumentResourcePort } from '../document/fileDocumentResources'
 import { createDocumentClipboardContext, documentComponentKey, readDocumentClipboardContext, selectDocumentClipboardContext, type DocumentClipboardContext } from '../document/documentClipboardContext'
 
@@ -38,10 +36,10 @@ export async function readFileClipboardContext(resources: DocumentResources, rea
   await Promise.all(used.components.map(resource => attempt(async () => {
     if (resource.source.kind !== 'relative') throw new Error('文件组件必须使用课例内引用')
     const key = documentComponentKey(resource), previous = options.previous?.components[key]
-    if (previous && options.unchanged?.(resource.source.path)) { context.components[key] = previous; return }
+    if (previous && previous.path === resource.source.path && options.unchanged?.(resource.source.path)) { context.components[key] = previous; return }
     const loaded = await read(resource.source.path)
     const created = createDocumentClipboardContext({ assets: [], components: [resource] }, { assets: {}, assetFiles: {},
-      componentPackages: { [key]: importComponentPackage(loaded.bytes, { expectedId: resource.packageId, expectedVersion: resource.version }) },
+      componentPackages: { [key]: loaded.bytes },
     })
     context.components[key] = created.components[key]
   })))
@@ -52,9 +50,5 @@ export function selectedFileClipboardContext(context: DocumentClipboardContext |
   return selectDocumentClipboardContext(context ?? { kind: 'cw-document-resources', assets: {}, components: {} }, resources)
 }
 export function fileClipboardResourcePort(value: unknown) {
-  const source = readDocumentClipboardContext(value)
-  return createFileDocumentResourcePort({
-    resolveAsset: source.resolveAsset,
-    async resolveComponent(resource) { return zipFlatArchive((await source.resolveComponent(resource)).data.files) },
-  })
+  return createFileDocumentResourcePort(readDocumentClipboardContext(value))
 }

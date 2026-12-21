@@ -4,6 +4,20 @@ type AuthoringFrameMatrix = [number, number, number, number, number, number]
  * Callers serializing a realm pass this factory explicitly with their adapter. */
 export function createAuthoringFrameGeometry() {
   type Matrix = AuthoringFrameMatrix
+  // Inline frames can move as scripts run. The preview stamp comes from the
+  // source parser, so a runtime insertion cannot redirect an edit to a peer.
+  const frameIdentity = (frame: HTMLIFrameElement) => {
+    const doc = frame.ownerDocument
+    const siblings = [...doc.querySelectorAll('iframe')]
+    if (frame.hasAttribute('srcdoc') && !frame.hasAttribute('data-cw-frame-source') && doc.getElementById('cw-html-frame-bootstrap')) {
+      const key = frame.getAttribute('data-cw-frame-key')
+      if (!key || frame.getRootNode() !== doc || siblings.filter(node => node.getAttribute('data-cw-frame-key') === key).length !== 1)
+        return 'unresolved'
+      return key
+    }
+    if (frame.id && siblings.filter(value => value.id === frame.id).length === 1) return `id:${encodeURIComponent(frame.id)}`
+    if (frame.name && siblings.filter(value => value.name === frame.name).length === 1) return `name:${encodeURIComponent(frame.name)}`
+  }
   const multiply = (a: Matrix, b: Matrix): Matrix => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1],
     a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]]
   const transformRect = (rect: { x: number; y: number; width: number; height: number }, matrix: Matrix) => {
@@ -65,5 +79,5 @@ export function createAuthoringFrameGeometry() {
     const combined = multiply([matrix[0], matrix[1], matrix[2], matrix[3], 0, 0], local)
     return { ...style, transform: `matrix(${combined.join(',')})`, 'transform-origin': '0 0' }
   }
-  return { frameMatrix, transformTextStyle, multiply, transformRect, viewportLinearMatrix }
+  return { frameIdentity, frameMatrix, transformTextStyle, multiply, transformRect, viewportLinearMatrix }
 }

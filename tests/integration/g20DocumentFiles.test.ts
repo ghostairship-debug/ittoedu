@@ -12,7 +12,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
   for (const root of roots.splice(0)) {
     if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('Unsafe test root')
-    await fs.rm(root, { recursive: true, force: true })
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 5 })
   }
 })
 async function fixture() {
@@ -29,12 +29,12 @@ async function edit(host: DocumentHostService, snapshot: DocumentSnapshot, sourc
 
 it('hides only an in-flight document save file before paging and never leaves a temporary tree row after rename', async () => {
   const { workspace, recovery } = await fixture()
-  const target = path.join(workspace, 'lesson.h5lesson')
-  const temporary = path.join(workspace, '.lesson.h5lesson.f4adfb2a-c45d-4fa9-a3ec-f6f477f976ca.tmp')
+  const target = path.join(workspace, 'lesson.glx')
+  const temporary = path.join(workspace, '.lesson.glx.f4adfb2a-c45d-4fa9-a3ec-f6f477f976ca.tmp')
   await fs.writeFile(target, 'old')
   await fs.writeFile(temporary, 'new')
   await fs.writeFile(path.join(workspace, 'notes.tmp'), 'user file')
-  await fs.writeFile(path.join(workspace, '.lesson.h5lesson.not-a-uuid.tmp'), 'user file')
+  await fs.writeFile(path.join(workspace, '.lesson.glx.not-a-uuid.tmp'), 'user file')
   const files = new DocumentHostService(recovery).files
   const root = await files.registerRoot(workspace)
   const names = async () => {
@@ -48,7 +48,7 @@ it('hides only an in-flight document save file before paging and never leaves a 
     return result
   }
   const duringSave = await names()
-  expect(duringSave).toEqual(expect.arrayContaining(['lesson.h5lesson', 'notes.tmp', '.lesson.h5lesson.not-a-uuid.tmp']))
+  expect(duringSave).toEqual(expect.arrayContaining(['lesson.glx', 'notes.tmp', '.lesson.glx.not-a-uuid.tmp']))
   expect(duringSave).toHaveLength(3)
   await fs.rename(temporary, target)
   const afterSave = await names()

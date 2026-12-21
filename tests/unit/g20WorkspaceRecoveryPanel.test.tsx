@@ -4,8 +4,9 @@ import path from 'node:path'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { applyProjectEditToSession, modelToProjectData } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import type { GlxDesktopRequest } from '../../src/shared/workbench/glxDesktop'
 import { WorkspaceRecoveryPanel } from '../../src/renderer/workbench/WorkspaceRecoveryPanel'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import type { DocumentHostAPI } from '../../src/shared/workbench/desktop'
@@ -18,6 +19,7 @@ function deferred<T>() {
 }
 afterEach(async () => {
   cleanup()
+  vi.unstubAllGlobals()
   for (const root of roots.splice(0)) {
     if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('Unsafe test root')
     await fs.rm(root, { recursive: true, force: true })
@@ -47,23 +49,26 @@ async function editMarkdown(host: DocumentHostService, snapshot: DocumentSnapsho
 }
 
 it('lists every Main recovery draft and retries navigation without restoring a second time', async () => {
+  vi.stubGlobal('Uint8Array', Object.getPrototypeOf(Buffer.prototype).constructor)
   const { original, restart } = await fixture()
   const markdown = await original.internalAPI.create({ kind: 'markdown', source: '', resources: { assets: {}, components: {} } }, '未命名文档.md')
   await editMarkdown(original, markdown, '# 崩溃前的正文')
-  const project = createBlankCourseProjectV10('待恢复课件')
-  const course = await original.internalAPI.create({ kind: 'course-v10', project,
-    resources: { assets: {}, components: {} } }, '待恢复课件.glx')
-  expect(await original.internalAPI.dispatch({ documentId: course.documentId, epoch: course.epoch, baseRevision: course.revision,
-    operationId: 'course-edit', actor: 'human', mutation: { type: 'command', command: captureComponentOperation(project, [{ type: 'project.title.set', title: '待恢复课件（编辑）' }]) },
-  })).toMatchObject({ status: 'applied' })
+  const course = await original.createGlx(createGlxModel({ title: '待恢复课件' }))
+  await applyProjectEditToSession(original.registry.get(course.documentId), {
+    operationId: 'glx-edit', expectedRevision: course.revision,
+    operations: [{ op: 'page.update', pageId: 'start', patch: { title: '待恢复课件（编辑）' } }],
+  }, { actor: 'human' })
+  await original.glx(course.documentId).close(false)
 
   const host = restart(), api = panelApi(host), oldList = await host.internalAPI.recoverable()
+  expect(modelToProjectData(oldList.find(item => item.documentId === course.documentId)!.model).deck.pages[0].title).toBe('待恢复课件（编辑）')
   const onRestored = vi.fn().mockRejectedValueOnce(new Error('视图尚未就绪')).mockResolvedValue(undefined)
   render(<WorkspaceRecoveryPanel api={api} onRestored={onRestored} />)
   fireEvent.click(await screen.findByRole('button', { name: '恢复稿（2）' }))
   await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(2))
   expect(screen.getByText('未命名文档.md')).toBeTruthy()
-  expect(screen.getByText('待恢复课件（编辑）.glx')).toBeTruthy()
+  expect(screen.getByText('待恢复课件.glx')).toBeTruthy()
+  expect(screen.getByText('果铃工程 · 尚未恢复')).toBeTruthy()
   const row = screen.getByText('未命名文档.md').closest('li')!
   fireEvent.click(within(row).getByRole('button', { name: '恢复并打开' }))
   await waitFor(() => expect(within(row).getByRole('button', { name: '打开已恢复稿' })).toBeTruthy())
@@ -80,7 +85,56 @@ it('lists every Main recovery draft and retries navigation without restoring a s
   expect(screen.queryByText('未命名文档.md')).toBeNull()
   expect(api.restore).toHaveBeenCalledTimes(1)
   expect(onRestored).toHaveBeenCalledTimes(2)
-  expect(screen.getByText('待恢复课件（编辑）.glx')).toBeTruthy()
+  expect(screen.getByText('待恢复课件.glx')).toBeTruthy()
+})
+
+it('preserves password-protected recovery on cancel, retries a wrong password and opens the original session once', async () => {
+  vi.stubGlobal('Uint8Array', Object.getPrototypeOf(Buffer.prototype).constructor)
+  Object.assign(HTMLDialogElement.prototype, { showModal(this: HTMLDialogElement) { this.open = true } })
+  const { original, restart } = await fixture()
+  const password = crypto.randomUUID()
+  const project = await original.createGlx(createGlxModel({ title: '受保护的手稿' }), password)
+  await original.glx(project.documentId).close(false)
+  const host = restart()
+  const api = { ...panelApi(host), recoverySummaries: () => host.internalAPI.recoverySummaries!() }
+  const navigate = vi.fn(async () => true)
+  const glx = vi.fn(async (request: GlxDesktopRequest) => {
+    if (request.type !== 'restore') throw new Error('Unexpected operation')
+    return host.restoreGlx(request.documentId, request.passphrase, request.unbound)
+  })
+  vi.stubGlobal('desktopAPI', { glx })
+  try {
+    render(<WorkspaceRecoveryPanel api={api} onRestored={navigate} />)
+    fireEvent.click(await screen.findByRole('button', { name: '恢复稿（1）' }))
+    expect(await screen.findByText('口令保护的工程 · 尚未恢复')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '恢复并打开' }))
+    const first = await screen.findByRole('dialog')
+    fireEvent.pointerDown(within(first).getByPlaceholderText('输入工程口令'))
+    fireEvent.keyDown(first, { key: 'Escape' })
+    fireEvent(first, new Event('cancel', { cancelable: true }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(glx).not.toHaveBeenCalled()
+    expect(navigate).not.toHaveBeenCalled()
+    expect(await api.recoverySummaries()).toMatchObject([{ glx: true, locked: true }])
+    fireEvent.click(screen.getByRole('button', { name: '恢复并打开' }))
+    const retry = within(await screen.findByRole('dialog'))
+    const input = retry.getByPlaceholderText('输入工程口令')
+    fireEvent.change(input, { target: { value: 'wrong' } })
+    fireEvent.click(retry.getByRole('button', { name: '打开' }))
+    expect(await retry.findByRole('alert')).toBeInTheDocument()
+    expect(navigate).not.toHaveBeenCalled()
+    expect(host.registry.has(project.documentId)).toBe(false)
+    fireEvent.change(input, { target: { value: password } })
+    fireEvent.click(retry.getByRole('button', { name: '打开' }))
+    await waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith(project.documentId))
+    expect(modelToProjectData(host.registry.get(project.documentId).read().model).manifest.title).toBe('受保护的手稿')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(api.restore).not.toHaveBeenCalled()
+    expect(api.discardRecovery).not.toHaveBeenCalled()
+  } finally {
+    Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
+    if (host.registry.has(project.documentId)) await host.glx(project.documentId).close(false)
+  }
 })
 
 it('discards a recovery draft with one click and leaves the user file untouched', async () => {

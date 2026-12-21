@@ -27,8 +27,9 @@ it('opens a restored HTML draft without a path and carries its page into the fir
     const request = workspaceFilesRequestSchema.parse(input)
     if (request.type !== 'html-preview.open') return { released: true }
     const { expectedBindingVersion: bindingVersion, documentId, epoch } = request
-    return { documentId, epoch, bindingVersion, revision: 2, leaseId: `lease-${bindingVersion}`, loadId: `load-${bindingVersion}`,
-      url: `courseware-preview://preview-${bindingVersion}.app/page.htm` }
+    // Main rebinds the unchanged live draft, retaining the lease and frame.
+    return { documentId, epoch, bindingVersion, revision: 2, leaseId: 'lease-0', loadId: 'load-0',
+      url: 'courseware-preview://preview-0.app/page.htm' }
   })
   Object.defineProperty(window, 'desktopAPI', { configurable: true, value: { workspaceFiles } })
   const props = { tabId: 'tab', committed, source, onDraft: vi.fn(), onUndo: vi.fn(), onRedo: vi.fn() }
@@ -47,12 +48,13 @@ it('opens a restored HTML draft without a path and carries its page into the fir
   expect(screen.getByTitle('HTML 预览')).toBe(draft)
   mounted.rerender(createElement(HtmlDocumentEditor, { ...props, committed: { ...committed, dirty: false,
     binding: { kind: 'file', path: '/lesson/演示.htm', version: 'v1', bindingVersion: 1 } } }))
-  const saved = await screen.findByTitle<HTMLIFrameElement>('HTML 预览')
-  expect(workspaceFiles).toHaveBeenCalledWith({ type: 'html-preview.release', tabId: 'tab', leaseId: 'lease-0' })
-  expect(saved.getAttribute('src')).toBe('courseware-preview://preview-1.app/page.htm')
-  const messages = vi.spyOn(saved.contentWindow!, 'postMessage').mockImplementation(() => {})
-  send(saved, 1, ready)
-  expect(messages).toHaveBeenCalledWith({ type: 'html-preview.restore', loadId: 'load-1', index: 1, scroll: 34 }, '*')
+  await waitFor(() => expect(workspaceFiles).toHaveBeenLastCalledWith({ type: 'html-preview.open', tabId: 'tab',
+    documentId: 'doc', epoch: 'epoch', expectedBindingVersion: 1, liveDraft: { loadId: 'load-0', revision: 2 } }))
+  expect(screen.getByTitle('HTML 预览')).toBe(draft)
+  expect(draft.getAttribute('src')).toBe('courseware-preview://preview-0.app/page.htm')
+  expect(workspaceFiles).not.toHaveBeenCalledWith({ type: 'html-preview.release', tabId: 'tab', leaseId: 'lease-0' })
+  mounted.unmount()
+  await waitFor(() => expect(workspaceFiles).toHaveBeenLastCalledWith({ type: 'html-preview.release', tabId: 'tab', leaseId: 'lease-0' }))
 })
 
 it('starts HTML in an isolated preview and keeps its iframe when switching to source', async () => {
@@ -129,13 +131,25 @@ it('reloads a changed HTML source with a fresh lease while keeping the view and 
   const props = { tabId: 'tab', committed: snapshot('<p>first</p>'), source: '<p>first</p>',
     onDraft: vi.fn(), onUndo: vi.fn(), onRedo: vi.fn() }
   const mounted = render(createElement(HtmlDocumentEditor, props))
-  const frame = await screen.findByTitle('HTML 预览')
+  const frame = await screen.findByTitle<HTMLIFrameElement>('HTML 预览')
   await waitFor(() => expect(frame.getAttribute('src')).toBe('courseware-preview://generation-1.app/page.html'))
+  const send = (version: number, body: object) => act(() => {
+    window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow,
+      data: { protocol: 1, leaseId: `lease-${version}`, loadId: `load-${version}`, ...body } }))
+  })
+  const ready = { event: 'ready', sectionCount: 2, sectionsAmbiguous: false }
+  send(1, ready)
+  send(1, { event: 'page', seq: 1, pageIndex: 1, perPageScroll: 34 })
+  // Text-only changes now patch in place. A structural change requires a fresh load.
   revision = 2
-  mounted.rerender(createElement(HtmlDocumentEditor, { ...props, committed: snapshot('<p>second</p>'), source: '<p>second</p>' }))
+  const changed = '<section>first</section><section>second</section>'
+  mounted.rerender(createElement(HtmlDocumentEditor, { ...props, committed: snapshot(changed), source: changed }))
   await waitFor(() => expect(frame.getAttribute('src')).toBe('courseware-preview://generation-2.app/page.html'))
   expect(screen.getByTitle('HTML 预览')).toBe(frame)
   expect(opens).toBe(2)
+  const messages = vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(() => {})
+  send(2, ready)
+  expect(messages).toHaveBeenCalledWith({ type: 'html-preview.restore', loadId: 'load-2', index: 1, scroll: 34 }, '*')
   mounted.unmount()
   await waitFor(() => expect(workspaceFiles).toHaveBeenCalledWith({ type: 'html-preview.release', leaseId: 'lease-2', tabId: 'tab' }))
 })
@@ -346,14 +360,14 @@ it('creates an HTML file through the existing file service request and opens its
 })
 
 it('offers system opening without replacing the HTML import action', () => {
-  const ports: ExplorerCommandPorts = { create: vi.fn(), importHtml: vi.fn(), openExternal: vi.fn(),
+  const ports: ExplorerCommandPorts = { create: vi.fn(), importGlx: vi.fn(), openExternal: vi.fn(),
     rename: vi.fn(), copy: vi.fn(), cut: vi.fn(), paste: vi.fn(), copyTo: vi.fn(), moveTo: vi.fn(), trash: vi.fn(), copyPath: vi.fn(), reveal: vi.fn() }
-  const commands = explorerContextCommands({ blocked: null, selected: 1, pptx: false, htmlImport: 'selected', externalFile: true, clipboard: 0 }, ports)
+  const commands = explorerContextCommands({ blocked: null, selected: 1, externalFile: true, clipboard: 0 }, ports)
   commands.find(item => item.id === 'file.open-external')?.run()
-  commands.find(item => item.id === 'file.import-html')?.run()
+  commands.find(item => item.id === 'file.import-glx')?.run()
   expect(ports.openExternal).toHaveBeenCalledOnce()
-  expect(ports.importHtml).toHaveBeenCalledOnce()
-  expect(explorerContextCommands({ blocked: null, selected: 1, pptx: false, htmlImport: null, externalFile: false, clipboard: 0 }, ports).some(item => item.id === 'file.open-external')).toBe(false)
+  expect(ports.importGlx).toHaveBeenCalledOnce()
+  expect(explorerContextCommands({ blocked: null, selected: 1, externalFile: false, clipboard: 0 }, ports).some(item => item.id === 'file.open-external')).toBe(false)
 })
 
 it.each(['page.html', 'page.htm', 'notes.txt'])('Save As keeps the current text extension for %s', async name => {
@@ -367,5 +381,5 @@ it.each(['page.html', 'page.htm', 'notes.txt'])('Save As keeps the current text 
   const options = native.showSaveDialog.mock.lastCall?.[1]
   expect(options.defaultPath).toBe(filename)
   expect(options.filters[0].extensions).toEqual([name.split('.').pop()])
-  expect(saveToPath).toHaveBeenCalledWith('doc', filename, true)
+  expect(saveToPath).toHaveBeenCalledWith('doc', filename, true, undefined, undefined, undefined)
 })

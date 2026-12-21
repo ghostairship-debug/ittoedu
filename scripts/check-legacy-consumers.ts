@@ -852,7 +852,9 @@ export function checkLegacyConsumers(options: {
   const inventory = readInventory(projectRoot)
   const currentDigest = computeProductTreeDigest(projectRoot)
   const matchesInventory = currentDigest === inventory.baseline.reconciledProductTreeDigest
-  if ((options.mode !== 'ratchet' || options.enforceDigest) && !matchesInventory) {
+  // The tree digest pins release evidence to one candidate. Local verification
+  // checks the live tree even after unrelated edits, and reports any drift.
+  if ((options.enforceDigest || options.reportPath !== undefined) && !matchesInventory) {
     throw new LegacyInventoryError('stale-inventory', `product digest 已偏离台账：inventory ${inventory.baseline.reconciledProductTreeDigest}，当前 ${currentDigest}`)
   }
 

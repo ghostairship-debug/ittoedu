@@ -13,10 +13,12 @@ import type { HtmlDocuments } from './AcpHtmlEntry'
 export type AcpPageEnd = { generation: number; path: string; source: string }
 
 /** Injected through the existing ACP capabilityContext only after checkout. */
-export function acpWorkingCopyPrompt(root: string, writable: boolean) {
+export function acpWorkingCopyPrompt(root: string, writable: boolean, summary: unknown, media: string[]) {
+  const project = boundedModelValue(summary, { maxBytes: 8000, prioritizeScalars: true })
   return [
     '本轮工程工作副本含未保存手改。请在该目录使用原生文件、搜索和终端工具。',
-    JSON.stringify({ root, writable }),
+    JSON.stringify({ root, writable, project: project.value, ...(media.length && { readOnlyMedia: media }) }),
+    '工程关系可用 file.read({source:"project",section:"deck"}) 读取，section 还可用 canvas 或 bindings。',
     writable ? '内容修改在本轮成功结束后合并。工程关系只能通过宿主 project.edit 修改，禁止直接写 .guoling/。'
       : '本轮只读，工作副本的改动不会回流。',
   ].join('\n')

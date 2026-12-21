@@ -1,20 +1,28 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { objectInsertInputSchema, objectLayoutInputSchema, objectUpdateInputSchema, surfaceRecipeInputSchema } from '../../src/core/tools/toolSchemas'
+import { agentFileSchemas } from '../../src/core/tools/AgentFileTools'
+import { projectEditInputSchema } from '../../src/core/v2/projectEdit'
 import { inspectProjectFont } from '../../src/shared/fonts/projectFontFile'
 
 it('accepts complete long content and large layout intentions through the current public schemas while rejecting invalid author fields', () => {
   const text = '正文'.repeat(16385), targets = Array.from({ length: 201 }, (_, index) => `object-${index}`)
-  expect(objectInsertInputSchema.parse({ target: 'surface', kind: 'text', text }).text).toBe(text)
-  expect(objectUpdateInputSchema.parse({ target: 'object', properties: { data: { content: { inlines: [{ type: 'text', text }] }, retainedAuthorField: '自定义'.repeat(1201) } } }))
-    .toMatchObject({ properties: { data: { content: { inlines: [{ type: 'text', text }] } } } })
-  expect(objectLayoutInputSchema.parse({ targets, intent: { kind: 'align', alignment: 'left' } }).targets).toEqual(targets)
-  expect(objectLayoutInputSchema.parse({ targets, intent: { kind: 'distribute', axis: 'horizontal' } }).targets).toEqual(targets)
+  const insert = { mode: 'create', path: 'body.html', content: '<p>' + text + '</p>' }
+  expect(agentFileSchemas['file.write'].parse(insert)).toMatchObject(insert)
+  const edit = { path: 'body.html', oldText: text, newText: text + '自定义'.repeat(1201) }
+  expect(agentFileSchemas['file.patch'].parse(edit)).toMatchObject(edit)
+
   const title = '长标题'.repeat(1201)
-  expect(surfaceRecipeInputSchema.parse({ target: 'page', recipeId: 'cover-v1', slots: { title } }).slots.title).toBe(title)
-  expect(objectInsertInputSchema.safeParse({ target: 'surface', kind: 'text', text: 123 }).success).toBe(false)
-  expect(objectUpdateInputSchema.safeParse({ target: 'object', properties: { unregisteredProperty: 'invalid' } }).success).toBe(false)
-  expect(objectLayoutInputSchema.safeParse({ targets: [123], intent: { kind: 'align', alignment: 'left' } }).success).toBe(false)
+  const layout = { operationId: 'layout', expectedRevision: 0, operations: [
+    { op: 'page.update', pageId: 'start', patch: { title } },
+    ...targets.map((blockId, index) => ({ op: 'block.move', blockId, x: index * 24, y: 25 })),
+    { op: 'block.group', blockIds: targets, groupId: 'all' },
+  ] }
+  expect(projectEditInputSchema.parse(layout)).toEqual(layout)
+  expect(agentFileSchemas['file.write'].safeParse({ ...insert, content: 123 }).success).toBe(false)
+  expect(projectEditInputSchema.safeParse({ ...layout, operations: [{ op: 'page.update', pageId: 'start',
+    patch: { unknown: 'invalid' } }] }).success).toBe(false)
+  expect(projectEditInputSchema.safeParse({ ...layout, operations: [{ op: 'block.group', blockIds: [123, 456],
+    groupId: 'bad' }] }).success).toBe(false)
 })
 
 it('inspects a valid font larger than 32 MiB and rejects incomplete headers and out-of-bounds table bytes', () => {

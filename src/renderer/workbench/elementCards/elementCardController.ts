@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type { ConversationRecord } from '../../../shared/workbench/conversations'
 import type { DocumentHostAPI } from '../../../shared/workbench/desktop'
-import { isProgramTextField, type ExecutionRunRecord } from '../../../shared/workbench/execution'
+import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import { disclosedExecutionSettings, type ElementChangeView, type ElementRevertResult, type ExecutionDesktopAPI, type ExecutionSelectionTarget, type ExecutionSendInput, type ExecutionSendResult, type ExecutionSubmissionRecord } from '../../../shared/workbench/executionDesktop'
 import { emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent, type ExecutionProjection } from '../../../shared/workbench/executionEvents'
 import { DEFAULT_PERMISSION_MODE, type ApprovalDecision, type ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
@@ -11,7 +11,6 @@ import { pendingApproval, pendingQuestion, type PendingApproval, type PendingQue
 import { captureSelection, selectionReference, workbenchSelection, type SelectionCapture } from '../SelectionContextController'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { executionInputMessages, isExecutionInputError, type ExecutionInputErrorCode } from '../../../shared/workbench/executionInputMessages'
-import { authorFieldIdentity } from '../../documents/interactionSelection'
 import type { ExecutionFileContext } from '../../../shared/workbench/fileContext'
 
 /**
@@ -45,6 +44,7 @@ interface ElementCardViewFields {
   documentId: string
   workspaceId: string | null
   epoch?: string
+  revision?: number
   label: string
   entries: readonly ElementCardEntry[]
   /** Something is queued or running. */
@@ -134,15 +134,12 @@ function sendRefused(error: unknown) {
   return Object.keys(executionInputMessages).some(code => isExecutionInputError(error, code as ExecutionInputErrorCode))
 }
 
-/** One card per element: an object, or a document block, of one document. */
+/** Original fields are independent even when the same text appears twice. */
 export function elementCardKey(documentId: string, target: ExecutionSelectionTarget): string {
-  if (target.kind === 'course-instance' && target.authorField) {
-    return `${documentId}:instance:${target.instanceId}:state:${target.stateId ?? ''}:author:${authorFieldIdentity(target.instanceId, target.authorField)}`
-  }
-  if (target.kind === 'course-instance') return `${documentId}:instance:${target.instanceId}:state:${target.stateId ?? ''}${target.dataPath ? `:${target.fieldScope ?? 'data'}:${JSON.stringify(target.dataPath)}` : ''}`
-  if (target.kind === 'course-object') return `${documentId}:object:${target.itemId}${target.compositionNodeId ? `:composition:${target.compositionNodeId}` : ''}`
-  if (target.kind === 'flow-block') return `${documentId}:block:${target.surfaceId}:${target.blockId}`
-  throw new Error('元素 AI 卡只针对对象或文档块。')
+  if (target.kind === 'html-author-field') return JSON.stringify([documentId, target.kind, target.authorKey, target.field, target.record.scope])
+  if (target.kind === 'course-surface' || target.kind === 'course-instance')
+    return JSON.stringify([documentId, target.kind, target.surfaceId, target.stateId, target.kind === 'course-instance' ? target.instanceId : null])
+  throw new Error('请先选择页面或原件字段。')
 }
 
 /** Undo takes back the latest applied request; redo repeats the earliest undone one after it. */
@@ -196,7 +193,7 @@ export class ElementCardController {
   }
   inFocus(card: AnyElementCardView) {
     const target = card.target
-    const surfaceId = target && ('surfaceId' in target ? target.surfaceId : target.kind === 'course-object' ? target.locationId : null)
+    const surfaceId = target?.kind === 'course-surface' || target?.kind === 'course-instance' ? target.surfaceId : null
     return (!card.workspaceId || card.workspaceId === this.workspace?.workspaceId)
       && (this.focus.documentId === null || this.focus.documentId === card.documentId)
       && (!surfaceId || !this.focus.surfaceId || surfaceId === this.focus.surfaceId)
@@ -207,7 +204,7 @@ export class ElementCardController {
   }
   private canDirectText(card: CardRecord) {
     if (this.permission === 'read-only') return false
-    if (card.kind === 'element') return isProgramTextField(card.target)
+    if (card.kind === 'element') return card.target?.kind === 'html-author-field' && card.target.field === 'text' && card.target.record.kind === 'text'
     const field = card.pickedText ?? card
     return card.kind === 'text' && field.target?.kind === 'html-author-field'
       && field.target.field === 'text' && Boolean(field.contentOutput)
@@ -224,7 +221,7 @@ export class ElementCardController {
     if (cached) return cached
     const view: AnyElementCardView = {
       ...(card.kind === 'office' || card.kind === 'studio' ? { kind: card.kind, target: null } as const : { kind: card.kind, target: card.target! }),
-      key, dismissed: Boolean(card.dismissed), anchor: card.anchor, textLost: card.kind === 'text' && card.content === null ? TEXT_LOST : null, documentId: card.documentId, workspaceId: card.workspaceId, epoch: card.capture?.epoch, label: card.label,
+      key, dismissed: Boolean(card.dismissed), anchor: card.anchor, textLost: card.kind === 'text' && card.content === null ? TEXT_LOST : null, documentId: card.documentId, workspaceId: card.workspaceId, epoch: card.capture?.epoch, revision: card.capture?.revision, label: card.label,
       entries: card.entries, projection: card.projection, restrictToSelection: card.restrictToSelection === true, canDirectText: this.canDirectText(card),
       busy: Boolean(card.sends.size || card.closing || card.unconfirmed || card.entries.some(entry => entry.state === 'sending' || entry.state === 'queued' || entry.state === 'running')),
       question: pendingQuestion(card.projection), approval: pendingApproval(card.projection), error: card.error, refreshError: card.refreshError ?? '', draft: card.draft, closing: card.closing, unconfirmed: Boolean(card.unconfirmed), ...steps(card.entries),
@@ -234,7 +231,7 @@ export class ElementCardController {
   }
   /** Element cards with work to show in the top bar: running, or waiting for an answer or an approval. */
   active(): ElementCardView[] {
-    return [...this.cards.keys()].map(key => this.view(key)!).filter((view): view is ElementCardView => view.kind === 'element' && Boolean(view.busy || view.question || view.approval))
+    return [...this.cards.keys()].map(key => this.view(key)!).filter((view): view is ElementCardView => view.target !== null && Boolean(view.busy || view.question || view.approval))
   }
   texts(): ElementCardView[] { return [...this.cards.keys()].map(key => this.view(key)!).filter((view): view is ElementCardView => view.kind === 'text') }
   visible(): ElementCardView[] { return [...this.cards.keys()].map(key => this.view(key)!).filter((view): view is ElementCardView => view.target !== null && Boolean(!view.dismissed || view.draft.trim()) && this.inFocus(view)) }
@@ -301,7 +298,7 @@ export class ElementCardController {
     for (const card of [...this.cards.values()]) if (card.kind === 'text') this.dismissText(card.key)
     const key = `${input.documentId}:text:${crypto.randomUUID()}`
     this.cards.set(key, { key, kind: 'text', anchor: input.anchor, content: input.content ?? undefined, documentId: input.documentId, label: input.label,
-      pickedText: structuredClone(input.pickedText),
+      restrictToSelection: input.capture.restrictToSelection, pickedText: structuredClone(input.pickedText),
       target: structuredClone(input.target), capture: structuredClone(input.capture), contentOutput: structuredClone(input.contentOutput), workspaceId: this.workspace?.workspaceId ?? null, conversation: null, entries: [], textStart: 0, projection: emptyExecutionProjection(''), error: '', draft: '', closing: false, sends: new Map(), sending: Promise.resolve(), catchUp: Promise.resolve() })
     this.observeDocuments()
     this.notify()
@@ -311,13 +308,14 @@ export class ElementCardController {
   rebindText(key: string, input: OpenText): void {
     const card = this.cards.get(key)
     if (!card || card.kind !== 'text') throw new Error('原文字卡已关闭，请重新打开。')
-    if (card.documentId !== input.documentId) throw new Error('只能在原文档中重新选择文字。')
+    if (card.documentId !== input.documentId || card.capture?.epoch !== input.capture.epoch) throw new Error('只能在原文档中重新选择文字。')
     if (card.entries.some(entry => entry.state === 'sending' || entry.state === 'queued' || entry.state === 'running')
       || pendingQuestion(card.projection) || pendingApproval(card.projection)) throw new Error('当前请求尚未结束，请稍后重新选择。')
     if (input.content === null) throw new Error('新选区内容无法确认，请重新选中后再试。')
     card.target = structuredClone(input.target)
     card.capture = structuredClone(input.capture)
     card.contentOutput = structuredClone(input.contentOutput)
+    if (input.capture.restrictToSelection) card.restrictToSelection = true
     card.pickedText = structuredClone(input.pickedText)
     card.dismissed = false
     card.content = input.content
@@ -489,7 +487,7 @@ export class ElementCardController {
         card.projection = emptyExecutionProjection(current.conversationId); this.listen(api); alive()
       }
       const contentOutput = card.kind === 'text' ? document?.contentOutput
-        : directOutput === 'text' && document?.targets[0]?.kind === 'course-instance'
+        : directOutput === 'text' && document?.targets[0]?.kind === 'html-author-field'
           ? { kind: 'content' as const, documentId: document.documentId, target: document.targets[0],
             ...(document.visibleContext ? { visibleContext: document.visibleContext } : {}) } : undefined
       const request = { workspaceId, conversationId: current.conversationId, submissionId,
@@ -581,7 +579,7 @@ export class ElementCardController {
     const snapshot = await this.ports.snapshot?.(card.documentId)
     if (!snapshot) throw new Error('文档尚未就绪，请稍后再发送。')
     const capture = card.capture
-    if (!capture || snapshot.epoch !== capture.epoch) throw new Error('原文档身份已改变，请重新选中文字后再发送。')
+    if (!capture || snapshot.documentId !== capture.documentId || snapshot.epoch !== capture.epoch) throw new Error('原文档身份已改变，请重新选中文字后再发送。')
     // The input owner has drained above. Offsets remain tied to the captured revision; Main maps them through
     // that Session's commits. Equal text at today's old offset is not proof of the original selection.
     return { ...structuredClone(capture), ...(card.contentOutput ? { contentOutput: structuredClone(card.contentOutput) } : {}) }

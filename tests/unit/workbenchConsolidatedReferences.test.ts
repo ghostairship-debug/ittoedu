@@ -3,7 +3,7 @@ import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import type { ExecutionDocumentReference } from '../../src/shared/workbench/executionDesktop'
 import { captureSelection, SelectionContextController } from '../../src/renderer/workbench/SelectionContextController'
-import { mergeAutomaticReferences, pinReferences, referenceIdentity, splitComposerReferences } from '../../src/renderer/workbench/composerReferences'
+import { documentScopeOptions, mergeAutomaticReferences, singleHtmlTextReference, pinReferences, referenceIdentity, splitComposerReferences } from '../../src/renderer/workbench/composerReferences'
 
 const reference = (surfaceId: string, instanceIds: string[] = []): ExecutionDocumentReference => ({ documentId: 'project', epoch: 'epoch', revision: 2,
   writable: [{ kind: 'document' }], selection: instanceIds.length ? instanceIds.map(instanceId => ({ kind: 'course-instance', surfaceId, instanceId })) : [{ kind: 'course-surface', surfaceId }] })
@@ -25,8 +25,8 @@ describe('current automatic context and independent pins', () => {
   it('names separate program fields and keeps one copy of their document grant when pinned', () => {
     const selected = reference('root')
     selected.selection = ['夜读', '20:45'].map((initialValue, index) => ({
-      kind: 'course-instance', surfaceId: 'root', instanceId: 'root',
-      authorField: { kind: 'text', initialValue, authorKey: 'field-' + index,
+      kind: 'html-author-field', field: 'text', authorKey: 'field-' + index,
+      record: { kind: 'text', overrides: {},
         binding: { kind: 'dom', baseline: initialValue, path: [{ tag: 'button', index: 1, attributes: { value: 'late' } }] } },
     }))
     const automatic = splitComposerReferences([selected])
@@ -35,6 +35,30 @@ describe('current automatic context and independent pins', () => {
     expect(pinned.every(item => item.writable[0]?.kind === 'document')).toBe(true)
     expect(mergeAutomaticReferences(pinned, automatic)).toEqual(pinned)
     expect(pinReferences(pinned, [automatic[0]!])).toHaveLength(3)
+    expect(singleHtmlTextReference([{ ...automatic[1]!, writable: [selected.selection![1]!] }])).toBeUndefined()
+  })
+  it('keeps GLX page and block pins independent without converting a focus into a write grant', () => {
+    const focus = { ...reference('A'), selection: undefined, glxSelection: { pageId: 'A', blockIds: ['a', 'b'] }, writable: [] }
+    const [page, a, b] = splitComposerReferences([focus])
+    expect(page!.glxSelection).toEqual({ pageId: 'A', blockIds: [] })
+    expect(a!.glxSelection).toEqual({ pageId: 'A', blockIds: ['a'] })
+    expect(referenceIdentity(a!)).not.toBe(referenceIdentity(b!))
+    expect(mergeAutomaticReferences([{ ...a!, pinned: true }], splitComposerReferences([{ ...focus,
+      writable: [{ kind: 'document' }] }]))).toEqual([{ ...a!, pinned: true }])
+    const options = documentScopeOptions(a!, focus, true)
+    expect(options.map(option => option.target?.glxSelection)).toEqual([undefined, page!.glxSelection, focus.glxSelection])
+    expect(options.every(option => option.target?.writable.length === 0)).toBe(true)
+  })
+  it('pins one GLX block once across a canvas click and a source-editor request', () => {
+    const automatic = splitComposerReferences([{ ...reference('A'), selection: undefined,
+      glxSelection: { pageId: 'A', blockIds: ['a'] } }])
+    const explicit = splitComposerReferences([{ ...reference('A'),
+      selection: [{ kind: 'course-instance', instanceId: 'a', surfaceId: 'A' }] }])[1]!
+    const refs = mergeAutomaticReferences(pinReferences(automatic, [explicit]), automatic)
+    expect(refs.filter(ref => ref.selection?.[0]?.kind === 'course-instance')).toEqual([{ ...explicit, pinned: true }])
+    const state = splitComposerReferences([{ ...reference('A'),
+      selection: [{ kind: 'course-instance', surfaceId: 'A', instanceId: 'a', stateId: 'focus' }] }])[1]!
+    expect(referenceIdentity(state)).not.toBe(referenceIdentity(explicit))
   })
   it('keeps a source range narrow on tab focus and still accepts an explicit whole-file pin', () => {
     const selected = { kind: 'markdown-range' as const, from: 13, to: 18 }
@@ -49,7 +73,7 @@ describe('current automatic context and independent pins', () => {
   })
   it('keeps A1/A2 and B fixed while the automatic page follows C, without losing the submitted snapshot', () => {
     let draft = splitComposerReferences([reference('A', ['A1', 'A2'])])
-    draft = pinReferences(draft, draft.filter(item => item.displayLabel === '所选对象'))
+    draft = pinReferences(draft, draft.filter(item => item.displayLabel === '所选内容块'))
     draft = pinReferences(draft, splitComposerReferences([reference('B')]))
     const submitted = structuredClone(draft)
     draft = mergeAutomaticReferences(draft, splitComposerReferences([reference('C')]))
@@ -64,7 +88,7 @@ describe('current automatic context and independent pins', () => {
     const automatic = splitComposerReferences([reference('A', ['A1'])]), removed = new Set([referenceIdentity(automatic[1]!)])
     expect(mergeAutomaticReferences([], automatic, removed)).toHaveLength(1)
     const pinned = { ...automatic[1]!, referenceId: 'stable-pin-id', revision: 9, pinned: true }
-    expect(mergeAutomaticReferences([pinned], automatic).filter(item => item.displayLabel === '所选对象')).toHaveLength(1)
+    expect(mergeAutomaticReferences([pinned], automatic).filter(item => item.displayLabel === '所选内容块')).toHaveLength(1)
   })
 })
 it('removing the current range clears its real selection and invalidates an earlier focus read, while another pin is harmless', async () => {

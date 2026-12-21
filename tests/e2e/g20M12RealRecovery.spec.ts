@@ -2,6 +2,7 @@ import { _electron as electron, expect, test, type Page } from '@playwright/test
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { BACKGROUND_E2E_ENV } from '../../src/main/windowVisibility'
+import { GENERATION_RETRY_DELAYS_MS, MAX_GENERATION_ATTEMPTS } from '../../src/main/workbench/execution/modelGenerationRetry'
 import { closeSelectionApp, openSelectionFile, readSelectionDocument, selectVisibleText } from './helpers/g20SelectionHarness'
 import { createRelRecoveryDirectory, validateRelRecoveryDirectory } from './helpers/g20RelMixedRecovery'
 
@@ -21,7 +22,8 @@ test('M12-T05 one real provider response after explicit recovery from a no-fee M
   const preflightOnly = process.env.G20_M12_RECOVERY_PREFLIGHT === '1'
   test.skip(!paid && !preflightOnly, 'Set G20_M12_RECOVERY_PREFLIGHT=1 or G20_M12_REAL_RECOVERY=1')
   if (paid && preflightOnly) throw new Error('Choose exactly one M12 recovery mode')
-  test.setTimeout(preflightOnly ? 75_000 : 180_000)
+  const retryWindow = GENERATION_RETRY_DELAYS_MS.reduce((sum, delay) => sum + delay, 0)
+  test.setTimeout(retryWindow + (preflightOnly ? 75_000 : 180_000))
   const route = process.env.G20_M12_RECOVERY_ROUTE as Route
   if (!Object.hasOwn(routes, route)) throw new Error('Set G20_M12_RECOVERY_ROUTE=teamorouter|official|oauth')
   const selected = routes[route]
@@ -90,6 +92,7 @@ test('M12-T05 one real provider response after explicit recovery from a no-fee M
         protocol: connection.connection.protocol, hasCredential: connection.hasCredential,
         revoked: connection.revoked, tools: connection.connection.capabilities.tools,
         profileRoleModel: state.profile.roles.conversation?.model }
+      await expect(page.getByRole('button', { name: '新建会话', exact: true })).toBeEnabled()
       await page.getByRole('button', { name: '切换模型', exact: true }).click()
       const option = page.getByRole('group', { name: '对话模型选择', exact: true })
         .locator('.execution-assistant__model-option').filter({ hasText: selected.model }).first()
@@ -115,7 +118,9 @@ test('M12-T05 one real provider response after explicit recovery from a no-fee M
     // its settings projection before any UI send; the frozen Main state alone
     // does not prove the composer is using the same role.
     if (route !== 'oauth') await page.reload({ waitUntil: 'commit' })
-    await expect(page.getByLabel('当前模型', { exact: true })).toContainText(`${selected.provider} · ${selected.model}`)
+    await expect(page.getByRole('button', { name: '切换模型', exact: true })).toContainText(selected.model)
+    await expect.poll(() => page.getByLabel('当前模型', { exact: true }).getAttribute('title'))
+      .toContain(`${selected.provider} · ${selected.model}`)
     const settings = await page.evaluate(() => window.desktopAPI.executionSettings!.read())
     const binding = settings.profile.roles.conversation!
     const connection = settings.connections.find(item => item.connection.id === binding.connectionId)!
@@ -136,23 +141,29 @@ test('M12-T05 one real provider response after explicit recovery from a no-fee M
     await openSelectionFile(page, workspace, '恢复任务.md')
     const assistant = page.getByRole('region', { name: '创作助手', exact: true })
     const editor = page.getByRole('textbox', { name: '正文编辑', exact: true }).filter({ visible: true })
+    const references = assistant.getByRole('button', { name: /^查看引用与附件/ })
+    const panel = page.getByRole('dialog', { name: '引用与附件' })
+    const attachmentChip = assistant.getByRole('button', { name: /^查看引用与附件 · 参考材料\.md ·/ })
     await selectVisibleText(page, editor, '先预测')
-    await page.getByLabel('当前编辑目标', { exact: true }).getByRole('button', { name: '保留目标', exact: true }).click()
     await assistant.getByRole('button', { name: '添加', exact: true }).click()
-    await assistant.getByRole('menuitem', { name: '引用当前选区', exact: true }).click()
-    await expect(assistant.getByLabel('本条消息的引用', { exact: true })).toContainText('选区 1 处')
+    await page.getByRole('menuitem', { name: '引用当前选区', exact: true }).click()
+    await references.click()
+    await expect(panel.getByLabel('本条消息的引用', { exact: true })).toContainText('所选文字')
+    await panel.getByRole('button', { name: '关闭引用与附件' }).click()
     await app.evaluate(({ dialog }, filename) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filename] }) }, attachment)
-    await page.locator('.attachment-composer').getByRole('button', { name: '添加', exact: true }).click()
-    await page.locator('.attachment-composer').getByRole('menuitem', { name: '添加附件（图片或文档）', exact: true }).click()
-    await expect(page.locator('.attachment-composer').getByRole('button', { name: '预览发送内容', exact: true })).toHaveCount(1)
+    await assistant.getByRole('button', { name: '添加', exact: true }).click()
+    await page.getByRole('menuitem', { name: '添加附件（图片或文档）', exact: true }).click()
+    await expect(attachmentChip).toBeVisible()
     const text = '只读任务：继续前先读取当前文档；综合当前选区和本条消息已附的材料正文，用一句话写出完整课堂观察顺序。附件正文已随消息提供，无需按磁盘路径打开。不要修改任何文件。'
-    const composer = page.getByLabel('给创作助手发消息', { exact: true })
+    const composer = page.getByLabel('给果铃AI发消息', { exact: true })
     await composer.fill(text)
     const stateBefore = await app.evaluate(() => (globalThis as any).__G20_M12_RECOVERY_FAULT__.state())
     expect(stateBefore).toMatchObject({ armed: true, faulted: 0, forwarded: 0, unrelated: 0 })
     await assistant.getByRole('button', { name: '发送', exact: true }).click()
     const continueButton = assistant.getByRole('button', { name: '连接恢复后继续此任务', exact: true })
-    await expect(continueButton).toBeVisible()
+    await expect(continueButton).toBeVisible({ timeout: retryWindow + 30_000 })
+    await expect(composer).toHaveValue(text)
+    await expect(attachmentChip).toBeVisible()
     const identity = await page.evaluate(async root => {
       const space = await window.desktopAPI.execution!.workspace(root)
       return { workspaceId: space.workspace.workspaceId, conversationId: space.conversations[0].conversationId }
@@ -170,15 +181,17 @@ test('M12-T05 one real provider response after explicit recovery from a no-fee M
     if (!before) throw new Error('Failed run became unreadable after terminal observation')
     expect(before.source).toBeTruthy()
     expect(before.run?.status).toMatch(/failed|partial/)
-    expect(before.run?.requests).toHaveLength(1)
+    expect(before.run?.requests).toHaveLength(MAX_GENERATION_ATTEMPTS)
+    expect(before.run?.requests.every(item => item.failure?.kind === 'transport')).toBe(true)
     expect(before.run?.input.selection.connection).toMatchObject({ id: frozen.id, revision: frozen.revision,
       provider: frozen.provider, baseURL: frozen.baseURL, accountId: frozen.accountId,
       auth: { kind: frozen.auth }, billing: { kind: frozen.billing } })
     expect(before.run?.input.selection.model).toBe(frozen.model)
     const noFee = await app.evaluate(() => (globalThis as any).__G20_M12_RECOVERY_FAULT__.state())
-    expect(noFee).toMatchObject({ armed: false, faulted: 1, forwarded: 0, unrelated: 0 })
+    expect(noFee).toMatchObject({ armed: false, faulted: MAX_GENERATION_ATTEMPTS, forwarded: 0, unrelated: 0,
+      blockedBeforeContinue: 0, allowPaid: false })
     await page.waitForTimeout(1_500)
-    expect(await app.evaluate(() => (globalThis as any).__G20_M12_RECOVERY_FAULT__.state())).toMatchObject({ forwarded: 0, unrelated: 0 })
+    expect(await app.evaluate(() => (globalThis as any).__G20_M12_RECOVERY_FAULT__.state())).toEqual(noFee)
     evidence.first = { status: before.run!.status, failure: before.run!.failure,
       requests: before.run!.requests.map(item => ({ state: item.state, failure: item.failure })),
       fault: noFee, submissionId: before.source!.submissionId, runId: before.run!.runId }
@@ -229,7 +242,7 @@ test('M12-T05 one real provider response after explicit recovery from a no-fee M
     expect(readFileSync(attachment)).toEqual(Buffer.from(attachmentSource, 'utf8'))
     await app.evaluate(() => (globalThis as any).__G20_M12_RECOVERY_FAULT__.closePaidContinuation())
     const finalFault = await app.evaluate(() => (globalThis as any).__G20_M12_RECOVERY_FAULT__.state())
-    expect(finalFault).toMatchObject({ faulted: 1, blockedBeforeContinue: 0, blockedAfterContinue: 0,
+    expect(finalFault).toMatchObject({ faulted: MAX_GENERATION_ATTEMPTS, blockedBeforeContinue: 0, blockedAfterContinue: 0,
       unrelated: 0, allowPaid: false })
     expect(finalFault.forwarded).toBeGreaterThanOrEqual(1)
     expect(after.child).toMatchObject({ retryOfRunId: before.run!.runId, text: before.source!.text,

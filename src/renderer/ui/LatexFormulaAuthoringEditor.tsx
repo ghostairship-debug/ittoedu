@@ -16,6 +16,7 @@ export interface LatexFormulaAuthoringEditorProps {
   latex: string
   accessibleText?: string
   draftSource?: string
+  displayMode?: boolean
   autoFocus?: boolean
   onCommit(latex: string, accessibleText: string): void
   onCancel?(): void
@@ -38,24 +39,19 @@ interface FormulaAnalysis {
   source: string
   accessibleText: string
   error: string | null
-  preview?: { html: string; error: string | null }
+  html: string
 }
 
-function parseDraft(source: string): FormulaAnalysis {
+function parseDraft(source: string, displayMode: boolean): FormulaAnalysis {
   try {
-    const math = parseDocumentMath(source)
-    return { source, accessibleText: describeDocumentMath(math), error: null }
+    // The preview may stand in for template slots, but the draft and commit
+    // must always refer to the original source, never the preview DOM.
+    const preview = { render: renderDocumentMath, html: '' }
+    const math = parseDocumentMath(source.replaceAll(FORMULA_SLOT, '\\square'), preview, displayMode)
+    return { source, accessibleText: describeDocumentMath(math), error: null, html: preview.html }
   } catch (error) {
-    return { source, accessibleText: '', error: error instanceof Error ? error.message : String(error) }
+    return { source, html: '', accessibleText: '', error: error instanceof Error ? error.message : String(error) }
   }
-}
-
-function previewDraft(analysis: FormulaAnalysis) {
-  if (!analysis.preview) {
-    try { analysis.preview = { html: analysis.error ? '' : renderDocumentMath(analysis.source.replaceAll(FORMULA_SLOT, '\\square'), true), error: analysis.error } }
-    catch (error) { analysis.preview = { html: '', error: error instanceof Error ? error.message : String(error) } }
-  }
-  return { accessibleText: analysis.preview.error ? '' : analysis.accessibleText, ...analysis.preview }
 }
 
 export function LatexFormulaAuthoringEditor(props: LatexFormulaAuthoringEditorProps) {
@@ -64,19 +60,20 @@ export function LatexFormulaAuthoringEditor(props: LatexFormulaAuthoringEditorPr
   const [isComposing, setIsComposing] = useState(false)
   // At most the canonical source and the current draft survive. Rendering,
   // draft notifications and completion share the same analysis and preview.
-  const analyses = useRef<FormulaAnalysis[]>([])
+  const analyses = useRef<(FormulaAnalysis & { displayMode: boolean })[]>([])
   const analyse = (value: string) => {
-    const previous = analyses.current.find(item => item.source === value)
+    const displayMode = props.displayMode ?? false
+    const previous = analyses.current.find(item => item.source === value && item.displayMode === displayMode)
     if (previous) return previous
-    const next = parseDraft(value)
-    analyses.current = [...analyses.current.filter(item => item.source === props.latex), next]
+    const next = { ...parseDraft(value, displayMode), displayMode }
+    analyses.current = [...analyses.current.filter(item => item.source === props.latex && item.displayMode === displayMode), next]
     return next
   }
   const canonicalDescription = props.accessibleText ? analyse(props.latex).accessibleText : ''
   const previewSource = useRef(source)
   if (!isComposing) previewSource.current = source
-  const parsed = previewDraft(analyse(previewSource.current))
-  const input = useRef<HTMLInputElement>(null)
+  const parsed = analyse(previewSource.current)
+  const input = useRef<HTMLTextAreaElement>(null)
   const selection = useRef<[number, number] | null>(null)
   const composing = useRef(false)
   const finish = useRef(false)
@@ -100,13 +97,13 @@ export function LatexFormulaAuthoringEditor(props: LatexFormulaAuthoringEditorPr
       props.onDraftChange({ source: value, accessibleText: automatic ? parsed.accessibleText : props.accessibleText!, error: null, committable: false })
       return
     }
-    const next = previewDraft(analyse(value))
+    const next = analyse(value)
     props.onDraftChange({ source: value, accessibleText: automatic ? next.accessibleText : props.accessibleText!, error: next.error, committable: !next.error && !value.includes(FORMULA_SLOT) })
   }
   const commit = () => {
     if (composing.current) { finish.current = true; return }
     const value = input.current?.value ?? source
-    const next = previewDraft(analyse(value))
+    const next = analyse(value)
     if (next.error || value.includes(FORMULA_SLOT)) return
     props.onCommit(value, automatic ? next.accessibleText : props.accessibleText!)
   }
@@ -121,7 +118,7 @@ export function LatexFormulaAuthoringEditor(props: LatexFormulaAuthoringEditorPr
           publish(inserted.value)
         }}>{label}</button>)}</div>
     </div>
-    <div className="form-field"><label htmlFor={`formula-latex-${props.id}`}>LaTeX</label><input ref={input} id={`formula-latex-${props.id}`} className="form-input formula-linear-input" aria-label="公式 LaTeX"
+    <div className="form-field"><label htmlFor={`formula-latex-${props.id}`}>LaTeX</label><textarea ref={input} rows={Math.min(source.split('\n').length, 6)} id={`formula-latex-${props.id}`} className="form-input formula-linear-input" aria-label="公式 LaTeX"
       value={source} spellCheck={false} onFocus={props.onBeginEdit} onChange={event => publish(event.currentTarget.value)}
       onCompositionStart={() => { composing.current = true; setIsComposing(true); props.onCompositionChange?.(true) }}
       onCompositionEnd={event => { composing.current = false; setIsComposing(false); publish(event.currentTarget.value); props.onCompositionChange?.(false); if (finish.current) { finish.current = false; queueMicrotask(() => commitRef.current()) } }}
@@ -133,7 +130,7 @@ export function LatexFormulaAuthoringEditor(props: LatexFormulaAuthoringEditorPr
           const at = next < 0 ? source.indexOf(FORMULA_SLOT) : next
           if (at >= 0) { event.preventDefault(); input.current?.setSelectionRange(at, at + FORMULA_SLOT.length) }
         }
-        if (event.key === 'Enter') { event.preventDefault(); commit() }
+        if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); commit() }
         if (event.key === 'Escape') { event.preventDefault(); props.onCancel?.() }
       }} /></div>
     <div className="formula-authoring-preview__surface" data-testid="formula-preview" role="img" aria-label={`公式预览：${parsed.accessibleText}`} dangerouslySetInnerHTML={{ __html: parsed.html }} />

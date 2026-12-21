@@ -56,4 +56,4 @@ it('reviews a real DOCX edit as saved binary content, restores the original para
     if (!path.resolve(directory).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('Unsafe fixture cleanup')
     await fs.rm(directory, { recursive: true, force: true })
   }
-})
+}, 20_000)

@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { glxImageDisplaySchema } from '../../shared/workbench/glxImageDisplay'
+import { wordTargetSchema } from '../../shared/workbench/officeFields'
 import { columnPermutationSchema, rowPermutationSchema, workbookStructureOperations } from '../../shared/workbench/workbookStructureSchema'
 import { position } from '../../shared/workbench/xlsxCoordinates'
 import { isSourcePath, sourceIndex } from './projectPaths'
@@ -11,19 +13,32 @@ export const page = object({
   id, title: id, chapter: id.optional(), chapterPath: z.array(id).min(1).optional(),
   path: sourcePath, width: size, height: size, nextPageId: id.optional(),
 })
+export const mediaClip = object({ start: z.number().nonnegative(), end: size.optional() })
+  .refine(c => c.end === undefined || c.end > c.start, '出点须晚于入点')
+  .describe('Playback range in seconds on the original media timeline. Omit end to play to the end.')
 export const block = object({
   id, pageId: id, path: sourcePath, shared: z.boolean().default(true), groupId: id.optional(),
   frame: object({ x: z.number(), y: z.number(), w: size, h: size, z: z.int() }),
+  image: glxImageDisplaySchema.optional(),
   captions: sourcePath.regex(/\.vtt$/i).optional(),
+  clip: mediaClip.optional(),
 })
-export const camera = object({ id, pageId: id, blockId: id, name: id })
+const cameraFields = object({
+  id, pageId: id, name: id, blockId: id.optional(),
+  viewport: object({ x: z.number(), y: z.number(), w: size, h: size }).optional(),
+})
+export const camera = cameraFields
+  .refine(c => !!c.blockId !== !!c.viewport, 'expected-one-camera-target')
+  .describe('Choose one target: blockId or viewport in page coordinates.')
+export const cameraPatch = cameraFields.omit({ id: true, pageId: true }).partial()
+  .refine(c => !c.blockId || !c.viewport, 'ambiguous-camera-target')
 export const state = object({
   id, pageId: id, name: id, initial: z.boolean().optional(), visibleBlockIds: z.array(id).optional(),
 })
 const endpoint = object({ path: sourcePath, field: id })
 const offset = object({ row: z.int().nonnegative(), column: z.int().nonnegative() })
 export const binding = object({
-  id, from: endpoint.extend({ sheet: id.optional(), offset: offset.optional() }), to: endpoint,
+  id, from: endpoint.extend({ sheet: id.optional(), offset: offset.optional(), wordTarget: wordTargetSchema.optional() }), to: endpoint,
 })
 
 export const manifestSchema = object({
@@ -40,9 +55,13 @@ const chapter: z.ZodType<Chapter> = object({
 })
 export const deckSchema = object({
   pages: z.array(page).min(1), toc: z.array(chapter), navigation: z.enum(['linear', 'authored']).optional(),
+  showToc: z.boolean().optional(),
 })
+// A copied page keeps its authored HTML (including shared blocks) verbatim.
+// Remember its local control IDs in the saved relation, outside the edit API.
+const copyOrigin = { sourceIds: z.array(id).optional() }
 export const canvasSchema = object({
-  blocks: z.array(block), cameras: z.array(camera), states: z.array(state),
+  blocks: z.array(block), cameras: z.array(camera.safeExtend(copyOrigin)), states: z.array(state.extend(copyOrigin)),
 })
 const cell = z.string().trim().toUpperCase().refine(address => !!position(address), 'invalid-cell')
 export function directCell(field: string) {
@@ -73,13 +92,17 @@ export type ProjectInput = z.input<typeof projectSchema>
 export interface ProjectSessionPort {
   readonly revision: number
   snapshot(): ProjectData
-  commit(next: ProjectData, expectedRevision: number): number | Promise<number>
+  commit(next: ProjectData, expectedRevision: number, source?: { path: string; version: string }): number | Promise<number>
 }
 type DocumentName = keyof typeof projectDocumentSchemas
 type Page = z.output<typeof page>
 
 // Split runs when a reorder separates members of one chapter. Each leaf owns its pages once.
 export function buildToc(pages: readonly Page[]): Chapter[] {
+  return chapterRuns(pages, false)
+}
+
+function chapterRuns(pages: readonly Page[], splitDirectPages: boolean): Chapter[] {
   const toc: Chapter[] = []
   for (const p of pages) {
     if (p.chapterPath && p.chapter) throw new Error('ambiguous-chapter: ' + p.id)
@@ -88,12 +111,20 @@ export function buildToc(pages: readonly Page[]): Chapter[] {
     for (const [index, name] of names.entries()) {
       const leaf = index === names.length - 1
       let node = siblings.at(-1)
-      if (!node || node.chapter !== name || !!node.children === leaf) {
+      if (!node || node.chapter !== name || (splitDirectPages && !!node.children === leaf)) {
         node = { ...(name && { chapter: name }), pageIds: [] }
         siblings.push(node)
       }
-      if (leaf) node.pageIds.push(p.id)
-      else siblings = node.children ??= []
+      // Preserve the order of direct pages interleaved with subchapters.
+      // Anonymous leaves are page runs, never extra chapter levels.
+      if (!leaf) {
+        if (node.pageIds.length) node.children = [{ pageIds: node.pageIds.splice(0) }]
+        siblings = node.children ??= []
+      } else if (node.children) {
+        const last = node.children.at(-1)
+        if (last && !last.chapter) last.pageIds.push(p.id)
+        else node.children.push({ pageIds: [p.id] })
+      } else node.pageIds.push(p.id)
     }
   }
   return toc
@@ -131,22 +162,30 @@ export function parseProject(input: unknown): ProjectData {
     if (p.nextPageId) getPage(p.nextPageId)
     owners.set(p.path, true)
   }
-  if (JSON.stringify(deck.toc) !== JSON.stringify(buildToc(deck.pages))) throw new Error('invalid-toc')
+  const toc = buildToc(deck.pages)
+  if (JSON.stringify(deck.toc) !== JSON.stringify(toc)) {
+    // Earlier v2 documents split a mixed chapter into adjacent named runs.
+    if (JSON.stringify(deck.toc) !== JSON.stringify(chapterRuns(deck.pages, true))) throw new Error('invalid-toc')
+    deck.toc = toc
+  }
   for (const b of canvas.blocks) {
     getPage(b.pageId)
     b.path = source(b.path)
+    if (b.clip && !manifest.media?.includes(b.path)) throw new Error('只能裁剪音视频对象')
     if (b.captions) b.captions = file(b.captions)
     if (owners.has(b.path) && !(owners.get(b.path) && b.shared)) throw new Error('private-source-reused')
     owners.set(b.path, b.shared)
   }
   for (const c of canvas.cameras) {
-    if (getBlock(c.blockId).pageId !== c.pageId) throw new Error('wrong-camera-page')
+    getPage(c.pageId)
+    if (c.blockId && getBlock(c.blockId).pageId !== c.pageId) throw new Error('wrong-camera-page')
   }
   const initial = new Set<string>()
   for (const s of canvas.states) {
     getPage(s.pageId)
     if (s.initial && initial.has(s.pageId)) throw new Error('multiple-initial-states')
     if (s.initial) initial.add(s.pageId)
+    if (s.visibleBlockIds) s.visibleBlockIds = [...new Set(s.visibleBlockIds)]
     for (const key of s.visibleBlockIds ?? []) {
       if (getBlock(key).pageId !== s.pageId) throw new Error('wrong-state-page')
     }
@@ -157,6 +196,8 @@ export function parseProject(input: unknown): ProjectData {
     to.path = file(to.path)
     if (/\.xlsx$/i.test(from.path) && directCell(from.field) && (!from.sheet || from.offset))
       throw new Error('单元格来源需要工作表名称，偏移只适用于具名区域。')
+    if (from.wordTarget && (!/\.docx$/i.test(from.path) || from.wordTarget.kind === 'field' && from.wordTarget.id !== from.field))
+      throw new Error('Word 来源需要对应的文稿和一致的字段标识。')
     const destination = JSON.stringify([to.path, to.field])
     if (destinations.has(destination)) throw new Error('ambiguous-binding-target: ' + to.field)
     destinations.add(destination)

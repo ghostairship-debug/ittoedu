@@ -7,9 +7,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
 import { createTextDriver } from '../../src/core/drivers/TextDriver'
-import { createCourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
+import { createGlxModel, GlxV2Driver } from '../../src/core/drivers/GlxV2Driver'
+import { createGlxKey } from '../../src/core/glx/container'
+import { GlxWorkspace } from '../../src/core/glx/workspace'
 import type { DocumentCommand, DocumentModel, DocumentOperation, DurableDocumentState } from '../../src/shared/workbench/document'
 
 const roots: string[] = []
@@ -36,7 +36,7 @@ async function fixture(model = sourceModel('start')) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'guoling-incremental-history-'))
   roots.push(root)
   const directory = path.join(root, 'journal'), journal = createDocumentJournal({ directory })
-  const driver = model.kind === 'course-v10' ? createCourseV10Driver() : createTextDriver()
+  const driver = createTextDriver()
   const session = await DocumentSession.create({ documentId: 'document', epoch: 'epoch', model,
     binding: { kind: 'untitled', suggestedName: 'work.html' } }, driver, journal)
   const filename = path.join(directory, `${createHash('sha256').update(session.documentId).digest('hex')}.journal`)
@@ -139,27 +139,36 @@ describe('accepted document effects and incremental durable history', () => {
     expect(session.readIdentity().binding).toMatchObject({ suggestedName: 'work.html' })
   })
 
-  it('restores GLX fields and resources through pure accepted values while revisions stay monotonic', async () => {
-    let id = 0
-    const project = createBlankCourseProjectV10('initial', () => `id-${++id}`)
-    const { directory, session } = await fixture({ kind: 'course-v10', project, resources: { assets: {}, components: {} } })
-    const initial = session.read().model
-    if (initial.kind !== 'course-v10') throw new Error('Expected GLX fixture')
-    const root = initial.project.rootIds[0]!
-    await edit(session, 'rename-root', captureComponentOperation(initial.project, [{ type: 'instance.patch', instanceId: root, patch: { name: 'renamed' } }]))
-    const after = session.read().model
-    if (after.kind !== 'course-v10') throw new Error('Expected GLX fixture')
-    await edit(session, 'add-resource', captureComponentOperation(after.project, [{ type: 'asset.add',
-      asset: { id: 'test-bytes', path: 'assets/test.png', mimeType: 'image/png' }, bytes: new Uint8Array([0, 255, 3]) }]))
-    const journal = createDocumentJournal({ directory }), saved = await journal.recover(session.documentId)
-    const cold = await DocumentSession.restore(saved!, 'cold', createCourseV10Driver(), journal)
+  it('restores protected GLX source and resources through Undo/Redo with monotonic revisions', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'guoling-incremental-history-')); roots.push(root)
+    const directory = path.join(root, 'journal'), passphrase = 'private-work'
+    const driver = new GlxV2Driver(await createGlxKey(passphrase), new GlxWorkspace(root))
+    const session = await DocumentSession.create({ documentId: 'glx-document', epoch: 'open',
+      model: createGlxModel({ title: '封面' }), binding: { kind: 'untitled', suggestedName: '封面.glx' } },
+      driver, createDocumentJournal({ directory }))
+    const title = (current: DocumentSession) => JSON.parse(source(current)).title
+    const renamed = JSON.stringify({ ...JSON.parse(source(session)), title: '改题' })
+    expect((await edit(session, 'rename', { type: 'markdown.replace', source: renamed })).status).toBe('applied')
+    const { resources } = session.read().model
+    resources.assets['assets/test.bin'] = new Uint8Array([0, 255, 3])
+    expect((await edit(session, 'add-resource', { type: 'markdown.replace', source: renamed, resources })).status).toBe('applied')
+    await driver.close(false)
+    const journal = createDocumentJournal({ directory })
+    await expect(journal.recover(session.documentId)).rejects.toThrow()
+    const saved = (await journal.recover(session.documentId, passphrase))!
+    const cold = await DocumentSession.restore(saved, 'cold', await GlxV2Driver.restore(saved, new GlxWorkspace(root)), journal)
+    expect(cold.read().model.resources.assets['assets/test.bin']).toEqual(new Uint8Array([0, 255, 3]))
     await cold.execute(command(cold, 'undo-resource', { type: 'undo' }))
-    expect(cold.read()).toMatchObject({ revision: 3, model: { project: { revision: 3, instances: { [root]: { name: 'renamed' } } } } })
-    expect(cold.read().model.resources.assets['test-bytes']).toBeUndefined()
+    expect(cold.read().revision).toBe(3)
+    expect(title(cold)).toBe('改题')
+    expect(cold.read().model.resources.assets['assets/test.bin']).toBeUndefined()
     await cold.execute(command(cold, 'undo-name', { type: 'undo' }))
-    expect(cold.read()).toMatchObject({ revision: 4, model: { project: { revision: 4, instances: { [root]: { name: '第 1 页' } } } } })
+    expect(cold.read().revision).toBe(4)
+    expect(title(cold)).toBe('封面')
     await cold.execute(command(cold, 'redo-name', { type: 'redo' }))
-    expect(cold.read()).toMatchObject({ revision: 5, model: { project: { revision: 5, instances: { [root]: { name: 'renamed' } } } } })
+    expect(cold.read().revision).toBe(5)
+    expect(title(cold)).toBe('改题')
+    await cold.glx!.close(false)
   })
 
   it('reads the legacy complete snapshots into effect history without losing an amend group', async () => {

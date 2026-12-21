@@ -8,7 +8,8 @@ import { acpConfigurationControls } from './AcpConfiguration';
 import { acpHandoffContent, emptyAcpHandoff } from './AcpHandoff';
 import { AcpRepairRequired } from './AcpAgentRuntime';
 import { formatTaskSkillContext } from '../../../../core/tools/SkillTools';
-import type { ManagedTaskPreparationInput, ManagedTaskPreparationResult } from '../ExternalMcpService';
+import type { ManagedTaskPreparationInput, ManagedTaskPreparationResult, ManagedWorkingCopyResult } from '../ExternalMcpService';
+import type { ExecutionEventInput } from '../../../../shared/workbench/executionEvents';
 
 type ExternalAgentId = Exclude<AcpAgentId, 'builtin'>;
 type JsonObject = Record<string, unknown>;
@@ -23,6 +24,7 @@ export interface AcpDomainBinding {
   handoff: AcpStructuredHandoff;
   /** Open the current task's revocable lease and prepare its explicitly selected methods before each prompt. */
   activate(task?: ManagedTaskPreparationInput): Promise<ManagedTaskPreparationResult | void>;
+  completeWorkingCopy?(runId: string): Promise<ManagedWorkingCopyResult>;
   /** Revoke domain mutations synchronously at the owner, then acknowledge completion. Idempotent. */
   revoke(reason: string): Promise<void>;
   /** Wait for in-flight commits and preserve their receipts, including conflict outcomes. */
@@ -303,7 +305,8 @@ export class AcpAgentHost {
     } finally { this.transition = undefined; this.publish(); }
   }
 
-  prompt(text: string, task?: ManagedTaskPreparationInput): Promise<JsonObject> {
+  prompt(text: string, task?: ManagedTaskPreparationInput,
+    onWorkingCopy?: (notice: ExecutionEventInput['data']) => void): Promise<JsonObject> {
     if (!text.trim()) return Promise.reject(new Error('请输入消息'));
     if (this.state.phase !== 'ready' || !this.session || !this.binding || this.transition || this.prompting) return Promise.reject(new Error('所选 Agent 尚未就绪，请先连接或完成认证'));
     const session = this.session, binding = this.binding, generation = this.generation;
@@ -322,6 +325,32 @@ export class AcpAgentHost {
           { type: 'text', text }];
         const result = await session.prompt(content);
         this.handoff = undefined;
+        // session.prompt has already checked typed native failures. Nothing
+        // from the native reply can select a run, file, or document to commit.
+        if (prepared?.workingCopyRunId && result.stopReason === 'end_turn') {
+          this.assertGeneration(generation);
+          try {
+            if (!binding.completeWorkingCopy) throw new Error('工作副本接收服务未连接。');
+            const outcome = await binding.completeWorkingCopy(prepared.workingCopyRunId);
+            if (outcome.status === 'conflict') {
+              onWorkingCopy?.({ status: 'conflict', applicationStatus: 'conflict', label: '外接修改与当前稿冲突，未合并',
+                documentId: outcome.recoveryDocumentId, documentName: '外接修改恢复.glx',
+                text: (outcome.recoveryDocumentId
+                  ? `共 ${outcome.conflicts.length} 处冲突。原工程保留当前稿，可定位到恢复稿核对基稿、当前稿和本轮全部外接提议。`
+                  : '原工程保留当前稿，外接提议未写入。') + (outcome.cleanupWarning ?? '') });
+            } else onWorkingCopy?.({ status: outcome.status, applicationStatus: outcome.status, revision: outcome.revision,
+              ...(outcome.cleanupWarning && { text: outcome.cleanupWarning }),
+              documentId: task?.documents?.[0]?.documentId, label: outcome.status === 'applied'
+                ? `外接工作副本已合并 ${outcome.paths.length} 个文件，可撤销，未自动保存` : '外接工作副本没有新改动' });
+          } catch (error) {
+            this.assertGeneration(generation);
+            if (!onWorkingCopy) throw error;
+            if (object(error).code === 'working-copy-denied') onWorkingCopy({ status: 'failed', applicationStatus: 'denied',
+              label: '未授权合并外接工作副本', text: '工作副本的改动没有写入当前工程。' });
+            else onWorkingCopy({ status: 'failed', applicationStatus: 'failed', label: '外接工作副本接收未完成',
+              text: '请先检查当前稿和撤销记录，未自动重试。' });
+          }
+        }
         return result;
       } catch (error) {
         if (generation === this.generation) {

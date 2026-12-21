@@ -1,22 +1,30 @@
-import { buildPublishedFixture as buildPublishedCourseV2Payload } from '../fixtures/teacherController'
-import { describe, expect, it } from 'vitest'
-import { assetMetaSchema, courseProjectAssetMetaSchema } from '../../src/shared/contracts/media-v1/schema'
-import { publishedCourseV2Schema } from '../../src/shared/publishedCourseSchema'
-import { createBlankCourseProject } from '../../src/core/course/createCourseProject'
+// @vitest-environment node
+import { expect, it } from 'vitest'
+import { ReaderSources } from '../../src/core/delivery/html'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { fileResourceMime } from '../../src/shared/document/fileResourceMime'
+import { extractHtmlResources } from '../../src/core/htmlImport/extractHtmlResources'
 
+function sources(path: string, bytes: Uint8Array) {
+  return new ReaderSources(modelToProjectData(createGlxModel({ title: 'Font', files: {
+    'index.html': Buffer.from('<p>Test</p>'), [path]: bytes,
+  } })))
+}
 
-describe('approved project font asset contract', () => {
-  const base = { id: 'font-a', filename: 'lesson.woff2', mimeType: 'font/woff2', path: 'assets/lesson.woff2', byteLength: 4 }
-  it.each(['image', 'audio', 'video', 'font'])('preserves the strict %s asset branch', kind => {
-    expect(assetMetaSchema.parse({ ...base, kind }).kind).toBe(kind)
-    expect(courseProjectAssetMetaSchema.parse({ ...base, kind }).kind).toBe(kind)
-    expect(courseProjectAssetMetaSchema.safeParse({ ...base, kind, unexpected: true }).success).toBe(false)
-  })
-  it('rejects unknown kinds and carries font data through the existing Published MIME/URL profile', () => {
-    expect(courseProjectAssetMetaSchema.safeParse({ ...base, kind: 'other' }).success).toBe(false)
-    const payload = buildPublishedCourseV2Payload({ project: createBlankCourseProject(), assetFiles: {}, components: {} })
-    payload.assets['font-a'] = { mimeType: 'font/woff2', url: 'data:font/woff2;base64,d09GMg==' }
-    expect(publishedCourseV2Schema.parse(payload).assets['font-a']).toEqual(payload.assets['font-a'])
-    expect(publishedCourseV2Schema.safeParse({ ...payload, assets: { 'font-a': { ...payload.assets['font-a'], kind: 'font' } } }).success).toBe(false)
-  })
+it.each(['woff2', 'woff', 'ttf', 'otf'])('keeps %s MIME consistent across HTML capture and GLX delivery', extension => {
+  const path = 'Lesson.' + extension.toUpperCase()
+  const bytes = Uint8Array.of(1, 2, 3)
+  const html = '<style>@font-face{font-family:Example;src:url(' + path + ')}</style>'
+  const closure = extractHtmlResources({ html, siblingFiles: new Map([[path, bytes]]) })
+  const mime = 'font/' + extension
+  expect(fileResourceMime(path)).toBe(mime)
+  expect(closure.resources).toMatchObject([{ mediaType: mime, bytes }])
+  expect(sources(path, bytes).asset(path)).toBe('data:' + mime + ';base64,AQID')
+})
+
+it('keeps unknown files and renamed ZIP containers out of a font data URL', () => {
+  expect(fileResourceMime('font.other')).toBe('application/octet-stream')
+  expect(() => sources('font.other', Uint8Array.of(1)).asset('font.other')).toThrow(/font\.other/)
+  expect(() => sources('font.woff2', Uint8Array.of(80, 75, 3, 4)).asset('font.woff2')).toThrow(/压缩包/)
 })

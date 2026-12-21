@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { act, fireEvent, render, screen, cleanup } from '@testing-library/react'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { EditSessionService } from '../../src/main/workbench/execution/EditSessionService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
@@ -41,8 +41,8 @@ const targetOf = (request: ModelRequest) => JSON.parse(String(request.messages[1
 const completion = (request: ModelRequest, args: string): Extract<ModelEvent, { type: 'response.completed' }> => ({
   type: 'response.completed', requestId: request.requestId, sequence: 4, responseId: 'response', actualModel: 'actual-fixture',
   finishReason: 'tool_calls', nativeResponse: {}, assistant: { role: 'assistant', content: null,
-    tool_calls: [{ id: 'provider-call', type: 'function', function: { name: 'text.replace', arguments: args } }] },
-  toolCalls: [{ id: 'provider-call', name: 'text.replace', argumentsText: args }],
+    tool_calls: [{ id: 'provider-call', type: 'function', function: { name: 'file.write', arguments: args } }] },
+  toolCalls: [{ id: 'provider-call', name: 'file.write', argumentsText: args }],
 })
 async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean): Promise<T> {
   for (let attempt = 0; attempt < 200; attempt++) {
@@ -62,9 +62,9 @@ it('deduplicates a replayed provider delta, ignores an older snapshot and comple
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
     if (requests === 1) {
       const target = JSON.parse(payload.messages[1].content.split('：')[1])[0].writable[0].target
-      const args = JSON.stringify({ target, content: '新😀内容' })
+      const args = JSON.stringify({ target, mode: 'replace', content: '新😀内容' })
       const cut = args.indexOf('新') + 1
-      response.write(wire({ role: 'assistant', tool_calls: [{ index: 0, id: 'provider-call', type: 'function', function: { name: modelToolWireName('text.replace'), arguments: args.slice(0, cut) } }] }))
+      response.write(wire({ role: 'assistant', tool_calls: [{ index: 0, id: 'provider-call', type: 'function', function: { name: modelToolWireName('file.write'), arguments: args.slice(0, cut) } }] }))
       response.write(wire({ tool_calls: [{ index: 0, function: { arguments: args.slice(cut) } }] }, 'tool_calls'))
       await release.promise
     } else response.write(wire({ role: 'assistant', content: '完成' }, 'stop'))
@@ -104,13 +104,13 @@ it.each(['middle-gap', 'tail-restored', 'conflicting-replay'] as const)('uses fi
   let requests = 0, lateAfterComplete = 0
   const provider: ModelProvider = { async *stream(request) {
     if (++requests > 1) { yield { ...completion(request, ''), sequence: 1, finishReason: 'stop', toolCalls: [], assistant: { role: 'assistant', content: '完成' } }; return }
-    const args = JSON.stringify({ target: targetOf(request), content: 'ABC' })
+    const args = JSON.stringify({ target: targetOf(request), mode: 'replace', content: 'ABC' })
     const cut = args.indexOf('ABC')
     const first = args.slice(0, cut + 1), middle = args.slice(cut + 1, cut + 2), tail = args.slice(cut + 2)
-    yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'provider-call', name: 'text.replace', argumentsDelta: first }
+    yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'provider-call', name: 'file.write', argumentsDelta: first }
     if (mode === 'middle-gap') yield { type: 'tool.delta', requestId: request.requestId, sequence: 3, index: 0, argumentsDelta: tail }
     else if (mode === 'tail-restored') yield { type: 'tool.delta', requestId: request.requestId, sequence: 2, index: 0, argumentsDelta: middle }
-    else yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'provider-call', name: 'text.replace', argumentsDelta: first + 'WRONG' }
+    else yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'provider-call', name: 'file.write', argumentsDelta: first + 'WRONG' }
     yield completion(request, args)
     if (mode === 'tail-restored') {
       lateAfterComplete++
@@ -136,9 +136,9 @@ it.each(['middle-gap', 'tail-restored', 'conflicting-replay'] as const)('uses fi
 it('stops before late delta and complete, then a reopened timeline cannot revive the draft or run', async () => {
   const h = await fixture(), release = deferred(), ready = deferred()
   const provider: ModelProvider = { async *stream(request) {
-    const args = JSON.stringify({ target: targetOf(request), content: 'LATE TEXT' })
+    const args = JSON.stringify({ target: targetOf(request), mode: 'replace', content: 'LATE TEXT' })
     const cut = args.indexOf('LATE') + 2
-    yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'provider-call', name: 'text.replace', argumentsDelta: args.slice(0, cut) }
+    yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'provider-call', name: 'file.write', argumentsDelta: args.slice(0, cut) }
     ready.resolve(); await release.promise
     yield { type: 'tool.delta', requestId: request.requestId, sequence: 2, index: 0, argumentsDelta: args.slice(cut) }
     yield completion(request, args)
@@ -157,5 +157,7 @@ it('stops before late delta and complete, then a reopened timeline cannot revive
   const reopened = new ExecutionEventStore({ directory: h.eventsDirectory }), projection = await reopened.snapshot('conversation')
   expect(projection.items.find(item => item.type === 'run.end')?.data.status).toBe('stopped')
   render(<ExecutionTimeline projection={projection} />)
+  const group = screen.getByRole('article', { name: '工具组' }).querySelector('details')!
+  act(() => { group.open = true; fireEvent(group, new Event('toggle')) })
   expect(screen.getByRole('article', { name: '工具执行' })).toHaveTextContent('任务已结束')
 })

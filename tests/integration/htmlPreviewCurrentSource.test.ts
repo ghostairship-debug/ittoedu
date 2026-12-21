@@ -83,7 +83,7 @@ it('refreshes a real multi-file document and exports the same unsaved CSS and if
   expect(await (await get('u03.html')).text()).toContain('data-method="washed"')
   expect((await get('assets/cup.webp')).headers.get('content-type')).toBe('image/webp')
   const current = await capture()
-  const offline = new TextDecoder().decode(await preparePortableHtml(current, host.compilation))
+  const offline = new TextDecoder().decode(await preparePortableHtml(current))
   expect(offline).toContain('color:#2458bc')
   expect(offline).toContain('水洗的新标题')
   for (const [name, text] of [['complete.css', css], ['content.js', js]]) {

@@ -157,8 +157,8 @@ function WorkspaceSearch({ props, layout }: { props: LessonWorkspaceViewProps; l
   </details>
 }
 
-export function WorkspaceChrome({ props, layout, pickPptx }: {
- props: LessonWorkspaceViewProps; layout: WorkbenchLayoutController; pickPptx?(): void
+export function WorkspaceChrome({ props, layout }: {
+ props: LessonWorkspaceViewProps; layout: WorkbenchLayoutController
 }) {
  const { state, actions } = props;
  const surface = useWorkbenchSurface()
@@ -196,7 +196,7 @@ export function WorkspaceChrome({ props, layout, pickPptx }: {
             </button>
           </div>
           {props.tabs && <WorkspaceDocumentTabs props={props} layout={layout} />}
-          <WorkspaceCreateMenu props={props} layout={layout} pickPptx={pickPptx} />
+          <WorkspaceCreateMenu props={props} layout={layout} />
           <div className="lesson-workspace-toolbar-actions">
             {props.toolbarExtras}
             <WorkspaceSearch props={props} layout={layout} />

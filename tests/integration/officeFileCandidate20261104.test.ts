@@ -122,8 +122,11 @@ it('merges a delayed candidate with human work, shares undo/redo and saves throu
   await office.saveWorking(redone.binding)
   const cold = new OfficeFileService(new DocumentHostService(owner)), reopened = await cold.bindWorking(filename, true)
   expect(inspectOfficeContent(await cold.readWorking(reopened), 'docx')).toMatchObject({ paragraphs: [{ text: 'AI candidate' }, { text: 'Human continued' }] })
-  await expect(files.executeOffice({ ...context, runId: 'unobserved' }, 'office.acceptCandidate', input, 'wrong-run', first.bytes)).rejects.toThrow('观察过')
+  await expect(files.executeOffice({ ...context, runId: 'unobserved' }, 'office.acceptCandidate', input, 'wrong-run', first.bytes)).rejects.toThrow('无法确定成果所依据的原稿')
   await expect(files.executeOffice({ ...context, assertActive: () => { throw new Error('stopped') } }, 'office.acceptCandidate', input, 'stopped', first.bytes)).rejects.toThrow('stopped')
+  expect(inspectOfficeContent(await fs.readFile(filename), 'docx')).toMatchObject({ paragraphs: [
+    { text: 'AI candidate' }, { text: 'Human continued' },
+  ] })
 }, 20_000)
 
 it('recalculates candidate Excel inputs before accepting them while retaining the original formula', async () => {

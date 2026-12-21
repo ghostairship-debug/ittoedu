@@ -1,7 +1,6 @@
 import { cloneDocumentResources } from '../../core/drivers/resources'
 import type { DocumentEvent, DocumentHostEvent, DocumentModel, DocumentModelUpdate, DocumentSnapshot } from '../../shared/workbench/document'
 import type { DocumentFileObservation, DocumentHostRequest } from '../../shared/workbench/desktop'
-import type { ExportBuildRequest } from '../../shared/workbench/toolPorts'
 
 function uiDocumentModel(model: DocumentModel): DocumentModel {
   // V8 recovery can return small views into one large journal buffer. Electron's
@@ -22,13 +21,9 @@ export function uiDocumentEvent(event: DocumentEvent): DocumentHostEvent {
       components: Object.fromEntries(Object.entries(event.update.model.resources.components).map(([id, files]) => [id,
         files === null ? null : Object.fromEntries(Object.entries(files).map(([name, value]) => [name, bytes(value)]))])) } }
     return { type: 'updated', head: event.head, baseRevision: event.update.baseRevision, baseSequence: event.update.baseSequence, model,
-      ...(event.operationId ? { operationId: event.operationId } : {}), ...(event.appliedChanges ? { appliedChanges: event.appliedChanges } : {}) }
+      ...(event.operationId ? { operationId: event.operationId } : {}) }
   }
   return event.type === 'changed' ? { ...event, snapshot: uiDocumentSnapshot(event.snapshot) } : event
-}
-
-export function uiExportBuildRequest(request: ExportBuildRequest): ExportBuildRequest {
-  return { ...request, snapshot: uiDocumentSnapshot(request.snapshot) }
 }
 
 /** These are the document API's declared carriers, not an arbitrary JSON walk. */
@@ -37,7 +32,6 @@ export function uiDocumentResult(input: DocumentHostRequest, result: unknown): u
     case 'list':
     case 'recoverable':
       return (result as DocumentSnapshot[]).map(uiDocumentSnapshot)
-    case 'bootstrap-course':
     case 'create':
     case 'open':
     case 'read':

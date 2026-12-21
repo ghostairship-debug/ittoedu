@@ -1,43 +1,130 @@
 // @vitest-environment node
 import { beforeAll, afterAll, expect, it } from 'vitest'
 import { build } from 'esbuild'
-import { chromium, type Browser, type Page } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
+import { type Browser, type Page } from 'playwright'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { locateHtmlSourceTarget } from '../../src/main/workbench/htmlPreview/htmlSourceLocator'
 
 let browser: Browser, agent: string, frameBootstrap: string
-const output = resolve('output/test-runs/html-paint-input-20261025')
+const output = resolve(process.env.AI_SCRATCH || 'output', 'test-runs/html-paint-input-20261025')
 beforeAll(async () => {
   await mkdir(output, { recursive: true })
-  const bundle = await build({ entryPoints: [resolve('src/player/htmlPreview/htmlPreviewAgent.ts')], bundle: true,
+  const bundle = await build({ entryPoints: [resolve('src/shared/html/preview/htmlPreviewAgent.ts')], bundle: true,
     platform: 'browser', format: 'iife', target: 'es2022', write: false })
   agent = bundle.outputFiles[0]!.text
   const frame = await build({ entryPoints: [resolve('src/shared/html/htmlFrameAuthoring.ts')], bundle: true,
     platform: 'browser', format: 'iife', globalName: 'FrameFixture', target: 'es2022', write: false })
   frameBootstrap = new Function(frame.outputFiles[0]!.text + ';return FrameFixture.htmlFrameAuthoringBootstrapSource()')()
-  browser = await chromium.launch({ headless: true })
+  browser = await launchTestChromium()
 })
 afterAll(async () => { await browser?.close() })
 
-async function mount(html: string): Promise<Page> {
-  const page = await browser.newPage({ viewport: { width: 800, height: 650 } })
-  await page.setContent(html)
-  await page.evaluate(() => {
+async function mount(html: string, automatic = true): Promise<Page> {
+  const page = await browser.newPage({ viewport: { width: 800, height: 650 }, offline: true })
+  // Give opaque srcdoc descendants a committed top-level site.
+  const url = 'https://paint.test/'
+  await page.route(url, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: html }))
+  await page.goto(url)
+  await page.evaluate(automatic => {
     const events: any[] = []; (window as any).htmlPaintEvents = events
     window.addEventListener('message', event => {
       const value = event.data
       if (value?.protocol !== 1) return
       events.push(value)
       if (value.event === 'html-preview.hello') window.postMessage({ type: 'html-preview.init', leaseId: 'paint-test', loadId: 'paint-test' }, '*')
+      if (!automatic) return
       if (value.event === 'ready') window.postMessage({ type: 'html-preview.edit-mode', loadId: 'paint-test', requestId: 'edit', enabled: true }, '*')
       if (value.event === 'edit-targets') window.postMessage({ type: 'html-preview.confirm-targets', loadId: 'paint-test',
         scanId: value.scanId, handles: value.targets.map((target: any) => target.handle) }, '*')
     })
-  })
+  }, automatic)
   await page.addScriptTag({ content: agent })
-  await page.waitForFunction(() => (window as any).htmlPaintEvents.some((event: any) => event.event === 'edit-mode-ready' && event.enabled))
+  await page.waitForFunction(automatic => (window as any).htmlPaintEvents.some((event: any) => automatic
+    ? event.event === 'edit-mode-ready' && event.enabled : event.event === 'ready'), automatic)
   return page
 }
+
+async function setEditing(page: Page, enabled: boolean) {
+  await page.evaluate(enabled => window.postMessage({ type: 'html-preview.edit-mode', loadId: 'paint-test',
+    requestId: enabled ? 'on' : 'off', enabled }, '*'), enabled)
+  await page.waitForFunction(enabled => (window as any).htmlPaintEvents.some((event: any) =>
+    event.event === 'edit-mode-ready' && event.enabled === enabled), enabled)
+}
+
+it('keeps author clicks working in preview and intercepts button labels only during editing', async () => {
+  const page = await mount(`<button id="preview">页面动作</button><button id="edit">编辑标题</button><input type="checkbox">
+    <script>
+      window.counts = {preview: 0, edit: 0, delegated: 0}
+      document.getElementById('preview').onclick = () => counts.preview++
+      document.getElementById('edit').onclick = e => { counts.edit++; e.target.textContent = '页面操作已触发' }
+      document.addEventListener('click', () => counts.delegated++, true)
+    </script>`, false)
+  const counts = () => page.evaluate(() => (window as any).counts)
+  try {
+    await page.locator('#preview').click()
+    expect(await counts()).toEqual({ preview: 1, edit: 0, delegated: 1 })
+    await setEditing(page, true)
+    await page.locator('#edit').dblclick()
+    await page.waitForFunction(() => (window as any).htmlPaintEvents.some((value: any) => value.event === 'targets' && value.intent === 'edit'))
+    expect(await counts()).toEqual({ preview: 1, edit: 0, delegated: 1 })
+    expect(await page.locator('#edit').textContent()).toBe('编辑标题')
+    const reports = await page.evaluate(() => (window as any).htmlPaintEvents.filter((value: any) => value.event === 'targets'))
+    expect(reports).toEqual(['select', 'select', 'edit'].map(intent => expect.objectContaining({ intent,
+      targets: [expect.objectContaining({ rawText: '编辑标题', scriptCreated: false })] })))
+    await page.locator('input').click()
+    expect(await page.locator('input').isChecked()).toBe(false)
+    expect(await counts()).toEqual({ preview: 1, edit: 0, delegated: 1 })
+    await setEditing(page, false)
+    await page.locator('input').click()
+    expect(await page.locator('input').isChecked()).toBe(true)
+    await page.locator('#edit').click()
+    expect(await counts()).toEqual({ preview: 1, edit: 1, delegated: 3 })
+    expect(await page.locator('#edit').textContent()).toBe('页面操作已触发')
+  } finally { await page.close() }
+})
+
+it('confirms source ranges before hover, hands selection to the host and clears edit markers on exit', async () => {
+  const source = '<html><head></head><body><button id="label">页面动作</button><p id="dynamic">计数 0</p></body></html>'
+  const page = await mount(source, false)
+  try {
+    await page.evaluate(() => {
+      document.getElementById('label')!.onclick = () => { document.body.dataset.clicked = 'yes' }
+      document.getElementById('dynamic')!.textContent = '计数 1'
+    })
+    await setEditing(page, true)
+    await page.waitForFunction(() => (window as any).htmlPaintEvents.some((value: any) => value.event === 'edit-targets'))
+    const discovery: { scanId: string; targets: Parameters<typeof locateHtmlSourceTarget>[1][] } = await page.evaluate(() =>
+      (window as any).htmlPaintEvents.filter((message: any) => message.event === 'edit-targets').at(-1))
+    const resolved = discovery.targets.map(report => locateHtmlSourceTarget(source, report,
+      { documentId: 'doc', epoch: 'epoch', revision: 1, bindingVersion: 1 }))
+    expect(resolved).toEqual([expect.objectContaining({ status: 'editable' }), expect.objectContaining({ status: 'not-editable', reason: 'script-created' })])
+    const marker = page.locator('[data-html-preview-edit-target]')
+    expect(await marker.count()).toBe(0)
+    const confirm = () => page.evaluate(data => window.postMessage(data, '*'), { type: 'html-preview.confirm-targets',
+      loadId: 'paint-test', scanId: discovery.scanId, handles: resolved.filter(item => item.status === 'editable').map(item => item.handle) })
+    await confirm()
+    await marker.waitFor()
+    expect(await marker.getAttribute('data-editable')).toBe('true')
+    expect(await marker.evaluate(el => getComputedStyle(el).borderStyle)).toBe('dashed')
+    await page.locator('#label').hover()
+    await page.locator('[data-state="hovered"]').waitFor()
+    await page.locator('#label').click()
+    expect(await page.locator('body').getAttribute('data-clicked')).toBeNull()
+    // The host owns the selection overlay. The agent must retire its hover marker.
+    expect(await marker.count()).toBe(0)
+    await page.locator('#dynamic').click({ position: { x: 12, y: 8 } })
+    const targets = () => page.evaluate(() => (window as any).htmlPaintEvents.filter((value: any) => value.event === 'targets')
+      .map((value: any) => value.targets[0]?.rawText))
+    await expect.poll(targets).toEqual(['页面动作', '计数 1'])
+    await setEditing(page, false)
+    await confirm()
+    await page.locator('#label').click()
+    expect(await page.locator('body').getAttribute('data-clicked')).toBe('yes')
+    expect(await page.locator('[data-html-preview-edit-markers]').count()).toBe(0)
+  } finally { await page.close() }
+})
 
 it('draws hints only for exposed content and selects painted decorations and transparent paragraph bodies through the actual agent', async () => {
   const image = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="150" height="50"><rect width="150" height="50" fill="red"/></svg>')

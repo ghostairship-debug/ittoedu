@@ -5,16 +5,14 @@ import os from 'node:os'
 import ExcelJS from 'exceljs'
 import type { BrowserWindow } from 'electron'
 import { expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { planEmbeddedWorkbookEdit, planWorkbookBinding, planWorkbookInsertion, planWorkbookLink } from '../../src/core/course/embeddedWorkbook'
-import { WEB_DEFINITION } from '../../src/components/web/data'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import type { DocumentModel } from '../../src/shared/workbench/document'
-import type { ComponentEdit } from '../../src/shared/contracts/component-platform/operations'
+import { createGlxModel, readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { openGlx } from '../../src/core/glx/container'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { projectEmbeddedWorkbook as run } from '../../src/main/workbench/office/embeddedWorkbookProjection'
+import { importGlxMedia } from '../../src/main/workbench/glx/GlxInsert'
 import { saveIndependentCourseCopy } from '../../src/main/workbench/independentCourseCopy'
+import { editGlxWorkbook } from '../helpers/glxOffice'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 
 const selected = vi.hoisted(() => ({ path: '', profile: '' }))
 vi.mock('electron', () => ({ app: { getPath: () => selected.profile },
@@ -24,57 +22,63 @@ it('saves the current workbook and its interactive program as an independent GLX
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'glx-independent-'))
   selected.profile = path.join(root, 'profile')
   const original = path.join(root, '原件.glx')
+
+  const host = new DocumentHostService(path.join(root, 'journal'))
   try {
     const book = new ExcelJS.Workbook()
     const sheet = book.addWorksheet('实报')
     sheet.addRow([1, 3, { formula: 'A1*B1', result: 3 }])
     sheet.getCell('A1').dataValidation = { type: 'whole', operator: 'between', formulae: [0, 2] }
     const bytes = new Uint8Array(await book.xlsx.writeBuffer())
-    const driver = new CourseV10Driver(), project = createBlankCourseProjectV10()
-    type Course = Extract<DocumentModel, { kind: 'course-v10' }>
-    const page = project.rootIds[0]
-    let model: Course = { kind: 'course-v10', project, resources: { assets: {}, components: {} } }
-    const apply = (edits: ComponentEdit[]) => { model = driver.apply(model, captureComponentOperation(model.project, edits)) as Course }
-    const first = await planWorkbookInsertion(model, page, { bytes, range: 'A1:C1' }, run)
-    apply(first.edits)
-    const id = first.instanceId, source = model.project.instances[id].authoring!.workbook!.assetId
-    apply(await planWorkbookLink(model, id, { action: 'link', mode: 'live', path: '已移走.xlsx', bytes }, run))
-    const second = await planWorkbookInsertion(model, page, { bytes }, run)
-    apply(second.edits)
-    apply(await planWorkbookLink(model, second.instanceId, { action: 'link', mode: 'pinned', path: '归档.xlsx', commit: 'abc', bytes }, run))
-    model.project.instances.web = { id: 'web', definitionId: WEB_DEFINITION.id, data: { html: '<main>本期试算</main>' },
-      authoring: { programLink: { mode: 'live', path: '资料/原件.htm', version: 'one', paths: ['资料/逻辑.js'], adopted: 'one' } } }
-    model.project.instances[page].childIds!.push('web')
-    apply(await planWorkbookBinding(model, id, 'web', { sheet: '实报', input: 'A1', range: 'C1' }, ['B1'], run))
-    await fs.writeFile(original, driver.serialize(model))
-    const host = new DocumentHostService(path.join(root, 'journal'))
-    const { documentId, epoch, revision } = await host.internalAPI.open(original)
-    const { edits } = await planEmbeddedWorkbookEdit(model, id, { format: 'xlsx', edits: [{ sheet: '实报', cell: 'B1', value: 7 }] }, run)
-    const command = captureComponentOperation(model.project, edits)
-    await expect(host.internalAPI.dispatch({ documentId, epoch, operationId: 'change', actor: 'human', baseRevision: revision,
-      mutation: { type: 'command', command } })).resolves.toMatchObject({ status: 'applied' })
-    const copy = () => saveIndependentCourseCopy({} as BrowserWindow, host.internalAPI, documentId, epoch)
+
+    const source = '实报.xlsx'
+    const model = createGlxModel({ title: '课堂', files: {
+      [source]: bytes, '归档.xlsx': bytes,
+      'index.html': Buffer.from('<main>本期试算 <output id="total">3</output></main>'),
+      '.guoling/bindings.json': Buffer.from(JSON.stringify({
+        links: [{ id: 'total', from: { path: source, sheet: '实报', field: 'C1' }, to: { path: 'index.html', field: 'total' } }],
+        trials: [{ id: 'trial', path: source, sheet: '实报', input: 'A1', minimum: 0, maximum: 2, outputs: ['C1'] }],
+      })),
+    } })
+    const { documentId, epoch, revision } = await host.createGlx(model, 'test-password')
+    const mediaPath = path.join(root, '开场.mp4'), mediaBytes = Buffer.alloc(131073, 27)
+    await fs.writeFile(mediaPath, mediaBytes)
+    await importGlxMedia(host.registry.get(documentId), mediaPath, { epoch, baseRevision: revision, pageId: 'start' })
+    await fs.unlink(mediaPath)
+    await host.saveGlx(documentId, original)
+    await editGlxWorkbook(host, documentId, source, [{ sheet: '实报', cell: 'B1', value: 7 }])
+    const before = await host.internalAPI.read(documentId)
+    const copy = () => saveIndependentCourseCopy({} as BrowserWindow, host, documentId, epoch)
+    selected.path = ''
+    await expect(copy()).resolves.toBeNull()
     selected.path = original
     await expect(copy()).rejects.toMatchObject({ code: 'PROJECT_SAVE_TARGET_EXISTS' })
     selected.path = path.join(root, '独立')
     const saved = await copy()
-    expect(saved).toEqual({ path: selected.path + '.glx', detached: 3 })
-    const opened = driver.load(await fs.readFile(saved!.path)) as Course
-    expect(Object.values(opened.project.assets).every(asset => !asset.workspaceLink)).toBe(true)
-    expect(opened.project.instances.web.data).toEqual({ html: '<main>本期试算</main>' })
-    expect(opened.project.instances.web.authoring?.programLink).toBeUndefined()
-    const totals = (m: Course) => JSON.parse(m.project.instances.web.authoring!.workbookProgram!.values).columns.C1
-    expect(totals(opened)).toEqual(['0', '7', '14'])
-    const xlsx = await new ExcelJS.Workbook().xlsx.load(Uint8Array.from(opened.resources.assets[source]).buffer)
-    expect(xlsx.getWorksheet('实报')!.getCell('B1').value).toBe(7)
-    const initial = driver.load(await fs.readFile(original)) as Course
-    expect(totals(initial)).toEqual(['0', '3', '6'])
+    expect(saved).toEqual({ path: selected.path + '.glx', detached: 0 })
+    await expect(readGlxModel(saved!.path)).rejects.toThrow()
+    const container = await openGlx(saved!.path, 'test-password')
+    try {
+      expect(container.meta?.revision).toBe(0)
+      expect(container.key.header.fileId).not.toBe(host.glx(documentId).key.header.fileId)
+      expect(container.key.dek.equals(host.glx(documentId).key.dek)).toBe(false)
+      const opened = await readGlxModel(saved!.path, container.key)
+      const project = modelToProjectData(opened)
+      expect(project.manifest.projectId).not.toBe(modelToProjectData(model).manifest.projectId)
+      expect(project.files['index.html']).toContain('本期试算 <output id="total">7</output>')
+      expect(project.bindings).toEqual(modelToProjectData(model).bindings)
+      const ref = Object.values(opened.resources.glx!.media)[0]
+      expect(Buffer.from(await container.readEntry(ref.storageRef))).toEqual(mediaBytes)
+      const xlsx = await new ExcelJS.Workbook().xlsx.load(Uint8Array.from(opened.resources.assets[source]).buffer)
+      expect(xlsx.getWorksheet('实报')!.getCell('B1').value).toBe(7)
+    } finally { await container.close() }
+    const initial = await readGlxModel(original, host.glx(documentId).key)
+    expect(modelToProjectData(initial).files['index.html']).toContain('id="total">3</output>')
     const live = await host.internalAPI.read(documentId)
-    expect(live).toMatchObject({ epoch, dirty: true, undoDepth: 1, binding: { path: original } })
-    expect((live.model as Course).project.assets[source].workspaceLink?.path).toBe('已移走.xlsx')
-    expect((live.model as Course).project.instances.web.authoring?.programLink?.paths).toEqual(['资料/逻辑.js'])
+    expect(live).toMatchObject({ epoch, dirty: true, undoDepth: before.undoDepth, revision: before.revision, binding: { path: original } })
+    expect(live.model).toEqual(before.model)
   } finally {
-    if (path.dirname(path.resolve(root)) !== path.resolve(os.tmpdir())) throw new Error('测试副本超出临时目录')
-    await fs.rm(root, { recursive: true, force: true })
+    await closeTestDocuments(host)
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 5 })
   }
 }, 30000)

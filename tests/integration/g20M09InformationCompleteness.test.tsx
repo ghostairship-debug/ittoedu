@@ -52,8 +52,8 @@ it('M09-T01 preserves actual built-in reasoning, tool input/output and document 
     requests++
     if (requests === 1) {
       const references = JSON.parse(String(request.messages[1].content).split('：')[1]) as { writable: { target: string }[] }[]
-      const call = { id: 'provider-call', name: 'text.replace',
-        argumentsText: JSON.stringify({ target: references[0]!.writable[0]!.target, content: replacement }) }
+      const call = { id: 'provider-call', name: 'file.write',
+        argumentsText: JSON.stringify({ target: references[0]!.writable[0]!.target, mode: 'replace', content: replacement }) }
       sentArguments = call.argumentsText
       yield { requestId: request.requestId, sequence: 1, type: 'response.started', responseId: 'first', actualModel: 'fixture-model' }
       yield { requestId: request.requestId, sequence: 2, type: 'reasoning.delta', text: '公开思考摘要' }
@@ -81,13 +81,18 @@ it('M09-T01 preserves actual built-in reasoning, tool input/output and document 
   expect(reasoning?.content).toEqual([{ kind: 'text', text: '公开思考摘要' }])
   expect(projection.items.filter(item => item.type === 'text').flatMap(item => item.content)
     .some(part => part.kind === 'text' && part.text.includes('公开思考摘要'))).toBe(false)
-  expect(tool?.data).toMatchObject({ toolName: 'text.replace', status: 'returned', applicationStatus: 'applied' })
+  expect(tool?.data).toMatchObject({ toolName: 'file.write', status: 'returned', applicationStatus: 'applied' })
   expect(tool?.data.output).toContain('applied')
   expect(persistedTool?.data.output).toContain('applied')
 
   render(<ExecutionTimeline projection={projection} />)
+  for (const group of screen.getAllByRole('article', { name: '工具组' })) {
+    const details = group.querySelector('details')!
+    act(() => { details.open = true; fireEvent(details, new Event('toggle')) })
+  }
   const reasoningCard = screen.getByRole('article', { name: '模型提供的思考' })
-  const toolCard = screen.getByRole('article', { name: '工具执行' })
+  const toolCard = screen.getAllByRole('article', { name: '工具执行' })
+    .find(card => card.getAttribute('data-execution-item') === `${run.runId}:${tool!.itemId}`)!
   for (const card of [reasoningCard, toolCard]) {
     const details = card.querySelector('details')!
     act(() => { details.open = true; fireEvent(details, new Event('toggle')) })

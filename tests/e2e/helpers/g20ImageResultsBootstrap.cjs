@@ -2,7 +2,7 @@
 // Fake, isolated OAuth credentials exercise secure-store resolution. This is NOT a login/model test.
 const path = require('node:path')
 const { app } = require('electron')
-const root = path.resolve(__dirname, '../../..')
+const root = path.resolve(process.env.GLX_TEST_APP || process.env.GUOLING_E2E_RUNTIME_ROOT || path.resolve(__dirname, '../../..'))
 const endpoint = new URL(process.env.G20_IMAGE_HTTP_FIXTURE || '')
 if (endpoint.protocol !== 'http:' || endpoint.hostname !== '127.0.0.1') throw new Error('Image fixture must be loopback HTTP')
 // Electron started this helper rather than package.json; keep the actual built app resource root.

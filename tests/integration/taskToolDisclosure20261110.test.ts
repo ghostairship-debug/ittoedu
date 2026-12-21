@@ -9,31 +9,35 @@ import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionR
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { executionContextToolProfile } from '../../src/main/workbench/execution/ExecutionContextProjection'
 import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
-import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { serializeChatGPTResponsesRequest } from '../../src/main/workbench/providers/ChatGPTResponsesProvider'
 import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import { providerSessionAffinityHeaders } from '../../src/main/workbench/providers/providerSessionAffinity'
 import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { setRootContainers } from '../helpers/glxWorkFixture'
+import { describeTools } from '../../src/core/tools/ToolCatalog'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { ModelToolCall } from '../../src/shared/workbench/tools'
 
-const directories: string[] = []
+const fixtures: Array<{ directory: string; host: DocumentHostService }> = []
 afterEach(async () => {
   vi.restoreAllMocks()
-  for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  for (const { host, directory } of fixtures.splice(0)) {
+    await closeTestDocuments(host)
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
 })
 
 async function fixture() {
-  const directory = await mkdtemp(path.join(tmpdir(), 'task-disclosure-')); directories.push(directory)
+  const directory = await mkdtemp(path.join(tmpdir(), 'task-disclosure-'))
   const host = new DocumentHostService(path.join(directory, 'documents'))
-  const project = createBlankCourseProjectV10('按需目录')
-  setRootContainers(project, [
-    { id: 'page-a', kind: 'slide', title: '独立页面', designSize: { width: 1280, height: 720 }, childIds: [] },
-    { id: 'page-b', kind: 'slide', title: '范围外页面', designSize: { width: 1280, height: 720 }, childIds: [] },
-  ])
-  const session = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'fixture.glx')
+  fixtures.push({ directory, host })
+  const pages = ['page-a', 'page-b'].map(id => ({ id, title: id, width: 1280, height: 720, path: id + '.html' }))
+  const session = await host.createGlx(createGlxModel({ title: '按需目录', entry: 'page-a.html', files: {
+    'page-a.html': Buffer.from('<main>独立页面</main>'), 'page-b.html': Buffer.from('<main>范围外页面</main>'),
+    '.guoling/deck.json': Buffer.from(JSON.stringify({ pages, toc: [{ pageIds: pages.map(page => page.id) }] })),
+  } }))
   const grant = { documentId: session.documentId, writable: [{ kind: 'course-surface' as const, surfaceId: 'page-a' }],
     selection: [{ kind: 'course-surface' as const, surfaceId: 'page-a' }] }
   return { directory, host, session, grant }
@@ -55,17 +59,19 @@ it('derives the page catalog from explicit page grants and preserves focused, ge
   expect(executionContextToolProfile({ documents: [{ documentId: 'bound', writable: pages, selection: pages }] })).toBe('glx-page')
   expect(executionContextToolProfile({ documents: [{ ...documents[0], writable: pages }] })).toBe('glx-page')
   expect(executionContextToolProfile({ documents: [documents[0], { documentId: 'second', writable: [page] }] })).toBe('glx')
-  expect(executionContextToolProfile({ documents: [{ ...documents[0], selection: [{ kind: 'course-instance', surfaceId: 'a', instanceId: 'text' }] }] })).toBe('content-edit')
+  expect(executionContextToolProfile({ documents: [{ ...documents[0], selection: [{ kind: 'html-author-field', authorKey: 'image', field: 'src',
+    record: { kind: 'image', binding: { kind: 'dom', path: [{ tag: 'img', index: 0 }], baseline: 'image.png' }, overrides: {} } }] }] })).toBe('content-edit')
 })
 
-it('distinguishes the companion page of a selected instance from an explicit second state', () => {
+it('distinguishes a selected GLX block from an explicit second page or state without expanding the grant', () => {
   const page = { kind: 'course-surface' as const, surfaceId: 'a' }
-  const instance = { kind: 'course-instance' as const, surfaceId: 'a', instanceId: 'item', stateId: 'detail' }
+  const glxSelection = { pageId: 'a', blockIds: ['item'] }
   const profile = (parent: typeof page & { stateId?: string | null }) => executionContextToolProfile({
-    documents: [{ documentId: 'bound', writable: [{ kind: 'document' }, parent, instance], selection: [parent, instance] }],
+    documents: [{ documentId: 'bound', writable: [{ ...page, stateId: 'detail' }], selection: [parent], glxSelection }],
   })
-  expect(profile(page)).toBe('content-edit')
-  expect(profile({ ...page, stateId: 'detail' })).toBe('content-edit')
+  expect(executionContextToolProfile({ documents: [{ documentId: 'bound', writable: [{ kind: 'document' }], glxSelection }] })).toBe('glx')
+  expect(profile(page)).toBe('glx')
+  expect(profile({ ...page, stateId: 'detail' })).toBe('glx-page')
   expect(profile({ ...page, stateId: null })).toBe('glx')
   expect(profile({ ...page, stateId: 'question' })).toBe('glx')
   expect(profile({ ...page, surfaceId: 'b' })).toBe('glx')
@@ -94,7 +100,7 @@ it.each(['fixture', 'gpt-6.3-astra'])('keeps the connected ordinary definitions 
   const { directory, host, grant, session } = await fixture(), requests: ModelRequest[] = []
   const provider: ModelProvider = { async *stream(request) {
     requests.push(structuredClone(request))
-    yield completed(request, requests.length === 1 ? { name: 'file.read', input: { target: pageTarget(request) } } : '已读取所选页面。')
+    yield completed(request, requests.length === 1 ? { name: 'file.read', input: { source: 'project', path: 'page-a.html' } } : '已读取所选页面。')
   } }
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
     runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
@@ -103,7 +109,7 @@ it.each(['fixture', 'gpt-6.3-astra'])('keeps the connected ordinary definitions 
   const run = await engine.wait(started.runId)
   await engine.shutdown()
   expect(run.status, JSON.stringify(run.failure)).toBe('completed')
-  expect(run.tools).toMatchObject([{ call: { name: 'file.read' }, result: { kind: 'read' } }])
+  expect(run.tools).toMatchObject([{ call: { name: 'file.read' }, result: { kind: 'read', data: { content: '<main>独立页面</main>' } } }])
   expect(requests).toHaveLength(2)
   const definitions = [...host.tools.ordinaryTools(), ordinaryTools.find(tool => tool.name === 'ask_user')!]
   expect(definitions.length).toBeLessThanOrEqual(12)
@@ -128,9 +134,9 @@ it('starts sibling professional workers with independent grants and inserts only
   const provider: ModelProvider = { async *stream(request) {
     const index = requests.length; requests.push(structuredClone(request))
     if (index === 0) { entered(); await gate }
-    if (index === 2) yield completed(request, { name: 'tools.load', input: { names: ['object.insert'] } })
-    else if (index === 3) yield completed(request, { name: 'object.insert',
-      input: { target: pageTarget(request), kind: 'text', text: '真正进入正式草稿的标题' } })
+    if (index === 2) yield completed(request, { name: 'tools.load', input: { names: ['office.inspect'] } })
+    else if (index === 3) yield completed(request, { name: 'file.patch',
+      input: { source: 'project', path: 'page-b.html', oldText: '范围外页面', newText: '<h1>真正进入正式草稿的标题</h1>' } })
     else yield completed(request, index === 4 ? '页面标题已提交。' : '本次范围已说明。')
   } }
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
@@ -142,11 +148,7 @@ it('starts sibling professional workers with independent grants and inserts only
   await sending
   try {
     const snapshot = await host.internalAPI.read(session.documentId)
-    if (snapshot.model.kind !== 'course-v10') throw new Error('Missing formal project')
-    const files = componentProjectFiles(snapshot.model.project, snapshot.model.resources)
-    for (const surfaceId of ['page-a', 'page-b']) {
-      const page = files.find(file => file.kind === 'structure' && file.target?.kind === 'container'
-        && file.target.container.kind === 'surface' && file.target.container.surfaceId === surfaceId)!.path
+    for (const { id: surfaceId, path: page } of modelToProjectData(snapshot.model).deck.pages) {
       expect(await host.tools.executeOrdinary(parent.runId, `read-${surfaceId}`,
         { name: 'file.read', input: { source: 'project', path: page } })).toMatchObject({ kind: 'read' })
       const documentGrant = await host.tools.prepareNativeDocument(parent.runId, { path: page })
@@ -154,19 +156,22 @@ it('starts sibling professional workers with independent grants and inserts only
       const result = await runner.run({ runId: parent.runId, jobId: surfaceId, taskId: surfaceId, permission: 'workspace', copyRoot,
         sources: [], documentGrant, intent: { goal: surfaceId === 'page-a' ? '只判断本页 page-a' : '仅在 page-b 加入标题',
           delivery: 'document', target: { path: page }, capabilityProfile: 'glx' } })
-      expect(result).toMatchObject({ status: 'verified', documentDelivery: { status: surfaceId === 'page-a' ? 'no-change' : 'committed' } })
-      expect((await engine.read(result.childRunId!))!.input.documents).toEqual([{ documentId: session.documentId,
+      const child = (await engine.read(result.childRunId!))!
+      expect(result, JSON.stringify(child.tools.map(tool => [tool.call.name, tool.result]))).toMatchObject({
+        status: 'verified', documentDelivery: { status: surfaceId === 'page-a' ? 'no-change' : 'committed' } })
+      expect(child.input.documents).toEqual([{ documentId: session.documentId,
         epoch: documentGrant.epoch, revision: documentGrant.revision,
         writable: [{ kind: 'course-surface', surfaceId }], selection: [{ kind: 'course-surface', surfaceId }] }])
     }
   } finally { release(); await engine.wait(parent.runId); await engine.shutdown() }
   const after = await host.internalAPI.read(session.documentId)
   expect(after).toMatchObject({ revision: 1, undoDepth: 1 })
-  if (after.model.kind !== 'course-v10') throw new Error('Missing course')
-  expect(after.model.project.instances['page-a'].childIds).toEqual([])
-  expect(after.model.project.instances['page-b'].childIds).toHaveLength(1)
+  expect(modelToProjectData(after.model).files).toEqual({
+    'page-a.html': '<main>独立页面</main>', 'page-b.html': '<main><h1>真正进入正式草稿的标题</h1></main>',
+  })
   expect(requests).toHaveLength(5)
-  expect(requests[3].tools?.find(tool => tool.name === 'object.insert')?.inputSchema).toEqual((await host.tools.describe(['object.insert']))[0].schema)
+  expect(requests[2].tools?.find(tool => tool.name === 'office.inspect')).toBeUndefined()
+  expect(requests[3].tools?.find(tool => tool.name === 'office.inspect')?.inputSchema).toEqual(describeTools(['office.inspect'])[0].schema)
   const children = requests.slice(1, 3), wires = children.map(request => JSON.parse(serializeChatGPTResponsesRequest(request)))
   expect(wires[0].tools).toEqual(wires[1].tools)
   const targets = children.map(pageTarget)
@@ -185,37 +190,49 @@ it('starts sibling professional workers with independent grants and inserts only
   for (const [index, text] of instructions.entries()) {
     expect(text.startsWith(shared)).toBe(true)
     expect(text.indexOf('本次固定文档与权限')).toBeGreaterThanOrEqual(shared.length)
+    const selection = text.split('\n').filter(line => line.startsWith('{') && line.includes('"pageId"'))
+      .map(line => JSON.parse(line)).filter(data => data.documentId === session.documentId)
+    expect(selection).toMatchObject([{ pageId: index === 0 ? 'page-a' : 'page-b', revision: 0 }])
     expect(text).toContain(targets[index])
     expect(text).not.toContain(targets[1 - index])
   }
   expect(commonPrefixBytes).toBeGreaterThan(Buffer.byteLength(shared))
 }, 30_000)
 
-it('keeps a hidden canonical call usable under the same page grant and rejects an outside-page mutation', async () => {
+it('keeps a hidden canonical call usable under its grant and rejects an outside-page mutation by a delegated worker', async () => {
   const { directory, host, grant, session } = await fixture()
-  await host.tools.beginRun({ runId: 'hidden', actor: 'agent', documents: [grant], fileAccess: { permission: 'workspace', workspaceRoot: directory } })
-  host.tools.setInitialToolProfile('hidden', 'glx-page', { capabilityProfile: 'glx' })
-  expect((await host.tools.describeRun('hidden')).map(tool => tool.name)).not.toContain('object.insert')
-  const target = await host.tools.issueTarget('hidden', session.documentId, grant.writable[0])
-  const outside = await host.tools.issueTarget('hidden', session.documentId, { kind: 'course-surface', surfaceId: 'page-b' })
-  expect(await host.tools.execute('hidden', 'inside', { name: 'object.insert', input: { target, kind: 'text', text: '合法直接调用' } }))
-    .not.toMatchObject({ kind: 'error' })
-  expect((await host.tools.describeRun('hidden')).map(tool => tool.name)).toContain('object.insert')
-  expect(await host.tools.execute('hidden', 'outside', { name: 'object.insert', input: { target: outside, kind: 'text', text: '禁止写入' } }))
-    .toMatchObject({ kind: 'error' })
+  const fileAccess = { permission: 'workspace' as const, workspaceRoot: directory }
+  await host.tools.beginRun({ runId: 'hidden', actor: 'agent',
+    documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }], fileAccess })
+  host.tools.setInitialToolProfile('hidden', 'general', { capabilityProfile: 'general' })
+  expect((await host.tools.describeRun('hidden')).map(tool => tool.name)).not.toContain('project.edit')
+  expect(await host.tools.execute('hidden', 'inside', { name: 'project.edit', input: { operationId: 'rename', expectedRevision: 0,
+    operations: [{ op: 'page.update', pageId: 'page-a', patch: { title: '合法直接调用' } }] } }))
+    .toMatchObject({ kind: 'read', data: { beforeRevision: 0, revision: 1, operationId: 'rename' } })
+  expect((await host.tools.describeRun('hidden')).map(tool => tool.name)).toContain('project.edit')
+  const delegatedDocument = await host.tools.prepareNativeDocument('hidden', { path: 'page-a.html' })
+  await host.tools.beginRun({ runId: 'worker', actor: 'agent', documents: [grant], fileAccess, delegatedDocument,
+    delegatedBy: { runId: 'hidden', jobId: 'worker' } })
+  expect((await host.tools.describeRun('worker')).map(tool => tool.name)).not.toContain('project.edit')
+  expect(await host.tools.executeOrdinary('worker', 'outside', { name: 'file.patch', input: {
+    source: 'project', path: 'page-b.html', oldText: '范围外页面', newText: '禁止写入' } })).toMatchObject({ kind: 'error', code: 'not-authorized' })
+  expect(await host.tools.executeOrdinary('worker', 'permitted', { name: 'file.patch', input: {
+    source: 'project', path: 'page-a.html', oldText: '独立页面', newText: '合法写入' } })).toMatchObject({ kind: 'read', data: { status: 'applied' } })
   const after = await host.internalAPI.read(session.documentId)
-  expect(after).toMatchObject({ revision: 1, undoDepth: 1 })
-  if (after.model.kind !== 'course-v10') throw new Error('Missing course')
-  expect(after.model.project.instances['page-b'].childIds).toEqual([])
+  expect(after).toMatchObject({ revision: 2, undoDepth: 2 })
+  const project = modelToProjectData(after.model)
+  expect(project.deck.pages[0].title).toBe('合法直接调用')
+  expect(project.files).toEqual({ 'page-a.html': '<main>合法写入</main>', 'page-b.html': '<main>范围外页面</main>' })
 })
 
 async function pendingPageDisclosure(runId: string) {
-  const { directory, host, session, grant } = await fixture()
-  await host.tools.beginRun({ runId, actor: 'agent', documents: [grant], fileAccess: { permission: 'workspace', workspaceRoot: directory } })
-  host.tools.setInitialToolProfile(runId, 'glx-page', { capabilityProfile: 'glx' })
+  const { directory, host, session } = await fixture()
+  await host.tools.beginRun({ runId, actor: 'agent', documents: [{ documentId: session.documentId,
+    writable: [{ kind: 'document' }] }], fileAccess: { permission: 'workspace', workspaceRoot: directory } })
+  host.tools.setInitialToolProfile(runId, 'general', { capabilityProfile: 'general' })
   const describe = () => host.tools.describeRun(runId)
   const before = await describe()
-  expect(before.map(tool => tool.name)).not.toContain('object.insert')
+  expect(before.map(tool => tool.name)).not.toContain('project.edit')
   const doc = host.registry.get(session.documentId)
   const drain = doc.drain.bind(doc)
   let enter!: () => void, release!: () => void
@@ -223,7 +240,7 @@ async function pendingPageDisclosure(runId: string) {
   // The candidate reads the live grant's document before publishing its new definitions.
   vi.spyOn(doc, 'drain').mockImplementationOnce(async () => { enter(); await gate; return drain() })
   const controller = new AbortController()
-  const first = host.tools.loadToolFamilies(runId, [], ['object.insert'], controller.signal)
+  const first = host.tools.loadToolFamilies(runId, [], ['project.edit'], controller.signal)
   await Promise.race([entered, first.then(() => { throw new Error('专业能力未核对授权文档') })])
   return { host, describe, before, controller, first, release }
 }
@@ -240,11 +257,11 @@ it('does not publish a professional disclosure cancelled while reading its docum
 it('merges concurrent professional disclosures without losing the first committed name', async () => {
   const { host, describe, first, release } = await pendingPageDisclosure('concurrent')
   try {
-    await host.tools.loadToolFamilies('concurrent', [], ['object.update'])
+    await host.tools.loadToolFamilies('concurrent', [], ['office.inspect'])
     const interim = (await describe()).map(tool => tool.name)
-    expect(interim).toContain('object.update')
-    expect(interim).not.toContain('object.insert')
+    expect(interim).toContain('office.inspect')
+    expect(interim).not.toContain('project.edit')
   } finally { release() }
   await first
-  expect((await describe()).map(tool => tool.name)).toEqual(expect.arrayContaining(['object.insert', 'object.update']))
+  expect((await describe()).map(tool => tool.name)).toEqual(expect.arrayContaining(['project.edit', 'office.inspect']))
 })

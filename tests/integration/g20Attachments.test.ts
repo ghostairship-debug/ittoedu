@@ -57,10 +57,13 @@ describe('managed attachment snapshots and actual provider payload', () => {
     const compiler = new PayloadCompiler({ attachments: service, serializePayload: serializeModelRequest })
     const compiled = await compiler.compile({ input: context, selection, tools: [] })
     const body = JSON.parse(compiled.serialized)
-    expect(body.messages).toEqual([{ role: 'user', content: [{ type: 'image_url', image_url: { url: `data:image/png;base64,${bytes.toString('base64')}` } }] }])
+    expect(body.messages).toEqual([{ role: 'user', content: [
+      { type: 'text', text: `附件名称："图片.png"\n附件用途：参考资料\n原图 image/png，2×3 px，${bytes.length} 字节，不透明` },
+      { type: 'image_url', image_url: { url: `data:image/png;base64,${bytes.toString('base64')}` } },
+    ] }])
     expect(compiled.serialized).toBe(serializeModelRequest({ selection, messages: compiled.messages, tools: compiled.tools }))
     expect(compiled.manifest).toMatchObject({ scope: 'initial-payload', laterDynamicReads: 'separately-recorded', userText: null, automaticContext: [], delivery: { status: 'prepared' }, readStatus: 'unknown', totals: { serializedBytes: Buffer.byteLength(compiled.serialized), imageBytes: bytes.length, base64Characters: bytes.toString('base64').length } })
-    expect(compiled.manifest.explicitAttachments[0]).toMatchObject({ attachmentId: snapshot.id, originalDigest: snapshot.digest, representationDigest: snapshot.digest, messageIndex: 0, contentIndex: 0, role: 'reference' })
+    expect(compiled.manifest.explicitAttachments[0]).toMatchObject({ attachmentId: snapshot.id, originalDigest: snapshot.digest, representationDigest: snapshot.digest, messageIndex: 0, contentIndex: 1, role: 'reference' })
     expect(JSON.stringify(compiled.manifest)).not.toContain('secret-not-a-payload-field')
     const sent = markPayloadSent(compiled.manifest, { kind: 'backend-accepted', requestId: 'request', payloadDigest: compiled.manifest.payloadDigest, acceptedAt: 123 })
     expect(sent.delivery.status).toBe('sent'); expect(sent.readStatus).toBe('unknown'); expect(compiled.manifest.delivery.status).toBe('prepared')
@@ -86,7 +89,7 @@ describe('managed attachment snapshots and actual provider payload', () => {
     const compiled = await compiler.compile(request), actual = Buffer.byteLength(compiled.serialized)
     expect(compiled.manifest.totals.serializedBytes).toBe(actual)
     expect(actual).toBeGreaterThan(Buffer.byteLength(JSON.stringify(compiled.messages)))
-    expect(JSON.parse(compiled.serialized).messages[2].content[1].text).toBe(`附件名称："notes.md"\n附件正文开始\n${bytes.toString('utf8')}\n附件正文结束`)
+    expect(JSON.parse(compiled.serialized).messages[2].content[1].text).toBe(`附件名称："notes.md"\n附件用途：参考资料\n附件正文开始\n${bytes.toString('utf8')}\n附件正文结束`)
     expect(compiled.manifest.automaticContext[1]).toMatchObject({ messageIndex: 1, provenance: context.context[1].provenance })
     expect(compiled.manifest.explicitAttachments[0].provenance.range).toEqual({ unit: 'characters', from: 0, to: bytes.toString('utf8').length, total: bytes.toString('utf8').length })
     const corrupt = new PayloadCompiler({ serializePayload: serializeModelRequest, attachments: { readRepresentation: async (id, rep) => ({ ...await service.readRepresentation(id, rep), bytes: Buffer.from('changed') }) } })
@@ -128,7 +131,7 @@ describe('managed attachment snapshots and actual provider payload', () => {
       const user = selected.connection.protocol === 'chatgpt-responses' ? body.input[0] : body.messages[0]
       const part = user.content[1]
       expect(part.type).toBe(selected.connection.protocol === 'chatgpt-responses' ? 'input_text' : 'text')
-      expect(part.text).toBe(`附件名称：${JSON.stringify(name)}\n附件正文开始\n${source}\n附件正文结束`)
+      expect(part.text).toBe(`附件名称：${JSON.stringify(name)}\n附件用途：参考资料\n附件正文开始\n${source}\n附件正文结束`)
       expect(part.text).not.toContain('附件名称："参考"材料')
       expect(compiled.manifest.explicitAttachments).toMatchObject([{ messageIndex: 0, contentIndex: 1,
         name, originalDigest: snapshot.digest, representationDigest: snapshot.digest }])

@@ -33,10 +33,19 @@ it('CA-163 serializes actual tool planning through commit within an MCP session 
   const session = { sessionId: 's', runId: 'r', authority: Promise.resolve(), pending: 0, stopped: false }
   h.sessions.set('s', session)
   const calls: string[] = []; let revision = 0
-  h.callTool = async (_session: any, call: any) => { const observed = revision; calls.push(call.params.name); if (calls.length === 1) await gate.promise; expect(observed).toBe(revision); revision++; return {} }
+  h.callTool = async (_session: any, call: any) => {
+    const observed = revision
+    calls.push(call.params.name)
+    if (calls.length === 1) await gate.promise
+    expect(observed).toBe(revision)
+    return { isError: false, content: [], structuredContent: { result: { revision: ++revision } } }
+  }
   const call = (name: string) => h.request('s', { method: 'tools/call', params: { name }, notify: vi.fn() })
   const a = call('A'), b = call('B'); await Promise.resolve(); await Promise.resolve()
-  expect(calls).toEqual(['A']); gate.resolve(); await Promise.all([a, b]); expect(calls).toEqual(['A', 'B']); expect(revision).toBe(2)
+  expect(calls).toEqual(['A']); gate.resolve()
+  const results = await Promise.all([a, b])
+  expect(results.map(item => JSON.parse(item.content[0].text).result.revision)).toEqual([1, 2])
+  expect(calls).toEqual(['A', 'B']); expect(revision).toBe(2)
 })
 it('CA-135 detaches a closed read-only document grant while keeping the external session available', async () => {
   const stopRunDocument = vi.fn(async () => {}), h = new ExternalMcpService({ gateway: { runIdsForDocument: () => ['read-run'], stopRunDocument } } as any) as any

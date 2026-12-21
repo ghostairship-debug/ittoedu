@@ -226,6 +226,7 @@ interface LocalChange {
   edit: HumanEdit
   raw: string
   baseRaw?: string
+  styleInsertion?: { offset: number; tagWithoutStyle: string }
 }
 
 /** Only the local edit stream has a known source coordinate system. Account for
@@ -245,8 +246,12 @@ function readLocal(input: CoeditInput, before: Html.Element[], changes: SourceEd
     if (!next || next.tagName !== node.tagName) continue
     const a = styleRange(base, node), b = styleRange(human, next)
     if (a.raw !== b.raw && a.rest === b.rest) {
-      proof.push({ from: a.from, to: a.to, text: b.raw })
-      fields.push({ node, raw: b.raw, edit: { from, field: 'style', base: attr(node, 'style') ?? null, local: attr(next, 'style') ?? null } })
+      // When the original tag has no style, the human's actual insertion can
+      // precede any attribute. Both tags are identical after stripping it.
+      const styleInsertion = !a.raw ? { offset: b.from - start(next).startOffset, tagWithoutStyle: a.rest } : undefined
+      const at = styleInsertion ? from + styleInsertion.offset : a.from
+      proof.push({ from: at, to: styleInsertion ? at : a.to, text: b.raw })
+      fields.push({ node, raw: b.raw, styleInsertion, edit: { from, field: 'style', base: attr(node, 'style') ?? null, local: attr(next, 'style') ?? null } })
     }
     const oldText = directText(node), newText = directText(next)
     if (!oldText || !newText) continue
@@ -355,7 +360,13 @@ function mergeStyle(change: LocalChange, target: Html.Element, ai: string, repor
       }
     }
     const replaceStyle = (text: string): SourceEdit => ({ from: range.from, to: range.to, text })
-    if (remote === edit.base) return { patch: replaceStyle(raw), independent: range.raw !== raw }
+    if (remote === edit.base) {
+      if (change.styleInsertion?.tagWithoutStyle === range.rest) {
+        const at = start(target).startOffset + change.styleInsertion.offset
+        return { patch: { from: at, to: at, text: raw }, independent: true }
+      }
+      return { patch: replaceStyle(raw), independent: range.raw !== raw }
+    }
     if (!touched.size || report.conflicts.length) return
     const edited = (name: string) => touched.has(cssFamily(name)) || (touched.has('all') && !isCustom(name))
     const kept = [...other].filter(([name]) => !edited(name))

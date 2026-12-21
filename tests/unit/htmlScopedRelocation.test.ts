@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
-import { lessonButtons } from '../../src/core/course/lessonButtons'
-import type { ComponentAuthorRecord } from '../../src/shared/contracts/component-platform/runtime'
+import { applyHtmlSourceEdit } from '../../src/shared/html/htmlSourceEdits'
+import type { ComponentAuthorRecord } from '../../src/shared/html/preview/contracts'
 import { locateHtmlAuthorRecordSource } from '../../src/shared/html/htmlSourceLocator'
 
 const invite: ComponentAuthorRecord = {
@@ -14,15 +14,15 @@ const invite: ComponentAuthorRecord = {
 const button = (name = 'invite') => `<button class="${name}" data-guoling-nav="step.next"><span>预约</span></button>`
 const card = (key: string, buttons = button()) => `<article data-key="${key}">${buttons}</article>`
 const group = (cards: string, id = 'library') => `<section data-id="${id}">${cards}</section>`
-const selected = (source: string) => lessonButtons(source, null,
-  { ...invite, initialValue: '预约', authorKey: 'invitation', bindingStatus: 'bound' }).map(item => item.selected)
 
 it('keeps the chosen action inside its own nested item after a reorder and an extra layout wrapper', () => {
   const source = group(card('late'), 'museum') + group(card('early') +
     card('late', button('details') + '<div class="is-selected">' + button('invite current') + '</div>'))
-  expect(selected(source)).toEqual([false, false, false, true])
   const match = locateHtmlAuthorRecordSource(source, invite, 'invitation')
-  expect(match?.valueSpan?.start).toBe(source.lastIndexOf('预约'))
+  const span = match!.valueSpan!
+  expect(span.start).toBe(source.lastIndexOf('预约'))
+  const changed = applyHtmlSourceEdit(source, { type: 'text', target: { kind: 'text', from: span.start, to: span.end }, text: '带信赴约' })
+  expect(changed.ok && changed.source).toBe(source.replace(button('invite current'), button('invite current').replace('预约', '带信赴约')))
   expect(match?.scope).toEqual({ 'dom:3:data-key': 'late', 'dom:4:data-id': 'library' })
   expect(match?.path.at(-2)?.attributes).toEqual({ class: 'invite' })
 })
@@ -42,7 +42,7 @@ it.each([
   ['replaced action', group(card('late', button('details')))],
   ['reused parent', group(card('late'), 'museum')],
 ])('does not borrow a matching label from the old position after %s', (_, html) => {
-  expect(selected(html).some(Boolean)).toBe(false)
+  expect(locateHtmlAuthorRecordSource(html, invite, 'invitation')).toBeNull()
   expect(locateHtmlAuthorRecordSource(html, invite, 'invitation', true)).toBeNull()
 })
 

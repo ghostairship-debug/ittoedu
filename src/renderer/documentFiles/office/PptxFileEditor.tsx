@@ -32,10 +32,27 @@ import { PptxPageLabel } from './PptxPageLabel'
 import { FitRow } from '../../ui/FitRow'
 import { centerPptxViewport, fitPptxViewport, usePptxPan } from './pptxViewport'
 
+type ShapeKind = 'shape' | 'table'
+type CanvasSelection = ReturnType<typeof pptxFocus> & { shapeKind?: ShapeKind }
+type PropertyTarget = { part: string; shapeId: string; shapeKind?: ShapeKind }
+type InspectedSlide = NonNullable<PptxPreviewSnapshot['inspection']>['slides'][number]
+
+function shapeKind(kind?: string): ShapeKind | undefined {
+  return kind === 'shape' || kind === 'table' ? kind : undefined
+}
+
+function inspectedObject(slide: InspectedSlide | undefined, id: string, kind?: ShapeKind) {
+  const matches = slide?.shapes.filter(shape => shape.shapeId === id) ?? []
+  if (matches.length < 2) return matches[0]
+  const typed = matches.filter(shape => shape.kind === kind)
+  return typed.length === 1 ? typed[0] : undefined
+}
+
 export interface PptxFileEditorProps {
   snapshot: PptxPreviewSnapshot
   revealField?: { id: string; handled(): void }
   initialSlidePart?: string
+  initialSelection?: CanvasSelection
   isDisplayedSlide?(part: string): boolean
   onDiscardLocalChanges?(): Promise<void>
   name: string
@@ -51,8 +68,8 @@ export interface PptxFileEditorProps {
   onReload(): Promise<unknown>
   onDirtyChange(dirty: boolean): void
   onOpenExternal?(): Promise<void> | void
-  onImportToCourse?(): Promise<void> | void
-  onFocusChange?(focus: ReturnType<typeof pptxFocus>): void
+  onImportGlx?(): Promise<void> | void
+  onFocusChange?(focus: ReturnType<typeof pptxFocus>, shapeKind?: ShapeKind): void
 }
 const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i])
 const sameBinding = (a: FileArtifactBinding, b: FileArtifactBinding) => a.path === b.path && a.bindingVersion === b.bindingVersion && a.fileVersion === b.fileVersion
@@ -66,7 +83,7 @@ function fieldTarget(editor: EditorSession['editor'], snapshot: PptxPreviewSnaps
   if (!address) return
   const slides = editor.doc.slideOrder.filter(slide => editor.doc.slides[slide]?.origin?.part === address[1])
   if (slides.length !== 1) return
-  const selection = pptxOriginSelection(editor, slides[0], [address[2]], tableCell && [tableCell])
+  const selection = pptxOriginSelection(editor, slides[0], [address[2]], tableCell && [tableCell], tableCell ? 'table' : 'shape')
   if (tableCell ? selection.kind !== 'table' : selection.kind !== 'elements' || selection.ids.length !== 1) return
   return { slide: slides[0], selection }
 }
@@ -114,9 +131,9 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   const source = useRef(props.snapshot)
   const submitted = useRef<Uint8Array | null>(null), pending = useRef<Promise<boolean> | null>(null)
   const composing = useRef(false), pointerDown = useRef(false), sequence = useRef(0), alive = useRef(true)
-  const rememberedPart = useRef(props.initialSlidePart), rememberedIndex = useRef(0)
+  const rememberedPart = useRef(props.initialSelection?.part ?? props.initialSlidePart), rememberedIndex = useRef(props.initialSelection?.page ?? 0)
   const handledReveal = useRef<PptxFileEditorProps['revealField']>(undefined)
-  const rememberedSelection = useRef<ReturnType<typeof pptxFocus> | null>(null), deferredSnapshot = useRef(false)
+  const rememberedSelection = useRef<CanvasSelection | null>(props.initialSelection ?? null), deferredSnapshot = useRef(false)
   const unwatch = useRef<(() => void) | null>(null)
   const [ready, setReady] = useState(0), [slides, setSlides] = useState<SlideId[]>([])
   const [page, setPage] = useState<SlideId | null>(null), [selection, setSelection] = useState<Selection>({ kind: 'none' })
@@ -133,10 +150,8 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   const [error, setError] = useState<string | null>(null), [openError, setOpenError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const [discard, setDiscard] = useState<'confirm' | 'reloading' | null>(null)
-  const [propertyTarget, setPropertyTarget] = useState<{ part: string; shapeId: string } | null>(null)
-  const propertyProjection = useRef<{ part: string; shapeId: string;
-    slide: NonNullable<PptxPreviewSnapshot['inspection']>['slides'][number];
-    object: NonNullable<PptxPreviewSnapshot['inspection']>['slides'][number]['shapes'][number] } | null>(null)
+  const [propertyTarget, setPropertyTarget] = useState<PropertyTarget | null>(null)
+  const propertyProjection = useRef<PropertyTarget & { slide: InspectedSlide; object: InspectedSlide['shapes'][number] } | null>(null)
   const [propertyDirty, setPropertyDirty] = useState(false), propertyDraft = useRef(false)
   const [showObjects, setShowObjects] = useState(false), [clipboardBusy, setClipboardBusy] = useState(false)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
@@ -153,8 +168,13 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     const current = session.current?.editor, slide = view.current?.slideId
     if (!current || !slide) return
     const focus = pptxFocus(current, slide)
-    rememberedPart.current = focus.part; rememberedIndex.current = focus.page; rememberedSelection.current = focus
-    latest.current.onFocusChange?.(focus)
+    const sourceSlide = latest.current.snapshot.inspection?.slides.find(item => item.part === focus.part)
+    const ambiguous = focus.shapeIds.length === 1 && !inspectedObject(sourceSlide, focus.shapeIds[0])
+    const ids = ambiguous ? pptxSelectionIds(current, slide) : []
+    const kind = ids.length === 1 ? shapeKind(current.doc.elements[ids[0]]?.src.kind) : undefined
+    rememberedPart.current = focus.part; rememberedIndex.current = focus.page; rememberedSelection.current = { ...focus, shapeKind: kind }
+    if (kind) latest.current.onFocusChange?.(focus, kind)
+    else latest.current.onFocusChange?.(focus)
   }
   const historyPending = useRef<Promise<boolean> | null>(null)
   async function flush(fromHistory = false): Promise<boolean> {
@@ -282,7 +302,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
           ?? doc.slideOrder[Math.min(rememberedIndex.current, doc.slideOrder.length - 1)] ?? null
         const previous = rememberedSelection.current
         if (chosen && previous && previous.part === doc.slides[chosen]?.origin?.part)
-          restorePptxSelection(opened.editor, chosen, previous.shapeIds, previous.tableCells)
+          restorePptxSelection(opened.editor, chosen, previous.shapeIds, previous.tableCells, previous.shapeKind)
         setSlides([...doc.slideOrder]); setPage(chosen); setSelection(opened.editor.selection); reportDirty()
         unwatch.current = opened.editor.subscribe(change => {
           setSelection(change.selection)
@@ -548,14 +568,15 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   const objectIds = selection.kind === 'elements' ? selectedIds : []
   const single = selectedIds.length === 1 ? session.current?.editor.doc.elements[selectedIds[0]] : undefined
   const livePropertySlide = props.snapshot.inspection?.slides.find(slide => slide.part === propertyTarget?.part)
-  const livePropertyObject = livePropertySlide?.shapes.find(shape => shape.shapeId === propertyTarget?.shapeId)
+  const livePropertyObject = propertyTarget && inspectedObject(livePropertySlide, propertyTarget.shapeId, propertyTarget.shapeKind)
   if (propertyTarget && !propertyDraft.current && livePropertySlide && livePropertyObject) {
     propertyProjection.current = { ...propertyTarget, slide: livePropertySlide, object: livePropertyObject }
   }
   // A refreshed file may remove this object or page. Its dirty panel must stay
   // mounted until Apply/Cancel, otherwise its cleanup would silently drop input.
   const retainedProperty = propertyTarget && propertyProjection.current?.part === propertyTarget.part
-    && propertyProjection.current.shapeId === propertyTarget.shapeId ? propertyProjection.current : null
+    && propertyProjection.current.shapeId === propertyTarget.shapeId && propertyProjection.current.shapeKind === propertyTarget.shapeKind
+    ? propertyProjection.current : null
   const propertySlide = propertyDraft.current ? retainedProperty?.slide : livePropertySlide ?? retainedProperty?.slide
   const propertyObject = propertyDraft.current ? retainedProperty?.object : livePropertyObject ?? retainedProperty?.object
   const canEdit = Boolean(ready && !playing && !propertyDirty)
@@ -592,8 +613,8 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
   }
   const editor = session.current?.editor
   const focus = editor && page ? pptxFocus(editor, page, tableProperties) : null
-  const selectedObject = focus?.shapeIds.length === 1 ? props.snapshot.inspection?.slides.find(slide => slide.part === focus.part)
-    ?.shapes.find(shape => shape.shapeId === focus.shapeIds[0]) : undefined
+  const selectedObject = focus?.shapeIds.length === 1 ? inspectedObject(props.snapshot.inspection?.slides.find(slide => slide.part === focus.part),
+    focus.shapeIds[0], shapeKind(single?.src.kind)) : undefined
   const textSelection = selection.kind === 'text' && (selection.anchor.p !== selection.focus.p
     || selection.anchor.r !== selection.focus.r || selection.anchor.off !== selection.focus.off) ? selection : null
   const textObject = textSelection && editor?.effectiveElement(textSelection.id)
@@ -627,8 +648,8 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         if (source.current.binding.fileVersion !== binding.fileVersion || source.current.binding.bindingVersion !== binding.bindingVersion)
           throw new Error('画布和草稿版本不一致，请重新选择。')
         const slide = source.current.inspection?.slides.find(value => value.part === focus.part && value.index === focus.page)
-        if (!slide || !focus.shapeIds.every(id => slide.shapes.some(shape => shape.shapeId === id))) {
-          throw new Error('所选对象在草稿中找不到，请重新选择。')
+        if (!slide || !focus.shapeIds.every(id => inspectedObject(slide, id))) {
+          throw new Error('所选对象在草稿中无法唯一定位，请重新选择。')
         }
         if (tableCells) {
           const table = slide.shapes.find(shape => shape.shapeId === focus.shapeIds[0])
@@ -647,13 +668,13 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
         }
       } } : null
   const hasUnsavedChanges = dirty || props.snapshot.draftDirty
-  async function convertToSlides() {
-    if (converting || !props.onImportToCourse || !canEdit) return
+  async function importGlx() {
+    if (converting || !props.onImportGlx || !canEdit) return
     const captured = session.current
     setConverting(true); setError(null)
     try {
       if (!await flushRef.current() || !alive.current || session.current !== captured || latest.current.active === false) return
-      await latest.current.onImportToCourse?.()
+      await latest.current.onImportGlx?.()
     } catch (reason) { if (alive.current) setError(message(reason)) }
     finally { if (alive.current) setConverting(false) }
   }
@@ -669,7 +690,12 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     const slide = current.editor.doc.slides[slideId]
     const origin = ids.length === 1 ? current.editor.doc.elements[ids[0]]?.meta.origin : undefined
     if (!slide?.origin?.part || !origin || origin.part !== slide.origin.part) { setError('请选择当前页中可编辑的对象。'); return }
-    setPropertyTarget({ part: slide.origin.part, shapeId: String(origin.spid) })
+    const shapeId = String(origin.spid), kind = shapeKind(current.editor.doc.elements[ids[0]]?.src.kind)
+    const inspected = latest.current.snapshot.inspection?.slides.find(item => item.part === origin.part)
+    if (inspected && !inspectedObject(inspected, shapeId, kind)) {
+      setError('原件中无法唯一定位这个对象，无法应用精细属性。'); return
+    }
+    setPropertyTarget({ part: slide.origin.part, shapeId, shapeKind: kind })
   }
   async function togglePlayback() {
     if (playing) setPlaying(false)
@@ -845,9 +871,9 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
       <RibbonButton icon={Presentation} label="从当前页播放" caption="从当前页" disabled={saving || !canEdit} onClick={() => void togglePlayback()} />
     </RibbonGroup>
     {design && <PptxMotionTools key={design.page} {...design} />}
-    {props.onImportToCourse && <RibbonGroup label="转换">
-      <RibbonButton icon={PanelsTopLeft} label={converting ? '正在转换…' : '转为 Slides'} caption={converting ? '正在转换…' : '转为 Slides'}
-        disabled={!canEdit || saving || converting} title="用当前草稿新建可编辑的果铃演示工程，保留原件" onClick={() => void convertToSlides()} />
+    {props.onImportGlx && <RibbonGroup label="转换">
+      <RibbonButton icon={PanelsTopLeft} label={converting ? '正在转换…' : '从原件创建工程'} caption={converting ? '正在转换…' : '从原件创建工程'}
+        disabled={!canEdit || saving || converting} title="用当前演示文稿创建 GLX 工程，包含未保存的修改并保留 PPT 原件" onClick={() => void importGlx()} />
     </RibbonGroup>}
   </>
   return <div className="pptx-editor" ref={root} aria-label="PPT 原件编辑器" inert={discard === 'reloading' || undefined}>
@@ -878,7 +904,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
     {props.snapshot.history?.notice && <div className="pptx-editor__notice" role="status">{props.snapshot.history.notice}</div>}
     {openError ? <><div className="pptx-editor__notice" role="alert">{openError}</div>
       <PptxFilePreview bytes={props.snapshot.bytes} name={props.name} active={props.active}
-        onOpenExternal={props.onOpenExternal} onImportToCourse={props.onImportToCourse}
+        onOpenExternal={props.onOpenExternal} onImportGlx={props.onImportGlx}
         onReload={async () => { await props.onReload(); setReload(n => n + 1) }} /></>
       : playing ? <PptxFilePreview bytes={source.current.bytes} name={props.name} active={props.active} initialSlide={playbackIndex} startPlaying editorPlayback
         onPageChange={at => {
@@ -887,7 +913,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
           const editor = session.current?.editor, slideId = editor?.doc.slideOrder[at]
           rememberedPart.current = slideId ? editor?.doc.slides[slideId]?.origin?.part : undefined
         }}
-        onOpenExternal={props.onOpenExternal} onImportToCourse={props.onImportToCourse} />
+        onOpenExternal={props.onOpenExternal} onImportGlx={props.onImportGlx} />
       : <div className="pptx-editor__body">
         <aside className="pptx-editor__pages" aria-label="幻灯片页面栏">
           <div className="pptx-editor__page-actions">
@@ -924,7 +950,7 @@ export const PptxFileEditor = forwardRef<OfficeEditorHandle, PptxFileEditorProps
           <div ref={objectPane} className="pptx-editor__object-list" />
         </aside>}
         {propertyTarget && propertySlide && propertyObject && props.onEdit && <PptxObjectPanel
-          key={propertyTarget.part + ':' + propertyTarget.shapeId} object={propertyObject} slide={propertySlide}
+          key={[propertyTarget.part, propertyTarget.shapeId, propertyTarget.shapeKind].join(':')} object={propertyObject} slide={propertySlide}
           disabled={saving || !ready} onDirtyChange={propertyDirtyChanged}
           onApply={async (edits, chartText) => {
             if (session.current?.editor.isDirty()) throw new Error('画布中有尚未保存的修改，请先保存再应用精细属性。')

@@ -12,10 +12,13 @@ import { sameHtmlPreviewDocumentUrl, type HtmlPageElement, type HtmlPageState } 
 import { ObservationDeadline } from './observationDeadline'
 import { previewQuickFacts } from './previewQuickFacts'
 
-/** Bootstrap query bytes belong to the host transport, not the observed content report. */
+/** Keep private preview handles and bootstrap bytes out of model-visible reports. */
 function reportUrl(value: string): string {
   try {
     const url = new URL(value)
+    if (url.protocol === 'courseware-preview:' && /^[a-f0-9-]{36}$/.test(url.hostname)
+      && /^\/[a-f0-9-]{36}\.html$/.test(url.pathname)) return 'courseware-preview://glx/original.html'
+    if (url.protocol === 'glx-media:' && url.hostname === 'stream') return 'glx-media://glx/original'
     if (url.protocol !== 'courseware-editor:' || url.hostname !== 'app'
       || !/^\/_observation\/[^/]+\/bootstrap\//.test(url.pathname) || !url.searchParams.has('html')) return value
     url.searchParams.delete('html')
@@ -86,6 +89,7 @@ export interface PublishedActionPreviewPort {
   contextForTarget(input: PublishedActionTarget & { runId: string }): Promise<PublishedActionAutomationContext>
   currentContext(context: PublishedActionAutomationContext): Promise<PublishedActionAutomationContext>
   readState(context: PublishedActionAutomationContext): Promise<{ locationId: string; stateId: string | null; structure: string[]; diagnostics: string[];
+    pageIndex?: number; pageCount?: number;
     runtimeDiagnostics?: import('../../../shared/componentRuntimeObservation').ComponentRuntimeObservation[];
     navigation?: import('../../../shared/navigationObservation').FormalNavigationObservation }>
   releaseContext?(context: PublishedActionAutomationContext): void
@@ -443,7 +447,7 @@ export class HtmlActionService {
     })
     const common = { generation: session.generation,
       currentUrl: reportUrl(state.url),
-      title: state.title, readyState: state.readyState, pageIndex: state.pageIndex, pageCount: state.pageCount,
+      title: state.title, readyState: state.readyState, pageIndex: runtime?.pageIndex ?? state.pageIndex, pageCount: runtime?.pageCount ?? state.pageCount,
       viewport: state.observationScope?.viewport ?? state.viewport,
       ...(storedImage ? { image: storedImage, quickFacts: previewQuickFacts({ readyState: state.readyState, issues: state.observationIssues,
         runtimeDiagnostics: runtime?.runtimeDiagnostics, errors: session.errors }) } : { detail: 'state' as const,
@@ -593,7 +597,7 @@ export class HtmlActionService {
         const result = await this.waitForRun(runId, signal => this.options.frames.act(session.context, session.frameToken,
           { ...input, path: target.path, fingerprint: target.fingerprint, ...(target.frameToken ? { frameToken: target.frameToken, frameProcessId: target.frameProcessId } : {}) },
           () => !session.stopped && this.runs.get(runId) === session && (session.kind !== 'html' || !session.context.resourcesChanged?.()),
-          { signal, ...(session.kind === 'published' ? {
+          { signal, ...(session.kind === 'published' ? { checkSource: () => this.assertCurrent(session),
             observedTarget: { locationId: session.identity.locationId, stateId: session.identity.stateId } } : {}) }))
         facts.application = result.applied ? 'applied' : 'not_applied'
         if (result.trustedInputDispatched !== undefined) facts.trustedInputDispatched = result.trustedInputDispatched

@@ -26,6 +26,12 @@ function runChanges(spans: RunSpan[], text: string) {
     text = text.slice(0, text.length - original[last].length)
     last--
   }
+  // Inserting at the junction of two intact runs inherits the preceding
+  // style. Never extend an existing hyperlink to newly typed text.
+  if (first > 0 && first === last && text.endsWith(original[first]) && original[first]
+    && !descendants(spans[first - 1].run, NS.drawing, 'hlinkClick').length) {
+    return [{ ...spans[first - 1], next: original[first - 1] + text.slice(0, -original[first].length) }]
+  }
   return spans.slice(first, last + 1).map((span, index) => ({ ...span, next: index === 0 ? text : '' }))
 }
 

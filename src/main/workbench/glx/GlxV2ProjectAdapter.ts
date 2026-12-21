@@ -1,90 +1,106 @@
+import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
+import { documentDigest } from '../../../core/documents/documentDigest'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import { isGlxV2Model } from '../../../core/drivers/GlxV2Driver'
-import { parseProject, type ProjectData } from '../../../core/v2/guolingProject'
-import { prepareProjectEdit, type ProjectEditInput, type ProjectEditReceipt } from '../../../core/v2/projectEdit'
-import type { DocumentModel, DocumentResources } from '../../../shared/workbench/document'
+import { parseProject, type ProjectData, type ProjectSessionPort } from '../../../core/v2/guolingProject'
+import { prepareProjectEdit, projectEditInputSchema, type ProjectEditInput, type ProjectEditReceipt } from '../../../core/v2/projectEdit'
+import type { DocumentModel, DocumentOperation, DocumentOperationResult } from '../../../shared/workbench/document'
 
-const DECK_PATH = '.guoling/deck.json'
-const CANVAS_PATH = '.guoling/canvas.json'
-const BINDINGS_PATH = '.guoling/bindings.json'
+import { modelToProjectData, projectDataToGlxModel } from '../../../core/v2/glxDocumentModel'
+export { isBinaryAsset, modelToProjectData, projectDataToGlxModel } from '../../../core/v2/glxDocumentModel'
 
-const textDecoder = new TextDecoder('utf-8', { fatal: true })
-const textEncoder = new TextEncoder()
-
-function decodeJson(bytes: Uint8Array | undefined, label: string): unknown {
-  if (!bytes) throw new Error(`缺少 GLX v2 工程文件: ${label}`)
-  return JSON.parse(textDecoder.decode(bytes))
+export interface SessionAccess {
+  actor?: DocumentOperation['actor']
+  runId?: string
+  runLeaseId?: string
+  operationId?: string
+  assertActive?(): void
+  requestDigest?: string
+  expectedRevision?: number
+  allowPageMerge?: boolean
+  workflowFiles?: ProjectData['files']
 }
 
-function encodeJson(value: unknown): Uint8Array {
-  return textEncoder.encode(JSON.stringify(value))
+function accepted(result: DocumentOperationResult) {
+  if ('code' in result) throw Object.assign(new Error(result.message), { code: result.code, status: result.status })
+  return result
 }
 
-function isBinaryAsset(path: string, bytes: Uint8Array): boolean {
-  if (/\.(?:xlsx?|docx?|pptx?|pdf|png|jpe?g|gif|webp|avif|svg|ico|woff2?|otf|ttf|mp4|webm|mp3|wav)$/i.test(path)) return true
-  if (bytes.includes(0)) return true
-  return false
-}
-
-export function modelToProjectData(model: DocumentModel): ProjectData {
-  if (!isGlxV2Model(model)) throw new Error('当前文档不是 GLX v2 工程')
-  const assets = model.resources.assets
-  const manifest = JSON.parse(model.source)
-  const deck = decodeJson(assets[DECK_PATH], DECK_PATH)
-  const canvas = decodeJson(assets[CANVAS_PATH], CANVAS_PATH)
-  const bindings = decodeJson(assets[BINDINGS_PATH], BINDINGS_PATH)
-  const files: Record<string, string | Uint8Array> = {}
-  for (const [name, bytes] of Object.entries(assets)) {
-    if (name === DECK_PATH || name === CANVAS_PATH || name === BINDINGS_PATH) continue
-    files[name] = isBinaryAsset(name, bytes) ? bytes : textDecoder.decode(bytes)
-  }
-  return parseProject({ manifest, deck, canvas, bindings, files })
-}
-
-export function projectDataToGlxModel(data: ProjectData, current: DocumentModel): DocumentModel {
-  if (!isGlxV2Model(current)) throw new Error('当前文档不是 GLX v2 工程')
-  const assets: Record<string, Uint8Array> = {
-    [DECK_PATH]: encodeJson(data.deck),
-    [CANVAS_PATH]: encodeJson(data.canvas),
-    [BINDINGS_PATH]: encodeJson(data.bindings),
-  }
-  for (const [name, value] of Object.entries(data.files)) {
-    assets[name] = typeof value === 'string' ? textEncoder.encode(value) : value
-  }
-  const resources: DocumentResources = {
-    assets,
-    components: {},
-    glx: current.resources.glx,
+/** Office and ACP use this view of the live document, including unsaved changes. */
+export function createGlxProjectSession(session: DocumentSession, access: SessionAccess = {}): ProjectSessionPort {
+  const { documentId, epoch } = session.readIdentity()
+  const check = () => {
+    access.assertActive?.()
+    if (session.readIdentity().epoch !== epoch || !session.glx) throw new Error('工程会话已改变')
   }
   return {
-    kind: 'text',
-    source: JSON.stringify(data.manifest),
-    resources,
+    get revision() { check(); return session.readIdentity().revision },
+    snapshot() { check(); return modelToProjectData(session.read().model) },
+    async commit(data, expectedRevision, projectSource) {
+      check()
+      const proposed = structuredClone(parseProject(data))
+      const result = await session.executeGlx({ documentId, epoch,
+        actor: access.actor ?? 'agent', runId: access.runId, runLeaseId: access.runLeaseId,
+        operationId: access.operationId ?? randomUUID(), requestDigest: access.requestDigest ?? documentDigest({ expectedRevision, next: proposed }),
+      }, current => {
+        check()
+        const stale = () => Object.assign(new Error('工程已改变，未覆盖当前稿'), { code: 'stale-revision' })
+        if (!isGlxV2Model(current.model) || access.expectedRevision !== undefined && current.revision !== access.expectedRevision)
+          throw stale()
+        const live = modelToProjectData(current.model)
+        if (proposed.manifest.projectId !== live.manifest.projectId) throw stale()
+        let next = proposed
+        if (current.revision !== expectedRevision) {
+          // Only a single unchanged page may cross another page's queued commit.
+          // Never carry a stale manifest, other files or layout into the new revision.
+          if (!access.allowPageMerge || !projectSource || access.expectedRevision !== undefined) throw stale()
+          const { path } = projectSource
+          const earlier = session.readRevision(expectedRevision)
+          if (!earlier) throw stale()
+          const base = modelToProjectData(earlier.model)
+          const pages = base.deck.pages.filter(page => page.path === path)
+          if (pages.length !== 1 || !isDeepStrictEqual(pages, live.deck.pages.filter(page => page.path === path))
+            || typeof base.files[path] !== 'string' || base.files[path] !== live.files[path]
+            || typeof proposed.files[path] !== 'string') throw stale()
+          next = { ...live, files: { ...live.files, [path]: proposed.files[path] } }
+        }
+        const updated = isDeepStrictEqual(live, next)
+          ? current.model : projectDataToGlxModel(next, current.model)
+        return { source: updated.source, resources: updated.resources, projectSource }
+      })
+      return accepted(result).revision
+    },
   }
 }
 
-/** Commit one atomic project.edit directly into the live DocumentSession owner.
- * One successful call produces exactly one undoable revision on DocumentSession. */
 export async function applyProjectEditToSession(
-  session: Pick<DocumentSession, 'read' | 'execute'>,
+  session: DocumentSession,
   request: ProjectEditInput,
-): Promise<ProjectEditReceipt> {
-  const snapshot = session.read()
-  if (!isGlxV2Model(snapshot.model)) throw new Error('当前文档不是 GLX v2 工程')
-  const current = modelToProjectData(snapshot.model)
-  const { next, receipt } = prepareProjectEdit(current, snapshot.revision, request)
-  const nextModel = projectDataToGlxModel(next, snapshot.model)
-  if (nextModel.kind !== 'text') throw new Error('无效的 GLX v2 目标模型')
-  await session.execute({
-    documentId: snapshot.documentId,
-    epoch: snapshot.epoch,
-    baseRevision: snapshot.revision,
-    actor: 'agent',
-    operationId: request.operationId,
-    mutation: {
-      type: 'command',
-      command: { type: 'markdown.replace', source: nextModel.source, resources: nextModel.resources },
-    },
-  })
-  return receipt
+  access: SessionAccess = {},
+): Promise<ProjectEditReceipt & { status: 'applied' | 'unchanged'; documentId: string; epoch: string; persistence: 'recoverable'; pageCount?: number }> {
+  const { documentId, epoch } = session.readIdentity()
+  const input = projectEditInputSchema.parse(request)
+  access.assertActive?.()
+  const result = accepted(await session.executeGlx({
+    documentId, epoch, actor: access.actor ?? 'agent', runId: access.runId, runLeaseId: access.runLeaseId,
+    operationId: access.operationId ?? input.operationId, requestDigest: access.requestDigest ?? documentDigest(input),
+  }, snapshot => {
+    access.assertActive?.()
+    if (access.expectedRevision !== undefined && snapshot.revision !== access.expectedRevision)
+      throw Object.assign(new Error('核对后工程版本已变化，本次修改未提交。'), { code: 'stale-revision' })
+    const current = modelToProjectData(snapshot.model)
+    const base = access.workflowFiles ? { ...current, files: { ...current.files, ...access.workflowFiles } } : current
+    const { next, receipt } = prepareProjectEdit(base, snapshot.revision, input, version => {
+      const old = session.readRevision(version)
+      return old && modelToProjectData(old.model)
+    })
+    const model = isGlxV2Model(snapshot.model) && isDeepStrictEqual(current, next)
+      ? snapshot.model : projectDataToGlxModel(next, snapshot.model)
+    return { source: model.source, resources: model.resources,
+      layout: { pageCount: next.deck.pages.length, overlaps: receipt.overlaps, outOfBounds: receipt.outOfBounds } }
+  }))
+  const { status, beforeRevision, revision, persistence } = result
+  return { documentId, epoch, status, operationId: input.operationId, beforeRevision, revision, persistence, pageCount: result.projectLayout?.pageCount,
+    overlaps: result.projectLayout?.overlaps ?? [], outOfBounds: result.projectLayout?.outOfBounds ?? [] }
 }

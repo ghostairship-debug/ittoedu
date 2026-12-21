@@ -41,7 +41,7 @@ export async function sendLive(app: ElectronApplication, page: Page, dir: string
         const rec=await window.desktopAPI.execution!.run(id)
         return {status:rec?.status,requests:rec?.requests.length,tools:rec?.tools.map(t=>t.call.name),
           last:rec?.tools.at(-1)?.state,
-          shown:!!document.querySelector('.course-editor-frame [data-observation-source=authoring][data-observation-revision]')}
+          shown:!!document.querySelector('.glx-workspace[data-active="true"][data-document-id][data-revision] .glx-surface-page[data-page-id]')?.checkVisibility()}
       },runId)
       if (!marks.editor && state.shown) {
         marks.editor=Date.now()

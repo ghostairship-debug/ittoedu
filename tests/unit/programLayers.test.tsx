@@ -1,199 +1,92 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { useState } from 'react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10, createBlankProgramProject } from '@/core/course/createCourseProjectV10'
-import { loadBuiltinComponentSource } from '@/core/components/source/builtinSources'
-import { TEXT_DEFINITION, createTextComponentData } from '@/components/text'
-import { HTML_PROGRAM_DEFINITION, WEB_DEFINITION } from '@/components/web/data'
-import type { ComponentAuthorSpot } from '@/shared/contracts/component-platform/runtime'
-import type { ComponentPlatformRuntime } from '@/player/components/ComponentPlatformRuntime'
-import { registerRuntimeLightEditDocument } from '@/renderer/composition/runtime/runtimeLightEditCommands'
-import { CourseEditorActionsContext, type ProgramOffsetTarget } from '@/renderer/documents/CourseEditorActionsContext'
-import { CourseOriginalsDialog } from '@/renderer/documents/CourseOriginalsDialog'
-import { interactionSelectionIdentity } from '@/renderer/documents/interactionSelection'
-import { AUTHOR_FIELD_ACTION_EVENT } from '@/renderer/editing/commands/objectContextMenu'
-import { useEditorStore } from '@/renderer/store/editorStore'
-import { NodesTab } from '@/renderer/ui/NodesTab'
-import { createV10StoreHost } from '../helpers/courseV10StoreHost'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { ProjectEditSession } from '../../src/core/v2/projectEdit'
+import { GlxInspector } from '../../src/renderer/glx/GlxInspector'
 
-const state = useEditorStore.getState
-let dispose = () => {}
-afterEach(() => { cleanup(); dispose() })
+afterEach(cleanup)
 
-it('finds saved drags without live hits and opens only the chosen instance and record', async () => {
-  const project = createBlankCourseProjectV10()
-  project.definitions[HTML_PROGRAM_DEFINITION.id] = HTML_PROGRAM_DEFINITION
-  project.instances[project.rootIds[0]].childIds = ['first', 'second']
-  for (const id of ['first', 'second']) project.instances[id] = {
-    id, definitionId: HTML_PROGRAM_DEFINITION.id, name: '路线', locked: id === 'first',
-    data: { html: '<button>入口</button><button>出口</button>' },
-    frame: { width: 640, height: 360, transform: [1, 0, 0, 1, 0, 0] },
-    authoring: { records: {
-      pin: { kind: 'text', binding: { kind: 'dom', baseline: '入口', path: [{ tag: 'button', index: 0 }] },
-        overrides: { geometry: { fractionX: id === 'first' ? .5 : .2, translateY: 8 } } },
-      other: { kind: 'text', binding: { kind: 'dom', baseline: '出口', path: [{ tag: 'button', index: 1 }] },
-        overrides: { geometry: { translateX: 4 } } },
-    } },
+const button = (name: string) => screen.getByRole('button', { name })
+
+function openLayers() {
+  const session = new ProjectEditSession(modelToProjectData(createGlxModel({ title: '降雨', files: {
+    'index.html': Buffer.from('<h1>一场雨去了哪里</h1>'),
+    'web/rain.html': Buffer.from('<button>蒸发</button>'), 'notes.txt': Buffer.from('备注'),
+  } })))
+  session.edit({ operationId: 'setup', expectedRevision: 0, operations: [
+    { op: 'block.place', block: { id: 'first', pageId: 'start', path: 'web/rain.html', frame: { x: 10, y: 15, w: 300, h: 200, z: 1 } } },
+    { op: 'block.place', block: { id: 'second', pageId: 'start', path: 'web/rain.html', frame: { x: 320, y: 70, w: 280, h: 190, z: 3 } } },
+    { op: 'block.place', block: { id: 'note', pageId: 'start', path: 'notes.txt', frame: { x: 20, y: 25, w: 110, h: 40, z: 2 } } },
+    { op: 'camera.add', camera: { id: 'zoom', blockId: 'second', pageId: 'start', name: '放大实验' } },
+    { op: 'state.add', state: { id: 'initial', pageId: 'start', name: '只看文字', visibleBlockIds: ['note'] } },
+  ] })
+  const onOpen = vi.fn(), onError = vi.fn()
+  function Inspector() {
+    const [selection, select] = useState<string[]>([])
+    const [cameraId, onCamera] = useState<string>()
+    const [stateId, onState] = useState<string>()
+    const [revision, setRevision] = useState(session.revision)
+    return <GlxInspector project={session.snapshot()} pageId="start" selected={selection} onSelect={select}
+      onOpen={onOpen} onError={onError} cameraId={cameraId} onCamera={onCamera} stateId={stateId} onState={onState}
+      onEdit={async operations => {
+        setRevision(session.edit({ operationId: 'layer-' + revision, expectedRevision: revision, operations }).revision)
+      }} />
   }
-  const host = await createV10StoreHost(project, undefined, false), previous = state()
-  await previous.connectCourseDocuments(host.api)
-  const bridge = state().courseBridge
-  const inspect = async () => ({ projectId: project.id, revision: host.first.read().revision, internal: [] })
-  vi.stubGlobal('desktopAPI', { documents: { inspectCourseSources: inspect } })
-  Object.assign(HTMLDialogElement.prototype, {
-    showModal(this: HTMLDialogElement) { this.open = true }, close(this: HTMLDialogElement) { this.open = false },
-  })
-  dispose = () => {
-    vi.unstubAllGlobals()
-    Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
-    Reflect.deleteProperty(HTMLDialogElement.prototype, 'close')
-    bridge.dispose(); host.bridge.dispose(); useEditorStore.setState(previous, true)
-  }
-  state().setActiveTab('layers')
-  const open = vi.fn<(target?: ProgramOffsetTarget) => void>()
-  render(<CourseEditorActionsContext.Provider value={{ originals: { current: open }, replaceImage() {} }}>
-    <NodesTab />
-  </CourseEditorActionsContext.Provider>)
-  for (const panel of screen.getAllByTestId('program-layers')) {
-    fireEvent.click(within(panel).getByRole('button', { name: /内部内容/ }))
-    fireEvent.change(within(panel).getByRole('searchbox'), { target: { value: '入口' } })
-  }
-  expect(screen.queryByRole('button', { name: '入口' })).toBeNull()
-  expect(screen.queryByText('出口')).toBeNull()
-  expect(screen.getByRole('button', { name: /入口.*50.0%/ })).toBeDisabled()
-  fireEvent.click(screen.getByRole('button', { name: /入口.*20.0%.*纵向/ }))
-  expect(open).toHaveBeenCalledWith({ instanceId: 'second', recordKey: 'pin' })
-  expect(bridge.read().interactionSelection?.kind).not.toBe('author-field')
-  render(<CourseOriginalsDialog documentId={host.first.documentId} epoch={host.first.read().epoch}
-    offsetTarget={open.mock.calls[0][0]} inspect={inspect} place={false} close={() => {}} />)
-  const dialog = within(screen.getByRole('dialog'))
-  expect(await dialog.findByRole('button', { name: '取消横向位移（20.0%）' })).toBeEnabled()
-  expect(dialog.getByRole('button', { name: '取消纵向位移（8.0 px）' })).toBeEnabled()
-  expect(dialog.getAllByRole('button', { name: /取消.*位移/ })).toHaveLength(2)
-  expect(host.first.read().undoDepth).toBe(0)
+  render(<Inspector />)
+  return { session, onOpen, onError }
+}
+
+it('shows saved positions in layer order and opens the exact original without requiring a hit from the live page', () => {
+  const { session, onOpen } = openLayers()
+  fireEvent.click(button('1 · rain.html'))
+  expect(screen.getByLabelText('对象X')).toHaveValue(320)
+  expect(screen.getByLabelText('对象Y')).toHaveValue(70)
+  expect(screen.getByLabelText('工程原件')).toHaveValue('web/rain.html')
+  fireEvent.doubleClick(button('1 · rain.html'))
+  expect(onOpen).toHaveBeenCalledWith('web/rain.html')
+  fireEvent.click(button('3 · rain.html'))
+  expect(screen.getByLabelText('对象X')).toHaveValue(10)
+  expect(button('1 · rain.html')).toHaveAttribute('aria-pressed', 'false')
+  fireEvent.click(button('2 · notes.txt'))
+  fireEvent.click(button('打开原件'))
+  expect(onOpen).toHaveBeenLastCalledWith('notes.txt')
+  expect(session.undoDepth).toBe(1)
 })
 
-it.each([
-  { definition: WEB_DEFINITION, name: '关联内容', mixed: false },
-  { definition: HTML_PROGRAM_DEFINITION, name: '源程序', mixed: true },
-])('keeps $name on a slide sortable and selects its live fields in both directions', async ({ definition, name, mixed }) => {
-  const project = createBlankCourseProjectV10(), slideId = project.rootIds[0]
-  project.definitions[definition.id] = definition
-  project.instances.web = {
-    id: 'web', definitionId: definition.id, name, data: { html: '<h1>一场雨去了哪里</h1><button>蒸发</button>' },
-    frame: { width: 1280, height: 720, transform: [1, 0, 0, 1, 0, 0] },
-  }
-  project.instances[slideId].childIds = ['web']
-  if (mixed) {
-    project.definitions[TEXT_DEFINITION.id] = TEXT_DEFINITION
-    project.instances.note = {
-      id: 'note', definitionId: TEXT_DEFINITION.id, data: JSON.parse(JSON.stringify(createTextComponentData('备注'))),
-      frame: { width: 110, height: 40, transform: [1, 0, 0, 1, 0, 0] },
-    }
-    project.instances[slideId].childIds.push('note')
-  }
-  const host = await createV10StoreHost(project, undefined, false), previous = state()
-  await previous.connectCourseDocuments(host.api)
-  const bridge = state().courseBridge, documentId = host.first.documentId
-  const fields: ComponentAuthorSpot[] = ['一场雨去了哪里', '蒸发'].map((value, index) => ({
-    id: 'field' + index, instanceId: 'web', authorKey: 'k' + index, mountGeneration: 1, kind: 'text', initialValue: value,
-    binding: { kind: 'dom', path: [{ tag: index ? 'button' : 'h1', index }], baseline: value, textIndex: 0 },
-    localBounds: { width: 100, height: 24, transform: [1, 0, 0, 1, 0, 0] },
-  }))
-  const stop = registerRuntimeLightEditDocument(documentId, {
-    authorSpots: () => fields, revealAuthorLocation: async () => true, subscribeAuthorSpots: () => () => {},
-  } as unknown as ComponentPlatformRuntime, bridge)
-  dispose = () => { stop(); bridge.dispose(); host.bridge.dispose(); useEditorStore.setState(previous, true) }
-  state().setActiveTab('layers')
-  render(<NodesTab />)
-  const owner = screen.getByTestId('node-item-web'), panel = within(screen.getByTestId('program-layers'))
-  expect(within(owner).getByRole('button', { name: /调整.*层级/ })).toBeEnabled()
-  expect(within(owner).getByRole('button', { name: /复制/ })).toBeEnabled()
-  const toggle = panel.getByRole('button', { name: /内部内容/ })
-  expect(toggle).toHaveAttribute('aria-expanded', String(!mixed))
-  if (mixed) {
-    expect(screen.getByTestId('node-item-note')).toBeInTheDocument()
-    fireEvent.click(toggle)
-  }
-  fireEvent.click(panel.getByRole('button', { name: '蒸发' }))
-  await waitFor(() => expect(bridge.read().interactionSelection).toMatchObject({
-    kind: 'author-field', instanceId: 'web', field: { authorKey: 'k1' },
-  }))
-  expect(bridge.read().surfaceId).toBe(slideId)
-  expect(owner).not.toHaveClass('node-item--selected')
-  expect(panel.getByRole('button', { name: '编辑文字' })).toBeEnabled()
-  fireEvent.click(toggle)
-  expect(panel.queryByRole('button', { name: '一场雨去了哪里' })).toBeNull()
-  act(() => bridge.selectAuthorSpot(documentId, fields[0]))
-  expect(panel.getByRole('button', { name: '一场雨去了哪里' })).toHaveAttribute('aria-pressed', 'true')
-  expect(host.first.read().undoDepth).toBe(0)
-  act(() => state().setEditingScope('global'))
-  expect(screen.queryByTestId('program-layers')).toBeNull()
+it('applies a move and resize to one shared reference without changing the other or the note', async () => {
+  const { session, onError } = openLayers()
+  const before = session.snapshot()
+  fireEvent.click(button('1 · rain.html'))
+  fireEvent.change(screen.getByLabelText('对象X'), { target: { value: '360' } })
+  fireEvent.change(screen.getByLabelText('对象宽'), { target: { value: '310' } })
+  fireEvent.click(button('应用位置和尺寸'))
+  await waitFor(() => expect(session.undoDepth).toBe(2))
+  expect(onError).not.toHaveBeenCalled()
+  const next = session.snapshot()
+  expect(next.canvas.blocks.find(b => b.id === 'second')?.frame).toEqual({ x: 360, y: 70, w: 310, h: 190, z: 3 })
+  expect(next.canvas.blocks.filter(b => b.id !== 'second')).toEqual(before.canvas.blocks.filter(b => b.id !== 'second'))
+  expect(next.files).toEqual(before.files)
+  expect(session.undo()).toBe(true)
+  expect(session.snapshot()).toEqual(before)
 })
 
-it('finds live program fields, follows the canvas selection and keeps native layers independent', async () => {
-  await loadBuiltinComponentSource('guoling.html-program')
-  const project = createBlankProgramProject('观察'), itemId = project.rootIds[0]
-  project.definitions[TEXT_DEFINITION.id] = TEXT_DEFINITION
-  for (const id of ['native', 'overlay']) project.instances[id] = {
-    id, definitionId: TEXT_DEFINITION.id, data: JSON.parse(JSON.stringify(createTextComponentData(id))),
-    frame: { width: 110, height: 40, transform: [1, 0, 0, 1, 0, 0] },
-  }
-  project.instances[itemId].childIds = ['native']
-  project.global.overlay = ['overlay']
-  const host = await createV10StoreHost(project, undefined, false), previous = state()
-  await previous.connectCourseDocuments(host.api)
-  const bridge = state().courseBridge, documentId = host.first.documentId
-  const area = { tag: 'section', index: 0, attributes: { 'aria-label': '原画' } }
-  const control = { tag: 'button', index: 1, attributes: { 'aria-label': '观察客船' } }
-  const spot = (key: string, value: string, index: number): ComponentAuthorSpot => ({
-    id: key, instanceId: itemId, authorKey: key, mountGeneration: 1, kind: 'text', initialValue: value,
-    binding: { kind: 'dom', path: [area, control, { tag: 'span', index }], baseline: value, textIndex: 0 },
-    localBounds: { width: 100, height: 24, transform: [1, 0, 0, 1, 0, 0] },
-  })
-  const image: ComponentAuthorSpot = { ...spot('art', 'art.png', 0), kind: 'image', displayText: '雾港',
-    binding: { kind: 'dom', path: [area, { tag: 'img', index: 0 }], baseline: 'art.png' } }
-  const label = { ...spot('ship', '客船', 1), displayText: '末班车七点到', readingState: 'selected' as const }
-  const fields = [label, image, spot('number', '2', 0), { ...spot('unknown', '未绑定', 2), bindingStatus: 'unresolved' as const },
-    { ...spot('hidden', '隐藏提示', 3), authorKey: undefined, readingState: 'hidden' as const, dataPath: ['html'], initialValue: '', displayText: '隐藏提示' }]
-  const reveal = vi.fn(async () => true)
-  let changed = () => {}
-  const stop = registerRuntimeLightEditDocument(documentId, {
-    authorSpots: () => fields, revealAuthorLocation: reveal,
-    subscribeAuthorSpots(listener: () => void) { changed = listener; return () => {} },
-  } as unknown as ComponentPlatformRuntime, bridge)
-  dispose = () => { stop(); bridge.dispose(); host.bridge.dispose(); useEditorStore.setState(previous, true) }
-  state().setActiveTab('layers')
-  render(<NodesTab />)
-  const panel = within(screen.getByTestId('program-layers'))
-  expect(panel.queryByText('未绑定')).toBeNull()
-  expect(panel.queryByText('隐藏提示')).toBeNull()
-  expect(panel.queryByRole('button', { name: /删除|复制/ })).toBeNull()
-  expect(screen.getByTestId('node-item-native')).toBeInTheDocument()
-  expect(screen.getByTestId('node-item-overlay')).toBeInTheDocument()
-  const search = panel.getByRole('searchbox')
-  fireEvent.change(search, { target: { value: '七点' } })
-  const group = panel.getByRole('group', { name: '观察客船' })
-  expect(within(group).getByText('试运行已选')).toBeVisible()
-  expect(within(group).getAllByRole('button').map(button => button.textContent)).toEqual(['2', '末班车七点到'])
-  expect(panel.queryByText('雾港')).toBeNull()
-  fireEvent.click(panel.getByRole('button', { name: '末班车七点到' }))
-  await waitFor(() => expect(bridge.read().interactionSelection).toMatchObject({ kind: 'author-field', field: { authorKey: 'ship' } }))
-  expect(reveal).toHaveBeenCalledWith(itemId, expect.objectContaining({ authorKey: 'ship' }))
-  const edit = vi.fn((event: Event) => event.preventDefault())
-  window.addEventListener(AUTHOR_FIELD_ACTION_EVENT, edit, { once: true })
-  fireEvent.click(panel.getByRole('button', { name: '编辑文字' }))
-  expect((edit.mock.calls[0][0] as CustomEvent).detail).toMatchObject({
-    action: 'edit', documentId, selectionIdentity: interactionSelectionIdentity(bridge.read().interactionSelection),
-  })
-  act(() => { fields[0] = { ...label, displayText: '末班车八点到' }; changed() })
-  fireEvent.change(search, { target: { value: '八点' } })
-  act(() => bridge.selectAuthorSpot(documentId, image))
-  expect(search).toHaveValue('')
-  expect(panel.getByRole('button', { name: '雾港' })).toHaveAttribute('aria-pressed', 'true')
-  expect(panel.getByRole('button', { name: '替换图片' })).toBeEnabled()
-  expect(panel.getByRole('button', { name: '末班车八点到' })).toBeInTheDocument()
-  expect(host.first.read().undoDepth).toBe(0)
-  act(() => state().setEditingScope('global'))
-  expect(screen.queryByTestId('program-layers')).toBeNull()
-  expect(screen.getByTestId('node-item-overlay')).toBeInTheDocument()
+it('does not address a hidden layer or its followed camera until the user shows it again', () => {
+  const { session } = openLayers()
+  fireEvent.click(button('1 · rain.html'))
+  fireEvent.click(button('放大实验'))
+  expect(button('放大实验')).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(button('只看文字'))
+  expect(button('1 · rain.html')).toBeDisabled()
+  expect(button('3 · rain.html')).toBeDisabled()
+  expect(button('2 · notes.txt')).toBeEnabled()
+  expect(button('放大实验')).toBeDisabled()
+  expect(screen.queryByLabelText('对象X')).toBeNull()
+  fireEvent.click(button('显示全部'))
+  expect(button('放大实验')).toBeEnabled()
+  expect(button('1 · rain.html')).toBeEnabled()
+  expect(session.undoDepth).toBe(1)
 })

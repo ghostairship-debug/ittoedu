@@ -33,7 +33,7 @@ test('an explicit PPTX image read shows the selected diagram and keeps the origi
       const read = async (cursor?: string) => {
         const result = await readRunMaterial(attachments, ids, 'slide-test', 'material.read',
           { attachmentId: excerpt.id, representation: 'image', pages, cursor }, async () => { throw new Error('No file grant') })
-        if (!('sections' in result.data)) throw new Error('Expected an image page')
+        if (!('sections' in result.data) || 'media' in result.data) throw new Error('Expected an image page')
         const { sections, nextCursor } = result.data
         const first = sections[0], reference = first?.image
         if (!reference || typeof reference !== 'object' || !('resourceId' in reference)

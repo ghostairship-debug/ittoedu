@@ -25,7 +25,7 @@ it('requires an exact filename for multiple entries and accepts a legacy sole se
   expect(() => workflowArtifactSource(ready(['a.md']), 'missing.md')).toThrow(/未封存声明成果/)
 })
 
-it('consumes the verified delegate.read source and leaves group expansion with the original job owner', () => {
+it('consumes the verified file.read artifact source and leaves group expansion with the original job owner', () => {
   const value = { kind: 'read', data: { status: 'read', job, name: 'report.md',
     source: delegationArtifactSource(job, 'report.md'), verifiedBytes: true, candidateComplete: true,
     version: 'original-digest', text: 'first page', nextOffset: 20000 } }

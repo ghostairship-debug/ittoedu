@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { parseSourceSyntax, type SourceSyntaxNode } from '../../src/core/components/compilation/liveSourceReferences'
-import { locateJsxData, type JsxModule } from '../../src/core/course/jsxData'
+import { parseSourceSyntax, type SourceSyntaxNode } from '../../src/shared/html/modules/sourceSyntax'
+import { locateJsxData, type JsxModule } from '../../src/shared/html/modules/jsxData'
 
 function locate(source: string, jsx: string, value: string, key?: string, context?: Parameters<typeof locateJsxData>[4]) {
   const tree = parseSourceSyntax(source)!

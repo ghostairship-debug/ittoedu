@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { SharedDocumentEditor } from '../../src/renderer/document/SharedDocumentEditor'
 import { fromEditorDocument } from '../../src/renderer/document/documentAdapter'
 import * as sessions from '../../src/renderer/document/editorSession'
-import type { FlowTableBlock } from '../../src/shared/courseProjectTypes'
+import type { DocumentTable } from '../../src/shared/document/content'
 import { emptyDocumentResources } from '../../src/shared/document/resources'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -14,7 +14,7 @@ function mount() {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const text = (value: string) => ({ inlines: [{ type: 'text' as const, text: value }] })
   const columns = ['a', 'b', 'c'].map(id => ({ id, header: text(id) }))
-  const table: FlowTableBlock = { id: 't', type: 'table', columns,
+  const table: DocumentTable = { id: 't', type: 'table', columns,
     rows: ['r1', 'r2', 'r3'].map(id => ({ id, cells: Object.fromEntries(columns.map(c => [c.id, text(id + c.id)])) })) }
   const factory = vi.spyOn(sessions, 'createLayoutEditor')
   const change = vi.fn(() => true)
@@ -38,7 +38,7 @@ function mount() {
     const menu = open(label)
     fireEvent.click(menu.getByRole('menuitem', { name: action }))
     expect(change).toHaveBeenCalledOnce()
-    return fromEditorDocument(view.state.doc).blocks[0] as FlowTableBlock
+    return fromEditorDocument(view.state.doc).blocks[0] as DocumentTable
   }
   return { select, command, open, pos, view }
 }

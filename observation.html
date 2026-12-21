@@ -2,8 +2,13 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; script-src 'self' blob: 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https: courseware-editor://app; media-src 'self' blob: data: https: courseware-editor://app; font-src 'self' data: https: courseware-editor://app; connect-src 'self' blob: https: wss: courseware-editor://app; object-src 'none'; frame-src blob: courseware-editor://app; base-uri 'none'; form-action 'none'" />
-    <title>课件画面观察</title>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' courseware-editor://app; object-src 'none'; frame-src courseware-preview:; base-uri 'none'; form-action 'none'" />
+    <title>工程画面观察</title>
+    <style>
+      body { margin:0; overflow:hidden }
+      #observation-root .glx-surface { grid-template-rows:minmax(0,1fr) }
+      #observation-root .glx-surface-tools { display:none }
+    </style>
   </head>
   <body><script type="module" src="/src/renderer/authoring/generation/observationWorker.ts"></script></body>
 </html>

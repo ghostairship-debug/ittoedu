@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
 import { agentFileSchemas } from '../../src/core/tools/AgentFileTools'
@@ -40,7 +40,6 @@ function fixture() {
   const calls: string[] = [], unused = async (): Promise<never> => { throw new Error('Unexpected side effect') }
   const services: HostToolServices = {
     skills: new BundledSkillService(bundledSkills),
-    projectFiles: { openProject: unused },
     jobs: { status: unused, wait: unused, logs: unused, cancel: unused },
     compute: { start: unused, readArtifact: unused, cancel: unused, cancelRun: async () => {} },
     delegation: { availability: () => ({ ready: true, reason: 'isolated catalog fixture' }),
@@ -82,10 +81,10 @@ it('keeps skill sources and read-only professional grants separate without chang
 })
 
 it('retains native creation and explicit delegate contracts without separate file.create registration', () => {
-  expect(workbenchServiceSchemas['delegate.agent'].parse({ goal: 'page', delivery: 'document', target: { path: 'pages/1.json' },
+  expect(workbenchServiceSchemas['delegate.agent'].parse({ goal: 'page', delivery: 'document', target: { path: 'pages/1.html' },
     capabilityProfile: 'glx', skills: ['orchestrate-courseware'] })).toMatchObject({ delivery: 'document', capabilityProfile: 'glx' })
-  expect(agentFileSchemas['file.write'].parse({ mode: 'create', name: 'same-parser.glx', kind: 'course-v10', content: '' }))
-    .toMatchObject({ mode: 'create', kind: 'course-v10' })
+  expect(agentFileSchemas['file.write'].parse({ mode: 'create', name: 'same-parser.glx', kind: 'glx-v2', content: '' }))
+    .toMatchObject({ mode: 'create', kind: 'glx-v2' })
   expect(taskCapabilitySelectionSchema.parse({ capabilityProfile: 'general', skills: [] })).toEqual({ capabilityProfile: 'general', skills: [] })
 })
 
@@ -96,15 +95,15 @@ it('uses only explicit task targets and references, never unrelated tabs or task
   expect(executionContextCapabilityProfile(input)).toBe('general')
   expect(executionContextCapabilityProfile({ ...input, fileContext: { ...fileContext, references: [{ path: 'D:/report.docx', scope: 'file', pinned: true }] } })).toBe('office')
   const glx = { documents: [{ documentId: 'bound', writable: [{ kind: 'document' as const }] }] }
-  expect(executionContextCapabilityProfile(glx, ['course-v10'])).toBe('glx')
-  expect(executionContextToolProfile(glx, ['course-v10'])).toBe('glx')
-  expect(executionContextCapabilityProfile({ ...glx, capabilityProfile: 'general' }, ['course-v10'])).toBe('general')
-  expect(executionContextToolProfile({ ...glx, capabilityProfile: 'general' }, ['course-v10'])).toBe('general')
+  expect(executionContextCapabilityProfile(glx, ['glx-v2'])).toBe('glx')
+  expect(executionContextToolProfile(glx, ['glx-v2'])).toBe('glx')
+  expect(executionContextCapabilityProfile({ ...glx, capabilityProfile: 'general' }, ['glx-v2'])).toBe('general')
+  expect(executionContextToolProfile({ ...glx, capabilityProfile: 'general' }, ['glx-v2'])).toBe('general')
 })
 
 it('uses one exact planning reference to focus GLX sources without reclassifying unrelated or conflicting Skill choices', () => {
   const source = { documents: [{ documentId: 'bound', writable: [{ kind: 'document' as const }],
-    selection: [{ kind: 'course-instance' as const, surfaceId: 'page', instanceId: 'source-object' }] }],
+    glxSelection: { pageId: 'page', blockIds: ['source-object'] } }],
     capabilityProfile: 'glx' as const }
   const content = 'orchestrate-courseware#references/creation-plan.md'
   const presentation = 'orchestrate-courseware#references/presentation-script.md'
@@ -112,15 +111,15 @@ it('uses one exact planning reference to focus GLX sources without reclassifying
   for (const [selector, stage] of [[content, 'content'], [presentation, 'presentation']] as const) {
     const input = { ...source, skills: [selector, selector] }, original = structuredClone(input)
     expect(coursewarePlanningStage(input)).toBe(stage)
-    expect(executionContextCapabilityProfile(input, ['course-v10'])).toBe('general')
-    expect(executionContextToolProfile(input, ['course-v10'])).toBe('general')
+    expect(executionContextCapabilityProfile(input, ['glx-v2'])).toBe('general')
+    expect(executionContextToolProfile(input, ['glx-v2'])).toBe('general')
     expect(input).toEqual(original)
   }
   for (const skills of [[content, presentation], [content, production], [presentation, production], ['orchestrate-courseware'],
     [production], [`user/${content}`], [`workspace/${presentation}`],
     ['orchestrate-courseware#references/creation-plan.md#example']]) {
     expect(coursewarePlanningStage({ skills })).toBeUndefined()
-    expect(executionContextCapabilityProfile({ ...source, skills }, ['course-v10'])).toBe('glx')
+    expect(executionContextCapabilityProfile({ ...source, skills }, ['glx-v2'])).toBe('glx')
   }
 })
 
@@ -129,11 +128,9 @@ it.each(['creation-plan.md', 'presentation-script.md'] as const)(
     const directory = await mkdtemp(path.join(tmpdir(), 'planning-capability-wire-')); directories.push(directory)
     const host = new DocumentHostService(path.join(directory, 'documents'))
     host.tools.configureHostServices(fixture().services)
-    const project = createBlankCourseProjectV10('Planning source')
-    const session = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } },
-      path.join(directory, 'planning-source.glx'))
+    const session = await host.createGlx(createGlxModel({ title: 'Planning source' }))
     const source = await host.internalAPI.read(session.documentId)
-    const page = { kind: 'course-surface' as const, surfaceId: componentSurfaces(project)[0]!.id }
+    const page = { kind: 'course-surface' as const, surfaceId: modelToProjectData(source.model).deck.pages[0]!.id }
     const documents = [{ documentId: session.documentId, writable: [page], selection: [page] }]
     const requests: ModelRequest[] = []
     const provider: ModelProvider = { async *stream(request) {
@@ -164,7 +161,7 @@ it.each(['creation-plan.md', 'presentation-script.md'] as const)(
       expect(run.input.permission).toBe('workspace')
       const initial = requests[0]!, initialNames = initial.tools!.map(tool => tool.name)
       expect(initialNames).toEqual(expect.arrayContaining(['file.read', 'file.write']))
-      for (const name of ['project.read', 'project.apply', 'object.insert', 'course.configure']) expect(initialNames, name).not.toContain(name)
+      for (const name of ['project.read', 'project.apply', 'object.insert', 'course.configure', 'project.edit']) expect(initialNames, name).not.toContain(name)
       const explicitSkills = initial.messages.filter(message => typeof message.content === 'string'
         && message.content.startsWith('本任务明确指定的 Skill（'))
         .map(message => JSON.parse(String(message.content).slice(String(message.content).indexOf('\n') + 1)))
@@ -241,7 +238,7 @@ it.each([
   const provider: ModelProvider = { async *stream(request) {
     expect(request.tools!.some(tool => tool.name === 'file.write')).toBe(true)
     const call = turn === 0 ? { name: 'file.write', input: native
-      ? { mode: 'create', name: filename, kind: 'course-v10', content: '' }
+      ? { mode: 'create', name: filename, kind: 'glx-v2', content: '' }
       : { mode: 'create', path: filename, content: html } } : undefined
     const id = `entry-${turn++}`
     const toolCalls = call ? [{ id, name: call.name, argumentsText: JSON.stringify(call.input) }] : []
@@ -267,7 +264,8 @@ it.each([
     const saved = path.join(workspaceRoot, filename)
     if (native) {
       const reopened = await new DocumentHostService(path.join(directory, 'reopen')).open(saved)
-      expect(reopened).toMatchObject({ dirty: false, model: { kind: 'course-v10' } })
+      expect(reopened.dirty).toBe(false)
+      expect(modelToProjectData(reopened.model).manifest).toMatchObject({ schemaVersion: 2, title: '灯塔' })
     } else {
       expect(await readFile(saved, 'utf8')).toBe(html)
     }

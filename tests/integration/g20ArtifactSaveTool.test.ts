@@ -1,5 +1,6 @@
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
-import { imageDataSchema } from '../../src/components/image/data'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { createGlxProjectSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { requireWorkspaceRoot } from '../helpers/workspaceGrant'
 // @vitest-environment node
 import { promises as fs } from 'node:fs'
@@ -7,9 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { artifactDeliverySource } from '../../src/core/tools/HostArtifactTools'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 import { imageProvenance } from '../../src/main/workbench/images/imageRoute'
@@ -59,18 +58,18 @@ it('saves the returned ready speech source through its media owner and rejects u
     const generated = data(await host.tools.execute('speech-owner', 'generate', { name: 'media.start', input: { kind: 'speech', engine: 'local', prompt: 'Fixed delivery fixture' } }))
     expect(generated).toMatchObject({ status: 'started', job: { status: 'ready' } })
     const resource = generated.job.resources[0]
-    const receipt = data(await host.tools.execute('speech-owner', 'save', { name: 'artifact.save', input: { source: resource.source, destination: 'speech.wav' } }))
+    const receipt = data(await host.tools.execute('speech-owner', 'save', { name: 'file.save', input: { source: resource.source, destination: 'speech.wav' } }))
     expect(receipt).toMatchObject({ status: 'written', sourceKind: 'media', sourceId: resource.source, byteLength: wav.byteLength, path: path.join(root, 'speech.wav') })
     expect(await fs.readFile(receipt.path)).toEqual(wav)
     expect(readResource).toHaveBeenCalledWith('speech-owner', resource.resourceId)
-    expect(await host.tools.execute('speech-owner', 'unknown', { name: 'artifact.save', input: { source: 'media:unknown', destination: 'unknown.wav' } }))
+    expect(await host.tools.execute('speech-owner', 'unknown', { name: 'file.save', input: { source: 'media:unknown', destination: 'unknown.wav' } }))
       .toMatchObject({ kind: 'error', message: '媒体资源不存在或类型不受支持' })
     expect(readResource).toHaveBeenCalledWith('speech-owner', 'unknown')
     await begin('unrelated')
-    expect(await host.tools.execute('unrelated', 'foreign', { name: 'artifact.save', input: { source: resource.source, destination: 'foreign.wav' } }))
+    expect(await host.tools.execute('unrelated', 'foreign', { name: 'file.save', input: { source: resource.source, destination: 'foreign.wav' } }))
       .toMatchObject({ kind: 'error', message: '语音资源不属于当前任务' })
     await host.tools.stop('speech-owner')
-    expect(await host.tools.execute('speech-owner', 'late', { name: 'artifact.save', input: { source: resource.source, destination: 'late.wav' } }))
+    expect(await host.tools.execute('speech-owner', 'late', { name: 'file.save', input: { source: resource.source, destination: 'late.wav' } }))
       .toMatchObject({ kind: 'error' })
     for (const filename of ['unknown.wav', 'foreign.wav', 'late.wav']) await expect(fs.stat(path.join(root, filename))).rejects.toMatchObject({ code: 'ENOENT' })
     expect(synthesize).toHaveBeenCalledOnce()
@@ -86,11 +85,10 @@ it('saves the returned ready speech source through its media owner and rejects u
 it('preflights without writing, then saves a cold-opened ready image to a new workspace folder without regeneration or overwrite', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-artifact-save-tool-'))
   try {
-    const journalDirectory = path.join(root, 'documents'), filename = path.join(root, 'source.h5lesson')
+    const journalDirectory = path.join(root, 'documents'), filename = path.join(root, 'source.glx')
     let host = new DocumentHostService(journalDirectory)
-    const document = await host.internalAPI.create({ kind: 'course-v10',
-      project: createBlankCourseProjectV10('Ready image delivery'), resources: { assets: {}, components: {} } }, 'source.h5lesson')
-    await host.internalAPI.save(document.documentId, filename)
+    const document = await host.createGlx(createGlxModel({ title: 'Ready image delivery' }))
+    await host.saveGlx(document.documentId, filename)
     const bytes = await fs.readFile(path.resolve('tests/fixtures/g20M17/local-media.png'))
     const directory = path.join(root, 'images')
     // Persist an existing local PNG as a completed source. No network provider is used.
@@ -101,12 +99,10 @@ it('preflights without writing, then saves a cold-opened ready image to a new wo
     const ready = await seed.run({ jobId: 'image-document-ready', runId: 'source-run', documentId: document.documentId,
       operation: 'generate', prompt: 'Existing offline PNG', selection })
     expect(ready).toMatchObject({ status: 'ready', stopped: false, documentId: document.documentId })
-    const savedSource = await host.internalAPI.read(document.documentId)
-    if (savedSource.model.kind !== 'course-v10') throw new Error('Expected course')
-    expect(await host.internalAPI.dispatch({ documentId: savedSource.documentId, epoch: savedSource.epoch,
-      baseRevision: savedSource.revision, operationId: 'unsaved-source-title', actor: 'human',
-      mutation: { type: 'command', command: captureComponentOperation(savedSource.model.project,
-        [{ type: 'project.title.set', title: 'Unsaved source edit' }]) } })).toMatchObject({ status: 'applied' })
+    const port = createGlxProjectSession(host.registry.get(document.documentId), { actor: 'human' })
+    const next = port.snapshot()
+    next.manifest.title = 'Unsaved source edit'
+    await port.commit(next, port.revision)
     expect(await host.internalAPI.read(document.documentId)).toMatchObject({ dirty: true })
     const generate = vi.fn(async (): Promise<never> => { throw new Error('Saving must not generate an image') })
     const images = new ImageGenerationService({ directory, provider: { generate } })
@@ -142,10 +138,7 @@ it('preflights without writing, then saves a cold-opened ready image to a new wo
     configure(host)
     const currentDocumentId = await openRun(host, 'current', filename)
     expect(currentDocumentId).not.toBe(document.documentId)
-    const recovered = data(await host.tools.execute('current', 'status', { name: 'image.status', input: { job: ready.jobId } }))
-    expect(recovered).toMatchObject({ status: 'ready', documentId: currentDocumentId,
-      resources: [{ resourceId: ready.resources[0]!.resourceId }] })
-    const source = { source: recovered.resources[0].source }
+    const source = { source: `${ready.jobId}@${ready.resources[0]!.resourceId}` }
     const input = { ...source, destination: '制作素材/纸雕舞台.png' }
     const target = path.join(root, input.destination)
     expect(await host.tools.preflightArtifactSave('current', input))
@@ -153,53 +146,43 @@ it('preflights without writing, then saves a cold-opened ready image to a new wo
     await expect(fs.stat(path.dirname(target))).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await host.tools.preflightArtifactSave('current', { ...source, destination: '../outside.png' }))
       .toMatchObject({ outsideWorkspace: true, approvalRequired: true })
-    const saved = data(await host.tools.execute('current', 'save-ready', { name: 'artifact.save', input }))
+    const saved = data(await host.tools.execute('current', 'save-ready', { name: 'file.save', input }))
     expect(saved).toMatchObject({ status: 'written', sourceKind: 'image', path: target })
     const pixels = await sharp(await fs.readFile(saved.path)).raw().toBuffer({ resolveWithObject: true })
     expect(pixels).toEqual(await sharp(bytes).raw().toBuffer({ resolveWithObject: true }))
     await fs.writeFile(target, 'user edit')
-    expect(data(await host.tools.execute('current', 'save-again', { name: 'artifact.save', input })))
+    expect(data(await host.tools.execute('current', 'save-again', { name: 'file.save', input })))
       .toMatchObject({ status: 'conflict', path: target })
     expect(await fs.readFile(target, 'utf8')).toBe('user edit')
-    const current = await host.internalAPI.read(currentDocumentId)
-    if (current.model.kind !== 'course-v10') throw new Error('Expected course')
-    expect(current.model.project.title).toBe('Ready image delivery')
-    const surfaceId = componentSurfaces(current.model.project)[0]!.id
-    const surface = await host.tools.issueTarget('current', currentDocumentId, { kind: 'course-surface', surfaceId })
-    expect(await host.tools.execute('current', 'apply-ready', { name: 'media.insert',
-      input: { target: surface, resource: recovered.resources[0].resource } }))
-      .toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
-    const applied = await host.internalAPI.read(currentDocumentId)
-    if (applied.model.kind !== 'course-v10') throw new Error('Expected course')
-    const instanceId = componentSurfaces(applied.model.project)[0]!.childIds[0]!
-    const assetId = imageDataSchema.parse(applied.model.project.instances[instanceId]!.data).assetId
-    expect(await sharp(applied.model.resources.assets[assetId]).raw().toBuffer({ resolveWithObject: true })).toEqual(pixels)
+    const reopened = createGlxProjectSession(host.registry.get(currentDocumentId))
+    expect(reopened.snapshot().manifest.title).toBe('Ready image delivery')
+    const resource = await host.tools.readImageResource('current', currentDocumentId, source.source)
+    expect(await sharp(resource.bytes).raw().toBuffer({ resolveWithObject: true })).toEqual(pixels)
 
     await begin(host, 'no-document')
-    expect(await host.tools.execute('no-document', 'deny-document', { name: 'artifact.save',
+    expect(await host.tools.execute('no-document', 'deny-document', { name: 'file.save',
       input: { ...source, destination: 'denied-document.png' } })).toMatchObject({ kind: 'error', message: expect.stringContaining('已授权文档') })
-    expect(await host.tools.execute('current', 'deny-source', { name: 'artifact.save',
-      input: { source: recovered.resources[0].source.replace(recovered.resources[0].resourceId, 'image_' + '0'.repeat(64)), destination: 'denied-source.png' } }))
+    expect(await host.tools.execute('current', 'deny-source', { name: 'file.save',
+      input: { source: source.source.replace(ready.resources[0]!.resourceId, 'image_' + '0'.repeat(64)), destination: 'denied-source.png' } }))
       .toMatchObject({ kind: 'error', message: expect.stringContaining('已完成任务') })
     await begin(host, 'read-only', currentDocumentId, 'read-only')
-    expect(await host.tools.execute('read-only', 'deny-write', { name: 'artifact.save',
+    expect(await host.tools.execute('read-only', 'deny-write', { name: 'file.save',
       input: { ...source, destination: 'denied-write/image.png' } })).toMatchObject({ kind: 'error' })
-    const clonePath = path.join(root, 'clone.h5lesson')
+    const clonePath = path.join(root, 'clone.glx')
     await fs.copyFile(filename, clonePath)
     await openRun(host, 'other-path', clonePath)
-    expect(await host.tools.execute('other-path', 'deny-path', { name: 'artifact.save',
+    expect(await host.tools.execute('other-path', 'deny-path', { name: 'file.save',
       input: { ...source, destination: 'denied-path.png' } }))
       .toMatchObject({ kind: 'error', message: expect.stringContaining('已授权文档') })
 
-    const replacementPath = path.join(root, 'replacement.h5lesson')
-    const replacement = await host.internalAPI.create({ kind: 'course-v10',
-      project: createBlankCourseProjectV10('Different project'), resources: { assets: {}, components: {} } }, 'replacement.h5lesson')
-    await host.internalAPI.save(replacement.documentId, replacementPath)
+    const replacementPath = path.join(root, 'replacement.glx')
+    const replacement = await host.createGlx(createGlxModel({ title: 'Different project' }))
+    await host.saveGlx(replacement.documentId, replacementPath)
     await fs.copyFile(replacementPath, filename)
     const replacementHost = new DocumentHostService(journalDirectory)
     configure(replacementHost)
     await openRun(replacementHost, 'other-project', filename)
-    expect(await replacementHost.tools.execute('other-project', 'deny-project', { name: 'artifact.save',
+    expect(await replacementHost.tools.execute('other-project', 'deny-project', { name: 'file.save',
       input: { ...source, destination: 'denied-project.png' } }))
       .toMatchObject({ kind: 'error', message: expect.stringContaining('已授权文档') })
     for (const name of ['denied-document.png', 'denied-source.png', 'denied-write', 'denied-path.png', 'denied-project.png'])
@@ -208,6 +191,8 @@ it('preflights without writing, then saves a cold-opened ready image to a new wo
     expect(await images.read(ready.jobId)).toMatchObject({ runId: 'source-run', documentId: document.documentId, status: 'ready', stopped: false })
     await host.tools.stop('current'); await host.tools.stop('no-document'); await host.tools.stop('read-only')
     await host.tools.stop('other-path'); await replacementHost.tools.stop('other-project')
+    await closeTestDocuments(replacementHost)
+    await closeTestDocuments(host)
   } finally {
     if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep) || !path.basename(root).startsWith('g20-artifact-save-tool-'))
       throw new Error('Unexpected test directory')
@@ -239,9 +224,8 @@ it('saves a fetched workspace image through the existing artifact writer and ret
       }) },
   })
   try {
-    const document = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10('Fetched image'),
-      resources: { assets: {}, components: {} } }, 'source.h5lesson')
-    await host.internalAPI.save(document.documentId, path.join(root, 'source.h5lesson'))
+    const document = await host.createGlx(createGlxModel({ title: 'Fetched image' }))
+    await host.saveGlx(document.documentId, path.join(root, 'source.glx'))
     const begin = (runId: string, workspaceRoot = root) => host.tools.beginRun({ runId, actor: 'agent',
       documents: [{ documentId: document.documentId, writable: [{ kind: 'document' }] }], fileAccess: { permission: 'workspace', workspaceRoot } })
     await begin('fetch-owner')
@@ -249,29 +233,30 @@ it('saves a fetched workspace image through the existing artifact writer and ret
     const fetched = data(await host.tools.execute('fetch-owner', 'fetch', { name: 'image.fetch', input: { image: found.candidates[0].image } }))
     expect(fetched).toMatchObject({ status: 'ready', source: { kind: 'open-library', title: 'Offline fixture' } })
     const original = await host.tools.readOpenImagePreview('fetch-owner', fetched.resource)
-    const receipt = data(await host.tools.execute('fetch-owner', 'save', { name: 'artifact.save',
+    const receipt = data(await host.tools.execute('fetch-owner', 'save', { name: 'file.save',
       input: { source: fetched.resource, destination: 'download.png' } }))
     expect(receipt).toMatchObject({ status: 'written', sourceKind: 'image', sourceId: fetched.resource, path: path.join(root, 'download.png') })
     expect(await fs.readFile(receipt.path)).toEqual(Buffer.from(original.bytes))
-    expect(data(await host.tools.execute('fetch-owner', 'overwrite', { name: 'artifact.save',
+    expect(data(await host.tools.execute('fetch-owner', 'overwrite', { name: 'file.save',
       input: { source: fetched.resource, destination: 'download.png' } }))).toMatchObject({ status: 'conflict' })
     expect(await fs.readFile(receipt.path)).toEqual(Buffer.from(original.bytes))
     await begin('same-workspace')
-    expect(data(await host.tools.execute('same-workspace', 'reuse', { name: 'artifact.save',
+    expect(data(await host.tools.execute('same-workspace', 'reuse', { name: 'file.save',
       input: { source: fetched.resource, destination: 'reused.png' } }))).toMatchObject({ status: 'written' })
     expect(await fs.readFile(path.join(root, 'reused.png'))).toEqual(Buffer.from(original.bytes))
     const unrelatedRoot = path.join(root, 'unrelated-workspace'); await fs.mkdir(unrelatedRoot)
     await begin('unrelated', unrelatedRoot)
-    expect(await host.tools.execute('unrelated', 'foreign', { name: 'artifact.save',
+    expect(await host.tools.execute('unrelated', 'foreign', { name: 'file.save',
       input: { source: fetched.resource, destination: 'foreign.png' } })).toMatchObject({ kind: 'error' })
     await host.tools.stop('fetch-owner')
-    expect(await host.tools.execute('fetch-owner', 'late', { name: 'artifact.save',
+    expect(await host.tools.execute('fetch-owner', 'late', { name: 'file.save',
       input: { source: fetched.resource, destination: 'late.png' } })).toMatchObject({ kind: 'error' })
     await expect(fs.stat(path.join(unrelatedRoot, 'foreign.png'))).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(fs.stat(path.join(root, 'late.png'))).rejects.toMatchObject({ code: 'ENOENT' })
     expect(getBytes).toHaveBeenCalledOnce()
     expect(generate).not.toHaveBeenCalled()
     await host.tools.stop('unrelated'); await host.tools.stop('same-workspace')
+    await closeTestDocuments(host)
   } finally {
     if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep) || !path.basename(root).startsWith('g20-fetched-artifact-'))
       throw new Error('Unexpected test directory')

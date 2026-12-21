@@ -1,25 +1,42 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { chromium, type Frame } from '@playwright/test'
+import type { Frame } from '@playwright/test'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import type { WebFrameMain } from 'electron'
 import { captureFramePaintInRealm, waitForCaptureFramePaint } from '../../src/main/workbench/observation/captureFramePaint'
 
 it('capture paint waits visible opaque frames and skips hidden ancestors, including open shadow iframe trees', async () => {
-  const browser = await chromium.launch({ headless: true })
+  const browser = await launchTestChromium()
   try {
-    const page = await browser.newPage()
-    await page.setContent('<div id="visible"></div><div id="hidden"></div>')
-    await page.evaluate(() => {
+    // Chrome needs a committed top-level site for the sandboxed srcdoc tree.
+    const page = await browser.newPage({ offline: true })
+    const url = 'https://capture.test/'
+    await page.route(url, route => route.fulfill({ contentType: 'text/html', body: '<div id="visible"></div><div id="hidden"></div>' }))
+    await page.goto(url)
+    await page.evaluate(async () => {
+      const loaded: Promise<void>[] = []
       for (const id of ['visible', 'hidden']) {
         const shadow = document.getElementById(id)!.attachShadow({ mode: 'open' }), frame = document.createElement('iframe')
+        loaded.push(new Promise(resolve => frame.addEventListener('load', () => resolve(), { once: true })))
         frame.sandbox.add('allow-scripts')
-        frame.srcdoc = `<p>${id}</p>` + (id === 'hidden' ? '<iframe sandbox="allow-scripts" srcdoc="<p>hidden-nested</p>"></iframe>' : '')
+        frame.srcdoc = `<p>${id}</p>`
         shadow.append(frame)
       }
+      await Promise.all(loaded)
     })
-    await page.waitForFunction(() => [...document.querySelectorAll('div')].every(host => host.shadowRoot?.querySelector('iframe')?.contentWindow))
+    // Attach the nested frame after Playwright has attached to its opaque
+    // parent. Chromium can otherwise omit that child from the frame tree.
+    await page.frameLocator('#hidden iframe').locator('p').evaluate(async () => {
+      const nested = document.createElement('iframe')
+      const loaded = new Promise<void>(resolve => nested.addEventListener('load', () => resolve(), { once: true }))
+      nested.sandbox.add('allow-scripts')
+      nested.srcdoc = '<p>hidden-nested</p>'
+      document.body.append(nested)
+      await loaded
+    })
     const frames = page.frames()
     expect(frames).toHaveLength(4)
+    await Promise.all(frames.map(frame => frame.waitForFunction(() => innerWidth > 0 && innerHeight > 0)))
     await page.evaluate(() => { document.getElementById('hidden')!.hidden = true })
     for (const frame of frames) {
       await frame.evaluate(() => {
@@ -38,8 +55,23 @@ it('capture paint waits visible opaque frames and skips hidden ancestors, includ
     })
     const hidden = frames.find(frame => frame !== page.mainFrame() && frame.childFrames().length === 1)!
     await hidden.evaluate(() => window.postMessage({ type: 'guoling.capture.paint', token: 'one-capture', visible: true }, '*'))
+    // Hold the visible document's font readiness until capture has requested
+    // it. The first paint must measure the final face, not fallback glyphs.
+    await page.evaluate(() => {
+      const gate = new Promise<void>(resolve => document.addEventListener('release-fonts', () => resolve(), { once: true }))
+      Object.defineProperty(document.fonts, 'ready', { get() {
+        document.documentElement.dataset.fontWait = 'started'
+        return gate
+      } })
+    })
     await page.mainFrame().evaluate(script('start'))
-    try { await Promise.all(frames.map(frame => frame.evaluate(script('wait')))) }
+    try {
+      const painted = Promise.all(frames.map(frame => frame.evaluate(script('wait'))))
+      await expect.poll(() => page.evaluate(() => document.documentElement.dataset.fontWait)).toBe('started')
+      expect(await page.evaluate(() => document.documentElement.dataset.paintCalls)).toBeUndefined()
+      await page.evaluate(() => document.dispatchEvent(new Event('release-fonts')))
+      await painted
+    }
     finally { await Promise.all(frames.map(frame => frame.evaluate(script('dispose')))) }
     for (const frame of frames) {
       const value = await frame.evaluate(() => ({ text: document.body.textContent ?? '', width: innerWidth, height: innerHeight,
@@ -52,7 +84,7 @@ it('capture paint waits visible opaque frames and skips hidden ancestors, includ
 }, 10_000)
 
 it('paints nested child surfaces before the containing frame takes its final paint turns', async () => {
-  const browser = await chromium.launch({ headless: true })
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage()
     await page.setContent('<iframe srcdoc="<p>Child surface</p>"></iframe>')

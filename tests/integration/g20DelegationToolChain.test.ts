@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { promises as fs } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
@@ -10,8 +11,7 @@ import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
 import type { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 
 it('blocks unverified paid delegation and routes an approved managed copy through jobs and sealed readback', async () => {
-  const base = path.resolve('output/g20/b23')
-  await fs.mkdir(base, { recursive: true })
+  const base = tmpdir()
   const root = await fs.mkdtemp(path.join(base, 'delegation-chain-'))
   const workspaceRoot = path.join(root, 'workspace')
   await fs.mkdir(workspaceRoot)
@@ -54,9 +54,14 @@ it('blocks unverified paid delegation and routes an approved managed copy throug
     expect(submitted).toMatchObject({ kind: 'read', data: { job: expect.stringMatching(/^delegate-/) } })
     if (submitted.kind !== 'read') throw new Error('delegate did not return a job')
     const job = (submitted.data as { job: string }).job
-    const waited = await gateway.execute('active', 'wait', { name: 'job.wait', input: { job, milliseconds: 5000 } })
+    const waited = await gateway.executeOrdinary('active', 'wait', { name: 'file.read', input: { source: 'jobs', job, waitMs: 5000 } })
     expect(waited).toMatchObject({ kind: 'read', data: { kind: 'delegation', status: 'ready', terminal: true } })
-    const read = await gateway.execute('active', 'read', { name: 'delegate.read', input: { job, name: 'answer.txt' } })
+    if (waited.kind !== 'read') throw new Error('Missing job receipt')
+    const { snapshot } = waited.data as { snapshot: { artifacts: { source: string; digest: string }[] } }
+    expect(snapshot.artifacts).toMatchObject([{ source: `${job}@answer.txt`, digest: expect.any(String) }])
+    const [artifact] = snapshot.artifacts
+    const read = await gateway.executeOrdinary('active', 'read', { name: 'file.read',
+      input: { source: 'artifact', sourceId: artifact.source, version: artifact.digest } })
     expect(read).toMatchObject({ kind: 'read', data: { status: 'read', job, name: 'answer.txt',
       verifiedBytes: true, text: 'verified candidate' } })
     expect(run).toHaveBeenCalledTimes(1)
@@ -64,7 +69,7 @@ it('blocks unverified paid delegation and routes an approved managed copy throug
   } finally {
     const actualBase = await fs.realpath(base), actualRoot = await fs.realpath(root)
     const relative = path.relative(actualBase, actualRoot)
-    if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`)) throw new Error('委派测试清理超出 b23')
+    if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`)) throw new Error('委派测试清理超出临时目录')
     await fs.rm(actualRoot, { recursive: true, force: true })
   }
 }, 15_000)

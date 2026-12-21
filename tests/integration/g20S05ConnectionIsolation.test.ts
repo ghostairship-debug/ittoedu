@@ -76,6 +76,8 @@ async function fixture() {
     const current = await service.operate({ type: 'conversation', workspaceId, conversationId }) as { revision: number }
     const sent = await service.operate({ type: 'send', workspaceId, conversationId, submissionId: randomUUID(),
       expectedRevision: current.revision, text, documents: [] }) as { run: ExecutionRunRecord }
+    const finished = await service.engine.wait(sent.run.runId)
+    expect(finished.status, JSON.stringify(finished.failure)).toBe('completed')
     for (let attempt = 0; attempt < 150; attempt++) {
       const run = await service.operate({ type: 'run', runId: sent.run.runId }) as ExecutionRunRecord | null
       const latest = await service.operate({ type: 'conversation', workspaceId, conversationId }) as { messages: Array<{ role: string; runId?: string }> }
@@ -88,7 +90,7 @@ async function fixture() {
   return { root, origin, settings, service, workspaceId, conversationId, config, first, received, sendTurn }
 }
 
-it('S05-T02 reuses one product connection selection for three turns and switches account credentials for later requests', async () => {
+it('S05-T02 reuses one product connection selection for three turns and switches provider credentials for later requests', async () => {
   const { root, settings, first, config, received, sendTurn, service, workspaceId, conversationId } = await fixture()
   const runs = []
   for (const index of [1, 2, 3]) runs.push(await sendTurn(`同账户第 ${index} 轮`))
@@ -100,7 +102,7 @@ it('S05-T02 reuses one product connection selection for three turns and switches
 
   // An unchanged save keeps revision 1; a changed setting on the same account and address is a new revision with the same credential.
   expect((await settings.saveConnection({ id: first.connection.id, expectedRevision: 1, connection: config })).connection.revision).toBe(1)
-  const retained = await settings.saveConnection({ id: first.connection.id, expectedRevision: 1, connection: { ...config, billing: { kind: 'token-plan' } } })
+  const retained = await settings.saveConnection({ id: first.connection.id, expectedRevision: 1, connection: { ...config, accountId: 'renamed-label', billing: { kind: 'token-plan' } } })
   expect(retained.hasCredential).toBe(true)
   const retainedRun = await sendTurn('同账户同地址更新配置后继续使用')
   expect(retainedRun.input.selection.connection).toMatchObject({ id: first.connection.id, revision: 2,
@@ -108,18 +110,18 @@ it('S05-T02 reuses one product connection selection for three turns and switches
   expect(received[3]).toEqual({ path: '/primary/v1/chat/completions', authorization: 'Bearer fixture-key-A', model: 'fixture-model' })
 
   const blankAccountB = await settings.saveConnection({ id: first.connection.id, expectedRevision: 2,
-    connection: { ...config, accountId: 'account-B' } })
+    connection: { ...config, provider: 'fixture-provider-B', accountId: 'account-B' } })
   expect(blankAccountB.hasCredential).toBe(false)
   const current = await service.operate({ type: 'conversation', workspaceId, conversationId }) as { revision: number }
   await expect(service.operate({ type: 'send', workspaceId, conversationId, submissionId: randomUUID(),
     expectedRevision: current.revision, text: '账户已变但尚无新密钥', documents: [] })).rejects.toThrow()
   expect(received).toHaveLength(4)
   const accountB = await settings.saveConnection({ id: first.connection.id, expectedRevision: 3,
-    connection: { ...config, accountId: 'account-B' }, apiKey: 'fixture-key-B' })
+    connection: { ...config, provider: 'fixture-provider-B', accountId: 'account-B' }, apiKey: 'fixture-key-B' })
   expect(accountB.connection.revision).toBe(4)
   expect(accountB.connection.auth.credentialRef).not.toBe(first.connection.auth.credentialRef)
   const next = await sendTurn('切换账户后的新请求')
-  expect(next.input.selection.connection).toMatchObject({ id: first.connection.id, revision: 4, accountId: 'account-B',
+  expect(next.input.selection.connection).toMatchObject({ id: first.connection.id, revision: 4, provider: 'fixture-provider-B', accountId: 'account-B',
     auth: { kind: 'api-key', credentialRef: accountB.connection.auth.credentialRef } })
   expect(received[4]).toEqual({ path: '/primary/v1/chat/completions', authorization: 'Bearer fixture-key-B', model: 'fixture-model' })
   expect(received).toHaveLength(5)

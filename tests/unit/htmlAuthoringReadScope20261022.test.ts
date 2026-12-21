@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createDomAuthoring } from '../../src/components/web/authoringDom'
-import { createNestedDomAuthoring } from '../../src/components/web/nestedAuthoringDom'
+import { createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
+import { createNestedDomAuthoring } from '../../src/shared/html/preview/nestedAuthoringDom'
 
 const disposers: Array<() => void> = []
 afterEach(() => {

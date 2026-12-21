@@ -1,20 +1,10 @@
 import { BUNDLED_FONT_FAMILIES } from './bundledFontFamilies'
 
-/**
- * Two kinds of font, two different bills. `bundled` families ship inside the
- * app, so an export can embed them and the layout survives a machine change at
- * the cost of file size; `system` families are whatever the machine happens to
- * have, which keeps exports small and makes the layout machine-dependent.
- */
+/** Editor availability does not imply an offline reader can resolve that family. */
 export type FontFamilySource = 'bundled' | 'system'
 
 const BUNDLED_FONT_FAMILY_SET = new Set(BUNDLED_FONT_FAMILIES)
 
-/**
- * Classify a family. Membership comes from the bundled font module — the single
- * truth about what we ship — so the picker can never promise an embed for a
- * family the export does not have bytes for.
- */
 export function fontFamilySource(fontFamily: string): FontFamilySource {
   return BUNDLED_FONT_FAMILY_SET.has(fontFamily.trim()) ? 'bundled' : 'system'
 }
@@ -30,11 +20,11 @@ export const FONT_FAMILY_SOURCE_TAGS: Record<
 > = {
   bundled: {
     badge: '内置',
-    cost: '内置字体：导出时嵌入，换机器排版不变，文件更大',
+    cost: '编辑器内置字体。网页需用 @font-face 引用本地字体文件，离线导出时才会嵌入，文件更大',
   },
   system: {
     badge: '系统',
-    cost: '系统字体：导出不嵌入，文件小，没装该字体的机器上排版可能变样',
+    cost: '仅选系统字体时不嵌入字体文件，未安装该字体的设备上排版可能变样',
   },
 }
 

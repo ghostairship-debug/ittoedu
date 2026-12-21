@@ -1,17 +1,16 @@
-import { _electron as electron, expect, test, type ElectronApplication } from '@playwright/test'
+import { expect, test, type ElectronApplication } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { BACKGROUND_E2E_ENV } from '../../src/main/windowVisibility'
-import { setupSelectionUI } from './helpers/g20SelectionHarness'
+import { closeSelectionApp, launchSelectionApp, setupSelectionUI } from './helpers/g20SelectionHarness'
 
 const root = resolve(__dirname, '../..')
 const fixtureText = (text: string) => `data: ${JSON.stringify({ id: 'm08-fixture', model: 'fixture-selection', choices: [{ index: 0, delta: { role: 'assistant', content: text }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`
 
 test('M08-T04 selected files: failed read retries, large read cancels and removes, only successful snapshots send', async () => {
   test.setTimeout(120_000)
-  const output = join(root, 'output/g20/m08/attachment-ui'); mkdirSync(output, { recursive: true })
+  const output = join(process.env.AI_SCRATCH ?? join(root, 'output'), 'g20/m08/attachment-ui'); mkdirSync(output, { recursive: true })
   const directory = mkdtempSync(join(output, 'failure-cancel-'))
   const workspace = join(directory, 'workspace'); mkdirSync(workspace)
   const goodPath = join(workspace, 'good.txt'), retryPath = join(workspace, 'retry.txt'), largePath = join(workspace, 'large.txt')
@@ -35,9 +34,8 @@ test('M08-T04 selected files: failed read retries, large read cancels and remove
   let app: ElectronApplication | undefined
   try {
     const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`
-    app = await electron.launch({ cwd: root, args: ['.', `--user-data-dir=${join(directory, 'profile')}`], env: { ...process.env, VITE_DEV_SERVER_URL: '', [BACKGROUND_E2E_ENV]: '1' } })
+    app = await launchSelectionApp(directory)
     const page = await app.firstWindow()
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1600, 1000))
     await setupSelectionUI(app, page, endpoint, workspace)
 
     // The real main-process attachment reader uses node:fs promises.open. Hold
@@ -73,11 +71,14 @@ test('M08-T04 selected files: failed read retries, large read cancels and remove
     await expect(large).toContainText('读取中')
     await expect.poll(() => large.getByLabel('large.txt读取进度').evaluate(element => (element as HTMLProgressElement).value)).toBeGreaterThan(0)
     expect(await large.getByLabel('large.txt读取进度').evaluate(element => (element as HTMLProgressElement).value)).toBeLessThan(1)
+    const attachments = page.locator('.attachment-composer__reference > summary')
+    await attachments.filter({ hasText: 'good.txt' }).click()
     await expect(page.getByLabel('good.txt用途')).toBeVisible()
 
     writeFileSync(retryPath, retryBytes)
     await failed.getByRole('button', { name: '重试', exact: true }).click()
     await expect(failed).toBeHidden()
+    await attachments.filter({ hasText: 'retry.txt' }).click()
     await expect(page.getByLabel('retry.txt用途')).toBeVisible()
     await large.getByRole('button', { name: '取消处理', exact: true }).click()
     await expect(large).toContainText('已取消，此项不会发送')
@@ -85,9 +86,9 @@ test('M08-T04 selected files: failed read retries, large read cancels and remove
     await expect(large).toContainText('已取消，此项不会发送')
     await large.getByRole('button', { name: '移除失败项', exact: true }).click()
     await expect(large).toBeHidden()
-    await expect(page.getByLabel('large.txt用途')).toBeHidden()
+    await expect(attachments.filter({ hasText: 'large.txt' })).toHaveCount(0)
 
-    const composer = page.getByLabel('给创作助手发消息')
+    const composer = page.getByLabel('给果铃AI发消息')
     await composer.fill('M08 仅发送已成功的两项附件')
     await page.getByRole('button', { name: '发送', exact: true }).click()
     await expect(page.getByRole('dialog', { name: '发送前的服务与范围说明' })).toHaveCount(0)
@@ -118,8 +119,7 @@ test('M08-T04 selected files: failed read retries, large read cancels and remove
   } finally {
     if (app) {
       await app.evaluate(() => (globalThis as typeof globalThis & { __m08ReadGate?: { restore(): void } }).__m08ReadGate?.restore()).catch(() => {})
-      await app.evaluate(({ app, BrowserWindow }) => { BrowserWindow.getAllWindows().forEach(window => window.destroy()); app.exit(0) }).catch(() => {})
-      await app.close().catch(() => {})
+      await closeSelectionApp(app)
     }
     server.closeAllConnections()
     await new Promise<void>(resolve => server.close(() => resolve()))

@@ -1,15 +1,14 @@
 import { equalComponentValue } from '../componentValue'
 import { mergedDocumentSource, planDocumentSourceMerge } from '../document/sourceMerge'
-import { analyzeHtmlAuthoringRecords, atTextRevision, HTML_AUTHORING_DATA_ID, HTML_AUTHORING_CONSUMER_ID, patchHtmlAuthoringRecords } from './htmlAuthoringRecords'
+import { analyzeHtmlAuthoringRecords, atTextRevision, HTML_AUTHORING_DATA_ID, patchHtmlAuthoringRecords, UnresolvedHtmlAuthoringEdit } from './htmlAuthoringRecords'
 import { createHtmlSourceLocator } from './htmlSourceLocator'
-import { revisedTextOrigin } from './htmlTextOrigin'
-import type { ComponentAuthorRecord } from '../contracts/component-platform/runtime'
+import { boundTextOrigin, revisedTextOrigin } from './htmlTextOrigin'
+import type { ComponentAuthorRecord } from './preview/contracts'
 import { scanHtmlSource, type HtmlSpan } from './htmlSourceScanner'
 
 type SourceEdit = 'replace-file' | { from: number; to: number }
 
-// Compare only for merge decisions. The DOM consumer needs the exact new
-// baseline, including indentation. NBSP and other authored spaces are content.
+// Distinguish a formatting-only reply from a replacement of the visible text.
 const collapsed = (value: string) => value.replace(/[ \t\r\n\f]+/g, ' ').replace(/^ | $/g, '')
 
 function replacesField(edit: SourceEdit | undefined, before: string, next: string,
@@ -24,16 +23,7 @@ function replacesField(edit: SourceEdit | undefined, before: string, next: strin
     && (edit.to <= end || before.slice(end, edit.to) === next.slice(current.end, edit.to + next.length - before.length))
 }
 
-/** A local delta can identify a candidate for diagnosis. Only the same
- * bound field on both sides of the delta can transfer the hand edit. */
-function changedText(before: string, next: string, record: ComponentAuthorRecord) {
-  const { baseline, textIndex, textSlot } = record.binding
-  if (record.kind !== 'text' || record.overrides.text === undefined || textIndex || textSlot || !baseline
-    || record.workbookReading || Object.keys(record.scope ?? {}).length) return
-  return revisedTextOrigin(before, next, record)
-}
-
-function mergeOverrides(record: ComponentAuthorRecord, value: string, explicit: boolean, onConflict: () => void) {
+function mergeOverrides(record: ComponentAuthorRecord, value: string, explicit: boolean, label: string) {
   const { baseline } = record.binding
   const overrides = { ...record.overrides }
   const field = record.kind === 'image' ? 'src' : 'text'
@@ -42,14 +32,12 @@ function mergeOverrides(record: ComponentAuthorRecord, value: string, explicit: 
   const formatting = field === 'text' ? collapsed(baseline) === collapsed(value) : baseline.trim() === value.trim()
   if (local === value || local === baseline || explicit && !formatting) delete overrides[field]
   else if (!formatting) {
-    // The original source, live canvas override and returned page are
-    // distinct. A whole-page reply does not authorize dropping the override.
     const plan = field === 'text' && planDocumentSourceMerge(baseline, local, value)
     if (plan && !plan.conflicts.length) {
       const merged = mergedDocumentSource(plan)
       if (merged === value) delete overrides[field]
       else overrides[field] = merged
-    } else onConflict()
+    } else unresolved(label)
   }
   return overrides
 }
@@ -58,92 +46,82 @@ function fieldAddress(path: ComponentAuthorRecord['binding']['path']) {
   return path.map(({ tag, attributes }) => {
     const { 'data-cw-author-key': _, ...identity } = attributes ?? {}
     return { tag, identity }
-  })
+  }).filter(({ tag, identity }) => !['div', 'span'].includes(tag) || Object.keys(identity).length)
 }
 
-/** A source replacement edits the page. Preserve its separate, software-owned edits
- * in that same transaction, even when the incoming page contains no editor code. */
+function unresolved(key: string): never {
+  throw new UnresolvedHtmlAuthoringEdit('旧稿修改“' + key + '”无法安全转接，请保留原稿与新提案并核对源码。')
+}
+
+function idCounts(source: string) {
+  const ids = new Map<string, number>()
+  for (const tag of scanHtmlSource(source).tokens) if (tag.kind === 'start-tag') {
+    const id = tag.attributes?.find(attr => attr.name === 'id')?.decodedValue
+    if (id) ids.set(id, (ids.get(id) ?? 0) + 1)
+  }
+  return ids
+}
+
+/** A legacy hand edit has no persistent overlay in a rewritten page. Resolve
+ * the field on both versions in one place, then commit the merged source.
+ * If the proposal would hide the hand edit, leave both inputs intact. */
 export function reconcileHtmlRewrite(before: string, next: string, edit?: SourceEdit) {
   const changes: { from: number; to: number; inserted: number }[] = []
   const untouched = { source: next, changes, notice: undefined }
   if (before === next || !before.includes(HTML_AUTHORING_DATA_ID)) return untouched
   const previous = analyzeHtmlAuthoringRecords(before)
+  // Even an empty legacy record set can still carry an executable consumer.
+  if (!previous.omitted.length) return untouched
   const prior = Object.entries(previous.authoringRecords)
-  if (!prior.length && !Object.keys(previous.frameSources).length) return untouched
 
   const incoming = analyzeHtmlAuthoringRecords(next)
   const records = { ...incoming.authoringRecords, ...previous.authoringRecords }
   const from = createHtmlSourceLocator(before), to = createHtmlSourceLocator(next)
-  const ids = new Map<string, number>()
-  for (const tag of scanHtmlSource(before).tokens) if (tag.kind === 'start-tag') {
-    const id = tag.attributes?.find(attr => attr.name === 'id')?.decodedValue
-    if (id) ids.set(id, (ids.get(id) ?? 0) + 1)
-  }
-  const unplaced: string[] = []
-  const conflicts: string[] = []
-  for (const [key, record] of prior) {
-    const attrs = record.binding.path.at(-1)?.attributes
+  let previousIds: Map<string, number> | undefined, nextIds: Map<string, number> | undefined
+  for (const [key, original] of prior) {
+    const record = atTextRevision(original, original.binding.textRevision?.baseline)
+    const { binding } = record
+    if (binding.textRevision) unresolved(key)
+    records[key] = record
+    if (!Object.keys(record.overrides).length || previous.source === incoming.source) continue
+
+    const attrs = binding.path.at(-1)?.attributes
     const anchored = attrs?.['data-cw-author-key']
-    // An id retained alongside a missing anchor is not a live binding.
     const old = anchored || attrs?.id ? from.locateRewritten(record, key, anchored ? undefined : attrs?.id) : undefined
-    if (!old || old.value !== record.binding.baseline) {
-      // A later source edit may restore the HTML id named in our notice.
-      // Only reconnect the original field. In particular, the same text at
-      // another address or in a different scene does not own the hand edit.
-      if (!old && attrs?.id && anchored && !ids.has(attrs.id)) {
-        const restored = to.locateRewritten(record, key, attrs.id)
-        if (restored && restored.value === record.binding.baseline
-          && equalComponentValue(restored.scope, record.scope ?? {})
-          && equalComponentValue(fieldAddress(record.binding.path), fieldAddress(restored.path))) {
-          records[key] = { ...record, binding: { ...record.binding, path: restored.path } }
-          continue
-        }
-      }
-      if (record.binding.textRevision && !record.binding.textVersion) continue
-      if (!edit || edit === 'replace-file' || edit.from === 0 && edit.to === before.length) continue
-      const priorText = atTextRevision(record, record.binding.textRevision?.baseline)
-      const change = changedText(previous.source, incoming.source, priorText)
+    if (!old) {
+      // One observed program literal can be edited in place. A value copied
+      // from another scene or an unused template cannot identify the sink.
+      if (record.kind !== 'text' || record.overrides.text === undefined || binding.textIndex || binding.textSlot ||
+        record.workbookReading || Object.keys(record.scope ?? {}).length) unresolved(key)
+      const field = boundTextOrigin(previous.source, record, binding.baseline)
+      if (!field) unresolved(key)
+      const change = revisedTextOrigin(previous.source, incoming.source, record)
       if (!change) {
-        if (change === null) unplaced.push('“' + priorText.binding.baseline.slice(0, 48) + '”的文字手改')
+        if (boundTextOrigin(incoming.source, record, binding.baseline)?.version !== field.version) unresolved(key)
         continue
       }
-      const { value, version } = change
-      const { text } = mergeOverrides(priorText, value, false, () => conflicts.push(attrs?.id ? '#' + attrs.id : key))
-      const textRevision = text === undefined ? { baseline: value } : { baseline: value, text }
-      records[key] = { ...record, binding: { ...record.binding, textRevision, textVersion: version } }
+      const overrides = mergeOverrides(record, change.value, false, key)
+      records[key] = { ...record, binding: { ...binding, baseline: change.value }, overrides }
       continue
     }
     const id = old.path.at(-1)?.attributes?.id
-    const current = to.locateRewritten(record, key, id && ids.get(id) === 1 ? id : undefined)
-    if (!current || !equalComponentValue(current.scope, old.scope)) {
-      const { geometry, text, src } = record.overrides
-      const field = geometry?.translateX !== undefined || geometry?.translateY !== undefined ? '位移'
-        : geometry ? '布局' : text !== undefined ? '文字' : src !== undefined ? '换图' : '手改'
-      // Static dragging stores only the software anchor. Remember the verified
-      // source address too while both identities are missing from the new page.
-      if (!current && id && ids.get(id) === 1 && anchored) {
-        records[key] = { ...record, binding: { ...record.binding, path: old.path } }
-      }
-      unplaced.push((id ? '#' + id : key) + ' 的' + field)
-      continue
-    }
-    // Without the explicit software anchor the runtime compares ordinary
-    // region ids, semantic attributes and the field's class as well.
-    const anchor = current.path.at(-1)?.attributes?.['data-cw-author-key']
-    const path = !anchor ? current.path : current.path.map(({ tag, index }, i) => i < current.path.length - 1 ? { tag, index }
-      : { tag, index, attributes: { 'data-cw-author-key': anchor } })
+    const label = id ? '#' + id : key
+    if (old.value !== binding.baseline || !equalComponentValue(old.scope, record.scope ?? {})) unresolved(label)
+    // Only a unique id from the original element may replace a lost anchor.
+    // Check the region and identity attributes too, ignoring plain wrappers.
+    const uniqueId = id && (previousIds ??= idCounts(before)).get(id) === 1 ? id : undefined
+    const current = to.locateRewritten(record, key, uniqueId)
+    if (!current || !equalComponentValue(current.scope, old.scope) ||
+      !current.path.at(-1)?.attributes?.['data-cw-author-key'] &&
+      !equalComponentValue(fieldAddress(old.path), fieldAddress(current.path))) unresolved(label)
+    // An id can be renamed. If the old id still points at a different node,
+    // the two identities disagree and neither node can inherit the hand edit.
+    if (uniqueId && current.path.at(-1)?.attributes?.id !== uniqueId &&
+      (nextIds ??= idCounts(next)).has(uniqueId)) unresolved(label)
     const explicit = replacesField(edit, before, next, old, current.elementSpan)
-    const overrides = mergeOverrides(record, current.value, explicit, () => conflicts.push(id ? '#' + id : key))
-    records[key] = { ...record, binding: { ...record.binding, path, baseline: current.value }, overrides }
+    const overrides = mergeOverrides(record, current.value, explicit, label)
+    records[key] = { ...record, binding: { ...binding, path: current.path, baseline: current.value }, overrides }
   }
-  const notice = [
-    unplaced.length && `原稿 ${unplaced.join('、')}在改稿中暂时无法定位。记录已保留。`,
-    conflicts.length && `${conflicts.join('、')} 的内容同时有改动，已保留手改，新提案保留在源码中。`,
-  ].filter(Boolean).join(' ') || undefined
-  // A source edit can add a base translation or duplicate an anchor
-  // without changing the recorded delta. Rebuild a derived style as needed.
-  if (!incoming.offsetStyle && !prior.some(([, r]) => r.binding.textOrigin || r.binding.textRevision && !r.binding.textVersion) && equalComponentValue(records, incoming.authoringRecords) && next.includes(HTML_AUTHORING_CONSUMER_ID)
-    && equalComponentValue(previous.frameSources, incoming.frameSources)) return { ...untouched, notice }
   const source = patchHtmlAuthoringRecords(next, records, { sources: previous.frameSources }, changes)
-  return { source, changes: source === next ? [] : changes, notice }
+  return { source, changes: source === next ? [] : changes, notice: undefined }
 }

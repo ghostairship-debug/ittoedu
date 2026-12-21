@@ -22,14 +22,31 @@ async function buttonAppearance(button: Locator) {
     for (const sheet of Array.from(document.styleSheets)) {
       try { visit(sheet.cssRules, sheet.href ?? 'inline') } catch { inaccessibleSources.push(sheet.href ?? 'inline') }
     }
-    const colorChannels = (value: string) => (value.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number)
+    // The edit button fades in from transparent. Composite its actual CSS
+    // backgrounds over the toolbar before comparing foreground and background.
+    const pixel = document.createElement('canvas')
+    pixel.width = pixel.height = 1
+    const context = pixel.getContext('2d')!
+    const layers = ['white']
+    for (let node: Element | null = element; node; node = node.parentElement)
+      layers.splice(1, 0, getComputedStyle(node).backgroundColor)
+    const paint = (color: string) => {
+      context.fillStyle = color
+      context.fillRect(0, 0, 1, 1)
+    }
+    const channels = () => [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)]
+    layers.forEach(paint)
+    const backgroundRGB = channels()
+    paint(computed.color)
+    const foregroundRGB = channels()
     const luminance = (channels: number[]) => channels.reduce((sum, value, index) => {
       const channel = value / 255
       return sum + (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4) * [0.2126, 0.7152, 0.0722][index]
     }, 0)
-    const foreground = luminance(colorChannels(computed.color))
-    const background = luminance(colorChannels(computed.backgroundColor))
+    const foreground = luminance(foregroundRGB)
+    const background = luminance(backgroundRGB)
     return {
+      foregroundRGB, backgroundRGB,
       text: element.textContent, ariaPressed: element.getAttribute('aria-pressed'), disabled: (element as HTMLButtonElement).disabled,
       hovered: element.matches(':hover'), focused: element.matches(':focus'),
       computed: Object.fromEntries(properties.map(property => [property, computed.getPropertyValue(property)])),
@@ -46,11 +63,12 @@ test('HTML authoring toolbar shows readable edit state and a reachable file menu
   try {
     await chooseM23Workspace(runtime.app, runtime.page, fixture.workspace)
     const editor = await openM23Html(runtime.page, 'light-edit.html')
-    const edit = editor.getByRole('button', { name: '编辑预览', exact: true })
+    const toolbar = editor.getByRole('toolbar', { name: 'HTML 分页', exact: true })
+    const edit = toolbar.getByRole('button', { name: '编辑', exact: true })
     await expect(edit).toBeEnabled()
     facts.beforeEdit = await buttonAppearance(edit)
     await edit.click()
-    const finish = editor.getByRole('button', { name: '完成编辑', exact: true })
+    const finish = toolbar.getByRole('button', { name: '完成编辑', exact: true })
     await expect(finish).toHaveAttribute('aria-pressed', 'true')
     await expect(finish).toBeEnabled()
     facts.editHovered = await buttonAppearance(finish)
@@ -79,6 +97,7 @@ test('HTML authoring toolbar shows readable edit state and a reachable file menu
     await runtime.page.mouse.move(2, 2)
     await m23Shot(fixture, runtime.page, info, '03-save-as-toolbar', runtime.app)
     expect((facts.editHovered as { colorContrast: number }).colorContrast, 'Finish-edit text should be legible immediately when its state changes').toBeGreaterThanOrEqual(4.5)
+    expect((facts.editHoveredStable as { colorContrast: number }).colorContrast, 'Finish-edit text should stay legible while hovered').toBeGreaterThanOrEqual(4.5)
     expect((facts.editResting as { colorContrast: number }).colorContrast, 'Resting finish-edit text should be legible').toBeGreaterThanOrEqual(4.5)
   } catch (error) {
     facts.failure = error instanceof Error ? error.stack ?? error.message : String(error)

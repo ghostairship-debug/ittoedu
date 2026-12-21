@@ -44,8 +44,11 @@ describe('shared document finite mathematics', () => {
   it('supports the explicit existing symbol table', () => {
     for (const [name, value] of Object.entries(MATH_SYMBOLS)) expect(parseDocumentMath(`\\${name}`)).toEqual({ type: 'symbol', value })
   })
-  it.each([String.raw`\foo{x}`, '$x$', String.raw`\frac{1}`, String.raw`x^^2`, String.raw`\sum_i^n`, String.raw`\left(x`, String.raw`\begin{matrix}1&2\\3\end{matrix}`, String.raw`\begin{aligned}x=2\end{aligned}`, String.raw`\begin{cases}x&a&b\end{cases}`, String.raw`\begin{matrix}\begin{matrix}x\end{matrix}\end{matrix}`, String.raw`\begin{matrix}1\\[2pt]2\end{matrix}`])('rejects incomplete or unsupported math %s with position', source => {
+  it.each([String.raw`\foo{x}`, '$x$', String.raw`\frac{1}`, String.raw`x^^2`, String.raw`\left(x`])('rejects incomplete or unsupported math %s with position', source => {
     expect(() => parseDocumentMath(source)).toThrow(DocumentMathError)
     try { parseDocumentMath(source) } catch (e) { expect((e as DocumentMathError).offset).toBeGreaterThanOrEqual(0) }
+  })
+  it.each([String.raw`\sum_i^n`, String.raw`\begin{matrix}1&2\\3\end{matrix}`, String.raw`\begin{aligned}x=2\end{aligned}`, String.raw`\begin{cases}x&a&b\end{cases}`, String.raw`\begin{matrix}\begin{matrix}x\end{matrix}\end{matrix}`, String.raw`\begin{matrix}1\\[2pt]2\end{matrix}`])('accepts valid KaTeX construct %s after removing the 13-pattern block', source => {
+    expect(() => parseDocumentMath(source)).not.toThrow()
   })
 })

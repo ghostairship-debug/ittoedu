@@ -1,18 +1,15 @@
 import type {
   DocumentBinding, DocumentDriver, DocumentEvent, DocumentModel, DocumentOperation,
   DocumentDispatchOptions, DocumentOperationResult, DocumentPersistence, DocumentSnapshot, DurableDocumentState,
-  DocumentSourceChange, DocumentVersionEvent, DocumentAcceptedChange, DocumentSnapshotHead, MediaBlobRef,
+  DocumentSourceChange, DocumentVersionEvent, DocumentAcceptedChange, DocumentSnapshotHead, MediaBlobRef, ProjectLayoutReport,
 } from '../../shared/workbench/document'
 import { isSourceDocumentModel } from '../../shared/workbench/document'
 import { documentDigest, documentOperationDigest } from './documentDigest'
 import { documentEqual } from './documentEqual'
-import { applyDocumentAcceptedChange, applyDocumentHistoryEntry, compactDocumentRecovery, createDocumentAcceptedChange, createDocumentModelUpdate, createDocumentStateTransition, documentAcceptedSourceRanges, documentHasUnsavedChanges, documentHistorySourceRanges, documentRecoveryModels } from './documentStateEffects'
+import { applyDocumentAcceptedChange, applyDocumentHistoryEntry, compactDocumentRecovery, createDocumentAcceptedChange, createDocumentModelUpdate, createDocumentStateTransition, documentAcceptedSourceRanges, documentHasUnsavedChanges, documentHistorySourceRanges, isolateRecoveryHistory } from './documentStateEffects'
 import { sourceEditsFromChanges, type SourceEdit, type SourceRangeChange } from '../../shared/document/sourceMerge'
 import { DocumentSaveFailure, type DocumentSaveIdentity, type DocumentSaveProof } from '../../shared/workbench/documentSave'
 import { retainDocumentResourceBytes } from '../drivers/resources'
-import { normalizeCourseDocumentModel, normalizeCourseDocumentRecovery } from '../drivers/workProjectRecovery'
-import { createWorkProjectMigrationMap, type WorkProjectMigrationMap } from '../../shared/contracts/component-platform/workProjectMigration'
-import { checkComponentExpectations, ComponentOperationConflict } from '../drivers/courseV10Operations'
 import type { GlxV2Driver } from '../drivers/GlxV2Driver'
 
 function glxDriver(driver: DocumentDriver): GlxV2Driver | undefined {
@@ -25,7 +22,6 @@ export interface CreateDocumentSession {
   model: DocumentModel
   binding: DocumentBinding
   saved?: boolean
-  courseProjectMigrationIds?: WorkProjectMigrationMap
 }
 
 /** Observes actual captured save revisions; never changes the save acknowledgement. */
@@ -114,16 +110,13 @@ export class DocumentSession {
 
   static async create(input: CreateDocumentSession, driver: DocumentDriver, persistence: DocumentPersistence): Promise<DocumentSession> {
     if (!input.documentId || !input.epoch || input.model.kind !== driver.kind) throw new Error('无效文档身份或 Driver')
-    const courseProjectMigrationIds = input.courseProjectMigrationIds ?? (input.model.kind === 'course-v10' && input.model.project.schemaVersion !== 11
-      ? createWorkProjectMigrationMap([input.model.project]) : undefined)
-    const model = normalizeCourseDocumentModel(input.model, courseProjectMigrationIds)
+    const model = input.model
     driver.validate(model)
-    const revision = model.kind === 'course-v9' || model.kind === 'course-v10' ? model.project.revision : glxDriver(driver)?.initialRevision ?? 0
+    const revision = glxDriver(driver)?.initialRevision ?? 0
     const state: DurableDocumentState = {
       schemaVersion: 3, disposition: 'active', documentId: input.documentId, epoch: input.epoch, sequence: 0,
       revision, savedRevision: input.saved ? revision : null,
       binding: structuredClone(input.binding), model: structuredClone(model),
-      ...(courseProjectMigrationIds ? { courseProjectMigrationIds: structuredClone(courseProjectMigrationIds) } : {}),
       past: [], future: [], operations: [], stoppedRuns: [],
     }
     if (input.saved) state.savedModel = state.model
@@ -156,9 +149,8 @@ export class DocumentSession {
     if (!epoch || ![1, 2, 3].includes(input.schemaVersion) || input.model.kind !== driver.kind
       || input.schemaVersion === 1 && input.disposition !== undefined
       || input.schemaVersion >= 2 && input.disposition !== 'active') throw new Error('无法恢复文档版本、终态或 Driver')
-    const normalized = normalizeCourseDocumentRecovery(input, model => driver.validate(model))
-    for (const model of documentRecoveryModels(normalized)) driver.validate(model)
-    const state = structuredClone(compactDocumentRecovery(normalized, driver))
+    const normalized = isolateRecoveryHistory(input, model => driver.validate(model))
+    const state = structuredClone(compactDocumentRecovery(normalized))
     if ((normalized.recoveryDiagnostics?.length ?? 0) > (input.recoveryDiagnostics?.length ?? 0)) {
       if (!persistence.preserveRecovery) throw new Error('历史需要隔离，但持久化服务不能保全原恢复记录；原输入未改动')
       const retained = await persistence.preserveRecovery(input)
@@ -175,11 +167,6 @@ export class DocumentSession {
   }
 
   get documentId(): string { return this.state.documentId }
-
-  /** File-owner read context only; deliberately absent from public snapshots and operation receipts. */
-  readCourseProjectMigrationIds(): WorkProjectMigrationMap | undefined {
-    return this.state.courseProjectMigrationIds ? structuredClone(this.state.courseProjectMigrationIds) : undefined
-  }
 
   private modelAtRevision(revision: number): DocumentModel | undefined {
     if (revision === this.state.revision) return this.state.model
@@ -206,10 +193,8 @@ export class DocumentSession {
     if (!Number.isSafeInteger(revision) || revision < 0 || revision > this.state.revision) return
     const model = this.modelAtRevision(revision)
     if (!model) return
-    const revisionModel: DocumentModel = model.kind === 'course-v9' ? { ...model, project: { ...model.project, revision } }
-      : model.kind === 'course-v10' ? { ...model, project: { ...model.project, revision } } : model
     return structuredClone({ ...this.readIdentity(), revision,
-      model: revisionModel,
+      model,
       dirty: revision === this.state.revision ? documentHasUnsavedChanges(this.state) : this.state.savedRevision !== revision,
       saving: false, recoverable: true,
       undoDepth: this.state.past.length, redoDepth: this.state.future.length })
@@ -259,7 +244,7 @@ export class DocumentSession {
   private readHead(): DocumentSnapshotHead {
     return { documentId: this.documentId, epoch: this.state.epoch, revision: this.state.revision, sequence: this.state.sequence,
       binding: structuredClone(this.state.binding), kind: this.state.model.kind,
-      ...(this.state.model.kind === 'course-v10' || this.state.model.kind === 'course-v9' ? { projectId: this.state.model.project.id } : {}),
+      ...(this.state.model.resources.glx ? { projectId: JSON.parse(this.state.model.source).projectId as string } : {}),
       dirty: documentHasUnsavedChanges(this.state), saving: this.saving, saveError: this.saveError, recovered: this.recovered,
       humanEditingBlocked: this.humanEditingGuard?.() === true,
       ...(this.state.recoveryDiagnostics ? { recoveryDiagnostics: [...this.state.recoveryDiagnostics] } : {}),
@@ -295,7 +280,7 @@ export class DocumentSession {
     if (!this.closed) this.notifyState()
   }
 
-  private notify(operationId?: string, appliedChanges?: Extract<DocumentOperationResult, { revision: number }>['appliedChanges'], effect?: DocumentAcceptedChange, baseRevision?: number): void {
+  private notify(operationId?: string, effect?: DocumentAcceptedChange, baseRevision?: number): void {
     this.notifyVersion()
     const head = this.readHead(), model = this.state.model
     const { kind: _kind, projectId: _projectId, ...facts } = head
@@ -304,8 +289,8 @@ export class DocumentSession {
       // A disconnected/throwing view cannot turn a durable success into a retry.
       let snapshot: DocumentSnapshot | undefined
       try { listener({ type: 'changed', head, get snapshot() { return snapshot ??= structuredClone({ ...facts, model }) },
-        ...(update ? { update: { baseRevision: baseRevision ?? (effect?.kind === 'course-v10' ? effect.beforeRevision : head.revision - 1), baseSequence: head.sequence - 1, model: update } } : {}),
-        ...(operationId ? { operationId } : {}), ...(appliedChanges ? { appliedChanges } : {}) }) } catch { /* view owns its failure */ }
+        ...(update ? { update: { baseRevision: baseRevision ?? head.revision - 1, baseSequence: head.sequence - 1, model: update } } : {}),
+        ...(operationId ? { operationId } : {}) }) } catch { /* view owns its failure */ }
     }
   }
 
@@ -339,7 +324,7 @@ export class DocumentSession {
   private persist(next: DurableDocumentState, effect?: DocumentAcceptedChange): Promise<void> {
     if (!this.persistence.appendTransition || next.epoch !== this.state.epoch) return this.persistence.append(next)
     const modelChange = effect ?? (next.model === this.state.model ? undefined
-      : createDocumentAcceptedChange(this.state.model, next.model, this.driver.describeChanges?.(this.state.model, next.model)))
+      : createDocumentAcceptedChange(this.state.model, next.model))
     return this.persistence.appendTransition(createDocumentStateTransition(this.state, next, modelChange), next)
   }
 
@@ -367,42 +352,57 @@ export class DocumentSession {
     return { status, documentId: this.state.documentId, operationId, code, message, applied: false }
   }
 
-  execute(request: DocumentOperation, options?: DocumentDispatchOptions & { rebaseComponentExpectations?: boolean }): Promise<DocumentOperationResult> {
+  /** In the serial turn, after receipt lookup and before planning any new mutation. */
+  private checkWriteAccess(operation: Omit<DocumentOperation, 'baseRevision' | 'mutation'>): DocumentOperationResult | null {
+    const id = operation.operationId
+    if (!id) return this.reject(id, 'denied', 'missing-operation-id', '操作缺少编号')
+    if (this.closed || operation.epoch !== this.state.epoch) return this.reject(id, 'conflict', 'stale-epoch', '文档会话已改变，请重新读取')
+    if (operation.actor === 'human' && this.humanEditingGuard?.())
+      return this.reject(id, 'denied', 'generation-in-progress', 'AI 正在生成此作品；当前可只读预览，任务结算后即可继续编辑。')
+    const stopIdentity = operation.runLeaseId ?? operation.runId
+    if (stopIdentity && this.state.stoppedRuns.includes(stopIdentity)) return this.reject(id, 'cancelled', 'run-stopped', '任务已停止，未写入后续操作')
+    return null
+  }
+
+  execute(request: DocumentOperation, options?: DocumentDispatchOptions): Promise<DocumentOperationResult> {
     const operation = structuredClone(request)
-    const digest = operationDigest(operation)
     const sourceChangeHints = options?.sourceChangeHints && structuredClone(options.sourceChangeHints)
     return this.serial(async () => {
       const id = operation.operationId
-      const amendment = operation.mutation.type === 'command' ? operation.mutation.amendHistory : undefined
-      if (operation.documentId !== this.state.documentId) return this.reject(id, amendment ? 'conflict' : 'denied', 'wrong-document', '操作不属于此文档')
+      if (operation.documentId !== this.state.documentId) {
+        const amendment = operation.mutation.type === 'command' && operation.mutation.amendHistory
+        return this.reject(id, amendment ? 'conflict' : 'denied', 'wrong-document', '操作不属于此文档')
+      }
+      const digest = operationDigest(operation)
       const known = this.operationReceipts.get(id)
-      let replayDigest = digest
-      if (known && !operation.requestDigest && !known.digest.startsWith('op-v2:')) {
-        // Legacy direct Session requests and legacy Host-rebased requests used these two exact forms.
-        const original = documentDigest(operation)
-        replayDigest = original
-        if (known.digest !== original && operation.mutation.type === 'command' && operation.mutation.command.type === 'component-platform.apply') {
-          replayDigest = documentDigest({ documentId: operation.documentId, operationId: id,
-            actor: operation.actor, runId: operation.runId, requestDigest: original })
-        }
-      }
-      const replay = this.lookupOperation(id, replayDigest)
-      if (replay) return replay
-      if (!id) return this.reject(id, 'denied', 'missing-operation-id', '操作缺少编号')
-      if (this.closed || operation.epoch !== this.state.epoch) return this.reject(id, 'conflict', 'stale-epoch', '文档会话已改变，请重新读取')
-      if (operation.actor === 'human' && this.humanEditingGuard?.())
-        return this.reject(id, 'denied', 'generation-in-progress', 'AI 正在生成此作品；当前可只读预览，任务结算后即可继续编辑。')
-      const stopIdentity = operation.runLeaseId ?? operation.runId
-      if (stopIdentity && this.state.stoppedRuns.includes(stopIdentity)) return this.reject(id, 'cancelled', 'run-stopped', '任务已停止，未写入后续操作')
-      if (options?.rebaseComponentExpectations && operation.mutation.type === 'command' && operation.mutation.command.type === 'component-platform.apply'
-        && this.state.model.kind === 'course-v10' && operation.baseRevision <= this.state.revision) {
-        try { checkComponentExpectations(this.state.model.project, operation.mutation.command, this.state.model.resources) }
-        catch (error) {
-          if (!(error instanceof ComponentOperationConflict)) throw error
-          return this.reject(id, 'conflict', error.code, error.message)
-        }
-        operation.baseRevision = this.state.revision
-      }
+      const replayDigest = known && !operation.requestDigest && !known.digest.startsWith('op-v2:') ? documentDigest(operation) : digest
+      return this.lookupOperation(id, replayDigest) ?? this.checkWriteAccess(operation)
+        ?? this.commitOperation(operation, digest, { ...options, sourceChangeHints })
+    })
+  }
+
+  /** Plan structural changes on the same queue as edits, Undo and recovery.
+   * A retry reads the original, durable result before any revision checks. */
+  executeGlx(identity: Omit<DocumentOperation, 'baseRevision' | 'mutation'> & { requestDigest: string },
+    prepare: (snapshot: DocumentSnapshot) => { source: string; resources: DocumentModel['resources']; layout?: ProjectLayoutReport; projectSource?: { path: string; version: string } }) {
+    return this.serial(async () => {
+      if (!this.glx || identity.epoch !== this.state.epoch || this.closed)
+        return this.reject(identity.operationId, 'conflict', 'stale-epoch', '工程会话已改变')
+      const result = this.lookupRequest(identity) ?? this.checkWriteAccess(identity)
+      if (result) return result
+      const { source, resources, layout, projectSource } = prepare(this.read())
+      const operation: DocumentOperation = { ...identity, baseRevision: this.state.revision,
+        mutation: { type: 'command', command: { type: 'markdown.replace', source, resources } } }
+      return this.commitOperation(operation, operationDigest(operation), {}, layout, projectSource)
+    })
+  }
+
+  private async commitOperation(operation: DocumentOperation, digest: string,
+    options: DocumentDispatchOptions, projectLayout?: ProjectLayoutReport,
+    projectSource?: { path: string; version: string }): Promise<DocumentOperationResult> {
+      const { sourceChangeHints } = options
+      const id = operation.operationId
+      const amendment = operation.mutation.type === 'command' ? operation.mutation.amendHistory : undefined
       if (operation.baseRevision !== this.state.revision) return this.reject(id, 'conflict', 'stale-revision', '文档已改变，未覆盖当前内容')
       if (amendment) {
         const head = this.state.past.at(-1)
@@ -420,7 +420,6 @@ export class DocumentSession {
       let effect: DocumentAcceptedChange | undefined
       let historySourceChanges: SourceRangeChange[] | undefined
       let hintedSourceChanges: SourceRangeChange[] | undefined
-      let appliedChanges: Extract<DocumentOperationResult, { revision: number }>['appliedChanges']
       try {
         if (operation.mutation.type === 'undo') {
           if (operation.mutation.expectedTopOperationId) {
@@ -435,10 +434,7 @@ export class DocumentSession {
           const entry = next.future.pop()
           if (entry) { next.past.push(entry); candidate = applyDocumentHistoryEntry(next.model, entry, 'forward'); historySourceChanges = documentHistorySourceRanges(entry, 'forward') } else candidate = next.model
         } else {
-          if (this.driver.applyValidatedWithChanges) {
-            const applied = await this.driver.applyValidatedWithChanges(next.model, operation.mutation.command)
-            candidate = applied.model; appliedChanges = applied.appliedChanges
-          } else if (this.driver.applyValidated) candidate = await this.driver.applyValidated(next.model, operation.mutation.command)
+          if (this.driver.applyValidated) candidate = await this.driver.applyValidated(next.model, operation.mutation.command)
           else {
             candidate = structuredClone(await this.driver.apply(structuredClone(next.model), operation.mutation.command))
             this.driver.validate(candidate)
@@ -451,13 +447,12 @@ export class DocumentSession {
           candidate = this.driver.withRevision(candidate, this.state.revision + 1)
           const denied = this.authoringGuard?.(this.state.model, candidate)
           if (denied) return this.reject(id, 'denied', denied.code, denied.message)
-          appliedChanges ??= this.driver.describeChanges?.(this.state.model, candidate)
           const command = operation.mutation.type === 'command' && operation.mutation.command.type === 'markdown.splice' ? operation.mutation.command : undefined
           let hintedEdits: SourceEdit[] | undefined
           if (sourceChangeHints && !operation.textChanges && operation.mutation.type === 'command' && operation.mutation.command.type === 'markdown.replace'
             && isSourceDocumentModel(this.state.model) && isSourceDocumentModel(candidate))
             hintedEdits = sourceEditsFromChanges(this.state.model.source, candidate.source, sourceChangeHints)
-          effect = createDocumentAcceptedChange(this.state.model, candidate, appliedChanges, hintedEdits ?? command, historySourceChanges ?? operation.textChanges?.source)
+          effect = createDocumentAcceptedChange(this.state.model, candidate, hintedEdits ?? command, historySourceChanges ?? operation.textChanges?.source)
           if (hintedEdits !== undefined) hintedSourceChanges = documentAcceptedSourceRanges(effect, 'forward')
         }
         if (operation.mutation.type === 'command' && changed) {
@@ -480,13 +475,13 @@ export class DocumentSession {
           next.model = candidate
         }
       } catch (error) {
-        if (error instanceof Error && 'code' in error && error.code === 'component-field-conflict') return this.reject(id, 'conflict', error.code, error.message)
         return this.reject(id, 'failed', 'invalid-operation', error instanceof Error ? error.message : '文档操作无效')
       }
       const result: DocumentOperationResult = {
         status: changed ? 'applied' : 'unchanged', documentId: this.state.documentId,
         operationId: id, beforeRevision: this.state.revision, revision: next.revision, persistence: 'recoverable',
-        ...(appliedChanges ? { appliedChanges } : {}),
+        ...(projectLayout && { projectLayout }),
+        ...(projectSource && { projectSource }),
       }
       next.sequence += 1
       const sourceCommand = operation.mutation.type === 'command' && operation.mutation.command.type === 'markdown.splice'
@@ -508,10 +503,9 @@ export class DocumentSession {
           || head.actor !== operation.actor || head.runId !== operation.runId) this.historyGroupHead = undefined
       }
       if (changed) this.notifyCommit({ operation, result, before, after: next.model })
-      if (changed) this.notify(id, result.appliedChanges, effect, result.beforeRevision)
+      if (changed) this.notify(id, effect, result.beforeRevision)
       else this.notifyState(id)
       return structuredClone(result)
-    })
   }
 
   /** Read the existing canonical receipt/history chain; no second undo log or model-derived identity. */
@@ -600,14 +594,13 @@ export class DocumentSession {
 
   /** Main-only disk reconciliation. Binding and content share the durable boundary. */
   reconcileFile(input: { epoch: string; baseRevision: number; bindingVersion: number },
-    load: (current: DocumentSnapshot) => Promise<{ model: DocumentModel; version: string | null; matchesDisk: boolean; diskModel?: DocumentModel; courseProjectMigrationIds?: WorkProjectMigrationMap }>): Promise<DocumentSnapshot> {
+    load: (current: DocumentSnapshot) => Promise<{ model: DocumentModel; version: string | null; matchesDisk: boolean; diskModel?: DocumentModel }>): Promise<DocumentSnapshot> {
     const operation = this.saveTail.then(() => this.serial(async () => {
       if (this.closed || this.state.epoch !== input.epoch || this.state.revision !== input.baseRevision) throw new Error('文档已改变，请重新比较当前稿')
       if (this.state.binding.kind !== 'file' || this.state.binding.bindingVersion !== input.bindingVersion) throw new Error('文件位置已改变，请重新读取')
       const loaded = await load(this.read())
       this.driver.validate(loaded.model)
       const next = nextState(this.state)
-      if (loaded.courseProjectMigrationIds) next.courseProjectMigrationIds = structuredClone(loaded.courseProjectMigrationIds)
       const candidate = { ...structuredClone(loaded.model), resources: retainDocumentResourceBytes(loaded.model.resources, next.model.resources) }
       if (!!candidate.resources.glx !== !!this.glx) throw new Error('磁盘格式已改变，当前稿已保留')
       const before = this.state.model
@@ -615,33 +608,44 @@ export class DocumentSession {
       if (denied) throw Object.assign(new Error(denied.message), { code: denied.code })
       let commit: CommittedDocumentOperation | undefined
       let accepted: DocumentAcceptedChange | undefined
-      if (documentDigest(candidate) !== documentDigest(next.model)) {
-        const operationId = `disk:${next.documentId}:${next.sequence + 1}`
-        const beforeRevision = next.revision
-        const diskRevision = candidate.kind === 'course-v9' || candidate.kind === 'course-v10' ? candidate.project.revision : 0
-        next.revision = Math.max(beforeRevision + 1, diskRevision)
-        next.model = this.driver.withRevision(candidate, next.revision)
-        accepted = createDocumentAcceptedChange(this.state.model, next.model, this.driver.describeChanges?.(this.state.model, next.model))
-        next.past.push({ operationId, actor: 'external', beforeRevision, revision: next.revision, effects: [accepted] })
-        next.future = []
-        next.operations.push({ operationId, actor: 'external',
-          effect: accepted,
-          digest: documentDigest({ operationId, beforeRevision, revision: next.revision, bindingVersion: input.bindingVersion, version: loaded.version }),
-          result: { status: 'applied', documentId: next.documentId, operationId, beforeRevision, revision: next.revision, persistence: 'recoverable' } })
-        commit = { operation: { documentId: next.documentId, epoch: next.epoch, operationId, baseRevision: beforeRevision,
-          actor: 'external', mutation: { type: 'reconcile' } },
-          result: { status: 'applied', documentId: next.documentId, operationId, beforeRevision, revision: next.revision, persistence: 'recoverable' }, before, after: next.model }
+      const binding = this.state.binding
+      // A GLX file stores its revision in the container, outside the model.
+      // A newer disk revision wins. A local increment still needs saving.
+      const persist = (diskRevision?: number) => {
+        const changed = documentDigest(candidate) !== documentDigest(next.model)
+        const incoming = loaded.matchesDisk ? diskRevision ?? 0 : 0
+        if (changed || incoming > next.revision) {
+          const operationId = `disk:${next.documentId}:${next.sequence + 1}`
+          const beforeRevision = next.revision
+          next.revision = Math.max(beforeRevision + 1, incoming)
+          next.model = this.driver.withRevision(candidate, next.revision)
+          accepted = createDocumentAcceptedChange(this.state.model, next.model)
+          // Identical content can have a newer revision after another editor's
+          // undo. Record that revision without consuming the user's next undo.
+          if (changed) {
+            next.past.push({ operationId, actor: 'external', beforeRevision, revision: next.revision, effects: [accepted] })
+            next.future = []
+          }
+          next.operations.push({ operationId, actor: 'external',
+            effect: accepted,
+            digest: documentDigest({ operationId, beforeRevision, revision: next.revision, bindingVersion: input.bindingVersion, version: loaded.version }),
+            result: { status: 'applied', documentId: next.documentId, operationId, beforeRevision, revision: next.revision, persistence: 'recoverable' } })
+          commit = { operation: { documentId: next.documentId, epoch: next.epoch, operationId, baseRevision: beforeRevision,
+            actor: 'external', mutation: { type: 'reconcile' } },
+            result: { status: 'applied', documentId: next.documentId, operationId, beforeRevision, revision: next.revision, persistence: 'recoverable' }, before, after: next.model }
+        }
+        next.binding = { ...binding, version: loaded.version }
+        if (loaded.diskModel || loaded.matchesDisk) next.savedModel = structuredClone(loaded.diskModel ?? loaded.model)
+        next.savedRevision = loaded.matchesDisk && (diskRevision === undefined || diskRevision === next.revision)
+          && documentDigest(next.model) === documentDigest(loaded.model) ? next.revision : null
+        next.sequence += 1
+        return this.persist(next)
       }
-      next.binding = { ...this.state.binding, version: loaded.version }
-      if (loaded.diskModel || loaded.matchesDisk) next.savedModel = structuredClone(loaded.diskModel ?? loaded.model)
-      // Rebased course revisions are recoverable drafts until those exact bytes are saved.
-      next.savedRevision = loaded.matchesDisk && documentDigest(next.model) === documentDigest(loaded.model) ? next.revision : null
-      next.sequence += 1
-      if (this.glx) await this.glx.reconcile(this.state.binding.path, loaded.version, () => this.persist(next))
-      else await this.persist(next)
+      if (this.glx) await this.glx.reconcile(binding.path, loaded.version, persist)
+      else await persist()
       this.accept(next)
       if (commit) this.notifyCommit(commit)
-      if (accepted) this.notify(undefined, accepted.kind === 'course-v10' ? accepted.forward : undefined, accepted, input.baseRevision)
+      if (accepted) this.notify(undefined, accepted, input.baseRevision)
       else this.notifyState()
       return this.read()
     }))
@@ -685,8 +689,8 @@ export class DocumentSession {
             this.accept(next); this.saveError = null
             if (!documentHasUnsavedChanges(next)) this.recovered = false
             if (!documentEqual(beforeModel, next.model)) {
-              const effect = createDocumentAcceptedChange(beforeModel, next.model, this.driver.describeChanges?.(beforeModel, next.model))
-              this.notify(undefined, effect.kind === 'course-v10' ? effect.forward : undefined, effect, next.revision)
+              const effect = createDocumentAcceptedChange(beforeModel, next.model)
+              this.notify(undefined, effect, next.revision)
             } else this.notifyState()
             return this.read()
           },
@@ -730,7 +734,7 @@ export class DocumentSession {
         this.saveError = null
         this.notifyState()
         observe({ status: 'saving', revision: snapshot.revision, binding: structuredClone(snapshot.binding),
-          ...(snapshot.model.kind === 'course-v10' ? { projectId: snapshot.model.project.id } : {}) })
+          ...(snapshot.model.resources.glx ? { projectId: JSON.parse(snapshot.model.source).projectId as string } : {}) })
         return snapshot
       })
       let persistenceCalled = false
@@ -778,8 +782,8 @@ export class DocumentSession {
           this.saveError = null
           if (!documentHasUnsavedChanges(next)) this.recovered = false
           if (!documentEqual(beforeModel, next.model)) {
-            const effect = createDocumentAcceptedChange(beforeModel, next.model, this.driver.describeChanges?.(beforeModel, next.model))
-            this.notify(undefined, effect.kind === 'course-v10' ? effect.forward : undefined, effect, next.revision)
+            const effect = createDocumentAcceptedChange(beforeModel, next.model)
+            this.notify(undefined, effect, next.revision)
           } else this.notifyState()
           observe({ status: 'saved', savedRevision: captured.revision, currentRevision: this.state.revision, binding: structuredClone(savedBinding),
             warnings })

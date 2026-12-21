@@ -13,11 +13,27 @@
  * save/export touch the disk) must still present a document-write or file-write
  * receipt, because Main re-validates authority at the service boundary.
  */
-import type { DocumentOperationResult, DocumentSnapshot } from './document'
+import type { DocumentSnapshot } from './document'
 import type { ModelChatMessage, ModelFailure, ModelUsage } from './modelProvider'
-import type { ComponentFrame } from '../contracts/component-platform'
+import type { TaskFrame } from './taskTargetContext'
 import type { ToolTarget } from './tools'
 import type { TaskCapabilitySelection } from './taskCapabilities'
+
+/** Files visible to this task, with dependencies read under the same grant. */
+export interface WorkflowSource {
+  filename: string
+  bytes: Uint8Array
+  text?: string
+  siblingFiles?: ReadonlyMap<string, Uint8Array>
+  sourceEntry?: string
+  diagnostics?: Array<{
+    level: 'info' | 'warning' | 'error'
+    code: string
+    message: string
+    reference?: string
+    repairable: true
+  }>
+}
 
 /** Task-frozen image configuration only; configured does not prove provider execution succeeds. */
 export type ImageRoleAvailability = { status: 'configured' } | { status: 'unavailable'; reason: string }
@@ -71,7 +87,7 @@ export interface DelegationTarget {
   /** Additional exact pages in one independent work unit; never a wildcard scope. */
   paths?: string[]
   /** One preparation's region, not another persisted layout. */
-  region?: ComponentFrame
+  region?: TaskFrame
 }
 /** One autonomous task. The host supplies its workspace, model and source versions. */
 interface NativeDelegationTask extends TaskCapabilitySelection {
@@ -138,45 +154,6 @@ export type SkillReadResult =
   | { status: 'read'; skill: string; path: string; version: string; content: string; nextOffset?: number; truncated: boolean }
   | { status: 'unknown-skill'; skill: string }
   | { status: 'unknown-path'; skill: string; path: string }
-
-/** Where one imported page lands. Host owns page/section identity, not the model. */
-export type HtmlImportDestination =
-  | { kind: 'slide-new'; surface: string; after?: string }
-  | { kind: 'slide-existing'; location: string }
-  | { kind: 'flow-insert'; container: string }
-
-export interface HtmlImportServicePort {
-  /**
-   * Split an authorized HTML source document and land its pages in one
-   * transaction. `lookup` returns the recorded receipt for a repeat of the same
-   * outer operation without re-creating pages or re-importing assets.
-   */
-  import(input: {
-    runId: string
-    operationId: string
-    requestDigest: string
-    sourceDocumentId: string
-    sourceEpoch: string
-    sourceRevision: number
-    sourceBindingVersion: number | null
-    targetDocumentId: string
-    targetEpoch: string
-    targetRevision: number
-    mode: 'auto' | 'sections' | 'whole'
-    destinations: readonly HtmlImportDestination[]
-    signal?: AbortSignal
-  }): Promise<HtmlImportReceipt>
-  lookup(input: { runId: string; operationId: string; requestDigest: string }): Promise<HtmlImportReceipt | null>
-  cancel(input: { runId: string; operationId: string }): Promise<void>
-}
-
-type HtmlImportPageReceipt = readonly { order: number; location: string; runtimeId: string }[]
-
-export type HtmlImportReceipt =
-  | { operationId: string; status: 'applied' | 'unchanged'; pages: HtmlImportPageReceipt; revision: number;
-      commit: Extract<DocumentOperationResult, { status: 'applied' | 'unchanged' }>; warnings?: readonly { code: string; message: string }[] }
-  | { operationId: string; status: 'rejected' | 'failed' | 'cancelled'; pages: HtmlImportPageReceipt; reason: string;
-      revision?: never; commit?: never }
 
 /** Observation image bytes live in the app's run resources, never in V9 assets. */
 export interface ObservationImageResource {
@@ -353,16 +330,13 @@ export interface DocumentDeliveryServicePort {
   lookup(input: { runId: string; operationId: string; requestDigest: string }): Promise<SaveReceipt | ExportReceipt | null>
 }
 
-export type ExportFormat = 'html-offline' | 'html-online' | 'web-package' | 'pptx' | 'pdf' | 'docx'
+export const readerFormats = ['html-offline', 'html-online', 'web-package'] as const
+export type ExportFormat = typeof readerFormats[number]
 
 /** Output choices belong to the captured request, never to mutable editor state. */
 export interface ExportPageOptions {
-  /** Deliver a linked standalone program without the surrounding teacher canvas. */
-  programId?: string
-  /** Static formats: surface ids, or surfaceId:frameId for Spatial cameras. List order is output order. */
-  pageIds?: readonly string[]
-  pageSize?: 'A4' | 'letter' | 'surface-native'
-  orientation?: 'auto' | 'portrait' | 'landscape'
+  /** Browser reader protection for GLX v2 and standalone HTML. */
+  readerProfile?: 'safe' | 'enhanced'
 }
 
 export type SaveReceipt = {
@@ -384,7 +358,8 @@ export type ExportReceipt = {
   path?: string
   documentId: string
   epoch: string
-  format: ExportFormat
+  /** Older operation journals also contain static course exports. */
+  format: ExportFormat | 'pptx' | 'pdf' | 'docx'
   fileVersion?: string | null
   exportedRevision?: number
   files?: readonly { path?: string; fileVersion?: string; suggestedName: string; byteLength: number }[]
@@ -392,37 +367,3 @@ export type ExportReceipt = {
   warnings: readonly string[]
   reason?: string
 }
-
-/** Request/reply pair crossing to the renderer export producer. */
-export interface ExportBuildRequest {
-  requestId: string
-  identity: { documentId: string; epoch: string; revision: number; projectId: string }
-  format: ExportFormat
-  /** Main requests local draft commit before capturing the immutable build snapshot. */
-  phase?: 'drain'
-  /** Immutable copy supplied by Main; never the renderer's live store. */
-  snapshot: DocumentSnapshot
-  options?: ExportPageOptions
-  /** Manual export keeps the existing preflight/artifacts, without publishing files in the worker. */
-  includeDelivery?: boolean
-}
-
-export interface ExportBuildReply {
-  requestId: string
-  identity: ExportBuildRequest['identity']
-  status: 'generated' | 'drained' | 'failed' | 'cancelled'
-  files?: readonly { relativePath: string; mimeType: string; bytes: Uint8Array }[]
-  /** Existing Main print owner converts this renderer-built content to PDF bytes. */
-  printHtml?: string
-  warnings: readonly string[]
-  reason?: string
-  delivery?: import('./frozenDelivery').BuiltComponentDelivery
-}
-
-export interface ExportBuildProgress {
-  requestId: string
-  identity: ExportBuildRequest['identity']
-  sequence: number
-  stage: 'preparing' | 'building' | 'compiling' | 'complete'
-}
-export interface ExportBuildCancel { requestId: string; identity: ExportBuildRequest['identity'] }

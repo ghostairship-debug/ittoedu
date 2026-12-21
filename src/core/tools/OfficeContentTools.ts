@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { officeCreateContentSchema, officeAgentEditContentSchema, officeFormatSchema } from '../../shared/workbench/officeFiles'
+import { officeCreateContentSchema, officeAgentEditContentSchema, officeFormatSchema, type OfficeContentInspection } from '../../shared/workbench/officeFiles'
 import { officeAgentObjectEditSchema, officeObjectSourceTargetSchema } from '../../shared/workbench/officeObjectEdit'
 import { officeCandidateContentSchema } from '../../shared/workbench/officeCandidate'
 import { officeTableTargetSchema } from '../../shared/workbench/officeFields'
@@ -8,6 +8,16 @@ import { cellValue } from '../../shared/workbench/xlsxCreation'
 import { xlsxSelectionRectangles } from '../../shared/workbench/xlsxSelection'
 import type { OfficeCardTarget } from '../../shared/workbench/fileContext'
 import type { ModelJsonObject, ModelToolDefinition } from '../../shared/workbench/modelProvider'
+import type { ExecutionToolRecord } from '../../shared/workbench/execution'
+import type { ModelToolCall } from '../../shared/workbench/tools'
+
+/** Keep inline pixels in the document. Tool text and journals need only the
+ * location, dimensions and description returned by the same Word inspection. */
+export function docxToolInspection(inspection: Extract<OfficeContentInspection, { format: 'docx' }>) {
+  return { ...inspection, paragraphs: inspection.paragraphs.map(paragraph => ({ ...paragraph, ...(paragraph.images ? {
+    images: paragraph.images.map(({ dataUrl: _pixels, ...metadata }) => metadata),
+  } : {}) })) }
+}
 
 const path = z.string().min(1).max(32767)
 const printPreview = z.union([z.boolean(), z.object({ pages: z.array(z.number().int().positive()).min(1) })])
@@ -54,6 +64,12 @@ export const officeContentSchemas = {
 export type OfficeContentToolName = keyof typeof officeContentSchemas
 export const isOfficeContentTool = (name: string): name is OfficeContentToolName => Object.hasOwn(officeContentSchemas, name)
 
+export function projectOfficePath(call: ModelToolCall) {
+  if (!['office.inspect', 'office.edit', 'office.deepEdit'].includes(call.name)) return
+  const value = (call.input as { path?: unknown } | null)?.path
+  if (typeof value === 'string' && value.startsWith('project:')) return value.slice('project:'.length)
+}
+
 // The wire has one editor. Native edits use the existing object/part validator,
 // version binding and selection checks before the Office owner commits them.
 export function officeEditOperation(input: unknown) {
@@ -62,10 +78,34 @@ export function officeEditOperation(input: unknown) {
     ? 'office.deepEdit' : 'office.edit'
 }
 
+/** Bind an ordinary save to a committed draft edit from this run. The Office
+ * owner still checks the exact live session and version before publication. */
+export function officeDraftSaveCall(call: ModelToolCall, prior: readonly ExecutionToolRecord[]): ModelToolCall {
+  const input = call.input as { target?: string; destination?: string; source?: string }
+  if (call.name !== 'file.save' || !input || input.source !== undefined) return call
+  for (let i = prior.length - 1; i >= 0; i--) {
+    const { call: previous, result } = prior[i]!
+    if (!result || result.kind === 'error') continue
+    if (!input.target && (result.kind === 'document-operation' ||
+      ['file.patch', 'file.write', 'project.edit', 'project.apply', 'file.save'].includes(previous.name))) return call
+    if (result.kind !== 'read' || (previous.name !== 'office.edit' && previous.name !== 'office.deepEdit')) continue
+    const data = result.data as { status?: string; applied?: boolean; path?: string; binding?: { fileVersion: string } }
+    if (input.target && input.target !== data.path && input.target !== (previous.input as { path?: string }).path) continue
+    if (projectOfficePath(previous) !== undefined) {
+      const target = (data as { target?: string }).target
+      return target ? { name: 'file.save', input: { ...input, target } } : call
+    }
+    if (data.status !== 'draft' || !data.applied || !data.path || !data.binding?.fileVersion) continue
+    return { name: 'office.save', input: { path: data.path, expectedVersion: data.binding.fileVersion,
+      ...(input.destination ? { action: 'copy', destination: input.destination } : { action: 'original' }) } }
+  }
+  return call
+}
+
 const ordinaryOfficeTools: ModelToolDefinition[] = [
   { name: 'office.inspect', description: '读当前 Office 原件和草稿，核对修改位置。preview 取印样，Excel 可用 trial 试算或 find 查找。object 指定 format 和 target，或用 packageParts:true 列部件、packagePart 读原生 XML。',
     inputSchema: z.toJSONSchema(officeContentSchemas['office.inspect'], { io: 'input', reused: 'ref' }) as ModelJsonObject },
-  { name: 'office.edit', description: '按最近读取或新建回执局部修改，保留手改。用 content.edits 或 field。深编仅限已打开草稿，先用 office.inspect 读对象或部件，再传 content={format,target,native}（PPT 对象用 edit 代替 native）或 {format,packagePart:{part},native}，native={path:[{name,index}],xml}。保存状态以 saved 为准。',
+  { name: 'office.edit', description: '按最近读取或新建回执局部修改，保留手改。用 content.edits 或 field。深编仅限已打开草稿，先用 office.inspect 读对象或部件，再传 content={format,target,native}（PPT 对象用 edit 代替 native）或 {format,packagePart:{part},native}，native={path:[{name,index}],xml}。保存状态以 saved 为准。需要保存草稿时用 file.save，target 可指定刚修改的 path，destination 另存副本。',
     inputSchema: z.toJSONSchema(officeContentSchemas['office.edit'], { io: 'input' }) as ModelJsonObject },
 ]
 export function withOfficeTools(core: ModelToolDefinition[], writable: boolean) {

@@ -84,7 +84,7 @@ describe('explicit failed-check replacements', () => {
     expect(() => repairWorkflowChecks(h.workflow, h.input, h.sources)).toThrow(/missing or ambiguous/)
   })
 
-  it.each(['file.write', 'project.apply', 'artifact.save', 'delegate.agent', 'job.wait', 'programmatic.execute'])('rejects an invoked %s child even after a known return', name => {
+  it.each(['file.write', 'project.edit', 'file.save', 'compute.run', 'local.run', 'programmatic.execute'])('rejects an invoked %s child even after a known return', name => {
     const h = fixture([child(name)])
     expect(() => repairWorkflowChecks(h.workflow, h.input, h.sources)).toThrow(/invoked write, job|non-read/)
   })

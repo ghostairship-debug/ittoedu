@@ -340,8 +340,10 @@ describe('Markdown projection on the main document owner', () => {
     const f = await fixture('<p>before</p>', 'page.html')
     f.session.edit('<p>after</p>'); await f.session.drain()
     f.session.setAutoSave(true)
-    await vi.waitFor(async () => expect(await fs.readFile(f.filename, 'utf8')).toBe('<p>after</p>'), { timeout: 2000 })
-    expect(f.session.getSnapshot().dirty).toBe(false)
+    await vi.waitFor(async () => {
+      expect(await fs.readFile(f.filename, 'utf8')).toBe('<p>after</p>')
+      expect(f.session.getSnapshot().dirty).toBe(false)
+    }, { timeout: 2000 })
   })
 
   it('suspends close input without draining IME, then resumes the same draft when close is cancelled', async () => {

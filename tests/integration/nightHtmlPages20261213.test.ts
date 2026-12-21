@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { build } from 'esbuild'
-import { chromium, type Browser } from 'playwright'
+import type { Browser } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { afterAll, beforeAll, expect, it, onTestFinished } from 'vitest'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { TextDriver } from '../../src/core/drivers/TextDriver'
@@ -47,9 +48,9 @@ beforeAll(async () => {
   ` }, bundle: true, platform: 'browser', jsx: 'automatic', define: { 'import.meta.url': 'location.href' }, write: false, outfile: 'host.js' })
   host = bundle.outputFiles.find(file => file.path.endsWith('.js'))!.text
   css = bundle.outputFiles.find(file => file.path.endsWith('.css'))!.text
-  const frame = await build({ entryPoints: ['src/player/htmlPreview/htmlPreviewAgent.ts'], bundle: true, platform: 'browser', write: false })
+  const frame = await build({ entryPoints: ['src/shared/html/preview/htmlPreviewAgent.ts'], bundle: true, platform: 'browser', write: false })
   agent = frame.outputFiles[0]!.text.replace(/<\/script/gi, '<\\/script')
-  browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, timeout: 120_000 })
+  browser = await launchTestChromium({ timeout: 120_000 })
 }, 300_000)
 afterAll(async () => browser?.close(), 120_000)
 

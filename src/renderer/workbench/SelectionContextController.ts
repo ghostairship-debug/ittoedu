@@ -1,106 +1,57 @@
-import type { ComponentAuthorField } from '../../shared/contracts/component-platform/runtime'
-import { equalComponentValue } from '../../shared/componentValue'
-import type { SlideEditorView } from '../../core/tools/slideLayerView'
 import { useSyncExternalStore } from 'react'
 import type { DocumentContextSelection } from '../../shared/document/ports'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import type { ExecutionDocumentReference, ExecutionSelectionTarget } from '../../shared/workbench/executionDesktop'
-import { containsTarget, readTarget, courseAuthorFieldTarget, prepareExecutionContentOutput, flowTextSelectionTarget,flowCellSelectionTargets } from '../../core/tools/ToolTargets'
+import { readTarget, prepareExecutionContentOutput } from '../../core/tools/ToolTargets'
 import type { ExecutionContentOutput } from '../../shared/workbench/execution'
-import { isCourseInstanceRange, type CourseInstanceTarget } from '../../core/tools/ToolTargets'
 import type { UserQuestionView } from '../../shared/workbench/userQuestion'
+
+interface SelectionTargetView {
+  rect(target: ExecutionSelectionTarget): DOMRect | null
+  select(target: ExecutionSelectionTarget): boolean
+  root(): HTMLElement | null
+  matches?(epoch: string, revision: number): boolean
+}
 
 export interface SelectionCapture {
   documentId: string
   epoch: string
   revision: number
   targets: ExecutionSelectionTarget[]
-  programRoot?: boolean
   label: string
   /** Explicit user restriction, independent of the captured focus. */
   restrictToSelection?: boolean
   /** Only used to map a live Markdown highlight; never a writer or an authorization. */
   source?: string
   visibleContext?: string
-  canvasPoint?: ExecutionDocumentReference['canvasPoint']
-  textNeighbors?: ExecutionDocumentReference['textNeighbors']
 }
 export interface ContextualEditRequest { selection: SelectionCapture; instruction: string; contentOutput?: ExecutionContentOutput; draftOnly?: boolean }
 export function captureSelection(snapshot: DocumentSnapshot, targets: readonly ExecutionSelectionTarget[], label: string, source?: string): SelectionCapture {
   if (!targets.length) throw new Error('没有选中内容，请先选择明确的修改范围。')
   for (const target of targets) {
-    if ((target.kind === 'markdown-range' || target.kind === 'flow-range' || isCourseInstanceRange(target)) && target.from >= target.to) throw new Error('选区为空，不会扩大到整份文档。')
+    if (target.kind === 'markdown-range' && target.from >= target.to) throw new Error('选区为空，不会扩大到整份文档。')
     readTarget(snapshot.model, target)
   }
-  const { model } = snapshot
-  const programRoot = model.kind === 'course-v10' && targets.every(target => target.kind === 'course-instance'
-    && model.project.rootIds.includes(target.surfaceId) && !model.project.instances[target.surfaceId]?.container)
   return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, targets: structuredClone([...targets]), label,
-    ...(programRoot && { programRoot }), ...(source !== undefined ? { source } : {}) }
+    ...(source !== undefined ? { source } : {}) }
 }
-/** The host owner determines whether an object can carry a named scene state. */
-export function captureCourseObjectSelection(snapshot: DocumentSnapshot, locationId: string, itemIds: readonly string[], stateId?: string | null): SelectionCapture {
-  return captureCourseInstanceSelection(snapshot, locationId, itemIds, `所选 ${itemIds.length} 个对象${stateId ? '（当前命名态）' : ''}`, stateId)
+function sourceRanges(snapshot: DocumentSnapshot, { source, ranges, message, label }: DocumentContextSelection) {
+  if (source === undefined || !ranges?.length) throw new Error(message ?? '正文选区无法定位。')
+  const targets = ranges.map(({ from, to, before }) => {
+    if (source.slice(from, to) !== before) throw new Error('选区已改变，请重新选择。')
+    return { kind: 'markdown-range' as const, from, to }
+  })
+  return captureSelection(snapshot, targets, label, source)
 }
-export function captureCourseInstanceSelection(snapshot: DocumentSnapshot, surfaceId: string, instanceIds: readonly string[], label = `所选 ${instanceIds.length} 个对象`, stateId?: string | null): SelectionCapture {
-  return captureSelection(snapshot, instanceIds.map(instanceId => ({ kind: 'course-instance', surfaceId, instanceId, stateId: stateId ?? null })), label)
-}
-export function captureCourseAuthorField(snapshot: DocumentSnapshot, surfaceId: string, spot: ComponentAuthorField & { instanceId: string }, stateId?: string | null): SelectionCapture {
-  const target = courseAuthorFieldTarget(surfaceId, spot, stateId)
-  if (!equalComponentValue(readTarget(snapshot.model, target), spot.initialValue)) throw new Error('所选内部字段已改变，请重新选择')
-  return captureSelection(snapshot, [target], spot.kind === 'text' ? '所选内部文字' : '所选内部图片')
-}
-export function captureCourseAuthorFields(snapshot: DocumentSnapshot, surfaceId: string,
-  selection: { instanceId: string; fields: readonly ComponentAuthorField[] }, stateId?: string | null): SelectionCapture {
-  const targets = selection.fields.flatMap(field =>
-    captureCourseAuthorField(snapshot, surfaceId, { ...field, instanceId: selection.instanceId }, stateId).targets)
-  return captureSelection(snapshot, targets, `所选 ${targets.length} 处内容`)
-}
-export function captureCourseInstanceRange(snapshot: DocumentSnapshot, surfaceId: string, instanceId: string, dataPath: readonly string[], from: number, to: number, label = '所选文字', stateId?: string | null, fieldScope: 'data' | 'flowLayout' | 'authoring' = 'data'): SelectionCapture {
-  return captureSelection(snapshot, [{ kind: 'course-instance', surfaceId, instanceId, stateId: stateId ?? null, ...(fieldScope !== 'data' ? { fieldScope } : {}), dataPath: [...dataPath], from, to }], label)
-}
-/** Composition addresses belong to the software; an element card freezes only the selected subtree. */
-export function captureCompositionSelection(snapshot: DocumentSnapshot, locationId: string, itemId: string, nodeId: string,
-  stateId?: string | null, label = '所选内容'): SelectionCapture {
-  if (snapshot.model.kind !== 'course-v10') throw new Error('当前文档不是 Project V10。')
-  const root: CourseInstanceTarget = { kind: 'course-instance', surfaceId: locationId, instanceId: itemId, stateId: stateId ?? null }
-  const target: CourseInstanceTarget = { ...root, instanceId: nodeId }
-  if (!containsTarget(root, target, snapshot.model)) throw new Error('所选内部内容不是这个组件的正式子实例。')
-  return captureSelection(snapshot, [target], label)
-}
-export function matchesCourseObjectState(target: Extract<ExecutionSelectionTarget, { kind: 'course-object' }>, locationId: string | null | undefined, stateId: string | null | undefined, sceneOwned: boolean): boolean {
-  return target.locationId === locationId && target.stateId === (sceneOwned ? stateId ?? undefined : undefined)
-}
-/** SlideEditorView already contains the canonical materialized state, never its base source item. */
-export function resolveSlideSelectionLayer(view: SlideEditorView | null | undefined, target: Extract<ExecutionSelectionTarget, { kind: 'course-object' }>) {
-  const layer = view?.layers.find(value => value.selectionId === target.itemId)
-  return view && layer && matchesCourseObjectState(target, view.locationId, view.presentation?.activeStateId, layer.source === 'scene') ? layer : undefined
-}
-
 export function captureMarkdownSelection(snapshot: DocumentSnapshot, value: DocumentContextSelection): SelectionCapture {
   if (typeof value.source !== 'string' || snapshot.model.kind !== 'markdown' || snapshot.model.source !== value.source) throw new Error('正文输入尚未确认或选区已改变，请重新选择。')
-  if (!value.ranges?.length) throw new Error(value.message ?? '正文选区无法定位。')
-  return captureSelection(snapshot, value.ranges.map(range => ({ kind: 'markdown-range', from: range.from, to: range.to })), value.label, value.source)
+  return sourceRanges(snapshot, value)
 }
 /** Literal source selections in TXT and HTML source mode retain UTF-16 source ranges. */
 export function capturePlainTextSelection(snapshot: DocumentSnapshot, value: DocumentContextSelection): SelectionCapture {
-  if (typeof value.source !== 'string' || snapshot.model.kind !== 'text' || snapshot.model.source !== value.source || !value.ranges?.length) throw new Error('文本输入尚未确认或选区已改变，请重新选择。')
-  return captureSelection(snapshot, value.ranges.map(range => ({ kind: 'markdown-range', from: range.from, to: range.to })), value.label, value.source)
+  if (typeof value.source !== 'string' || snapshot.model.kind !== 'text' || snapshot.model.resources?.glx || snapshot.model.source !== value.source || !value.ranges?.length) throw new Error('文本输入尚未确认或选区已改变，请重新选择。')
+  return sourceRanges(snapshot, value)
 }
-/** One block of a Flow document as a whole, found by its identity whatever else changed (an element AI card, M15). */
-export function captureFlowBlock(snapshot: DocumentSnapshot, surfaceId: string, blockId: string, label: string): SelectionCapture {
-  return captureCourseInstanceSelection(snapshot, surfaceId, [blockId], label)
-}
-export function captureFlowSelection(snapshot: DocumentSnapshot, surfaceId: string, value: DocumentContextSelection, stateId?: string | null): SelectionCapture {
-  if (snapshot.model.kind !== 'course-v10' || !value.selection) throw new Error('请在正文中选择要修改的内容。')
-  const selected = value.selection
-  if (selected.revision !== String(snapshot.revision)) throw new Error('正文选区已改变，请重新选择。')
-  if (selected.kind === 'object') return captureFlowBlock(snapshot, surfaceId, selected.blockId, value.label)
-  if(selected.kind==='cells')return captureSelection(snapshot,flowCellSelectionTargets(snapshot.model,surfaceId,selected,stateId),value.label)
-  if (selected.kind !== 'text') throw new Error('请选择一个明确的正文或文字范围。')
-  return captureSelection(snapshot, [flowTextSelectionTarget(snapshot.model, surfaceId, selected, stateId)], value.label)
-}
-
 /** Renderer selection/pin projection. It cannot dispatch edits or widen host write grants. */
 export class SelectionContextController {
   private manual = new Map<string, SelectionCapture>()
@@ -115,11 +66,14 @@ export class SelectionContextController {
   private fallback?: { prepare(documentId: string): Promise<DocumentSnapshot>; flushInput?(documentId: string): Promise<void> }
   private clearers = new Map<string, Set<(targets?: readonly ExecutionSelectionTarget[]) => void>>()
   private removed = new Map<string, string>()
-  private targetViews = new Map<string, { rect(target: ExecutionSelectionTarget): DOMRect | null; select(target: ExecutionSelectionTarget): boolean; root(): HTMLElement | null }>()
+  private targetViews = new Map<string, SelectionTargetView>()
   constructor(private readonly readDocument = (id: string) => window.desktopAPI!.documents!.read(id)) {}
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
   readVersion = () => this.version
   private notify() { ++this.version; for (const listener of this.listeners) listener() }
+  /** GLX exposes the current page and blocks on its editor handle. Notify
+   * subscribers to recapture that view without retaining a second selection. */
+  glxFocusChanged() { this.notify() }
   getManual(id: string) { return this.manual.get(id) ?? null }
   getPinned(id: string) { return this.pinned.get(id) ?? null }
   subscribeDocumentClosed(listener: (documentId: string, epoch?: string) => void) {
@@ -151,7 +105,7 @@ export class SelectionContextController {
     this.clearers.set(id, clearers); clearers.add(clear)
     return () => { clearers.delete(clear); if (!clearers.size && this.clearers.get(id) === clearers) this.clearers.delete(id) }
   }
-  registerTargetView(id: string, view: { rect(target: ExecutionSelectionTarget): DOMRect | null; select(target: ExecutionSelectionTarget): boolean; root(): HTMLElement | null }) {
+  registerTargetView(id: string, view: SelectionTargetView) {
     this.targetViews.set(id, view)
     this.notify()
     return () => { if (this.targetViews.get(id) === view) { this.targetViews.delete(id); this.notify() } }
@@ -199,7 +153,11 @@ export class SelectionContextController {
     const owner = { prepare, flushInput }; this.fallback = owner
     return () => { if (this.fallback === owner) this.fallback = undefined }
   }
-  async prepare(id: string) { return this.preparers.get(id)?.prepare() ?? this.fallback?.prepare(id) ?? this.readDocument(id) }
+  async prepare(id: string) {
+    const snapshot = await (this.preparers.get(id)?.prepare() ?? this.fallback?.prepare(id) ?? this.readDocument(id))
+    if (snapshot.documentId !== id) throw new Error('准备期间文档已切换，请重新选择。')
+    return snapshot
+  }
   async flushInput(id: string): Promise<void> {
     const owner = this.preparers.get(id)
     if (owner) await (owner.flushInput?.() ?? owner.prepare())
@@ -253,33 +211,18 @@ export function usePinnedSelection(documentId: string | null | undefined) {
 }
 export function selectionReference(value: SelectionCapture, writable: boolean, restrictToSelection = value.restrictToSelection === true): ExecutionDocumentReference {
   return { documentId: value.documentId, epoch: value.epoch, revision: value.revision, selection: structuredClone(value.targets),
-    ...(value.canvasPoint && { canvasPoint: value.canvasPoint }),
-    ...(value.programRoot && { programRoot: true }), ...(value.textNeighbors && { textNeighbors: value.textNeighbors }),
     writable: writable ? restrictToSelection ? structuredClone(value.targets) : [{ kind: 'document' }] : [] }
 }
 
-export function captureDocumentReference(snapshot: DocumentSnapshot, writable: boolean, surfaceId?: string | null,
+/** Pin the selection seen before the editor drained. Main maps that revision through the actual edit history. */
+export function captureDocumentReference(snapshot: DocumentSnapshot, writable: boolean,
   manual = workbenchSelection.getManual(snapshot.documentId)): ExecutionDocumentReference {
-  const current = manual && manual.epoch === snapshot.epoch && manual.revision === snapshot.revision ? manual : undefined
-  const selection = current ? structuredClone(current.targets) : surfaceId ? [{ kind: 'course-surface' as const, surfaceId }] : undefined
-  if (selection) for (const target of selection) readTarget(snapshot.model, target)
+  if (manual) {
+    if (manual.documentId !== snapshot.documentId || manual.epoch !== snapshot.epoch || manual.revision > snapshot.revision)
+      throw new Error('捕获的文档已改变，请重新选择后发送。')
+    if (manual.revision === snapshot.revision) captureSelection(snapshot, manual.targets, manual.label)
+    return selectionReference(manual, writable)
+  }
   return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
-    ...(current?.canvasPoint && { canvasPoint: current.canvasPoint }),
-    ...(current?.programRoot && { programRoot: true }), ...(current?.textNeighbors && { textNeighbors: current.textNeighbors }),
-    writable: writable ? [{ kind: 'document' }] : [], ...(selection ? { selection } : {}) }
-}
-/** Freeze the visible focus before draining pending edits; it is context, not a narrower write grant. */
-export async function captureCourseDocumentReference(focus: { documentId: string; surfaceId: string | null }, writable: boolean,
-  prepare: (documentId: string) => Promise<DocumentSnapshot>): Promise<ExecutionDocumentReference> {
-  const { documentId, surfaceId } = focus, manual = workbenchSelection.getManual(documentId)
-  const snapshot = await prepare(documentId)
-  if (snapshot.documentId !== documentId) throw new Error('捕获的文档已改变，请重新发送。')
-  // Draining human input can advance the revision. Keep the original focus and
-  // its original coordinates so Main's existing Session history maps them; a
-  // fresh page target would silently discard the user's selected text/object.
-  if (manual && manual.documentId === documentId && manual.epoch === snapshot.epoch && manual.revision < snapshot.revision)
-    return { documentId, epoch: manual.epoch, revision: manual.revision, selection: structuredClone(manual.targets),
-      ...(manual.programRoot && { programRoot: true }),
-      writable: writable ? [{ kind: 'document' }] : [] }
-  return captureDocumentReference(snapshot, writable, surfaceId, manual)
+    writable: writable ? [{ kind: 'document' }] : [] }
 }

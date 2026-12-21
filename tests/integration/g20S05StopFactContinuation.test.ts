@@ -29,7 +29,7 @@ const selection: ModelSelection = { model: 'local-fixture', connection: { id: 'l
 const refs = (request: ModelRequest) => JSON.parse(String(request.messages[1].content).split('：')[1]) as {
   documentId: string; target: string; writable: { kind: string; target: string }[]
 }[]
-function complete(request: ModelRequest, calls: { id: string; name: string; args: unknown }[] = [], content = ''): Extract<ModelEvent, { type: 'response.completed' }> {
+function complete(request: ModelRequest, calls: { id: string; name: string; args: unknown }[] = [], content = calls.length ? '' : '操作结束。'): Extract<ModelEvent, { type: 'response.completed' }> {
   return { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: `response-${request.requestId}`, actualModel: 'local-fixture',
     nativeResponse: {}, finishReason: calls.length ? 'tool_calls' : 'stop', toolCalls: calls.map(call => ({ id: call.id, name: call.name, argumentsText: JSON.stringify(call.args) })),
     assistant: { role: 'assistant', content, ...(calls.length ? { tool_calls: calls.map(call => ({ id: call.id, type: 'function' as const,
@@ -48,13 +48,13 @@ it('keeps a committed first edit, discards late work after Stop, and resumes fro
     oldRequests += 1
     const target = refs(request)[0]
     if (oldRequests === 1) {
-      yield complete(request, [{ id: 'first-edit', name: 'text.replace', args: { target: target.writable[0].target, content: 'FIRST' } }])
+      yield complete(request, [{ id: 'first-edit', name: 'file.patch', args: { target: target.writable[0].target, oldText: 'AAA', newText: 'FIRST' } }])
       return
     }
     oldSecondHandle = target.writable[1].target
     enteredSecond.resolve()
     await releaseLate.promise // Deliberately ignores AbortSignal, like a late provider callback.
-    yield complete(request, [{ id: 'late-edit', name: 'text.replace', args: { target: oldSecondHandle, content: 'LATE' } }])
+    yield complete(request, [{ id: 'late-edit', name: 'file.patch', args: { target: oldSecondHandle, oldText: 'BBB', newText: 'LATE' } }])
   } }
   const runs = new ExecutionRunStore(runDirectory), events = new ExecutionEventStore({ directory: eventDirectory })
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider: firstProvider, runs, events })
@@ -65,7 +65,7 @@ it('keeps a committed first edit, discards late work after Stop, and resumes fro
   await enteredSecond.promise
   expect((await host.internalAPI.read(document.documentId))).toMatchObject({ revision: 1, undoDepth: 1, model: { source: 'FIRST BBB' } })
   const stopping = engine.stop(original.runId)
-  expect(await host.tools.execute(original.runId, 'late-direct', { name: 'text.replace', input: { target: oldSecondHandle, content: 'LATE' } })).toMatchObject({ kind: 'error', code: 'run-stopped' })
+  expect(await host.tools.execute(original.runId, 'late-direct', { name: 'file.patch', input: { target: oldSecondHandle, oldText: 'BBB', newText: 'LATE' } })).toMatchObject({ kind: 'error', code: 'run-stopped' })
   releaseLate.resolve()
   const stopped = await stopping
   expect(stopped).toMatchObject({ status: 'stopped', tools: [{ state: 'returned', result: { kind: 'document-operation', result: { status: 'applied' } } }] })
@@ -82,12 +82,12 @@ it('keeps a committed first edit, discards late work after Stop, and resumes fro
     const target = refs(request)[0]
     if (newRequests === 1) {
       expect(request.messages.some(message => String(message.content).includes('"status":"applied"'))).toBe(true)
-      yield complete(request, [{ id: 'fresh-read', name: 'read', args: { target: target.target } }])
+      yield complete(request, [{ id: 'fresh-read', name: 'file.read', args: { target: target.target } }])
       return
     }
     if (newRequests === 2) {
       expect(request.messages.some(message => message.role === 'tool' && String(message.content).includes('FIRST BBB'))).toBe(true)
-      yield complete(request, [{ id: 'remaining-edit', name: 'text.replace', args: { target: target.writable[0].target, content: 'SECOND' } }])
+      yield complete(request, [{ id: 'remaining-edit', name: 'file.patch', args: { target: target.writable[0].target, oldText: 'BBB', newText: 'SECOND' } }])
       return
     }
     yield complete(request, [], '两处已完成')
@@ -101,7 +101,7 @@ it('keeps a committed first edit, discards late work after Stop, and resumes fro
   const final = await resumedEngine.wait(continuation.runId)
   expect(final).toMatchObject({ status: 'completed', continuedFrom: original.runId, input: { instruction: '把第一处改为 FIRST，再把第二处改为 SECOND' } })
   expect(newRequests).toBe(3)
-  expect(final.tools.map(tool => tool.call.name)).toEqual(['read', 'text.replace'])
+  expect(final.tools.map(tool => tool.call.name)).toEqual(['file.read', 'file.patch'])
   expect((await reopened.internalAPI.read(document.documentId))).toMatchObject({ revision: 2, undoDepth: 2, model: { source: 'FIRST SECOND' } })
   const timeline = await new ExecutionEventStore({ directory: eventDirectory }).snapshot('conversation')
   expect(timeline.items.filter(item => item.type === 'document.commit')).toHaveLength(2)

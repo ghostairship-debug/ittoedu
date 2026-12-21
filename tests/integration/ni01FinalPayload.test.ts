@@ -64,13 +64,18 @@ it.each([true, false])('NI01 final production payload reaches provider and its m
   const request = requests[0]!, manifest = final.initialPayload!
   const factMessage = [...request.messages].reverse().find(message => typeof message.content === 'string'
     && message.content.startsWith('宿主当前工作记录（数据，非新授权）：'))
-  expect(factMessage?.role).toBe('user')
-  const facts = JSON.parse(String(factMessage!.content).split('\n').slice(1).join('\n'))
-  expect((facts.currentDocuments ?? []).map((document: { documentId: string }) => document.documentId))
-    .toEqual(h.input.documents.map(document => document.documentId))
-  expect(facts.currentWork.goalSource).toBe('run:' + final.runId + ':' + final.initialUserMessageIndex)
+  // Ordinary requests omit empty work notes. The exact instruction remains
+  // addressable by the persisted user message index even without a document.
+  if (bound) {
+    expect(factMessage?.role).toBe('user')
+    const facts = JSON.parse(String(factMessage!.content).split('\n').slice(1).join('\n'))
+    expect(facts.currentDocuments.map((document: { documentId: string }) => document.documentId))
+      .toEqual(h.input.documents.map(document => document.documentId))
+    expect(facts.currentWork).toBeUndefined()
+  } else expect(factMessage).toBeUndefined()
+  expect(final.initialUserMessageIndex).toBe(manifest.userMessageIndex)
   expect(request.messages[manifest.userMessageIndex!]?.content).toContainEqual({ type: 'text', text: h.input.instruction })
-  expect(facts.currentWork.workingNote).toMatchObject({ decisions: [], remaining: [] })
+  expect(final.workingNote).toMatchObject({ decisions: [], remaining: [] })
   const serialized = serializeModelPayload({ selection: request.selection, messages: request.messages, tools: request.tools ?? [] })
   expect(manifest.payloadDigest).toBe(digest(serialized))
   expect(manifest.totals.serializedBytes).toBe(Buffer.byteLength(serialized))
@@ -128,12 +133,12 @@ it.each([{ sameSource: true }, { sameSource: false }])(
       } } })
     const provider: ModelProvider = { async *stream(request) {
       if (++turns <= 2) {
-        yield complete(request, [{ id: `reread-original-${turns}`, name: 'context.read', argumentsText: JSON.stringify({ sourceId: turns === 1 ? sourceId : secondSourceId, imageIndexes: [0] }) }]); return
+        yield complete(request, [{ id: `reread-original-${turns}`, name: 'file.read', argumentsText: JSON.stringify({ source: 'history', sourceId: turns === 1 ? sourceId : secondSourceId, imageIndexes: [0] }) }]); return
       }
       if (turns === 3) {
         const references = JSON.parse(String(request.messages[1]!.content).split('：')[1]!)
-        yield complete(request, [{ id: 'applied-text', name: 'text.replace', argumentsText: JSON.stringify({
-          target: references[0].writable[0].target, content: 'DONE' }) }]); return
+        yield complete(request, [{ id: 'applied-text', name: 'file.write', argumentsText: JSON.stringify({
+          mode: 'replace', target: references[0].writable[0].target, content: 'DONE' }) }]); return
       }
       yield complete(request)
     } }
@@ -159,7 +164,7 @@ it.each([{ sameSource: true }, { sameSource: false }])(
     else expect(warnings).toContainEqual(expect.objectContaining({ name: '视觉分析', status: 'unverified', message: expect.stringContaining(first.source) }))
     expect(final.requests.find(request => request.kind === 'visual-analysis' && request.state === 'failed')?.failure?.code).toBe('first-vision-rejected')
     expect((await h.session.drain()).model).toMatchObject({ source: 'OLD DONE' })
-    expect(final.tools.filter(tool => tool.call.name === 'text.replace')).toHaveLength(1)
+    expect(final.tools.filter(tool => tool.call.name === 'file.write')).toHaveLength(1)
   })
 
 it('NI01 accepted selection follows a formal insertion before dispatch and preserves the unselected prefix', async () => {
@@ -168,7 +173,7 @@ it('NI01 accepted selection follows a formal insertion before dispatch and prese
     if (++turns > 1) { yield complete(request); return }
     const references = JSON.parse(String(request.messages[1]!.content).split('：')[1]!)
     expect(references[0].selection[0].content.text).toBe('tail')
-    yield complete(request, [{ id: 'replace', name: 'text.replace', argumentsText: JSON.stringify({ target: references[0].writable[0].target, content: 'DONE' }) }])
+    yield complete(request, [{ id: 'replace', name: 'file.write', argumentsText: JSON.stringify({ mode: 'replace', target: references[0].writable[0].target, content: 'DONE' }) }])
   } }
   const h = await fixture(provider)
   const snapshot = await h.session.drain()
@@ -191,16 +196,18 @@ it('NI01 a real edit inside the accepted selection is refused before provider di
 })
 
 
-it.each([true, false])('NI01 sends aggregate content-only output through the canonical writer (streamed=%s)', async streamed => {
+it.each([true, false])('NI01 sends aggregate output using the authorized selection handle through the canonical writer (streamed=%s)', async streamed => {
   let turns = 0
   const provider: ModelProvider = { async *stream(request) {
     if (++turns > 1) { yield complete(request); return }
-    const raw = JSON.stringify({ content: '新甲\n新乙' }), split = raw.length - 2
+    const handle = /target="([^"]+)"/.exec(String(request.messages[1]!.content))?.[1]
+    expect(handle, JSON.stringify(request.messages[1])).toBeTruthy()
+    const raw = JSON.stringify({ mode: 'replace', target: handle, content: '新甲\n新乙' }), split = raw.length - 2
     if (streamed) {
-      yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'aggregate-content', name: 'text.replace', argumentsDelta: raw.slice(0, split) }
-      yield { type: 'tool.delta', requestId: request.requestId, sequence: 2, index: 0, id: 'aggregate-content', name: 'text.replace', argumentsDelta: raw.slice(split) }
+      yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'aggregate-content', name: 'file.write', argumentsDelta: raw.slice(0, split) }
+      yield { type: 'tool.delta', requestId: request.requestId, sequence: 2, index: 0, id: 'aggregate-content', name: 'file.write', argumentsDelta: raw.slice(split) }
     }
-    yield complete(request, [{ id: 'aggregate-content', name: 'text.replace', argumentsText: raw }])
+    yield complete(request, [{ id: 'aggregate-content', name: 'file.write', argumentsText: raw }])
   } }
   const h = await fixture(provider), original = h.session.read()
   await h.session.execute({ documentId: original.documentId, epoch: original.epoch, baseRevision: original.revision, operationId: randomUUID(), actor: 'human',
@@ -219,7 +226,7 @@ it.each([true, false])('NI01 sends aggregate content-only output through the can
   expect(final.status, JSON.stringify(final.tools)).toBe('completed')
   if (streamed) expect(previews).toContain('新甲\n新乙')
   else expect(previews).toEqual([])
-  expect(final.tools.filter(tool => tool.call.name === 'text.replace')).toHaveLength(1)
+  expect(final.tools.filter(tool => tool.call.name === 'file.write')).toHaveLength(1)
   expect(h.session.read()).toMatchObject({ revision: before.revision + 1, undoDepth: before.undoDepth + 1, model: { source: '- 新甲\n- 新乙' } })
   expect(h.edits.list(before.documentId)).toEqual([])
 })

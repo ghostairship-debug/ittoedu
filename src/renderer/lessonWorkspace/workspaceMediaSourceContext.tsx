@@ -1,10 +1,8 @@
 import { createContext, useContext, type ReactNode } from 'react'
 import type { WorkspaceFilesAPI } from '../../shared/workbench/workspaceFiles'
-import type { EmbeddedWorkbookOrigin } from '../../shared/contracts/component-platform/project'
+import type { EmbeddedWorkbookOrigin } from '../../shared/workbench/workbookStructureSchema'
 import type { DocumentTabsController } from './controller/useDocumentTabsController'
 import { focusPathKey } from '../workbench/officeFocus'
-import type { CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
-import type { CourseInsertionOptions } from '../media/commitCourseMediaAuthoring'
 
 type WorkbookTabs = Pick<DocumentTabsController, 'tabs' | 'prepareOfficeFiles'>
 
@@ -12,8 +10,7 @@ export interface WorkspaceMediaSource {
   directory: string | null
   files: WorkspaceFilesAPI | null
   workbookTabs?: WorkbookTabs
-  placeOriginal?(workspaceId: string, entryId: string, drop?: { target: CapturedCourseTarget; placement: CourseInsertionOptions },
-    embedded?: EmbeddedWorkbookOrigin): void
+  placeOriginal?(workspaceId: string, entryId: string, embedded?: EmbeddedWorkbookOrigin): void
 }
 
 /** A native file is a direct byte grant. Only match an open draft by its full

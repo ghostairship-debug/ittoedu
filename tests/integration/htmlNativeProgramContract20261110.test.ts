@@ -1,245 +1,120 @@
 // @vitest-environment node
-import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { parse, serializeOuter, type DefaultTreeAdapterTypes } from 'parse5'
-import { expect, it, vi } from 'vitest'
-import { HTML_PROGRAM_DEFINITION } from '../../src/components/web/data'
-import { InMemoryComponentCompilation } from '../../src/core/components/compilation/InMemoryComponentCompilation'
-import { sourceProgramAssembly, type HtmlAssembly, type HtmlAssemblyObject, type HtmlObjectContent } from '../../src/core/contentApply/assembly/htmlAssembly'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform'
-import type { ComponentProjectSnapshot } from '../../src/core/projectFiles/componentPlatform/coordinator'
-import { DocumentToolGateway, type DocumentToolGatewayOptions } from '../../src/core/tools/DocumentToolGateway'
-import { ContentApplyService } from '../../src/main/workbench/contentApply/applyService'
-import { assemblyContentDraft } from '../../src/main/workbench/contentApply/application/html'
-import { createEsbuildComponentCompiler } from '../../src/main/workbench/contentApply/compilation/esbuildComponentCompiler'
-import type { HtmlDesignMeasurementRequest } from '../../src/main/workbench/contentApply/measurement/ElectronHtmlDesignMeasurement'
-import { prepareMeasurementDocument } from '../../src/main/workbench/contentApply/measurement/prepareMeasurementDocument'
-import type { ToolResult } from '../../src/shared/workbench/tools'
+import { expect, it } from 'vitest'
+import { prepareGlxWorkflowCreation } from '../../src/main/workbench/execution/creationWorkflow'
+import { applyProjectEditToSession, modelToProjectData } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import { htmlGlxFixture } from '../helpers/htmlGlxFixture'
 
 const original = JSON.parse(readFileSync(new URL('../fixtures/nativeDeclarationProgram20261110.json', import.meta.url), 'utf8')) as {
-  pageNames: string[]; operations: Array<{ path: string; intent: string; content: string }>; plainProgram: string
-}
-const errorCode = 'html-native-declaration-unfulfilled'
-const declared = (text: string) => `<guoling-native style="display:block;width:700px;height:60px" data-native='${JSON.stringify({ nativeType: 'text', inputs: { text } })}'></guoling-native>`
-const projectNode = (node: DefaultTreeAdapterTypes.ChildNode): HtmlObjectContent => 'tagName' in node
-  ? { kind: 'element', tagName: node.tagName, namespace: node.namespaceURI, attributes: Object.fromEntries(node.attrs.map(a => [a.name, a.value])),
-    style: {}, pseudoElements: {}, children: node.childNodes.map(projectNode) }
-  : { kind: node.nodeName === '#comment' ? 'comment' : 'text', text: node.nodeName === '#text' ? (node as DefaultTreeAdapterTypes.TextNode).value : '' }
-
-// The actual parser/program classifier and assembler run without Electron or author JS.
-// Static boxes are an injected measurement fixture; these tests make no visual claims.
-async function measure(request: HtmlDesignMeasurementRequest): Promise<HtmlAssembly> {
-  const prepared = prepareMeasurementDocument(request), source = { html: request.html }
-  if (prepared.documentProgramReason) {
-    const assembly = sourceProgramAssembly(request.viewport, source, prepared.documentProgramReason)
-    assembly.root.program!.nativeSlots = prepared.nativeElements.filter(({ node }) =>
-      node.attrs.some(attr => attr.name === 'style')).map(({ sourcePath }, index) => ({
-      sourcePath, frame: { width: 700, height: 60, transform: [1, 0, 0, 1, 20, index * 70] },
-      style: {}, placeholder: '<div aria-hidden="true" style="height:60px"></div>',
-    }))
-    return assembly
-  }
-  const children: HtmlAssemblyObject[] = []
-  const visit = (node: DefaultTreeAdapterTypes.Node): void => {
-    if ('tagName' in node && ['guoling-native', 'iframe'].includes(node.tagName)) {
-      const frame = { width: 700, height: 60, transform: [1, 0, 0, 1, 20, children.length * 70] as [number, number, number, number, number, number] }
-      children.push({ kind: node.tagName === 'iframe' ? 'program' : 'web', label: node.tagName, sourcePath: [children.length], frame,
-        style: {}, pseudoElements: {}, children: [], decorations: [], sourceRegions: [],
-        ...(node.tagName === 'iframe' ? { program: { html: serializeOuter(node), reason: 'iframe' } } : { content: projectNode(node) }) })
-      return
-    }
-    if ('childNodes' in node) node.childNodes.forEach(visit)
-  }
-  visit(parse(request.html))
-  return { source, viewport: request.viewport, diagnostics: [], root: { kind: 'group', label: 'Measured static siblings', sourcePath: [],
-    frame: { ...request.viewport, transform: [1, 0, 0, 1, 0, 0] }, style: {}, pseudoElements: {}, children, decorations: [], sourceRegions: [] } }
-}
-function data(result: ToolResult): Record<string, any> {
-  expect(result, JSON.stringify(result)).toMatchObject({ kind: 'read' })
-  if (result.kind !== 'read') throw new Error('Expected the original content receipt')
-  return result.data as Record<string, any>
-}
-async function fixture(existingProgram = false) {
-  const project = createBlankCourseProjectV10('Native declaration admission'), first = structuredClone(project.instances[project.rootIds[0]])
-  project.instances = {}; project.rootIds = original.pageNames.map((name, index) => {
-    const id = `page-${index + 1}`; project.instances[id] = { ...structuredClone(first), id, name, childIds: [] }; return id
-  })
-  project.entry = { rootInstanceId: project.rootIds[0] }
-  if (existingProgram) {
-    project.definitions[HTML_PROGRAM_DEFINITION.id] = HTML_PROGRAM_DEFINITION
-    project.instances.existing = { id: 'existing', definitionId: HTML_PROGRAM_DEFINITION.id, data: { html: original.operations[0].content },
-      frame: { width: 1200, height: 650, transform: [1, 0, 0, 1, 0, 0] } }
-    project.instances['page-22'].childIds = ['existing']
-  }
-  const append = vi.fn(async () => {}), driver = new CourseV10Driver(), registry = new DocumentRegistry({ drivers: [driver], createId: randomUUID,
-    bindingKey: value => value.path, persistence: { append, async save() { throw new Error('No save requested') } } })
-  const session = await registry.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'native-declaration-test.glx')
-  const compilation = new InMemoryComponentCompilation(createEsbuildComponentCompiler())
-  const plan = vi.fn<NonNullable<NonNullable<DocumentToolGatewayOptions['componentContent']>['plan']>>(async (input, options) =>
-    new ContentApplyService({ compilation, measure, session: { project: () => input.baseline.model.project,
-      resources: () => input.baseline.model.resources, async dispatch() { throw new Error('Batch items cannot dispatch') } } }).plan(input.request, undefined, options))
-  const gateway = new DocumentToolGateway(registry, [driver], randomUUID, { componentContent: { plan,
-    async apply() { throw new Error('Use the real Gateway batch writer') }, async source() { throw new Error('No external source requested') } } })
-  const runId = randomUUID()
-  await gateway.beginRun({ runId, actor: 'agent', documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }] })
-  const call = (name: string, input: unknown) => gateway.execute(runId, randomUUID(), { name, input })
-  for (const operation of original.operations) data(await call('project.read', { path: operation.path, full: true }))
-  const commits: unknown[] = [], off = session.subscribeCommits(commit => commits.push(commit))
-  return { project, session, gateway, runId, append, plan, commits, call, read: () => session.read() as ComponentProjectSnapshot,
-    close: async () => { off(); await gateway.stop(runId) } }
+  operations: Array<{ content: string }>; plainProgram: string
 }
 
-it('adopts the original three pages together, keeping both native labels and one live form, with one undo', async () => {
-  const h = await fixture()
+// Keep the archived form, scripts, grid and classroom text. In the new input
+// the headings and captions are ordinary HTML in their original positions.
+const captions = [
+  ['<h1 style="margin:0;height:62px;font-size:34px;color:#123b49">22｜设计一项校园改造建议</h1>',
+    '<p style="margin:0;height:35px;font-size:20px;color:#27616a">从校园真实观察出发：提出一项可讨论、可调整的改造建议。</p>'],
+  ['<h1 style="margin:0;height:62px;font-size:34px;color:#123b49">23｜交流、质疑与改进</h1>',
+    '<p style="margin:0;height:40px;font-size:21px;color:#27616a">听建议，不只问“好不好”——用证据检验，也给方案留出修改空间。</p>',
+    '<b style="display:block;height:64px;font-size:20px;color:#174c4b">反馈句式：我用____作为依据；我担心还要考虑____；建议先____，再观察____。</b>'],
+  ['<h1 style="margin:0;height:62px;font-size:34px;color:#123b49">24｜回到那场雨：我们的行动</h1>',
+    '<b style="height:42px;font-size:23px;color:#27616a">一滴雨的路径，连着校园的选择。</b>',
+    '<b style="height:48px;font-size:18px;color:#174c4b">目标不是让所有雨水都消失，而是理解雨水去向，在安全、适用、可维护的前提下，让校园更好地蓄、渗、净、用。</b>'],
+]
+const slides = original.operations.map(({ content }, index) => {
+  let next = 0
+  return content.replace(/<guoling-native [^>]*><\/guoling-native>/g, () => captions[index]![next++]!)
+})
+
+it('commits the three campus pages in one undo step and runs the saved form offline', async () => {
+  const f = await htmlGlxFixture(slides[0]!)
+  const draft = await prepareGlxWorkflowCreation({
+    mode: 'create', kind: 'glx-v2', destination: '校园.glx', manuscript: { slides },
+  }, f.resolve)
+  const opened = await f.host.createGlx(draft.model)
+  const session = f.host.registry.get(opened.documentId)
+  const commits: unknown[] = []
+  const unsubscribe = session.subscribeCommits(commit => commits.push(commit))
   try {
-    const before = h.read(), writes = h.append.mock.calls.length
-    const result = data(await h.call('project.apply', { operations: original.operations }))
-    expect(result.commit, JSON.stringify(result.diagnostics)).toBe('committed')
-    const after = h.read(), items = after.model.project.instances
-    for (const id of ['page-22', 'page-23', 'page-24']) expect(items[id]!.childIds!.length).toBeGreaterThan(0)
-    const program = items[items['page-22']!.childIds![0]!]!
-    expect(program.definitionId).toBe(HTML_PROGRAM_DEFINITION.id)
-    const titles = program.childIds!.map(id => items[id]!)
-    expect(titles.map(title => title.definitionId)).toEqual(['guoling.text', 'guoling.text'])
-    expect(titles.map(title => title.frame!.transform[5])).toEqual([0, 70])
-    expect(JSON.stringify(titles[0]!.data)).toContain('设计一项校园改造建议')
-    expect(JSON.stringify(titles[1]!.data)).toContain('从校园真实观察出发')
-    const html = (program.data as { html: string }).html
-    expect(html).not.toContain('data-native')
-    expect(html.match(/<script>/g)).toHaveLength(1)
-    expect(html.slice(html.indexOf('<script>'))).toBe(original.operations[0]!.content.slice(original.operations[0]!.content.indexOf('<script>')))
-    expect(after.undoDepth).toBe(before.undoDepth + 1)
-    expect(h.commits).toHaveLength(1); expect(h.append).toHaveBeenCalledTimes(writes + 1)
-    expect(await h.session.execute({ documentId: after.documentId, epoch: after.epoch, baseRevision: after.revision,
-      operationId: randomUUID(), actor: 'human', mutation: { type: 'undo' } })).toMatchObject({ status: 'applied' })
-    const undone = h.read()
-    expect(undone.undoDepth).toBe(before.undoDepth)
-    expect(undone.revision).toBe(after.revision + 1)
-    expect(undone.model).toEqual({ ...before.model, project: { ...before.model.project, revision: undone.revision } })
-  } finally { await h.close() }
-})
-
-it('discards a prepared sibling when an unplaced table in the middle cannot be rendered', async () => {
-  const h = await fixture()
-  try {
-    const before = h.read(), writes = h.append.mock.calls.length
-    const unresolved = { ...original.operations[0], content: original.operations[0]!.content
-      + '<guoling-native>{"nativeType":"table","inputs":{"table":{"rows":[["a","b"]]}}}</guoling-native>' }
-    const result = data(await h.call('project.apply', { operations: [original.operations[1], unresolved, original.operations[2]] }))
-    expect(result.commit).toBe('not_committed'); expect(result.insertedIds).toEqual([])
-    expect(result.diagnostics).toEqual(expect.arrayContaining([expect.objectContaining({ code: errorCode, operationIndex: 1 })]))
-    expect(h.plan).toHaveBeenCalledTimes(2); expect(h.read()).toEqual(before)
-    expect(h.commits).toEqual([]); expect(h.append).toHaveBeenCalledTimes(writes)
-  } finally { await h.close() }
-})
-
-it('still admits an ordinary program and static native declarations with a local iframe island', async () => {
-  const h = await fixture()
-  try {
-    const program = data(await h.call('project.apply', { operations: [{ ...original.operations[0], content: original.plainProgram }] }))
-    expect(program.commit).toBe('committed')
-    const root = h.read().model.project.instances[program.insertedIds[0]]
-    expect(root.data).toMatchObject({ html: original.plainProgram })
-    const html = declared('独立原生标题') + '<iframe title="局部程序" srcdoc="&lt;button&gt;运行&lt;/button&gt;&lt;script&gt;void 0&lt;/script&gt;"></iframe>'
-    const adopted = data(await h.call('project.apply', { operations: [{ ...original.operations[1], content: html }] }))
-    expect(adopted.commit).toBe('committed')
-    const now = h.read().model.project
-    expect(Object.values(now.instances).some(item => {
-      const implementation = now.definitions[item.definitionId].implementation
-      return implementation.kind === 'builtin' && implementation.key === 'guoling.text' && JSON.stringify(item.data).includes('独立原生标题')
-    })).toBe(true)
-  } finally { await h.close() }
-})
-
-it.each([
-  '<script>const sample = "<guoling-native>{\\"nativeType\\":\\"text\\",\\"inputs\\":{\\"text\\":\\"example\\"}}</guoling-native>";</script>',
-  `<template>${declared('模板数据')}</template><script>void 0</script>`,
-  '<!-- <guoling-native>{"nativeType":"text","inputs":{"text":"comment"}}</guoling-native> --><script>void 0</script>',
-  '<guoling-native>{"nativeType":"unknown","data":{"kept":true}}</guoling-native><script>void 0</script>',
-])('does not interpret inert examples or unsupported custom data as a valid native request: %s', async content => {
-  const h = await fixture()
-  try { expect(data(await h.call('project.apply', { operations: [{ ...original.operations[0], content }] })).commit).toBe('committed') }
-  finally { await h.close() }
-})
-
-it('keeps existing program HTML readable and locally editable without reinterpreting its old declarations', async () => {
-  const h = await fixture(true)
-  try {
-    const file = componentProjectFiles(h.read().model.project, h.read().model.resources).find(file => file.path.endsWith('.content.html')
-      && file.target?.kind === 'instance' && file.target.instanceId === 'existing')!
-    expect(file).toBeDefined(); data(await h.call('project.read', { path: file.path, full: true }))
-    const revised = original.operations[0].content.replace('课堂建议不是工程结论', '课堂建议仍不是工程结论')
-    const result = data(await h.call('project.apply', { operations: [{ path: file.path, intent: 'content', content: revised }] }))
-    expect(result.commit).toBe('committed'); expect(h.read().model.project.instances.existing.data).toMatchObject({ html: revised })
-    expect(result.diagnostics.some((item: any) => item.code === errorCode)).toBe(false)
-  } finally { await h.close() }
-})
-
-it.each([
-  '<guoling-native>{"nativeType":"text","inputs":{"text":"JSON 正文声明"}}</guoling-native><script>void 0</script>',
-  '<guoling-native><script type="application/json">{"nativeType":"text","inputs":{"text":"JSON 数据块声明"}}</script></guoling-native><button onclick="void 0">操作</button>',
-])('keeps unplaced text visible in its live program and diagnoses it locally', async content => {
-  const h = await fixture()
-  try {
-    const result = data(await h.call('project.apply', { operations: [{ ...original.operations[0], content }] }))
-    expect(result.commit).toBe('committed')
-    expect(result.diagnostics).toContainEqual(expect.objectContaining({
-      code: 'html-professional-declaration-retained', level: 'warning', repairable: true, line: 1, column: 1 }))
-    const root = h.read().model.project.instances[result.insertedIds[0]]!
-    const html = (root.data as { html: string }).html
-    expect(root.definitionId).toBe(HTML_PROGRAM_DEFINITION.id)
-    expect(html).toContain('data-text-component')
-    expect(html).toMatch(/JSON (正文|数据块)声明/)
-    expect(html).not.toContain('nativeType')
-    expect(html).toContain('void 0')
-  } finally { await h.close() }
-})
-
-it.each(['data-gl-slot="body"', 'style="--gl-gap-min:8px"'])('renders the text in its retained stage: %s', attribute => {
-  const html = `<section data-gl-layout="stage" ${attribute}>${declared('静态阶段声明')}</section>`
-  const assembly = sourceProgramAssembly({ width: 1280, height: 720 }, { html }, 'fixture')
-  delete assembly.root.program
-  assembly.root.kind = 'web'; assembly.root.retainedSource = { html, reason: 'declared-stage-layout' }
-  const result = assemblyContentDraft(assembly, {}, { definitions: {}, createFormulaId: randomUUID })
-  expect(result.draft.data).toMatchObject({ html: expect.stringMatching(/data-text-component.*静态阶段声明/) })
-  expect(result.diagnostics).toContainEqual(expect.objectContaining({ code: 'html-professional-declaration-retained' }))
-})
-
-it.each(['source-region', 'source-scope', 'flow'] as const)('checks the actual opaque %s output after assembly', route => {
-  const html = `<div>${declared('不能丢成空标签')}</div>`
-  const assembly = sourceProgramAssembly({ width: 1280, height: 720 }, { html }, 'fixture')
-  const root = assembly.root
-  delete root.program
-  root.kind = 'web'
-  root.content = { kind: 'element', tagName: 'div', attributes: {}, style: {}, pseudoElements: {}, children: [] }
-  if (route === 'source-region') root.sourceRegions = [{ sourcePath: [0, 0], html: declared('不能丢成空标签'), reason: 'not-laid-out' }]
-  if (route === 'source-scope') {
-    root.sourcePath = [0]; root.sourceStyle = {}
-    root.content.children = [{ kind: 'text', text: '由原作用域提供实际内容' }]
+    const input = { operationId: 'adopt', expectedRevision: opened.revision, operations: draft.operations }
+    expect(await applyProjectEditToSession(session, input, { actor: 'human' }))
+      .toMatchObject({ status: 'applied', pageCount: 3 })
+    expect(session.read().undoDepth).toBe(opened.undoDepth + 1)
+    expect(commits).toHaveLength(1)
+  } finally { unsubscribe() }
+  const history = async (type: 'undo' | 'redo') => {
+    expect(await session.execute({ documentId: opened.documentId, epoch: opened.epoch, operationId: type,
+      baseRevision: session.readIdentity().revision, actor: 'human', mutation: { type } })).toMatchObject({ status: 'applied' })
   }
-  if (route === 'flow') { root.kind = 'group'; assembly.flowCoupled = true }
-  const result = assemblyContentDraft(assembly, {}, { definitions: {}, createFormulaId: randomUUID, flow: route === 'flow' })
-  expect(result.draft.data).toMatchObject({ html: expect.stringMatching(/data-text-component.*不能丢成空标签/) })
-  expect(result.diagnostics).toContainEqual(expect.objectContaining({ code: 'html-professional-declaration-retained' }))
-})
-
-it.each([
-  '<section><h1>普通 Web 内容</h1><table><tr><td>表格</td></tr></table></section>',
-  '<script>const sample = "<guoling-native>{\\"nativeType\\":\\"text\\",\\"inputs\\":{\\"text\\":\\"example\\"}}</guoling-native>";</script>',
-  `<template>${declared('模板数据')}</template>`,
-  `<!-- ${declared('注释数据')} -->`,
-  '<guoling-native>{"nativeType":"unknown","data":{"kept":true}}</guoling-native>',
-  `<iframe srcdoc="${declared('子文档').replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></iframe>`,
-])('preserves ordinary or inert retained Web source unchanged: %s', html => {
-  const assembly = sourceProgramAssembly({ width: 1280, height: 720 }, { html }, 'fixture')
-  delete assembly.root.program
-  assembly.root.kind = 'web'; assembly.root.retainedSource = { html, reason: 'paint-order' }
-  assembly.flowCoupled = true
-  for (const flow of [false, true]) {
-    const result = assemblyContentDraft(assembly, {}, { definitions: {}, createFormulaId: randomUUID, flow })
-    expect(result.draft).toMatchObject({ definitionId: 'guoling.web', data: { html } })
+  await history('undo')
+  expect(modelToProjectData(session.read().model)).toEqual(modelToProjectData(opened.model))
+  await history('redo')
+  const project = await f.reopen(opened.documentId)
+  expect(project.deck.pages.map(p => project.files[p.path])).toEqual(slides)
+  const page = await f.offline(project)
+  const start = page.frameLocator('[data-page="start"] iframe')
+  expect(await start.locator('h1').innerText()).toContain('设计一项校园改造建议')
+  expect(await start.locator('h1 + p').innerText()).toContain('从校园真实观察出发')
+  await start.locator('#loc').fill('教学楼南侧')
+  await start.locator('#measure').selectOption({ index: 1 })
+  await start.locator('#save').click()
+  expect(await start.locator('#status').innerText()).toContain('已保存')
+  await page.reload()
+  expect(await start.locator('#loc').inputValue()).toBe('教学楼南侧')
+  expect(await start.locator('#measure').inputValue()).toContain('透水铺装')
+  await start.locator('#clear').click()
+  expect(await start.locator('#loc').inputValue()).toBe('')
+  expect(await start.locator('#status').innerText()).toContain('已清空')
+  for (const [id, title] of [['page-2', '交流、质疑与改进'], ['page-3', '回到那场雨：我们的行动']] as const) {
+    await page.getByRole('button', { name: '下一页', exact: true }).click()
+    expect(await page.frameLocator('[data-page="' + id + '"] iframe').locator('h1').innerText()).toContain(title)
   }
+}, 30_000)
+
+it('keeps an ordinary program interactive without changing the selection when the budget changes', async () => {
+  const f = await htmlGlxFixture(original.plainProgram)
+  const project = await f.reopen((await f.desktop()).documentId)
+  expect(project.files[project.manifest.entry]).toBe(original.plainProgram)
+  const page = await f.offline(project)
+  expect(await page.locator('#chosen').innerText()).toBe('草地')
+  await page.locator('#budget').fill('5000')
+  expect(await page.locator('#status').innerText()).toContain('超预算')
+  expect(await page.locator('#chosen').innerText()).toBe('草地')
+  await page.locator('[data-id="brick"]').click()
+  expect(await page.locator('#chosen').innerText()).toBe('透水砖')
+  expect(await page.locator('#saved').innerText()).toBe('500 L')
+  await page.locator('#budget').fill('10000')
+  expect(await page.locator('#status').innerText()).toContain('预算内')
+}, 30_000)
+
+it('retains inert examples, custom data, tables and an independent live iframe in the HTML original', async () => {
+  const sample = '<guoling-native data-native=\'{"nativeType":"text","inputs":{"text":"模板数据"}}\'></guoling-native>'
+  const html = '<section data-gl-layout="stage"><h1>独立标题</h1><table><tr><td>表格</td></tr></table></section>' +
+    '<template>' + sample + '</template><!--' + sample + '--><script>window.example=' + JSON.stringify(sample) + '</script>' +
+    '<guoling-native><script type="application/json">{"nativeType":"unknown","kept":true}</script></guoling-native>' +
+    '<iframe title="局部程序" srcdoc="&lt;button onclick=&quot;this.textContent=42&quot;&gt;运行&lt;/button&gt;"></iframe>'
+  const f = await htmlGlxFixture(html)
+  const project = await f.reopen((await f.workflow({ content: html })).documentId)
+  expect(project.files[project.manifest.entry]).toBe(html)
+  const page = await f.offline(project)
+  expect(await page.locator('h1').innerText()).toBe('独立标题')
+  expect(await page.locator('td').innerText()).toBe('表格')
+  expect(await page.evaluate(() => Reflect.get(window, 'example'))).toBe(sample)
+  expect(await page.locator('guoling-native script').textContent()).toBe('{"nativeType":"unknown","kept":true}')
+  const button = page.frameLocator('iframe[title="局部程序"]').locator('button')
+  await button.click()
+  expect(await button.innerText()).toBe('42')
+}, 30_000)
+
+it('edits the unmodified archived source through the current project writer without interpreting its private tags', async () => {
+  const source = original.operations[0]!.content
+  const f = await htmlGlxFixture(source)
+  const opened = await f.desktop()
+  const edit = await f.edit(opened.documentId)
+  const path = modelToProjectData(opened.model).manifest.entry
+  expect(await edit('file.read', { path })).toMatchObject({ kind: 'read', data: { content: source } })
+  const change = { oldText: '课堂建议不是工程结论', newText: '课堂建议仍不是工程结论' }
+  expect(await edit('file.patch', { path, ...change })).toMatchObject({ kind: 'read', data: { status: 'applied' } })
+  const project = await f.reopen(opened.documentId)
+  expect(project.files[path]).toBe(source.replace(change.oldText, change.newText))
 })

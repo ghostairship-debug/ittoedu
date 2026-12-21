@@ -1,7 +1,7 @@
 // @vitest-environment node
-import { chromium } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { expect, it } from 'vitest'
-import { extractHtmlResources } from '../../src/main/workbench/htmlImport/extractHtmlResources'
+import { extractHtmlResources } from '../../src/core/htmlImport/extractHtmlResources'
 
 // Exact program from the saved rev17 MCP experiment; only its surrounding DOM
 // is reduced to the controls and SVG objects used by that program.
@@ -13,7 +13,7 @@ it('retains the actual SVG color state program without resource warnings and run
   expect(prepared.diagnostics).toEqual([])
   expect(prepared.html).toContain(originalProgram)
   expect(prepared.resources).toEqual([])
-  const browser = await chromium.launch({ headless: true })
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage(); await page.setContent(prepared.html)
     for (const action of ['off', 'reset', 'off', 'on']) {

@@ -1,5 +1,5 @@
 import { changeFlowTableStructure, type FlowTableStructureOperation } from '../../core/tools/flowTableContentOperations'
-import type { FlowTableBlock } from '../../shared/courseProjectTypes'
+import type { DocumentTable } from '../../shared/document/content'
 
 export interface DocumentTableCell { rowId: string; columnId: string }
 export interface DocumentTableSelection { anchor: DocumentTableCell; head: DocumentTableCell }
@@ -13,7 +13,7 @@ export const documentTableCommandLabels: Record<DocumentTableCommand, string> = 
 }
 
 /** Resolve against the canonical table identities, never against ProseMirror's rendered grid. */
-export function documentTableOperation(table: FlowTableBlock, selection: DocumentTableSelection, command: DocumentTableCommand): FlowTableStructureOperation {
+export function documentTableOperation(table: DocumentTable, selection: DocumentTableSelection, command: DocumentTableCommand): FlowTableStructureOperation {
   const rowIndex = (id: string) => table.rows.findIndex(row => row.id === id)
   const columnIndex = (id: string) => table.columns.findIndex(column => column.id === id)
   const ar = rowIndex(selection.anchor.rowId), hr = rowIndex(selection.head.rowId)
@@ -36,6 +36,6 @@ export function documentTableOperation(table: FlowTableBlock, selection: Documen
 }
 
 /** One pure result for the host's single replacement transaction and undo entry. */
-export function changeDocumentTable(table: FlowTableBlock, selection: DocumentTableSelection, command: DocumentTableCommand, idFactory?: () => string): FlowTableBlock {
+export function changeDocumentTable(table: DocumentTable, selection: DocumentTableSelection, command: DocumentTableCommand, idFactory?: () => string): DocumentTable {
   return changeFlowTableStructure(table, documentTableOperation(table, selection, command), idFactory)
 }

@@ -3,7 +3,6 @@
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { BUILT_IN_COMPONENT_CATALOG_DIRECTORY } from '../../src/shared/builtInComponentCatalog'
 
 const root = path.resolve(__dirname, '..', '..')
 
@@ -11,7 +10,7 @@ const root = path.resolve(__dirname, '..', '..')
  * 打包清单门禁。
  *
  * `electron-builder.yml` 的 `files` 是显式白名单；源码树中的资源存在，
- * 不代表它会进入 app.asar。图标、Renderer 产物及内置组件资源仍由正式
+ * 不代表它会进入 app.asar。图标、Renderer 产物及 GLX 模块仍由正式
  * 运行入口读取，必须被打包清单覆盖。已退役嵌入 Agent 的方法文件不属于
  * 这项运行时合同；外部课件 Skill 继续由独立安装流程提供。
  */
@@ -106,18 +105,17 @@ describe('packaged runtime file boundary', () => {
     expect(uncovered(patterns, ['courseware-components/index.json'])).toEqual(['courseware-components/index.json'])
   })
 
-  it('ships the complete built-in catalog payload without its maintenance files', async () => {
+  it('ships the GLX runtime and keeps the retired component catalog out of the package', async () => {
     const patterns = await readPackagedFilePatterns()
-    const directory = BUILT_IN_COMPONENT_CATALOG_DIRECTORY
-    const catalog = JSON.parse(await readFile(path.join(root, directory, 'catalog.json'), 'utf8')) as {
-      packages: Array<{ packagePath: string; thumbnailPath: string }>
-    }
-    expect(catalog.packages).toHaveLength(4)
-    const payload = [`${directory}/catalog.json`, ...catalog.packages.flatMap(pkg =>
-      [pkg.packagePath, pkg.thumbnailPath].map(file => `${directory}/${file}`))]
-    expect(uncovered(patterns, payload)).toEqual([])
-    for (const file of payload) expect((await stat(path.join(root, file))).size, file).toBeGreaterThan(0)
+    const modules = [
+      'core/glx/container', 'core/drivers/GlxV2Driver', 'main/workbench/glx/GlxDesktopService',
+      'main/workbench/glx/GlxDelivery', 'main/workbench/glx/GlxInsert', 'main/workbench/glx/GlxPreview',
+    ]
+    expect(uncovered(patterns, modules.map(name => 'dist-electron/' + name + '.js'))).toEqual([])
+    for (const name of modules) expect((await stat(path.join(root, 'src', name + '.ts'))).size, name).toBeGreaterThan(0)
+    const directory = 'resources/built-in-components'
     expect([
+      `${directory}/catalog.json`,
       `${directory}/components/visual/text-container/runtime.js`,
       `${directory}/scripts/build-components.mjs`,
       `${directory}/verification/matrix-runtime-evidence-20260813.json`,

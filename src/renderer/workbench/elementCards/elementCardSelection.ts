@@ -1,26 +1,20 @@
-import { readTarget, type CourseInstanceTarget } from '../../../core/tools/ToolTargets'
-import type { DocumentSnapshot } from '../../../shared/workbench/document'
-import { jsonValueSchema } from '../../../shared/contracts/component-platform/schema'
-import { authorFieldRichContent } from '../../authoring/professionalContentFields'
-import type { CourseV10DocumentBridge } from '../../documents/CourseV10DocumentBridge'
+import { captureSelection, workbenchSelection } from '../SelectionContextController'
+import type { ElementCardView } from './elementCardController'
 
-/** Restore the same formal field used by a canvas hit; locating a card never opens input. */
-export function selectElementCardField(bridge: Pick<CourseV10DocumentBridge, 'selectInteraction'>,
-  snapshot: DocumentSnapshot, target: CourseInstanceTarget): boolean {
-  if (target.authorField) {
-    const value = readTarget(snapshot.model, target)
-    if (typeof value !== 'string') throw new Error('字段内容类型已改变，请重新选择')
-    bridge.selectInteraction(snapshot.documentId,
-      { kind: 'author-field', instanceId: target.instanceId, field: { ...target.authorField, initialValue: value } }, target.surfaceId)
-    return true
-  }
-  if (!target.dataPath || target.from !== undefined || target.to !== undefined || target.fieldScope === 'flowLayout') return false
-  const value = readTarget(snapshot.model, target)
-  // A data-path target can be a professional rich text slot. Other JSON values
-  // are not author text fields merely because the AI card has an address.
-  const content = typeof value === 'string' ? value : authorFieldRichContent(value)
-  if (content === undefined) throw new Error('此字段没有可独立选择的文字内容，请使用对应的专业编辑入口。')
-  bridge.selectInteraction(snapshot.documentId, { kind: 'author-field', instanceId: target.instanceId,
-    field: { kind: 'text', dataPath: [...target.dataPath], fieldScope: target.fieldScope ?? 'data', initialValue: jsonValueSchema.parse(content) } }, target.surfaceId)
-  return true
+/** A card may outlive its toolbar. Resolve it in the original editor after pending input has settled. */
+export async function selectElementCardField(card: ElementCardView) {
+  const { documentId, epoch, revision, label } = card
+  const target = structuredClone(card.target)
+  const view = workbenchSelection.targetView(documentId)
+  const previousSelection = workbenchSelection.getManual(documentId)
+  const snapshot = await workbenchSelection.prepare(documentId)
+  if (snapshot.documentId !== documentId || (epoch && epoch !== snapshot.epoch))
+    throw new Error('这份作品已经重新打开，请重新定位当前内容。')
+  if (!view || view !== workbenchSelection.targetView(documentId)) throw new Error('编辑视图已切换，请重新选择。')
+  if (workbenchSelection.getManual(documentId) !== previousSelection) throw new Error('选区已改变，请重新选择。')
+  if (revision !== undefined && (snapshot.revision !== revision || view.matches?.(snapshot.epoch, snapshot.revision) === false) && target.kind !== 'html-author-field')
+    throw new Error('原文字范围已变化，请重新选择。')
+  const selected = captureSelection(snapshot, [target], label)
+  if (!view.select(target)) throw new Error('原选区暂不可定位，请重新选择。')
+  workbenchSelection.setManual(documentId, selected)
 }

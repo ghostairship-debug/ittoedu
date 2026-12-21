@@ -60,8 +60,8 @@ it('projects catalog discovery as a source-backed delta while retaining current 
     { family: 'layout', description: '布局合同与真实工具。'.repeat(80), count: 12 },
     { family: 'jobs', description: '独立协作及实际作业状态。'.repeat(80), count: 8 },
   ]
-  const first = { callId: 'first', call: { name: 'tools.load', input: { names: ['object.layout', 'not.a.tool'] } },
-    result: { kind: 'read' as const, data: { loaded: [], tools: [{ name: 'object.layout' }],
+  const first = { callId: 'first', call: { name: 'tools.load', input: { names: ['project.edit', 'not.a.tool'] } },
+    result: { kind: 'read' as const, data: { loaded: [], tools: [{ name: 'project.edit' }],
       unavailable: [{ name: 'not.a.tool', code: 'unknown-tool' }], available } } }
   const repeat = { ...structuredClone(first), callId: 'repeat' }
   const changed = { callId: 'changed', call: { name: 'tools.load', input: { families: ['layout'], names: ['delegate.agent'] } },

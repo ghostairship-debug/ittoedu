@@ -1,5 +1,4 @@
-import { createFlowBilateralDom } from '../flowBilateralLayout'
-import { FLOW_TEXT_LANE_WITH_GAP_PX } from '../flowMediaLayout'
+import { createFlowBilateralDom, FLOW_TEXT_LANE_WITH_GAP_PX } from './paragraphImageLayout'
 
 export type HtmlParagraphLayout = { destroy(): void; pauseForInput(): () => void }
 

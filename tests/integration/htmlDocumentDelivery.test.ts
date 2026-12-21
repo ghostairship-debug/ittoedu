@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { chromium } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import sharp from 'sharp'
 import { expect, it } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
@@ -29,8 +29,7 @@ it('exports an opened HTML draft with its picture through the ordinary document 
       const open = host.registry.findOpenFile(filename)
       if (open) await open.drain()
     },
-    build: { build: async () => { throw new Error('No GLX conversion required') },
-      html: (runId, snapshot) => buildHtmlDocumentDelivery(host, snapshot, { runId, ...fileAccess }) }, writer: workbenchExportWriter,
+    buildHtml: (runId, snapshot) => buildHtmlDocumentDelivery(host, snapshot, { runId, ...fileAccess }), writer: workbenchExportWriter,
   })
   gateway.configureHostServices({ deliveries: service })
   const fileAccess = { permission: 'workspace' as const, workspaceRoot }
@@ -42,11 +41,9 @@ it('exports an opened HTML draft with its picture through the ordinary document 
     await writeFile(path.join(workspaceRoot, 'toy.png'), picture)
     const runId = 'opening'
     await gateway.beginRun({ runId, actor: 'agent', documents: [], fileAccess })
-    gateway.setInitialToolProfile(runId, 'general')
-    expect((await gateway.describeRun(runId)).map(t => t.name)).not.toContain('document.export')
     const file = await host.agentFiles.execute({ runId, ...fileAccess }, 'file.open', { path: '活动.html' }, 'open')
     const opened = await gateway.completeOpenedDocument(runId, file.opened!, { selection: 'select' })
-    expect((await gateway.describeRun(runId)).map(t => t.name)).toContain('document.export')
+    expect(gateway.ordinaryTools().map(t => t.name)).toContain('document.export')
     const { documentId, target } = opened, { epoch, revision } = await host.internalAPI.read(documentId)
     await host.internalAPI.dispatch({ actor: 'human', documentId, epoch, operationId: 'change', baseRevision: revision,
       mutation: { type: 'command', command: { type: 'markdown.replace', source: source.replace('查看', '看余座') } } })
@@ -61,7 +58,7 @@ it('exports an opened HTML draft with its picture through the ordinary document 
     expect((await host.internalAPI.read(documentId)).dirty).toBe(true)
     const portable = path.join(root, 'reader.html')
     await writeFile(portable, await readFile(destination))
-    const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+    const browser = await launchTestChromium()
     try {
       const page = await browser.newPage({ offline: true })
       await page.goto(pathToFileURL(portable).href)
@@ -75,7 +72,7 @@ it('exports an opened HTML draft with its picture through the ordinary document 
     const authorized = await buildHtmlDocumentDelivery(host, current, { ...external, boundPaths: [filename, path.join(workspaceRoot, 'toy.png')] })
     expect(new TextDecoder().decode(authorized.bytes)).toContain('data:image/png;base64,')
     expect(await gateway.execute(runId, 'pptx', { name: 'document.export', input: { target, format: 'pptx' } }))
-      .toMatchObject({ kind: 'error', code: 'delivery-rejected' })
+      .toMatchObject({ kind: 'error', code: 'invalid-input' })
   } finally {
     await gateway.stop('opening')
     await rm(root, { recursive: true, force: true, maxRetries: 5 })

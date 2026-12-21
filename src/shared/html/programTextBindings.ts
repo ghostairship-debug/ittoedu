@@ -1,15 +1,12 @@
 import type { AnyNode } from 'acorn'
-import { selectOne } from 'css-select'
-import { parse } from 'parse5'
-import { adapter, type Htmlparser2TreeAdapterMap as DOM } from 'parse5-htmlparser2-tree-adapter'
+import { documentWrites, type AuthorScenePart } from './v2/documentWrites'
 import { analyzeRouteSyntax } from './programRoutes'
 import { isFunction, number, property, scripts, string, syntax, type Syntax } from './programRouteSyntax'
 import { writeProgramValue } from './programDataRows'
 import { scanHtmlSource } from './htmlSourceScanner'
 import { editProgramStructure } from './programStructure'
-
-type AuthorScenePart = { tag: string; id: string; path: number[] }
-type Element = DOM['element']
+import { applyDirectEdit, mapDirectEdit } from './v2/directEditFacade'
+import type { ComponentAuthorRecord } from './preview/contracts'
 
 // A direct read of a scalar on a local record need not be a page route.
 // Follow the actual binding, never another literal with the displayed value.
@@ -43,63 +40,14 @@ function recordRead(ast: Syntax, ref: AnyNode, record: AnyNode, key: string) {
   return { name: ref.name, key, node, value, record }
 }
 
-// Use the same document nodes for text writes and source edits. Keep the
-// expression with its destination, including a second writer to the same place.
-function documentWrites(html: string, ast: Syntax) {
-  const constants = new Map<string, AnyNode>()
-  for (const node of ast.nodes) {
-    if (node.type !== 'VariableDeclarator' || !node.init) continue
-    const parent = ast.parent(node), key = ast.ref(node.id)
-    if (key && parent?.type === 'VariableDeclaration' && parent.kind === 'const') constants.set(key, node.init)
-  }
-  const resolve = (node: AnyNode) => constants.get(ast.ref(node) ?? '') ?? node
-  // Resolve both DOM APIs against the same nodes in document order. A second
-  // writer using e.g. strong#total and one using the id share a destination.
-  type Target = { part: AuthorScenePart; elementPath: number[]; leaf: boolean }
-  const document = parse(html, { treeAdapter: adapter })
-  function query(selector: string) {
-    try { return selectOne<DOM['node'], Element>(selector, document) }
-    catch { return null } // A malformed or unsupported selector has no proven target.
-  }
-  const body = query('body')
-  if (!body) return
-  const ids = new Map<string, Element>()
-  const targets = new Map<Element, Target>()
-  function visit(node: Element, path: number[], elementPath: number[]) {
-    const tag = node.name, id = node.attribs.id ?? ''
-    if (id && !ids.has(id)) ids.set(id, node)
-    let index = 0
-    node.children.forEach((child, i) => {
-      if (adapter.isElementNode(child)) visit(child, [...path, i], [...elementPath, index++])
-    })
-    targets.set(node, { part: { tag, id, path }, elementPath, leaf: !index })
-  }
-  visit(body, [], [])
-  const assignments: Array<{ node: AnyNode; target: Target; prop: string }> = []
-  for (const node of ast.nodes) {
-    const left = node.type === 'AssignmentExpression' ? node.left : node.type === 'CallExpression' ? node.callee : undefined
-    if (left?.type !== 'MemberExpression') continue
-    const prop = property(left.property, left.computed)
-    if (!prop || !(node.type === 'CallExpression' ? ['replaceChildren', 'append', 'prepend'] : ['textContent', 'innerText', 'innerHTML']).includes(prop)) continue
-    const lookup = resolve(left.object)
-    if (lookup.type !== 'CallExpression' || lookup.callee.type !== 'MemberExpression') continue
-    const { object, property: method, computed } = lookup.callee
-    if (object.type !== 'Identifier' || object.name !== 'document' || ast.ref(object)) continue
-    const arg = string(lookup.arguments[0]), fn = property(method, computed)
-    const element = arg && (fn === 'getElementById' ? ids.get(arg) : fn === 'querySelector' ? query(arg) : undefined)
-    const target = element && targets.get(element)
-    if (target) assignments.push({ node, target, prop })
-  }
-  return { resolve, assignments }
-}
-
 /** Without an observed origin we can bind only a closed, constant render.
  * Start at the page entry and account for the entire computation. A writer
  * found by documentWrites on its own is only a navigation candidate. */
-export function constantHtmlRender(html: string, ast: Syntax) {
+function constantDomRender(html: string, ast: Syntax, asText = false) {
   const dom = documentWrites(html, ast)
   const write = dom?.assignments[0]
-  if (!dom || dom.assignments.length !== 1 || !write || write.prop !== 'innerHTML' || !write.target.leaf) return
+  if (!dom || dom.assignments.length !== 1 || !write || !write.target.leaf) return
+  if (asText ? !['textContent', 'innerText'].includes(write.prop) : write.prop !== 'innerHTML') return
   const { node, target } = write
   if (node.type !== 'AssignmentExpression' || node.operator !== '=' || node.left.type !== 'MemberExpression') return
   const lookup = dom.resolve(node.left.object)
@@ -167,7 +115,27 @@ export function constantHtmlRender(html: string, ast: Syntax) {
     }
   }
   if (markup == null || consumed.size !== bindings.size) return
-  return { target, literal, markup }
+  return { target, literal, markup, prop: write.prop }
+}
+
+export function constantHtmlRender(html: string, ast: Syntax) {
+  return constantDomRender(html, ast)
+}
+
+/** A textContent assignment would erase an image inserted inside its
+ * paragraph. The caller may group them as siblings only if the program
+ * still reaches that same paragraph after the structural edit. */
+export function constantParagraph(html: string, binding: ComponentAuthorRecord['binding']) {
+  const { inputs } = scripts(html)
+  if (!inputs.length || binding.textIndex) return
+  const render = constantDomRender(html, syntax(inputs), true)
+  if (!render || render.markup !== binding.baseline || render.target.part.tag !== 'p') return
+  const path = binding.path.slice(binding.path[0]?.tag === 'body' ? 1 : 0)
+  const { elementPath, part } = render.target
+  if (path.length !== elementPath.length || path.some((step, i) => step.index !== elementPath[i])) return
+  const id = path.at(-1)?.attributes?.id
+  if (id && id !== part.id) return
+  return render.target
 }
 
 // Use the same cursor and literals as page reordering. Project direct text
@@ -177,19 +145,20 @@ export function routeTextBindings(html: string, module?: string) {
   if (!inputs.length) return
   const ast = syntax(inputs)
   const plan = analyzeRouteSyntax(ast, labels)
-  const dom = documentWrites(html, ast)
+  const dom = documentWrites(html, ast, true)
   if (!dom) return
   const { resolve, assignments } = dom
   const writes = new Map<AuthorScenePart, { key: string; elementPath: number[] }>()
   const records = new Map<AuthorScenePart, NonNullable<ReturnType<typeof recordRead>>>()
-  const destinations = new Map<AuthorScenePart, number[]>()
-  for (const { node, target, prop } of assignments) {
+  const destinations = new Map<AuthorScenePart, { elementPath: number[]; unconfirmed: boolean }>()
+  for (const { node, target, prop, possible } of assignments) {
     if (!target.leaf || !/^(?:h[1-6]|p|output|span|strong|div|main|small)$/.test(target.part.tag)) continue
     // A computed or conditional second write can replace an earlier direct
     // value, even when its result happens to equal a different row's text.
-    if (destinations.has(target.part)) { writes.delete(target.part); records.delete(target.part); continue }
-    destinations.set(target.part, target.elementPath)
-    if (node.type !== 'AssignmentExpression' || node.operator !== '=' || ast.parent(node)?.type !== 'ExpressionStatement'
+    const competing = destinations.has(target.part)
+    destinations.set(target.part, { elementPath: target.elementPath, unconfirmed: !!possible && !competing })
+    if (competing) { writes.delete(target.part); records.delete(target.part); continue }
+    if (possible || node.type !== 'AssignmentExpression' || node.operator !== '=' || ast.parent(node)?.type !== 'ExpressionStatement'
       || prop !== 'textContent' || node.right.type !== 'MemberExpression') continue
     const key = property(node.right.property, node.right.computed)
     if (!key) continue
@@ -205,15 +174,21 @@ export function routeTextBindings(html: string, module?: string) {
 
 /** A rendered string alone cannot locate program data. Resolve the real DOM
  * destination and the indexed read first, then disambiguate its records. */
-type ProgramHit = { domPath: readonly { name: string; index: number }[]; rawText?: string }
+type ProgramHit = {
+  domPath: readonly { name: string; index: number }[]
+  rawText?: string
+  scriptCreated?: boolean
+  sectionOrder?: number | null
+  authoring?: { record: ComponentAuthorRecord }
+}
 type Script = { path: string; text: string }
 
-export function programTextLookup(html: string, modules: readonly Script[]) {
+export function programTextLookup(html: string, modules: readonly Script[], purpose: 'edit' | 'describe' = 'edit') {
   const writers = [{ path: '', text: html }, ...modules].flatMap(file => {
     const bindings = routeTextBindings(html, file.path ? file.text : undefined)
     if (!bindings) return []
-    return [...bindings.destinations].map(([part, elementPath]) => ({
-      file, tag: part.tag, key: bindings.writes.get(part)?.key, direct: bindings.records.get(part), elementPath, bindings,
+    return [...bindings.destinations].map(([part, destination]) => ({
+      file, tag: part.tag, key: bindings.writes.get(part)?.key, direct: bindings.records.get(part), ...destination, bindings,
     }))
   })
   return ({ domPath, rawText }: ProgramHit) => {
@@ -227,6 +202,9 @@ export function programTextLookup(html: string, modules: readonly Script[]) {
     // overlay on the latter would change every row that reuses this element.
     if (!matches.length) return
     if (matches.length !== 1) return null
+    // A lone helper suggests a possible repaint, not a verified data field.
+    // It still vetoes a write or a fallback to unrelated markup.
+    if (matches[0].unconfirmed) return purpose === 'describe' ? undefined : null
     const { file, key, direct, bindings: { pages, ast, name } } = matches[0]
     if (direct) {
       if (String(direct.value) !== rawText) return null
@@ -237,7 +215,16 @@ export function programTextLookup(html: string, modules: readonly Script[]) {
         range: span(direct.node), context: [span(direct.record)],
         identity: { file: file.path, name: direct.name, field: direct.key } }
     }
-    if (!key) return null
+    if (!key) {
+      if (file.path || modules.length) return null
+      const rendered = constantDomRender(html, ast, true)
+      if (!rendered || rawText === undefined || string(rendered.literal) !== rawText) return null
+      const { literal, prop, target } = rendered
+      const script = ast.script(literal)
+      const range = { from: script.offset + literal.start, to: script.offset + literal.end }
+      return { file, id: target.part.id || target.part.tag, key: prop, value: rawText, literal: rawText,
+        range, context: [range], identity: undefined }
+    }
     const rows = pages.filter(page => page.fields.some(field => field.key === key && field.value === rawText))
     if (rows.length !== 1) return null
     const node = rows[0].fields.find(field => field.key === key)!.node
@@ -253,13 +240,40 @@ export function programTextLookup(html: string, modules: readonly Script[]) {
 }
 
 export function programTextField(html: string, modules: readonly Script[], report: ProgramHit) {
-  return programTextLookup(html, modules)(report) ?? undefined
+  const field = programTextLookup(html, modules)(report)
+  // A direct writer with ambiguous ownership cannot fall through to an
+  // unrelated template. Only the live preview supplies scriptCreated.
+  if (field !== undefined) return field ?? undefined
+  const { domPath, rawText, sectionOrder } = report
+  const tag = domPath.at(-1)?.name
+  if (!report.scriptCreated || !tag || !rawText || modules.length) return
+  const record: ComponentAuthorRecord = report.authoring?.record ?? {
+    kind: 'text', overrides: {}, binding: { kind: 'dom', baseline: rawText,
+      path: domPath.map(({ name, index }) => ({ tag: name, index })) },
+  }
+  const { binding, scope } = record
+  if (record.kind !== 'text' || binding.baseline !== rawText || binding.path.at(-1)?.tag !== tag ||
+    binding.textSlot || binding.textRevision || record.overrides.text !== undefined ||
+    scope?.['html:frame'] || scope?.['document:path']) return
+  // Require the actual observed producer (or a closed constant render and
+  // matching destination) AND a single, non-repeated, writable template.
+  const template = { kind: 'text' as const, hit: { tag, rawText, pageIndex: sectionOrder ?? undefined }, record }
+  const mapped = mapDirectEdit(html, template)
+  if (mapped.status !== 'mapped' || !('kind' in mapped) || mapped.kind === 'html-text') return
+  const range = { from: mapped.start, to: mapped.end }
+  return { file: { path: '', text: html }, id: binding.textOrigin ?? tag, key: '模板文字', value: rawText,
+    range, context: [range], identity: undefined, literal: undefined, template }
 }
 
 export type ProgramTextHit = NonNullable<ReturnType<typeof programTextField>>
 
 /** A double click and an ordinary reply edit the same scalar, including its type. */
 export function replaceProgramText(hit: ProgramTextHit, value: string) {
+  if ('template' in hit && hit.template) {
+    const edit = applyDirectEdit(hit.file.text, hit.template, value)
+    if (edit.status === 'applied' && edit.start === hit.range.from && edit.end === hit.range.to) return edit.source
+    return
+  }
   if (hit.literal !== undefined && hit.range) {
     const next = typeof hit.literal === 'number' ? Number(value) : value
     if (typeof next === 'number' && (!Number.isFinite(next) || String(next) !== value.trim())) return

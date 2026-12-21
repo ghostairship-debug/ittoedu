@@ -3,7 +3,7 @@ import type { ResolvedPos } from 'prosemirror-model'
 import { fromEditorDocument } from './documentAdapter'
 import { changeDocumentTable, type DocumentTableCell, type DocumentTableCommand, type DocumentTableSelection } from './documentTableCommands'
 import { documentBlockChildren, documentContentSchema, type DocumentContent } from '../../shared/document/content'
-import type { FlowTableBlock } from '../../shared/courseProjectTypes'
+import type { DocumentTable } from '../../shared/document/content'
 import { changeFlowTableStructure } from '../../core/tools/flowTableContentOperations'
 
 export interface DocumentTableEditorTarget {
@@ -80,7 +80,7 @@ export function changeDocumentTableFromEditorState(
     if (block.id === target.tableId) {
       if (block.type !== 'table') throw new Error('表格选区已失效')
       found = true
-      const table = block as FlowTableBlock
+      const table = block as DocumentTable
       if (command === 'toggle-header') {
         const next = { ...table }
         if (table.headerEnabled === false) delete next.headerEnabled

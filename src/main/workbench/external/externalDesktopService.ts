@@ -16,6 +16,7 @@ import type { ExecutionPermissionMode } from '../../../shared/workbench/executio
 import type { AcpDelegationRequest, AcpWorkerBinding } from '../delegation/AcpDelegationRunner'
 import { acpWorkerPermissionPolicy } from './acp/AcpWorkerPermissions'
 import { emptyAcpHandoff } from './acp/AcpHandoff'
+import { acpGlxWorkingCopy } from './acp/AcpGlxWorkingCopy'
 
 let singleton: Promise<ExternalMcpService> | undefined
 let mainWindow: (() => BrowserWindow | null) | undefined
@@ -150,7 +151,7 @@ export async function createAcpDomainBinding(input: {
     uiState: () => uiState?.() ?? Promise.resolve(null), appendEvent: event => execution.appendExternalEvent(event),
     recordingState: () => execution.events.getPendingState(), confirm: confirmExternalChange, transportToken: token, supportsTaskDelegation: false,
     managedConversation: { agentId: input.agentId, workspaceId: input.workspaceId, conversationId: input.conversationId, linkRun: input.linkRun, readHandoff: input.readHandoff,
-      ...(input.worker ? { worker: { ...input.worker, cwd } } : {}) },
+      ...(input.worker ? { worker: { ...input.worker, cwd } } : { workingCopySession: acpGlxWorkingCopy(documents) }) },
   });
   const status = await service.start();
   if (status.state !== 'running') { await service.close(); throw new Error(status.message ?? 'ACP 领域连接未能启动') }
@@ -161,6 +162,7 @@ export async function createAcpDomainBinding(input: {
       env: [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' },
         { name: 'GUOLING_ACP_MCP_ENDPOINT', value: status.endpoint }, { name: 'GUOLING_ACP_MCP_TOKEN', value: token }] }],
     activate: task => service.prepareManagedTask(task ?? {}), revoke: () => service.revokeManaged(),
+    completeWorkingCopy: runId => service.completeManagedWorkingCopy(runId),
     settle: async () => {
       await service.settleManaged();
       input.pending(service.managedOperations().filter(operation => ['pending', 'running'].includes(operation.status) || operation.delivered === false)

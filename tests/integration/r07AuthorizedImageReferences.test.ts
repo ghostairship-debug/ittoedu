@@ -1,17 +1,16 @@
 // @vitest-environment node
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
-import { testContainerInstance } from '../helpers/glxWorkFixture'
 import { createServer, type Server } from 'node:http'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { afterEach, expect, it } from 'vitest'
-import { IMAGE_DEFINITION, createImageData } from '../../src/components/image'
-import { imageDataSchema } from '../../src/components/image/data'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
+import { mediaDeliveries, saveAndInsertImage } from '../helpers/glxMediaResources'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { prepareImageResource } from '../../src/main/workbench/admittedImageResource'
+import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
 import { ChatGPTImageProvider } from '../../src/main/workbench/images/ChatGPTImageProvider'
 import { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 import type { ImageModelSelection } from '../../src/shared/workbench/images'
@@ -60,21 +59,18 @@ it('sends an authorized course image and material as independent references, the
   const transport: typeof fetch = (url, init) => fetch('http://127.0.0.1:' + address.port + new URL(String(url)).pathname, init)
 
   const host = new DocumentHostService(path.join(root, 'documents'))
-  const original = await prepareImageResource({ bytes: character, mimeType: 'image/png', filename: 'character.png' }, () => 'character')
-  const project = createBlankCourseProjectV10('Character and scene references')
-  project.assets[original.meta.id] = original.meta
-  project.definitions[IMAGE_DEFINITION.id] = IMAGE_DEFINITION
-  const frame = { width: 120, height: 90, transform: [1, 0, 0, 1, 70, 60] as [number, number, number, number, number, number] }
-  project.instances.character = { id: 'character', definitionId: IMAGE_DEFINITION.id, data: createImageData(original.meta.id), frame }
-  testContainerInstance(project, 0).childIds = ['character']
-  const initial = await host.internalAPI.create({ kind: 'course-v10', project,
-    resources: { assets: { [original.meta.id]: original.bytes }, components: {} } }, 'references.h5lesson')
+  const frame = { x: 70, y: 60, w: 120, h: 90, z: 1 }
+  const block = { id: 'character', pageId: 'start', path: 'character.png', frame, shared: true }
+  const initial = await host.createGlx(createGlxModel({ title: 'Character and scene references', files: {
+    'character.png': character, '.guoling/canvas.json': Buffer.from(JSON.stringify({ blocks: [block], cameras: [], states: [] })),
+  } }))
   let materialReads = 0
   const images = new ImageGenerationService({ directory: path.join(root, 'images'),
     provider: new ChatGPTImageProvider({ fetch: transport,
       credentialResolver: async () => ({ accessToken: 'local-test-token', accountId: selection.connection.accountId }) }),
     resolveReference: async () => { throw new Error('Admitted references must not be resolved a second time') } })
   host.tools.configureHostServices({
+    artifacts: mediaDeliveries(host), jobs: new HostJobService({ images }),
     images: { selection: () => selection, run: images.start.bind(images), read: images.read.bind(images), stop: images.stop.bind(images),
       readResource: images.readResource.bind(images), readReadyResourceFromJob: images.readReadyResourceFromJob.bind(images) },
     materials: { admit: async () => undefined, read: async () => { throw new Error('Text extraction not used') },
@@ -87,7 +83,7 @@ it('sends an authorized course image and material as independent references, the
     documents: [{ documentId: initial.documentId, writable: [{ kind: 'document' }] }],
     fileAccess: { permission: 'workspace', workspaceRoot: root } })
   const reference = await host.tools.issueTarget('story', initial.documentId,
-    { kind: 'course-instance', surfaceId: componentSurfaces(project)[0].id, instanceId: 'character' })
+    { kind: 'course-instance', surfaceId: block.pageId, instanceId: 'character' })
   await host.tools.beginRun({ runId: 'outside', actor: 'agent', documents: [],
     fileAccess: { permission: 'workspace', workspaceRoot: path.join(root, 'other') } })
   expect(await host.tools.execute('outside', 'unauthorized-reference', {
@@ -99,34 +95,31 @@ it('sends an authorized course image and material as independent references, the
     name: 'image.edit', input: { prompt: 'Use the stable character and scene references for a new action',
       references: [reference, 'material:scene'] },
   }))
-  await images.wait('story', pending.job, 5000)
-  const ready = read(await host.tools.execute('story', 'read-next-scene', { name: 'image.status', input: { job: pending.job } }))
-  expect(ready).toMatchObject({ status: 'ready', scope: 'workspace', provenance: {
-    references: [{ referenceId: reference }, { referenceId: 'material:scene' }],
-  } })
+  const stored = await images.wait('story', pending.job, 5000)
+  expect(stored.provenance?.references).toMatchObject([{ referenceId: reference }, { referenceId: 'material:scene' }])
+  const result = read(await host.tools.execute('story', 'read-next-scene', { name: 'file.read', input: { source: 'jobs', job: pending.job } }))
+  expect(result).toMatchObject({ status: 'ready', terminal: true, snapshot: { documentId: expect.stringMatching(/^workspace:/) } })
+  const ready = result.snapshot
   expect(bodies).toEqual([{ model: selection.imageModel, prompt: 'Use the stable character and scene references for a new action',
     images: [{ image_url: 'data:image/png;base64,' + character.toString('base64') },
       { image_url: 'data:image/png;base64,' + setting.toString('base64') }] }])
   expect(materialReads).toBe(1)
   expect((await host.internalAPI.read(initial.documentId)).model).toEqual(initial.model)
 
-  const destination = await host.tools.issueTarget('story', initial.documentId,
-    { kind: 'course-surface', surfaceId: componentSurfaces(project)[0].id })
-  await host.tools.loadToolFamilies('story', ['media'])
-  expect(await host.tools.execute('story', 'insert-next-scene', {
-    name: 'media.insert', input: { target: destination, resource: ready.resources[0].resource },
-  })).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
-  const applied = await host.internalAPI.read(initial.documentId)
-  if (applied.model.kind !== 'course-v10') throw new Error('Expected current course')
-  expect(applied.model.project.instances.character.frame).toEqual(frame)
-  expect(Buffer.from(applied.model.resources.assets[original.meta.id])).toEqual(character)
-  const insertedId = componentSurfaces(applied.model.project)[0].childIds.find(id => id !== 'character')!
-  const insertedAsset = imageDataSchema.parse(applied.model.project.instances[insertedId].data).assetId
-  expect(Buffer.from(applied.model.resources.assets[insertedAsset])).toEqual(nextScene)
-  const filename = path.join(root, 'saved.h5lesson')
+  const applied = await saveAndInsertImage(host, 'story', initial.documentId, ready.resources[0].resource, 'next-scene.png')
+  const { canvas } = modelToProjectData(applied.model)
+  expect(canvas.blocks).toHaveLength(2)
+  expect(canvas.blocks.find(item => item.id === block.id)).toEqual(block)
+  expect(Buffer.from(applied.model.resources.assets[block.path]!)).toEqual(character)
+  const inserted = canvas.blocks.find(item => item.id !== block.id)!
+  expect(Buffer.from(applied.model.resources.assets[inserted.path]!)).toEqual(nextScene)
+  const filename = path.join(root, 'saved.glx')
   await host.internalAPI.save(initial.documentId, filename)
-  const reopened = await new DocumentHostService(path.join(root, 'cold')).open(filename)
-  expect(reopened.model).toEqual(applied.model)
+  await fs.unlink(path.join(root, 'next-scene.png'))
+  const cold = new DocumentHostService(path.join(root, 'cold'))
+  try { expect((await cold.open(filename)).model).toEqual(applied.model) }
+  finally { await closeTestDocuments(cold) }
   expect(bodies).toHaveLength(1)
   await host.tools.stop('outside'); await host.tools.stop('story')
+  await closeTestDocuments(host)
 })

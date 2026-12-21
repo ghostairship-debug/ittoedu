@@ -5,9 +5,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { documentDigest, documentOperationDigest } from '../../src/core/documents/documentDigest'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { createMarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import type { DocumentDriver, DocumentModel, DocumentOperation, DocumentPersistence, DurableDocumentState } from '../../src/shared/workbench/document'
 
 async function fixture(model: DocumentModel = { kind: 'markdown', source: '', resources: { assets: {}, components: {} } }, driver: DocumentDriver = createMarkdownDriver()) {
@@ -65,22 +62,6 @@ describe('versioned Session operation digest', () => {
     expect(await restored.execute(request)).toEqual(result)
     expect(await restored.execute(f.operation('legacy-direct', new Uint8Array([1, 2, 4])))).toMatchObject({ status: 'conflict', code: 'operation-payload-mismatch' })
     expect(old.operations.at(-1)!.digest).toBe(documentDigest(request))
-  })
-
-  it('replays the exact old Host component envelope and rejects changed component content', async () => {
-    const project = createBlankCourseProjectV10('old host'), driver = new CourseV10Driver()
-    const f = await fixture({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, driver)
-    const command = captureComponentOperation(project, [{ type: 'instance.patch', instanceId: project.rootIds[0], patch: { name: 'renamed' } }])
-    const request: DocumentOperation = { documentId: f.session.documentId, epoch: 'first', baseRevision: 0, operationId: 'legacy-host', actor: 'human', mutation: { type: 'command', command } }
-    const result = await f.session.execute(request); expect(result.status).toBe('applied')
-    const old = structuredClone(f.states.at(-1)!); old.operations.at(-1)!.digest = documentDigest(envelope(request, documentDigest(request)))
-    const restored = await DocumentSession.restore(old, 'second', driver, f.persistence)
-    expect(await restored.execute(request, { rebaseComponentExpectations: true })).toEqual(result)
-    const changed = structuredClone(request)
-    if (changed.mutation.type !== 'command' || changed.mutation.command.type !== 'component-platform.apply') throw new Error('component command')
-    changed.mutation.command.edits = [{ type: 'instance.patch', instanceId: project.rootIds[0], patch: { name: 'different' } }]
-    expect(await restored.execute(changed, { rebaseComponentExpectations: true })).toMatchObject({ status: 'conflict', code: 'operation-payload-mismatch' })
-    expect(restored.read().revision).toBe(1)
   })
 
   it('keeps explicit trusted request envelope and lookupRequest unchanged across recovery', async () => {

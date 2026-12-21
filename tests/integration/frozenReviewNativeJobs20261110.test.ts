@@ -5,7 +5,6 @@ import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { HostToolCoordinator, type HostToolServices } from '../../src/core/tools/HostToolServices'
 import { delegationArtifactSource } from '../../src/core/tools/HostArtifactTools'
 import { workbenchServiceSchemas } from '../../src/core/tools/WorkbenchServiceTools'
@@ -16,7 +15,7 @@ import type { ImageGenerationService } from '../../src/main/workbench/images/Ima
 import type { ExecutionRunRecord, ExecutionStart } from '../../src/shared/workbench/execution'
 import type { ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { FrozenReviewGrant, FrozenReviewIdentity, ObservationResult, ObservationServicePort, PreparedTaskSource } from '../../src/shared/workbench/toolPorts'
-import { setRootContainers } from '../helpers/glxWorkFixture'
+import { glxObservationFixture } from '../helpers/glxObservationFixture'
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); vi.restoreAllMocks() })
@@ -29,14 +28,14 @@ const selection: ModelSelection = { model: 'frozen-review-fixture', connection: 
 const record = (runId: string, input: ExecutionStart): ExecutionRunRecord => ({ schemaVersion: 1, runId, version: 1, input,
   status: 'running', createdAt: 1, updatedAt: 1, messages: [], initialMessageCount: 0, requests: [], tools: [] })
 function frozenGrant(): FrozenReviewGrant {
-  const project = createBlankCourseProjectV10('Frozen original')
-  setRootContainers(project, [{ id: 'page-one', kind: 'slide', title: 'Original page', childIds: [],
-    presentation: { states: [{ id: 'revealed', title: 'Revealed', overrides: {} }] } },
-  { id: 'page-two', kind: 'slide', title: 'Navigation destination', childIds: [] }])
-  return { candidateId: 'candidate-original', sourceJob, scopes: [{ path: '/pages/page-one', version: 'scope-original', locationId: 'page-one',
-    snapshot: { documentId: 'original-doc', epoch: 'original-epoch', revision: 7,
-      model: { kind: 'course-v10', project, resources: { assets: {}, components: {} } },
-      binding: { kind: 'untitled', suggestedName: 'original.glx' }, dirty: true, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 } }] }
+  const { snapshot } = glxObservationFixture('Frozen original', ['page-one', 'page-two'], data => {
+    data.canvas.states.push({ id: 'initial', pageId: 'page-one', name: 'Initial', initial: true },
+      { id: 'revealed', pageId: 'page-one', name: 'Revealed' })
+  })
+  Object.assign(snapshot, { documentId: 'original-doc', epoch: 'original-epoch', revision: 7 })
+  return { candidateId: 'candidate-original', sourceJob, scopes: [
+    { path: 'page-one.html', version: 'scope-original', locationId: 'page-one', snapshot },
+  ] }
 }
 function frozenIdentity(grant: FrozenReviewGrant): FrozenReviewIdentity {
   return { candidateId: grant.candidateId, sourceJob: grant.sourceJob,
@@ -194,7 +193,7 @@ it('allows readonly actions only for the exact frozen identity and preserves cha
   const grant = frozenGrant(), scope = grant.scopes[0]!
   const binding = { candidateId: grant.candidateId, scope: scope.path, scopeVersion: scope.version }
   const identity = { documentId: scope.snapshot.documentId, epoch: scope.snapshot.epoch, revision: scope.snapshot.revision,
-    locationId: scope.locationId, stateId: 'revealed' }
+    locationId: scope.locationId, stateId: 'revealed' as string | undefined }
   let current = { ...identity, frozenCandidate: binding }
   const observed: ObservationResult = { frozenCandidate: binding, identity, source: 'isolated-published', structure: ['Button clicked'], diagnostics: [],
     actionReceipt: { dispatch: 'dispatched', application: 'applied', goal: 'unverified', observation: 'complete' },
@@ -213,7 +212,7 @@ it('allows readonly actions only for the exact frozen identity and preserves cha
   // A whole-page grant deliberately permits an original state transition.
   expect(await host.executeViewAction('checker', 'same-page-state', 'view.input', { handle: 'real-handle', value: 'typed' }))
     .toMatchObject({ kind: 'read', data: { frozenCandidate: binding, actionReceipt: observed.actionReceipt } })
-  const destination = { ...identity, locationId: 'page-two' }
+  const destination = { ...identity, locationId: 'page-two', stateId: undefined }
   click.mockResolvedValueOnce({ ...observed, identity: destination })
   expect(await host.executeViewAction('checker', 'navigate', 'view.click', { handle: 'real-handle' }))
     .toMatchObject({ kind: 'read', data: { identity: destination, frozenCandidate: binding, actionReceipt: observed.actionReceipt } })

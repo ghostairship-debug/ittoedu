@@ -1,185 +1,194 @@
 // @vitest-environment node
+import type { Browser, Page } from 'playwright'
+import sharp from 'sharp'
 import { afterAll, beforeAll, expect, it } from 'vitest'
-import { build } from 'esbuild'
-import { chromium, type Browser, type Page } from 'playwright'
-import { createChartLayerItem, createChartNode, DEFAULT_INPUT_STYLE } from '../../src/core/tools/nativeNodeFactories'
-import type { PublishedCompositionLayerItem } from '../../src/shared/publishedCourseTypes'
+import { compileDelivery } from '../../src/core/delivery'
+import { createGlxModel, createGlxBytes, readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData, projectDataToGlxModel } from '../../src/core/v2/glxDocumentModel'
+import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { replayScriptBytes } from '../../src/shared/html/v2/organizeRemapVerify'
+import { htmlPreviewTargetReportSchema } from '../../src/shared/workbench/htmlPreview'
+import { launchTestChromium } from '../helpers/launchTestChromium'
+import { loadAuditHtml, openAuditPreview } from '../helpers/nativePreviewAudit'
 
 let browser: Browser
-let bundle: string
-beforeAll(async () => {
-  bundle = (await build({ stdin: { contents: `export {mountWebComposition} from './src/player/composition/mountWebComposition';export {createPublishedSurfaceRuntimeSession} from './src/player/surfaces/runtime/publishedSurfaceRuntimeMount';export {capturePublishedSurfacePng} from './src/player/surfaces/publishedCapture'`, resolveDir: process.cwd(), loader: 'ts' }, bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'CompositionTest', define: { 'process.env.NODE_ENV': '"test"' } })).outputFiles[0]!.text
-  browser = await chromium.launch({ headless: true })
-}, 30000)
+beforeAll(async () => { browser = await launchTestChromium() }, 30_000)
 afterAll(async () => { await browser?.close() })
 
-type Content = PublishedCompositionLayerItem['content']
-type CNode = Content['root']
-const element = (id: string, tagName: string, children: CNode[], attributes: Record<string, string> = {}): CNode => ({ id, kind: 'element', tagName, attributes, children })
-const text = (id: string, value: string): CNode => ({ id, kind: 'text', text: value })
-const runtimeSource = `CoursewareRuntime.define({protocol:'surface-runtime',runtimeApiVersion:3,create(ctx){let count=0;const button=document.createElement('button');button.textContent='count:0';button.dataset.counter='true';button.onclick=()=>{button.textContent='count:'+ ++count};ctx.dom.root.append(button);return {resize(w,h){button.dataset.width=String(w)},destroy(){button.remove()}}}})`
-const encode = (source: string) => ({ encoding: 'base64-utf16le' as const, data: Buffer.from(source, 'utf16le').toString('base64') })
-function fixture(): Content {
-  return { assets: {}, doctype: '<!DOCTYPE html>', root: element('document', '#document', [
-    element('html', 'html', [element('head', 'head', [element('style', 'style', [text('css', `html,body{margin:0;font:18px sans-serif}body{background:white}main{padding:20px;box-sizing:border-box}.columns{display:grid;grid-template-columns:1fr 1fr;gap:20px}.chart{height:240px}.interaction{height:60px}h1{color:rgb(220,0,0);font-size:32px;margin:0 0 20px}p{margin:0 0 12px}.vw{width:10vw;height:4px;background:#111}@media(max-width:500px){.columns{grid-template-columns:1fr}}`)])]),
-      element('body', 'body', [element('main', 'main', [element('title', 'h1', [text('title-text', 'Composition capture')]), element('vw', 'div', [], { class: 'vw' }),
-        element('columns', 'div', [element('left', 'section', [{ id: 'doc', kind: 'document', content: { blocks: [{ id: 'para', type: 'paragraph', content: { inlines: [{ type: 'text', text: 'Predict the motion before running the simulation.' }] } }] } },
-          element('interaction', 'div', [{ id: 'runtime', kind: 'runtime', runtime: { protocol: 'surface-runtime', runtimeApiVersion: 3, enabled: true, renderMode: 'dom', code: encode(runtimeSource), content: { values: {} }, assets: {} } }], { class: 'interaction' })]),
-          element('chart-wrap', 'section', [{ id: 'chart', kind: 'native', content: createChartLayerItem(createChartNode({ title: 'Measured values' })).content }], { class: 'chart' }),
-        ], { class: 'columns' }),
-      ])]),
-    ]),
-  ]) }
+const prompt = 'Predict the motion before running the simulation.'
+const lesson = `<!doctype html><meta charset="utf-8"><style>
+  html,body{margin:0;font:18px sans-serif;background:white}
+  main{padding:20px;box-sizing:border-box}
+  h1{color:rgb(220,0,0);font-size:32px;margin:0 0 20px}
+  p{margin:0 0 12px}.vw{width:10vw;height:4px;background:#111}
+  .columns{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+  section{min-width:0}canvas,svg{display:block;width:100%}
+  canvas{height:60px}svg{height:240px}
+  @media(max-width:500px){.columns{grid-template-columns:1fr}}
+</style><main>
+  <h1>Composition capture</h1><div class="vw"></div>
+  <div class="columns"><section id="left">
+    <p id="prompt">${prompt}</p>
+    <canvas></canvas>
+    <button id="count">count:0</button>
+    <form><input aria-label="answer" required><button disabled>Submit</button></form>
+  </section>
+  <svg role="img" aria-label="Measured values" viewBox="0 0 360 240" fill="#1764c8">
+    <rect x="40" y="50" width="70" height="160"/>
+    <rect x="145" y="30" width="70" height="180"/>
+    <rect x="250" y="95" width="70" height="115"/>
+  </svg></div>
+</main><script>
+  const canvas = document.querySelector('canvas')
+  const scene = window.lessonScene = {count:0}
+  const paint = () => {
+    const ctx = canvas.getContext('2d')
+    ctx.clearRect(0,0,canvas.width,canvas.height)
+    ctx.fillStyle = '#009944'
+    ctx.fillRect(2 + scene.count * 20, 2, 16, 16)
+  }
+  new ResizeObserver(() => {
+    canvas.width = canvas.clientWidth
+    canvas.height = canvas.clientHeight
+    paint()
+  }).observe(canvas)
+  document.querySelector('#count').onclick = event => {
+    event.target.textContent = 'count:' + ++scene.count
+    paint()
+  }
+  document.querySelector('input').oninput = event => {
+    document.querySelector('form button').disabled = !event.target.validity.valid
+  }
+</script>`
+
+async function layout(page: Page) {
+  return page.evaluate(() => {
+    const box = (selector: string) => {
+      const { left, right, top, width } = document.querySelector(selector)!.getBoundingClientRect()
+      return { left, right, top, width }
+    }
+    return { left: box('#left'), chart: box('svg'), unit: box('.vw').width }
+  })
 }
 
-function findNode(node: CNode, id: string): CNode | undefined {
-  return node.id === id ? node : node.kind === 'element' ? node.children.map(child => findNode(child, id)).find(Boolean) : undefined
-}
-
-async function open(mode: 'playback' | 'authoring' = 'playback', content = fixture(), components: Record<string, unknown> = {}): Promise<Page> {
-  const page = await browser.newPage({ viewport: { width: 1200, height: 1000 } })
-  await page.setContent('<div id="host" style="width:800px;height:800px"></div>')
-  await page.addScriptTag({ content: bundle })
-  await page.evaluate(async ({ content, mode, components }) => {
-    const api = (window as any).CompositionTest
-    const session = api.createPublishedSurfaceRuntimeSession()
-    const handle = api.mountWebComposition(document.getElementById('host'), { instanceId: 'lesson', content, components, width: 800, height: 800, mode, session, resolveAsset: () => undefined, onSelection: (value: unknown) => { (window as any).selection = value } })
-    Object.assign(window, { handle, content, session })
-    await handle.ready
-  }, { content, mode, components })
-  return page
-}
-
-it('uses the target viewport for media rules, lays out Native with the same document, and returns content selection', async () => {
-  const page = await open('authoring')
+it('selects the displayed heading and reflows columns, SVG and viewport units at the real preview width', async () => {
+  const page = await browser.newPage({ offline: true, viewport: { width: 800, height: 800 } })
   try {
-    const first = await page.evaluate(() => { const h = (window as any).handle; return { left: h.measure('left'), chart: h.measure('chart-wrap'), vw: h.measure('vw') } })
-    expect(first.chart.x).toBeGreaterThan(first.left.x + first.left.width)
-    expect(first.vw.width).toBe(80)
-    const frame = page.frameLocator('iframe[data-web-composition]')
-    await frame.locator('h1').click()
-    expect(await page.evaluate(() => (window as any).selection)).toMatchObject({ layerItemId: 'lesson', nodeId: 'title' })
-    await page.evaluate(async () => { const w = window as any; w.handle.resize(400, 900); await w.handle.waitForReady() })
-    const second = await page.evaluate(() => { const h = (window as any).handle; return { left: h.measure('left'), chart: h.measure('chart-wrap'), vw: h.measure('vw'), svg: h.element.contentDocument.querySelector('svg')?.getAttribute('width') } })
-    expect(second.chart.y).toBeGreaterThan(second.left.y)
-    expect(second.chart.x).toBe(second.left.x)
-    expect(second.vw.width).toBe(40)
-    expect(Number(second.svg)).toBe(360)
+    const { events, setEditing } = await openAuditPreview(page, lesson)
+    const wide = await layout(page)
+    expect(wide.chart.left).toBeGreaterThan(wide.left.right)
+    expect(wide.chart.top).toBe(wide.left.top)
+    expect(wide.unit).toBe(80)
+    await setEditing(true)
+    await page.locator('h1').click({ position: { x: 10, y: 18 } })
+    const selection = () => events.find(event => event.intent === 'select')?.targets?.[0]
+    await expect.poll(selection).toBeDefined()
+    const hit = htmlPreviewTargetReportSchema.parse(selection())
+    expect(hit).toMatchObject({ kind: 'text', rawText: 'Composition capture' })
+    expect(hit.domPath.at(-1)?.name).toBe('h1')
+    await page.setViewportSize({ width: 400, height: 900 })
+    const narrow = await layout(page)
+    expect(narrow.chart.left).toBe(narrow.left.left)
+    expect(narrow.chart.top).toBeGreaterThan(narrow.left.top)
+    expect(narrow.chart.width).toBe(360)
+    expect(narrow.unit).toBe(40)
   } finally { await page.close() }
-})
+}, 30_000)
 
-it('resizes an actual Phaser canvas and preserves the Runtime interaction and scene object', async () => {
-  const content = fixture()
-  const runtime = findNode(content.root, 'runtime')!
-  if (runtime.kind !== 'runtime') throw new Error('fixture runtime missing')
-  runtime.runtime = { protocol: 'canvas-runtime', runtimeApiVersion: 2, enabled: true, renderMode: 'hybrid', code: encode(`CoursewareRuntime.define({runtimeApiVersion:2,create(ctx){
-    const object=ctx.phaser.scene.add.rectangle(10,10,16,16,0xff0000);let count=0;
-    const button=document.createElement('button');button.dataset.phaserCounter='true';button.textContent='count:0';
-    button.onclick=()=>{button.textContent='count:'+ ++count};ctx.dom.root.append(button);
-    window.__compositionPhaserObject=object;
-    return {resize(w,h){button.dataset.viewport=ctx.phaser.scene.scale.gameSize.width+'x'+ctx.phaser.scene.scale.gameSize.height},destroy(){button.remove();object.destroy()}}
-  }})`), content: { values: {} }, assets: {} }
-  const page = await open('playback', content)
+it('keeps the live canvas, author script and typed answer through an edit and resize, then publishes the revised prompt', async () => {
+  const page = await browser.newPage({ offline: true, viewport: { width: 800, height: 800 } })
+  page.setDefaultTimeout(5000)
   try {
-    const result = await page.evaluate(async () => {
-      const h = (window as any).handle; const dom = h.element.contentDocument
-      const canvas = dom.querySelector('canvas'); const object = dom.defaultView.__compositionPhaserObject
-      const query = (root: any, selector: string): any => root.querySelector(selector) ?? [...root.querySelectorAll('*')].map(node => node.shadowRoot && query(node.shadowRoot, selector)).find(Boolean)
-      const button = query(dom, '[data-phaser-counter]'); button.click()
-      h.resize(400, 900); await h.waitForReady()
-      return { sameCanvas: canvas === dom.querySelector('canvas'), sameObject: !!object && object === dom.defaultView.__compositionPhaserObject,
-        count: button.textContent, width: canvas.width, height: canvas.height, viewport: button.dataset.viewport }
-    })
-    expect(result).toEqual({ sameCanvas: true, sameObject: true, count: 'count:1', width: 360, height: 60, viewport: '360x60' })
+    const errors: string[] = []
+    page.on('pageerror', error => errors.push(error.message))
+    const { events, send, setEditing } = await openAuditPreview(page, lesson)
+    const submit = page.getByRole('button', { name: 'Submit' })
+    expect(await submit.isDisabled()).toBe(true)
+    const answer = page.getByRole('textbox', { name: 'answer' })
+    await answer.fill('preserved answer')
+    expect(await submit.isEnabled()).toBe(true)
+    const button = page.locator('#count'), canvas = page.locator('canvas')
+    await button.click()
+    const original = await page.evaluateHandle(() => ({
+      canvas: document.querySelector('canvas'), button: document.querySelector('#count'), scene: Reflect.get(window, 'lessonScene'),
+    }))
+    const before = await canvas.boundingBox()
+    expect(before?.width).toBe(370)
+    await setEditing(true)
+    await page.locator('#prompt').dblclick({ position: { x: 9, y: 10 } })
+    const target = () => events.find(event => event.intent === 'edit')?.targets?.[0]
+    await expect.poll(target).toBeDefined()
+    const hit = htmlPreviewTargetReportSchema.parse(target())
+    expect(hit.rawText).toBe(prompt)
+    const { authorKey, record } = hit.authoring!
+    const longer = 'A longer observation prompt that must reflow without any manual coordinates. '.repeat(5).trim()
+    const source = patchHtmlAuthoringRecords(lesson, { [authorKey]: { ...record, overrides: { text: longer } } })
+    expect(source).toBe(lesson.replace(prompt, longer))
+    await send({ type: 'html-preview.patch', handle: hit.handle, kind: 'text', expected: prompt, value: longer })
+    await expect.poll(() => page.locator('#prompt').textContent()).toBe(longer)
+    expect((await canvas.boundingBox())!.y).toBeGreaterThan(before!.y)
+    await setEditing(false)
+    await page.setViewportSize({ width: 400, height: 1000 })
+    await expect.poll(() => canvas.evaluate(node => {
+      const drawing = node as HTMLCanvasElement
+      return { width: drawing.width, height: drawing.height,
+        pixel: [...drawing.getContext('2d')!.getImageData(25, 8, 1, 1).data] }
+    })).toEqual({ width: 360, height: 60, pixel: [0, 153, 68, 255] })
+    expect(await original.evaluate(old => old.canvas === document.querySelector('canvas') &&
+      old.button === document.querySelector('#count') && old.scene === Reflect.get(window, 'lessonScene'))).toBe(true)
+    expect(await answer.inputValue()).toBe('preserved answer')
+    expect(await submit.isEnabled()).toBe(true)
+    expect(await button.innerText()).toBe('count:1')
+    await button.click()
+    expect(await button.innerText()).toBe('count:2')
+
+    const model = createGlxModel({ title: 'Experiment', files: { 'index.html': Buffer.from(source) } })
+    const reader = await compileDelivery(modelToProjectData(await readGlxModel(await createGlxBytes(model))))
+    expect(replayScriptBytes(reader.html)).toBe(0)
+    await loadAuditHtml(page, reader.html, 'reopened')
+    expect(await page.locator('#prompt').textContent()).toBe(longer)
+    expect(await answer.inputValue()).toBe('')
+    expect(await button.innerText()).toBe('count:0')
+    await button.click()
+    expect(await button.innerText()).toBe('count:1')
+    expect(errors).toEqual([])
   } finally { await page.close() }
-})
+}, 30_000)
 
-it('runs a document component, retains its state during reflow, and localizes unavailable leaf bindings', async () => {
-  const content = fixture()
-  const doc = findNode(content.root, 'doc')!
-  const left = findNode(content.root, 'left')!
-  if (doc.kind !== 'document' || left.kind !== 'element') throw new Error('fixture document missing')
-  doc.content.blocks.push(
-    { id: 'counter', type: 'component', component: { packageId: 'composition-counter', version: '1.0.0' }, props: {}, staticFallbackAssetId: 'none' },
-    { id: 'missing', type: 'component', component: { packageId: 'missing-package', version: '1.0.0' }, props: {}, staticFallbackAssetId: 'none' },
-  )
-  left.children.push(element('input-wrap', 'div', [{ id: 'answer', kind: 'native', content: { nativeType: 'input', data: { answerType: 'text', stateKey: 'answer', validityKey: 'valid', ruleFamilyRuleIds: [], style: DEFAULT_INPUT_STYLE } } }], { style: 'height:100px' }))
-  const components = { 'composition-counter': {
-    manifest: { schemaVersion: 4, runtimeApiVersion: 4, id: 'composition-counter', name: 'counter', version: '1.0.0', entry: 'runtime.js', defaultSize: { width: 200, height: 60 }, minSize: { width: 50, height: 40 }, preserveAspectRatio: false, supportedScopes: ['scene', 'global'], renderMode: 'dom', defaultProps: {}, assets: {} },
-    runtimeSource: `CoursewareComponent.define({id:'composition-counter',runtimeApiVersion:4,create(ctx){let count=0;const button=document.createElement('button');button.dataset.componentCounter='true';button.textContent='component:0';button.onclick=()=>{button.textContent='component:'+ ++count};ctx.dom.root.append(button);return {resize(w,h){button.dataset.width=String(w)},destroy(){button.remove()}}}})`,
-    files: {}, metadata: { packageId: 'composition-counter', version: '1.0.0', contentSha256: 'dummy', embeddedAt: '2026-10-03', sourceTrust: 'built-in' },
-  } }
-  const page = await open('playback', content, components)
+it('paints heading and chart pixels at logical size in the scaled GLX reader and keeps its frame interactive', async () => {
+  const model = createGlxModel({ title: '实验', canvas: { width: 800, height: 800 }, entry: 'index.html', files: {
+    'index.html': Buffer.from('<!doctype html><title>实验</title>'), 'lesson.html': Buffer.from(lesson),
+  } })
+  const project = modelToProjectData(model)
+  project.canvas.blocks.push({ id: 'lesson', path: 'lesson.html', pageId: 'start', shared: false,
+    frame: { x: 0, y: 0, w: 800, h: 800, z: 1 } })
+  const cold = await readGlxModel(await createGlxBytes(projectDataToGlxModel(project, model)))
+  const reader = await compileDelivery(modelToProjectData(cold))
+  const page = await browser.newPage({ offline: true, viewport: { width: 600, height: 600 }, deviceScaleFactor: 4 / 3 })
+  page.setDefaultTimeout(5000)
   try {
-    const result = await page.evaluate(async () => {
-      const w = window as any, h = w.handle, dom = h.element.contentDocument
-      const query = (root: any, selector: string): any => root.querySelector(selector) ?? [...root.querySelectorAll('*')].map(node => node.shadowRoot && query(node.shadowRoot, selector)).find(Boolean)
-      const button = query(dom, '[data-component-counter]'); button.click()
-      const input = dom.querySelector('input'); input.value = 'preserved answer'
-      const next = structuredClone(w.content)
-      const find = (node: any): any => node.id === 'doc' ? node : node.children?.map(find).find(Boolean)
-      find(next.root).content.blocks[0].content.inlines[0].text += ' Longer updated document text. '.repeat(4)
-      await h.update(next); h.resize(400, 900); await h.waitForReady()
-      return { same: button === query(dom, '[data-component-counter]'), count: button.textContent,
-        value: dom.querySelector('input').value, disabled: dom.querySelector('form button').disabled,
-        title: dom.querySelector('h1').textContent, localErrors: dom.querySelectorAll('[data-composition-leaf-error]').length }
-    })
-    expect(result.same).toBe(true); expect(result.count).toBe('component:1')
-    expect(result.value).toBe('preserved answer'); expect(result.disabled).toBe(true)
-    expect(result.title).toBe('Composition capture'); expect(result.localErrors).toBeGreaterThanOrEqual(2)
-  } finally { await page.close() }
-})
-
-it('reflows a longer document and preserves the same Runtime instance through content updates and resize', async () => {
-  const page = await open()
-  try {
-    await page.frameLocator('iframe[data-web-composition]').locator('[data-counter]').click()
-    const result = await page.evaluate(async () => {
-      const w = window as any; const h = w.handle
-      const original = h.element.contentDocument.querySelector('[data-counter]')
-      const before = h.measure('interaction').y
-      const next = structuredClone(w.content)
-      const find = (node: any, id: string): any => node.id === id ? node : node.children?.map((n: any) => find(n, id)).find(Boolean)
-      find(next.root, 'doc').content.blocks[0].content.inlines[0].text = 'A longer observation prompt that must reflow without any manual coordinates. '.repeat(14)
-      await h.update(next)
-      const after = h.measure('interaction').y
-      h.resize(400, 1000); await h.waitForReady()
-      const current = h.element.contentDocument.querySelector('[data-counter]')
-      const same = original === current
-      const count = current.textContent
-      h.destroy(); w.session.destroy()
-      return { before, after, same, count, removed: !document.querySelector('iframe') }
-    })
-    expect(result.after).toBeGreaterThan(result.before)
-    expect(result.same).toBe(true)
-    expect(result.count).toBe('count:1')
-    expect(result.removed).toBe(true)
-  } finally { await page.close() }
-})
-
-it('captures real iframe text and Native chart pixels at logical size under outer observation scaling', async () => {
-  const page = await open()
-  try {
-    const pixels = await page.evaluate(async () => {
-      const w = window as any; const host = document.getElementById('host')!
-      host.style.transform = 'scale(.75)'; host.style.transformOrigin = '0 0'
-      await w.handle.waitForReady()
-      const png = await w.CompositionTest.capturePublishedSurfacePng({ root: host, width: 800, height: 800,
-        layers: [{ element: host, x: 0, y: 0, width: 800, height: 800, rotation: 0, opacity: 1 }] })
-      const image = new Image(); image.src = png; await image.decode()
-      const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height
-      const ctx = canvas.getContext('2d')!; ctx.drawImage(image, 0, 0)
-      const data = ctx.getImageData(0, 0, image.width, image.height).data
-      let red = 0, blue = 0, blueX = 0
-      for (let i = 0; i < data.length; i += 4) {
-        if (data[i]! > 160 && data[i + 1]! < 80 && data[i + 2]! < 80) red++
-        if (data[i]! < 80 && data[i + 1]! > 60 && data[i + 1]! < 170 && data[i + 2]! > 180) { blue++; blueX += (i / 4) % image.width }
+    await loadAuditHtml(page, reader.html, 'scaled')
+    const frame = page.locator('[data-block="lesson"] iframe')
+    const contents = frame.contentFrame()
+    await contents.locator('h1').waitFor()
+    expect(await frame.boundingBox()).toMatchObject({ x: 0, y: 0, width: 600, height: 600 })
+    expect(await contents.locator('.vw').evaluate(el => [innerWidth, el.clientWidth])).toEqual([800, 80])
+    const { data, info } = await sharp(await page.screenshot()).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    expect(info).toMatchObject({ width: 800, height: 800, channels: 3 })
+    let red = 0, blue = 0, blueX = 0
+    for (let i = 0; i < data.length; i += 3) {
+      if (data[i]! > 160 && data[i + 1]! < 80 && data[i + 2]! < 80) red++
+      if (data[i]! < 80 && data[i + 1]! > 60 && data[i + 1]! < 170 && data[i + 2]! > 180) {
+        blue++
+        blueX += (i / 3) % info.width
       }
-      return { width: image.width, height: image.height, red, blue, blueX: blueX / blue }
-    })
-    expect(pixels.width).toBe(800); expect(pixels.height).toBe(800)
-    expect(pixels.red).toBeGreaterThan(150)
-    expect(pixels.blue).toBeGreaterThan(1000)
-    expect(pixels.blueX).toBeGreaterThan(420)
+    }
+    expect(red).toBeGreaterThan(150)
+    expect(blue).toBeGreaterThan(1000)
+    expect(blueX / blue).toBeGreaterThan(420)
+    await contents.locator('#count').click()
+    await page.setViewportSize({ width: 800, height: 800 })
+    await expect.poll(async () => (await frame.boundingBox())?.width).toBe(800)
+    expect(await contents.locator('#count').innerText()).toBe('count:1')
   } finally { await page.close() }
-})
+}, 30_000)

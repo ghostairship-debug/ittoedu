@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { ComponentAuthorRecord } from '../../src/shared/contracts/component-platform/runtime'
+import type { ComponentAuthorRecord } from '../../src/shared/html/preview/contracts'
 import type { DocumentOperation } from '../../src/shared/workbench/document'
 import { documentHostRequestSchema, type DocumentDispatchOptions } from '../../src/shared/workbench/desktop'
 import type { HtmlSelectedTarget } from '../../src/renderer/documentFiles/html/htmlPreviewController'
@@ -13,7 +13,7 @@ import { createLessonDocumentFiles } from '../../src/main/lessonDocumentFiles'
 import { createDocumentJournal } from '../../src/main/workbench/documentJournal'
 import { createMarkdownTestHost } from '../helpers/markdownDocumentHost'
 import { sourceEditsFromChanges } from '../../src/shared/document/sourceMerge'
-import { patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 
 const roots: string[] = [], views: DocumentFileSession[] = []
 afterEach(async () => {
@@ -28,7 +28,7 @@ const field = (index: number, text: string): ComponentAuthorRecord => ({ kind: '
   kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag: 'p', index }], textIndex: 0, baseline: text,
 }, overrides: { text } })
 const records = { first: field(0, 'First before'), second: field(1, 'Second before') }
-const author = `<html><head></head><body><p>Static before</p><script type="application/json">${JSON.stringify(keptBody)}</script></body></html>`
+const author = `<html><head></head><body><p>First before</p><p>Second before</p><p>Static before</p><script type="application/json">${JSON.stringify(keptBody)}</script></body></html>`
 const source = author.replace('<head>', `<head><script id="cw-html-authoring-records" type="application/json">${JSON.stringify({ version: 1, records })}</script><script id="cw-html-frame-bootstrap">window.oldBridge=true;</script>`)
   .replace('</body>', '<script id="cw-html-authoring-consumer">window.oldConsumer=true;</script></body>')
 const dynamicTarget = (key: keyof typeof records): HtmlSelectedTarget => ({ report: {
@@ -111,14 +111,14 @@ it('keeps later input after its save preparation ACK and emits a new provable ra
   expect(drafts.read()).toHaveLength(1)
   const secondHints: Array<{ from: number; to: number; inserted: number }> = [], second = drafts.prepare(first.source, secondHints)
   expect(second.ready).toBe(true)
-  expect(readHtmlAuthoringRecords(second.source).first.overrides.text).toBe('Typed after Save')
+  expect(readHtmlAuthoringRecords(second.source)).toEqual({})
+  expect(second.source).toContain('<p>Typed after Save</p><p>Second after</p><p>Static after &amp; &lt;value&gt;</p>')
   expect(sourceEditsFromChanges(first.source, second.source, secondHints)).toBeDefined()
 })
 
 it('keeps every draft and sends no partial hint plan when one field conflicts', () => {
   const drafts = pending()
-  const changed = patchHtmlAuthoringRecords(source, { ...records, second: { ...records.second,
-    binding: { ...records.second.binding, textIndex: 2 } } })
+  const changed = source.replace('<p>Second before</p>', '<p>Teacher changed this</p>')
   const hints: Array<{ from: number; to: number; inserted: number }> = []
   expect(drafts.prepare(changed, hints)).toEqual({ ready: false, source: changed })
   expect(drafts.read()).toHaveLength(3)

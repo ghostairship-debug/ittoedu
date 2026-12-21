@@ -132,4 +132,26 @@ export function syntax(inputs: Script[]) {
   }
   return { nodes, ref, script, source, key, parent, enclosing, bindingAt }
 }
+
+/** Preview may call only a plain script's own numeric page setter. Require the
+ * same global declaration, cursor assignment and relative step at a call site. */
+export function previewSetter(ast: Syntax, cursor: string) {
+  const { nodes, ref, enclosing, script, parent } = ast
+  const setters = new Set<string>()
+  for (const n of nodes) {
+    if (n.type !== 'AssignmentExpression' || n.operator !== '=' || ref(n.left) !== cursor) continue
+    const fn = enclosing(n)
+    if (fn?.type !== 'FunctionDeclaration' || !fn.id || fn.params.length !== 1
+      || parent(fn)?.type !== 'Program' || script(fn).module || script(fn).attribute
+      || !ref(fn.params[0]) || ref(n.right) !== ref(fn.params[0])) continue
+    const key = ref(fn.id)
+    if (key && nodes.some(call => {
+      if (call.type !== 'CallExpression' || ref(call.callee) !== key) return false
+      const arg = call.arguments[0]
+      return arg?.type === 'BinaryExpression' && (arg.operator === '+' || arg.operator === '-')
+        && ref(arg.left) === cursor && number(arg.right) === 1
+    })) setters.add(fn.id.name)
+  }
+  return setters.size === 1 ? [...setters][0] : undefined
+}
 export type Syntax = ReturnType<typeof syntax>

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import type { Component } from 'grapesjs'
 import { createHtmlGrapesProjection } from '../../src/renderer/documentFiles/html/htmlGrapesProjection'
@@ -60,6 +61,40 @@ it('projects real GJS move and style into local source commands without add/remo
     projection.project(current)
     expect(commands).toHaveLength(2)
     expect(projection.editor.UndoManager.getStack().length).toBe(0)
+  } finally { projection.dispose(); container.remove() }
+})
+
+it('moves the right garden card above the left after changing shared rules and inline padding', async () => {
+  let source = readFileSync('tests/fixtures/html-source-edit/two-column.html', 'utf8')
+  const container = document.createElement('div'); document.body.append(container)
+  const commands: HtmlSourceEditCommand[] = []
+  const commit = async (command: HtmlSourceEditCommand) => {
+    commands.push(command)
+    const result = applyHtmlSourceEdit(source, command)
+    if (!result.ok) throw new Error(result.message)
+    source = result.source
+  }
+  const projection = createHtmlGrapesProjection(container, { select() {}, commit })
+  const garden = () => flattenHtmlSourceNodes(inspectHtmlSource(source).roots).find(node => node.attributes.id === 'garden')!
+  const right = () => garden().children.find(node => node.attributes.id === 'right')!
+  try {
+    projection.project(source)
+    for (const [selector, patch] of [['main', { 'grid-template-columns': '2fr 1fr' }], ['.card', { background: '#fff8e6' }]] as const) {
+      const rule = inspectHtmlSource(source).rules.find(rule => rule.selector === selector)!
+      await commit({ type: 'stylesheet', target: rule.address, patch })
+      projection.project(source)
+    }
+    projection.select(right().key)
+    expect(projection.style(right().key, { padding: '32px' })).toBe(true)
+    await Promise.resolve()
+    expect(right().attributes.style).toContain('padding: 32px')
+    projection.project(source)
+    projection.select(right().key)
+    expect(projection.move(right().key, garden().key, 0)).toBe(true)
+    await Promise.resolve()
+    expect(commands.map(command => command.type)).toEqual(['stylesheet', 'stylesheet', 'style', 'move'])
+    expect(garden().children.map(node => node.attributes.id)).toEqual(['right', 'left'])
+    expect(right().attributes.style).toContain('padding: 32px')
   } finally { projection.dispose(); container.remove() }
 })
 

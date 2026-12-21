@@ -28,10 +28,9 @@ function sourceLaunchFacts(root) {
     return { present: true, records: [[relative, String(stat.size), String(stat.mtimeNs), String(stat.ctimeNs)]] }
   }
   return {
-    async fingerprint(entries, excluded = []) {
+    async fingerprint(entries) {
       const snapshots = await Promise.all(entries.map(entry => read(path.normalize(entry))))
-      const omitted = excluded.map(entry => path.normalize(entry))
-      const records = snapshots.flatMap(item => item.records).filter(([entry]) => !omitted.some(root => entry === root || entry.startsWith(root + path.sep)))
+      const records = snapshots.flatMap(item => item.records)
       return createHash('sha256').update(JSON.stringify(records)).digest('hex')
     },
     async present(entries) { return (await Promise.all(entries.map(entry => read(path.normalize(entry))))).every(item => item.present) },
@@ -41,41 +40,56 @@ function sourceLaunchFacts(root) {
     },
   }
 }
-export async function prepareSourceLaunch(root = repository, run = runScript, targets = ['player', 'renderer', 'electron', 'clipboard', 'publish']) {
+
+// A previous npm ci may include packages no longer used by this checkout.
+// Compare the remaining requirements only when the lock or installation changes.
+async function checkInstallation(root, lockSource) {
+  const required = JSON.parse(lockSource).packages
+  async function readManifest(filename) {
+    try { return JSON.parse(await fs.readFile(path.join(root, filename), 'utf8')) }
+    catch (error) {
+      if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error
+    }
+  }
+  const installed = (await readManifest('node_modules/.package-lock.json'))?.packages
+  const mismatches = await Promise.all(Object.entries(required).map(async ([directory, entry]) => {
+    if (!directory) return
+    // npm marks native backends as optional. Windows needs its matching
+    // binaries. Linux locks can list mutually exclusive glibc and musl builds.
+    const windowsBinary = process.platform === 'win32' && entry.os?.includes('win32') && entry.cpu?.includes(process.arch)
+    if (entry.optional && !windowsBinary) return
+    const recorded = installed?.[directory]
+    if (installed && (recorded?.version !== entry.version || entry.integrity && recorded.integrity !== entry.integrity)) return directory
+    if ((await readManifest(path.join(directory, 'package.json')))?.version !== entry.version) return directory
+  }))
+  const missing = mismatches.find(Boolean)
+  if (missing) throw new Error(`依赖 ${missing} 与当前依赖锁不符，请先执行 npm ci 后重试。安装完成会自动重建，无需删除启动索引。`)
+}
+
+export async function prepareSourceLaunch(root = repository, run = runScript, targets = ['renderer', 'electron', 'clipboard', 'publish']) {
   const filename = path.join(root, 'output/source-launch-state.json')
-  const lock = createHash('sha256').update(await fs.readFile(path.join(root, 'package-lock.json'))).digest('hex')
+  const lockSource = await fs.readFile(path.join(root, 'package-lock.json'), 'utf8')
+  const lock = createHash('sha256').update(lockSource).digest('hex')
   const facts = sourceLaunchFacts(root)
   const installation = await facts.fingerprint(['node_modules/.package-lock.json'])
   let previous = {}
   try { previous = JSON.parse(await fs.readFile(filename, 'utf8')) } catch (error) { if (error.code !== 'ENOENT') console.warn('启动构建索引不可读，将重新核对构建') }
-  if (previous.lock && previous.lock !== lock && previous.installation === installation)
-    throw new Error('依赖锁已变更；请先执行 npm ci 后重试。安装完成会自动重建，无需删除启动索引。')
-  const shared = ['src/shared', 'src/core', 'src/components', 'scripts/prepare-source-launch.mjs', 'scripts/generate-component-builtin-sources.ts', 'package.json', 'package-lock.json', 'node_modules/.package-lock.json']
-  const generated = ['src/shared/generated/componentBuiltinSources', 'src/shared/generated/componentBuiltinSourceLoaders.ts']
+  if (previous.lock !== lock || previous.installation !== installation) await checkInstallation(root, lockSource)
+  const shared = ['src/shared', 'src/core', 'scripts/prepare-source-launch.mjs', 'package.json', 'package-lock.json', 'node_modules/.package-lock.json']
   const rendererHtml = (await fs.readdir(root)).filter(name => name.endsWith('.html')).sort()
   const groups = [
-    // Builtin source entries also bundle renderer interaction and Player state rules.
-    { name: 'sources', inputs: [...shared, 'src/renderer', 'src/player'], excluded: generated, outputs: generated, scripts: ['generate:component-sources'] },
-    { name: 'player', dependencies: ['sources'], inputs: [...shared, 'src/player', 'vite.player.config.ts', 'scripts/build-compiled-player.mjs', 'scripts/htmlPreviewAgentPlugin.ts', 'resources/built-in-components'], outputs: ['dist-player'], scripts: ['check:built-in-components', 'build:player:raw'] },
-    { name: 'renderer', dependencies: ['player', 'sources'], inputs: [...shared, ...rendererHtml, 'src/player', 'src/renderer', 'vite.renderer.config.ts', 'scripts/htmlPreviewAgentPlugin.ts', 'dist-player'], outputs: ['dist-renderer'], scripts: ['build:renderer:raw'] },
-    { name: 'electron', dependencies: ['sources'], inputs: [...shared, 'src/main', 'src/preload', 'tsconfig.electron.json', 'scripts/build-electron.mjs'], outputs: ['dist-electron'], scripts: ['build:electron:raw'] },
+    { name: 'renderer', inputs: [...shared, ...rendererHtml, 'src/renderer', 'vite.renderer.config.ts', 'scripts/htmlPreviewAgentPlugin.ts'], outputs: ['dist-renderer'], scripts: ['build:renderer:raw'] },
+    { name: 'electron', inputs: [...shared, 'src/main', 'src/preload', 'tsconfig.electron.json', 'scripts/build-electron.mjs'], outputs: ['dist-electron'], scripts: ['build:electron:raw'] },
     { name: 'clipboard', inputs: ['resources/clipboard-file-list/Program.cs', 'scripts/build-clipboard-helper.ps1'], outputs: ['resources/clipboard-file-list/clipboard-file-list.exe'], scripts: ['build:clipboard-helper'] },
     { name: 'publish', inputs: ['resources/file-publish/Program.cs', 'scripts/build-file-publish-helper.ps1'], outputs: ['resources/file-publish/file-publish.exe'], scripts: ['build:file-publish-helper'] },
   ]
-  const selected = new Set()
-  const include = name => {
-    const group = groups.find(value => value.name === name)
-    if (!group) throw new Error(`未知构建目标：${name}`)
-    if (selected.has(name)) return
-    for (const dependency of group.dependencies ?? []) include(dependency)
-    selected.add(name)
-  }
-  targets.forEach(include)
-  const sameInstallation = previous.lock === lock && previous.installation === installation
-  const next = { ...(sameInstallation ? previous : {}), lock, installation }, rebuilt = []
+  const selected = new Set(targets)
+  for (const name of selected) if (!groups.some(group => group.name === name)) throw new Error(`未知构建目标：${name}`)
+  const next = { lock, installation }, rebuilt = []
   for (const group of groups) {
+    if (previous[group.name]) next[group.name] = previous[group.name]
     if (!selected.has(group.name)) continue
-    let identity = await facts.fingerprint(group.inputs, group.excluded)
+    let identity = await facts.fingerprint(group.inputs)
     let outputIdentity = await facts.fingerprint(group.outputs)
     if (previous[group.name]?.identity !== identity || previous[group.name]?.outputIdentity !== outputIdentity || !await facts.present(group.outputs)) {
       for (const script of group.scripts) await run(script, root)
@@ -83,7 +97,7 @@ export async function prepareSourceLaunch(root = repository, run = runScript, ta
       // A build can update generated inputs as well as its outputs. Refresh this
       // group's facts after it completes; later groups share the refreshed view.
       facts.invalidate([...group.inputs, ...group.outputs])
-      identity = await facts.fingerprint(group.inputs, group.excluded)
+      identity = await facts.fingerprint(group.inputs)
       outputIdentity = await facts.fingerprint(group.outputs)
     }
     next[group.name] = { identity, outputIdentity }

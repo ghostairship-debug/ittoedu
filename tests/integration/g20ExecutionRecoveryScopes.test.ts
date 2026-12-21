@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest'
+import sharp from 'sharp'
+import { projectExecutionContext } from '../../src/main/workbench/execution/ExecutionContextProjection'
 import { promises as fs } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
@@ -16,15 +18,18 @@ import { HostArtifactDeliveryService } from '../../src/main/workbench/execution/
 import { serializeModelRequest } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { artifactDeliverySource, computeArtifactSource } from '../../src/core/tools/HostArtifactTools'
 import { dispatchMaterialTool } from '../../src/main/workbench/execution/MaterialReadTools'
 import type { ExecutionRunRecord, ExecutionStart } from '../../src/shared/workbench/execution'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 
 const roots: string[] = []
+const hosts: DocumentHostService[] = []
 afterEach(async () => {
   vi.restoreAllMocks()
+  for (const host of hosts.splice(0)) await closeTestDocuments(host)
   for (const root of roots.splice(0)) {
     if (!path.resolve(root).startsWith(path.resolve(tmpdir()) + path.sep)) throw new Error('Unsafe fixture cleanup')
     await fs.rm(root, { recursive: true, force: true })
@@ -60,8 +65,13 @@ it.each(['rejected', 'unknown'] as const)('settles an attributable rejected deli
     if (++calls === 2) yield complete(request, [{ id: 'new-save', name: 'file.save', input: { target: refs(request)[0]!.target } }])
     else yield complete(request)
   } }
-  const f = await fixture(provider), started = await f.engine.start(f.input)
-  const old = await f.engine.wait(started.runId)
+  const f = await fixture(provider)
+  f.host.tools.configureHostServices({ deliveries: {
+    async save() { throw new Error('delivery intercepted at the gateway') },
+    async export() { throw new Error('unexpected export') },
+    async lookup() { return null },
+  } })
+  const started = await f.engine.start(f.input), old = await f.engine.wait(started.runId)
   old.runId = 'crash-before-receipt'; old.status = 'interrupted'
   old.tools = [{ callId: 'old-save', providerCallId: 'old-save', requestId: 'old-request', state: 'executing',
     call: { name: 'file.save', input: { target: 'old-handle' } },
@@ -81,7 +91,7 @@ it.each(['rejected', 'unknown'] as const)('settles an attributable rejected deli
   })
   vi.spyOn(f.host.tools, 'execute').mockImplementation((runId, callId, call) => call.name === 'file.save' ? save() : execute(runId, callId, call))
   const next = await f.engine.resume(old.runId, { ...f.input, taskId: 'continue' }), final = await f.engine.wait(next.runId)
-  expect(save).toHaveBeenCalledTimes(outcome === 'rejected' ? 1 : 0)
+  expect(save, JSON.stringify(final.tools)).toHaveBeenCalledTimes(outcome === 'rejected' ? 1 : 0)
   expect((await f.runs.read(old.runId))!.tools[0]!.state).toBe(outcome === 'rejected' ? 'returned' : 'executing')
   expect(final.status, JSON.stringify({ tools: final.tools, failure: final.failure })).toBe(outcome === 'rejected' ? 'completed' : 'partial')
   if (outcome === 'unknown') expect(final.tools[0]!.result).toMatchObject({ kind: 'error', code: 'unresolved-prior-tool' })
@@ -91,14 +101,14 @@ it.each(['written', 'rejected', 'unknown'] as const)('recovers original artifact
   let calls = 0
   const artifact = { source: computeArtifactSource('compute-one', 'result.txt'), destination: 'result.txt' }
   const provider: ModelProvider = { async *stream(request) {
-    if (++calls === 2 && outcome !== 'written') yield complete(request, [{ id: 'corrected-save', name: 'artifact.save', input: artifact }])
+    if (++calls === 2 && outcome !== 'written') yield complete(request, [{ id: 'corrected-save', name: 'file.save', input: artifact }])
     else yield complete(request)
   } }
   const f = await fixture(provider), started = await f.engine.start(f.input)
   const old = await f.engine.wait(started.runId)
   old.runId = `interrupted-artifact-${outcome}`; old.status = 'running'
   old.tools = [{ callId: 'original-save', providerCallId: 'original-save', requestId: 'old-request', state: 'executing',
-    call: { name: 'artifact.save', input: artifact } }]
+    call: { name: 'file.save', input: artifact } }]
   const operationId = f.host.tools.operationIdentity(old.runId, 'original-save')
   const journalDirectory = path.join(f.root, 'artifact-receipts'), bytes = Buffer.from('verified compute bytes\n')
   const originalOwner = new HostArtifactDeliveryService({ journalDirectory, withFileOperation: async work => {
@@ -140,7 +150,7 @@ it.each(['written', 'rejected', 'unknown'] as const)('recovers original artifact
     events: f.events, provider, artifacts: reopenedOwner })
   await reopenedEngine.recover(old.runId)
   expect(calls).toBe(1) // Recovery only reads the existing operation; it never calls the provider or replays publication.
-  expect(lookup).toHaveBeenCalledWith(operationId)
+  expect(lookup).toHaveBeenCalledWith(operationId, old.runId)
   expect(deliver).not.toHaveBeenCalled()
   expect((await f.runs.read(old.runId))!.tools[0]).toMatchObject({ state: 'returned',
     result: { kind: 'read', data: { operationId, status: outcome } } })
@@ -177,10 +187,10 @@ it('isolates unknown file creation by host paths across continuation and still b
   let continuing = false, initialCalls = 0, continuationCalls = 0
   const provider: ModelProvider = { async *stream(request) {
     const turn = continuing ? ++continuationCalls : ++initialCalls
-    if (!continuing && turn === 1) yield complete(request, [{ id: 'create-a', name: 'file.create', input: { name: 'A.md' } }])
+    if (!continuing && turn === 1) yield complete(request, [{ id: 'create-a', name: 'file.write', input: { path: 'A.md', mode: 'create', content: '' } }])
     else if (continuing && turn === 1) yield complete(request, [
-      { id: 'create-b', name: 'file.create', input: { name: 'B.md' } },
-      { id: 'create-a-alias', name: 'file.create', input: { path: '.', name: 'a.md' } },
+      { id: 'create-b', name: 'file.write', input: { path: 'B.md', mode: 'create', content: '' } },
+      { id: 'create-a-alias', name: 'file.write', input: { path: 'a.md', mode: 'create', content: '' } },
       { id: 'write-a-alias', name: 'file.write', input: { path: './A.md', mode: 'create', content: 'replayed' } },
     ])
     else yield complete(request)
@@ -196,7 +206,7 @@ it('isolates unknown file creation by host paths across continuation and still b
   expect(prior.tools[0]!.effectPaths).toEqual([path.join(f.root, 'A.md')])
   continuing = true
   const continued = await f.engine.resume(first.runId, { ...f.input, taskId: 'continue' }), final = await f.engine.wait(continued.runId)
-  expect(fileCalls).toEqual(['file.create', 'file.create'])
+  expect(fileCalls).toEqual(['file.write', 'file.write'])
   expect(await fs.readFile(path.join(f.root, 'B.md'), 'utf8')).toBe('')
   expect(final.tools.slice(1).map(tool => tool.result)).toEqual([
     expect.objectContaining({ kind: 'error', code: 'unresolved-prior-tool' }),
@@ -205,13 +215,17 @@ it('isolates unknown file creation by host paths across continuation and still b
   expect(final.status).toBe('partial') // A remains unknown; independent B really exists.
 })
 
-it('keeps initial images archived on the actual compaction wire while the complete sources remain readable', async () => {
-  const wires: string[] = [], initialImages = [0, 1, 2, 3].map(index => `data:image/png;base64,INITIAL-${index}-` + 'a'.repeat(50_000))
+it('keeps four original user images readable during history compaction without replaying oversized prior prose', async () => {
+  const wires: string[] = []
+  const initialImages = await Promise.all([32, 64, 96, 128].map(async r => {
+    const image = await sharp({ create: { width: 100, height: 80, channels: 3, background: { r, g: 24, b: 220 } } }).png().toBuffer()
+    return 'data:image/png;base64,' + image.toString('base64')
+  }))
   let calls = 0
   const provider: ModelProvider = { async *stream(request) {
     wires.push(serializeModelRequest(request)); calls++
     if (calls > 4) { yield complete(request); return }
-    yield complete(request, [{ id: `read-${calls}`, name: calls % 2 ? 'read' : 'inspect', input: { target: refs(request)[0]!.target } }],
+    yield complete(request, [{ id: `read-${calls}`, name: 'file.read', input: { target: refs(request)[0]!.target } }],
       '旧过程文字'.repeat(150_000))
   } }
   const f = await fixture(provider)
@@ -223,11 +237,29 @@ it('keeps initial images archived on the actual compaction wire while the comple
   expect(wires).toHaveLength(5)
   for (const image of initialImages) expect(wires[0]).toContain(image)
   for (const wire of wires.slice(1)) {
-    expect(wire).not.toContain('INITIAL-0-'); expect(wire).not.toContain('INITIAL-1-')
-    expect(wire).toContain('context.read'); expect(Buffer.byteLength(wire)).toBeLessThanOrEqual(600_000)
+    for (const image of initialImages) expect(wire).toContain(image)
+    expect(wire).not.toContain('旧过程文字'.repeat(5_000))
+    expect(wire).toContain('file.read source=history'); expect(Buffer.byteLength(wire)).toBeLessThanOrEqual(600_000)
   }
   const stored = await f.runs.read(started.runId)
-  for (const image of initialImages) expect(JSON.stringify(stored!.messages)).toContain(image)
+  const isImage = (part: unknown): part is { type: 'image_url'; image_url: { url: string } } =>
+    !!part && typeof part === 'object' && 'type' in part && part.type === 'image_url'
+  const index = stored!.messages.findIndex(message => Array.isArray(message.content) && message.content.some(isImage))
+  const original = stored!.messages[index]!
+  if (!Array.isArray(original.content)) throw new Error('Expected the retained image attachments')
+  const channels = await Promise.all(original.content.filter(isImage).map(async part => {
+    const png = Buffer.from(part.image_url.url.split(',')[1]!, 'base64')
+    return (await sharp(png).raw().toBuffer())[0]
+  }))
+  expect(channels).toEqual([32, 64, 96, 128])
+  // Reuse those images as completed working frames, with a later assistant reply.
+  const bounded = projectExecutionContext(started.runId, [original, { role: 'assistant', content: '看完了。' }], 0, 'bounded')
+  expect(bounded.imagesArchived).toBe(2)
+  const visible = JSON.stringify(bounded.messages[0]!.content)
+  for (const [i, url] of initialImages.entries()) {
+    expect(visible.includes(url)).toBe(i >= 2)
+    if (i < 2) expect(visible).toContain(`imageIndexes=[${i}]`)
+  }
 })
 
 it('continues extracting the same original from an attached derived snapshot and grants only returned derived material', async () => {
@@ -292,8 +324,8 @@ it.each([undefined, 'diagnostic'] as const)('keeps required visual checks partia
     else yield complete(request)
   } }
   const f = await fixture(provider)
-  const course = await f.host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10('visual recovery'),
-    resources: { assets: {}, components: {} } }, 'course.glx')
+  hosts.push(f.host)
+  const course = await f.host.createGlx(createGlxModel({ title: 'visual recovery' }))
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64')
   f.host.tools.configureHostServices({ observations: {
     observe: async input => ({ source: 'isolated-published', identity: { documentId: input.documentId, epoch: input.epoch,

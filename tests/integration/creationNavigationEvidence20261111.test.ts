@@ -3,18 +3,17 @@ import { spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { build } from 'esbuild'
+import { observationElectronBuild, prepareObservationElectron } from '../helpers/observationElectronBuild'
 import { beforeAll, expect, it } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform'
-import { delegationArtifactSource } from '../../src/core/tools/HostArtifactTools'
+import { build as buildRenderer } from 'vite'
+import { createGlxProjectSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import { glxObservationFixture } from '../helpers/glxObservationFixture'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
-import { captureCreationCandidate, evaluateCreationReview, validateCreationDelivery,
+import { captureCreationCandidate, currentCreationScopes, evaluateCreationReview, validateCreationDelivery,
   type CreationReviewHostEvidence } from '../../src/main/workbench/execution/creationWorkflow'
 import type { CreationCandidate, CreationReviewGate, CreationReviewIntent } from '../../src/shared/workbench/creationWorkflow'
 import type { ObservationResult } from '../../src/shared/workbench/toolPorts'
 import type { ToolResult } from '../../src/shared/workbench/tools'
-import { appendRootContainers, testContainerInstance } from '../helpers/glxWorkFixture'
 
 const data = <T>(result: unknown): T => (result as { data: T }).data
 interface EvidenceBundle {
@@ -25,15 +24,19 @@ interface EvidenceBundle {
 }
 let directory: string, actual: EvidenceBundle
 beforeAll(async () => {
-  const root = path.resolve('output/creation-remediation-20261111/workflow-entry/navigation-evidence')
+  const root = path.join(process.env.AI_SCRATCH ?? path.join(process.cwd(), 'output'), 'navigation-evidence')
   await fs.mkdir(root, { recursive: true })
   directory = await fs.mkdtemp(path.join(root, 'run-'))
+  await prepareObservationElectron(directory)
+  const renderer = path.join(directory, 'dist-renderer')
+  if (process.env.VIEW_TRANSITION_RENDERER_DIR) await fs.symlink(process.env.VIEW_TRANSITION_RENDERER_DIR, renderer, 'junction')
+  else await buildRenderer({ configFile: false, logLevel: 'error', base: './', publicDir: false, cacheDir: path.join(directory, 'vite-cache'),
+    build: { outDir: renderer, rollupOptions: { input: path.resolve('observation.html') } } })
   const entry = path.join(directory, 'main.cjs')
   await build({ entryPoints: ['tests/fixtures/creationNavigationEvidence20261111.ts'], outfile: entry,
-    bundle: true, platform: 'node', format: 'cjs', packages: 'external', logLevel: 'silent',
-    banner: { js: "process.on('uncaughtException',error=>{console.error(error);process.exit(1)});process.on('unhandledRejection',error=>{console.error(error);process.exit(1)});" } })
+    ...observationElectronBuild })
   const result = await new Promise<{ code: number | null; output: string }>((resolve, reject) => {
-    const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
+    const env: NodeJS.ProcessEnv = { ...process.env, NODE_PATH: path.resolve('node_modules') }; delete env.ELECTRON_RUN_AS_NODE
     const child = spawn(path.resolve('node_modules/electron/dist/electron.exe'), [entry, directory,
       '--user-data-dir=' + path.join(directory, 'profile')], { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
     let output = ''
@@ -67,8 +70,8 @@ function failureReceipt(unknown = false): CreationReviewHostEvidence['receipts']
         goal: unknown ? 'unverified' : 'mismatch', observation: 'not_requested' } } } }
 }
 
-it('uses the small sample frozen Source console through actual observation/click services and consumes the original same-version evidence', async () => {
-  expect(actual).toMatchObject({ status: 'FROZEN_NAVIGATION_EVIDENCE_OK', originalRevision: 11,
+it('uses a sealed GLX v2 author console through actual observation/click services and consumes the original same-version evidence', async () => {
+  expect(actual).toMatchObject({ status: 'FROZEN_NAVIGATION_EVIDENCE_OK', originalRevision: 1,
     originalFilesUnchanged: true, candidateUnchanged: true, coldCandidateUnchanged: true, forbiddenReads: 0, modelRequests: 0, actualActions: 6 })
   expect(actual.initial.navigation?.formalBindings).toEqual([])
   expect(actual.candidate.scopes[0]!.version).toBe(actual.originalScopeVersion)
@@ -129,41 +132,35 @@ it('retains an actual mechanical blocker when an interactive report claims pass'
 
 it('supplements only the evidenced scope, retains the other unknown, and rejects a forged passing resolution', async () => {
   const root = path.join(directory, 'scope-boundary'), host = new DocumentHostService(path.join(root, 'documents'))
-  const project = createBlankCourseProjectV10('scope evidence')
-  appendRootContainers(project, { id: 'second', kind: 'slide', title: 'B', childIds: [] })
-  const opened = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'scopes.glx')
+  const ids = ['first', 'second']
+  const opened = await host.createGlx(glxObservationFixture('scope evidence', ids).snapshot.model)
   const runId = 'scope-boundary-parent'
   await host.tools.beginRun({ runId, actor: 'agent', documents: [{ documentId: opened.documentId, writable: [{ kind: 'document' }] }] })
   try {
-    const commits = []
-    for (const surfaceId of [testContainerInstance(project, 0).id, 'second']) {
-      const target = await host.tools.issueTarget(runId, opened.documentId, { kind: 'course-surface', surfaceId })
-      const result = await host.tools.execute(runId, 'insert-' + surfaceId, { name: 'object.insert',
-        input: { target, kind: 'text', text: '本范围', width: 400, height: 80, x: 40, y: 40 } })
-      if (result.kind !== 'document-operation') throw new Error(JSON.stringify(result))
-      commits.push(result.result)
-    }
-    await host.tools.execute(runId, 'list', { name: 'project.list', input: {} })
+    const session = host.registry.get(opened.documentId)
+    const editor = createGlxProjectSession(session, { actor: 'human', operationId: 'author-scopes' })
+    const draft = editor.snapshot()
+    const paths = draft.deck.pages.map(page => page.path)
+    for (const path of paths) draft.files[path] = '<p>本范围</p>'
+    await editor.commit(draft, editor.revision)
+    const commits = [session.lookupOperation('author-scopes')]
     const snapshot = host.registry.get(opened.documentId).read()
-    if (snapshot.model.kind !== 'course-v10') throw new Error('Expected GLX')
-    const paths = componentProjectFiles(snapshot.model.project, snapshot.model.resources).filter(file =>
-      file.kind === 'structure' && !file.editingContext && file.target?.kind === 'container' && file.target.container.kind === 'surface').map(file => file.path)
     const projectHandle = await host.tools.issueTarget(runId, opened.documentId, { kind: 'document' })
     const review: CreationReviewIntent = { criteria: '两页作者导航都应有同版证据。', checks: ['interaction'], maxRepairs: 0 }
-    const jobs = new DelegationJobService({ directory: path.join(root, 'jobs'), copyRootBase: path.join(root, 'copies') })
-    const captured = await captureCreationCandidate({ project: projectHandle, paths, producer: 'scope-producer', review,
+    const contexts = new Map(await Promise.all(paths.map(async path =>
+      [path, await host.tools.taskTargetContext(runId, { project: projectHandle, path })] as const)))
+    const readTargets = async () => {
+      const pages = await host.tools.readCreationTargets(runId, contexts)
+      return async (target: { path: string }) => pages.find(page => page.context.path === target.path)!
+    }
+    const captured = await captureCreationCandidate({ storage: 'document', project: projectHandle, paths, producer: 'scope-producer', review,
       requirements: { ...review, conditions: [{ id: 'nav', description: '本页作者导航', kind: 'author-navigation', actions: ['previous', 'next', 'directory'] }] },
-      production: { kind: 'read', data: { status: 'ready', terminal: true, candidateComplete: true,
+      production: { kind: 'read', data: { jobId: 'delegate-scope-snapshot', status: 'ready', terminal: true, candidateComplete: true,
         documentDelivery: { documentId: opened.documentId, epoch: snapshot.epoch, revision: snapshot.revision, status: 'committed',
-          targets: project.rootIds.map(surfaceId => ({ kind: 'course-surface', surfaceId })), commits } } },
-    }, { prepareTarget: target => host.tools.prepareTaskTargetInputs(runId, target, undefined, [], true),
-      seal: async sources => {
-        await jobs.startSnapshot({ runId, taskId: 'scope-snapshot', jobId: 'delegate-scope-snapshot', sources })
-        const ready = await jobs.wait(runId, 'delegate-scope-snapshot', 5000)
-        expect(ready.status).toBe('ready')
-        return ready.artifacts.map(file => ({ ...file, source: delegationArtifactSource('delegate-scope-snapshot', file.name) }))
-      } })
+          targets: ids.map(surfaceId => ({ kind: 'course-surface', surfaceId })), commits } } },
+    }, { prepareTarget: await readTargets(), seal: async () => { throw new Error('Formal review uses the authorized document pages') } })
     const candidate = data<{ candidate: CreationCandidate }>(captured).candidate
+    expect(candidate).toMatchObject({ storage: 'document', scopes: paths.map(path => ({ storage: 'document', path, files: [] })) })
     expect(data<{ reviewReady: boolean }>(captured).reviewReady).toBe(true)
     // Deterministic trusted-port facts exercise scope consumption; the first
     // test above supplies the actual Chromium navigation evidence independently.
@@ -189,7 +186,8 @@ it('supplements only the evidenced scope, retains the other unknown, and rejects
       necessary: { assessments: [{ scope: paths[0], verdict: 'pass' }, { scope: paths[1], verdict: 'unverified' }] } })
     const deliver = (check: ToolResult) => validateCreationDelivery({ project: projectHandle,
       units: [{ name: '两页', attempts: [{ candidate: 'candidate', check: 'check' }] }] }, {
-      status: () => 'succeeded', output: id => id === 'candidate' ? captured : check, currentScopes: async () => candidate.scopes,
+      status: () => 'succeeded', output: id => id === 'candidate' ? captured : check,
+      currentScopes: async () => currentCreationScopes({ project: projectHandle, paths }, await readTargets()),
     })
     await expect(deliver(gate)).rejects.toMatchObject({ code: 'creation-review-unverified', message: expect.stringContaining(paths[1]!) })
     const forged = structuredClone(gate)

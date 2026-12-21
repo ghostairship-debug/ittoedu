@@ -1,37 +1,25 @@
-import { expect, it, vi } from 'vitest'
-import { compileCoursePlayback } from '../../src/core/publish/componentPlatform/compileCoursePlayback'
-import { mountCompiledCourse } from '../../src/player/componentPlatform/compiledPlayer'
-import type { PublishedCourseV4 } from '../../src/shared/contracts/component-platform/published'
-import { componentAssetDataUrl } from '../../src/core/publish/componentPlatform/resourceUrl'
-import { createDomAuthoring } from '../../src/components/web/authoringDom'
+import { expect, it } from 'vitest'
+import { compileHtml, ReaderSources } from '../../src/core/delivery/html'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
 import { installHtmlFrameAuthoring } from '../../src/shared/html/htmlFrameAuthoring'
 
-it('the real compiled authoring consumer materializes used data URLs without traversing every unused resource', async () => {
-  const used = componentAssetDataUrl(new Uint8Array([1, 2, 3]), 'image/png'), unused = componentAssetDataUrl(new Uint8Array([4, 5, 6]), 'image/png')
-  const payload: PublishedCourseV4 = {
-    schemaVersion: 4, id: 'resource-demand', title: 'Resource demand', rootIds: ['page'], entry: { rootInstanceId: 'page' }, global: { underlay: [], overlay: [] },
-    definitions: { page: { id: 'page', role: 'mixed', implementation: { kind: 'builtin', key: 'guoling.container.slide' } }, text: { id: 'text', role: 'content', implementation: { kind: 'builtin', key: 'guoling.text' } } },
-    instances: { page: { id: 'page', definitionId: 'page', data: {}, childIds: ['text'], container: { kind: 'slide', designSize: { width: 800, height: 600 } } }, text: { id: 'text', definitionId: 'text', data: { text: 'image' }, frame: { width: 400, height: 300, transform: [1, 0, 0, 1, 0, 0] } } },
-    assets: { used: { id: 'used', mimeType: 'image/png', url: used }, unused: { id: 'unused', mimeType: 'image/png', url: unused } },
-  }
-  const artifact = await compileCoursePlayback(payload, { document, renderBuiltin: async () => `<img src="${used}"><p>image</p>` })
-  const root = document.createElement('main'); document.body.append(root)
-  const create = vi.fn(() => `blob:compiled/${create.mock.calls.length}`), revoke = vi.fn(), atob = vi.spyOn(globalThis, 'atob')
-  vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: create, revokeObjectURL: revoke }))
-  const prepareAssetBytes = vi.fn(async () => { throw new Error('Static playback must not prepare an opaque resource directory') })
-  let player: Awaited<ReturnType<typeof mountCompiledCourse>> | undefined
-  try {
-    player = await mountCompiledCourse(artifact, root, { keyboardNavigation: false, prepareAssetBytes })
-    expect(root.querySelector('img')!.src).toBe('blob:compiled/1')
-    expect(create).toHaveBeenCalledTimes(1)
-    expect(atob.mock.calls.map(([encoded]) => encoded)).toEqual([used.split(',')[1]])
-    expect(prepareAssetBytes).not.toHaveBeenCalled()
-  } finally { await player?.dispose(); root.remove(); atob.mockRestore(); vi.unstubAllGlobals() }
-  expect(revoke).toHaveBeenCalledTimes(1)
+it('delivers used images without reading unused media or requesting a file-backed resource for an inline image', async () => {
+  const html = '<img src="used.png"><p>image</p>'
+  const project = modelToProjectData(createGlxModel({ title: '资源', files: {
+    'index.html': Buffer.from(html), 'used.png': new Uint8Array([1, 2, 3]),
+  } }))
+  Object.defineProperty(project.files, 'unused.png', { enumerable: true, get() { throw new Error('Unused media read') } })
+  const sources = new ReaderSources(project, () => { throw new Error('Unexpected external asset') })
+  const source = await compileHtml(html, 'index.html', sources)
+  const parsed = new DOMParser().parseFromString(source, 'text/html')
+  expect(parsed.querySelector('img')!.src).toBe('data:image/png;base64,AQID')
+  expect(parsed.querySelector('p')!.textContent).toBe('image')
 })
 
 it('HTML author aliases wait for packed bootstrap and read its decoded v2 payload without copying the JSON DOM', () => {
-  const uri = componentAssetDataUrl(new Uint8Array([9, 8, 7]), 'image/png')
+  const uri = 'data:image/png;base64,CQgH'
   const element = document.createElement('script'); element.id = 'course-data'; element.type = 'application/json'
   element.textContent = JSON.stringify({ format: 'compiled-course-v2', course: { assets: { image: { url: 'data:image/png;base64,' } } } })
   const pool = document.createElement('script'); pool.id = 'course-resource-pool'; pool.type = 'application/json'; pool.textContent = '{}'

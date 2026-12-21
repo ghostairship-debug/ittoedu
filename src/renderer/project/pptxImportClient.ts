@@ -1,5 +1,5 @@
 import type { PptxImportBuildInput, PptxImportBuildResult } from '../../shared/workbench/pptxImport'
-type Input = Omit<Extract<PptxImportBuildInput, { mode: 'course' }>, 'requestId'> | Omit<Extract<PptxImportBuildInput, { mode: 'draft' }>, 'requestId'>
+type Input = Omit<PptxImportBuildInput, 'requestId'>
 
 async function build(input: Input, signal?: AbortSignal): Promise<PptxImportBuildResult> {
   const api = window.desktopAPI
@@ -20,9 +20,4 @@ export async function preparePptxCourseOffThread(bytes: Uint8Array, filename: st
   const result = await build({ mode: 'course', bytes, filename }, signal)
   if (result.mode !== 'course') throw new Error('PPTX 转换没有产生工程')
   return result.course
-}
-export async function parsePptxImportOffThread(bytes: Uint8Array, filename: string, canvas: { width: number; height: number }, signal?: AbortSignal) {
-  const result = await build({ mode: 'draft', bytes, filename, canvas }, signal)
-  if (result.mode !== 'draft') throw new Error('PPTX 转换没有产生页面草稿')
-  return result.draft
 }

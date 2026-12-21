@@ -1,29 +1,19 @@
-import { componentContainers } from '../../shared/contracts/component-platform/project'
+import { suggestedImageFrame } from '../../core/v2/glxImage'
+import { modelToProjectData } from '../../core/v2/glxDocumentModel'
+import { originalImageExtension } from '../../shared/document/fileResourceMime'
+import { isHtmlDocument } from '../../shared/workbench/htmlDocumentExport'
 import { authorInlineGraphic } from '../../shared/html/inlineGraphic'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { DocumentHostAPI } from '../../shared/workbench/desktop'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import { applyDocumentModelUpdate } from '../../core/documents/documentStateEffects'
-import { componentDefinitionBuiltinKey, resolveComponentPresentation, type ComponentSurface } from '../../shared/contracts/component-platform/project'
-import { mapExternalCourseTextTarget, targetFootprint } from '../../core/tools/ToolTargets'
-import type { ImageResourceReference } from '../../shared/workbench/images'
+import { mapHtmlAuthorFieldTarget, targetFootprint } from '../../core/tools/ToolTargets'
 import type { ImageApplyCapture, ImageInsertionFrame, ImageResultOwner, ImageResultsDesktopAPI, ImageResultView } from '../../shared/workbench/imageResultsDesktop'
 import { workbenchSelection } from './SelectionContextController'
 import './imageResultCard.css'
 
 const labels = { preparing: '准备中', running: '图片请求进行中', ready: '图片已生成', unapplied: '已生成，停止后尚未应用', stopped: '已停止', unknown: '结果未知；不会自动重发', failed: '图片请求失败' }
 const billingLabels = { metered: '按量付费', 'token-plan': 'Token Plan', subscription: '订阅', prepaid: '预付费', unknown: '未知' }
-function suggestedFrame(surface: Readonly<ComponentSurface> | undefined, resource: ImageResourceReference): ImageInsertionFrame {
-  const scale = Math.min(480 / resource.width, 320 / resource.height, 1)
-  const width = Math.max(1, Math.round(resource.width * scale)), height = Math.max(1, Math.round(resource.height * scale))
-  if (!surface) return { x: 80, y: 80, width, height }
-  if (surface.kind === 'slide') {
-    const canvas = surface.designSize ?? { width: 1280, height: 720 }
-    return { x: canvas.width - width - 48, y: canvas.height - height - 48, width, height }
-  }
-  if (surface.kind === 'flow') return { x: Math.max(0, (surface.flow?.layout.readingWidth ?? 800) - width - 32), y: 320, width, height }
-  return { x: (surface.spatial?.home.x ?? 0) + 160, y: (surface.spatial?.home.y ?? 0) + 100, width, height }
-}
 function parseFrame(values: Record<'x' | 'y' | 'width' | 'height', string>): ImageInsertionFrame | null {
   if (Object.values(values).some(value => !value.trim())) return null
   const frame = { x: Number(values.x), y: Number(values.y), width: Number(values.width), height: Number(values.height) }
@@ -33,7 +23,9 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
   api: ImageResultsDesktopAPI; owner: ImageResultOwner; refreshVersion?: number; documents?: DocumentHostAPI;
 }) {
   const [view, setView] = useState<ImageResultView>(), [error, setError] = useState(''), [busy, setBusy] = useState(false)
-  const [available, setAvailable] = useState<DocumentSnapshot[]>([]), [documentId, setDocumentId] = useState(''), [locationId, setLocationId] = useState('')
+  const [available, setAvailable] = useState<DocumentSnapshot[]>([])
+  const [destination, setDestination] = useState<{ documentId: string; epoch: string }>()
+  const [pageId, setPageId] = useState(''), [blockId, setBlockId] = useState('')
   const [resourceId, setResourceId] = useState(''), [preview, setPreview] = useState<string>(), [prompt, setPrompt] = useState('')
   const [frameValues, setFrameValues] = useState({ x: '', y: '', width: '', height: '' })
   const retryApply = useRef<Parameters<ImageResultsDesktopAPI['apply']>[0] | null>(null)
@@ -54,9 +46,9 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
     const available = new Map<string, DocumentSnapshot>(), observed = new Map<string, { epoch: string; sequence: number }>()
     const closed = new Set<string>(), reading = new Set<string>(), readAgain = new Set<string>()
     const epochKey = (id: string, epoch: string) => JSON.stringify([id, epoch])
-    const publish = () => { if (alive) setAvailable([...available.values()]) }
+    const publish = () => { if (alive) setAvailable([...available.values()].filter(item => item.model.resources.glx || isHtmlDocument(item))) }
     const accept = (snapshot: DocumentSnapshot) => {
-      if (!alive || snapshot.model.kind !== 'course-v10' || closed.has(epochKey(snapshot.documentId, snapshot.epoch))) return
+      if (!alive || snapshot.model.kind !== 'text' || closed.has(epochKey(snapshot.documentId, snapshot.epoch))) return
       const seen = observed.get(snapshot.documentId), previous = available.get(snapshot.documentId)
       if (seen && seen.epoch !== snapshot.epoch && !closed.has(epochKey(snapshot.documentId, seen.epoch))) return
       if (snapshot.sequence !== undefined && previous?.epoch === snapshot.epoch && previous.sequence !== undefined && snapshot.sequence < previous.sequence) return
@@ -87,8 +79,8 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
       if (closed.has(epochKey(head.documentId, head.epoch)) || seen?.epoch === head.epoch && head.sequence < seen.sequence
         || previous && previous.epoch !== head.epoch) return
       observed.set(head.documentId, { epoch: head.epoch, sequence: head.sequence })
-      if (head.kind !== 'course-v10') { if (previous) { available.delete(head.documentId); publish() }; return }
-      if (!previous || previous.model.kind !== 'course-v10' || head.projectId !== previous.model.project.id) { refresh(head.documentId); return }
+      if (head.kind !== 'text') { if (previous) { available.delete(head.documentId); publish() }; return }
+      if (!previous || event.type === 'updated' && previous.model.resources.glx) { refresh(head.documentId); return }
       const { kind: _kind, projectId: _projectId, ...facts } = head
       if (event.type === 'state') {
         if (previous.revision !== head.revision || previous.sequence === undefined || head.sequence > previous.sequence + 1) { refresh(head.documentId); return }
@@ -106,60 +98,50 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
   }, [documents])
   useEffect(() => { ++previewGeneration.current; setPreview(undefined); return () => { ++previewGeneration.current } }, [resourceId])
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview) }, [preview])
-  const selected = available.find(value => value.documentId === documentId)
-  const project = selected?.model.kind === 'course-v10' ? selected.model.project : null
-  const surface = (project == null ? undefined : componentContainers(project).find(value => value.id === locationId))
-  const programRoots = project ? project.rootIds.flatMap(id => {
-    const instance = project.instances[id], implementation = instance?.implementationOverride ?? project.definitions[instance?.definitionId ?? '']?.implementation
-    return instance && !instance.container && implementation?.kind === 'source' ? [instance] : []
-  }) : []
-  const programRoot = programRoots.find(instance => instance.id === locationId)
+  const selected = available.find(value => value.documentId === destination?.documentId && value.epoch === destination.epoch)
+  const documentId = selected?.documentId ?? ''
+  const model = selected?.model
+  const project = useMemo(() => {
+    if (!model?.resources.glx) return null
+    try { return modelToProjectData(model) } catch { return null }
+  }, [model])
+  const page = project?.deck.pages.find(item => item.id === pageId)
+  const pictures = project?.canvas.blocks.filter(block => block.pageId === page?.id && originalImageExtension(block.path)) ?? []
+  const picture = pictures.find(block => block.id === blockId)
   const resource = view?.job.resources.find(value => value.resourceId === resourceId)
   const frame = parseFrame(frameValues)
   useEffect(() => {
-    if (!surface && !programRoot || !resource) { setFrameValues({ x: '', y: '', width: '', height: '' }); return }
-    const suggested = suggestedFrame(surface, resource)
-    setFrameValues(Object.fromEntries(Object.entries(suggested).map(([key, value]) => [key, String(value)])) as typeof frameValues)
-  }, [documentId, locationId, resourceId, surface?.id, programRoot?.id, resource?.width, resource?.height])
-  const selection = documentId ? workbenchSelection.getManual(documentId) : null
-  const replacementTarget = selection?.targets.length === 1 && selection.targets[0]?.kind === 'course-instance' ? selection.targets[0] : null
-  const replacementInstance = project && replacementTarget ? resolveComponentPresentation(project, replacementTarget.surfaceId ?? null, replacementTarget.stateId ?? null).instances[replacementTarget.instanceId] : null
-  const replacement = selection && selection.epoch === selected?.epoch && selection.revision === selected.revision
-    && replacementTarget && replacementTarget.dataPath === undefined && replacementTarget.from === undefined
-    && replacementTarget.to === undefined && replacementTarget.fieldScope !== 'flowLayout' && replacementInstance
-    && project && (replacementTarget.authorField ? replacementTarget.authorField.kind === 'image' && !authorInlineGraphic(replacementTarget.authorField)
-      : componentDefinitionBuiltinKey(project.definitions[replacementInstance.definitionId]) === 'guoling.image') ? replacementTarget : null
+    if (!page || !resource) { setFrameValues({ x: '', y: '', width: '', height: '' }); return }
+    const { x, y, width, height } = suggestedImageFrame(page, resource)
+    setFrameValues({ x: String(x), y: String(y), width: String(width), height: String(height) })
+  }, [documentId, page?.id, page?.width, page?.height, resourceId, resource?.width, resource?.height])
+  const selection = selected && !model?.resources.glx ? workbenchSelection.getManual(documentId) : null
+  const field = selection?.targets.length === 1 && selection.documentId === documentId
+    && selection.epoch === selected?.epoch && selection.revision === selected.revision
+    ? selection.targets[0] : null
+  const htmlImage = field?.kind === 'html-author-field' && field.field === 'src' && field.record.kind === 'image'
+    && !authorInlineGraphic(field.record) ? field : null
   const act = async (work: () => Promise<void>) => { if (busy) return; setBusy(true); setError(''); try { await work() } catch (cause) { setError((cause as Error).message) } finally { setBusy(false) } }
   const refresh = async () => setView(await api.read(owner))
   const capture = async (mode: 'insert' | 'replace'): Promise<ImageApplyCapture> => {
-    if (!documents || !selected) throw new Error('请明确选择要应用图片的 果铃工程')
-    const exact = mode === 'replace' ? structuredClone(replacement) : null
-    const targetSurface = locationId, targetDocument = documentId, targetEpoch = selected.epoch
+    if (!documents || !selected) throw new Error('请选择要应用图片的文档')
+    const exact = htmlImage && structuredClone(htmlImage)
     const current = await workbenchSelection.prepare(documentId)
-    if (current.documentId !== targetDocument || current.epoch !== targetEpoch || current.model.kind !== 'course-v10') throw new Error('目标课件已改变，请重新选择')
-    if (mode === 'replace') {
-      if (!exact || !selection) throw new Error('请在正文中选中一张完整图片')
-      let address = exact
-      if (selected.revision !== current.revision) {
-        const mapped = mapExternalCourseTextTarget(selected.model, current.model, exact)
-        if (mapped.kind !== 'course-instance' || targetFootprint(selected.model, exact) !== targetFootprint(current.model, mapped))
-          throw new Error('选中的图片已改变，请重新选择')
-        address = mapped
-      }
-      return { documentId: targetDocument, epoch: current.epoch, revision: current.revision,
-        address: { kind: 'course-instance', surfaceId: address.surfaceId, instanceId: address.instanceId, stateId: address.stateId ?? null,
-          ...(address.authorField ? { authorField: address.authorField } : {}) }, label: selection.label }
+    if (current.documentId !== documentId || current.epoch !== selected.epoch || current.model.kind !== 'text')
+      throw new Error('目标文档已改变，请重新选择')
+    const identity = { documentId, epoch: current.epoch, revision: current.revision }
+    if (mode === 'replace' && exact && selection && !current.model.resources.glx && isHtmlDocument(current)) {
+      const mapped = current.revision === selected.revision ? exact
+        : mapHtmlAuthorFieldTarget(selected.model.source, current.model.source, exact)
+      if (mapped.field !== 'src' || targetFootprint(selected.model, exact) !== targetFootprint(current.model, mapped))
+        throw new Error('选中的图片已改变，请重新选择')
+      return { ...identity, address: { ...mapped, field: 'src' }, label: selection.label }
     }
-    const surface = componentContainers(current.model.project).find(value => value.id === targetSurface)
-    if (!surface) {
-      const project = current.model.project, root = project.rootIds.includes(targetSurface) ? project.instances[targetSurface] : undefined
-      const implementation = root?.implementationOverride ?? project.definitions[root?.definitionId ?? '']?.implementation
-      if (!root || root.container || implementation?.kind !== 'source') throw new Error('请选择明确的插入位置')
-      return { documentId: targetDocument, epoch: current.epoch, revision: current.revision,
-        address: { kind: 'course-instance', instanceId: root.id }, label: root.name || project.definitions[root.definitionId]?.title || root.id }
-    }
-    return { documentId: targetDocument, epoch: current.epoch, revision: current.revision,
-      address: { kind: 'course-surface', surfaceId: surface.id }, label: surface.title || surface.id }
+    if (!page || !current.model.resources.glx || current.revision !== selected.revision)
+      throw new Error('目标页面已改变，请重新选择')
+    if (mode === 'insert') return { ...identity, address: { kind: 'glx-page', pageId }, label: page.title }
+    if (!picture) throw new Error('请选择一张要替换的图片')
+    return { ...identity, address: { kind: 'glx-block', pageId, blockId: picture.id }, label: picture.path }
   }
   const apply = async (mode: 'insert' | 'replace') => {
     if (mode === 'insert' && !frame) throw new Error('请设置有效的图片位置与尺寸')
@@ -186,18 +168,32 @@ export function ImageResultCard({ api, owner, refreshVersion, documents = window
       {view.job.resources.length > 1 && <label>图片<select value={resourceId} onChange={event => setResourceId(event.target.value)}>{view.job.resources.map((resource, index) => <option key={resource.resourceId} value={resource.resourceId}>图片 {index + 1}（{resource.width}×{resource.height}）</option>)}</select></label>}
       <button type="button" disabled={busy} onClick={() => void act(async () => { const ticket = previewGeneration.current, result = await api.preview({ ...owner, resourceId }); if (ticket === previewGeneration.current) setPreview(URL.createObjectURL(new Blob([Uint8Array.from(result.bytes).buffer], { type: result.mimeType }))) })}>预览图片</button>
       {preview && <img className="image-result-card__preview" src={preview} alt="生成的图片预览" />}
-      <label>应用到 果铃工程<select value={documentId} onChange={event => { setDocumentId(event.target.value); setLocationId('') }}><option value="">请选择 果铃工程</option>{available.map(document => <option key={document.documentId} value={document.documentId}>{document.binding.kind === 'untitled' ? document.binding.suggestedName : document.binding.path.split(/[\\/]/).pop()}</option>)}</select></label>
-      <label>插入位置<select value={locationId} onChange={event => setLocationId(event.target.value)}><option value="">请选择位置</option>{(project == null ? undefined : componentContainers(project).map(surface => <option key={surface.id} value={surface.id}>{surface.title || surface.id}</option>))}{programRoots.map(root => <option key={root.id} value={root.id}>{root.name || project?.definitions[root.definitionId]?.title || root.id}</option>)}</select></label>
-      {(surface || programRoot) && resource && <details className="image-result-card__placement">
+      <label>应用到文档<select value={documentId} disabled={busy} onChange={event => {
+        const item = available.find(doc => doc.documentId === event.target.value)
+        setDestination(item && { documentId: item.documentId, epoch: item.epoch }); setPageId(''); setBlockId('')
+      }}>
+        <option value="">请选择果铃工程或网页</option>
+        {available.map(doc => <option key={doc.documentId} value={doc.documentId}>{doc.binding.kind === 'untitled' ? doc.binding.suggestedName : doc.binding.path.split(/[\\/]/).pop()}</option>)}
+      </select></label>
+      {model?.resources.glx && !project && <p role="alert">无法读取当前工程的页面，请检查文档后重试。</p>}
+      {project && <label>目标页面<select value={page?.id ?? ''} disabled={busy} onChange={event => { setPageId(event.target.value); setBlockId('') }}>
+        <option value="">请选择页面</option>
+        {project.deck.pages.map((item, index) => <option key={item.id} value={item.id}>{index + 1} · {item.title}</option>)}
+      </select></label>}
+      {page && resource && <details className="image-result-card__placement">
         <summary>画布位置与尺寸：{frame ? `X ${frame.x} · Y ${frame.y} · ${frame.width}×${frame.height}` : '请填写有效数值'}</summary>
         <div className="image-result-card__frame-fields">
           {([['x', 'X'], ['y', 'Y'], ['width', '宽'], ['height', '高']] as const).map(([key, label]) => <label key={key}>{label}<input type="number" step="any" min={key === 'width' || key === 'height' ? '0.01' : undefined} value={frameValues[key]} onChange={event => setFrameValues(current => ({ ...current, [key]: event.target.value }))} /></label>)}
         </div>
         <small>按页面坐标设置；插入后也可选中图片继续移动、缩放。</small>
       </details>}
-      <div><button type="button" disabled={busy || !documentId || !locationId || !frame || Boolean(retryKind)} onClick={() => void act(() => apply('insert'))}>插入图片</button>
-        <button type="button" disabled={busy || !replacement || Boolean(retryKind)} onClick={() => void act(() => apply('replace'))}>替换选中图片</button></div>
-      <small>{replacement ? `替换目标：${selection!.label}` : '替换时请在所选果铃工程中选中一张画布或网页内的图片。'}</small>
+      {pictures.length > 0 && <label>替换目标<select value={picture?.id ?? ''} disabled={busy} onChange={event => setBlockId(event.target.value)}>
+        <option value="">请选择图片</option>
+        {pictures.map((item, index) => <option key={item.id} value={item.id}>{index + 1} · {item.path.split('/').pop()}（X {item.frame.x} · Y {item.frame.y}）</option>)}
+      </select></label>}
+      <div>{(!selected || project) && <button type="button" disabled={busy || !page || !frame || Boolean(retryKind)} onClick={() => void act(() => apply('insert'))}>插入图片</button>}
+        <button type="button" disabled={busy || (!picture && !htmlImage) || Boolean(retryKind)} onClick={() => void act(() => apply('replace'))}>替换选中图片</button></div>
+      {selected && !model?.resources.glx && <small>{htmlImage ? `替换目标：${selection!.label}` : '请在网页编辑模式中选中一张图片。'}</small>}
       <label>继续编辑图片<textarea value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="描述这张图片需要怎样修改" /></label>
       <small>使用当前图片编辑设置发起新请求；保留原图，不自动应用。</small>
       <button type="button" disabled={busy || !prompt.trim() || Boolean(retryKind)} onClick={() => void act(async () => {

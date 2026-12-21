@@ -1,0 +1,96 @@
+.modal.glx-bind {
+  width: min(790px, 100%);
+  max-height: calc(100vh - 40px);
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.glx-bind > header, .glx-bind nav, .glx-bind footer, .glx-bind-row, .glx-bind-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.glx-bind > header { justify-content: space-between; padding: 13px 14px 6px 20px; }
+.glx-bind nav { padding: 0 20px; gap: 20px; border-bottom: 1px solid var(--border); }
+.glx-bind nav button, .glx-bind aside button, .glx-bind-values button {
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  color: var(--text-secondary);
+  padding: 8px 10px;
+  text-align: left;
+}
+.glx-bind nav button, .glx-bind aside button:first-child, .glx-bind footer button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.glx-bind nav button { border-bottom: 2px solid transparent; padding: 10px 2px; border-radius: 0; }
+.glx-bind nav button[aria-pressed=true] { color: var(--accent); font-weight: 600; border-bottom-color: currentColor; }
+.glx-bind-body {
+  min-height: 0;
+  height: min(594px, calc(100vh - 194px));
+  display: grid;
+  grid-template-columns: minmax(150px, 27%) minmax(0, 1fr);
+}
+.glx-bind aside, .glx-bind fieldset, .glx-bind-values, .glx-bind-preview {
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.glx-bind aside { padding: 12px; background: var(--surface-muted); border-right: 1px solid var(--border); }
+.glx-bind aside button { width: 100%; display: grid; gap: 3px; margin-bottom: 5px; overflow-wrap: anywhere; }
+.glx-bind aside button:first-child { font-weight: 600; }
+.glx-bind aside button[aria-pressed=true] { background: var(--panel-bg); color: var(--accent); box-shadow: var(--shadow-sm); }
+.glx-bind aside button:hover:enabled, .glx-bind-values button:hover:enabled { background: var(--panel-bg-hover); }
+.glx-bind aside > small { display: block; margin: 14px 10px; }
+.glx-bind form { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
+.glx-bind fieldset { margin: 0; padding: 12px 20px; border: 0; min-width: 0; display: grid; grid-auto-rows: max-content; align-content: start; gap: 9px; }
+.glx-bind label { display: grid; gap: 3px; min-width: 0; color: var(--text-secondary); }
+.glx-bind input, .glx-bind textarea, .glx-bind select {
+  appearance: auto;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  font: inherit;
+  background: var(--panel-bg);
+  color: var(--text-primary);
+  user-select: text;
+}
+.glx-bind textarea { resize: vertical; min-height: 60px; }
+.glx-bind-row { align-items: end; }
+.glx-bind-row label { flex: 1; }
+.glx-bind-values {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+  grid-auto-rows: 32px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  max-height: 66px;
+}
+.glx-bind-values button { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-radius: 0; padding: 6px; }
+.glx-bind-values b { color: var(--text-muted); font-size: 11px; margin-right: 8px; }
+.glx-bind-values button[aria-pressed=true], .glx-bind-preview { color: var(--accent); background: var(--accent-faint); }
+.glx-bind-preview { flex-wrap: wrap; border-radius: 8px; padding: 9px 12px; max-height: 150px; overflow-wrap: anywhere; }
+.glx-bind p, .glx-bind small { margin: 0; font-size: 12px; color: var(--text-secondary); }
+.glx-bind p { user-select: text; }
+.glx-bind > p { border-top: 1px solid var(--border); padding: 10px 20px; max-height: 65px; overflow-y: auto; }
+.glx-bind [role=alert], .glx-bind footer .secondary-button { color: var(--danger); }
+.glx-bind form > p { margin: 20px; }
+.glx-bind footer { border-top: 1px solid var(--border); padding: 12px 20px; }
+.glx-bind footer .glx-bind-preview { flex-wrap: nowrap; min-width: 0; padding: 6px 9px; gap: 6px; }
+.glx-bind footer svg, .glx-bind footer button { flex-shrink: 0; }
+.glx-bind footer span, .glx-bind footer strong { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.glx-bind footer .primary-button { margin-left: auto; }
+.glx-bind button:disabled { opacity: .55; }
+@media (max-width: 640px) {
+  .glx-bind-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .glx-bind aside { display: flex; align-items: center; max-height: 80px; gap: 10px; padding: 7px 12px; }
+  .glx-bind aside button { width: auto; white-space: nowrap; margin: 0; }
+  .glx-bind nav { gap: 8px; padding: 0 12px; }
+  .glx-bind fieldset { padding: 12px; }
+}

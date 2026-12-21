@@ -5,21 +5,17 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { openEditor } from '@web-ppt/editor'
 import { disposeOpcPackage } from '@web-ppt/edit-core/opc'
-import { build } from 'esbuild'
-import { JSDOM } from 'jsdom'
-import { chromium, type Page } from 'playwright'
+import type { Page } from 'playwright'
 import PptxGenJS from 'pptxgenjs'
 import { expect, it } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { embeddedOfficeSource, planOfficeInsertion, type OfficeRenderer } from '../../src/core/course/embeddedOffice'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { buildPublishedCourseV4 } from '../../src/core/publish/componentPlatform/buildPublishedCourseV3'
-import { buildComponentSingleHtml, buildCompiledSingleHtml } from '../../src/core/publish/componentPlatform/buildSingleHtml'
-import { compileCoursePlayback } from '../../src/core/publish/componentPlatform/compileCoursePlayback'
+import { compileDelivery } from '../../src/core/delivery'
+import { createGlxBytes, readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { projectEmbeddedOffice } from '../../src/main/workbench/office/embeddedOfficeProjection'
+import { createCourseFromPptx } from '../../src/main/workbench/pptxImport/pptxCourseCreation'
 import { serializePptxCanvas } from '../../src/renderer/documentFiles/office/serializePptxCanvas'
-import { renderCompiledBuiltin } from '../../src/renderer/export/componentPlatform/renderCompiledBuiltin'
+import { glxOfficeReader } from '../fixtures/glxOfficeReader'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 
 async function slides() {
   const ppt = new PptxGenJS()
@@ -49,12 +45,6 @@ async function slides() {
     try { return result.bytes }
     finally { if (result.package !== editor.doc.package) disposeOpcPackage(result.package) }
   } finally { session.dispose() }
-}
-
-async function bundle(contents: string, globalName: string) {
-  const result = await build({ stdin: { contents, resolveDir: process.cwd() }, bundle: true, format: 'iife',
-    globalName, write: false, platform: 'browser', loader: { '.css': 'empty' }, logLevel: 'silent' })
-  return result.outputFiles[0]!.text
 }
 
 async function checkSteps(page: Page, screenshot: (name: string) => Promise<void>) {
@@ -98,44 +88,30 @@ it('plays an edited PPTX by shape on the selected page after reorder, save, reop
   const folder = evidence ?? await mkdtemp(join(tmpdir(), 'office-steps-'))
   if (evidence) await mkdir(folder, { recursive: true })
   else onTestFinished(() => rm(folder, { recursive: true, force: true }))
-  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined })
+  const browser = await launchTestChromium()
   onTestFinished(() => browser.close())
-  const preview = await browser.newPage({ offline: true })
-  await preview.addScriptTag({ content: await bundle('export { buildEmbeddedOfficeHtml } from "./src/renderer/composition/officePreview"', 'office') })
-  const render: OfficeRenderer = (snapshot, view) => preview.evaluate(async ({ bytes, inspection, view }) =>
-    Reflect.get(window, 'office').buildEmbeddedOfficeHtml({ bytes: Uint8Array.from(bytes), inspection }, view),
-  { bytes: [...snapshot.bytes], inspection: snapshot.inspection, view })
+  const { render, renderOffice } = await glxOfficeReader(browser)
   const bytes = await slides()
-  const snapshot = await projectEmbeddedOffice({ id: 'deck', format: 'pptx', bytes })
-  if (snapshot.inspection.format !== 'pptx') throw Error()
-  const slide = snapshot.inspection.slides[1]
-  const blank = { kind: 'course-v10' as const, project: createBlankCourseProjectV10(), resources: { assets: {}, components: {} } }
-  const { edits, instanceId } = await planOfficeInsertion(blank, blank.project.rootIds[0],
-    { range: { format: 'pptx', slidePart: slide.part }, width: 1000 }, snapshot, render)
-  const driver = new CourseV10Driver()
-  const saved = driver.serialize(driver.apply(blank, captureComponentOperation(blank.project, edits)))
-  const course = driver.load(saved)
-  if (course.kind !== 'course-v10') throw Error()
-  const original = embeddedOfficeSource(course, instanceId)
-  const reread = await projectEmbeddedOffice(original)
-  expect(reread.inspection).toMatchObject({ slides: [{}, { part: slide.part, notes: expect.stringContaining('内部讲解顺序') }] })
-  const { payload } = await buildPublishedCourseV4({ project: course.project, assetBytes: course.resources.assets }, { singleHtmlMode: 'offline-portable' })
-  expect(payload.assets).toEqual({})
-  expect(JSON.stringify(payload)).not.toMatch(/内部讲解顺序|下一页保密|officeView|officeVersion|ppt\/slides|blob:|data-slide=/)
-  const dom = new JSDOM('<!doctype html><body></body>')
-  onTestFinished(() => dom.window.close())
-  const document = dom.window.document
-  const artifact = await compileCoursePlayback(payload, { document, renderBuiltin: (instance, key, project) =>
-    renderCompiledBuiltin(instance, key, project, document) })
-  const pages = {
-    内嵌: buildComponentSingleHtml(payload, await bundle('export * from "./src/player/componentPlatform/entry"', 'CoursewarePlayer')),
-    离线: buildCompiledSingleHtml(artifact, await bundle('export {mountCompiledCourse} from "./src/player/componentPlatform/compiledPlayer"', 'CoursewareCompiledPlayer')),
-  }
-  if (evidence) {
-    await writeFile(join(folder, '时间换算.glx'), saved)
-    await writeFile(join(folder, '取出原件.pptx'), original.bytes)
-  }
+  const { model, suggestedName } = createCourseFromPptx(bytes, '时间换算.pptx', { width: 1280, height: 720 })
+  const file = join(folder, suggestedName)
+  await writeFile(file, await createGlxBytes(model))
+  const project = modelToProjectData(await readGlxModel(file))
+  const { path } = project.canvas.blocks[0]
+  const before = await projectEmbeddedOffice({ id: path, format: 'pptx', bytes })
+  if (before.inspection.format !== 'pptx') throw Error()
+  const slidePart = before.inspection.slides[1].part
+  const original = project.files[path] as Uint8Array
+  const reread = await projectEmbeddedOffice({ id: path, format: 'pptx', bytes: original })
+  expect(reread.inspection).toMatchObject({ slides: [{}, { part: slidePart, notes: expect.stringContaining('内部讲解顺序') }] })
+  if (evidence) await writeFile(join(folder, '取出原件.pptx'), original)
+  // A standalone projection only exposes the selected slide. The GLX reader publishes the complete deck.
+  const single = await render(reread, { assetId: path, format: 'pptx', slidePart })
+  expect(single).not.toMatch(/下一页保密|data-slide=/)
+  const { html: reader } = await compileDelivery(project, { renderOffice })
+  const pages = { 单页: single, 离线: reader }
   for (const [name, html] of Object.entries(pages)) {
+    expect(html).not.toContain(path)
+    expect(html).not.toMatch(/内部讲解顺序|officeView|officeVersion|ppt\/slides|blob:|application\/vnd.openxmlformats/)
     const file = join(folder, name + '.html')
     await writeFile(file, html)
     const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 720 } })
@@ -143,6 +119,12 @@ it('plays an edited PPTX by shape on the selected page after reorder, save, reop
     page.on('pageerror', e => failures.push(e.message))
     page.on('request', req => { if (/^https?:/.test(req.url())) failures.push(req.url()) })
     await page.goto(pathToFileURL(file).href)
+    if (name === '离线') {
+      const deck = page.frameLocator('[data-block="slides"] iframe')
+      expect(await deck.frameLocator('#view-0').locator('svg').first().textContent()).toContain('下一页保密')
+      await deck.getByRole('radio', { name: '第 2 页' }).click()
+      expect(await deck.locator('#view-1').isVisible()).toBe(true)
+    }
     await checkSteps(page, async state => { if (evidence) await page.screenshot({ path: join(folder, name + state + '.png') }) })
     expect(failures).toEqual([])
     await page.close()

@@ -45,7 +45,9 @@ async function run(vision: 'supported' | 'unsupported') {
   const driver = new MarkdownDriver()
   const registry = new DocumentRegistry({ drivers: [driver], persistence: createDocumentJournal({ directory: path.join(directory, 'documents') }),
     createId: randomUUID, bindingKey: binding => binding.path })
-  const gateway = new DocumentToolGateway(registry, [driver], randomUUID)
+  const gateway = new DocumentToolGateway(registry, [driver], randomUUID, { services: { openImages: {
+    search: vi.fn(), preview: vi.fn(), readPreview: vi.fn(), fetch: vi.fn(),
+  } } })
   const engine = new ExecutionEngine({ registry, gateway, edits: new EditSessionService(registry, gateway),
     runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }), provider })
   const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])
@@ -56,15 +58,15 @@ async function run(vision: 'supported' | 'unsupported') {
       images: [{ kind: 'image', source: 'preview', resourceId: 'preview-3', mimeType: 'image/jpeg', byteLength: bytes.length, label: '图片 img1：' }] })
   const read = vi.spyOn(gateway, 'prepareResultImages').mockResolvedValue([{ kind: 'image', mimeType: 'image/jpeg', bytes, label: '图片 img1：' }])
   const input: ExecutionStart = { conversationId: 'conversation', taskId: 'task', instruction: '为“枫叶”页挑一张照片', selection: selection(vision), documents: [] }
-  const started = await engine.start(input), final = await engine.wait(started.runId)
+  const started = await engine.start(input, undefined, undefined, { delegatedBy: { runId: 'parent', jobId: 'preview' } }), final = await engine.wait(started.runId)
   return { final, requests, execute, read, bytes }
 }
 
 it('attaches prepared previews to the next model request, each labelled with its candidate handle', async () => {
   const { final, requests, read, bytes } = await run('supported')
-  expect(final.status).toBe('completed')
+  expect(final.status, JSON.stringify(final.failure)).toBe('completed')
   expect(read).toHaveBeenCalledWith(final.runId, expect.objectContaining({ images: [expect.objectContaining({ resourceId: 'preview-3' })] }))
-  expect(final.tools[0]?.result).toMatchObject({ kind: 'read', data: { status: 'prepared', failures: [{ image: 'img2' }] } })
+  expect(final.tools[0]?.result, JSON.stringify(final.tools[0]?.result)).toMatchObject({ kind: 'read', data: { status: 'prepared', failures: [{ image: 'img2' }] } })
   const attached = requests[1]!.messages.find(message => Array.isArray(message.content)
     && message.content.some(part => (part as { type?: string }).type === 'image_url'))
   expect(attached?.content).toEqual([
@@ -112,10 +114,11 @@ it('previews the original ready image from a prior workspace run through the rea
   const engine = new ExecutionEngine({ registry, gateway, edits: new EditSessionService(registry, gateway),
     runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }), provider })
   const started = await engine.start({ conversationId: 'conversation', taskId: 'task', instruction: '查看之前生成的图片',
-    selection: selection('supported'), documents: [], permission: 'workspace', workspaceRoot: directory })
+    selection: selection('supported'), documents: [], permission: 'workspace', workspaceRoot: directory },
+  undefined, undefined, { delegatedBy: { runId: 'parent', jobId: 'ready-preview' } })
   const final = await engine.wait(started.runId)
-  expect(final.status).toBe('completed')
-  expect(final.tools[0]?.result).toMatchObject({ kind: 'read', data: { status: 'prepared', previews: [
+  expect(final.status, JSON.stringify(final.failure)).toBe('completed')
+  expect(final.tools[0]?.result, JSON.stringify(final.tools[0]?.result)).toMatchObject({ kind: 'read', data: { status: 'prepared', previews: [
     { image: reference, resourceId: reference, mimeType: 'image/png', byteLength: bytes.byteLength },
   ] } })
   const attached = requests[1]!.messages.flatMap(message => Array.isArray(message.content) ? message.content : [])
@@ -148,14 +151,14 @@ it('previews the original ready image from a prior workspace run through the rea
 
 it('answers vision-unavailable without downloading previews when the run has no vision route', async () => {
   const { final, execute, read, requests } = await run('unsupported')
-  expect(final.status).toBe('completed')
+  expect(final.status, JSON.stringify(final.failure)).toBe('completed')
   expect(execute.mock.calls.some(([, , call]) => call.name === 'image.preview')).toBe(false)
   expect(read).not.toHaveBeenCalled()
-  expect(final.tools[0]?.result).toMatchObject({ kind: 'read', data: { status: 'vision-unavailable', reason: expect.stringContaining('相关度') } })
+  expect(final.tools[0]?.result, JSON.stringify(final.tools[0]?.result)).toMatchObject({ kind: 'read', data: { status: 'vision-unavailable', reason: expect.stringContaining('相关度') } })
   expect(JSON.stringify(requests[1]!.messages)).not.toContain('image_url')
 })
 
-it('sends a derived working image and restores original bytes for explicit context.read without rewriting history', async () => {
+it('sends a derived working image and restores original bytes for explicit history read without rewriting history', async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'model-image-original-'))
   cleanup.push(() => rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
   const png = await sharp({ create: { width: 1024, height: 768, channels: 4, background: '#276a58' } }).png({ compressionLevel: 0 }).toBuffer()
@@ -173,7 +176,7 @@ it('sends a derived working image and restores original bytes for explicit conte
       const pixels = parts.find(part => part.type === 'image_url')!.image_url!.url
       expect(pixels).not.toBe(originalUrl)
       expect(Buffer.from(pixels.split(',')[1]!, 'base64').byteLength).toBe(facts.byteLength)
-      yield complete(request, [{ id: 'original', name: 'context.read', argumentsText: JSON.stringify(facts.originalRead) }]); return
+      yield complete(request, [{ id: 'original', name: 'file.read', argumentsText: JSON.stringify(facts.originalRead) }]); return
     }
     expect(parts.some(part => part.image_url?.url === originalUrl && part.image_url.detail === 'high')).toBe(true)
     yield complete(request)
@@ -189,9 +192,10 @@ it('sends a derived working image and restores original bytes for explicit conte
     runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }), provider })
   cleanup.push(() => engine.shutdown())
   const start = await engine.start({ conversationId: 'images', taskId: 'inspect', instruction: '查看图片，需要细节时回读原图',
-    selection: selection('supported'), documents: [], workspaceRoot: directory, permission: 'workspace' })
+    selection: selection('supported'), documents: [], workspaceRoot: directory, permission: 'workspace' },
+  undefined, undefined, { delegatedBy: { runId: 'parent', jobId: 'full-preview' } })
   const final = await engine.wait(start.runId)
-  expect(final.status).toBe('completed')
+  expect(final.status, JSON.stringify(final.failure)).toBe('completed')
   expect(requests).toHaveLength(3)
   const history = JSON.stringify(final.messages)
   expect(history).toContain(originalUrl)

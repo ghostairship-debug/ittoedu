@@ -1,10 +1,9 @@
 // @vitest-environment node
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { loadBuiltinComponentSource } from '../../../src/core/components/source/builtinSources'
-import { createBlankProgramProject } from '../../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../../src/core/drivers/GlxV2Driver'
 import { ordinaryTools } from '../../../src/core/tools/ordinaryTools'
 import { DocumentHostService } from '../../../src/main/workbench/DocumentHostService'
 import { ExecutionEngine } from '../../../src/main/workbench/execution/ExecutionEngine'
@@ -111,16 +110,16 @@ it.each(['docx', 'xlsx', 'pptx'] as const)('freezes the authorized %s subset and
 
 it('detects an embedded original on the granted GLX snapshot without a separate file reference', async () => {
   const { run, host } = await fixture()
-  await loadBuiltinComponentSource('guoling.html-program')
-  const project = createBlankProgramProject()
   const { bytes } = await applyOfficeContent(undefined, blankOfficeContent('docx'))
-  project.assets.report = { id: 'report', path: 'office/report.docx', officeVersion: 'version-1', byteLength: bytes.byteLength }
-  const { documentId } = await host.internalAPI.create({ kind: 'course-v10', project,
-    resources: { assets: { report: bytes }, components: {} } }, '报告.glx')
-  expect((await run([], { documents: [{ documentId, writable: [{ kind: 'document' }] }] })).names).toEqual([edit])
-  const instanceId = project.rootIds[0]!
-  expect((await run([], { documents: [{ documentId,
-    writable: [{ kind: 'course-instance', surfaceId: instanceId, instanceId }] }] })).names).toEqual([inspect])
+  const { documentId } = await host.createGlx(createGlxModel({ title: '报告', files: { 'office/report.docx': bytes } }))
+  const path = 'project:office/report.docx'
+  const steps = [{ name: 'office.inspect', input: { path } }]
+  const full = await run(steps, { documents: [{ documentId, writable: [{ kind: 'document' }] }] })
+  expect(full.names).toEqual([[...edit, 'project.edit'], [...edit, 'project.edit']])
+  expect(full.record.tools[0].result).toMatchObject({ kind: 'read', data: { documentId, path, writable: true, inspection: { format: 'docx' } } })
+  const page = await run(steps, { documents: [{ documentId, writable: [{ kind: 'course-surface', surfaceId: 'start' }] }] })
+  expect(page.names).toEqual([inspect, inspect])
+  expect(page.record.tools[0].result).toMatchObject({ kind: 'read', data: { documentId, path, writable: false, inspection: { format: 'docx' } } })
 })
 
 it('keeps Office originals read-only through a file symlink or a linked parent inside the workspace', async () => {
@@ -167,6 +166,54 @@ it('reviews an ordinary office.edit around the actual file write and skips inspe
   expect(inspectOfficeContent(await readFile(path), 'docx')).toMatchObject({ paragraphs: [{ text: '已修改' }] })
 })
 
+it('binds ordinary file.save to the edited Office draft even when HTML is current, retaining undo and copy semantics', async () => {
+  const { host, run, original, workspaceRoot } = await fixture()
+  const path = await original('docx'), copy = join(workspaceRoot, '副本.docx')
+  const office = new OfficeFileService(host)
+  const before = await office.bindWorking(path, true)
+  const { documentId } = await host.internalAPI.create({ kind: 'text', source: '<p>保留原稿</p>',
+    resources: { assets: {}, components: {} } }, 'other.html')
+  const { record, names } = await run([
+    { name: 'office.inspect', input: { path } },
+    { name: 'office.edit', input: { path, content: { format: 'docx', edits: [{ type: 'paragraph', index: 0, text: '改后' }] } } },
+    { name: 'file.save', input: { target: path, destination: '副本.docx' } },
+    { name: 'file.save', input: {} },
+  ], { fileContext: reference(path), documents: [{ documentId, writable: [{ kind: 'document' }] }] })
+  expect(names.every(list => !list.includes('office.save'))).toBe(true)
+  expect(record.tools[1].result).toMatchObject({ kind: 'read', data: { status: 'draft', applied: true, saved: false } })
+  expect(record.tools[2].result).toMatchObject({ kind: 'read', data: { sourcePath: path, path: copy, action: 'copy', saved: true } })
+  expect(record.tools[3].result).toMatchObject({ kind: 'read', data: { sourcePath: path, path, action: 'original', saved: true } })
+  for (const target of [path, copy])
+    expect(inspectOfficeContent(await readFile(target), 'docx')).toMatchObject({ paragraphs: [{ text: '改后' }] })
+  expect(host.registry.get(documentId).read()).toMatchObject({ binding: { kind: 'untitled' }, model: { source: '<p>保留原稿</p>' } })
+  expect(office.isDraftDirty(path)).toBe(false)
+  const current = await office.bindWorking(path)
+  expect(current.fileVersion).not.toBe(before.fileVersion)
+  const undone = await office.moveHistory(current, 'undo')
+  expect(inspectOfficeContent(await office.readWorking(undone.binding), 'docx')).toMatchObject({ paragraphs: [{ text: '' }] })
+}, 15000)
+
+it.each(['html', 'reference'])('attaches Office tools after creation alongside an existing %s', async source => {
+  const { host, run, workspaceRoot } = await fixture()
+  const input: Partial<ExecutionStart> = {}
+  if (source === 'html') {
+    const { documentId } = await host.internalAPI.create({ kind: 'text', source: '<p>报告</p>',
+      resources: { assets: {}, components: {} } }, 'page.html')
+    input.documents = [{ documentId, writable: [{ kind: 'document' }] }]
+  } else {
+    const notes = join(workspaceRoot, '材料.txt')
+    await writeFile(notes, '原始数据')
+    input.fileContext = reference(notes)
+  }
+  const path = join(workspaceRoot, '报告.xlsx')
+  const { names } = await run([
+    { name: 'file.write', input: { mode: 'create', path: '报告.xlsx' } },
+    { name: 'office.edit', input: { path, content: { format: 'xlsx', edits: [{ sheet: 'Sheet1', cell: 'A1', value: 42 }] } } },
+  ], input)
+  expect(names).toEqual([core, edit, edit])
+  expect(inspectOfficeContent(await readFile(path), 'xlsx')).toMatchObject({ sheets: [{ cells: [{ cell: 'A1', value: 42 }] }] })
+})
+
 it('switches once on a real blank create and carries the receipt into the immediately editable next round', async () => {
   const { run, workspaceRoot, requests } = await fixture()
   const path = join(workspaceRoot, '表格.xlsx')
@@ -186,6 +233,19 @@ it('switches once on a real blank create and carries the receipt into the immedi
   expect(inspectOfficeContent(await readFile(path), 'xlsx')).toMatchObject({ sheets: [{ cells: [{ cell: 'A1', value: 42 }] }] })
   for (const [name, format] of [['报告.docx', 'docx'], ['汇报.pptx', 'pptx']] as const)
     expect(inspectOfficeContent(await readFile(join(workspaceRoot, name)), format).format).toBe(format)
+})
+
+it('creates an untitled GLX draft without a workspace file and offers project.edit on the next request', async () => {
+  const { run, host, workspaceRoot } = await fixture()
+  const { record, names } = await run([{ name: 'file.write', input: { mode: 'create', kind: 'glx-v2' } }])
+  expect(names).toEqual([core, [...core, 'project.edit']])
+  const result = record.tools[0].result
+  expect(result).toMatchObject({ kind: 'read', data: { kind: 'glx-v2', saved: false, dirty: true, revision: 0,
+    project: { pages: [{ id: 'start' }] } } })
+  if (result?.kind !== 'read') throw new Error('缺少新建回执')
+  const { documentId } = result.data as { documentId: string }
+  expect(host.registry.get(documentId).read()).toMatchObject({ binding: { kind: 'untitled' }, model: { resources: { glx: {} } } })
+  expect(await readdir(workspaceRoot)).toEqual([])
 })
 
 it('does not transition or overwrite an existing file when create fails', async () => {

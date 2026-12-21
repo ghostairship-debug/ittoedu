@@ -1,3 +1,5 @@
+import type { FormulaAstNode } from '../../formulaAst'
+export type { FormulaAstNode, FormulaRow, FormulaToken, FormulaOperator, FormulaFraction, FormulaRoot, FormulaScript, FormulaFenced } from '../../formulaAst'
 import type { TableMergeRegion } from '../../tableMerge'
 import type { NativePathGeometry, NativeLinearGradient, NativeBraceGeometry } from './shapeGeometry'
 export type TextAlign = 'left' | 'center' | 'right'
@@ -134,56 +136,6 @@ export interface TextNode extends NativeRenderableBase {
     backgroundOpacity: number
     cornerRadius: number
   }
-}
-
-export type FormulaAstNode =
-  | FormulaRow
-  | FormulaToken
-  | FormulaOperator
-  | FormulaFraction
-  | FormulaRoot
-  | FormulaScript
-  | FormulaFenced
-
-export interface FormulaRow {
-  type: 'row'
-  children: FormulaAstNode[]
-}
-
-export interface FormulaToken {
-  type: 'token'
-  value: string
-}
-
-export interface FormulaOperator {
-  type: 'operator'
-  value: string
-}
-
-export interface FormulaFraction {
-  type: 'fraction'
-  numerator: FormulaAstNode
-  denominator: FormulaAstNode
-}
-
-export interface FormulaRoot {
-  type: 'root'
-  radicand: FormulaAstNode
-  index?: FormulaAstNode
-}
-
-export interface FormulaScript {
-  type: 'script'
-  base: FormulaAstNode
-  superscript?: FormulaAstNode
-  subscript?: FormulaAstNode
-}
-
-export interface FormulaFenced {
-  type: 'fenced'
-  open: string
-  close: string
-  body: FormulaAstNode
 }
 
 export interface FormulaNode extends NativeRenderableBase {

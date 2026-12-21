@@ -21,7 +21,8 @@ export interface M23RuntimeCapture {
 
 export async function launchM23(fixture: M23Fixture) {
   const capture: M23RuntimeCapture = { console: [], pageErrors: [], requests: [], failedRequests: [], responses: [], popups: [] }
-  const app = await electron.launch({ cwd: root, args: ['.', `--user-data-dir=${fixture.profile}`],
+  const cwd = process.env.GUOLING_E2E_RUNTIME_ROOT ?? process.env.GLX_TEST_APP ?? root
+  const app = await electron.launch({ cwd, args: ['.', `--user-data-dir=${fixture.profile}`],
     env: { ...process.env, VITE_DEV_SERVER_URL: '', [BACKGROUND_E2E_ENV]: '1' } })
   capture.processLog = []
   const append = (chunk: Buffer) => { capture.processLog!.push(chunk.toString('utf8').slice(-12_000)); if (capture.processLog!.length > 20) capture.processLog!.shift() }

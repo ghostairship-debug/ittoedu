@@ -24,7 +24,8 @@ function contentTypes(pkg: OfficePackage): (part: string) => string | undefined 
     const key = isDefault ? (element.getAttribute('Extension') ?? '').toLowerCase()
       : (element.getAttribute('PartName') ?? '').replace(/^\//, '')
     const value = element.getAttribute('ContentType') ?? '', map = isDefault ? defaults : overrides
-    if (!key || !value || map.has(key)) fail('内容类型缺失或重复：' + key)
+    // Imported decks can repeat the same override for a shared slide master.
+    if (!key || !value || map.has(key) && map.get(key) !== value) fail('内容类型缺失或冲突：' + key)
     map.set(key, value)
   }
   return part => overrides.get(part) ?? defaults.get(part.endsWith('.rels') ? 'rels' : path.posix.extname(part).slice(1).toLowerCase())

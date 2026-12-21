@@ -6,33 +6,24 @@ import type { LessonDesktopRequest, LessonDesktopResult } from '../../shared/les
 import type { LessonWorkspace } from '../../shared/lessonWorkspace'
 import type { RecoverableDocumentFilePort } from '../documentFiles/documentFileSession'
 import type { SaveDirectoryContext } from '../../shared/workbench/desktop'
-import { useDocumentTabsController, type CourseDocumentsPort, type ActiveDocumentTarget, type LessonFileTab } from './controller/useDocumentTabsController'
+import { useDocumentTabsController, type ActiveDocumentTarget, type LessonFileTab } from './controller/useDocumentTabsController'
 import { useLessonWorkspaceController } from './controller/useLessonWorkspaceController'
 import { LessonWorkspaceView } from './view/LessonWorkspaceView'
 import './lessonWorkspaceShell.css'
 
 export interface LessonWorkspaceShellProps {
   workspaceFiles?: WorkspaceFilesAPI
-  courseDocuments?: CourseDocumentsPort
   lessonOperation(request: LessonDesktopRequest): Promise<LessonDesktopResult>
   documentPort: RecoverableDocumentFilePort
-  projectPath: string | null
   onBeforeWorkspaceChange?(): Promise<void>
-  onOpenProject(path: string, foreground?: () => boolean, isInWorkspace?: () => boolean): Promise<boolean>
-  onNewProject(foreground?: () => boolean): Promise<boolean>
-  /** Content import creates an untitled course when no course is open. */
-  onNewProjectFromPptx?(file: { name: string; bytes: Uint8Array }, signal?: AbortSignal, foreground?: () => boolean): Promise<boolean>
-  renderAssistant?(root: string | null, documentTarget: ActiveDocumentTarget | undefined, isCourse: boolean, drainDocuments: (documentIds?: readonly string[]) => Promise<boolean>, lesson: LessonWorkspace | null): ReactNode
+  renderAssistant?(root: string | null, documentTarget: ActiveDocumentTarget | undefined, drainDocuments: (documentIds?: readonly string[]) => Promise<boolean>, lesson: LessonWorkspace | null): ReactNode
   renderMaterial?(path: string, lesson: LessonWorkspace | null): ReactNode
   renderMaterials?(lesson: LessonWorkspace): ReactNode
   onDirtyChange?(dirty: boolean): void
   /** The file shown in the content area, which names the window. */
   onActiveDocumentChange?(active: { kind: LessonFileTab['kind']; name: string } | null): void
   onSaveDirectoryChange?(directory: SaveDirectoryContext | null): void
-  onImportHtml?(directory?: SaveDirectoryContext, sourceEntryId?: string): void
-  onImportFlow?: import('../../shared/workbench/flowImportDesktop').FlowImportHandler
   toolbarExtras?: ReactNode
-  children: ReactNode
 }
 
 export interface LessonWorkspaceShellHandle {
@@ -42,7 +33,7 @@ export interface LessonWorkspaceShellHandle {
   captureMediaDrafts(source: string, kind: 'file' | 'directory'): MediaFileDraftInput[]
   flushAll(): Promise<boolean>
   prepareOfficeFiles(paths: readonly string[]): Promise<boolean>
-  saveActiveDocument(): Promise<'course' | 'document' | 'none'>
+  saveActiveDocument(): Promise<'document' | 'none'>
   closeAll(): Promise<boolean>
   preserveAll(mode?: 'save' | 'preserve', documentIds?: readonly string[], canFinalize?: () => boolean): Promise<boolean>
   hasDirtyInputs(documentIds?: readonly string[]): boolean
@@ -50,14 +41,12 @@ export interface LessonWorkspaceShellHandle {
   resumeAfterCloseCancelled(documentIds?: readonly string[]): void
   openFile(path: string): Promise<void>
   focusDocument(documentId: string): Promise<void | boolean>
-  detachLesson(foreground?: () => boolean): void
-  showProject(foreground?: () => boolean): void
 }
 
 /** Composition and lifecycle bridge for the lesson workspace. Rendering and local writers live in dedicated modules. */
 export const LessonWorkspaceShell = forwardRef<LessonWorkspaceShellHandle, LessonWorkspaceShellProps>(function LessonWorkspaceShell(props, ref) {
-  const tabs = useDocumentTabsController({ documentPort: props.documentPort, courseDocuments: props.courseDocuments })
-  const workspace = useLessonWorkspaceController({ lessonOperation: props.lessonOperation, projectPath: props.projectPath, onOpenProject: props.onOpenProject, onNewProject: props.onNewProject, onNewProjectFromPptx: props.onNewProjectFromPptx, onBeforeWorkspaceChange: props.onBeforeWorkspaceChange, tabs })
+  const tabs = useDocumentTabsController({ documentPort: props.documentPort })
+  const workspace = useLessonWorkspaceController({ lessonOperation: props.lessonOperation, onBeforeWorkspaceChange: props.onBeforeWorkspaceChange, tabs })
   const mountIdentity = useId()
   const captureNavigationIdentity = useRef(() => JSON.stringify([mountIdentity, workspace.actions.captureNavigationIdentity(), tabs.captureNavigationIdentity()]))
   const shownWorkspace = useRef(workspace.state.workspace)
@@ -82,10 +71,8 @@ export const LessonWorkspaceShell = forwardRef<LessonWorkspaceShellHandle, Lesso
     resumeAfterCloseCancelled: tabs.resumeAfterCloseCancelled,
     openFile: async path => workspace.actions.openFile({ path, name: path.split(/[\\/]/).pop() ?? path, kind: 'file' }),
     focusDocument: tabs.focusDocument,
-    detachLesson: workspace.actions.detachLesson,
-    showProject: workspace.actions.showProject,
   }), [tabs, workspace.actions, workspace.state.lesson])
-  return <LessonWorkspaceView state={workspace.state} actions={workspace.actions} operation={props.lessonOperation} workspaceFiles={props.workspaceFiles} documentPort={props.documentPort} tabs={tabs} projectPath={props.projectPath} onSaveDirectoryChange={props.onSaveDirectoryChange} onImportHtml={props.onImportHtml} onImportFlow={props.onImportFlow}
+  return <LessonWorkspaceView state={workspace.state} actions={workspace.actions} operation={props.lessonOperation} workspaceFiles={props.workspaceFiles} documentPort={props.documentPort} tabs={tabs} onSaveDirectoryChange={props.onSaveDirectoryChange}
     toolbarExtras={props.toolbarExtras} onActiveDocumentChange={props.onActiveDocumentChange}
-    renderAssistant={props.renderAssistant} renderMaterial={props.renderMaterial} renderMaterials={props.renderMaterials}>{props.children}</LessonWorkspaceView>
+    renderAssistant={props.renderAssistant} renderMaterial={props.renderMaterial} renderMaterials={props.renderMaterials} />
 })

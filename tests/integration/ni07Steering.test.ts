@@ -14,7 +14,7 @@ import type { ExecutionSendInput, ExecutionSendResult } from '../../src/shared/w
 // This steering fixture has no native children. Desktop startup otherwise reads
 // the application-installed delegation singleton before sending the first request.
 vi.mock('../../src/main/workbench/workbenchToolServices.js', () => ({
-  workbenchDelegationService: () => ({ collaborationPeers: async () => [] }),
+  installedWorkbenchDelegation: () => undefined,
 }))
 
 const roots: string[] = []
@@ -41,12 +41,15 @@ async function fixture(boundary: 'provider' | 'approval' | 'question' | 'finish'
     accountId: 'fixture', authKind: 'api-key', billing: { kind: 'unknown' }, capabilities: { tools: 'supported', vision: 'supported', stream: 'supported', reasoning: 'supported' } } })
   await settings.saveProfile({ expectedRevision: 0, roles: { conversation: { connectionId: saved.connection.id, model: 'fixture-model' }, vision: null, imageGenerate: null, imageEdit: null } })
   const gap = deferred(), release = deferred(), requestGap = deferred(), releaseRequest = deferred(), payloads: any[] = []
-  let handle = ''
   const transport: typeof fetch = async (_url, init) => {
     const payload = JSON.parse(String(init?.body)), turn = payloads.push(payload)
     expect(payload.model).toBe('fixture-model')
     const refs = JSON.parse(String(payload.messages[1].content).split('：')[1]); expect(refs).toHaveLength(1)
-    expect(refs[0].documentId).toBe(original.documentId); handle = refs[0].writable[0].target
+    expect(refs[0].documentId).toBe(original.documentId)
+    const handle = refs[0].writable[0].target
+    const read = { name: modelToolWireName('file.read'), input: { target: handle } }
+    const replace = (content: string, target = handle) =>
+      ({ name: modelToolWireName('file.write'), input: { mode: 'replace', target, content } })
     const quiescent = boundary === 'approval' || boundary === 'question'
     if (turn === 2 && boundary !== 'finish') {
       if (boundary === 'provider') gap.resolve()
@@ -57,11 +60,11 @@ async function fixture(boundary: 'provider' | 'approval' | 'question' | 'finish'
     let tools: { name: string; input: unknown }[] = [], content = '继续处理'
     if (turn === 1) tools = boundary === 'question'
       ? [{ name: modelToolWireName('ask_user'), input: { question: '是否继续旧方案？', options: [{ label: '继续' }, { label: '停止' }] } }]
-      : [{ name: modelToolWireName('text.replace'), input: { target: handle, content: 'FIRST' } }]
+      : [replace('FIRST')]
     else if (boundary === 'finish' && turn === 2) content = '原范围第一项已经完成。'
     else if (!quiescent && turn === readTurn - 1) {
       // Both calls must be cancelled when a newer instruction wins this round.
-      tools = [{ name: modelToolWireName('text.replace'), input: { target: handle, content: 'STALE' } }, { name: 'read', input: { target: handle } }]
+      tools = [replace('STALE'), read]
     } else if (turn === readTurn) {
       expect(boundary === 'finish' ? JSON.stringify(payload.messages).includes('后续改为 STEER，保留人工前缀')
         : payload.messages.some((message: { role: string; content: unknown }) => message.role === 'user' && message.content === '后续改为 STEER，保留人工前缀')).toBe(true)
@@ -72,11 +75,11 @@ async function fixture(boundary: 'provider' | 'approval' | 'question' | 'finish'
       } else if (boundary !== 'finish') {
         expect(payload.messages.filter((message: { role: string }) => message.role === 'tool').map((message: { content: string }) => JSON.parse(message.content).data?.status)).toContain('not-started')
       }
-      tools = [{ name: 'read', input: { target: handle } }]
+      tools = [read]
     } else if (turn === readTurn + 1) {
       const result = JSON.parse(payload.messages.findLast((message: { role: string }) => message.role === 'tool').content)
       expect(result.data.text).toBe(quiescent ? 'OLD' : 'FIRST')
-      tools = [{ name: modelToolWireName('text.replace'), input: { target: handle, content: 'STEER' } }]
+      tools = [replace('STEER', result.data.target)]
     } else if (turn === readTurn + 2) content = '已按更新后的要求修改原范围，保留其他内容。'
     else throw new Error(`Unexpected ${boundary} fixture request ${turn}`)
     const body = { id: `response-${turn}`, model: payload.model, choices: [{ index: 0, delta: { role: 'assistant', content,

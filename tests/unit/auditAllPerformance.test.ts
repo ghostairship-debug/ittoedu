@@ -46,10 +46,14 @@ it('CA225 stores precise typing facts without an entire source in every receipt,
     expect(result.status).toBe('applied')
   }
   expect(p.last.past).toHaveLength(1)
-  expect(p.last.operations.every(receipt => receipt.before === undefined && receipt.after === undefined && receipt.sourceChange?.kind === 'edits')).toBe(true)
-  const characters = p.last.operations.reduce((total, receipt) => total + (receipt.sourceChange?.kind === 'edits'
-    ? receipt.sourceChange.edits.reduce((size, edit) => size + edit.removed.length + edit.text.length, 0) : 0), 0)
-  expect(characters).toBe(40)
+  expect(p.last.operations).toHaveLength(40)
+  for (const [index, receipt] of p.last.operations.entries()) {
+    expect(receipt.before).toBeUndefined()
+    expect(receipt.after).toBeUndefined()
+    expect(receipt.sourceChange).toBeUndefined()
+    expect(receipt.effect).toMatchObject({ kind: 'source', documentKind: 'markdown',
+      edits: [{ from: source.length + index, removed: '', text: '字' }] })
+  }
   const restored = await DocumentSession.restore(structuredClone(p.last), 'cold', driver, p.port)
   const changes = restored.committedChangesSince(0)
   expect(changes).toHaveLength(40)
@@ -68,14 +72,17 @@ it('CA291 version listeners and Registry identity queries do not allocate model 
     createId: (() => { let id = 0; return () => `id-${++id}` })(), bindingKey: binding => binding.path })
   const session = await registry.create(md('text', new Uint8Array(4 * 1024 * 1024)), 'perf.md')
   let versions = 0, full = 0
+  const events: string[] = []
   for (let index = 0; index < 80; index++) session.subscribeVersion(event => { if (event.type === 'changed') { versions++; expect(event).not.toHaveProperty('model') } })
-  session.subscribe(event => { if (event.type === 'changed') { full++; expect(event.snapshot.model.resources.assets['picture.png']).toHaveLength(4 * 1024 * 1024) } })
+  session.subscribe(event => { events.push(event.type); if ('snapshot' in event) full++ })
   const clone = vi.spyOn(globalThis, 'structuredClone')
   try {
     expect(registry.has(session.documentId)).toBe(true); expect(registry.has('cold')).toBe(false)
     expect(clone).not.toHaveBeenCalled()
     session.reportSaveFailure(new Error('diagnostic'))
-    expect(versions).toBe(80); expect(full).toBe(1); expect(clone).toHaveBeenCalledTimes(1)
+    expect(versions).toBe(80); expect(full).toBe(0); expect(events).toEqual(['state'])
+    expect(clone).toHaveBeenCalledTimes(1)
+    expect(clone.mock.calls[0]![0]).toEqual({ kind: 'untitled', suggestedName: 'perf.md' })
   } finally { clone.mockRestore() }
 })
 

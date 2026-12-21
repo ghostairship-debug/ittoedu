@@ -1,0 +1,176 @@
+import { dialog, type BrowserWindow } from 'electron'
+import path from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import { createGlxModel } from '../../../core/drivers/GlxV2Driver'
+import { documentDigest } from '../../../core/documents/documentDigest'
+import { prepareGlxImage, prepareGlxImageDisplay } from '../../../core/v2/glxImage'
+import { glxImageChangeSchema } from '../../../shared/workbench/glxImageDisplay'
+import { prepareImageResource } from '../admittedImageResource'
+import { GlxError, isGlxV2 } from '../../../core/glx/container'
+import { UserFacingError } from '../../../shared/errors'
+import { bindingsSchema, sourcePath } from '../../../core/v2/guolingProject'
+import { projectEditInputSchema } from '../../../core/v2/projectEdit'
+import { glxDeliveryRequestSchema } from '../../../shared/workbench/glxDelivery'
+import { glxImportExtensions } from '../../../shared/workbench/glxDesktop'
+import { embeddedWorkbookOriginSchema } from '../../../shared/workbench/workbookStructureSchema'
+import { fileArtifactBindingSchema, mediaFileDraftInputSchema } from '../../../shared/workbench/mediaFiles'
+import type { DocumentHostService } from '../DocumentHostService'
+import { saveDocumentWithDialog } from '../documentSaveDialog'
+import { uiDocumentSnapshot } from '../uiDocumentSnapshot'
+import { applyProjectEditToSession, createGlxProjectSession } from './GlxV2ProjectAdapter'
+import { exportGlxOriginal, exportGlxReader } from './GlxDelivery'
+import { executeGlxOffice } from './GlxOffice'
+import { addGlxPage, importGlxOriginal, importGlxPptx, insertGlxFile, insertGlxOriginal } from './GlxInsert'
+import { createGlxPreview } from './GlxPreview'
+
+const id = z.string().min(1)
+const scope = { documentId: id, epoch: id, baseRevision: z.int().nonnegative() }
+const placement = { ...scope, pageId: id }
+const original = z.union([
+  z.strictObject({ path: id, embedded: embeddedWorkbookOriginSchema.optional() }),
+  z.strictObject({ documentId: id, epoch: id, embedded: embeddedWorkbookOriginSchema.optional() }),
+  z.strictObject({ officeDraft: fileArtifactBindingSchema }),
+  z.strictObject({ mediaDraft: mediaFileDraftInputSchema }),
+])
+const authorize = async (path: string) => (await import('../workspaceFilesDesktopService.js')).assertAuthorizedWorkspacePath(path)
+const command = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('new'), title: id.optional() }),
+  z.strictObject({ type: z.literal('pick-original'), includeCaptions: z.boolean().optional() }),
+  z.strictObject({ type: z.literal('import'), source: original }),
+  z.strictObject({ type: z.literal('import-ppt'), name: id, bytes: z.instanceof(Uint8Array) }),
+  z.strictObject({ type: z.literal('open'), path: id, passphrase: id.optional() }),
+  z.strictObject({ type: z.literal('restore'), documentId: id, passphrase: id, unbound: z.boolean().optional() }),
+  z.strictObject({ type: z.literal('project'), ...scope, operations: projectEditInputSchema.shape.operations }),
+  z.strictObject({ type: z.literal('source'), ...scope, path: sourcePath, source: z.string() }),
+  z.strictObject({ type: z.literal('bindings'), ...scope, bindings: bindingsSchema,
+    change: z.strictObject({ path: sourcePath, before: z.string(), after: z.string() }).optional() }),
+  z.strictObject({ type: z.literal('office'), ...scope, action: z.enum(['office.inspect', 'office.edit']), input: z.unknown() }),
+  z.strictObject({ type: z.literal('add-page'), ...placement, importFile: z.boolean().optional() }),
+  z.strictObject({ type: z.literal('insert'), ...placement, blockId: id.optional(), source: original.optional() }),
+  z.strictObject({ type: z.literal('image'), ...placement, blockId: id, change: glxImageChangeSchema }),
+  z.strictObject({ type: z.literal('preview'), ...placement, blockId: id.optional(), editing: z.boolean().optional() }),
+  z.strictObject({ type: z.literal('deliver'), ...scope, request: glxDeliveryRequestSchema }),
+  z.strictObject({ type: z.literal('protection'), ...scope }),
+])
+
+export async function operateGlx(host: DocumentHostService, window: BrowserWindow, raw: unknown) {
+  const input = command.parse(raw)
+  if (input.type === 'pick-original') {
+    const choice = await dialog.showOpenDialog(window, { title: '导入原件', properties: ['openFile'],
+      filters: [{ name: '原件', extensions: input.includeCaptions ? [...glxImportExtensions, 'vtt'] : glxImportExtensions }] })
+    if (choice.canceled || !choice.filePaths[0]) return null
+    return (await import('../workspaceFilesDesktopService.js')).authorizeSelectedFile(choice.filePaths[0])
+  }
+  if (input.type === 'import' || input.type === 'import-ppt') {
+    const result = input.type === 'import-ppt'
+      ? await importGlxPptx(host, input.name, input.bytes)
+      : await importGlxOriginal(host, input.source, authorize)
+    host.attachTab(result.documentId)
+    return uiDocumentSnapshot(result)
+  }
+  if (input.type === 'open' || input.type === 'new' || input.type === 'restore') {
+    if (input.type === 'open' && !await isGlxV2(input.path)) {
+      throw new UserFacingError('无法打开工程', '文件不是可识别的 GLX v2 工程。', '请检查文件版本和完整性。')
+    }
+    try {
+      const snapshot = input.type === 'new' ? await host.createGlx(createGlxModel({ title: input.title ?? '未命名' }))
+        : input.type === 'open' ? await host.open(input.path, input.passphrase ?? true)
+        : await host.restoreGlx(input.documentId, input.passphrase, input.unbound)
+      host.attachTab(snapshot.documentId)
+      return uiDocumentSnapshot(snapshot)
+    } catch (error) {
+      if (input.type === 'open' && error instanceof GlxError && error.code === 'passphrase-required') return 'locked'
+      if (input.type !== 'new' && error instanceof GlxError && error.code === 'authentication-failed') {
+        throw new UserFacingError(input.type === 'restore' ? '无法恢复工程' : '无法打开工程',
+          '工程验证未通过。', '请核对口令，或检查文件是否完整。')
+      }
+      throw error
+    }
+  }
+  const { documentId, epoch, baseRevision } = input
+  const session = host.registry.get(documentId)
+  const snapshot = await session.drain()
+  if (!session.glx || snapshot.epoch !== epoch) throw new Error('工程已关闭或重新打开。')
+  if (input.type === 'protection') return session.glx.encryption === 'passphrase'
+  if (snapshot.revision !== baseRevision) throw new Error('工程已更新，请在当前稿上重试。')
+  const renderOffice = (path: string, bytes: Uint8Array) => host.renderGlxOffice(path, bytes)
+  if (input.type === 'preview') return createGlxPreview(session, snapshot, {
+    pageId: input.pageId, blockId: input.blockId, webContentsId: window.webContents.id, renderOffice, ...input.editing && { editing: true },
+  })
+  if (input.type === 'deliver') {
+    const request = input.request
+    if (request.type === 'project') {
+      const saved = await saveDocumentWithDialog(window, host, documentId, true, undefined, request.passphrase)
+      return saved?.binding.kind === 'file' ? { path: saved.binding.path } : null
+    }
+    const reader = request.type === 'reader'
+    const { binding } = snapshot
+    const saved = binding.kind === 'file'
+    const name = path.parse(saved ? binding.path : binding.suggestedName)
+    const readerPath = path.join(saved ? name.dir : '', name.name + '.html')
+    const choice = await dialog.showSaveDialog(window, {
+      title: reader ? '导出离线读者版' : '提取当前原件',
+      defaultPath: reader ? readerPath : path.basename(request.sourcePath),
+      filters: reader ? [{ name: '离线网页', extensions: ['html'] }, { name: '网页与媒体压缩包', extensions: ['zip'] }]
+        : [{ name: '原始格式', extensions: [path.extname(request.sourcePath).slice(1) || '*'] }],
+    })
+    if (choice.canceled || !choice.filePath) return null
+    if (!reader) return { path: await exportGlxOriginal(session, snapshot, request.sourcePath, choice.filePath) }
+    return exportGlxReader(session, snapshot, choice.filePath, { renderOffice, profile: request.profile, protection: request.protection })
+  }
+  if (input.type === 'insert' || input.type === 'add-page') {
+    if (input.type === 'insert' && input.source)
+      return uiDocumentSnapshot(await insertGlxOriginal(host, session, input.source, input, authorize))
+    const page = input.type === 'add-page'
+    let filename: string | undefined
+    if (!page || input.importFile) {
+      const choice = await dialog.showOpenDialog(window, {
+        title: page ? '将网页添加为新页' : '将原件放入当前页', properties: ['openFile'],
+        filters: [{ name: page ? '网页' : '原件', extensions: page ? ['html', 'htm'] :
+          [...glxImportExtensions, 'vtt'] }],
+      })
+      filename = choice.filePaths[0]
+      if (choice.canceled || !filename) return null
+    }
+    return uiDocumentSnapshot(page ? await addGlxPage(session, { ...input, filename }, host) : await insertGlxFile(session, filename!, input, host))
+  }
+  if (input.type === 'image') {
+    const { change } = input
+    const image = change.kind === 'replace' ? await prepareImageResource(change, randomUUID) : undefined
+    const operationId = randomUUID()
+    const result = await session.executeGlx({ documentId, epoch, actor: 'human', operationId,
+      requestDigest: documentDigest({ ...input, change: image?.meta ?? change }) }, ({ model, revision }) => {
+      if (revision !== baseRevision) throw new Error('工程已更新，请重新选择图片。')
+      if (change.kind !== 'replace') return prepareGlxImageDisplay(model, input, change)
+      const { bytes, meta } = image!
+      return prepareGlxImage(model, input, { bytes, mimeType: meta.mimeType, width: meta.width!, height: meta.height! }, operationId)
+    })
+    if ('code' in result) throw new Error(result.message)
+    return uiDocumentSnapshot(session.read())
+  }
+  const project = createGlxProjectSession(session, { actor: 'human' })
+  if (input.type === 'office') {
+    const result = await executeGlxOffice(project, input.action, input.input, { expectedRevision: baseRevision, renderOffice, nativeEditor: true })
+    return result.data
+  }
+  if (input.type === 'project') {
+    await applyProjectEditToSession(session, { operationId: randomUUID(), expectedRevision: baseRevision, operations: input.operations },
+      { actor: 'human', expectedRevision: baseRevision })
+  } else {
+    const data = project.snapshot()
+    if (input.type === 'source') {
+      if (typeof data.files[input.path] !== 'string') throw new Error('该原件不能以文本形式修改。')
+      data.files[input.path] = input.source
+    } else {
+      const change = input.change
+      if (change) {
+        if (data.files[change.path] !== change.before) throw new Error('绑定的原件已变化，请重新读取。')
+        data.files[change.path] = change.after
+      }
+      data.bindings = input.bindings
+    }
+    await project.commit(data, baseRevision)
+  }
+  return uiDocumentSnapshot(session.read())
+}

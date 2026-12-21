@@ -121,7 +121,9 @@ it('persists text, vision, generation and edit roles, routes original bytes, and
   ])
   const visionBody = wire[1]!.body
   expect(JSON.stringify(visionBody)).toContain(`data:image/png;base64,${original.toString('base64')}`)
-  expect(JSON.stringify(visionBody)).not.toContain('screenshot.png')
+  expect(JSON.stringify(visionBody)).toContain('screenshot.png')
+  expect(JSON.stringify(visionBody)).toContain('附件名称')
+  expect(JSON.stringify(visionBody)).not.toContain(JSON.stringify(directory).slice(1, -1))
 
   const roles = frozenImageRoles(role => reopened.snapshot(role))
   await roles.beginRun('frozen-run')

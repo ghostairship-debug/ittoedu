@@ -21,7 +21,7 @@ describe('image status settlement from the same job owner', () => {
     const oldStatus = tool('image.status', { job: 'image-one', status: 'running', stopped: false, resources: [] }, 7)
     const applied: ExecutionToolRecord = { ...tool('media.insert', {}, 16), result: { kind: 'document-operation',
       result: { status: 'applied', documentId: 'lesson', operationId: 'insert-image', beforeRevision: 1,
-        revision: 2, persistence: 'recoverable', appliedChanges: { changes: [], affectedTargets: [] } }, affected: [] } }
+        revision: 2, persistence: 'recoverable' }, affected: [] } }
     const record = run(
       tool('image.generate', { job: 'image-one', status: 'preparing', stopped: false, resources: [] }, 4), oldStatus,
       tool('job.wait', { kind: 'image', jobId: 'image-one', status: 'running', terminal: false }, 8),
@@ -47,7 +47,7 @@ describe('image status settlement from the same job owner', () => {
       tool('job.wait', { kind: 'image', jobId: 'image-other', status: 'ready', terminal: true }, 2),
     )
     expect(executionCompletionIssues(record)).toEqual(expect.arrayContaining([
-      expect.objectContaining({ name: 'image.status', job: 'image-one', status: 'pending' }),
+      expect.objectContaining({ name: 'image.generate', callId: 'call-0', receiptCallId: 'call-1', job: 'image-one', status: 'pending' }),
     ]))
     expect(executionExitDecision(record).status).toBe('continue')
     expect(runningExecutionJobs(record)).toEqual([{ kind: 'image', job: 'image-one', callId: 'call-0' }])

@@ -2,7 +2,7 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import {
-  closeSelectionApp, heldRound, launchSelectionApp, markdownSource, openSelectionFile,
+  closeSelectionApp, heldRound, launchSelectionApp, markdownSource, openSelectionCard, openSelectionFile,
   readSelectionDocument, selectionServer, selectVisibleText, setupSelectionUI,
 } from './helpers/g20SelectionHarness'
 
@@ -20,7 +20,7 @@ async function conversationIds(page: Page, workspace: string): Promise<string[]>
 test('M10-T05 deleting a dirty document cancels safely, then stops AI and retains a recoverable untitled draft', async ({}, info) => {
   test.skip(process.platform !== 'win32', 'The desktop recycle bin and native confirmation are Windows acceptance paths.')
   test.setTimeout(180_000)
-  const base = join(root, 'output/g20/m10/delete-active'); mkdirSync(base, { recursive: true })
+  const base = join(process.env.AI_SCRATCH ?? join(root, 'output'), 'g20/m10/delete-active'); mkdirSync(base, { recursive: true })
   const directory = mkdtempSync(join(base, 'run-')), workspace = join(directory, 'workspace')
   mkdirSync(workspace)
   const original = join(workspace, 'selection.md'), untouched = join(workspace, 'other.md')
@@ -37,29 +37,28 @@ test('M10-T05 deleting a dirty document cancels safely, then stops AI and retain
     const document = await openSelectionFile(page, workspace, 'selection.md')
     const region = page.getByRole('region', { name: '教学文档 selection.md', exact: true })
 
-    // The Markdown editor auto-saves after 800 ms. First prove its real UI edit,
-    // then leave a newer canonical human operation unsaved while the AI runs.
-    await region.getByRole('button', { name: '源文', exact: true }).click()
+    // First autosave one edit. Then leave the next human edit unsaved while the AI runs.
+    const autoSave = region.getByRole('switch', { name: '自动保存', exact: true })
+    await autoSave.check()
+    await region.getByRole('button', { name: '源码', exact: true }).click()
     const source = page.getByRole('textbox', { name: '正文源文编辑', exact: true })
-    await source.click(); await source.press('Control+End'); await page.keyboard.type('人工已保存补充。')
+    await source.click(); await source.press('Control+End'); await page.keyboard.insertText('人工已保存补充。')
     const savedSource = `${markdownSource}人工已保存补充。`
     await expect.poll(() => readFileSync(original, 'utf8')).toBe(savedSource)
     const humanDraft = `${savedSource}未保存改动。`
-    await page.evaluate(async ({ id, source }) => {
-      const documents = window.desktopAPI!.documents!, current = await documents.read(id)
-      await documents.dispatch({ documentId: id, epoch: current.epoch, baseRevision: current.revision,
-        actor: 'human', operationId: 'm10-unsaved-human-edit', mutation: { type: 'command', command: { type: 'markdown.replace', source } } })
-    }, { id: document.documentId, source: humanDraft })
-    await expect.poll(async () => (await readSelectionDocument(page, document.documentId)).dirty).toBe(true)
+    await autoSave.uncheck()
+    await source.press('Control+End'); await page.keyboard.insertText('未保存改动。')
+    await expect.poll(() => readSelectionDocument(page, document.documentId)).toMatchObject({ dirty: true, model: { source: humanDraft } })
     await region.getByRole('button', { name: '正文', exact: true }).click()
     await selectVisibleText(page, body(page), '先预测😀')
     const round = server.arm('m10-delete-held', 'markdown-range', '不应落盘的迟到正文')
-    const card = page.getByLabel('当前编辑目标', { exact: true })
-    await card.getByLabel('AI 指令', { exact: true }).fill('只改写选中的正文')
+    const card = await openSelectionCard(page)
+    await card.getByLabel('AI 修改要求', { exact: true }).fill('只改写选中的正文')
     await card.getByRole('button', { name: '发送', exact: true }).click()
     await expect(page.getByRole('dialog', { name: '发送前的服务与范围说明' })).toHaveCount(0)
     await heldRound(round)
-    expect(round.references?.[0].documentId).toBe(document.documentId)
+    expect(round.defaultTarget).toBeTruthy()
+    expect(round.readText).toBe('先预测😀')
     await expect(body(page).locator('[data-edit-preview]')).toContainText('不应落盘的迟到正文')
     const before = await readSelectionDocument(page, document.documentId)
     expect(before).toMatchObject({ dirty: true, binding: { kind: 'file', path: original }, model: { source: humanDraft } })
@@ -104,7 +103,7 @@ test('M10-T05 deleting a dirty document cancels safely, then stops AI and retain
     page = await app.firstWindow()
     page.on('pageerror', error => errors.push(error.message))
     const recovery = page.getByRole('complementary', { name: '未保存文档的恢复稿' })
-    await page.locator('.lesson-workspace-toolbar').getByRole('button', { name: /^恢复稿（\d+）$/ }).click()
+    await page.getByRole('button', { name: /^恢复稿（\d+）$/ }).click()
     await expect(recovery).toContainText('selection.md')
     const recoverable = await page.evaluate(() => window.desktopAPI!.documents!.recoverable())
     expect(recoverable.find(item => item.documentId === document.documentId)).toMatchObject({

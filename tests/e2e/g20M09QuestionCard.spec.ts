@@ -4,19 +4,18 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import { USER_QUESTION_TOOL } from '../../src/shared/workbench/userQuestion'
-import { closeSelectionApp, launchSelectionApp, markdownSource, openSelectionFile, readSelectionDocument, selectVisibleText, selectionFixtures, setupSelectionUI } from './helpers/g20SelectionHarness'
+import { closeSelectionApp, launchSelectionApp, markdownSource, openSelectionCard, openSelectionFile, readSelectionDocument, selectionCardTarget, selectVisibleText, selectionFixtures, setupSelectionUI } from './helpers/g20SelectionHarness'
 
 // M09-T04 (Owner 2026-09-24): in the real window the AI's question pops up as an option card.
-// One click continues the same run; stopping or closing the bound document leaves it unanswered.
+// One click continues the same run. Closing a tab preserves a pending question until the user answers or stops.
 const event = (delta: unknown, finish: string | null = null) => `data: ${JSON.stringify({ id: 'question-fixture', model: 'fixture-selection', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`
-const prefix = '本次固定文档与权限（切换界面不改变它们）：'
 const questions = {
   answer: { question: '乙段改成哪种写法？', options: [{ label: '简洁版' }, { label: '详细版', description: '加一句例子' }] },
   stop: { question: '甲段要不要加提示？', options: [{ label: '加' }, { label: '不加' }] },
   close: { question: '关闭前还要改标题吗？', options: [{ label: '要' }, { label: '不要' }] },
 }
 
-test('M09-T04 option-card question: answer continues the run; stop and document close leave it unanswered', async ({}, info) => {
+test('M09-T04 option-card answer continues the run, tab close preserves the question and stop rejects late answers', async ({}, info) => {
   test.setTimeout(300_000)
   const fixture = selectionFixtures(), filename = join(fixture.workspace, 'selection.md')
   const requests: { messages: { role: string; content: string; tool_call_id?: string }[]; tools: { function: { name: string } }[] }[] = []
@@ -26,10 +25,13 @@ test('M09-T04 option-card question: answer continues the run; stop and document 
     let raw = ''; for await (const chunk of request) raw += chunk.toString()
     const data = JSON.parse(raw); requests.push(data)
     if (!data.tools.some((tool: { function: { name: string } }) => tool.function.name === USER_QUESTION_TOOL)) throw new Error('ask_user was not offered to the built-in model')
-    const frozen = data.messages.find((message: { content?: unknown }) => typeof message.content === 'string' && message.content.startsWith(prefix))
-    const target = frozen ? JSON.parse(frozen.content.slice(prefix.length))[0]?.writable[0]?.target : undefined
-    const call = (id: string, name: string, args: unknown) => response.write(event({ role: 'assistant', tool_calls: [{ index: 0, id, type: 'function',
-      function: { name: modelToolWireName(name), arguments: JSON.stringify(args) } }] }, 'tool_calls'))
+    const target = selectionCardTarget(data.messages)
+    const call = (id: string, name: string, args: unknown) => {
+      const wire = modelToolWireName(name)
+      if (!data.tools.some((tool: { function: { name: string } }) => tool.function.name === wire)) throw new Error('Missing ' + name)
+      response.write(event({ role: 'assistant', tool_calls: [{ index: 0, id, type: 'function',
+        function: { name: wire, arguments: JSON.stringify(args) } }] }, 'tool_calls'))
+    }
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
     const reply = (id: string) => { const message = data.messages.find((item: { tool_call_id?: string }) => item.tool_call_id === id); return message ? JSON.parse(message.content) : undefined }
     switch (requests.length) {
@@ -38,9 +40,11 @@ test('M09-T04 option-card question: answer continues the run; stop and document 
         const answer = reply('ask-answer')
         if (answer?.data?.selected?.[0]?.label !== '详细版') throw new Error(`Unexpected answer ${JSON.stringify(answer)}`)
         if (!target) throw new Error('Missing frozen writable selection')
-        call('edit-answer', 'text.replace', { target, content: '详细版改写' }); break
+        call('edit-answer', 'file.write', { target, mode: 'replace', content: '详细版改写' }); break
       }
-      case 3: response.write(event({ role: 'assistant', content: '已按你的选择改写。' }, 'stop')); break
+      case 3:
+        if (reply('edit-answer')?.result?.status !== 'applied') throw new Error('Selected answer did not commit')
+        response.write(event({ role: 'assistant', content: '已按你的选择改写。' }, 'stop')); break
       case 4: call('ask-stop', USER_QUESTION_TOOL, questions.stop); break
       case 5: call('ask-close', USER_QUESTION_TOOL, questions.close); break
       default: throw new Error('Unexpected model turn after an unanswered question')
@@ -52,12 +56,17 @@ test('M09-T04 option-card question: answer continues the run; stop and document 
   page.on('pageerror', error => pageErrors.push(error.message))
   const evidence: Record<string, unknown> = { caseId: 'M09-T04', layer: 'real Electron window, real ExecutionEngine/Gateway, local SSE model', steps: [] }
   const step = (value: Record<string, unknown>) => (evidence.steps as unknown[]).push(value)
-  const assistant = page.getByRole('region', { name: '创作助手', exact: true })
-  const card = page.getByRole('region', { name: 'AI 的提问', exact: true })
+  const assistant = page.locator('.element-ai-card:visible')
+  const card = assistant.getByRole('region', { name: 'AI 的提问', exact: true })
+  const stop = assistant.getByRole('button', { name: '停止当前', exact: true })
+  const question = assistant.getByRole('article', { name: 'AI 提问', exact: true }).last()
   const ask = async (text: string, instruction: string) => {
     await selectVisibleText(page, page.getByRole('textbox', { name: '正文编辑', exact: true }).filter({ visible: true }), text)
-    const target = page.getByLabel('当前编辑目标', { exact: true })
-    await target.getByLabel('AI 指令', { exact: true }).fill(instruction)
+    const target = await openSelectionCard(page)
+    // The default document permission must still track the selected fragments
+    // so the question, answer and follow-up controls remain visible.
+    await expect(target.getByRole('checkbox', { name: '仅修改此选区' })).not.toBeChecked()
+    await target.getByLabel('AI 修改要求', { exact: true }).fill(instruction)
     await target.getByRole('button', { name: '发送', exact: true }).click()
     await expect(page.getByRole('dialog', { name: '发送前的服务与范围说明' })).toHaveCount(0)
   }
@@ -72,9 +81,9 @@ test('M09-T04 option-card question: answer continues the run; stop and document 
     await expect(card).toContainText(questions.answer.question)
     const options = card.getByRole('group', { name: '可选答案', exact: true }).getByRole('button')
     await expect(options).toHaveText(['简洁版', '详细版加一句例子'])
-    await expect(assistant.getByRole('button', { name: '停止', exact: true })).toBeVisible()
-    await expect(page.getByRole('article', { name: 'AI 提问', exact: true }).last()).toContainText('等待你选择')
-    await expect(page.locator('.execution-timeline__activity')).toContainText('1 个任务等待你的选择')
+    await expect(stop).toBeVisible()
+    await expect(question).toContainText('等待你选择')
+    await expect(assistant.locator('.execution-timeline__activity')).toContainText('1 个任务等待你的选择')
     await settleRequests(1)
     await page.screenshot({ path: join(fixture.directory, 'question-card.png') })
     // A narrow window keeps the card and every option on screen and hit-testable.
@@ -82,8 +91,6 @@ test('M09-T04 option-card question: answer continues the run; stop and document 
       const window = BrowserWindow.getAllWindows()[0]!; window.setMinimumSize(600, 500); window.setContentSize(size.width, size.height) }, { width, height })
     await resize(900, 640)
     await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThanOrEqual(950)
-    const panes = page.getByRole('tablist', { name: '工作台区域', exact: true })
-    if (await panes.isVisible()) await panes.getByRole('tab', { name: 'AI 助手', exact: true }).click()
     await expect(card).toBeVisible()
     const narrow = await card.evaluate(element => {
       const buttons = [...element.querySelectorAll<HTMLButtonElement>('.execution-question__option')]
@@ -105,38 +112,48 @@ test('M09-T04 option-card question: answer continues the run; stop and document 
     await expect(card).toHaveCount(0, { timeout: 30_000 })
     await expect.poll(() => requests.length).toBe(3)
     await expect.poll(async () => (await readSelectionDocument(page, opened.documentId)).model).toMatchObject({ source: markdownSource.replace('保持原样', '详细版改写') })
-    const answered = page.getByRole('article', { name: 'AI 提问', exact: true }).last()
-    await expect(answered).toContainText('已回答')
-    await expect(answered.locator('li[data-chosen="true"]')).toHaveText(/详细版/)
+    await expect(question).toContainText('已回答')
+    await expect(question.locator('li[data-chosen="true"]')).toHaveText(/详细版/)
     await expect(page.getByText('已按你的选择改写。', { exact: true })).toBeVisible()
     step({ phase: 'answered', requests: requests.length, chosen: '详细版', source: (await readSelectionDocument(page, opened.documentId)).model })
 
     // 2. Stop while waiting: the card closes unanswered and nothing more is sent.
+    await assistant.getByRole('button', { name: '关闭 AI 卡', exact: true }).click()
     await ask('再观察', '先问我要不要加提示')
     await expect(card).toContainText(questions.stop.question)
     await settleRequests(4)
-    await assistant.getByRole('button', { name: '停止', exact: true }).click()
+    await stop.click()
     await expect(card).toHaveCount(0, { timeout: 30_000 })
-    await expect(page.getByRole('article', { name: 'AI 提问', exact: true }).last()).toContainText('未回答')
+    await expect(question).toContainText('未回答')
     await settleRequests(4)
     expect((await readSelectionDocument(page, opened.documentId)).model).toMatchObject({ source: markdownSource.replace('保持原样', '详细版改写') })
     step({ phase: 'stopped-while-waiting', requests: requests.length })
 
-    // 3. Close the bound document while waiting: the task stops, and a late answer cannot write.
+    // 3. The same pending question survives a tab close. Stop it explicitly before saving.
+    await assistant.getByRole('button', { name: '关闭 AI 卡', exact: true }).click()
     await ask('再观察', '先问我还要不要改标题')
     await expect(card).toContainText(questions.close.question)
     await settleRequests(5)
-    const key = await page.getByRole('article', { name: 'AI 提问', exact: true }).last().getAttribute('data-execution-item')
+    const key = await question.getAttribute('data-execution-item')
     const runId = key!.slice(0, key!.indexOf(':')), callId = key!.slice(key!.indexOf(':') + 1)
     await app.evaluate(({ dialog }) => {
       dialog.showMessageBox = (async (...args: unknown[]) => {
         const options = args.at(-1) as { title: string }
-        return { response: options.title === '关闭正在修改的文档' ? 0 : options.title === '保存文档更改' ? 0 : 2, checkboxChecked: false }
+        return { response: options.title === '保存文档更改' ? 0 : 1, checkboxChecked: false }
       }) as typeof dialog.showMessageBox
     })
     await page.locator('.workspace-document-tabs').getByRole('button', { name: '关闭 selection.md', exact: true }).click()
     await expect(page.locator('.workspace-document-tabs').getByRole('tab', { name: /^selection\.md/ })).toHaveCount(0, { timeout: 30_000 })
     await expect(card).toHaveCount(0, { timeout: 30_000 })
+    expect(readFileSync(filename, 'utf8')).toBe(markdownSource)
+    const resumed = await openSelectionFile(page, fixture.workspace, 'selection.md')
+    expect(resumed.documentId).toBe(opened.documentId)
+    await expect(card).toContainText(questions.close.question)
+    await expect(question).toHaveAttribute('data-execution-item', key!)
+    await stop.click()
+    await expect(question).toContainText('未回答')
+    await page.locator('.workspace-document-tabs').getByRole('button', { name: '关闭 selection.md', exact: true }).click()
+    await expect(page.locator('.workspace-document-tabs').getByRole('tab', { name: /^selection\.md/ })).toHaveCount(0)
     const late = await page.evaluate(async input => window.desktopAPI.execution!.answer!({ runId: input.runId, callId: input.callId, answer: { choices: [0] } })
       .then(() => 'accepted', (error: Error) => error.message), { runId, callId })
     expect(late).toContain('任务已停止或已结束，这个问题不能再回答。')
@@ -149,6 +166,9 @@ test('M09-T04 option-card question: answer continues the run; stop and document 
     evidence.requests = requests.length
   } catch (error) {
     evidence.failure = error instanceof Error ? error.message : String(error)
+    evidence.cards = await page.locator('.element-text-card').evaluateAll(cards => cards.map(card => ({
+      visible: !!card.getClientRects().length, text: card.textContent,
+    }))).catch(() => undefined)
     await page.screenshot({ path: join(fixture.directory, 'failure.png') }).catch(() => undefined)
     throw error
   } finally {

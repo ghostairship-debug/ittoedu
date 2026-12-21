@@ -15,7 +15,8 @@ export async function exportHtmlDocument(window: BrowserWindow, documents: Docum
   let captured = await capture(), bytes: Uint8Array
   let build: Awaited<ReturnType<typeof captureViteExport>>
   const warnings: string[] = []
-  try { bytes = await preparePortableHtml(captured, documents.compilation, warnings) }
+  const options = { readerProfile: input.readerProfile, signal: control?.signal }
+  try { bytes = await preparePortableHtml(captured, warnings, options) }
   catch (error) {
     if (!(error instanceof UserFacingError)) throw error
     build = await captureViteExport(window, documents, input, captured.sourcePath, capture, control)
@@ -23,7 +24,7 @@ export async function exportHtmlDocument(window: BrowserWindow, documents: Docum
     if (build === null || control?.signal.aborted) return null
     captured = build.captured
     warnings.length = 0
-    bytes = await preparePortableHtml(captured, documents.compilation, warnings)
+    bytes = await preparePortableHtml(captured, warnings, options)
   }
   if (control?.signal.aborted) return null
   const { filename, sourcePath, closure } = captured

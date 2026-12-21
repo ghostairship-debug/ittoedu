@@ -1,11 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest'
 import { boundedModelValue, modelJsonBytes, modelJsonFits, modelTextEnd } from '../../src/core/tools/modelDeliveryBudget'
-import { componentProjectFiles, copyComponentProjectFile } from '../../src/core/projectFiles/componentPlatform/projection'
-import { ComponentProjectFileCoordinator, type ComponentProjectSnapshot, type ComponentProjectFileBatchItem } from '../../src/core/projectFiles/componentPlatform/coordinator'
-import type { ContentApplyResult } from '../../src/core/contentApply/planning/types'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { appendRootContainers, testContainerInstance } from '../helpers/glxWorkFixture'
+import { executeGlxSourceTool } from '../../src/main/workbench/glx/GlxSourceTools'
+import { glxProjectGateway } from '../helpers/glxProjectGateway'
 
 describe('bounded tool delivery prepares only what can be delivered', () => {
   it('matches JSON UTF-8 byte boundaries including escaping, lone surrogates and toJSON', () => {
@@ -44,63 +41,48 @@ describe('bounded tool delivery prepares only what can be delivered', () => {
   })
 })
 
-it('discovers a small project path without serializing unrelated data, and materializes one captured value once', () => {
-  const project = createBlankCourseProjectV10('Lazy project files')
-  project.definitions.source = { id: 'source', title: 'Source', role: 'content', implementation: {
-    kind: 'source', language: 'javascript', source: 'export default { mount() {} }' } }
-  let reads = 0
-  const data = { get title() { reads++; return '原对象内容' } }
-  project.instances.local = { id: 'local', definitionId: 'source', data }
-  testContainerInstance(project, 0).childIds.push('local')
-  const files = componentProjectFiles(project, { assets: {}, components: {} }, 'theme.css')
-  expect(reads).toBe(0)
-  expect(files.find(file => file.path === 'theme.css')?.content).toBe('')
-  expect(reads).toBe(0)
-  const file = files.find(file => file.target?.kind === 'instance' && file.target.instanceId === 'local' && file.path.endsWith('.data.json'))!
-  const alias = copyComponentProjectFile(file, { path: 'original-observed-name.data.json' })
-  expect(JSON.parse(alias.content!)).toEqual({ title: '原对象内容' })
-  expect(file.content).toBe(alias.content)
-  expect(reads).toBe(1)
+const source = 'project'
+const path = '本页/示例.html', other = '它页/大文件.js'
+const original = '<main>第一处，第二处</main>'
+
+it('reads the requested source once without accessing unrelated files in the same capture', async () => {
+  const h = await glxProjectGateway({ [path]: original, [other]: '独立源码' })
+  const capture = h.snapshot(), read = vi.fn(() => original)
+  const unrelated = vi.fn(() => { throw Error('不应加载另页源码') })
+  Object.defineProperty(capture.files, path, { enumerable: true, get: read })
+  Object.defineProperty(capture.files, other, { enumerable: true, get: unrelated })
+  const session = { ...h.session, snapshot: vi.fn(() => capture) }
+  const result = await executeGlxSourceTool(session, { name: 'file.read', input: { source, path } })
+  expect(result).toMatchObject({ kind: 'read', data: { content: original, path } })
+  expect(session.snapshot).toHaveBeenCalledOnce()
+  expect(read).toHaveBeenCalledOnce()
+  expect(unrelated).not.toHaveBeenCalled()
 })
 
-it('prepares a file batch from one document capture and reads committed facts once', async () => {
-  const project = createBlankCourseProjectV10('File batch')
-  project.definitions.source = { id: 'source', title: 'Source', role: 'content', implementation: {
-    kind: 'source', language: 'javascript', source: 'export default { mount() {} }' } }
-  project.instances.one = { id: 'one', definitionId: 'source', data: { title: 'one' } }
-  project.instances.two = { id: 'two', definitionId: 'source', data: { title: 'two' } }
-  testContainerInstance(project, 0).childIds = ['one', 'two']
-  const snapshot = { documentId: 'project', epoch: 'epoch', revision: 0,
-    binding: { kind: 'untitled', suggestedName: 'batch.glx' }, model: { kind: 'course-v10', project, resources: { assets: {}, components: {} } },
-    dirty: true, saving: false, recoverable: true, recovered: false, undoDepth: 0, redoDepth: 0 } as ComponentProjectSnapshot
-  const document = vi.fn(async () => snapshot)
-  const applyBatch = vi.fn(async (_run: string, _operation: string, _digest: string, operations: ComponentProjectFileBatchItem[]): Promise<ContentApplyResult[]> => operations.map(item => ({
-    commit: 'unchanged', usability: 'usable', delivery: 'not_requested', diagnostics: [], insertedIds: [], input: item.request,
-  })))
-  const coordinator = new ComponentProjectFileCoordinator({ document, applyBatch,
-    async source() { throw new Error('Only literal JSON') }, async apply() { throw new Error('A batch must use applyBatch') } })
-  const files = componentProjectFiles(project, snapshot.model.resources)
-  const paths = ['one', 'two'].map(id => files.find(file => file.target?.kind === 'instance' && file.target.instanceId === id && file.path.endsWith('.data.json'))!.path)
-  const result = await coordinator.execute('run', 'batch', 'batch', 'project.apply', { operations: paths.map((path, index) => ({ path, content: JSON.stringify({ title: `updated-${index}` }) })) })
-  expect(result).toMatchObject({ kind: 'read', data: { commit: 'unchanged' } })
-  expect(applyBatch).toHaveBeenCalledOnce()
-  expect(document).toHaveBeenCalledTimes(2)
+it('uses one source capture and one session commit across all edits and returns the committed version', async () => {
+  const h = await glxProjectGateway({ [path]: original, [other]: '保留' })
+  const session = { ...h.session, snapshot: vi.fn(h.session.snapshot), commit: vi.fn(h.session.commit) }
+  const input = { source, path, edits: [{ oldText: '第一处', newText: '一' }, { oldText: '第二处', newText: '二' }] }
+  const result = await executeGlxSourceTool(session, { name: 'file.patch', input })
+  expect(session.snapshot).toHaveBeenCalledOnce()
+  expect(session.commit).toHaveBeenCalledOnce()
+  expect(h.owner.read()).toMatchObject({ revision: 1, undoDepth: 1 })
+  const current = await h.readSource(path)
+  expect(current.content).toBe('<main>一，二</main>')
+  expect(result).toMatchObject({ kind: 'read', data: { path, beforeRevision: 0, revision: 1, version: current.version, status: 'applied' } })
+  expect(h.snapshot().files[other]).toBe('保留')
+  expect((await h.history('undo')).files[path]).toBe(original)
 })
 
-it('keeps graph and complete directory requests distinct on the same capture in either order', () => {
-  const project = createBlankCourseProjectV10('Scoped directory')
-  appendRootContainers(project, { id: 'spatial', title: 'Spatial', kind: 'spatial', childIds: [],
-    spatial: { home: { x: 0, y: 0, zoom: 1 }, frames: [], paths: [{ id: 'route', title: 'Route', frameIds: [], instanceIds: [] }] } })
-  for (const graphFirst of [true, false]) {
-    const snapshot = { documentId: 'scoped', epoch: 'epoch', revision: 0,
-      model: { kind: 'course-v10', project, resources: { assets: {}, components: {} } } } as ComponentProjectSnapshot
-    const coordinator = new ComponentProjectFileCoordinator({ async document() { return snapshot },
-      async source() { throw new Error('Only directories') }, async apply() { throw new Error('Only directories') } })
-    const graph = () => coordinator.listScope('run', snapshot, { kind: 'graph', surfaceId: 'spatial', graph: 'path', graphId: 'route' })
-    const complete = () => coordinator.listScope('run', snapshot, { kind: 'document' })
-    const first = graphFirst ? graph() : complete(), second = graphFirst ? complete() : graph()
-    const graphFiles = graphFirst ? first.files : second.files, allFiles = graphFirst ? second.files : first.files
-    expect(allFiles.some(file => file.type === 'page')).toBe(true)
-    expect(graphFiles.some(file => file.type === 'page')).toBe(false)
+it.each([true, false])('keeps scoped and complete directory requests independent on a shared snapshot, scoped first=%s', async scopedFirst => {
+  const h = await glxProjectGateway({ [path]: original, [other]: '独立源码' })
+  const capture = h.snapshot(), session = { ...h.session, snapshot: () => capture }
+  for (const scoped of [scopedFirst, !scopedFirst]) {
+    const result = await executeGlxSourceTool(session, { name: 'file.list', input: { source, ...(scoped && { path: '本页' }) } })
+    if (result.kind !== 'read') throw Error(JSON.stringify(result))
+    const listed = result.data as { files: { path: string }[]; total: number }
+    const expected = scoped ? [path] : Object.keys(capture.files).sort()
+    expect(listed.total).toBe(expected.length)
+    expect(listed.files.map(entry => entry.path)).toEqual(expected)
   }
 })

@@ -1,11 +1,10 @@
 import path from 'node:path'
-import { componentProjectFiles } from '../../../core/projectFiles/componentPlatform'
-import { webAuthorChanges } from '../../../core/course/webAuthorContent'
-import { prepareComponentProjectFileSource, type ComponentProjectFile } from '../../../core/projectFiles/componentPlatform/projection'
 import { isSourceDocumentModel, type DocumentSnapshot } from '../../../shared/workbench/document'
 import type { PreparedTaskSource } from '../../../shared/workbench/toolPorts'
 import type { ComputeJobInput } from '../../../shared/workbench/compute'
 import { sourceResourceFiles } from '../documentSourceResources'
+import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
+import { serializeProjectDocuments } from '../../../core/v2/guolingProject'
 import { MODEL_DELIVERY_BYTES, modelJsonBytes } from '../../../core/tools/modelDeliveryBudget'
 import { coursewarePlanningStage, type TaskCapabilitySelection } from '../../../shared/workbench/taskCapabilities'
 
@@ -60,30 +59,6 @@ const resourceView = (source: string, name: string, version: string, bytes: Uint
   catch { return undefined }
 }
 
-/** Logical aggregate addresses can also name directories in the same projection.
- * Resolve that distinction once for this capture; source references keep their
- * original project addresses and concrete content/dependency paths stay intact. */
-function materializedProjectPaths(files: readonly ComponentProjectFile[]): Map<ComponentProjectFile, string> {
-  const key = (name: string) => process.platform === 'win32' ? name.toLowerCase() : name
-  const directories = new Set<string>()
-  for (const file of files) {
-    const parts = file.path.split('/')
-    for (let length = 1; length < parts.length; length++) directories.add(key(parts.slice(0, length).join('/')))
-  }
-  const occupied = new Set([...files.map(file => key(file.path)), ...directories])
-  return new Map(files.map(file => {
-    let name = file.path
-    if (file.kind === 'framework' && !file.binding && directories.has(key(name))) {
-      for (let index = 1; ; index++) {
-        const candidate = `${name}/index${index === 1 ? '' : `-${index}`}.json`
-        if (occupied.has(key(candidate))) continue
-        occupied.add(key(candidate)); name = candidate; break
-      }
-    }
-    return [file, name] as const
-  }))
-}
-
 /** Full source capture and model representation share one existing source owner. */
 export async function freezeTaskInputs(sources: readonly string[], ports: TaskInputFreezePorts,
   options: TaskInputFreezeOptions = {}): Promise<readonly PreparedTaskSource[]> {
@@ -130,7 +105,18 @@ export async function freezeTaskInputs(sources: readonly string[], ports: TaskIn
     }
     const current = options.sourceVersion === 'disk' ? undefined : await ports.opened(filename)
     active()
-    if (current && isSourceDocumentModel(current.model)) {
+    if (current?.model.resources.glx) {
+      const project = modelToProjectData(current.model)
+      const version = `document:${current.documentId}:${current.epoch}:${current.revision}`
+      for (const [name, value] of Object.entries({ ...project.files, ...serializeProjectDocuments(project) })) {
+        active()
+        const reference = `${source}#project:${name}`, text = typeof value === 'string'
+        inputs.push({ source: reference, name: `${path.basename(filename)}.current/${name}`,
+          mimeType: text ? 'text/plain' : 'application/octet-stream', version,
+          bytes: text ? encoder.encode(value) : new Uint8Array(value),
+          ...(options.modelRepresentation !== false && text ? { modelRepresentation: modelView(reference, version, value) } : {}) })
+      }
+    } else if (current && isSourceDocumentModel(current.model)) {
       const version = `document:${current.documentId}:${current.epoch}:${current.revision}`
       const resources = sourceResourceFiles(current.model.resources)
       const prefix = resources.size ? `${path.basename(filename)}.current/` : ''
@@ -140,30 +126,6 @@ export async function freezeTaskInputs(sources: readonly string[], ports: TaskIn
         const reference = `${source}#resource:${name}`, modelRepresentation = options.modelRepresentation === false ? undefined : resourceView(reference, name, version, bytes)
         inputs.push({ source: reference, name: prefix + name, mimeType: modelRepresentation ? 'text/plain' : 'application/octet-stream',
           bytes: new Uint8Array(bytes), version, ...(modelRepresentation ? { modelRepresentation } : {}) })
-      }
-    } else if (current?.model.kind === 'course-v10') {
-      const version = `document:${current.documentId}:${current.epoch}:${current.revision}`
-      // This is the same formal file projection consumed by project.read/apply,
-      // including current Source dependencies and resource bytes, never the saved GLX.
-      const files = componentProjectFiles(current.model.project, current.model.resources)
-      const materializedPaths = materializedProjectPaths(files)
-      for (const file of files) {
-        active()
-        // Directory captures intentionally leave builtin author sources lazy.
-        // A complete task copy must prepare those same sources before reading
-        // their bytes, even when no earlier project.read has warmed the loader.
-        await prepareComponentProjectFileSource(file)
-        active()
-        const bytes = file.bytes ?? (file.content === undefined ? undefined : encoder.encode(file.content))
-        if (!bytes) continue
-        const reference = `${source}#project:${file.path}`
-        const changes = options.modelRepresentation !== false && file.binding?.kind === 'instance-authoring'
-          ? webAuthorChanges(current.model.project.instances[file.binding.instanceId]!) : undefined
-        inputs.push({ source: reference, name: `${path.basename(filename)}.current/${materializedPaths.get(file)!}`, mimeType: file.mimeType ?? 'text/plain',
-          bytes: new Uint8Array(bytes), version,
-          ...(changes ? { modelRepresentation: { mimeType: 'application/json', text: JSON.stringify({ currentEdits: changes,
-            note: '对应位置原文匹配时以 current 为准，unverified 尚未定位。' }), read: { source: reference, version } } }
-            : options.modelRepresentation !== false && file.content !== undefined ? { modelRepresentation: modelView(reference, version, file.content) } : {}) })
       }
     } else {
       const file = await ports.disk(source)

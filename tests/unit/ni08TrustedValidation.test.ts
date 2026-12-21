@@ -28,13 +28,15 @@ describe('NI08 trusted obligations and execution evidence', () => {
 
   it('expands IPC, GJS and generated-resource consumers without relying on related import discovery', () => {
     expect(selectValidation(['src/main/ipc.ts']).tests).toContain('tests/unit/g20M16ClipboardIpc.test.ts')
-    expect(selectValidation(['src/renderer/composition/owner.ts']).tests).toContain('tests/unit/htmlGrapesProjection.test.ts')
+    expect(selectValidation(['src/renderer/glx/GlxWorkspace.tsx']).tests).toContain('tests/unit/htmlGrapesProjection.test.ts')
     expect(selectValidation(['src/renderer/documentFiles/html/HtmlStructureEditor.tsx']).tests).toContain('tests/unit/htmlGrapesProjection.test.ts')
-    expect(selectValidation(['src/shared/contracts/component-platform.ts']).tests).toEqual(expect.arrayContaining([
-      'tests/unit/htmlGrapesProjection.test.ts', 'tests/integration/h1CanonicalContentApply.test.ts',
+    expect(selectValidation(['src/shared/workbench/glxDesktop.ts']).tests).toEqual(expect.arrayContaining([
+      'tests/unit/htmlGrapesProjection.test.ts', 'tests/integration/stage1/1jGlxTransactions.test.ts',
       'tests/integration/g20ComputeJobRecovery.test.ts',
     ]))
-    expect(selectValidation(['scripts/generate-component-builtin-sources.ts']).tests).toContain('tests/unit/componentSourceQ0.test.tsx')
+    expect(selectValidation(['scripts/prepare-source-launch.mjs']).tests).toContain('tests/unit/windowsSourceLaunchContract.test.ts')
+    expect(selectValidation(['docs/creative-production/works/blue-descent/media/movie.mp4']).tests).toContain('tests/unit/glxReleaseFixture.test.ts')
+    expect(selectValidation(['scripts/verify-release.ts']).tests).toContain('tests/unit/releaseArtifactBoundary.test.ts')
     expect(selectValidation(['src/main/workbench/execution/executionOutcome.ts']).tests).toContain('tests/integration/g20ComputeJobRecovery.test.ts')
   })
 
@@ -77,18 +79,18 @@ describe('NI08 trusted obligations and execution evidence', () => {
     }
   })
 
-  it('binds an uncommitted source, selected test and generated player output to the combination identity', () => {
+  it('binds an uncommitted source, selected test and GLX release input to the combination identity', () => {
     const root = mkdtempSync(join(tmpdir(), 'ni08-identity-'))
     temporary.push(root)
-    for (const path of ['src', 'tests/unit', 'dist-player']) mkdirSync(join(root, path), { recursive: true })
+    for (const path of ['src', 'tests/unit', 'docs/creative-production/works/blue-descent/src']) mkdirSync(join(root, path), { recursive: true })
     writeFileSync(join(root, 'src/owner.ts'), 'export const owner = 1')
-    writeFileSync(join(root, 'dist-player/player.iife.js'), 'player-v1')
+    writeFileSync(join(root, 'docs/creative-production/works/blue-descent/src/deck.mjs'), 'deck-v1')
     writeFileSync(join(root, fixedBehaviorTests[0]), 'protected assertions')
     const first = candidateManifest(root, plan)
     writeFileSync(join(root, 'src/owner.ts'), 'export const owner = 2')
     const second = candidateManifest(root, plan)
     expect(second.digest).not.toBe(first.digest)
-    writeFileSync(join(root, 'dist-player/player.iife.js'), 'player-v2')
+    writeFileSync(join(root, 'docs/creative-production/works/blue-descent/src/deck.mjs'), 'deck-v2')
     expect(candidateManifest(root, plan).digest).not.toBe(second.digest)
     expect(first.entries.find(entry => entry.path === fixedBehaviorTests[1])?.digest).toBe('missing')
   })
@@ -147,7 +149,7 @@ describe('NI08 incremental discovery and evidence reuse', () => {
 
   it('unions real Vitest related consumers outside the directory maps with the fixed obligations', async () => {
     const f = fixture()
-    const sources = ['src/main/workbench/jobs/HostJobService.ts', 'src/main/workbench/htmlPreview/htmlSourceEdits.ts', 'src/components/table/data.ts']
+    const sources = ['src/main/workbench/jobs/HostJobService.ts', 'src/main/workbench/htmlPreview/htmlSourceEdits.ts', 'src/core/v2/guolingLinkage.ts']
     for (const [index, source] of sources.entries()) {
       mkdirSync(join(f.candidate, source, '..'), { recursive: true })
       mkdirSync(join(f.candidate, 'tests/unit'), { recursive: true })
@@ -164,12 +166,12 @@ describe('NI08 incremental discovery and evidence reuse', () => {
 
   it('diffs the verified snapshot and reuses only suites whose local source, fixture and config boundaries are unchanged', () => {
     const f = fixture(), baseline = join(f.root, 'baseline')
-    const source = 'src/local.ts', other = 'src/unrelated.ts', test = 'tests/unit/courseProjectArchive.test.ts', fixturePath = 'tests/fixtures/course-project-v9/slide-native.json'
+    const source = 'src/local.ts', other = 'src/unrelated.ts', test = 'tests/unit/glxReleaseFixture.test.ts', fixturePath = 'docs/creative-production/works/blue-descent/media/media-sources.json'
     for (const directory of [baseline, f.candidate]) {
-      for (const path of ['src', 'tests/unit', 'tests/fixtures/course-project-v9']) mkdirSync(join(directory, path), { recursive: true })
+      for (const path of ['src', 'tests/unit', 'docs/creative-production/works/blue-descent/media']) mkdirSync(join(directory, path), { recursive: true })
       writeFileSync(join(directory, source), 'previously verified source')
       writeFileSync(join(directory, other), 'previously verified unrelated source')
-      writeFileSync(join(directory, test), `const fixtureDir = '../fixtures/course-project-v9'; const mode = process.env.NI08_REUSE_FIXTURE_MODE`)
+      writeFileSync(join(directory, test), `const fixtureDir = '../../docs/creative-production/works/blue-descent/media'; const mode = process.env.NI08_REUSE_FIXTURE_MODE`)
       writeFileSync(join(directory, fixturePath), '{"value":1}')
     }
     expect(changesFromBaseline(baseline, f.candidate)).toEqual([])
@@ -202,14 +204,14 @@ describe('NI08 incremental discovery and evidence reuse', () => {
 
   it('binds known joined archive fixture inputs, declines unknown FS reuse and rejects a candidate baseline alias', () => {
     const f = fixture()
-    const test = 'tests/unit/courseProjectArchive.test.ts', unknown = 'tests/integration/componentCatalogV8Matrix.test.ts'
-    const fixturePath = 'tests/fixtures/course-project-v9/slide-native.json', catalog = 'src/builtInComponentCatalog.ts'
-    for (const path of ['tests/unit', 'tests/integration', 'tests/fixtures/course-project-v9', 'src', 'resources/built-in-components'])
+    const test = 'tests/unit/glxReleaseFixture.test.ts', unknown = 'tests/integration/unknownMediaSource.test.ts'
+    const fixturePath = 'docs/creative-production/works/blue-descent/media/media-sources.json', catalog = 'src/mediaLibrary.ts'
+    for (const path of ['tests/unit', 'tests/integration', 'docs/creative-production/works/blue-descent/media', 'src', 'resources/media'])
       mkdirSync(join(f.candidate, path), { recursive: true })
-    writeFileSync(join(f.candidate, test), `import {readFileSync} from 'node:fs'; const fixtureDir = '../fixtures/course-project-v9'; readFileSync(fixtureDir + '/slide-native.json')`)
+    writeFileSync(join(f.candidate, test), `import {readFileSync} from 'node:fs'; const fixtureDir = '../../docs/creative-production/works/blue-descent/media'; readFileSync(fixtureDir + '/media-sources.json')`)
     writeFileSync(join(f.candidate, fixturePath), '{"native":"valid"}')
     writeFileSync(join(f.candidate, unknown), 'catalog test')
-    writeFileSync(join(f.candidate, catalog), `export const directory = 'resources/built-in-components'`)
+    writeFileSync(join(f.candidate, catalog), `export const directory = 'resources/media'`)
     const dependencies = { [test]: [test], [unknown]: [unknown, catalog] }
     const before = suiteEvidence(f.candidate, dependencies)
     expect(before[test]!.entries.some(entry => entry.path === fixturePath)).toBe(true)
@@ -226,13 +228,13 @@ describe('NI08 incremental discovery and evidence reuse', () => {
   })
 
   it('bounds related candidates to approved/direct consumers and retains unverified opt-in/counterexample obligations', () => {
-    const changed = ['src/components/table/data.ts']
+    const changed = ['src/core/v2/guolingLinkage.ts']
     const direct = 'tests/unit/directData.test.ts', transitive = 'tests/unit/sharedCompositionOnly.test.ts'
     const real = 'tests/integration/g20R3LiveNativeJourney.test.ts'
     const scope = requiredConsumerScope(changed, [direct, transitive, real], {
       [direct]: changed, [transitive]: ['src/shared/composition/bootstrap.ts'], [real]: ['src/main/workbench/jobs/HostJobService.ts'],
     })
-    expect(scope.plan.tests).toEqual(expect.arrayContaining([...fixedBehaviorTests, 'tests/unit/tableRichEditing.test.tsx', direct]))
+    expect(scope.plan.tests).toEqual(expect.arrayContaining([...fixedBehaviorTests, 'tests/integration/stage1/1cProjectEditAndLinkage.test.ts', direct]))
     expect(scope.plan.tests).not.toContain(transitive)
     expect(scope.plan.tests).not.toContain(real)
     expect(scope.notSelected.find(item => item.test === real)?.reason).toContain('real-model')

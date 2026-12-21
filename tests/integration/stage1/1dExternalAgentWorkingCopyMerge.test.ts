@@ -82,6 +82,29 @@ describe('外接 Agent 持有一个不可变基稿和独立标准文件目录', 
     } finally { await copy.release() }
   })
 
+  it('三方比较之后排队的人改先提交时，保留外接提议，不自动重试写入', async () => {
+    const session = draft()
+    let writes = 0
+    const copy = await GlxWorkingCopyBridge.materialize({
+      get revision() { return session.revision },
+      snapshot: () => session.snapshot(),
+      commit() {
+        writes++
+        const next = session.snapshot()
+        next.files['app.js'] = 'run(900)'
+        session.commit(next, session.revision)
+        throw Object.assign(new Error('文档已改变'), { code: 'stale-revision' })
+      },
+    })
+    try {
+      await writeFile(join(copy.root, 'app.js'), 'run(77)')
+      expect(await copy.merge()).toMatchObject({
+        status: 'conflict', conflicts: [{ path: 'app.js', base: 'run(42)', human: 'run(900)', external: 'run(77)' }],
+      })
+      expect(writes).toBe(1)
+    } finally { await copy.release() }
+  })
+
   it.each([
     ['<p>abcd</p>', '<p>xbcd</p>', '<p>abcy</p>'],
     ['<p id="a">原文</p><p id="b">原文</p>', '<p id="a" class="hot">人稿</p><p id="b">原文</p>',

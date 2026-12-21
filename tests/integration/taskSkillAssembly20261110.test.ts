@@ -5,8 +5,8 @@ import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
-import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { NativeTaskRunner } from '../../src/main/workbench/delegation/NativeTaskRunner'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
@@ -19,7 +19,7 @@ import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 import type { ModelChatMessage, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { ExecutionStart } from '../../src/shared/workbench/execution'
 import type { SkillReadResult, SkillServicePort } from '../../src/shared/workbench/toolPorts'
-import { setRootContainers } from '../helpers/glxWorkFixture'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); vi.restoreAllMocks() })
@@ -39,10 +39,12 @@ async function fixture(options: { holdParent?: boolean; skills?: SkillServicePor
   const host = new DocumentHostService(path.join(directory, 'documents'))
   const skills = typeof options.skills === 'function' ? await options.skills(directory) : options.skills ?? new BundledSkillService(bundledSkills)
   host.tools.configureHostServices({ skills })
-  const project = createBlankCourseProjectV10('Explicit task methods')
-  setRootContainers(project, ['page-a', 'page-b'].map(id => ({ id, kind: 'slide' as const, title: id,
-    designSize: { width: 1280, height: 720 }, childIds: [] })))
-  const session = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'methods.glx')
+  const pages = ['page-a', 'page-b'].map(id => ({ id, title: id, width: 1280, height: 720, path: id + '.html' }))
+  const session = await host.createGlx(createGlxModel({ title: 'Explicit task methods', entry: pages[0].path, files: {
+    ...Object.fromEntries(pages.map(page => [page.path, Buffer.from(`<p>${page.title}</p>`)])),
+    '.guoling/deck.json': Buffer.from(JSON.stringify({ pages, toc: [{ pageIds: pages.map(page => page.id) }] })),
+  } }))
+  cleanups.push(() => closeTestDocuments(host))
   let release!: () => void, entered!: () => void
   const gate = new Promise<void>(resolve => { release = resolve }), sending = new Promise<void>(resolve => { entered = resolve })
   const requests: ModelRequest[] = []
@@ -76,11 +78,8 @@ it('assembles the explicitly selected root and exact provenance into each real N
   const runner = new NativeTaskRunner({ engine: () => h.engine })
   const rootText = bundledSkills.files['skills/orchestrate-courseware/SKILL.md']
   const expectedVersion = `sha256:${createHash('sha256').update('skills/orchestrate-courseware/SKILL.md').update(rootText).digest('hex')}`
-  for (const surfaceId of ['page-a', 'page-b']) {
-    const snapshot = await h.host.internalAPI.read(h.session.documentId)
-    if (snapshot.model.kind !== 'course-v10') throw new Error('Missing course')
-    const page = componentProjectFiles(snapshot.model.project, snapshot.model.resources).find(file => file.kind === 'structure'
-      && file.target?.kind === 'container' && file.target.container.kind === 'surface' && file.target.container.surfaceId === surfaceId)!.path
+  const snapshot = await h.host.internalAPI.read(h.session.documentId)
+  for (const { id: surfaceId, path: page } of modelToProjectData(snapshot.model).deck.pages) {
     expect(await h.host.tools.executeOrdinary(parent.runId, `read-${surfaceId}`, {
       name: 'file.read', input: { source: 'project', path: page },
     })).toMatchObject({ kind: 'read' })
@@ -116,11 +115,11 @@ it('keeps general tasks without explicit Skills and frozen checkers free of prod
   expect(skillMessages(h.requests[0]!.messages)).toEqual([])
   expect(JSON.stringify(h.requests[0]!.tools)).not.toContain('orchestrate-courseware')
   const snapshot = await h.host.internalAPI.read(h.session.documentId)
-  if (snapshot.model.kind !== 'course-v10') throw new Error('Missing frozen course')
+  if (snapshot.model.kind !== 'text' || !snapshot.model.resources.glx) throw new Error('Missing frozen GLX project')
   const checker = await h.engine.start(h.input('checker', { permission: 'read-only', capabilityProfile: 'general',
     skills: ['orchestrate-courseware'] }), undefined, undefined, {
     delegatedBy: { runId: parent.runId, jobId: 'frozen-checker' }, frozenReview: { candidateId: 'candidate-original',
-      sourceJob: 'delegate-original', scopes: [{ path: 'pages/page-a.json', version: 'scope-original', locationId: 'page-a',
+      sourceJob: 'delegate-original', scopes: [{ path: 'page-a.html', version: 'scope-original', locationId: 'page-a',
         snapshot: { ...snapshot, model: snapshot.model } }] } })
   await h.engine.wait(checker.runId)
   expect(skillMessages(h.requests[1]!.messages)).toEqual([])

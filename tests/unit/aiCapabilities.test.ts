@@ -9,11 +9,10 @@ import { z } from 'zod'
 import { AI_CAPABILITY_INDEX_RECOMMENDED_BYTES, checkAiCapabilityArtifacts, generateAiCapabilityArtifacts, indexSizeWarning, writeAiCapabilityArtifacts } from '../../scripts/generate-ai-capabilities'
 import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
 import { describeExtensionTools } from '../../src/core/tools/ToolCatalog'
-import { createCourseFromHtmlInputSchema, createCourseFromHtmlTool } from '../../src/core/tools/HtmlImportTools'
+import { loadToolsDefinition } from '../../src/core/tools/ToolRegistration'
 import { workflowTool } from '../../src/core/tools/WorkflowTools'
-import { courseProjectV10Schema } from '../../src/shared/contracts/component-platform/schema'
-import { publishedCourseV3Schema } from '../../src/shared/contracts/component-platform/published'
-import { builtinComponentSourceKeys } from '../../src/core/components/source/builtinSources'
+import { projectDocumentSchemas } from '../../src/core/v2/guolingProject'
+import { projectEditJSONSchema } from '../../src/core/v2/projectEdit'
 import { queryCourseAgentCapabilities, type CourseAgentCapabilityData } from '../../src/shared/courseAgentCapabilities'
 import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkillService'
 import { ScopedSkillService } from '../../src/main/workbench/skills/ScopedSkillService'
@@ -22,47 +21,44 @@ import { executeSkillList, executeSkillRead } from '../../src/core/tools/SkillTo
 const directories: string[] = []
 afterEach(async () => { await Promise.all(directories.splice(0).map(directory => fs.rm(directory, { recursive: true, force: true }))) })
 async function directory() {
-  const value = await fs.mkdtemp(path.join(tmpdir(), 'guoling-capabilities-v11-')); directories.push(value); return value
+  const value = await fs.mkdtemp(path.join(tmpdir(), 'guoling-capabilities-glx-')); directories.push(value); return value
 }
 const nativeRead = (source: string) => source.split(/\r?\n/).map(line => line.length > 2000 ? `${line.slice(0, 2000)}... (line truncated to 2000 chars)` : line).join('\n')
 
-it('publishes the public core and independent extensions with the original schemas and V11/V4/API5 contracts', async () => {
+it('publishes all 12 ordinary tools, active extensions and the four GLX documents with their actual schemas', async () => {
   const generated = await generateAiCapabilityArtifacts()
   const read = (location: string): unknown => JSON.parse(nativeRead(generated.files.get(location)!))
-  const core = ordinaryTools.filter(tool => tool.name !== 'ask_user')
   const tools = [
-    ...core,
+    ...ordinaryTools,
     ...describeExtensionTools().map(({ name, description, schema }) => ({ name, description, inputSchema: schema })),
-    { ...createCourseFromHtmlTool, inputSchema: z.toJSONSchema(createCourseFromHtmlInputSchema) },
-    workflowTool,
+    loadToolsDefinition, workflowTool,
   ]
   const discovery = read('discovery.json') as { tools: { id: string; catalog: string; path: string }[]; protocols: { id: string }[] }
   const ids = (catalog: string) => discovery.tools.filter(entry => entry.catalog === catalog).map(entry => entry.id).sort()
-  expect(ids('core')).toEqual(core.map(tool => tool.name).sort())
+  expect(ids('core')).toHaveLength(12)
+  expect(ids('core')).toEqual(ordinaryTools.map(tool => tool.name).sort())
   expect(ids('service')).toEqual(['delegate.acp', 'delegate.agent', 'delegate.readonly', 'delegate.start', 'image.edit',
-    'image.fetch', 'image.generate', 'image.preview', 'image.search', 'mcp.invoke', 'programmatic.execute', 'web.open', 'web.search', 'workflow'])
-  expect(ids('extension')).toHaveLength(54)
+    'image.fetch', 'image.generate', 'image.preview', 'image.search', 'mcp.invoke', 'media.discover', 'media.start',
+    'programmatic.execute', 'tools.load', 'web.open', 'web.search', 'workflow'])
+  expect(ids('extension')).toContain('project.edit')
+  expect(ids('extension')).toContain('office.importPptx')
   expect(discovery.tools.map(tool => tool.id).sort()).toEqual([...new Set(tools.map(tool => tool.name))].sort())
   for (const tool of tools) {
     const entry = discovery.tools.find(item => item.id === tool.name)!
     expect(entry.path).toBe(`tools/${tool.name}.json`)
     expect(read(entry.path)).toMatchObject({ ...tool, catalog: entry.catalog })
   }
-  expect(discovery.protocols.map(protocol => protocol.id).sort()).toEqual(['component-api5', 'course-project-v11', 'published-course-v4'])
-  expect(read('schemas/course-project-v11.json')).toEqual(z.toJSONSchema(courseProjectV10Schema, { io: 'input' }))
-  expect(read('schemas/published-course-v4.json')).toEqual(z.toJSONSchema(publishedCourseV3Schema, { io: 'input' }))
-  const runtime = JSON.parse(generated.files.get('protocols/component-api5.json')!) as { apiVersion: number; types: Record<string, string> }
-  expect(runtime.apiVersion).toBe(5)
-  for (const [source, content] of Object.entries(runtime.types)) expect(content).toBe(await fs.readFile(source, 'utf8'))
-  expect(read('component-catalog.snapshot.json')).toMatchObject({ status: 'runtime-discovery', builtinSourceKeys: [...builtinComponentSourceKeys].sort() })
-  const index = read('index.json') as { protocols: unknown; surfaces: string[] }
-  expect(index.protocols).toMatchObject({ project: { version: 11 }, published: { version: 4 }, component: { version: 5 } })
-  expect(index.surfaces).toEqual(['slide', 'flow', 'spatial'])
-  const program = queryCourseAgentCapabilities(JSON.parse(generated.capabilityBundle) as CourseAgentCapabilityData,
-    { ids: ['project.apply'], surface: 'program', owner: 'instance', detail: 'full' })
-  expect(program.total).toBe(1)
-  expect(program.entries[0]).toMatchObject({ catalog: 'extension' })
-  expect(program.cards![0]!.content?.description).toContain('program.set')
+  expect(read('tools/project.edit.json')).toMatchObject({ inputSchema: projectEditJSONSchema })
+  expect(read('tools/ask_user.json')).toMatchObject({ invocation: expect.stringContaining('内置会话') })
+  expect(discovery.protocols.map(protocol => protocol.id).sort()).toEqual(['glx-v2-bindings', 'glx-v2-canvas', 'glx-v2-deck', 'glx-v2-manifest'])
+  for (const [name, schema] of Object.entries(projectDocumentSchemas)) {
+    expect(read(`schemas/glx-v2-${name}.json`)).toEqual(z.toJSONSchema(schema, { io: 'input', reused: 'ref' }))
+  }
+  const index = read('index.json') as { protocols: { project: { version: number; schemas: Record<string, string> } } }
+  expect(index.protocols.project.version).toBe(2)
+  expect(Object.values(index.protocols.project.schemas).sort()).toEqual(discovery.protocols.map(({ id }) => `schemas/${id}.json`).sort())
+  for (const location of ['tools/project.apply.json', 'tools/course.createFromHtml.json', 'tools/object.update.json',
+    'tools/asset.search.json', 'protocols/component-api5.json', 'component-catalog.snapshot.json']) expect(generated.files.has(location)).toBe(false)
 })
 
 it('serves complete scoped cards from the generated offline CLI and rejects stale discovery while keeping actual method resources', async () => {
@@ -70,8 +66,21 @@ it('serves complete scoped cards from the generated offline CLI and rejects stal
   await writeAiCapabilityArtifacts(root, generated)
   const data = JSON.parse(generated.capabilityBundle) as CourseAgentCapabilityData
   const run = promisify(execFile)
-  const actual = await run(process.execPath, [path.join(root, 'query.mjs'), '--id', 'object.update', '--surface', 'slide', '--owner', 'instance'])
-  expect(JSON.parse(actual.stdout)).toEqual(queryCourseAgentCapabilities(data, { ids: ['object.update'], surface: 'slide', owner: 'instance', detail: 'full' }).cards![0])
+  const actual = await run(process.execPath, [path.join(root, 'query.mjs'), '--id', 'project.edit', '--operation', 'page.update',
+    '--surface', 'page', '--owner', 'project', '--carrier', 'glx-v2'])
+  const card = JSON.parse(actual.stdout)
+  expect(card).toEqual(queryCourseAgentCapabilities(data, { ids: ['project.edit'], operation: 'page.update',
+    surface: 'page', owner: 'project', carrier: 'glx-v2', detail: 'full' }).cards![0])
+  expect(card.content.inputSchema.properties.operations.items.oneOf).toMatchObject([{ properties: { op: { const: 'page.update' } } }])
+  expect(JSON.stringify(card.content.inputSchema)).not.toContain('page.remove')
+  const byOperation = await run(process.execPath, [path.join(root, 'query.mjs'), '--operation', 'page.update', '--summary'])
+  expect(JSON.parse(byOperation.stdout)).toMatchObject({ total: 1, entries: [{ id: 'project.edit' }] })
+  const missing = { ...data, files: { ...data.files } }
+  delete missing.files['tools/project.edit.json']
+  expect(() => queryCourseAgentCapabilities(missing, { ids: ['project.edit'], operation: 'page.update' })).toThrow('能力资源缺失')
+  expect(queryCourseAgentCapabilities(data, { ids: ['project.edit'], surface: 'slide', owner: 'instance', carrier: 'component' }).total).toBe(1)
+  expect(queryCourseAgentCapabilities(data, { ids: ['project.edit'], carrier: 'office' }).total).toBe(0)
+  await expect(run(process.execPath, [path.join(root, 'query.mjs'), '--id', 'project.edit', '--operation', 'program.set'])).rejects.toThrow()
   await expect(run(process.execPath, [path.join(root, 'query.mjs'), '--semanticVersion', 'stale'])).rejects.toThrow()
   const manifest = JSON.parse(generated.files.get('skills/manifest.json')!) as { skills: { name: string; path: string; references: string[] }[] }
   expect(manifest.skills.length).toBeGreaterThan(0)
@@ -89,10 +98,10 @@ it('detects missing, stale and extra persisted capabilities without altering the
   await writeAiCapabilityArtifacts(root, generated)
   await expect(checkAiCapabilityArtifacts(root, generated)).resolves.toBeUndefined()
   await fs.unlink(path.join(root, 'index.json'))
-  await fs.writeFile(path.join(root, 'tools/object.update.json'), '{"stale":true}\n')
+  await fs.writeFile(path.join(root, 'tools/project.edit.json'), '{"stale":true}\n')
   await fs.writeFile(path.join(root, 'tools/skills.read.json'), '{}\n')
-  await expect(checkAiCapabilityArtifacts(root, generated)).rejects.toThrow(/缺失 index.json[\s\S]*能力生成物过期 tools\/object.update.json[\s\S]*多余 tools\/skills.read.json/)
-  expect(await fs.readFile(path.join(root, 'tools/object.update.json'), 'utf8')).toBe('{"stale":true}\n')
+  await expect(checkAiCapabilityArtifacts(root, generated)).rejects.toThrow(/缺失 index.json[\s\S]*能力生成物过期 tools\/project.edit.json[\s\S]*多余 tools\/skills.read.json/)
+  expect(await fs.readFile(path.join(root, 'tools/project.edit.json'), 'utf8')).toBe('{"stale":true}\n')
   expect(await fs.readFile(path.join(root, 'tools/skills.read.json'), 'utf8')).toBe('{}\n')
   await writeAiCapabilityArtifacts(root, generated)
   await expect(checkAiCapabilityArtifacts(root, generated)).resolves.toBeUndefined()
@@ -122,12 +131,8 @@ it('keeps persisted discovery and bundled GUI/Agent Skill consumers aligned with
   const card = (id: string) => queryCourseAgentCapabilities(persisted, { ids: [id], detail: 'full' }).cards![0]!.content
   expect(() => card('skills.read')).toThrow('未知能力 ID')
   expect(card('file.read')).toMatchObject({ ...ordinaryTools.find(tool => tool.name === 'file.read'), catalog: 'core' })
-  const definition = card('course.createFromHtml')
-  expect(definition).toMatchObject({ catalog: 'extension', description: createCourseFromHtmlTool.description,
-    inputSchema: z.toJSONSchema(createCourseFromHtmlInputSchema) })
-  expect(definition.inputSchema).toMatchObject({ properties: { path: { description: expect.stringContaining('输出目录') } } })
-  const source = await fs.readFile('.agents/skills/build-courseware-project/SKILL.md', 'utf8')
-  const example = JSON.parse(/```json\r?\n([^`]+)```/.exec(source)![1]!)
-  expect(example.path).toBe('D:/课例')
-  expect(example.name).toBe('斜抛运动')
+  expect(() => card('course.createFromHtml')).toThrow('未知能力 ID')
+  expect(card('project.edit')).toMatchObject({ catalog: 'extension', inputSchema: projectEditJSONSchema })
+  const pptx = describeExtensionTools().find(tool => tool.name === 'office.importPptx')!
+  expect(card(pptx.name)).toMatchObject({ catalog: 'extension', description: pptx.description, inputSchema: pptx.schema })
 })

@@ -1,0 +1,48 @@
+import type { DocumentSnapshot } from './document'
+import type { GlxImageChange } from './glxImageDisplay'
+import type { GlxDeliveryRequest } from './glxDelivery'
+import type { ProjectData } from '../../core/v2/guolingProject'
+import type { ProjectEditInput } from '../../core/v2/projectEdit'
+import type { GlxOfficeData } from './glxOffice'
+import type { EmbeddedWorkbookOrigin } from './workbookStructureSchema'
+import type { FileArtifactBinding, MediaFileDraftInput } from './mediaFiles'
+
+export const glxImportExtensions = ['docx','xlsx','pptx','html','htm','md','markdown','txt','png','jpg','jpeg','webp','gif','avif','svg','mp4','webm','mp3','m4a','wav','ogg']
+export const canImportGlx = (name: string) => name.includes('.') && glxImportExtensions.includes(name.slice(name.lastIndexOf('.') + 1).toLowerCase())
+export type GlxImportSource = { path: string; embedded?: EmbeddedWorkbookOrigin }
+  | { documentId: string; epoch: string; embedded?: EmbeddedWorkbookOrigin }
+  | { officeDraft: FileArtifactBinding }
+  | { mediaDraft: MediaFileDraftInput }
+
+export type GlxDocumentScope = { documentId: string; epoch: string; baseRevision: number }
+export type GlxAction =
+  | { type: 'preview'; pageId: string; blockId?: string; editing?: boolean }
+  | { type: 'office'; action: 'office.inspect' | 'office.edit'; input: unknown }
+  | { type: 'project'; operations: ProjectEditInput['operations'] }
+  | { type: 'source'; path: string; source: string }
+  | { type: 'image'; pageId: string; blockId: string; change: GlxImageChange }
+  | { type: 'bindings'; bindings: ProjectData['bindings']; change?: { path: string; before: string; after: string } }
+  | { type: 'insert'; pageId: string; blockId?: string; source?: GlxImportSource }
+  | { type: 'add-page'; pageId: string; importFile?: boolean }
+  | { type: 'deliver'; request: GlxDeliveryRequest }
+  | { type: 'protection' }
+
+export type GlxDesktopRequest = { type: 'new'; title?: string }
+  | { type: 'import'; source: GlxImportSource }
+  | { type: 'import-ppt'; name: string; bytes: Uint8Array }
+  | { type: 'pick-original'; includeCaptions?: boolean }
+  | { type: 'open'; path: string; passphrase?: string }
+  | { type: 'restore'; documentId: string; passphrase: string; unbound?: boolean }
+  | (GlxAction & GlxDocumentScope)
+
+export type GlxDesktopResponse<T extends GlxDesktopRequest> =
+  T extends { type: 'pick-original' } ? string | null :
+  T extends { type: 'open' } ? DocumentSnapshot | 'locked' :
+  T extends { type: 'preview' } ? string :
+  T extends { type: 'protection' } ? boolean :
+  T extends { type: 'office' } ? GlxOfficeData :
+  T extends { type: 'deliver' } ? { path: string; warnings?: string[] } | null :
+  T extends { type: 'insert' | 'add-page' } ? DocumentSnapshot | null :
+  DocumentSnapshot
+
+export type GlxDesktopAPI = <T extends GlxDesktopRequest>(input: T) => Promise<GlxDesktopResponse<T>>

@@ -3,35 +3,153 @@
   "generator": "scripts/generate-contracts.ts",
   "generationCommand": "npm run generate:contracts",
   "protocols": {
-    "project": 11,
-    "publishedCourse": 4,
-    "componentRuntime": 5
+    "project": 2
   },
-  "runtimeSourceOfTruth": "src/shared/contracts/component-platform/runtime.ts",
+  "runtimeSourceOfTruth": "src/core/v2/guolingProject.ts",
   "contracts": [
     {
-      "name": "courseProjectV10Schema",
-      "file": "course-project-v11.schema.json",
-      "sourceOfTruth": "src/shared/contracts/component-platform/schema.ts",
-      "sha256": "16955ab5c1e84e0f993d45d62947cd38e266bed1d10f3897a7ddb2a880fabac6"
+      "name": "glx-v2.manifest",
+      "file": "glx-v2.manifest.schema.json",
+      "sourceOfTruth": "src/core/v2/guolingProject.ts",
+      "sha256": "eb0661b560c06e455c979be972fa33d1f256dad6985a23f514fdbcb9adc4d046"
     },
     {
-      "name": "publishedCourseV3Schema",
-      "file": "published-course-v4.schema.json",
-      "sourceOfTruth": "src/shared/contracts/component-platform/published.ts",
-      "sha256": "f32324d71950571260bda24a39d1a0469c84bc1a129cb9f7861459193c81f4b9"
+      "name": "glx-v2.deck",
+      "file": "glx-v2.deck.schema.json",
+      "sourceOfTruth": "src/core/v2/guolingProject.ts",
+      "sha256": "484b1a0f5d93de2a9ab68bda2a094ef4934d823b0bbef925d0ed9e9cad47c9dc"
     },
     {
-      "name": "componentDefinitionSchema",
-      "file": "component-definition.schema.json",
-      "sourceOfTruth": "src/shared/contracts/component-platform/schema.ts",
-      "sha256": "2fe08355ffc781a347d45d1cedcf0b3cef56037c7bad70983ba8d8cb96fba6f0"
+      "name": "glx-v2.canvas",
+      "file": "glx-v2.canvas.schema.json",
+      "sourceOfTruth": "src/core/v2/guolingProject.ts",
+      "sha256": "69d7eb10de8a1ec8ff3c989ca6d328d2a9499811986ac6dc1770967648a414c2"
     },
     {
-      "name": "componentCatalogSchema",
-      "file": "component-catalog.schema.json",
-      "sourceOfTruth": "src/shared/componentCatalog.ts",
-      "sha256": "8ff3e5f27ab6bddb4e9734380e746cc23a867fa7f325585b13680b7e3cc3ea9f"
+      "name": "glx-v2.bindings",
+      "file": "glx-v2.bindings.schema.json",
+      "sourceOfTruth": "src/core/v2/guolingProject.ts",
+      "sha256": "9a2a1be001304f90245a37b024ddf7766a0022c8a80a2f4344c10945a93c5d04"
+    },
+    {
+      "name": "project.edit",
+      "file": "project.edit.schema.json",
+      "sourceOfTruth": "src/core/v2/projectEdit.ts",
+      "sha256": "1c4e635247c0eadb85daaa93fb19d0e7a4852ca689936a181e1d3c4b37123447"
+    },
+    {
+      "name": "desktop.glx-delivery",
+      "file": "desktop.glx-delivery.schema.json",
+      "sourceOfTruth": "src/shared/workbench/glxDelivery.ts",
+      "sha256": "be854651c32773d5b21c7d93a9b131297f020faeabc5a71522c370a217611106"
+    },
+    {
+      "name": "execution.document-reference",
+      "file": "execution.document-reference.schema.json",
+      "sourceOfTruth": "src/shared/workbench/executionDesktop.ts",
+      "sha256": "2a2a132d32a0d313a07f628fa58909a40eb6ce494323e9f999bb62e1a75a5bfb"
+    },
+    {
+      "name": "execution.permission-mode",
+      "file": "execution.permission-mode.schema.json",
+      "sourceOfTruth": "src/shared/workbench/executionPermission.ts",
+      "sha256": "e9ac82669323c108d7f86169e075212dc29245f6edf3c639f0b333fd8dc3e3fb"
+    },
+    {
+      "name": "workspace.file.list",
+      "file": "workspace.file.list.schema.json",
+      "sourceOfTruth": "src/core/tools/AgentFileTools.ts",
+      "sha256": "12dcb580ef6ef46be06f49a7572cfce3089fba6b4b5051cf5057e55bbf724cf6"
+    },
+    {
+      "name": "project.file.list",
+      "file": "project.file.list.schema.json",
+      "sourceOfTruth": "src/core/tools/ordinaryProject.ts",
+      "sha256": "abc4f57e73e03c43f88c4ef65ec86c46ffcb76c39d4299c97381556b1472c0c8"
+    },
+    {
+      "name": "workspace.file.read",
+      "file": "workspace.file.read.schema.json",
+      "sourceOfTruth": "src/core/tools/AgentFileTools.ts",
+      "sha256": "a5cff8077198371e1ca035f62e63aa23cb2dac74b7e2c2dcbdb96d146c48385b"
+    },
+    {
+      "name": "project.file.read",
+      "file": "project.file.read.schema.json",
+      "sourceOfTruth": "src/core/tools/ordinaryProject.ts",
+      "sha256": "364af7d65da34fd0f63c7f1b80e33ed5dcf8eb385bc366d680ed797a01c076f1"
+    },
+    {
+      "name": "workspace.file.grep",
+      "file": "workspace.file.grep.schema.json",
+      "sourceOfTruth": "src/core/tools/AgentFileTools.ts",
+      "sha256": "1680da424ffcd9ac79ce0b9f92647cf7a29ae9cc89f0b0bf079c5f0841176c40"
+    },
+    {
+      "name": "project.file.grep",
+      "file": "project.file.grep.schema.json",
+      "sourceOfTruth": "src/core/tools/ordinaryProject.ts",
+      "sha256": "f2e83536ef353b0fb784c564e38180f6e1ef837f9c09fab7d39dec1413a3011f"
+    },
+    {
+      "name": "workspace.file.patch",
+      "file": "workspace.file.patch.schema.json",
+      "sourceOfTruth": "src/core/tools/AgentFileTools.ts",
+      "sha256": "5f99fbd883fa695850380f2dbeed459f2b7972d5e87edf978effe3136089a9b4"
+    },
+    {
+      "name": "project.file.patch",
+      "file": "project.file.patch.schema.json",
+      "sourceOfTruth": "src/core/tools/ordinaryProject.ts",
+      "sha256": "f0ff860f14f43af592e04800212f650040ab737599cca4e1406032d9078742d6"
+    },
+    {
+      "name": "workspace.file.write",
+      "file": "workspace.file.write.schema.json",
+      "sourceOfTruth": "src/core/tools/AgentFileTools.ts",
+      "sha256": "42b7dd72fd6e8ecb0df3dede0f1c8b2b3ee2df3aec852984719ebd90d852fcf0"
+    },
+    {
+      "name": "project.file.write",
+      "file": "project.file.write.schema.json",
+      "sourceOfTruth": "src/core/tools/ordinaryProject.ts",
+      "sha256": "68d2cdf9b1bcd5d7641193d1d33b995854cf17cc409a1f119b98004b90d1b7dd"
+    },
+    {
+      "name": "target.file.read",
+      "file": "target.file.read.schema.json",
+      "sourceOfTruth": "src/core/tools/ordinaryInput.ts",
+      "sha256": "f896178b321abb2d22dd08eab85e233db9643fedc57d154fe1c637e710b5a82e"
+    },
+    {
+      "name": "target.file.write",
+      "file": "target.file.write.schema.json",
+      "sourceOfTruth": "src/core/tools/ordinaryInput.ts",
+      "sha256": "36f5ca902118c3ed48775722213639b14be638b2f05e4d8078eecf0d530df98d"
+    },
+    {
+      "name": "target.file.patch",
+      "file": "target.file.patch.schema.json",
+      "sourceOfTruth": "src/core/tools/ordinaryInput.ts",
+      "sha256": "380f5694b3ac71af0e4973b109e3d64043d17222ce92de7f2747ab3fc465027f"
+    },
+    {
+      "name": "file.save",
+      "file": "file.save.schema.json",
+      "sourceOfTruth": "src/core/tools/DocumentDeliveryTools.ts",
+      "sha256": "ad8ac313210c369fdcf9dda6e99283f9f4dce12525c121afdf747ac4e2cac347"
+    },
+    {
+      "name": "artifact.file.save",
+      "file": "artifact.file.save.schema.json",
+      "sourceOfTruth": "src/core/tools/HostArtifactTools.ts",
+      "sha256": "763585c2d666cdb0803b44bdc58ea7f7bf9f8b4f908b60b9c1ac230a953c0dd6"
+    },
+    {
+      "name": "document.export",
+      "file": "document.export.schema.json",
+      "sourceOfTruth": "src/core/tools/DocumentDeliveryTools.ts",
+      "sha256": "8b16e075677d96bf513f449d9aa8ce021791e865c8a8d0d5610305ac6f806640"
     }
   ]
 }

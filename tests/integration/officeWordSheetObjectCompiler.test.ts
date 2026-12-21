@@ -112,7 +112,7 @@ it('uses a private style for the edited Excel cell while preserving shared style
   expect(sibling.numFmt).toBeUndefined()
   expect(inspectXlsx(new OfficePackage(output)).sheets[0]!.cells).toEqual([
     { cell: 'A1', formula: '1+2', value: 3, numberFormat: '0.00', numberFormatId: 164, display: '3.00',
-      style: { fontFamily: 'Arial', italic: true, bold: true, horizontal: 'right', border: { bottom: { style: 'thin', color: '#008800' } } } },
+      style: { fontFamily: 'Arial', italic: true, bold: true, horizontal: 'right', wrapText: true, border: { bottom: { style: 'thin', color: '#008800' } } } },
     { cell: 'B1', value: 4, numberFormatId: 0, style: { fontFamily: 'Arial', italic: true } },
   ])
 })

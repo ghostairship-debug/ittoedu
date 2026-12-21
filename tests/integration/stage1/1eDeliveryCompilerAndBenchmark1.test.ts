@@ -1,10 +1,12 @@
 // @vitest-environment node
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import ExcelJS from 'exceljs'
-import { strFromU8, unzipSync } from 'fflate'
+import { book, dashboard, doc, ppt, ticketProject, tickets } from '../../helpers/ticketProject'
 import { JSDOM } from 'jsdom'
+import { launchTestChromium } from '../../helpers/launchTestChromium'
 import { afterEach, expect, it } from 'vitest'
 import { compileDelivery, safeTransformOptions } from '../../../src/core/delivery'
 import { applyGuolingLinkage } from '../../../src/core/v2/guolingLinkage'
@@ -13,7 +15,7 @@ import { ProjectEditSession } from '../../../src/core/v2/projectEdit'
 import { projectEmbeddedOffice } from '../../../src/main/workbench/office/embeddedOfficeProjection'
 import { projectEmbeddedWorkbook } from '../../../src/main/workbench/office/embeddedWorkbookProjection'
 import { OfficePackage } from '../../../src/main/workbench/office/officePackage'
-import { inspectXlsx, projectXlsxCalculation } from '../../../src/main/workbench/office/xlsxContent'
+import { projectXlsxCalculation } from '../../../src/main/workbench/office/xlsxContent'
 import { calculateXlsxHeadless } from '../../../src/main/workbench/office/xlsxHeadlessCalculation'
 import { readGlxWorkbook, workspaceEmbeddedWorkbooks } from '../../../src/main/workbench/workspaceEmbeddedReferences'
 
@@ -21,91 +23,18 @@ const workbook = {
   project: (bytes: Uint8Array) => projectXlsxCalculation(new OfficePackage(bytes)),
   calculate: calculateXlsxHeadless,
 }
-const book = 'originals/票房数据.xlsx', doc = 'originals/晚场简报.docx', ppt = 'originals/票房快报.pptx'
-const dashboard = 'seats.html', glx = '星河剧场 · 票房联动.glx'
 
 afterEach(({ task }) => {
   if (task.result?.errors?.some(error => error.message?.includes('spawn EPERM')))
     console.error('沙箱阻止了 esbuild 子进程，本次交付编译验证失败。请在宿主环境重跑 1e。')
 })
 
-function exampleDirectory() {
-  const relative = 'docs/creative-production/works/light-boundary/production/票房联动'
-  if (existsSync(join(relative, glx))) return relative
-  // The production samples are untracked in linked Git worktrees.
-  if (statSync('.git').isFile()) {
-    const gitdir = readFileSync('.git', 'utf8').trim().replace(/^gitdir:\s*/, '')
-    return resolve(gitdir, '../../..', relative)
-  }
-  return relative
-}
-
-type Field = { assetId: string; sheet: string; cell: string }
-type LegacySample = {
-  id: string; title: string; rootIds: string[]
-  assets: Record<string, { filename: string; officeCells?: Record<string, Field> }>
-  instances: Record<string, {
-    childIds: string[]; data: { html: string }; container: { designSize: { width: number; height: number } }
-    frame: { transform: number[]; width: number; height: number }
-    authoring: { workbook?: { assetId: string }; officeView?: { assetId: string }; workbookProgram?: { read: string[] } }
-  }>
-}
-
-async function ticketProject(dir: string) {
-  const source = exampleDirectory()
-  for (const name of [glx, '票房数据.xlsx', '晚场简报.docx', '票房快报.pptx'])
-    copyFileSync(join(source, name), join(dir, name))
-  const zip = unzipSync(readFileSync(join(dir, glx)), { filter: part => part.name === 'project.json' })
-  const sample: LegacySample = JSON.parse(strFromU8(zip['project.json']))
-  const root = sample.instances[sample.rootIds[0]]
-  const pages = [{ id: 'tickets', title: sample.title, path: 'index.html', ...root.container.designSize }]
-  const blocks = root.childIds.map((id, z) => {
-    const { frame, authoring } = sample.instances[id]
-    const asset = authoring.workbook ?? authoring.officeView
-    const path = asset ? 'originals/' + sample.assets[asset.assetId].filename : dashboard
-    return { id, path, pageId: pages[0].id, shared: true,
-      frame: { x: frame.transform[4], y: frame.transform[5], w: frame.width, h: frame.height, z } }
-  })
-  expect(blocks.map(b => b.path)).toEqual([book, doc, ppt, dashboard])
-  const program = sample.instances[blocks[3].id]
-  const links: ProjectData['bindings']['links'] = []
-  const files: ProjectData['files'] = {
-    'index.html': '<!doctype html><title>晚场</title>',
-    [dashboard]: program.data.html.replace('</body>', '<output id="revenue">10800</output></body>'),
-    [book]: readFileSync(join(dir, '票房数据.xlsx')),
-  }
-  // Retain the actual displayed values when moving the live fields into the project.
-  // The supplied Word and PPT describe 136 tickets while the XLSX starts at 135.
-  for (const asset of Object.values(sample.assets)) {
-    if (!asset.officeCells) continue
-    const path = 'originals/' + asset.filename
-    const input = { id: path, bytes: readFileSync(join(dir, asset.filename)), format: path === doc ? 'docx' as const : 'pptx' as const }
-    const fields = (await projectEmbeddedOffice(input)).fieldInfo!.fields
-    const values = Object.fromEntries(fields.map(f => [f.id, f.value]))
-    files[path] = (await projectEmbeddedOffice({ ...input, fieldEdit: { type: 'convertMany', values } })).bytes
-    for (const [field, ref] of Object.entries(asset.officeCells)) {
-      expect(sample.assets[ref.assetId].filename).toBe('票房数据.xlsx')
-      links.push({ id: field, from: { path: book, field: ref.cell, sheet: ref.sheet }, to: { path, field } })
-    }
-  }
-  links.push({ id: 'income', from: { path: book, sheet: '晚场', field: 'C4' }, to: { path: dashboard, field: 'revenue' } })
-  return parseProject({
-    manifest: { schemaVersion: 2, projectId: sample.id, title: sample.title, entry: 'index.html', exportPolicy: 'safe' },
-    deck: { pages, toc: buildToc(pages) }, canvas: { blocks, cameras: [], states: [] },
-    bindings: { links, publicCells: [{ path: book, sheet: '晚场', cells: program.authoring.workbookProgram!.read }] }, files,
-  })
-}
-
-function tickets(bytes: Uint8Array) {
-  const cells = inspectXlsx(new OfficePackage(bytes)).sheets[0].cells
-  return Object.fromEntries(cells.map(c => [c.cell, c.value]))
-}
-
 async function officeText(path: string, bytes: Uint8Array) {
   const snapshot = await projectEmbeddedOffice({ id: path, bytes, format: path === doc ? 'docx' : 'pptx' })
   return snapshot.fieldInfo!.paragraphs.map(p => p.text).join('\n')
 }
 
+// This compiler test checks Office field contents, not Office layout fidelity.
 const renderOffice = async (path: string, bytes: Uint8Array) => {
   const text = await officeText(path, bytes)
   return '<pre>' + text.replaceAll('&', '&amp;').replaceAll('<', '&lt;') + '</pre>'
@@ -167,7 +96,7 @@ it('基准 1 · 修改临时票房工作簿的一格，Word、PPT 和 HTML 同�
   }
 }, 30000)
 
-it('基准 1 · 用真实票房看板和当前 Office 读数生成四块离线读者页面', async () => {
+it('票房联动 · 核对 Office 文字投影，离线点击原座位图读取修改后的 Excel 金额', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'guoling-reader-'))
   try {
     const project = await ticketProject(dir)
@@ -197,14 +126,21 @@ it('基准 1 · 用真实票房看板和当前 Office 读数生成四块离线�
       const api = shell.window.workbook
       expect(Number(api.sheet('晚场').cell('C4'))).toBe(12800)
       expect(Number(api.sheet('晚场', 1).cell('C4'))).toBe(10800)
-      const content = [...shell.window.document.querySelectorAll('iframe')].find(frame => frame.srcdoc.includes('晚场座位图'))!
-      // jsdom doesn't navigate srcdoc. Load the actual compiled document with the reader's live API.
-      const board = new JSDOM(content.srcdoc, { runScripts: 'dangerously', beforeParse(win) { win.workbook = api } })
-      try {
-        board.window.document.querySelector<HTMLButtonElement>('#income')!.click()
-        expect(board.window.document.querySelector('#mainValue')?.textContent?.replaceAll(',', '')).toContain('12800')
-      } finally { board.window.close() }
     } finally { shell.window.close() }
+    const target = join(dir, 'reader.html')
+    writeFileSync(target, reader.html)
+    const browser = await launchTestChromium()
+    try {
+      const page = await browser.newPage({ offline: true })
+      const errors: string[] = []
+      page.on('pageerror', error => errors.push(error.message))
+      await page.goto(pathToFileURL(target).href)
+      const board = page.frameLocator(`[data-block="${project.canvas.blocks[3].id}"] iframe`)
+      expect(await board.locator('#mainValue').textContent()).toContain('80%')
+      await board.locator('#income').click()
+      expect((await board.locator('#mainValue').textContent())?.replaceAll(',', '')).toContain('12800')
+      expect(errors).toEqual([])
+    } finally { await browser.close() }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

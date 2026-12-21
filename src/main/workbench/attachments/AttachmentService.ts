@@ -193,9 +193,15 @@ export class AttachmentService implements AttachmentReader {
     abort(options.signal)
     if (!this.options.resolveAuthorizedPath) throw new AttachmentError('path-not-authorized', '没有已授权的文件读取入口')
     const authorized = await this.options.resolveAuthorizedPath(input.authorizationId)
-    const mime = attachmentMediaType(fileResourceMime(authorized.path))
+    return AttachmentService.importSelectedMedia(authorized.path, options)
+  }
+
+  /** Main-only path from an OS picker or an existing attachment grant. */
+  static async importSelectedMedia(selected: string, options: FileProgress & { directory: string; key: GlxKey }) {
+    abort(options.signal)
+    const mime = attachmentMediaType(fileResourceMime(selected))
     if (!mime) throw new AttachmentError('unsupported-representation', '附件不是受支持的媒体文件')
-    const file = await fs.open(authorized.path, 'r')
+    const file = await fs.open(selected, 'r')
     try {
       const before = await file.stat()
       if (!before.isFile() || !before.size) throw new AttachmentError('not-a-file', '媒体必须是非空普通文件')

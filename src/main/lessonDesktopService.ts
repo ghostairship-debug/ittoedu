@@ -1,4 +1,3 @@
-import { isNativeProjectFilename } from '../shared/nativeProjectFile'
 import { fileCapabilities } from '../shared/workbench/sourceFileKind'
 import { authorizeWorkspaceFilesRoot, operateWorkspaceFiles } from './workbench/workspaceFilesDesktopService'
 import { app, dialog, shell, type BrowserWindow } from 'electron'
@@ -9,7 +8,6 @@ import { z } from 'zod'
 import { lessonDesktopRequestSchema, type LessonDesktopResult } from '../shared/lessonDesktopContract'
 import { LessonWorkspaceService } from './lessonWorkspace'
 import { LessonProjectRegistry } from './lessonProjects'
-import { openSelectedProjectFile } from './fileDialogs'
 import { createBlankOfficeFile } from './workbench/office/createBlankOfficeFile'
 import { FileAccessQueue } from './workbench/FileAccessQueue'
 
@@ -77,11 +75,6 @@ export async function operateLessonDesktop(window: BrowserWindow, request: unkno
     case 'list-projects': return { projects: await projects.list(input.directory) }
     case 'create-project': return { project: await projects.designate(input.directory, input.name, input.path) }
     case 'remove-project': return { projects: await projects.remove(input.directory, input.path) }
-    case 'open-project': {
-      const filename = await fs.realpath(input.path)
-      if (!isNativeProjectFilename(filename)) throw new Error('请选择 果铃工程文件（.glx）')
-      return { projectFile: await openSelectedProjectFile(filename) }
-    }
     case 'recent-workspaces': return { recent: await recentWorkspaces() }
     case 'remove-workspace': return recentWorkspaceWrites.run(true, async () => {
       const key = workspacePathKey(input.directory)

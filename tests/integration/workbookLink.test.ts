@@ -1,23 +1,10 @@
 // @vitest-environment node
 import ExcelJS from 'exceljs'
 import { expect, it } from 'vitest'
-import { WEB_DEFINITION } from '../../src/components/web/data'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { embeddedSource, planEmbeddedWorkbookEdit, planWorkbookBinding, planWorkbookInsertion,
-  planWorkbookLink, WorkbookLinkConflict } from '../../src/core/course/embeddedWorkbook'
-import { DocumentSession } from '../../src/core/documents/DocumentSession'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { buildPublishedCourseV4 } from '../../src/core/publish/componentPlatform/buildPublishedCourseV3'
+import { applyLinkagePlan, planEmbeddedWorkbookEdit, prepareWorkbook, SourceLinkConflict } from '../../src/core/office/linkage'
 import { projectEmbeddedWorkbook as run } from '../../src/main/workbench/office/embeddedWorkbookProjection'
-import type { ComponentEdit } from '../../src/shared/contracts/component-platform/operations'
-import type { DocumentModel } from '../../src/shared/workbench/document'
-
-const driver = new CourseV10Driver(), path = '统计/报名明细.xlsx'
-type Course = Extract<DocumentModel, {kind: 'course-v10'}>
-function apply(model: Course, edits: ComponentEdit[]) {
-  return driver.apply(model, captureComponentOperation(model.project, edits)) as Course
-}
+import { glxOfficeSession, openReadings } from '../helpers/glxOfficeSession'
+import { changeLink, linkedWorkbook, reading } from '../helpers/workbookLinkage'
 
 async function workbook(target: number, removeResult = false) {
   const book = new ExcelJS.Workbook()
@@ -28,70 +15,53 @@ async function workbook(target: number, removeResult = false) {
   return new Uint8Array(await book.xlsx.writeBuffer())
 }
 
-async function linked() {
-  const project = createBlankCourseProjectV10(), page = project.rootIds[0]
-  let model: Course = { kind: 'course-v10', project, resources: { assets: {}, components: {} } }
-  const bytes = await workbook(5)
-  const first = await planWorkbookInsertion(model, page, { bytes, range: 'A1:B1' }, run)
-  model = apply(model, first.edits)
-  const view = first.instanceId, asset = embeddedSource(model, view).id
-  const second = await planWorkbookInsertion(model, page, { assetId: asset, range: 'C1:D1' }, run)
-  model = apply(model, second.edits)
-  model.project.instances.reader = { id: 'reader', definitionId: WEB_DEFINITION.id, data: { html: '<main>试算</main>' } }
-  model.project.instances[page].childIds!.push('reader')
-  model = apply(model, await planWorkbookBinding(model, view, 'reader', { sheet: '实报', input: 'A1', range: 'C1:D1' }, ['B1'], run))
-  model = apply(model, await planWorkbookLink(model, view, { action: 'link', mode: 'live', bytes, path }, run))
-  return { model, view, asset, other: second.instanceId }
-}
-
-it('updates one shared XLSX, both views and the program with one undo, keeps the adopted workbook after reopening and unlinking', async () => {
-  const { model, view, asset, other } = await linked()
-  const session = await DocumentSession.create({ documentId: 'doc', epoch: 'one', model,
-    binding: { kind: 'untitled', suggestedName: '春游.glx' } }, driver, { async append() {}, async save() { throw new Error('unused') } })
-  const command = captureComponentOperation(model.project, await planWorkbookLink(model, other, { action: 'refresh', bytes: await workbook(4) }, run))
-  const context = { documentId: 'doc', epoch: 'one', actor: 'human' as const }
-  await expect(session.execute({ ...context, operationId: 'refresh', baseRevision: 0, mutation: { type: 'command', command } }))
-    .resolves.toMatchObject({ status: 'applied' })
-  const current = session.read()
-  expect(current.undoDepth).toBe(1)
-  const saved = driver.load(driver.serialize(current.model)) as Course
-  const { assets, instances } = saved.project
-  expect(assets[asset].workspaceLink).toEqual({ path, mode: 'live', version: assets[asset].workbookVersion })
-  expect(instances[view].data).toMatchObject({ html: expect.stringContaining('data-cell="B1">4') })
-  expect(instances[other].data).toMatchObject({ html: expect.stringContaining('成行') })
-  const values = (m: Course) => JSON.parse(m.project.instances.reader.authoring!.workbookProgram!.values)
-  expect(values(saved).columns.D1[2]).toBe('成行')
-  expect(values(model).columns.D1[2]).toBe('暂缓')
-  await session.execute({ ...context, operationId: 'undo', baseRevision: 1, mutation: { type: 'undo' } })
-  const undone = session.read().model as Course
-  expect(values(undone).columns.D1[2]).toBe('暂缓')
-  expect(undone.project.assets[asset].workspaceLink).toEqual(model.project.assets[asset].workspaceLink)
-  const { payload } = await buildPublishedCourseV4({ project: saved.project, assetBytes: saved.resources.assets })
-  expect(JSON.stringify(payload)).not.toMatch(/workspaceLink|报名明细|workbookVersion/)
-  const detached = apply(saved, await planWorkbookLink(saved, view, { action: 'unlink' }, run))
-  expect(detached.project.assets[asset].workspaceLink).toBeUndefined()
-  expect(values(detached).columns.D1[2]).toBe('成行')
-  const extracted = await new ExcelJS.Workbook().xlsx.load(Uint8Array.from(detached.resources.assets[asset]).buffer)
-  expect(extracted.getWorksheet('实报')!.getCell('B1').value).toBe(4)
+it('shares a single XLSX across two placements and an interactive reader through undo, redo and cold reopen', async () => {
+  const path = '统计/报名明细.xlsx', sheet = '实报'
+  const scope = await glxOfficeSession({ [path]: await workbook(5), 'index.html': '<main>按报名试算</main>' }, {
+    links: [], publicCells: [{ path, sheet, cells: ['B1', 'D1'] }],
+    trials: [{ path, sheet, id: 'rate', input: 'A1', minimum: 0, maximum: 3, outputs: ['C1', 'D1'] }],
+  })
+  const project = scope.snapshot()
+  project.canvas.blocks = ['first', 'second'].map((id, z) => ({
+    id, path, shared: true, pageId: 'start', frame: { x: z * 320, y: 0, w: 320, h: 180, z },
+  }))
+  await scope.session.commit(project, scope.session.revision)
+  const depth = scope.owner.read().undoDepth
+  const check = async (source: typeof project, threshold: number, status: string) => {
+    const api = (await openReadings(source)).sheet(sheet)
+    expect(api.cell('B1')).toBe(threshold)
+    expect(api.cell('D1')).toBe(status)
+    expect(api.trial({ A1: 2 })).toMatchObject({ C1: 4, D1: status })
+    expect(source.canvas.blocks.map(b => b.path)).toEqual([path, path])
+    expect(source.files['index.html']).toBe('<main>按报名试算</main>')
+  }
+  await check(project, 5, '暂缓')
+  await scope.edit(path, [{ sheet, cell: 'B1', value: 4 }])
+  expect(scope.owner.read().undoDepth).toBe(depth + 1)
+  await check(await scope.save(), 4, '成行')
+  await check(await scope.history('undo'), 5, '暂缓')
+  await check(await scope.history('redo'), 4, '成行')
 }, 30000)
 
-it('preserves local edits and the last usable source across a conflict, missing formula, pin and independent copy', async () => {
-  const { model, asset, view } = await linked()
-  const mode = await planWorkbookLink(model, view, { action: 'mode', mode: 'manual' }, run)
-  const manual = apply(model, mode)
-  expect(manual.project.assets[asset].workspaceLink?.mode).toBe('manual')
+it('protects local edits and trial outputs during linked source refresh, pinning and independent copying', async () => {
+  const { model, assetId } = await linkedWorkbook(await workbook(5), { sheet: '实报', input: 'A1', range: 'C1:D1' }, ['B1'], 'A1:B1')
+  const manual = await changeLink(model, { action: 'mode', mode: 'manual' })
+  expect(manual.assets[assetId].workspaceLink?.mode).toBe('manual')
   const broken = await workbook(4, true)
-  await expect(planWorkbookLink(manual, view, { action: 'refresh', bytes: broken }, run)).rejects.toThrow('D1')
-  const local = apply(manual, (await planEmbeddedWorkbookEdit(manual, view, { format: 'xlsx',
-    edits: [{ sheet: '实报', cell: 'B1', value: 7 }] }, run)).edits)
-  expect(local.project.assets[asset].workspaceLink?.version).toBe(manual.project.assets[asset].workbookVersion)
+  await expect(changeLink(manual, { action: 'refresh', bytes: broken })).rejects.toThrow('D1')
+  const refreshed = await changeLink(manual, { action: 'refresh', bytes: await workbook(4) })
+  expect(JSON.parse(reading(refreshed).values).columns.D1[2]).toBe('成行')
+  const local = applyLinkagePlan(manual, (await planEmbeddedWorkbookEdit(manual, 'grid', { format: 'xlsx',
+    edits: [{ sheet: '实报', cell: 'B1', value: 7 }] }, run)).edits).snapshot
+  expect(local.assets[assetId].workspaceLink?.version).toBe(manual.assets[assetId].workbookVersion)
   const bytes = await workbook(3)
-  await expect(planWorkbookLink(local, view, { action: 'refresh', bytes }, run)).rejects.toBeInstanceOf(WorkbookLinkConflict)
-  const pin = await planWorkbookLink(local, view, { action: 'link', path: '新表.xlsx', mode: 'pinned', commit: 'abc', bytes, overwrite: true }, run)
-  const pinned = apply(local, pin)
-  expect(pinned.project.assets[asset].workspaceLink).toMatchObject({ mode: 'pinned', path: '新表.xlsx', commit: 'abc' })
-  await expect(planWorkbookLink(pinned, view, { action: 'refresh', bytes: broken }, run)).rejects.toThrow('固定')
-  const copy = await planWorkbookInsertion(pinned, pinned.project.rootIds[0], { bytes: pinned.resources.assets[asset] }, run)
-  const copied = apply(pinned, copy.edits)
-  expect(copied.project.assets[embeddedSource(copied, copy.instanceId).id].workspaceLink).toBeUndefined()
+  await expect(changeLink(local, { action: 'refresh', bytes })).rejects.toBeInstanceOf(SourceLinkConflict)
+  const pinned = await changeLink(local, { action: 'link', path: '新表.xlsx', mode: 'pinned', commit: 'abc', bytes, overwrite: true })
+  expect(pinned.assets[assetId].workspaceLink).toMatchObject({ mode: 'pinned', path: '新表.xlsx', commit: 'abc' })
+  await expect(changeLink(pinned, { action: 'refresh', bytes: broken })).rejects.toThrow('固定')
+  const copy = await prepareWorkbook(pinned, { bytes: pinned.bytes[assetId] }, run)
+  expect(applyLinkagePlan(pinned, copy.edits).snapshot.assets[copy.id].workspaceLink).toBeUndefined()
+  const unlinked = await changeLink(pinned, { action: 'unlink' })
+  expect(unlinked.assets[assetId].workspaceLink).toBeUndefined()
+  expect(JSON.parse(reading(unlinked).values).cells.B1).toBe(3)
 }, 30000)

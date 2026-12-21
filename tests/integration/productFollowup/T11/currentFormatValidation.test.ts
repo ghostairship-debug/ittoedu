@@ -1,38 +1,58 @@
 // @vitest-environment node
+import { execFile } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { strToU8, zipSync } from 'fflate'
 import { expect, it } from 'vitest'
+import { createGlxModel } from '../../../../src/core/drivers/GlxV2Driver'
 import { DocumentHostService } from '../../../../src/main/workbench/DocumentHostService'
-import { createBlankCourseProjectV10 } from '../../../../src/core/course/createCourseProjectV10'
-import { runValidateProjectCli } from '../../../../scripts/validate-project'
+import { closeTestDocuments } from '../../../helpers/closeTestDocuments'
 
-it('public validator accepts a Main-saved V10 file and reports retired V9 incompatible while preserving the supplied original', async () => {
+function validate(command: string, file: string, password?: string) {
+  const npmCli = process.env.npm_execpath ?? path.resolve(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')
+  const args = [npmCli, 'run', '--silent', command, '--', ...(password === undefined ? [] : ['--password-stdin']), file]
+  return new Promise<{ exitCode: number; stdout: string; stderr: string }>((resolve, reject) => {
+    const child = execFile(process.execPath, args, { windowsHide: true, env: {
+      ...process.env, npm_config_offline: 'true', npm_config_cache: path.join(path.dirname(file), 'npm-cache'),
+      npm_config_update_notifier: 'false', npm_config_logs_max: '0',
+    } }, (error, stdout, stderr) => {
+      if (error && typeof error.code !== 'number') reject(error)
+      else resolve({ exitCode: typeof error?.code === 'number' ? error.code : 0, stdout, stderr })
+    })
+    child.stdin?.end(password === undefined ? '' : password + '\r\n')
+  })
+}
+
+it('validates Main-saved ordinary and password GLX files under both public commands without writing the input', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'T11-validator-'))
+  const host = new DocumentHostService(path.join(directory, 'recovery'))
   try {
-    const host = new DocumentHostService(path.join(directory, 'recovery'))
-    const created = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10('Current teacher lesson'), resources: { assets: {}, components: {} } }, 'current.h5lesson')
-    const filename = path.join(directory, 'current.h5lesson')
-    await host.saveToPath(created.documentId, filename)
-    let stdout = '', stderr = ''
-    const io = { read: (value: string) => fs.readFile(value), stdout: (value: string) => { stdout += value }, stderr: (value: string) => { stderr += value } }
-    expect(await runValidateProjectCli([filename], io)).toBe(0)
-    expect(JSON.parse(stdout)).toMatchObject({ status: 'valid', schema: { valid: true, schemaVersion: 10 }, project: { title: 'Current teacher lesson' } })
-    expect(stderr).toBe('')
-    const original = path.join(directory, 'retired.h5lesson')
-    const retiredSource = JSON.stringify({ schemaVersion: 9, id: 'old', title: 'Preserve original', locations: [], surfaces: [], globalLayerItems: [], startLocationId: 'old' })
-    await fs.writeFile(original, zipSync({ 'project.json': strToU8(retiredSource) }))
-    stdout = ''; stderr = ''
-    expect(await runValidateProjectCli([original], io)).not.toBe(0)
-    const retired = JSON.parse(stdout)
-    expect(retired.status).not.toBe('valid')
-    expect(retired.schema).toMatchObject({ valid: false, schemaVersion: 9 })
-    expect(retired.fatal).toMatchObject({ message: expect.stringMatching(/V10|版本|不兼容|不受支持/) })
-    const { unzipSync, strFromU8 } = await import('fflate')
-    expect(strFromU8(unzipSync(await fs.readFile(original))['project.json']!)).toBe(retiredSource)
+    const title = '课堂讨论', password = ' 带 空格的验证口令 '
+    const model = createGlxModel({ title })
+    const created = await host.createGlx(model)
+    const plain = path.join(directory, '普通.glx'), protectedFile = path.join(directory, '口令.glx')
+    await host.saveGlx(created.documentId, plain)
+    await host.saveGlx(created.documentId, protectedFile, password)
+    const preserved = await Promise.all([plain, protectedFile].map(file => fs.readFile(file)))
+    for (const [command, file, secret] of [
+      ['validate:project', plain, undefined], ['validate:course-project', protectedFile, password],
+    ] as const) {
+      const result = await validate(command, file, secret)
+      expect(result.exitCode, result.stderr + result.stdout).toBe(0)
+      expect(result.stderr).toBe('')
+      expect(result.stdout).not.toContain(password)
+      expect(JSON.parse(result.stdout)).toMatchObject({ status: 'valid', schema: { valid: true, schemaVersion: 2 },
+        project: { title, pageCount: 1 }, summary: { canOpen: true } })
+    }
+    for (const [secret, code] of [[undefined, 'passphrase-required'], ['wrong-secret', 'authentication-failed']] as const) {
+      const result = await validate('validate:project', protectedFile, secret)
+      expect(result.exitCode).toBe(2)
+      expect(JSON.parse(result.stdout)).toMatchObject({ status: 'unreadable', project: null, fatal: { code } })
+      expect(result.stderr + result.stdout).not.toContain('wrong-secret')
+    }
+    expect(await Promise.all([plain, protectedFile].map(file => fs.readFile(file)))).toEqual(preserved)
   } finally {
-    if (!path.resolve(directory).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('Unsafe fixture cleanup')
-    await fs.rm(directory, { recursive: true, force: true })
+    await closeTestDocuments(host)
+    await fs.rm(directory, { recursive: true, force: true, maxRetries: 3 })
   }
-})
+}, 45_000)

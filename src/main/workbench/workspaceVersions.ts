@@ -4,7 +4,7 @@ import { workspaceFormatMatches, workspaceSourceName } from '../../shared/workbe
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { EmbeddedWorkbookOrigin } from '../../shared/contracts/component-platform/project'
+import type { EmbeddedWorkbookOrigin } from '../../shared/workbench/workbookStructureSchema'
 import type { RegisteredWorkspaceRoot, WorkspaceOperationResult } from '../../shared/workbench/workspaceFiles'
 import type { WorkspaceDiskVersion, WorkspaceVersion, WorkspaceVersionFile, WorkspaceVersionRelation, WorkspaceVersionRestore,
   WorkspaceVersionSources, WorkspaceVersionsRequest, WorkspaceVersionsResponse } from '../../shared/workbench/workspaceVersions'
@@ -122,17 +122,22 @@ async function assertCurrent(root: RegisteredWorkspaceRoot, file: DiskFile) {
   if (!current || !sameDiskFile(file, current)) throw refresh()
 }
 
-/** Only compare paths recorded in this commit. Stream media directly into the
- * Git blob identity without writing objects or retaining a workspace copy. */
+/** Preserve the version store's exact blob identity without materializing
+ * encrypted media in Main when only original Office files were selected. */
+async function currentBlob(root: RegisteredWorkspaceRoot, file: DiskFile) {
+  const hash = gitBlob(file.size)
+  for await (const part of createReadStream(file.absolute)) hash.update(part)
+  await assertCurrent(root, file)
+  return hash.digest('hex')
+}
+
+/** Only compare paths recorded in this commit. */
 async function compareDisk(root: RegisteredWorkspaceRoot, paths: string[]): Promise<WorkspaceDiskVersion> {
   const result: WorkspaceDiskVersion = { files: [], missing: [], unavailable: [] }
   for (const name of paths) {
     try {
       const file = await resolveDiskFile(root, name)
-      const hash = gitBlob(file.size)
-      for await (const part of createReadStream(file.absolute)) hash.update(part)
-      await assertCurrent(root, file)
-      result.files.push({ path: name, bytes: file.size, blob: hash.digest('hex') })
+      result.files.push({ path: name, bytes: file.size, blob: await currentBlob(root, file) })
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code
       if (code === 'ENOENT' || code === 'ENOTDIR') result.missing.push(name)
@@ -156,7 +161,9 @@ async function diskDetail<T>(root: RegisteredWorkspaceRoot, paths: string[], nam
 }
 
 const key = (name: string) => process.platform === 'win32' ? name.toLowerCase() : name
-const canLink = (name: string) => /\.(glx|docx|pptx)$/i.test(name)
+// Project bindings are internal. Only standalone Office documents name
+// additional workspace files, including their individual GLX workbooks.
+const canLink = (name: string) => /\.(docx|pptx)$/i.test(name)
 const bookKey = (source: string, book: EmbeddedWorkbookOrigin) => JSON.stringify([key(source), book.projectId, book.assetId])
 type ProjectBooks = { source: string; books: Map<string, EmbeddedWorkbookOrigin> }
 function addBook(projects: Map<string, ProjectBooks>, source: string, book: EmbeddedWorkbookOrigin) {
@@ -205,19 +212,19 @@ async function withLinkedSources(root: RegisteredWorkspaceRoot, selected: DiskFi
     })
     await include(additional)
   }
-  // Keep the complete source GLX, but only traverse its other links if the
-  // author explicitly selected it. This also ends mutual project references.
+  // The version must contain the exact GLX whose saved books were inspected.
   await include([...projects.values()].map(item => item.source))
   for (const { source, books } of projects.values()) {
-    const { readGlxWorkbook } = await import('./workspaceEmbeddedReferences.js')
-    const bytes = await fs.readFile(seen.get(key(source))!.absolute)
+    const { readGlxWorkbook, savedWorkspaceProject } = await import('./workspaceEmbeddedReferences.js')
+    const file = seen.get(key(source))!
+    const project = await savedWorkspaceProject(file.absolute)
     for (const book of books.values()) {
-      try { readGlxWorkbook(bytes, book) }
+      try { readGlxWorkbook(project, book) }
       catch {
         throw new Error(`无法读取「${source}」中的工作簿「${book.name}」。请重新关联，或改为只存所选文件。`)
       }
     }
-    remember(source, bytes)
+    file.capturedBlob = await currentBlob(root, file)
   }
   // HTML's actual resource closure is terminal here. In particular a linked
   // download is not a request to traverse the Office fields inside that file.
@@ -402,7 +409,7 @@ async function inspectVersionSources(snapshot: ReturnType<typeof versionReader>)
   for (const destination of snapshot.paths.filter(canLink)) {
     try {
       const bytes = await snapshot.read(destination)
-      if (!/\.glx$/i.test(destination)) revisions.set(destination, { version: digest(bytes) })
+      revisions.set(destination, { version: digest(bytes) })
       const uses = await workspaceSourceUses(destination, bytes)
       documents.set(destination, uses)
       for (const use of uses) if (use.embedded && use.mode !== 'pinned') addBook(projects, use.source, use.embedded)
@@ -413,10 +420,11 @@ async function inspectVersionSources(snapshot: ReturnType<typeof versionReader>)
   for (const { source, books } of projects.values()) {
     const name = names.get(key(source))
     if (!name || skipped.includes(name)) continue
-    const { readGlxWorkbook } = await import('./workspaceEmbeddedReferences.js')
-    const bytes = await snapshot.read(name)
+    const { readGlxWorkbook, savedWorkspaceProject } = await import('./workspaceEmbeddedReferences.js')
+    const project = await savedWorkspaceProject(await snapshot.read(name)).catch(() => undefined)
+    if (!project) { skipped.push(name); continue }
     for (const [id, book] of books) {
-      try { revisions.set(id, { version: readGlxWorkbook(bytes, book).version }) }
+      try { revisions.set(id, { version: readGlxWorkbook(project, book).version }) }
       catch { revisions.set(id, { missing: [`${source} 中的工作簿「${book.name}」`] }) }
     }
   }

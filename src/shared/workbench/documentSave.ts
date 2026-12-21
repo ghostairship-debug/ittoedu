@@ -31,7 +31,7 @@ export interface PreparedDocumentSave {
 
 /** Main-observed saved identity; locating a document never grants additional targets. */
 export interface SavedCourseIdentity {
-  kind: 'course-v10'
+  kind: 'glx-v2'
   path: string
   projectId: string
   epoch: string

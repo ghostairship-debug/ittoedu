@@ -2,15 +2,14 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import type { WorkspaceImageChoice } from '../../../shared/workbench/imageResultsDesktop'
 import { HtmlImageResults } from '../../documentFiles/html/HtmlImageResults'
 import { useWorkspaceMediaSource } from '../../lessonWorkspace/workspaceMediaSourceContext'
-import { createImageAssetImport } from '../../project/assetManager'
-import type { ImportedAssetBatchItem } from '../../media/commitCourseMediaAuthoring'
+import { createImageAssetImport, type ImportedImageAsset } from '../../project/assetManager'
 
 /** The picker reads originals on demand. The active document/layer owns the one editing command. */
 export function WorkspaceImagePicker({ workspaceId, label, source, apply }: {
   workspaceId?: string
   label: string
   source?: unknown
-  apply(image: ImportedAssetBatchItem): void | Promise<void>
+  apply(image: ImportedImageAsset & { meta: { source: NonNullable<WorkspaceImageChoice['source']> } }): void | Promise<void>
 }) {
   const { directory } = useWorkspaceMediaSource()
   const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('')

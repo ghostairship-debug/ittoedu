@@ -2,39 +2,39 @@
 import { expect, it } from 'vitest'
 import { openEditor } from '@web-ppt/editor'
 import { queryElementLink } from '@web-ppt/edit-core'
-import { createTableData } from '../../src/components/table/data'
-import { createTextComponentData } from '../../src/components/text/data'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
-import { buildComponentPptx } from '../../src/renderer/export/componentPlatform/pptx'
-import { INTERACTIONS_DEFINITION } from '../../src/shared/componentInteractionData'
-import { appendRootContainers, testContainerInstance } from '../helpers/glxWorkFixture'
+import { pptxGlx } from '../helpers/pptxGlx'
 
-it.each([false, true])('can edit each exported table and title independently, with grouped links = %s', async grouped => {
-  const project = createBlankCourseProjectV10(), page = testContainerInstance(project, 0)
-  const ids = ['title', 'subtitle', 'near', 'far']
-  page.childIds = ids
-  for (const key of ['text', 'table']) project.definitions[key] = { id: key, role: 'content', implementation: { kind: 'builtin', key: 'guoling.' + key } }
-  for (const [i, id] of ids.entries()) {
-    const data = i < 2 ? createTextComponentData({ inlines: [{ type: 'text', text: id }] }) : createTableData({ rows: 1, columns: 1 })
-    if ('rows' in data) data.rows[0].cells[0].text = id
-    project.instances[id] = { id, definitionId: i < 2 ? 'text' : 'table', data: JSON.parse(JSON.stringify(data)),
-      frame: { width: 360, height: 80, transform: [1, 0, 0, 1, 40, 40 + 120 * i] } }
-  }
+async function fixture(grouped: boolean) {
+  const { default: PptxGenJS } = await import('pptxgenjs')
+  const deck = new PptxGenJS(), slide = deck.addSlide()
+  slide.addText('title', { x: 1, y: 0, w: 3, h: 1 })
+  slide.addText('subtitle', { x: 1, y: 1, w: 3, h: 1 })
+  for (const [i, text] of ['near', 'far'].entries())
+    slide.addTable([[{ text }]], { x: 1, y: 2 + i, w: 3, h: 1 })
+  deck.addSlide().addText('详情', { x: 1, y: 1, w: 3, h: 1 })
+  const files = unzipSync(await deck.write({ outputType: 'uint8array' }) as Uint8Array)
+  const path = 'ppt/slides/slide1.xml', rels = 'ppt/slides/_rels/slide1.xml.rels'
+  // Give the fixture distinct source IDs. PptxGenJS numbers tables independently.
+  let id = 0
+  let xml = strFromU8(files[path]).replace(/<p:cNvPr id="\d+"/g, () => '<p:cNvPr id="' + ++id + '"')
   if (grouped) {
-    appendRootContainers(project, { id: 'next', kind: 'slide', title: '详情', childIds: [], designSize: { width: 1280, height: 720 } })
-    project.definitions.group = { id: 'group', role: 'content', implementation: { kind: 'builtin', key: 'guoling.group' } }
-    project.instances.details = { id: 'details', definitionId: 'group', data: {}, childIds: ids.slice(1),
-      frame: { width: 450, height: 520, transform: [1, 0, 0, 1, 0, 0] } }
-    project.definitions[INTERACTIONS_DEFINITION.id] = INTERACTIONS_DEFINITION
-    project.instances.jump = { id: 'jump', definitionId: INTERACTIONS_DEFINITION.id,
-      attachments: [{ instanceId: 'jump', target: { kind: 'instance', instanceId: page.id } }],
-      data: { rules: [{ id: 'click', enabled: true, trigger: { type: 'node.click', nodeId: 'title' }, conditions: [],
-        actions: [{ id: 'go', start: 'after-previous', delayMs: 0, action: { type: 'scene.go', sceneId: 'next' } }] }] } }
-    page.childIds = ['title', 'details', 'jump']
+    xml = xml.replace(/<p:cNvPr id="2"[^>]*>/, tag =>
+      tag.replace(/\/?>$/, '>') + '<a:hlinkClick r:id="jump" action="ppaction://hlinksldjump"/>' + (tag.endsWith('/>') ? '</p:cNvPr>' : ''))
+      .replace('</p:sp>', `</p:sp><p:grpSp><p:nvGrpSpPr><p:cNvPr id="101" name="details"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+        <p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="5000000" cy="4000000"/>
+        <a:chOff x="0" y="0"/><a:chExt cx="5000000" cy="4000000"/></a:xfrm></p:grpSpPr>`)
+      .replace('</p:spTree>', '</p:grpSp></p:spTree>')
+    files[rels] = strToU8(strFromU8(files[rels]).replace('</Relationships>',
+      '<Relationship Id="jump" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slide2.xml"/></Relationships>'))
   }
-  const { bytes, diagnostics } = await buildComponentPptx(project)
-  expect(diagnostics.filter(d => d.severity === 'error' || d.code === 'page-link-omitted')).toEqual([])
+  files[path] = strToU8(xml)
+  return pptxGlx(zipSync(files))
+}
+
+it.each([false, true])('can edit each GLX original table and title independently, with grouped links = %s', async grouped => {
+  const bytes = await fixture(grouped)
   const read = (source: Uint8Array) => {
     const report = inspectOfficeContent(source, 'pptx')
     if (report.format !== 'pptx') throw Error('Expected PPTX')
@@ -47,12 +47,13 @@ it.each([false, true])('can edit each exported table and title independently, wi
     { ...target('near'), type: 'tableCell', row: 0, column: 0, text: '181' },
     { ...target('title'), type: 'text', text: '校样' },
   ] })
-  const saved = read(changed.bytes).shapes
+  const reopened = await pptxGlx(changed.bytes)
+  const saved = read(reopened).shapes
   expect(new Set(saved.map(s => s.shapeId)).size).toBe(saved.length)
   expect(saved.map(s => s.text)).toEqual(expect.arrayContaining(['校样', 'subtitle']))
   expect(saved.filter(s => s.cells).map(s => s.cells![0][0])).toEqual(['181', 'far'])
   if (grouped) {
-    const session = await openEditor(changed.bytes)
+    const session = await openEditor(reopened)
     try {
       const doc = session.editor.doc, [first, next] = doc.slideOrder
       expect(queryElementLink(doc, [doc.slides[first].children[0]]).value).toEqual({ kind: 'slide', slideId: next })

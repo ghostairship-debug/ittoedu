@@ -2,6 +2,7 @@ import { test,expect } from '@playwright/test'
 import { mkdirSync, readFileSync, writeFileSync, copyFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchM20, chooseM20Workspace, closeM20, m20Row } from './helpers/g20M20Harness'
+import { active } from './helpers/glxDesktopFiles'
 import { addExcelTrial } from './helpers/acceptanceExcel'
 import { sendLive } from './helpers/glxLiveSend'
 
@@ -55,20 +56,27 @@ test('ordinary GLX creation in an empty workspace',async({},info)=>{
     }
     marks.attached=Date.now()
     result.actions.push('普通发送')
-    const visible = task==='deck' ? page.locator('.course-editor-frame:visible .canvas-stage-stack:visible, [data-program-viewport]:visible').first() : page.locator('[data-program-viewport]:visible [data-component-placement="program"] iframe').first().contentFrame()
-      .locator('body > :not(script,style,link):visible').first()
-    const startVisible=visible.waitFor({state:'visible',timeout:385000}).then(()=>{marks.firstPaintSeen=Date.now();persist()}).catch(()=>{})
+    const editor=active(page), stage=editor.locator('.glx-surface-page[data-page-id]')
+    const visible=async()=>{
+      if (task==='deck') return stage.isVisible()
+      // The authored program can be the page itself or a placed original.
+      for (const original of await stage.locator('iframe.glx-frame:visible').all()) {
+        if (await original.contentFrame().locator('body > :not(script,style,link):visible').first().isVisible()) return true
+      }
+      return false
+    }
+    const startVisible=expect.poll(visible,{timeout:385000}).toBe(true).then(()=>{marks.firstPaintSeen=Date.now();persist()}).catch(()=>{})
     await sendLive(app,page,dir,result)
     expect(result.status).toBe('completed')
     const glx=readdirSync(workspace).find(f=>f.endsWith('.glx'))
     if(glx){
-      if(!await page.locator('.course-editor-frame:visible').count()){
+      if(!await editor.isVisible()){
         const row=m20Row(page,glx)
         await expect(row).toBeVisible({timeout:15000})
         marks.openByUser=Date.now()
         await row.dblclick()
       }
-      await expect(visible).toBeVisible({timeout:15000})
+      await expect.poll(visible,{timeout:15000}).toBe(true)
       await startVisible
       await page.screenshot({path:join(dir,'first-work.png'),timeout:5000})
     }

@@ -1,9 +1,8 @@
 import type { DocumentOperation, DocumentOperationResult } from './document'
-import type { DocumentSlot } from '../document/ports'
 import type { DisclosedExecutionSettings } from './executionDesktop'
 import type { ExecutionPermissionMode } from './executionPermission'
 import type { ConversationHome } from './conversations'
-import type { ComponentAuthorRecord, ComponentAuthorField } from '../contracts/component-platform/runtime'
+import type { ComponentAuthorRecord } from '../html/preview/contracts'
 import type { ModelSelection } from './modelProvider'
 import type { SpeechSelectionSnapshot } from './speechSettings'
 
@@ -13,29 +12,16 @@ export type ToolTarget =
   | { kind: 'markdown-range'; from: number; to: number }
   /** An existing text member of an untitled page, owned by the same revision. */
   | { kind: 'source-asset'; path: string }
-  /** One visible selection may span disjoint source ranges or ordered Flow text slots. */
+  /** One visible selection may span disjoint source ranges. */
   | { kind: 'text-selection'; fragments: { target: TextFragmentTarget; separatorBefore?: string }[] }
   | { kind: 'html-author-field'; authorKey: string; field: 'text' | 'src'; record: ComponentAuthorRecord;
     source?: { from: number; to: number; quote?: '"' | "'" | '' } }
-  /** V10 instance/subtree or a data field. Text offsets count code points; math is one atom. */
-  | { kind: 'course-instance'; surfaceId: string; instanceId: string; stateId?: string | null; fieldScope?: 'data' | 'flowLayout' | 'authoring'; dataPath?: string[]; authorField?: Omit<ComponentAuthorField, 'initialValue'> & { initialValue: string }; from?: number; to?: number }
-  | { kind: 'course-audio' }
-  | { kind: 'course-sound'; soundId: string }
-  | { kind: 'course-asset'; assetId: string }
-  | { kind: 'spatial-graph'; surfaceId: string; graph: 'path' | 'relation'; graphId: string }
+  /** GLX page, its block, or an independently addressed original image path. */
   | { kind: 'course-surface'; surfaceId: string; stateId?: string | null }
-  | { kind: 'course-location'; locationId: string }
-  | { kind: 'course-owner'; locationId: string; owner: 'scene' | 'global' | 'surface' | 'world'; stateId?: string; insertionOrigin?: { x: number; y: number } }
-  | { kind: 'course-state'; locationId: string; stateId: string }
-  | { kind: 'course-interaction'; locationId: string; ruleId: string; stateId?: string }
-  | { kind: 'course-object'; locationId: string; itemId: string; stateId?: string; compositionNodeId?: string }
-  | { kind: 'flow-container'; surfaceId: string; parentId: string | null; index?: number }
-  | { kind: 'flow-block'; surfaceId: string; blockId: string; parentId: string | null }
-  | { kind: 'flow-range'; surfaceId: string; blockId: string; parentId: string | null; slot: DocumentSlot; from: number; to: number }
-  | { kind: 'course-background'; owner: 'course' | 'surface' | 'scene'; surfaceId?: string; sceneId?: string; stateId?: string }
+  | { kind: 'course-instance'; surfaceId: string; instanceId: string; stateId?: string | null }
+  | { kind: 'course-asset'; assetId: string }
 
 export type TextFragmentTarget = Extract<ToolTarget, { kind: 'markdown-range' }>
-  | (Extract<ToolTarget, { kind: 'course-instance' }> & { dataPath: string[]; from: number; to: number })
 
 export interface ToolRunGrant {
   /** Host-issued candidate preview authority, independent of formal document write grants. */
@@ -52,7 +38,8 @@ export interface ToolRunGrant {
   delegatedBy?: { runId: string; jobId: string }
   runId: string
   actor: DocumentOperation['actor']
-  documents: readonly { documentId: string; writable: readonly ToolTarget[]; selection?: readonly ToolTarget[] }[]
+  documents: readonly { documentId: string; writable: readonly ToolTarget[]; selection?: readonly ToolTarget[];
+    glxSelection?: { pageId: string; blockIds: readonly string[] } }[]
   disclosedSettings?: DisclosedExecutionSettings
   /** Host-frozen selection for native search; external MCP can omit it. */
   searchSelection?: ModelSelection
@@ -106,12 +93,7 @@ export type ToolResult =
   | { kind: 'document-operation'; result: DocumentOperationResult; affected: readonly string[]; advisories?: readonly ToolAdvisory[];
       /** Current local field, read back at the committed revision. Earlier selections remain historical. */
       currentText?: { writableTarget: string } & ({ text: string } | { total: number })
-      templateRows?: { total: number; matched: number; issues: { row: number; page: string; original: string; matches: number; reason: string; from?: string }[] };
-      products?: { operationIndex: number; tool?: string; target: string; instanceId: string; name: string; role: string;
-        contentOrigin?: 'provided' | 'blank' | 'default' | 'authoring-example';
-        container: import('../contracts/component-platform/project').ComponentContainer | null; commit: 'committed' }[];
-      /** Named states created by this transaction. Targets belong to its run and page scope. */
-      states?: { operationIndex: number; surfaceId: string; pageTarget: string; stateId: string; title: string; target: string }[] }
+      }
   | { kind: 'read'; data: unknown; nextCursor?: string; images?: readonly ToolResultImage[] }
   | { kind: 'error'; code: string; message: string; data?: unknown }
 

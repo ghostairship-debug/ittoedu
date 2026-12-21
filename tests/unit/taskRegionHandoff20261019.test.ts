@@ -4,8 +4,8 @@ import { artifactGroupInput } from '../../src/core/tools/artifactGroup'
 import { taskTargetDeclaration, taskTargetRegion, taskTargetViewport } from '../../src/shared/workbench/taskTargetContext'
 
 const region = { width: 640, height: 360, transform: [1, 0, 0, 1, 320, 180] as [number, number, number, number, number, number] }
-const destination = { documentId: 'doc', epoch: 'epoch', target: { kind: 'container', container: { kind: 'surface', surfaceId: 'page' } } }
-const context = { ...destination, revision: 4, path: 'page.structure.json', region,
+const destination = { documentId: 'doc', epoch: 'epoch', target: { kind: 'container', container: { kind: 'page', pageId: 'page' } } }
+const context = { ...destination, revision: 4, path: 'page.html', region,
   viewport: { width: 1280, height: 720 } }
 
 it('carries the host-frozen region with candidate bytes and derives one local viewport', () => {
@@ -22,7 +22,7 @@ it('does not invent a region from an observed full-page viewport, unrelated dest
   expect(taskTargetViewport(unresolved)).toEqual(unresolved.viewport)
   expect(taskTargetRegion(unresolved, destination)).toBeUndefined()
   expect(taskTargetRegion(context, { ...destination, epoch: 'reopened' })).toBeUndefined()
-  expect(taskTargetRegion(context, { ...destination, target: { kind: 'container', container: { kind: 'surface', surfaceId: 'other-page' } } })).toBeUndefined()
+  expect(taskTargetRegion(context, { ...destination, target: { kind: 'container', container: { kind: 'page', pageId: 'other-page' } } })).toBeUndefined()
   expect(taskTargetViewport({ regionStatus: 'unresolved' })).toBeUndefined()
 })
 

@@ -6,7 +6,7 @@ import { getImageDecoder } from '../imageDecoder'
 
 export type OfficeImageReader = (source: string) => Promise<HostImageInput | null>
 type Part = { part: string; partVersion: string }
-type ObservedPptxTargets = Array<Part & { charts?: Map<string, Part>; notesPart?: string; notesVersion?: string }>
+type ObservedPptxTargets = Array<Part & { sourceIndex?: number; charts?: Map<string, Part>; notesPart?: string; notesVersion?: string }>
 export type OfficeTargets = { slides?: ObservedPptxTargets; parts?: Map<string, string> }
 
 /** Retain only identifiers from the observed revision, never a second slide model. */
@@ -19,10 +19,10 @@ export function rememberOfficeTargets(targets: OfficeTargets, inspection: Office
     const slides = targets.slides ??= []
     const { slide, part, partVersion } = inspection.target
     slides[slide] ??= { part, partVersion }
-  } else if (inspection.format === 'pptx') targets.slides = inspection.slides.map(({ part, partVersion, shapes, notesPart, notesVersion }) => {
+  } else if (inspection.format === 'pptx') targets.slides = inspection.slides.map(({ part, partVersion, sourceIndex, shapes, notesPart, notesVersion }) => {
     const charts = new Map<string, Part>()
     for (const { shapeId, chart } of shapes) if (chart) charts.set(shapeId, { part: chart.part, partVersion: chart.partVersion })
-    return { part, partVersion, charts, notesPart, notesVersion }
+    return { part, partVersion, charts, notesPart, notesVersion, ...(sourceIndex !== undefined && { sourceIndex }) }
   })
 }
 
@@ -35,6 +35,7 @@ export function resolveOfficeObjectEdit(content: OfficeAgentObjectEdit, observed
   }
   if (content.format !== 'pptx') return content
   const { target } = content, slide = observed?.slides?.[target.slide]
+  if (slide?.sourceIndex !== undefined && !target.part) throw new Error('原件缺页，请用已读取的 part 确认目标。')
   const part = target.part ?? slide?.part, partVersion = target.partVersion ?? slide?.partVersion
   if (!part || !partVersion) throw new Error('尚未读取目标幻灯片，请用 office.inspect 读取目标对象。')
   return { ...content, target: { ...target, part, partVersion } }
@@ -42,7 +43,7 @@ export function resolveOfficeObjectEdit(content: OfficeAgentObjectEdit, observed
 
 /** Resolve the short tool request only after authorization. The native writer
  * still receives and validates the full preconditions and original image bytes. */
-export async function resolveOfficeEdit(content: OfficeAgentEditContent, slides?: ObservedPptxTargets,
+export async function resolveOfficeEdit(content: OfficeAgentEditContent | OfficeEditContent, slides?: ObservedPptxTargets,
   readImage?: OfficeImageReader): Promise<OfficeEditContent> {
   if (content.format === 'xlsx') return content
   const images = new Map<string, HostImageInput>()
@@ -64,6 +65,7 @@ export async function resolveOfficeEdit(content: OfficeAgentEditContent, slides?
     }
     if (!('slide' in edit)) { edits.push(edit); continue }
     const slide = slides?.[edit.slide]
+    if (slide?.sourceIndex !== undefined && !edit.part) throw new Error('原件缺页，请用已读取的 part 确认目标。')
     const part = edit.part ?? slide?.part, partVersion = edit.partVersion ?? slide?.partVersion
     if ((!part || !partVersion) && edit.type !== undefined && edit.type !== 'text')
       throw new Error('尚未读取目标幻灯片，请用 office.inspect 读取该版本的内容。')

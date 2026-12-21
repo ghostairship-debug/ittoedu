@@ -125,13 +125,13 @@ it('the actual Engine and prepared-course creation cannot bypass reference immut
   const h = await fixture(), alias = path.join(h.workspace, 'reference-alias')
   await fs.symlink(h.library, alias, process.platform === 'win32' ? 'junction' : 'dir')
   const ended = await run(h, 'full', [
-    { name: 'file.create', input: { path: path.join(alias, 'creative-reference'), name: 'forbidden.txt', kind: 'text' } },
+    { name: 'file.write', input: { mode: 'create', path: path.join(alias, 'creative-reference', 'forbidden.txt'), content: '不可写入' } },
   ], h.root)
   expect(ended.tools[0]?.result).toMatchObject({ kind: 'error', code: 'file-tool-failed' })
   const context: AgentFileContext = { runId: 'create-guard', workspaceRoot: h.workspace, permission: 'workspace',
     approvedOutsideDirectory: await fs.realpath(h.resources) }
   await expect(h.host.agentFiles.createPreparedCourse({ ...context, permission: 'full' },
-    { path: path.join(alias, 'creative-reference'), name: 'forbidden.glx', bytes: new Uint8Array() }, 'prepared-denied')).rejects.toThrow()
+    { path: path.join(alias, 'creative-reference'), name: 'forbidden.glx', bytes: await fs.readFile('creative-reference/samples/自然馆原稿.glx') }, 'prepared-denied')).rejects.toThrow()
   await h.host.agentFiles.execute(context, 'file.create',
     { path: h.resources, name: 'ordinary-parent-note.txt', kind: 'text' }, 'approved-create')
   expect(await fs.readFile(path.join(h.resources, 'ordinary-parent-note.txt'), 'utf8')).toBe('')

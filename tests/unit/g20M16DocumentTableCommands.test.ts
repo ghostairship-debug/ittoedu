@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { changeFlowTableStructure } from '../../src/core/tools/flowTableContentOperations'
 import { changeDocumentTable, documentTableOperation, type DocumentTableSelection } from '../../src/renderer/document/documentTableCommands'
-import type { FlowTableBlock } from '../../src/shared/courseProjectTypes'
+import type { DocumentTable } from '../../src/shared/document/content'
 
 const empty = () => ({ inlines: [] })
 const text = (value: string) => ({ inlines: [{ type: 'text' as const, text: value }] })
-const source = (): FlowTableBlock => ({
+const source = (): DocumentTable => ({
   id: 'table-1', type: 'table', caption: text('Caption'),
   columns: [{ id: 'a', header: text('A') }, { id: 'b', header: text('B') }, { id: 'c', header: text('C') }],
   rows: [

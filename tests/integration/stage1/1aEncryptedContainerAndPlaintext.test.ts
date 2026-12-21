@@ -134,6 +134,56 @@ it('removes app-wrap, requires the password on cold open and rotates the DEK on 
   expect(await diskTitle(copy)).toBe('另存内容')
 }, 20000)
 
+it.each(['original', 'recovery'])('keeps the other protected draft writable after closing the %s', async closeFirst => {
+  const { root, host, filename } = await setup()
+  const passphrase = randomUUID()
+  const original = await host.createGlx(createGlxModel({ title: '原稿' }), passphrase)
+  const recovery = await host.createGlxRecovery(original.documentId, createGlxModel({ title: '恢复稿',
+    files: { 'proposal/index.html': Buffer.from('<h1>外接提议</h1>') } }))
+  const recoveredPath = path.join(root, '外接修改恢复.glx')
+  const drafts = [{ snapshot: original, filename, title: '原稿' }, { snapshot: recovery, filename: recoveredPath, title: '恢复稿' }]
+  if (closeFirst === 'recovery') drafts.reverse()
+  for (const [i, item] of drafts.entries()) {
+    const { snapshot } = item
+    expect(host.glx(snapshot.documentId).encryption).toBe('passphrase')
+    if (i === 1) {
+      item.title += '续编'
+      expect((await edit(host, snapshot, item.title)).status).toBe('applied')
+    }
+    const saved = await host.saveGlx(snapshot.documentId, item.filename)
+    expect(saved.dirty).toBe(false)
+    await host.operate({ type: 'close', documentId: snapshot.documentId })
+  }
+  for (const item of drafts) {
+    await expect(host.open(item.filename)).rejects.toBeInstanceOf(GlxError)
+    const reopened = await host.open(item.filename, passphrase)
+    expect(manifest(reopened).title).toBe(item.title)
+    if (item.filename === recoveredPath)
+      expect(Buffer.from(reopened.model.resources.assets['proposal/index.html']).toString()).toBe('<h1>外接提议</h1>')
+    await host.operate({ type: 'close', documentId: reopened.documentId })
+  }
+}, 15_000)
+
+it('discovers an unindexed password-protected checkpoint without exposing its title or losing the real owner', async () => {
+  const { root, directory, host } = await setup()
+  const passphrase = randomUUID(), title = '未落索引-' + randomUUID()
+  const draft = await host.createGlx(createGlxModel({ title }), passphrase)
+  const journal = (await fs.readdir(directory)).find(name => name.endsWith('.journal'))!
+  const interrupted = path.join(root, 'crash-before-index')
+  await fs.mkdir(interrupted)
+  await fs.copyFile(path.join(directory, journal), path.join(interrupted, journal))
+  await host.glx(draft.documentId).close(false)
+  const cold = new DocumentHostService(interrupted)
+  const [item] = await cold.internalAPI.recoverySummaries!()
+  expect(item).toMatchObject({ glx: true, locked: true, dirty: true, recoverable: true })
+  expect(JSON.stringify(item)).not.toContain(title)
+  await expect(cold.restoreGlx(item!.documentId, 'wrong')).rejects.toThrow()
+  const restored = await cold.restoreGlx(item!.documentId, passphrase)
+  expect(restored.documentId).toBe(draft.documentId)
+  expect(manifest(restored).title).toBe(title)
+  await cold.glx(restored.documentId).close(false)
+})
+
 it('restores a password-only untitled checkpoint after losing the in-memory key, without replaying its edit', async () => {
   const { directory, host, filename } = await setup()
   const pass = randomUUID(), title = '未保存-' + randomUUID()
@@ -332,7 +382,7 @@ it('protects real journals, unsubmitted inputs, run checkpoints and deltas, revi
   const { DocumentHostService: RestartedHost } = await import('../../../src/main/workbench/DocumentHostService')
   const picker = new RestartedHost(directory)
   await vi.waitFor(async () => {
-    expect(await picker.operate({ type: 'recovery-summaries' })).toContainEqual(expect.objectContaining({ documentId, recoverable: true }))
+    expect(await picker.operate({ type: 'recovery-summaries' })).toContainEqual(expect.objectContaining({ documentId, glx: true, locked: true, recoverable: true }))
   })
   expect(await picker.operate({ type: 'recoverable' })).toEqual([])
   expect((await edit(host, saved, secret + ' unsaved')).status).toBe('applied')

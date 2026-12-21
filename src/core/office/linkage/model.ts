@@ -1,8 +1,9 @@
 import type { OfficeWordSource } from '../../../shared/workbench/officeFields'
 import type { WorkbookStructureEdit } from '../../../shared/workbench/workbookStructure'
+import type { EmbeddedWorkbookOrigin } from '../../../shared/workbench/workbookStructureSchema'
 
 export type EmbeddedSourceAddress = string | { assetId: string }
-export type EmbeddedWorkbookOrigin = { projectId: string; assetId: string; name: string }
+export type { EmbeddedWorkbookOrigin }
 export interface WorkspaceSourceLink {
   path: string
   mode: 'live' | 'manual' | 'pinned'
@@ -36,7 +37,7 @@ export interface LinkageOriginalAsset {
 }
 
 export type WorkbookView = { assetId: string; sheet: string; range: string }
-export type OfficeViewRange = { format: 'docx'; start?: number; end?: number } | { format: 'pptx'; slidePart: string }
+export type OfficeViewRange = { format: 'docx'; start?: number; end?: number } | { format: 'pptx'; slidePart: string; linkedDeck?: boolean }
 export type OfficeView = OfficeViewRange & { assetId: string }
 export type WorkbookProgramSelection =
   | { sheet: string; input: string; range: string }

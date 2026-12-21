@@ -1,8 +1,9 @@
 import { artifactDeliverySource } from '../../src/core/tools/HostArtifactTools'
 import { ordinaryJobCall } from '../../src/core/tools/ordinaryJobs'
 // @vitest-environment node
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { ReadonlyTaskRunner } from '../../src/main/workbench/delegation/ReadonlyTaskRunner'
@@ -21,11 +22,19 @@ vi.mock('electron', () => ({ app: { getPath: () => electronDirectory.value, getA
   shell: {}, dialog: {}, BrowserWindow: class {}, session: {}, WebContentsView: class {}, net: {}, protocol: {}, ipcMain: {},
   safeStorage: { isEncryptionAvailable: () => false, isAsyncEncryptionAvailable: async () => false }, clipboard: {}, screen: {}, webContents: {} }))
 
+const roots: string[] = []
+afterEach(async () => {
+  vi.unstubAllEnvs()
+  for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 })
+})
 async function fixture() {
-  // Windows permits process temp writes. Keep the copy outside TEMP so the owner can probe its boundary.
-  const base = path.join(process.env.AI_SCRATCH ?? 'output', 'ni07-jobs')
-  await fs.mkdir(base, { recursive: true })
-  const root = await fs.mkdtemp(path.join(base, 'run-'))
+  const root = await fs.mkdtemp(path.join(process.env.AI_SCRATCH ?? tmpdir(), 'ni07-jobs-'))
+  roots.push(root)
+  // The Windows sandbox permits temporary writes. Give it a separate temp directory
+  // so that neither the managed copy nor its sibling probe is inside that grant.
+  const temp = path.join(root, 'temp')
+  await fs.mkdir(temp)
+  for (const key of ['TEMP', 'TMP', 'TMPDIR']) vi.stubEnv(key, temp)
   const workspaceRoot = path.join(root, 'workspace')
   await fs.mkdir(workspaceRoot)
   return { root, workspaceRoot, directory: path.join(root, 'jobs'), copyRootBase: path.join(root, 'copies') }
@@ -68,7 +77,7 @@ it('production task input freezes the opened current draft and its document vers
   await fs.writeFile(path.join(paths.workspaceRoot, 'data.bin'), Uint8Array.from([0, 128, 255]))
   const documents: DocumentHostAPI = { ...host.internalAPI, subscribe: listener => host.subscribeEvents(listener),
     close: async id => { await host.operate({ type: 'close', documentId: id }) }, discardRecovery: async id => { await host.operate({ type: 'discard-recovery', documentId: id }) },
-    bootstrapCourse: async () => { throw new Error('No course') }, saveWithDialog: async () => { throw new Error('Must not save') }, closeWithDialog: async () => false }
+    saveWithDialog: async () => { throw new Error('Must not save') }, closeWithDialog: async () => false }
   const files = createLessonDocumentFiles({ recoveryDirectory: path.join(paths.root, 'source-recovery'), validateTarget: async () => {}, documents })
   const view = new DocumentFileSession({ kind: 'file', path: filename }, { ...files, documents })
   await view.open()

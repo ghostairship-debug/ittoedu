@@ -1,5 +1,4 @@
-import type { TextFormatView } from './TextFormatActions'
-import type { PropertiesPatch } from '../../ui/properties/SlideNativePropertiesPanel'
+import type { TextFormatPatch, TextFormatView } from './TextFormatActions'
 import { stepFontSize } from '../../../shared/fontSizeStep'
 
 /** CSS-backed text fields use the same format controls and style conversion in every host. */
@@ -16,8 +15,8 @@ export function domTextFormatView(text: string, style: Record<string, string | u
   } }
 }
 
-export function domTextStylePatch(textStyle: Record<string, string | undefined>, svg: boolean, view: TextFormatView, patch: PropertiesPatch): Record<string, string> {
-  const style = ('style' in patch ? patch.style : undefined) as Partial<TextFormatView['style']> | undefined, result: Record<string, string> = {}
+export function domTextStylePatch(textStyle: Record<string, string | undefined>, svg: boolean, view: TextFormatView, patch: TextFormatPatch): Record<string, string> {
+  const style = patch.style, result: Record<string, string> = {}
   if (patch.fontSizeStep) result['font-size'] = `${stepFontSize(view.style.fontSize, patch.fontSizeStep)}px`
   if (!style) return result
   if (style.fontFamily !== undefined) result['font-family'] = style.fontFamily

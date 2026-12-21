@@ -1,13 +1,12 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { setRootContainers } from '../helpers/glxWorkFixture'
+import { glxObservationFixture } from '../helpers/glxObservationFixture'
 import { ViewObservationDesktopService } from '../../src/main/workbench/observation/ViewObservationDesktopService'
 import { ViewObservationService } from '../../src/main/workbench/observation/ViewObservationService'
 import { HtmlActionService } from '../../src/main/workbench/observation/HtmlActionService'
 import type { HtmlActionFramePort, PublishedActionAutomationContext } from '../../src/main/workbench/observation/HtmlActionDesktopPort'
 import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
-import type { FrozenCandidateObservationBinding, ViewObservationSnapshot } from '../../src/shared/workbench/viewObservation'
+import type { FrozenCandidateObservationBinding } from '../../src/shared/workbench/viewObservation'
 
 const native = vi.hoisted(() => ({ windows: [] as any[], sessions: [] as any[], nextId: 0 }))
 const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'))
@@ -30,10 +29,10 @@ vi.mock('electron', async () => {
     readonly webContents: any
     constructor(readonly options: any) {
       super()
-      const frame = { processId: this.id + 100, frameToken: 'frame-' + this.id, url: '', detached: false,
+      const frame = { processId: this.id + 100, frameToken: 'frame-' + this.id, frames: [], url: '', detached: false,
         isDestroyed: () => this.destroyed }
       this.webContents = Object.assign(new EventEmitter(), { id: this.id, mainFrame: frame,
-        setWindowOpenHandler() {}, executeJavaScript: (source: string) => this.execute(source) })
+        setWindowOpenHandler() {}, capturePage: async () => ({}), executeJavaScript: (source: string) => this.execute(source) })
       native.windows.push(this)
     }
     async loadURL(url: string) { this.webContents.mainFrame.url = url }
@@ -51,7 +50,7 @@ vi.mock('electron', async () => {
         const response = await this.options.webPreferences.session.resource(new URL(url), new Request(url))
         const payload = await response.json()
         this.locationId = payload.locationId; this.stateId = payload.stateId ?? null
-        this.title = payload.published.title
+        this.title = payload.manifest.title
       } else if (source.startsWith('window.__COURSEWARE_OBSERVATION_SELECT__(')) {
         const [locationId, stateId] = JSON.parse('[' + source.slice(source.indexOf('(') + 1, -1) + ']')
         this.selections++; this.locationId = locationId; this.stateId = stateId
@@ -60,14 +59,16 @@ vi.mock('electron', async () => {
     }
   }
   return { BrowserWindow: Window, session: { fromPartition: (partition: string) => {
-    const value = { partition, protocol: { unhandle: vi.fn() }, clearStorageData: vi.fn(async () => undefined),
+    const value = { partition, protocol: { handle: vi.fn(), unhandle: vi.fn() }, clearStorageData: vi.fn(async () => undefined),
       resource: undefined as any, allowsRequest: undefined as any }
     native.sessions.push(value)
     return value
   } } }
 })
-vi.mock('../../src/main/protocols', () => ({ installEditorProtocol(session: any, resource: any) { session.resource = resource } }))
-vi.mock('../../src/main/security', () => ({ configureRestrictedSession(session: any, allowsRequest: any) { session.allowsRequest = allowsRequest } }))
+vi.mock('../../src/main/protocols', () => ({ HTML_PREVIEW_SCHEME: 'courseware-preview', installEditorProtocol(session: any, resource: any) { session.resource = resource } }))
+vi.mock('../../src/main/security', () => ({ configureRestrictedSession(session: any, allowed: ReadonlySet<string>) {
+  session.allowsRequest = (url: string) => allowed.has(new URL(url).origin)
+} }))
 vi.mock('../../src/main/workbench/observation/captureFramePaint', () => ({ waitForCaptureFramePaint: async () => undefined }))
 
 const disposals: Array<() => void> = []
@@ -78,13 +79,12 @@ afterEach(() => {
 })
 
 function fixture() {
-  const project = createBlankCourseProjectV10('Original frozen bytes')
-  setRootContainers(project, ['first', 'second'].map(id => ({ id, kind: 'slide' as const, title: id, childIds: [],
-    presentation: { states: [{ id: 'revealed', title: 'Revealed', overrides: {} }] } })))
-  project.logic = { courseState: [], navigationGuards: [], network: { connectOrigins: ['https://example.invalid'] } }
-  const snapshot: ViewObservationSnapshot = { documentId: 'doc', epoch: 'epoch', revision: 1,
-    model: { kind: 'course-v10', project, resources: { assets: {}, components: {} } },
-    binding: { kind: 'untitled', suggestedName: 'frozen.glx' }, dirty: true, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
+  const { snapshot, projectId } = glxObservationFixture('Original frozen bytes', ['first', 'second'], project => {
+    project.canvas.states.push({ id: 'revealed', pageId: 'first', name: 'Revealed' },
+      { id: 'revealed2', pageId: 'second', name: 'Second revealed' })
+  })
+  snapshot.documentId = 'doc'
+  snapshot.revision = 1
   const live = structuredClone(snapshot)
   const readLive = vi.fn(async () => live)
   const images = new ObservationImageStore()
@@ -128,12 +128,12 @@ function fixture() {
   const observe = (runId: string, locationId = 'first', candidateId = 'candidate:original', source = snapshot) =>
     views.observeFrozen({ runId, requestId: runId + ':' + locationId, snapshot: source, locationId, frozenCandidate: binding(locationId, candidateId) })
   const target = (locationId = 'first') => ({ snapshot, identity: { documentId: snapshot.documentId, epoch: snapshot.epoch,
-    revision: snapshot.revision, projectId: project.id, locationId }, frozenCandidate: binding(locationId) })
+    revision: snapshot.revision, projectId, locationId }, frozenCandidate: binding(locationId) })
   const worker = (observation: { identity: { viewGeneration?: string } }) => {
     const owned = (desktop as any).owned as Map<string, { context: PublishedActionAutomationContext; host: { worker: any } }>
     return [...owned.values()].find(value => value.context.identity.viewGeneration === observation.identity.viewGeneration)!.host.worker
   }
-  return { snapshot, live, readLive, images, desktop, actions, views, observe, target, binding, worker }
+  return { snapshot, projectId, live, readLive, images, desktop, actions, views, observe, target, binding, worker }
 }
 
 it('uses two independent child runtimes and retains original bytes while the formal document advances', async () => {
@@ -141,7 +141,7 @@ it('uses two independent child runtimes and retains original bytes while the for
   const [left, right] = await Promise.all([f.observe('left'), f.observe('right')])
   expect(left.identity.viewGeneration).not.toBe(right.identity.viewGeneration)
   expect(f.worker(left)).not.toBe(f.worker(right))
-  f.live.revision = 9; f.live.model.project.title = 'Unrelated current document'
+  f.live.revision = 9; f.live.model.source = JSON.stringify({ ...JSON.parse(f.live.model.source), title: 'Unrelated current document' })
   const filled = await f.actions.inputPublished('left', { operationId: 'left-input', handle: left.elements![1]!.handle, value: 'kept only on left' })
   const untouched = await f.observe('right')
   expect(filled.structure).toContain('clicks:0;value:kept only on left')
@@ -153,12 +153,12 @@ it('uses two independent child runtimes and retains original bytes while the for
   expect(f.snapshot).toEqual(original)
 })
 
-it('keeps live canonical checks and forbids external network only for the frozen review carrier', async () => {
+it('keeps live canonical checks and forbids external network in both isolated review carriers', async () => {
   const f = fixture(), frozen = await f.observe('checker')
   expect(f.worker(frozen).options.webPreferences.session.allowsRequest('https://example.invalid/submit')).toBe(false)
   const live = await f.views.observe({ runId: 'live', requestId: 'live-view', documentId: 'doc', epoch: 'epoch', revision: 1,
-    projectId: f.live.model.project.id, locationId: 'first' })
-  expect(f.worker(live).options.webPreferences.session.allowsRequest('https://example.invalid/submit')).toBe(true)
+    projectId: f.projectId, locationId: 'first' })
+  expect(f.worker(live).options.webPreferences.session.allowsRequest('https://example.invalid/submit')).toBe(false)
   f.live.revision++
   await expect(f.actions.clickPublished('live', { operationId: 'stale-live', handle: live.elements![0]!.handle })).rejects.toThrow('来源版本已改变')
   expect(f.worker(live).actions).toBe(0)
@@ -172,7 +172,7 @@ it('rejects cross-run handles, forged contexts, changed candidates and changed f
   await expect(f.desktop.currentContext({ ...context, runId: 'other' })).rejects.toThrow('载体已停止或切换')
   await expect(f.desktop.currentContext({ ...context, frozenCandidate: { ...f.binding(), scopeVersion: 'forged' } })).rejects.toThrow('载体已停止或切换')
   await expect(f.observe('first', 'first', 'candidate:other')).rejects.toThrow('不能更换冻结候选')
-  const forged = structuredClone(f.snapshot); forged.model.project.title = 'Different bytes, same claimed identity'
+  const forged = structuredClone(f.snapshot); forged.model.resources.assets['first.html'] = new TextEncoder().encode('Different bytes, same claimed identity')
   await expect(f.observe('first', 'first', 'candidate:original', forged)).rejects.toThrow('原身份或字节不能替换')
   expect(f.worker(other).destroyed).toBe(false)
   expect(f.readLive).not.toHaveBeenCalled()
@@ -232,9 +232,9 @@ it('retains legal runtime state, and reports actual navigation without relabelli
   const reobserved = await f.observe('checker')
   expect(reobserved.identity.stateId).toBe('revealed')
   expect(worker.selections).toBe(0)
-  worker.nextLocation = 'second'; worker.nextState = undefined
+  worker.nextLocation = 'second'; worker.nextState = 'revealed2'
   const navigated = await f.actions.clickPublished('checker', { operationId: 'navigate', handle: reobserved.elements![0]!.handle })
-  expect(navigated).toMatchObject({ identity: { locationId: 'second', stateId: 'revealed' }, frozenCandidate: f.binding('first') })
+  expect(navigated).toMatchObject({ identity: { locationId: 'second', stateId: 'revealed2' }, frozenCandidate: f.binding('first') })
   expect(f.actions.publishedIdentity('checker')).toMatchObject({ locationId: 'second', frozenCandidate: f.binding('first') })
   const explicit = await f.observe('checker', 'second')
   expect(explicit).toMatchObject({ identity: { locationId: 'second' }, frozenCandidate: f.binding('second') })

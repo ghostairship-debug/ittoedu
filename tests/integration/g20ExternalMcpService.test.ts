@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { CallToolResultSchema, ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js'
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ViewObservationService, type ViewObservationServiceOptions } from '../../src/main/workbench/observation/ViewObservationService'
 import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
@@ -16,16 +17,16 @@ import { toolFailed } from '../../src/core/tools/modelToolResult'
 import type { ToolResult } from '../../src/shared/workbench/tools'
 import type { ComputeJobInput } from '../../src/shared/workbench/compute'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
+import { externalUiStateSchema } from '../../src/shared/workbench/external'
 import type { ExternalFilePort } from '../../src/main/workbench/external/ExternalMcpService'
 import { mcpObjectInputSchema } from '../../src/main/workbench/external/mcpObjectInputSchema'
 import type { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
 import type { ExternalApproval } from '../../src/main/workbench/external/ExternalMcpService'
 import { callTool, residentMcpFixture, type ResidentToolReply } from '../helpers/residentMcpFixture'
-import { setRootContainers } from '../helpers/glxWorkFixture'
 import { OpenImageService } from '../../src/main/workbench/assetSources/OpenImageService'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { artifactDeliverySource } from '../../src/core/tools/HostArtifactTools'
-import { loadToolsDefinition } from '../../src/main/workbench/execution/professionalTools'
+import { loadToolsDefinition } from '../../src/core/tools/ToolRegistration'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import type { LocalToolRunner } from '../../src/main/workbench/delegation/LocalToolRunner'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
@@ -62,7 +63,11 @@ async function fixture(options: { confirm?: (request: ExternalApproval) => boole
   const events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
   const mcp = await residentMcpFixture({ host, directory, workspaceRoot: workspace, appendEvent: event => events.append(event), confirm: options.confirm, files: options.files,
     settings: { permission: options.permission ?? 'workspace', ...(options.enabled !== undefined ? { enabled: options.enabled } : {}), ...(options.port !== undefined ? { port: options.port } : {}) } })
-  cleanups.push(() => mcp.close())
+  cleanups.push(async () => {
+    await mcp.close()
+    for (const item of host.registry.listIdentities()) if (host.registry.get(item.documentId).glx)
+      await host.registry.close(item.documentId, { discardDirty: true })
+  })
   await mcp.conversations.registerWorkspace({ workspaceId: 'second', rootPath: await realpath(second), managed: false, authorization: 'user-selected' })
   return { directory, workspace, second, host, events, ...mcp }
 }
@@ -121,8 +126,8 @@ it('keeps an undeclared client on one complete text envelope and an explicit fro
     return JSON.parse(first.text)
   }
   expect(JSON.stringify(await text('tools.load', {}))).not.toContain('inputSchema')
-  const loaded = await text('tools.load', { names: ['course.createFromHtml'] })
-  expect(loaded.result.data.tools[0]).toMatchObject({ name: 'course.createFromHtml', inputSchema: expect.any(Object),
+  const loaded = await text('tools.load', { names: ['file.write'] })
+  expect(loaded.result.data.tools[0]).toMatchObject({ name: 'file.write', inputSchema: expect.any(Object),
     invocation: { name: 'tools.call' } })
   expect(JSON.stringify(loaded).match(/"inputSchema":/g)).toHaveLength(1)
   const input = { mode: 'create', path: 'single.txt', content: 'once' }
@@ -139,26 +144,26 @@ it('loads exact names and families together over real MCP while diagnosing unava
   const f = await fixture(), client = await f.connect('exact-tool-discovery')
   const changed = vi.fn()
   client.setNotificationHandler(ToolListChangedNotificationSchema, changed)
-  const document = await f.host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10('Discovery'), resources: { assets: {}, components: {} } }, 'discovery.h5lesson')
-  await f.host.internalAPI.save(document.documentId, path.join(f.workspace, 'discovery.h5lesson'))
-  expect((await callTool(client, 'file.read', { path: 'discovery.h5lesson' })).isError).toBe(false)
+  const document = await f.host.createGlx(createGlxModel({ title: 'Discovery' }))
+  await f.host.saveGlx(document.documentId, path.join(f.workspace, 'discovery.glx'))
+  expect((await callTool(client, 'file.read', { path: 'discovery.glx' })).isError).toBe(false)
   const initial = (await client.listTools()).tools
   expect(initial.find(tool => tool.name === 'tools.load')!.inputSchema).toEqual(loadToolsDefinition.inputSchema)
-  expect(initial.some(tool => tool.name === 'object.author')).toBe(false)
-  const named = await callTool(client, 'tools.load', { names: ['object.author', 'not.registered', 'local.run'] })
+  expect(initial.some(tool => tool.name === 'office.inspect')).toBe(false)
+  const named = await callTool(client, 'tools.load', { names: ['office.inspect', 'not.registered', 'local.run'] })
   expect(named.isError, JSON.stringify(named.structuredContent.result)).toBe(false)
-  expect(data(named)).toMatchObject({ tools: [expect.objectContaining({ name: 'object.author' })], unavailable: [
+  expect(data(named)).toMatchObject({ tools: [expect.objectContaining({ name: 'office.inspect' })], unavailable: [
     { name: 'not.registered', code: 'unknown-tool' }, { name: 'local.run', code: 'service-unavailable' },
   ] })
-  expect((await client.listTools()).tools.some(tool => tool.name === 'object.author')).toBe(true)
-  const combined = await callTool(client, 'tools.load', { families: ['interaction'], names: ['object.place', 'another.unknown'] })
+  expect((await client.listTools()).tools.some(tool => tool.name === 'office.inspect')).toBe(true)
+  const combined = await callTool(client, 'tools.load', { families: ['office'], names: ['project.edit', 'another.unknown'] })
   expect(combined.isError, JSON.stringify(combined.structuredContent.result)).toBe(false)
-  expect(data(combined)).toMatchObject({ loaded: ['interaction'], tools: expect.arrayContaining([
-    expect.objectContaining({ name: 'object.place', inputSchema: expect.any(Object) }),
-    expect.objectContaining({ name: 'interaction.update', inputSchema: expect.any(Object) }),
+  expect(data(combined)).toMatchObject({ loaded: ['office'], tools: expect.arrayContaining([
+    expect.objectContaining({ name: 'project.edit', inputSchema: expect.any(Object) }),
+    expect.objectContaining({ name: 'office.edit', inputSchema: expect.any(Object) }),
   ]),
     unavailable: [{ name: 'another.unknown', code: 'unknown-tool' }] })
-  expect((await client.listTools()).tools.some(tool => tool.name === 'interaction.update')).toBe(true)
+  expect((await client.listTools()).tools.some(tool => tool.name === 'office.edit')).toBe(true)
   expect(changed).not.toHaveBeenCalled()
 })
 
@@ -290,10 +295,10 @@ it.each(['ask', 'outside-workspace', 'denied', 'stop-approved'] as const)('binds
         ...artifactDeliverySource(source), bytes, approvedTargetPath: approvedPaths?.[0], assertActive }),
     },
   })
-  const document = await f.host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10('Resource owner'), resources: { assets: {}, components: {} } }, 'source.h5lesson')
-  await f.host.internalAPI.save(document.documentId, path.join(f.workspace, 'source.h5lesson'))
+  const document = await f.host.createGlx(createGlxModel({ title: 'Resource owner' }))
+  await f.host.saveGlx(document.documentId, path.join(f.workspace, 'source.glx'))
   const client = await f.connect('artifact-path-owner')
-  expect((await callTool(client, 'file.read', { path: 'source.h5lesson' })).isError).toBe(false)
+  expect((await callTool(client, 'file.read', { path: 'source.glx' })).isError).toBe(false)
   const found = data(await callTool(client, 'image.search', { query: 'fixture', limit: 1 }))
   const fetchedReply = await callTool(client, 'image.fetch', { image: found.candidates[0].image })
   expect(fetchedReply.isError, JSON.stringify(fetchedReply.structuredContent.result)).toBe(false)
@@ -341,11 +346,9 @@ it('delivers every typed prepared image through the real MCP reply without decod
 
 it('puts pixels only in image blocks, with an addressable single text receipt on an unknown client', async () => {
   const f = await fixture()
-  const project = createBlankCourseProjectV10('Frame')
-  const { documentId, epoch, revision } = await f.host.internalAPI.create({ kind: 'course-v10', project,
-    resources: { assets: {}, components: {} } }, 'frame.glx')
-  f.ui.state = { workspaceId: 'space', activeDocumentId: documentId, selection: { documentId, epoch, revision,
-    targets: [{ kind: 'course-surface', surfaceId: project.rootIds[0]! }] } }
+  const { documentId, epoch, revision } = await f.host.createGlx(createGlxModel({ title: 'Frame' }))
+  f.ui.state = externalUiStateSchema.parse({ workspaceId: 'space', activeDocumentId: documentId, selection: { documentId, epoch, revision,
+    targets: [], glxSelection: { pageId: 'start', blockIds: [] } } })
   const bytes = await sharp({ create: { width: 120, height: 80, channels: 3, background: '#205ca9' } }).png().toBuffer()
   const structure = ['Header', 'large'.repeat(1600), 'Footer']
   const capture = vi.fn<ViewObservationServiceOptions['captureIsolated']>(async ({ identity }) =>
@@ -364,7 +367,7 @@ it('puts pixels only in image blocks, with an addressable single text receipt on
     expect(first.text).not.toContain(bytes.toString('base64'))
     return { ...JSON.parse(first.text), blocks: rest }
   }
-  const target = (await invoke('workbench.state', {})).result.data.selection.targets[0].target
+  const target = (await invoke('workbench.state', {})).result.data.activeDocument.target
   const observed = await invoke('view.observe', { target, clip: { x: 0, y: 0, width: 20, height: 30 } })
   expect(observed.blocks).toHaveLength(1)
   expect(await sharp(Buffer.from(observed.blocks[0].data, 'base64')).metadata()).toMatchObject({ width: 20, height: 30 })
@@ -442,16 +445,16 @@ it('serves the resident MCP protocol with the static file definitions, professio
   }
   expect(data(await callTool(client, 'tools.load', { names: localOnly })).tools).toEqual([])
   expect(names).not.toContain('course.createFromHtml')
-  const htmlImport = await callTool(client, 'tools.load', { names: ['course.createFromHtml'] })
-  expect(data(htmlImport)).toMatchObject({ unavailable: [], tools: [{ name: 'course.createFromHtml',
-    inputSchema: { required: ['sourcePath'], properties: { sourcePath: { type: 'string', minLength: 1 } } } }] })
-  expect((await client.listTools()).tools.map(tool => tool.name)).toContain('course.createFromHtml')
+  const htmlImport = await callTool(client, 'tools.load', { names: ['file.write', 'course.createFromHtml'] })
+  expect(data(htmlImport)).toMatchObject({ unavailable: [{ name: 'course.createFromHtml', code: 'unknown-tool' }],
+    tools: [{ name: 'file.write', inputSchema: expect.any(Object) }] })
+  expect((await client.listTools()).tools.map(tool => tool.name)).not.toContain('course.createFromHtml')
   // MCP exposes additive root properties for native discovery; every canonical
   // branch and execution constraint must remain in the transport descriptor.
   for (const tool of professional) expect(listed.find(item => item.name === tool.name)!.inputSchema).toMatchObject(tool.schema)
-  // Selection, not passthrough: course editing tools need an opened course document first.
-  expect((await f.host.tools.describe()).some(tool => tool.name === 'object.update')).toBe(true)
-  expect(names).not.toContain('object.update')
+  // Project editing requires a writable project even in a writable directory.
+  expect(describeTools(['project.edit'])[0]!.name).toBe('project.edit')
+  expect(names).not.toContain('project.edit')
 
   const read = await callTool(client, 'file.read', { path: 'notes.md' })
   expect(read.isError, JSON.stringify(read.structuredContent.result)).toBe(false)
@@ -593,6 +596,8 @@ it('gives the foreground selection actionable handles through the read-only work
 
 it.each(['workspace', 'read-only'] as const)('narrows only after explicit mapped focus, preserving discovery and %s authority', async permission => {
   const f = await fixture({ permission })
+  const execute = vi.fn(async (): Promise<never> => { throw new Error('Discovery must not issue an Office edit') })
+  f.host.tools.configureHostServices({ office: { execute } })
   const document = await f.host.internalAPI.open(path.join(f.workspace, 'notes.md'))
   const residentClient = await f.connect('Resident discovery client')
   const resident = (await residentClient.listTools()).tools.map(tool => tool.name)
@@ -623,29 +628,33 @@ it.each(['workspace', 'read-only'] as const)('narrows only after explicit mapped
 
   const retired = await callTool(client, 'tools.load', { names: ['project.read'] })
   expect(data(retired)).toMatchObject({ tools: [], unavailable: [{ name: 'project.read', code: 'unknown-tool' }] })
-  const beforeAsset = (await client.listTools()).tools.map(tool => tool.name)
-  expect(beforeAsset).not.toContain('project.read')
+  const beforeOffice = (await client.listTools()).tools.map(tool => tool.name)
+  expect(beforeOffice).not.toContain('project.read')
   // Explicit discovery after the narrowing assertions adds one real schema,
   // without replacing the frozen session's read/write authority below.
-  const asset = await callTool(client, 'tools.load', { names: ['asset.search'] })
-  expect(asset.isError).toBe(false)
-  const assetSchema = describeTools(['asset.search'])[0]!.schema
-  expect(data(asset).tools).toEqual([{ name: 'asset.search' }])
-  expect(JSON.stringify(asset)).not.toContain('inputSchema')
-  expect(asset.content).toEqual([])
+  const office = await callTool(client, 'tools.load', { names: ['office.inspect'] })
+  expect(office.isError).toBe(false)
+  const schema = describeTools(['office.inspect'])[0]!.schema
+  expect(data(office).tools).toEqual([{ name: 'office.inspect' }])
+  expect(JSON.stringify(office)).not.toContain('inputSchema')
+  expect(office.content).toEqual([])
   await vi.waitFor(() => expect(refreshes).toHaveLength(2))
   const refreshed = (await refreshes[1]!).tools
-  const definition = refreshed.find(tool => tool.name === 'asset.search')!
-  expect(definition.inputSchema).toEqual(mcpObjectInputSchema(assetSchema))
-  // Both search modes remain constrained by the original union, with fields also visible to root-only clients.
-  expect(definition.inputSchema).toMatchObject({ ...assetSchema, properties: {
-    query: { type: 'string', minLength: 1 }, packageId: { type: 'string', minLength: 1 },
+  const definition = refreshed.find(tool => tool.name === 'office.inspect')!
+  expect(definition.inputSchema).toEqual(mcpObjectInputSchema(schema))
+  expect(definition.inputSchema).toMatchObject({ ...schema, properties: {
+    path: expect.any(Object), find: expect.any(Object), object: expect.any(Object),
   } })
-  const withAsset = refreshed.map(tool => tool.name)
-  expect(data(await callTool(client, 'tools.load', { names: ['asset.search'] })).tools).toEqual([{ name: 'asset.search' }])
+  const inspect = new AjvJsonSchemaValidator().getValidator(definition.inputSchema)
+  expect(inspect({ path: 'report.xlsx' }).valid).toBe(true)
+  expect(inspect({ path: '' }).valid).toBe(false)
+  expect(inspect({ path: 0 }).valid).toBe(false)
+  const withOffice = refreshed.map(tool => tool.name)
+  expect(data(await callTool(client, 'tools.load', { names: ['office.inspect'] })).tools).toEqual([{ name: 'office.inspect' }])
   expect(refreshes).toHaveLength(2)
-  expect(withAsset.filter(name => !beforeAsset.includes(name))).toEqual(['asset.search'])
-  expect(withAsset.filter(name => name !== 'asset.search')).toEqual(beforeAsset)
+  expect(withOffice.filter(name => !beforeOffice.includes(name))).toEqual(['office.inspect'])
+  expect(withOffice.filter(name => name !== 'office.inspect')).toEqual(beforeOffice)
+  expect(execute).not.toHaveBeenCalled()
   expect((await f.service.status()).sessions.find(session => session.clientName === 'Explicit focus client')!.permission).toBe(permission)
   const target = state.selection.targets[0].target
   expect((await callTool(client, 'read', { target })).structuredContent.result).toMatchObject({ kind: 'read', data: { text: 'BBB' } })
@@ -667,12 +676,12 @@ it.each(['workspace', 'read-only'] as const)('narrows only after explicit mapped
 })
 
 it('freezes the first precise disclosure per run, preserves exact-name discovery and resets it on rebind', async () => {
-  const f = await fixture(), project = createBlankCourseProjectV10('Focus disclosure')
-  project.definitions.box = { id: 'box', role: 'content', implementation: { kind: 'source', language: 'javascript',
-    source: 'export default {mount(){return {update(){},dispose(){}}}}' } }
-  project.instances.box = { id: 'box', definitionId: 'box', data: {} }
-  setRootContainers(project, [{ id: 'flow', kind: 'flow', title: '讲义', childIds: ['box'] }])
-  const course = await f.host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'focus.glx')
+  const f = await fixture()
+  const course = await f.host.createGlx(createGlxModel({ title: 'Focus disclosure', entry: 'index.html', files: {
+    'card.html': Buffer.from('<p>Card</p>'),
+    '.guoling/canvas.json': Buffer.from(JSON.stringify({ cameras: [], states: [],
+      blocks: [{ id: 'card', pageId: 'start', path: 'card.html', frame: { x: 10, y: 20, w: 100, h: 50, z: 1 } }] })),
+  } }))
   const document = await f.host.internalAPI.open(path.join(f.workspace, 'notes.md'))
   f.ui.state = { workspaceId: 'space', activeDocumentId: course.documentId }
   const client = await f.connect('Frozen disclosure client')
@@ -681,26 +690,34 @@ it('freezes the first precise disclosure per run, preserves exact-name discovery
   for (const name of ['asset.search', 'project.list', 'project.read', 'project.apply', 'object.update', 'office.inspect'])
     expect(generalNames, name).not.toContain(name)
   expect(data(await callTool(client, 'workbench.state')).selection).toBeNull()
-  expect((await client.listTools()).tools.map(tool => tool.name)).toContain('object.update')
+  expect((await client.listTools()).tools.map(tool => tool.name)).toContain('project.edit')
 
-  f.ui.state = { ...f.ui.state, selection: { documentId: course.documentId, epoch: course.epoch, revision: course.revision,
-    targets: [{ kind: 'course-instance', surfaceId: 'flow', instanceId: 'box' }] } }
+  const current = { documentId: course.documentId, epoch: course.epoch, revision: course.revision, targets: [],
+    glxSelection: { pageId: 'start', blockIds: ['card'] } }
+  f.ui.state = externalUiStateSchema.parse({ ...f.ui.state, selection: current })
   const focused = data(await callTool(client, 'workbench.state'))
-  expect(focused.selection.targets).toEqual([{ kind: 'course-instance', target: expect.any(String) }])
+  expect(focused.documents).toContainEqual(expect.objectContaining({ documentId: course.documentId, kind: 'glx-v2' }))
+  expect(focused.selection).toEqual(current)
+  expect(focused.activeDocument.target).toEqual(expect.any(String))
   const contentNames = (await client.listTools()).tools.map(tool => tool.name)
-  expect(contentNames).toEqual(expect.arrayContaining(['file.read', 'project.apply']))
+  expect(contentNames).toEqual(expect.arrayContaining(['file.read', 'project.edit']))
   expect(contentNames).not.toContain('object.update')
   expect(contentNames).not.toContain('project.list')
-  const files = await callTool(client, 'file.list', { project: focused.activeDocument.target })
+  const files = await callTool(client, 'file.list', { source: 'project', project: focused.activeDocument.target })
   expect(files.isError, JSON.stringify(files.structuredContent.result)).toBe(false)
   expect((await client.listTools()).tools.map(tool => tool.name)).not.toContain('project.list')
+  for (const stale of [{ revision: current.revision + 1 }, { glxSelection: { pageId: 'start', blockIds: ['missing'] } }]) {
+    f.ui.state = externalUiStateSchema.parse({ ...f.ui.state, selection: { ...current, ...stale } })
+    expect(data(await callTool(client, 'workbench.state'))).toMatchObject({ selection: null,
+      selectionUnavailable: { code: 'selection-changed' } })
+  }
 
   f.ui.state = { workspaceId: 'space', activeDocumentId: document.documentId,
     selection: { documentId: document.documentId, epoch: document.epoch, revision: document.revision,
       targets: [{ kind: 'markdown-range', from: 4, to: 7 }] } }
   const later = data(await callTool(client, 'workbench.state'))
   expect(later.selection.targets[0].kind).toBe('markdown-range')
-  expect((await client.listTools()).tools.map(tool => tool.name)).toEqual(expect.arrayContaining(['file.read', 'project.apply']))
+  expect((await client.listTools()).tools.map(tool => tool.name)).toEqual(expect.arrayContaining(['file.read', 'project.edit']))
 
   const id = (await f.service.status()).sessions[0]!.sessionId
   await f.service.configureSession(id, 'full')
@@ -713,7 +730,7 @@ it('freezes the first precise disclosure per run, preserves exact-name discovery
   const reboundNames = (await client.listTools()).tools.map(tool => tool.name)
   expect(reboundNames).not.toContain('asset.search')
   expect(reboundNames).not.toContain('project.list')
-  expect(reboundNames).not.toContain('project.apply')
+  expect(reboundNames).not.toContain('project.edit')
   expect((await callTool(client, 'read', { target: rebound.selection.targets[0].target })).isError).toBe(false)
   expect((await callTool(client, 'read', { target: later.selection.targets[0].target })).isError).toBe(true)
   expectSameAuthorState(f.host.registry.get(course.documentId).read(), course)
@@ -790,11 +807,10 @@ it('keeps legacy page identities readable but diagnoses unversioned text offsets
   expect((await client.listTools()).tools.map(tool => tool.name)).not.toContain('asset.search')
   expectSameAuthorState(f.host.registry.get(document.documentId).read(), document)
 
-  const project = createBlankCourseProjectV10('Legacy stable page')
-  const course = await f.host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'legacy.glx')
+  const course = await f.host.createGlx(createGlxModel({ title: 'Stable page' }))
   f.ui.state = { workspaceId: 'space', activeDocumentId: course.documentId,
-    selection: { documentId: course.documentId, targets: [{ kind: 'course-surface', surfaceId: project.rootIds[0] }] } }
-  const pageClient = await f.connect('Legacy page focus client')
+    selection: { documentId: course.documentId, targets: [{ kind: 'course-surface', surfaceId: 'start' }] } }
+  const pageClient = await f.connect('Page focus client')
   const state = data(await callTool(pageClient, 'workbench.state'))
   expect(state.selection).toMatchObject({ documentId: course.documentId, epoch: course.epoch, revision: course.revision,
     targets: [{ kind: 'course-surface', target: expect.any(String) }] })
@@ -996,15 +1012,27 @@ it('uses registry effects for readonly delegation receipts instead of starting a
 
 
 it('fetches resource-only images without an ask modification prompt while target application still asks', async () => {
-  const f = await fixture({ permission: 'ask' }), client = await f.connect('resource-only-ask')
+  const f = await fixture({ permission: 'ask' })
+  const bytes = await readFile(path.resolve('tests/fixtures/g20M17/local-media.png'))
+  const project = await f.host.createGlx(createGlxModel({ title: 'Image approval', files: {
+    'index.html': Buffer.from('<main>待插入</main>'), 'downloaded-original.png': bytes,
+  } }))
+  f.ui.state = { workspaceId: 'space', activeDocumentId: project.documentId }
+  const client = await f.connect('resource-only-ask')
+  const { target } = data(await callTool(client, 'workbench.state')).activeDocument
   vi.spyOn(f.host.tools, 'resolveRunTool').mockImplementation(async (_run, name) => describeTools([name])[0] ?? null)
-  const execute = vi.spyOn(f.host.tools, 'execute').mockResolvedValue({ kind: 'read', data: { status: 'ready', resource: 'downloaded-original' } })
+  const execute = vi.spyOn(f.host.tools, 'execute').mockResolvedValueOnce({ kind: 'read', data: { status: 'ready', resource: 'downloaded-original' } })
   const resource = await callTool(client, 'image.fetch', { image: 'approved-open-image' })
   expect(resource.isError).toBe(false)
   expect(f.approvals).toHaveLength(0)
   expect(resource.structuredContent.operationScope).toBeDefined()
-  const applied = await callTool(client, 'image.fetch', { image: 'approved-open-image', path: '/current-page/image' })
-  expect(applied.isError).toBe(false)
+  // Referencing an existing project original edits the live GLX, independently of the resource fetch.
+  const applied = await callTool(client, 'file.patch', { source: 'project', project: target, path: 'index.html',
+    oldText: '待插入', newText: '<img src="downloaded-original.png">' })
+  expect(applied.isError, JSON.stringify(applied.structuredContent.result)).toBe(false)
   expect(f.approvals).toMatchObject([{ reason: 'ask' }])
-  expect(execute).toHaveBeenCalledTimes(2)
+  expect(execute.mock.calls.map(([, , call]) => call.name)).toEqual(['image.fetch', 'file.patch'])
+  const snapshot = f.host.registry.get(project.documentId).read()
+  expect(snapshot).toMatchObject({ revision: 1, undoDepth: 1 })
+  expect(Buffer.from(snapshot.model.resources.assets['index.html']!).toString()).toBe('<main><img src="downloaded-original.png"></main>')
 })

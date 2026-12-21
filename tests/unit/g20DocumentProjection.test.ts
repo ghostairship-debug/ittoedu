@@ -35,7 +35,6 @@ async function host() {
   }
   const a = await create('a.md'), b = await create('b.md')
   const api: DocumentHostAPI = {
-    async bootstrapCourse() { throw new Error('Course bootstrap is outside this Markdown fixture') },
     async list() { return registry.list() },
     async create(model, name) { return (await registry.create(model, name)).read() },
     async open() { throw new Error('This test uses untitled documents') },

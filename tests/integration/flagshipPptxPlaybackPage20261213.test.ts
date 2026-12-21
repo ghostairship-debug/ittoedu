@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs'
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import PptxGenJS from 'pptxgenjs'
 import { expect, it } from 'vitest'
 
@@ -24,7 +24,7 @@ it('keeps the editor footer on the displayed slide throughout playback and retur
     })
   `, loader: 'tsx', resolveDir: process.cwd() }, bundle: true, jsx: 'automatic', platform: 'browser', target: 'es2022',
     define: { 'process.env.NODE_ENV': '"production"' }, write: false, outfile: 'deck.js', logLevel: 'silent' })
-  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined })
+  const browser = await launchTestChromium()
   try {
     const page = await browser.newPage({ viewport: { width: 1344, height: 1024 } })
     page.setDefaultTimeout(15_000)

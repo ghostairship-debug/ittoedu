@@ -12,7 +12,7 @@ const chart = 'import csv\nfrom pathlib import Path\nrows = list(csv.DictReader(
 test('M30 T1 fixture: zero-document delivery, HTML editing, review, fork and live action in Electron', async ({}, info) => {
   test.skip(process.platform !== 'win32', 'The real Windows Electron workspace is required.')
   test.setTimeout(240_000)
-  const base = join(root, 'output/g20/b24')
+  const base = join(process.env.AI_SCRATCH ?? join(root, 'output'), 'g20/b24')
   mkdirSync(base, { recursive: true })
   const directory = mkdtempSync(join(base, 'electron-zero-document-'))
   const workspace = join(directory, 'workspace')
@@ -70,20 +70,20 @@ test('M30 T1 fixture: zero-document delivery, HTML editing, review, fork and liv
       }
       response.end(event('t1-final', { content: '已生成四份文件，可打开 report.html 查看。' }, 'stop'))
     } else if (step === 4) {
-      if (!names.includes(modelToolWireName('html.observe'))) throw new Error('HTML document reference did not expose html.observe')
-      response.end(event('t2-observe', { tool_calls: [call(0, 't2-observe', 'html.observe', {})] }, 'tool_calls'))
+      if (!names.includes(modelToolWireName('view.observe'))) throw new Error('HTML document reference did not expose view.observe')
+      response.end(event('t2-observe', { tool_calls: [call(0, 't2-observe', 'view.observe', { detail: 'high' })] }, 'tool_calls'))
     } else if (step === 5) {
       const receipt = receipts.find(message => message.tool_call_id === 't2-observe')
       const observation = JSON.parse(receipt?.content ?? '{}').data as { source?: string; elements?: Array<{ handle: string; label: string }> }
       const target = observation?.elements?.find(element => element.label === '切换')
       if (observation.source !== 'live-html-preview' || !target?.handle) throw new Error('No live HTML anchor handle')
-      response.end(event('t2-click', { tool_calls: [call(0, 't2-click', 'html.click', { handle: target.handle })] }, 'tool_calls'))
+      response.end(event('t2-click', { tool_calls: [call(0, 't2-click', 'view.check', { steps: [{ action: 'click', target: { handle: target.handle } }] })] }, 'tool_calls'))
     } else if (step === 6) {
       const receipt = receipts.find(message => message.tool_call_id === 't2-click')
       const observation = JSON.parse(receipt?.content ?? '{}').data as { source?: string; currentUrl?: string; generation?: number }
       if (observation.source !== 'live-html-preview' || !observation.currentUrl?.endsWith('#done')
         || observation.generation !== 2) throw new Error('HTML click did not produce a second live observation')
-      response.end(event('t2-errors', { tool_calls: [call(0, 't2-errors', 'html.errors', {})] }, 'tool_calls'))
+      response.end(event('t2-errors', { tool_calls: [call(0, 't2-errors', 'view.observe', { detail: 'errors' })] }, 'tool_calls'))
     } else if (step === 7) {
       const receipt = receipts.find(message => message.tool_call_id === 't2-errors')
       const result = JSON.parse(receipt?.content ?? '{}').data as { errors?: unknown[] }
@@ -107,10 +107,14 @@ test('M30 T1 fixture: zero-document delivery, HTML editing, review, fork and liv
     await expect(page.locator('.workspace-document-tabs').getByRole('tab')).toHaveCount(0)
     await page.getByRole('button', { name: '新建会话', exact: true }).click()
     await expect(page.locator('.execution-assistant__session-row > button[aria-current="page"]')).toBeVisible()
-    const composer = page.getByLabel('给创作助手发消息', { exact: true })
+    const composer = page.getByLabel('给果铃AI发消息', { exact: true })
     await composer.fill('读取 sales.csv，交付 Python、JSON、HTML、CSS 文件并提供可预览的报告。')
     await page.getByRole('region', { name: '创作助手', exact: true }).getByRole('button', { name: '发送', exact: true }).click()
+    await expect(page.getByRole('tab', { name: /^report\.html/ })).toBeVisible()
+    const expand = page.getByRole('button', { name: '展开对话', exact: true })
+    if (await expand.isVisible()) await expand.click()
     await expect(page.getByText('已生成四份文件，可打开 report.html 查看。', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: '收起对话', exact: true }).click()
     expect(step).toBe(3)
     expect(requests).toHaveLength(3)
     expect(readFileSync(join(workspace, 'sales.csv'), 'utf8')).toBe('month,amount\nJan,20\nFeb,22\n')
@@ -118,7 +122,7 @@ test('M30 T1 fixture: zero-document delivery, HTML editing, review, fork and liv
     expect(JSON.parse(readFileSync(join(workspace, 'summary.json'), 'utf8'))).toEqual({ total: 42, count: 2 })
     expect(readFileSync(join(workspace, 'report.css'), 'utf8')).toContain('sans-serif')
     expect(readFileSync(join(workspace, 'report.html'), 'utf8')).toBe(html)
-    expect(existsSync(join(workspace, 'lesson.h5lesson'))).toBe(false)
+    expect(existsSync(join(workspace, 'lesson.glx'))).toBe(false)
 
     // A file created by the built-in Agent must be visible in the ordinary workspace tree.
     const row = page.getByRole('tree', { name: '工作空间文件' }).getByRole('button', { name: 'report.html', exact: true })
@@ -132,14 +136,14 @@ test('M30 T1 fixture: zero-document delivery, HTML editing, review, fork and liv
       ready: document.readyState, scripts: Array.from(document.scripts).map(script => script.src),
       html: body.innerHTML.slice(0, 300),
     }))
-    await region.getByRole('toolbar', { name: 'HTML 分页' }).getByRole('button', { name: '编辑预览' }).click()
+    await region.getByRole('toolbar', { name: 'HTML 分页' }).getByRole('button', { name: '编辑', exact: true }).click()
     await expect(region.getByRole('toolbar', { name: 'HTML 分页' }).getByRole('button', { name: '完成编辑' }))
       .toHaveAttribute('aria-pressed', 'true')
     await preview.locator('#report-summary').dblclick()
-    const dialog = page.getByRole('dialog', { name: '编辑 HTML 文字', exact: true })
-    await expect(dialog).toBeVisible()
-    await dialog.getByRole('textbox', { name: 'HTML 文字' }).fill('两个月合计 42')
-    await dialog.getByRole('button', { name: '应用', exact: true }).click()
+    const inline = page.getByRole('textbox', { name: '编辑此处文字', exact: true })
+    await inline.press('Control+a')
+    await page.keyboard.insertText('两个月合计 42')
+    await region.getByRole('toolbar', { name: 'HTML 分页' }).getByRole('button', { name: '完成编辑', exact: true }).click()
     await expect(preview.locator('#report-summary')).toHaveText('两个月合计 42')
     await region.getByRole('button', { name: '保存', exact: true }).click()
     await expect.poll(() => readFileSync(join(workspace, 'report.html'), 'utf8')).toContain('<p id="report-summary">两个月合计 42</p>')
@@ -153,28 +157,31 @@ test('M30 T1 fixture: zero-document delivery, HTML editing, review, fork and liv
     const shot = join(directory, 'workspace-result.png')
     writeFileSync(shot, Buffer.from(native, 'base64'))
     await info.attach('M30 no-document HTML native window', { path: shot, contentType: 'image/png' })
+    if (await expand.isVisible()) await expand.click()
     await page.getByLabel('会话更多操作').click()
     await page.getByRole('button', { name: '审阅本次变更', exact: true }).click()
     const review = page.getByRole('region', { name: '会话变更审阅', exact: true })
     await expect(review).toBeVisible()
     await expect(review.locator('[data-review-entry]')).toHaveCount(4)
     await review.getByRole('button', { name: '查看检查点', exact: true }).click()
-    await expect(review.getByText('当前检查点：任务已完成', { exact: false })).toBeVisible()
+    await expect(review.getByText('当前检查点：任务本轮已结束', { exact: false })).toBeVisible()
     const requestsBeforeFork = requests.length
     const filesBeforeFork = readdirSync(workspace).sort().map(name => [name, readFileSync(join(workspace, name), 'utf8')])
     await review.getByRole('button', { name: '从此新建会话', exact: true }).click()
     await expect(page.getByRole('region', { name: '新会话继续提示', exact: true })).toContainText('不会自动重做')
-    await expect(page.getByLabel('给创作助手发消息', { exact: true })).not.toHaveValue('')
+    await expect(page.getByLabel('给果铃AI发消息', { exact: true })).not.toHaveValue('')
     await page.waitForTimeout(750)
     expect(requests).toHaveLength(requestsBeforeFork)
     expect(readdirSync(workspace).sort().map(name => [name, readFileSync(join(workspace, name), 'utf8')])).toEqual(filesBeforeFork)
     facts.fork = { originalRequests: requestsBeforeFork, afterRequests: requests.length,
-      reviewEntries: 4, draft: await page.getByLabel('给创作助手发消息', { exact: true }).inputValue() }
-    const actionComposer = page.getByLabel('给创作助手发消息', { exact: true })
+      reviewEntries: 4, draft: await page.getByLabel('给果铃AI发消息', { exact: true }).inputValue() }
+    const actionComposer = page.getByLabel('给果铃AI发消息', { exact: true })
     await actionComposer.fill('观察当前 report.html，点击“切换”，然后读取页面错误。')
     await page.getByRole('button', { name: '添加', exact: true }).click()
     await page.getByRole('menu', { name: '添加内容' }).getByRole('menuitem', { name: '引用当前文档' }).click()
-    await expect(page.locator('.execution-assistant__chip')).toContainText('report.html')
+    await page.getByRole('button', { name: /^查看引用与附件/ }).click()
+    await expect(page.getByLabel('本条消息的引用', { exact: true })).toContainText('report.html')
+    await page.getByRole('button', { name: '关闭引用与附件', exact: true }).click()
     await page.getByRole('region', { name: '创作助手', exact: true }).getByRole('button', { name: '发送', exact: true }).click()
     await expect(page.getByText('已观察并点击当前 HTML 页面。', { exact: true })).toBeVisible()
     expect(step).toBe(7)

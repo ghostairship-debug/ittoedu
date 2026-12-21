@@ -6,43 +6,17 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { DocumentDeliveryService, type DocumentDeliveryServiceOptions } from '../../src/main/workbench/delivery/DocumentDeliveryService'
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
-import { DocumentExportPort } from '../../src/main/workbench/delivery/DocumentExportPort'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
-import type { ExportBuildReply, ExportBuildRequest } from '../../src/shared/workbench/toolPorts'
 
 const roots: string[] = []
 afterEach(async () => { for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }) })
 function snapshot(): DocumentSnapshot {
-  return { documentId: 'doc', epoch: 'epoch', revision: 4, binding: { kind: 'untitled', suggestedName: 'Lesson.glx' },
-    model: { kind: 'course-v10', project: createBlankCourseProjectV10('Lesson'),
+  return { documentId: 'doc', epoch: 'epoch', revision: 4, binding: { kind: 'untitled', suggestedName: 'Lesson.html' },
+    model: { kind: 'text', source: '<h1>Lesson</h1>',
       resources: { assets: {}, components: {} } }, dirty: true, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
 }
-
-it('rejects foreign and stale replies; abort removes the pending request', async () => {
-  let request!: ExportBuildRequest
-  const port = new DocumentExportPort(12, value => { request = value })
-  const signal = new AbortController()
-  const source = snapshot()
-  const buildRequest: ExportBuildRequest = { requestId: 'req', identity: { documentId: source.documentId, epoch: source.epoch,
-    revision: source.revision, projectId: source.model.kind === 'course-v10' ? source.model.project.id : '' },
-    format: 'html-offline', snapshot: source }
-  const promise = port.build(buildRequest, signal.signal)
-  const reply: ExportBuildReply = { requestId: request.requestId, identity: request.identity, status: 'generated',
-    files: [{ relativePath: 'index.html', mimeType: 'text/html', bytes: new TextEncoder().encode('hello') }], warnings: [] }
-  expect(port.accept(reply, 13)).toBe(false)
-  expect(port.accept({ ...reply, identity: { ...reply.identity, revision: 5 } }, 12)).toBe(false)
-  expect(port.accept(reply, 12)).toBe(true)
-  expect(await promise).toEqual(reply)
-  expect(port.accept(reply, 12)).toBe(false)
-  const late = port.build({ ...buildRequest, requestId: 'late' }, signal.signal)
-  signal.abort()
-  await expect(late).rejects.toThrow('导出已取消')
-  expect(port.accept({ ...reply, requestId: 'late' }, 12)).toBe(false)
-  port.dispose()
-})
 
 it('writes only a validated byte result and recovers a lost acknowledgement without a second write', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-export-port-')); roots.push(root)
@@ -61,8 +35,7 @@ it('writes only a validated byte result and recovers a lost acknowledgement with
     withFileLease: async (_id, work) => work(() => document) },
     operations, authorize: async () => undefined, resolveSaveDestination: async () => undefined,
     resolveExportDestination: async () => filename,
-    build: { build: async request => ({ requestId: request.requestId, identity: request.identity, status: 'generated', warnings: [],
-      files: [{ relativePath: 'index.html', mimeType: 'text/html', bytes: new TextEncoder().encode('<html>complete</html>') }] }) },
+    buildHtml: async () => ({ warnings: [], bytes: new TextEncoder().encode('<html>complete</html>') }),
     writer: { writeNew, inspect } })
   const input = { runId: 'run', operationId: 'export', requestDigest: 'digest', documentId: document.documentId,
     epoch: document.epoch, revision: document.revision, format: 'html-offline' as const }
@@ -84,18 +57,18 @@ it('writes only a validated byte result and recovers a lost acknowledgement with
   expect(writeNew).toHaveBeenCalledTimes(1)
 })
 
-it('rejects renderer path substitution before any file write', async () => {
+it('rejects a stale target epoch before the HTML builder or writer runs', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-export-invalid-')); roots.push(root)
-  const document = snapshot(), writeNew = vi.fn()
+  const document = snapshot(), writeNew = vi.fn(), build = vi.fn()
   const service = new DocumentDeliveryService({ documents: { read: async () => document, saveWithFact: async () => { throw new Error('not used') },
     withFileLease: async (_id, work) => work(() => document) },
     operations: new DocumentDeliveryOperationStore(path.join(root, 'ops')), authorize: async () => undefined,
     resolveSaveDestination: async () => undefined, resolveExportDestination: async () => path.join(root, 'lesson.html'),
-    build: { build: async request => ({ requestId: request.requestId, identity: request.identity, status: 'generated', warnings: [],
-      files: [{ relativePath: '../secret.html', mimeType: 'text/html', bytes: new TextEncoder().encode('bad') }] }) },
+    buildHtml: build,
     writer: { writeNew, inspect: async () => null } })
   const result = await service.export({ runId: 'r', operationId: 'o', requestDigest: 'd', documentId: document.documentId,
-    epoch: document.epoch, revision: document.revision, format: 'html-offline' })
+    epoch: 'closed-session', revision: document.revision, format: 'html-offline' })
+  expect(build).not.toHaveBeenCalled()
   expect(result).toMatchObject({ status: 'rejected' })
   expect(writeNew).not.toHaveBeenCalled()
 })
@@ -109,12 +82,11 @@ it('distinguishes generated bytes from a written file and refuses a stale bindin
   const service = new DocumentDeliveryService({ documents: { read: async () => document,
     saveWithFact: async () => { throw new Error('not used') },
     withFileLease: async (_id, work) => work(() => stale
-      ? { ...document, binding: { kind: 'file', path: path.join(root, 'moved.glx'), version: 'v', bindingVersion: 2 } }
+      ? { ...document, binding: { kind: 'file', path: path.join(root, 'moved.html'), version: 'v', bindingVersion: 2 } }
       : document) },
     operations, authorize: async () => undefined, resolveSaveDestination: async () => undefined,
     resolveExportDestination: async () => destination,
-    build: { build: async request => ({ requestId: request.requestId, identity: request.identity, status: 'generated', warnings: [],
-      files: [{ relativePath: 'index.html', mimeType: 'text/html', bytes: new TextEncoder().encode('<html>draft</html>') }] }) },
+    buildHtml: async () => ({ warnings: [], bytes: new TextEncoder().encode('<html>draft</html>') }),
     writer: { writeNew, inspect: async () => null } })
   const base = { runId: 'r', requestDigest: 'd', documentId: document.documentId, epoch: document.epoch,
     revision: document.revision, format: 'html-offline' as const }
@@ -134,8 +106,7 @@ it('updates explicitly named exports of the current document across UI tasks, re
     saveWithFact: async () => { throw new Error('not used') }, withFileLease: async (_id, work) => work(() => document) },
     operations: new DocumentDeliveryOperationStore(path.join(root, 'ops')), authorize: async () => undefined,
     resolveSaveDestination: async () => undefined, resolveExportDestination: async () => filename,
-    build: { build: async request => ({ requestId: request.requestId, identity: request.identity, status: 'generated', warnings: [],
-      files: [{ relativePath: 'index.html', mimeType: 'text/html', bytes: Buffer.from(source) }] }) }, writer: workbenchExportWriter }
+    buildHtml: async () => ({ warnings: [], bytes: Buffer.from(source) }), writer: workbenchExportWriter }
   const service = new DocumentDeliveryService(options)
   const base = { runId: 'owner', documentId: 'doc', epoch: 'epoch', revision: 4, format: 'html-offline' as const }
   expect(await service.export({ ...base, operationId: 'one', requestDigest: 'one' })).toMatchObject({ status: 'written' })
@@ -197,8 +168,7 @@ it('updates a verified task ancestor export across restart epochs but refuses co
     withFileLease: async (_id, work) => work(() => document) }, operations: new DocumentDeliveryOperationStore(path.join(root, 'ops')),
     authorize: async () => undefined, taskRunIds: runId => runs.taskLineage(runId), resolveSaveDestination: async () => undefined,
     resolveExportDestination: async () => filename, writer: workbenchExportWriter,
-    build: { build: async request => ({ requestId: request.requestId, identity: request.identity, status: 'generated', warnings: [],
-      files: [{ relativePath: 'index.html', mimeType: 'text/html', bytes: Buffer.from(source) }] }) } })
+    buildHtml: async () => ({ warnings: [], bytes: Buffer.from(source) }) })
   const input = { runId: 'parent', operationId: 'first', requestDigest: 'first', documentId: document.documentId, epoch: document.epoch, revision: document.revision, format: 'html-offline' as const }
   expect(await service.export(input)).toMatchObject({ status: 'written' })
   document.epoch = 'restored-epoch'; source = 'revised'
@@ -219,8 +189,7 @@ it.each(['EEXIST', 'ENOSPC', 'EACCES'])('records %s before export publication as
     saveWithFact: async () => { throw new Error('unused') }, withFileLease: async (_id, work) => work(() => document) },
     operations, authorize: async () => undefined, resolveSaveDestination: async () => undefined,
     resolveExportDestination: async () => filename, writer: workbenchExportWriter,
-    build: { build: async request => ({ requestId: request.requestId, identity: request.identity, status: 'generated', warnings: [],
-      files: [{ relativePath: 'index.html', mimeType: 'text/html', bytes: Buffer.from('complete export') }] }) } })
+    buildHtml: async () => ({ warnings: [], bytes: Buffer.from('complete export') }) })
   const input = { runId: 'run', operationId: code, requestDigest: code, documentId: 'doc', epoch: 'epoch', revision: 4, format: 'html-offline' as const }
   const link = vi.spyOn(fs, 'link').mockRejectedValue(Object.assign(new Error(code), { code }))
   try {
@@ -239,8 +208,7 @@ it.each([false, true])('queries a published export by candidate identity, not co
     saveWithFact: async () => { throw new Error('unused') }, withFileLease: async (_id, work) => work(() => document) },
     operations, authorize: async () => undefined, resolveSaveDestination: async () => undefined,
     resolveExportDestination: async () => filename, writer,
-    build: { build: async request => ({ requestId: request.requestId, identity: request.identity, status: 'generated', warnings: [],
-      files: [{ relativePath: 'index.html', mimeType: 'text/html', bytes }] }) } })
+    buildHtml: async () => ({ warnings: [], bytes }) })
   const patchOperation = operations.patch.bind(operations)
   const lost = vi.spyOn(operations, 'patch').mockImplementation(async (runId, operationId, change) => {
     if (change.status === 'completed') throw new Error('fixture: outer ACK lost')

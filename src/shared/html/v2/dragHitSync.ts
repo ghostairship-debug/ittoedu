@@ -288,11 +288,22 @@ export function proveHitTransformChain(source: string, targetSelectorOrId: strin
 
   const script = inspectScripts(source, doc, all, target)
   if (script.failure) return script.failure
-  if (!script.direct && !is(target, 'button,a,input,select,textarea,summary,[role="button"],svg g'))
+  // A canvas is its own replaced element, including a drawing with no listener.
+  // Coordinate-based hit regions have already been checked above.
+  if (!script.direct && !is(target, 'button,a,input,select,textarea,summary,canvas,[role="button"],svg g'))
     return refuse('unproven', '未找到目标自身的原生命中或事件绑定')
   const display = options.computedDisplay ?? own.value('display')
   if (is(target, ':disabled, [hidden], input[type="hidden"]') || /^(none|contents)$/.test(display))
     return refuse('unproven', '目标已禁用或没有可点击的布局框')
+  // Non-replaced inline boxes (notably <a>) ignore CSS transforms.
+  const htmlBox = target.namespace === 'http://www.w3.org/1999/xhtml' && !own.positioned
+  const inlineBox = htmlBox && is(target, 'a,span,label') && !own.value('display') && (!display || display === 'inline')
+  if (htmlBox && display === 'inline' && !inlineBox && !is(target, 'button,input,select,textarea,canvas'))
+    return refuse('unproven', '目标显式使用行内布局，无法保证 CSS 位移生效')
+  return translationProof(own, options, target.startIndex, inlineBox)
+}
+
+function translationProof(own: ReturnType<ReturnType<typeof readStyles>>, options: DragStyles, start: number, inlineBox: boolean): Proof | Refusal {
   const { inlineTranslate: inline, translations } = own
   // A computed value establishes the current offset, but does not expose declaration priority.
   if (own.override) return translateOverride()
@@ -311,12 +322,7 @@ export function proveHitTransformChain(source: string, targetSelectorOrId: strin
   }
   if (axes.length > 3 || /^(inherit|revert|revert-layer)$/i.test(axes[0] ?? ''))
     return refuse('unproven', '无法从源码确定原始位移')
-  // Non-replaced inline boxes (notably <a>) ignore CSS transforms.
-  const htmlBox = target.namespace === 'http://www.w3.org/1999/xhtml' && !own.positioned
-  const inlineBox = htmlBox && is(target, 'a,span,label') && !own.value('display') && (!display || display === 'inline')
-  if (htmlBox && display === 'inline' && !inlineBox && !is(target, 'button,input,select,textarea'))
-    return refuse('unproven', '目标显式使用行内布局，无法保证 CSS 位移生效')
-  return { provable: true, start: target.startIndex, inlineBox, important: !!inline?.important,
+  return { provable: true, start, inlineBox, important: !!inline?.important,
     axes: /^(none|initial|unset)$/i.test(axes[0] ?? '') ? [] : axes }
 }
 
@@ -324,6 +330,19 @@ function offset(value: string | undefined, pixels: number) {
   if (!value || value === '0') return pixels + 'px'
   if (/^[+-]?(?:\d+\.?\d*|\.\d+)px$/i.test(value)) return (parseFloat(value) + pixels) + 'px'
   return `calc(${value} ${pixels < 0 ? '-' : '+'} ${Math.abs(pixels)}px)`
+}
+
+/** A noninteractive box already has a proven source address. Reuse the
+ * same CSS cascade and axis composition as the hit-tested control path. */
+export function visualTranslation(source: string, start: number) {
+  const { all } = parseSource(source)
+  const target = all.find(el => el.startIndex === start)
+  return target && translationProof(readStyles(all)(target), {}, start, false)
+}
+
+export function translatedCss(proof: Proof, dx: number, dy: number) {
+  const [x, y, ...z] = proof.axes
+  return [offset(x, dx), offset(y, dy), ...z].join(' ') + (proof.important ? ' !important' : '')
 }
 
 export function applyElementDragToSource(source: string, target: string, delta: { dx: number; dy: number }, options?: DragStyles) {
@@ -334,8 +353,7 @@ export function applyElementDragToSource(source: string, target: string, delta: 
   const attrs = tag?.attributes.filter(attr => attr.name === 'style') ?? []
   if (!tag || attrs.length > 1 || !Number.isFinite(delta.dx) || !Number.isFinite(delta.dy))
     return reject(refuse('unproven', '起始标签、样式属性或位移量不明确'))
-  const [x, y, ...z] = proof.axes
-  const translate = [offset(x, delta.dx), offset(y, delta.dy), ...z].join(' ') + (proof.important ? ' !important' : '')
+  const translate = translatedCss(proof, delta.dx, delta.dy)
   const attr = attrs[0]
   let css: string
   try {

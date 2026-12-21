@@ -66,7 +66,8 @@ export interface ExecutionStart extends TaskCapabilitySelection {
   disclosedSettings?: DisclosedExecutionSettings
   documents: readonly { documentId: string; epoch?: string; revision?: number; pinned?: boolean;
     canvasPoint?: ExecutionSendInput['documents'][number]['canvasPoint']
-    textNeighbors?: ExecutionSendInput['documents'][number]['textNeighbors']; writable: readonly ToolTarget[]; selection?: readonly ToolTarget[] }[]
+    glxSelection?: ExecutionSendInput['documents'][number]['glxSelection']
+    writable: readonly ToolTarget[]; selection?: readonly ToolTarget[] }[]
   contentOutput?: ExecutionContentOutput
   materials?: ExecutionMaterials
   webAuthorization?: WebTaskAuthorization
@@ -93,13 +94,6 @@ export function isDirectHtmlPageReference(item: InputAttachmentReference) {
   return item.delivery === 'source' && item.role === 'reference' && item.representationId === 'original-text' && !item.region
 }
 
-/** A standalone program uses its own instance as the editing scope. Main verifies the live root. */
-export function isProgramTextField(target: ToolTarget | null | undefined): boolean {
-  if (target?.kind !== 'course-instance' || target.surfaceId !== target.instanceId || target.dataPath || target.authorField?.kind !== 'text') return false
-  const field = target.authorField
-  return Boolean(field.sourceRegion || field.authorKey && field.binding && field.bindingStatus !== 'unresolved' && field.bindingStatus !== 'source-required')
-}
-
 /** Check the same action before accepting a draft, restoring its queue entry and starting a run. */
 export function directOutputIssue(input: ExecutionSendInput | ExecutionStart): string | undefined {
   if (input.directOutput === undefined) return
@@ -119,7 +113,7 @@ export function directOutputIssue(input: ExecutionSendInput | ExecutionStart): s
   const output = input.contentOutput, document = input.documents[0]
   if (input.directOutput !== 'text' || input.documents.length !== 1 || !document || document.selection?.length !== 1
     || !output || output.htmlElement || output.documentId !== document.documentId
-    || !(output.target.kind === 'html-author-field' && output.target.field === 'text' && output.target.record.kind === 'text' || isProgramTextField(output.target))
+    || !(output.target.kind === 'html-author-field' && output.target.field === 'text' && output.target.record.kind === 'text')
     || JSON.stringify(document.selection[0]) !== JSON.stringify(output.target))
     return '请只选择一处网页或程序中的文字进行改写。修改图片、样式或其他属性请使用普通任务。'
   if (attachments?.length) return '正文改写只使用所选文字和本次要求。请移除附件，或作为普通任务发送。'

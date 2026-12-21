@@ -167,6 +167,7 @@ export const PlainTextDocumentEditor = forwardRef<PlainTextDocumentEditorHandle,
   useEffect(() => {
     if (!props.documentId || props.active === false) return
     return workbenchSelection.registerTargetView(props.documentId, {
+      matches: (epoch, revision) => latest.current.documentEpoch === epoch && latest.current.revision === revision && latest.current.snapshot?.model.source === draft.current,
       root: () => view.current?.dom ?? null,
       rect: target => target.kind === 'markdown-range' ? rangeRect(view.current, draft.current, target) : null,
       select: target => { if (target.kind !== 'markdown-range' || !view.current) return false; view.current.dispatch({ selection: { anchor: editorOffset(draft.current, target.from), head: editorOffset(draft.current, target.to) }, scrollIntoView: true }); view.current.focus(); return true },

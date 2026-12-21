@@ -1,13 +1,19 @@
-import { portablePrograms } from '../../../components/web/portablePrograms'
-import type { InMemoryComponentCompilation } from '../../../core/components/compilation/InMemoryComponentCompilation'
-import type { ComponentProjectFileInput } from '../../../core/projectFiles/componentPlatform'
+import { tokenizer } from 'acorn'
+import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
+import { portablePrograms } from '../../../shared/html/modules/portablePrograms'
+import { compileDelivery } from '../../../core/delivery'
+import { minify } from '../../../core/delivery/html'
+import type { ArtifactGroupInput } from '../../../core/tools/artifactGroup'
+import { compileHtmlModules } from './compileHtmlModules'
+import type { HtmlDocumentExportRequest } from '../../../shared/workbench/htmlDocumentExport'
 import { ToolError } from '../../../core/tools/ToolError'
 import { UserFacingError } from '../../../shared/errors'
 import { HTML_AUTHORING_DATA_ID, patchHtmlAuthoringRecords, readHtmlAuthoringRecords, refreshHtmlAuthoringConsumer } from '../../../shared/html/htmlAuthoringRecords'
 import { encodePortableHtml } from '../../../shared/html/sourceEncoding'
-import { extractHtmlResources } from './extractHtmlResources'
+import { checkGlxReader } from '../delivery/GlxReaderCheck'
+import { extractHtmlResources } from '../../../core/htmlImport/extractHtmlResources'
 import { relocateAuthorImages } from './authorImages'
-import type { ExtractHtmlResourcesResult } from './types'
+import type { ExtractHtmlResourcesResult } from '../../../core/htmlImport/types'
 
 type OfflineDocument = { filename: string; text: string; closure: ExtractHtmlResourcesResult }
 
@@ -18,8 +24,8 @@ export function portableHtmlWarnings(closure: ExtractHtmlResourcesResult): strin
 }
 
 /** Consume a sealed worker group or Main's already resolved document. Never read disk or network here. */
-export async function preparePortableHtml(group: ComponentProjectFileInput | OfflineDocument,
-  compilation: Pick<InMemoryComponentCompilation, 'compile'>, warnings: string[] = []): Promise<Uint8Array> {
+export async function preparePortableHtml(group: ArtifactGroupInput | OfflineDocument, warnings: string[] = [],
+  options: Pick<HtmlDocumentExportRequest, 'readerProfile'> & { signal?: AbortSignal } = {}): Promise<Uint8Array> {
   const offline = 'closure' in group
   const unavailable = (reason: string) => offline
     ? new UserFacingError('未能导出离线网页', '下列内容无法打包到单个 HTML 文件中。' + reason, '请补齐缺少的文件，或将外部资源和数据内嵌到网页中。')
@@ -36,8 +42,19 @@ export async function preparePortableHtml(group: ComponentProjectFileInput | Off
     ? '脚本需要在运行时请求数据或加载外部程序' : issue.reference ?? issue.message))
   if (offline) for (const resource of closure.remoteReferences) problems.add(resource.url)
   if (problems.size) throw unavailable([...problems].join('、'))
-  // Offline copies replay current bindings even without image relocation. Sealed groups retain their original bytes.
-  if (!closure.localReferences.length) return offline ? encodePortableHtml(refreshHtmlAuthoringConsumer(group.text)) : group.bytes
+  // Only reader copies are compiled. Sealed workflow groups retain their original identity.
+  const profile = options.readerProfile
+  const reader = offline && profile !== 'uncompressed'
+  const finish = async (html: string) => {
+    if (!reader) return encodePortableHtml(html)
+    const result = await compileDelivery(html, {
+      profile,
+      selfCheck: reader => checkGlxReader(reader, { signal: options.signal }),
+    })
+    warnings.push(...result.diagnostics)
+    return encodePortableHtml(result.html)
+  }
+  if (!closure.localReferences.length) return offline ? finish(refreshHtmlAuthoringConsumer(group.text)) : group.bytes
   const media = new Map(closure.resources.map(resource =>
     [resource.key, 'data:' + resource.mediaType + ';base64,' + Buffer.from(resource.bytes).toString('base64')]))
   const embed = (text: string) => text.replace(/cw-resource(:|%3A)([a-f0-9]{64})/gi, (raw, colon: string, key: string) => {
@@ -51,7 +68,46 @@ export async function preparePortableHtml(group: ComponentProjectFileInput | Off
     if (handled.size) htmlSource = patchHtmlAuthoringRecords(htmlSource, records)
     else if (offline) htmlSource = refreshHtmlAuthoringConsumer(htmlSource)
   }
-  const modules = closure.modules && Object.fromEntries(Object.entries(closure.modules).map(([key, code]) => [key, embed(code)]))
-  return encodePortableHtml(await portablePrograms(group.filename, embed(htmlSource), modules,
-    input => compilation.compile(input), unavailable))
+  // Resource tokens are string contents. A matching regular expression or comment
+  // is author code and must survive even when that resource is present.
+  const embedScript = (code: string) => {
+    if (!media.size || !code.includes('cw-resource')) return code
+    let result = '', cursor = 0
+    try {
+      for (const token of tokenizer(code, { ecmaVersion: 'latest', sourceType: 'module' })) {
+        if (!['string', 'template', 'invalidTemplate'].includes(token.type.label)) continue
+        const raw = code.slice(token.start, token.end)
+        if (!raw.includes('cw-resource')) continue
+        result += code.slice(cursor, token.start) + embed(raw)
+        cursor = token.end
+      }
+    } catch { return code } // Compilation owns syntax diagnostics.
+    return result + code.slice(cursor)
+  }
+  let page = htmlSource
+  if (media.size && htmlSource.includes('cw-resource')) {
+    let cursor = 0
+    page = ''
+    for (const token of scanHtmlSource(htmlSource).tokens) {
+      if (token.rawKind !== 'script') continue
+      page += embed(htmlSource.slice(cursor, token.span.start)) + embedScript(htmlSource.slice(token.span.start, token.span.end))
+      cursor = token.span.end
+    }
+    page += embed(htmlSource.slice(cursor))
+  }
+  const modules = closure.modules && Object.fromEntries(Object.entries(closure.modules).map(([key, code]) =>
+    [key, /\.css$/i.test(key) ? embed(code) : embedScript(code)]))
+  return finish(await portablePrograms(page, modules,
+    async input => {
+      const result = await compileHtmlModules(reader ? { ...input, options: { ...input.options, minify: true } } : input)
+      if (result.status === 'ready') {
+        for (const issue of result.artifact.diagnostics) {
+          const message = issue.file ? issue.file + '：' + issue.message : issue.message
+          if (issue.severity === 'error') throw unavailable(message)
+          warnings.push(message)
+        }
+      }
+      return result
+    },
+    unavailable, reader ? minify : undefined))
 }

@@ -1,4 +1,5 @@
 import type { WorkspaceFilesAPI } from '../../../shared/workbench/workspaceFiles'
+import type { GlxImportSource } from '../../../shared/workbench/glxDesktop'
 import type { ReactNode } from 'react'
 import type { LessonProject, LessonWorkspace } from '../../../shared/lessonWorkspace'
 import type { LessonDesktopRequest, LessonDesktopResult, LessonDirectoryEntry, WorkspaceFolderSelection } from '../../../shared/lessonDesktopContract'
@@ -42,10 +43,11 @@ export interface LessonWorkspaceViewProps {
     createLesson(): Promise<void>;
     createOffice(format: import('../../../shared/workbench/officeFiles').OfficeFormat, name?: string): Promise<boolean>;
     openFile(entry: LessonDirectoryEntry): Promise<void>;
-    newStandaloneProject(): Promise<void>;
-    newCourse(): Promise<void>;
-    newCourseFromPptx(file: File): Promise<boolean>;
-    cancelNewCourseFromPptx(): void;
+    newStandaloneProject(): Promise<boolean>;
+    newCourse(): Promise<boolean>;
+    importGlx(source?: GlxImportSource | { name: string; bytes: Uint8Array }): Promise<boolean>;
+    prepareGlxSource(source: GlxImportSource): Promise<GlxImportSource | undefined>;
+    cancelImportGlx(): void;
     setSelectedDirectory(value: string | null): void;
     setName(value: string): void;
     setCreating(value: boolean): void;
@@ -67,14 +69,10 @@ export interface LessonWorkspaceViewProps {
   operation(request: LessonDesktopRequest): Promise<LessonDesktopResult>;
   documentPort: RecoverableDocumentFilePort;
   onSaveDirectoryChange?(directory: SaveDirectoryContext | null): void;
-  onImportHtml?(directory?: SaveDirectoryContext, sourceEntryId?: string): void
-  onImportFlow?: import('../../../shared/workbench/flowImportDesktop').FlowImportHandler;
   toolbarExtras?: ReactNode;
   tabs: DocumentTabsController;
-  projectPath: string | null;
-  renderAssistant?(root: string | null, documentTarget: ActiveDocumentTarget | undefined, isCourse: boolean, drainDocuments: (documentIds?: readonly string[]) => Promise<boolean>, lesson: LessonWorkspace | null): ReactNode;
+  renderAssistant?(root: string | null, documentTarget: ActiveDocumentTarget | undefined, drainDocuments: (documentIds?: readonly string[]) => Promise<boolean>, lesson: LessonWorkspace | null): ReactNode;
   renderMaterial?(path: string, lesson: LessonWorkspace | null): ReactNode;
   renderMaterials?(lesson: LessonWorkspace): ReactNode;
-  children: ReactNode;
 }
 

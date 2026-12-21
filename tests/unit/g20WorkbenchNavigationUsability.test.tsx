@@ -73,6 +73,7 @@ describe('persistent workbench navigation', () => {
     const header = within(screen.getByRole('banner', { name: '工作台工具栏' }))
     const file = header.getByRole('tab', { name: '策划.md' })
     fireEvent.click(header.getByLabelText('新建标签页'))
+    fireEvent.click(header.getByRole('button', { name: '自然语言创作' }))
     const tools = within(screen.getByRole('group', { name: '可用创作工具' }))
     expect(tools.getAllByRole('button').map(item => item.textContent)).toEqual(['工作流画布','设计画布','分镜剪辑','定时任务','项目资料'])
     fireEvent.click(tools.getByRole('button', { name: '设计画布' }))
@@ -100,6 +101,7 @@ describe('persistent workbench navigation', () => {
   it('can open studio tools in the default workspace through the menu and command search', async () => {
     renderWorkspace(null)
     fireEvent.click(screen.getByLabelText('新建标签页'))
+    fireEvent.click(screen.getByRole('button', { name: '自然语言创作' }))
     fireEvent.click(screen.getByRole('button', { name: '分镜剪辑' }))
     expect(screen.getByRole('tab', { name: '分镜剪辑' })).toHaveAttribute('aria-selected', 'true')
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })

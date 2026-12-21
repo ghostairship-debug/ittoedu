@@ -17,6 +17,7 @@ function fixture(t) {
   // A caller's index, repository, hooks and URL rewrites must not affect this local pair.
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)))
   Object.assign(env, {
+    GIT_ALLOW_PROTOCOL: 'file',
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(folder, 'empty.gitconfig'),
     GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.invalid',
     GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.invalid',
@@ -77,6 +78,30 @@ test('first verification pushes only listed additions, edits and deletions and p
   assert.equal(f.head(), commit)
   assert.equal(f.origin(), commit)
   assert.equal(fs.readFileSync(path.join(f.root, 'src/edit.txt'), 'utf8'), 'later work\n')
+})
+
+test('a file list exceeding 190k characters is published in one exact commit with unrelated staging intact', t => {
+  const f = fixture(t)
+  f.enable()
+  f.write('other.txt', 'staged\n')
+  f.git('add', 'other.txt')
+  f.write('other.txt', 'still editing\n')
+  f.write('src/not-selected.txt', 'unrelated\n')
+  const additions = Array.from({ length: 1800 }, (_, i) =>
+    `src/[单项] ${'long-name-'.repeat(9)}${String(i).padStart(4, '0')}.txt`)
+  assert.ok(additions.join('\0').length > 190_000)
+  for (const file of additions) f.write(file, 'new\n')
+  fs.unlinkSync(path.join(f.root, 'src/remove.txt'))
+  // Keep an unchanged tracked file at the end to exercise all ls-files batches.
+  f.task({ id: 'large-task', modifiedFiles: [...additions, 'src/remove.txt', 'src/edit.txt'] })
+  const commit = f.head()
+  assert.equal(f.git('rev-parse', 'HEAD^'), f.initial)
+  assert.equal(f.origin(), commit)
+  assert.deepEqual(f.git('diff', '--name-only', '--no-renames', '-z', f.initial, commit).split('\0').filter(Boolean).sort(),
+    [...additions, 'src/remove.txt'].sort())
+  assert.equal(f.git('status', '--porcelain=v1', '-z', '--untracked-files=no'), 'MM other.txt\0')
+  assert.equal(f.git('show', ':other.txt'), 'staged')
+  assert.equal(fs.readFileSync(path.join(f.root, 'other.txt'), 'utf8'), 'still editing\n')
 })
 
 test('auto-push is opt-in, uses only the current verification patch and honors gitFiles overrides', t => {

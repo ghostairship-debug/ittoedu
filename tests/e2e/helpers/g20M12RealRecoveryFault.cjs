@@ -4,15 +4,16 @@ const routes = {
   oauth: { url: 'https://chatgpt.com/backend-api/codex/responses', model: 'gpt-6-luna' },
 }
 
-function createRecoveryFault(route, nativeFetch) {
+function createRecoveryFault(route, nativeFetch, attempts) {
   if (!Object.hasOwn(routes, route)) throw new Error('Explicit M12 recovery route is required')
+  if (!Number.isSafeInteger(attempts) || attempts < 1) throw new Error('M12 recovery requires a generation attempt count')
   const expected = routes[route]
-  let armed = true, allowPaid = false
+  let allowPaid = false
   const counters = { faulted: 0, forwarded: 0, blockedBeforeContinue: 0, blockedAfterContinue: 0, unrelated: 0 }
   return {
-    state() { return { ...counters, armed, allowPaid, route } },
+    state() { return { ...counters, armed: counters.faulted < attempts, allowPaid, route } },
     allowPaidContinuation() {
-      if (armed || counters.faulted !== 1 || counters.forwarded !== 0 || counters.unrelated !== 0 || counters.blockedBeforeContinue !== 0)
+      if (counters.faulted !== attempts || counters.forwarded !== 0 || counters.unrelated !== 0 || counters.blockedBeforeContinue !== 0)
         throw new Error('M12 paid continuation preflight is incomplete')
       allowPaid = true
     },
@@ -25,8 +26,7 @@ function createRecoveryFault(route, nativeFetch) {
         const raw = init?.body
         if (typeof raw !== 'string' || JSON.parse(raw).model !== expected.model)
           throw new Error('M12 recovery selected model does not match the frozen route')
-        if (armed) {
-          armed = false
+        if (counters.faulted < attempts) {
           counters.faulted++
           const cause = Object.assign(new Error('controlled Main transport disconnect'), { code: 'ECONNRESET' })
           throw new TypeError('fetch failed', { cause })

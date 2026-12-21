@@ -5,15 +5,17 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { BrowserWindow } from 'electron'
-import { chromium, type Page } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
+import { type Page } from 'playwright'
 import { build, createServer, type InlineConfig } from 'vite'
 import { expect, it, vi } from 'vitest'
-import { domAuthoringFactorySource, type createDomAuthoring } from '../../src/components/web/authoringDom'
+import { domAuthoringFactorySource, type createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
 import { PreviewNetworkPolicy } from '../../src/main/previewNetworkPolicy'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { exportHtmlDocument } from '../../src/main/workbench/htmlImport/exportHtmlDocument'
 import { HtmlPreviewService } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
-import { patchHtmlAuthoringRecords, type HtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import type { HtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { bindListItem } from '../../src/shared/html/v2/listItemBinding'
 
 const dialog = vi.hoisted(() => ({ showSaveDialog: vi.fn() }))
 vi.mock('electron', () => ({ dialog, app: undefined }))
@@ -21,23 +23,32 @@ vi.mock('electron', () => ({ dialog, app: undefined }))
 // Same keyed, repeated title and wrapping redraw as webAuthoringDom.test.ts.
 // Only React knows whether a button is item a or b. Clicking reveals that key.
 const app = `
-import { createElement as h, useState } from 'react'
+import React, { createElement as h, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './style.css'
+import { Labels } from './labels.jsx'
 function View() {
+  const labels = Labels().props.children
   const [reverse, sort] = useState(false)
   const [last, pick] = useState('')
   return h('div', null,
     h('button', { onClick: () => sort(!reverse) }, 'Sort'),
     ['primary', 'secondary'].map(region =>
       h('section', { 'data-key': region, key: region }, (reverse ? ['b', 'a'] : ['a', 'b']).map(id => {
-        const label = h('strong', null, 'same')
+        const label = region === 'primary' ? labels.find(label => label.key === id) : h('strong', null, 'same')
         return h('button', { key: id, onClick: () => pick(region + '/' + id) },
           reverse ? h('span', null, label) : label)
       }))),
     h('output', null, last))
 }
 createRoot(document.getElementById('root')).render(h(View))
+`
+
+const labelsModule = `import React from 'react'
+const primary = [{ id: 'a', title: 'same', color: 'rgb(12, 34, 56)' }, { id: 'b', title: 'same', color: 'rgb(12, 34, 56)' }]
+export function Labels() {
+  return <>{primary.map(row => <strong key={row.id} style={{color:row.color}}>{row.title}</strong>)}</>
+}
 `
 
 async function verifyEditAndSort(page: Page) {
@@ -87,15 +98,16 @@ it.each(builds)('carries one edit from Vite dev through the $name base React bui
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'html-vite-react-'))
   const resolve = createRequire(import.meta.url).resolve
   const config: InlineConfig = {
-    root, configFile: false, envFile: false, cacheDir: path.join(root, '.vite'), logLevel: 'error',
+    root, oxc: { jsx: { runtime: 'classic' } }, configFile: false, envFile: false, cacheDir: path.join(root, '.vite'), logLevel: 'error',
     resolve: { alias: { react: resolve('react'), 'react-dom/client': resolve('react-dom/client') } },
   }
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  const browser = await launchTestChromium()
   let passed = false
   try {
     await Promise.all([
-      fs.writeFile(path.join(root, 'index.html'), '<!doctype html><html><head><meta charset="utf-8"></head><body><div id="root"></div><script type="module" src="./main.js"></script></body></html>'),
-      fs.writeFile(path.join(root, 'main.js'), app),
+      fs.writeFile(path.join(root, 'index.html'), '<!doctype html><html><head><meta charset="utf-8"></head><body><div id="root"></div><script type="module" src="./main.jsx"></script></body></html>'),
+      fs.writeFile(path.join(root, 'main.jsx'), app),
+      fs.writeFile(path.join(root, 'labels.jsx'), labelsModule),
       fs.writeFile(path.join(root, 'style.css'), 'section strong { color: rgb(12, 34, 56) }'),
     ])
     vi.stubEnv('NODE_ENV', 'development')
@@ -108,7 +120,11 @@ it.each(builds)('carries one edit from Vite dev through the $name base React bui
       const url = server.resolvedUrls!.local[0]!
       const page = await browser.newPage()
       await page.route('**/*', route => route.request().url().startsWith(url) ? route.continue() : route.abort())
+      const errors: string[] = []
+      page.on('pageerror', error => errors.push(error.message))
+      page.on('response', response => { if (response.status() >= 400) errors.push(response.url() + ' ' + response.status()) })
       await page.goto(url)
+      expect(errors).toEqual([])
       await expect.poll(() => page.locator('strong').allTextContents()).toEqual(['same', 'same', 'same', 'same'])
       records = await page.locator('strong').first().evaluate((label, source) => {
         const create = new Function('return ' + source)() as typeof createDomAuthoring
@@ -125,6 +141,18 @@ it.each(builds)('carries one edit from Vite dev through the $name base React bui
       await page.close()
     } finally { await server.close() }
 
+    // Transfer the proven list selection to the original JSX data. Rebuilding
+    // does not install a DOM record or change the generated HTML entry.
+    const selected = Object.values(records)[0]!
+    const owner = { kind: 'jsx' as const, version: 1, id: 'labels.jsx', source: labelsModule }
+    const list = bindListItem(owner, { array: selected.scope!['react:key:0']!, key: selected.scope!['react:key:1']! }, {
+      text: { from: selected.binding.baseline, to: selected.overrides.text! },
+      style: { color: { from: 'rgb(12, 34, 56)', to: selected.overrides.style!.color! } },
+    })
+    if (list.status !== 'bound') throw new Error(list.reason)
+    const written = list.apply(owner)
+    if (written.status !== 'applied') throw new Error(written.reason)
+    await fs.writeFile(path.join(root, owner.id), written.source)
     vi.stubEnv('NODE_ENV', 'production')
     await build({ ...config, mode: 'production', ...(base === '/' ? {} : { base }) })
     vi.unstubAllEnvs()
@@ -132,17 +160,14 @@ it.each(builds)('carries one edit from Vite dev through the $name base React bui
     const { model, documentId, epoch, revision, binding } = await host.open(path.join(root, 'dist', 'index.html'))
     if (model.kind !== 'text' || binding.kind !== 'file') throw new Error('Expected the built HTML entry')
     expect(model.source).toContain(`src="${base}assets/`)
-    const edited = await host.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, actor: 'human',
-      operationId: 'adopt-react-edit', mutation: { type: 'command', command: { type: 'markdown.replace',
-        source: patchHtmlAuthoringRecords(model.source, records) } } })
-    if (edited.status !== 'applied') throw new Error('Expected the development record to be applied')
+    expect(model.source).not.toContain('cw-html-authoring-')
     const offline = await browser.newPage({ offline: true })
     await verifyPreviewAssets(offline, host, documentId, epoch, binding.bindingVersion)
     const destination = path.join(root, 'delivery', 'offline.html')
     await fs.mkdir(path.dirname(destination))
     dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: destination })
     const result = await exportHtmlDocument({} as BrowserWindow, host, { type: 'html-document', documentId, epoch,
-      revision: edited.revision, bindingVersion: binding.bindingVersion })
+      revision, bindingVersion: binding.bindingVersion })
     expect(result?.path).toBe(destination)
     const errors: string[] = []
     const entry = pathToFileURL(destination).href

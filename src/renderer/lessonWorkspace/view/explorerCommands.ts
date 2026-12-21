@@ -4,8 +4,7 @@ export type ExplorerCreateType = 'create-markdown' | 'create-course' | 'create-t
 
 export interface ExplorerCommandPorts {
   create(type: ExplorerCreateType): void
-  importFlow?(): void
-  importHtml(): void
+  importGlx?(): void
   openExternal(): void
   openFolder?(): void
   editSvgSource?(): void
@@ -37,7 +36,7 @@ export function explorerNewCommands(blocked: string | null, ports: Pick<Explorer
  * The right-click menu of the explorer: what the selection offers, with the reason an item cannot run now.
  * `blocked` is set while the workspace is not ready or another file operation runs.
  */
-export function explorerContextCommands(state: { blocked: string | null; selected: number; pptx: boolean; htmlImport: 'pick' | 'selected' | null; externalFile: boolean; externalBlocked?: string | null; flowImport?: boolean; clipboard: number }, ports: ExplorerCommandPorts): MenuCommand[] {
+export function explorerContextCommands(state: { blocked: string | null; selected: number; externalFile: boolean; externalBlocked?: string | null; clipboard: number }, ports: ExplorerCommandPorts): MenuCommand[] {
   const busy = state.blocked
   const any = state.selected ? null : '请先选择文件或文件夹'
   const one = state.selected === 1 ? null : '请只选择一项'
@@ -45,9 +44,8 @@ export function explorerContextCommands(state: { blocked: string | null; selecte
     ...(ports.openFolder ? [{ id: 'file.open-folder', label: '作为工作空间打开', group: 'open', run: ports.openFolder, disabledReason: busy ?? one }] : []),
     ...(ports.editSvgSource ? [{ id: 'file.edit-svg-source', label: '编辑 SVG 源码', group: 'open', run: ports.editSvgSource, disabledReason: busy ?? one }] : []),
     ...(ports.placeOriginal ? [{ id: 'file.place-original', ...ports.placeOriginal, group: 'open', disabledReason: busy ?? one }] : []),
-    ...(state.flowImport && ports.importFlow ? [{ id: 'file.import-flow', label: '导入为可编辑 Flow', group: 'open', run: ports.importFlow, disabledReason: busy }] : []),
+    ...(ports.importGlx ? [{ id: 'file.import-glx', label: state.externalFile ? '从原件创建工程' : '从原件创建工程…', group: 'open', run: ports.importGlx, disabledReason: busy }] : []),
     ...(state.externalFile ? [{ id: 'file.open-external', label: '使用系统默认应用打开', group: 'open', run: ports.openExternal, disabledReason: busy ?? one ?? state.externalBlocked ?? null }] : []),
-    ...(state.htmlImport ? [{ id: 'file.import-html', label: state.htmlImport === 'selected' ? '作为互动页导入' : '导入 HTML 页面…', group: 'open', run: ports.importHtml, disabledReason: busy }] : []),
     ...explorerNewCommands(busy, ports),
     ...(ports.links ? [{ id: 'file.links', label: '文件关联', group: 'project', run: ports.links, disabledReason: busy }] : []),
     ...(ports.versions ? [{ id: 'file.versions', label: '本地版本', group: 'project', run: ports.versions, disabledReason: busy }] : []),

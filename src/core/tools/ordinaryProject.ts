@@ -1,6 +1,4 @@
 import { z } from 'zod'
-import type { ModelToolCall, ToolResult } from '../../shared/workbench/tools'
-import type { ComponentProjectFileCoordinator, ComponentProjectSnapshot } from '../projectFiles/componentPlatform/coordinator'
 import { filePatchEdit, filePatchEdits } from './textPatchMatch'
 
 const text = z.string().min(1)
@@ -12,7 +10,10 @@ const write = { ...location, path: text, expectedVersion: text.optional() }
 
 export const ordinaryProjectSchemas = {
   'file.list': z.strictObject({ ...page, path: text.optional(), query: text.optional() }),
-  'file.read': z.strictObject({ ...read, query: text.optional(), full: z.boolean().optional() }),
+  'file.read': z.union([
+    z.strictObject({ ...read, query: text.optional(), full: z.boolean().optional() }),
+    z.strictObject({ ...location, source: z.literal('project'), section: z.enum(['deck', 'canvas', 'bindings']) }),
+  ]),
   'file.grep': z.strictObject({ ...read, path: text.optional(), query: z.union([text, z.array(text).min(1)]) }),
   'file.patch': z.union([filePatchEdit.extend(write), filePatchEdits.extend(write)]),
   'file.write': z.strictObject({ ...write, mode: z.enum(['create', 'replace']), content: z.string() }),
@@ -23,10 +24,4 @@ function isProjectAction(name: string): name is ProjectAction { return Object.ha
 export function parseOrdinaryProjectInput(name: string, input: unknown) {
   if (!isProjectAction(name)) throw new Error('此操作不适用于工程文件')
   return ordinaryProjectSchemas[name].parse(input)
-}
-
-export function executeOrdinaryProject(files: ComponentProjectFileCoordinator, runId: string, operationId: string,
-  requestDigest: string, call: ModelToolCall, preparedDocument?: ComponentProjectSnapshot): Promise<ToolResult> {
-  if (!isProjectAction(call.name)) throw new Error('此操作不适用于工程文件')
-  return files.execute(runId, operationId, requestDigest, call.name, call.input, undefined, preparedDocument)
 }

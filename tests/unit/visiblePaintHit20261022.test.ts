@@ -1,19 +1,18 @@
 // @vitest-environment node
 import { afterAll, beforeAll, expect, it } from 'vitest'
-import { chromium, type Browser, type Page } from 'playwright'
+import type { Browser, Page } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { build } from 'esbuild'
-import { createTestProjectFromLegacy } from '../helpers/glxWorkFixture'
-import { createSlideWorkspaceAuthoringController } from '../../src/renderer/ui/workspaceSlideAuthoring'
-import { authorSpotStyleEdits } from '../../src/core/components/authoring/componentAuthorEdits'
 import { authorInlineGraphic } from '../../src/shared/html/inlineGraphic'
 
 let browser: Browser, page: Page, script: string
 beforeAll(async () => {
-  browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }); page = await browser.newPage()
-  const bundle = await build({ stdin: { contents: `export { componentPaintStack } from './src/components/web/paintHit';
-    export { createDomAuthoring, domAuthoringFactorySource } from './src/components/web/authoringDom';
-    export { createNestedDomAuthoring } from './src/components/web/nestedAuthoringDom';
-    export { visibleComponentAuthorHit } from './src/renderer/components/componentAuthorHit';`, resolveDir: process.cwd() }, bundle: true, write: false, format: 'iife', globalName: 'HitLab' })
+  browser = await launchTestChromium()
+  page = await browser.newPage()
+  const bundle = await build({ stdin: { contents: `export { componentPaintStack } from './src/shared/html/preview/paintHit';
+    export { createDomAuthoring, domAuthoringFactorySource } from './src/shared/html/preview/authoringDom';
+    export { createNestedDomAuthoring } from './src/shared/html/preview/nestedAuthoringDom';
+    `, resolveDir: process.cwd() }, bundle: true, write: false, format: 'iife', globalName: 'HitLab' })
   script = bundle.outputFiles[0].text
 })
 afterAll(async () => { await browser?.close() })
@@ -311,56 +310,58 @@ it('keeps visible text inside a scaled clip in its viewport coordinates', async 
   expect(shown).toEqual(['Visible scaled'])
 })
 
-it('keeps Surface paint blocking Underlay and preserves an object outer background when its realm is transparent', async () => {
-  await html(`<div data-component-instance="under" class="box" style="background:green"></div>
+it('keeps opaque foreground paint blocking a lower layer and reveals it through transparency', async () => {
+  await html(`<div id="under" class="box" style="background:green"></div>
     <div id="surface" class="box" style="background:white;pointer-events:none"></div>
-    <div data-component-instance="front" class="box" style="top:200px;background:red"><div data-component-render="front" style="width:100%;height:100%"><iframe style="width:100%;height:100%;border:0"></iframe></div></div>
-    <div data-slide-authoring-hit-plane class="box" style="z-index:99"></div>`)
-  const result = await page.evaluate(async () => {
-    const lab = (window as any).HitLab, content = (id: string) => document.querySelector(`[data-component-render="${id}"]`)
-    content('front')!.addEventListener('component-author-hit-test', ((event: CustomEvent) => { event.preventDefault(); event.detail.resolve({ painted: false, authorKey: null }) }) as EventListener)
-    const covered = await lab.visibleComponentAuthorHit(document.body, { x: 60, y: 50 }, content)
+    <div id="front" class="box" style="top:200px;background:red"><div style="width:100%;height:100%"></div></div>`)
+  const result = await page.evaluate(() => {
+    const at = (y: number) => (window as any).HitLab.componentPaintStack(document.documentElement, 60, y)[0]?.id
+    const covered = at(50)
     document.getElementById('surface')!.style.background = 'transparent'
-    const transparent = await lab.visibleComponentAuthorHit(document.body, { x: 60, y: 50 }, content)
-    const outer = await lab.visibleComponentAuthorHit(document.body, { x: 60, y: 230 }, content)
-    return { covered, transparent, outer }
+    return { covered, transparent: at(50), outer: at(230) }
   })
-  expect(result).toEqual({ covered: null, transparent: { instanceId: 'under', authorKey: null }, outer: { instanceId: 'front', authorKey: null } })
+  expect(result).toEqual({ covered: 'surface', transparent: 'under', outer: 'front' })
 })
 
-it('hits through clear native image pixels in each placement, keeping ink and unreadable images selectable', async () => {
+it('keeps a normal or mirrored HTML image selectable across its full clickable box', async () => {
   const url = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="20" height="40" opacity=".25"/></svg>')
   const instance = (id: string, left: number, scale: number) => `
-    <div data-component-instance="${id}" class="box" style="left:${left}px;width:80px;height:80px">
-      <div data-component-render="${id}" style="width:100%;height:100%">
+    <div data-layer="${id}" class="box" style="left:${left}px;width:80px;height:80px">
+      <div data-frame="${id}" style="width:100%;height:100%">
         <div style="filter:brightness(1)"><img src="${url}" width="80" height="80" style="display:block;transform:scaleX(${scale})"></div>
       </div>
     </div>`
-  await html(`<div data-component-instance="map" class="box" style="background:green"></div>
+  await html(`<div data-layer="map" class="box" style="background:green"></div>
     ${instance('left', 20, 1)}${instance('right', 140, -1)}`)
   const hits = await page.evaluate(async () => {
     await Promise.all([...document.images].map(image => image.decode()))
-    const content = (id: string) => document.querySelector(`[data-component-render="${id}"]`)
-    const at = async (x: number) => (await (window as any).HitLab.visibleComponentAuthorHit(document.body, { x, y: 50 }, content))?.instanceId
-    const normal = await Promise.all([40, 80, 160, 200].map(at))
+    const at = (x: number) => (window as any).HitLab.componentPaintStack(document.documentElement, x, 50)[0]
+      ?.closest('[data-layer]')?.dataset.layer
+    const positions = [40, 80, 120, 160, 200]
+    const normal = positions.map(at)
+    const pointerHits = positions.map(x => document.elementFromPoint(x, 50)?.closest<HTMLElement>('[data-layer]')?.dataset.layer)
     const read = CanvasRenderingContext2D.prototype.getImageData
     try {
       CanvasRenderingContext2D.prototype.getImageData = () => { throw new DOMException('Unreadable', 'SecurityError') }
-      return { normal, unreadable: await at(80) }
+      return { normal, pointerHits, unreadable: at(80) }
     } finally { CanvasRenderingContext2D.prototype.getImageData = read }
   })
-  expect(hits).toEqual({ normal: ['left', 'map', 'map', 'right'], unreadable: 'left' })
+  expect(hits.pointerHits).toEqual(['left', 'left', 'map', 'right', 'right'])
+  expect(hits.normal).toEqual(hits.pointerHits)
+  expect(hits.unreadable).toBe('left')
 })
 
-it('never gives a selected covered sibling priority over the current front leaf', () => {
-  const frame = { width: 100, height: 100, transform: [1, 0, 0, 1, 0, 0] }
-  const project = createTestProjectFromLegacy({ schemaVersion: 10, id: 'siblings', revision: 0, title: 'Siblings',
-    definitions: { shape: { id: 'shape', role: 'content', implementation: { kind: 'builtin', key: 'guoling.shape' } } },
-    instances: { group: { id: 'group', definitionId: 'shape', data: {}, frame, childIds: ['back', 'front'] },
-      back: { id: 'back', definitionId: 'shape', data: {}, frame }, front: { id: 'front', definitionId: 'shape', data: {}, frame } },
-    surfaces: [{ id: 'slide', kind: 'slide', title: 'Slide', childIds: ['group'], designSize: { width: 400, height: 300 } }], global: { underlay: [], overlay: [] }, assets: {} } as any)
-  const controller = createSlideWorkspaceAuthoringController({ read: () => ({ project, surfaceId: 'slide', documentId: 'lab', selectedInstanceIds: ['back'] }), capture: () => ({} as any), select() {}, async commit() {}, report() {} })
-  expect(controller.captureHit({ x: 50, y: 50 }, [1, 0, 0, 1, 0, 0])).toEqual({ kind: 'object', instanceId: 'front', activeGroupId: null })
+it('selects the painted foreground even when a covered sibling is selected', async () => {
+  await html(`<div class="box" id="back" style="background:white">Back</div>
+    <div class="box" id="front" style="background:green">Front</div>`)
+  expect(await page.evaluate(() => {
+    document.getSelection()?.selectAllChildren(document.getElementById('back')!)
+    const { createDomAuthoring } = (window as any).HitLab
+    const adapter = createDomAuthoring(document.documentElement, { records: () => ({}) })
+    const hit = adapter.hit(32, 28)?.initialValue
+    adapter.dispose()
+    return { selected: document.getSelection()?.toString(), hit }
+  })).toEqual({ selected: 'Back', hit: 'Front' })
 })
 
 it('moves a single SVG symbol instance with its live click target after reopening', async () => {
@@ -408,8 +409,7 @@ it('recolors one painted SVG shape, preserving adjacent paths, controls and the 
   expect(spot).toMatchObject({ lamp: 'ellipse', button: '继续', bindingStatus: 'bound', textStyle: { fill: 'rgb(199, 65, 36)' },
     geometry: { frame: { width: 20, height: 30 } } })
   expect(authorInlineGraphic(spot)).toBe('SVG')
-  const [edit] = authorSpotStyleEdits({ instances: { page: {} } } as any, spot, { fill: '#f97316' })
-  if (edit?.type !== 'authoring.set') throw new Error('Expected a local author record')
+  const edit = { [spot.authorKey]: { ...spot.record, overrides: { style: { fill: '#f97316' } } } }
   await html(source)
   const result = await page.evaluate(records => {
     const factory = new Function(`return ${(window as any).HitLab.domAuthoringFactorySource()}`)()
@@ -420,7 +420,7 @@ it('recolors one painted SVG shape, preserving adjacent paths, controls and the 
     records = {}
     adapter.refresh()
     return { after, undo: colors() }
-  }, edit.value as Record<string, unknown>)
+  }, edit as Record<string, unknown>)
   const red = 'rgb(199, 65, 36)'
   expect(result).toEqual({ after: [red, 'rgb(249, 115, 22)', red], undo: [red, red, red] })
   await page.mouse.click(275, 50)

@@ -1,68 +1,70 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { WEB_DEFINITION } from '../../src/components/web/data'
-import { CourseEditorChromeContext } from '../../src/renderer/documents/CourseEditorChromeContext'
-import { useEditorStore } from '../../src/renderer/store/editorStore'
-import { NativeSelectionContext } from '../../src/renderer/workbench/NativeSelectionContext'
-import { ElementTextCardLayer } from '../../src/renderer/workbench/elementCards/ElementTextCards'
-import type { ComponentAuthorSpot } from '../../src/shared/contracts/component-platform'
-import { createCourseDocumentHost } from '../helpers/courseDocumentHost'
-import { createTestProjectFromLegacy } from '../helpers/glxWorkFixture'
+import { ElementTextCardLayer, TextAiButton } from '../../src/renderer/workbench/elementCards/ElementTextCards'
+import { elementCards } from '../../src/renderer/workbench/elementCards/elementCardController'
+import { workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
+import { htmlFieldCard } from '../../src/renderer/documentFiles/html/HtmlTargetAiButton'
+import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 
-afterEach(() => { cleanup(); useEditorStore.getState().courseBridge.dispose(); vi.restoreAllMocks() })
+const snapshot: DocumentSnapshot = { documentId: 'field', epoch: 'doc', revision: 1, dirty: false, saving: false, recoverable: true,
+  binding: { kind: 'untitled', suggestedName: 'field.html' }, undoDepth: 0, redoDepth: 0,
+  model: { kind: 'text', source: '<p>A</p><p>A</p>', resources: { assets: {}, components: {} } } }
+const field = (index: number) => ({ kind: 'html-author-field' as const, field: 'text' as const, authorKey: String(index),
+  source: { from: index * 8 + 3, to: index * 8 + 4 }, record: { kind: 'text' as const,
+    binding: { kind: 'dom' as const, path: [{ tag: 'p', index }], textIndex: 0, baseline: 'A' }, overrides: {} } })
 
-it('anchors the selected child-frame field card to its current measured bounds and never lends it to another field', async () => {
-  const host = await createCourseDocumentHost(), store = () => useEditorStore.getState()
-  await store().connectCourseDocuments(host.api)
-  const project = createTestProjectFromLegacy({ schemaVersion: 10, id: 'doc', title: 'Field', revision: 0,
-    definitions: { [WEB_DEFINITION.id]: WEB_DEFINITION }, instances: {
-      web: { id: 'web', definitionId: WEB_DEFINITION.id, data: { html: '<p>A</p><p>A</p>' },
-        frame: { width: 600, height: 400, transform: [1, 0, 0, 1, 0, 0] } },
-    }, surfaces: [{ id: 'slide', title: 'Slide', kind: 'slide', childIds: ['web'] }], global: { underlay: [], overlay: [] }, assets: {} })
-  await store().courseBridge.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } })
-  store().setEditingScope('scene')
-  const { activeDocumentId: documentId, surfaceId } = store().courseView
-  const field = (start: number): ComponentAuthorSpot => ({ id: String(start), instanceId: 'web', kind: 'text', mountGeneration: 1,
-    initialValue: 'A', sourceRegion: { kind: 'data', path: ['html'], start, end: start + 1, encoding: 'html-text' },
-    localBounds: { width: 80, height: 30, transform: [1, 0, 0, 1, 0, 0] } })
-  const first = field(3), other = field(11)
-  const select = (spot: ComponentAuthorSpot) => store().courseBridge.selectAuthorSpot(documentId!, spot, surfaceId!)
-  select(first)
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    if (this.tagName === 'MAIN') return new DOMRect(0, 0, 800, 600)
-    const { left, top, width, height } = this.style
-    return new DOMRect(parseFloat(left) || 0, parseFloat(top) || 0, parseFloat(width) || 120, parseFloat(height) || 40)
+afterEach(() => {
+  cleanup()
+  elementCards.forgetDocument(snapshot.documentId)
+  workbenchSelection.closeDocument(snapshot.documentId)
+  vi.restoreAllMocks()
+})
+
+it('anchors to the selected frame field and never borrows a same-text neighbour', async () => {
+  let index = 0, left: number | null = 220
+  const measure = () => { act(() => { fireEvent.scroll(document) }) }
+  const view = () => <main>
+    <input aria-label="持有焦点" />
+    <TextAiButton documentId="field" selectionIdentity={String(index)} start={async () => htmlFieldCard(snapshot, field(index))} />
+    <ElementTextCardLayer />
+  </main>
+  const ui = render(view())
+  workbenchSelection.registerTargetView('field', {
+    root: () => ui.container,
+    rect: target => left !== null && target.kind === 'html-author-field' && target.authorKey === String(index)
+      ? new DOMRect(left, 140, 80, 30) : null,
+    select: () => true,
   })
-  const view = (spot: ComponentAuthorSpot, left: number | null) => <CourseEditorChromeContext.Provider value={{ documentId: documentId! }}>
-    <main className="workspace"><input aria-label="持有焦点" /><div data-component-instance="web" />
-      <NativeSelectionContext documentId={documentId} revision={0} surfaceId={surfaceId} itemIds={['web']} enabled
-        authorSpot={spot} authorBounds={() => left === null ? null : { left, top: 140, width: 80, height: 30 }} />
-    </main><ElementTextCardLayer />
-  </CourseEditorChromeContext.Provider>
-  const ui = render(view(first, 220))
   const previous = screen.getByLabelText('持有焦点')
   previous.focus()
   const open = async () => fireEvent.click(await screen.findByRole('button', { name: 'AI 修改' }))
   await open()
-  const dialog = await screen.findByRole('dialog', { name: 'AI 修改：所选内部文字' })
+  const dialog = await screen.findByRole('dialog', { name: 'AI 修改：“A”' })
   expect(dialog).toHaveStyle({ left: '220px', top: '178px' })
   expect(previous).toHaveFocus()
   const input = within(dialog).getByRole('textbox', { name: 'AI 修改要求' })
   input.focus()
   fireEvent.change(input, { target: { value: '仅修改第一处' } })
-  ui.rerender(view(first, 300))
+  left = 300
+  measure()
   await waitFor(() => expect(dialog).toHaveStyle({ left: '300px' }))
   expect(input).toHaveFocus()
-  ui.rerender(view(first, null))
+  left = null
+  measure()
   await waitFor(() => expect(dialog).not.toBeVisible())
-  ui.rerender(view(first, 220))
+  left = 220
+  measure()
   await waitFor(() => expect(dialog).toBeVisible())
   expect(input).toHaveValue('仅修改第一处')
-  act(() => select(other))
+  index = 1
+  ui.rerender(view())
+  measure()
   await waitFor(() => expect(dialog).not.toBeVisible())
-  ui.rerender(view(other, 220))
   await open()
   expect(await screen.findByRole('textbox', { name: 'AI 修改要求' })).toHaveValue('')
-  ui.rerender(view(first, 220))
+  expect(elementCards.texts().find(card => !card.dismissed)?.target).toEqual(field(1))
+  index = 0
+  ui.rerender(view())
+  measure()
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })

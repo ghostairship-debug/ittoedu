@@ -24,7 +24,7 @@ it('M05-T05 maps the second identical paragraph to its exact source span and the
     persistence: { async append() {}, async save() { throw new Error('unused') } } })
   const session = await registry.create(driver.load(new TextEncoder().encode(source)), '重复.md')
   const capture = captureMarkdownSelection(session.read(), { mode: 'layout', source, revision: '0', label: '第二段', selection: null, ranges: select.ranges })
-  const reference = selectionReference(capture, true)
+  const reference = selectionReference(capture, true, true)
   expect(reference.writable).toEqual([{ kind: 'markdown-range', from: select.ranges[0].from, to: select.ranges[0].to }])
   const gateway = new DocumentToolGateway(registry, [driver], randomUUID)
   await gateway.beginRun({ runId: 'second-paragraph', actor: 'agent', documents: [{ documentId: session.documentId, writable: reference.writable }] })
@@ -62,7 +62,7 @@ it('M05-T02 keeps a cross-line quote marker and CRLF when two mapped text ranges
     persistence: { async append() {}, async save() { throw new Error('unused') } } })
   const session = await registry.create(driver.load(new TextEncoder().encode(source)), '引用.md')
   const capture = captureMarkdownSelection(session.read(), { mode: 'layout', source, revision: '0', label: '跨行引用', selection: null, ranges: mapped.ranges })
-  const reference = selectionReference(capture, true), gateway = new DocumentToolGateway(registry, [driver], randomUUID)
+  const reference = selectionReference(capture, true, true), gateway = new DocumentToolGateway(registry, [driver], randomUUID)
   await gateway.beginRun({ runId: 'quote', actor: 'agent', documents: [{ documentId: session.documentId, writable: reference.writable }] })
   const handles = await Promise.all(reference.writable.map(target => gateway.issueTarget('quote', session.documentId, target)))
   expect(await gateway.execute('quote', 'rewrite-quote', { name: 'batch', input: { operations: [

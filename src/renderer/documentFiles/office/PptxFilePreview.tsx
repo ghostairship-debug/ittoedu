@@ -20,7 +20,7 @@ export interface PptxFilePreviewProps {
   editorPlayback?: boolean
   onPageChange?(index: number): void
   onOpenExternal?(): Promise<void> | void
-  onImportToCourse?(): Promise<void> | void
+  onImportGlx?(): Promise<void> | void
   onReload?(): Promise<void> | void
   inspection?: Extract<OfficeContentInspection, { format: 'pptx' }>
   history?: OfficeHistorySnapshot
@@ -67,7 +67,7 @@ async function missingLocalFonts(families: string[], embeddedFamilies: Set<strin
   return missing.filter((family): family is string => family !== null)
 }
 
-export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, startPlaying = false, editorPlayback = false, onPageChange, onOpenExternal, onImportToCourse, onReload, inspection, history, onEdit, onUndo, onRedo, onDraftDirtyChange }: PptxFilePreviewProps) {
+export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, startPlaying = false, editorPlayback = false, onPageChange, onOpenExternal, onImportGlx, onReload, inspection, history, onEdit, onUndo, onRedo, onDraftDirtyChange }: PptxFilePreviewProps) {
   const viewport = useRef<HTMLDivElement>(null)
   const surface = useRef<HTMLDivElement>(null)
   const viewer = useRef<Viewer | null>(null)
@@ -356,7 +356,7 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
       <span className="pptx-file-preview__identity"><strong title={name}>{name}</strong><span>{editing ? busy ? '正在保存…' : fieldDirty ? '有未应用输入' : '原演示文稿 · 已自动保存' : editorPlayback ? '原演示文稿 · 播放' : '原演示文稿 · 只读'}</span></span>
       <div className="pptx-file-preview__actions">
         {editing && <><button type="button" disabled={busy || fieldDirty || !history?.undoDepth || !onUndo} onClick={() => onUndo && void runAction(onUndo)}>撤销</button><button type="button" disabled={busy || fieldDirty || !history?.redoDepth || !onRedo} onClick={() => onRedo && void runAction(onRedo)}>重做</button></>}
-        {onImportToCourse && <button type="button" disabled={busy} onClick={() => void runAction(onImportToCourse)}>导入为果铃作品</button>}
+        {onImportGlx && <button type="button" disabled={busy} onClick={() => void runAction(onImportGlx)}>从原件创建工程</button>}
         {onOpenExternal && <button type="button" disabled={busy} onClick={() => void runAction(onOpenExternal)}>用系统应用打开</button>}
         <button type="button" disabled={busy || fieldDirty} onClick={() => void runAction(async () => { await onReload?.(); setRetry(value => value + 1) })}>重新载入</button>
       </div>
@@ -370,7 +370,7 @@ export function PptxFilePreview({ bytes, name, active = true, initialSlide = 0, 
       {editing && !playing && <label className="pptx-file-preview__object-picker">当前对象 <select aria-label="选择幻灯片对象" disabled={!ready || busy} value={selected?.shapeId ?? ''} onChange={event => { if (event.target.value) selectObject(event.target.value); else if (!fieldDirty) setSelection(null) }}><option value="">点击画面或从此选择</option>{currentSlide?.shapes.map((object, index) => <option key={object.shapeId} value={object.shapeId}>{object.name || `对象 ${index + 1}`}</option>)}</select></label>}
     </FitRow>
     <div className="pptx-file-preview__messages">
-      <p>{editing ? '可选择原件对象修改。应用与拖动结束后自动保存；人工与 AI 修改共用撤销历史。' : editorPlayback ? '点击“返回编辑”可继续修改当前演示文稿。播放时按空格推进动画。' : '修改内容请导入为果铃作品，或用系统应用编辑原件。'} 复杂对象与动画可能与 PowerPoint 不同。</p>
+      <p>{editing ? '可选择原件对象修改。应用与拖动结束后自动保存；人工与 AI 修改共用撤销历史。' : editorPlayback ? '点击“返回编辑”可继续修改当前演示文稿。播放时按空格推进动画。' : '修改内容请从原件创建工程，或用系统应用编辑原件。'} 复杂对象与动画可能与 PowerPoint 不同。</p>
       {notice?.unsupported.length ? <p role="status">本页包含受限对象：{[...new Set(notice.unsupported)].join('、')}。请在原应用核对显示。</p> : null}
       {notice?.externalAssets ? <p role="status">本页有 {notice.externalAssets} 处外链资源未加载，原文件保持不变。</p> : null}
       {notice?.media ? <p role="status">本页音视频可用播放器控件播放；无法解码的媒体可用系统应用核对。</p> : null}

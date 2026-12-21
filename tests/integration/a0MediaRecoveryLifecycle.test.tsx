@@ -1,143 +1,144 @@
 // @vitest-environment node
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
 import { JSDOM } from 'jsdom'
-import { act, cleanup, renderHook } from '@testing-library/react'
-import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
+import { createRef } from 'react'
+import { expect, it, vi } from 'vitest'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { prepareDocumentWindowClose } from '../../src/main/workbench/documentCloseCoordinator'
-import { useEditorStore, selectHasUnsavedCourseDocuments } from '../../src/renderer/store/editorStore'
-import { adaptCourseDocumentActivation, useCourseProjectLifecycle, type CourseProjectLifecyclePorts } from '../../src/renderer/app/useCourseProjectLifecycle'
-import { useMediaImport, type MediaImportPorts } from '../../src/renderer/app/useMediaImport'
+import { operateGlx } from '../../src/main/workbench/glx/GlxDesktopService'
+import * as workspaceFiles from '../../src/main/workbench/workspaceFilesDesktopService'
+import type { LessonDocumentEditorHandle } from '../../src/renderer/lessonWorkspace/controller/useDocumentTabsController'
 import { encodeImageTransformPng } from '../../src/shared/imageTransform'
 import type { DocumentHostAPI } from '../../src/shared/workbench/desktop'
-import type { SelectedFileBatch, SelectedImageBatchFile } from '../../src/shared/ipcTypes'
+import type { GlxDesktopRequest } from '../../src/shared/workbench/glxDesktop'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 
-// Chromium's decoder is an external port in this Host check; use a known 2x1 PNG.
-vi.mock('../../src/renderer/project/assetManager', async importOriginal => ({
-  ...await importOriginal<typeof import('../../src/renderer/project/assetManager')>(),
-  readImageDimensions: async () => ({ width: 2, height: 1 }),
-}))
-const dom = new JSDOM('')
-beforeAll(() => {
-  vi.stubGlobal('window', dom.window); vi.stubGlobal('document', dom.window.document)
-  vi.stubGlobal('HTMLElement', dom.window.HTMLElement)
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-})
-afterAll(() => { vi.unstubAllGlobals(); dom.window.close() })
-const directories: string[] = []
-afterEach(async () => {
-  cleanup()
-  if (useEditorStore.getState().courseView.project) useEditorStore.getState().cancelTextEdit()
-  useEditorStore.getState().courseBridge.dispose()
-  for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true })
-})
+vi.mock('electron', () => ({ app: {}, dialog: {} }))
 
-it('keeps delayed media in its captured document, saves after switching, and restores preserved unfinished input with Main history', async () => {
+it('keeps an admitted image in its original GLX tab, saves it and preserves an unapplied page draft with undo history on close', async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'guoling-a0-media-recovery-'))
-  directories.push(directory)
-  const recoveryPath = path.join(directory, 'recovery'), filename = path.join(directory, '带媒体的课程.h5lesson')
-  const host = new DocumentHostService(recoveryPath)
-  const api: DocumentHostAPI = { ...host.internalAPI, bootstrapCourse: () => host.bootstrapCourse(),
-    saveWithDialog: id => host.internalAPI.save(id, filename),
-    close: async (documentId, discardDirty) => { await host.operate({ type: 'close', documentId, discardDirty }) },
-    closeWithDialog: async () => false,
-    discardRecovery: async documentId => { await host.operate({ type: 'discard-recovery', documentId }) },
-    subscribe: listener => host.subscribeEvents(listener) }
-  const read = useEditorStore.getState
-  await read().connectCourseDocuments(api)
-  await read().createCourseDocument('slide')
-  const firstDocumentId = read().courseView.activeDocumentId!, firstSurfaceId = read().courseView.surfaceId!
-  let release!: (files: SelectedFileBatch<SelectedImageBatchFile>) => void
-  const selected = new Promise<SelectedFileBatch<SelectedImageBatchFile>>(resolve => { release = resolve })
-  const errors = vi.fn()
-  const mediaPorts: MediaImportPorts = { kernel: read().courseKernel,
-    capturePlacement: () => ({ x: 40, y: 60 }),
-    selectImage: async () => null, selectImages: () => selected,
-    selectAudios: async () => null, selectVideos: async () => null,
-    async runBusy(work) { return await work() }, commitStatus: vi.fn(), reportError: errors }
-  const media = renderHook(() => useMediaImport(mediaPorts))
-  let pending!: Promise<void>
-  act(() => { pending = media.result.current.selectAndImportImage('add') })
-  await act(async () => { await read().createCourseDocument('slide') })
-  const secondDocumentId = read().courseView.activeDocumentId!
-  expect(secondDocumentId).not.toBe(firstDocumentId)
-  const bytes = encodeImageTransformPng({ width: 2, height: 1, data: Uint8Array.from([255, 0, 0, 255, 0, 0, 255, 255]) })
-  await act(async () => {
-    release({ selectedCount: 1, acceptedByteLength: bytes.byteLength, rejected: [], accepted: [{
-      name: '课堂原图.png', path: path.join(directory, '课堂原图.png'), mimeType: 'image/png', bytes,
-      sha256: createHash('sha256').update(bytes).digest('hex'),
-    }] })
-    await pending
-  })
-  expect(errors).not.toHaveBeenCalled()
-  expect(read().courseView.activeDocumentId).toBe(secondDocumentId)
-  expect(componentSurfaces(read().courseView.project!)[0].childIds).toEqual([])
-  expect(Object.keys(read().courseView.project!.assets)).toEqual([])
-  const first = read().courseBridge.captureTarget(firstDocumentId)
-  const imageId = componentSurfaces(first.project).find(surface => surface.id === firstSurfaceId)!.childIds[0]
-  expect(first.project.instances[imageId].frame?.transform).toEqual([1, 0, 0, 1, 40, 60])
-  const asset = Object.values(first.project.assets)[0]
-  expect(asset.filename).toBe('课堂原图.png')
-  expect(first.resources.assets[asset.id]).toEqual(bytes)
-  expect(selectHasUnsavedCourseDocuments(read())).toBe(true)
-  await act(async () => { await read().activateCourseDocument(firstDocumentId); await read().saveCourseDocument() })
-  const coldSaved = await new DocumentHostService(path.join(directory, 'cold-saved')).internalAPI.open(filename)
-  if (coldSaved.model.kind !== 'course-v10') throw new Error('Expected V10')
-  expect(coldSaved.model.project.instances[imageId]).toEqual(first.project.instances[imageId])
-  expect(coldSaved.model.resources.assets[asset.id]).toEqual(bytes)
+  const recovery = path.join(directory, 'recovery'), filename = path.join(directory, '带媒体的工程.glx')
+  const host = new DocumentHostService(recovery), savedHost = new DocumentHostService(path.join(directory, 'saved'))
+  const files = new workspaceFiles.WorkspaceFilesDesktopService(host.files)
+  const releaseSessions = () => Promise.all(host.registry.listIdentities().map(({ documentId }) => host.glx(documentId).close(false)))
+  let restoredHost: DocumentHostService | undefined
+  // Keep Node's byte arrays for Main and mount the actual editors in an isolated DOM.
+  const dom = new JSDOM('<!doctype html><body></body>')
+  vi.stubGlobal('window', dom.window)
+  vi.stubGlobal('document', dom.window.document)
+  vi.stubGlobal('HTMLElement', dom.window.HTMLElement)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const { act, cleanup, fireEvent, render, waitFor, within } = await import('@testing-library/react/pure')
+  const { GlxWorkspace } = await import('../../src/renderer/glx/GlxWorkspace')
+  let release!: () => void
+  const hold = new Promise<void>(done => { release = done })
+  try {
+    const source = '<!doctype html><meta charset="utf-8"><h1>课堂原稿</h1>'
+    const first = await host.createGlx(createGlxModel({ title: '课堂', files: { 'index.html': Buffer.from(source) } }))
+    const second = await host.createGlx(createGlxModel({ title: '另一份工程' }))
+    await host.saveGlx(second.documentId, path.join(directory, '另一份工程.glx'))
+    const image = path.join(directory, '课堂原图.png')
+    const bytes = encodeImageTransformPng({ width: 2, height: 1, data: Uint8Array.from([255, 0, 0, 255, 0, 0, 255, 255]) })
+    await writeFile(image, bytes)
+    const selected = { path: await files.authorizeSelectedFile(image) }
+    // Hold the real path check after Main has captured the destination and before reading the original.
+    const authorize = vi.spyOn(workspaceFiles, 'assertAuthorizedWorkspacePath').mockImplementation(async name => {
+      await hold
+      return files.assertAuthorizedPath(name)
+    })
+    Reflect.set(dom.window, 'desktopAPI', {
+      glx: async (request: GlxDesktopRequest) => request.type === 'preview' ? 'about:blank' : operateGlx(host, {} as Electron.BrowserWindow, request),
+    })
+    const unavailable = async (): Promise<never> => { throw new Error('Unexpected dialog') }
+    const api: DocumentHostAPI = { ...host.internalAPI, saveWithDialog: id => host.saveGlx(id, filename),
+      closeWithDialog: unavailable, discardRecovery: unavailable, close: unavailable, subscribe: listener => host.subscribeEvents(listener) }
+    const editor = createRef<LessonDocumentEditorHandle>(), other = createRef<LessonDocumentEditorHandle>()
+    const tabs = (firstActive: boolean) => <>
+      <GlxWorkspace ref={editor} active={firstActive} documentId={first.documentId} api={api} onDirtyChange={() => {}} />
+      <GlxWorkspace ref={other} active={!firstActive} documentId={second.documentId} api={api} onDirtyChange={() => {}} />
+    </>
+    const view = render(tabs(true))
+    await waitFor(() => expect(view.getAllByRole('region', { name: '自由画布' })).toHaveLength(2))
+    const firstTab = view.container.querySelector<HTMLElement>(`[data-document-id="${first.documentId}"]`)!
+    const original = within(firstTab)
+    // A switch before the picker returns must never turn the new tab into a destination.
+    let choose!: (value: typeof selected) => void
+    const picking = editor.current!.insertGlx!(() => new Promise<typeof selected>(done => { choose = done }))
+    view.rerender(tabs(false))
+    await act(async () => { choose(selected); await picking })
+    expect(authorize).not.toHaveBeenCalled()
+    expect((await host.internalAPI.read(second.documentId)).model).toEqual(second.model)
+    view.rerender(tabs(true))
 
-  await read().addTextNode()
-  const textId = read().courseView.selectedInstanceId!
-  read().beginTextEdit(textId, 'canvas')
-  read().updateTextEditDraft(textId, '关闭时保留的中文输入', [])
-  let preserve!: () => Promise<boolean>
-  const ports: CourseProjectLifecyclePorts = {
-    documents: { ready: () => read().connectCourseDocuments(api), snapshot: () => read().courseView.snapshot,
-      create: async (kind, canvas, activateIf) => adaptCourseDocumentActivation(await read().createCourseDocument(kind, canvas, activateIf), activateIf),
-      open: async (file, activateIf) => adaptCourseDocumentActivation(await read().openCourseDocument(file, activateIf), activateIf),
-      save: saveAs => read().saveCourseDocument(saveAs), drain: () => read().drainCourseDocument() },
-    captureIdentity() { const view = read().courseView; return { projectId: view.project!.id, revision: view.project!.revision,
-      documentId: view.activeDocumentId!, epoch: view.snapshot!.epoch } },
-    hasUnsavedChanges: () => selectHasUnsavedCourseDocuments(read()), projectPath: () => read().projectPath,
-    async runBusy(work) { return await work() }, commitStatus: vi.fn(), reportError: errors, desktopAvailable: () => true,
-    openProjectFile: async () => null, openRecentProjectFile: async () => { throw new Error('unused') },
-    confirmProjectOpen: async () => undefined, listRecentProjects: async () => [], setWindowDirtyState: async () => undefined,
-    subscribeSaveAndCloseRequest: () => () => undefined,
-    subscribePreserveAndCloseRequest: handler => { preserve = handler; return () => undefined },
-    preserveBeforeClose: async () => { await read().drainAllCourseDocuments(); return true },
+    const pending = editor.current!.insertGlx!(async () => selected)
+    await waitFor(() => expect(authorize).toHaveBeenCalledWith(selected.path))
+    view.rerender(tabs(false))
+    await act(async () => { release(); await pending })
+    expect(firstTab.dataset.active).toBe('false')
+    expect(other.current!.session.getSnapshot().dirty).toBe(false)
+    expect((await host.internalAPI.read(second.documentId)).model).toEqual(second.model)
+    const inserted = await host.internalAPI.read(first.documentId)
+    const project = modelToProjectData(inserted.model)
+    expect(inserted.undoDepth).toBe(1)
+    expect(project.canvas.blocks).toHaveLength(1)
+    const block = project.canvas.blocks[0]!
+    expect(block).toMatchObject({ pageId: project.deck.pages[0].id, path: 'files/课堂原图.png' })
+    expect(inserted.model.resources.assets[block.path]).toEqual(bytes)
+    await unlink(image)
+
+    view.rerender(tabs(true))
+    await act(async () => { expect(await editor.current!.flush()).toBe(true) })
+    expect(editor.current!.session.getSnapshot().dirty).toBe(false)
+    fireEvent.click(original.getByRole('button', { name: '编辑本页' }))
+    const draft = source.replace('课堂原稿', '关闭时保留的中文输入')
+    fireEvent.change(original.getByLabelText('原件源码'), { target: { value: draft } })
+    expect(editor.current!.session.getSnapshot().dirty).toBe(true)
+    expect((await host.internalAPI.read(first.documentId)).dirty).toBe(false)
+    const save = vi.fn(() => host.saveGlx(first.documentId))
+    await act(async () => {
+      expect(await prepareDocumentWindowClose({
+        list: () => host.registry.list(),
+        drain: async () => { await Promise.all(host.registry.list().map(doc => host.registry.get(doc.documentId).drain())) },
+        rendererDirty: async () => editor.current!.session.getSnapshot().dirty || other.current!.session.getSnapshot().dirty,
+        confirm: () => 'preserve',
+        prepareRenderer: async mode => mode === 'preserve' && await editor.current!.preserveDraft(mode) && await other.current!.preserveDraft(mode),
+        save,
+      })).toBe(true)
+    })
+    expect(save).not.toHaveBeenCalled()
+    view.unmount()
+    // A preserved exit releases readers and keys without discarding the draft.
+    await releaseSessions()
+    const saved = await savedHost.open(filename)
+    expect(saved.model).toEqual(inserted.model)
+    restoredHost = new DocumentHostService(recovery)
+    const recovered = await restoredHost.internalAPI.recoverable()
+    expect(recovered.map(item => item.documentId)).toEqual([first.documentId])
+    const restored = await restoredHost.internalAPI.restore(first.documentId)
+    expect(restored).toMatchObject({ dirty: true, undoDepth: 2 })
+    expect(modelToProjectData(restored.model).files['index.html']).toBe(draft)
+    expect(restored.model.resources.assets[block.path]).toEqual(bytes)
+    expect(await restoredHost.internalAPI.dispatch({ documentId: restored.documentId, epoch: restored.epoch,
+      operationId: crypto.randomUUID(), actor: 'human', baseRevision: restored.revision, mutation: { type: 'undo' } }))
+      .toMatchObject({ status: 'applied' })
+    const undone = await restoredHost.internalAPI.read(first.documentId)
+    expect(undone.model).toEqual(saved.model)
+    expect(undone.dirty).toBe(false)
+  } finally {
+    release()
+    cleanup()
+    dom.window.close()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    files.dispose()
+    if (restoredHost) await closeTestDocuments(restoredHost)
+    else await releaseSessions()
+    await closeTestDocuments(savedHost)
+    if (!path.resolve(directory).startsWith(path.resolve(tmpdir()) + path.sep)) throw new Error('Unexpected fixture directory')
+    await rm(directory, { recursive: true, force: true })
   }
-  renderHook(() => useCourseProjectLifecycle(ports, { dirty: true, projectTitle: '关闭恢复', projectPath: filename,
-    documentTrigger: null, sidecarTrigger: null, componentPackagesTrigger: null, slideDraftTrigger: null,
-    spatialDraftTrigger: null, flowDraftTrigger: null, textEditTrigger: null }))
-  const save = vi.fn(async (id: string) => host.internalAPI.save(id, filename))
-  await act(async () => {
-    expect(await prepareDocumentWindowClose({ list: () => host.registry.list(),
-      drain: async () => { await read().courseBridge.drain() }, rendererDirty: async () => selectHasUnsavedCourseDocuments(read()),
-      prepareRenderer: () => preserve(), confirm: () => 'preserve', save })).toBe(true)
-  })
-  expect(save).not.toHaveBeenCalled()
-  expect(read().slideContentEdit).toBeNull()
-  read().courseBridge.dispose()
-  const coldHost = new DocumentHostService(recoveryPath)
-  const recovered = await coldHost.internalAPI.recoverable()
-  expect(recovered.some(document => document.documentId === firstDocumentId)).toBe(true)
-  const restored = await coldHost.internalAPI.restore(firstDocumentId)
-  if (restored.model.kind !== 'course-v10') throw new Error('Expected V10')
-  const content = restored.model.project.instances[textId].data as { content: { inlines: { text?: string }[] } }
-  expect(content.content.inlines.map(inline => inline.text ?? '').join('')).toBe('关闭时保留的中文输入')
-  expect(restored.model.resources.assets[asset.id]).toEqual(bytes)
-  expect(restored.undoDepth).toBeGreaterThan(0)
-  expect(restored.dirty).toBe(true)
-  await read().connectCourseDocuments({ ...api, ...coldHost.internalAPI, bootstrapCourse: async () => restored,
-    subscribe: listener => coldHost.subscribeEvents(listener) })
-  await read().courseBridge.undo(firstDocumentId)
-  const undone = read().courseBridge.captureTarget(firstDocumentId)
-  const undoneText = undone.project.instances[textId].data as { content: { inlines: { text?: string }[] } }
-  expect(undoneText.content.inlines.map(inline => inline.text ?? '').join('')).toBe('双击编辑文字')
-  expect(undone.resources.assets[asset.id]).toEqual(bytes)
-  expect(errors).not.toHaveBeenCalled()
-})
+}, 30_000)

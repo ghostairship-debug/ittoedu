@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { legacyHtml } from '../helpers/legacyHtml'
 import { afterEach, expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -85,7 +86,7 @@ it('edits ordinary two-column HTML through its document writer and retains scope
 it('keeps hand edits in source but out of the program data list and its whole-JSON write path', () => {
   const records: HtmlAuthoringRecords = { title: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag: 'h1', index: 0 }],
     textIndex: 0, baseline: 'Original' }, overrides: { text: 'Human title' } } }
-  const page = patchHtmlAuthoringRecords('<h1>Original</h1>', records)
+  const page = legacyHtml('<h1>Original</h1>', records)
   const source = page + '<script id="prices" type="application/json">{"price":3}</script>'
   const { roots, data } = inspectHtmlSource(source)
   const metadata = flattenHtmlSourceNodes(roots).find(node => node.attributes.id === HTML_AUTHORING_DATA_ID)!
@@ -108,10 +109,10 @@ it('preserves a standalone business script with the same id and keeps damaged au
   const data = inspectHtmlSource(source).data[0]!
   const edit = prepareHtmlSourceEdit(source, { type: 'data', target: data.address, path: [], value: { price: 8 } })
   expect(edit.ok && analyzeHtmlAuthoringRecords(edit.source).source).toBe(source.replace('"price":3', '"price":8'))
-  expect(() => patchHtmlAuthoringRecords(source, {})).toThrow('作者数据区格式不完整')
+  expect(patchHtmlAuthoringRecords(source, {})).toBe(source)
   const centered = source + '<p><img style="--flow-bilateral:1"></p>'
   const placed = updateHtmlParagraphLayout(centered)
-  expect(placed).toContain('imageLayout.mount(img)')
+  expect(placed).toContain('layout.mount(img)')
   expect(analyzeHtmlAuthoringRecords(placed).source).toBe(centered)
   expect(inspectHtmlSource(placed).data[0]?.value).toEqual({ price: 3 })
   expect(refreshHtmlAuthoringConsumer(placed)).toBe(placed)

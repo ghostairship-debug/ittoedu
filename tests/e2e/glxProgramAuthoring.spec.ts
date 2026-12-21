@@ -1,228 +1,172 @@
-import { expect, test, type ElectronApplication, type Frame, type Page } from '@playwright/test'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { openCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
-import { launchM20, chooseM20Workspace, m20OpenFile, closeM20 } from './helpers/g20M20Harness'
+import { expect, test, type Locator, type Page } from '@playwright/test'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { createGlxBytes, createGlxModel, readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { closeM20, launchM20 } from './helpers/g20M20Harness'
 
-const root = resolve(__dirname, '../..')
-const original = '月亮', replacement = '月标'
-const source = resolve(root, process.env.GUOLING_GLX_PROGRAM_FILE || 'output/glx-program-check/harbor.glx')
-test.use({ video: 'off', trace: 'off', screenshot: 'off' })
+test.use({ video: 'off', trace: 'off' })
 
-// The main canvas and its thumbnail can host the same program. Compute screen
-// coordinates through every scaled iframe, without dispatching synthetic events.
-async function geometry(frame: Frame) {
-  const marker = frame.locator('button[data-spot="moon"]:visible').first()
-  if (!await marker.isVisible()) return null
-  const state = await marker.evaluate(button => {
-    const label = button.querySelector('.tag')!
-    const pin = button.querySelector('.pin')!
-    const image = button.closest('.artwork')!.querySelector('img')!
-    const toBox = (node: Element) => {
-      const { x, y, width, height } = node.getBoundingClientRect()
-      return { x, y, width, height }
-    }
-    return { button: toBox(button), pin: toBox(pin), label: toBox(label), image: toBox(image),
-      text: label.textContent?.trim(), pixels: image.naturalWidth, thumbnail: !!button.closest('.scene-thumbnail') }
+const source = `<!doctype html><html><head><meta charset="utf-8"><style>
+  body{margin:0;font:28px sans-serif}main{width:100%;height:100vh;background:#eaf1ff}
+  #marker{position:absolute;left:240px;top:150px;width:150px;height:80px;font:inherit}
+  .pin{display:inline-block;width:26px;height:26px;background:gold;border-radius:50%;vertical-align:middle;margin-right:8px}
+</style></head><body><main>
+  <button id="marker"><span class="pin"></span><span class="label">月亮</span></button>
+  <output id="counter">0</output><button id="reset">重置</button><p id="note">月亮</p>
+</main><script>
+const count = document.querySelector('#counter')
+document.querySelector('#marker').onclick = () => { count.textContent = String(Number(count.textContent) + 1) }
+document.querySelector('#reset').onclick = () => { count.textContent = '0' }
+</script></body></html>`
+
+async function content(frame: Locator, selector: string) {
+  const item = frame.contentFrame().locator(selector)
+  await expect(item).toBeVisible()
+  return item.evaluate(el => {
+    const { left, top, width, height } = el.getBoundingClientRect()
+    return { x: left + width / 2, y: top + height / 2 }
   })
-  if (state.thumbnail || !state.pixels) return null
-  for (let current = frame; current.parentFrame(); current = current.parentFrame()!) {
-    const owner = await current.frameElement()
-    try {
-      if (!await owner.isVisible()) return null
-      const transform = await owner.evaluate(node => {
-        const host = node as HTMLElement
-        if (host.closest('.scene-thumbnail') || !host.offsetWidth || !host.offsetHeight) return null
-        const rect = host.getBoundingClientRect()
-        const sx = rect.width / host.offsetWidth, sy = rect.height / host.offsetHeight
-        return { sx, sy, x: rect.x + host.clientLeft * sx, y: rect.y + host.clientTop * sy }
-      })
-      if (!transform) return null
-      for (const box of [state.button, state.pin, state.label, state.image]) {
-        box.x = transform.x + box.x * transform.sx
-        box.y = transform.y + box.y * transform.sy
-        box.width *= transform.sx
-        box.height *= transform.sy
-      }
-    } finally { await owner.dispose() }
-  }
-  return { frame, state }
 }
 
-async function canvas(page: Page) {
-  let found: Awaited<ReturnType<typeof geometry>> = null
+// Project the same authored point through both scaled editor and preview frames.
+async function screen(frame: Locator, point: { x: number; y: number }) {
+  const box = (await frame.boundingBox())!
+  return { x: box.x + point.x * box.width / 1280, y: box.y + point.y * box.height / 720 }
+}
+
+// Switching to preview removes the editor rail and inert state. Wait for the
+// compositor to send a real pointer move into the scaled child before clicking.
+async function clickAt(page: Page, frame: Locator, point: { x: number; y: number }, target: string) {
   await expect.poll(async () => {
-    const candidates = await Promise.all(page.frames().map(frame => geometry(frame).catch(error => {
-      if (frame.isDetached() || /Execution context was destroyed/.test(String(error))) return null
-      throw error
-    })))
-    found = candidates.filter(entry => entry !== null).sort((a, b) => b.state.image.width - a.state.image.width)[0] ?? null
-    return found?.state.image.width ?? 0
-  }, { message: 'Live program and bundled image on the main GLX canvas', timeout: 15000 }).toBeGreaterThan(200)
-  return found!
-}
-type View = Awaited<ReturnType<typeof canvas>>['state']
-const center = (box: View['button']) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 })
-
-async function read(page: Page, id: string) {
-  return page.evaluate(async documentId => {
-    const snapshot = await window.desktopAPI.documents!.read(documentId)
-    if (snapshot.model.kind !== 'course-v10') throw Error('Expected a GLX author document')
-    const { dirty, revision, undoDepth, redoDepth } = snapshot
-    return { project: snapshot.model.project, dirty, revision, undoDepth, redoDepth }
-  }, id)
+    const { x, y } = await screen(frame, point)
+    await page.mouse.move(x - 2, y)
+    await page.mouse.move(x, y)
+    return frame.contentFrame().locator(target).evaluate(element => element.matches(':hover'))
+  }).toBe(true)
+  await page.mouse.down()
+  await page.mouse.up()
 }
 
-test('GLX program keeps its internal button, hit area and text editable across history and a cold start', async () => {
-  test.skip(process.platform !== 'win32' || !process.env.GUOLING_GLX_PROGRAM_FILE && !existsSync(source),
-    'Provide the harbor workflow output using GUOLING_GLX_PROGRAM_FILE on Windows')
-  test.setTimeout(160_000)
-  const base = join(root, 'output/glx-program-e2e')
-  mkdirSync(base, { recursive: true })
-  const directory = mkdtempSync(join(base, 'run-')), workspace = join(directory, 'workspace')
-  mkdirSync(workspace)
-  const filename = join(workspace, 'harbor.glx')
-  copyFileSync(source, filename)
-  const initialBytes = readFileSync(filename)
-  const log: Record<string, unknown> = { source, filename }
-  const record = (name: string, value: unknown) => {
-    log[name] = value
-    writeFileSync(join(directory, 'result.json'), JSON.stringify(log, null, 2))
-  }
-  let app: ElectronApplication | undefined, page!: Page, id: string
-  const mode = async (name: '编辑' | '试运行') => {
-    const button = page.getByTestId('course-try-run-chrome').getByRole('button', { name, exact: true })
-    if (await button.getAttribute('aria-pressed') !== 'true') await button.click()
-    await expect(button).toHaveAttribute('aria-pressed', 'true')
-  }
+const action = (page: Page, name: string) => page.locator('.glx-actions').getByRole('button', { name, exact: true })
+const surface = (page: Page) => page.locator('.glx-surface-page iframe.glx-frame')
+const editor = (page: Page) => page.locator('.glx-source-editor')
+
+async function editText(page: Page, before: string, after: string) {
+  const frame = surface(page)
+  const label = await content(frame, '.label')
+  // When leaving preview, the inspector and page rail resize the surface.
+  // The double click belongs to the editor overlay, not the live child.
+  await expect.poll(async () => {
+    const point = await screen(frame, label)
+    await page.mouse.move(point.x - 2, point.y)
+    await page.mouse.move(point.x, point.y)
+    return page.locator('.glx-surface-page').evaluate((el, p) =>
+      el.matches(':hover') && document.elementFromPoint(p.x, p.y) === el, point)
+  }).toBe(true)
+  const point = await screen(frame, label)
+  await page.mouse.dblclick(point.x, point.y)
+  const field = editor(page).getByLabel('选中文字')
+  await expect(field).toHaveValue(before)
+  await field.fill(after)
+  await field.press('Enter')
+  await expect(editor(page).frameLocator('iframe').locator('.label')).toHaveText(after)
+  await editor(page).getByRole('button', { name: '返回画布' }).click()
+  await expect(frame.contentFrame().locator('.label')).toHaveText(after)
+}
+
+test('拖动按钮子图形后文字与命中区域一起移动，撤销、重做、保存和独立冷开保留交互', async ({}, info) => {
+  test.setTimeout(150_000)
+  const workspace = info.outputPath('files'), filename = join(workspace, '月亮.glx')
+  await mkdir(workspace, { recursive: true })
+  const pages = [{ id: 'start', path: 'index.html', title: '月亮' }, { id: 'end', path: 'end.html', title: '结束' }]
+    .map(page => ({ ...page, width: 1280, height: 720 }))
+  await writeFile(filename, await createGlxBytes(createGlxModel({ title: '月亮', files: {
+    'index.html': Buffer.from(source), 'end.html': Buffer.from('<h1>结束</h1>'),
+    '.guoling/deck.json': Buffer.from(JSON.stringify({ pages, toc: [{ pageIds: ['start', 'end'] }] })),
+  } })))
   const launch = async (name: string) => {
-    const profile = join(directory, name + '-profile')
-    const previous = process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE
-    process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE = '1'
+    const directory = info.outputPath(name)
+    await mkdir(directory, { recursive: true })
+    const { app, page } = await launchM20({ directory, workspace, profile: join(directory, 'profile') },
+      { runtimeRoot: process.env.GLX_TEST_APP || process.env.GUOLING_E2E_RUNTIME_ROOT })
     try {
-      const launched = await launchM20({ directory, workspace, profile }, { runtimeRoot: root })
-      app = launched.app
-      page = launched.page
-    } finally {
-      if (previous === undefined) delete process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE
-      else process.env.GUOLING_OFFICE_OFFLINE_ACCEPTANCE = previous
+      await app.evaluate(({ dialog }, file) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
+      }, filename)
+      await page.getByRole('button', { name: '打开作品', exact: true }).click()
+      await page.getByRole('button', { name: '选择本地文件', exact: true }).click()
+      await expect(page.locator('.glx-actions:visible')).toHaveCount(1)
+      await expect(surface(page).contentFrame().locator('#marker')).toBeVisible()
+      return { app, page }
+    } catch (error) {
+      await closeM20(app)
+      throw error
     }
-    const pid = app.process().pid
-    record(name, { pid, profile })
-    await chooseM20Workspace(app, page, workspace)
-    await m20OpenFile(page, 'harbor.glx', 'course')
-    const editor = page.locator('.course-editor-frame:visible')
-    if (await editor.getAttribute('data-editor-mode') !== 'deep')
-      await editor.getByRole('button', { name: '在编辑器中打开', exact: true }).click()
-    await expect(editor).toHaveAttribute('data-editor-mode', 'deep')
-    id = (await editor.getAttribute('data-document-id'))!
-    await mode('编辑')
-    await canvas(page)
-    await page.evaluate(() => document.fonts.ready.then(() => null))
-    return pid
   }
-  const state = () => read(page, id)
-  const capture = async (name: string) => {
-    const [{ state: view }, { project, ...history }] = await Promise.all([canvas(page), state()])
-    record(name, { ...history, view, roots: project.rootIds })
-    const path = join(directory, name + '.png')
-    await page.screenshot({ path, timeout: 3500 }).catch(async () => {
-      const bytes = await app!.evaluate(async ({ BrowserWindow }) =>
-        [...(await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG()])
-      writeFileSync(path, Buffer.from(bytes))
-    })
-    return { view, history, project }
-  }
-  const historyStep = async (key: string, undoDepth: number, text: string) => {
-    await page.keyboard.press(key)
-    await expect.poll(async () => (await state()).undoDepth).toBe(undoDepth)
-    await expect.poll(async () => (await canvas(page)).state.text).toBe(text)
-  }
-  const editLabel = async (text: string) => {
-    const point = center((await canvas(page)).state.label)
-    await page.mouse.dblclick(point.x, point.y, { delay: 45 })
-    const input = page.getByTestId('canvas-plain-text-editor').getByRole('textbox', { name: '编辑此处文字' })
-    await expect(input).toBeVisible()
-    await input.click()
-    await page.keyboard.press('Control+a')
-    await page.keyboard.insertText(text)
-    await page.keyboard.press('Control+Enter')
-    await expect(input).toBeHidden()
-    await expect.poll(async () => (await canvas(page)).state.text).toBe(text)
-  }
+  const author = await launch('author')
+  const { page } = author
+  const history = (name: string) => page.locator('.glx-actions').getByTitle(name, { exact: true }).click()
+  let old: { x: number; y: number }, moved: typeof old
   try {
-    const pid = await launch('first')
-    const before = await capture('01-before')
-    expect(before.view.text).toBe(original)
-    expect(before.project.rootIds).toHaveLength(1)
-    const point = center(before.view.pin)
-    const dx = -Math.round(before.view.image.width * .24), dy = Math.round(before.view.image.height * .12)
+    old = await content(surface(page), '.pin')
+    const oldLabel = await content(surface(page), '.label')
+    await action(page, '编辑本页').click()
+    const frame = editor(page).locator('iframe')
+    const point = await screen(frame, await content(frame, '.pin'))
+    const box = (await frame.boundingBox())!
     await page.mouse.move(point.x, point.y)
     await page.mouse.down()
-    await page.mouse.move(point.x + dx, point.y + dy, { steps: 12 })
+    await expect(editor(page).locator('.glx-source-outline')).toBeVisible()
+    await page.mouse.move(point.x + box.width / 4, point.y + box.height / 6, { steps: 12 })
     await page.mouse.up()
-    const depth = before.history.undoDepth + 1
-    await expect.poll(async () => (await state()).undoDepth).toBe(depth)
-    const moved = await capture('02-moved')
-    for (const key of ['button', 'pin', 'label', 'image'] as const) {
-      const a = before.view[key], b = moved.view[key]
-      expect(Math.abs(b.x - a.x - (key === 'image' ? 0 : dx)), key + ' horizontal displacement').toBeLessThan(3)
-      expect(Math.abs(b.y - a.y - (key === 'image' ? 0 : dy)), key + ' vertical displacement').toBeLessThan(3)
-    }
-    for (const [key, instance] of Object.entries(before.project.instances))
-      expect(moved.project.instances[key].frame, 'outer frames must not move').toEqual(instance.frame)
-    await historyStep('Control+z', depth - 1, original)
-    await expect.poll(async () => (await canvas(page)).state.button.x).toBeCloseTo(before.view.button.x, 0)
-    await historyStep('Control+Shift+z', depth, original)
-    await expect.poll(async () => (await canvas(page)).state.button.x).toBeCloseTo(moved.view.button.x, 0)
-    await editLabel(replacement)
-    await expect.poll(async () => (await state()).undoDepth).toBe(depth + 1)
-    await historyStep('Control+z', depth, original)
-    await historyStep('Control+Shift+z', depth + 1, replacement)
-    const edited = await capture('03-edited')
-    expect(edited.history.dirty).toBe(true)
-    expect(readFileSync(filename).equals(initialBytes)).toBe(true)
-    await page.keyboard.press('Control+s')
-    await expect.poll(async () => (await state()).dirty).toBe(false)
-    const saved = await capture('04-saved')
-    expect(openCourseProjectV10Archive(readFileSync(filename)).project).toEqual(saved.project)
-    await closeM20(app!)
-    app = undefined
-    expect(await launch('second')).not.toBe(pid)
-    const cold = await capture('05-reopened')
-    expect(cold.project).toEqual(saved.project)
-    expect(cold.view.text).toBe(replacement)
-    expect(cold.view.button.x).toBeCloseTo(saved.view.button.x, 0)
-    expect(cold.history.dirty).toBe(false)
-    await mode('试运行')
-    const { frame, state: live } = await canvas(page)
-    const count = frame.locator('#counter')
-    await expect(count).toHaveText('已读 0 / 3')
-    const old = {
-      x: live.image.x + (point.x - before.view.image.x) / before.view.image.width * live.image.width,
-      y: live.image.y + (point.y - before.view.image.y) / before.view.image.height * live.image.height,
-    }
-    await page.mouse.click(old.x, old.y)
-    await expect(count).toHaveText('已读 0 / 3')
-    const current = center(live.button)
-    await page.mouse.click(current.x, current.y)
-    await expect(count).toHaveText('已读 1 / 3')
-    await expect(frame.locator('#note-area')).toContainText(original)
-    await capture('06-runtime')
-    await frame.locator('#reset').click()
-    await expect(count).toHaveText('已读 0 / 3')
-    await mode('编辑')
-    expect((await state()).project).toEqual(cold.project)
-    await editLabel('月光')
-    expect((await state()).dirty).toBe(true)
-    await historyStep('Control+z', cold.history.undoDepth, replacement)
-    expect(readFileSync(source).equals(initialBytes)).toBe(true)
-    record('passed', { old, current, coldEditUndone: true })
-  } catch (error) {
-    record('error', String(error))
-    await app?.firstWindow({ timeout: 1500 }).then(window => window.screenshot({ path: join(directory, 'failure.png'), timeout: 3000 })).catch(() => {})
-    throw error
-  } finally {
-    if (app) await closeM20(app)
-  }
+    await expect.poll(async () => (await content(frame, '.pin')).x).toBeGreaterThan(old.x + 300)
+    moved = await content(frame, '.pin')
+    const label = await content(frame, '.label')
+    expect(Math.abs(moved.x - old.x - 320)).toBeLessThan(5)
+    expect(Math.abs(moved.y - old.y - 120)).toBeLessThan(5)
+    expect(label.x - oldLabel.x).toBeCloseTo(moved.x - old.x, 0)
+    expect(label.y - oldLabel.y).toBeCloseTo(moved.y - old.y, 0)
+    await editor(page).getByRole('button', { name: '返回画布' }).click()
+    await history('撤销')
+    await expect.poll(() => content(surface(page), '.pin')).toEqual(old)
+    await history('重做')
+    await expect.poll(() => content(surface(page), '.pin')).toEqual(moved)
+    await editText(page, '月亮', '月标')
+    await history('撤销')
+    await expect(surface(page).contentFrame().locator('.label')).toHaveText('月亮')
+    await history('重做')
+    await expect(surface(page).contentFrame().locator('.label')).toHaveText('月标')
+    await action(page, '保存').click()
+    await expect(action(page, '已保存')).toBeVisible()
+  } finally { await closeM20(author.app) }
+  const saved = modelToProjectData(await readGlxModel(filename))
+  expect(saved.files['index.html']).toContain('月标')
+  expect(saved.files['index.html']).not.toMatch(/cw-text:|glx\.edit|domTextOverrides/)
+  const cold = await launch('cold')
+  try {
+    const page = cold.page, frame = surface(page), body = frame.contentFrame()
+    await expect(body.locator('.label')).toHaveText('月标')
+    expect(await content(frame, '.pin')).toEqual(moved)
+    await action(page, '预览').click()
+    await expect(action(page, '上一页')).toBeDisabled()
+    await expect(body.locator('#counter')).toHaveText('0')
+    await clickAt(page, frame, old, 'main')
+    await expect(body.locator('#counter')).toHaveText('0')
+    await clickAt(page, frame, moved, '.pin')
+    await expect(body.locator('#counter')).toHaveText('1')
+    await expect(body.locator('#note')).toHaveText('月亮')
+    await clickAt(page, frame, await content(frame, '#reset'), '#reset')
+    await expect(body.locator('#counter')).toHaveText('0')
+    await action(page, '下一页').click()
+    await expect(body.locator('h1')).toHaveText('结束')
+    await expect(action(page, '下一页')).toBeDisabled()
+    await action(page, '上一页').click()
+    await expect(body.locator('#counter')).toHaveText('0')
+    await action(page, '返回编辑').click()
+    await expect(action(page, '已保存')).toBeVisible()
+    await editText(page, '月标', '月光')
+    await page.locator('.glx-actions').getByTitle('撤销', { exact: true }).click()
+    await expect(body.locator('.label')).toHaveText('月标')
+  } finally { await closeM20(cold.app) }
 })

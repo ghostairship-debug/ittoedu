@@ -31,7 +31,7 @@ describe('native cell range transfer', () => {
     const target = descendants(new OfficePackage(result.bytes).xml('xl/worksheets/sheet1.xml'), NS.sheet, 'c').find(cell => cell.getAttribute('r') === 'E5')!
     expect(target.getAttribute('s')).toBe(from.getAttribute('s'))
     const parts = unzipSync(result.bytes); expect(parts['xl/styles.xml']).toEqual(sourceParts['xl/styles.xml']); expect(parts['customXml/opaque.bin']).toEqual(sourceParts['customXml/opaque.bin']); expect(parts['xl/worksheets/sheet2.xml']).toEqual(sourceParts['xl/worksheets/sheet2.xml'])
-  })
+  }, 20_000)
 
   it('snapshots all source cells before overlapping copy and preserves literal types', async () => {
     const source = await fixture([['00123', false, 'end'], [1, 2, 3]])

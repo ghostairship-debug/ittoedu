@@ -28,6 +28,7 @@ export const isPublishedActionContext = (context: PageActionAutomationContext): 
 interface HtmlActionOptions {
   signal?: AbortSignal
   observedTarget?: Pick<ViewObservationIdentity, 'locationId' | 'stateId'>
+  checkSource?(): Promise<void>
 }
 
 export interface HtmlActionFramePort {
@@ -89,28 +90,28 @@ export async function authoringViewport(context: HtmlPreviewAutomationContext) {
 }
 
 /** Consume the same live readiness used by formal capture, before reading DOM and screenshot together. */
-export function htmlObservationReadyScript(): string {
+export function htmlObservationReadyScript(published = false): string {
   return `(async()=>{
     let deadline;const timeout=new Promise((_,reject)=>{deadline=setTimeout(()=>reject(new Error('HTML 运行内容尚未就绪')),15000)});
     try{await Promise.race([timeout,(async()=>{
-      const player=window.coursePlayerReady ? await window.coursePlayerReady : window.coursePlayer;
-      if(player?.waitForCaptureReady) await player.waitForCaptureReady();
+      ${published ? '' : `const player=window.coursePlayerReady ? await window.coursePlayerReady : window.coursePlayer;
+      if(player?.waitForCaptureReady) await player.waitForCaptureReady();`}
       await document.fonts?.ready;
       await Promise.all(Array.from(document.images).filter(image=>image.getBoundingClientRect().width>0).map(image=>image.decode().catch(()=>{})));
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      ${published ? 'await window.__COURSEWARE_OBSERVATION_READ__();' : ''}
     })()]);}finally{clearTimeout(deadline)}
   })()`
 }
 
-/** Input waits for the Published navigator's active document transition, independently of paint readiness. */
+/** Wait for the page transition before trusting a handle issued by its predecessor. */
 function publishedInputReadyScript(target?: HtmlActionOptions['observedTarget']): string {
   return `(async()=> {
-    const player = window.coursePlayer;
-    if (typeof player?.waitForInputReady !== 'function') return 'unavailable';
-    await player.waitForInputReady();
+    const active = await window.__COURSEWARE_OBSERVATION_READ__?.();
+    if (!active) return 'unavailable';
     const expected = ${JSON.stringify(target ?? null)};
-    if (expected && (player.navigation.read().locationId !== expected.locationId ||
-        (expected.stateId !== undefined && player.navigation.currentStateId() !== expected.stateId))) return 'stale';
+    if (expected && (active.locationId !== expected.locationId ||
+        (expected.stateId !== undefined && active.stateId !== expected.stateId))) return 'stale';
     return 'ready';
   })()`
 }
@@ -324,7 +325,9 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
 
   private async readObservation(context: PageActionAutomationContext, frameToken: string, deadline: ObservationDeadline): Promise<HtmlPageState> {
     const { contents, frame } = frameFor(context, frameToken)
-    await deadline.wait('root-ready', () => frame.executeJavaScript(htmlObservationReadyScript()))
+    // Let postMessage navigation from a clicked child reach the host, then
+    // wait for the new originals before collecting the frame tree.
+    await deadline.wait('root-ready', () => frame.executeJavaScript(htmlObservationReadyScript(isPublishedActionContext(context))))
     frameFor(context, frameToken)
     await prepareVisibleFramePaint(contents, frame, deadline)
     frameFor(context, frameToken)
@@ -393,7 +396,21 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
     const descendants = input.frameToken ? await visibleChildFrames(frame) : null
     const entry = input.frameToken ? descendants!.visible.find(child => child.frame.frameToken === input.frameToken && child.frame.processId === input.frameProcessId) : { frame, chain: [] }
     if (!entry) return blocked('stale-element')
-    const prepared = await entry.frame.executeJavaScript(htmlActionScript(input)) as HtmlPageActionResult
+    const preparation = new ObservationDeadline(options.signal)
+    let prepared: HtmlPageActionResult & { waitedForEntry?: true }
+    try {
+      prepared = await preparation.wait('input-hit-test', () =>
+        entry.frame.executeJavaScript(htmlActionScript(input, isPublishedActionContext(context))) as Promise<HtmlPageActionResult>)
+      if (prepared.waitedForEntry && prepared.applied) {
+        await options.checkSource?.()
+        const ready = await preparation.wait('input-after-transition', () =>
+          frame.executeJavaScript(publishedInputReadyScript(options.observedTarget)))
+        if (ready !== 'ready') return blocked('stale-element')
+      }
+    } catch {
+      options.signal?.throwIfAborted()
+      return blocked('input-not-ready')
+    } finally { preparation.dispose() }
     if (!prepared?.applied || !prepared.rect) return { ...prepared, applied: false, trustedInputDispatched: false }
     const rootGeometry = await actionRootGeometry(frame)
     if (!rootGeometry?.visible) return blocked(rootGeometry?.reason ?? 'not-visible')
@@ -511,7 +528,7 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
   }
 
   async navigate(context: PageActionAutomationContext, frameToken: string, index: number): Promise<void> {
-    if (isPublishedActionContext(context)) throw new Error('课件页面导航由正常播放器拥有')
+    if (isPublishedActionContext(context)) throw new Error('请通过工程里的跳转控件切换页面')
     const { contents, frame } = frameFor(context, frameToken)
     const courseNavigated = await frame.executeJavaScript(htmlCourseNavigateScript(index))
     frameFor(context, frameToken)

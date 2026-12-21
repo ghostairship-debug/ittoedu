@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { documentRelativePathSchema } from '../../shared/document/resources'
 import type { ConversationHome } from '../../shared/workbench/conversations'
 import type { ExecutionPermissionMode } from '../../shared/workbench/executionPermission'
-import type { DocumentKind, DocumentResources, DocumentSnapshot } from '../../shared/workbench/document'
+import type { DocumentKind, DocumentModel, DocumentResources, DocumentSnapshot } from '../../shared/workbench/document'
 import type { OfficeContentToolName } from './OfficeContentTools'
 import type { ExecutionFileContext } from '../../shared/workbench/fileContext'
 import { officeFileKinds, ordinaryTools } from './ordinaryTools'
@@ -22,7 +22,7 @@ const prepareParent = z.boolean().optional()
 // The host also creates drafts without a wire envelope during existing imports.
 export const sourceDraft = z.strictObject({ ...workspace, mode: z.literal('create').optional(), kind: z.enum(['html', 'text', 'markdown']).default('text'),
   content: content.min(1), from, prepareParent })
-export const namedFile = z.object({ path: path.optional(), name: z.string().min(1), kind: z.enum(['markdown', 'text', 'html', 'course-v10']).optional(),
+export const namedFile = z.object({ path: path.optional(), name: z.string().min(1), kind: z.enum(['markdown', 'text', 'html', 'glx-v2']).optional(),
   prepareParent }).strict()
 export function officeFileFormat(input: { kind?: string; name?: string; path?: string }) {
   const filename = (input.name ?? input.path)?.toLowerCase()
@@ -33,6 +33,8 @@ const createFile = namedFile.extend({ ...workspace, mode: z.literal('create'), n
   .superRefine((input, ctx) => {
     if (officeFileFormat(input)) {
       if (input.content || input.from) ctx.addIssue({ code: 'custom', message: '新建空白 Office 文件请省略 content 和 from，再用 office.edit 修改。' })
+    } else if (input.kind === 'glx-v2' || /\.glx$/i.test(input.name ?? input.path ?? '')) {
+      if (input.content || input.from) ctx.addIssue({ code: 'custom', message: '新建 GLX 请省略正文，创建后在工程内写入标准文件。' })
     } else if (input.content === undefined) ctx.addIssue({ code: 'custom', path: ['content'], message: '请提供正文。' })
   }).transform(input => ({ ...input, content: input.content ?? '' }))
 export const agentFileSchemas = {
@@ -73,6 +75,8 @@ export const isAgentFileMutation = (name: string): name is AgentFileMutationName
 export const agentFileMutationNames: readonly AgentFileMutationName[] = Object.keys(fileCapabilities).filter(isAgentFileMutation)
 
 export interface AgentFileContext {
+  /** Resolved by the host from authorized workflow inputs, never parsed from model arguments. */
+  glxDraft?: { model: DocumentModel; operations: import('../v2/projectEdit').ProjectEditInput['operations']; sourceDiagnostics?: string[] }
   runId: string
   signal?: AbortSignal
   workspaceRoot: string

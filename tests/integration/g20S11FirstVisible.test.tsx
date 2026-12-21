@@ -43,6 +43,12 @@ it('does not mark a collapsed edit or commit title as visible content; marks the
   </div>)
   frame(); frame()
   expect(observed).toEqual([])
+  for (const group of screen.getAllByRole('article', { name: '工具组' })) {
+    const toggle = group.querySelector('details')!
+    act(() => { toggle.open = true; fireEvent(toggle, new Event('toggle')) })
+  }
+  frame(); frame()
+  expect(observed).toEqual([])
   const details = screen.getByRole('article', { name: '编辑预览' }).querySelector('details')!
   act(() => { details.open = true; fireEvent(details, new Event('toggle')) })
   frame(); frame()

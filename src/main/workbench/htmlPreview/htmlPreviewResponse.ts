@@ -1,4 +1,4 @@
-import type { HtmlResourceSource } from '../htmlImport/types'
+import type { HtmlResourceSource } from '../../../core/htmlImport/types'
 import { localFormPolicy, previewSandbox } from '../../../shared/html/localForms'
 
 // Unprivileged, per-lease origin only. The main editor's CSP is unchanged.
@@ -17,7 +17,7 @@ const BASE_CSP = [
   `sandbox ${previewSandbox}`,
 ]
 
-export function htmlPreviewContentSecurityPolicy(mediaOrigins: readonly string[], connectOrigins: readonly string[] = [], resourceSources: readonly HtmlResourceSource[] = [], componentBootstrap = false): string {
+export function htmlPreviewContentSecurityPolicy(mediaOrigins: readonly string[], connectOrigins: readonly string[] = [], resourceSources: readonly HtmlResourceSource[] = []): string {
   const allowed = [...new Set(mediaOrigins)].filter(value => {
     try {
       const url = new URL(value)
@@ -45,18 +45,16 @@ export function htmlPreviewContentSecurityPolicy(mediaOrigins: readonly string[]
     sources("media-src 'self' data: blob:", [...allowed, ...origins('media')]),
     ...BASE_CSP.slice(3).map(directive => directive === "font-src 'self' data:"
       ? sources(directive, [...origins('font'), ...origins('stylesheet')]) : directive === "connect-src 'self'"
-      // Embedded data uses this opaque component's own blob:null/... URLs.
-      // 'self' alone does not include those URLs in Chromium.
-      ? sources(componentBootstrap ? directive + ' blob:' : directive, connections) : directive),
+      ? sources(directive, connections) : directive),
   ].join('; ')
 }
 
 export function htmlPreviewResponse(
   body: Uint8Array | string | null,
-  input: { status?: number; contentType?: string; mediaOrigins?: readonly string[]; connectOrigins?: readonly string[]; resourceSources?: readonly HtmlResourceSource[]; method?: string; componentBootstrap?: boolean } = {},
+  input: { status?: number; contentType?: string; mediaOrigins?: readonly string[]; connectOrigins?: readonly string[]; resourceSources?: readonly HtmlResourceSource[]; method?: string } = {},
 ): Response {
   const headers = new Headers({
-    'Content-Security-Policy': htmlPreviewContentSecurityPolicy(input.mediaOrigins ?? [], input.connectOrigins, input.resourceSources, input.componentBootstrap),
+    'Content-Security-Policy': htmlPreviewContentSecurityPolicy(input.mediaOrigins ?? [], input.connectOrigins, input.resourceSources),
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
     'Cache-Control': 'no-store',

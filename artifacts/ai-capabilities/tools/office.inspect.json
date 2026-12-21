@@ -1,6 +1,6 @@
 {
   "catalog": "extension",
-  "description": "读取当前 DOCX、XLSX 或 PPTX 的共同草稿、表格、工作表、幻灯片对象、图表和动画。传 path 读取内容，加 preview:true 取得实际印样及定位线索，office.edit 自动绑定此次观察到的版本。XLSX 可用 trial:{sheet,inputs:{C3:10},read:[\"D3\"]} 在副本试算。传 find:{text,sheets?:\"all\"|表名数组,areas?,caseSensitive?,exact?,formulas?} 仅返回可见命中 matches。底层编辑可用object:{format:\"xlsx\",packageParts:true}列部件，用object:{format:\"xlsx\",packagePart:\"xl/workbook.xml\"}读部件，format须与文件一致。",
+  "description": "读取当前 DOCX、XLSX 或 PPTX 的共同草稿（工程内原件用 project:相对路径）、表格、工作表、幻灯片对象、图表和动画。传 path 读取内容，加 preview:true 取得实际印样及定位线索，office.edit 自动绑定此次观察到的版本。XLSX 可用 trial:{sheet,inputs:{C3:10},read:[\"D3\"]} 在副本试算。传 find:{text,sheets?:\"all\"|表名数组,areas?,caseSensitive?,exact?,formulas?} 仅返回可见命中 matches。底层编辑可用object:{format:\"xlsx\",packageParts:true}列部件，用object:{format:\"xlsx\",packagePart:\"xl/workbook.xml\"}读部件，format须与文件一致。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
@@ -604,7 +604,7 @@
     ],
     "type": "object"
   },
-  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
+  "invocation": "普通连接启动时确定核心工具。专业工具按真实授权和当前任务发现，离线索引只提供查询。",
   "manual": {
     "group": "read",
     "label": "office.inspect",

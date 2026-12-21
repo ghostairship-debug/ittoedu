@@ -1,4 +1,4 @@
-import type { NativeChartContent } from '../contracts/native-v1/types'
+import type { ChartData } from '../nativeChartData'
 
 /** Read-only projection of a chart in the current Office draft, never a chart writer. */
 export interface XlsxChartDataSource {
@@ -24,7 +24,7 @@ export interface XlsxChartInspection {
   message?: string
   warnings: string[]
   sources: XlsxChartDataSource[]
-  content?: NativeChartContent
+  content?: ChartData
   /** Worksheet display projection. Point values and axis bounds remain in workbook units. */
   valueAxisFormat?: string
   pointLabels?: Record<string, string>

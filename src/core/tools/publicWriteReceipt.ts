@@ -1,8 +1,20 @@
 import type { DocumentOperationResult } from '../../shared/workbench/document'
 import type { ToolResult } from '../../shared/workbench/tools'
-import type { ContentApplyDiagnostic } from '../contentApply/planning/types'
 
-/** Public facts have no request or transaction-value slot. The Session retains the original. */
+/** Historical settlement data only. An interrupted operation must not be replayed after a cutover. */
+export interface ContentApplyDiagnostic {
+  level: 'info' | 'warning' | 'error'
+  code: string
+  message: string
+  reference?: string
+  sourcePath?: readonly number[]
+  instanceId?: string
+  repairable?: boolean
+  file?: string
+  line?: number
+  column?: number
+  lineText?: string
+}
 export interface PublicContentApplyReceipt {
   commit: 'committed' | 'unchanged' | 'not_committed' | 'unknown'
   usability: 'usable' | 'partial' | 'unusable' | 'unverified'
@@ -19,16 +31,8 @@ export function publicOperationReceipt(receipt: DocumentOperationResult): Docume
   }
   return { status: receipt.status, documentId: receipt.documentId, operationId: receipt.operationId,
     beforeRevision: receipt.beforeRevision, revision: receipt.revision, persistence: receipt.persistence,
-    ...(receipt.appliedChanges ? { appliedChanges: {
-      affectedTargets: receipt.appliedChanges.affectedTargets,
-      changes: receipt.appliedChanges.changes.map(change => ({ path: change.path, exists: change.exists })),
-    } } : {}) }
-}
-
-export function publicContentApplyReceipt(result: PublicContentApplyReceipt): PublicContentApplyReceipt {
-  return { commit: result.commit, usability: result.usability, delivery: result.delivery,
-    diagnostics: result.diagnostics, insertedIds: result.insertedIds,
-    ...(result.receipt ? { receipt: publicOperationReceipt(result.receipt) } : {}) }
+    ...(receipt.projectSource && { projectSource: { path: receipt.projectSource.path, version: receipt.projectSource.version } }),
+    ...(receipt.projectLayout && { projectLayout: receipt.projectLayout }) }
 }
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -38,9 +42,7 @@ const record = (value: unknown): value is Record<string, unknown> => !!value && 
 export function publicWriteToolResult(name: string, result: ToolResult): ToolResult {
   if (result.kind === 'document-operation') return { ...result, result: publicOperationReceipt(result.result) }
   if (result.kind !== 'read' || !record(result.data)) return result
-  if (name === 'course.createFromHtml' && record(result.data.import) && result.data.import.kind === 'document-operation')
-    return { ...result, data: { ...result.data, import: publicWriteToolResult(name, result.data.import as ToolResult) } }
-  if (['image.generate', 'image.edit', 'image.status', 'media.apply', 'media.insert'].includes(name)
+  if (['image.generate', 'image.edit', 'image.status'].includes(name)
     && record(result.data.application) && record(result.data.application.receipt))
     return { ...result, data: { ...result.data, application: { ...result.data.application,
       receipt: publicOperationReceipt(result.data.application.receipt as DocumentOperationResult) } } }

@@ -1,6 +1,6 @@
 # GLX · 两份证据，读者自己选顺序
 
-[纸桥实验室 · 可编辑 GLX](../../docs/creative-production/quality/evidence/bridge/纸桥实验室.glx) · [只揭开右边时的画面](../../docs/creative-production/quality/evidence/bridge/04.jpg) · [换一种读者动作](../README.md)
+[纸桥实验室 · 可编辑 GLX v2](纸桥实验室.glx) · [只揭开右边时的画面](../../docs/creative-production/quality/evidence/bridge/04.jpg) · [换一种读者动作](../README.md)
 
 **先试右边。** 先猜「平放」，去看记录，点波纹纸桥。它下面的按钮变成 9 枚硬币，平纸桥下面仍是一枚可按的黄键。底部留着「我猜平纸桥能托住更多硬币」。再揭开左边的 2 枚，两排长度可以直接比。结尾只说这次多 7 枚，拉远桥墩会怎样还得再试。
 
@@ -10,17 +10,19 @@
 
 ## 在副本里改
 
-- 想换年龄段，沿 `surface.remix.inspect` 的整课结果找「先猜猜」的「引导语」。例如把「猜一猜，哪座桥能托住更多硬币？」改成「你觉得哪座桥能托住更多硬币？」。用返回字段做 `course.productivity` 局改。桥身和桥墩是一张图里的形状。
-- 想换记录，沿 `project.list` 找全局「硬币实验台」的 `.content.html`，再用 `project.read` 搜 `const facts`。这是程序里实际共用的两项数据。
+打开副本，依次看「先猜猜」「看记录」「说发现」三页。页面原件分别是 `guess.html`、`trial.html` 和 `result.html`。
+
+- 想换引导语，在 `guess.html` 中把「猜一猜，哪座桥能托住更多硬币？」改成「你觉得哪座桥能托住更多硬币？」。两座桥是单独的图片块，前两页共用 `images/flat.png` 和 `images/wave.png`。挪动其中一个块只会改变当前页的位置。
+- 想换记录，打开 `lab.js` 查找 `const facts`。通过工具修改时，用 `file.read` 传入 `source:"project"` 和 `path:"lab.js"`，再用 `file.patch` 按原文替换要改的数。
 
 ```js
 const facts=[{name:'平纸桥',count:2},{name:'波纹纸桥',count:9}]
 ```
 
-这里改数会影响按钮下的读数、硬币和末页差值。原程序按第二项减第一项，第三页另有原生结论。若高低互换或打平，要改比较方向、措辞和硬币排法。换过后试「右先开 → 回看 → 重猜 → 左先开」，确认没点的一边没有先露出答案。
+把 9 改成 6 后，波纹纸桥会显示 6 枚，末页的差值会变成 4 枚。两组读数、硬币数量和比较结果共用这份数据。
 
-同一时刻要随拖动读两组温度，借[热浪中的一间房](../../docs/creative-production/works/sound-shapes/热浪中的一间房.glx)的同轴读数。需要夹存一次试排再取回，看[雾港夜报](../../docs/creative-production/editions/2026-12-13/README.md)的调度桌。
+## 试一轮
 
-## 要看出一轮里哪里变了
+从第一页进入预览。先揭开右边，再揭开左边，点「说说发现」和「回看记录」。两条记录都应展开，底部保留最初的猜想。再点「说说发现」和「重新猜一次」，换个猜想，这次先开左边。右边应该仍是黄键。
 
-一条图带有两处读序。先确定第 1 格在哪头，再决定读者从哪里看。比如年历从左开始，读者从最后一格往回读，编号仍从左到右。用 `<div data-guoling-repeat="8"><b>开<span data-guoling-index></span></b><b>休<span data-guoling-index></span></b></div>` 写一组，软件展开八格。若第 1 格确实在右边才给容器加 `dir="rtl"`。静态格不带 id 或按钮。装配后单格可改，原始周期不再控制改过的格子。
+想看跨页怎样保留选择，打开「原件与镜头」查看命名状态。实测和回看分别显示对应猜想的操作区，两个阶段共用 `lab.js` 和 `lab.css`。直接切到第二页可自由观察，不会替读者填入猜想。

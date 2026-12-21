@@ -3,8 +3,7 @@ import { documentRelativePathSchema } from '../document/resources'
 import type { OfficeFieldRecoveryChoice } from './officeFieldRecovery'
 import { position } from './xlsxCoordinates'
 import { normalizeWorkspacePath } from '../workspaceIdentity'
-import type { EmbeddedWorkbookOrigin } from '../contracts/component-platform/project'
-import { embeddedWorkbookOriginSchema } from './workbookStructureSchema'
+import { embeddedWorkbookOriginSchema, type EmbeddedWorkbookOrigin } from './workbookStructureSchema'
 
 const version = {
   mode: z.enum(['live', 'manual', 'pinned']),

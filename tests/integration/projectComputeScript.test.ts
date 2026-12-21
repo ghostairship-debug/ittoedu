@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { PayloadCompiler } from '../../src/core/execution/PayloadCompiler'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
@@ -19,6 +20,19 @@ import { serializeModelPayload } from '../../src/main/workbench/providers/ModelP
 import type { ModelProvider, ModelSelection } from '../../src/shared/workbench/modelProvider'
 
 const script = 'tools/boundary.py'
+
+// Only a local fake backend is installed in this fixture. Exercise the real
+// single-use native command approval before allowing that spy to run.
+function allowFixtureCompute(events: ExecutionEventStore, engine: ExecutionEngine) {
+  const approvals: string[] = []
+  events.subscribe(event => {
+    if (event.type !== 'tool' || event.data.status !== 'approval') return
+    const expected = event.data.toolName === 'compute.run' && event.data.approval?.singleUse
+    if (expected) approvals.push(event.runId)
+    void engine.decide({ runId: event.runId, callId: event.itemId, decision: expected ? 'allow' : 'deny' })
+  })
+  return approvals
+}
 
 it('gives the opening author the image geometry and returns a standalone calculation without a model polling turn', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'opening-compute-'))
@@ -59,9 +73,11 @@ it('gives the opening author the image geometry and returns a standalone calcula
       assistant: { role: 'assistant', content: calls.length ? '' : '共42个座位', ...(calls.length ? { tool_calls: calls.map(call => ({
         id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
   } }
+  const events = new ExecutionEventStore({ directory: path.join(root, 'events') })
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles, materials,
-    runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }),
+    runs: new ExecutionRunStore(path.join(root, 'runs')), events,
     initialCompiler: new PayloadCompiler({ attachments: materials, serializePayload: serializeModelPayload }) })
+  const approvals = allowFixtureCompute(events, engine)
   try {
     const instruction = '根据图片和资料统计座位数。'
     const opened = await engine.start({ conversationId: 'author', taskId: 'seats', selection, instruction, permission: 'workspace',
@@ -70,6 +86,7 @@ it('gives the opening author the image geometry and returns a standalone calcula
         attachments: [{ attachmentId: image.id, representationId: 'original-image', role: 'reference', delivery: 'inline' }] } })
     const ended = await engine.wait(opened.runId)
     expect(ended.status, JSON.stringify(ended.failure)).toBe('completed')
+    expect(approvals).toEqual([opened.runId])
     expect(ended.requests).toHaveLength(2)
     expect(ended.tools.filter(t => t.origin !== 'host').map(t => t.call.name)).toEqual(['compute.run'])
     expect(ended.tools.at(-1)).toMatchObject({ result: { kind: 'read', data: { status: 'ready',
@@ -77,6 +94,7 @@ it('gives the opening author the image geometry and returns a standalone calcula
     expect(start).toHaveBeenCalledOnce()
   } finally {
     await engine.shutdown()
+    await closeTestDocuments(host)
     await rm(root, { recursive: true, force: true, maxRetries: 4 })
   }
 })
@@ -119,7 +137,7 @@ it('discovers a newly written workspace tool in a fresh conversation, then runs 
       const [ref] = JSON.parse(text.slice(text.indexOf('[')))
       expect(ref.projectScripts).toEqual([script])
       expect(ref.scriptDocs).toEqual({ [script]: 'Count seats in a workbook.' })
-      expect(ref.projectTables).toEqual([{ filename: '报名.xlsx', path: 'workbooks/data.xlsx' }])
+      expect(ref.projectTables).toEqual([{ filename: '报名.xlsx', path: 'workbooks/报名.xlsx' }])
       expect(text).not.toContain('Long instructions')
       table = ref.projectTables[0].path
       project = ref.target
@@ -127,7 +145,7 @@ it('discovers a newly written workspace tool in a fresh conversation, then runs 
     const definition = request.tools?.find(tool => tool.name === 'compute.run')
     expect(definition?.inputSchema.properties).toMatchObject({ script: {}, dependencies: {}, projectSources: {}, inputArgs: {} })
     const call = (name: string, input: object) => [{ id: `${phase}-${turn}`, name, argumentsText: JSON.stringify(input) }]
-    const previous = request.messages.findLast(message => message.role === 'tool')
+    const previous = [...request.messages].reverse().find(message => message.role === 'tool')
     const receipt = previous && JSON.parse(String(previous.content))
     let calls: ReturnType<typeof call> = []
     if (phase === 'author') {
@@ -151,9 +169,11 @@ it('discovers a newly written workspace tool in a fresh conversation, then runs 
       assistant: { role: 'assistant', content: calls.length ? '' : '已核对', ...(calls.length ? { tool_calls: calls.map(call => ({
         id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
   } }
+  const events = new ExecutionEventStore({ directory: path.join(root, 'events') })
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
-    runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }),
+    runs: new ExecutionRunStore(path.join(root, 'runs')), events,
     initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('no attachments') } }, serializePayload: serializeModelPayload }) })
+  const approvals = allowFixtureCompute(events, engine)
   const run = async (name: string, documentId?: string) => {
     phase = name
     turn = 0
@@ -161,6 +181,7 @@ it('discovers a newly written workspace tool in a fresh conversation, then runs 
       instruction: '处理报名表', documents: documentId ? [{ documentId, writable: [{ kind: 'document' }] }] : [] })
     const ended = await engine.wait(started.runId)
     expect(ended.status, JSON.stringify([ended.failure, ended.tools.map(item => item.result)])).toBe('completed')
+    expect(approvals.includes(started.runId)).toBe(name !== 'author')
     if (name !== 'author') {
       const ready = ended.tools.map(tool => tool.result).find(result => result?.kind === 'read'
         && (result.data as { status?: string }).status === 'ready')
@@ -173,44 +194,49 @@ it('discovers a newly written workspace tool in a fresh conversation, then runs 
     expect(start).not.toHaveBeenCalled()
     await run('reuse')
     expect(start.mock.calls[0]?.[0]).toMatchObject({ code, dependencies: ['openpyxl>=3.1,<4'], scope: root, inputs: [], argv: ['/job/input/__main__.py'] })
-    const course = createBlankCourseProjectV10()
-    course.assets = { helper: { id: 'helper', path: script, mimeType: 'text/x-python' },
-      workbook: { id: 'workbook', filename: '报名.xlsx', path: 'workbooks/data.xlsx' } }
     const current = code.replace('boundary', 'updated')
-    const doc = await host.internalAPI.create({ kind: 'course-v10', project: course, resources: { components: {},
-      assets: { helper: new TextEncoder().encode(current), workbook: new Uint8Array([41]) } } }, 'trip.glx')
+    const doc = await host.createGlx(createGlxModel({ title: 'trip', files: {
+      [script]: new TextEncoder().encode(current), 'workbooks/报名.xlsx': new Uint8Array([41]),
+    } }))
     await run('embedded', doc.documentId)
-    expect(start.mock.calls[1]?.[0]).toMatchObject({ code: current, inputs: [{ name: '报名.xlsx', bytes: new Uint8Array([41]) }],
-      argv: ['/job/input/__main__.py', '/job/input/报名.xlsx'] })
+    expect(start.mock.calls[1]?.[0]).toMatchObject({ code: current, inputs: [{ name: 'workbooks/报名.xlsx', bytes: new Uint8Array([41]) }],
+      argv: ['/job/input/__main__.py', '/job/input/workbooks/报名.xlsx'] })
     await host.tools.beginRun({ runId: 'limited', actor: 'agent', documents: [{ documentId: doc.documentId, writable: [] }],
       fileAccess: { permission: 'workspace', workspaceRoot: root } })
     const limited = await host.tools.issueTarget('limited', doc.documentId, { kind: 'document' })
-    for (const target of [limited, project]) expect(await host.tools.execute('limited', target, {
-      name: 'compute.run', input: { project: target, script } })).toMatchObject({ kind: 'error' })
+    for (const target of [limited, project]) await expect(host.tools.prepareNativeCompute('limited', target, { project: target, script }))
+      .rejects.toThrow()
     const input = { script, projectSources: [table], inputArgs: true }
-    expect(await host.tools.execute('limited', 'implicit', { name: 'compute.run', input }))
-      .toMatchObject({ kind: 'error', code: 'not-authorized' })
-    const other = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10(),
-      resources: { components: {}, assets: {} } }, 'other.glx')
+    await expect(host.tools.prepareNativeCompute('limited', 'implicit', input)).rejects.toMatchObject({ code: 'not-authorized' })
+    const other = await host.createGlx(createGlxModel({ title: 'other' }))
     await host.tools.beginRun({ runId: 'multi', actor: 'agent', documents: [other, doc].map(({ documentId }) =>
       ({ documentId, writable: [{ kind: 'document' }] })), fileAccess: { permission: 'workspace', workspaceRoot: root } })
-    expect(await host.tools.execute('multi', 'ambiguous', { name: 'compute.run', input }))
-      .toMatchObject({ kind: 'error', code: 'project-ambiguous' })
+    await expect(host.tools.prepareNativeCompute('multi', 'ambiguous', input)).rejects.toMatchObject({ code: 'target-required' })
     await host.tools.attachRunDocument('multi', doc.documentId, true, 'select')
-    expect(await host.tools.execute('multi', 'invalid', { name: 'compute.run', input: { ...input, project: doc.documentId } }))
-      .toMatchObject({ kind: 'error', code: 'invalid-target' })
+    await expect(host.tools.prepareNativeCompute('multi', 'invalid', { ...input, project: doc.documentId }))
+      .rejects.toMatchObject({ code: 'invalid-target' })
+    for (const forbidden of ['.guoling/deck.json', '../private.xlsx', 'unknown.xlsx']) {
+      await expect(host.tools.prepareNativeCompute('multi', 'forbidden-' + forbidden, { ...input, projectSources: [forbidden] }))
+        .rejects.toThrow('工程内找不到原件')
+    }
+    expect(await host.tools.execute('multi', 'unapproved', { name: 'compute.run', input }))
+      .toMatchObject({ kind: 'error', message: expect.stringContaining('单独批准') })
     expect(start).toHaveBeenCalledTimes(2)
     for (const [id, args] of [['current', input], ['workspace', { script, projectSources: [] }]] as const) {
+      const prepared = await host.tools.prepareNativeCompute('multi', id, args)
+      expect(prepared.preview.code).toBe(id === 'current' ? current : code)
+      prepared.approve()
       const result = await host.tools.execute('multi', id, { name: 'compute.run', input: args })
       if (result.kind !== 'read') throw new Error(JSON.stringify(result))
       const { job } = result.data as { job: string }
       expect(await host.tools.execute('multi', 'wait-' + id, { name: 'file.read', input: { source: 'jobs', job, waitMs: 5000 } }))
         .toMatchObject({ kind: 'read', data: { status: 'ready' } })
     }
-    expect(start.mock.calls[2]?.[0]).toMatchObject({ code: current, inputs: [{ name: '报名.xlsx', bytes: new Uint8Array([41]) }] })
+    expect(start.mock.calls[2]?.[0]).toMatchObject({ code: current, inputs: [{ name: 'workbooks/报名.xlsx', bytes: new Uint8Array([41]) }] })
     expect(start.mock.calls[3]?.[0]).toMatchObject({ code, inputs: [] })
   } finally {
     await engine.shutdown()
+    await closeTestDocuments(host)
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
   }
 })

@@ -3,11 +3,9 @@ import type { ExecutionToolRecord } from '../../shared/workbench/execution'
 import type { ToolResult } from '../../shared/workbench/tools'
 import type { ExportReceipt, SaveReceipt } from '../../shared/workbench/toolPorts'
 import { agentFileMutationNames } from './AgentFileTools'
-import { publicOperationReceipt as projectReceipt, publicWriteToolResult } from './publicWriteReceipt'
+import { publicOperationReceipt as projectReceipt, publicWriteToolResult, type ContentApplyDiagnostic, type PublicContentApplyReceipt } from './publicWriteReceipt'
 import { boundedModelValue, boundedToolResult, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits } from './modelDeliveryBudget'
 import { officeModelResult } from './officeModelResult'
-import type { ContentApplyDiagnostic, ContentApplyRequest, ContentApplyResult, ContentApplySource, ContentObjectDraft } from '../contentApply/planning/types'
-import type { ComponentDefinition, ComponentEdit, ComponentImplementation } from '../../shared/contracts/component-platform'
 import type { ViewCheckReceipt } from './ViewActionTools'
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -64,88 +62,6 @@ function operationReceipt(value: unknown): value is DocumentOperationResult {
     && typeof value.documentId === 'string' && typeof value.operationId === 'string'
     && typeof value.beforeRevision === 'number' && typeof value.revision === 'number'
     && value.persistence === 'recoverable'
-}
-
-function contentApplyResult(value: unknown): value is ContentApplyResult & Record<string, unknown> {
-  return record(value) && ['committed', 'unchanged', 'not_committed', 'unknown'].includes(String(value.commit))
-    && ['usable', 'partial', 'unusable', 'unverified'].includes(String(value.usability))
-    && value.delivery === 'not_requested' && Array.isArray(value.diagnostics) && Array.isArray(value.insertedIds)
-    && record(value.input) && ['content', 'insert', 'style', 'redo', 'canonical',
-      'surface.add', 'surface.move', 'surface.remove', 'surface.title'].includes(String(value.input.intent))
-    && (value.input.intent === 'canonical' ? Array.isArray(value.input.edits)
-      : String(value.input.intent).startsWith('surface.') ? true
-        : record(value.input.target) && record(value.input.source) && (
-          value.input.source.kind === 'html' ? typeof value.input.source.html === 'string'
-            : value.input.source.kind === 'objects' ? Array.isArray(value.input.source.objects)
-              : value.input.source.kind === 'data' ? Array.isArray(value.input.source.fields)
-                : value.input.source.kind === 'style' && record(value.input.source.style)))
-}
-
-function projectImplementation(implementation: ComponentImplementation | null) {
-  if (!implementation || implementation.kind === 'builtin') return implementation
-  const { source: _source, ...metadata } = implementation
-  return metadata
-}
-
-function projectDefinition(definition: ComponentDefinition) {
-  const { dataSchema: _schema, implementation, ...metadata } = definition
-  return { ...metadata, implementation: projectImplementation(implementation) }
-}
-
-function projectObject(object: ContentObjectDraft): unknown {
-  return { definitionId: object.definitionId,
-    ...(record(object.data) ? { dataFields: Object.keys(object.data) } : {}),
-    ...(object.style ? { styleFields: Object.keys(object.style) } : {}),
-    ...(object.frame ? { frameFields: Object.keys(object.frame) } : {}),
-    ...(object.implementationOverride ? { implementationOverride: projectImplementation(object.implementationOverride) } : {}),
-    ...(object.children ? { children: object.children.map(projectObject) } : {}) }
-}
-
-/** Summarize only the canonical edit contract, never recursively filter arbitrary authored JSON. */
-function projectEdit(edit: ComponentEdit): Record<string, unknown> {
-  const summary: Record<string, unknown> = { type: edit.type }
-  for (const key of ['instanceId', 'surfaceId', 'definitionId', 'assetId', 'ownerId', 'path', 'container', 'index', 'rootIds'] as const) {
-    if (key in edit) summary[key] = (edit as unknown as Record<string, unknown>)[key]
-  }
-  // Values stay in raw transactions; these field names explain what the operation changed.
-  summary.fields = Object.keys(edit).filter(key => key !== 'type' && !(key in summary))
-  if (edit.type === 'definition.set') summary.definition = projectDefinition(edit.definition)
-  if (edit.type === 'implementation.set') summary.implementation = projectImplementation(edit.implementation)
-  if (edit.type === 'component.files.set') summary.files = edit.files === null ? null : Object.keys(edit.files)
-  if (edit.type === 'asset.add' || edit.type === 'asset.replace') {
-    const { id, path, filename, mimeType, byteLength } = edit.asset
-    summary.asset = { id, path, filename, mimeType, byteLength }
-  }
-  if (edit.type === 'surface.insert') summary.surface = { id: edit.surface.id, kind: edit.surface.kind }
-  if (edit.type === 'instance.insert') summary.instances = edit.instances.map(instance => ({ id: instance.id,
-    definitionId: instance.definitionId, ...(instance.implementationOverride
-      ? { implementationOverride: projectImplementation(instance.implementationOverride) } : {}) }))
-  return summary
-}
-
-function projectSource(source: ContentApplySource): Record<string, unknown> {
-  switch (source.kind) {
-    case 'html': return { kind: source.kind, ...(source.scope ? { scope: source.scope } : {}),
-      ...(source.themeCss !== undefined ? { themeCssChanged: true } : {}),
-      ...(source.siblingFiles ? { siblingFiles: source.siblingFiles instanceof Map
-        ? [...source.siblingFiles.keys()] : Object.keys(source.siblingFiles) } : {}),
-      ...(source.original ? { original: { filename: source.original.filename, mimeType: source.original.mimeType } } : {}) }
-    case 'objects': return { kind: source.kind, objects: source.objects.map(projectObject),
-      ...(source.definitions ? { definitions: source.definitions.map(projectDefinition) } : {}),
-      ...(source.componentFiles ? { componentFiles: source.componentFiles.map(projectEdit) } : {}) }
-    case 'data': return { kind: source.kind, fields: source.fields.map(({ path }) => ({ path })),
-      ...(source.implementation !== undefined ? { implementation: projectImplementation(source.implementation) } : {}),
-      ...(source.componentFiles ? { componentFiles: source.componentFiles.map(projectEdit) } : {}) }
-    case 'style': return { kind: source.kind, fields: Object.keys(source.style) }
-  }
-}
-
-function projectInput(input: ContentApplyRequest): unknown {
-  if (input.intent === 'canonical') return { ...input, edits: input.edits.map(projectEdit) }
-  if (!('source' in input)) return input
-  const { source, projection, ...metadata } = input
-  return { ...metadata, source: projectSource(source),
-    ...(projection ? { projection: { entries: projection.entries } } : {}) }
 }
 
 /** Keep usable data addresses ahead of large diagnostics and Source metadata.
@@ -376,7 +292,7 @@ function compactObservation(page: ObservationRead, data: ObservationData, previo
 }
 
 /** Model replies describe committed paths; normalized document values stay in the host receipt. */
-function legacyModelToolResult(toolName: string, result: ToolResult): ToolResult {
+function projectToolResult(toolName: string, result: ToolResult): ToolResult {
   result = publicWriteToolResult(toolName, result)
   // Pixel references are host-only transport input, not authored text or model capabilities.
   if (result.kind === 'read' && result.images) {
@@ -404,12 +320,13 @@ function legacyModelToolResult(toolName: string, result: ToolResult): ToolResult
       return { ...result, data: projectModelJobSnapshot(result.data) }
   }
   if (projectWriter(toolName) && result.kind === 'read' && record(result.data) && Array.isArray(result.data.operations)) {
-    return { ...result, data: { ...result.data,
+    const { input: _input, ...facts } = result.data
+    return { ...result, data: { ...facts,
       operations: result.data.operations.map(operation => {
         const item = modelToolResult(toolName, operation as ToolResult)
         if (item.kind !== 'read' || !record(item.data)) return item
         // All committed items share the top-level receipt; do not repeat its full change list per file.
-        const { receipt, fileNavigation: _navigation, ...data } = item.data
+        const { receipt, input: _itemInput, fileNavigation: _navigation, ...data } = item.data
         // Keep settlement identity on each item when removing the shared change
         // list, including old retained receipts without an explicit operationId.
         return { ...item, data: { ...data, ...(typeof data.operationId !== 'string' && record(receipt)
@@ -417,10 +334,11 @@ function legacyModelToolResult(toolName: string, result: ToolResult): ToolResult
       }),
       ...(operationReceipt(result.data.receipt) ? { receipt: projectReceipt(result.data.receipt) } : {}) } }
   }
-  // Project writers wrap host receipts in read.data. Explicit reads are authored content.
-  if (projectWriter(toolName) && result.kind === 'read' && contentApplyResult(result.data)) {
-    return { ...result, data: { ...result.data, input: projectInput(result.data.input),
-      ...(operationReceipt(result.data.receipt) ? { receipt: projectReceipt(result.data.receipt) } : {}) } }
+  // Retained writers may carry the original request. Surface facts only,
+  // including any unresolved result, never the old request's embedded bytes.
+  if (projectWriter(toolName) && result.kind === 'read' && record(result.data) && contentApplyFact(toolName, result)) {
+    const { input: _input, ...data } = result.data
+    return { ...result, data: { ...data, ...(operationReceipt(data.receipt) ? { receipt: projectReceipt(data.receipt) } : {}) } }
   }
   if ((toolName === 'image.generate' || toolName === 'image.edit' || toolName === 'image.status') && result.kind === 'read'
     && record(result.data) && record(result.data.application) && operationReceipt(result.data.application.receipt))
@@ -492,10 +410,12 @@ export function agentFileReceipt(name: string, result: ToolResult, input?: unkno
   }
   if (name === 'file.patch') {
     const { documentResult, ...facts } = result.data as Record<string, unknown> & { documentResult?: DocumentOperationResult }
+    if (documentResult?.status === 'applied' && (documentResult.projectSource || documentResult.projectLayout))
+      return { ...result, data: { ...facts, documentResult: projectReceipt(documentResult) } }
     // Only terminal, unambiguous successes. An operation in doubt still
     // needs its full identity. The next edit needs just the resulting version.
     if (facts.beforeVersion && facts.afterVersion && (documentResult?.status === 'applied'
-      && !documentResult.appliedChanges && facts.status === documentResult.status && facts.operationId === documentResult.operationId
+      && facts.status === documentResult.status && facts.operationId === documentResult.operationId
       || !documentResult && facts.status === 'written' && facts.saved === true)) {
       const { operationId: _operation, beforeVersion: _base, ...current } = facts
       return { ...result, data: current }
@@ -514,7 +434,7 @@ export function agentFileReceipt(name: string, result: ToolResult, input?: unkno
 
 /** Legacy journal projection and all current public consumers share one delivery ceiling. */
 export function modelToolResult(toolName: string, result: ToolResult, origin?: Parameters<typeof boundedToolResult>[2]): ToolResult {
-  let value = legacyModelToolResult(toolName, result)
+  let value = projectToolResult(toolName, result)
   let data = value.kind === 'read' && record(value.data) ? value.data : undefined
   if (projectWriter(toolName) && data && 'commit' in data) {
     const apply = contentApplyFact(toolName, value)
@@ -551,22 +471,21 @@ const revision = (value: unknown): value is number => typeof value === 'number' 
 type SuccessfulReceipt = Extract<DocumentOperationResult, { status: 'applied' | 'unchanged' }>
 
 /** Read only the named write tool's host envelope; authored reads are never execution facts. */
-export function contentApplyFact(name: string, result?: ToolResult): Omit<ContentApplyResult, 'input'> | null {
+export function contentApplyFact(name: string, result?: ToolResult): PublicContentApplyReceipt | null {
   if (!projectWriter(name) || result?.kind !== 'read' || !record(result.data)) return null
   const data = result.data
   return ['committed', 'unchanged', 'not_committed', 'unknown'].includes(String(data.commit))
     && ['usable', 'partial', 'unusable', 'unverified'].includes(String(data.usability))
     && data.delivery === 'not_requested' && Array.isArray(data.diagnostics) && Array.isArray(data.insertedIds)
-    ? data as unknown as Omit<ContentApplyResult, 'input'> : null
+    ? data as unknown as PublicContentApplyReceipt : null
 }
 
 export function operationFact(name: string, result?: ToolResult): DocumentOperationResult | null {
   if (result?.kind === 'document-operation') return result.result
+  if ((name === 'project.edit' || name === 'file.patch' || name === 'file.write') && result?.kind === 'read' && record(result.data)
+    && typeof result.data.epoch === 'string' && operationReceipt(result.data)) return result.data
   if (fileWriter(name) && result?.kind === 'read' && record(result.data)
     && operationReceipt(result.data.documentResult)) return result.data.documentResult
-  if (name === 'course.createFromHtml' && result?.kind === 'read' && record(result.data)
-    && record(result.data.import) && result.data.import.kind === 'document-operation'
-    && operationReceipt(result.data.import.result)) return result.data.import.result
   if (result?.kind === 'read' && record(result.data)) {
     const application = imageApplication(name, result.data)
     if (record(application) && operationReceipt(application.receipt)) return application.receipt
@@ -589,7 +508,8 @@ export function applicationEventFacts(name: string, result?: ToolResult) {
   const receipt = operationFact(name, result), apply = contentApplyFact(name, result)
   if (receipt) return { applicationStatus: receipt.status, operationId: receipt.operationId, documentId: receipt.documentId,
     ...('revision' in receipt ? { revision: receipt.revision } : { error: receipt.message }) }
-  if (result?.kind === 'error' && result.code === 'target-conflict' && (name === 'text.replace' || projectWriter(name)))
+  if (result?.kind === 'error' && ['target-conflict', 'version-conflict', 'patch-conflict', 'stale-revision'].includes(result.code)
+    && (name === 'text.replace' || name === 'project.edit' || projectWriter(name)))
     return { applicationStatus: 'conflict' as const }
   if (apply?.commit === 'unchanged') return { applicationStatus: 'unchanged' as const }
   return {}
@@ -688,11 +608,6 @@ export const serviceToolOutcome = (name: string, result?: ToolResult): ServiceTo
       return { status: 'failed', message: reason ?? '原作业未完成；请读取原日志，修复后明确续接' }
     return imageApplicationFailure(imageApplication(name, data))
   }
-  if (['asset.save', 'asset.import', 'asset.delete'].includes(name)) {
-    if (['saved', 'imported', 'deleted'].includes(String(data.status))) return { status: 'saved', message: '资产库修改已完成' }
-    if (['rejected', 'failed', 'stopped'].includes(String(data.status))) return { status: 'failed', message: typeof data.reason === 'string' ? data.reason : '资产库修改未完成' }
-    if (data.status === 'unknown') return { status: 'unknown', message: '资产库修改结果未知，请查询原操作' }
-  }
   const apply = contentApplyFact(name, result)
   if (apply) {
     const error = apply.diagnostics.find(item => item.level === 'error'), diagnostic = error?.message
@@ -702,16 +617,17 @@ export const serviceToolOutcome = (name: string, result?: ToolResult): ServiceTo
     if (apply.usability === 'unusable' || apply.usability === 'partial' && error)
       return { status: 'applied-with-diagnostics', message: diagnostic ?? (apply.usability === 'unusable' ? '内容已提交，但当前不能使用' : '内容已提交，仍有局部问题待修复') }
   }
-  if (name === 'course.createFromHtml') {
-    if (data.status === 'saved' && data.saved === true) return { status: 'saved', message: 'HTML 课件已创建并保存' }
-    if (data.status === 'imported') return { status: 'failed', message: typeof data.saveError === 'string' ? data.saveError : 'HTML 已导入，保存尚未成功' }
-  }
-  if (name === 'course.importPptx' && data.status === 'saved' && record(data.operation) && data.operation.status === 'success')
-    return { status: 'saved', message: 'PPTX 已导入并保存为新课件' }
+  if (name === 'office.importPptx' && data.status === 'saved' && record(data.operation) && data.operation.status === 'success')
+    return { status: 'saved', message: 'PPTX 原件已导入并保存为新工程' }
   if ((name === 'office.create' || name === 'office.edit' || name === 'office.acceptCandidate' || name === 'office.save') && data.status === 'saved' && data.saved === true)
     return { status: 'saved', message: 'Office 文件已保存' }
   if ((name === 'office.edit' || name === 'office.deepEdit' || name === 'office.acceptCandidate') && data.status === 'draft' && data.applied === true)
     return { status: 'draft-applied', message: '已应用到 Office 编辑稿，原件尚未保存' }
+  // An untitled GLX starts at its actual initial revision. Opening the new
+  // session creates no edit or disk publication to masquerade as a save.
+  if (name === 'file.write' && data.kind === 'glx-v2' && data.status === 'created' && data.dirty === true
+    && data.saved === false && typeof data.documentId === 'string' && typeof data.epoch === 'string' && revision(data.revision))
+    return { status: 'draft-applied', message: '已创建 GLX 工程草稿，尚未写盘' }
   if (fileMutations.has(name) && data.operation && typeof data.operation === 'object') {
     const operation = data.operation as { status?: unknown; items?: { error?: { message?: string } }[] }
     if (operation.status === 'failed' || operation.status === 'cancelled' || operation.status === 'partial')
@@ -754,8 +670,7 @@ export const serviceToolOutcome = (name: string, result?: ToolResult): ServiceTo
   }
   if (name === 'web.search' || name === 'web.open' || name === 'mcp.discover' || name === 'mcp.invoke'
     || name === 'media.start' || name === 'compute.run' || delegatedJob(name) || name === 'delegate.message'
-    || name === 'image.search' || name === 'image.preview' || name === 'image.fetch' || name === 'asset.search'
-    || name === 'asset.use' || name === 'asset.save') {
+    || name === 'image.search' || name === 'image.preview' || name === 'image.fetch') {
     const message = typeof data.reason === 'string' ? data.reason.slice(0, 240) : '外部能力未返回可用成果'
     if (data.status === 'unknown') return { status: 'unknown', message }
     if (name === 'compute.run' && (data.status === 'preparing' || data.status === 'running'))

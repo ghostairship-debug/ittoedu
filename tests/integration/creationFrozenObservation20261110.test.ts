@@ -3,14 +3,22 @@ import { spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { build } from 'esbuild'
+import { observationElectronBuild, prepareObservationElectron } from '../helpers/observationElectronBuild'
+import { build as buildRenderer } from 'vite'
 import { expect, it } from 'vitest'
 
 it('captures two actual frozen Chromium pages concurrently while retaining the active preview and original image versions', async () => {
-  const directory = await fs.mkdtemp(path.join(process.cwd(), 'output', 'creation-frozen-observation-'))
+  const base = process.env.AI_SCRATCH ?? path.join(process.cwd(), 'output')
+  await fs.mkdir(base, { recursive: true })
+  const directory = await fs.mkdtemp(path.join(base, 'creation-frozen-observation-'))
+  await prepareObservationElectron(directory)
+  const renderer = path.join(directory, 'dist-renderer')
+  if (process.env.VIEW_TRANSITION_RENDERER_DIR) await fs.symlink(process.env.VIEW_TRANSITION_RENDERER_DIR, renderer, 'junction')
+  else await buildRenderer({ configFile: false, logLevel: 'error', base: './', publicDir: false, cacheDir: path.join(directory, 'vite-cache'),
+    build: { outDir: renderer, rollupOptions: { input: path.resolve('observation.html') } } })
   const entry = path.join(directory, 'main.cjs')
   await build({ entryPoints: ['tests/fixtures/creationFrozenObservation20261110.ts'], outfile: entry,
-    bundle: true, platform: 'node', format: 'cjs', packages: 'external', logLevel: 'silent',
-    banner: { js: "process.on('uncaughtException',error=>{console.error(error);process.exit(1)});process.on('unhandledRejection',error=>{console.error(error);process.exit(1)});" } })
+    ...observationElectronBuild })
   const result = await new Promise<{ code: number | null; output: string }>((resolve, reject) => {
     const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
     const child = spawn(path.join(process.cwd(), 'node_modules/electron/dist/electron.exe'), [entry, directory,

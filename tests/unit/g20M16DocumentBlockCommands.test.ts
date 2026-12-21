@@ -66,7 +66,11 @@ describe('M16 document block commands', () => {
   it('refuses identity-invalid and destructive transformations', () => {
     expect(() => applyDocumentBlockCommand(initial, { action: 'insert-below', blockId: 'first' }, () => 'last')).toThrow()
     expect(() => applyDocumentBlockCommand(initial, { action: 'convert', blockId: 'first', kind: 'code' })).toThrow('丢失')
-    expect(() => applyDocumentBlockCommand(initial, { action: 'move', blockId: 'nested', targetId: 'last', side: 'before' })).toThrow('跨分节')
+    const moved = applyDocumentBlockCommand(initial, { action: 'move', blockId: 'nested', targetId: 'last', side: 'before' })
+    expect(moved.blocks.map(block => block.id)).toEqual(['first', 'section', 'nested', 'last'])
+    expect(moved.blocks[1]).toMatchObject({ blocks: [] })
+    expect(moved.blocks[2]).toEqual(initial.blocks[1].type === 'section' && initial.blocks[1].blocks[0])
+    expect(() => applyDocumentBlockCommand(initial, { action: 'move', blockId: 'section', targetId: 'nested', side: 'before' })).toThrow('自身内部')
     const styled: DocumentContent = { blocks: [{ id: 'p', type: 'paragraph', textAlign: 'right', lineSpacing: 1.5, content: { inlines: [{ type: 'text', text: '甲' }] } }] }
     expect(applyDocumentBlockCommand(styled, { action: 'convert', blockId: 'p', kind: 'heading' }).blocks[0]).toMatchObject({ id: 'p', textAlign: 'right', lineSpacing: 1.5 })
     expect(() => applyDocumentBlockCommand(styled, { action: 'convert', blockId: 'p', kind: 'list' })).toThrow('段落排版')

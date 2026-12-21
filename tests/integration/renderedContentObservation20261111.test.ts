@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { mkdir, writeFile } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
 import path from 'node:path'
-import { chromium, type Browser, type Page } from '@playwright/test'
+import type { Browser, Page } from '@playwright/test'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { observeRenderedContent, type RenderedContentObservation } from '../../src/shared/workbench/renderedContent'
 import { evaluateNecessaryConditions } from '../../src/main/workbench/execution/creationRequirements'
@@ -11,12 +11,11 @@ import type { ObservationResult } from '../../src/shared/workbench/toolPorts'
 
 let browser: Browser, page: Page
 const observations: unknown[] = []
-const directory = path.resolve('output/creation-remediation-20261111/workflow-entry/rendered-content-browser', 'run-' + Date.now())
+const directory = path.resolve(process.env.AI_SCRATCH ?? 'output/creation-remediation-20261111/workflow-entry/rendered-content-browser',
+  'rendered-content-' + Date.now())
 beforeAll(async () => {
   await mkdir(directory, { recursive: true })
-  browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
-    ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
-    : existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' }) })
+  browser = await launchTestChromium()
   const context = await browser.newContext({ viewport: { width: 800, height: 600 }, offline: true })
   page = await context.newPage()
 }, 30_000)
@@ -48,11 +47,11 @@ async function observe(label: string) {
   expect(result.after).toEqual(result.before)
   return result.facts
 }
-function verdict(facts: RenderedContentObservation, text: string) {
-  const scope: CreationCandidateScope = { path: 'page.json', documentId: 'doc', epoch: 'epoch', revision: 1,
-    target: { kind: 'container', container: { kind: 'surface', surfaceId: 'surface' } }, version: 'sha256:' + 'a'.repeat(64), files: [] }
+function verdict(facts: RenderedContentObservation, text: string, locationId = 'lesson') {
+  const scope: CreationCandidateScope = { path: 'lesson.html', documentId: 'doc', epoch: 'epoch', revision: 1,
+    target: { kind: 'container', container: { kind: 'page', pageId: 'lesson' } }, version: 'sha256:' + 'a'.repeat(64), files: [] }
   const observation: ObservationResult = { source: 'isolated-published',
-    identity: { documentId: 'doc', epoch: 'epoch', revision: 1, locationId: 'surface' }, coverage: { width: 800, height: 600 },
+    identity: { documentId: 'doc', epoch: 'epoch', revision: 1, locationId }, coverage: { width: 800, height: 600 },
     structure: [], diagnostics: [], renderedContent: facts,
     image: { resourceId: 'chromium-fixture', mimeType: 'image/png', width: 800, height: 600, byteLength: 0 } }
   return evaluateNecessaryConditions({ criteria: '指定文字确实完整可见。', checks: [],
@@ -65,6 +64,7 @@ it('joins rich inline boxes while keeping different paragraphs separate and clip
     + '<p>段落甲</p><p>段落乙</p><p style="width:110px;white-space:nowrap;overflow:hidden">ABC <span>TAILTAILTAIL</span></p>')
   const facts = await observe('rich-inline-and-paragraphs')
   expect(verdict(facts, '能量守恒')).toBe('pass'); expect(verdict(facts, '质量平衡')).toBe('pass')
+  expect(verdict(facts, '能量守恒', 'another-page')).toBe('unverified')
   expect(verdict(facts, '段落甲段落乙')).toBe('blocking')
   expect(verdict(facts, 'ABC')).toBe('pass'); expect(verdict(facts, 'TAILTAILTAIL')).toBe('blocking')
 })
@@ -89,6 +89,7 @@ it('keeps scrolled or clipped controls unverified without scrolling, focusing or
   await page.locator('#clipped').evaluate(element => { element.scrollTop = 30 })
   const facts = await observe('clipped-and-scrolled-controls')
   expect(facts.complete).toBe(false)
+  expect(facts.texts.filter(item => item.uncertain)).toHaveLength(2)
   expect(verdict(facts, '第二行预算8000')).toBe('unverified')
   expect(verdict(facts, 'LONGVALUE8000123456789')).toBe('unverified')
 })

@@ -1,24 +1,17 @@
 // @vitest-environment node
-import { readFileSync } from 'node:fs'
+import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
-import { CourseV9Driver } from '../../src/core/drivers/CourseV9Driver'
-import { alignFlowBlocks, parseFlowHtml, serializeFlowHtml, type FlowHtmlContext } from '../../src/core/projectFiles/flowHtml'
-import { walkFlowBlocks } from '../../src/core/tools/flowDocumentModel'
-import { parseWebComposition } from '../../src/main/workbench/htmlImport/parseWebComposition'
-import { courseProjectDocumentSchema } from '../../src/shared/courseProjectSchema'
-import type { CourseAssetMeta, FlowBlock, FlowSurfaceDocument } from '../../src/shared/courseProjectTypes'
-import type { DocumentModel } from '../../src/shared/workbench/document'
+import { alignFlowBlocks, parseFlowHtml, serializeFlowHtml, type FlowHtmlContext } from '../../src/shared/document/html'
+import { documentContentSchema, walkDocument, type DocumentBlock } from '../../src/shared/document/content'
+import { createGlxBytes, createGlxModel, readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 
-type CourseModel = Extract<DocumentModel, { kind: 'course-v9' }>
-const driver = new CourseV9Driver()
-const fixture = () => driver.load(new Uint8Array(readFileSync('tests/fixtures/course-project-v9/flow.h5lesson'))) as CourseModel
-const flowOf = (model: CourseModel) => model.project.surfaces.find((surface): surface is FlowSurfaceDocument => surface.type === 'flow')!
-
-const PHOTO: CourseAssetMeta = { id: 'photo', filename: '地球.png', mimeType: 'image/png', kind: 'image', path: 'assets/地球.png', byteLength: 10, width: 4, height: 3 }
+const PHOTO = { id: 'photo', filename: '地球.png', kind: 'image' as const, path: 'assets/地球.png' }
+const context: FlowHtmlContext = { assets: { photo: PHOTO }, packageName: id => id }
 const text = (value: string, style?: Record<string, unknown>) => ({ type: 'text' as const, text: value, ...(style ? { style } : {}) })
 
 /** Every block type with the fields a stored handout can carry, styles and formulas included. */
-const RICH: FlowBlock[] = [
+const RICH: DocumentBlock[] = [
   { id: 'flow-heading', type: 'heading', level: 1, content: { inlines: [text('四季的成因', { bold: true })] }, textAlign: 'center' },
   { id: 'p-1', type: 'paragraph', lineSpacing: 1.5, content: { inlines: [
     text('地轴倾斜约 '), { type: 'math', formulaId: 'f-tilt', latex: '\\theta\\approx 23.5', accessibleText: '约二十三点五度' },
@@ -49,23 +42,16 @@ const RICH: FlowBlock[] = [
   ] },
 ]
 
-function richModel(): CourseModel {
-  const model = fixture()
-  const surface = flowOf(model)
-  surface.blocks = structuredClone(RICH)
-  model.project.assets.photo = PHOTO
-  model.resources.assets.photo = new Uint8Array(10)
-  return { ...model, project: courseProjectDocumentSchema.parse(model.project) }
+function handout() {
+  return { title: '讲义', ...documentContentSchema.parse({ blocks: RICH }) }
 }
-const context = (model: CourseModel): FlowHtmlContext => ({ assets: model.project.assets, packageName: id => model.project.componentPackages[id]?.name ?? id })
-function roundTrip(model: CourseModel, html: string) {
-  const surface = flowOf(model)
-  const parsed = parseFlowHtml(html, { parse: parseWebComposition, assets: model.project.assets })
-  return { ...alignFlowBlocks(parsed.blocks, surface.blocks, context(model)), diagnostics: parsed.diagnostics }
+function roundTrip(surface: ReturnType<typeof handout>, html: string) {
+  const parsed = parseFlowHtml(html, { assets: context.assets })
+  return { ...alignFlowBlocks(parsed.blocks, surface.blocks, context), diagnostics: parsed.diagnostics }
 }
-const ids = (blocks: readonly FlowBlock[]) => {
+const ids = (blocks: readonly DocumentBlock[]) => {
   const found: string[] = []
-  walkFlowBlocks(blocks, block => {
+  walkDocument(blocks, block => {
     found.push(block.id)
     if (block.type === 'list') found.push(...block.items.map(item => item.id))
     if (block.type === 'table') found.push(...block.columns.map(column => column.id), ...block.rows.map(row => row.id))
@@ -75,35 +61,39 @@ const ids = (blocks: readonly FlowBlock[]) => {
 }
 
 describe('handout file round trip', () => {
-  it('reads the stored Flow fixture back with zero changes', () => {
-    const model = fixture(), surface = flowOf(model)
-    const html = serializeFlowHtml(surface, context(model))
-    const result = roundTrip(model, html)
-    expect(result.diagnostics).toEqual([])
-    expect(result.blocks).toEqual(surface.blocks)
+  it('parses a stored handout from a reopened GLX source without changing its structure', async () => {
+    const surface = handout()
+    const entry = 'docs/讲义.html'
+    const model = createGlxModel({ title: surface.title, entry, files: {
+      [entry]: Buffer.from(serializeFlowHtml(surface, context)),
+      [PHOTO.path]: await sharp({ create: { width: 4, height: 3, channels: 4, background: '#1362b0' } }).png().toBuffer(),
+    } })
+    const { files } = modelToProjectData(await readGlxModel(await createGlxBytes(model)))
+    expect(roundTrip(surface, String(files[entry]))).toMatchObject({ blocks: surface.blocks, diagnostics: [] })
+    expect(await sharp(files[PHOTO.path]).metadata()).toMatchObject({ format: 'png', width: 4, height: 3 })
   })
 
   it('round-trips every block type, style and formula without identities in the file', () => {
-    const model = richModel(), surface = flowOf(model)
-    const html = serializeFlowHtml(surface, context(model))
+    const surface = handout()
+    const html = serializeFlowHtml(surface, context)
     expect(html).not.toMatch(/"(?:h|p|q|l|i|t|c|r|s|f|m|d|co|fm|code)-[\w-]+"|f-tilt|formulaId/)
     expect(html).toContain('\\(\\theta\\approx 23.5\\)')
     expect(html).toContain('src="../assets/地球.png"')
     expect(html).toContain('colspan="2"')
     expect(html).toContain('<details>')
-    const result = roundTrip(model, html)
+    const result = roundTrip(surface, html)
     expect(result.diagnostics).toEqual([])
     expect(result.blocks).toEqual(surface.blocks)
     expect(result.blocks[0]).toBe(surface.blocks[0])
-    expect(serializeFlowHtml({ ...surface, blocks: result.blocks }, context(model))).toBe(html)
+    expect(serializeFlowHtml({ ...surface, blocks: result.blocks }, context)).toBe(html)
   })
 
   it('keeps every block, item, row, column and formula identity through local edits', () => {
-    const model = richModel(), surface = flowOf(model)
-    const html = serializeFlowHtml(surface, context(model))
+    const surface = handout()
+    const html = serializeFlowHtml(surface, context)
     const edited = html.replace('地球公转一周约 365 天。', '地球公转一周约 365.25 天。').replace('<li>春分</li>', '<li>春分（3 月）</li>')
       .replace('<td>昼长</td>', '<td>昼最长</td>').replace('\\(x^2\\)', '\\(x^3\\)').replace('<h3>极昼</h3>', '<h3>极昼与极夜</h3>')
-    const result = roundTrip(model, edited)
+    const result = roundTrip(surface, edited)
     expect(ids(result.blocks)).toEqual(ids(surface.blocks))
     const list = result.blocks.find(block => block.id === 'l-1')
     expect(list?.type === 'list' && list.items[1]!.content.inlines.find(inline => inline.type === 'math')).toMatchObject({ formulaId: 'f-li', latex: 'x^3' })
@@ -112,7 +102,6 @@ describe('handout file round trip', () => {
   })
 
   it('reads natural model HTML as Flow blocks', () => {
-    const model = richModel()
     const html = `<!doctype html><html><head><style>p { color: red }</style></head><body><main>
       <h1>地球公转</h1>
       <p>
@@ -128,7 +117,7 @@ describe('handout file round trip', () => {
       <figure><img src="../assets/不存在.svg" alt="缺图"></figure>
       <svg><circle r="3"/></svg>
     </main></body></html>`
-    const parsed = parseFlowHtml(html, { parse: parseWebComposition, assets: model.project.assets })
+    const parsed = parseFlowHtml(html, { assets: context.assets })
     expect(parsed.blocks.map(block => block.type)).toEqual(['heading', 'paragraph', 'media', 'list', 'table', 'callout', 'section', 'formula', 'media'])
     // References stay as written; the missing picture is a pending slot that shows its alt text.
     expect(parsed.blocks[2]).toMatchObject({ type: 'media', source: '../assets/地球.png', altText: '地球' })

@@ -335,7 +335,7 @@ export type OfficeReadings = Map<string, OfficeReading>
  * paragraphs in a single refresh of each presentation, regardless of view order. */
 export async function planOfficeReadings(model: Model, readings: OfficeReadings,
   run?: OfficeRunner, render?: OfficeRenderer, changedWord?: { id: string; snapshot: EmbeddedOfficeSnapshot },
-  readers = Object.values(model.assets)) {
+  readers?: LinkageOriginalAsset[]) {
   const edits: LinkagePlanOperation[] = [], notices: string[] = []
   if (!readings.size && !changedWord) return { edits, notices }
   const words = new Map<string, ReturnType<typeof wordSources>['value']>()
@@ -360,8 +360,10 @@ export async function planOfficeReadings(model: Model, readings: OfficeReadings,
   for (const [id, input] of readings) {
     if (/\.docx$/i.test(model.assets[id].path)) await refresh(id, input)
   }
-  const used = changedWord && usedOriginalIds(model)
-  for (const asset of readers) {
+  // Explicit readers come from an already resolved dependency graph. GLX v2
+  // originals can consume another original without a legacy view placement.
+  const used = changedWord && !readers && usedOriginalIds(model)
+  for (const asset of readers ?? Object.values(model.assets)) {
     if (used && !used.has(asset.id)) continue
     if (!asset.officeVersion || !asset.officeCells || !/\.pptx$/i.test(asset.path)) continue
     const input = readings.get(asset.id)

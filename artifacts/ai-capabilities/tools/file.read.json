@@ -1,6 +1,6 @@
 {
   "catalog": "core",
-  "description": "读当前稿及未存手改。detail=object 接管文本文件并取得 target。按返回的 cursor 或 offset 续读。可取原件、历史原图。source=jobs 配 job 查进度，after=0 起取日志。source=artifact 配 sourceId 取成果。",
+  "description": "读当前稿及未存手改。detail=object 打开 Office 原件或接管文本文件并取得 target。按返回的 cursor 或 offset 续读。可取原件、历史原图。source=jobs 配 job 查进度，after=0 起取日志。source=artifact 配 sourceId 取成果。",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -93,7 +93,10 @@
         "enum": [
           "instructions",
           "work",
-          "item"
+          "item",
+          "deck",
+          "canvas",
+          "bindings"
         ],
         "type": "string"
       },
@@ -140,7 +143,7 @@
     },
     "type": "object"
   },
-  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
+  "invocation": "普通连接启动时确定核心工具。专业工具按真实授权和当前任务发现，离线索引只提供查询。",
   "name": "file.read",
   "version": 1
 }

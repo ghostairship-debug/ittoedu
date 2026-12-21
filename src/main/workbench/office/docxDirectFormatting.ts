@@ -3,7 +3,7 @@ import path from 'node:path'
 import { strToU8 } from 'fflate'
 import { docxTextStyleKeys, type DocxParagraphStyle, type DocxTextStyle } from '../../../shared/workbench/docxFormatting'
 import { children, descendants, NS, OfficePackage } from './officePackage'
-import { docxNumbering } from './docxFlowStyles'
+import { docxNumbering } from './docxNumbering'
 
 const order: Record<string, string[]> = {
   pPr: 'pStyle keepNext keepLines pageBreakBefore framePr widowControl numPr suppressLineNumbers pBdr shd tabs suppressAutoHyphens kinsoku wordWrap overflowPunct topLinePunct autoSpaceDE autoSpaceDN bidi adjustRightInd snapToGrid spacing ind contextualSpacing mirrorIndents suppressOverlap jc textDirection textAlignment textboxTightWrap outlineLvl divId cnfStyle rPr sectPr pPrChange'.split(' '),
@@ -97,7 +97,7 @@ function appendListLevels(abstract: Element, kind: 'bullet' | 'decimal', first: 
   }
 }
 
-// Flow and other single-level lists have no child definitions. Preserve the
+// Single-level lists have no child definitions. Preserve the
 // concrete counter (including startOverride) and its existing first level.
 function extendSingleLevelList(pkg: OfficePackage, numId: string) {
   const part = numberingPart(pkg)

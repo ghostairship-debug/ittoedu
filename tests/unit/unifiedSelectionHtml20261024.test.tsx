@@ -1,80 +1,33 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createElement } from 'react'
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
-import { DocumentSession } from '../../src/core/documents/DocumentSession'
-import { TextDriver } from '../../src/core/drivers/TextDriver'
-import { HtmlSourceEditService } from '../../src/main/workbench/htmlPreview/HtmlSourceEditService'
-import { HtmlPreviewPane } from '../../src/renderer/documentFiles/html/HtmlPreviewPane'
-import { HtmlTextDrafts } from '../../src/renderer/documentFiles/html/htmlTextDrafts'
+import { act, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { pane, report } from '../helpers/htmlSelectionPane'
 import { readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
-import { mountHtmlPreviewAgent } from '../../src/player/htmlPreview/htmlPreviewAgent'
+import { mountHtmlPreviewAgent } from '../../src/shared/html/preview/htmlPreviewAgent'
 import { HtmlPreviewController } from '../../src/renderer/documentFiles/html/htmlPreviewController'
 import { installHtmlFrameAuthoring } from '../../src/shared/html/htmlFrameAuthoring'
-import { createDomAuthoring } from '../../src/components/web/authoringDom'
-import { createNestedDomAuthoring } from '../../src/components/web/nestedAuthoringDom'
-import { createAuthoringFrameGeometry } from '../../src/components/web/authoringFrame'
+import { createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
+import { createNestedDomAuthoring } from '../../src/shared/html/preview/nestedAuthoringDom'
+import { createAuthoringFrameGeometry } from '../../src/shared/html/preview/authoringFrame'
 import { workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
 import { elementCards } from '../../src/renderer/workbench/elementCards/elementCardController'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren() })
 
-const report = { handle: 'title', kind: 'text' as const, domPath: [{ name: 'html', index: 0 }, { name: 'body', index: 1 }, { name: 'p', index: 0 }],
-  sectionOrder: null, rawText: 'Hello', attributeName: null, rect: { x: 20, y: 40, width: 200, height: 40 }, scriptCreated: false, bindingStatus: 'bound' as const,
-  authoring: { authorKey: 'title-key', record: { kind: 'text' as const, binding: { kind: 'dom' as const, path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0, attributes: { id: 'title' } }], textIndex: 0, baseline: 'Hello' }, overrides: {} } },
-  geometry: { frame: { width: 100, height: 20, transform: [1, 0, 0, 1, 10, 20] as [number, number, number, number, number, number] },
-    parentToInstance: [2, 0, 0, 2, 0, 0] as [number, number, number, number, number, number], author: {}, boxInsets: { width: 0, height: 0 } } }
-
-async function pane(commitDuringStyleResolve = false, source = '<html><body><p id="title">Hello</p></body></html>') {
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
-  const driver = new TextDriver()
-  const session = await DocumentSession.create({ documentId: 'doc', epoch: 'epoch', model: driver.load(new TextEncoder().encode(source)),
-    binding: { kind: 'file', path: 'sample.html', version: null, bindingVersion: 1 } }, driver,
-    { async append() {}, async save(input) { return input.binding as Extract<typeof input.binding, { kind: 'file' }> } })
-  let lease = { leaseId: 'lease', documentId: 'doc', epoch: 'epoch', revision: 0, bindingVersion: 1, loadId: 'load', url: 'about:blank' }
-  const service = new HtmlSourceEditService({ async readDocument() { return session.read() }, execute: op => session.execute(op), withFileAccess: work => work() })
-  const context = () => ({ lease, tabId: 'tab', entryRealPath: 'sample.html', rootRealPath: '.', bindingPath: 'sample.html', snapshot: session.read() })
-  const previous = window.desktopAPI, requests: string[] = []
-  let styleApplied = false
-  Reflect.set(window, 'desktopAPI', { workspaceFiles: async (request: Parameters<typeof service.edit>[0] | Parameters<typeof service.resolveTarget>[0]) => {
-    requests.push(request.type)
-    const response = request.type === 'html-preview.resolve-target' ? await service.resolveTarget(request, context()) : await service.edit(request, context())
-    if (request.type === 'html-preview.edit' && request.change.kind === 'style') styleApplied = true
-    else if (styleApplied && commitDuringStyleResolve) {
-      styleApplied = false
-      view.rerender(createElement(HtmlPreviewPane, { ...props, committed: session.read() }))
-    }
-    return response
-  } })
-  const props = { lease, committed: session.read(), tabId: 'tab', textDrafts: new HtmlTextDrafts(), onUndo() {}, onRedo() {}, onReloadRequest: vi.fn() }
-  const view = render(createElement(HtmlPreviewPane, props))
-  const iframe = view.getByTitle('HTML 预览') as HTMLIFrameElement
-  Object.defineProperty(iframe, 'offsetWidth', { configurable: true, value: 400 }); Object.defineProperty(iframe, 'offsetHeight', { configurable: true, value: 200 })
-  iframe.getBoundingClientRect = () => new DOMRect(100, 50, 400, 200)
-  const posted = vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation(() => {})
-  let seq = 0
-  const receive = (data: Record<string, unknown>) => act(async () => { window.dispatchEvent(new MessageEvent('message', {
-    source: iframe.contentWindow, data: { protocol: 1, leaseId: lease.leaseId, loadId: lease.loadId, ...(data.event === 'ready' ? {} : { seq: ++seq }), ...data } })) })
-  await receive({ event: 'ready', sectionCount: 0, sectionsAmbiguous: false })
-  const mode = () => posted.mock.calls.map(call => call[0]).filter(value => value.type === 'html-preview.edit-mode').at(-1)!
-  await receive({ event: 'edit-mode-ready', requestId: mode().requestId, enabled: false })
-  fireEvent.click(view.getByRole('button', { name: '编辑' }))
-  await receive({ event: 'edit-mode-ready', requestId: mode().requestId, enabled: true })
-  return { view, session, requests, posted, receive,
-    locateElement(from: number, to: number) {
-      const onTargetChange = vi.fn()
-      view.rerender(createElement(HtmlPreviewPane, { ...props, target: { revision: 0, source: { kind: 'element', from, to } }, onTargetChange }))
-      return onTargetChange
-    },
-    updateCommitted() { view.rerender(createElement(HtmlPreviewPane, { ...props, committed: session.read() })) },
-    async reload() {
-      expect(props.onReloadRequest).toHaveBeenCalledTimes(1)
-      lease = { ...lease, leaseId: 'next-lease', loadId: 'next-load', revision: session.read().revision }
-      view.rerender(createElement(HtmlPreviewPane, { ...props, lease, committed: session.read() }))
-      await receive({ event: 'ready', sectionCount: 0, sectionsAmbiguous: false })
-      await receive({ event: 'edit-mode-ready', requestId: mode().requestId, enabled: true })
-    },
-    restore() { view.unmount(); Reflect.set(window, 'desktopAPI', previous) } }
-}
+it('publishes the selected HTML image field, including its exact source among duplicate URLs', async () => {
+  const source = '<html><body><img src="old.png"><img src="old.png"></body></html>'
+  const test = await pane(false, source)
+  const from = source.lastIndexOf('old.png')
+  const image = { ...report, kind: 'image', handle: 'picture', rawText: 'old.png', attributeName: 'src',
+    domPath: [...report.domPath.slice(0, 2), { name: 'img', index: 1 }],
+    authoring: { authorKey: 'picture', record: { kind: 'image', binding: { kind: 'dom',
+      path: [{ tag: 'body', index: 1 }, { tag: 'img', index: 1 }], baseline: 'old.png' }, overrides: {} } } }
+  try {
+    await test.receive({ event: 'targets', intent: 'select', targets: [image] })
+    await waitFor(() => expect(workbenchSelection.getManual('doc')?.targets).toMatchObject([{
+      kind: 'html-author-field', field: 'src', authorKey: 'picture', source: { from, to: from + 7, quote: '"' },
+    }]))
+  } finally { test.restore() }
+})
 
 it('retains a structure element while its caption locates the frame until the next canvas hit', async () => {
   const source = '<html><body><button data-mode="day">Hello</button></body></html>'
@@ -149,26 +102,28 @@ it('selects without input, edits only on explicit edit intent and Escape retains
   } finally { test.restore() }
 })
 
-it('explains the display-only edit only while editing a generated label and keeps its data source unchanged', async () => {
+it('retains unresolved dynamic input while keeping the program data unchanged', async () => {
   const source = '<p id="title"></p><script>const names = ["小米"]; title.textContent = names[0]</script>'
   const test = await pane(false, source)
   const generated = { ...report, rawText: '小米', scriptCreated: true, authoring: { ...report.authoring,
     record: { ...report.authoring.record, binding: { ...report.authoring.record.binding, baseline: '小米' } } } }
   try {
     await test.receive({ event: 'targets', intent: 'select', targets: [generated] })
-    expect(test.view.queryByText(/这里只改显示/)).toBeNull()
+    expect(test.view.queryByText(/需定位源码/)).toBeNull()
     await test.receive({ event: 'targets', intent: 'edit', targets: [generated] })
     const bar = test.view.getByRole('toolbar', { name: 'HTML 对象快捷工具条' })
-    expect(bar).toHaveTextContent('这里只改显示。可在「结构与样式」查看程序数据。')
+    expect(bar).toHaveTextContent('需定位源码。未能确认位置时，输入会保留为草稿。')
     const input = test.view.getByRole('textbox', { name: '编辑此处文字' })
     input.textContent = '小满'
     fireEvent.input(input)
     await act(async () => { fireEvent.keyDown(input, { key: 'Escape' }) })
-    await waitFor(() => expect(test.view.queryByText(/这里只改显示/)).toBeNull())
+    await waitFor(() => expect(test.view.getByText(/这处文字尚未应用/)).toBeTruthy())
+    expect(input.textContent).toBe('小满')
+    expect(test.session.read().undoDepth).toBe(0)
     const saved = test.session.read().model
     if (saved.kind !== 'text') throw new Error('text')
     expect(saved.source).toContain('const names = ["小米"]')
-    expect(readHtmlAuthoringRecords(saved.source)['title-key'].overrides.text).toBe('小满')
+    expect(readHtmlAuthoringRecords(saved.source)).toEqual({})
   } finally { test.restore() }
 })
 
@@ -201,12 +156,12 @@ it('formats an independent HTML text box and retains its selected handle when co
     await waitFor(() => expect(test.session.read().undoDepth).toBe(1))
     const saved = test.session.read()
     if (saved.model.kind !== 'text') throw new Error('text')
-    expect(readHtmlAuthoringRecords(saved.model.source)['title-key']!.overrides.style).toMatchObject({ 'font-size': '32px' })
+    expect(new DOMParser().parseFromString(saved.model.source, 'text/html').querySelector('p')!.style.fontSize).toBe('32px')
     await act(async () => { test.updateCommitted() })
     expect(test.view.getByRole('button', { name: '编辑文字' })).toBeTruthy()
     fireEvent.click(test.view.getByRole('button', { name: '编辑文字' }))
     await waitFor(() => expect(test.view.getByRole('textbox', { name: '编辑此处文字' })).toBeTruthy())
-    expect(test.view.queryByText(/这里只改显示/)).toBeNull()
+    expect(test.view.queryByText(/需定位源码/)).toBeNull()
     expect(test.session.read().undoDepth).toBe(1)
   } finally { test.restore() }
 })
@@ -223,7 +178,7 @@ it('moves the exact independent geometry through body pointer phases and commits
     expect(test.requests.filter(type => type === 'html-preview.edit')).toHaveLength(1)
     const saved = test.session.read().model
     if (saved.kind !== 'text') throw new Error('text')
-    expect(readHtmlAuthoringRecords(saved.source)['title-key'].overrides.geometry).toMatchObject({ translateX: 20, translateY: 10 })
+    expect(new DOMParser().parseFromString(saved.source, 'text/html').querySelector('p')!.style.translate).toBe('20px 10px')
     expect(test.view.getByLabelText('HTML 对象选框')).toBeTruthy()
     expect(test.view.getAllByRole('toolbar', { name: 'HTML 对象快捷工具条' })).toHaveLength(1)
     await gesture('start', 60, 60); await gesture('update', 90, 90); await gesture('cancel', 100, 100)
@@ -248,9 +203,10 @@ it('keeps a changed text target selected and immediately permits its own geometr
     const saved = test.session.read().model
     if (saved.kind !== 'text') throw new Error('text')
     expect(saved.source).toContain('Changed')
-    const record = readHtmlAuthoringRecords(saved.source)['title-key']
-    expect(record.binding.baseline).toBe('Changed')
-    expect(record.overrides.geometry).toMatchObject({ translateX: 10, translateY: 10 })
+    const native = new DOMParser().parseFromString(saved.source, 'text/html').querySelector('p')!
+    expect(native.textContent).toBe('Changed')
+    expect(native.style.translate).toBe('10px 10px')
+    expect(readHtmlAuthoringRecords(saved.source)).toEqual({})
     expect(test.requests.filter(type => type === 'html-preview.edit')).toHaveLength(2)
   } finally { test.restore() }
 })

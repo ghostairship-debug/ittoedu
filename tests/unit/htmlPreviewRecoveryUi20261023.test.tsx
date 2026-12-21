@@ -170,6 +170,9 @@ it('keeps the HTML image panel open after supported edits and returns to the sam
   view.workspaceFiles.mockResolvedValueOnce({ status: 'unchanged' } as never)
   fireEvent.click(within(panel).getByRole('button', { name: '替换图片' }))
   await waitFor(() => expect(view.workspaceFiles.mock.calls.filter(([request]) => request.type === 'html-preview.edit')).toHaveLength(1))
+  expect(view.workspaceFiles.mock.calls.find(([request]) => request.type === 'html-preview.edit')?.[0]).toMatchObject({
+    target: 'image-a', change: { kind: 'image', name: 'next.png' },
+  })
   expect(screen.getByRole('dialog', { name: '图片简易编辑' })).toBe(panel)
   fireEvent.change(within(panel).getByRole('textbox', { name: 'HTML 内容盒宽度' }), { target: { value: '240px' } })
   view.workspaceFiles.mockResolvedValueOnce({ status: 'unchanged' } as never)
@@ -185,7 +188,7 @@ it('keeps the HTML image panel open after supported edits and returns to the sam
   })
 })
 
-it('keeps replacement bound to its captured HTML image while the file chooser is pending', async () => {
+it('discards a late file chooser result after its HTML image is no longer selected', async () => {
   const view = await preview()
   fireEvent.click(screen.getByRole('button', { name: '编辑' }))
   await waitFor(() => expect(view.request().enabled).toBe(true)); view.acknowledge()
@@ -199,8 +202,9 @@ it('keeps replacement bound to its captured HTML image while the file chooser is
   view.send({ event: 'targets', intent: 'select', targets: [{ ...report, handle: 'image-b' }] })
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '图片简易编辑' })).toBeNull())
   await act(async () => { choose({ name: 'next.png', mimeType: 'image/png', bytes: new Uint8Array([1, 2]) }) })
-  expect(view.workspaceFiles.mock.calls.filter(([request]) => request.type === 'html-preview.edit')).toHaveLength(1)
-  expect(view.workspaceFiles.mock.calls.find(([request]) => request.type === 'html-preview.edit')?.[0]).toMatchObject({
-    target: 'image-a', change: { kind: 'image', name: 'next.png' },
+  expect(view.selectImage).toHaveBeenCalledOnce()
+  expect(view.workspaceFiles.mock.calls.filter(([request]) => request.type === 'html-preview.edit')).toHaveLength(0)
+  expect(view.messages.mock.calls.map(([message]) => message).at(-1)).toMatchObject({
+    type: 'html-preview.selection', handle: 'image-b', editing: false,
   })
 })

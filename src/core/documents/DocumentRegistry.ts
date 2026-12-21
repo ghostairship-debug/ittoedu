@@ -3,7 +3,7 @@ import type { DocumentSaveIdentity } from '../../shared/workbench/documentSave'
 import { DocumentSession, type CreateDocumentSession, type DocumentFileLease, type DocumentSaveObserver } from './DocumentSession'
 import type { GlxV2Driver } from '../drivers/GlxV2Driver'
 
-type LoadedDocument = Pick<CreateDocumentSession, 'model' | 'courseProjectMigrationIds'> & { glx?: GlxV2Driver }
+type LoadedDocument = Pick<CreateDocumentSession, 'model'> & { glx?: GlxV2Driver }
 
 export interface DocumentRegistryOptions {
   persistence: DocumentPersistence

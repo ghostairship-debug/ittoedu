@@ -21,7 +21,7 @@ vi.mock('electron', async () => {
   return { app: undefined, dialog: { showMessageBox: native.message }, ipcMain: native.ipc }
 })
 vi.mock('../../src/main/workbench/execution/ExecutionDesktopService', () => ({
-  executionDesktopService: async () => ({ writableTasksForDocument: async () => ({ runIds: [], submissionIds: [] }) }),
+  executionDesktopService: async () => ({ hasDocumentTaskReferences: () => false, writableTasksForDocument: async () => ({ runIds: [], submissionIds: [] }) }),
 }))
 vi.mock('../../src/main/workbench/external/externalDesktopService', () => ({
   externalMcpService: async () => ({ writableSessionsForDocument: () => [] }),
@@ -61,8 +61,7 @@ async function fixture() {
   })
   const mount = (documents = h.documents) => {
     const handle = createRef<LessonWorkspaceShellHandle>()
-    const ui = render(<LessonWorkspaceShell ref={handle} lessonOperation={operation} documentPort={filesFor(documents)} projectPath={null}
-      onOpenProject={async () => true} onNewProject={async () => true} renderAssistant={() => <p>统一助手</p>}>课程宿主</LessonWorkspaceShell>)
+    const ui = render(<LessonWorkspaceShell ref={handle} lessonOperation={operation} documentPort={filesFor(documents)} renderAssistant={() => <p>统一助手</p>} />)
     return { ...ui, handle }
   }
   const mainWindow = (handle: ReturnType<typeof mount>['handle']) => {

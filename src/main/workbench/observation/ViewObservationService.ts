@@ -1,7 +1,7 @@
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ObservationClip, ObservationResult, ObservationServicePort, ObservationViewport, PageObservationResult } from '../../../shared/workbench/toolPorts'
 import sharp from 'sharp'
-import { frozenCandidateObservationBindingSchema, observationEntryState, observationSnapshotMatches, sameFrozenCandidateObservation,
+import { frozenCandidateObservationBindingSchema, glxObservationTarget, observationSnapshotMatches, sameFrozenCandidateObservation,
   sameObservationIdentity, sameObservationTarget, type FrozenCandidateObservationBinding,
   type ViewObservationCapture, type ViewObservationIdentity, type ViewObservationSnapshot } from '../../../shared/workbench/viewObservation'
 import { ObservationImageStore } from './ObservationImageStore'
@@ -17,7 +17,7 @@ export interface ViewObservationServiceOptions {
   captureIsolated(input: { identity: ViewObservationIdentity; snapshot: ViewObservationSnapshot;
     viewport?: ObservationViewport; signal?: AbortSignal }): Promise<ViewObservationCapture>
   images: ObservationImageStore
-  /** One persistent Published player owns both the pixels and action handles. */
+  /** One isolated GLX preview owns both the pixels and action handles. */
   observeInteractive?(input: { runId: string; identity: ViewObservationIdentity; snapshot: ViewObservationSnapshot;
     projectId: string; frozenCandidate?: FrozenCandidateObservationBinding;
     viewport?: ObservationViewport; detail?: 'state'; signal?: AbortSignal }): Promise<PageObservationResult>
@@ -56,7 +56,7 @@ export class ViewObservationService implements ObservationServicePort {
     await this.options.images.clearRun(runId)
   }
 
-  /** Ordinary frozen pixels use a one-use Player. Only a host-bound interactive
+  /** Ordinary frozen pixels use a one-use preview. Only a host-bound interactive
    * checker selects its own persistent runtime; neither reads the live document. */
   observeFrozen(input: FrozenViewObservationInput & { detail?: never }): Promise<ObservationResult>
   observeFrozen(input: FrozenViewObservationInput): Promise<PageObservationResult>
@@ -64,11 +64,11 @@ export class ViewObservationService implements ObservationServicePort {
     if (!input.runId || !input.requestId || input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
     const snapshot = structuredClone(input.snapshot)
     const frozenCandidate = input.frozenCandidate === undefined ? undefined : frozenCandidateObservationBindingSchema.parse(input.frozenCandidate)
-    const stateId = frozenCandidate ? input.stateId : observationEntryState(snapshot.model.project, input.locationId, input.stateId)
+    const target = glxObservationTarget(snapshot, { pageId: input.locationId, stateId: input.stateId })
+    if (!target || target.locationId !== input.locationId) throw new Error('冻结观察的来源、页面或展示状态身份无效')
+    const stateId = frozenCandidate ? input.stateId : target.stateId
     const identity: ViewObservationIdentity = { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
       locationId: input.locationId, ...(stateId === undefined ? {} : { stateId }) }
-    if (snapshot.model.kind !== 'course-v10' || !observationSnapshotMatches(snapshot, identity, snapshot.model.project.id))
-      throw new Error('冻结观察的来源、页面或展示状态身份无效')
     const controller = new AbortController(), cancel = () => controller.abort(input.signal?.reason)
     input.signal?.addEventListener('abort', cancel, { once: true })
     if (input.signal?.aborted) cancel()
@@ -86,12 +86,12 @@ export class ViewObservationService implements ObservationServicePort {
       if (frozenCandidate) {
         if (!this.options.observeInteractive) throw new Error('当前宿主没有冻结候选的可操作观察载体')
         const observation = await this.options.observeInteractive({ runId: input.runId, identity, snapshot,
-          projectId: snapshot.model.project.id, frozenCandidate, viewport: input.viewport, detail: input.detail, signal: controller.signal })
+          projectId: target.projectId, frozenCandidate, viewport: input.viewport, detail: input.detail, signal: controller.signal })
         image = observation.image
         active()
         if (observation.source !== 'isolated-published'
           || !sameFrozenCandidateObservation(observation.frozenCandidate, frozenCandidate)
-          || !observationSnapshotMatches(snapshot, observation.identity, snapshot.model.project.id)
+          || !observationSnapshotMatches(snapshot, observation.identity, target.projectId)
           || observation.identity.locationId !== identity.locationId
           || input.stateId !== undefined && (observation.identity.stateId ?? null) !== input.stateId)
           throw new Error('冻结操作会话的画面与原候选或范围身份不符')
@@ -107,14 +107,18 @@ export class ViewObservationService implements ObservationServicePort {
       image = await this.options.images.put(input.runId, capture.png, capture.width, capture.height)
       active()
       const result: ObservationResult = { source: 'isolated-published', identity,
-        coverage: { width: capture.width, height: capture.height, ...(input.viewport ? { viewport: input.viewport } : {}) },
+        coverage: { width: capture.width, height: capture.height,
+          ...(capture.viewport || input.viewport ? { viewport: capture.viewport ?? input.viewport } : {}) },
         quickFacts: previewQuickFacts(capture),
         structure: capture.structure, diagnostics: capture.diagnostics,
         ...(capture.runtimeDiagnostics ? { runtimeDiagnostics: capture.runtimeDiagnostics } : {}),
         ...(capture.navigation ? { navigation: capture.navigation } : {}),
         ...(capture.renderedContent ? { renderedContent: capture.renderedContent } : {}), image }
+      const cropped = await this.crop(input.runId, result, input.clip, controller.signal, capture.png)
+      image = cropped.image
+      active()
       delivered = true
-      return result
+      return cropped
     } finally {
       input.signal?.removeEventListener('abort', cancel)
       try { if (image && !delivered) await this.options.images.discard(input.runId, image.resourceId) }
@@ -143,6 +147,7 @@ export class ViewObservationService implements ObservationServicePort {
     if (input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
     const snapshot = await this.options.snapshot(input.documentId)
     assertFresh(snapshot, identity, input.projectId)
+    if (identity.stateId === undefined) identity.stateId = glxObservationTarget(snapshot, { pageId: identity.locationId })!.stateId
     if (this.options.observeInteractive) {
       const observation = await this.options.observeInteractive({ runId: input.runId, identity, snapshot: structuredClone(snapshot),
         projectId: input.projectId, viewport: input.viewport, detail: input.detail, signal: input.signal })
@@ -171,7 +176,8 @@ export class ViewObservationService implements ObservationServicePort {
     const image = await this.options.images.put(input.runId, capture.png, capture.width, capture.height)
     if (input.signal?.aborted || this.stopped.has(input.runId)) throw new Error('观察已取消')
     await this.assertCurrent(identity, input.projectId)
-    const result = await this.crop(input.runId, { source, identity, coverage: { width: capture.width, height: capture.height },
+    const result = await this.crop(input.runId, { source, identity, coverage: { width: capture.width, height: capture.height,
+      ...(capture.viewport || input.viewport ? { viewport: capture.viewport ?? input.viewport } : {}) },
       quickFacts: previewQuickFacts(capture),
       structure: capture.structure, diagnostics: capture.diagnostics, ...(capture.runtimeDiagnostics ? { runtimeDiagnostics: capture.runtimeDiagnostics } : {}),
       ...(capture.navigation ? { navigation: capture.navigation } : {}),

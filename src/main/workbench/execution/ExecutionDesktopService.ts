@@ -49,7 +49,7 @@ import { terminalModelFailure } from './executionOutcome'
 import { continueDocumentTargets } from './continuationTargets'
 import { ElementChangeTracker } from './ElementChangeTracker'
 import { diagnosticLog } from '../../diagnosticLog'
-import { containsTarget, isCourseInstanceRange, readTarget } from '../../../core/tools/ToolTargets'
+import { containsTarget, readTarget } from '../../../core/tools/ToolTargets'
 import { matchesSavedDocument } from './savedDocumentBinding'
 import { isSourceDocumentModel } from '../../../shared/workbench/document'
 import type { ElementChangeView, ElementRevertResult } from '../../../shared/workbench/executionDesktop'
@@ -58,7 +58,6 @@ import type { DelegationJobService, DelegationJobSnapshot } from '../delegation/
 import type { ExecutionDelegationChildIdentity, ExecutionDelegationChildView } from '../../../shared/workbench/delegation'
 import { emptyExecutionProjection, HTML_DRAFT_COMMIT_ITEM_ID } from '../../../shared/workbench/executionEvents'
 import { taskTargetDeclaration } from '../../../shared/workbench/taskTargetContext'
-import { componentFrameSchema, componentRootInstance } from '../../../shared/contracts/component-platform'
 import { freezeSpeechSelection } from '../speechSelection'
 
 export interface ExecutionDesktopServiceOptions {
@@ -108,9 +107,7 @@ function operationFailure(error: unknown, type: unknown): DesktopOperationError 
 function listed(records: ConversationRecord[]): ConversationRecord[] { return records.filter(record => !record.element) }
 /** An object or document block that still exists is the same target after other edits; a text range never is. */
 function targetStillExists(snapshot: DocumentSnapshot, target: ExecutionDocumentReference['writable'][number]): boolean {
-  if (target.kind !== 'course-object' && target.kind !== 'flow-block' && target.kind !== 'course-instance' && target.kind !== 'course-surface'
-    && target.kind !== 'html-author-field') return false
-  if (target.kind === 'course-instance' && (target.from !== undefined || target.to !== undefined)) return false
+  if (target.kind !== 'course-instance' && target.kind !== 'course-surface' && target.kind !== 'html-author-field') return false
   if (target.kind === 'html-author-field' && target.source) return false
   try { readTarget(snapshot.model, target); return true } catch { return false }
 }
@@ -570,15 +567,12 @@ export class ExecutionDesktopService {
   }
   private delegationView(job: DelegationJobSnapshot): ExecutionDelegationChildView {
     const target = taskTargetDeclaration(job.targetContext) ?? job.target
-    const context = job.targetContext !== null && typeof job.targetContext === 'object'
-      ? job.targetContext as { frame?: unknown; regionStatus?: unknown } : undefined
-    const frame = context?.regionStatus === 'current-object' ? componentFrameSchema.safeParse(context.frame) : undefined
     const executionKind = job.executionKind === 'readonly' || job.executionKind === 'acp' ? job.executionKind : undefined
     return { parentRunId: job.runId, jobId: job.jobId, ...(job.childRunId ? { childRunId: job.childRunId } : {}),
       ...(executionKind ? { executionKind } : {}),
       goal: job.goal ?? (executionKind === 'readonly' ? '只读分析' : executionKind === 'acp' ? 'ACP 子任务' : '原生子任务'),
       status: job.status, terminal: job.terminal, stopped: job.stopped, updatedAt: job.updatedAt,
-      ...(target ? { target } : {}), ...(frame?.success ? { frame: frame.data } : {}),
+      ...(target ? { target } : {}),
       ...(job.delivery ? { delivery: job.delivery } : {}), ...(job.resumedFrom ? { resumedFrom: job.resumedFrom } : {}),
       ...(job.documentDelivery ? { documentDelivery: { documentId: job.documentDelivery.documentId, status: job.documentDelivery.status } } : {}),
       ...(job.role ? { role: job.role } : {}), ...(job.reason ? { reason: job.reason } : {}),
@@ -803,11 +797,7 @@ export class ExecutionDesktopService {
       try { snapshot = await this.options.documents.registry.get(reference.documentId).drain() }
       catch (error) { throw executionInputError('document-session-changed', error) }
       if (input.directOutput === 'text') {
-        const target = input.contentOutput?.target
-        if (target?.kind === 'course-instance') {
-          const root = snapshot.model.kind === 'course-v10' && componentRootInstance(snapshot.model.project, target.instanceId)
-          if (!root || root.container) throw refused('请在独立程序中重新选择需要改写的文字。')
-        } else if (snapshot.model.kind !== 'text'
+        if (snapshot.model.kind !== 'text' || snapshot.model.resources.glx
           || !/\.html?$/i.test(snapshot.binding.kind === 'file' ? snapshot.binding.path : snapshot.binding.suggestedName))
           throw refused('请在网页中重新选择需要改写的文字。')
       }
@@ -827,12 +817,23 @@ export class ExecutionDesktopService {
         duplicate.writable = uniqueTargets([...duplicate.writable, ...reference.writable])
         if (!reference.pinned) delete duplicate.pinned
         if (reference.canvasPoint) duplicate.canvasPoint = reference.canvasPoint
-        if (reference.textNeighbors) duplicate.textNeighbors = reference.textNeighbors
-        duplicate.selection = uniqueTargets([...(duplicate.selection ?? []), ...(reference.selection ?? [])])
+        const selected = [...duplicate.selection ?? [], ...reference.selection ?? []]
+        const current = duplicate.glxSelection, next = reference.glxSelection
+        if (current && next && current.pageId !== next.pageId) {
+          // A single focus cannot represent pins on separate pages. Carry
+          // each as a read target without adding any writable scopes.
+          for (const { pageId, blockIds } of [current, next]) {
+            if (!blockIds.length) selected.push({ kind: 'course-surface', surfaceId: pageId })
+            for (const id of blockIds) selected.push({ kind: 'course-instance', surfaceId: pageId, instanceId: id })
+          }
+          delete duplicate.glxSelection
+        } else if (next) duplicate.glxSelection = { pageId: next.pageId,
+          blockIds: [...new Set([...current?.blockIds ?? [], ...next.blockIds])] }
+        if (selected.length) duplicate.selection = uniqueTargets(selected)
       } else documents.push({ documentId: reference.documentId, epoch: reference.epoch, revision: reference.revision,
         ...(reference.pinned && { pinned: true }),
         ...(reference.canvasPoint && { canvasPoint: reference.canvasPoint }),
-        ...(reference.textNeighbors && { textNeighbors: reference.textNeighbors }),
+        ...(reference.glxSelection && { glxSelection: reference.glxSelection }),
         writable: reference.writable, ...(reference.selection?.length ? { selection: reference.selection } : {}) })
       preparedReferences.push(reference)
     }
@@ -1080,7 +1081,7 @@ export class ExecutionDesktopService {
         const reopened = await this.options.documents.open(binding.path)
         if (!matchesSavedDocument(binding, reopened)) throw refused('保存位置现在不是原课件。请核对文件并重新授权续作。')
         const ranges = [...reference.writable, ...(reference.selection ?? [])]
-          .some(target => target.kind === 'markdown-range' || isCourseInstanceRange(target) || target.kind === 'html-author-field' && target.source)
+          .some(target => target.kind === 'markdown-range' || target.kind === 'html-author-field' && target.source)
         if (ranges && (reference.epoch !== binding.epoch || reference.revision !== binding.savedRevision
           || reopened.binding.kind !== 'file' || reopened.binding.version !== binding.fileVersion))
           throw refused('原文字范围与重开的保存版本无法对应。请在当前课件重新选择该范围。')
@@ -1205,7 +1206,7 @@ export class ExecutionDesktopService {
         const index = original?.selection?.findIndex(target => JSON.stringify(target) === JSON.stringify(output.target)) ?? -1
         const preparedDocument = preparedInput.documents[documentIndex]
         const target = preparedDocument?.selection?.[index]
-        if (!target || target.kind === 'course-surface') throw refused('原正文改写范围无法继续，请重新选择。')
+        if (!target || target.kind !== 'markdown-range' && target.kind !== 'html-author-field' && target.kind !== 'text-selection') throw refused('原正文改写范围无法继续，请重新选择。')
         preparedInput.contentOutput = { ...output, documentId: preparedDocument!.documentId, target: structuredClone(target) }
       }
       record = await this.prepareSubmission(preparedInput, current, digest, previous?.input.inputContext?.context)
@@ -1443,15 +1444,30 @@ export class ExecutionDesktopService {
     try {
       const conversation = await this.conversations.readConversation({ workspaceId: record.workspaceId, conversationId: record.conversationId })
       const reference = conversation?.element && record.start.documents.find(value => value.documentId === conversation.element!.documentId)
-      // A picked source range (element, script or style) stays the focus
-      // even when the author permits edits elsewhere in the document.
+      // Markdown visual selections keep their source fragments even when the
+      // card permits edits elsewhere. The document grant is not a selection.
       const output = record.start.contentOutput
-      const target = output?.target.kind === 'markdown-range' && output.documentId === reference?.documentId
+      const target = (output?.target.kind === 'markdown-range' || output?.target.kind === 'text-selection')
+        && output.documentId === reference?.documentId
         ? output.target : reference?.writable.length === 1 ? reference.writable[0] : undefined
       if (!reference || !target || target.kind === 'document') return
-      const selected = executionSelectionTargetSchema.safeParse(target)
+      const session = this.options.documents.registry.get(reference.documentId)
+      let focus = target
+      let snapshot = await session.drain()
+      if (target.kind === 'markdown-range' || target.kind === 'text-selection') {
+        if (snapshot.epoch !== reference.epoch || reference.revision === undefined) return
+        if (snapshot.revision !== reference.revision) {
+          // A queued card can start after edits elsewhere. Follow only the
+          // original selection through this session's acknowledged changes.
+          const mapped = await continueDocumentTargets(session, { documentId: reference.documentId, epoch: reference.epoch,
+            revision: reference.revision, writable: [], selection: [target] }, new Set())
+          snapshot = await session.drain()
+          if (snapshot.epoch !== mapped.epoch || snapshot.revision !== mapped.revision) return
+          focus = mapped.selection[0]!
+        }
+      }
+      const selected = executionSelectionTargetSchema.safeParse(focus)
       if (!selected.success) return
-      const session = this.options.documents.registry.get(reference.documentId), snapshot = await session.drain()
       this.elementChanges.set(record.submissionId, new ElementChangeTracker(record.conversationId, reference.documentId, selected.data, session, snapshot))
     } catch { /* A card's optional inverse never blocks the actual task. */ }
   }

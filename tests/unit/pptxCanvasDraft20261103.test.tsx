@@ -140,7 +140,9 @@ describe('PPT host draft, clipboard and focus boundaries', () => {
     fireEvent.click(restrict)
     const context = executionFileContextSchema.parse((await prepare(true)).fileContext), target = context.officeCard!
     expect(context.references[0].focus).toEqual(reference.focus)
-    expect(formatExecutionFileContext(context)).toContain('cells[row][column]')
+    const description = formatExecutionFileContext(context)
+    expect(description).toMatch(/tableCells.*零基.*row.*column/)
+    expect(description).toContain('"tableCells":[{"row":0,"column":1}]')
     const selected = target.selection
     if (selected?.format !== 'pptx') throw new Error('PPT cell selection expected')
     expect(selected.tableCells).toEqual([{ row: 0, column: 1 }])
@@ -175,8 +177,8 @@ describe('PPT host draft, clipboard and focus boundaries', () => {
         override encode(input?: string) { return Uint8Array.from(super.encode(input)) }
       })
     }
-    const callbacks = props(), onImportToCourse = vi.fn(async () => {})
-    render(<PptxFileEditor {...callbacks} onImportToCourse={onImportToCourse} />)
+    const callbacks = props(), onImportGlx = vi.fn(async () => {})
+    render(<PptxFileEditor {...callbacks} onImportGlx={onImportGlx} />)
     const editor = await ready()
     fireEvent.click(screen.getByRole('button', { name: '新增幻灯片' }))
     const [first, second] = editor.doc.slideOrder
@@ -196,10 +198,10 @@ describe('PPT host draft, clipboard and focus boundaries', () => {
     fireEvent.click(screen.getByRole('button', { name: '动画顺序和计时' }))
     fireEvent.change(screen.getByLabelText('动画延迟 2'), { target: { value: '250' } })
     fireEvent.change(screen.getByLabelText('动画触发 2'), { target: { value: 'afterPrev' } })
-    fireEvent.click(screen.getByRole('button', { name: '转为 Slides' }))
-    await waitFor(() => expect(onImportToCourse).toHaveBeenCalledOnce())
+    fireEvent.click(screen.getByRole('button', { name: '从原件创建工程' }))
+    await waitFor(() => expect(onImportGlx).toHaveBeenCalledOnce())
     expect(callbacks.onCommit).toHaveBeenCalledOnce()
-    expect(callbacks.onCommit.mock.invocationCallOrder[0]).toBeLessThan(onImportToCourse.mock.invocationCallOrder[0])
+    expect(callbacks.onCommit.mock.invocationCallOrder[0]).toBeLessThan(onImportGlx.mock.invocationCallOrder[0])
     const { openEditor } = await import('@web-ppt/editor')
     const { querySlideNotes, querySlideTransition, querySlideAnimations, querySlideBackground, queryElementLink } = await import('@web-ppt/edit-core')
     const reopened = await openEditor(callbacks.onCommit.mock.calls[0][1])
@@ -218,16 +220,16 @@ describe('PPT host draft, clipboard and focus boundaries', () => {
   })
 
   it('stops conversion when the shared draft rejects a pending change', async () => {
-    const callbacks = props(), onImportToCourse = vi.fn()
+    const callbacks = props(), onImportGlx = vi.fn()
     callbacks.onCommit.mockRejectedValueOnce(new Error('草稿已变化'))
-    render(<PptxFileEditor {...callbacks} onImportToCourse={onImportToCourse} />)
+    render(<PptxFileEditor {...callbacks} onImportGlx={onImportGlx} />)
     await ready()
     fireEvent.click(screen.getByRole('tab', { name: '设计' }))
     fireEvent.click(screen.getByLabelText('放映时隐藏此页'))
     fireEvent.click(screen.getByRole('tab', { name: '放映' }))
-    fireEvent.click(screen.getByRole('button', { name: '转为 Slides' }))
+    fireEvent.click(screen.getByRole('button', { name: '从原件创建工程' }))
     expect(await screen.findByText('草稿已变化')).toBeVisible()
-    expect(onImportToCourse).not.toHaveBeenCalled()
+    expect(onImportGlx).not.toHaveBeenCalled()
     expect(opened[0].editor.isDirty()).toBe(true)
   })
 

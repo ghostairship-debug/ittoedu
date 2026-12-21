@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { flushSync } from 'react-dom'
-import { createDomAuthoring, domAuthoringFactorySource, type PreviewTranslations } from '@/components/web/authoringDom'
-import type { ComponentAuthorRecord } from '@/shared/contracts/component-platform/runtime'
+import { createDomAuthoring, domAuthoringFactorySource, type PreviewTranslations } from '@/shared/html/preview/authoringDom'
+import type { ComponentAuthorRecord } from '@/shared/html/preview/contracts'
 
 const cleanups: Array<() => void> = []
 afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); document.body.replaceChildren() })

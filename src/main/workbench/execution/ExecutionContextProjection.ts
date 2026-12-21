@@ -1,8 +1,18 @@
-import type { ModelChatMessage, ModelNativeToolCall } from '../../../shared/workbench/modelProvider'
+import type { ModelChatMessage, ModelNativeToolCall, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import type { ExecutionRunRecord, ExecutionStart } from '../../../shared/workbench/execution'
 import { createHash } from 'node:crypto'
 import type { ToolResult, ToolTarget } from '../../../shared/workbench/tools'
-import { isCourseInstanceRange } from '../../../core/tools/ToolTargets'
+import path from 'node:path'
+import { z } from 'zod'
+import { isAgentFileMutation, type AgentFileService } from '../../../core/tools/AgentFileTools'
+import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
+import { officeCardMutationSchema } from '../../../core/tools/OfficeContentTools'
+import { isOrdinaryTool, ordinaryToolCapability } from '../../../core/tools/ordinaryTools'
+import { executionAdvancementModeSchema } from '../../../shared/workbench/conversations'
+import type { ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
+import { userQuestionToolDefinition } from '../../../shared/workbench/userQuestion'
+import { contextReadTool } from './ContextReadTool'
+import { officeCardAuxiliaryAllowed } from './officeCardScope'
 import type { ProgrammaticJournalEntry } from '../../../shared/workbench/programmatic'
 import { agentFileReceipt, contentApplyFact, exportFact, modelToolResult, operationFact, projectObservationResult, saveFact, viewCheckModelResult } from '../../../core/tools/modelToolResult'
 import { modelToolWireName } from '../providers/OpenAIChatProvider'
@@ -15,19 +25,18 @@ import type { DocumentKind } from '../../../shared/workbench/document'
 import { coursewarePlanningStage, type TaskCapabilityProfile } from '../../../shared/workbench/taskCapabilities'
 
 type TaskCapabilityContext = Pick<ExecutionStart, 'documents' | 'contentOutput' | 'fileContext' | 'capabilityProfile' | 'skills'>
-const glxTargetKinds = new Set<ToolTarget['kind']>(['course-instance', 'course-surface', 'course-object', 'course-location', 'course-owner', 'course-state', 'course-asset', 'flow-block', 'flow-range'])
+type ContextDocumentKind = DocumentKind | 'glx-v2'
 /** Only explicit task metadata and referenced files select a domain. Open tabs and prose do not. */
-export function executionContextCapabilityProfile(input: TaskCapabilityContext, documentKinds: readonly DocumentKind[] = []): TaskCapabilityProfile {
+export function executionContextCapabilityProfile(input: TaskCapabilityContext, documentKinds: readonly ContextDocumentKind[] = []): TaskCapabilityProfile {
   if (coursewarePlanningStage(input)) return 'general'
   if (input.capabilityProfile) return input.capabilityProfile
-  if (input.contentOutput && glxTargetKinds.has(input.contentOutput.target.kind)) return 'glx'
-  if (documentKinds.includes('course-v10') || input.documents.some(document => [...document.writable, ...document.selection ?? []]
-    .some(target => glxTargetKinds.has(target.kind)))) return 'glx'
+  if (documentKinds.includes('glx-v2') || input.documents.some(document => !!document.glxSelection
+      || [...document.writable, ...document.selection ?? []].some(target => target.kind === 'course-surface'))) return 'glx'
   if (input.fileContext?.officeCard) return 'office'
   for (const reference of input.fileContext?.references ?? []) {
     const file = input.fileContext?.openFiles.find(open => open.path === reference.path)
     const format = file?.format.toLowerCase() ?? reference.path.split(/[\\/]/).at(-1)?.split('.').at(-1)?.toLowerCase()
-    if (format === 'glx' || format === 'h5lesson' || format === 'course-v10') return 'glx'
+    if (format === 'glx' || format === 'glx-v2') return 'glx'
     if (format === 'docx' || format === 'xlsx' || format === 'pptx') return 'office'
   }
   return 'general'
@@ -36,15 +45,10 @@ export function executionContextCapabilityProfile(input: TaskCapabilityContext, 
 /** Initial schema focus is independent of the task's domain and existing write grants. */
 function targetContextToolProfile(target?: ToolTarget): 'general' | 'text' | 'content-edit' {
   if (target?.kind === 'markdown-range' || target?.kind === 'text-selection') return 'text'
-  if (target?.kind === 'course-instance') {
-    // Native ranges have already passed the text-slot validator; dataPath alone is not a text focus.
-    return target.authorField?.kind === 'text' || !target.authorField && isCourseInstanceRange(target) ? 'text' : 'content-edit'
-  }
   if (target?.kind === 'html-author-field') return target.field === 'text' ? 'text' : 'content-edit'
-  if (target?.kind === 'course-object' || target?.kind === 'flow-block' || target?.kind === 'flow-range') return 'content-edit'
   return 'general'
 }
-export function executionContextToolProfile(input: TaskCapabilityContext, documentKinds: readonly DocumentKind[] = []): InitialToolProfile {
+export function executionContextToolProfile(input: TaskCapabilityContext, documentKinds: readonly ContextDocumentKind[] = []): InitialToolProfile {
   const profile = executionContextCapabilityProfile(input, documentKinds)
   if (profile === 'office') return profile
   // A planning stage or explicit general task stays general even with a focused domain source.
@@ -59,14 +63,6 @@ export function executionContextToolProfile(input: TaskCapabilityContext, docume
     const focus = targetContextToolProfile(selection[0])
     if (focus !== 'general') return focus
   }
-  // The canvas captures the active page together with its selected object.
-  // A companion page can omit the state carried by the instance. An explicit
-  // state (including null for the base page) must still match.
-  const objects = selection.filter((target): target is Extract<ToolTarget, { kind: 'course-instance' }> => target.kind === 'course-instance')
-  const focus = objects.length === 1 ? objects[0] : undefined
-  if (focus && selection.every(target => target === focus || target.kind === 'course-surface'
-    && target.surfaceId === focus.surfaceId && (target.stateId === undefined || target.stateId === (focus.stateId ?? null))))
-    return targetContextToolProfile(focus)
   // A page grant is a deterministic host fact, not a keyword or an ambient tab.
   // Keep full-document, cross-document and object-focused work on their existing
   // profiles. One or several explicitly granted pages share the smaller route.
@@ -76,6 +72,156 @@ export function executionContextToolProfile(input: TaskCapabilityContext, docume
     && selection.every(target => target.kind === 'course-surface' && pages.some(page => target.surfaceId === page.surfaceId
       && (target.stateId ?? null) === (page.stateId ?? null)))) return 'glx-page'
   return profile
+}
+
+type RunningTask = { record: Pick<ExecutionRunRecord, 'workflow'>; controller: AbortController; stopped: boolean }
+const frozenReviewToolNames = new Set(['context.read', 'view.observe', 'view.check'])
+const taskModeInput = z.object({ advancementMode: executionAdvancementModeSchema, sourceRef: z.string().min(1) }).strict()
+const taskModeTool: ModelToolDefinition = {
+  name: 'task.setMode', inputSchema: z.toJSONSchema(taskModeInput) as ModelToolDefinition['inputSchema'],
+  description: '仅当用户本次原话或新回答明确要求改变推进方式时记录该要求。sourceRef 使用 task:instruction、steering:<提交编号> 或 tool:<已回答 ask_user 调用编号>。通常直接按任务判断并推进，无需询问模式或先调用本工具。',
+}
+
+/** Project only this run's connected services into model context. Ordinary
+ * conversations retain their static definitions and never load this catalog. */
+export async function createRunToolContext(
+  { gateway, files }: { gateway: DocumentToolGateway; files?: AgentFileService },
+  runId: string, permission: ExecutionPermissionMode, input: ExecutionStart,
+  profile: InitialToolProfile, inheritedWorkflow: boolean, signal: AbortSignal,
+) {
+  const [{ toolRegistration, toolEffectNames, familyOfTool, initialHostToolVisible, isFocusedToolProfile },
+    { loadToolsDefinition, loadToolsSchema, requestedTools }, { workbenchServiceSchemas }, { workflowTool },
+    { agentFileTools }, { programmaticTools }, { taskNoteTool }] = await Promise.all([
+    import('../../../core/tools/ToolCatalog.js'), import('../../../core/tools/ToolRegistration.js'),
+    import('../../../core/tools/WorkbenchServiceTools.js'), import('../../../core/tools/WorkflowTools.js'),
+    import('../../../core/tools/AgentFileExtensions.js'), import('../../../core/tools/ProgrammaticTools.js'),
+    import('../../../core/tools/TaskNoteTools.js'),
+  ])
+  signal.throwIfAborted()
+  const frozen = gateway.isFrozenReviewRun(runId)
+  const writable = permission !== 'read-only'
+  const card = input.fileContext?.officeCard
+  const format = card && path.extname(card.path).slice(1).toLowerCase()
+  const allowed = (name: string) => !card?.restrictToSelection || officeCardAuxiliaryAllowed(name)
+  const host = new Map<string, ModelToolDefinition>()
+  const visible = new Set<string>()
+  if (!frozen) {
+    const core = gateway.ordinaryTools().filter(tool => writable || ordinaryToolCapability(tool.name) === 'read')
+    for (const tool of [...core, ...programmaticTools, workflowTool, loadToolsDefinition, contextReadTool, taskNoteTool, userQuestionToolDefinition, taskModeTool])
+      if (allowed(tool.name)) host.set(tool.name, tool)
+    if (files && input.workspaceRoot) for (const tool of agentFileTools)
+      if (allowed(tool.name) && (writable || !isAgentFileMutation(tool.name))) host.set(tool.name, tool)
+    for (const name of host.keys()) if (initialHostToolVisible(name, profile)) visible.add(name)
+    if (input.orchestration || input.workflow || inheritedWorkflow) visible.add(workflowTool.name)
+    if (card) await gateway.loadToolFamilies(runId, [], writable
+      ? ['office.inspect', 'office.edit', 'office.deepEdit', 'office.acceptCandidate'] : ['office.inspect'], signal)
+  }
+
+  async function definitions() {
+    const current = new Map<string, ModelToolDefinition>()
+    for (const { name, description, schema } of await gateway.describeRun(runId)) {
+      if (frozen ? !frozenReviewToolNames.has(name) : !allowed(name)) continue
+      const inputSchema = officeCardMutationSchema(name, format, card?.selection) ?? schema as ModelToolDefinition['inputSchema']
+      const config = { inheritedModel: input.selection.model, maxConcurrentNative: input.nativeConcurrencyLimit ?? null }
+      current.set(name, { name, inputSchema, description: name === 'delegate.agent'
+        ? description + ' 本次默认模型与全树共享的并发上限（根任务不占名额，空值表示未知）' + JSON.stringify(config) : description })
+    }
+    if (frozen) current.set(contextReadTool.name, contextReadTool)
+    else for (const name of visible) {
+      const tool = host.get(name)
+      if (tool) current.set(name, tool)
+    }
+    return [...current.values()].sort((a, b) => a.name.localeCompare(b.name))
+  }
+  const tools = await definitions()
+  signal.throwIfAborted()
+
+  function assertActive(active: RunningTask) {
+    active.controller.signal.throwIfAborted()
+    if (active.stopped) throw new Error('任务已停止，未继续披露工具')
+  }
+  async function refresh(active: RunningTask) {
+    assertActive(active)
+    if (active.record.workflow) visible.add(workflowTool.name)
+    const next = await definitions()
+    assertActive(active)
+    tools.splice(0, tools.length, ...next)
+    return tools
+  }
+
+  async function load(active: RunningTask, raw: unknown) {
+    assertActive(active)
+    const request = loadToolsSchema.parse(raw)
+    const families = request.families ?? []
+    const names = request.names?.map(name => {
+      if (tools.some(tool => tool.name === name)) return name
+      const matches = tools.filter(tool => modelToolWireName(tool.name) === name)
+      if (matches.length > 1) throw new Error('工具别名不唯一，请使用实际工具名称')
+      return matches[0]?.name ?? name
+    }) ?? []
+    const directory = !families.length && !names.length
+    const scripts: { workspaceScripts?: string[]; scriptNotice?: string } = {}
+    const { workspaceRoot } = input
+    if (workspaceRoot && files?.workspaceScripts && writable && !card?.restrictToSelection
+      && (directory || families.includes('jobs') || names.includes('compute.run'))) {
+      try {
+        const paths = await files.workspaceScripts({ runId, workspaceRoot, permission })
+        if (paths.length) scripts.workspaceScripts = paths
+      } catch (error) { scripts.scriptNotice = error instanceof Error ? error.message : String(error) }
+      assertActive(active)
+    }
+    if (directory) {
+      const available = await gateway.availableToolFamilies(runId)
+      assertActive(active)
+      const hidden = [...host.keys()].filter(name => !visible.has(name)).map(name => ({ name }))
+      return { loaded: [], available, ...scripts, ...(hidden.length ? { tools: hidden } : {}) }
+    }
+    const available = await gateway.loadToolFamilies(runId, families, names, active.controller.signal)
+    assertActive(active)
+    for (const name of host.keys()) {
+      const family = familyOfTool(name)
+      if (names.includes(name) || family && families.includes(family)) visible.add(name)
+    }
+    const selected = requestedTools(await refresh(active), families, names, familyOfTool,
+      name => isOrdinaryTool(name) || !!toolRegistration(name))
+    return { loaded: selected.loaded, ...scripts, available,
+      ...(request.names && { tools: selected.tools.filter(tool => names.includes(tool.name)).map(({ name }) => ({ name })),
+        unavailable: selected.unavailable }) }
+  }
+
+  async function workflowToolNames() {
+    const registered = new Set((await gateway.describe()).map(tool => tool.name))
+    // A preceding workflow node can create the authorized GLX draft.
+    if (writable && host.has('file.write')) registered.add('project.edit')
+    for (const name of host.keys()) if (initialHostToolVisible(name, 'general')) registered.add(name)
+    for (const tool of tools) if (!host.has(tool.name)) registered.add(tool.name)
+    return registered
+  }
+
+  async function guidance({ delegated, coursewareMethod, delivery }: { delegated: boolean; coursewareMethod: boolean; delivery: string }) {
+    const messages: ModelChatMessage[] = []
+    const add = (content: string) => messages.push({ role: 'system', content })
+    if (input.workflow && input.orchestration === 'workflow')
+      add('画布工作图已绑定。依据节点保存回执交付已写入的文件，不重复生成或另存。明确标注仅作候选的文件留在内部。其余成果依照原任务授权核对并交付，指出尚未保存或无法验证的项目。不要重新启动同一张图。')
+    else if (input.orchestration === 'workflow' && !delegated)
+      add('用户通过 /workflow 明确要求本次任务使用现有 Workflow。请按实际目标建立并执行工作图。可用单个工具节点，不强制阶段、worker 数、GLX、模型或终稿检查。沿本 run 的 workflow/start、队列和 Job 执行，不另开根任务。无法执行时如实保留未完成。')
+    if (isFocusedToolProfile(profile) && !visible.has(workflowTool.name) && !coursewareMethod)
+      add('局部编辑直接使用所选目标和已有工具。需要更多能力时，tools.load({}) 查目录，按 names 或 families 展开。复杂任务可按名加载 workflow。')
+    else if (coursewareMethod && !coursewarePlanningStage(input) && !input.contentOutput && !delegated && !card
+      && input.workspaceRoot && files && writable)
+      add('可运行且可继续编辑的互动作品默认交付 .glx。用户明确指定其他形式时按要求交付。新建用 file.write 的 create 模式，kind 为 glx-v2。HTML、脚本和样式按工程内相对路径写入标准原件，读取 deck、canvas、bindings 后用 project.edit 修改工程关系。需要工作流时按需读取 orchestrate-courseware 和 references/production.md。')
+    add(delivery + '遵从用户最新要求、已给授权和明确审阅点。不要询问用户选择自动或逐步模式，不逐项确认。长任务可用 task.note 记录决定和来源，remaining 只留必要事项，可选精修、额外验用和未要求的导出写入 followUps，不因此继续执行。笔记不代替回执，也不阻止正常结束。')
+    if (input.inputContext?.context.length) add('明确续作时可用 task.note 的 continuationRunId 指向本会话历史 runId，承接原目标与笔记。新任务不继承旧待办。')
+    if (tools.some(tool => tool.name === 'file.read') && tools.some(tool => tool.name === 'compute.run' || tool.name === 'local.run'))
+      add('file.read 的 source="jobs" 配 job 和 waitMs 可等待作业。取消计算或本机命令时，用原执行工具传 job 和 cancel=true。')
+    if (!input.contentOutput) add('本次授权内可用能力族与结果用途，缺少具体工具时按需展开。展开不增加权限。\n'
+      + JSON.stringify(await gateway.initialToolFamilies(runId)))
+    return messages
+  }
+
+  return { tools, refresh, load, workflowToolNames, guidance, registration: toolRegistration, effectNames: toolEffectNames,
+    familyOfTool, taskModeInput, frozenReviewToolNames,
+    workerInput: { 'delegate.agent': workbenchServiceSchemas['delegate.agent'], 'delegate.acp': workbenchServiceSchemas['delegate.acp'] } }
 }
 
 /** Project a completed tool's working value; execution and original receipts stay with their owners. */
@@ -252,7 +398,7 @@ export function projectFinalDeliveryContext(runId: string, messages: readonly Mo
 // Only these named envelopes need business receipt interpretation. Stored native
 // history retains the previous opaque spelling; recognize it here without
 // renaming calls or making old/approximate aliases executable.
-const receiptWireNames = new Map(['project.read', 'project.apply', 'project.save', 'file.open', 'file.read', 'file.write', 'file.patch', 'file.save', 'document.export', 'task.delivery', 'task.note', 'programmatic.execute',
+const receiptWireNames = new Map(['project.edit', 'project.read', 'project.apply', 'project.save', 'file.open', 'file.read', 'file.write', 'file.patch', 'file.save', 'document.export', 'task.delivery', 'task.note', 'programmatic.execute',
   'view.navigate', ...observationTools,
   'job.status', 'job.wait', 'job.cancel', 'delegate.agent', 'delegate.resume', 'delegate.readonly', 'delegate.start', 'local.run',
 ].flatMap(name => [

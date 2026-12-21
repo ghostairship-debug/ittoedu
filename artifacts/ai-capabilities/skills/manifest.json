@@ -5,7 +5,7 @@
       "name": "orchestrate-workflow",
       "path": "skills/orchestrate-workflow/SKILL.md",
       "references": [],
-      "version": "880f0b11a7d9aa1d504d17d66a3d32a2fcace2c9c97c130ea53a37a5347475db"
+      "version": "5755a4cb7134cad6aee252a030244ab972e71514b56fdc82030423ec73af240c"
     },
     {
       "description": "创建和续写可编辑作品；完整新作按内容策划、呈现脚本和正式制作分层推进，按已有授权确认或自动继续。",
@@ -30,10 +30,10 @@
         "skills/orchestrate-courseware/references/web-composition-examples.md",
         "skills/orchestrate-courseware/scripts/assemble-html.mjs"
       ],
-      "version": "beeb3762abfccf440a6a7f103f497e5b8a0f7b22f64d6821278142f3e0b13855"
+      "version": "0d2b299aaf836d305dc1a5302f891eddc910cfe58f6f923c31daed48bafa7f54"
     },
     {
-      "description": "将已有第三方或外来 HTML 保真导入可编辑课件；适用于 HTML 转课件，不承担新课创作与已有工程续改。",
+      "description": "将用户指定的已有 HTML 或多文件网页导入可编辑的果铃工程，保留原稿、布局与交互。",
       "name": "build-courseware-project",
       "path": "skills/build-courseware-project/SKILL.md",
       "references": [
@@ -45,17 +45,16 @@
         "skills/build-courseware-project/references/page-design.md",
         "skills/build-courseware-project/references/ppt-import-review.md",
         "skills/build-courseware-project/references/representation-capabilities.md",
-        "skills/build-courseware-project/references/validation-boundaries.md",
-        "skills/build-courseware-project/scripts/resolve-editor-root.mjs"
+        "skills/build-courseware-project/references/validation-boundaries.md"
       ],
-      "version": "5c629b62f2d542899c9def5033f1e32a3d5e9519341c3df0e6aff75b6e597adc"
+      "version": "c29f48336cd949c2047940ab1799b4f39e4425c5ee08cd578fb3fb3ea19ba74c"
     },
     {
       "description": "修改已有课件、文档或 HTML 的局部文字、图表、布局与互动；保留未选内容、人工调整和既有设计。",
       "name": "edit-content",
       "path": "skills/edit-content/SKILL.md",
       "references": [],
-      "version": "de285fe858226e0899426469893b2dd9c99c7ada374738bf92912283c79ddb12"
+      "version": "d097e6a5577320819916ce524449458dfb12ce2aa75f4838ca22797b034c25df"
     },
     {
       "description": "新建、看稿和局部修改可编辑的 Word、Excel、PowerPoint 原格式文件，含 DOCX 文稿与印件、XLSX 公式试算、PPTX 图表与讲稿。",
@@ -96,7 +95,7 @@
         "skills/workbench-usage/references/selection-and-editing.md",
         "skills/workbench-usage/references/sources-and-continuation.md"
       ],
-      "version": "f9c41b658ee57dfb0d8613df3953177b26f10aeb5bcbf9128f7b577a493a8016"
+      "version": "cc65dc1a0379f1f93dc0306b8ed4f9c6115c8f34499936da4434c5a509816cdc"
     }
   ]
 }

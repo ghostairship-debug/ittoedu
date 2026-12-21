@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FileText, History, Link2, ListChecks, RefreshCw, Sheet, Unlink2, X } from 'lucide-react'
-import type { EmbeddedWorkbookOrigin } from '../../../shared/contracts/component-platform/project'
+import type { EmbeddedWorkbookOrigin } from '../../../shared/workbench/workbookStructureSchema'
 import { isWordSource, officeSourceLabel, officeWorkbookKey, type OfficeField, type OfficeFieldSource, type OfficeTableTarget, type OfficeWordSource } from '../../../shared/workbench/officeFields'
 import { wordTargetKey, type OfficeRangeSource, type WorkspaceOfficeLinksRequest, type WorkspaceOfficeLinksResponse } from '../../../shared/workbench/workspaceOfficeLinks'
 import type { WorkspaceFilesAPI } from '../../../shared/workbench/workspaceFiles'

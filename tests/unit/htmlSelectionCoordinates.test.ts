@@ -3,15 +3,15 @@ import { htmlAuthorRead } from '../../src/core/tools/htmlAuthorRead'
 import { prepareHtmlAuthorFieldEdit } from '../../src/core/tools/ToolTargets'
 import { ordinaryPage } from '../../src/main/workbench/execution/ordinaryReply'
 import { matchHtmlTextPatch } from '../../src/main/workbench/execution/textPatchMatch'
-import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { legacyHtml } from '../helpers/legacyHtml'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import type { ToolTarget } from '../../src/shared/workbench/tools'
 
 const label = 'Rural Harbour'
 const record = { kind: 'text' as const, binding: { kind: 'dom' as const, textIndex: 0, baseline: label,
   path: [{ tag: 'body', index: 0 }, { tag: 'a', index: 0, attributes: { id: 'label' } }] }, overrides: { text: 'Green Quay' } }
-const edited = patchHtmlAuthoringRecords('<html><body><a id="label">' + label + '</a><p id="port"></p></body></html>', { label: record })
-const page = (extra: string) => edited.replace('</body>', '⚓🌊' + extra + '</body>')
+const edited = legacyHtml('<html><body><a id="label">' + label + '</a><p id="port"></p></body></html>', { label: record })
+const page = (extra: string) => edited.replace('</body></html>', '') + '⚓🌊' + extra + '</body></html>'
 const last = (text: string, value: string) => ({ from: text.lastIndexOf(value), to: text.lastIndexOf(value) + value.length })
 const picked = (material: string) => JSON.parse(material.split('\n').find(line => line.startsWith('选区 '))!.slice(3))
 

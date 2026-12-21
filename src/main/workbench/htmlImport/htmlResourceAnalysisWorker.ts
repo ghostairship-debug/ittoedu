@@ -1,6 +1,6 @@
 import { parentPort } from 'node:worker_threads'
-import { extractHtmlResources } from './extractHtmlResources'
-import type { ExtractHtmlResourcesInput } from './types'
+import { extractHtmlResources } from '../../../core/htmlImport/extractHtmlResources'
+import type { ExtractHtmlResourcesInput } from '../../../core/htmlImport/types'
 
 parentPort!.on('message', (input: ExtractHtmlResourcesInput) => {
   try { parentPort!.postMessage({ ok: true, result: extractHtmlResources(input) }) }

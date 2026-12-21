@@ -35,10 +35,13 @@ it('preserves a cleared value even when another cell has identical source text a
   expect(update.conflicts).toEqual(['第 2 行第 2 列'])
   expect(update.rows).toEqual([['班级', '成绩'], ['甲', '60'], ['乙', '71']])
   const saved = reconcileHtmlRewrite(analysis.source, update.source).source
-  expect(readHtmlAuthoringRecords(saved)).toMatchObject({
-    empty: { binding: { baseline: '60' }, overrides: { text: '' } },
-    styled: { binding: { baseline: '71' }, overrides: styled },
-  })
+  expect(readHtmlAuthoringRecords(saved)).toEqual({})
+  const page = new JSDOM(saved)
+  try {
+    const cells = page.window.document.querySelectorAll('tbody td:nth-child(2)')
+    expect([...cells].map(cell => cell.textContent)).toEqual(['', '71'])
+    expect((cells[1] as HTMLElement).style).toMatchObject({ color: 'teal', translate: '8px 0px' })
+  } finally { page.window.close() }
 })
 
 it('refreshes the original visible Excel range without replacing a human edit, a heading or the script', () => {

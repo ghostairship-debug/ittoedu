@@ -1,19 +1,22 @@
 // @vitest-environment node
 import { promises as fs } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
+import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
+import { resolveSaveDestination } from '../../src/main/workbench/workbenchDeliveryAdapters'
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { ModelToolCall } from '../../src/shared/workbench/tools'
 import type { NativeDocumentGrant, ObservationResult } from '../../src/shared/workbench/toolPorts'
-import { appendRootContainers, testContainerInstance } from '../helpers/glxWorkFixture'
+import { taskModel, firstPage as pagePath, otherPage } from '../helpers/glxTaskProject'
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
@@ -31,50 +34,47 @@ function completed(request: ModelRequest, call?: ModelToolCall): Extract<ModelEv
 }
 
 it('commits an outside-copy formal page edit without approval while preserving save, current-page, detach and Stop boundaries', async () => {
-  const base = process.env.AI_SCRATCH ?? path.resolve('output/scoped-page-production-20261108')
-  await fs.mkdir(base, { recursive: true })
-  const root = await fs.mkdtemp(path.join(base, 'native-page-approval-'))
+  const root = await fs.mkdtemp(path.join(tmpdir(), 'native-page-approval-'))
+  cleanups.push(() => fs.rm(root, { recursive: true, force: true, maxRetries: 4 }))
   const parentRoot = path.join(root, 'parent'), childRoot = path.join(root, 'child-copy')
   await Promise.all([fs.mkdir(parentRoot), fs.mkdir(childRoot)])
   const host = new DocumentHostService(path.join(root, 'documents'))
   let identity: ObservationResult['identity'] | null = null, previewActions = 0
-  host.tools.configureHostServices({ observations: {
+  const deliveries = new DocumentDeliveryService({
+    documents: { read: host.internalAPI.read, saveWithFact: host.saveWithFact.bind(host), lookupSave: host.lookupSave.bind(host),
+      withFileLease: (id, work) => host.registry.get(id).withFileLease(lease => work(() => lease.read())) },
+    operations: new DocumentDeliveryOperationStore(path.join(root, 'deliveries')), authorize: async () => {},
+    resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested, id => host.tools.runFileAccess(id)),
+    resolveExportDestination: async () => null,
+    writer: { writeNew: async () => { throw new Error('Unexpected export') }, inspect: async () => null },
+  })
+  host.tools.configureHostServices({ deliveries, observations: {
     async observe() { throw new Error('No renderer observation in this fixture') },
     async readResource() { throw new Error('No observation image in this fixture') },
     actionIdentity: () => identity,
     async click() { previewActions++; throw new Error('An outside-page control must not dispatch') },
     async input() { previewActions++; throw new Error('An outside-page input must not dispatch') },
   } })
-  const project = createBlankCourseProjectV10('Formal page approval')
-  const first = testContainerInstance(project, 0)
-  first.name = 'Other human page'
-  appendRootContainers(project, { id: 'formal-page', kind: 'slide', title: 'Formal page', childIds: [] })
-  const initial = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'formal.glx')
+  const initial = await host.createGlx(taskModel(800, 'formal-page'))
+  cleanups.push(() => host.registry.close(initial.documentId, { discardDirty: true }))
   await host.internalAPI.save(initial.documentId, path.join(parentRoot, 'formal.glx'))
-  const snapshot = () => {
-    const current = host.registry.get(initial.documentId).read()
-    if (current.model.kind !== 'course-v10') throw new Error('Expected native project')
-    return current as typeof current & { model: Extract<typeof current.model, { kind: 'course-v10' }> }
-  }
+  const snapshot = () => host.registry.get(initial.documentId).read()
   const documentPath = snapshot().binding
   expect(documentPath.kind).toBe('file')
   if (documentPath.kind !== 'file') throw new Error('Expected a physically saved formal project')
   expect(path.relative(childRoot, documentPath.path).startsWith('..')).toBe(true)
   await host.tools.beginRun({ runId: 'parent', actor: 'agent', documents: [{ documentId: initial.documentId, writable: [{ kind: 'document' }] }],
     fileAccess: { permission: 'workspace', workspaceRoot: parentRoot } })
-  const pagePath = componentProjectFiles(snapshot().model.project, snapshot().model.resources)
-    .find(file => file.kind === 'structure' && file.target?.kind === 'container'
-      && file.target.container.kind === 'surface' && file.target.container.surfaceId === 'formal-page')!.path
-  expect(await host.tools.execute('parent', 'observe-formal', { name: 'file.read', input: { source: 'project', path: pagePath } })).toMatchObject({ kind: 'read' })
+  expect(await host.tools.executeOrdinary('parent', 'observe-formal', { name: 'file.read', input: { source: 'project', path: pagePath } })).toMatchObject({ kind: 'read' })
   const grant = await host.tools.prepareNativeDocument('parent', { path: pagePath })
   const previewCall: ModelToolCall = { name: 'view.check', input: { steps: [{ action: 'click', target: { handle: 'outside-page-return-control' } }] } }
-  let mode: 'object.insert' | 'file.save' | 'view.check' = 'object.insert', turns = 0
+  let mode: 'file.patch' | 'file.save' | 'view.check' = 'file.patch', turns = 0
   const provider: ModelProvider = { async *stream(request) {
     if (turns++) { yield completed(request); return }
     const message = request.messages.find(value => typeof value.content === 'string' && value.content.startsWith('本次固定文档与权限'))!
     const refs = JSON.parse(String(message.content).split('：')[1]!) as Array<{ target: string; writable: Array<{ target: string }> }>
-    yield completed(request, mode === 'object.insert'
-      ? { name: 'object.insert', input: { target: refs[0]!.writable[0]!.target, kind: 'text', text: 'Formal native title' } }
+    yield completed(request, mode === 'file.patch'
+      ? { name: 'file.patch', input: { source: 'project', path: pagePath, oldText: '开场', newText: 'Formal native title' } }
       : mode === 'file.save' ? { name: 'file.save', input: { target: refs[0]!.target } }
         : previewCall)
   } }
@@ -94,7 +94,7 @@ it('commits an outside-copy formal page edit without approval while preserving s
     const approval = new Promise<void>(resolve => { receivedApproval = resolve })
     turns = 0
     const opened = await engine.start({ conversationId: 'conversation-' + mode, taskId: 'task-' + mode,
-      instruction: mode === 'object.insert' ? '仅增加当前正式页的原生标题。' : '保存当前正式工程。', selection,
+      instruction: mode === 'file.patch' ? '仅增加当前正式页的原生标题。' : '保存当前正式工程。', selection,
       permission: 'workspace', workspaceRoot: childRoot,
       documents: [{ documentId: currentGrant.documentId, epoch: currentGrant.epoch, revision: currentGrant.revision,
         writable: [currentGrant.target], selection: [currentGrant.target] }] }, undefined, undefined,
@@ -110,20 +110,22 @@ it('commits an outside-copy formal page edit without approval while preserving s
   const before = snapshot(), inserted = await execute(grant)
   expect(inserted.kind).toBe('ended')
   expect(approvals).toEqual([])
-  expect(inserted.record?.tools.find(tool => tool.call.name === 'object.insert')?.result)
-    .toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+  expect(inserted.record?.tools.find(tool => tool.call.name === 'file.patch')?.result)
+    .toMatchObject({ kind: 'read', data: { status: 'applied', documentId: grant.documentId } })
   expect(snapshot().undoDepth).toBe(before.undoDepth + 1)
-  expect(snapshot().model.project.instances[first.id]).toEqual(before.model.project.instances[first.id])
-  expect(snapshot().model.project.instances['formal-page']!.childIds).toHaveLength(1)
+  const files = modelToProjectData(snapshot().model).files
+  expect(files[otherPage]).toBe(modelToProjectData(before.model).files[otherPage])
+  expect(files[pagePath]).toContain('Formal native title')
   mode = 'file.save'
-  expect((await execute(grant)).kind).toBe('approval')
+  const save = await execute(grant)
+  expect(save.kind, JSON.stringify(save.record?.tools.map(tool => tool.result))).toBe('approval')
   expect(approvals).toEqual(['outside-workspace'])
 
   // A previous permitted Next action can leave the preview on another page.
   // The child's remaining control is a scope refusal, not new user approval.
   mode = 'view.check'
   identity = { documentId: grant.documentId, epoch: grant.epoch, revision: snapshot().revision,
-    locationId: first.id, stateId: null, viewGeneration: 'outside-page-preview' }
+    locationId: 'other', stateId: null, viewGeneration: 'outside-page-preview' }
   const rejected = await execute(grant)
   expect(rejected.kind).toBe('ended')
   expect(rejected.record?.tools.find(tool => tool.call.name === 'view.check')?.result)
@@ -134,12 +136,12 @@ it('commits an outside-copy formal page edit without approval while preserving s
   await host.tools.beginRun({ runId: 'scope-check', actor: 'agent', delegatedBy: { runId: 'parent', jobId: 'scope-job' },
     delegatedDocument: grant, documents: [{ documentId: grant.documentId, writable: [grant.target] }] })
   const page = await host.tools.issueTarget('scope-check', grant.documentId, grant.target)
-  const call: ModelToolCall = { name: 'object.insert', input: { target: page, kind: 'text', text: 'Not dispatched' } }
+  const call: ModelToolCall = { name: 'file.patch', input: { source: 'project', path: pagePath, oldText: 'Formal native title', newText: 'Not dispatched' } }
   const effects = await host.tools.effectTargets('scope-check', call)
   host.tools.captureHostOperation('scope-check', host.tools.operationIdentity('scope-check', 'scope-call'), call)
   expect(host.tools.nativeDocumentActionAuthorized('scope-check', 'scope-call', call, effects)).toBe(true)
   const outside = [{ documentId: grant.documentId, epoch: grant.epoch,
-    target: { kind: 'course-surface' as const, surfaceId: first.id } }]
+    target: { kind: 'course-surface' as const, surfaceId: 'other' } }]
   expect(host.tools.nativeDocumentActionAuthorized('scope-check', 'scope-call', call, outside)).toBe(false)
   expect(host.tools.nativeDocumentActionAuthorized('scope-check', 'scope-call', { name: 'file.save', input: { target: page } }, effects)).toBe(false)
   expect(host.tools.nativeDocumentActionAuthorized('scope-check', 'scope-call', { name: 'file.write', input: {
@@ -151,7 +153,7 @@ it('commits an outside-copy formal page edit without approval while preserving s
     expect(host.tools.nativeDocumentActionAuthorized('scope-check', 'scope-call', action)).toBe(true)
   host.tools.captureHostOperation('scope-check', host.tools.operationIdentity('scope-check', 'preview-scope-check'), previewCall)
   expect(host.tools.nativeDocumentActionPreflight('scope-check', 'preview-scope-check', previewCall)).toBe(true)
-  identity = { ...identity, locationId: first.id }
+  identity = { ...identity, locationId: 'other' }
   expect(host.tools.nativeDocumentActionPreflight('scope-check', 'preview-scope-check', previewCall))
     .toMatchObject({ kind: 'error', code: 'not-authorized' })
   // Direct Gateway dispatch must recheck after the preview moves beyond preflight.
@@ -170,6 +172,4 @@ it('commits an outside-copy formal page edit without approval while preserving s
   expect(host.tools.nativeDocumentActionAuthorized('scope-check', 'scope-call', call, effects)).toBe(false)
   await host.tools.stop('parent')
   expect(host.tools.nativeDocumentActionAuthorized('scope-check', 'scope-call', call, effects)).toBe(false)
-  await fs.writeFile(path.join(root, 'receipt.json'), JSON.stringify({ status: 'passed', approvals, insert: inserted.record?.tools[0]?.result,
-    claims: 'Real Engine/Gateway/Session object.insert commit with no approval; file.save still outside-workspace; direct current-page/preview/detach/Stop checks only.' }, null, 2))
 }, 15000)

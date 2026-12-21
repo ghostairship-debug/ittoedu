@@ -6,7 +6,8 @@ import { xlsxTrialDecision } from '../../../shared/workbench/xlsxTrialDecision'
 import { xlsxTrialInputs, xlsxTrialOutputs, type XlsxTrialSelection, type XlsxTrialSeries } from '../../../shared/workbench/xlsxTrialSeries'
 import type { OfficePackage } from './officePackage'
 import { basicNumberDisplay, inspectXlsx, projectXlsxCalculation } from './xlsxContent'
-import { calculateXlsxHeadless, type XlsxCalculationCell, type XlsxCalculationInput, type XlsxCalculationIssue } from './xlsxHeadlessCalculation'
+import { calculateXlsxHeadless } from './xlsxHeadlessCalculation'
+import type { XlsxCalculationCell, XlsxCalculationInput, XlsxCalculationIssue } from '../../../core/office/xlsxCalculation'
 
 function fail(message: string): never {
   throw new UserFacingError('无法生成离线试算', message, '请检查工作簿的输入、公式和选区后重试。')

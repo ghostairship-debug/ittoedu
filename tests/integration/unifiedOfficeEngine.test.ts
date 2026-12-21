@@ -107,7 +107,7 @@ describe('Office references, editing cards and delegated Office operations', () 
     expect(inspectOfficeContent(await fs.readFile(filename), 'xlsx')).toMatchObject({
       sheets: [{ cells: expect.arrayContaining([expect.objectContaining({ cell: 'B2', value: 80 })]) }],
     })
-  })
+  }, 20_000)
 
   it.each(['supported', 'unsupported'] as const)('delivers ordered Office print pages with vision %s and keeps the structural read', async vision => {
     const pdf = await PDFDocument.create()

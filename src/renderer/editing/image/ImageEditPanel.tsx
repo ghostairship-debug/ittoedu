@@ -1,8 +1,15 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { placeQuickBar, type QuickBarBounds, type QuickBarRect } from '../quickbar/placeQuickBar'
-import type { PropertiesImageView, PropertiesPatch } from '../../ui/properties/SlideNativePropertiesPanel'
 import './imageEditPanel.css'
+
+type Filters = Record<'brightness' | 'contrast' | 'saturation', number>
+type ImageView = {
+  width: number; height: number; fit: 'contain' | 'cover' | 'stretch'
+  rotation: number; flipX: boolean; flipY: boolean; cornerRadius: number; opacity: number
+  filters?: Filters
+}
+type ImagePatch = Partial<Omit<ImageView, 'width' | 'height' | 'filters'>> & { filters?: Partial<Filters> }
 
 /** One control gesture makes one existing owner command; local input is not a second document draft. */
 function ImageNumber({ label, value, min, max, onCommit }: { label: string; value: number; min: number; max: number; onCommit(value: number): void }) {
@@ -25,7 +32,7 @@ function ImageNumber({ label, value, min, max, onCommit }: { label: string; valu
 
 /** Reuses native picture properties. Exact source fields can expose their supported subset. */
 export function ImageEditControls({ image, patch, replace, resultPicker, crop, cropDisabledReason, close, children, canRotate = true }: {
-  image?: PropertiesImageView; patch?(patch: PropertiesPatch): void; replace?(): void
+  image?: ImageView; patch?(patch: ImagePatch): void; replace?(): void
   resultPicker?: ReactNode
   crop?(): void; cropDisabledReason?: string | null; close(): void; children?: ReactNode
   canRotate?: boolean
@@ -44,7 +51,7 @@ export function ImageEditControls({ image, patch, replace, resultPicker, crop, c
       </>}
     </div>
     {image && patch && <>
-      <label>显示方式<select aria-label="图片显示方式" value={image.fit} onChange={event => patch({ fit: event.target.value as PropertiesImageView['fit'] })}>
+      <label>显示方式<select aria-label="图片显示方式" value={image.fit} onChange={event => patch({ fit: event.target.value as ImageView['fit'] })}>
         <option value="contain">完整显示</option><option value="cover">填充</option><option value="stretch">拉伸</option>
       </select></label>
       <details><summary>调整</summary>

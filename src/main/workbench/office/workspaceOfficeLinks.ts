@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { realpath } from 'node:fs/promises'
-import type { EmbeddedWorkbookOrigin } from '../../../shared/contracts/component-platform/project'
+import type { EmbeddedWorkbookOrigin } from '../../../shared/workbench/workbookStructureSchema'
 import { shiftEmbeddedWorkbookRef } from '../../../shared/workbench/embeddedWorkbook'
 import { compareOfficeFields } from '../../../shared/workbench/officeFieldRecovery'
 import { isWordSource, officeSourceLabel, officeWorkbookKey, type OfficeExcelCell, type OfficeField, type OfficeFieldEdit, type OfficeFieldSource } from '../../../shared/workbench/officeFields'
@@ -29,8 +29,9 @@ function observation(file: SourceFile) {
 
 // Recalculate on the same worker as GLX so both consumers read the same
 // values even if a saved workbook contains stale formula caches.
-async function sourceSheets({ bytes, path: filename }: { bytes: Uint8Array; path: string }, signal?: AbortSignal) {
-  const { snapshot } = await projectEmbeddedWorkbookOffThread({ bytes, name: path.basename(filename), id: filename }, signal)
+async function sourceSheets({ bytes, path: filename, name, embedded }: SourceFile, signal?: AbortSignal) {
+  const { snapshot } = await projectEmbeddedWorkbookOffThread({ bytes, name: name ?? path.basename(filename),
+    id: embedded?.assetId ?? filename }, signal)
   return snapshot.inspection.sheets.filter(sheet => !sheet.state)
 }
 
@@ -44,7 +45,7 @@ async function readWordSources(bytes: Uint8Array, signal?: AbortSignal) {
   return wordSources(doc)
 }
 
-async function sourceReader(file: { bytes: Uint8Array; path: string }, signal?: AbortSignal) {
+async function sourceReader(file: SourceFile, signal?: AbortSignal) {
   const word = /\.docx$/i.test(file.path) ? await readWordSources(file.bytes, signal) : undefined
   const sheets = word ? undefined : await sourceSheets(file, signal)
   return (source: OfficeFieldSource, cell = readCell) => {
@@ -92,6 +93,14 @@ export async function operateWorkspaceOfficeLinks(files: WorkspaceFiles, input: 
 
   const notices: string[] = [], review: string[] = []
   const observed: Record<string, string> = Object.create(null)
+  // Use the same source selection for the chooser, binding, relocation and refresh.
+  const readCurrent = (filename: string, embedded?: EmbeddedWorkbookOrigin, from?: string[]) =>
+    readWorkspaceSource(files, workspaceId, filename, from, embedded, undefined, versionDirectory)
+  const read = (filename: string, commit?: string, embedded?: EmbeddedWorkbookOrigin): Promise<SourceFile> =>
+    commit && !embedded
+      ? operateWorkspaceVersions(files, { type: 'workspace-versions', workspaceId, request: { action: 'read', path: filename, commit } }, versionDirectory)
+      : commit ? readWorkspaceSource(files, workspaceId, filename, undefined, embedded, commit, versionDirectory)
+        : readCurrent(filename, embedded)
   if (request.action === 'relocate') {
     const { from, to, fieldIds } = request
     const format = /\.docx$/i.test(from) ? 'docx' : /\.glx$/i.test(from) ? 'glx' : 'xlsx'
@@ -110,17 +119,14 @@ export async function operateWorkspaceOfficeLinks(files: WorkspaceFiles, input: 
           throw new Error('所选工程或工作簿已变化，请重新核对关联。')
         books.set(officeWorkbookKey(source), source.embedded)
       }
-      for (const book of books.values()) await readWorkspaceSource(files, workspaceId, to, undefined, book, undefined, versionDirectory)
+      for (const book of books.values()) await readCurrent(to, book)
     } else {
-      const file = await readWorkspaceSource(files, workspaceId, to)
+      const file = await readCurrent(to)
       const inspected = await inspectOfficeContentOffThread(file.bytes, format)
       if (inspected.format === 'xlsx' && !inspected.sheets.length) throw new Error('新位置的文件不是可读取的工作簿。')
     }
     return { ...await edit({ type: 'relocate', from, to, fieldIds }), notices }
   }
-  const read = (filename: string, commit?: string, embedded?: EmbeddedWorkbookOrigin): Promise<SourceFile> => commit && !embedded
-    ? operateWorkspaceVersions(files, { type: 'workspace-versions', workspaceId, request: { action: 'read', path: filename, commit } }, versionDirectory)
-    : readWorkspaceSource(files, workspaceId, filename, undefined, embedded, commit, versionDirectory)
   if (request.action === 'previewRange' || request.action === 'bindRange') {
     if (request.target.format !== (acceptsWord ? 'pptx' : 'docx')) throw new Error('请重新选择文稿内表格的起始单元格。')
     const { range: _range, ...source } = request.source
@@ -263,7 +269,7 @@ export async function operateWorkspaceOfficeLinks(files: WorkspaceFiles, input: 
       // A manual field may still use an earlier address than a live field from
       // the same workbook. Observing a save does not adopt it into either tag.
       const from = !embedded && !isWordSource(first) ? fields.flatMap(field => field.adoptedVersion ?? []) : undefined
-      const file = await readWorkspaceSource(files, workspaceId, first.path, from, embedded, undefined, versionDirectory)
+      const file = await readCurrent(first.path, embedded, from)
       const seen = observation(file)!
       const pending = fields.filter(({ id }) => {
         observed[id] = seen

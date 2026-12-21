@@ -2,19 +2,25 @@
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished } from 'vitest'
 import { documentHostRequestSchema } from '../../src/shared/workbench/desktop'
 import { createLessonDocumentFiles } from '../../src/main/lessonDocumentFiles'
 import { DocumentFileSession } from '../../src/renderer/documentFiles/documentFileSession'
 import { createMarkdownTestHost } from '../helpers/markdownDocumentHost'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 
-const roots: string[] = []
-afterEach(async () => { for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }) })
+async function undoFixture(name: string) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-m11-' + name + '-'))
+  const fixture = createMarkdownTestHost(path.join(root, 'journal'))
+  onTestFinished(async () => {
+    await closeTestDocuments(fixture.host)
+    await fs.rm(root, { recursive: true, force: true })
+  })
+  return { root, ...fixture }
+}
 
 it('M11 guarded AI undo removes only the current AI History item and its resource bytes', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-m11-ai-undo-'))
-  roots.push(root)
-  const { host, documents } = createMarkdownTestHost(path.join(root, 'journal'))
+  const { host, documents } = await undoFixture('ai-undo')
   const created = await documents.create({ kind: 'markdown', source: '初稿', resources: { assets: {}, components: {} } }, 'lesson.md')
   const edit = async (actor: 'agent' | 'human', source: string, operationId: string, withResource = false) => {
     const before = await documents.read(created.documentId)
@@ -49,11 +55,9 @@ it('M11 guarded AI undo removes only the current AI History item and its resourc
 })
 
 it('M11 Markdown drains a newer human draft before deciding whether recent AI can be undone', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-m11-ai-draft-'))
-  roots.push(root)
+  const { root, host, documents } = await undoFixture('ai-draft')
   const filename = path.join(root, 'lesson.md')
   await fs.writeFile(filename, '初稿')
-  const { host, documents } = createMarkdownTestHost(path.join(root, 'journal'))
   const opened = await documents.open(filename)
   const files = createLessonDocumentFiles({ documents, recoveryDirectory: path.join(root, 'metadata'), validateTarget: async () => {} })
   const session = new DocumentFileSession({ kind: 'file', path: filename }, { ...files, documents }, opened.documentId)
@@ -75,11 +79,9 @@ it('M11 Markdown drains a newer human draft before deciding whether recent AI ca
 })
 
 it('M11 Markdown rebases typing during a pending AI undo without reviving an AI image', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-m11-pending-typing-'))
-  roots.push(root)
+  const { root, host, documents } = await undoFixture('pending-typing')
   const filename = path.join(root, 'lesson.md')
   await fs.writeFile(filename, '初稿')
-  const { host, documents } = createMarkdownTestHost(path.join(root, 'journal'))
   const opened = await documents.open(filename)
   const files = createLessonDocumentFiles({ documents, recoveryDirectory: path.join(root, 'metadata'), validateTarget: async () => {} })
   let undoStarted!: () => void
@@ -114,11 +116,9 @@ it('M11 Markdown rebases typing during a pending AI undo without reviving an AI 
 })
 
 it('M11 a stale guarded undo leaves no pending History item and permits a later normal undo', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-m11-stale-history-'))
-  roots.push(root)
+  const { root, host, documents } = await undoFixture('stale-history')
   const filename = path.join(root, 'lesson.md')
   await fs.writeFile(filename, '初稿')
-  const { host, documents } = createMarkdownTestHost(path.join(root, 'journal'))
   const opened = await documents.open(filename)
   const files = createLessonDocumentFiles({ documents, recoveryDirectory: path.join(root, 'metadata'), validateTarget: async () => {} })
   let interrupted = false
@@ -153,11 +153,9 @@ it('M11 a stale guarded undo leaves no pending History item and permits a later 
 })
 
 it('M11 typing during a rejected undo stays visible until the teacher edits again', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-m11-rejected-typing-'))
-  roots.push(root)
+  const { root, host, documents } = await undoFixture('rejected-typing')
   const filename = path.join(root, 'lesson.md')
   await fs.writeFile(filename, '初稿')
-  const { host, documents } = createMarkdownTestHost(path.join(root, 'journal'))
   const opened = await documents.open(filename)
   const files = createLessonDocumentFiles({ documents, recoveryDirectory: path.join(root, 'metadata'), validateTarget: async () => {} })
   let undoStarted!: () => void
@@ -195,11 +193,9 @@ it('M11 typing during a rejected undo stays visible until the teacher edits agai
 })
 
 it('M11 concurrent button clicks issue one guarded undo and a stale receipt cannot strand History', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-m11-double-undo-'))
-  roots.push(root)
+  const { root, documents } = await undoFixture('double-undo')
   const filename = path.join(root, 'lesson.md')
   await fs.writeFile(filename, '初稿')
-  const { documents } = createMarkdownTestHost(path.join(root, 'journal'))
   const opened = await documents.open(filename)
   const files = createLessonDocumentFiles({ documents, recoveryDirectory: path.join(root, 'metadata'), validateTarget: async () => {} })
   let undoStarted!: () => void
@@ -235,11 +231,9 @@ it('M11 concurrent button clicks issue one guarded undo and a stale receipt cann
 })
 
 it('M11 an overlapping edit during undo remains a visible draft without restoring removed image bytes', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-m11-overlap-undo-'))
-  roots.push(root)
+  const { root, documents } = await undoFixture('overlap-undo')
   const filename = path.join(root, 'lesson.md')
   await fs.writeFile(filename, '初稿')
-  const { documents } = createMarkdownTestHost(path.join(root, 'journal'))
   const opened = await documents.open(filename)
   const files = createLessonDocumentFiles({ documents, recoveryDirectory: path.join(root, 'metadata'), validateTarget: async () => {} })
   let undoStarted!: () => void
@@ -275,16 +269,16 @@ it('M11 an overlapping edit during undo remains a visible draft without restorin
     expect((await documents.read(opened.documentId)).model).toMatchObject({ kind: 'markdown', source: '初稿', resources: { assets: {} } })
     session.edit('初稿\n教师保留自己的说明')
     expect(await session.drain()).toBe(true)
+    expect(await session.preserveAndClose()).toBe(true)
+    expect((await documents.readAuthoringDrafts(opened.documentId))?.sourceConflicts ?? []).toEqual([])
     expect((await documents.read(opened.documentId)).model).toMatchObject({ kind: 'markdown', source: '初稿\n教师保留自己的说明', resources: { assets: {} } })
   } finally { releaseUndo(); session.dispose() }
 })
 
 it('M11 typing during the undo preflight becomes a human edit before the AI-head decision', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-m11-preflight-typing-'))
-  roots.push(root)
+  const { root, documents } = await undoFixture('preflight-typing')
   const filename = path.join(root, 'lesson.md')
   await fs.writeFile(filename, '初稿')
-  const { documents } = createMarkdownTestHost(path.join(root, 'journal'))
   const opened = await documents.open(filename)
   const files = createLessonDocumentFiles({ documents, recoveryDirectory: path.join(root, 'metadata'), validateTarget: async () => {} })
   let readStarted!: () => void

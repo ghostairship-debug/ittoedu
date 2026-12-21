@@ -69,11 +69,11 @@ it('四文件和工程上下文只承载必要关系，声明、源路径与物�
   } finally { rmSync(temp, { recursive: true, force: true }) }
 })
 
-it('正式 project.edit 拒绝旧文本入口及内部表现字段，按授权会话提交，保留 project.apply', async () => {
+it('正式 project.edit 拒绝旧文本入口及内部表现字段，按授权会话提交，旧工程工具已退场', async () => {
   const tool = projectFileRegistration('project.edit')
   expect(tool.inputSchema).toBe(projectFileToolSchemas['project.edit'])
   expect(projectFileToolSchemas['project.edit'].safeParse({ path: 'first.html', edits: [{ old: '甲', new: '乙' }] }).success).toBe(false)
-  expect(projectFileRegistration('project.apply').inputSchema).toBe(projectFileToolSchemas['project.apply'])
+  expect(projectFileRegistration('project.apply')).toBeUndefined()
   const schema = JSON.stringify(z.toJSONSchema(tool.inputSchema, { io: 'input', reused: 'ref' }))
   expect(JSON.parse(schema)).toEqual(projectEditJSONSchema)
   console.log('project.edit JSON Schema UTF-8 bytes', Buffer.byteLength(schema, 'utf8'))
@@ -86,7 +86,8 @@ it('正式 project.edit 拒绝旧文本入口及内部表现字段，按授权�
   const input = { operationId: 'move', expectedRevision: 0, operations: [{ op: 'page.move', pageId: 'second', index: 0 }] }
   const parsed = tool.inputSchema.parse(input)
   expect(JSON.parse(JSON.stringify(parsed))).toEqual(input)
-  expect(() => parsed.project).toThrow('GLX v2')
+  expect(Object.getPrototypeOf(parsed)).toBe(Object.prototype)
+  expect(parsed).not.toHaveProperty('project')
   expect(await tool.handler({}, input)).toMatchObject({ kind: 'error', code: 'service-unavailable' })
   expect(await tool.handler({ projectEdit: session }, input)).toMatchObject({ kind: 'read', data: { revision: 1 } })
   expect(await tool.handler({ projectEdit: session }, input)).toMatchObject({ kind: 'read', data: { revision: 1 } })

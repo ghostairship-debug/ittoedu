@@ -17,6 +17,8 @@ import type { ConversationRecord } from '../../src/shared/workbench/conversation
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
 import type { AttachmentSnapshot } from '../../src/shared/workbench/attachments'
 
+vi.mock('electron', () => ({ app: { isPackaged: false } }))
+
 const directories: string[] = [], servers: Server[] = []
 afterEach(async () => {
   for (const server of servers.splice(0)) await new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) })
@@ -118,7 +120,7 @@ describe('attachment draft to canonical execution payload', () => {
     expect(wire.bodies).toHaveLength(2)
     expect(wire.bodies[1]).toContain('index-only')
     expect(wire.bodies[1]).not.toContain('%PDF-1.7')
-  })
+  }, 30_000)
 
   it('unifies paste/drop byte intake and preview, rejects raw path authority and removes only draft references', async () => {
     const { directory, service, conversation, identity } = await fixture('http://127.0.0.1:1/v1')

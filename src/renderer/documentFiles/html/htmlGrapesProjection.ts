@@ -14,7 +14,9 @@ export function createHtmlGrapesProjection(container: HTMLElement, ports: Ports)
   let projectedSource: string | undefined, projectedUrl: string | undefined, projectedCss: string | undefined
   const editor: Editor = grapesjs.init({ container, height: '280px', width: '100%',
     storageManager: false, panels: { defaults: [] }, fromElement: false,
-    selectorManager: { componentFirst: true }, avoidInlineStyle: false,
+    // Moves re-add the component. Keep its inline style instead of converting it
+    // to a generated class and emitting a style removal ahead of the move.
+    selectorManager: { componentFirst: true }, avoidInlineStyle: false, forceClass: false,
     canvas: { scripts: [], styles: [] }, parser: { optionsHtml: { allowScripts: false } } })
   editor.UndoManager.stop()
   editor.UndoManager.removeAll()

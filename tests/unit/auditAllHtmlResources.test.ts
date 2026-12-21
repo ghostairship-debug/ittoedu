@@ -1,13 +1,15 @@
-import { describe, expect, it, vi } from 'vitest'
+// @vitest-environment node
+import { describe, expect, it } from 'vitest'
 import { parse as parseHtml, type DefaultTreeAdapterTypes } from 'parse5'
 import { parse as parseJavaScript } from 'acorn'
-import { extractHtmlResources, htmlResourceSources } from '../../src/main/workbench/htmlImport/extractHtmlResources'
+import { extractHtmlResources, htmlResourceSources } from '../../src/core/htmlImport/extractHtmlResources'
 import { readHtmlClosure } from '../../src/main/workbench/htmlImport/readHtmlClosure'
-import { projectSiteEntry } from '../../src/main/workbench/htmlImport/siteEntry'
-import { readComponentSourceClosure } from '../../src/main/workbench/projectFiles/componentSourceClosure'
+import { projectSiteEntry } from '../../src/core/htmlImport/siteEntry'
+import { readSourceClosure } from '../../src/main/workbench/projectFiles/sourceClosure'
 import { htmlPreviewContentSecurityPolicy } from '../../src/main/workbench/htmlPreview/htmlPreviewResponse'
-import { authoredDocumentBootstrap, installAuthoredDocumentPrograms, type AuthoredDocumentPrograms } from '../../src/components/web/authoredDocumentBootstrap'
-import { compileHtmlModules } from '../../src/main/workbench/contentApply/compilation/compileHtmlModules'
+import { portablePrograms } from '../../src/shared/html/modules/portablePrograms'
+import { compileHtmlModules } from '../../src/main/workbench/htmlImport/compileHtmlModules'
+import { preparePortableHtml } from '../../src/main/workbench/htmlImport/preparePortableHtml'
 import { cssUrlReferences, resolveCssAssetReferences } from '../../src/shared/composition/projectReferences'
 import { parseFlowHtml } from '../../src/shared/document/html'
 import { mkdtemp, writeFile, mkdir, rm } from 'node:fs/promises'
@@ -31,42 +33,49 @@ function elements(html: string, tag: string) {
   visit(parseHtml(html)); return result
 }
 describe('R37–R40 resource counterexamples', () => {
-  it('CA277 substitutes only module/classic string literals in the real bootstrap producer', () => {
-    let programs: AuthoredDocumentPrograms | undefined
-    authoredDocumentBootstrap({ html: '<script type="module"></script>', moduleGraph: { entries: { '0': 'main.js' }, modules: { 'main.js': { code: 'export const pattern=/cw-resource:r1/; export const source="cw-resource:r1";', imports: [] } } } } as any,
-      { nonce: 'test', instanceId: 'web', resources: { 'cw-resource:r1': 'data:image/png;base64,AA==' }, bridge: input => { programs = input; return '' } })
-    const code = programs!.graph!.modules['main.js'].code
-    expect(code).toContain('/cw-resource:r1/'); expect(code).toContain('"data:image/png;base64,AA=="')
-    expect(() => parseJavaScript(code, { ecmaVersion: 'latest', sourceType: 'module' })).not.toThrow()
+  it('CA277 substitutes only module/classic string literals in the offline file', async () => {
+    const key = 'a'.repeat(64)
+    const code = 'const pattern=/cw-resource:' + key + '/; const source="cw-resource:' + key + '";'
+    const html = '<script>' + code + '</script><script type="module" src="./main.js"></script>'
+    const closure = { ...extract(html, { 'main.js': bytes('export ' + code) }),
+      resources: [{ key, mediaType: 'image/png', bytes: Uint8Array.of(0), origins: [] }] }
+    const output = await preparePortableHtml({ filename: 'index.html', text: html, closure }, [], { readerProfile: 'uncompressed' })
+    const scripts = elements(new TextDecoder().decode(output), 'script')
+    const body = (index: number) => (scripts[index].childNodes[0] as DefaultTreeAdapterTypes.TextNode).value
+    const imports = JSON.parse(body(1)).imports
+    const module = await (await fetch(Object.values(imports)[0] as string)).text()
+    for (const source of [body(0), module]) {
+      expect(source).toContain('/cw-resource:' + key + '/')
+      expect(source).toContain('"data:image/png;base64,AA=="')
+      expect(() => parseJavaScript(source, { ecmaVersion: 'latest', sourceType: 'module' })).not.toThrow()
+    }
   })
-  it('CA193 binds module-relative URL expressions to the actual installed graph lease', async () => {
-    const result = await compileHtmlModules({ entry: 'main.js', files: { 'main.js': 'export const url=new URL("./helper.js",import.meta.url);', 'helper.js': 'export default 42;' } }, async source => ({ code: source, warnings: [] }))
-    if (result.status !== 'ready') throw new Error('ready')
-    let programs: AuthoredDocumentPrograms | undefined
-    authoredDocumentBootstrap({ html: '<script type="module"></script>', moduleGraph: { entries: { '0': 'main.js' }, modules: result.artifact.modules! } } as any,
-      { nonce: 'meta', instanceId: 'web', resources: {}, bridge: input => { programs = input; return '' } })
-    let index = 0
-    const create = vi.fn(() => `blob:https://guoling.local/${index++}`), revoke = vi.fn()
-    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: create }); Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revoke })
-    const lease = installAuthoredDocumentPrograms(programs!)
-    try {
-      const registry = (window as unknown as Record<string, Record<string, string>>)[programs!.moduleProperty!]
-      const code = programs!.graph!.modules['main.js'].code.replace('export const url=', 'return ')
-      expect(new Function('globalThis', 'URL', code)(window, URL).href).toBe(registry['helper.js'])
-    } finally { lease.release(); expect((window as any)[programs!.moduleProperty!]).toBeUndefined() }
+  it('CA193 binds module-relative URLs to the delivered module bytes without a runtime lease', async () => {
+    const output = await portablePrograms('<script type="module" src="./main.js"></script>', {
+      'main.js': 'export const url=new URL("./helper.js",import.meta.url);', 'helper.js': 'export default 42;',
+    }, compileHtmlModules)
+    const script = elements(output, 'script')[0]
+    const imports = JSON.parse((script.childNodes[0] as DefaultTreeAdapterTypes.TextNode).value).imports
+    const sources = await Promise.all(Object.values(imports).map(async url => (await fetch(url as string)).text()))
+    const main = sources.find(text => text.includes('new URL('))!
+    expect(main).not.toContain('guoling-module-url:')
+    const url = /new URL\("([^"]+)"\)/.exec(main)![1]
+    const helper = await (await fetch(url)).text()
+    expect(helper).toContain('42')
+    expect(helper).toBe(sources.find(text => text !== main))
   })
   it('CA306 diagnoses inline event code while preserving usable Flow text', () => {
     const result = parseFlowHtml('<p><span onclick="this.textContent=\'答案2\'">点击查看</span></p>', { assets: {} })
     expect(result.blocks).toHaveLength(1); expect(result.diagnostics.some(issue => issue.code === 'flow-program')).toBe(true)
   })
-  it('CA325 transports external String.raw source unchanged into classic Blob programs', () => {
+  it('CA325 transports external String.raw source unchanged into classic data URLs', async () => {
     const source = 'window.lessonText=String.raw`</script>`;'
     const result = extract('<script src="lesson.js"></script>', { 'lesson.js': bytes(source) })
     const script = elements(result.html, 'script')[0]
     expect(JSON.parse(script.attrs.find(attribute => attribute.name === 'data-guoling-classic-source')!.value)).toBe(source)
-    let programs: AuthoredDocumentPrograms | undefined
-    authoredDocumentBootstrap({ html: result.html } as any, { nonce: 'test', instanceId: 'web', resources: {}, bridge: input => { programs = input; return '' } })
-    expect(programs!.classic['0']).toBe(source)
+    const output = await portablePrograms(result.html, result.modules, compileHtmlModules)
+    const src = elements(output, 'script')[0].attrs.find(attribute => attribute.name === 'src')!.value
+    expect(await (await fetch(src)).text()).toBe(source)
   })
   it('CA018 consumes an already-authorized supplied parent resource key', () => {
     const result = extract('<img src="../assets/p.svg">', { '../assets/p.svg': svg })
@@ -123,7 +132,7 @@ describe('R37–R40 resource counterexamples', () => {
       await mkdir(path.join(root, 'styles')); await mkdir(path.join(root, 'common')); await mkdir(path.join(root, 'images'))
       await writeFile(path.join(root, 'main.js'), 'import "./styles/theme.css";'); await writeFile(path.join(root, 'styles/theme.css'), '@import "../common/base.css";')
       await writeFile(path.join(root, 'common/base.css'), 'body{background:url("../images/p.svg")}'); await writeFile(path.join(root, 'images/p.svg'), svg)
-      const result = await readComponentSourceClosure({ filename: path.join(root, 'main.js'), rootDir: root, bytes: bytes('import "./styles/theme.css";'), text: 'import "./styles/theme.css";' })
+      const result = await readSourceClosure({ filename: path.join(root, 'main.js'), rootDir: root, bytes: bytes('import "./styles/theme.css";'), text: 'import "./styles/theme.css";' })
       expect([...result.files.keys()]).toContain('images/p.svg')
     } finally { await rm(root, { recursive: true, force: true }) }
   })

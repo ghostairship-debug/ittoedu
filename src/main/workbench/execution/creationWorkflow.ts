@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { posix } from 'node:path'
 import type { CreationCandidate, CreationCandidateEvidence, CreationCandidateFile, CreationCandidateRuntime, CreationCandidateScope,
   CreationCheckKind, CreationDeliveryUnit, CreationReviewAssessment, CreationReviewContext, CreationReviewGate, CreationReviewIntent, CreationReviewIssue, CreationReviewVerdict,
   CreationWorkflowIntent, CreationRequirements, CreationNecessaryReviewResolution, CreationSceneLink, CreationEntryCheck } from '../../../shared/workbench/creationWorkflow'
@@ -6,17 +7,25 @@ import { FIRST_DRAFT_REVIEW_GUIDANCE, isBlockingPreviewAction } from '../../../s
 import type { DelegationTarget, PreparedTaskSource, ObservationResult } from '../../../shared/workbench/toolPorts'
 import type { ToolResult } from '../../../shared/workbench/tools'
 import type { WorkflowDefinition, WorkflowJsonValue, WorkflowNode } from '../../../shared/workbench/workflow'
-import { workflowTaskIdentity } from '../../../core/tools/WorkflowIntent'
+import { glxWorkflowCreateSchema, workflowTaskIdentity, type GlxWorkflowManuscript } from '../../../core/tools/WorkflowIntent'
 import { creationWorkflowSchema, creationRequirementsSchema } from '../../../core/tools/CreationWorkflowInput'
 import { evaluateNecessaryConditions, conditionsForScope } from './creationRequirements'
 import { resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
 import type { ViewObservationSnapshot } from '../../../shared/workbench/viewObservation'
-import { observationSnapshotMatches } from '../../../shared/workbench/viewObservation'
-import { componentSurface, isComponentVisibleAtSurface } from '../../../shared/contracts/component-platform/project'
 import { resolveTaskSourceBindings, validateSealedTaskModuleBindings, type SealedTaskModuleBindings } from '../../../shared/workbench/taskSourceBindings'
-import { CourseV10Driver } from '../../../core/drivers/CourseV10Driver'
-import { formalCreationScopeVersion } from '../../../core/tools/creationReviewScope'
-import { ComponentProjectFileCoordinator } from '../../../core/projectFiles/componentPlatform/coordinator'
+import { createGlxModel, type GlxV2Driver } from '../../../core/drivers/GlxV2Driver'
+import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
+import { captureProgramOriginal } from '../htmlImport/programOriginal'
+import { extractHtmlResources } from '../../../core/htmlImport/extractHtmlResources'
+import type { ImportDiagnostic } from '../../../core/htmlImport/types'
+import { applyPageDraftStyle } from '../../../shared/html/pageDraftStyle'
+import { bindPresentationNavigation, parsePresentationScriptPages, pageFromHtml } from '../../../shared/html/presentationScriptPages'
+import type { DocumentSnapshot } from '../../../shared/workbench/document'
+import { id as projectName, type ProjectData } from '../../../core/v2/guolingProject'
+import type { ProjectEditInput } from '../../../core/v2/projectEdit'
+import { sourceIndex } from '../../../core/v2/projectPaths'
+import { modelToProjectData } from '../glx/GlxV2ProjectAdapter'
+import { formalCreationScope, glxSourceIssues } from '../../../core/tools/creationReviewScope'
 
 const object = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
@@ -120,7 +129,7 @@ export function buildCreationWorkflow(raw: CreationWorkflowIntent, request?: str
       const controls = playbackControls.get(scopePathKey(path))
       return controls?.size ? [`${path}「${[...controls].join('」「')}」`] : []
     })
-    const linkBrief = [exits.length ? `宿主接线的出口：${JSON.stringify(exits)}。用对象 label 对应 control；交付可见且可辨认的控件，跳转和实点留到宿主接线后。` : '',
+    const linkBrief = [exits.length ? `宿主接线的出口：${JSON.stringify(exits)}。用按钮文字或 aria-label 对应 control；交付可见且可辨认的控件，跳转和实点留到宿主接线后。` : '',
       entries.length ? `宿主接线使用的命名入口：${JSON.stringify(entries)}。按 state 保留可进入的命名状态。` : '',
       ownedPlayback.length ? `宿主统一实点的本组控件：${ownedPlayback.join('；')}。本组可复用已有画面，直接交回这些动作的正式实现。` : '',
     ].filter(Boolean).join('\n')
@@ -174,11 +183,11 @@ export function buildCreationWorkflow(raw: CreationWorkflowIntent, request?: str
       ...(input.entryCheck ? { entryCheck: input.entryCheck as unknown as WorkflowJsonValue } : {}) } } })
   const gateRevision = ref('delivery:gate', ['data', 'currentDocument'])
   if (input.links) nodes.push({ id: 'delivery:connect', label: '接通跨组场景', kind: 'tool', needs: ['delivery:gate'],
-    call: { name: 'batch', input: { operations: ref('delivery:gate', ['data', 'linkOperations']), expected: gateRevision } } })
+    call: { name: 'project.edit', input: { operations: ref('delivery:gate', ['data', 'linkOperations']), expected: gateRevision } } })
   const saveRevision = input.links ? {
     documentId: ref('delivery:gate', ['data', 'currentDocument', 'documentId']),
     epoch: ref('delivery:gate', ['data', 'currentDocument', 'epoch']),
-    revision: ref('delivery:connect', ['result', 'revision']),
+    revision: ref('delivery:connect', ['data', 'revision']),
   } : gateRevision
   const settledContent = input.links ? 'delivery:connect' : 'delivery:gate'
   nodes.push({ id: 'delivery:save', label: '正式保存当前稿', kind: 'tool', needs: [settledContent],
@@ -190,7 +199,155 @@ export function buildCreationWorkflow(raw: CreationWorkflowIntent, request?: str
   return { schemaVersion: 2, name: '正式内容创作与交付', nodes }
 }
 
-export interface CreationPreparedTarget { context: unknown; sources: readonly PreparedTaskSource[]; snapshot?: ViewObservationSnapshot }
+/** The existing workspace/artifact owner resolves external sources and the
+ * workbook read scope. A path in a graph never grants access to local files. */
+export interface GlxWorkflowSources {
+  files: Record<string, Uint8Array>
+  pages: { path: string; title?: string }[]
+  bindings?: ProjectData['bindings']
+  sourceDiagnostics?: string[]
+}
+export type ResolveGlxWorkflowSources = (input: GlxWorkflowManuscript) => Promise<GlxWorkflowSources>
+
+/** Keep the exact approved entry and relative closure. Artifact references are
+ * resolved by the job owner, never by a same-named workspace file. */
+export function resolveGlxWorkflowSources(gateway: DocumentToolGateway, runId: string): ResolveGlxWorkflowSources {
+  const readers = gateway.workflowSourceReaders
+  return async manuscript => {
+    const pages: GlxWorkflowSources['pages'] = []
+    const files = new Map<string, Uint8Array>()
+    const issues = new Set<string>()
+    const add = (path: string, bytes: Uint8Array) => {
+      const prior = files.get(path)
+      if (prior && !Buffer.from(prior).equals(bytes)) fail('workflow-source-conflict', '工程来源重名：' + path)
+      files.set(path, bytes)
+    }
+    const page = (entry: string, html: Uint8Array, siblings?: ReadonlyMap<string, Uint8Array>, title?: string, diagnostics?: ImportDiagnostic[]) => {
+      const findings = diagnostics ?? extractHtmlResources({ html: new TextDecoder().decode(html),
+        siblingFiles: siblings && new Map(siblings), portableData: true }).diagnostics
+      for (const message of glxSourceIssues(entry, findings)) issues.add(message)
+      const original = captureProgramOriginal(entry.replace(/\\/g, '/'), html, siblings ?? new Map())
+      for (const file of original.files) add(file.path, file.bytes)
+      pages.push({ path: original.entry, title })
+    }
+    if ('from' in manuscript) {
+      const source = await gateway.workflowSource(runId, manuscript.from)
+      const entry = resolveJobArtifactSource(manuscript.from)?.name ?? manuscript.from
+      // A sealed group includes its own entry. Decode it once through the
+      // source owner even when the original has a BOM or a legacy encoding.
+      const siblings = new Map(source.siblingFiles)
+      siblings.delete(posix.basename(entry.replace(/\\/g, '/')))
+      page(entry, source.text === undefined ? source.bytes : Buffer.from(source.text), siblings, undefined, source.diagnostics)
+    } else if ('pagesFrom' in manuscript) {
+      const sealed = resolveJobArtifactSource(manuscript.pagesFrom)
+      const script = sealed
+        ? { markdown: new TextDecoder('utf-8', { fatal: true }).decode((await gateway.workflowSource(runId, manuscript.pagesFrom)).bytes),
+          directory: posix.dirname(sealed.name) }
+        : await readers.presentationScript(runId, manuscript.pagesFrom)
+      const parsed = parsePresentationScriptPages(script.markdown)
+      const base = manuscript.assetBase ?? script.directory
+      const pageIds = parsed.pages.map((_, i) => glxPageId(i))
+      for (const [i, draft] of parsed.pages.entries()) {
+        if (draft.content === undefined) fail('workflow-source-invalid', parsed.issues?.find(issue => issue.pageIndex === i)?.message ?? '呈现稿缺少页面内容')
+        const html = applyPageDraftStyle(bindPresentationNavigation(draft, pageIds), parsed.sharedCss)
+        const input = await readers.inlinePage(runId, base, html)
+        const entry = posix.join(base.replace(/\\/g, '/').replace(/^(?:[a-z]:)?\/+/i, ''), glxPagePath(i))
+        page(entry, Buffer.from(html), input.siblingFiles, draft.title, input.diagnostics)
+      }
+    } else {
+      const contents = 'slides' in manuscript ? manuscript.slides : [manuscript.content]
+      const pageIds = contents.map((_, i) => glxPageId(i))
+      for (const [i, source] of contents.entries()) {
+        const html = 'slides' in manuscript
+          ? bindPresentationNavigation(pageFromHtml(source, '', i, contents.length, [], 'inline'), pageIds) : source
+        page(glxPagePath(i), Buffer.from(html), await readers.inlineProgramFiles(runId, html))
+      }
+    }
+    const workbook = 'workbook' in manuscript && manuscript.workbook
+    let bindings: ProjectData['bindings'] | undefined
+    if (workbook) {
+      if (workbook.live) fail('workflow-workbook-external', 'GLX 当前支持在工程内编辑并联动 Excel，不能自动跟随外部文件。未创建静态副本。')
+      const source = workbook.attachmentId ? await readers.workbookAttachment(runId, workbook.attachmentId)
+        : await gateway.workflowSource(runId, workbook.from!)
+      const filename = 'name' in source ? source.name : source.filename
+      const path = 'originals/' + posix.basename(filename.replace(/\\/g, '/'))
+      add(path, source.bytes)
+      const sheets = new Map<string, Set<string>>()
+      for (const value of workbook.read) {
+        const split = value.lastIndexOf('!')
+        const sheet = split === -1 ? workbook.sheet : value.slice(0, split).trim()
+        const cells = sheets.get(sheet) ?? new Set<string>()
+        cells.add(value.slice(split + 1).trim().replaceAll('$', '').toUpperCase())
+        sheets.set(sheet, cells)
+      }
+      bindings = { links: [], publicCells: [...sheets].map(([sheet, cells]) => ({ path, sheet, cells: [...cells] })) }
+    }
+    return { files: Object.fromEntries(files), pages, bindings, ...(issues.size ? { sourceDiagnostics: [...issues] } : {}) }
+  }
+}
+
+const glxPagePath = (i: number) => i ? 'page-' + (i + 1) + '.html' : 'index.html'
+const glxPageId = (i: number) => i ? 'page-' + (i + 1) : 'start'
+
+export async function prepareGlxWorkflowCreation(input: unknown, resolveSources?: ResolveGlxWorkflowSources) {
+  const { destination, manuscript } = glxWorkflowCreateSchema.parse(input)
+  if (!resolveSources) fail('workflow-source-unavailable', '当前宿主没有提供已授权的工程来源')
+  const { files, pages, bindings, sourceDiagnostics } = await resolveSources(manuscript)
+  if (!pages.length) fail('workflow-source-empty', '没有可装配的 HTML 页面')
+  const resolve = sourceIndex(Object.keys(files))
+  const operations: ProjectEditInput['operations'] = pages.map((page, i) => {
+    const path = resolve(page.path)
+    if (!/\.html?$/i.test(path)) fail('workflow-source-invalid', '页面入口需要 HTML 原件')
+    const content = new TextDecoder('utf-8', { fatal: true }).decode(files[path])
+    const title = projectName.safeParse(page.title ?? pageFromHtml(content, '', i, pages.length, [], 'inline').title).data ?? '第 ' + (i + 1) + ' 页'
+    return i === 0 ? { op: 'page.update', pageId: 'start', patch: { title } }
+      : { op: 'page.add', page: { id: glxPageId(i), title, path, width: 1280, height: 720 } }
+  })
+  const title = destination.split(/[\\/]/).pop()!.slice(0, -4)
+  const model = createGlxModel({ title, entry: resolve(pages[0].path), files })
+  if (bindings) model.resources.assets['.guoling/bindings.json'] = Buffer.from(JSON.stringify(bindings))
+  modelToProjectData(model)
+  return { model, operations, destination, sourceDiagnostics }
+}
+
+/** The existing-project recipe is for a selected factory-empty page. Reuse
+ * the source and page preparation from creation and preserve the owning
+ * project's identity, canvas and unreferenced author files. */
+export async function prepareExistingGlxSlides(snapshot: DocumentSnapshot, firstPage: string,
+  manuscript: Extract<GlxWorkflowManuscript, { pagesFrom: string }>, resolveSources: ResolveGlxWorkflowSources) {
+  const project = modelToProjectData(snapshot.model)
+  const first = project.deck.pages[0]
+  const blank = createGlxModel({ title: project.manifest.title })
+  if (first.id !== 'start' || first.path !== firstPage || project.deck.pages.length !== 1
+    || project.canvas.blocks.length || project.canvas.states.length || project.canvas.cameras.length
+    || project.files[first.path] !== Buffer.from(blank.resources.assets['index.html']).toString())
+    fail('workflow-target-not-empty', '讲演装配需要指定工程的首个空白页，未替换已有内容。')
+  const draft = await prepareGlxWorkflowCreation({ mode: 'create', kind: 'glx-v2', destination: '讲演.glx', manuscript }, resolveSources)
+  const { files, manifest } = modelToProjectData(draft.model)
+  for (const path of Object.keys(files)) {
+    if (path !== first.path && Object.hasOwn(project.files, path))
+      fail('workflow-source-conflict', '讲演稿与工程内已有原件重名，未覆盖：' + path)
+  }
+  const operations = draft.operations
+  if (first.path !== manifest.entry) {
+    const update = operations[0]
+    if (update.op !== 'page.update') fail('workflow-source-invalid', '讲演稿缺少首页。')
+    operations.splice(0, 1, { op: 'page.remove', pageId: first.id },
+      { op: 'page.add', page: { ...first, path: manifest.entry, title: update.patch.title ?? first.title } })
+  }
+  for (const operation of operations) if (operation.op === 'page.add') {
+    operation.page.width = first.width
+    operation.page.height = first.height
+  }
+  return { files, operations }
+}
+
+export interface CreationPreparedTarget {
+  context: unknown
+  sources: readonly PreparedTaskSource[]
+  /** Frozen v2 author snapshot and its owning codec, never a key supplied by the graph. */
+  glx?: { snapshot: DocumentSnapshot; driver: GlxV2Driver }
+}
 export interface CreationCandidateCapturePort {
   prepareTarget(target: DelegationTarget): Promise<CreationPreparedTarget>
   /** Existing Job artifact sealing; no provider request or candidate-specific filesystem owner. */
@@ -219,21 +376,34 @@ async function prepareScopes(input: Pick<CreationCandidateInput, 'project' | 'pa
   const sourceBindings = new Map<string, SealedTaskModuleBindings>()
   const runtimes: CreationCandidateRuntime[] = [], runtimeSources: PreparedTaskSource[] = []
   const snapshots = new Map<string, ViewObservationSnapshot>()
+  const glxSnapshots = new Map<string, { snapshot: DocumentSnapshot, paths: Set<string> }>()
   for (const path of input.paths) {
     signal?.throwIfAborted()
     const captured = await prepareTarget({ project: input.project, path }), context = object(captured.context)
-    if (context?.storage === 'document' && captured.snapshot) {
-      const snapshot = captured.snapshot, container = object(object(context.target)?.container)
-      if (container?.kind !== 'surface' || typeof container.surfaceId !== 'string' || snapshot.documentId !== context.documentId
-        || snapshot.epoch !== context.epoch || snapshot.revision !== context.revision)
+    const glx = captured.glx
+    const container = object(object(context?.target)?.container)
+    if (container?.kind === 'page' && !glx) fail('creation-production-scope', '缺少 GLX 正式页面快照')
+    if (glx && (glx.snapshot.model.kind !== 'text' || !glx.snapshot.model.resources.glx
+      || container?.kind !== 'page' || typeof container.pageId !== 'string'))
+      fail('creation-production-scope', '候选页面与 GLX 原稿不符')
+    const pageScope = glx && formalCreationScope(glx.snapshot.model, String(container?.pageId), path)
+    if (glx) snapshots.set(path, glx.snapshot as ViewObservationSnapshot)
+    if (glx && pageScope && !glx.snapshot.model.resources.assets[path]?.byteLength && !pageScope.rendering.blocks.length)
+      fail('creation-candidate-empty', `正式候选范围仍为空：${path}`)
+    // Frozen file inputs can originate from the same document-backed page
+    // grant. Only the direct document capture has no serialized source set.
+    if (context?.storage === 'document' && !captured.sources.length) {
+      if (!glx || !pageScope) fail('creation-production-scope', '正式页候选缺少已核对的原始工程快照')
+      const { documentId, epoch, revision } = glx.snapshot
+      const stateId = object(context.editingContext)?.stateId
+      if (documentId !== context.documentId || epoch !== context.epoch || revision !== context.revision
+        || stateId != null && !pageScope.rendering.states.some(s => s.id === stateId))
         fail('creation-production-scope', '正式页面与原生产身份不符')
-      const surface = componentSurface(snapshot.model.project, container.surfaceId)
-      if (!surface?.childIds.length) fail('creation-candidate-empty', `正式范围仍为空：${path}`)
-      scopes.push({ storage: 'document', path, documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
-        target: structuredClone(context.target) as WorkflowJsonValue, files: [],
-        ...(context.editingContext ? { editingContext: structuredClone(context.editingContext) as CreationCandidateScope['editingContext'] } : {}),
-        version: formalCreationScopeVersion(snapshot.model, container.surfaceId) })
-      snapshots.set(path, snapshot)
+      scopes.push({ storage: 'document', path, documentId, epoch, revision, files: [],
+        target: structuredClone(context.target) as WorkflowJsonValue,
+        ...(typeof stateId === 'string' && { editingContext: { surfaceId: pageScope.page.id, stateId } }),
+        version: pageScope.version })
+      glxSnapshots.set(path, { snapshot: glx.snapshot, paths: pageScope.paths })
       continue
     }
     if (!context || typeof context.documentId !== 'string' || !context.documentId || typeof context.epoch !== 'string' || !context.epoch
@@ -248,25 +418,11 @@ async function prepareScopes(input: Pick<CreationCandidateInput, 'project' | 'pa
     for (const source of capturedSources) {
       if (!(source.bytes instanceof Uint8Array) || !source.mimeType || !source.source)
         fail('creation-candidate-protocol', '冻结来源缺少完整字节或格式')
-      const projectPath = source.source.split('#project:')[1]
       const name = source.name
       const hash = digest(source.bytes), old = sources.get(name)
       if (old && (hashes.get(name) !== hash || old.source !== source.source
         || canonical(sourceBindings.get(name)) !== canonical(capturedBindings.get(name))))
         fail('stale-revision', '工作单元的共享依赖在捕获期间变化；未混合版本或以新内容替换旧候选')
-      if (/\.json$/i.test(name) || /(?:^|\/)json(?:$|;)/i.test(source.mimeType)) {
-        try {
-          const value = object(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(source.bytes)))
-          const currentPath = String(context.currentPath ?? context.path ?? '')
-          const structurePath = currentPath.replace(/\.html$/i, '.json')
-          if (projectPath === structurePath && Array.isArray(value?.objects) && value.objects.length === 0)
-            fail('creation-candidate-empty', `正式候选范围仍为空：${path}`)
-        }
-        catch (error) {
-          if (error && typeof error === 'object' && 'code' in error && error.code === 'creation-candidate-empty') throw error
-          fail('creation-candidate-format', `正式候选文件不是完整有效JSON：${name}`)
-        }
-      }
       if (!old) {
         sources.set(name, { ...source, name, bytes: new Uint8Array(source.bytes) }); hashes.set(name, hash)
         const bindings = capturedBindings.get(name); if (bindings) sourceBindings.set(name, bindings)
@@ -285,19 +441,15 @@ async function prepareScopes(input: Pick<CreationCandidateInput, 'project' | 'pa
         return [specifier, { source: target.source, version: target.version }]
       }))
     }
-    const frozen = captured.snapshot, project = frozen?.model.project, container = object(object(context.target)?.container)
+    const frozen = glx?.snapshot
     if (frozen && (frozen.documentId !== context.documentId || frozen.epoch !== context.epoch || frozen.revision !== context.revision))
       fail('creation-candidate-protocol', '候选文字与绘制快照不属于同一次正式捕获')
-    if (frozen) snapshots.set(path, frozen)
-    const surface = project && container?.kind === 'surface' && typeof container.surfaceId === 'string'
-      ? componentSurface(project, container.surfaceId) : undefined
-    if (surface && surface.childIds.length === 0) fail('creation-candidate-empty', `正式候选范围仍为空：${path}`)
-    const visibleGlobal = (ids: string[]) => ids.filter(id => container?.kind !== 'surface' || typeof container.surfaceId !== 'string'
-      || !!project?.instances[id] && isComponentVisibleAtSurface(project.instances[id], container.surfaceId))
-    const rendering = project ? { surface,
-      theme: project.theme, background: project.background, logic: project.logic,
-      global: { underlay: visibleGlobal(project.global.underlay), overlay: visibleGlobal(project.global.overlay) },
-      entry: project.entry, rootIds: project.rootIds } : undefined
+    const page = pageScope?.page
+    if (glx && !captured.sources.some(source =>
+      (source.source.split('#project:')[1] ?? source.name) === path
+      && Buffer.from(source.bytes).equals(glx.snapshot.model.resources.assets[path])))
+      fail('creation-production-scope', '候选页面与 GLX 原稿不符')
+    const rendering = pageScope?.rendering
     const version = 'sha256:' + digest(canonical({ documentId: context.documentId, epoch: context.epoch,
       target: context.target, ...(rendering ? { rendering } : {}),
       files: files.map(name => ({ name, digest: hashes.get(name), mimeType: sources.get(name)!.mimeType,
@@ -306,13 +458,12 @@ async function prepareScopes(input: Pick<CreationCandidateInput, 'project' | 'pa
       target: structuredClone(context.target) as WorkflowJsonValue, version, files,
       ...(files.some(name => sourceBindings.has(name)) ? { moduleBindingsVersion: 1 as const } : {}) })
     if (freezeRuntime && frozen) {
-      const locationId = container?.kind === 'surface' && typeof container.surfaceId === 'string' ? container.surfaceId : undefined
+      const locationId = page?.id
       const editingContext = object(context.editingContext), stateId = typeof editingContext?.stateId === 'string' ? editingContext.stateId : undefined
-      if (!locationId || stateId && editingContext?.surfaceId !== locationId
-        || !observationSnapshotMatches(frozen, { documentId: context.documentId, epoch: context.epoch,
-          revision: Number(context.revision), locationId, ...(stateId ? { stateId } : {}) }, frozen.model.project.id))
+      if (!glx || !locationId || !pageScope || stateId && !pageScope.rendering.states.some(state => state.id === stateId))
         fail('creation-evidence-stale', '交互运行材料没有对应本范围的原冻结位置')
-      const file = `__review_runtime/${scopes.length}.glx`, bytes = new CourseV10Driver().serialize(frozen.model)
+      const file = `__review_runtime/${scopes.length}.glx`
+      const bytes = await glx.driver.serialize(glx.snapshot.model)
       runtimeSources.push({ name: file, source: `creation-runtime:${version}:${file}`, version: 'sha256:' + digest(bytes),
         mimeType: 'application/octet-stream', modelRole: 'asset', bytes })
       runtimes.push({ scope: path, scopeVersion: version, file, documentId: context.documentId, epoch: context.epoch,
@@ -320,7 +471,7 @@ async function prepareScopes(input: Pick<CreationCandidateInput, 'project' | 'pa
     }
   }
   signal?.throwIfAborted()
-  return { scopes, sources: [...sources.values()], runtimes, runtimeSources, snapshots }
+  return { scopes, sources: [...sources.values()], runtimes, runtimeSources, snapshots, glxSnapshots }
 }
 
 /** Recompute only actual local source identities/bytes. A sibling's global revision is irrelevant. */
@@ -342,7 +493,7 @@ export async function captureCreationCandidate(input: CreationCandidateInput, po
     const scopeTarget = object(scope.target), container = object(scopeTarget?.container)
     if (scope.documentId !== delivery.documentId || scope.epoch !== delivery.epoch || !targets.some(value => {
       const target = object(value)
-      return target?.kind === 'course-surface' && container?.kind === 'surface' && target.surfaceId === container.surfaceId
+      return target?.kind === 'course-surface' && container?.kind === 'page' && target.surfaceId === container.pageId
     })) fail('creation-production-scope', '候选范围不属于原生产回执；未捕获其他页面替代成果')
   }
   const requirements = input.requirements && creationRequirementsSchema.parse(input.requirements)
@@ -375,7 +526,7 @@ export async function captureCreationCandidate(input: CreationCandidateInput, po
     const runtimes = prepared.scopes.map(scope => {
       const container = object(object(scope.target)?.container)!
       return { scope: scope.path, scopeVersion: scope.version, file: '', documentId: scope.documentId, epoch: scope.epoch,
-        revision: scope.revision, locationId: String(container.surfaceId),
+        revision: scope.revision, locationId: String(container.pageId),
         ...(scope.editingContext?.stateId ? { stateId: scope.editingContext.stateId } : {}) }
     })
     const candidate = creationCandidateValue({ schemaVersion: 1, storage: 'document', sourceJob: jobId, id,
@@ -385,11 +536,17 @@ export async function captureCreationCandidate(input: CreationCandidateInput, po
     if (!input.handoff) return formalCandidateResult(candidate, input.review)
     // An after edge consumes this first version. Keep the formal checker and
     // write scope intact, and freeze only author files for the dependent worker.
-    const snapshot = prepared.snapshots.get(runtimes[0]!.scope)!
-    if (runtimes.some(runtime => runtime.revision !== snapshot.revision))
+    const first = runtimes[0]!.scope
+    const glx = prepared.glxSnapshots.get(first)?.snapshot
+    if (!glx || runtimes.some(runtime => runtime.revision !== glx.revision || !prepared.glxSnapshots.has(runtime.scope)))
       fail('stale-revision', '交接页面来自不同版本，未混合首稿')
-    const sources = await ComponentProjectFileCoordinator.captureSurfaceSources(snapshot, runtimes.map(runtime =>
-      ({ surfaceId: runtime.locationId, stateId: runtime.stateId })))
+    const paths = new Set([...prepared.glxSnapshots.values()].flatMap(scope => [...scope.paths]))
+    const sources = [...paths].map(name => {
+      const bytes = glx.model.resources.assets[name]
+      if (!bytes) fail('creation-candidate-incomplete', '交接所需媒体应由宿主提供流式来源')
+      return { name, source: glx.documentId + '#project:' + name, bytes, version: 'sha256:' + digest(bytes),
+        mimeType: /\.html?$/i.test(name) ? 'text/html' : 'application/octet-stream' }
+    })
     return sealCreationCandidate(candidate, sources, port, input.review)
   }
   const allSources = [...prepared.sources, ...observations.sources, ...prepared.runtimeSources]
@@ -613,8 +770,8 @@ export function creationCandidateValue(value: unknown): CreationCandidate {
       const runtime = object(raw), scope = object(candidate.scopes.find(raw => object(raw)?.path === runtime?.scope))
       const file = object(candidate.files.find(raw => object(raw)?.name === runtime?.file)), container = object(object(scope?.target)?.container)
       if (!runtime || !scope || runtime.scopeVersion !== scope.version || runtime.documentId !== scope.documentId
-        || runtime.epoch !== scope.epoch || runtime.revision !== scope.revision || container?.kind !== 'surface'
-        || typeof runtime.locationId !== 'string' || runtime.locationId !== container.surfaceId
+        || runtime.epoch !== scope.epoch || runtime.revision !== scope.revision || typeof runtime.locationId !== 'string'
+        || runtime.locationId !== (container?.kind === 'page' ? container.pageId : undefined)
         || runtime.stateId !== undefined && (typeof runtime.stateId !== 'string' || !runtime.stateId)
         || typeof runtime.file !== 'string' || (formal ? runtime.file !== '' : !/^__review_runtime\/[1-9]\d*\.glx$/.test(runtime.file))
         || !formal && (!file || file.mimeType !== 'application/octet-stream' || file.modelRole !== 'asset' || Number(file.byteLength) <= 0)
@@ -1095,7 +1252,9 @@ export async function validateCreationDelivery(input: CreationDeliveryGateInput,
     // An unchecked formal draft has no old quality verdict to preserve. Resolve
     // the same nonempty formal page and save current content; reviewed/file
     // candidates still require their exact checked input version.
+    const expectedContainer = object(object(expected.target)?.container)
     if (!current || current.documentId !== expected.documentId || current.epoch !== expected.epoch
+      || expectedContainer?.kind === 'page' && object(object(current.target)?.container)?.pageId !== expectedContainer.pageId
       || (expected.storage !== 'document' || checked.has(path)) && current.version !== expected.version)
       fail('creation-candidate-stale', `候选范围“${path}”在检查后已变化；旧检查不适用于新版本，未重放或假称通过`)
   }
@@ -1137,9 +1296,9 @@ export function creationHostReferences(node: WorkflowNode): string[] {
 
 /** Internal operations are executable graph protocol, not model-supplied proof. */
 export function validateCreationHostNode(node: WorkflowNode, nodes: ReadonlyMap<string, WorkflowNode>): void {
-  if (node.kind !== 'tool' || !['workflow.candidate', 'workflow.interaction-review', 'workflow.review-gate', 'file.save', 'batch'].includes(node.call.name)) return
+  if (node.kind !== 'tool' || !['workflow.candidate', 'workflow.interaction-review', 'workflow.review-gate', 'file.save', 'project.edit'].includes(node.call.name)) return
   const input = object(node.call.input)
-  if (['file.save', 'batch'].includes(node.call.name) && input?.expected === undefined) return
+  if (['file.save', 'project.edit'].includes(node.call.name) && input?.expected === undefined) return
   if (!input) fail('creation-candidate-protocol', '内部创作节点参数无效')
   if (input.hostEvidence !== undefined || input.hostReview !== undefined)
     fail('creation-review-protocol', '内部检查不能从图参数接收宿主动作证明')
@@ -1151,7 +1310,7 @@ export function validateCreationHostNode(node: WorkflowNode, nodes: ReadonlyMap<
       fail('creation-candidate-protocol', '候选或检查须引用原图的相应完整回执')
     return source
   }
-  if (node.call.name === 'batch') {
+  if (node.call.name === 'project.edit') {
     const gate = sourceNode(input.expected, 'workflow.review-gate', ['data', 'currentDocument'])
     if (gate.kind !== 'tool' || !object(gate.call.input)?.links
       || sourceNode(input.operations, 'workflow.review-gate', ['data', 'linkOperations']).id !== gate.id)
@@ -1162,7 +1321,7 @@ export function validateCreationHostNode(node: WorkflowNode, nodes: ReadonlyMap<
     const expected = object(input.expected)
     let gate: WorkflowNode
     if (expected?.revision !== undefined) {
-      const links = sourceNode(expected.revision, 'batch', ['result', 'revision'])
+      const links = sourceNode(expected.revision, 'project.edit', ['data', 'revision'])
       gate = sourceNode(expected.documentId, 'workflow.review-gate', ['data', 'currentDocument', 'documentId'])
       if (links.kind !== 'tool' || sourceNode(object(links.call.input)?.expected, 'workflow.review-gate', ['data', 'currentDocument']).id !== gate.id
         || sourceNode(expected.epoch, 'workflow.review-gate', ['data', 'currentDocument', 'epoch']).id !== gate.id)

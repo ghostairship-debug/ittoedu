@@ -1,28 +1,16 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+// @vitest-environment jsdom
+import { cleanup, renderHook } from '@testing-library/react'
+import { JSDOM } from 'jsdom'
 import { afterEach, expect, it, vi } from 'vitest'
-import { buildPublishedCourseV3 } from '../../src/core/publish/componentPlatform/buildPublishedCourseV3'
-import { bindTableTrial, setTableTrial } from '../../src/core/course/tableTrial'
-import { editTableData } from '../../src/components/table/edit'
-import { chartDataSchema } from '../../src/components/chart/data'
-import { createTableContentData } from '../../src/components/table/content'
-import { parseTableData } from '../../src/components/table/data'
-import { textComponentDataSchema } from '../../src/components/text/data'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { usePropertiesAuthoringBinding } from '../../src/renderer/composition/properties/usePropertiesAuthoringBinding'
-import { XlsxCourseTables } from '../../src/renderer/composition/XlsxCourseTables'
-import { planXlsxTableRefresh, refreshTableTrial } from '../../src/renderer/composition/xlsxTableRefresh'
-import { XlsxChartSourceTabs } from '../../src/renderer/documentFiles/html/useXlsxChartSources'
+import { HtmlSourceAnalysis } from '../../src/renderer/documentFiles/html/htmlSourceAnalysis'
+import { insertTableFigure, refreshTableCells, sourceTables } from '../../src/renderer/documentFiles/html/htmlTableFigureSource'
+import { XlsxChartSourceTabs, useXlsxChartSources } from '../../src/renderer/documentFiles/html/useXlsxChartSources'
 import type { LessonFileTab } from '../../src/renderer/lessonWorkspace/controller/useDocumentTabsController'
-import { useEditorStore } from '../../src/renderer/store/editorStore'
-import { ElementsTab } from '../../src/renderer/ui/ElementsTab'
-import { PropertiesPanelRouter } from '../../src/renderer/ui/properties/PropertiesPanelRouter'
 import { officeFocus } from '../../src/renderer/workbench/officeFocus'
-import { plainDocumentText } from '../../src/shared/document/content'
-import { createV10StoreHost } from '../helpers/courseV10StoreHost'
+import { matchXlsxCoordinates, xlsxDataStart } from '../../src/shared/workbench/xlsxTableMatch'
 
 const path = 'C:/备课/报名.xlsx', part = 'xl/worksheets/sheet1.xml'
-const store = () => useEditorStore.getState()
-afterEach(() => { cleanup(); store().courseBridge.dispose(); officeFocus.setOpenFiles([], null) })
+afterEach(() => { cleanup(); officeFocus.setOpenFiles([], null); vi.unstubAllGlobals() })
 
 function workbook(rows: string[][], hiddenColumn = 2): LessonFileTab {
   return { id: 'wb', name: '报名.xlsx', kind: 'spreadsheet', path, dirty: true, lesson: null,
@@ -31,25 +19,22 @@ function workbook(rows: string[][], hiddenColumn = 2): LessonFileTab {
       inspection: { format: 'xlsx', sheets: [{ name: '原表', part, hiddenColumns: [{ min: hiddenColumn, max: hiddenColumn }],
         cells: rows.flatMap((row, r) => row.map((value, c) => ({ cell: 'ABCD'[c] + (r + 1), value }))) }] } } }
 }
-function Inspector() {
-  return <PropertiesPanelRouter context={usePropertiesAuthoringBinding({ onReplaceImage() {} })} />
-}
-function panels(tabs: LessonFileTab[]) {
-  return <XlsxChartSourceTabs value={tabs}><XlsxCourseTables>
-    <ElementsTab onAddImage={() => {}} /><Inspector />
-  </XlsxCourseTables></XlsxChartSourceTabs>
-}
-const click = (name: string) => act(async () => {
-  fireEvent.click(screen.getByRole('button', { name }))
-  await store().courseBridge.drain()
-})
-const input = (r: number, c: number) => screen.getByLabelText(`单元格 第 ${r} 行，第 ${c} 列`)
 
-it('binds an explicit workbook input in GLX, follows it in one undoable operation and publishes only the selected values', async () => {
-  const host = await createV10StoreHost(createBlankCourseProjectV10(), undefined, false)
-  await store().connectCourseDocuments(host.api)
+function selection(tab: LessonFileTab, range: string) {
   officeFocus.setOpenFiles([{ path, format: 'xlsx' }], null)
-  officeFocus.updateLocation(path, { sheet: '原表', part, range: 'A1:B4' })
+  officeFocus.updateLocation(path, { sheet: '原表', part, range })
+  let files = [tab]
+  const view = renderHook(useXlsxChartSources, {
+    wrapper: ({ children }) => <XlsxChartSourceTabs value={files}>{children}</XlsxChartSourceTabs>,
+  })
+  const id = view.result.current.sources[0].id
+  return {
+    id, read: () => view.result.current.read(id), trials: () => view.result.current.trials(id),
+    update: (next?: LessonFileTab) => { files = next ? [next] : []; view.rerender() },
+  }
+}
+
+it('offers a visible input and keeps the chart, decision and total in sync in a disconnected page', async () => {
   const tab = workbook([['班级', '旧标题'], ['甲班', '12.3%'], ['乙班', '12.3%'], ['合计', '12.3%']], 4)
   const inspection = tab.officeSnapshot!.inspection
   if (inspection.format !== 'xlsx') throw new Error('Expected a workbook')
@@ -63,183 +48,88 @@ it('binds an explicit workbook input in GLX, follows it in one undoable operatio
     { cell: 'D4', values: ['隐藏', '保密'] },
   ] }))
   vi.stubGlobal('desktopAPI', { xlsxTrialSeries: calculate })
+  const selected = selection(tab, 'A1:B4')
+  const [choice] = selected.trials()
+  expect(choice.input).toBe('C3')
+  const series = await choice.calculate()
+  expect(calculate).toHaveBeenCalledExactlyOnceWith({ binding: tab.officeSnapshot!.binding, range: 'A1:B4', sheet: '原表', input: 'C3' })
+  const options = { category: 0, value: 1, headers: 1, reading: 3 }
+  const html = insertTableFigure(new HtmlSourceAnalysis('<body><h1>报名情况</h1></body>'),
+    { ...selected.read(), headers: 1 }, options, 'report', series)
+  expect(html).not.toMatch(/报名\.xlsx|隐藏|保密|sheet1\.xml|旧标题|12\.3%/)
+  const page = new JSDOM(html, { runScripts: 'dangerously' })
   try {
-    const view = render(panels([tab]))
-    const option = screen.getByLabelText('工程试算')
-    expect(option).toHaveValue('')
-    fireEvent.change(option, { target: { value: 'C3' } })
-    await click('从 Excel 选区插入表格')
-    expect(calculate).toHaveBeenCalledOnce()
-    const id = store().courseView.selectedInstanceId!
-    const project = () => host.model().project
-    expect(input(1, 2)).toHaveValue('暂缓')
-    await click('从原选区刷新')
-    expect(calculate).toHaveBeenCalledTimes(2)
-    await click('生成柱图')
-    const chart = store().courseView.selectedInstanceId!
-    const select = () => act(() => store().selectNode(id))
-    select()
-    fireEvent.focus(input(4, 2))
-    fireEvent.blur(input(4, 2))
-    await click('生成读数')
-    const readout = store().courseView.selectedInstanceId!
-    select()
-    view.rerender(panels([]))
-    const verify = (next: boolean) => {
-      expect(input(1, 2)).toHaveValue(next ? '成行' : '暂缓')
-      const data = chartDataSchema.parse(project().instances[chart].data)
-      expect(data.title).not.toContain('暂缓')
-      expect(data.series[0].points.map(point => point.value)).toEqual(next ? [90, 60, 70] : [90, 57.5, 68.3])
-      expect(plainDocumentText(textComponentDataSchema.parse(project().instances[readout].data).content)).toBe(next ? '70.0%' : '68.3%')
-    }
-    const depth = host.first.read().undoDepth
-    await act(async () => {
-      fireEvent.change(screen.getByLabelText('试算输入 C3'), { target: { value: '24' } })
-      await store().courseBridge.drain()
-    })
-    expect(host.first.read().undoDepth).toBe(depth + 1)
-    verify(true)
-    await act(async () => { await store().courseBridge.undo() })
-    verify(false)
-    await act(async () => { await store().courseBridge.redo() })
-    verify(true)
-    await act(async () => { await host.api.save(host.first.documentId, 'trial.glx') })
-    const saved = await host.driver.load(host.disk.get('trial.glx')!)
-    if (saved.kind !== 'course-v10') throw new Error('Expected a course')
-    expect(JSON.stringify(saved.project)).not.toMatch(/报名\.xlsx|隐藏|保密|sheet1\.xml/)
-    const table = parseTableData(saved.project.instances[id].data)
-    expect(table.trial?.value).toBe(24)
-    expect(setTableTrial(table, 23).rows[3].cells[1].text).toBe('68.3%')
-    const { payload } = await buildPublishedCourseV3({ project: saved.project, assetBytes: {}, componentFiles: {} })
-    expect(payload.instances[id].data).not.toHaveProperty('trial')
-    expect(parseTableData(payload.instances[id].data).rows[3].cells[1].text).toBe('70.0%')
-    await click('恢复原值 23')
-    verify(false)
-    await click('解除试算')
-    expect(screen.queryByLabelText('试算输入 C3')).toBeNull()
-    verify(false)
-  } finally { vi.unstubAllGlobals() }
-}, 20000)
-
-async function change(cell: HTMLElement, value: string) {
-  fireEvent.focus(cell)
-  fireEvent.change(cell, { target: { value } })
-  await act(async () => { fireEvent.blur(cell); await store().drainCourseDocument() })
-}
-
-it('keeps the other assumptions consistent with the chosen input and refreshes them with newly calculated outputs', () => {
-  const rows = [['班级', '人数', '已报名', '报名率'], ['乙', '40', '23', '57.5%']]
-  const coordinates = { rows: [1, 3], columns: [1, 2, 3, 9] }
-  const series = { input: 'C3', original: 23, minimum: 23, maximum: 24, cells: [
-    { cell: 'C3', values: ['23', '24'] }, { cell: 'I3', values: ['57.5%', '60.0%'] },
-  ] }
-  const plain = createTableContentData({ rows, headerRowCount: 1 })
-  const table = bindTableTrial(plain, { coordinates, series })
-  const cellId = table.rows[1].cells[1].id
-  const edit = { kind: 'cell-text' as const, cellId, text: '50' }
-  expect(() => editTableData(table, edit)).toThrow('固定')
-  expect(() => editTableData(plain, edit)).not.toThrow()
-  expect(() => editTableData(setTableTrial(table, null), edit)).not.toThrow()
-  const chosen = setTableTrial(table, 24)
-  const base = { id: 'wb', label: '原表', rows, coordinates, header: true, cellIds: table.rows.map(row => row.cells.map(cell => cell.id)) }
-  const incoming = { coordinates, rows: [rows[0], ['乙', '50', '23', '46.0%']] }
-  const refreshed = refreshTableTrial(chosen, base, incoming, {
-    ...series, cells: [series.cells[0], { cell: 'I3', values: ['46.0%', '48.0%'] }],
-  })
-  expect(refreshed.rows[1].cells.map(cell => cell.text)).toEqual(['乙', '50', '24', '48.0%'])
-  expect(chosen.rows[1].cells.map(cell => cell.text)).toEqual(['乙', '40', '24', '60.0%'])
-  expect(() => refreshTableTrial(chosen, base, { ...incoming, rows: [rows[0], ['甲', '50', '23', '46.0%']] }, series)).toThrow('冲突')
+    const doc = page.window.document, input = doc.querySelector<HTMLInputElement>('input[type=number]')!
+    const result = () => [input.value, doc.querySelector('strong')?.textContent,
+      doc.querySelector('#report-B3')?.textContent, doc.querySelector('output')?.textContent]
+    expect(result()).toEqual(['23', '暂缓', '57.5%', '合计  68.3%'])
+    input.value = '24'
+    input.dispatchEvent(new page.window.Event('input'))
+    await Promise.resolve()
+    expect(result()).toEqual(['24', '成行', '60.0%', '合计  70.0%'])
+    doc.querySelector('button')!.click()
+    await Promise.resolve()
+    expect(result()).toEqual(['23', '暂缓', '57.5%', '合计  68.3%'])
+  } finally { page.window.close() }
 })
 
-it('imports a visible workbook selection, refreshes the original range once and preserves local edits and linked outputs', async () => {
-  const host = await createV10StoreHost(createBlankCourseProjectV10(), undefined, false)
-  await store().connectCourseDocuments(host.api)
-  officeFocus.setOpenFiles([{ path, format: 'xlsx' }], null)
-  officeFocus.updateLocation(path, { sheet: '原表', part, range: 'A1:D3' })
-  const view = render(panels([workbook([['班级', '隐藏列', '达成', '人数'], ['甲', '隐私', '40%', '20'], ['乙', '', '70%', '30']])]))
-  expect(screen.getByLabelText('Excel 选区')).toHaveTextContent('报名.xlsx · 原表!A1:D3')
-  await click('从 Excel 选区插入表格')
-  const tableId = store().courseView.selectedInstanceId!
-  const selectTable = () => act(() => store().selectNode(tableId))
-  const initial = parseTableData(host.model().project.instances[tableId].data)
-  expect(initial.headerRowCount).toBe(1)
-  expect(initial.columns).toHaveLength(3)
-  expect(input(2, 2)).toHaveValue('40%')
-  await click('生成柱图')
-  const chart = store().courseView.selectedInstanceId!
-  selectTable()
-  fireEvent.focus(input(2, 2))
-  fireEvent.blur(input(2, 2))
-  await click('生成读数')
-  const readout = store().courseView.selectedInstanceId!
-  selectTable()
-  await change(input(2, 1), '甲班')
-  await change(input(3, 2), '42%')
-  act(() => officeFocus.updateLocation(path, { sheet: '原表', part, range: 'C3' }))
-  view.rerender(panels([workbook([['班级', '', '人数', '达成'], ['乙', '', '99', '55%'], ['甲', '', '29', '60%']])]))
-  const depth = host.first.read().undoDepth
-  await click('从原选区刷新')
-  expect(await screen.findByText(/第 3 行第 2 列已手改/)).toBeVisible()
-  expect(host.first.read().undoDepth).toBe(depth + 1)
-  expect(input(2, 1)).toHaveValue('甲班')
-  expect(input(2, 2)).toHaveValue('60%')
-  expect(input(3, 2)).toHaveValue('42%')
-  expect(input(3, 3)).toHaveValue('99')
-  const points = () => chartDataSchema.parse(host.model().project.instances[chart].data).series[0].points.map(p => p.value)
-  const value = () => plainDocumentText(textComponentDataSchema.parse(host.model().project.instances[readout].data).content)
-  expect(points()).toEqual([60, 42])
-  expect(value()).toBe('60%')
-  await act(async () => { await host.api.save(host.first.documentId, 'result.glx') })
-  const saved = await host.driver.load(host.disk.get('result.glx')!)
-  if (saved.kind !== 'course-v10') throw new Error('缺少课程')
-  expect(JSON.stringify(saved.project)).not.toMatch(/报名\.xlsx|隐私|隐藏列|sheet1\.xml/)
-  const retained = parseTableData(saved.project.instances[tableId].data).rows[1].cells[1]
-  expect(retained).toMatchObject({ id: initial.rows[1].cells[1].id, text: '60%' })
-  view.rerender(panels([]))
-  await click('从原选区刷新')
-  expect(await screen.findByText(/原工作簿已关闭/)).toBeVisible()
-  await act(async () => { await store().courseBridge.undo() })
-  expect(points()).toEqual([40, 42])
-  expect(value()).toBe('40%')
+it('refreshes only the original visible cells after an Excel sort and preserves a hand-edited percentage', () => {
+  const selected = selection(workbook([['班级', '隐藏列', '达成', '人数'], ['甲', '隐私', '40%', '20'], ['乙', '', '70%', '30']]), 'A1:D3')
+  const options = { category: 0, value: 1, headers: 1, reading: 1 }
+  const base = { id: selected.id, ...selected.read(), options }
+  expect(base.label).toBe('报名.xlsx · 原表!A1:D3')
+  expect(base.coordinates.columns).toEqual([1, 3, 4])
+  const source = insertTableFigure(new HtmlSourceAnalysis(''), { ...base, headers: 1 }, options, 'chosen')
+  expect(source).not.toMatch(/隐私|隐藏列|报名\.xlsx|sheet1\.xml/)
+  const manual = new HtmlSourceAnalysis(source.replace('>70%</td>', '>42%</td>'))
+  selected.update(workbook([['班级', '隐藏列', '达成', '人数'], ['乙', '', '90%', '99'], ['甲', '', '60%', '20']]))
+  const incoming = selected.read()
+  const next = refreshTableCells(manual, sourceTables(manual)[0], base, incoming.rows, incoming.coordinates)
+  expect(next.conflicts).toEqual(['第 3 行第 2 列'])
+  expect(sourceTables(new HtmlSourceAnalysis(next.source))[0].rows).toEqual([
+    ['班级', '达成', '人数'], ['甲', '60%', '20'], ['乙', '42%', '99'],
+  ])
+  const repeated = refreshTableCells(manual, sourceTables(manual)[0], base,
+    [...incoming.rows, ['乙', '55%', '100']], { ...incoming.coordinates, rows: [1, 2, 3, 4] })
+  expect(repeated.conflicts).toContain('分类“乙”重复')
+  expect(repeated.rows[2]).toEqual(base.rows[2])
+  expect(repeated.rows[1][1]).toBe('60%')
+  selected.update()
+  expect(selected.read).toThrow('原工作簿已关闭')
 })
 
-it('does not substitute another visible column after importing a headerless selection', async () => {
-  const host = await createV10StoreHost(createBlankCourseProjectV10(), undefined, false)
-  await store().connectCourseDocuments(host.api)
-  officeFocus.setOpenFiles([{ path, format: 'xlsx' }], null)
-  officeFocus.updateLocation(path, { sheet: '原表', part, range: 'A1:C2' })
-  const data = [['甲', '18', '88'], ['乙', '20', '90']]
-  const view = render(panels([workbook(data, 2)]))
-  fireEvent.click(screen.getByLabelText('首行是表头'))
-  await click('从 Excel 选区插入表格')
-  expect(input(1, 2)).toHaveValue('88')
-  const depth = host.first.read().undoDepth
-  view.rerender(panels([workbook(data, 3)]))
-  await click('从原选区刷新')
-  expect(await screen.findByText(/C 列已隐藏/)).toBeVisible()
-  expect(input(1, 2)).toHaveValue('88')
-  expect(input(2, 2)).toHaveValue('90')
-  expect(host.first.read().undoDepth).toBe(depth)
+it('never substitutes a different visible column for an original headerless selection', () => {
+  const rows = [['甲', '18', '88'], ['乙', '20', '90']]
+  const selected = selection(workbook(rows, 2), 'A1:C2')
+  const options = { category: 0, value: 1, headers: 0, reading: 1 }
+  const base = { id: selected.id, ...selected.read(), options }
+  expect(base.rows).toEqual([['甲', '88'], ['乙', '90']])
+  const original = insertTableFigure(new HtmlSourceAnalysis(''), { ...base, headers: 0 }, options, 'chosen')
+  selected.update(workbook(rows, 3))
+  const next = selected.read(), source = new HtmlSourceAnalysis(original)
+  const after = refreshTableCells(source, sourceTables(source)[0], base, next.rows, next.coordinates)
+  expect(after.conflicts).toEqual([expect.stringContaining('C 列已隐藏')])
+  expect(after.source).toBe(original)
 })
 
-it('only refreshes the original worksheet rows for a single column with different filtered rows', () => {
-  const rows = [['成绩'], ['88'], ['90']]
-  const table = createTableContentData({ rows, headerRowCount: 1 })
-  const origin = { id: 'original', label: '选区', rows, header: true, cellIds: table.rows.map(row => row.cells.map(c => c.id)),
-    coordinates: { rows: [4, 6, 7], columns: [3] } }
-  const result = planXlsxTableRefresh('table', table, origin, [['成绩'], ['18'], ['91']], { rows: [4, 5, 7], columns: [3] })
-  expect(result.rows).toEqual([['成绩'], ['88'], ['91']])
-  expect(result.conflicts).toEqual([expect.stringContaining('6 行已隐藏')])
-  expect(result.edits).toEqual([{ type: 'data.set', instanceId: 'table', path: ['rows', '2', 'cells', '0', 'text'], value: '91' }])
-  expect(() => planXlsxTableRefresh('table', table, origin, [['18'], ['91']], { rows: [5, 7], columns: [3] })).toThrow('原表头第 4 行')
-})
-
-it('targets retained cell IDs after native sorting, skipping ambiguous records instead of guessing their position', () => {
-  const rows = [['名称', '数量'], ['甲', '1'], ['乙', '2']]
-  const table = createTableContentData({ rows, headerRowCount: 1 })
-  const origin = { id: 'original', label: '选区', rows, header: true, cellIds: table.rows.map(row => row.cells.map(c => c.id)) }
-  table.rows = [table.rows[0], table.rows[2], table.rows[1]]
-  const result = planXlsxTableRefresh('table', table, origin, [['名称', '数量'], ['甲', '3'], ['乙', '4'], ['乙', '5']])
-  expect(result.edits).toEqual([{ type: 'data.set', instanceId: 'table', path: ['rows', '2', 'cells', '1', 'text'], value: '3' }])
-  expect(result.conflicts).toContain('分类“乙”重复')
+it('retains the original worksheet rows across filters and rejects a hidden header', () => {
+  const rows = Array.from({ length: 7 }, (_, i) => ['', '', ['','','','成绩','18','88','90'][i]])
+  const hidden = (row: number) => {
+    const tab = workbook(rows)
+    const inspection = tab.officeSnapshot!.inspection
+    if (inspection.format !== 'xlsx') throw new Error('缺少工作簿')
+    inspection.sheets[0].hiddenRows = [row]
+    return tab
+  }
+  const selected = selection(hidden(5), 'C4:C7')
+  const base = selected.read()
+  expect(base.rows).toEqual([['成绩'], ['88'], ['90']])
+  selected.update(hidden(6))
+  const next = selected.read(), conflicts = new Set<string>()
+  expect(matchXlsxCoordinates('行', base.coordinates.rows, next.coordinates.rows, conflicts)).toEqual([
+    { target: 0, source: 0 }, undefined, { target: 2, source: 2 },
+  ])
+  expect([...conflicts]).toEqual([expect.stringContaining('6 行已隐藏')])
+  selected.update(hidden(4))
+  expect(() => xlsxDataStart(1, base.coordinates, selected.read().coordinates)).toThrow('原表头第 4 行')
 })

@@ -1,15 +1,15 @@
 import { createServer } from 'node:http'
 import { promises as fs } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, dirname, relative, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import { expect, it } from 'vitest'
 import { McpClientService, type McpCallResult } from '../../src/main/workbench/externalTools/McpClientService'
 
 const require = createRequire(import.meta.url)
-const fixtureRoot = resolve('output/g20/b23')
 
 it('uses a real Playwright MCP process for an authorized local browser roundtrip', async () => {
-  await fs.mkdir(fixtureRoot, { recursive: true })
+  const fixtureRoot = await fs.realpath(tmpdir())
   const scratch = await fs.mkdtemp(join(fixtureRoot, 'browser-fixture-'))
   const uploadPath = join(scratch, 'test-upload.txt')
   await fs.writeFile(uploadPath, 'guoling-m29-test-upload', 'utf8')
@@ -57,7 +57,8 @@ it('uses a real Playwright MCP process for an authorized local browser roundtrip
   const allowed = ['browser_navigate', 'browser_snapshot', 'browser_type', 'browser_click', 'browser_file_upload', 'browser_take_screenshot', 'browser_wait_for']
   const service = new McpClientService({ connection: { namespace: 'browser',
     transport: { kind: 'stdio', command: process.execPath, args: [join(mcpRoot, 'cli.js'), '--browser=msedge', '--headless', '--isolated', '--no-webmcp',
-      `--output-dir=${scratch}`], cwd: scratch },
+      `--allowed-origins=${new URL(base).origin}`, `--output-dir=${scratch}`], cwd: scratch,
+      env: { TMPDIR: scratch, TMP: scratch, TEMP: scratch } },
     tools: allowed.map(name => ({ name, effect: ['browser_snapshot', 'browser_take_screenshot'].includes(name) ? 'read' as const : 'write' as const })),
   }, authorizeWrite: async ({ tool, arguments: args }) => {
     if (tool === 'browser_navigate') return args.url === base
@@ -89,9 +90,11 @@ it('uses a real Playwright MCP process for an authorized local browser roundtrip
     expect(received[0]).toContain('M29 test')
     expect(received[0]).toContain('guoling-m29-test-upload')
     expect(await invoke('download', 'browser_click', { target: '#download' })).toMatchObject({ status: 'returned' })
-    const files = await fs.readdir(scratch)
-    expect(files).toContain('test-download.txt')
-    expect(await fs.readFile(join(scratch, 'test-download.txt'), 'utf8')).toBe('guoling-m29-test-download')
+    // The click acknowledges the action before Playwright finishes download.saveAs.
+    // Observe the same file until complete without repeating the authorized click.
+    await expect.poll(() => fs.readFile(join(scratch, 'test-download.txt'), 'utf8'), { timeout: 10_000 })
+      .toBe('guoling-m29-test-download')
+    expect(await fs.readdir(scratch)).toContain('test-download.txt')
     const screenshot = await invoke('shot', 'browser_take_screenshot', {})
     expect(screenshot).toMatchObject({ status: 'returned' })
     if (screenshot.status !== 'returned') throw new Error('screenshot call did not return')
@@ -109,6 +112,7 @@ it('uses a real Playwright MCP process for an authorized local browser roundtrip
     const resolved = await fs.realpath(scratch)
     const rel = relative(fixtureRoot, resolved)
     if (!rel || rel.startsWith('..') || resolve(fixtureRoot, rel) !== resolved) throw new Error('fixture cleanup target escaped output directory')
-    await fs.rm(resolved, { recursive: true, force: true })
+    // The MCP process can still hold its Windows working directory briefly after stop.
+    await fs.rm(resolved, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 }, 120_000)

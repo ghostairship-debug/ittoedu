@@ -10,7 +10,6 @@ export function createMarkdownTestHost(directory: string) {
   const listeners = new Set<(event: DocumentEvent) => void>()
   host.setEventSink(event => { for (const listener of listeners) listener(event) })
   const documents: DocumentHostAPI & { stopRun(documentId: string, runId: string): Promise<unknown> } = {
-    async bootstrapCourse() { throw new Error('Course bootstrap is outside this Markdown fixture') },
     ...host.internalAPI,
     close: async (documentId, discardDirty) => { await host.operate({ type: 'close', documentId, discardDirty }) },
     discardRecovery: async documentId => { await host.operate({ type: 'discard-recovery', documentId }) },

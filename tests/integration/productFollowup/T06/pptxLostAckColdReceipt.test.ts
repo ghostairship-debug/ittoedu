@@ -11,8 +11,9 @@ import { ExecutionEventStore } from '../../../../src/main/workbench/execution/Ex
 import { WorkspaceCreationOutcomeUnknown } from '../../../../src/main/workbench/WorkspaceFiles'
 import { AgentFileOutcomeUnknown } from '../../../../src/core/tools/AgentFileTools'
 import { documentDigest } from '../../../../src/core/documents/documentDigest'
-import { createBlankCourseProjectV10 } from '../../../../src/core/course/createCourseProjectV10'
-import { createCourseProjectV10Archive, openCourseProjectV10Archive } from '../../../../src/core/drivers/codecs/courseProjectV10Archive'
+import { createBlankGlxBytes, createGlxBytes, readGlxModel } from '../../../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../../../src/core/v2/glxDocumentModel'
+import { createCourseFromPptx } from '../../../../src/main/workbench/pptxImport/pptxCourseCreation'
 import type { HostToolServices } from '../../../../src/core/tools/HostToolServices'
 import type { ExecutionRunRecord } from '../../../../src/shared/workbench/execution'
 import type { ToolResult } from '../../../../src/shared/workbench/tools'
@@ -32,13 +33,11 @@ it('cold Engine lookup settles a PPTX create whose ACK was lost without converti
     const pptx = new PptxGenJS()
     pptx.addSlide().addText('Original teacher slide', { x: 1, y: 1, w: 4, h: 1 })
     await pptx.writeFile({ fileName: source })
-    const project = createBlankCourseProjectV10('Converted once')
-    const archiveBytes = createCourseProjectV10Archive({ project, resources: { assets: {}, components: {} } })
-    // Only conversion is controlled here. The real converter/editability/GUI carrier is covered by T06 publicPptxImport.
     const convert = vi.fn(async (input: { name: string; bytes: Uint8Array }) => {
       expect(input.name).toBe('source.pptx')
       expect(input.bytes.byteLength).toBeGreaterThan(100)
-      return { archiveBytes, issues: [] as Array<{ page?: number; type: string; message: string }> }
+      const { model, issues } = createCourseFromPptx(input.bytes, input.name, { width: 1280, height: 720 })
+      return { archiveBytes: await createGlxBytes(model), issues }
     })
     const port = (owner: DocumentHostService): NonNullable<HostToolServices['pptxImport']> => ({
       import: async ({ grant, operationId, requestDigest, path: sourcePath, destination: target, assertActive }) => {
@@ -67,7 +66,7 @@ it('cold Engine lookup settles a PPTX create whose ACK was lost without converti
     const execute = host.tools.execute.bind(host.tools)
     vi.spyOn(host.tools, 'execute').mockImplementation(async (runId, callId, call) => {
       const result = await execute(runId, callId, call)
-      if (call.name !== 'course.importPptx') return result
+      if (call.name !== 'office.importPptx') return result
       expect(result, JSON.stringify(result)).toMatchObject({ kind: 'read', data: { status: 'saved', path: destination, operation: { status: 'success' } } })
       originalResult = result
       // Capture the real executing checkpoint before Engine sees the successful Gateway return.
@@ -83,20 +82,28 @@ it('cold Engine lookup settles a PPTX create whose ACK was lost without converti
     const provider: ModelProvider = { async *stream(request) {
       modelCalls++
       expect(modelCalls).toBe(1)
-      expect(request.tools?.map(tool => tool.name)).toContain('course.importPptx')
+      expect(request.tools?.map(tool => tool.name)).toContain('office.importPptx')
       const input = { path: 'source.pptx', destination: 'imported.glx' }, callId = `call-${request.requestId}`
       yield { type: 'response.completed', requestId: request.requestId, sequence: 1, responseId: request.requestId, actualModel: selection.model,
-        nativeResponse: {}, finishReason: 'tool_calls', toolCalls: [{ id: callId, name: 'course.importPptx', argumentsText: JSON.stringify(input) }],
-        assistant: { role: 'assistant', content: '', tool_calls: [{ id: callId, type: 'function', function: { name: 'course.importPptx', arguments: JSON.stringify(input) } }] } } satisfies ModelEvent
+        nativeResponse: {}, finishReason: 'tool_calls', toolCalls: [{ id: callId, name: 'office.importPptx', argumentsText: JSON.stringify(input) }],
+        assistant: { role: 'assistant', content: '', tool_calls: [{ id: callId, type: 'function', function: { name: 'office.importPptx', arguments: JSON.stringify(input) } }] } } satisfies ModelEvent
     } }
     engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider, runs, events })
     const start = await engine.start({ conversationId: 'conversation', taskId: 'original-pptx-import', instruction: '导入 source.pptx 为 imported.glx',
-      documents: [], workspaceRoot: workspace, permission: 'workspace', selection })
-    await expect.poll(() => created).toBe(true)
+      documents: [], workspaceRoot: workspace, permission: 'workspace', selection, capabilityProfile: 'office' },
+      undefined, undefined, { delegatedBy: { runId: 'office-parent', jobId: 'authorized-pptx-import' } })
+    await expect.poll(async () => {
+      const record = await runs.read(start.runId)
+      return created ? 'published' : { failure: record?.failure, results: record?.tools.map(tool => tool.result) }
+    }, { timeout: 4_000 }).toBe('published')
     expect(convert).toHaveBeenCalledTimes(1)
     expect(create).toHaveBeenCalledTimes(1)
     expect(preparedCreate).toHaveBeenCalledTimes(1)
-    expect(openCourseProjectV10Archive(new Uint8Array(await fs.readFile(destination))).project.title).toBe('Converted once')
+    const imported = modelToProjectData(await readGlxModel(destination))
+    expect(imported.manifest.title).toBe('source')
+    const original = imported.files['files/source.pptx']
+    if (!(original instanceof Uint8Array)) throw new Error('Missing PPTX original')
+    expect(Buffer.from(original).equals(await fs.readFile(source))).toBe(true)
     expect((await fs.readdir(workspace)).filter(name => name.endsWith('.glx'))).toEqual(['imported.glx'])
     const stopping = engine.stop(start.runId)
     releaseAck()
@@ -131,12 +138,11 @@ it('cold Engine lookup settles a PPTX create whose ACK was lost without converti
       .toMatchObject({ kind: 'error', code: 'operation-payload-mismatch' })
     expect(cold.registry.list()).toHaveLength(0)
     expect(cold.tools.runtimeCounts(crash.runId)).toMatchObject({ activeRuns: 0, handles: 0, operationLeases: 0, host: { runs: 0 } })
-    expect(await cold.tools.execute(crash.runId, 'new-write', { name: 'file.create', input: { name: 'must-not-exist.txt', kind: 'text' } }))
+    expect(await cold.tools.execute(crash.runId, 'new-write', { name: 'file.write', input: { path: 'must-not-exist.txt', mode: 'create', content: 'never' } }))
       .toMatchObject({ kind: 'error', code: 'run-stopped' })
-    const human = createBlankCourseProjectV10('Later human replacement')
-    await fs.writeFile(destination, createCourseProjectV10Archive({ project: human, resources: { assets: {}, components: {} } }))
+    await fs.writeFile(destination, await createBlankGlxBytes('Later human replacement'))
     expect(await cold.tools.lookup(crash.runId, tool.callId, tool.call)).toEqual(lookup)
-    expect(openCourseProjectV10Archive(new Uint8Array(await fs.readFile(destination))).project.title).toBe('Later human replacement')
+    expect(modelToProjectData(await readGlxModel(destination)).manifest.title).toBe('Later human replacement')
     await fs.unlink(destination)
     expect(await cold.tools.lookup(crash.runId, tool.callId, tool.call)).toEqual(lookup)
     expect(await fs.readdir(workspace)).toEqual(['source.pptx'])
@@ -162,11 +168,10 @@ it('a creation receipt write failure stays unknown after publication and preserv
     const workspace = path.join(directory, 'workspace'), hostDirectory = path.join(directory, 'documents')
     await fs.mkdir(workspace)
     const host = new DocumentHostService(hostDirectory), runId = 'receipt-failure-run', callId = 'original-create'
-    const call = { name: 'course.importPptx', input: { path: 'source.pptx', destination: 'retained.glx' } }
+    const call = { name: 'office.importPptx', input: { path: 'source.pptx', destination: 'retained.glx' } }
     const operationId = host.tools.operationIdentity(runId, callId), requestDigest = documentDigest(call)
     const destination = path.join(workspace, call.input.destination), receiptDirectory = path.join(hostDirectory, 'creation-receipts')
-    const project = createBlankCourseProjectV10('Published before receipt failure')
-    const bytes = createCourseProjectV10Archive({ project, resources: { assets: {}, components: {} } })
+    const bytes = await createBlankGlxBytes('Published before receipt failure')
     const rename = fs.rename.bind(fs)
     let receiptWrites = 0
     vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
@@ -185,7 +190,7 @@ it('a creation receipt write failure stays unknown after publication and preserv
     const ownerOutcome = await (create.mock.results[0].value as Promise<unknown>).catch(error => error)
     expect(ownerOutcome).toBeInstanceOf(WorkspaceCreationOutcomeUnknown)
     expect(ownerOutcome).toMatchObject({ code: 'tool-outcome-unknown' })
-    expect(openCourseProjectV10Archive(new Uint8Array(await fs.readFile(destination))).project.title).toBe('Published before receipt failure')
+    expect(modelToProjectData(await readGlxModel(destination)).manifest.title).toBe('Published before receipt failure')
     expect(await fs.readdir(workspace)).toEqual(['retained.glx'])
     expect(host.registry.list()).toHaveLength(0)
     expect(open).not.toHaveBeenCalled()
@@ -193,7 +198,7 @@ it('a creation receipt write failure stays unknown after publication and preserv
     expect(await cold.agentFiles.lookupPreparedCourse(runId, operationId, requestDigest)).toBeNull()
     expect(coldCreate).not.toHaveBeenCalled()
     expect(cold.registry.list()).toHaveLength(0)
-    expect(openCourseProjectV10Archive(new Uint8Array(await fs.readFile(destination))).project.title).toBe('Published before receipt failure')
+    expect(modelToProjectData(await readGlxModel(destination)).manifest.title).toBe('Published before receipt failure')
   } finally {
     vi.restoreAllMocks()
     if (!path.resolve(directory).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('Unsafe cleanup')

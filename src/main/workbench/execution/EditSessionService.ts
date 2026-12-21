@@ -5,7 +5,7 @@ import { DocumentRegistry } from '../../../core/documents/DocumentRegistry'
 import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
 import { documentDigest } from '../../../core/documents/documentDigest'
 import { publicOperationReceipt } from '../../../core/tools/publicWriteReceipt'
-import { containsTarget, courseInstanceContext, courseInstanceTextTarget, isCourseInstanceRange, mapExternalCourseTextTarget, mapHtmlAuthorFieldTarget, mapMarkdownRange, readCourseInstanceText, readTarget, readEditableTargetContent, targetFootprint } from '../../../core/tools/ToolTargets'
+import { containsTarget, mapHtmlAuthorFieldTarget, mapMarkdownRange, readTarget, readEditableTargetContent, targetFootprint } from '../../../core/tools/ToolTargets'
 
 type EditGateway = Pick<DocumentToolGateway, 'resolveEditTarget' | 'operationIdentity'>
 interface Entry {
@@ -27,6 +27,7 @@ export class EditSessionError extends Error {
 }
 
 function editable(model: DocumentModel, target: ToolTarget): EditTarget {
+  if (model.resources.glx) throw new Error('GLX 请按工程原件路径编辑')
   if (target.kind === 'text-selection') {
     readEditableTargetContent(model, target)
     for (const fragment of target.fragments) editable(model, fragment.target)
@@ -34,10 +35,6 @@ function editable(model: DocumentModel, target: ToolTarget): EditTarget {
   }
   readTarget(model, target)
   if (target.kind === 'markdown-range' || target.kind === 'html-author-field') return target
-  if (target.kind === 'course-instance') {
-    if (courseInstanceContext(model, target).instance.locked || readCourseInstanceText(model, target) === null) throw new Error('当前对象不是可编辑的文字字段')
-    return target
-  }
   throw new Error('此目标不支持正文生成预览')
 }
 
@@ -50,15 +47,10 @@ function intersectingRanges(left: { from: number; to: number }, right: { from: n
 function conflictingTargets(left: ToolTarget, right: ToolTarget, model: DocumentModel): boolean {
   if (left.kind === 'text-selection') return left.fragments.some(fragment => conflictingTargets(fragment.target, right, model))
   if (right.kind === 'text-selection') return right.fragments.some(fragment => conflictingTargets(left, fragment.target, model))
-  const a = left.kind === 'course-instance' ? courseInstanceTextTarget(model, left) : left
-  const b = right.kind === 'course-instance' ? courseInstanceTextTarget(model, right) : right
-  if (containsTarget(a, b, model) || containsTarget(b, a, model)) return true
+  if (containsTarget(left, right, model) || containsTarget(right, left, model)) return true
   const sourceRange = (target: ToolTarget) => target.kind === 'markdown-range' ? target : target.kind === 'html-author-field' ? target.source : undefined
-  const aSource = sourceRange(a), bSource = sourceRange(b)
-  if (aSource && bSource) return intersectingRanges(aSource, bSource)
-  return isCourseInstanceRange(a) && isCourseInstanceRange(b) && a.surfaceId === b.surfaceId && a.instanceId === b.instanceId
-    && (a.stateId ?? null) === (b.stateId ?? null) && (a.fieldScope ?? 'data') === (b.fieldScope ?? 'data')
-    && documentDigest(a.dataPath) === documentDigest(b.dataPath) && intersectingRanges(a, b)
+  const aSource = sourceRange(left), bSource = sourceRange(right)
+  return !!aSource && !!bSource && intersectingRanges(aSource, bSource)
 }
 
 /** Volatile projection owner. Only the Gateway/DocumentSession can commit canonical content. */
@@ -172,10 +164,8 @@ export class EditSessionService {
       if (target.kind === 'text-selection' && isSourceDocumentModel(entry.model) && isSourceDocumentModel(event.snapshot.model)) {
         const before = entry.model.source, after = event.snapshot.model.source
         target = { ...target, fragments: target.fragments.map(fragment => ({ ...fragment,
-          target: fragment.target.kind === 'markdown-range' ? mapMarkdownRange(before, after, fragment.target) : fragment.target })) }
+          target: mapMarkdownRange(before, after, fragment.target) })) }
       }
-      if (entry.model.kind === 'course-v10' && event.snapshot.model.kind === 'course-v10')
-        target = mapExternalCourseTextTarget(entry.model, event.snapshot.model, target) as EditTarget
       if (targetFootprint(event.snapshot.model, target) !== entry.footprint) throw new Error('生成目标与新的文档修改重叠或已失效')
       const changed = event.snapshot.revision !== entry.snapshot.revision || documentDigest(target) !== documentDigest(entry.snapshot.target)
       entry.model = event.snapshot.model; entry.snapshot.target = target; entry.snapshot.revision = event.snapshot.revision

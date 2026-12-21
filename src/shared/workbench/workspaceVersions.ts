@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { documentRelativePathSchema } from '../document/resources'
-import type { EmbeddedWorkbookOrigin } from '../contracts/component-platform/project'
+import type { EmbeddedWorkbookOrigin } from './workbookStructureSchema'
 import type { OfficeFieldParagraph } from './officeFields'
 import type { WorkspaceCourseDiff } from './workspaceCourseDiff'
 

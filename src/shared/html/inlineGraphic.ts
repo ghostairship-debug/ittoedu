@@ -1,4 +1,4 @@
-import type { ComponentAuthorField } from '../contracts/component-platform/runtime'
+import type { HtmlAuthorField } from './preview/contracts'
 
 /** Anonymous siblings in an icon often differ only by their native geometry.
  * Keep paint out of the address so changing a fill never changes its owner. */
@@ -14,7 +14,12 @@ export function svgShapeKeys(tag: string): string[] | undefined {
 }
 
 /** Inline drawings share the image frame gestures, but have no file to replace. */
-export function authorInlineGraphic(field?: Pick<ComponentAuthorField, 'kind' | 'binding'> | null) {
+export function authorInlineGraphic(field?: Pick<HtmlAuthorField, 'kind' | 'binding'> | null) {
   const tag = field?.kind === 'image' && field.binding?.path.at(-1)?.tag
   return tag === 'svg' || tag === 'use' || tag && svgShapeKeys(tag) ? 'SVG' : tag === 'canvas' ? 'Canvas' : undefined
+}
+
+export function authorSpotIsSvgText(spot: Pick<HtmlAuthorField, 'binding'>): boolean {
+  const boundary = [...spot.binding?.path ?? []].reverse().find(step => /^(?:svg|foreignobject)$/i.test(step.tag))
+  return boundary?.tag.toLowerCase() === 'svg'
 }

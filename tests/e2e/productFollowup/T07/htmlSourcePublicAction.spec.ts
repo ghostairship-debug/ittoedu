@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 import { closeSelectionApp, launchSelectionApp } from '../../helpers/g20SelectionHarness'
 
 test('actual Main Engine default HTML tools observe click and freshly observe one DOM change while source History stays zero and Stop prevents another click', async ({}, info) => {
-  const root = resolve(__dirname, '../../../..'), output = join(root, 'output/content-revision/t07-public-html')
+  const root = resolve(__dirname, '../../../..'), output = join(process.env.AI_SCRATCH ?? join(root, 'output'), 'content-revision/t07-public-html')
   mkdirSync(output, { recursive: true })
   const directory = mkdtempSync(join(output, 'run-')), filename = join(directory, 'counter.html')
   const source = '<!doctype html><html><head><meta charset="utf-8"><title>Public HTML counter</title></head>'
@@ -61,8 +61,8 @@ test('actual Main Engine default HTML tools observe click and freshly observe on
         if (turns === 1) {
           if (!JSON.stringify(request.messages).includes('counter.html')) throw new Error('Product context omitted the bound source document')
           if (request.tools?.some(tool => tool.name === 'text.replace')) throw new Error('The source document has no formal write grant')
-          offered(request, 'html.click')
-          yield reply(request, 'html.observe', {}); return
+          offered(request, 'view.check')
+          yield reply(request, 'view.observe', { detail: 'high' }); return
         }
         const observed = receipt(request)
         observations.push({ source: observed.source, generation: observed.generation, structure: observed.structure, image: observed.image })
@@ -72,11 +72,11 @@ test('actual Main Engine default HTML tools observe click and freshly observe on
           if (!observed.structure.join('\n').includes('Count 0')) throw new Error('Initial actual DOM state was not Count 0')
           const button = observed.elements.find(element => element.tag === 'button' && element.label === 'Add')
           if (!button?.handle) throw new Error('Actual observation did not return the Add button handle')
-          yield reply(request, 'html.click', { handle: button.handle }); return
+          yield reply(request, 'view.check', { steps: [{ action: 'click', target: { handle: button.handle } }] }); return
         }
         if (!observed.structure.join('\n').includes('Count 1') || observed.structure.join('\n').includes('Count 2'))
           throw new Error(`One click must produce exactly Count 1: ${JSON.stringify(observed.structure)}`)
-        if (turns === 3) { yield reply(request, 'html.observe', {}); return }
+        if (turns === 3) { yield reply(request, 'view.observe', { detail: 'high' }); return }
         if (turns !== 4) throw new Error('Unexpected provider continuation')
         lateClickHandle = observed.elements.find(element => element.tag === 'button' && element.label === 'Add')?.handle ?? ''
         if (!lateClickHandle) throw new Error('Fresh observation must expose its current button handle')
@@ -87,7 +87,7 @@ test('actual Main Engine default HTML tools observe click and freshly observe on
         })
         stoppedSignalObserved = true
         // A late provider event after the actual Stop must not replay the action.
-        yield reply(request, 'html.click', { handle: lateClickHandle })
+        yield reply(request, 'view.check', { steps: [{ action: 'click', target: { handle: lateClickHandle } }] })
       } }
       const events = new ExecutionEventStore({ directory: `${input.directory}/events` })
       const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
@@ -108,7 +108,9 @@ test('actual Main Engine default HTML tools observe click and freshly observe on
       const beforeStop = await host.internalAPI.read(initial.documentId)
       await engine.stop(started.runId)
       const ended = await completion
-      const afterStop = await host.tools.execute(started.runId, 'late-new-click-after-stop', { name: 'html.click', input: { handle: lateClickHandle } })
+      const afterStop = await host.tools.execute(started.runId, 'late-new-click-after-stop', {
+        name: 'view.check', input: { steps: [{ action: 'click', target: { handle: lateClickHandle } }] },
+      })
       const final = await host.internalAPI.read(initial.documentId)
       await events.flushPending()
       return { freshObserved, status: ended.status, failure: ended.failure, tools: ended.tools, turns, catalogs, observations,
@@ -119,7 +121,7 @@ test('actual Main Engine default HTML tools observe click and freshly observe on
     }, null, 2), contentType: 'application/json' })
     expect(facts.freshObserved, JSON.stringify(facts)).toBe(true)
     expect(facts.status, JSON.stringify(facts)).toBe('stopped')
-    expect(facts.tools.map(tool => tool.call.name)).toEqual(['html.observe', 'html.click', 'html.observe'])
+    expect(facts.tools.map(tool => tool.call.name)).toEqual(['view.observe', 'view.check', 'view.observe'])
     expect(facts.observations).toHaveLength(3)
     expect(facts.observations[0].structure.join('\n')).toContain('Count 0')
     expect(facts.observations[2].structure.join('\n')).toContain('Count 1')

@@ -1,5 +1,4 @@
 import { Lexer, Parser, TextRenderer } from 'marked'
-import { isAuthorNavigationAction } from './authorNavigation'
 import { escapeHtmlAttribute } from './htmlSourceEscaping'
 import { decodeHtmlEntities, indexHtmlElements, scanHtmlSource, type HtmlAttributeSpan, type HtmlSpan } from './htmlSourceScanner'
 
@@ -8,22 +7,107 @@ export interface ScriptPage {
   title: string
   content?: string
   reveals?: { title: string; show: string[] }[]
-  navigation?: (HtmlSpan & { target: 'step.next' | 'step.previous' | number })[]
+  navigation?: (HtmlSpan & { target: 'next' | 'previous' | 'restart' | number })[]
 }
 
 export interface ScriptIssue { pageIndex?: number; message: string; code?: 'unsupported-page-navigation' | 'isolated-page-storage' }
 
-/** Resolve one-based script references only after this batch has allocated its page identities. */
-export function bindPresentationNavigation(page: Pick<ScriptPage, 'content' | 'navigation'>, surfaceIds: readonly string[]): string {
+/** Compile named steps into a self-contained HTML page. Keep author IDs and
+ * layout intact, including for several elements revealed in the same step. */
+function bindSteps(content: string, titles: string[], edits: Map<number, HtmlSpan & { text: string }>,
+  buttons: Map<number, 'next' | 'previous'>) {
+  const { tokens } = scanHtmlSource(content)
+  const ids = new Set(tokens.map(token => token.attributes?.find(a => a.name === 'id')?.decodedValue))
+  let sequence = 0
+  const allocate = () => {
+    let id: string
+    do { id = 'step-' + ++sequence } while (ids.has(id))
+    return id
+  }
+  const groups = new Map(titles.map(title => [title, [] as string[]]))
+  const controls: { next: string[]; previous: string[] } = { next: [], previous: [] }
+  for (const token of tokens) {
+    const attributes = token.attributes
+    if (!attributes) continue
+    const id = attributes.find(a => a.name === 'id')
+    let assigned = id?.decodedValue
+    for (const attr of attributes) {
+      const button = buttons.get(attr.span.start)
+      const group = button ? controls[button] : attr.name === 'data-guoling-reveal'
+        ? groups.get(attr.decodedValue?.trim() ?? '') : undefined
+      if (!group || !attr.valueSpan) continue
+      let text = ''
+      if (!assigned) {
+        assigned = allocate()
+        text = 'id="' + assigned + '"'
+        if (id) {
+          edits.set(id.span.start, { start: id.span.start, end: id.valueSpan ? id.valueSpan.end + id.quote.length : id.span.end, text })
+          text = ''
+        }
+      }
+      group.push(assigned)
+      edits.set(attr.span.start, { start: attr.span.start, end: attr.valueSpan.end + attr.quote.length, text })
+    }
+  }
+  let text = ''
+  if (!controls.next.length) {
+    for (const action of ['previous', 'next'] as const) {
+      if (controls[action].length) continue
+      const id = allocate()
+      controls[action].push(id)
+      text += '<button type="button" id="' + id + '">' + (action === 'next' ? '下一步' : '上一步') + '</button>'
+    }
+  }
+  const json = (data: unknown) => JSON.stringify(data).replaceAll('<', '\\u003c')
+  text += `<script>
+(() => {
+  const elements = ids => ids.map(id => document.getElementById(id)).filter(Boolean)
+  const steps = ${json([...groups.values()])}.map(elements)
+  const controls = ${json(controls)}
+  let shown = 0
+  function display(step, visible) {
+    for (const item of step) {
+      item.inert = !visible
+      item.style.visibility = visible ? '' : 'hidden'
+    }
+  }
+  for (const step of steps) display(step, false)
+  for (const button of elements(controls.next)) button.addEventListener('click', event => {
+    event.preventDefault()
+    if (shown < steps.length) display(steps[shown++], true)
+    else window.reader?.next?.()
+  })
+  for (const button of elements(controls.previous)) button.addEventListener('click', event => {
+    event.preventDefault()
+    if (shown) display(steps[--shown], false)
+    else window.reader?.previous?.()
+  })
+})()
+</script>`
+  const end = tokens.find(token => token.kind === 'end-tag' && token.name === 'body')?.span.start ?? content.length
+  edits.set(end, { start: end, end, text })
+}
+
+/** Resolve numbered links after allocating page identities. Relative moves
+ * remain relative when an editor reorders pages. */
+export function bindPresentationNavigation(page: ScriptPage, pageIds: readonly string[]): string {
   const content = page.content ?? ''
-  if (!page.navigation) return content
-  let output = '', cursor = 0
-  for (const { start, end, target } of page.navigation) {
+  if (!page.navigation && !page.reveals) return content
+  const edits = new Map<number, HtmlSpan & { text: string }>()
+  const buttons = new Map<number, 'next' | 'previous'>()
+  for (const { start, end, target } of page.navigation ?? []) {
     if (typeof target === 'number') {
-      const id = surfaceIds[target - 1]
-      if (!id) continue
-      output += content.slice(cursor, start) + 'data-guoling-nav="scene.go" data-guoling-page-id="' + escapeHtmlAttribute(id, '"') + '"'
-    } else output += content.slice(cursor, start) + target
+      const id = pageIds[target - 1]
+      if (id) edits.set(start, { start, end, text: 'data-jump="' + escapeHtmlAttribute(id, '"') + '"' })
+    } else if (target === 'restart') {
+      edits.set(start, { start, end, text: 'onclick="if(window.reader?.restart)window.reader.restart();else location.reload();return false"' })
+    } else if (page.reveals) buttons.set(start, target)
+    else edits.set(start, { start, end, text: 'onclick="window.reader?.' + target + '?.();return false"' })
+  }
+  if (page.reveals) bindSteps(content, page.reveals.map(step => step.title), edits, buttons)
+  let output = '', cursor = 0
+  for (const { start, end, text } of [...edits.values()].sort((a, b) => a.start - b.start)) {
+    output += content.slice(cursor, start) + text
     cursor = end
   }
   return output + content.slice(cursor)
@@ -48,7 +132,7 @@ function customButtonHandlers(script: string) {
   }
   return (attributes: readonly HtmlAttributeSpan[], value: string) => {
     if (delegated && (!actions.size || actions.has(value)) || attributes.some(({ name }) =>
-      name === 'onclick' || name === 'formaction' || name === 'data-guoling-page-id')) return true
+      name === 'onclick' || name === 'formaction' || name === 'data-jump')) return true
     const id = attributes.find(attribute => attribute.name === 'id')?.decodedValue
     const classes = attributes.find(attribute => attribute.name === 'class')?.decodedValue?.split(/\s+/)
     return selectors.some(parts => parts.every(part => part[0] === '#' ? id === part.slice(1) : classes?.includes(part.slice(1))))
@@ -93,19 +177,20 @@ export function pageFromHtml(content: string, heading: string, pageIndex: number
   const handled = customButtonHandlers(scripts)
   const storage = /\b(localStorage|sessionStorage)\s*\.\s*(?:[gs]etItem|removeItem|clear)\s*\(/.exec(scripts)
   if (storage) issues.push({ pageIndex, code: 'isolated-page-storage',
-    message: `${context}的脚本包含 ${storage[1]} 调用。隔离页无法直接使用该存储。若操作依赖它，跨幕状态可由共享程序维护，关闭后仍要继续时可用 window.courseProgressReady。脚本已保留。` })
+    message: `${context}的脚本包含 ${storage[1]} 调用。隔离预览页无法直接使用该存储。若操作依赖它，跨幕状态可由同一网页内的共享程序维护。脚本已保留。` })
   for (const token of tokens) {
     const attributes = token.attributes
     const nav = token.name === 'button' && attributes?.find(attribute => attribute.name === 'data-guoling-nav')
-    if (nav && !isAuthorNavigationAction(nav.decodedValue) && !handled(attributes!, nav.decodedValue ?? '')) {
+    if (nav && !handled(attributes!, nav.decodedValue ?? '')) {
       const value = nav.decodedValue ?? ''
       const destination = Number(/^page-([1-9]\d*)$/.exec(value)?.[1])
-      if (nav.valueSpan && (value === 'next' || value === 'previous')) {
-        (page.navigation ??= []).push({ ...nav.valueSpan, target: value === 'next' ? 'step.next' : 'step.previous' })
-      } else if (nav.valueSpan && destination <= pageCount) {
-        (page.navigation ??= []).push({ start: nav.span.start, end: nav.valueSpan.end + nav.quote.length, target: destination })
+      const target = value === 'next' || value === 'step.next' ? 'next'
+        : value === 'previous' || value === 'step.previous' ? 'previous'
+        : value === 'course.restart' ? 'restart' : destination <= pageCount ? destination : undefined
+      if (nav.valueSpan && target !== undefined) {
+        (page.navigation ??= []).push({ start: nav.span.start, end: nav.valueSpan.end + nav.quote.length, target })
       } else issues.push({ pageIndex, code: 'unsupported-page-navigation',
-        message: `${context}的按钮动作“${value}”没有内置绑定。逐步推进或回看用 step.next、step.previous，清空进度并从头开始用 course.restart。原按钮已保留。` })
+        message: `${context}的按钮动作“${value}”没有内置绑定。可用 window.reader.next()、window.reader.previous() 翻页或 window.reader.restart() 重新开始。原按钮已保留。` })
     }
     const reveal = attributes?.find(attribute => attribute.name === 'data-guoling-reveal')
     if (!reveal) continue
@@ -114,12 +199,10 @@ export function pageFromHtml(content: string, heading: string, pageIndex: number
       issues.push({ pageIndex, message: `${context}的 <${token.name}> 需要给 data-guoling-reveal 填写揭示步骤名。` })
       continue
     }
-    // The measurement assembler names independent objects from these attributes in this order.
-    const name = ['aria-label', 'title', 'alt'].map(key => attributes!.find(attribute => attribute.name === key)?.decodedValue).find(Boolean)
-    if (!name?.trim()) {
-      issues.push({ pageIndex, message: `${context}的揭示步骤“${state}”需要在 <${token.name}> 上用 aria-label 命名要显示的对象。` })
-      continue
-    }
+    // A label helps describe a step. Binding uses the actual element, so
+    // unlabeled elements and identical captions can still reveal separately.
+    const name = ['aria-label', 'title', 'alt', 'id']
+      .map(key => attributes!.find(attribute => attribute.name === key)?.decodedValue?.trim()).find(Boolean) ?? state
     const names = steps.get(state)
     if (names) names.push(name)
     else steps.set(state, [name])

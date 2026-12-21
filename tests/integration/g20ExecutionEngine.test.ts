@@ -73,6 +73,26 @@ async function fixture(provider: ModelProvider, withArtifacts = false,
     documents: [{ documentId: session.documentId, writable: [{ kind: 'markdown-range', from: 3, to: 6 }] }] }
   return { directory, journal, registry, gateway, edits, runs, events, engine, session, other, input, driver, artifacts, workspaceRoot, compute, computeExecute }
 }
+function enableImageCalls(h: Awaited<ReturnType<typeof fixture>>) {
+  const images = new ImageGenerationService({ directory: path.join(h.directory, 'images'),
+    provider: { generate: async () => { throw new Error('Unexpected image request') } } })
+  h.gateway.configureHostServices({ jobs: new HostJobService({ images }), images: {
+    selection: () => ({ imageModel: 'fixture-image', connection: { ...selection.connection, provider: 'openai', protocol: 'chatgpt-responses',
+      baseURL: 'https://chatgpt.com/backend-api/codex', auth: { kind: 'oauth', credentialRef: 'test-only' } } }),
+    run: (input, options) => images.start(input, options), read: id => images.read(id), stop: id => images.stop(id),
+    readResource: id => images.readResource(id), readReadyResourceFromJob: input => images.readReadyResourceFromJob(input),
+  } })
+  h.engine.subscribe(event => {
+    if (event.type === 'tool' && event.data.status === 'approval')
+      void h.engine.decide({ runId: event.runId, callId: event.itemId, decision: 'allow' })
+  })
+}
+// A host worker receives the extended context and job tools. Calls from
+// the composer below exercise the ordinary file.read / file.write surface.
+function startWorker(h: Awaited<ReturnType<typeof fixture>>, input: ExecutionStart,
+  continuation?: Parameters<ExecutionEngine['start']>[1]) {
+  return h.engine.start(input, continuation, undefined, { delegatedBy: { runId: 'host', jobId: 'task' } })
+}
 async function serve(handler: RequestListener) {
   const server = createServer(handler)
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -117,7 +137,7 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     yield complete(request)
   } }
   const h = await fixture(provider)
-  const previous = await h.engine.start(h.input)
+  const previous = await startWorker(h, h.input)
   const old = await h.engine.wait(previous.runId)
   expect(old.tools[0]?.result).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
   const conversation = { conversationId: h.input.conversationId, workspaceId: 'fixture-workspace', title: 'fixture',
@@ -135,7 +155,7 @@ it('reads an advertised exact historical operation and rejects its sibling and c
   sibling = `run:${old.runId}:${siblingIndex}`
   const inputContext = { id: 'history-fixture', capturedAt: 0, instruction: '读取历史回执', attachments: [], context: indexed.context }
   phase = 'read'; turns = 0
-  const same = await h.engine.start({ ...h.input, taskId: 'history-reader', instruction: '读取历史回执', inputContext })
+  const same = await startWorker(h, { ...h.input, taskId: 'history-reader', instruction: '读取历史回执', inputContext })
   const sameFinal = await h.engine.wait(same.runId)
   expect(sameFinal.tools[0]?.result).toMatchObject({ kind: 'read', data: { sourceId: advertised } })
   const receipt = sameFinal.tools[0]?.result
@@ -144,25 +164,25 @@ it('reads an advertised exact historical operation and rejects its sibling and c
   // This direct fixture deliberately gives another conversation the identical frozen metadata;
   // it tests the independent conversation guard, not a renderer-supplied real grant.
   turns = 0
-  const foreign = await h.engine.start({ ...h.input, conversationId: 'other-conversation', taskId: 'foreign-reader',
+  const foreign = await startWorker(h, { ...h.input, conversationId: 'other-conversation', taskId: 'foreign-reader',
     instruction: '读取历史回执', inputContext })
   const foreignFinal = await h.engine.wait(foreign.runId)
   expect(foreignFinal.tools[0]?.result).toMatchObject({ kind: 'error', code: 'context-read-failed',
     message: expect.stringContaining('不属于当前运行') })
 })
 
-  it('feeds the accumulated unnamed prefix once and then parses only new text.replace deltas', async () => {
+  it('feeds the accumulated unnamed prefix once and then parses only new file.write deltas', async () => {
     const snapshot = vi.spyOn(StreamingEditArguments.prototype, 'snapshot'), push = vi.spyOn(StreamingEditArguments.prototype, 'push')
     let turns = 0
     const provider: ModelProvider = { async *stream(request) {
       if (turns++) { yield complete(request); return }
       const target = refsOf(request)[0]!.writable[0]!.target
-      const raw = JSON.stringify({ target, content: '新😀内容\n保留尾部' })
+      const raw = JSON.stringify({ mode: 'replace', target, content: '新😀内容\n保留尾部' })
       const split = raw.indexOf('content')
       yield { requestId: request.requestId, sequence: 1, type: 'tool.delta', index: 0, argumentsDelta: raw.slice(0, 5) }
-      yield { requestId: request.requestId, sequence: 2, type: 'tool.delta', index: 0, id: 'streamed', name: 'text.replace', argumentsDelta: raw.slice(5, split) }
+      yield { requestId: request.requestId, sequence: 2, type: 'tool.delta', index: 0, id: 'streamed', name: 'file.write', argumentsDelta: raw.slice(5, split) }
       yield { requestId: request.requestId, sequence: 3, type: 'tool.delta', index: 0, argumentsDelta: raw.slice(split) }
-      yield complete(request, [{ id: 'streamed', name: 'text.replace', argumentsText: raw }], '')
+      yield complete(request, [{ id: 'streamed', name: 'file.write', argumentsText: raw }], '')
     } }
     const h = await fixture(provider), started = await h.engine.start(h.input), final = await h.engine.wait(started.runId)
     expect(final.status).toBe('completed')
@@ -219,7 +239,7 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     const persisted = await h.events.readPage({ conversationId: h.input.conversationId })
     expect(persisted.events.map(event => event.sequence)).toEqual(published)
   })
-  it('delivers verified compute bytes through real job owners and artifact.save in a document-free run', async () => {
+  it('delivers verified compute bytes through real job owners and file.save in a document-free run', async () => {
     let turns = 0, job = '', source = ''
     const bytes = Buffer.from('owner verified result\n')
     const lastData = (request: ModelRequest) => JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)!.content)).data
@@ -228,13 +248,13 @@ it('reads an advertised exact historical operation and rejects its sibling and c
       if (turns === 1) { yield complete(request, [{ id: 'compute-once', name: 'compute.run', argumentsText: '{"code":"result = 42"}' }]); return }
       if (turns === 2) {
         job = lastData(request).job
-        yield complete(request, [{ id: 'ready-original', name: 'job.wait', argumentsText: JSON.stringify({ job, milliseconds: 1000 }) }]); return
+        yield complete(request, [{ id: 'ready-original', name: 'file.read', argumentsText: JSON.stringify({ source: 'jobs', job, waitMs: 1000 }) }]); return
       }
       if (turns === 3) {
         const receipt = lastData(request)
         expect(receipt.status).toBe('ready'); source = receipt.snapshot.artifacts[0].source
         expect(source).toEqual(expect.any(String))
-        yield complete(request, [{ id: 'deliver-compute', name: 'artifact.save', argumentsText: JSON.stringify({ source, destination: 'exports/result.txt' }) }]); return
+        yield complete(request, [{ id: 'deliver-compute', name: 'file.save', argumentsText: JSON.stringify({ source, destination: 'exports/result.txt' }) }]); return
       }
       yield complete(request)
     } }
@@ -242,10 +262,10 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     h.input.documents = []; h.input.workspaceRoot = h.workspaceRoot
     const started = await h.engine.start(h.input), final = await h.engine.wait(started.runId)
     expect(final.status).toBe('completed')
-    expect(final.tools.find(tool => tool.call.name === 'artifact.save')?.result).toMatchObject({ kind: 'read', data: { status: 'written', sourceKind: 'compute', sourceId: `${job}@result.txt` } })
+    expect(final.tools.find(tool => tool.call.name === 'file.save')?.result).toMatchObject({ kind: 'read', data: { status: 'written', sourceKind: 'compute', sourceId: `${job}@result.txt` } })
     const history = await h.events.snapshot(h.input.conversationId)
-    expect(history.items.find(item => item.data.toolName === 'artifact.save')).toMatchObject({
-      itemId: final.tools.find(tool => tool.call.name === 'artifact.save')?.callId,
+    expect(history.items.find(item => item.data.toolName === 'file.save')).toMatchObject({
+      itemId: final.tools.find(tool => tool.call.name === 'file.save')?.callId,
       data: { saveStatus: 'saved', documentName: 'result.txt' },
     })
     expect(await fs.readFile(path.join(h.workspaceRoot, 'exports', 'result.txt'))).toEqual(bytes)
@@ -259,18 +279,18 @@ it('reads an advertised exact historical operation and rejects its sibling and c
         if (++originalTurns === 1) { yield complete(request, [{ id: 'original-compute', name: 'compute.run', argumentsText: '{"code":"result = 42"}' }]); return }
         if (originalTurns === 2) {
           job = JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)!.content)).data.job
-          yield complete(request, [{ id: 'original-ready', name: 'job.wait', argumentsText: JSON.stringify({ job, milliseconds: 1000 }) }]); return
+          yield complete(request, [{ id: 'original-ready', name: 'file.read', argumentsText: JSON.stringify({ source: 'jobs', job, waitMs: 1000 }) }]); return
         }
         yield complete(request); return
       }
       if (mode === 'new-task') { yield complete(request); return }
-      if (++currentTurns === 1) { yield complete(request, [{ id: 'reuse-original', name: 'job.status', argumentsText: JSON.stringify({ job }) }]); return }
-      if (readingAllowed && currentTurns === 2) { yield complete(request, [{ id: 'wait-original', name: 'job.wait', argumentsText: JSON.stringify({ job, milliseconds: 0 }) }]); return }
+      if (++currentTurns === 1) { yield complete(request, [{ id: 'reuse-original', name: 'file.read', argumentsText: JSON.stringify({ source: 'jobs', job }) }]); return }
+      if (readingAllowed && currentTurns === 2) { yield complete(request, [{ id: 'wait-original', name: 'file.read', argumentsText: JSON.stringify({ source: 'jobs', job, waitMs: 0 }) }]); return }
       if (readingAllowed && currentTurns === 3) {
         const returned = JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)!.content)).data
-        yield complete(request, [{ id: 'save-from-original', name: 'artifact.save', argumentsText: JSON.stringify({ source: returned.snapshot.artifacts[0].source, destination: 'exports/continued.txt' }) }]); return
+        yield complete(request, [{ id: 'save-from-original', name: 'file.save', argumentsText: JSON.stringify({ source: returned.snapshot.artifacts[0].source, destination: 'exports/continued.txt' }) }]); return
       }
-      if (readingAllowed && currentTurns === 4) { yield complete(request, [{ id: 'cancel-original-denied', name: 'job.cancel', argumentsText: JSON.stringify({ job }) }]); return }
+      if (readingAllowed && currentTurns === 4) { yield complete(request, [{ id: 'cancel-original-denied', name: 'compute.run', argumentsText: JSON.stringify({ job, cancel: true }) }]); return }
       yield complete(request)
     } }
     const h = await fixture(provider, true)
@@ -280,16 +300,16 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     mode = 'read'
     const continued = await h.engine.start({ ...h.input, taskId: 'continued' }, { runId: initial.runId, facts: '', sameTask: true })
     const final = await h.engine.wait(continued.runId)
-    expect(final.tools.find(tool => tool.call.name === 'job.status')?.result).toMatchObject({ kind: 'read', data: { status: 'ready', snapshot: { runId: originalRun } } })
-    expect(final.tools.find(tool => tool.call.name === 'job.wait')?.result).toMatchObject({ kind: 'read', data: { status: 'ready', snapshot: { runId: originalRun } } })
-    const delivery = final.tools.find(tool => tool.call.name === 'artifact.save')!.result!
+    expect(final.tools.find(tool => tool.call.name === 'file.read' && (tool.call.input as { waitMs?: number }).waitMs === undefined)?.result).toMatchObject({ kind: 'read', data: { status: 'ready', snapshot: { runId: originalRun } } })
+    expect(final.tools.find(tool => tool.call.name === 'file.read' && (tool.call.input as { waitMs?: number }).waitMs === 0)?.result).toMatchObject({ kind: 'read', data: { status: 'ready', snapshot: { runId: originalRun } } })
+    const delivery = final.tools.find(tool => tool.call.name === 'file.save')!.result!
     expect(delivery).toMatchObject({ kind: 'read', data: { status: 'written' } })
     const operationId = delivery.kind === 'read' ? (delivery.data as { operationId: string }).operationId : ''
     expect(operationId).toEqual(expect.any(String))
     expect(await h.artifacts!.lookup(operationId, continued.runId)).toEqual(delivery.kind === 'read' ? delivery.data : undefined)
     await expect(h.artifacts!.lookup(operationId, originalRun)).rejects.toThrow('不属于当前运行')
     expect(await fs.readFile(path.join(h.workspaceRoot, 'exports/continued.txt'), 'utf8')).toBe('owner verified result\n')
-    expect(final.tools.find(tool => tool.call.name === 'job.cancel')?.result).toMatchObject({ kind: 'error', code: 'job-not-authorized',
+    expect(final.tools.find(tool => tool.call.name === 'compute.run')?.result).toMatchObject({ kind: 'error', code: 'job-not-authorized',
       message: '当前任务只能读取其他任务的作业（包括只读和接续访问），不能取消；取消须由原所属任务发起' })
     expect(cancel).not.toHaveBeenCalled()
     await expect(h.engine.start({ ...h.input, taskId: 'foreign', workspaceRoot: path.join(h.workspaceRoot, 'foreign') },
@@ -300,7 +320,7 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     mode = 'read'; currentTurns = 0; readingAllowed = false
     const freshContinuation = await h.engine.start({ ...h.input, taskId: 'new-user-continuation', instruction: '继续新的任务' }, { runId: fresh.runId, facts: '', sameTask: true })
     const denied = await h.engine.wait(freshContinuation.runId)
-    expect(denied.tools.find(tool => tool.call.name === 'job.status')?.result).toMatchObject({ kind: 'error', code: 'job-not-authorized' })
+    expect(denied.tools.find(tool => tool.call.name === 'file.read' && (tool.call.input as { waitMs?: number }).waitMs === undefined)?.result).toMatchObject({ kind: 'error', code: 'job-not-authorized' })
     expect(await h.compute!.status(originalRun, job)).toMatchObject({ runId: originalRun, status: 'ready', stopped: false })
     expect(h.computeExecute).toHaveBeenCalledOnce()
   })
@@ -310,21 +330,22 @@ it('reads an advertised exact historical operation and rejects its sibling and c
       turns++
       const target = refsOf(request)[0]!.target
       if (turns <= 2) {
-        yield complete(request, [{ id: `image-${turns}`, name: 'image.generate',
-          argumentsText: JSON.stringify({ target, prompt: 'same image', output: { format: 'png' } }) },
-        ...(turns === 2 ? [{ id: 'independent-read', name: 'read', argumentsText: JSON.stringify({ target }) }] : [])]); return
+        yield complete(request, [{ id: `image-${turns}`, name: 'file.write',
+          argumentsText: JSON.stringify({ mode: 'create', kind: 'image', prompt: 'same image' }) },
+        ...(turns === 2 ? [{ id: 'independent-read', name: 'file.read', argumentsText: JSON.stringify({ target }) }] : [])]); return
       }
       yield complete(request)
     } }
-    const h = await fixture(provider), original = h.gateway.execute.bind(h.gateway)
-    vi.spyOn(h.gateway, 'execute').mockImplementation(async (runId, callId, call) => {
-      if (call.name !== 'image.generate') return original(runId, callId, call)
+    const h = await fixture(provider)
+    enableImageCalls(h)
+    vi.spyOn(h.gateway, 'executeOrdinaryExternal').mockImplementation(async (_runId, _callId, call) => {
+      if (call.name !== 'image.generate') throw new Error('unexpected tool')
       imageDispatches++
       return { kind: 'read', data: { job: 'first-image-job', status: 'failed', resources: [], failure: {
         kind: 'rate-limit', outcome: 'rejected', code: 'image-http-429', httpStatus: 429 } } }
     })
     const started = await h.engine.start(h.input), final = await h.engine.wait(started.runId)
-    expect(imageDispatches).toBe(1)
+    expect(imageDispatches, JSON.stringify(final.tools.map(t=>t.result))).toBe(1)
     expect(final.tools.filter(tool => tool.call.name === 'image.generate')).toHaveLength(2)
     expect(final.tools[1]!.result).toMatchObject({ kind: 'error', code: 'image-rate-limited-for-run' })
     expect(final.tools[2]!.result).toMatchObject({ kind: 'read' })
@@ -336,16 +357,17 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     let turns = 0, dispatches = 0
     const provider: ModelProvider = { async *stream(request) {
       turns++
-      const name = turns === 1 ? 'image.generate' : 'image.edit'
+      const name = 'file.write'
       if (turns <= 2) { yield complete(request, [{ id: `image-${turns}`, name,
-        argumentsText: JSON.stringify({ target: refsOf(request)[0]!.target, prompt: 'image', output: { format: 'png' } }) }]); return }
+        argumentsText: JSON.stringify({ mode: 'create', kind: 'image', prompt: 'image', ...(turns === 2 && { references: ['first-image'] }) }) }]); return }
       yield complete(request)
     } }
     const h = await fixture(provider), role = { connectionId: 'image-connection', connectionRevision: 1,
       provider: 'openai', model: 'image-model', billingKind: 'subscription' as const }
     h.input.disclosedSettings = { profileRevision: 1, roles: { conversation: null, vision: null,
       imageGenerate: role, imageEdit: { ...role, model: sameRole ? role.model : 'different-image-model' } } }
-    vi.spyOn(h.gateway, 'execute').mockImplementation(async (_runId, _callId, call) => {
+    enableImageCalls(h)
+    vi.spyOn(h.gateway, 'executeOrdinaryExternal').mockImplementation(async (_runId, _callId, call) => {
       if (call.name !== 'image.generate' && call.name !== 'image.edit') throw new Error('unexpected tool')
       dispatches++
       return { kind: 'read', data: { job: `image-job-${dispatches}`, status: dispatches === 1 ? 'failed' : 'ready',
@@ -362,7 +384,7 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     const provider: ModelProvider = { async *stream(request) {
       requests++
       if (requests > 10) { yield complete(request); return }
-      yield complete(request, [{ id: `read-${requests}`, name: 'read', argumentsText: JSON.stringify({ target: refsOf(request)[0]!.target }) }])
+      yield complete(request, [{ id: `read-${requests}`, name: 'file.read', argumentsText: JSON.stringify({ target: refsOf(request)[0]!.target }) }])
     } }
     const h = await fixture(provider)
     const started = await h.engine.start(h.input), final = await h.engine.wait(started.runId)
@@ -377,7 +399,7 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     const provider: ModelProvider = { async *stream(request) {
       if (requests >= 10) { requests++; yield complete(request); return }
       const target = refsOf(request)[requests++ % 2]!.target
-      yield complete(request, [{ id: `read-${requests}`, name: 'read', argumentsText: JSON.stringify({ target }) }])
+      yield complete(request, [{ id: `read-${requests}`, name: 'file.read', argumentsText: JSON.stringify({ target }) }])
     } }
     const h = await fixture(provider)
     h.input.documents = [h.input.documents[0]!, { documentId: h.other.documentId, writable: [] }]
@@ -390,8 +412,8 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     const provider: ModelProvider = { async *stream(request) {
       requests++
       if (requests > 10) { yield complete(request); return }
-      yield complete(request, [{ id: `unchanged-${requests}`, name: 'text.replace',
-        argumentsText: JSON.stringify({ target: refsOf(request)[0]!.writable[0]!.target, content: 'OLD' }) }])
+      yield complete(request, [{ id: `unchanged-${requests}`, name: 'file.write',
+        argumentsText: JSON.stringify({ mode: 'replace', target: refsOf(request)[0]!.writable[0]!.target, content: 'OLD' }) }])
     } }
     const h = await fixture(provider)
     const started = await h.engine.start(h.input), final = await h.engine.wait(started.runId)
@@ -441,7 +463,7 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     const h = await fixture(provider)
     h.input.documents = [{ documentId: h.session.documentId, writable: [{ kind: 'markdown-range', from: 3, to: 6 }],
       selection: [{ kind: 'markdown-range', from: 3, to: 6 }] }]
-    const started = await h.engine.start(h.input), final = await h.engine.wait(started.runId)
+    const started = await startWorker(h, h.input), final = await h.engine.wait(started.runId)
     expect(final.status).toBe('completed')
     expect(final.tools[1]?.result).toMatchObject({ kind: 'error', code: 'invalid-target' })
     if (retryOther) {
@@ -469,9 +491,9 @@ it('reads an advertised exact historical operation and rejects its sibling and c
       references = refsOf(request)
       const [main, other] = references
       yield complete(request, [
-        { id: 'readonly-selection', name: 'text.replace', argumentsText: JSON.stringify({ target: main.selection[0].target, content: 'DENIED' }) },
-        { id: 'other-document', name: 'text.replace', argumentsText: JSON.stringify({ target: other.target, content: 'DENIED' }) },
-        { id: 'allowed-range', name: 'text.replace', argumentsText: JSON.stringify({ target: main.writable[1].target, content: 'YES' }) },
+        { id: 'readonly-selection', name: 'file.write', argumentsText: JSON.stringify({ mode: 'replace', target: main.selection[0].target, content: 'DENIED' }) },
+        { id: 'other-document', name: 'file.write', argumentsText: JSON.stringify({ mode: 'replace', target: other.target, content: 'DENIED' }) },
+        { id: 'allowed-range', name: 'file.write', argumentsText: JSON.stringify({ mode: 'replace', target: main.writable[1].target, content: 'YES' }) },
       ])
     } }
     const h = await fixture(provider)
@@ -504,8 +526,8 @@ it('reads an advertised exact historical operation and rejects its sibling and c
       if (requests.length === 1) {
         const references = JSON.parse(data.messages[1].content.split('：')[1])
         const target = references[0].writable[0].target
-        const name = data.tools.find((tool: any) => tool.function.name === modelToolWireName('text.replace'))?.function.name
-        const args = JSON.stringify({ target, content: '新的😀内容\n第二行\\引用"' })
+        const name = data.tools.find((tool: any) => tool.function.name === modelToolWireName('file.write'))?.function.name
+        const args = JSON.stringify({ mode: 'replace', target, content: '新的😀内容\n第二行\\引用"' })
         response.write(wireChunk({ role: 'assistant', reasoning_content: '检查目标', signature: 'native-signature' }))
         response.write(wireChunk({ content: '准备修改' }))
         response.write(wireChunk({ tool_calls: [{ index: 0, id: 'provider-call-1', type: 'function', function: { name, arguments: args.slice(0, -7) } }] }))
@@ -554,13 +576,13 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     const provider: ModelProvider = { async *stream(request) {
       if (++turns > 1) { yield complete(request, [], '完成'); return }
       const target = refsOf(request)[0]!.writable[0]!.target
-      const raw = JSON.stringify({ content: '中文😀\n新段', target })
+      const raw = JSON.stringify({ mode: 'replace', content: '中文😀\n新段', target })
       const boundary = raw.indexOf('"target"') + '"target":"'.length
       const first = raw.slice(0, boundary), last = raw.slice(boundary)
-      yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'late-target', name: 'text.replace', argumentsDelta: first }
+      yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'late-target', name: 'file.write', argumentsDelta: first }
       beforeTarget.resolve(); await releaseTarget.promise
-      yield { type: 'tool.delta', requestId: request.requestId, sequence: 2, index: 0, id: 'late-target', name: 'text.replace', argumentsDelta: last }
-      yield complete(request, [{ id: 'late-target', name: 'text.replace', argumentsText: raw }], '')
+      yield { type: 'tool.delta', requestId: request.requestId, sequence: 2, index: 0, id: 'late-target', name: 'file.write', argumentsDelta: last }
+      yield complete(request, [{ id: 'late-target', name: 'file.write', argumentsText: raw }], '')
     } }
     const h = await fixture(provider), started = await h.engine.start(h.input)
     await beforeTarget.promise
@@ -578,17 +600,17 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     const provider: ModelProvider = { async *stream(request) {
       if (++turns > 1) { yield complete(request, [], '完成'); return }
       const target = refsOf(request)[0]!.writable[0]!.target
-      const raw = JSON.stringify({ target, content: 'NEW' })
-      yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'no-preview', name: 'text.replace', argumentsDelta: raw.slice(0, -3) }
+      const raw = JSON.stringify({ mode: 'replace', target, content: 'NEW' })
+      yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'no-preview', name: 'file.write', argumentsDelta: raw.slice(0, -3) }
       yield { type: 'tool.delta', requestId: request.requestId, sequence: 2, index: 0, id: 'no-preview', argumentsDelta: raw.slice(-3) }
-      yield complete(request, [{ id: 'no-preview', name: 'text.replace', argumentsText: raw }], '')
+      yield complete(request, [{ id: 'no-preview', name: 'file.write', argumentsText: raw }], '')
     } }
     const h = await fixture(provider)
     const begin = vi.spyOn(h.edits, 'begin').mockRejectedValue(Object.assign(new Error('preview unavailable'), { code }))
     const execute = vi.spyOn(h.gateway, 'execute')
     const started = await h.engine.start(h.input), run = await h.engine.wait(started.runId)
     expect(begin).toHaveBeenCalledTimes(1)
-    expect(execute.mock.calls.map(call => call.slice(0, 3))).toContainEqual([started.runId, run.tools[0]!.callId, expect.objectContaining({ name: 'text.replace' })])
+    expect(execute.mock.calls.map(call => call.slice(0, 3))).toContainEqual([started.runId, run.tools[0]!.callId, expect.objectContaining({ name: 'file.write' })])
     expect(run).toMatchObject({ status: 'completed', tools: [{ result: { kind: 'document-operation', result: { status: 'applied' } } }] })
     const changed = h.session.read()
     expect(changed).toMatchObject({ revision: 1, undoDepth: 1, model: { source: '前文 NEW 后文' } })
@@ -600,11 +622,11 @@ it('reads an advertised exact historical operation and rejects its sibling and c
   it('C2 stops after skipped preview without submitting late complete text', async () => {
     const entered = deferred(), release = deferred()
     const provider: ModelProvider = { async *stream(request) {
-      const target = refsOf(request)[0]!.writable[0]!.target, raw = JSON.stringify({ target, content: 'LATE' })
-      yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'stopped-preview', name: 'text.replace', argumentsDelta: raw.slice(0, -3) }
+      const target = refsOf(request)[0]!.writable[0]!.target, raw = JSON.stringify({ mode: 'replace', target, content: 'LATE' })
+      yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'stopped-preview', name: 'file.write', argumentsDelta: raw.slice(0, -3) }
       entered.resolve(); await release.promise
       yield { type: 'tool.delta', requestId: request.requestId, sequence: 2, index: 0, id: 'stopped-preview', argumentsDelta: raw.slice(-3) }
-      yield complete(request, [{ id: 'stopped-preview', name: 'text.replace', argumentsText: raw }], '')
+      yield complete(request, [{ id: 'stopped-preview', name: 'file.write', argumentsText: raw }], '')
     } }
     const h = await fixture(provider)
     const begin = vi.spyOn(h.edits, 'begin').mockRejectedValue(Object.assign(new Error('preview unavailable'), { code: 'invalid-target' }))
@@ -616,7 +638,7 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     const final = await h.engine.wait(started.runId)
     expect(final).toMatchObject({ status: 'stopped' })
     expect(final.requests[0]!.argumentDrafts).toEqual([{ state: 'incomplete-prefix', providerCallId: 'stopped-preview',
-      toolName: 'text.replace', argumentsText: JSON.stringify({ target: refsOf({ messages: final.messages })[0]!.writable[0]!.target, content: 'LATE' }).slice(0, -3) }])
+      toolName: 'file.write', argumentsText: JSON.stringify({ mode: 'replace', target: refsOf({ messages: final.messages })[0]!.writable[0]!.target, content: 'LATE' }).slice(0, -3) }])
     expect(h.session.read()).toMatchObject({ revision: 0, undoDepth: 0, model: { source: '前文 OLD 后文' } })
   })
 
@@ -628,13 +650,13 @@ it('reads an advertised exact historical operation and rejects its sibling and c
       const turn = (turns.get(which) ?? 0) + 1; turns.set(which, turn)
       if (turn > 1) { yield complete(request, [], '完成'); return }
       const target = refsOf(request)[0]!.writable[0]!.target, id = `call-${which}`
-      const raw = JSON.stringify({ target, content: which === 'A' ? '新中' : '新前' })
+      const raw = JSON.stringify({ mode: 'replace', target, content: which === 'A' ? '新中' : '新前' })
       if (which === 'A') {
-        yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id, name: 'text.replace', argumentsDelta: raw.slice(0, -3) }
+        yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id, name: 'file.write', argumentsDelta: raw.slice(0, -3) }
         aStreaming.resolve(); await releaseA.promise
-        yield { type: 'tool.delta', requestId: request.requestId, sequence: 2, index: 0, id, name: 'text.replace', argumentsDelta: raw.slice(-3) }
-      } else yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id, name: 'text.replace', argumentsDelta: raw }
-      yield complete(request, [{ id, name: 'text.replace', argumentsText: raw }], '')
+        yield { type: 'tool.delta', requestId: request.requestId, sequence: 2, index: 0, id, name: 'file.write', argumentsDelta: raw.slice(-3) }
+      } else yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id, name: 'file.write', argumentsDelta: raw }
+      yield complete(request, [{ id, name: 'file.write', argumentsText: raw }], '')
     } }
     const h = await fixture(provider)
     const a = await h.engine.start({ ...h.input, instruction: 'A' })
@@ -662,10 +684,10 @@ it('reads an advertised exact historical operation and rejects its sibling and c
       if (++turns > 1) { yield complete(request, [], '参数失败，未应用'); return }
       const target = refsOf(request)[0]!.writable[0]!.target
       const raw = mode === 'duplicate-key'
-        ? `{"target":${JSON.stringify(target)},"content":"X","content":"Y"}`
-        : `{"target":${JSON.stringify(target)},"content":"X\\uD83D`
-      yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'invalid-call', name: 'text.replace', argumentsDelta: raw }
-      yield complete(request, [{ id: 'invalid-call', name: 'text.replace', argumentsText: raw }], '')
+        ? `{"mode":"replace","target":${JSON.stringify(target)},"content":"X","content":"Y"}`
+        : `{"mode":"replace","target":${JSON.stringify(target)},"content":"X\\uD83D`
+      yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'invalid-call', name: 'file.write', argumentsDelta: raw }
+      yield complete(request, [{ id: 'invalid-call', name: 'file.write', argumentsText: raw }], '')
     } }
     const h = await fixture(provider), started = await h.engine.start(h.input)
     const run = await h.engine.wait(started.runId)
@@ -682,8 +704,8 @@ it('reads an advertised exact historical operation and rejects its sibling and c
       requests++; entered.resolve(); await late.promise
       const refs = JSON.parse(String(request.messages[1].content).split('：')[1]), target = refs[0].writable[0].target
       yield { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: 'late', actualModel: 'fixture', finishReason: 'tool_calls', nativeResponse: {},
-        assistant: { role: 'assistant', content: null, tool_calls: [{ id: 'late-call', type: 'function', function: { name: 'text.replace', arguments: JSON.stringify({ target, content: 'LATE' }) } }] },
-        toolCalls: [{ id: 'late-call', name: 'text.replace', argumentsText: JSON.stringify({ target, content: 'LATE' }) }] }
+        assistant: { role: 'assistant', content: null, tool_calls: [{ id: 'late-call', type: 'function', function: { name: 'file.write', arguments: JSON.stringify({ mode: 'replace', target, content: 'LATE' }) } }] },
+        toolCalls: [{ id: 'late-call', name: 'file.write', argumentsText: JSON.stringify({ mode: 'replace', target, content: 'LATE' }) }] }
     } }
     const h = await fixture(provider), run = await h.engine.start(h.input); await entered.promise
     const stopped = h.engine.stop(run.runId); late.resolve(); await stopped
@@ -784,9 +806,9 @@ it('reads an advertised exact historical operation and rejects its sibling and c
       if (requests.length === 1) {
         const refs = refsOf(request)
         yield complete(request, [
-          { id: 'read', name: 'read', argumentsText: JSON.stringify({ target: refs[0].target }) },
-          { id: 'allowed', name: 'text.replace', argumentsText: JSON.stringify({ target: refs[0].writable[0].target, content: 'YES' }) },
-          { id: 'denied', name: 'text.replace', argumentsText: JSON.stringify({ target: refs[1].target, content: 'NO' }) },
+          { id: 'read', name: 'file.read', argumentsText: JSON.stringify({ target: refs[0].target }) },
+          { id: 'allowed', name: 'file.write', argumentsText: JSON.stringify({ mode: 'replace', target: refs[0].writable[0].target, content: 'YES' }) },
+          { id: 'denied', name: 'file.write', argumentsText: JSON.stringify({ mode: 'replace', target: refs[1].target, content: 'NO' }) },
         ], '完整的中间推理与过程。'.repeat(largeTurnRepetitions))
       } else yield complete(request)
     } }
@@ -824,8 +846,8 @@ it('reads an advertised exact historical operation and rejects its sibling and c
       if (requests > 1) { yield complete(request); return }
       const target = refsOf(request)[0].writable[0].target
       yield complete(request, [
-        { id: 'one', name: 'text.replace', argumentsText: JSON.stringify({ target, content: 'YES' }) },
-        { id: 'two', name: 'read', argumentsText: JSON.stringify({ target: refsOf(request)[0].target }) },
+        { id: 'one', name: 'file.write', argumentsText: JSON.stringify({ mode: 'replace', target, content: 'YES' }) },
+        { id: 'two', name: 'file.read', argumentsText: JSON.stringify({ target: refsOf(request)[0].target }) },
       ])
     } }
     const h = await fixture(provider)
@@ -850,7 +872,7 @@ it('reads an advertised exact historical operation and rejects its sibling and c
       yield complete(request, [], '已看到既有图片和构建错误，不重新生成图片')
     } }
     const h = await fixture(provider)
-    const started = await h.engine.start({ ...h.input, })
+    const started = await startWorker(h, { ...h.input, })
     const exhausted = await h.engine.wait(started.runId)
     expect(exhausted.failure?.code).toBe('connection-lost')
     const old = (await h.runs.read(started.runId))!
@@ -872,7 +894,7 @@ it('reads an advertised exact historical operation and rejects its sibling and c
         byteLength: 2048, nextOffset: null }, 6),
     )
     old.version++; await h.runs.save(old)
-    const resumed = await h.engine.start({ ...h.input, }, { runId: exhausted.runId, facts: 'stale caller summary' })
+    const resumed = await startWorker(h, { ...h.input, }, { runId: exhausted.runId, facts: 'stale caller summary' })
     const final = await h.engine.wait(resumed.runId)
     expect(final.status).toBe('completed')
     expect(requests).toBe(3)
@@ -892,12 +914,12 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     const provider: ModelProvider = { async *stream(request) {
       requests++
       if (requests > 1) { yield complete(request); return }
-      const target = refsOf(request)[0].writable[0].target, args = JSON.stringify({ target, content: 'MUST NOT APPLY' })
-      yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'original', name: 'text.replace', argumentsDelta: args }
+      const target = refsOf(request)[0].writable[0].target, args = JSON.stringify({ mode: 'replace', target, content: 'MUST NOT APPLY' })
+      yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'original', name: 'file.write', argumentsDelta: args }
       expect(h.edits.list(h.session.documentId)).toHaveLength(1)
       if (mode === 'identity change') yield { type: 'tool.delta', requestId: request.requestId, sequence: 2, index: 0, id: 'changed', argumentsDelta: '' }
       else h.edits.abort(`${request.requestId}:0`, '宿主撤回正文组')
-      yield complete(request, [{ id: mode === 'identity change' ? 'changed' : 'original', name: 'text.replace', argumentsText: args }])
+      yield complete(request, [{ id: mode === 'identity change' ? 'changed' : 'original', name: 'file.write', argumentsText: args }])
     } }
     h = await fixture(provider)
     const execute = vi.spyOn(h.gateway, 'execute'), run = await h.engine.start(h.input), final = await h.engine.wait(run.runId)
@@ -925,7 +947,7 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     const provider: ModelProvider = { async *stream(request) {
       if (++requests === 1) {
         const refs = JSON.parse(String(request.messages[1].content).split('：')[1])
-        yield complete(request, [{ id: 'readonly-attempt', name: 'text.replace', argumentsText: JSON.stringify({ target: refs[0].selection[0].target, content: '不准写入' }) }])
+        yield complete(request, [{ id: 'readonly-attempt', name: 'file.write', argumentsText: JSON.stringify({ mode: 'replace', target: refs[0].selection[0].target, content: '不准写入' }) }])
       } else yield complete(request)
     } }
     h = await fixture(provider)
@@ -933,16 +955,14 @@ it('reads an advertised exact historical operation and rejects its sibling and c
     h.input.documents[0].selection = [{ kind: 'markdown-range', from: 3, to: 6 }]
     const run = await h.engine.start(h.input), final = await h.engine.wait(run.runId)
     expect(h.session.read()).toMatchObject({ revision: 0, undoDepth: 0, model: { source: '前文 OLD 后文' } })
-    // The stream parser rejects a switch from the writable default to a
-    // different, read-only handle before the gateway can execute it.
-    expect(final.tools[0].result).toMatchObject({ kind: 'error', code: 'invalid-tool-arguments', message: '工具调用的编辑目标已改变' })
+    expect(final.tools[0].result).toMatchObject({ kind: 'error', code: 'not-authorized', message: '目标不在本次任务的可写范围' })
     await h.engine.recover(); await h.engine.recover()
     const page = await h.events.readPage({ conversationId: 'conversation' })
     expect(page.events.filter(value => value.type === 'run.end')).toHaveLength(1)
     expect(page.events.some(value => value.type === 'run.state' && value.data.status === 'running')).toBe(true)
     expect(page.events.some(value => value.type === 'tool' && value.update === 'append' && value.data.status === 'running' && value.data.input === undefined)).toBe(true)
     expect(page.events.every(value => value.type !== 'tool' || value.data.input === undefined)).toBe(true)
-    expect(page.events.some(value => value.type === 'tool' && value.data.output?.includes('invalid-tool-arguments'))).toBe(true)
+    expect(page.events.some(value => value.type === 'tool' && value.data.output?.includes('not-authorized'))).toBe(true)
     expect(page.events.filter(value => value.type === 'document.commit')).toHaveLength(0)
   })
 
@@ -954,17 +974,17 @@ it('M26 one ordinary generation retry retains unknown usage and fragments but ne
   const provider: ModelProvider = { retrySafety: 'pure-generation', async *stream(request) {
     requests++
     const target = refsOf(request)[0]!.writable[0]!.target
-    if (requests === 1) { yield complete(request, [{ id: 'once-read', name: 'read', argumentsText: JSON.stringify({ target }) }]); return }
+    if (requests === 1) { yield complete(request, [{ id: 'once-read', name: 'file.read', argumentsText: JSON.stringify({ target }) }]); return }
     if (requests === 2) {
       yield { requestId: request.requestId, sequence: 1, type: 'text.delta', text: '中断片段' }
-      yield { requestId: request.requestId, sequence: 2, type: 'tool.delta', index: 0, id: 'unfinished', name: 'text.replace', argumentsDelta: `{"target":${JSON.stringify(target)},"content":"BROKEN` }
+      yield { requestId: request.requestId, sequence: 2, type: 'tool.delta', index: 0, id: 'unfinished', name: 'file.write', argumentsDelta: `{"mode":"replace","target":${JSON.stringify(target)},"content":"BROKEN` }
       yield { requestId: request.requestId, sequence: 3, type: 'usage.reported', usage: { inputTokens: 7, outputTokens: 3, raw: { prompt_tokens: 7, completion_tokens: 3 } } }
       yield { requestId: request.requestId, sequence: 4, type: 'response.failed', failure: { outcome: 'unknown', kind: 'transport', code: 'socket-lost', message: '已发送但未完整返回' } }
       return
     }
     expect(JSON.stringify(request.messages)).not.toContain('BROKEN')
     expect(JSON.stringify(request.messages)).not.toContain('中断片段')
-    if (requests === 3) { yield complete(request, [{ id: 'once-write', name: 'text.replace', argumentsText: JSON.stringify({ target, content: 'NEW' }) }]); return }
+    if (requests === 3) { yield complete(request, [{ id: 'once-write', name: 'file.write', argumentsText: JSON.stringify({ mode: 'replace', target, content: 'NEW' }) }]); return }
     yield complete(request)
   } }
   const h = await fixture(provider), abort = vi.spyOn(h.edits, 'abort')
@@ -973,10 +993,10 @@ it('M26 one ordinary generation retry retains unknown usage and fragments but ne
   expect(final.requests.map(request => request.state)).toEqual(['completed', 'failed', 'completed', 'completed'])
   expect(final.requests[1]!.failure?.outcome).toBe('unknown')
   expect(final.requests[1]!.argumentDrafts).toEqual([{ state: 'incomplete-prefix', providerCallId: 'unfinished',
-    toolName: 'text.replace', argumentsText: expect.stringContaining('"content":"BROKEN') }])
+    toolName: 'file.write', argumentsText: expect.stringContaining('"content":"BROKEN') }])
   expect(final.requests.filter(request => request.state === 'completed').every(request => !request.argumentDrafts)).toBe(true)
   expect(new Set(final.requests.map(request => request.requestId)).size).toBe(4)
-  expect(final.tools.map(tool => tool.call.name)).toEqual(['read', 'text.replace'])
+  expect(final.tools.map(tool => tool.call.name)).toEqual(['file.read', 'file.write'])
   expect(h.session.read()).toMatchObject({ revision: 1, undoDepth: 1, model: { source: '前文 NEW 后文' } })
   expect(abort).toHaveBeenCalled()
   const events = await h.events.readPage({ conversationId: h.input.conversationId, limit: 1000 })
@@ -1015,7 +1035,7 @@ it('continues once after a completed empty final while retaining native history,
     requests++
     if (requests === 1) {
       const target = refsOf(request)[0]!.writable[0]!.target
-      yield complete(request, [{ id: 'write-once', name: 'text.replace', argumentsText: JSON.stringify({ target, content: 'NEW' }) }], '')
+      yield complete(request, [{ id: 'write-once', name: 'file.write', argumentsText: JSON.stringify({ mode: 'replace', target, content: 'NEW' }) }], '')
     } else if (requests === 2) {
       yield { ...complete(request, [], ''), assistant: emptyNative, usage: { inputTokens: 12, outputTokens: 7, raw: { prompt_tokens: 12, completion_tokens: 7 } } }
     } else {
@@ -1031,7 +1051,7 @@ it('continues once after a completed empty final while retaining native history,
   expect(final.requests[1]).toMatchObject({ finishReason: 'stop', inputTokens: 12, outputTokens: 7 })
   expect(final.requests[1]).not.toHaveProperty('failure')
   expect(final.messages[final.requests[1]!.assistantMessageIndex!]).toEqual(emptyNative)
-  expect(final.tools.map(tool => tool.call.name)).toEqual(['text.replace'])
+  expect(final.tools.map(tool => tool.call.name)).toEqual(['file.write'])
   expect(h.session.read()).toMatchObject({ revision: 1, undoDepth: 1, model: { source: '前文 NEW 后文' } })
 }, 10_000)
 
@@ -1182,7 +1202,7 @@ it('M26 context.read uses an actual stored source, rejects another run, and puts
   } }
   const h = await fixture(provider)
   h.input.context = [{ role: 'user', content: [{ type: 'text', text: '存档原图' }, { type: 'image_url', image_url: { url: image } }] }]
-  const started = await h.engine.start(h.input), final = await h.engine.wait(started.runId)
+  const started = await startWorker(h, h.input), final = await h.engine.wait(started.runId)
   expect(final.requests).toHaveLength(3)
   expect(final.tools[0]?.result).toMatchObject({ kind: 'read', data: { imagesPrepared: 1 } })
   expect(final.tools[2]?.result).toMatchObject({ kind: 'error', code: 'context-read-failed' })
@@ -1226,10 +1246,10 @@ it('reads the exact task.note source published in current work and rejects an un
     yield complete(request)
   } }
   const h = await fixture(provider)
-  const foreign = await h.engine.start({ ...h.input, taskId: 'unrelated-task', instruction: '记录另一任务的笔记' })
+  const foreign = await startWorker(h, { ...h.input, taskId: 'unrelated-task', instruction: '记录另一任务的笔记' })
   await h.engine.wait(foreign.runId)
   phase = 'current'; turns = 0
-  const started = await h.engine.start(h.input), final = await h.engine.wait(started.runId)
+  const started = await startWorker(h, h.input), final = await h.engine.wait(started.runId)
   expect(currentSource).toContain(`run:${started.runId}:tool:`)
   expect(foreignSource).toContain(`run:${foreign.runId}:tool:`)
   expect(final.tools.map(tool => tool.call.name)).toEqual(['task.note', 'context.read', 'context.read'])
@@ -1261,14 +1281,14 @@ describe('collaboration safe-boundary scheduling', () => {
     let turns = 0, pausedBeforeDispatch = false
     const h = await withSender(async function* (request) {
       if (++turns === 1) {
-        const target = refsOf(request)[0]!.writable[0]!.target, args = JSON.stringify({ target, content: 'NEW' })
+        const target = refsOf(request)[0]!.writable[0]!.target, args = JSON.stringify({ mode: 'replace', target, content: 'NEW' })
         if (action === 'message') {
-          yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'original-write', name: 'text.replace', argumentsDelta: args.slice(0, -3) }
+          yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'original-write', name: 'file.write', argumentsDelta: args.slice(0, -3) }
           entered.resolve(); await release.promise
         }
         yield complete(request, [
-          { id: 'original-write', name: 'text.replace', argumentsText: args },
-          { id: 'original-read', name: 'read', argumentsText: JSON.stringify({ target: refsOf(request)[0]!.target }) },
+          { id: 'original-write', name: 'file.write', argumentsText: args },
+          { id: 'original-read', name: 'file.read', argumentsText: JSON.stringify({ target: refsOf(request)[0]!.target }) },
         ]); return
       }
       expect(h.session.read().revision).toBe(action === 'message' ? 1 : 0)
@@ -1305,9 +1325,9 @@ describe('collaboration safe-boundary scheduling', () => {
     const final = await h.engine.wait(started.runId)
     expect(final.status).toBe('completed'); expect(final.failure).toBeUndefined()
     expect(final.requests).toHaveLength(2); expect(turns).toBe(2)
-    expect(final.tools.map(tool => tool.call.name)).toEqual(['text.replace', 'read'])
+    expect(final.tools.map(tool => tool.call.name)).toEqual(['file.write', 'file.read'])
     expect(final.tools.every(tool => tool.notInvokedReason === (action === 'steer' ? 'steering' : undefined))).toBe(true)
-    expect(execute.mock.calls.map(call => call[2].name)).toEqual(action === 'message' ? ['text.replace', 'read'] : [])
+    expect(execute.mock.calls.map(call => call[2].name)).toEqual(action === 'message' ? ['file.write', 'file.read'] : [])
     expect(h.session.read()).toMatchObject({ revision: action === 'message' ? 1 : 0,
       model: { source: action === 'message' ? '前文 NEW 后文' : '前文 OLD 后文' } })
     const applied = final.steering?.filter(value => value.senderRunId) ?? []
@@ -1416,7 +1436,7 @@ describe('collaboration safe-boundary scheduling', () => {
       accepted = isCurrent?.() === true
     } })
     cleanup.push(async () => { release.resolve() })
-    const started = await h.engine.start({ ...h.input, instruction: '按自动方式完成本次任务' })
+    const started = await h.engine.start({ ...h.input, documents: [], instruction: '按自动方式完成本次任务' }, undefined, undefined, { userInitiatedCandidate: true })
     await persisting.promise
     await h.engine.message(started.runId, 'during-mode-persistence', { senderRunId: h.senderRunId, text: '素材已备好，不改变用户推进偏好' })
     release.resolve()
@@ -1553,9 +1573,9 @@ it('aligns OAuth streamed edits and multiple tools after reasoning and message i
     }
     const refs = JSON.parse(wire.instructions.split('本次固定文档与权限（切换界面不改变它们）：')[1].split('\n')[0])
     const calls = [
-      { id: 'edit', name: 'text.replace', args: { target: refs[0].writable[0].target, content: 'NEW' } },
-      { id: 'inspect', name: 'inspect', args: { target: refs[0].target } },
-      { id: 'read', name: 'read', args: { target: refs[0].target } },
+      { id: 'edit', name: 'file.write', args: { mode: 'replace', target: refs[0].writable[0].target, content: 'NEW' } },
+      { id: 'inspect', name: 'file.read', args: { detail: 'object', target: refs[0].target } },
+      { id: 'read', name: 'file.read', args: { target: refs[0].target } },
     ]
     const output: ModelJsonObject[] = [{ type: 'reasoning', id: 'reason', encrypted_content: 'opaque' }]
     let packets = chunk({ type: 'response.created', response: { id: responseId } })
@@ -1592,7 +1612,7 @@ it('keeps opaque native history append-only while provider usage and the new ite
   const provider: ModelProvider = { async *stream(request) {
     wires.push(serializeChatGPTResponsesRequest(request)); turns++
     if (turns > 4) { yield complete(request); return }
-    const call = { id: `call-${turns}`, name: turns % 2 ? 'read' : 'inspect', argumentsText: JSON.stringify({ target: refsOf(request)[0].target }) }
+    const call = { id: `call-${turns}`, name: 'file.read', argumentsText: JSON.stringify({ detail: turns % 2 ? 'semantic' : 'object', target: refsOf(request)[0].target }) }
     const event = complete(request, [call], `turn-${turns}`)
     event.assistant.nativeResponses = { protocol: 'chatgpt-responses', responseId: `r-${turns}`, output: [
       { type: 'reasoning', id: `opaque-${turns}`, encrypted_content: `MARKER-${turns}-` + 'x'.repeat(550_000) },
@@ -1641,8 +1661,8 @@ it('compacts OAuth requests against their actual serialized budget without resur
     nativeLength ||= Math.floor((inputBudget - estimateSerializedTokens(wire)) * .65) * 3
     expect(nativeLength).toBeGreaterThan(8000)
     if (turns > 4) { yield complete(request); return }
-    const call = { id: `budget-call-${turns}`, name: turns % 2 ? 'read' : 'inspect',
-      argumentsText: JSON.stringify({ target: refsOf(request)[0]!.target }) }
+    const call = { id: `budget-call-${turns}`, name: 'file.read',
+      argumentsText: JSON.stringify({ detail: turns % 2 ? 'semantic' : 'object', target: refsOf(request)[0]!.target }) }
     const event = complete(request, [call], `budget-turn-${turns}`)
     event.assistant.nativeResponses = { protocol: 'chatgpt-responses', responseId: `budget-response-${turns}`, output: [
       { type: 'reasoning', id: `budget-reasoning-${turns}`, encrypted_content: `BUDGET-MARKER-${turns}-` + 'x'.repeat(nativeLength) },
@@ -1686,12 +1706,12 @@ it('shrinks a confirmed HTTP 413 once, preserves the compacted prefix and never 
     const n = requests.length
     if (n === 1) {
       const target = refsOf(request)[0].writable[0].target
-      yield complete(request, [{ id: 'apply', name: 'text.replace', argumentsText: JSON.stringify({ target, content: 'ONCE' }) }], 'x'.repeat(120_000))
+      yield complete(request, [{ id: 'apply', name: 'file.write', argumentsText: JSON.stringify({ mode: 'replace', target, content: 'ONCE' }) }], 'x'.repeat(120_000))
     } else if (n === 2) {
       yield { type: 'response.failed', requestId: request.requestId, sequence: 1,
         failure: { outcome: 'rejected', kind: 'protocol', httpStatus: 413, code: 'http-413', message: 'Too large' } }
     } else if (n === 3) {
-      yield complete(request, [{ id: 'read', name: 'read', argumentsText: JSON.stringify({ target: refsOf(request)[0].target }) }])
+      yield complete(request, [{ id: 'read', name: 'file.read', argumentsText: JSON.stringify({ target: refsOf(request)[0].target }) }])
     } else yield complete(request)
   } }
   const h = await fixture(provider)
@@ -1700,7 +1720,7 @@ it('shrinks a confirmed HTTP 413 once, preserves the compacted prefix and never 
   expect(requests).toHaveLength(4)
   expect(end.requests[2].payload!.serializedBytes).toBeLessThan(end.requests[1].payload!.serializedBytes)
   expect(requests[3].messages.slice(0, requests[2].messages.length)).toEqual(requests[2].messages)
-  expect(end.tools.map(t => t.call.name)).toEqual(['text.replace', 'read'])
+  expect(end.tools.map(t => t.call.name)).toEqual(['file.write', 'file.read'])
   expect(h.session.read()).toMatchObject({ undoDepth: 1, model: { source: '前文 ONCE 后文' } })
 })
 
@@ -1715,11 +1735,13 @@ it('preserves a compacted observation when the next edit changes the live docume
       yield { type: 'response.failed', requestId: request.requestId, sequence: 1,
         failure: { outcome: 'rejected', kind: 'protocol', httpStatus: 413, code: 'http-413', message: 'Too large' } }
     else if (requests.length === 3)
-      yield complete(request, [{ id: 'apply', name: 'text.replace', argumentsText: JSON.stringify({ target: ref.writable[0]!.target, content: 'NEW' }) }])
+      yield complete(request, [{ id: 'apply', name: 'file.write', argumentsText: JSON.stringify({ mode: 'replace', target: ref.writable[0]!.target, content: 'NEW' }) }])
     else yield complete(request)
   } })
   const { documentId, epoch, revision } = h.session.read()
-  vi.spyOn(h.gateway, 'execute').mockResolvedValueOnce({ kind: 'read', data: {
+  const unexpected = async () => { throw new Error('Unexpected capture') }
+  h.gateway.configureHostServices({ observations: { observe: unexpected, readResource: unexpected } })
+  vi.spyOn(h.gateway, 'executeOrdinary').mockResolvedValueOnce({ kind: 'read', data: {
     identity: { documentId, epoch, revision, loadId: 'load' }, source: 'isolated-html-preview', generation: 1,
     structure: ['old state'], elements: [{ handle: 'old-control' }], diagnostics: [],
   } })

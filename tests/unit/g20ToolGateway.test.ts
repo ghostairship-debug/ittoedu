@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { describeTools, toolCatalog } from '../../src/core/tools/ToolCatalog'
-import { objectUpdatePropertiesInputSchema } from '../../src/core/tools/toolSchemas'
+import { projectEditInputSchema, projectEditJSONSchema } from '../../src/core/v2/projectEdit'
 import { containsTarget, mapMarkdownRange } from '../../src/core/tools/ToolTargets'
 
 const schemaPropertyNames = (value: unknown): string[] => !value || typeof value !== 'object' ? []
@@ -26,21 +26,20 @@ describe('G20 tool catalog and target mapping', () => {
         }
       } else expect(tool.schema.additionalProperties).toBe(false)
       expect(tool.manual.label.length).toBeGreaterThan(0)
-      // No internal identity is a model field; a description may still name one to warn against it.
-      expect(schemaPropertyNames(tool.schema).filter(name => /^(documentId|epoch|operationId|baseRevision|grantId)$/.test(name))).toEqual([])
+      // project.edit has an explicit idempotency key. Host-granted document identities remain internal.
+      const names = schemaPropertyNames(tool.schema)
+      expect(names.filter(name => /^(documentId|epoch|baseRevision|grantId)$/.test(name))).toEqual([])
+      expect(names.filter(name => name === 'operationId')).toEqual(tool.name === 'project.edit' ? ['operationId'] : [])
     }
-    expect(objectUpdatePropertiesInputSchema.safeParse({ frame: { width: -1 } }).success).toBe(false)
-    expect(objectUpdatePropertiesInputSchema.safeParse({ projectId: 'forged' }).success).toBe(false)
-    expect(describeTools(['component.package'])).toEqual([])
-    expect(describeTools(['object.insert'])).toHaveLength(1)
-    const insertion = describeTools(['object.insert'])[0].schema
-    const variants = insertion.anyOf as Record<string, any>[]
-    const handleVariant = variants[0]!.$ref ? (insertion.$defs as Record<string, any>)[variants[0]!.$ref.slice('#/$defs/'.length)] : variants[0]
-    const resolve = (field: any) => field.$ref ? (insertion.$defs as Record<string, any>)[field.$ref.slice('#/$defs/'.length)] : field
-    expect(resolve(handleVariant.properties.target)).toMatchObject({ type: 'string' })
-    expect(resolve(handleVariant.properties.kind)).toMatchObject({ enum: expect.arrayContaining(['text', 'table', 'chart', 'input']) })
-    expect(Object.keys(insertion.properties ?? {})).not.toContain('id')
-    const surface = { kind: 'course-surface' as const, surfaceId: 'flow', stateId: 'current' }
+    expect(describeTools(['component.package', 'object.insert', 'object.update', 'project.apply'])).toEqual([])
+    expect(describeTools(['project.edit'])).toMatchObject([{ name: 'project.edit', schema: projectEditJSONSchema }])
+    const resize = { op: 'block.resize', blockId: 'chart', w: 180, h: 120 }
+    const request = { operationId: 'resize-chart', expectedRevision: 1, operations: [resize] }
+    expect(projectEditInputSchema.parse(request)).toEqual(request)
+    expect(projectEditInputSchema.safeParse({ ...request, operations: [{ ...resize, w: -1 }] }).success).toBe(false)
+    expect(projectEditInputSchema.safeParse({ ...request, projectId: 'forged' }).success).toBe(false)
+    expect(projectEditInputSchema.safeParse({ ...request, operations: [{ ...resize, projectId: 'forged' }] }).success).toBe(false)
+    const surface = { kind: 'course-surface' as const, surfaceId: 'start', stateId: 'current' }
     expect(containsTarget(surface, { ...surface, surfaceId: 'other' })).toBe(false)
     expect(containsTarget(surface, { ...surface, stateId: 'other' })).toBe(false)
     expect(containsTarget(surface, { ...surface })).toBe(true)

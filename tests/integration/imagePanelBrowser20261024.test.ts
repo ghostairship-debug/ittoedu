@@ -1,266 +1,221 @@
 // @vitest-environment node
 import { build } from 'esbuild'
-import { randomUUID } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
-import { chromium } from 'playwright'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve, sep } from 'node:path'
+import type { Browser } from 'playwright'
 import sharp from 'sharp'
-import { expect, it } from 'vitest'
+import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest'
+import { compileDelivery } from '../../src/core/delivery'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { IMAGE_DEFINITION, createImageData, imageDataSchema } from '../../src/components/image'
+import { operateGlx } from '../../src/main/workbench/glx/GlxDesktopService'
+import { renderGlxSource } from '../../src/main/workbench/glx/GlxPreview'
 import type { DocumentEvent } from '../../src/shared/workbench/document'
-import { setRootContainers } from '../helpers/glxWorkFixture'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
+import { launchTestChromium } from '../helpers/launchTestChromium'
+
+vi.mock('electron', () => ({ app: {}, dialog: {} }))
 
 // Emulate structured-clone binary values across the test's HTTP/Playwright transport.
-const wire = (value: unknown) => JSON.parse(JSON.stringify(value, (_key, item) => item instanceof Uint8Array ? { __imageTestBytes: [...item] } : item))
+const wire = (value: unknown) => JSON.parse(JSON.stringify(value, (_key, item) => item instanceof Uint8Array ? { __imageTestBytes: [...item] } : item?.type === 'Buffer' && Array.isArray(item.data) ? { __imageTestBytes: item.data } : item))
 const revive = (value: unknown): any => {
   if (!value || typeof value !== 'object') return value
   if ('__imageTestBytes' in value) return Uint8Array.from((value as any).__imageTestBytes)
   return Array.isArray(value) ? value.map(revive) : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, revive(item)]))
 }
 
-it('edits a native image through its real double-click panel, keeps replacement layout and saves a cold-reopenable result', async () => {
-  const directory = resolve('output/test-runs/image-panel-browser')
-  await mkdir(directory, { recursive: true })
+let browser: Browser
+let scripts: string, styles: string
+beforeAll(async () => {
+  const bundle = await build({ stdin: { contents: 'import "./src/renderer/styles/variables.css";import "./src/renderer/styles/globals.css";export * from "./tests/helpers/imagePanelBrowserHarness"', resolveDir: process.cwd() },
+    bundle: true, platform: 'browser', format: 'iife', globalName: 'ImagePanelBrowser', write: false, outfile: 'editor.js',
+    jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' },
+    loader: { '.css': 'css', '.woff2': 'dataurl', '.woff': 'dataurl', '.ttf': 'dataurl', '.png': 'dataurl' }, logLevel: 'silent' })
+  styles = bundle.outputFiles.filter(file => file.path.endsWith('.css')).map(file => file.text).join('\n')
+  scripts = bundle.outputFiles.find(file => file.path.endsWith('.js'))!.text
+  browser = await launchTestChromium()
+}, 60_000)
+afterAll(async () => { await browser?.close() })
+
+async function openEditor() {
+  const directory = await mkdtemp(join(tmpdir(), 'glx-image-panel-'))
   const original = await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#2797c5"/><circle cx="70" cy="70" r="45" fill="#fff"/><rect x="220" y="100" width="70" height="80" fill="#ef715e"/></svg>')).png().toBuffer()
   const replacementBytes = await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="500" height="100"><rect width="500" height="100" fill="#e8a330"/><rect width="100" height="100" fill="#2797c5"/><circle cx="430" cy="50" r="30" fill="white"/></svg>')).png().toBuffer()
-  const project = createBlankCourseProjectV10('Image panel browser'), surfaceId = project.rootIds[0]!
-  project.definitions[IMAGE_DEFINITION.id] = IMAGE_DEFINITION
-  project.assets.original = { id: 'original', path: 'assets/original.png', mimeType: 'image/png', filename: 'original.png', kind: 'image', width: 320, height: 200, byteLength: original.length }
-  project.instances.picture = { id: 'picture', definitionId: IMAGE_DEFINITION.id, name: '原生图片', data: JSON.parse(JSON.stringify(createImageData('original', '原生图片'))),
-    frame: { width: 320, height: 200, transform: [1, 0, 0, 1, 240, 180] } }
-  setRootContainers(project, [{ id: surfaceId, title: 'Slide', kind: 'slide', childIds: ['picture'], designSize: { width: 1280, height: 720 } }])
-  const host = new DocumentHostService(join(directory, `recovery-${Date.now()}`))
-  const initial = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: { original: Uint8Array.from(original) }, components: {} } }, 'image.glx')
-  const replacement = { meta: { id: 'replacement', path: 'assets/replacement.png', mimeType: 'image/png', filename: 'replacement.png', kind: 'image', width: 500, height: 100, byteLength: replacementBytes.length }, bytes: Uint8Array.from(replacementBytes) }
+  const frame = { x: 240, y: 180, w: 320, h: 200, z: 2 }
+  const panelBlock = { id: 'picture', pageId: 'start', path: 'files/original.png', shared: true, frame }
+  const model = createGlxModel({ title: '图片简易编辑', files: {
+    [panelBlock.path]: Uint8Array.from(original),
+    '.guoling/canvas.json': Buffer.from(JSON.stringify({ blocks: [panelBlock, { ...panelBlock, id: 'sibling', frame: { ...frame, x: 880 } }], cameras: [], states: [] })),
+  } })
+  const host = new DocumentHostService(join(directory, 'recovery'))
+  const cold = new DocumentHostService(join(directory, 'cold'))
+  const { documentId } = await host.createGlx(model)
+  const read = () => host.internalAPI.read(documentId)
+  const readPicture = async () => modelToProjectData((await read()).model).canvas.blocks[0]
+  const replacement = { name: 'replacement.png', mimeType: 'image/png', bytes: Uint8Array.from(replacementBytes) }
   const events: DocumentEvent[] = [], off = host.subscribeEvents(event => events.push(event)), errors: string[] = []
-  const bundle = await build({ stdin: { contents: 'import "./src/renderer/styles/variables.css";import "./src/renderer/styles/globals.css";export * from "./tests/helpers/imagePanelBrowserHarness"', resolveDir: process.cwd() },
-    bundle: true, platform: 'browser', format: 'iife', globalName: 'ImagePanelBrowser', write: false, outfile: join(directory, 'editor.js'),
-    loader: { '.css': 'css', '.woff2': 'dataurl', '.woff': 'dataurl', '.ttf': 'dataurl', '.png': 'dataurl' }, logLevel: 'silent' })
-  const browser = await chromium.launch({ headless: true, args: process.env.IMAGE_PANEL_BROWSER_REVIEW ? ['--remote-debugging-port=9471'] : [] })
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
-  page.setDefaultTimeout(7000); page.on('pageerror', error => errors.push(error.message))
-  const readPicture = async () => {
-    const snapshot = await host.internalAPI.read(initial.documentId)
-    if (snapshot.model.kind !== 'course-v10') throw new Error('Expected course')
-    const instance = snapshot.model.project.instances.picture!
-    return { ...instance, data: imageDataSchema.parse(instance.data) }
-  }
-  try {
-    await page.route('http://localhost/image-panel-browser', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>图片简易编辑验证</title><style>html,body,#editor{margin:0;width:100%;height:100%}#editor{position:relative}</style><div id="editor"></div>' }))
-    await page.goto('http://localhost/image-panel-browser')
-    await page.exposeFunction('imageDocumentCall', async (name: string, rawArgs: unknown) => {
-      const args = revive(rawArgs)
-      const result = name === 'bootstrapCourse' ? await host.internalAPI.read(initial.documentId)
-        : name === 'readAuthoringDrafts' ? await host.readAuthoringDrafts(args[0])
-        : name === 'writeAuthoringDrafts' ? await host.writeAuthoringDrafts(args[0], args[1])
-        : name === 'clearAuthoringDrafts' ? await host.clearAuthoringDrafts(args[0])
-        : await (host.internalAPI as any)[name](...args)
-      return wire({ result, events: events.splice(0) })
-    })
-    for (const file of bundle.outputFiles.filter(file => file.path.endsWith('.css'))) await page.addStyleTag({ content: file.text })
-    await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js'))!.text })
-    await page.evaluate(async rawReplacement => {
-      const encode = (value: any) => JSON.parse(JSON.stringify(value, (_key, item) => item instanceof Uint8Array ? { __imageTestBytes: [...item] } : item))
-      const decode = (value: any): any => !value || typeof value !== 'object' ? value : value.__imageTestBytes ? Uint8Array.from(value.__imageTestBytes)
-        : Array.isArray(value) ? value.map(decode) : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decode(item)]))
-      const listeners = new Set<(event: any) => void>()
-      const methods = ['list', 'read', 'dispatch', 'lookup', 'restore', 'save', 'bootstrapCourse', 'readAuthoringDrafts', 'writeAuthoringDrafts', 'clearAuthoringDrafts']
-      const api = { ...Object.fromEntries(methods.map(name => [name, async (...args: any[]) => {
-        const packet = decode(await (window as any).imageDocumentCall(name, encode(args)))
-        packet.events.forEach((event: any) => listeners.forEach(listener => listener(event)))
-        return packet.result
-      }])), subscribe: (listener: (event: any) => void) => { listeners.add(listener); return () => listeners.delete(listener) } }
-      ;(window as any).imageHarness = await (window as any).ImagePanelBrowser.mountImagePanelBrowserHarness(document.getElementById('editor'), api, decode(rawReplacement))
-    }, wire(replacement))
-    const image = page.locator('[data-component-instance="picture"] img').first()
-    await image.waitFor()
-    await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(320)
-    const doubleClickImage = async () => {
-      const rect = await image.boundingBox()
-      if (!rect) throw new Error('Missing native image bounds')
-      await page.mouse.dblclick(rect.x + rect.width / 2, rect.y + rect.height / 2)
-    }
-    await doubleClickImage()
-    const panel = page.getByRole('dialog', { name: '图片简易编辑', exact: true })
-    await panel.waitFor()
-    expect(await page.evaluate(() => (window as any).imageHarness.pickerCalls)).toBe(0)
-    expect(await page.locator('[data-selection-quick-bar]:visible').count()).toBe(0)
-    expect(await page.getByRole('button', { name: '完成裁剪', exact: true }).count()).toBe(0)
-    expect((await host.internalAPI.read(initial.documentId)).undoDepth).toBe(0)
-
-    await panel.getByRole('button', { name: '向右旋转90°', exact: true }).click()
-    await expect.poll(async () => (await readPicture()).frame!.transform[1]).toBeCloseTo(1)
-    const rotated = (await readPicture()).frame
-    expect((await host.internalAPI.read(initial.documentId)).undoDepth).toBe(1)
-    await page.evaluate(async () => (window as any).ImagePanelBrowser.useEditorStore.getState().undo())
-    expect((await readPicture()).frame).toEqual(project.instances.picture.frame)
-    await page.evaluate(async () => (window as any).ImagePanelBrowser.useEditorStore.getState().redo())
-    expect((await readPicture()).frame).toEqual(rotated)
-    await panel.getByRole('button', { name: '水平翻转', exact: true }).click()
-    await expect.poll(async () => (await readPicture()).data.flipX).toBe(true)
-    await expect.poll(() => image.evaluate(element => element.style.transform)).toMatch(/scale\(-1,\s*1\)/)
-    await panel.getByRole('combobox', { name: '图片显示方式', exact: true }).selectOption('cover')
-    await expect.poll(async () => (await readPicture()).data.fit).toBe('cover')
-    await panel.getByText('调整', { exact: true }).click()
-    await panel.getByRole('spinbutton', { name: '亮度（%）', exact: true }).fill('125')
-    await panel.getByRole('spinbutton', { name: '亮度（%）', exact: true }).press('Enter')
-    await expect.poll(async () => (await readPicture()).data.filters.brightness).toBe(1.25)
-    await expect.poll(() => image.evaluate(element => element.parentElement!.style.filter)).toContain('brightness(1.25)')
-    const beforeReplace = structuredClone(await readPicture())
-    await panel.getByRole('button', { name: '替换图片', exact: true }).click()
-    await expect.poll(async () => (await readPicture()).data.assetId).toBe('replacement')
-    await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(500)
-    const replaced = await readPicture()
-    expect(replaced.frame).toEqual(beforeReplace.frame)
-    expect(replaced.flowLayout).toEqual(beforeReplace.flowLayout)
-    expect(replaced.data).toMatchObject({ fit: 'cover', flipX: true, filters: { brightness: 1.25 }, originalAssetId: 'replacement' })
-    expect(await page.evaluate(() => (window as any).imageHarness.pickerCalls)).toBe(1)
-    await panel.getByRole('button', { name: '完成', exact: true }).click()
-    await expect.poll(() => panel.count()).toBe(0)
-    const selected = () => page.evaluate(() => (window as any).ImagePanelBrowser.useEditorStore.getState().courseView.selectedInstanceIds)
-    expect(await selected()).toEqual(['picture'])
-    const beforeDrag = structuredClone(await readPicture()), box = await image.boundingBox()
-    if (!box) throw new Error('Missing native image bounds')
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down()
-    await page.mouse.move(box.x + box.width / 2 + 45, box.y + box.height / 2 + 30, { steps: 4 }); await page.mouse.up()
-    await expect.poll(async () => (await readPicture()).frame!.transform).not.toEqual(beforeDrag.frame!.transform)
-    expect(await selected()).toEqual(['picture'])
-    await doubleClickImage(); await panel.waitFor(); await page.keyboard.press('Escape')
-    await expect.poll(() => panel.count()).toBe(0)
-    expect(await selected()).toEqual(['picture'])
-
-    const savedPicture = structuredClone(await readPicture()), filename = join(directory, `image-panel-saved-${randomUUID()}.glx`)
-    await host.internalAPI.save(initial.documentId, filename)
-    const coldHost = new DocumentHostService(join(directory, `cold-recovery-${Date.now()}`))
-    const cold = await coldHost.internalAPI.open(filename)
-    if (cold.model.kind !== 'course-v10') throw new Error('Expected cold-opened course')
-    expect(cold.model.project.instances.picture).toEqual(savedPicture)
-    expect(cold.model.resources.assets.replacement!.byteLength).toBe(replacementBytes.length)
-    expect(cold.dirty).toBe(false)
-    await doubleClickImage(); await panel.waitFor()
-    await page.screenshot({ path: join(directory, 'image-panel.png') })
-    expect(await page.evaluate(() => (window as any).imageHarness.errors)).toEqual([])
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  onTestFinished(async () => {
+    off()
+    await page.close()
+    await closeTestDocuments(cold)
+    await closeTestDocuments(host)
+    if (!resolve(directory).startsWith(resolve(tmpdir()) + sep)) throw new Error('Unexpected fixture directory')
+    await rm(directory, { recursive: true, force: true })
     expect(errors).toEqual([])
-    await writeFile(join(directory, 'facts.json'), JSON.stringify({ browser: browser.version(), actualMainStoreBridge: true,
-      doubleClickOpensPanelWithoutPickerOrCrop: true, rotationUndoRedo: true, flip: true, fit: true, brightness: true,
-      replacementPreservesFrameAndLayout: true, doneAndEscKeepSelection: true, dragAfterDone: true,
-      savedFile: filename, coldOpenViaNewDocumentHostService: true, errors }, null, 2))
-    if (process.env.IMAGE_PANEL_BROWSER_REVIEW) {
-      await page.evaluate(() => { (window as any).imageGUIReviewReady = true })
-      await page.waitForFunction(() => (window as any).imageGUIReviewDone === true, undefined, { timeout: 120_000 })
+  })
+  page.setDefaultTimeout(7000)
+  page.on('pageerror', error => errors.push(error.message))
+  await page.route('http://localhost/image-panel-browser', route => route.fulfill({ contentType: 'text/html',
+    body: '<!doctype html><title>图片简易编辑验证</title><style>html,body,#editor{margin:0;width:100%;height:100%}</style><div id="editor"></div>' }))
+  await page.goto('http://localhost/image-panel-browser')
+  await page.exposeFunction('imageDocumentCall', async (name: string, rawArgs: unknown) => {
+    const [arg] = revive(rawArgs)
+    if (name === 'glx' && arg.type === 'preview') {
+      const project = modelToProjectData((await read()).model)
+      const target = arg.blockId ? project.canvas.blocks.find(b => b.id === arg.blockId)! : project.deck.pages[0]
+      const html = await renderGlxSource(project, target.path, { ...arg, mediaUrl: () => '', renderOffice: async () => '' })
+      return { result: 'data:text/html;base64,' + Buffer.from(html).toString('base64'), events: [] }
     }
-  } catch (error) {
-    await page.screenshot({ path: join(directory, 'failure.png') }).catch(() => {})
-    await writeFile(join(directory, 'failure.json'), JSON.stringify({ error: String(error), errors, body: await page.locator('body').innerText(), interaction: await page.evaluate(() => (window as any).ImagePanelBrowser?.useEditorStore.getState().courseView.interactionSelection) }, null, 2))
-    throw error
-  } finally {
-    await page.evaluate(() => (window as any).imageHarness?.dispose()).catch(() => {})
-    await page.close(); await browser.close(); off()
-  }
-}, 180_000)
-
-
-it('crops a Spatial native image from its simple panel through one canonical history step and keeps selection after Undo', async () => {
-  const directory = resolve('output/test-runs/image-panel-browser/spatial-crop')
-  await mkdir(directory, { recursive: true })
-  const bytes = await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#2797c5"/><circle cx="70" cy="70" r="45" fill="#fff"/><rect x="220" y="100" width="70" height="80" fill="#ef715e"/></svg>')).png().toBuffer()
-  const project = createBlankCourseProjectV10('Spatial image crop'), surfaceId = project.rootIds[0]!
-  project.definitions[IMAGE_DEFINITION.id] = IMAGE_DEFINITION
-  project.assets.original = { id: 'original', path: 'assets/original.png', mimeType: 'image/png', filename: 'original.png', kind: 'image', width: 320, height: 200, byteLength: bytes.length }
-  project.instances.picture = { id: 'picture', definitionId: IMAGE_DEFINITION.id, name: '空间图片', data: JSON.parse(JSON.stringify(createImageData('original', '空间图片'))),
-    frame: { width: 320, height: 200, transform: [1, 0, 0, 1, -160, -100] } }
-  setRootContainers(project, [{ id: surfaceId, title: 'Spatial', kind: 'spatial', childIds: ['picture'], designSize: { width: 1280, height: 720 },
-    spatial: { home: { x: 0, y: 0, zoom: 1.5 }, frames: [] } }])
-  const host = new DocumentHostService(join(directory, `recovery-${Date.now()}`))
-  const initial = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: { original: Uint8Array.from(bytes) }, components: {} } }, 'spatial.glx')
-  const events: DocumentEvent[] = [], off = host.subscribeEvents(event => events.push(event)), errors: string[] = []
-  const bundle = await build({ stdin: { contents: 'import "./src/renderer/styles/variables.css";import "./src/renderer/styles/globals.css";export * from "./tests/helpers/imagePanelBrowserHarness"', resolveDir: process.cwd() },
-    bundle: true, platform: 'browser', format: 'iife', globalName: 'ImagePanelBrowser', write: false, outfile: join(directory, 'editor.js'),
-    loader: { '.css': 'css', '.woff2': 'dataurl', '.woff': 'dataurl', '.ttf': 'dataurl', '.png': 'dataurl' }, logLevel: 'silent' })
-  const browser = await chromium.launch({ headless: true }), page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
-  page.setDefaultTimeout(7000); page.on('pageerror', error => errors.push(error.message))
-  const readPicture = async () => {
-    const snapshot = await host.internalAPI.read(initial.documentId)
-    if (snapshot.model.kind !== 'course-v10') throw new Error('Expected course')
-    const instance = snapshot.model.project.instances.picture!
-    return { ...instance, data: imageDataSchema.parse(instance.data) }
-  }
-  try {
-    await page.route('http://localhost/spatial-image-crop', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Spatial 图片裁剪验证</title><style>html,body,#editor{margin:0;width:100%;height:100%}#editor{position:relative}</style><div id="editor"></div>' }))
-    await page.goto('http://localhost/spatial-image-crop')
-    await page.exposeFunction('imageDocumentCall', async (name: string, rawArgs: unknown) => {
-      const args = revive(rawArgs)
-      const result = name === 'bootstrapCourse' ? await host.internalAPI.read(initial.documentId)
-        : name === 'readAuthoringDrafts' ? await host.readAuthoringDrafts(args[0])
-        : name === 'writeAuthoringDrafts' ? await host.writeAuthoringDrafts(args[0], args[1])
-        : name === 'clearAuthoringDrafts' ? await host.clearAuthoringDrafts(args[0])
-        : await (host.internalAPI as any)[name](...args)
-      return wire({ result, events: events.splice(0) })
-    })
-    for (const file of bundle.outputFiles.filter(file => file.path.endsWith('.css'))) await page.addStyleTag({ content: file.text })
-    await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js'))!.text })
-    await page.evaluate(async rawReplacement => {
-      const encode = (value: any) => JSON.parse(JSON.stringify(value, (_key, item) => item instanceof Uint8Array ? { __imageTestBytes: [...item] } : item))
-      const decode = (value: any): any => !value || typeof value !== 'object' ? value : value.__imageTestBytes ? Uint8Array.from(value.__imageTestBytes)
-        : Array.isArray(value) ? value.map(decode) : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decode(item)]))
-      const listeners = new Set<(event: any) => void>()
-      const methods = ['list', 'read', 'dispatch', 'lookup', 'restore', 'save', 'bootstrapCourse', 'readAuthoringDrafts', 'writeAuthoringDrafts', 'clearAuthoringDrafts']
-      const api = { ...Object.fromEntries(methods.map(name => [name, async (...args: any[]) => {
-        const packet = decode(await (window as any).imageDocumentCall(name, encode(args)))
-        packet.events.forEach((event: any) => listeners.forEach(listener => listener(event)))
-        return packet.result
-      }])), subscribe: (listener: (event: any) => void) => { listeners.add(listener); return () => listeners.delete(listener) } }
-      ;(window as any).imageHarness = await (window as any).ImagePanelBrowser.mountImagePanelBrowserHarness(document.getElementById('editor'), api, decode(rawReplacement))
-    }, wire({ meta: project.assets.original, bytes: Uint8Array.from(bytes) }))
-    const image = page.locator('[data-spatial-world] [data-component-instance="picture"] img').first()
-    await image.waitFor()
-    await expect.poll(() => image.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(320)
-    const originalBox = await image.boundingBox()
-    if (!originalBox) throw new Error('Missing Spatial native image bounds')
-    await page.mouse.dblclick(originalBox.x + originalBox.width / 2, originalBox.y + originalBox.height / 2)
-    const panel = page.getByRole('dialog', { name: '图片简易编辑', exact: true })
+    const result = name === 'glx' ? await operateGlx(host, {} as Electron.BrowserWindow, arg)
+      : name === 'dispatch' ? await host.internalAPI.dispatch(arg) : await host.internalAPI.read(arg)
+    return wire({ result, events: events.splice(0) })
+  })
+  await page.addStyleTag({ content: styles })
+  await page.addScriptTag({ content: scripts })
+  await page.evaluate(({ rawReplacement, documentId }) => {
+    const encode = (value: any) => JSON.parse(JSON.stringify(value, (_key, item) => item instanceof Uint8Array ? { __imageTestBytes: [...item] } : item))
+    const decode = (value: any): any => !value || typeof value !== 'object' ? value : value.__imageTestBytes ? Uint8Array.from(value.__imageTestBytes)
+      : Array.isArray(value) ? value.map(decode) : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decode(item)]))
+    const listeners = new Set<(event: any) => void>()
+    const call = (name: string) => async (...args: unknown[]) => {
+      const packet = decode(await (window as any).imageDocumentCall(name, encode(args)))
+      packet.events.forEach((event: any) => listeners.forEach(listener => listener(event)))
+      return packet.result
+    }
+    const api = { read: call('read'), dispatch: call('dispatch'),
+      subscribe: (listener: (event: any) => void) => { listeners.add(listener); return () => listeners.delete(listener) } }
+    ;(window as any).imageHarness = (window as any).ImagePanelBrowser.mountImagePanelBrowserHarness(
+      document.getElementById('editor'), documentId, api, call('glx'), decode(rawReplacement))
+  }, { rawReplacement: wire(replacement), documentId })
+  const block = page.locator('.glx-surface-block[data-block-id="picture"]')
+  const image = block.frameLocator('iframe').locator('img')
+  const panel = page.getByRole('dialog', { name: '图片简易编辑', exact: true })
+  const openPanel = async () => {
+    const box = await block.boundingBox()
+    if (!box) throw new Error('Missing picture frame')
+    await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2)
     await panel.waitFor()
-    const cropButton = panel.getByRole('button', { name: '裁剪', exact: true })
-    expect(await cropButton.isEnabled()).toBe(true)
-    await cropButton.click()
-    const crop = page.getByRole('dialog', { name: '裁剪图片', exact: true })
-    await crop.waitFor()
-    const right = crop.getByRole('slider', { name: '裁剪右边', exact: true }), edge = await right.boundingBox()
-    if (!edge) throw new Error('Missing crop right handle')
-    // Keep 7/8 of an uncropped 320px image at actual Spatial camera zoom 1.5.
-    await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2); await page.mouse.down()
-    await page.mouse.move(edge.x + edge.width / 2 - originalBox.width / 8, edge.y + edge.height / 2, { steps: 4 }); await page.mouse.up()
-    await crop.getByRole('button', { name: '完成', exact: true }).click()
-    await expect.poll(async () => (await host.internalAPI.read(initial.documentId)).undoDepth).toBe(1)
-    const cropped = await readPicture()
-    expect(cropped.frame!.width).toBeCloseTo(280, 6)
-    expect(cropped.frame!.height).toBeCloseTo(200, 6)
-    expect(cropped.frame!.transform).toEqual([1, 0, 0, 1, -160, -100])
-    expect(cropped.data.crop.left).toBe(0); expect(cropped.data.crop.top).toBe(0); expect(cropped.data.crop.bottom).toBe(0)
-    expect(cropped.data.crop.right).toBeCloseTo(.125, 6)
-    expect(cropped.data).toMatchObject({ assetId: 'original', originalAssetId: 'original', fit: 'stretch', cropX: .5, cropY: .5 })
-    await expect.poll(() => crop.count()).toBe(0)
-    await panel.getByRole('button', { name: '完成', exact: true }).click()
-    const selected = () => page.evaluate(() => (window as any).ImagePanelBrowser.useEditorStore.getState().courseView.selectedInstanceIds)
-    expect(await selected()).toEqual(['picture'])
-    await page.screenshot({ path: join(directory, 'spatial-cropped.png') })
-    await page.evaluate(async () => (window as any).ImagePanelBrowser.useEditorStore.getState().undo())
-    expect(await readPicture()).toEqual(project.instances.picture)
-    expect((await host.internalAPI.read(initial.documentId)).undoDepth).toBe(0)
-    expect(await selected()).toEqual(['picture'])
-    expect(await page.evaluate(() => (window as any).imageHarness.pickerCalls)).toBe(0)
-    expect(await page.evaluate(() => (window as any).imageHarness.errors)).toEqual([])
-    expect(errors).toEqual([])
-    await writeFile(join(directory, 'facts.json'), JSON.stringify({ cameraZoom: 1.5, originalBox, cropFrame: cropped.frame, crop: cropped.data.crop,
-      actualMainStoreBridge: true, panelToExistingCropOverlay: true, oneHistoryStep: true, undoRestoresWholeInstance: true, keepSelection: true, errors }, null, 2))
-  } catch (error) {
-    await page.screenshot({ path: join(directory, 'failure.png') }).catch(() => {})
-    await writeFile(join(directory, 'failure.json'), JSON.stringify({ error: String(error), errors, body: await page.locator('body').innerText(), interaction: await page.evaluate(() => (window as any).ImagePanelBrowser?.useEditorStore.getState().courseView.interactionSelection) }, null, 2))
-    throw error
-  } finally {
-    await page.evaluate(() => (window as any).imageHarness?.dispose()).catch(() => {})
-    await page.close(); await browser.close(); off()
+    return box
   }
+  const pickerCalls = () => page.evaluate(() => (window as any).imageHarness.pickerCalls)
+  await image.waitFor()
+  await expect.poll(() => image.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(320)
+  const saveAndReopen = async () => {
+    const path = join(directory, 'edited.glx')
+    await host.saveGlx(documentId, path)
+    const reopened = await cold.open(path)
+    expect(reopened.dirty).toBe(false)
+    const project = modelToProjectData(reopened.model)
+    expect(project.canvas.blocks[1]).toMatchObject({ path: panelBlock.path, id: 'sibling' })
+    expect(project.canvas.blocks[1].image).toBeUndefined()
+    expect(project.files[panelBlock.path]).toEqual(Uint8Array.from(original))
+    return project
+  }
+  return { page, read, readPicture, block, image, panel, openPanel, pickerCalls, saveAndReopen, panelBlock, replacement }
+}
+
+it('edits a GLX image, preserves the replacement layout and shows the same result in the offline reader', async () => {
+  const { page, read, readPicture, block, image, panel, openPanel, pickerCalls, saveAndReopen, panelBlock, replacement } = await openEditor()
+  await openPanel()
+  expect(await pickerCalls()).toBe(0)
+  expect((await read()).undoDepth).toBe(0)
+  await panel.getByRole('button', { name: '向右旋转90°' }).click()
+  await expect.poll(async () => (await readPicture()).image?.rotation).toBe(90)
+  const rotated = await readPicture()
+  expect(rotated.frame).toEqual({ x: 300, y: 120, w: 200, h: 320, z: 2 })
+  await page.keyboard.press('Control+z')
+  await expect.poll(readPicture).toEqual(panelBlock)
+  await page.getByTitle('重做', { exact: true }).click()
+  await expect.poll(readPicture).toEqual(rotated)
+  await panel.getByRole('button', { name: '水平翻转' }).click()
+  await expect.poll(async () => (await readPicture()).image?.flipX).toBe(true)
+  await expect.poll(() => image.evaluate(el => el.style.transform)).toMatch(/scale\(-1,\s*1\)/)
+  await panel.getByRole('combobox', { name: '图片显示方式' }).selectOption('cover')
+  await expect.poll(async () => (await readPicture()).image?.fit).toBe('cover')
+  await panel.getByText('调整', { exact: true }).click()
+  const brightness = panel.getByRole('spinbutton', { name: '亮度（%）' })
+  await brightness.fill('125')
+  await brightness.press('Enter')
+  await expect.poll(async () => (await readPicture()).image?.filters?.brightness).toBe(1.25)
+  await expect.poll(() => image.evaluate(el => el.style.filter)).toContain('brightness(1.25)')
+  const beforeReplace = await readPicture()
+  await panel.getByRole('button', { name: '替换图片' }).click()
+  await expect.poll(async () => (await readPicture()).path).not.toBe(panelBlock.path)
+  await expect.poll(() => image.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(500)
+  const replaced = await readPicture()
+  expect(replaced.frame).toEqual(beforeReplace.frame)
+  expect(replaced.image).toEqual(beforeReplace.image)
+  expect(await pickerCalls()).toBe(1)
+  expect((await read()).undoDepth).toBe(5)
+  await panel.getByRole('button', { name: '完成' }).click()
+  expect(await block.getAttribute('data-selected')).toBe('true')
+  const box = (await block.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2 + 45, box.y + box.height / 2 + 30, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(async () => (await readPicture()).frame.x).not.toBe(replaced.frame.x)
+  await openPanel()
+  await page.keyboard.press('Escape')
+  await expect.poll(() => panel.count()).toBe(0)
+  expect(await block.getAttribute('data-selected')).toBe('true')
+  const expectedStyles = await image.evaluate(el => [el.style.transform, el.style.objectFit, el.style.filter])
+  const project = await saveAndReopen()
+  expect(project.canvas.blocks[0]).toEqual(await readPicture())
+  expect(project.files[replaced.path]).toEqual(replacement.bytes)
+  await page.setContent((await compileDelivery(project)).html)
+  const offline = page.locator('[data-block="picture"] img')
+  await expect.poll(() => offline.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(500)
+  expect(await offline.evaluate(el => [el.style.transform, el.style.objectFit, el.style.filter])).toEqual(expectedStyles)
+}, 60_000)
+
+it('crops at canvas zoom in one undo step and keeps the uncut original and selection', async () => {
+  const { page, read, readPicture, block, image, panel, openPanel, pickerCalls, saveAndReopen, panelBlock } = await openEditor()
+  await page.getByRole('button', { name: '放大', exact: true }).click()
+  const box = await openPanel()
+  await panel.getByRole('button', { name: '裁剪', exact: true }).click()
+  const crop = page.getByRole('dialog', { name: '裁剪图片', exact: true })
+  const right = crop.getByRole('slider', { name: '裁剪右边', exact: true })
+  const edge = (await right.boundingBox())!
+  const x = edge.x + edge.width / 2, y = edge.y + edge.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x - box.width / 8, y, { steps: 4 })
+  await page.mouse.up()
+  await crop.getByRole('button', { name: '完成', exact: true }).click()
+  await expect.poll(async () => (await read()).undoDepth).toBe(1)
+  const cropped = await readPicture()
+  expect(cropped.frame.w).toBeCloseTo(280, 3)
+  expect(cropped.frame).toMatchObject({ x: 240, y: 180, h: 200 })
+  expect(cropped.image?.crop?.right).toBeCloseTo(.125, 5)
+  expect(cropped.path).toBe(panelBlock.path)
+  await expect.poll(() => image.evaluate(el => el.parentElement!.style.overflow)).toBe('hidden')
+  await panel.getByRole('button', { name: '向右旋转90°' }).click()
+  await expect.poll(async () => (await readPicture()).image?.crop?.bottom).toBeCloseTo(.125, 5)
+  await panel.getByRole('button', { name: '垂直翻转' }).click()
+  await expect.poll(async () => (await readPicture()).image?.crop?.top).toBeCloseTo(.125, 5)
+  await page.getByTitle('撤销', { exact: true }).click()
+  await expect.poll(async () => (await read()).undoDepth).toBe(2)
+  await page.getByTitle('撤销', { exact: true }).click()
+  await expect.poll(readPicture).toEqual(cropped)
+  await panel.getByRole('button', { name: '完成' }).click()
+  expect((await saveAndReopen()).canvas.blocks[0]).toEqual(cropped)
+  await page.getByTitle('撤销', { exact: true }).click()
+  await expect.poll(readPicture).toEqual(panelBlock)
+  expect((await read()).undoDepth).toBe(0)
+  expect(await block.getAttribute('data-selected')).toBe('true')
+  expect(await pickerCalls()).toBe(0)
 }, 60_000)

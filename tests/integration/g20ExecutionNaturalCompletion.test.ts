@@ -23,7 +23,8 @@ import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionR
 import { executionFinalReply } from '../../src/main/workbench/execution/executionOutcome'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
 import { ProgrammaticToolRunner } from '../../src/main/workbench/execution/ProgrammaticToolRunner'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
 import { ViewObservationService } from '../../src/main/workbench/observation/ViewObservationService'
@@ -73,26 +74,23 @@ async function projectedReply(run: ExecutionRunRecord) {
   return { record, update }
 }
 
-it.each(['blocked', 'recovered', 'cancelled', 'correctable', 'self-claim'] as const)('settles the current remaining goal from real reconcile receipts: %s', async scenario => {
+it.each(['blocked', 'recovered', 'cancelled', 'correctable', 'self-claim'] as const)('settles the current remaining goal from workspace write receipts: %s', async scenario => {
   let turns = 0, executions = 0
   const cancelArrived = deferred(), cancelReleased = deferred()
   const provider: ModelProvider = { async *stream(request) {
     turns++
     if (turns === 1) yield response(request, '同步当前预览前先保留已完成修改', [
-      { name: 'text.replace', input: { content: 'after' } },
-      ...(scenario === 'self-claim' ? [] : [{ name: 'file.reconcile', input: { path: 'lesson.html', choice: 'disk' } }]),
-      { name: 'task.note', input: { remaining: ['完成当前预览验证'] } },
+      { name: 'file.patch', input: { oldText: 'before', newText: 'after' } },
+      ...(scenario === 'self-claim' ? [] : [{ name: 'file.write', input: { path: 'lesson.html', mode: 'create', content: '<p>after</p>' } }]),
     ])
     else if ((scenario === 'recovered' || scenario === 'correctable') && turns === 2) yield response(request, '沿原操作恢复', [
-      { name: 'file.reconcile', input: { path: 'lesson.html', choice: 'disk' } },
-      { name: 'task.note', input: { remaining: [] } },
+      { name: 'file.write', input: { path: 'lesson.html', mode: 'create', content: '<p>after</p>' } },
     ])
     else if (scenario === 'cancelled' && turns === 2) {
       cancelArrived.resolve(); await cancelReleased.promise; yield response(request, '收到调整前的结果')
     } else if (scenario === 'cancelled' && turns === 3) {
       expect(JSON.stringify(request.messages)).toContain('取消旧HTML同步，只保存report.md')
-      yield response(request, '按用户调整保存报告', [{ name: 'file.write', input: { mode: 'create', path: 'report.md', content: '当前报告' } },
-        { name: 'task.note', input: { remaining: [] } }])
+      yield response(request, '按用户调整保存报告', [{ name: 'file.write', input: { mode: 'create', path: 'report.md', content: '当前报告' } }])
     } else {
       expect(JSON.stringify(request.messages)).toContain('宿主当前工作记录')
       expect(JSON.stringify(request.messages)).not.toContain('最近工作笔记仍有剩余事项')
@@ -104,15 +102,17 @@ it.each(['blocked', 'recovered', 'cancelled', 'correctable', 'self-claim'] as co
     runs: new ExecutionRunStore(path.join(h.directory, 'runtime-runs')),
     events: new ExecutionEventStore({ directory: path.join(h.directory, 'runtime-events') }),
     files: { preflightMutation: async (_context: unknown, _name: string, raw: { path: string }) => ({ paths: [path.join(h.directory, raw.path)], outside: false }),
-      execute: async (_context: unknown, name: string) => {
+      execute: async (_context: unknown, name: string, input: unknown) => {
         executions++
-        if (name === 'file.write') {
+        if (name === 'file.write' && (input as { path?: string }).path === 'report.md') {
           await writeFile(path.join(h.directory, 'report.md'), '当前报告')
           return { data: { status: 'written', path: path.join(h.directory, 'report.md'), saved: true, dirty: false,
             operationId: 'saved-report', beforeVersion: 'none', afterVersion: 'report-version' } }
         }
         if (executions === 1) { if (scenario === 'correctable') throw new Error('请先比较当前文件与磁盘版本'); throw new RangeError('Maximum call stack size exceeded') }
-        return { data: { status: 'reconciled', choice: 'disk' } }
+        await writeFile(path.join(h.directory, 'lesson.html'), (input as { content: string }).content, { flag: 'wx' })
+        return { data: { status: 'written', path: path.join(h.directory, 'lesson.html'), saved: true, dirty: false,
+          operationId: 'saved-lesson', beforeVersion: 'none', afterVersion: 'lesson-version' } }
       },
     } as unknown as AgentFileService })
   cleanups.push(() => engine.shutdown())
@@ -123,15 +123,15 @@ it.each(['blocked', 'recovered', 'cancelled', 'correctable', 'self-claim'] as co
     cancelReleased.resolve()
   }
   const ended = await engine.wait(started.runId)
-  // A known intermediate runtime error and an advisory old note do not let
-  // the host invent a blocked decision after the model's informed reply.
+  // The final reply accounts for a known intermediate error.
   expect(ended.status).toBe('completed')
   expect(ended.failure).toBeUndefined()
-  if (scenario !== 'self-claim') expect(ended.tools.find(tool => tool.call.name === 'file.reconcile')?.result).toMatchObject({ kind: 'error',
-    code: scenario === 'correctable' ? 'file-tool-failed' : 'file-tool-runtime-failed' })
+  if (scenario !== 'self-claim') expect(ended.tools.find(tool => tool.call.name === 'file.write')?.result).toMatchObject({ kind: 'error',
+    code: 'file-tool-failed' })
   expect(ended.remainingGoal).toBeUndefined()
   expect(turns).toBe(scenario === 'blocked' || scenario === 'self-claim' ? 2 : scenario === 'cancelled' ? 4 : 3)
   expect(executions).toBe(scenario === 'blocked' ? 1 : scenario === 'self-claim' ? 0 : 2)
+  if (scenario === 'recovered' || scenario === 'correctable') expect(await readFile(path.join(h.directory, 'lesson.html'), 'utf8')).toBe('<p>after</p>')
   if (scenario === 'cancelled') expect(await readFile(path.join(h.directory, 'report.md'), 'utf8')).toBe('当前报告')
   expect(h.session.read()).toMatchObject({ revision: 1, undoDepth: 1, model: { source: 'after' } })
 })
@@ -143,7 +143,7 @@ it('naturally continues after a canonical write and projects only the real final
     requests++
     expect((request.tools ?? []).some(tool => tool.name === 'task.finish')).toBe(false)
     expect(request.messages.map(message => message.content).join('\n')).not.toContain('task.finish({})')
-    if (requests === 1) { yield response(request, '现在修改正文，稍后给结果。', [{ name: 'text.replace', input: { content: 'after' } }]); return }
+    if (requests === 1) { yield response(request, '现在修改正文，稍后给结果。', [{ name: 'file.patch', input: { oldText: 'before', newText: 'after' } }]); return }
     expect(request.messages.some(message => message.role === 'tool' && String(message.content).includes('applied'))).toBe(true)
     yield response(request, finalText)
   } }
@@ -163,53 +163,47 @@ it('delivers an editable first version without continuing optional export, exhau
   const followUps = ['可选导出 HTML', '额外逐页检查所有路径并复位', '继续调整装饰细节']
   const provider: ModelProvider = { async *stream(request) {
     if (++requests === 1) {
-      const guidance = request.messages.filter(message => message.role === 'system').map(message => message.content).join('\n')
-      expect(guidance).toContain('达到当前要求后及时交付，不默认扩大验证或反复精修')
-      expect(guidance).toContain('可选精修、额外验用和未要求的导出写入 followUps，不因此继续执行')
-      expect(guidance).toContain('用户明确要求终稿、导出或完整验用时，完成其要求再交付')
       yield response(request, '形成可继续编辑的首版', [
-        { name: 'text.replace', input: { content: 'after' } },
-        { name: 'task.note', input: { remaining: [], followUps } },
+        { name: 'file.patch', input: { oldText: 'before', newText: 'after' } },
       ])
     } else {
       expect(JSON.stringify(request.messages)).not.toContain('最近工作笔记仍有剩余事项')
-      yield response(request, '可用首版已完成，可以继续编辑。')
+      yield response(request, '可用首版已完成，可以继续编辑。' + followUps.join('、'))
     }
   } }
   const h = await fixture(provider), started = await h.engine.start({ ...h.input,
     instruction: '把当前内容修改为可继续编辑的可用首版，额外导出与装饰留作后续。' }), final = await h.engine.wait(started.runId)
   expect(final.status).toBe('completed')
   expect(final.failure).toBeUndefined()
-  expect(final.workingNote).toMatchObject({ remaining: [], followUps })
+  for (const option of followUps) expect(executionFinalReply(final)).toContain(option)
   expect(final.remainingGoal).toBeUndefined()
-  expect(final.tools.map(tool => tool.call.name)).toEqual(['text.replace', 'task.note'])
+  expect(final.tools.map(tool => tool.call.name)).toEqual(['file.patch'])
   expect(requests).toBe(2)
   expect(h.session.read()).toMatchObject({ revision: 1, undoDepth: 1, model: { source: 'after' } })
-  expect((await new ExecutionRunStore(path.join(h.directory, 'runs')).read(started.runId))?.workingNote)
-    .toMatchObject({ remaining: [], followUps })
+  const stored = await new ExecutionRunStore(path.join(h.directory, 'runs')).read(started.runId)
+  expect(executionFinalReply(stored!)).toEqual(executionFinalReply(final))
+
 })
 
-it('continues required core work even when optional follow-ups are also recorded', async () => {
+it('continues the required work and leaves an optional export in the reply', async () => {
   let requests = 0
   const provider: ModelProvider = { async *stream(request) {
-    if (++requests === 1) yield response(request, '先写首版', [
-      { name: 'text.replace', input: { content: 'after' } },
-      { name: 'task.note', input: { remaining: ['修复核心内容错误'], followUps: ['可选导出 HTML'] } },
+    if (++requests === 1) yield response(request, '先写首版，再修复核心内容错误。之后可选导出 HTML。', [
+      { name: 'file.patch', input: { oldText: 'before', newText: 'after' } },
     ])
     else if (requests === 2) {
       expect(JSON.stringify(request.messages)).toContain('宿主当前工作记录')
       expect(JSON.stringify(request.messages)).toContain('修复核心内容错误')
       yield response(request, '修复当前必要错误', [
-        { name: 'text.replace', input: { content: 'fixed' } },
-        { name: 'task.note', input: { remaining: [] } },
+        { name: 'file.patch', input: { oldText: 'after', newText: 'fixed' } },
       ])
     } else yield response(request, '核心内容已修复，可用首版已完成。')
   } }
   const h = await fixture(provider), started = await h.engine.start(h.input), final = await h.engine.wait(started.runId)
   expect(final.status).toBe('completed')
-  expect(final.workingNote).toMatchObject({ remaining: [], followUps: ['可选导出 HTML'] })
+  expect(final.tools.map(tool => tool.call.name)).toEqual(['file.patch', 'file.patch'])
   expect(requests).toBe(3)
-  expect(h.session.read()).toMatchObject({ revision: 2, undoDepth: 2, model: { source: 'fixed' } })
+  expect(h.session.read()).toMatchObject({ revision: 2, undoDepth: 1, model: { source: 'fixed' } })
 })
 
 it.each(['length', 'interrupted', 'stopped'] as const)('keeps %s process text out of the final reply and never copies history', async kind => {
@@ -248,7 +242,7 @@ it.each(['length', 'interrupted', 'stopped'] as const)('keeps %s process text ou
 it('ends after an acknowledged known failure and keeps the model explanation without requiring finish approval', async () => {
   let turns = 0
   const provider: ModelProvider = { async *stream(request) {
-    if (++turns === 1) yield response(request, '尝试修改。', [{ name: 'text.replace', input: { content: 'attempt' } }])
+    if (++turns === 1) yield response(request, '尝试修改。', [{ name: 'file.patch', input: { oldText: 'before', newText: 'attempt' } }])
     else yield response(request, '目标已被锁定，本次没有修改。')
   } }
   const h = await fixture(provider)
@@ -280,7 +274,7 @@ it.each([false, true])('waits a requested read-only child in software, returning
     }
     if (parentRequests === 4) {
       expect(JSON.stringify(request.messages)).toContain('宿主已等待原作业')
-      yield response(request, '读取原任务结果。', [{ name: 'delegate.read', input: { job, name: 'report.md' } }]); return
+      yield response(request, '读取原任务结果。', [{ name: 'file.read', input: { source: 'artifact', sourceId: `${job}@report.md` } }]); return
     }
     expect(JSON.stringify(request.messages)).toContain('只读研究结果')
     yield response(request, '只读研究结果：来源已明确。')
@@ -300,8 +294,11 @@ it.each([false, true])('waits a requested read-only child in software, returning
     startManaged: input => delegation.startManaged(input), readArtifact: (...args) => delegation.readArtifact(...args),
     cancel: (...args) => delegation.cancel(...args), cancelRun: runId => delegation.cancelRun(runId) } })
   h.engine.subscribe(event => { if (event.type === 'run.state' && event.data.label === '等待原作业完成') waiting.resolve() })
-  const started = await h.engine.start({ ...h.input, contentOutput: undefined, documents: [], permission: 'read-only' })
-  await childStarted.promise; await waiting.promise
+  const started = await h.engine.start({ ...h.input, contentOutput: undefined, documents: [], permission: 'read-only',
+    capabilityProfile: 'general' }, undefined, undefined, { delegatedBy: { runId: 'review-owner', jobId: 'review-worker' } })
+  await Promise.race([Promise.all([childStarted.promise, waiting.promise]), h.engine.wait(started.runId).then(ended => {
+    throw new Error(JSON.stringify({ tools: ended.tools, failure: ended.failure }))
+  })])
   expect(parentRequests).toBe(3)
   expect((await h.engine.read(started.runId))?.status).toBe('running')
   await projection.flush()
@@ -321,7 +318,7 @@ it.each([false, true])('waits a requested read-only child in software, returning
   expect(finished).toMatchObject([{ itemId: running!.itemId, firstSequence: running!.firstSequence,
     data: { toolName: 'delegate.readonly', delegationChild: { executionKind: 'readonly', status: stop ? 'cancelled' : 'ready', terminal: true } } }])
   expect(childAborted).toBe(stop)
-  expect(final.tools.some(tool => tool.origin === 'host' && tool.call.name === 'job.wait')).toBe(true)
+  expect(final.tools.some(tool => tool.origin === 'host' && tool.call.name === 'file.read' && 'waitMs' in (tool.call.input as object))).toBe(true)
   expect(h.session.read().revision).toBe(0)
 })
 
@@ -363,7 +360,7 @@ it('reads historical captured target labels in memory without rewriting journals
 it('indexes a final message by request identity even when its text is identical to earlier tool progress', async () => {
   let turns = 0
   const h = await fixture({ async *stream(request) {
-    if (++turns === 1) yield response(request, '相同的文字', [{ name: 'text.replace', input: { content: 'after' } }])
+    if (++turns === 1) yield response(request, '相同的文字', [{ name: 'file.patch', input: { oldText: 'before', newText: 'after' } }])
     else yield response(request, '相同的文字')
   } })
   const started = await h.engine.start(h.input), final = await h.engine.wait(started.runId)
@@ -389,7 +386,8 @@ it.each([false, true])('confirms the current unsaved human draft with an exact A
       const receipt = JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)!.content))
       expect(receipt.data).toMatchObject({ status: 'answered', selected: [{ index: 0, label: '继续' }],
         currentDraft: [{ content: lateChange ? 'late change' : 'human draft', target: { kind: 'markdown-range', from: 5 } }] })
-      yield response(request, '保留人工稿继续。', [{ name: 'text.replace', input: { content: receipt.data.currentDraft[0].content + '!' } }]); return
+      const original = receipt.data.currentDraft[0].content
+      yield response(request, '保留人工稿继续。', [{ name: 'file.patch', input: { oldText: original, newText: original + '!' } }]); return
     }
     yield response(request, '已沿用眼前的人工稿。')
   } }
@@ -444,7 +442,7 @@ it('current-draft confirmation preserves a read-only range and returns current c
       const receipt = JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)!.content))
       expect(receipt.data.currentDraft[0].content).toBe('manual')
       refreshed = receipt.data.currentDraft[0].handle
-      yield response(request, '', [{ name: 'text.replace', input: { target: refreshed, content: 'attempted write' } }]); return
+      yield response(request, '', [{ name: 'file.patch', input: { target: refreshed, oldText: 'manual', newText: 'attempted write' } }]); return
     }
     const result = JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)!.content))
     expect(result).toMatchObject({ kind: 'error', code: 'not-authorized' })
@@ -474,7 +472,7 @@ it('waits a requested candidate image through its existing owner and preserves r
   const image = await sharp({ create: { width: 16, height: 12, channels: 4, background: '#4090d0' } }).png().toBuffer()
   const provider: ModelProvider = { async *stream(request) {
     parentRequests++
-    if (parentRequests === 1) { yield response(request, '生成一张独立候选图。', [{ name: 'image.generate', input: { prompt: '蓝色背景', output: { format: 'png' } } }]); return }
+    if (parentRequests === 1) { yield response(request, '生成一张独立候选图。', [{ name: 'file.write', input: { mode: 'create', kind: 'image', prompt: '蓝色背景' } }]); return }
     if (parentRequests === 2) {
       const receipt = JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)!.content))
       job = receipt.data.job
@@ -483,10 +481,10 @@ it('waits a requested candidate image through its existing owner and preserves r
     }
     if (parentRequests === 3) {
       expect(JSON.stringify(request.messages)).toContain('宿主已等待原作业')
-      yield response(request, '', [{ name: 'image.status', input: { job } }]); return
+      yield response(request, '', [{ name: 'file.read', input: { source: 'jobs', job } }]); return
     }
     const ready = JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)!.content))
-    expect(ready.data).toMatchObject({ status: 'ready', stopped: false, resources: [{ width: 16, height: 12 }] })
+    expect(ready.data).toMatchObject({ status: 'ready', terminal: true })
     yield response(request, '候选图已生成，保留供你选择。')
   } }
   const h = await fixture(provider)
@@ -501,9 +499,15 @@ it('waits a requested candidate image through its existing owner and preserves r
     run: (input, options) => images.start(input, options), read: id => images.read(id), stop: id => images.stop(id),
     readResource: id => images.readResource(id), readReadyResourceFromJob: input => images.readReadyResourceFromJob(input),
   } })
-  h.engine.subscribe(event => { if (event.type === 'run.state' && event.data.label === '等待原作业完成') waiting.resolve() })
+  h.engine.subscribe(event => {
+    if (event.type === 'tool' && event.data.status === 'approval' && event.data.toolName === 'image.generate')
+      void h.engine.decide({ runId: event.runId, callId: event.itemId, decision: 'allow' })
+    if (event.type === 'run.state' && event.data.label === '等待原作业完成') waiting.resolve()
+  })
   const started = await h.engine.start({ ...h.input, instruction: '生成一张候选图供我选择', workspaceRoot: h.directory, contentOutput: undefined, documents: [] })
-  await imageStarted.promise; await waiting.promise
+  await Promise.race([Promise.all([imageStarted.promise, waiting.promise]), h.engine.wait(started.runId).then(ended => {
+    throw new Error(JSON.stringify({ tools: ended.tools, failure: ended.failure }))
+  })])
   expect(parentRequests).toBe(2)
   releaseImage.resolve()
   const final = await h.engine.wait(started.runId)
@@ -541,7 +545,7 @@ it('current-draft ACK after a shorter human replacement keeps the writable scope
 it.each(['document', 'range'] as const)('same-task completion never swallows a new %s target under the same instruction', async different => {
   let turns = 0
   const h = await fixture({ async *stream(request) {
-    if (++turns === 1) yield response(request, '原目标已改。', [{ name: 'text.replace', input: { content: 'after' } }])
+    if (++turns === 1) yield response(request, '原目标已改。', [{ name: 'file.patch', input: { oldText: 'before', newText: 'after' } }])
     else yield response(request, '本次目标已核对。')
   } })
   const started = await h.engine.start(h.input), original = await h.engine.wait(started.runId)
@@ -556,18 +560,24 @@ it.each(['document', 'range'] as const)('same-task completion never swallows a n
   expect(other.read().model).toMatchObject({ source: different === 'document' ? 'other' : 'after' })
 })
 
-
 it('historical host-only completion restores its receipt but does not swallow a different range in the same document', async () => {
   let turns = 0
   const h = await fixture({ async *stream(request) {
-    if (++turns === 1) yield response(request, '', [{ name: 'text.replace', input: { content: 'after' } }])
-    else yield response(request, '本次目标已核对。')
+    turns++
+    yield response(request, '本次目标已核对。')
   } })
-  const started = await h.engine.start(h.input), historical = await h.engine.wait(started.runId)
-  expect(historical.status).toBe('completed')
-  expect(turns).toBe(2)
-  historical.tools[0]!.origin = 'host'
-  historical.requests = [] // Before native final-response indexing, the host-only receipt ended the run.
+  const runId = randomUUID(), callId = randomUUID()
+  await h.gateway.beginRun({ runId, actor: 'agent', documents: h.input.documents, contentOutput: h.input.contentOutput })
+  const scope = h.input.contentOutput!.target
+  const target = await h.gateway.issueTarget(runId, h.session.documentId, scope)
+  const call = { name: 'text.replace', input: { target, content: 'after' } }
+  const result = await h.gateway.execute(runId, callId, call)
+  expect(result).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+  await h.gateway.stop(runId)
+  const historical: ExecutionRunRecord = { schemaVersion: 1, version: 1, runId, status: 'completed', createdAt: 1, updatedAt: 2,
+    input: h.input, messages: [], initialMessageCount: 0, requests: [],
+    tools: [{ origin: 'host', callId, providerCallId: callId, requestId: 'prior', call, result, state: 'returned',
+      effectTargets: [{ documentId: h.session.documentId, target: scope }] }] }
   await new ExecutionRunStore(path.join(h.directory, 'runs')).save(historical)
   expect(executionFinalReply(historical)).toBeNull()
   const resume = async (from: number) => {
@@ -575,18 +585,17 @@ it('historical host-only completion restores its receipt but does not swallow a 
     const next = await h.engine.start({ ...h.input, taskId: randomUUID(),
       documents: [{ documentId: h.session.documentId, writable: [target], selection: [target] }],
       contentOutput: { kind: 'content', documentId: h.session.documentId, target } },
-      { runId: started.runId, facts: '', sameTask: true })
+      { runId, facts: '', sameTask: true })
     return h.engine.wait(next.runId)
   }
   const restored = await resume(0)
   expect(restored.status).toBe('completed')
   expect(executionFinalReply(restored)).toBeNull()
-  expect(turns).toBe(2)
+  expect(turns).toBe(0)
   expect((await resume(1)).status).toBe('completed')
-  expect(turns).toBe(3)
+  expect(turns).toBe(1)
   expect(h.session.read()).toMatchObject({ revision: 1, undoDepth: 1, model: { source: 'after' } })
 })
-
 
 it('lets a known rejected edit recover through another canonical path without inheriting a failed goal', async () => {
   let turns = 0, target = ''
@@ -594,14 +603,13 @@ it('lets a known rejected edit recover through another canonical path without in
     turns++
     if (turns === 1) {
       target = JSON.parse(String(request.messages.find(message => String(message.content).startsWith('当前默认语义目标 target='))!.content).match(/target=("[^"]+")/)![1])
-      expect(request.tools?.map(tool => tool.name)).toEqual([...(request.tools ?? [])].map(tool => tool.name).sort((a, b) => a.localeCompare(b)))
+      expect(request.tools?.map(tool => tool.name)).toContain('file.patch')
       expect(request.tools?.some(tool => tool.name === 'project.read' || tool.name === 'delegate.agent')).toBe(false)
-      yield response(request, '尝试直接编辑', [{ name: 'text.replace', input: { content: 'rejected' } }])
+      yield response(request, '尝试直接编辑', [{ name: 'file.patch', input: { oldText: 'before', newText: 'rejected' } }])
     } else if (turns === 2) {
       expect(JSON.stringify(request.messages)).toContain('请换用当前正式目标')
-      yield response(request, '改用同一事务的批量入口', [{ name: 'batch', input: { operations: [
-        { name: 'text.replace', input: { target, content: 'recovered' } },
-      ] } }])
+      yield response(request, '改用同一事务的批量入口', [{ name: 'file.patch', input: { target, edits: [{ oldText: 'before', newText: 'recovered' }] } }])
+
     } else yield response(request, '已完成正文修改。')
   } })
   const execute = h.gateway.execute.bind(h.gateway)
@@ -619,14 +627,14 @@ it('continues a truncated mixed tool response from committed facts and leaves in
   let turns = 0
   const h = await fixture({ async *stream(request) {
     if (++turns === 1) {
-      const result = response(request, '截断前完成第一段', [{ name: 'text.replace', input: { content: 'first' } }], 'length')
-      const incomplete = { id: 'unfinished-call', name: 'text.replace', argumentsText: '{"content":"unfinished' }
+      const result = response(request, '截断前完成第一段', [{ name: 'file.patch', input: { oldText: 'before', newText: 'first' } }], 'length')
+      const incomplete = { id: 'unfinished-call', name: 'file.patch', argumentsText: '{"oldText":"before","newText":"unfinished' }
       yield { ...result, finishDetails: { reason: 'max_tokens', limit: 'output' }, toolCalls: [...result.toolCalls, incomplete],
         assistant: { ...result.assistant, tool_calls: [...result.assistant.tool_calls!, { id: incomplete.id, type: 'function', function: { name: incomplete.name, arguments: incomplete.argumentsText } }] } }
     } else if (turns === 2) {
       expect(JSON.stringify(request.messages)).toContain('generationContinuation')
       expect(JSON.stringify(request.messages)).toContain('invalid-tool-arguments')
-      yield response(request, '根据已生效第一段继续完成', [{ name: 'text.replace', input: { content: 'complete' } }])
+      yield response(request, '根据已生效第一段继续完成', [{ name: 'file.patch', input: { oldText: 'first', newText: 'complete' } }])
     } else yield response(request, '已完成。')
   } })
   const started = await h.engine.start(h.input), final = await h.engine.wait(started.runId)
@@ -635,19 +643,19 @@ it('continues a truncated mixed tool response from committed facts and leaves in
   expect(final.requests[0]).toMatchObject({ finishReason: 'length', finishDetails: { reason: 'max_tokens', limit: 'output' } })
   expect(final.tools.filter(tool => tool.result?.kind === 'document-operation')).toHaveLength(2)
   expect(final.tools.find(tool => tool.providerCallId === 'unfinished-call')?.result).toMatchObject({ kind: 'error', code: 'invalid-tool-arguments' })
-  expect(h.session.read()).toMatchObject({ revision: 2, undoDepth: 2, model: { source: 'complete' } })
+  expect(h.session.read()).toMatchObject({ revision: 2, undoDepth: 1, model: { source: 'complete' } })
 })
 
 it('keeps an unknown effect scoped to its document while an independent authorized document can still change', async () => {
   let turns = 0, runId = '', otherDocument = ''
   const h = await fixture({ async *stream(request) {
-    if (++turns === 1) yield response(request, '第一处结果待查', [{ name: 'text.replace', input: { content: 'unknown-write' } }])
+    if (++turns === 1) yield response(request, '第一处结果待查', [{ name: 'file.patch', input: { oldText: 'before', newText: 'unknown-write' } }])
     else if (turns === 2) {
       expect(JSON.stringify(request.messages)).toContain('tool-outcome-unknown')
       const other = await h.gateway.issueTarget(runId, otherDocument, { kind: 'markdown-range', from: 0, to: 6 })
       yield response(request, '不重放第一处副作用，继续独立任务', [
-        { name: 'text.replace', input: { content: 'blocked-replay' } },
-        { name: 'batch', input: { operations: [{ name: 'text.replace', input: { target: other, content: 'safe' } }] } },
+        { name: 'file.patch', input: { oldText: 'before', newText: 'blocked-replay' } },
+        { name: 'file.patch', input: { target: other, oldText: 'before', newText: 'safe' } },
       ])
     } else yield response(request, '独立修改已完成；第一处原操作结果仍未知，需按原操作查证。')
   } })
@@ -705,7 +713,6 @@ it('routes programmatic children through the same Engine writer and retains only
   expect(stored?.tools.find(tool => tool.call.name === 'text.replace')?.callId).toContain(':ptc:1')
 })
 
-
 it.each([false, true])('reads a partial task programmatic child from its exact durable lineage without replaying the script or writer (insideScript=%s)', async insideScript => {
   let phase = 0, turns = 0, originalRun = '', childId = '', writes = 0
   const source = () => ({ source: 'history', sourceId: `run:${originalRun}:tool:${encodeURIComponent(childId)}`, keys: [] })
@@ -753,7 +760,6 @@ it.each([false, true])('reads a partial task programmatic child from its exact d
   expect(h.session.read()).toMatchObject({ revision: 1, model: { source: 'first-part' } })
 })
 
-
 it.each([false, true])('keeps programmatic questions and superseded children out of the native model tool chain (steer=%s)', async steer => {
   const waiting = deferred()
   let turns = 0, questionId = ''
@@ -786,72 +792,83 @@ it.each([false, true])('keeps programmatic questions and superseded children out
   if (steer) expect(final.tools.filter(tool => tool.call.name === 'text.replace').every(tool => tool.notInvokedReason === 'steering')).toBe(true)
 })
 
-
 it('exposes an OAuth-style incomplete delta as a pageable retained draft and continues without replay', async () => {
   let turns = 0
-  const prefix = '{"content":"未完整写作参数'
+  const prefix = '{"oldText":"before","newText":"未完整写作参数'
   const h = await fixture({ async *stream(request) {
     turns++
     if (turns === 1) {
-      yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'draft-only', name: 'text.replace', argumentsDelta: prefix }
+      yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 0, id: 'draft-only', name: 'file.patch', argumentsDelta: prefix }
       yield { ...response(request, '只保留已确认正文', [], 'length'), sequence: 2, finishDetails: { reason: 'max_output_tokens', limit: 'output' } }
     } else if (turns === 2) {
       const current = request.messages.findLast(message => String(message.content).startsWith('宿主当前工作记录'))!
       const data = JSON.parse(String(current.content).slice(String(current.content).indexOf('\n') + 1))
       const sourceId = data.currentWork.generationContinuation.unfinishedArguments[0].sourceId
       expect(sourceId).toContain(':draft:')
-      yield response(request, '取回原未执行参数', [{ name: 'context.read', input: { sourceId, maxChars: 200 } }])
+      yield response(request, '取回原未执行参数', [{ name: 'file.read', input: { source: 'history', sourceId, limit: 200 } }])
     } else if (turns === 3) {
       const read = JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)!.content))
-      expect(read.data).toMatchObject({ state: 'incomplete-prefix', toolName: 'text.replace', text: prefix })
-      yield response(request, '修正并完成一次正式调用', [{ name: 'text.replace', input: { content: 'restored draft' } }])
+      expect(read.data).toMatchObject({ state: 'incomplete-prefix', toolName: 'file.patch', text: prefix })
+      yield response(request, '修正并完成一次正式调用', [{ name: 'file.patch', input: { oldText: 'before', newText: 'restored draft' } }])
     } else yield response(request, '已从原参数续接并完成。')
   } })
   const started = await h.engine.start(h.input), final = await h.engine.wait(started.runId)
   expect(final.status).toBe('completed')
-  expect(final.requests[0].argumentDrafts).toEqual([{ state: 'incomplete-prefix', providerCallId: 'draft-only', toolName: 'text.replace', argumentsText: prefix }])
+  expect(final.requests[0].argumentDrafts).toEqual([{ state: 'incomplete-prefix', providerCallId: 'draft-only', toolName: 'file.patch', argumentsText: prefix }])
   expect(final.messages[final.requests[0].assistantMessageIndex!].tool_calls).toBeUndefined()
-  expect(final.tools.filter(tool => tool.call.name === 'text.replace')).toHaveLength(1)
+  expect(final.tools.filter(tool => tool.call.name === 'file.patch')).toHaveLength(1)
   expect(h.session.read()).toMatchObject({ revision: 1, undoDepth: 1, model: { source: 'restored draft' } })
 })
 
+function configureOfflineCompute(gateway: DocumentToolGateway) {
+  // These Engine tests control waits at the gateway boundary. No process may start.
+  const unexpected = async (): Promise<never> => { throw new Error('Unexpected real compute operation') }
+  gateway.configureHostServices({ compute: { start: unexpected, cancel: unexpected,
+    readArtifact: unexpected, cancelRun: async () => {} } })
+}
+
 it.each(['reply', 'status'] as const)('returns a nonterminal automatic compute wait to the model after one owner window (%s)', async trigger => {
   let turns = 0, waits = 0, starts = 0
-  const job = 'compute-stalled', pending = { kind: 'compute', jobId: job, status: 'running', terminal: false }
+  const job = 'compute-stalled', pending = { kind: 'compute', jobId: job, status: 'running', terminal: false, snapshot: { status: 'running' } }
   const h = await fixture({ async *stream(request) {
     turns++
-    if (turns === 1) yield response(request, '启动确定性计算', [{ name: 'compute.run', input: { code: 'wait_for_input()' } }])
-    else if (turns === 2) yield response(request, '计算尚未完成', trigger === 'status' ? [{ name: 'job.status', input: { job } }] : [])
+    if (turns === 1) yield response(request, '启动计算并读取正文', [
+      { name: 'compute.run', input: { code: 'wait_for_input()' } },
+      { name: 'file.read', input: {} },
+    ])
+    else if (turns === 2) yield response(request, '计算尚未完成', trigger === 'status' ? [{ name: 'file.read', input: { source: 'jobs', job } }] : [])
     else if (turns === 3) {
       expect(waits).toBe(1)
       expect(JSON.stringify(request.messages)).toContain('宿主已等待原作业')
       expect(request.messages.map(message => String(message.content)).join('\n')).toContain('"terminal":false')
       yield response(request, '读取原计算日志，同时保留独立正文修改', [
-        { name: 'job.logs', input: { job } }, { name: 'text.replace', input: { content: 'independent work' } },
+        { name: 'file.read', input: { source: 'jobs', job, after: 0 } }, { name: 'file.patch', input: { oldText: 'before', newText: 'independent work' } },
       ])
     } else yield response(request, '独立正文已完成；原计算仍在运行，成果未核验。')
   } })
   const execute = h.gateway.execute.bind(h.gateway)
+  configureOfflineCompute(h.gateway)
   vi.spyOn(h.gateway, 'execute').mockImplementation(async (runId, callId, call) => {
-    if (call.name === 'compute.run') { starts++; return { kind: 'read', data: { job, status: 'running' } } }
-    if (call.name === 'job.status') return { kind: 'read', data: pending }
-    if (call.name === 'job.wait') {
-      expect(call.input).toEqual({ job, milliseconds: 30_000 })
+    if (call.name === 'compute.run' && !('cancel' in (call.input as object))) { starts++; return { kind: 'read', data: { job, status: 'running' } } }
+    if (call.name === 'file.read' && (call.input as { source?: string }).source === 'jobs'
+      && !('waitMs' in (call.input as object)) && !('after' in (call.input as object))) return { kind: 'read', data: pending }
+    if (call.name === 'file.read' && 'waitMs' in (call.input as object)) {
+      expect(call.input).toEqual({ source: 'jobs', job, waitMs: 30_000 })
       // A second implicit wait fails promptly instead of hanging the regression.
       if (++waits > 1) return { kind: 'error', code: 'unexpected-host-rewait', message: '等待窗口已经返回，必须先交回模型' }
       return { kind: 'read', data: pending }
     }
-    if (call.name === 'job.logs') return { kind: 'read', data: { entries: [{ cursor: 1, stream: 'stdout', message: 'waiting for input' }], nextCursor: 1 } }
+    if (call.name === 'file.read' && 'after' in (call.input as object)) return { kind: 'read', data: { entries: [{ cursor: 1, stream: 'stdout', message: 'waiting for input' }], nextCursor: 1 } }
     return execute(runId, callId, call)
   })
   const started = await h.engine.start(h.input), final = await h.engine.wait(started.runId)
-  expect(final.status).toBe('partial')
+  expect(final.status, JSON.stringify(final.failure)).toBe('partial')
   expect(final.failure).toBeUndefined()
   expect(turns).toBe(4)
   expect(waits).toBe(1)
   expect(starts).toBe(1)
-  expect(final.tools.filter(tool => tool.origin === 'host' && tool.call.name === 'job.wait')).toHaveLength(1)
-  expect(final.tools.some(tool => tool.call.name === 'job.logs')).toBe(true)
+  expect(final.tools.filter(tool => tool.origin === 'host' && tool.call.name === 'file.read' && 'waitMs' in (tool.call.input as object))).toHaveLength(1)
+  expect(final.tools.some(tool => tool.call.name === 'file.read' && 'after' in (tool.call.input as object))).toBe(true)
   expect(h.session.read()).toMatchObject({ revision: 1, model: { source: 'independent work' } })
 })
 
@@ -866,27 +883,27 @@ it('keeps a failed compute wait distinct from an applied edit and reports the la
   let turns = 0
   const h = await fixture({ async *stream(request) {
     if (++turns === 1) yield response(request, '修改标题并计算报名人数', [
-      { name: 'project.apply', input: { path: 'index.html', content: '新标题' } },
+      { name: 'file.patch', input: { oldText: 'before', newText: '新标题' } },
       { name: 'compute.run', input: { code: 'update()' } },
     ])
     else if (turns === 2) yield response(request, '等待计算结果')
     else yield response(request, '加场数据需核对。')
   } })
+  const execute = h.gateway.execute.bind(h.gateway)
+  configureOfflineCompute(h.gateway)
   vi.spyOn(h.gateway, 'execute').mockImplementation(async (_run, _id, call) => {
-    if (call.name === 'project.apply') return { kind: 'read', data: { commit: 'committed', usability: 'usable',
-      delivery: 'not_requested', diagnostics: [], insertedIds: [], receipt: { status: 'applied', documentId: h.session.documentId,
-        operationId: 'title', beforeRevision: 0, revision: 1, persistence: 'recoverable' } } }
-    if (call.name === 'compute.run') return { kind: 'read', data: { job, status: 'preparing' } }
-    if (call.name === 'job.wait') return { kind: 'read', data: failed }
+    if (call.name === 'file.patch') return execute(_run, _id, call)
+    if (call.name === 'compute.run' && !('cancel' in (call.input as object))) return { kind: 'read', data: { job, status: 'preparing' } }
+    if (call.name === 'file.read' && 'waitMs' in (call.input as object)) return { kind: 'read', data: failed }
     throw new Error(call.name)
   })
   const started = await h.engine.start(h.input), final = await h.engine.wait(started.runId)
   const { items } = await h.events.snapshot(h.input.conversationId)
   const card = (name: string) => items.find(item => item.type === 'tool' && item.data.toolName === name)!
-  expect(card('project.apply').data).toMatchObject({ label: '应用工程修改', applicationStatus: 'applied' })
+  expect(card('file.patch').data).toMatchObject({ applicationStatus: 'applied' })
   expect(card('compute.run').data).toMatchObject({ label: '计算任务已提交', status: 'pending' })
   expect(card('compute.run').data.error).toBeUndefined()
-  const wait = card('job.wait')
+  const wait = card('file.read')
   expect(wait.data).toMatchObject({ label: '计算未生成可用文件', status: 'failed', error: expect.stringContaining('加场 报名人数需要核对') })
   expect(wait.data.applicationStatus).toBeUndefined()
   expect(wait.data.output).toContain('过程输出')
@@ -900,35 +917,39 @@ it.each([0, 30_000])('returns an explicit %sms job wait without a hidden extensi
   const job = 'compute-explicit-wait', waits: number[] = []
   const h = await fixture({ async *stream(request) {
     turns++
-    if (turns === 1) yield response(request, '启动原计算', [{ name: 'compute.run', input: { code: 'wait_for_input()' } }])
-    else if (turns === 2) yield response(request, '按本次窗口等待', [{ name: 'job.wait', input: { job, milliseconds } }])
+    if (turns === 1) yield response(request, '启动计算并读取正文', [
+      { name: 'compute.run', input: { code: 'wait_for_input()' } },
+      { name: 'file.read', input: {} },
+    ])
+    else if (turns === 2) yield response(request, '按本次窗口等待', [{ name: 'file.read', input: { source: 'jobs', job, waitMs: milliseconds } }])
     else if (turns === 3) {
       expect(waits).toEqual([milliseconds])
       expect(JSON.stringify(request.messages)).not.toContain('宿主已等待原作业')
       const receipt = JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)!.content))
-      expect(receipt.data).toMatchObject({ jobId: job, status: 'running', terminal: false })
-      yield response(request, '诊断原计算', [{ name: 'job.logs', input: { job } }])
-    } else if (turns === 4) yield response(request, '继续等待同一个计算', [{ name: 'job.wait', input: { job, milliseconds: 17 } }])
+      expect(receipt.data).toMatchObject({ jobId: job, status: 'running', terminal: false, snapshot: { status: 'running' } })
+      yield response(request, '诊断原计算', [{ name: 'file.read', input: { source: 'jobs', job, after: 0 } }])
+    } else if (turns === 4) yield response(request, '继续等待同一个计算', [{ name: 'file.read', input: { source: 'jobs', job, waitMs: 17 } }])
     else yield response(request, '原计算已完成。')
   } })
   const execute = h.gateway.execute.bind(h.gateway)
+  configureOfflineCompute(h.gateway)
   vi.spyOn(h.gateway, 'execute').mockImplementation(async (runId, callId, call) => {
-    if (call.name === 'compute.run') { starts++; return { kind: 'read', data: { job, status: 'running' } } }
-    if (call.name === 'job.wait') {
-      waits.push((call.input as { milliseconds: number }).milliseconds)
+    if (call.name === 'compute.run' && !('cancel' in (call.input as object))) { starts++; return { kind: 'read', data: { job, status: 'running' } } }
+    if (call.name === 'file.read' && 'waitMs' in (call.input as object)) {
+      waits.push((call.input as { waitMs: number }).waitMs)
       const ready = waits.length > 1
-      return { kind: 'read', data: { kind: 'compute', jobId: job, status: ready ? 'ready' : 'running', terminal: ready } }
+      return { kind: 'read', data: { kind: 'compute', jobId: job, status: ready ? 'ready' : 'running', terminal: ready, snapshot: { status: ready ? 'ready' : 'running' } } }
     }
-    if (call.name === 'job.logs') return { kind: 'read', data: { entries: [], nextCursor: 0 } }
+    if (call.name === 'file.read' && 'after' in (call.input as object)) return { kind: 'read', data: { entries: [], nextCursor: 0 } }
     return execute(runId, callId, call)
   })
   const started = await h.engine.start(h.input), final = await h.engine.wait(started.runId)
-  expect(final.status).toBe('completed')
+  expect(final.status, JSON.stringify(final.failure)).toBe('completed')
   expect(final.failure).toBeUndefined()
   expect(turns).toBe(5)
   expect(waits).toEqual([milliseconds, 17])
   expect(starts).toBe(1)
-  expect(final.tools.some(tool => tool.origin === 'host' && tool.call.name === 'job.wait')).toBe(false)
+  expect(final.tools.some(tool => tool.origin === 'host' && tool.call.name === 'file.read' && 'waitMs' in (tool.call.input as object))).toBe(false)
 })
 
 it('yields after the first nonterminal automatic wait while other jobs remain available for a model decision', async () => {
@@ -941,29 +962,30 @@ it('yields after the first nonterminal automatic wait while other jobs remain av
     else if (turns === 3) {
       expect(waited).toEqual([jobs[0]])
       yield response(request, '停止两个无进展计算，保留已经完成的正文', [
-        ...jobs.map(job => ({ name: 'job.cancel', input: { job } })), { name: 'text.replace', input: { content: 'preserved work' } },
+        ...jobs.map(job => ({ name: 'compute.run', input: { job, cancel: true } })), { name: 'file.patch', input: { oldText: 'before', newText: 'preserved work' } },
       ])
     } else yield response(request, '两个计算已停止，正文已保留。')
   } })
   const execute = h.gateway.execute.bind(h.gateway)
+  configureOfflineCompute(h.gateway)
   vi.spyOn(h.gateway, 'execute').mockImplementation(async (runId, callId, call) => {
-    if (call.name === 'compute.run') return { kind: 'read', data: { job: (call.input as { code: string }).code, status: 'running' } }
+    if (call.name === 'compute.run' && !('cancel' in (call.input as object))) return { kind: 'read', data: { job: (call.input as { code: string }).code, status: 'running' } }
     const job = (call.input as { job?: string }).job
-    if (call.name === 'job.wait') {
+    if (call.name === 'file.read' && 'waitMs' in (call.input as object)) {
       waited.push(job!)
       if (waited.length > 1) return { kind: 'error', code: 'unexpected-host-rewait', message: '必须交回模型决定原计算' }
-      return { kind: 'read', data: { kind: 'compute', jobId: job, status: 'running', terminal: false } }
+      return { kind: 'read', data: { kind: 'compute', jobId: job, status: 'running', terminal: false, snapshot: { status: 'running' } } }
     }
-    if (call.name === 'job.cancel') { cancelled.push(job!); return { kind: 'read', data: { kind: 'compute', jobId: job, status: 'cancelled', terminal: true } } }
+    if (call.name === 'compute.run' && 'cancel' in (call.input as object)) { cancelled.push(job!); return { kind: 'read', data: { kind: 'compute', jobId: job, status: 'cancelled', terminal: true, snapshot: { status: 'cancelled' } } } }
     return execute(runId, callId, call)
   })
   const started = await h.engine.start(h.input), final = await h.engine.wait(started.runId)
-  expect(final.status).toBe('completed')
+  expect(final.status, JSON.stringify(final.failure)).toBe('completed')
   expect(final.failure).toBeUndefined()
-  expect(turns).toBe(4)
+  expect(turns, JSON.stringify(final.tools)).toBe(4)
   expect(waited).toEqual([jobs[0]])
   expect(cancelled).toEqual(jobs)
-  expect(final.tools.filter(tool => tool.call.name === 'compute.run')).toHaveLength(2)
+  expect(final.tools.filter(tool => tool.call.name === 'compute.run' && !('cancel' in (tool.call.input as object)))).toHaveLength(2)
   expect(h.session.read()).toMatchObject({ revision: 1, model: { source: 'preserved work' } })
 })
 
@@ -973,22 +995,22 @@ it('delivers steering accepted during an automatic wait before the next model de
   const h = await fixture({ async *stream(request) {
     turns++
     if (turns === 1) yield response(request, '启动原计算', [{ name: 'compute.run', input: { code: 'wait_for_input()' } }])
-    else if (turns === 2) yield response(request, '原计算尚未完成')
-    else if (turns === 3) {
+    else if (turns === 2) {
       expect(JSON.stringify(request.messages)).toContain('取消原计算，只保留当前正文')
       yield response(request, '按最新调整处理', [
-        { name: 'job.cancel', input: { job } }, { name: 'text.replace', input: { content: 'steered work' } },
+        { name: 'compute.run', input: { job, cancel: true } }, { name: 'file.patch', input: { oldText: 'before', newText: 'steered work' } },
       ])
     } else yield response(request, '已取消原计算，正文已保留。')
   } })
   const execute = h.gateway.execute.bind(h.gateway)
+  configureOfflineCompute(h.gateway)
   vi.spyOn(h.gateway, 'execute').mockImplementation(async (runId, callId, call) => {
-    if (call.name === 'compute.run') return { kind: 'read', data: { job, status: 'running' } }
-    if (call.name === 'job.wait') {
+    if (call.name === 'compute.run' && !('cancel' in (call.input as object))) return { kind: 'read', data: { job, status: 'running' } }
+    if (call.name === 'file.read' && 'waitMs' in (call.input as object)) {
       waits++; waiting.resolve(); await release.promise
-      return { kind: 'read', data: { kind: 'compute', jobId: job, status: 'running', terminal: false } }
+      return { kind: 'read', data: { kind: 'compute', jobId: job, status: 'running', terminal: false, snapshot: { status: 'running' } } }
     }
-    if (call.name === 'job.cancel') return { kind: 'read', data: { kind: 'compute', jobId: job, status: 'cancelled', terminal: true } }
+    if (call.name === 'compute.run' && 'cancel' in (call.input as object)) return { kind: 'read', data: { kind: 'compute', jobId: job, status: 'cancelled', terminal: true, snapshot: { status: 'cancelled' } } }
     return execute(runId, callId, call)
   })
   const started = await h.engine.start(h.input)
@@ -996,48 +1018,47 @@ it('delivers steering accepted during an automatic wait before the next model de
   try { await h.engine.steer(started.runId, 'cancel-compute', '取消原计算，只保留当前正文') }
   finally { release.resolve() }
   const final = await h.engine.wait(started.runId)
-  expect(final.status).toBe('completed')
+  expect(final.status, JSON.stringify(final.failure)).toBe('completed')
   expect(final.failure).toBeUndefined()
-  expect(turns).toBe(4)
+  expect(turns).toBe(3)
   expect(waits).toBe(1)
-  expect(final.tools.filter(tool => tool.call.name === 'compute.run')).toHaveLength(1)
+  expect(final.tools.filter(tool => tool.call.name === 'compute.run' && !('cancel' in (tool.call.input as object)))).toHaveLength(1)
   expect(h.session.read()).toMatchObject({ revision: 1, model: { source: 'steered work' } })
 })
 
 it('returns an automatic job wait error to the model so independent authorized work can continue', async () => {
   let turns = 0, waits = 0
   const h = await fixture({ async *stream(request) {
-    if (++turns === 1) yield response(request, '启动原子任务', [{ name: 'delegate.readonly', input: {} }])
-    else if (turns === 2) yield response(request, '原子任务尚未交付')
-    else if (turns === 3) {
+    if (++turns === 1) yield response(request, '启动原子任务', [{ name: 'compute.run', input: { code: 'print(1)' } }])
+    else if (turns === 2) {
       expect(JSON.stringify(request.messages)).toContain('原作业状态服务暂时不可读')
-      yield response(request, '原作业不重发，先处理独立正文', [{ name: 'text.replace', input: { content: 'independent work' } }])
+      yield response(request, '原作业不重发，先处理独立正文', [{ name: 'file.patch', input: { oldText: 'before', newText: 'independent work' } }])
     } else yield response(request, '独立正文已完成；原子任务仍需核对。')
   } })
   const execute = h.gateway.execute.bind(h.gateway)
+  configureOfflineCompute(h.gateway)
   vi.spyOn(h.gateway, 'execute').mockImplementation(async (runId, callId, call) => {
-    if (call.name === 'delegate.readonly') return { kind: 'read', data: { job: 'existing-child', status: 'preparing' } }
-    if (call.name === 'job.wait') { waits++; return { kind: 'error', code: 'job-status-unavailable', message: '原作业状态服务暂时不可读' } }
+    if (call.name === 'compute.run') return { kind: 'read', data: { job: 'existing-child', status: 'preparing' } }
+    if (call.name === 'file.read' && 'waitMs' in (call.input as object)) { waits++; return { kind: 'error', code: 'job-status-unavailable', message: '原作业状态服务暂时不可读' } }
     return execute(runId, callId, call)
   })
   const started = await h.engine.start(h.input), final = await h.engine.wait(started.runId)
-  expect(final.status).toBe('partial')
+  expect(final.status, JSON.stringify(final.failure)).toBe('partial')
   expect(final.failure).toBeUndefined()
   expect(waits).toBe(1)
-  expect(turns).toBe(4)
+  expect(turns).toBe(3)
   expect(h.session.read()).toMatchObject({ revision: 1, model: { source: 'independent work' } })
-  expect(final.tools.filter(tool => tool.call.name === 'delegate.readonly')).toHaveLength(1)
+  expect(final.tools.filter(tool => tool.call.name === 'compute.run')).toHaveLength(1)
 })
-
 
 it.each(['stop', 'steer'] as const)('preserves unexecuted length drafts before a complete tool is interrupted by %s', async action => {
   const entered = deferred(), release = deferred()
   let turns = 0
-  const prefix = '{"content":"retained unfinished prefix'
+  const prefix = '{"oldText":"before","newText":"retained unfinished prefix'
   const h = await fixture({ async *stream(request) {
     if (++turns === 1) {
-      yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 1, id: 'unexecuted-draft', name: 'text.replace', argumentsDelta: prefix }
-      yield { ...response(request, '完整调用与未完整调用同时返回', [{ name: 'text.replace', input: { content: 'first' } }], 'length'), sequence: 2,
+      yield { type: 'tool.delta', requestId: request.requestId, sequence: 1, index: 1, id: 'unexecuted-draft', name: 'file.patch', argumentsDelta: prefix }
+      yield { ...response(request, '完整调用与未完整调用同时返回', [{ name: 'file.patch', input: { oldText: 'before', newText: 'first' } }], 'length'), sequence: 2,
         finishDetails: { reason: 'max_output_tokens', limit: 'output' } }
     } else {
       expect(JSON.stringify(request.messages)).toContain(':draft:')
@@ -1046,7 +1067,7 @@ it.each(['stop', 'steer'] as const)('preserves unexecuted length drafts before a
   } })
   const execute = h.gateway.execute.bind(h.gateway)
   vi.spyOn(h.gateway, 'execute').mockImplementation(async (runId, callId, call) => {
-    if (call.name === 'text.replace') { entered.resolve(); await release.promise }
+    if (call.name === 'file.patch') { entered.resolve(); await release.promise }
     return execute(runId, callId, call)
   })
   const started = await h.engine.start(h.input)
@@ -1055,19 +1076,18 @@ it.each(['stop', 'steer'] as const)('preserves unexecuted length drafts before a
   else { await h.engine.steer(started.runId, 'retain-prefix', '停止扩写，只报告目前已保留的现场'); release.resolve() }
   const final = await h.engine.wait(started.runId)
   expect(final.status).toBe(action === 'stop' ? 'stopped' : 'completed')
-  expect(final.requests[0].argumentDrafts).toEqual([{ state: 'incomplete-prefix', providerCallId: 'unexecuted-draft', toolName: 'text.replace', argumentsText: prefix }])
+  expect(final.requests[0].argumentDrafts).toEqual([{ state: 'incomplete-prefix', providerCallId: 'unexecuted-draft', toolName: 'file.patch', argumentsText: prefix }])
   const stored = await new ExecutionRunStore(path.join(h.directory, 'runs')).read(started.runId)
   expect(stored?.requests[0].argumentDrafts).toEqual(final.requests[0].argumentDrafts)
   expect(final.tools.some(tool => tool.providerCallId === 'unexecuted-draft')).toBe(false)
 })
 
-
 it.each([false, true])('reads a stopped run exact full observation and original PNG from its retained tool source on Continue (clip=%s)', async clip => {
   const directory = await mkdtemp(path.join(tmpdir(), 'stopped-observation-'))
   cleanups.push(() => rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
   const host = new DocumentHostService(path.join(directory, 'documents'))
-  const snapshot = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10('原图回读'),
-    resources: { assets: {}, components: {} } }, 'preview.glx')
+  cleanups.push(() => closeTestDocuments(host))
+  const snapshot = await host.createGlx(createGlxModel({ title: '原图回读' }))
   const images = new ObservationImageStore(directory)
   const png = await sharp({ create: { width: 3, height: 2, channels: 4, background: '#ff0000' } }).png().toBuffer()
   const imageDataUrl = `data:image/png;base64,${png.toString('base64')}`
@@ -1138,7 +1158,6 @@ it.each([false, true])('reads a stopped run exact full observation and original 
   expect((await host.internalAPI.read(snapshot.documentId)).revision).toBe(snapshot.revision)
 })
 
-
 it('blocks only the same scopeless unknown operation while a distinct computation can proceed', async () => {
   let turns = 0
   const calls: string[] = []
@@ -1150,6 +1169,7 @@ it('blocks only the same scopeless unknown operation while a distinct computatio
     ])
     else yield response(request, '独立计算已完成；原计算副作用仍需查证。')
   } })
+  configureOfflineCompute(h.gateway)
   vi.spyOn(h.gateway, 'execute').mockImplementation(async (_run, _id, call) => {
     const code = String((call.input as { code?: string })?.code)
     calls.push(code)

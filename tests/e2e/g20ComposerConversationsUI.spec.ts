@@ -1,9 +1,10 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { createServer } from 'node:http'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { BACKGROUND_E2E_ENV } from '../../src/main/windowVisibility'
-import { setupSelectionUI } from './helpers/g20SelectionHarness'
+import { writeGlxFixture } from './helpers/g20M03Glx'
+import { setupSelectionUI, selectionRuntime, openSelectionModelSettings } from './helpers/g20SelectionHarness'
 
 const root = resolve(__dirname, '../..')
 const frame = (model: string, text: string, finish: string | null = 'stop') => `data: ${JSON.stringify({ id: 'composer-fixture', model, choices: [{ index: 0, delta: { role: 'assistant', content: text }, finish_reason: finish }] })}\n\n`
@@ -18,11 +19,11 @@ async function renameActiveConversation(page: Page, title: string) {
   await expect(activeButton).toHaveText(title)
 }
 async function harness(name: string, holdFirst = false) {
-  const output = join(root, 'output/g20/m07/composer-ui'); mkdirSync(output, { recursive: true })
+  const output = join(process.env.AI_SCRATCH ?? join(root, 'output'), 'g20/m07/composer-ui'); mkdirSync(output, { recursive: true })
   const directory = mkdtempSync(join(output, `${name}-`)), workspace = join(directory, 'workspace'); mkdirSync(workspace)
   writeFileSync(join(workspace, '教案.md'), '# 保持原文\n\n先预测，再观察。')
   writeFileSync(join(workspace, '参考资料.md'), 'M07 附件唯一正文：水沸腾后温度保持不变。')
-  copyFileSync(join(root, 'tests/fixtures/course-project-v9/slide-native.h5lesson'), join(workspace, '演示.h5lesson'))
+  await writeGlxFixture(join(workspace, '演示.glx'))
   const requests: any[] = [], errors: string[] = []
   let releaseFirst!: () => void
   const firstGate = new Promise<void>(resolve => { releaseFirst = resolve })
@@ -40,12 +41,12 @@ async function harness(name: string, holdFirst = false) {
   const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`
   let app: ElectronApplication | undefined
   try {
-    app = await electron.launch({ cwd: root, args: ['.', `--user-data-dir=${join(directory, 'profile')}`], env: { ...process.env, VITE_DEV_SERVER_URL: '', [BACKGROUND_E2E_ENV]: '1' } })
+    app = await electron.launch({ cwd: selectionRuntime, args: ['.', `--user-data-dir=${join(directory, 'profile')}`], env: { ...process.env, VITE_DEV_SERVER_URL: '', [BACKGROUND_E2E_ENV]: '1' } })
     const page = await app.firstWindow()
     page.on('pageerror', error => errors.push(error.message))
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1600, 1000))
     await setupSelectionUI(app, page, endpoint, workspace)
-    await expect(page.getByLabel('给创作助手发消息')).toBeEnabled()
+    await expect(page.getByLabel('给果铃AI发消息')).toBeEnabled()
     return { app, page, directory, workspace, requests, errors, releaseFirst, async close() {
       releaseFirst()
       await app!.evaluate(({ app, BrowserWindow }) => { BrowserWindow.getAllWindows().forEach(window => window.destroy()); app.exit(0) }).catch(() => {})
@@ -73,10 +74,11 @@ test('M07-T03/T04 complete Composer keeps attachments, queues two messages, dele
   test.setTimeout(120_000)
   const h = await harness('queue', true), { page, app } = h
   try {
-    const composer = page.getByLabel('给创作助手发消息')
+    const composer = page.getByLabel('给果铃AI发消息')
     await app.evaluate(({ dialog }, filename) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filename] }) }, join(h.workspace, '参考资料.md'))
     await page.getByRole('button', { name: '添加', exact: true }).click(); await page.getByRole('menuitem', { name: '添加附件（图片或文档）', exact: true }).click()
-    await expect(page.getByRole('button', { name: '预览发送内容', exact: true })).toBeEnabled()
+    await page.locator('.attachment-composer__reference > summary').filter({ hasText: '参考资料.md' }).click()
+    await expect(page.getByRole('button', { name: '预览材料内容', exact: true })).toBeEnabled()
     await composer.fill('M07 原任务，包含明确选择的附件')
     await page.getByRole('button', { name: '发送', exact: true }).click()
     await expectNoServiceNotice(page)
@@ -118,7 +120,7 @@ test('M07-T01/T05/T06 left sessions preserve drafts across files, model changes 
   test.setTimeout(180_000)
   const h = await harness('conversations'), { page } = h
   try {
-    const tree = page.locator('.lesson-directory-tree'), composer = page.getByLabel('给创作助手发消息')
+    const tree = page.locator('.lesson-directory-tree'), composer = page.getByLabel('给果铃AI发消息')
     await tree.getByRole('button', { name: '教案.md', exact: true }).dblclick()
     await expect(page.getByRole('tab', { name: /^教案.md/ })).toHaveAttribute('aria-selected', 'true')
     const originalComposer = await composer.elementHandle()
@@ -127,15 +129,16 @@ test('M07-T01/T05/T06 left sessions preserve drafts across files, model changes 
     await page.getByRole('button', { name: '发送', exact: true }).click(); await expectNoServiceNotice(page)
     await expect(page.getByText('本地请求 1 已完成', { exact: true })).toBeVisible()
     await expect(composer).toBeEnabled(); await composer.fill('切文件与模型时保留的同一草稿')
-    await tree.getByRole('button', { name: '演示.h5lesson', exact: true }).dblclick()
-    await expect(page.getByRole('tab', { name: /^演示.h5lesson/ })).toHaveAttribute('aria-selected', 'true')
+    await tree.getByRole('button', { name: '演示.glx', exact: true }).dblclick()
+    await expect(page.getByRole('tab', { name: /^演示.glx/ })).toHaveAttribute('aria-selected', 'true')
     await expect(composer).toHaveValue('切文件与模型时保留的同一草稿')
     expect(await composer.evaluate((element, original) => element === original, originalComposer)).toBe(true)
-    await expect(page.getByLabel('本条消息的引用', { exact: true })).toContainText('教案.md')
-    await page.getByRole('button', { name: '切换模型', exact: true }).click()
-    await page.getByRole('button', { name: '管理模型与连接…', exact: true }).click()
-    await page.getByText('高级：分别指定视觉和图片模型', { exact: true }).click()
-    await page.getByLabel('对话与规划模型', { exact: true }).selectOption('fixture-selection-2')
+    const references = page.getByRole('button', { name: /^查看引用与附件/ })
+    await references.click()
+    await expect(page.getByLabel('本条消息的引用', { exact: true })).toContainText('演示.glx')
+    await page.getByRole('button', { name: '关闭引用与附件', exact: true }).click()
+    await openSelectionModelSettings(page)
+    await page.getByLabel('主力模型', { exact: true }).selectOption('fixture-selection-2')
     await page.getByRole('button', { name: '保存模型角色', exact: true }).click()
     await expect(page.getByText('模型角色已保存', { exact: false })).toBeVisible()
     await page.getByRole('button', { name: '关闭模型连接设置', exact: true }).click()
@@ -150,8 +153,29 @@ test('M07-T01/T05/T06 left sessions preserve drafts across files, model changes 
     await expect(composer).toHaveValue('')
     await renameActiveConversation(page, '备课 B')
     await composer.fill('B 尚未发送的独立草稿')
+    // This message explicitly pins a document. An automatic reference is
+    // expected to follow the active tab and cannot exercise stale handles.
+    await references.click()
+    await page.getByRole('button', { name: /^固定 演示.glx/ }).click()
+    await expect(page.getByRole('button', { name: /^取消固定 演示.glx/ })).toBeVisible()
+    await page.getByRole('button', { name: '关闭引用与附件', exact: true }).click()
+    const sessions = page.getByRole('complementary', { name: '会话列表', exact: true })
+    await sessions.getByRole('button', { name: '备课 A', exact: true }).click()
+    await page.getByLabel('布局', { exact: true }).click()
+    await page.getByRole('button', { name: '收起果铃AI', exact: true }).click()
+    await expect(page.locator('.workspace-grid')).toHaveAttribute('data-chat-closed', 'true')
+    await expect(page.locator('.workspace-region--assistant')).toBeHidden()
+    await expect(sessions).toBeVisible()
+    await sessions.getByRole('button', { name: '备课 B', exact: true }).click()
+    await expect(sessions.getByRole('button', { name: '备课 B', exact: true })).toHaveAttribute('aria-current', 'page')
+    if (!await composer.isVisible()) {
+      await page.getByLabel('布局', { exact: true }).click()
+      await page.getByRole('button', { name: '展开果铃AI', exact: true }).click()
+    }
+    await expect(page.locator('.workspace-grid')).toHaveAttribute('data-chat-closed', 'false')
+    await expect(composer).toHaveValue('B 尚未发送的独立草稿')
     await page.getByRole('button', { name: '关闭 教案.md', exact: true }).click()
-    await page.getByRole('button', { name: '关闭 演示.h5lesson', exact: true }).click()
+    await page.getByRole('button', { name: '关闭 演示.glx', exact: true }).click()
     await expect(page.locator('.workspace-document-tabs').getByRole('tab')).toHaveCount(0)
     await page.getByRole('button', { name: '备课 A', exact: true }).click()
     await expect(composer).toHaveValue('A 尚未发送的独立草稿')
@@ -166,7 +190,6 @@ test('M07-T01/T05/T06 left sessions preserve drafts across files, model changes 
     expect(list.find(value => value.title === '备课 A')?.inputDraft).toBe('A 尚未发送的独立草稿')
     expect(list.find(value => value.title === '备课 B')?.inputDraft).toBe('B 尚未发送的独立草稿')
     const a = list.find(value => value.title === '备课 A')!, b = list.find(value => value.title === '备课 B')!
-    const sessions = page.getByRole('region', { name: '会话管理区', exact: true })
     await expect(sessions).toBeVisible()
     await expect(sessions.getByRole('button', { name: '备课 A', exact: true })).toHaveAttribute('aria-current', 'page')
     const search = sessions.getByRole('textbox', { name: '搜索会话', exact: true })
@@ -175,28 +198,23 @@ test('M07-T01/T05/T06 left sessions preserve drafts across files, model changes 
     await expect(sessions.getByRole('button', { name: '备课 B', exact: true })).toBeVisible()
     await search.fill('')
     await expect(sessions.getByRole('button', { name: '备课 A', exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'AI 助手', exact: true }).click()
-    await expect(page.locator('.workspace-grid')).toHaveAttribute('data-chat-closed', 'true')
-    await expect(page.locator('.workspace-region--assistant')).toBeHidden()
-    await expect(sessions).toBeVisible()
     await sessions.getByRole('button', { name: '备课 B', exact: true }).click()
     await expect(sessions.getByRole('button', { name: '备课 B', exact: true })).toHaveAttribute('aria-current', 'page')
     expect((await conversations(page, h.workspace)).find(value => value.conversationId === b.conversationId)?.inputDraft).toBe('B 尚未发送的独立草稿')
     expect(h.requests).toHaveLength(2)
-    await page.getByRole('button', { name: 'AI 助手', exact: true }).click()
-    await expect(page.locator('.workspace-grid')).toHaveAttribute('data-chat-closed', 'false')
     await expect(composer).toHaveValue('B 尚未发送的独立草稿')
     await page.getByRole('button', { name: '发送', exact: true }).click()
     await expectNoServiceNotice(page)
-    await expect(page.getByRole('alert').filter({ hasText: '目标文档已关闭或重新打开' })).toBeVisible()
+    const blocked = page.getByRole('status').filter({ hasText: '原文档尚未打开' })
+    await expect(blocked).toContainText('文字和附件仍保留')
+    await expect(blocked.getByRole('button', { name: '重新引用当前文档', exact: true })).toBeVisible()
     expect(h.requests).toHaveLength(2)
     await expect(composer).toHaveValue('B 尚未发送的独立草稿')
     const rejected = page.getByRole('article', { name: '待处理消息' }).filter({ hasText: 'B 尚未发送的独立草稿' })
-    await expect(rejected).toContainText('本次未发送')
-    await expect(rejected.getByRole('button', { name: '用同一提交确认', exact: true })).toHaveCount(0)
-    await page.getByLabel('本条消息的引用', { exact: true }).getByRole('button', { name: /^移除引用 / }).click()
     await expect(rejected).toHaveCount(0)
-    await expect(page.getByLabel('本条消息的引用', { exact: true })).toContainText('本条消息不引用文档')
+    await page.getByLabel('本条消息的引用', { exact: true }).getByRole('button', { name: /^移除引用 / }).click()
+    await expect(blocked).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /^移除引用 / })).toHaveCount(0)
     await expect(composer).toHaveValue('B 尚未发送的独立草稿')
     expect((await conversations(page, h.workspace)).find(value => value.conversationId === b.conversationId)?.frozenContextRefs).toHaveLength(0)
     await page.getByRole('button', { name: '发送', exact: true }).click()
@@ -212,7 +230,7 @@ test('M07-T01/T05/T06 left sessions preserve drafts across files, model changes 
     expect(afterDelete.some(value => value.conversationId === b.conversationId)).toBe(false)
     expect(afterDelete.find(value => value.conversationId === a.conversationId)?.messages.some(message => message.text === '先讨论 Markdown 教案')).toBe(true)
     expect(readFileSync(join(h.workspace, '教案.md'), 'utf8')).toBe('# 保持原文\n\n先预测，再观察。')
-    expect(existsSync(join(h.workspace, '演示.h5lesson'))).toBe(true)
+    expect(existsSync(join(h.workspace, '演示.glx'))).toBe(true)
     await expect(page.locator('.workspace-document-tabs').getByRole('tab')).toHaveCount(0)
     expect(h.requests).toHaveLength(3); expect(h.errors).toEqual([])
     await page.screenshot({ path: join(h.directory, 'independent-conversations.png') })

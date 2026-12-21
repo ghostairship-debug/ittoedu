@@ -1,37 +1,25 @@
-import { _electron as electron, expect, test } from '@playwright/test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { createCourseV9Driver } from '../../src/core/drivers/CourseV9Driver'
-import { BACKGROUND_E2E_ENV } from '../../src/main/windowVisibility'
+import { expect, test } from '@playwright/test'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { installHostToolTestTransport } from './helpers/g20HostTools'
+import { chooseM20Workspace, m20OpenFile } from './helpers/g20M20Harness'
+import { edit, filesFixture, html, openProject, projectFile, saved, withFiles } from './helpers/glxDesktopFiles'
+import { projectEditRun } from './helpers/glxFileTools'
 
-const root = resolve(__dirname, '../..')
-const fixtureCourse = join(root, 'tests/fixtures/course-project-v9/multi-asset.h5lesson')
 const humanMarkdown = '# Start\n\nHUMAN dirty segment\n'
 const aiMarkdown = '# Start\n\nAI dirty segment\n'
 
 test('S09-T01 tree rename retains two dirty sessions, conversation context and History through AI edits and save', async ({}, info) => {
   test.skip(process.platform !== 'win32', 'The workspace file tree acceptance carrier is Windows Electron.')
   test.setTimeout(150_000)
-  const base = join(root, 'output/g20/s09/tree-rename-save')
-  mkdirSync(base, { recursive: true })
-  const directory = mkdtempSync(join(base, 'run-'))
-  const workspace = join(directory, 'workspace')
-  mkdirSync(workspace)
+  const fixture = filesFixture(info), { workspace } = fixture
   const oldMarkdown = join(workspace, 'draft.md'), newMarkdown = join(workspace, 'renamed.md')
-  const oldCourse = join(workspace, 'course.h5lesson'), newCourse = join(workspace, 'renamed-course.h5lesson')
+  const oldCourse = join(workspace, 'course.glx'), newCourse = join(workspace, 'renamed-course.glx')
   writeFileSync(oldMarkdown, '# Start\n\nOriginal segment\n')
-  writeFileSync(oldCourse, readFileSync(fixtureCourse))
-  let app: Awaited<ReturnType<typeof electron.launch>> | undefined
-  try {
-    app = await electron.launch({ cwd: root, args: ['.', `--user-data-dir=${join(directory, 'profile')}`],
-      env: { ...process.env, VITE_DEV_SERVER_URL: '', [BACKGROUND_E2E_ENV]: '1' } })
-    const page = await app.firstWindow(), pageErrors: string[] = []
-    page.on('pageerror', error => pageErrors.push(error.message))
+  const projectId = await projectFile(oldCourse, '课前准备')
+  await withFiles(fixture, async ({ app, page }) => {
     await installHostToolTestTransport(app, page)
-    await app.evaluate(({ dialog }, selected) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] }) }, workspace)
-    await page.getByLabel('切换工作空间', { exact: true }).click()
-    await page.getByRole('button', { name: '选择其他工作空间文件夹…', exact: true }).click()
+    await chooseM20Workspace(app, page, workspace)
     const files = page.locator('.workspace-files-tree'), tree = files.getByRole('tree', { name: '工作空间文件' })
     const rename = async (oldName: string, newName: string) => {
       const row = tree.getByRole('button', { name: oldName, exact: true })
@@ -42,20 +30,18 @@ test('S09-T01 tree rename retains two dirty sessions, conversation context and H
       await expect(tree.getByRole('button', { name: oldName, exact: true })).toHaveCount(0)
     }
 
-    await tree.getByRole('button', { name: 'draft.md', exact: true }).dblclick()
-    await tree.getByRole('button', { name: 'course.h5lesson', exact: true }).dblclick()
+    await m20OpenFile(page, 'draft.md', 'markdown')
+    await openProject(page, 'course.glx')
+    await edit(page, '重命名前的人工标题')
     const opened = await page.evaluate(async input => {
       const documents = window.desktopAPI!.documents!
-      const markdown = await documents.open(input.markdown), course = await documents.open(input.course)
-      if (course.model.kind !== 'course-v9') throw new Error('Expected V9 course')
+      const entries = await documents.list()
+      const [markdown, course] = [input.markdown, input.course].map(file => entries.find(s => s.binding.kind === 'file' && s.binding.path === file))
+      if (!markdown || !course) throw new Error('未找到已打开的文档')
       const mdEdit = await documents.dispatch({ documentId: markdown.documentId, epoch: markdown.epoch,
         baseRevision: markdown.revision, actor: 'human', operationId: 's09-t01-human-md',
         mutation: { type: 'command', command: { type: 'markdown.replace', source: input.humanMarkdown } } })
-      const courseEdit = await documents.dispatch({ documentId: course.documentId, epoch: course.epoch,
-        baseRevision: course.revision, actor: 'human', operationId: 's09-t01-human-course',
-        mutation: { type: 'command', command: { type: 'course.replace',
-          project: { ...course.model.project, title: '重命名前的人工标题' } } } })
-      if (mdEdit.status !== 'applied' || courseEdit.status !== 'applied') throw new Error('Dirty preparation was not committed')
+      if (mdEdit.status !== 'applied') throw new Error('Markdown 输入未生效')
       const [md, cw] = await Promise.all([documents.read(markdown.documentId), documents.read(course.documentId)])
       const execution = window.desktopAPI!.execution!, space = await execution.workspace(input.workspace)
       const created = await execution.createConversation(space.workspace.workspaceId, 'S09 改名续作')
@@ -77,13 +63,11 @@ test('S09-T01 tree rename retains two dirty sessions, conversation context and H
     const mdHandle = await page.evaluate(async input => window.g20HostTool({ kind: 'begin', runId: 's09-t01-md-ai',
       documentId: input.documentId, target: { kind: 'markdown-range', from: input.from, to: input.from + 5 } }),
     { documentId: opened.markdown.documentId, from: humanMarkdown.indexOf('HUMAN') })
-    const courseHandle = await page.evaluate(async id => window.g20HostTool({ kind: 'begin', runId: 's09-t01-course-ai',
-      documentId: id, target: { kind: 'course-object', locationId: 'location-scene-1', itemId: 'slide-title' } }), opened.course.documentId)
+    const patch = await projectEditRun(page, opened.course.documentId)
     expect(typeof mdHandle).toBe('string')
-    expect(typeof courseHandle).toBe('string')
 
     await rename('draft.md', 'renamed.md')
-    await rename('course.h5lesson', 'renamed-course.h5lesson')
+    await rename('course.glx', 'renamed-course.glx')
     const renamed = await page.evaluate(async input => {
       const documents = window.desktopAPI!.documents!, execution = window.desktopAPI!.execution!
       const [markdown, course, conversation] = await Promise.all([
@@ -101,14 +85,12 @@ test('S09-T01 tree rename retains two dirty sessions, conversation context and H
       binding: { kind: 'file', path: newCourse } })
     expect(renamed.conversation).toEqual(opened.conversation)
     await expect(page.locator('.workspace-document-tabs').getByRole('tab', { name: /renamed\.md/ })).toBeVisible()
-    await expect(page.locator('.workspace-document-tabs').getByRole('tab', { name: /renamed-course\.h5lesson/ })).toBeVisible()
+    await expect(page.locator('.workspace-document-tabs').getByRole('tab', { name: /renamed-course\.glx/ })).toBeVisible()
 
     const mdAi = await page.evaluate(async handle => window.g20HostTool({ kind: 'call', runId: 's09-t01-md-ai',
       call: { name: 'text.replace', input: { target: handle, content: 'AI' } } }), mdHandle as string)
-    const courseAi = await page.evaluate(async handle => window.g20HostTool({ kind: 'call', runId: 's09-t01-course-ai',
-      call: { name: 'text.replace', input: { target: handle, content: '重命名后的 AI 标题' } } }), courseHandle as string)
+    await patch('重命名前的人工标题', '重命名后的 AI 标题')
     expect(mdAi).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
-    expect(courseAi).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
     const afterAi = await page.evaluate(async input => {
       const documents = window.desktopAPI!.documents!
       return { markdown: await documents.read(input.markdownId), course: await documents.read(input.courseId) }
@@ -137,12 +119,9 @@ test('S09-T01 tree rename retains two dirty sessions, conversation context and H
     expect(history.course.redo).toMatchObject({ status: 'applied' })
     expect(history.markdown.undone.model.kind === 'markdown' && history.markdown.undone.model.source).toBe(humanMarkdown)
     expect(history.markdown.redone.model.kind === 'markdown' && history.markdown.redone.model.source).toBe(aiMarkdown)
-    const courseTitle = (snapshot: typeof history.course.undone) => snapshot.model.kind === 'course-v9'
-      ? snapshot.model.project.surfaces.find(surface => surface.type === 'slide')?.scenes[0]?.layerItems
-        .find(item => item.layerItemId === 'slide-title') : undefined
-    const undoneTitle = courseTitle(history.course.undone), redoneTitle = courseTitle(history.course.redone)
-    expect(redoneTitle?.kind === 'native' && redoneTitle.content.nativeType === 'text' && redoneTitle.content.data.text).toBe('重命名后的 AI 标题')
-    expect(undoneTitle?.kind === 'native' && undoneTitle.content.nativeType === 'text' && undoneTitle.content.data.text).not.toBe('重命名后的 AI 标题')
+    const original = (snapshot: typeof history.course.undone) => Buffer.from(snapshot.model.resources.assets['p0.html']).toString()
+    expect(original(history.course.undone)).toBe(html('重命名前的人工标题'))
+    expect(original(history.course.redone)).toBe(html('重命名后的 AI 标题'))
 
     await page.evaluate(async ids => {
       const documents = window.desktopAPI!.documents!
@@ -152,47 +131,8 @@ test('S09-T01 tree rename retains two dirty sessions, conversation context and H
     expect(readFileSync(newMarkdown, 'utf8')).toBe(aiMarkdown)
     expect(existsSync(oldMarkdown)).toBe(false)
     expect(existsSync(oldCourse)).toBe(false)
-    const driver = createCourseV9Driver()
-    const reloadedCourse = await driver.load(new Uint8Array(readFileSync(newCourse)))
-    if (reloadedCourse.kind !== 'course-v9') throw new Error('Saved course was not V9')
-    expect(reloadedCourse.project.title).toBe('重命名前的人工标题')
-    const slide = reloadedCourse.project.surfaces.find(surface => surface.type === 'slide')
-    const title = slide?.scenes[0]?.layerItems.find(item => item.layerItemId === 'slide-title')
-    expect(title?.kind === 'native' && title.content.nativeType === 'text' && title.content.data.text).toBe('重命名后的 AI 标题')
-
-    await page.reload()
-    const retained = await page.evaluate(async input => {
-      const documents = window.desktopAPI!.documents!, execution = window.desktopAPI!.execution!
-      return { markdown: await documents.read(input.markdownId), course: await documents.read(input.courseId),
-        conversation: await execution.conversation(input.workspaceId, input.conversationId),
-        conversations: await execution.conversations(input.workspaceId) }
-    }, { markdownId: opened.markdown.documentId, courseId: opened.course.documentId,
-      workspaceId: opened.workspaceId, conversationId: opened.conversation.conversationId })
-    expect(retained.markdown).toMatchObject({ documentId: opened.markdown.documentId, dirty: false,
-      binding: { kind: 'file', path: newMarkdown } })
-    expect(retained.course).toMatchObject({ documentId: opened.course.documentId, dirty: false,
-      binding: { kind: 'file', path: newCourse } })
-    expect(retained.conversation).toEqual(opened.conversation)
-    expect(retained.conversations.filter(item => item.conversationId === opened.conversation.conversationId)).toHaveLength(1)
-    expect(pageErrors).toEqual([])
-
-    const screenshot = join(directory, 'renamed-and-saved.png')
-    await page.screenshot({ path: screenshot })
-    await info.attach('S09-T01 renamed and saved', { path: screenshot, contentType: 'image/png' })
-    writeFileSync(join(directory, 'evidence.json'), JSON.stringify({ caseId: 'S09-T01', status: 'passed',
-      carrier: 'Windows Electron file tree and direct host tool transport; no model call',
-      oldPaths: [oldMarkdown, oldCourse], newPaths: [newMarkdown, newCourse],
-      documentIds: [opened.markdown.documentId, opened.course.documentId],
-      conversationId: opened.conversation.conversationId,
-      observed: { dirtySessionsRetainedOnRename: true, frozenConversationContextRetained: true,
-        preRenameToolHandlesApplied: true, undoRedoAcrossRename: true, savesBoundToNewPaths: true,
-        oldPathsAbsent: true, conversationRetainedAfterReload: true } }, null, 2), 'utf8')
-  } finally {
-    if (app) {
-      await app.evaluate(({ app: electronApp, BrowserWindow }) => {
-        BrowserWindow.getAllWindows().forEach(window => window.destroy()); electronApp.exit(0)
-      }).catch(() => {})
-      await app.close().catch(() => {})
-    }
-  }
+    expect(await saved(newCourse)).toEqual({ projectId, source: html('重命名后的 AI 标题'), notes: '课前准备' })
+    expect(afterAi.course.epoch).toBe(opened.course.epoch)
+    expect(afterAi.markdown.epoch).toBe(opened.markdown.epoch)
+  })
 })

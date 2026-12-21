@@ -134,7 +134,7 @@ describe('REL-T11 recovery evidence', () => {
           messages: [], initialMessageCount: 0, requests: [], tools: [] }
         const submission = { schemaVersion: 1, submissionId, workspaceId: 'space', conversationId: 'conversation',
           runId, ...(index ? { retryOfRunId: `run-${index - 1}` } : {}), state: 'accepted', mode: 'queue',
-          digest: `digest-${index}`, start: { taskId: submissionId, conversationId: 'conversation' },
+          digest: `digest-${index}`, start: run.input,
           text: 'same task', documents: [], attachments: [], attachmentIds: [], permission: 'workspace',
           model: { provider: 'teamorouter', model: 'deepseek-flash', accountId: 'test', billing: 'metered' },
           createdAt: 1000 + index, updatedAt: 2000 + index }

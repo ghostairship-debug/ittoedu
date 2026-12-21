@@ -1,22 +1,26 @@
+// @vitest-environment node
+import { JSDOM } from 'jsdom'
 import { expect, it } from 'vitest'
-import { programOffsets, removeProgramOffset } from '../../src/renderer/documents/programOffsets'
-import type { ComponentAuthorRecord } from '../../src/shared/contracts/component-platform/runtime'
+import { applyElementDragToSource } from '../../src/shared/html/v2/directEditFacade'
+import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 
-it('can return one axis to the web layout without losing other canvas edits', () => {
-  const east: ComponentAuthorRecord = {
-    kind: 'text', binding: { kind: 'dom', baseline: '东门', path: [{ tag: 'button', index: 0 }] },
-    overrides: { text: '东入口', style: { color: 'red' },
-      geometry: { textBlock: true, translateX: 2, fractionX: .29, translateY: 16, width: 70 } },
-  }
-  const west: ComponentAuthorRecord = {
-    kind: 'text', binding: { kind: 'dom', baseline: '西门', path: [{ tag: 'button', index: 1 }] },
-    overrides: { geometry: { control: true, fractionX: -.12 } },
-  }
-  const next = removeProgramOffset({ east, west }, 'east', 'X')
-  expect(next.east.overrides).toEqual({ text: '东入口', style: { color: 'red' },
-    geometry: { textBlock: true, translateY: 16, width: 70 } })
-  expect(next.west).toBe(west)
-  expect(east.overrides.geometry?.fractionX).toBe(.29)
-  expect(programOffsets(next).map(o => [o.label, o.axis])).toEqual([['东入口', 'Y'], ['西门', 'X']])
-  expect(removeProgramOffset(next, 'west', 'X')).toEqual({ east: next.east })
+it('returns only the horizontal axis to the web layout while preserving both buttons and the vertical edit', () => {
+  const source = '<button id="east">东门</button><button id="west" style="translate: -12% 0px">西门</button>'
+  const moved = patchHtmlAuthoringRecords(source, {
+    east: { kind: 'text', binding: { kind: 'dom', baseline: '东门', path: [{ tag: 'button', index: 0, attributes: { id: 'east' } }] },
+      overrides: { text: '东入口', style: { color: 'red' }, geometry: { control: true, translateX: 2, translateY: 16, width: 70 } } },
+  })
+  const reset = applyElementDragToSource(moved, 'east', { dx: -2, dy: 0 })
+  expect(reset.applied).toBe(true)
+  const { window } = new JSDOM(reset.source)
+  try {
+    const east = window.document.querySelector('button')!
+    expect(east.textContent).toBe('东入口')
+    expect(east.style.width).toBe('70px')
+    expect(east.style.color).toBe('red')
+    expect(east.style.translate).toBe('0px 16px')
+    expect(window.document.querySelector<HTMLButtonElement>('#west')!.style.translate).toBe('-12% 0px')
+  } finally { window.close() }
+  expect(reset.source).not.toContain('cw-html-authoring')
+  expect(moved).toContain('2px 16px')
 })

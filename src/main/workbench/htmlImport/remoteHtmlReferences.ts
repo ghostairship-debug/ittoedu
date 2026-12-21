@@ -1,4 +1,4 @@
-import type { ExtractHtmlResourcesResult, ImportDiagnostic, RemoteReference } from './types'
+import type { ExtractHtmlResourcesResult, ImportDiagnostic, RemoteReference } from '../../../core/htmlImport/types'
 
 export function remoteHttpsOrigin(reference: RemoteReference): string | null {
   const value = reference.url.trim()

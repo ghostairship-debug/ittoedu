@@ -37,7 +37,7 @@ async function renameActive(page: Page, title: string) {
   await expect(active).toHaveAttribute('aria-label', title)
 }
 
-test('S10 conversation homes filter the left list, preserve the right draft, and follow file rename/deletion', async ({}, info) => {
+test('S10 the workspace list and draft survive file changes while a stored conversation home follows rename/deletion', async ({}, info) => {
   test.skip(process.platform !== 'win32', 'The file tree and recycle-bin action use the Windows desktop carrier.')
   test.setTimeout(180_000)
   const fixture = selectionFixtures(), server = await localReply()
@@ -52,47 +52,64 @@ test('S10 conversation homes filter the left list, preserve the right draft, and
     await setupSelectionUI(app, page, server.endpoint, fixture.workspace)
     const files = page.locator('.workspace-files-tree')
     const tree = files.getByRole('tree', { name: '工作空间文件' })
-    const sessions = page.getByRole('region', { name: '会话管理区', exact: true })
+    const sessions = page.getByRole('complementary', { name: '会话列表', exact: true })
     const row = (title: string) => sessions.locator('.execution-assistant__session-row').filter({ has: page.getByRole('button', { name: title, exact: true }) })
-    const composer = page.getByRole('textbox', { name: '给创作助手发消息', exact: true })
-    const current = page.locator('.execution-assistant__title > strong')
+    const composer = page.getByRole('textbox', { name: '给果铃AI发消息', exact: true })
+    const current = sessions.locator('.execution-assistant__session-row > button[aria-current="page"]')
 
     await expect(tree.getByRole('button', { name: 'Unit', exact: true })).toBeVisible()
     await renameActive(page, '根会话')
-    await tree.getByRole('button', { name: '展开 Unit', exact: true }).click()
-    await tree.getByRole('button', { name: 'a.md', exact: true }).click()
-    await expect(sessions.getByRole('button', { name: '根会话', exact: true })).toHaveCount(0)
-    await expect(current).toHaveText('根会话')
     await sessions.getByRole('button', { name: '新建会话', exact: true }).click()
+    await expect(current).toHaveText('新会话')
+    // The host accepts a file home only for a new, empty conversation.
+    // Configure this existing-record case before naming it or opening a file.
+    const identity = await page.evaluate(async root => {
+      const api = window.desktopAPI.execution!
+      const { workspace } = await api.workspace(root)
+      const blank = (await api.conversations(workspace.workspaceId)).find(value => !value.title)!
+      const { workspaceId, conversationId } = await api.setConversationHome!({
+        workspaceId: workspace.workspaceId, conversationId: blank.conversationId, home: { kind: 'file', path: 'Unit/a.md' },
+      })
+      return { workspaceId, conversationId }
+    }, fixture.workspace)
     await renameActive(page, '文件 A')
-    await expect(row('文件 A')).toContainText('文件 · Unit/a.md')
+    await tree.getByRole('button', { name: '展开 Unit', exact: true }).click()
+    const aFile = tree.getByRole('button', { name: 'a.md', exact: true })
+    await aFile.dblclick()
+    await expect(page.getByRole('tab', { name: /^a\.md/ })).toHaveAttribute('aria-selected', 'true')
+    await expect(current).toHaveText('文件 A')
+    await expect(row('根会话')).toBeVisible()
 
-    // The home is a default reference even though this file was never opened in a tab.
+    // The active tab supplies the message reference. The workspace-wide
+    // conversation list is independent of the selection in the file tree.
     await composer.fill('只讨论 A 文件')
-    await expect(page.getByLabel('本条消息的引用', { exact: true })).toContainText('默认引用 Unit/a.md')
+    await page.getByRole('button', { name: /^查看引用与附件/ }).click()
+    await expect(page.getByLabel('本条消息的引用', { exact: true })).toContainText('a.md')
+    await page.getByRole('button', { name: '关闭引用与附件', exact: true }).click()
     await page.getByRole('button', { name: '发送', exact: true }).click()
     await expect(page.getByText('本地归属回复', { exact: true })).toBeVisible()
     const aRun = await page.evaluate(async root => {
       const api = window.desktopAPI.execution!
       const opened = await api.workspace(root)
       const a = (await api.conversations(opened.workspace.workspaceId)).find(value => value.title === '文件 A')!
-      return { home: a.home, run: await api.run(a.runIndex.builtinRunIds.at(-1)!), files: await window.desktopAPI.documents!.list() }
+      return { conversationId: a.conversationId, run: await api.run(a.runIndex.builtinRunIds.at(-1)!), files: await window.desktopAPI.documents!.list() }
     }, fixture.workspace)
-    expect(aRun.home).toMatchObject({ kind: 'file', path: 'Unit/a.md' })
+    expect(aRun.conversationId).toBe(identity.conversationId)
     expect(aRun.run?.input.documents).toHaveLength(1)
     const referencedId = aRun.run!.input.documents[0]!.documentId
     expect(aRun.files.find(value => value.documentId === referencedId)?.binding).toMatchObject({ kind: 'file', path: join(folder, 'a.md') })
     expect(server.requests).toHaveLength(1)
 
+    await page.getByRole('button', { name: '关闭 a.md', exact: true }).click()
     await tree.getByRole('button', { name: 'b.md', exact: true }).click()
-    await expect(sessions.getByRole('button', { name: '文件 A', exact: true })).toHaveCount(0)
     await expect(current).toHaveText('文件 A')
     await sessions.getByRole('button', { name: '新建会话', exact: true }).click()
+    await expect(current).toHaveText('新会话')
     await renameActive(page, '文件 B')
     await composer.fill('B 的未发送草稿')
-    await tree.getByRole('button', { name: 'a.md', exact: true }).click()
+    await aFile.click()
     await expect(row('文件 A')).toBeVisible()
-    await expect(sessions.getByRole('button', { name: '文件 B', exact: true })).toHaveCount(0)
+    await expect(row('文件 B')).toBeVisible()
     await expect(current).toHaveText('文件 B')
     await expect(composer).toHaveValue('B 的未发送草稿')
     await tree.getByRole('button', { name: 'Unit', exact: true }).click()
@@ -100,25 +117,28 @@ test('S10 conversation homes filter the left list, preserve the right draft, and
     await expect(row('文件 B')).toBeVisible()
     await expect(current).toHaveText('文件 B')
     await expect(composer).toHaveValue('B 的未发送草稿')
-    await tree.getByRole('button', { name: '工作空间根目录', exact: true }).click()
     await expect(row('根会话')).toBeVisible()
 
-    // In-app file operations keep the conversation but update its visible home.
-    const aFile = tree.getByRole('button', { name: 'a.md', exact: true })
+    // Only the actual file operations should relocate the stored home.
+    const home = () => page.evaluate(async ({ workspaceId, conversationId }) =>
+      (await window.desktopAPI.execution!.conversations(workspaceId)).find(item => item.conversationId === conversationId)?.home, identity)
+    expect(await home()).toMatchObject({ kind: 'file', path: 'Unit/a.md' })
     await aFile.click(); await aFile.press('F2')
     await files.getByLabel('文件名称').fill('renamed.md')
     await files.getByRole('button', { name: '确认', exact: true }).click()
-    await tree.getByRole('button', { name: 'Unit', exact: true }).click()
-    await expect(row('文件 A')).toContainText('Unit/renamed.md')
+    await expect.poll(home).toMatchObject({ kind: 'file', path: 'Unit/renamed.md' })
+    await expect(row('文件 A')).toBeVisible()
     await expect(current).toHaveText('文件 B')
     await expect(composer).toHaveValue('B 的未发送草稿')
     await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false }) })
     const renamed = tree.getByRole('button', { name: 'renamed.md', exact: true })
     await renamed.click(); await renamed.press('Delete')
-    await expect(row('文件 A')).toContainText('已删除')
-    await expect(row('文件 A')).toContainText('Unit/renamed.md')
+    await expect(renamed).toHaveCount(0)
+    await expect.poll(home).toMatchObject({ kind: 'file', path: 'Unit/renamed.md', missing: true })
+    await expect(row('文件 A')).toBeVisible()
     await expect(current).toHaveText('文件 B')
     await expect(composer).toHaveValue('B 的未发送草稿')
+    expect(server.requests).toHaveLength(1)
     expect(errors).toEqual([])
     const screenshot = join(fixture.directory, 'conversation-homes.png')
     await page.screenshot({ path: screenshot })

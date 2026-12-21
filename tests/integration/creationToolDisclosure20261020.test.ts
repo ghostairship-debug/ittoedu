@@ -4,7 +4,9 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { batchInputSchema, describeTools, toolRegistration } from '../../src/core/tools/ToolCatalog'
 import { ProgrammaticToolRunner } from '../../src/main/workbench/execution/ProgrammaticToolRunner'
 import { serializeChatGPTResponsesRequest, CHATGPT_RESPONSES_BASE_URL } from '../../src/main/workbench/providers/ChatGPTResponsesProvider'
@@ -17,54 +19,59 @@ import type { ModelEvent, ModelProvider } from '../../src/shared/workbench/model
 const roots: string[] = []
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true, maxRetries: 5 }) })
 
-it('discovers complete tools without a document, keeps valid mixed names and enforces actual targets after discovery', async () => {
+it('keeps mixed discovery separate from the actual GLX document and programmatic grant', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'creation-disclosure-')); roots.push(root)
   const host = new DocumentHostService(path.join(root, 'documents'))
-  await host.tools.beginRun({ runId: 'new', actor: 'agent', documents: [], fileAccess: { workspaceRoot: root, permission: 'workspace' } })
-  await host.tools.loadToolFamilies('new', ['layout'], ['object.author', 'missing.tool'])
-  const first = await host.tools.describeRun('new')
-  expect(first.map(tool => tool.name)).toEqual(expect.arrayContaining(['course.configure', 'object.author']))
-  await host.tools.loadToolFamilies('new', ['layout'], ['missing.tool', 'object.author'])
-  expect(await host.tools.describeRun('new')).toEqual(first)
-  expect(await host.tools.execute('new', 'no-target', { name: 'course.configure', input: { target: 'missing-target', settings: { title: 'NO WRITE' } } }))
-    .toMatchObject({ kind: 'error' })
-  expect(host.registry.size).toBe(0)
-
-  const document = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10('Original'), resources: { assets: {}, components: {} } }, 'new.glx')
-  await host.tools.attachRunDocument('new', document.documentId, true, 'initialize')
-  const target = await host.tools.issueTarget('new', document.documentId, { kind: 'document' })
-  expect(await host.tools.execute('new', 'configure', { name: 'course.configure', input: { target, settings: { title: 'Ready' } } }))
-    .toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
-
-  await host.tools.beginRun({ runId: 'external', actor: 'external', documents: [{ documentId: document.documentId, writable: [{ kind: 'document' }] }] })
-  expect((await host.tools.describeRun('external')).map(tool => tool.name)).not.toContain('course.configure')
-  const externalTarget = await host.tools.issueTarget('external', document.documentId, { kind: 'document' })
-  const call = { name: 'course.configure', input: { target: externalTarget, settings: { title: 'External direct' } } }
-  expect(await host.tools.execute('external', 'direct', call)).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
-
-  const definitions = describeTools(['course.configure']).map(tool => ({
-    name: tool.name, description: tool.description, inputSchema: tool.schema as ModelJsonObject,
-  }))
-  const runner = new ProgrammaticToolRunner({ async execute(input) {
-    await input.call('course.configure', { target: externalTarget, settings: { title: 'Programmatic direct' } })
-    return { status: 'completed', value: 'done' }
-  } })
-  expect(await runner.execute({ runId: 'external', callId: 'ptc', code: '', definitions,
-    executeTool: (callId, operation) => host.tools.execute('external', callId, operation) })).toMatchObject({ kind: 'read', data: { status: 'completed' } })
-  expect(await host.internalAPI.read(document.documentId)).toMatchObject({ revision: 3, model: { project: { title: 'Programmatic direct' } } })
+  const edit = (id: string, revision: number, title: string) => ({
+    operationId: id, expectedRevision: revision, operations: [{ op: 'page.update', pageId: 'start', patch: { title } }],
+  })
+  try {
+    await host.tools.beginRun({ runId: 'new', actor: 'agent', documents: [], fileAccess: { workspaceRoot: root, permission: 'workspace' } })
+    await host.tools.loadToolFamilies('new', ['layout'], ['project.edit', 'missing.tool'])
+    const first = await host.tools.describeRun('new')
+    expect(first.map(tool => tool.name)).not.toContain('project.edit')
+    await host.tools.loadToolFamilies('new', ['layout'], ['missing.tool', 'project.edit'])
+    expect(await host.tools.describeRun('new')).toEqual(first)
+    expect(await host.tools.execute('new', 'no-target', { name: 'project.edit', input: edit('not-authorized', 0, 'NO WRITE') }))
+      .toMatchObject({ kind: 'error' })
+    expect(host.registry.size).toBe(0)
+    const document = await host.createGlx(createGlxModel({ title: 'Original' }))
+    await host.tools.attachRunDocument('new', document.documentId, true, 'initialize')
+    expect((await host.tools.describeRun('new')).map(tool => tool.name)).toContain('project.edit')
+    expect(await host.tools.execute('new', 'configure', { name: 'project.edit', input: edit('new', 0, 'Ready') }))
+      .toMatchObject({ kind: 'read', data: { status: 'applied' } })
+    await host.tools.stop('new')
+    await host.tools.beginRun({ runId: 'external', actor: 'external', documents: [{ documentId: document.documentId, writable: [{ kind: 'document' }] }] })
+    const call = { name: 'project.edit', input: edit('direct', 1, 'External direct') }
+    expect(await host.tools.execute('external', 'direct', call)).toMatchObject({ kind: 'read', data: { status: 'applied' } })
+    const definitions = describeTools(['project.edit']).map(tool => ({
+      name: tool.name, description: tool.description, inputSchema: tool.schema as ModelJsonObject,
+    }))
+    const runner = new ProgrammaticToolRunner({ async execute(input) {
+      await input.call('project.edit', edit('programmatic', 2, 'Programmatic direct'))
+      return { status: 'completed', value: 'done' }
+    } })
+    expect(await runner.execute({ runId: 'external', callId: 'ptc', code: '', definitions,
+      executeTool: (callId, operation) => host.tools.execute('external', callId, operation) })).toMatchObject({ kind: 'read', data: { status: 'completed' } })
+    const current = await host.internalAPI.read(document.documentId)
+    expect(current.revision).toBe(3)
+    expect(modelToProjectData(current.model).deck.pages[0].title).toBe('Programmatic direct')
+    await host.tools.stop('external')
+  } finally { await closeTestDocuments(host) }
 })
 
-it('serializes tagged professional inputs while canonical parsers still reject invalid edits', () => {
-  const tools = describeTools(['object.author', 'interaction.update'])
+it('serializes current professional inputs while canonical parsers still reject invalid edits', () => {
+  const tools = describeTools(['project.edit', 'html.update', 'text.replace'])
   const valid = [
-    { name: 'object.author', input: { target: 'object', change: { kind: 'text-interaction', intent: { kind: 'annotation', content: 'A note' } } } },
-    { name: 'interaction.update', input: { target: 'button', change: { kind: 'click', action: 'scene.next' } } },
+    { name: 'html.update', input: { target: 'object', text: 'A note' } },
+    { name: 'text.replace', input: { target: 'button', content: '下一步' } },
   ]
   for (const operation of valid) expect(toolRegistration(operation.name)!.inputSchema.safeParse(operation.input).success).toBe(true)
   expect(batchInputSchema.safeParse({ operations: valid }).success).toBe(true)
-  expect(batchInputSchema.safeParse({ operations: [{ ...valid[1], input: { target: 'button', change: { kind: 'click', action: 'location-go' } } }] }).success).toBe(false)
-  expect(toolRegistration('object.author')!.inputSchema.safeParse({ target: 'object', change: { kind: 'table', edit: { kind: 'row-height', rowId: 'row', height: -1 } } }).success).toBe(false)
-  expect(tools.map(tool => tool.name).sort()).toEqual(['interaction.update', 'object.author'])
+  expect(batchInputSchema.safeParse({ operations: [{ ...valid[1], input: { target: 'button', content: 10 } }] }).success).toBe(false)
+  expect(toolRegistration('project.edit')!.inputSchema.safeParse({ operationId: 'bad', expectedRevision: 0,
+    operations: [{ op: 'block.resize', blockId: 'item', w: -1, h: 200 }] }).success).toBe(false)
+  expect(tools.map(tool => tool.name).sort()).toEqual(['html.update', 'project.edit', 'text.replace'])
   const selection: ModelSelection = { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat',
     baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'fixture' },
     billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } }

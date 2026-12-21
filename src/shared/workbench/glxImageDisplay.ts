@@ -1,0 +1,56 @@
+import { z } from 'zod'
+import { originalImageExtension } from '../document/fileResourceMime'
+
+export const isGlxImage = (path: string) => path.includes('.') && (!!originalImageExtension(path) || /\.(?:avif|ico)$/i.test(path))
+
+const ratio = z.number().min(0).max(1)
+const strength = z.number().min(0).max(3)
+const crop = z.strictObject({ left: ratio, right: ratio, top: ratio, bottom: ratio })
+  .refine(value => value.left + value.right < 1 && value.top + value.bottom < 1, '请保留可见图片范围')
+const filters = z.strictObject({ brightness: strength, contrast: strength, saturation: strength })
+const controls = z.strictObject({
+  fit: z.enum(['contain', 'cover', 'stretch']), rotation: z.number().int().multipleOf(90),
+  flipX: z.boolean(), flipY: z.boolean(), opacity: ratio, cornerRadius: z.number().nonnegative(),
+}).partial()
+
+/** Presentation belongs to one canvas block. All source files, including animation frames, stay untouched. */
+export const glxImageDisplaySchema = controls.extend({ crop: crop.optional(), filters: filters.optional() })
+export type GlxImageDisplay = z.infer<typeof glxImageDisplaySchema>
+export const glxImageChangeSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('display'), patch: controls.extend({ filters: filters.partial().optional() }) }),
+  z.strictObject({ kind: z.literal('crop'), crop }),
+  z.strictObject({ kind: z.literal('replace'), filename: z.string().min(1), mimeType: z.string().min(1), bytes: z.instanceof(Uint8Array) }),
+])
+export type GlxImageChange = z.infer<typeof glxImageChangeSchema>
+export const uncut = { left: 0, top: 0, right: 0, bottom: 0 }
+export function imageAppearance(value?: GlxImageDisplay) {
+  return { fit: 'contain' as const, rotation: 0, flipX: false, flipY: false, opacity: 1, cornerRadius: 0,
+    filters: { brightness: 1, contrast: 1, saturation: 1 }, crop: uncut, ...value }
+}
+
+export function imageStyles(frame: { w: number; h: number }, value: GlxImageDisplay) {
+  const { fit, rotation, flipX, flipY, opacity, cornerRadius, filters, crop } = imageAppearance(value)
+  const width = frame.w / (1 - crop.left - crop.right), height = frame.h / (1 - crop.top - crop.bottom)
+  const sideways = rotation % 180 !== 0
+  return {
+    clip: { position: 'relative', display: 'block', overflow: 'hidden', width: '100%', height: '100%', opacity, borderRadius: cornerRadius + 'px' },
+    image: {
+      position: 'absolute', display: 'block', objectFit: fit === 'stretch' ? 'fill' : fit,
+      width: (sideways ? height : width) * 100 / frame.w + '%',
+      height: (sideways ? width : height) * 100 / frame.h + '%',
+      left: (0.5 - crop.left) * width * 100 / frame.w + '%',
+      top: (0.5 - crop.top) * height * 100 / frame.h + '%',
+      transform: `translate(-50%,-50%) scale(${flipX ? -1 : 1},${flipY ? -1 : 1}) rotate(${rotation}deg)`,
+      filter: `brightness(${filters.brightness}) contrast(${filters.contrast}) saturate(${filters.saturation})`,
+    },
+  } as const
+}
+
+/** Only generated properties reach HTML. Never accept an arbitrary style attribute. */
+export function renderGlxImage(escapedSource: string, block?: { frame: { w: number; h: number }; image?: GlxImageDisplay }) {
+  if (!block?.image) return '<img alt="" src="' + escapedSource + '">'
+  const { clip, image } = imageStyles(block.frame, glxImageDisplaySchema.parse(block.image))
+  const css = (style: Record<string, string | number>) => Object.entries(style)
+    .map(([name, value]) => name.replace(/[A-Z]/g, c => '-' + c.toLowerCase()) + ':' + value).join(';')
+  return '<div style="' + css(clip) + '"><img alt="" src="' + escapedSource + '" style="' + css(image) + '"></div>'
+}

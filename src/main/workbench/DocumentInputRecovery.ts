@@ -13,8 +13,9 @@ import type { WorkspaceMutationAction } from './WorkspaceFiles'
 import { relocatedDocumentPath } from './DocumentFileCoordinator'
 import { readLegacyFlowDocumentInputs } from '../flowDocumentRecovery'
 
-type Owner = Pick<DocumentSnapshot, 'documentId' | 'epoch' | 'binding'> & { model:
-  { kind: Exclude<DocumentKind, 'course-v10'> } | { kind: 'course-v10'; project: { id: string } } }
+type Owner = Pick<DocumentSnapshot, 'documentId' | 'epoch' | 'binding'> & {
+  model: { kind: DocumentKind; resources?: DocumentSnapshot['model']['resources'] }
+}
 const bindingSchema = z.union([z.object({ kind: z.literal('file'), path: z.string(), version: z.string().nullable(), bindingVersion: z.number() }),
   z.object({ kind: z.literal('untitled'), suggestedName: z.string() })])
 const storedRecordSchema = authoringRecoveryRecordSchema.extend({ ownerEpoch: z.string(), active: z.boolean().default(false) })
@@ -87,10 +88,9 @@ export class DocumentInputRecovery {
   }
   private filename(documentId: string) { return path.join(this.directory, `${documentDigest({ documentId })}.inputs-v2.json`) }
   private envelope(owner: Owner, records: StoredRecord[] = []): Envelope {
-    if ('resources' in owner.model && (owner.model.resources as DocumentSnapshot['model']['resources'])?.glx && !isGlxDocument(owner.documentId))
+    if (owner.model.resources?.glx && !isGlxDocument(owner.documentId))
       throw new GlxLockedError()
-    return { schemaVersion: 2, documentId: owner.documentId, epoch: owner.epoch, binding: structuredClone(owner.binding), kind: owner.model.kind,
-      ...(owner.model.kind === 'course-v10' ? { projectId: owner.model.project.id } : {}), records }
+    return { schemaVersion: 2, documentId: owner.documentId, epoch: owner.epoch, binding: structuredClone(owner.binding), kind: owner.model.kind, records }
   }
   private async load(file: string): Promise<Envelope | null> {
     try {
@@ -128,28 +128,20 @@ export class DocumentInputRecovery {
   }
   private matches(owner: Owner, envelope: Envelope): boolean {
     const key = this.protectedInputs.get(envelope)
+    // A matching pathname alone cannot attach a protected GLX input to a
+    // replacement file, a plaintext document, or a previous format's draft.
     if (key && envelope.documentId !== owner.documentId && key.header.fileId !== getGlxKey(owner.documentId)?.header.fileId) return false
+    if (!!key !== isGlxDocument(owner.documentId)) return false
     if (envelope.documentId === owner.documentId) return true
-    if (envelope.legacyLocator && owner.model.kind === 'course-v10' && envelope.legacyLocator === this.legacyCourseLocator(owner)) return true
-    if (owner.binding.kind !== 'file' || envelope.binding.kind !== 'file'
-      || canonicalPath(owner.binding.path) !== canonicalPath(envelope.binding.path) || envelope.kind !== owner.model.kind) return false
-    return owner.model.kind !== 'course-v10' || envelope.projectId === owner.model.project.id
+    return owner.binding.kind === 'file' && envelope.binding.kind === 'file'
+      && canonicalPath(owner.binding.path) === canonicalPath(envelope.binding.path) && envelope.kind === owner.model.kind
   }
-  private legacyCourseLocator(owner: Owner): string {
-    return documentDigest({ projectId: owner.model.kind === 'course-v10' ? owner.model.project.id : null,
-      file: owner.binding.kind === 'file' ? (process.platform === 'win32' ? owner.binding.path.toLowerCase() : owner.binding.path) : null })
-  }
-  /** One-time old filenames are read and merged before the source is consumed. */
+  /** Only single-file inputs predate protected GLX storage. */
   private async migrate(owner: Owner): Promise<void> {
-    const sources = [path.join(this.directory, `${documentDigest({ documentId: owner.documentId })}.json`)]
-    if (owner.model.kind === 'course-v10') sources.push(path.join(this.directory, `${documentDigest({ projectId: owner.model.project.id,
-      file: owner.binding.kind === 'file' ? (process.platform === 'win32' ? owner.binding.path.toLowerCase() : owner.binding.path) : null })}.json`))
-    for (const file of [...new Set(sources)]) {
-      // The overwhelmingly common path must not queue behind another document's legacy publication.
-      try { await fs.access(file) } catch (error) { if (absent(error)) continue; throw error }
-      await this.migrateAuthoringFile(file, owner)
-    }
-    await this.migrateLegacyFlow(owner)
+    if (isGlxDocument(owner.documentId)) return
+    const file = path.join(this.directory, `${documentDigest({ documentId: owner.documentId })}.json`)
+    try { await fs.access(file) } catch (error) { if (absent(error)) return; throw error }
+    await this.migrateAuthoringFile(file, owner)
   }
   private async migrateAuthoringFile(filename: string, owner?: Owner): Promise<void> {
     await this.maintain(async () => {
@@ -164,7 +156,7 @@ export class DocumentInputRecovery {
         const projectId = 'projectId' in value && typeof value.projectId === 'string' ? value.projectId : undefined
         const target: Envelope = targets.get(documentId) ?? (owner ? { ...this.envelope(owner), documentId, epoch }
           : { schemaVersion: 2, documentId, epoch, binding: { kind: 'untitled', suggestedName: '未认领的原始输入' },
-            kind: projectId ? 'course-v10' : 'text', ...(projectId ? { projectId } : {}), legacyLocator: path.basename(filename, '.json'), records: [] })
+            kind: 'text', ...(projectId ? { projectId } : {}), legacyLocator: path.basename(filename, '.json'), records: [] })
         const digest = contentDigest(kind, value)
         target.records = merge(target.records, [{ id: digest, digest, ownerDocumentId: documentId, ownerEpoch: epoch, kind, value, active: false }])
         targets.set(documentId, target)
@@ -182,14 +174,12 @@ export class DocumentInputRecovery {
   private flowEnvelope(value: z.infer<typeof flowDocumentRecoverySchema>): Envelope {
     const documentId = value.documentId ?? `unclaimed-flow:${documentDigest({ projectId: value.projectId, path: value.projectPath })}`
     return { schemaVersion: 2, documentId, epoch: String(value.documentEpoch ?? value.epoch),
-      kind: 'course-v10', projectId: value.projectId, binding: value.projectPath === null
-        ? { kind: 'untitled', suggestedName: '未认领的 Flow 原文' }
-        : { kind: 'file', path: value.projectPath, version: null, bindingVersion: 1 }, records: [] }
+      kind: 'text', projectId: value.projectId,
+      binding: { kind: 'untitled', suggestedName: '未认领的 Flow 原文' }, records: [] }
   }
-  private async migrateLegacyFlow(owner?: Owner): Promise<void> {
+  private async migrateLegacyFlow(): Promise<void> {
     if (!this.legacyFlowDirectory) return
     for (const source of await readLegacyFlowDocumentInputs(this.legacyFlowDirectory)) {
-      if (owner && !this.matches(owner, this.flowEnvelope(source.record))) continue
       await this.maintain(async () => {
         // Another reader may already have migrated and consumed this source while we waited.
         let value: z.infer<typeof flowDocumentRecoverySchema>
@@ -316,7 +306,9 @@ export class DocumentInputRecovery {
       await this.migrateLegacyFlow()
       // Protected drafts can only rejoin the corresponding unlocked GLX.
       // The legacy raw-input listing materializes a standalone plaintext .txt.
-      return this.maintain(async () => (await this.envelopes()).filter(value => !this.protectedInputs.has(value)))
+      return this.maintain(async () => (await this.envelopes()).filter(value => !this.protectedInputs.has(value))
+        .map((value): Envelope => value.kind === 'text' || value.kind === 'markdown' ? value
+          : { ...value, kind: 'text', binding: { kind: 'untitled', suggestedName: '原始输入材料.txt' } }))
     })
   }
 }

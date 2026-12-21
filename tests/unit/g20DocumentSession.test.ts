@@ -1,11 +1,10 @@
 // @vitest-environment node
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { glxDocumentDriver } from '../helpers/glxDocumentDriver'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { describe, expect, it } from 'vitest'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { createMarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
-import { createCourseV9Driver } from '../../src/core/drivers/CourseV9Driver'
 import type { DocumentModel, DocumentOperation, DocumentPersistence, DurableDocumentState } from '../../src/shared/workbench/document'
 
 function memoryPersistence() {
@@ -231,28 +230,26 @@ describe('G20 S02/S03 authoritative document session', () => {
     expect(persistence.states.at(-1)!.savedRevision).toBe(1)
   })
 
-  it('S02-T01 isolates two V9 documents and an untitled Markdown document with separate history/resources', async () => {
+  it('S02-T01 isolates two GLX v2 documents and an untitled Markdown document with separate history/resources', async () => {
     const persistence = memoryPersistence()
     let next = 0
-    const course = createCourseV9Driver()
-    const registry = new DocumentRegistry({ persistence: persistence.port, drivers: [createMarkdownDriver(), course], createId: () => `id-${++next}`, bindingKey: binding => binding.path.toLowerCase() })
-    const fixture = await course.load(new Uint8Array(readFileSync(resolve('tests/fixtures/course-project-v9/multi-asset.h5lesson'))))
-    const a = await registry.create(fixture, 'A.h5lesson')
-    const b = await registry.create(fixture, 'B.h5lesson')
+    const registry = new DocumentRegistry({ persistence: persistence.port, drivers: [createMarkdownDriver()], createId: () => `id-${++next}`, bindingKey: binding => binding.path.toLowerCase() })
+    const fixture = createGlxModel({ title: 'Shared original', files: { 'assets/book.xlsx': Uint8Array.from([0, 1, 255]) } })
+    const a = await registry.create(fixture, 'A.glx', false, await glxDocumentDriver())
+    const b = await registry.create(fixture, 'B.glx', false, await glxDocumentDriver())
     const c = await registry.create(md(), '新建.md')
     const original = a.read()
     for (const [session, title] of [[a, 'A edited'], [b, 'B edited']] as const) {
       const snapshot = session.read()
-      if (snapshot.model.kind !== 'course-v9') throw new Error('wrong fixture')
-      snapshot.model.project.title = title
-      const result = await session.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch, operationId: title, actor: 'human', baseRevision: snapshot.revision, mutation: { type: 'command', command: { type: 'course.replace', project: snapshot.model.project } } })
+      const source = JSON.stringify({ ...JSON.parse(snapshot.model.source), title })
+      const result = await session.execute(operation(session, title, source))
       expect(result.status).toBe('applied')
     }
     await c.execute(operation(c, 'md-edit', 'unsaved but readable'))
     await a.execute(history(a, 'undo-a', 'undo'))
-    expect(a.read().model).toMatchObject({ project: { title: fixture.kind === 'course-v9' ? fixture.project.title : '' } })
+    expect(a.read().model.source).toBe(fixture.source)
     expect(a.read().model.resources).toEqual(original.model.resources)
-    expect(b.read().model).toMatchObject({ project: { title: 'B edited' } })
+    expect(JSON.parse(b.read().model.source).title).toBe('B edited')
     expect((await c.drain()).model).toMatchObject({ source: 'unsaved but readable' })
     expect(new Set(registry.list().map(value => value.documentId)).size).toBe(3)
     expect(a.read().revision).toBe(original.revision + 2)

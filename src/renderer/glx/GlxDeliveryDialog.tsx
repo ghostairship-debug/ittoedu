@@ -1,0 +1,230 @@
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
+import { CircleCheck, Copy, FileDown, FolderOpen, Globe, Info, X } from 'lucide-react'
+import { isSourcePath } from '../../core/v2/projectPaths'
+import type { GlxDeliveryRequest } from '../../shared/workbench/glxDelivery'
+import type { IndependentCopyReceipt, PortableOfficePreview } from '../../shared/workbench/portableOffice'
+import './GlxDeliveryDialog.css'
+
+type Receipt = { path: string; warnings?: string[]; copy?: IndependentCopyReceipt }
+interface Props {
+  files: readonly string[]
+  protectedByPassword: boolean
+  documentId?: string
+  epoch?: string
+  revision?: number
+  workspaceDirectory?: string
+  onClose(): void
+  deliver(request: GlxDeliveryRequest): Promise<Receipt | null>
+}
+
+const choices = [
+  { type: 'reader', title: '读者网页', icon: Globe, action: '导出网页' },
+  { type: 'project', title: '可编辑工程', icon: FolderOpen, action: '另存工程' },
+  { type: 'copy', title: '独立副本', icon: Copy, action: '另存独立副本' },
+  { type: 'original', title: '单个原件', icon: FileDown, action: '导出原件' },
+] as const
+
+export function GlxDeliveryDialog({ files, protectedByPassword, onClose, deliver,
+  documentId, epoch, revision, workspaceDirectory: directory }: Props) {
+  const sources = files.filter(isSourcePath)
+  const [mode, setMode] = useState<typeof choices[number]['type']>('reader')
+  const documents = window.desktopAPI?.documents
+  const canCopy = !!(documents?.saveIndependentCopy && documentId && epoch)
+  const [preview, setPreview] = useState<PortableOfficePreview>()
+  const [selected, setSelected] = useState<string[]>([])
+  const [refresh, setRefresh] = useState(0)
+  const [previewError, setPreviewError] = useState('')
+  const [sourcePath, setSource] = useState(sources[0] ?? '')
+  const [enhanced, setEnhanced] = useState(false)
+  const [preventCopy, setPreventCopy] = useState(true)
+  const [visible, setVisible] = useState('')
+  const [invisible, setInvisible] = useState('')
+  const [locked, setLocked] = useState(protectedByPassword)
+  const [password, setPassword] = useState('')
+  const [confirmation, setConfirmation] = useState('')
+  const [result, setResult] = useState<Receipt | null>(null)
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
+  const inFlight = useRef(false)
+
+  useEffect(() => {
+    setSelected([]); setPreview(undefined); setPreviewError('')
+    if (mode !== 'copy' || !documents?.previewOfficeCopy || !documentId || !epoch) return
+    let active = true
+    void documents.previewOfficeCopy(documentId, epoch, directory).then(value => {
+      if (active) setPreview(value)
+    }, reason => {
+      if (active) setPreviewError(reason instanceof Error ? reason.message : '读取关联失败，请重新核对。')
+    })
+    return () => { active = false }
+  }, [mode, documentId, epoch, directory, refresh, documents])
+
+  const stale = preview && revision !== undefined && preview.revision !== revision
+  const mismatch = confirmation.length > 0 && confirmation !== password
+  const invalid = mode === 'project' ? locked && (!password || password !== confirmation)
+    : mode === 'copy' ? !canCopy || !!selected.length && (!preview || stale)
+    : mode === 'original' ? !sources.includes(sourcePath)
+    : enhanced && !preventCopy && !visible.trim() && !invisible.trim()
+
+  function clearPasswords() {
+    setPassword('')
+    setConfirmation('')
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (inFlight.current || invalid || result) return
+    inFlight.current = true
+    setPending(true)
+    setError('')
+    try {
+      if (mode === 'copy') {
+        if (!documents?.saveIndependentCopy || !documentId || !epoch) return
+        const copy = preview && selected.length
+          ? await documents.saveIndependentCopy(documentId, epoch, { directory, revision: preview.revision, selected })
+          : await documents.saveIndependentCopy(documentId, epoch)
+        if (copy) setResult({ path: copy.path, copy })
+        return
+      }
+      const request: GlxDeliveryRequest = mode === 'project' ? { type: mode, passphrase: locked ? password : null }
+        : mode === 'original' ? { type: mode, sourcePath }
+        : enhanced ? { type: mode, profile: 'enhanced', protection: { preventCopy,
+            ...(visible.trim() && { visibleWatermark: visible.trim() }),
+            ...(invisible.trim() && { invisibleWatermark: invisible.trim() }) } }
+        : { type: mode, profile: 'safe' }
+      const receipt = await deliver(request)
+      if (receipt) {
+        clearPasswords()
+        setResult(receipt)
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '交付未完成，请检查所选文件和保存位置。')
+    } finally {
+      inFlight.current = false
+      setPending(false)
+    }
+  }
+
+  function handleKeys(event: KeyboardEvent<HTMLFormElement>) {
+    event.stopPropagation()
+    if (event.key === 'Escape' && !inFlight.current && !event.nativeEvent.isComposing) onClose()
+    if (event.key !== 'Tab') return
+    const controls = event.currentTarget.querySelectorAll<HTMLElement>(
+      'button:enabled, select:enabled, input:enabled:not([type=radio]), input:enabled:checked[type=radio]')
+    const first = controls[0], last = controls[controls.length - 1]
+    if (event.target === (event.shiftKey ? first : last)) {
+      event.preventDefault()
+      const next = event.shiftKey ? last : first
+      next?.focus()
+    }
+  }
+
+  return createPortal(<div className="modal-backdrop" role="presentation">
+    <form className="modal glx-delivery" role="dialog" aria-modal="true" aria-labelledby="glx-delivery-title"
+      aria-busy={pending} onSubmit={submit} onKeyDown={handleKeys} onChange={() => setError('')}>
+      <header>
+        <h2 className="modal__title" id="glx-delivery-title">交付中心</h2>
+        <button className="icon-button" type="button" aria-label="关闭交付中心" disabled={pending} onClick={onClose}><X size={17} /></button>
+      </header>
+      {result ? <div className="glx-delivery__receipt" role="status">
+        <strong><CircleCheck size={17} />已保存到</strong>
+        <div>{result.path}</div>
+        {result.copy && <div>原稿保持打开。副本已转换 {result.copy.converted ?? 0} 处引用，仍有 {result.copy.remaining ?? 0} 处外部引用。</div>}
+        {result.warnings?.map((message, i) => <p key={i}>{message}</p>)}
+      </div> : <fieldset disabled={pending} aria-label="交付设置">
+        <div className="glx-delivery__types" role="radiogroup" aria-label="交付内容">
+          {choices.filter(item => item.type !== 'copy' || canCopy).map(({ type, title, icon: Icon }) => <label key={type}>
+            <input type="radio" name="deliveryType" autoFocus={type === 'reader'} checked={mode === type}
+              onChange={() => { clearPasswords(); setMode(type) }} />
+            <Icon size={17} aria-hidden />{title}
+          </label>)}
+        </div>
+        {mode === 'reader' && <>
+          <p>用浏览器离线打开，保留交互和已开放的试算。含媒体时请一并交付配套文件夹，或另存为 ZIP 网页包。</p>
+          <div className="glx-delivery__options" role="radiogroup" aria-label="网页保护">
+            <label><input type="radio" name="profile" checked={!enhanced} onChange={() => setEnhanced(false)} />安全档</label>
+            <label><input type="radio" name="profile" checked={enhanced} onChange={() => setEnhanced(true)} />增强档</label>
+          </div>
+          {enhanced && <>
+            <label><input type="checkbox" checked={preventCopy} onChange={event => setPreventCopy(event.target.checked)} />限制文本选择和复制</label>
+            <div className="glx-delivery__fields">
+              <label>可见水印<input value={visible} placeholder="可选，如作者名称" onChange={event => setVisible(event.target.value)} /></label>
+              <label>隐形水印<input value={invisible} placeholder="可选，如交付编号" onChange={event => setInvisible(event.target.value)} /></label>
+            </div>
+            {invalid && <p role="status">请开启复制限制或填写一种水印。</p>}
+            <p>隐形水印可从源码中读取，请勿填写机密信息。自检失败时会自动回退到安全档并提示。</p>
+          </>}
+          <aside><Info size={15} />移除工程配置和原始表格公式。网页代码和媒体仍可能被提取。</aside>
+        </>}
+        {mode === 'project' && <>
+          <p>将完整原件、画布和联动关系另存为 .glx 文件，接收人可在果铃中继续编辑。</p>
+          <div className="glx-delivery__options" role="radiogroup" aria-label="工程保护">
+            <label><input type="radio" name="lock" checked={!locked} onChange={() => { clearPasswords(); setLocked(false) }} />普通工程</label>
+            <label><input type="radio" name="lock" checked={locked} onChange={() => setLocked(true)} />口令保护</label>
+          </div>
+          {locked && <>
+            <div className="glx-delivery__fields">
+              <label>设置口令<input type="password" autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} /></label>
+              <label>确认口令<input type="password" autoComplete="new-password" value={confirmation} aria-invalid={mismatch}
+                onChange={event => setConfirmation(event.target.value)} /></label>
+            </div>
+            {mismatch && <p role="alert">两次输入的口令不一致。</p>}
+          </>}
+          <aside><Info size={15} />{locked ? '打开这份工程需要口令。口令遗忘后无法找回，请另行妥善保管。'
+            : (protectedByPassword ? '这份新工程将取消口令保护。' : '') + '普通工程不能直接解压，但任何拿到文件的人都可以在果铃中免密查看和编辑。'}</aside>
+        </>}
+        {mode === 'copy' && <>
+          <p>副本使用新的工程标识，单独记录编辑历史。原稿的保存位置和撤销记录不变。
+            {protectedByPassword && '打开副本仍需原口令。'}</p>
+          {documents?.previewOfficeCopy && <div className="glx-delivery__copy">
+            <div><strong>外部 Office 引用</strong>
+              <button type="button" className="secondary-button" onClick={() => { setError(''); setRefresh(n => n + 1) }}>重新核对</button>
+            </div>
+            {previewError ? <p role="alert">{previewError} 可重新核对，或保留外部引用直接另存。</p>
+              : stale ? <p role="alert">当前稿已变化，请重新核对要带入的引用。</p>
+              : !preview ? <p role="status">正在读取引用…</p>
+              : !preview.groups.length ? <p>没有可转入副本的外部引用。</p>
+              : <p>勾选要在副本中改用内部原件的引用。未勾选的内容保留现有读数和外部引用。</p>}
+            {preview?.groups.map(group => <section key={group.id}>
+              <label>
+                <input type="checkbox" checked={selected.includes(group.id)}
+                  onChange={event => setSelected(event.target.checked ? [...selected, group.id] : selected.filter(id => id !== group.id))} />
+                {group.kind === 'embedded' ? '复用已有原件' : '收录完整原件'} · {group.source}
+                {group.embedded && ' · ' + group.embedded.name}
+              </label>
+              {group.consumers.map((item, i) => <p key={i}>
+                {item.document} · {item.count} 处 {item.locations.join('、')}
+              </p>)}
+            </section>)}
+            {preview?.groups.some(group => group.kind === 'include') && <aside><Info size={15} />
+              收录会带入整份 Word 文稿或 Excel 工作簿，包括未显示的工作表和单元格。</aside>}
+            {!!preview?.skipped.length && <details open>
+              <summary>暂不能转换的引用</summary>
+              {preview.skipped.map((item, i) => <p key={i}>{item.document} · {item.source} · {item.count} 处 · {item.reason}</p>)}
+            </details>}
+          </div>}
+        </>}
+        {mode === 'original' && <>
+          <p>取出所选文件的当前版本，不包含画布、工程配置或其他依赖。引用其他文件的网页可能需要配套资源。</p>
+          {sources.length ? <label className="glx-delivery__source">选择原件
+            <select value={sourcePath} onChange={event => setSource(event.target.value)}>
+              {!sources.includes(sourcePath) && <option disabled value={sourcePath}>请重新选择</option>}
+              {sources.map(path => <option key={path} value={path}>{path}</option>)}
+            </select>
+          </label> : <p role="status">当前工程没有可导出的原件。</p>}
+          <aside><Info size={15} />原件不受工程口令保护，可能包含源码、公式或隐藏数据。请确认后再分享。</aside>
+        </>}
+        {error && <p role="alert">{error}</p>}
+      </fieldset>}
+      <footer className="modal__actions">
+        {result ? <button type="button" className="primary-button" autoFocus onClick={onClose}>完成</button> : <>
+          <button type="button" className="secondary-button" disabled={pending} onClick={onClose}>取消</button>
+          <button type="submit" className="primary-button" disabled={pending || invalid}>
+            {pending ? '正在交付…' : choices.find(choice => choice.type === mode)!.action}
+          </button>
+        </>}
+      </footer>
+    </form>
+  </div>, document.body)
+}

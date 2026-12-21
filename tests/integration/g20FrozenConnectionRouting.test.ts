@@ -87,10 +87,10 @@ it('freezes the active Token Plan route through tool continuation while a later 
     if (request.url === '/token/v1/chat/completions' && received.length === 1) {
       await gate
       const references = JSON.parse(fixed!.slice(fixed!.indexOf('：') + 1)) as Array<{ writable: Array<{ target: string }> }>
-      const name = body.tools.find(tool => tool.function.name === modelToolWireName('text.replace'))?.function.name
+      const name = body.tools.find(tool => tool.function.name === modelToolWireName('file.patch'))?.function.name
       if (!name) throw new Error('text replace tool unavailable')
       sse(response, 'token-actual', [
-        { id: 'token-response-1', object: 'chat.completion.chunk', model: 'token-actual', choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'token-tool-1', type: 'function', function: { name, arguments: JSON.stringify({ target: references[0]!.writable[0]!.target, content: 'first changed\n' }) } }] }, finish_reason: null }] },
+        { id: 'token-response-1', object: 'chat.completion.chunk', model: 'token-actual', choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'token-tool-1', type: 'function', function: { name, arguments: JSON.stringify({ target: references[0]!.writable[0]!.target, oldText: firstText, newText: 'first changed\n' }) } }] }, finish_reason: null }] },
         { id: 'token-response-1', object: 'chat.completion.chunk', model: 'token-actual', choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] },
       ])
     } else if (request.url === '/token/v1/chat/completions') {

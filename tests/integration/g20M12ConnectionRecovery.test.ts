@@ -111,7 +111,8 @@ async function fixture(fault: Fault, holdFirstFailure = false) {
 async function partialDocumentFixture(options: { source?: string; replacement?: string; selection?: boolean;
   derivedTarget?: { from: number; to: number } } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-m12-partial-')); roots.push(root)
-  const filename = path.join(root, 'lesson.md'); await fs.writeFile(filename, options.source ?? '原正文 后文')
+  const original = options.source ?? '原正文 后文', edited = options.derivedTarget ?? { from: 0, to: 3 }
+  const filename = path.join(root, 'lesson.md'); await fs.writeFile(filename, original)
   const documents = new DocumentHostService(path.join(root, 'documents'))
   const document = await documents.open(filename)
   const settings = new ExecutionSettingsStore({ directory: path.join(root, 'settings'), encryption: {
@@ -133,7 +134,7 @@ async function partialDocumentFixture(options: { source?: string; replacement?: 
         tools: Array<{ function: { name: string; parameters: { properties: Record<string, unknown> } } }> }
       const fixed = body.messages.find(message => message.role === 'system' && message.content.startsWith('本次固定文档与权限'))!
       const reference = JSON.parse(fixed.content.slice(fixed.content.indexOf('：') + 1)) as Array<{ writable: Array<{ target: string }> }>
-      const name = body.tools.find(tool => tool.function.parameters.properties.content)?.function.name
+      const name = body.tools.find(tool => tool.function.name === modelToolWireName('file.patch'))?.function.name
       if (!name) throw new Error('Fixture text tool unavailable')
       const run = options.derivedTarget ? (await service.runs.list()).at(-1) : undefined
       const target = options.derivedTarget && run
@@ -141,7 +142,7 @@ async function partialDocumentFixture(options: { source?: string; replacement?: 
         : reference[0]!.writable[0]!.target
       return { id: 'first-response', object: 'chat.completion.chunk', model: 'fixture-model', choices: [{ index: 0,
         delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'first-call', type: 'function',
-          function: { name, arguments: JSON.stringify({ target, content: options.replacement ?? '已修改' }) } }] },
+          function: { name, arguments: JSON.stringify({ target, oldText: original.slice(edited.from, edited.to), newText: options.replacement ?? '已修改' }) } }] },
         finish_reason: 'tool_calls' }] }
     })() : { id: 'continued-response', object: 'chat.completion.chunk', model: 'fixture-model', choices: [{ index: 0,
       delta: { role: 'assistant', content: '剩余工作已核对' }, finish_reason: 'stop' }] }
@@ -155,7 +156,7 @@ async function partialDocumentFixture(options: { source?: string; replacement?: 
   const range = { kind: 'markdown-range' as const, from: 0, to: 3 }
   const references = [options.selection
     ? selectionReference({ documentId: document.documentId, epoch: document.epoch, revision: document.revision,
-      targets: [range], label: '开头选区' }, true)
+      targets: [range], label: '开头选区', restrictToSelection: true }, true)
     : { documentId: document.documentId, epoch: document.epoch, revision: document.revision, writable: [range] }]
   const draft = await service.operate({ type: 'draft', ...identity, expectedRevision: conversation.revision,
     text: '只修改开头，随后检查', documents: references, attachments: [] }) as ConversationRecord
@@ -165,7 +166,6 @@ async function partialDocumentFixture(options: { source?: string; replacement?: 
   const failed = await service.engine.wait(first.run!.runId)
   expect(failed.status).toBe('partial')
   expect(failed.tools[0].result).toMatchObject({ kind: 'document-operation', result: { status: 'applied', beforeRevision: 0, revision: 1 } })
-  const original = options.source ?? '原正文 后文', edited = options.derivedTarget ?? { from: 0, to: 3 }
   expect((await documents.internalAPI.read(document.documentId)).model).toMatchObject({ source: original.slice(0, edited.from) + (options.replacement ?? '已修改') + original.slice(edited.to) })
   const restored = await waitForDraft(service, identity, draft.inputDraft)
   return { service, documents, document, identity, send, failed, restored, get requests() { return requests } }

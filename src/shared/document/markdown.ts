@@ -64,12 +64,19 @@ const fence = (body: string, language: string): string => {
   return `${'`'.repeat(n)}${language}\n${body}\n${'`'.repeat(n)}`
 }
 
+// A generated description and editor identity can be reconstructed from
+// the source. Preserve a manually authored description or formatting.
+function plainMath(value: { latex: string; accessibleText: string; style?: unknown }, display: boolean) {
+  return !value.style && value.accessibleText === describeDocumentMath(parseDocumentMath(value.latex, undefined, display))
+}
+
 export function serializeMarkdownInline(content: FlowTextContent, preferStandardFormatting = false): string {
   const inlines = preferStandardFormatting ? normalizeDocumentText(content).inlines : content.inlines
   return inlines.map(atom => {
     let value: string
     if (atom.type === 'component') value = metadata('inline', atom)
-    else if (atom.type === 'math') value = `$${atom.latex}$` + attrsText({ formulaId: atom.formulaId, accessibleText: atom.accessibleText, ...atom.style })
+    else if (atom.type === 'math') value = `$${atom.latex}$` + (preferStandardFormatting && plainMath(atom, false)
+      ? '' : attrsText({ formulaId: atom.formulaId, accessibleText: atom.accessibleText, ...atom.style }))
     else {
       value = escapeText(atom.text)
       if (atom.code) {
@@ -124,7 +131,11 @@ export function serializeDocumentMarkdown(document: MarkdownDocument, target: 'f
         const headers = block.columns.map(c => `${inline(c.header)}${preferStandardFormatting ? '' : ' ' + metadata('column', { id: c.id })}`)
         return `${blockHeader({ id: block.id })}| ${headers.join(' | ')} |\n| ${block.columns.map(() => '---').join(' | ')} |\n${block.rows.map(r => `| ${block.columns.map((c, i) => `${!preferStandardFormatting && i === 0 ? metadata('row', { id: r.id }) : ''}${inline(r.cells[c.id]!)}`).join(' | ')} |`).join('\n')}`
       }
-      case 'formula': { const { type: _type, latex, ...meta } = block; return `${metadata('block', meta)}\n$$\n${latex}\n$$` }
+      case 'formula': {
+        const { type: _type, latex, ...meta } = block
+        const header = preferStandardFormatting && plainMath(block, true) ? '' : metadata('block', meta) + '\n'
+        return header + `$$\n${latex}\n$$`
+      }
       case 'code': return block.language === 'cw-object-v1' ? object(block) : `${metadata('block', { id: block.id })}\n${fence(block.code, block.language ?? '')}`
       case 'divider': return `${metadata('block', { id: block.id })}\n---`
       default: return object(block)
@@ -175,8 +186,10 @@ export function parseDocumentMarkdown(source: string, options: MarkdownOptions):
         },
       },
       {
-        name: 'cwFormula', level: 'block', start: src => { const m = /(?:^|\n)\$\$\s*\n/.exec(src); return m ? m.index + (src[m.index] === '\n' ? 1 : 0) : undefined },
+        name: 'cwFormula', level: 'block', start: src => { const m = /(?:^|\n)\$\$(?:[^\n]+?\$\$)?[ \t]*(?:\n|$)/.exec(src); return m ? m.index + (src[m.index] === '\n' ? 1 : 0) : undefined },
         tokenizer(src) {
+          const single = /^\$\$([^\n]+?)\$\$[ \t]*(?:\n|$)/.exec(src)
+          if (single) return { type: 'cwFormula', raw: single[0], latex: single[1] }
           if (!/^\$\$[ \t]*\n/.test(src)) return
           const match = /^\$\$[ \t]*\n([\s\S]*?)\n\$\$[ \t]*(?:\n|$)/.exec(src)
           if (!match) {
@@ -239,8 +252,8 @@ export function parseDocumentMarkdown(source: string, options: MarkdownOptions):
       },
     ]
     const lexer = new Marked({ gfm: true, extensions })
-    const mathDescription = (latex: string): string => {
-      try { return describeDocumentMath(parseDocumentMath(latex)) } catch (e) {
+    const mathDescription = (latex: string, display = false): string => {
+      try { return describeDocumentMath(parseDocumentMath(latex, undefined, display)) } catch (e) {
         if (e instanceof DocumentMathError) {
           const start = source.indexOf(latex, location)
           throw new SourceError(e.message, latex, start >= 0 ? start + e.offset : location)
@@ -386,7 +399,7 @@ export function parseDocumentMarkdown(source: string, options: MarkdownOptions):
         }
         case 'cwFormula': {
           const latex = t.latex as string
-          const description = mathDescription(latex)
+          const description = mathDescription(latex, true)
           value = { ...common, type: 'formula', formulaId: meta.formulaId === undefined ? options.createId('formula') : meta.formulaId, accessibleText: meta.accessibleText === undefined ? description : meta.accessibleText, latex }; break
         }
         case 'code':

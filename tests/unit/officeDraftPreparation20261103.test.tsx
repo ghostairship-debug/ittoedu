@@ -19,6 +19,35 @@ async function fixture(saveFileArtifactAs?: () => Promise<FileArtifactSaveAsResu
   })
   return hook
 }
+it('captures a background Office draft for GLX after flushing and leaves the active file unchanged', async () => {
+  const { result } = await fixture()
+  const [first, active] = result.current.tabs
+  const binding = { path: first.path, bindingVersion: 2, fileVersion: 'draft-2' }
+  const office = vi.fn(async () => ({ ...opened(first.path), binding, draftDirty: true }))
+  vi.stubGlobal('desktopAPI', { officeDocument: office })
+  act(() => {
+    result.current.officeEditorRef(first.id)({ flush: async () => {
+      await result.current.editOffice(first.id, first.officeSnapshot!.binding, {
+        format: 'docx', edits: [{ type: 'paragraph', index: 0, text: '尚未保存的正文' }],
+      })
+      result.current.updateDirty(first.id, false)
+      return true
+    } })
+    result.current.updateDirty(first.id, true)
+  })
+  await act(async () => {
+    expect(await result.current.captureOfficeForImport(first.id)).toBeNull()
+    const tab = await result.current.captureOfficeForImport(first.id, { background: true })
+    expect(tab?.officeSnapshot?.binding).toEqual(binding)
+    expect(tab?.officeSnapshot?.draftDirty).toBe(true)
+  })
+  expect(office).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'office-document.edit' }))
+  expect(result.current.activeTab).toBe(active.id)
+  act(() => { result.current.officeEditorRef(first.id)({ flush: async () => false }) })
+  await act(async () => { expect(await result.current.captureOfficeForImport(first.id, { background: true })).toBeNull() })
+  expect(result.current.activeTab).toBe(active.id)
+})
+
 it('keeps the latest Word preview and draft when cancelled requests finish out of order', async () => {
   const path = 'D:/waiting.docx'
   const pending: Array<{ requestId: string; finish: (snapshot: DocxPreviewSnapshot) => void }> = []

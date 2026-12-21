@@ -1,12 +1,19 @@
+import { legacyHtml } from '../helpers/legacyHtml'
 import { expect, it } from 'vitest'
-import { createDomAuthoring, domAuthoringFactorySource } from '../../src/components/web/authoringDom'
+import { createDomAuthoring, domAuthoringFactorySource } from '../../src/shared/html/preview/authoringDom'
 import { patchHtmlAuthoringRecords, readHtmlAuthoringRecords, refreshHtmlAuthoringConsumer, type HtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
-import { createFlowBilateralDom } from '../../src/shared/flowBilateralLayout'
+import { createFlowBilateralDom } from '../../src/shared/html/paragraphImageLayout'
+
+// A detached preview root stands in for body. Restore its document path for the source writer.
+const inBody = (records: HtmlAuthoringRecords): HtmlAuthoringRecords => Object.fromEntries(
+  Object.entries(records).map(([key, record]) => [key, { ...record,
+    binding: { ...record.binding, path: [{ tag: 'body', index: 1 }, ...record.binding.path] } }]))
 
 it('keeps both sides of a projected image in a single editable text record', () => {
   const root = document.createElement('div')
   document.body.append(root)
-  root.innerHTML = '<p>前半句，后半句。</p>'
+  const original = '<p>前半句，后半句。</p>'
+  root.innerHTML = original
   const records: HtmlAuthoringRecords = {}
   const factory = new Function('return ' + domAuthoringFactorySource())() as typeof createDomAuthoring
   const consumer = factory(root, { records: () => records })
@@ -26,17 +33,21 @@ it('keeps both sides of a projected image in a single editable text record', () 
     records[authorKey] = { ...record, overrides: { inlineImage, text: '前半句，新后句。' } }
     consumer.refresh()
     expect(paragraph.textContent).toBe('前半句，新后句。')
-    const saved = patchHtmlAuthoringRecords('<html><body></body></html>', records)
-    expect(readHtmlAuthoringRecords(saved)[authorKey]?.overrides.inlineImage?.side).toBe('both')
+    const saved = patchHtmlAuthoringRecords(original, inBody(records))
+    expect(readHtmlAuthoringRecords(saved)).toEqual({})
+    const copy = new DOMParser().parseFromString(saved, 'text/html')
+    expect(copy.querySelector('p')?.textContent).toBe('前半句，新后句。')
+    expect(copy.querySelector('img')?.style.getPropertyValue('--flow-bilateral')).toBe('1')
     expect(refreshHtmlAuthoringConsumer(saved)).toContain('data-flow-bilateral-gap')
     records[authorKey] = { ...record, overrides: { inlineImage: { ...inlineImage, side: 'right' } } }
     consumer.refresh()
     expect(image.style.cssFloat).toBe('right')
     expect(paragraph.textContent).toBe('前半句，后半句。')
     expect(paragraph.childNodes).toHaveLength(2)
-    const sided = patchHtmlAuthoringRecords(saved, records)
+    const sided = patchHtmlAuthoringRecords(original, inBody(records))
+    expect(new DOMParser().parseFromString(sided, 'text/html').querySelector('img')?.style.cssFloat).toBe('right')
     expect(sided).not.toContain('data-flow-bilateral-gap')
-    expect(refreshHtmlAuthoringConsumer(sided, undefined, { editing: true })).toContain('data-flow-bilateral-gap')
+    expect(refreshHtmlAuthoringConsumer(sided, undefined, { editing: true })).not.toContain('data-flow-bilateral-gap')
   } finally { consumer.dispose(); root.remove() }
 })
 
@@ -61,7 +72,7 @@ it('keeps a renamed keyed JSX leaf bound after projecting its image', () => {
   } finally { consumer.dispose(); root.remove() }
 })
 
-it('keeps the image with one generated paragraph through redraw, editing, undo and standalone replay', async () => {
+it('keeps the image with one generated paragraph through redraw, editing, undo, native save and legacy import', async () => {
   const root = document.createElement('div')
   document.body.append(root)
   const opening = '<section id="story"><p>雨还在下。</p><p>下一步？</p></section>'
@@ -83,7 +94,13 @@ it('keeps the image with one generated paragraph through redraw, editing, undo a
     consumer.refresh()
     expect(paragraph.querySelector('img')).toBe(image)
     expect(text.nodeValue).toBe('撑起小伞。')
-    const saved = patchHtmlAuthoringRecords('<html><body></body></html>', records)
+    const oldDraft = legacyHtml(opening, records)
+    const saved = patchHtmlAuthoringRecords(opening, inBody(records))
+    const copy = new DOMParser().parseFromString(saved, 'text/html')
+    expect(copy.querySelector('p')?.textContent).toBe('撑起小伞。')
+    expect(copy.querySelector('p > img')?.getAttribute('src')).toBe(inlineImage.src)
+    expect(copy.querySelector('p + p')?.textContent).toBe('下一步？')
+    expect(readHtmlAuthoringRecords(saved)).toEqual({})
     records[authorKey] = { ...record, overrides: { text: '撑起小伞。' } }
     consumer.refresh()
     expect(root.querySelector('img')).toBeNull()
@@ -92,7 +109,7 @@ it('keeps the image with one generated paragraph through redraw, editing, undo a
     consumer.dispose()
 
     root.replaceChildren()
-    records = readHtmlAuthoringRecords(saved)
+    records = readHtmlAuthoringRecords(oldDraft)
     const factory = new Function('return ' + domAuthoringFactorySource())() as typeof createDomAuthoring
     consumer = factory(root, { records: () => records })
     const render = async (markup: string) => {

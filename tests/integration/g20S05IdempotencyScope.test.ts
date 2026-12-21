@@ -1,13 +1,17 @@
 // @vitest-environment node
 import { afterEach, expect, it } from 'vitest'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import type { ModelToolCall } from '../../src/shared/workbench/tools'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 
 const directories: string[] = []
+const hosts: DocumentHostService[] = []
 afterEach(async () => {
+  for (const host of hosts.splice(0)) await closeTestDocuments(host)
   for (const directory of directories.splice(0)) {
     if (!path.resolve(directory).startsWith(path.resolve(tmpdir()) + path.sep)) throw new Error('Unsafe fixture cleanup')
     await rm(directory, { recursive: true, force: true })
@@ -18,6 +22,7 @@ async function fixture() {
   const directory = await mkdtemp(path.join(tmpdir(), 'g20-s05-idempotency-'))
   directories.push(directory)
   const host = new DocumentHostService(path.join(directory, 'documents'))
+  hosts.push(host)
   const make = (source: string, name: string) => host.internalAPI.create({ kind: 'markdown' as const, source,
     resources: { assets: {}, components: {} } }, name)
   const target = await make('AAA BBB', 'target.md')
@@ -27,8 +32,17 @@ async function fixture() {
 
 const replace = (target: string, content: string): ModelToolCall => ({ name: 'text.replace', input: { target, content } })
 
+// Restore only the active journal. The optional binding index can be renamed
+// independently and is rebuilt by Main when the restored journal is opened.
+async function releaseForRecovery(host: DocumentHostService, directory: string, documentId: string) {
+  const file = path.join(directory, 'documents', createHash('sha256').update(documentId).digest('hex') + '.journal')
+  const active = await readFile(file)
+  await host.operate({ type: 'close', documentId, discardDirty: true })
+  await writeFile(file, active)
+}
+
 it('pins a run to its original document and writable range even after another document becomes active', async () => {
-  const { host, target, other } = await fixture()
+  const { directory, host, target, other } = await fixture()
   const runId = 'limited-run'
   await host.tools.beginRun({ runId, actor: 'agent', documents: [{ documentId: target.documentId,
     writable: [{ kind: 'markdown-range', from: 0, to: 3 }] }] })
@@ -47,7 +61,7 @@ it('pins a run to its original document and writable range even after another do
   expect((await host.internalAPI.read(target.documentId))).toMatchObject({ revision: 1, undoDepth: 1, model: { source: 'NEW BBB' } })
 
   // The same persisted document restored into a new epoch cannot renew the old run's handles.
-  await host.registry.close(target.documentId, { discardDirty: true })
+  await releaseForRecovery(host, directory, target.documentId)
   const restored = await host.internalAPI.restore(target.documentId)
   expect(restored.epoch).not.toBe(target.epoch)
   expect(await host.tools.execute(runId, 'late-new-call', replace(allowed, 'LATE'))).toMatchObject({ kind: 'error', code: 'stale-epoch' })
@@ -74,7 +88,9 @@ it('queries a durable lost ACK and replays only the original operation across a 
   expect(await host.tools.execute(runId, callId, replace(handle, 'DIFFERENT'))).toMatchObject({ kind: 'error', code: 'operation-payload-mismatch' })
   expect((await host.internalAPI.read(target.documentId))).toMatchObject({ revision: 1, undoDepth: 1, model: { source: 'DONE BBB' } })
 
+  await releaseForRecovery(host, directory, target.documentId)
   const reopened = new DocumentHostService(path.join(directory, 'documents'))
+  hosts.push(reopened)
   const recovered = await reopened.internalAPI.restore(target.documentId)
   expect(recovered).toMatchObject({ revision: 1, undoDepth: 1, model: { source: 'DONE BBB' } })
   reopened.tools.recoverRun({ runId, actor: 'agent', documents: [{ documentId: target.documentId,

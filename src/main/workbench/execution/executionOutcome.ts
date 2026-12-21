@@ -14,13 +14,13 @@ import { workflowArtifactSource } from './workflowArtifacts'
 import path from 'node:path'
 import { ordinaryToolCapability, ordinaryToolEffect, ordinaryToolRoute } from '../../../core/tools/ordinaryTools'
 import { isNativeAgentMessage } from '../../../core/tools/NativeTaskDelivery'
-import { committedFact, contentApplyFact, currentExport, currentSave, exportFact, jobViewReceipt, knownApplication, operationFact, saveFact, savedSelection, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
+import { committedFact, currentExport, currentSave, exportFact, jobViewReceipt, knownApplication, operationFact, saveFact, savedSelection, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
 
 export const committed = (result?: ToolResult): result is Extract<ToolResult, { kind: 'document-operation' }> =>
   result?.kind === 'document-operation' && (result.result.status === 'applied' || result.result.status === 'unchanged')
 
 export const fileCreated = (name: string, result?: ToolResult): boolean => (name === 'file.create' || name === 'file.write'
-  || name === 'course.importPptx' && serviceToolOutcome(name, result)?.status === 'saved') && result?.kind === 'read'
+  || name === 'office.importPptx' && serviceToolOutcome(name, result)?.status === 'saved') && result?.kind === 'read'
   && !!result.data && typeof result.data === 'object'
   && (result.data as { operation?: { status?: unknown } }).operation?.status === 'success'
 
@@ -31,7 +31,7 @@ export function fileOpened(tool: ExecutionToolRecord): boolean {
   if (typeof data.documentId !== 'string' || !data.documentId || typeof data.path !== 'string') return false
   if (tool.call.name === 'file.open') return true
   return tool.call.name === 'file.read' && ordinaryToolRoute(tool.call.name, tool.call.input) === 'file'
-    && (data.kind === 'course-v10' || (tool.call.input as { detail?: unknown } | null)?.detail === 'object'
+    && (data.kind === 'glx-v2' || (tool.call.input as { detail?: unknown } | null)?.detail === 'object'
       && (data.kind === 'markdown' || data.kind === 'text'))
 }
 
@@ -147,26 +147,20 @@ export type SettledExecutionTool = ExecutionToolRecord & {
   currentContentVerification?: { sourceDocumentId: string;
     observation: Awaited<ReturnType<DocumentToolGateway['verifyContentDiagnostics']>> }
 }
-/** The current verifier only resolves saved image bindings. Other diagnostics
- * remain in their original receipts and do not need a fresh Session read. */
-export function verifiableContentDiagnostics<T extends { code: string; level: string; instanceId?: string; reference?: string }>(diagnostics: readonly T[]): T[] {
-  const issues = diagnostics.filter(item => item.level !== 'info')
-  return issues.every(item => item.code === 'image-resource-unavailable'
-    && item.instanceId && item.reference?.startsWith('cw-resource:')) ? issues : []
+/** Only the host creation receipt owns source diagnostics. The child's text,
+ * a new file with the same name, or a later save cannot discharge them. */
+export function verifiableContentDiagnostics(tool: SettledExecutionTool) {
+  if (tool.origin !== 'host' || tool.call.name !== 'file.write' || tool.state !== 'returned' || tool.result?.kind !== 'read') return
+  const data = tool.result.data as { kind?: string; documentId?: string; epoch?: string; operationId?: string; sourceDiagnostics?: string[] } | undefined
+  if (data?.kind !== 'glx-v2' || !data.documentId || !data.epoch || !data.operationId || !data.sourceDiagnostics?.length) return
+  return { documentId: data.documentId, epoch: data.epoch, operationId: data.operationId, issues: data.sourceDiagnostics }
 }
-export function currentContentRepaired(tool: SettledExecutionTool): boolean {
-  const apply = contentApplyFact(tool.call.name, tool.result), receipt = committedFact(tool.call.name, tool.result)
+
+export function currentSourceDiagnostics(tool: SettledExecutionTool): readonly string[] {
+  const receipt = verifiableContentDiagnostics(tool)
+  if (!receipt) return []
   const verified = tool.currentContentVerification
-  if (!apply || !receipt || tool.observationFailure || !verified || verified.sourceDocumentId !== receipt.documentId
-    || !verified.observation.current || !['partial', 'unusable'].includes(apply.usability)) return false
-  // A verified image cannot erase unrelated diagnostics from the operation.
-  const diagnostics = apply.diagnostics.filter(item => item.level !== 'info')
-  return diagnostics.length > 0 && verified.observation.results.length === diagnostics.length
-    && diagnostics.every((diagnostic, index) => {
-      const result = verified.observation.results[index]!
-      return result.state === 'resolved' && result.code === diagnostic.code
-        && result.instanceId === diagnostic.instanceId && result.reference === diagnostic.reference
-    })
+  return verified?.sourceDocumentId === receipt.documentId ? verified.observation.issues : receipt.issues
 }
 
 type PendingJob = { kind: 'image' | 'compute' | 'delegation'; id: string; requiresArtifactRead?: boolean }
@@ -193,34 +187,6 @@ const pendingJob = (tool: ExecutionToolRecord): PendingJob | null => {
 }
 const jobArtifactRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
-
-/** Derive adoption from the existing owner receipt, never from a mentioned URI
- * or the parent's claim that it used the child output. */
-function delegationArtifactApplied(input: unknown, result: ToolResult | undefined, pending: PendingJob): boolean {
-  if (pending.kind !== 'delegation' || !jobArtifactRecord(input)) return false
-  const data = result?.kind === 'read' && jobArtifactRecord(result.data) ? result.data : undefined
-  if (Array.isArray(input.operations)) {
-    const outcomes = Array.isArray(data?.operations) ? data.operations : []
-    return input.operations.some((operation, index) =>
-      delegationArtifactApplied(operation, outcomes[index] as ToolResult | undefined, pending))
-  }
-  if (!knownApplication('project.apply', result)) return false
-  if (typeof input.from === 'string') {
-    try {
-      const source = resolveJobArtifactSource(input.from)
-      if (source?.kind === pending.kind && source.job === pending.id) return true
-    } catch { /* A malformed source is not adoption evidence. */ }
-  }
-  const targets = Array.isArray(data?.targets) ? data.targets : undefined
-  const contents = Array.isArray(data?.contents) ? data.contents : undefined
-  if (!Array.isArray(input.pages) || !targets || !contents) return false
-  return input.pages.some((page, index) => {
-    const target = targets[index]
-    if (!jobArtifactRecord(target) || typeof target.surfaceId !== 'string') return false
-    const content = contents.find(value => jobArtifactRecord(value) && value.surfaceId === target.surfaceId)
-    return jobArtifactRecord(content) && delegationArtifactApplied(page, { kind: 'read', data: content }, pending)
-  })
-}
 
 /** A reviewed canvas can request a named candidate without publishing it. Use the frozen graph
  * and its own sealed job receipt, never an edited graph, a filename in text or a missing save. */
@@ -299,9 +265,32 @@ function formalWorkflowReviewReceipt(tool: ExecutionToolRecord, pending: Pending
     && ['accept', 'repair', 'stop'].includes(String(gate.next))
 }
 
+/** A GLX source tree is adopted by the physical creation, before project.edit
+ * applies page metadata. The host's graph and the sealed job receipt identify
+ * the exact entry. A filename in an ordinary file.write cannot settle a job. */
+function glxProgramAdopted(tool: ExecutionToolRecord, pending: PendingJob, record: ExecutionRunRecord): boolean {
+  const state = record.workflow
+  if (!state || pending.kind !== 'delegation' || tool.origin !== 'host' || tool.call.name !== 'file.write'
+    || !tool.hostCreatedCourse || !fileCreated(tool.call.name, tool.result) || tool.result?.kind !== 'read') return false
+  const data = tool.result.data as { kind?: string; operationId?: string; operations?: unknown[] }
+  if (data.kind !== 'glx-v2' || !data.operationId || !data.operations?.length) return false
+  const node = state.definition.nodes.find(n => state.nodes[n.id]?.callId === tool.callId)
+  if (node?.kind !== 'tool' || node.call.name !== 'file.write' || state.nodes[node.id].status !== 'succeeded') return false
+  const input = node.call.input as { manuscript?: { from?: { $artifact?: { node: string; name: string } } } }
+  const artifact = input.manuscript?.from?.$artifact
+  const producer = artifact && state.nodes[artifact.node]
+  if (!producer || producer.status !== 'succeeded' || producer.jobId !== pending.id) return false
+  const sealed = record.tools.find(item => item.callId === (producer.resultCallId ?? producer.callId)
+    && ((item as SettledExecutionTool).sourceRunId ?? record.runId) === (producer.resultRunId ?? producer.runId))
+  if (sealed?.origin !== 'host' || sealed.state !== 'returned') return false
+  try {
+    return resolveJobArtifactSource(workflowArtifactSource(sealed.result, artifact.name))?.job === pending.id
+  } catch { return false }
+}
+
 const terminalJobReceipt = (tool: ExecutionToolRecord, pending: PendingJob, record: ExecutionRunRecord): boolean => {
   if (tool.state !== 'returned' || tool.result?.kind !== 'read') return false
-  if (tool.call.name === 'project.apply' && delegationArtifactApplied(tool.call.input, tool.result, pending)) return true
+  if (glxProgramAdopted(tool, pending, record)) return true
   if (formalDocumentJobReceipt(tool, pending)) return true
   if (formalWorkflowReviewReceipt(tool, pending, record)) return true
   if (toolFailed(tool.call.name, tool.result)) return false
@@ -508,11 +497,11 @@ function requestedOutput(tool: ExecutionToolRecord) {
   if (capability) return capability !== 'read' && ordinaryToolEffect(name, input) !== 'job-cancel'
   if (imageProducer(name) || fileMutations.has(name) || artifactSave(tool)) return true
   if (delegationJobProducer(tool)) return name !== 'delegate.readonly' && name !== 'workflow.interaction-review'
-  if (name === 'surface.remix.inspect' || name === 'course.recipes' || name === 'office.inspect'
+  if (name === 'office.inspect'
     || name === 'asset.search' || name === 'media.discover') return false
   return tool.result?.kind === 'document-operation' || !!tool.writeScopes?.length
-    || /^(?:office|asset|media|course|object|surface|interaction|presentation|teacher|text)\./.test(name)
-    || ['batch', 'html.update', 'project.apply', 'mcp.invoke'].includes(name)
+    || /^(?:office|asset|media|text)\./.test(name)
+    || ['html.update', 'project.edit', 'mcp.invoke'].includes(name)
 }
 
 function hasConfirmedOutput(record:ExecutionRunRecord):boolean {
@@ -536,7 +525,7 @@ export function hasUnresolvedToolFailure(record: ExecutionRunRecord): boolean {
 /** Current Session facts are an ephemeral host view, never a new grant or receipt. */
 export interface SettledExecutionRun extends ExecutionRunRecord {
   tools: SettledExecutionTool[]
-  /** Proved by the existing saved-V10 owner for settlement and advisory document binding. */
+  /** Proved by the saved GLX binding for settlement and advisory document binding. */
   continuationDocumentIds?: ReadonlyMap<string, string>
   currentDocuments?: Record<string,{epoch:string;revision:number;dirty:boolean}>
 }
@@ -749,8 +738,10 @@ export function executionAuditWarnings(record:ExecutionRunRecord):ExecutionCompl
       name:tool.call.name,status:'failed',callId:tool.callId,requestId:tool.requestId,receiptCallId:tool.callId,
       message:tool.observationFailure?.message??(tool.result?.kind==='error'?tool.result.message:serviceToolOutcome(tool.call.name,tool.result)?.message??'中间操作未成功；原回执保留')
     }))
-  for (const tool of record.tools) if (serviceToolOutcome(tool.call.name, tool.result)?.status === 'applied-with-diagnostics'
-    && !currentContentRepaired(tool)) warnings.push({ name: tool.call.name, status: 'unverified', callId: tool.callId,
+  for (const tool of record.tools) for (const message of currentSourceDiagnostics(tool))
+    warnings.push({ name: tool.call.name, status: 'unverified', callId: tool.callId, requestId: tool.requestId, receiptCallId: tool.callId, message })
+  for (const tool of record.tools) if (serviceToolOutcome(tool.call.name, tool.result)?.status === 'applied-with-diagnostics')
+    warnings.push({ name: tool.call.name, status: 'unverified', callId: tool.callId,
       requestId: tool.requestId, receiptCallId: tool.callId,
       message: serviceToolOutcome(tool.call.name, tool.result)!.message })
   const latestVisual=new Map<string,NonNullable<ExecutionRunRecord['visualAnalyses']>[number]>()
@@ -789,24 +780,6 @@ function completionJobObservation(tool: ExecutionToolRecord, pending: NonNullabl
 const knownJobFailure = (tool: ExecutionToolRecord, data: NonNullable<ReturnType<typeof completionJobObservation>>) =>
   (tool.call.name === 'image.status' || data.terminal === true) && ['failed', 'cancelled', 'stopped', 'unapplied', 'unconfigured'].includes(String(data.status))
     && data.failure?.outcome !== 'unknown' && data.snapshot?.failure?.outcome !== 'unknown'
-
-/** This explicit required declaration was rejected atomically. Other commits
- * cannot prove that it was materialized. Keep this production attempt partial;
- * a separately accepted new run is judged from its own original receipts. */
-function nativeDeclarationCompletionIssues(record: ExecutionRunRecord): ExecutionCompletionIssue[] {
-  return record.tools.flatMap<ExecutionCompletionIssue>(tool => {
-    const owner = (tool as SettledExecutionTool).sourceRunId
-    if (tool.state !== 'returned' || tool.notInvokedReason || owner && owner !== record.runId) return []
-    const apply = contentApplyFact(tool.call.name, tool.result)
-    const rejected = apply?.commit === 'not_committed' ? apply.diagnostics.filter(item =>
-      item.level === 'error' && item.code === 'html-native-declaration-unfulfilled') : []
-    if (!rejected.length) return []
-    const files = [...new Set(rejected.flatMap(item => item.file ? [item.file] : []))]
-    return [{ name: tool.call.name, status: 'unverified', code: 'html-native-declaration-unfulfilled',
-      callId: tool.callId, requestId: tool.requestId, receiptCallId: tool.callId,
-      message: `必要原生声明未兑现${files.length ? `（${files.join('、')}）` : ''}；当前生产尝试未完成，其他提交或保存不能证明该声明已被替代。原拒绝已保留；修正完整输入后可明确开始新的生产尝试，未自动重跑。` }]
-  })
-}
 
 /** Ending the loop is distinct from proving complete delivery. These are derived
  * from the original receipts; a terminal failed job never becomes a successful one. */
@@ -881,7 +854,6 @@ export function executionCompletionIssues(record: ExecutionRunRecord): Execution
   issues.push(...deliveryCompletionIssues(record))
   issues.push(...runtimeObservationIssues(record, false))
   issues.push(...requiredInteractionIssues(record))
-  issues.push(...nativeDeclarationCompletionIssues(record))
   const requiresCreationEvidence = (value: unknown) => {
     if (!jobArtifactRecord(value)) return false
     const requirements = jobArtifactRecord(value.requirements) ? value.requirements : undefined
@@ -954,7 +926,7 @@ export function runEndSummary(record: ExecutionRunRecord): string | undefined {
   const fileFacts = newFileDeliveryFacts(record)
   const unsaved = fileFacts.filter(unconfirmedSave)
   if (unsaved.length) parts.push(`新文件的修改尚未确认保存：${unsaved.map(fact => `${fact.label}（文档版本 ${fact.revision}）`).join('、')}；可恢复状态不等于目标文件已写盘`)
-  const importedDocuments = new Set(record.tools.filter(tool => tool.call.name === 'course.importPptx'
+  const importedDocuments = new Set(record.tools.filter(tool => tool.call.name === 'office.importPptx'
     && fileCreated(tool.call.name, tool.result)).flatMap(tool => {
       const data = tool.result?.kind === 'read' ? tool.result.data as { documentId?: unknown } : undefined
       return typeof data?.documentId === 'string' ? [deliveryDocumentId(record, data.documentId)] : []
@@ -964,7 +936,7 @@ export function runEndSummary(record: ExecutionRunRecord): string | undefined {
   const savedArtifacts = record.tools.filter(tool => artifactSave(tool)
     && serviceToolOutcome(tool.call.name, tool.result)?.status === 'written').length
   if (savedArtifacts) parts.push(`已保存 ${savedArtifacts} 项作业成果`)
-  const savedOffice = new Set(record.tools.filter(tool => tool.call.name.startsWith('office.')
+  const savedOffice = new Set(record.tools.filter(tool => tool.call.name.startsWith('office.') && tool.call.name !== 'office.importPptx'
     && serviceToolOutcome(tool.call.name, tool.result)?.status === 'saved').flatMap(tool => {
       const data = tool.result?.kind === 'read' ? tool.result.data as { path?: unknown } : undefined
       return typeof data?.path === 'string' ? [data.path] : []

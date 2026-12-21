@@ -1,10 +1,10 @@
 # 开发状态
 
-2026-12-21　[下一动作与整改顺序](NEXT_EXECUTION.md) · [长程 Goal](AI_NATIVE_RECURSIVE_GOAL.md) · [费用与模型](AI_NATIVE_RECURSIVE_GOAL.md#model-scope) · [完整证据索引](NEXT_EXECUTION.md#按需证据索引)
+2026-12-22　[下一动作与整改顺序](NEXT_EXECUTION.md) · [长程 Goal](AI_NATIVE_RECURSIVE_GOAL.md) · [费用与模型](AI_NATIVE_RECURSIVE_GOAL.md#model-scope) · [完整证据索引](NEXT_EXECUTION.md#按需证据索引)
 
 ## 接手现场
 
-**2026-12-22 用户已正式冻结下一代架构方案 [GLX_V2_EXECUTABLE_PLAN.md](GLX_V2_EXECUTABLE_PLAN.md)（RFC v4），取代此前“停在第六步”的旧停点，启动 Stage 0A → Stage 4 全阶段连续推进。** 当前组织为 Antigravity 总指挥高并发调度本机 `codex` CLI（多独立 worktree）执行并由总指挥独立审查与串行集成。用户已明确授权阶段内小额模型验证（无需在 Stage 1 停下等待请示，按订阅额度边界一路完成至终版）。
+**2026-12-22 [GLX v2 冻结方案](GLX_V2_EXECUTABLE_PLAN.md)已完成本轮集成与本机回归。** Gemini 暂停后由 Codex 接续。正式工具、桌面三基准、[旧栈退场](GLX_V2_CUTOVER.md)和验证边界见[集成验收](GLX_V2_INTEGRATION.md)。[两道三路实测](GLX_V2_G27.md)中，长题内置未按时保存，短题三路均交齐。不要重发已结请求。更早的 AI-native 长期目标与本次阶段验收分开记录。
 
 前序基线为架构减法前五步集成提交 `3509b4313` → `2541a96b6`（[离线对照与限制](../../output/ai-native-ultra/subtraction-1221/README.md)）：工具制品 112 → 79，普通连接最多 12 项，含供应商包装最大 10,659 B；同源十笔观察正文 105,239 → 31,800 B；执行器 7,372 → 6,891 行；检查点热文件 < 2 MiB。此前 E3 窄屏脚本因多页定位不唯一中止，将在新架构基准验收中一并覆盖。
 

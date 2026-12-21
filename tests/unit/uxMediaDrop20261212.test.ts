@@ -1,11 +1,12 @@
+// @vitest-environment node
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { WorkspaceFiles } from '../../src/main/workbench/WorkspaceFiles'
 import { WorkspaceFilesDesktopService } from '../../src/main/workbench/workspaceFilesDesktopService'
-import { deliverWorkspaceMediaDrop } from '../../src/renderer/lessonWorkspace/workspaceMediaDrop'
+import { readWorkspaceMediaDrag } from '../../src/renderer/lessonWorkspace/workspaceMediaDrag'
+vi.mock('electron', () => ({ app: {}, dialog: {} }))
 
 it('identifies the damaged image in a workspace drop without inserting part of the batch', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'ux-media-drop-'))
@@ -18,25 +19,15 @@ it('identifies the damaged image in a workspace drop without inserting part of t
     const { entries } = await service.operate({ type: 'list', workspaceId, directoryEntryId: rootEntryId })
     const entryIds = entries.flatMap(entry => entry.status === 'accessible' ? [entry.entryId] : [])
     expect(entryIds).toHaveLength(2)
-    const project = createBlankCourseProjectV10('拖入图片')
-    const surfaceId = project.rootIds[0]
-    const commit = vi.fn(async () => ({ ok: true }))
-    const result = await deliverWorkspaceMediaDrop(
-      JSON.stringify({ version: 1, workspaceId, entryIds }), { directory, files: service.operate },
-      { surface: 'slide', x: 100, y: 100 }, {
-        documentId: 'doc', projectId: project.id, revision: project.revision, locationId: surfaceId,
-        surfaceId, sessionGeneration: 1, captured: {
-          documentId: 'doc', epoch: 'epoch', project, editingProject: project, surfaceId,
-          resources: { assets: {}, components: {} }, activeStateId: null, instanceIds: [], instanceId: null,
-        },
-      }, commit)
+    const commit = vi.fn()
+    const raw = JSON.stringify({ version: 1, workspaceId, entryIds })
+    const drop = readWorkspaceMediaDrag(raw, directory, service.operate).then(commit)
+    await expect(drop).rejects.toThrow(/封面\.png.*损坏/)
+    await expect(drop).rejects.not.toThrow(directory)
     expect(commit).not.toHaveBeenCalled()
-    expect(result.ok).toBe(false)
-    expect(result.reason).toContain('封面.png')
-    expect(result.reason).toContain('损坏')
-    expect(result.reason).not.toContain(directory)
   } finally {
     service.dispose()
+    if (!path.resolve(directory).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw Error('Unexpected workspace')
     await fs.rm(directory, { recursive: true, force: true })
   }
 })

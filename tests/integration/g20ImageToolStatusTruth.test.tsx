@@ -32,7 +32,10 @@ const selection: ModelSelection = { model: 'fixture-model', connection: { id: 'f
   billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'supported', reasoning: 'supported' } } }
 
 function response(request: ModelRequest, tool?: string): Extract<ModelEvent, { type: 'response.completed' }> {
-  const calls = tool ? [{ id: 'tool-call', name: tool, argumentsText: '{}' }] : []
+  const image = tool === 'image.generate' || tool === 'image.edit'
+  const input = image ? { mode: 'create', kind: 'image', prompt: '课件示意图', ...(tool === 'image.edit' ? { references: ['fixture-reference'] } : {}) }
+    : tool === 'image.status' ? { source: 'jobs', job: 'image-4' } : { source: 'artifact', sourceId: 'report' }
+  const calls = tool ? [{ id: request.requestId + '-tool', name: image ? 'file.write' : 'file.read', argumentsText: JSON.stringify(input) }] : []
   return { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: 'fixture-response', actualModel: 'fixture-model',
     nativeResponse: {}, finishReason: calls.length ? 'tool_calls' : 'stop', toolCalls: calls,
     assistant: { role: 'assistant', content: tool ? '' : '处理结束', ...(calls.length ? { tool_calls: calls.map(call => ({ id: call.id, type: 'function' as const,
@@ -46,8 +49,11 @@ async function runReceipt(tool: string, result: Extract<ToolResult, { kind: 'rea
   const registry = new DocumentRegistry({ drivers: [driver], persistence: createDocumentJournal({ directory: path.join(directory, 'documents') }),
     createId: randomUUID, bindingKey: binding => binding.path })
   const session = await registry.create(driver.load(new TextEncoder().encode('原文')), '原文.md')
-  const gateway = new DocumentToolGateway(registry, [driver], randomUUID)
+  const gateway = new DocumentToolGateway(registry, [driver], randomUUID, { services: { images: {
+    selection: vi.fn(), run: vi.fn(), stop: vi.fn(), async read() { throw Object.assign(new Error('暂无作业'), { code: 'unknown-image-job' }) }, readResource: vi.fn(),
+  } } })
   const execute = vi.spyOn(gateway, 'execute').mockResolvedValue(result)
+  const generate = vi.spyOn(gateway, 'executeOrdinaryExternal').mockResolvedValue(result)
   let turn = 0
   const provider: ModelProvider = { async *stream(request) {
     const current = turn++
@@ -56,16 +62,21 @@ async function runReceipt(tool: string, result: Extract<ToolResult, { kind: 'rea
   const events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
   const engine = new ExecutionEngine({ registry, gateway, provider, runs: new ExecutionRunStore(path.join(directory, 'runs')), events })
   const input: ExecutionStart = { conversationId: 'conversation', taskId: 'task', instruction: '处理图片', selection,
-    documents: [{ documentId: session.documentId, writable: [{ kind: 'markdown-range', from: 0, to: 2 }] }] }
+    permission: 'full', workspaceRoot: directory, documents: [{ documentId: session.documentId, writable: [{ kind: 'markdown-range', from: 0, to: 2 }] }] }
+  let approvals = 0
+  engine.subscribe(event => {
+    if (event.type === 'tool' && event.data.status === 'approval')
+      void engine.decide({ runId: event.runId, callId: event.itemId, decision: ++approvals === 1 ? 'allow' : 'deny' })
+  })
   const started = await engine.start(input)
   const run = await engine.wait(started.runId)
-  expect(execute).toHaveBeenCalledTimes(1)
+  expect(generate.mock.calls.length + execute.mock.calls.length, JSON.stringify(run.tools)).toBe(1)
   expect(session.read()).toMatchObject({ revision: 0, undoDepth: 0, model: { source: '原文' } })
   const projection = await events.snapshot('conversation')
-  const event = projection.items.find(item => item.type === 'tool' && item.data.toolName === tool)
+  const event = projection.items.find(item => item.type === 'tool' && item.data.toolName === (tool === 'read' || tool === 'image.status' ? 'file.read' : tool))
   expect(event).toBeDefined()
   const timing = await events.readTiming('conversation', 'task')
-  return { run, projection, event: event!, timing }
+  return { run, projection, event: event!, timing, approvals }
 }
 
 it.each([
@@ -97,6 +108,10 @@ it.each([
   if (toolStatus === 'ready') expect(visibleText).toBe('图片已生成，尚未应用到文档')
   if (toolStatus === 'failed' || toolStatus === 'unknown') expect(visibleText).not.toBe('已收到正式结果')
   render(<ExecutionTimeline projection={projection} />)
+  for (const group of screen.getAllByRole('article', { name: '工具组' })) {
+    const details = group.querySelector('details')!
+    if (!details.open) act(() => { details.open = true; fireEvent(details, new Event('toggle')) })
+  }
   const card = screen.getByRole('article', { name: '工具执行' })
   expect(card.querySelector('summary span')?.textContent).toContain(uiStatus)
   const details = card.querySelector('details')!
@@ -106,11 +121,21 @@ it.each([
   expect(within(card).queryByText('文档应用')).toBeNull()
 })
 
-it.each([false, true])('does not resend an unknown image operation under a fresh model call ID when stopped=%s', async stopped => {
-  const { run } = await runReceipt('image.generate', { kind: 'read', data: { job: 'image-unknown', status: 'unknown', stopped,
-    resources: [], failure: { outcome: 'unknown', kind: stopped ? 'aborted' : 'transport', code: 'image-job-interrupted', message: '结果未知；未自动重发。' } } }, 'image.edit')
-  expect(run.tools).toHaveLength(2)
-  expect(run.tools[0]?.result).toMatchObject({ kind: 'read', data: { status: 'unknown' } })
-  expect(run.tools[1]?.result).toMatchObject({ kind: 'error', code: 'unresolved-prior-tool' })
+it.each([['image.generate', false], ['image.generate', true], ['image.edit', false], ['image.edit', true]] as const)(
+  'does not resend an unknown %s under a fresh model call ID when stopped=%s', async (name, stopped) => {
+    const { run, approvals } = await runReceipt(name, { kind: 'read', data: { job: 'image-unknown', status: 'unknown', stopped,
+      resources: [], failure: { outcome: 'unknown', kind: stopped ? 'aborted' : 'transport', code: 'image-job-interrupted', message: '结果未知；未自动重发。' } } }, name)
+    expect(approvals).toBe(1)
+    expect(run.tools).toHaveLength(2)
+    expect(run.tools[0]?.result).toMatchObject({ kind: 'read', data: { status: 'unknown' } })
+    expect(run.tools[1]?.result).toMatchObject({ kind: 'error', code: 'unresolved-prior-tool' })
+    expect(run.status).toBe('partial')
+  })
+
+it('requires a separate grant for an edit with a reference after an unknown generation', async () => {
+  const { run, approvals } = await runReceipt('image.generate', { kind: 'read', data: { job: 'image-unknown', status: 'unknown',
+    stopped: false, resources: [], failure: { outcome: 'unknown', kind: 'transport', code: 'image-job-interrupted', message: '结果未知' } } }, 'image.edit')
+  expect(approvals).toBe(2)
+  expect(run.tools[1]).toMatchObject({ call: { name: 'image.edit' }, result: { kind: 'error', code: 'user-denied' } })
   expect(run.status).toBe('partial')
 })

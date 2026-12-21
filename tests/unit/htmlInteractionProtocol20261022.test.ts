@@ -1,13 +1,13 @@
 import { afterEach, expect, it, vi, onTestFinished } from 'vitest'
-import { installAuthoringInputArbitration, authoringCaretOffset } from '../../src/components/web/ownedDocumentAuthoring'
-import { HtmlPreviewController } from '../../src/renderer/documentFiles/html/htmlPreviewController'
+import { installAuthoringInputArbitration, authoringCaretOffset } from '../../src/shared/html/preview/ownedDocumentAuthoring'
+import { HtmlPreviewController, type HtmlTargetReport } from '../../src/renderer/documentFiles/html/htmlPreviewController'
 import { htmlNodePath, htmlTargetFromPreview, htmlTargetNode } from '../../src/renderer/documentFiles/html/htmlEditingTarget'
 import { inspectHtmlSource, flattenHtmlSourceNodes } from '../../src/shared/html/htmlSourceStructure'
 import { extractHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
-import { createDomAuthoring } from '../../src/components/web/authoringDom'
+import { createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
 import { decorateHtmlFrameAuthoring, installHtmlFrameAuthoring } from '../../src/shared/html/htmlFrameAuthoring'
 import { htmlPaintFixture } from '../helpers/htmlPaintFixture'
-import { mountHtmlPreviewAgent } from '../../src/player/htmlPreview/htmlPreviewAgent'
+import { mountHtmlPreviewAgent } from '../../src/shared/html/preview/htmlPreviewAgent'
 import { HtmlSourceAnalysis } from '../../src/renderer/documentFiles/html/htmlSourceAnalysis'
 import { analyzeHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { decodeHtmlEntities, indexHtmlElements, scanHtmlSource } from '../../src/shared/html/htmlSourceScanner'
@@ -75,6 +75,45 @@ it('keeps one discovery IPC in flight and retains the latest scan without losing
     pending[1]!.resolve({ revision: 1, targets: [] })
     for (let i = 0; i < 5; i++) await Promise.resolve()
     expect(pending).toHaveLength(2)
+  } finally { controller.dispose(); window.desktopAPI = original }
+})
+
+it.each([[0, 'p'], [2, 'p'], [0, 'other']] as const)('restores only the formatted occurrence at run %i on paragraph %s', async (selected, page) => {
+  const iframe = document.createElement('iframe'); document.body.append(iframe)
+  const original = window.desktopAPI, onTarget = vi.fn()
+  const field = (runIndex: number, wrapped: boolean, textIndex: number, id = page): HtmlTargetReport => {
+    const handle = 'same-' + runIndex
+    const path = [{ tag: 'p', index: 0 }, ...(wrapped ? [{ tag: 'span', index: runIndex === 0 ? 0 : 1 }] : [])]
+    const binding = { kind: 'dom' as const, path, baseline: '重复', textIndex }
+    return { handle, kind: 'text', domPath: path.map(({ tag, index }) => ({ name: tag, index })),
+      sectionOrder: null, rawText: '重复', attributeName: null, rect: { x: 0, y: 0, width: 10, height: 10 },
+      scriptCreated: false, bindingStatus: 'bound',
+      authoring: { authorKey: handle, record: { kind: 'text', binding, overrides: {},
+        scope: { [wrapped ? 'dom:1:data-id' : 'dom:0:data-id']: id } } },
+      geometry: { frame: { width: 100, height: 20, transform: [1, 0, 0, 1, 0, 0] },
+        parentToInstance: [1, 0, 0, 1, 0, 0], boxInsets: { width: 0, height: 0 }, author: {},
+        textBlock: { authorKey: 'same-0', binding, runIndex } } }
+  }
+  // First or last direct text node around <em>邻字</em> now lives in a span.
+  // The other retains the paragraph path and always has textIndex 0.
+  const targets = [field(0, selected === 0, 0), field(2, selected === 2, 0)]
+  window.desktopAPI = { ...original, workspaceFiles: vi.fn(async () => ({
+    revision: 1, targets: targets.map(({ handle }) => ({ handle, status: 'editable', locator: { revision: 1 } })),
+  })) } as unknown as typeof window.desktopAPI
+  vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation(() => {})
+  const controller = new HtmlPreviewController(iframe, { leaseId: 'lease', loadId: 'load', documentId: 'doc', epoch: 'epoch',
+    revision: 1, bindingVersion: 1, url: 'https://preview.invalid/' }, {
+    onTarget, onReady: vi.fn(), onEditModeReady: vi.fn(), onPage: vi.fn(), onEditing: vi.fn(),
+    onApplied: vi.fn(), onEditSettled: vi.fn(), onPatchMismatch: vi.fn(),
+  })
+  try {
+    controller.setEditMode(true, field(selected, false, selected === 0 ? 0 : 1, 'p'))
+    window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: {
+      protocol: 1, leaseId: 'lease', loadId: 'load', seq: 1, scanId: 'new', event: 'edit-targets', targets,
+    } }))
+    await Promise.resolve()
+    expect(onTarget.mock.calls.flatMap(([target]) => target ? [target.report.handle] : []))
+      .toEqual(page === 'p' ? ['same-' + selected] : [])
   } finally { controller.dispose(); window.desktopAPI = original }
 })
 

@@ -1,5 +1,4 @@
 // @vitest-environment node
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
 import { expect, it } from 'vitest'
 import fs from 'node:fs/promises'
 import os from 'node:os'
@@ -9,7 +8,10 @@ import { WebResearchService } from '../../src/main/workbench/network/WebResearch
 import { OpenImageService } from '../../src/main/workbench/assetSources/OpenImageService'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
+import { mediaDeliveries, saveAndInsertImage } from '../helpers/glxMediaResources'
 import { assetSourceSchemas } from '../../src/core/tools/AssetSourceTools'
 import { extractHtml } from '../../src/main/workbench/network/extractHtml'
 import { webImageLicense } from '../../src/main/workbench/assetSources/licensePolicy'
@@ -43,14 +45,14 @@ it('uses search -> opened page -> allowed image candidate -> preview -> formal i
   })
   const imageOwner = new ImageGenerationService({ directory: path.join(folder, 'images'), provider: { generate: async () => { throw new Error('Web originals must not call a generator') } } })
   const host = new DocumentHostService(path.join(folder, 'documents'))
-  host.tools.configureHostServices({ web: { search: input => web.search(input), open: input => web.open(input) }, openImages,
+  host.tools.configureHostServices({ artifacts: mediaDeliveries(host), web: { search: input => web.search(input), open: input => web.open(input) }, openImages,
     beginRun: async grant => { web.beginRun(grant.runId); openImages.beginRun(grant.runId) },
     stopRun: async runId => { openImages.stopRun(runId); await web.stopRun(runId) },
     images: { selection: () => { throw new Error('No model selection for originals') }, run: imageOwner.run.bind(imageOwner), read: imageOwner.read.bind(imageOwner),
       stop: imageOwner.stop.bind(imageOwner), readResource: imageOwner.readResource.bind(imageOwner),
       registerWorkspaceResource: imageOwner.registerWorkspaceResource.bind(imageOwner), readWorkspaceResource: imageOwner.readWorkspaceResource.bind(imageOwner) },
   })
-  const created = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10('Originals'), resources: { assets: {}, components: {} } }, 'Originals')
+  const created = await host.createGlx(createGlxModel({ title: 'Originals' }))
   const call = (id: string, name: string, input: unknown) => host.tools.execute('run', id, { name, input })
   try {
     await host.tools.beginRun({ runId: 'run', actor: 'agent', documents: [{ documentId: created.documentId, writable: [{ kind: 'document' }] }],
@@ -72,19 +74,24 @@ it('uses search -> opened page -> allowed image candidate -> preview -> formal i
     const fetched = readData(await call('fetch', 'image.fetch', { image: 'img1' }))
     expect(fetched).toMatchObject({ status: 'ready', source: { kind: 'open-library', url: pageUrl, author: 'Museum author', license: { id: 'CC BY 4.0' } } })
     expect(imageDownloads).toBe(2)
-    if (created.model.kind !== 'course-v10') throw new Error('V10 required')
-    const target = await host.tools.issueTarget('run', created.documentId, { kind: 'course-surface', surfaceId: componentSurfaces(created.model.project)[0].id })
-    await host.tools.loadToolFamilies('run', ['media'])
-    expect(await call('insert', 'media.insert', { target, resource: fetched.resource })).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+    const original = await host.tools.readImageResource('run', created.documentId, fetched.resource)
+    expect(original.source).toEqual(fetched.source)
+    await saveAndInsertImage(host, 'run', created.documentId, fetched.resource, 'exhibit.png')
     const saved = path.join(folder, 'originals.glx')
     await host.internalAPI.save(created.documentId, saved)
-    const cold = await new DocumentHostService(path.join(folder, 'cold')).internalAPI.open(saved)
-    if (cold.model.kind !== 'course-v10') throw new Error('V10 required')
-    const asset = Object.values(cold.model.project.assets)[0]
-    expect(asset.source).toMatchObject({ url: pageUrl, title: 'Licensed exhibit', author: 'Museum author', license: { id: 'CC BY 4.0' } })
-    expect(await sharp(cold.model.resources.assets[asset.id]).metadata()).toMatchObject({ width: 800, height: 600, format: 'png' })
+    await fs.unlink(path.join(folder, 'exhibit.png'))
+    const reopened = new DocumentHostService(path.join(folder, 'cold'))
+    try {
+      const cold = await reopened.open(saved)
+      const { canvas } = modelToProjectData(cold.model)
+      expect(canvas.blocks).toHaveLength(1)
+      const embedded = cold.model.resources.assets[canvas.blocks[0]!.path]!
+      expect(Buffer.from(embedded)).toEqual(Buffer.from(original.bytes))
+      expect(await sharp(embedded).metadata()).toMatchObject({ width: 800, height: 600, format: 'png' })
+    } finally { await closeTestDocuments(reopened) }
   } finally {
     await host.tools.stop('run')
+    await closeTestDocuments(host)
     const cleanup = path.resolve(folder)
     if (path.dirname(cleanup) !== path.resolve(os.tmpdir()) || !path.basename(cleanup).startsWith('guoling-r07-web-images-'))
       throw new Error('Unexpected test cleanup directory')

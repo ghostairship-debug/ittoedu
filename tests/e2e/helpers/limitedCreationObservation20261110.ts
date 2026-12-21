@@ -32,6 +32,36 @@ const time = (value: unknown): number | null => typeof value === 'number' && Num
   : typeof value === 'string' && Number.isFinite(Date.parse(value)) ? Date.parse(value) : null
 const usageFields = ['inputTokens', 'cachedInputTokens', 'cacheWriteInputTokens', 'outputTokens', 'reasoningTokens', 'totalTokens']
 
+function providerActivity(intervals: Array<{ runId: string; startedAt: number | null; finishedAt: number | null }>, root: string) {
+  const events: Array<{ at: number; root: boolean; delta: number }> = []
+  let sum = 0
+  for (const { runId, startedAt, finishedAt } of intervals) {
+    if (startedAt === null || finishedAt === null || finishedAt < startedAt) continue
+    sum += finishedAt - startedAt
+    events.push({ at: startedAt, root: runId === root, delta: 1 }, { at: finishedAt, root: runId === root, delta: -1 })
+  }
+  // Count an interval once even if several workers overlap each other. Job
+  // lifetimes and request preparation are not provider round trips.
+  let previous = 0, parents = 0, children = 0, busy = 0, overlap = 0
+  for (const event of events.sort((a, b) => a.at - b.at)) {
+    if (parents || children) busy += event.at - previous
+    if (parents && children) overlap += event.at - previous
+    if (event.root) parents += event.delta
+    else children += event.delta
+    previous = event.at
+  }
+  const timed = events.length / 2, known = timed > 0 || !intervals.length
+  return { timedRequests: timed, missingClockRequests: intervals.length - timed, complete: timed === intervals.length,
+    observedRoundtripSumMs: known ? sum : null, observedBusyUnionMs: known ? busy : null,
+    observedParentChildOverlapMs: known ? overlap : null }
+}
+
+function counts(names: string[]) {
+  const grouped = new Map<string, number>()
+  for (const name of names) grouped.set(name, (grouped.get(name) ?? 0) + 1)
+  return Object.fromEntries(grouped)
+}
+
 /** Keep unknown counters unknown. Native Job aggregates are never counted again. */
 export function limitedCreationAccounting(records: any) {
   const runs: any[] = records.runs ?? [], jobs: any[] = records.jobs ?? []
@@ -80,14 +110,28 @@ export function limitedCreationAccounting(records: any) {
   const reviewGates = runs.flatMap(run => run.tools.filter((tool: any) => tool.call.name === 'workflow.review-gate')
     .map((tool: any) => ({ runId: run.runId, callId: tool.callId, input: tool.call.input, state: tool.state,
       receiptTime: tool.receiptTime, result: tool.result })))
+  const providerIntervals = requests.map(request => ({ requestId: request.requestId, runId: request.runId, stage: request.stage,
+    startedAt: time(request.timing?.provider?.fetchStartedAt), finishedAt: time(request.timing?.provider?.terminalEventAt) }))
+  const tools = runs.flatMap(run => run.tools)
+  const payloads = requests.flatMap(request => Number.isFinite(request.payload?.serializedBytes) ? [request.payload.serializedBytes] : [])
   return { requests, tree: totals(requests), runRequests: totals(requests.filter(request => request.owner === 'run')),
+    requestPurposes: counts(requests.map(request => request.kind ?? (request.owner === 'readonly-job' ? 'readonly-job' : 'conversation'))),
+    actualModels: counts(requests.flatMap(request => request.actualModel ? [request.actualModel] : [])),
+    requestStates: counts(requests.map(request => request.state)),
+    inputBytes: { knownSubtotal: payloads.length || !requests.length ? payloads.reduce((n, bytes) => n + bytes, 0) : null,
+      knownRequests: payloads.length, totalRequests: requests.length, complete: payloads.length === requests.length },
+    toolOutcomes: { tools: tools.length, errors: tools.filter(tool => tool.result?.kind === 'error').length,
+      rejectedOperations: tools.filter(tool => tool.result?.kind === 'document-operation'
+        && ['rejected', 'conflict', 'failed'].includes(tool.result.result?.status)).length,
+      notCommitted: tools.filter(tool => tool.result?.data?.commit === 'not_committed').length,
+      unknown: tools.filter(tool => tool.state === 'unknown' || tool.result?.data?.commit === 'unknown'
+        || tool.result?.result?.status === 'unknown').length },
     readonlyJobs: totals(requests.filter(request => request.owner === 'readonly-job')),
     stages: Object.fromEntries(['coordinator', 'production', 'review', 'repair', 'other'].map(stage => [stage, totals(requests.filter(request => request.stage === stage))])),
     nodeIntervals: nodes, jobIntervals: jobs.map(job => ({ runId: job.runId, jobId: job.jobId, childRunId: job.childRunId,
       executionKind: job.executionKind, stage: role(job), startedAt: time(job.createdAt), finishedAt: job.terminal ? time(job.updatedAt) : null,
       status: job.status, reason: job.reason, usage: job.usage, logs: job.logs })),
-    providerIntervals: requests.map(request => ({ requestId: request.requestId, runId: request.runId, stage: request.stage,
-      startedAt: request.timing?.provider?.fetchStartedAt ?? null, finishedAt: request.timing?.provider?.terminalEventAt ?? null })),
+    providerIntervals, providerActivity: providerActivity(providerIntervals, records.rootRunId),
     saves: records.saves ?? [], unlocks, reviewGates,
     failures: { runs: runs.filter(run => run.failure).map(run => ({ runId: run.runId, status: run.status, failure: run.failure })),
       requests: requests.filter(request => request.state === 'failed'),

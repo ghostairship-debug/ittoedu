@@ -58,6 +58,20 @@ describe('accepted document updates across the existing UI event stream', () => 
     } finally { h.projection.dispose() }
   })
 
+  it('accepts GLX media changes on a newer full head even when the content revision is unchanged', async () => {
+    const model = { kind: 'text' as const, source: '{}', resources: { assets: {}, components: {}, glx: { media: {} } } }
+    const snapshot = { documentId: 'glx', epoch: 'epoch', sequence: 1, revision: 2, dirty: true, saving: false, recoverable: true,
+      binding: { kind: 'untitled' as const, suggestedName: 'file.glx' }, undoDepth: 0, redoDepth: 0, model }
+    const projection = await DocumentProjection.attach({ subscribe: () => () => {}, read: async () => snapshot } as unknown as DocumentHostAPI, snapshot.documentId)
+    try {
+      const image = { digest: 'a'.repeat(64), size: 10, mime: 'image/png', chunkSize: 65536 as const, storageRef: 'media/image.png' }
+      projection.acceptSaveResult({ ...snapshot, sequence: 2, model: { ...model,
+        resources: { ...model.resources, glx: { media: { image } } } } })
+      projection.acceptSaveResult(snapshot)
+      expect(projection.read().committed?.model.resources.glx?.media).toEqual({ image })
+    } finally { projection.dispose() }
+  })
+
   it('retains content and resources on a same-revision read while accepting actual metadata', async () => {
     const h = await fixture(), model = h.projection.read().committed!.model
     await h.projection.drain()

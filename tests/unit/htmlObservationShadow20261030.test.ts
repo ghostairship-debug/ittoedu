@@ -1,10 +1,11 @@
 // @vitest-environment node
 import { afterAll, beforeAll, expect, it } from 'vitest'
-import { chromium, type Browser, type Page } from 'playwright'
+import type { Browser, Page } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { htmlActionScript, type HtmlPageActionResult, type HtmlPageElement, type HtmlPageState } from '../../src/main/workbench/observation/HtmlActionPageScript'
 
 let browser: Browser
-beforeAll(async () => { browser = await chromium.launch({ headless: true }) })
+beforeAll(async () => { browser = await launchTestChromium() })
 afterAll(async () => { await browser?.close() })
 const observe = (page: Page) => page.evaluate(htmlActionScript({ type: 'observe' })) as Promise<HtmlPageState>
 const prepare = (page: Page, element: HtmlPageElement, input?: string, requireFocus?: boolean) => page.evaluate(htmlActionScript(input === undefined

@@ -2,7 +2,10 @@ import { expect, it } from 'vitest'
 import { applyProgramDataEdit, inspectProgramDataRows } from '../../src/shared/html/programDataRows'
 import { planProgramScriptMerge } from '../../src/shared/html/programScriptMerge'
 import { mergedDocumentSource } from '../../src/shared/document/sourceMerge'
-import { canvasRowInput } from '../../src/renderer/course/programCanvasRows'
+import { editProgramStructure, inspectProgramStructure } from '../../src/shared/html/programStructure'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { ProjectEditSession } from '../../src/core/v2/projectEdit'
 
 it('edits the selected literal of a named sequence without moving it or its other readers', () => {
   const base = 'const waits=[8, /* afternoon */ 8]; const rates=[2,3]; show(waits[index], rates[index])'
@@ -256,19 +259,29 @@ it.each([['code', 'id'], ['id', 'code']])('links canvas rows by the consumed %s,
   }
 })
 
-it('observes the entry copy only, leaving ambiguous or untracked drawing on the whole canvas', () => {
-  const code = `const points=[{id:"a",pos:20},{id:"b",pos:40}], c=surface.getContext("2d")
-    for(const point of points) c.fillRect(point.pos,10,8,8)`
-  const input = (source: string) => ({ entry: 'draw.js', moduleEntries: ['draw.js'], files: { 'draw.js': source, 'other.js': code } })
-  const original = input(code)
-  const preview = canvasRowInput(original)
-  expect(preview.files['draw.js']).toContain('guoling.canvasRowAt')
-  expect(preview.files['other.js']).toBe(code)
-  expect(original.files['draw.js']).toBe(code)
-  for (const variant of [code + '; c.drawImage(img,0,0)', code + '; helper(c)', code + '; requestAnimationFrame(run)',
+it('edits a selected canvas module only, keeping unknown drawing operations and sibling files intact', () => {
+  const code = 'const points=[{id:"a",pos:20},{id:"b",pos:40}], c=surface.getContext("2d");' +
+    'for(const point of points) c.fillRect(point.pos,10,8,8)'
+  for (const variant of [code, code + '; c.drawImage(img,0,0)', code + '; helper(c)', code + '; requestAnimationFrame(run)',
     code.replace('pos,10', 'pos,other.y')]) {
-    const candidate = input(variant)
-    expect(canvasRowInput(candidate)).toBe(candidate)
+    const session = new ProjectEditSession(modelToProjectData(createGlxModel({ title: '绘制', files: {
+      'index.html': Buffer.from('<script type="module" src="draw.js"></script>'),
+      'draw.js': Buffer.from(variant), 'other.js': Buffer.from(code),
+    } })))
+    const data = session.snapshot()
+    const source = data.files['draw.js'] as string
+    const { lists } = inspectProgramStructure(source, 'module')
+    expect(lists.some(list => list.drawing)).toBe(false)
+    const [list] = lists
+    const row = { group: list.key, id: list.rows[0].id }
+    expect(editProgramStructure(source, { ...row, kind: 'move', dx: 8, dy: 0 }, 'module')).toBeUndefined()
+    const applied = editProgramStructure(source, { ...row, kind: 'field', key: 'pos', value: 28 }, 'module')
+    expect(applied).toBe(variant.replace('pos:20', 'pos:28'))
+    data.files['draw.js'] = applied!
+    session.commit(data, session.revision)
+    expect(session.snapshot().files).toMatchObject({ 'draw.js': applied, 'other.js': code })
+    expect(session.undo()).toBe(true)
+    expect(session.snapshot().files['draw.js']).toBe(variant)
   }
 })
 
@@ -287,8 +300,11 @@ it('edits one direct paint in its exact module without treating equal arguments 
   expect(applyProgramDataEdit(code, { ...target, kind: 'field', key: 'height', value: 4 }, 'module'))
     .toBe(code.replace('2)\n    pen.fillRect(x', '4)\n    pen.fillRect(x'))
   expect(applyProgramDataEdit(code, { group: drawing.key, kind: 'order', ids: drawing.rows.map(row => row.id).reverse() }, 'module')).toBeUndefined()
-  const source = canvasRowInput({ entry: 'a.js', moduleEntries: ['a.js'], files: { 'a.js': code } })
-  expect(source.files['a.js']).toContain('guoling.canvasRowAt')
+  const routes = inspectProgramStructure(code, 'module')
+  expect(routes.lists.find(list => list.drawing)).toEqual(drawing)
+  const updated = editProgramStructure(code, { ...target, kind: 'field', key: 'height', value: 4 }, 'module')!
+  const changed = inspectProgramStructure(updated, 'module').lists.find(list => list.drawing)!
+  expect(changed.rows.map(row => row.fields.find(field => field.key === 'height')!.value)).toEqual([2, 4])
 })
 
 it('does not drag a shared coordinate through a single instance', () => {

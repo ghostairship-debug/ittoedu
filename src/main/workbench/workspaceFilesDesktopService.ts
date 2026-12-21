@@ -1,4 +1,3 @@
-import { componentSurfaces } from '../../shared/contracts/component-platform/project'
 import { isNativeProjectFilename, nativeProjectStem } from '../../shared/nativeProjectFile'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
@@ -11,9 +10,9 @@ import { operateWorkspaceLinks } from './workspaceLinks'
 import type { ProgramDraftReader } from './htmlImport/workspaceProgramFiles'
 import { isSourceDocumentModel } from '../../shared/workbench/document'
 import { operateWorkspaceOfficeLinks } from './office/workspaceOfficeLinks'
-import { createBlankCourseProjectV10 } from '../../core/course/createCourseProjectV10'
+import { createBlankGlxBytes } from '../../core/drivers/GlxV2Driver'
 import { isHtmlPreviewRequest, type HtmlPreviewHost } from '../../shared/workbench/htmlPreview'
-import { createCourseProjectV10Archive, openCourseProjectV10Archive } from '../../core/drivers/codecs/courseProjectV10Archive'
+import { savedWorkspaceProject } from './workspaceEmbeddedReferences'
 import { readWorkspaceMediaSelection } from '../fileDialogs'
 
 const pathKey = (value: string) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
@@ -27,12 +26,18 @@ export class OutsideAuthorizedWorkspaceError extends Error {
 /** Root authorization is granted by native selection or a previously confirmed recent workspace. */
 export class WorkspaceFilesDesktopService {
   private readonly authorized = new Map<string, RegisteredWorkspaceRoot>()
+  private readonly selectedFiles = new Set<string>()
+  async authorizeSelectedFile(filename: string) {
+    const resolved = await fs.realpath(filename)
+    this.selectedFiles.add(pathKey(resolved))
+    return resolved
+  }
   private readonly pendingHomes = new Map<string, { input: Extract<Parameters<WorkspaceFilesAPI>[0], { type: 'rename' | 'move' | 'trash' }>; result: WorkspaceOperationResult }>()
   // WorkspaceFiles.runOnce and conversation-home retries reuse the original receipt.
   private readonly reportedMoves = new WeakSet<WorkspaceOperationResult>()
   private readonly listeners = new Set<(event: WorkspaceFilesChange) => void>()
   private readonly watchers = new Map<string, { leases: Set<string>; close(): void }>()
-  private readonly preparedCourses = new Map<string, { input: string; bytes?: Uint8Array; result?: WorkspaceOperationResult }>()
+  private readonly preparedCourses = new Map<string, { input: string; bytes?: Promise<Uint8Array>; result?: WorkspaceOperationResult }>()
   private previewHost: HtmlPreviewHost | null = null
   constructor(private readonly files: WorkspaceFiles, private readonly relocateConversationHomes?: RelocateConversationHomes,
     private readonly readDraft?: ProgramDraftReader) { this.operate.subscribe = this.subscribe }
@@ -40,6 +45,7 @@ export class WorkspaceFilesDesktopService {
   attachHtmlPreview(host: HtmlPreviewHost) { this.previewHost = host }
   async assertAuthorizedPath(filename: string): Promise<string> {
     const resolved = await fs.realpath(filename)
+    if (this.selectedFiles.has(pathKey(resolved))) return resolved
     if (![...this.authorized.values()].some(root => { const relative = path.relative(root.resolvedPath, resolved); return relative === '' || !relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative) })) throw new OutsideAuthorizedWorkspaceError()
     return resolved
   }
@@ -212,15 +218,17 @@ export class WorkspaceFilesDesktopService {
         const old = this.preparedCourses.get(input.operationId)
         if (old && old.input !== identity) throw new Error('同一文件操作不能改变参数')
         if (old?.result) return structuredClone(old.result)
-        if (!old && archive) {
-          try { openCourseProjectV10Archive(archive) } catch { throw new UserFacingError('无法新建 果铃工程', '此入口只支持 Project V10 归档，原文件未修改。', '请保留原件；对应导入功能接入后再导入。') }
-          this.preparedCourses.set(input.operationId, { input: identity, bytes: Uint8Array.from(archive) })
-        } else if (!old) {
-          const project = createBlankCourseProjectV10(nativeProjectStem(input.name))
-          if (input.canvas) project.instances[project.rootIds[0]].container!.designSize = { width: input.canvas.width, height: input.canvas.height }
-          this.preparedCourses.set(input.operationId, { input: identity, bytes: createCourseProjectV10Archive({ project, resources: { assets: {}, components: {} } }) })
+        const prepare = async () => {
+          if (!archive) return createBlankGlxBytes(nativeProjectStem(input.name), input.canvas)
+          const bytes = Uint8Array.from(archive)
+          try { await savedWorkspaceProject(bytes) }
+          catch { throw new UserFacingError('无法新建果铃工程', '请选择可直接打开的 GLX v2 工程，原文件未修改。', '口令工程请从打开作品入口解锁。') }
+          return bytes
         }
-        const result = await this.files.createFile({ ...request, format: 'course-v10', bytes: this.preparedCourses.get(input.operationId)!.bytes! })
+        // Concurrent retries share one project identity and one encryption key.
+        const bytes = old?.bytes ?? prepare()
+        if (!old) this.preparedCourses.set(input.operationId, { input: identity, bytes })
+        const result = await this.files.createFile({ ...request, format: 'glx-v2', bytes: await bytes })
         // The file owner has acknowledged publication. Retain its exact small
         // receipt for retries; an unknown/failed outcome still owns its bytes.
         if (result.status === 'success') this.preparedCourses.set(input.operationId, { input: identity, result: structuredClone(result) })
@@ -280,6 +288,7 @@ async function service() {
   }))
 }
 export async function authorizeWorkspaceFilesRoot(directory: string) { return (await service()).authorizeRoot(directory) }
+export async function authorizeSelectedFile(filename: string) { return (await service()).authorizeSelectedFile(filename) }
 export async function assertAuthorizedWorkspacePath(filename: string) { return (await service()).assertAuthorizedPath(filename) }
 export async function attachHtmlPreviewHost(host: HtmlPreviewHost): Promise<void> { (await service()).attachHtmlPreview(host) }
 export const operateWorkspaceFiles: WorkspaceFilesAPI = async request => (await service()).operate(request)

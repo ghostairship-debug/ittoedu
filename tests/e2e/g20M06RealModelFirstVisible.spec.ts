@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { ExecutionTimingMark } from '../../src/main/workbench/execution/ExecutionEventStore'
-import { closeSelectionApp, openSelectionFile, readSelectionDocument, selectVisibleText } from './helpers/g20SelectionHarness'
+import { closeSelectionApp, openSelectionCard, openSelectionFile, openSelectionModelSettings, readSelectionDocument, selectVisibleText } from './helpers/g20SelectionHarness'
 import { BACKGROUND_E2E_ENV } from '../../src/main/windowVisibility'
 
 const root = resolve(__dirname, '../..')
@@ -40,7 +40,7 @@ function mainGap(marks: ExecutionTimingMark[], from: ExecutionTimingMark['stage'
 }
 
 type ProbeStamp = { clockInstanceId: string; timeOriginMs: number; monotonicMs: number; wallTimeMs: number }
-type Probe = { firstContentReceipt: (ProbeStamp & { sequence: number; length: number }) | null;
+type Probe = { runId?: string; firstContentReceipt: (ProbeStamp & { sequence: number; length: number }) | null;
   firstVisible: ProbeStamp | null; editFinished: ProbeStamp | null; changedLengths: number[] }
 
 function decodedToVisibleUpperBound(marks: ExecutionTimingMark[], probe: Probe | null, requestId?: string): number | null {
@@ -87,6 +87,7 @@ async function installProbe(page: Page, documentId: string) {
     observer.observe(document.body, { subtree: true, childList: true, characterData: true })
     const unsubscribe = window.desktopAPI.execution!.subscribeEdits(event => {
       if (event.snapshot.documentId !== id) return
+      data.runId ??= event.snapshot.runId
       if (event.type === 'edit.changed' && event.snapshot.sequence >= 0 && event.snapshot.value.length > 0) {
         data.changedLengths.push(event.snapshot.value.length)
         data.firstContentReceipt ??= { ...stamp(), sequence: event.snapshot.sequence, length: event.snapshot.value.length }
@@ -100,9 +101,8 @@ const readProbe = (page: Page) => page.evaluate(() => (window as typeof window &
 
 // Owner 2026-09-24: sends never show a service notice; callers prove the send by its submission.
 async function sendInline(page: Page, instruction: string) {
-  const card = page.getByLabel('当前编辑目标', { exact: true })
-  await expect(card).toBeVisible()
-  await card.getByLabel('AI 指令', { exact: true }).fill(instruction)
+  const card = await openSelectionCard(page)
+  await card.getByLabel('AI 修改要求', { exact: true }).fill(instruction)
   await card.getByRole('button', { name: '发送', exact: true }).click()
   await expect(page.getByRole('dialog', { name: '发送前的服务与范围说明' })).toHaveCount(0)
 }
@@ -139,8 +139,9 @@ test('M06-T01/S05-T06 actual TeamoRouter body fragments reach the selected Markd
     const errors: string[] = []
     page.on('pageerror', error => errors.push(error.message))
     stage = 'connection'
-    await page.getByRole('button', { name: '切换模型', exact: true }).click()
-    await page.getByRole('button', { name: '管理模型与连接…', exact: true }).click()
+    await expect(page.getByRole('button', { name: '新建会话', exact: true })).toBeEnabled()
+    await openSelectionModelSettings(page)
+    await page.locator('details[data-settings-section="connections"] > summary').click()
     await page.getByLabel('供应商标识', { exact: true }).fill('teamorouter')
     await page.getByLabel('账号标识', { exact: true }).fill('owner-m06-real-test')
     await page.getByLabel('API 地址', { exact: true }).fill(endpoint)
@@ -161,11 +162,10 @@ test('M06-T01/S05-T06 actual TeamoRouter body fragments reach the selected Markd
       capabilitiesVerified: catalog.capabilitiesVerified }
     expect(catalog.ids, 'Requested model must be present in the live supplier catalog before paid traffic').toContain(requestedModel)
     stage = 'profile'
-    await page.getByText('高级：分别指定视觉和图片模型', { exact: true }).click()
-    await page.getByLabel('对话与规划连接', { exact: true }).selectOption(connection!.connection.id)
-    await page.getByLabel('对话与规划模型', { exact: true }).selectOption(requestedModel)
+    await page.getByLabel('主力模型连接', { exact: true }).selectOption(connection!.connection.id)
+    await page.getByLabel('主力模型', { exact: true }).selectOption(requestedModel)
     await page.getByRole('button', { name: '保存模型角色', exact: true }).click()
-    await expect(page.getByRole('status').filter({ hasText: '模型角色已保存' })).toBeVisible()
+    await expect(page.getByText('模型角色已保存', { exact: false })).toBeVisible()
     await page.getByRole('button', { name: '关闭模型连接设置', exact: true }).click()
     await expect(page.getByText('未配置对话模型', { exact: true })).toHaveCount(0)
     stage = 'workspace'
@@ -175,12 +175,8 @@ test('M06-T01/S05-T06 actual TeamoRouter body fragments reach the selected Markd
     const document = await openSelectionFile(page, workspace, '真实流式正文.md')
     const region = page.getByRole('region', { name: '教学文档 真实流式正文.md', exact: true })
     const editor = page.getByRole('textbox', { name: '正文编辑', exact: true }).filter({ visible: true })
-    const scope = await page.evaluate(async selected => {
-      const space = await window.desktopAPI.execution!.workspace(selected)
-      const conversation = space.conversations[0] ?? await window.desktopAPI.execution!.createConversation(space.workspace.workspaceId)
-      return { workspaceId: space.workspace.workspaceId, conversationId: conversation.conversationId }
-    }, workspace)
-    let previousSubmissions = 0
+    const workspaceId = await page.evaluate(async selected =>
+      (await window.desktopAPI.execution!.workspace(selected)).workspace.workspaceId, workspace)
     const rounds: { name: string; selected: string; replacement: string }[] = [
       { name: 'cold', selected: '先预测😀', replacement: '先观察😀，记录电流变化。\n再解释：“并联\\支路”的电压关系。' },
       { name: 'warm', selected: '先观察😀', replacement: '先比较😀，列出两条证据。\n再解释：“串联\\回路”中的电流。' },
@@ -190,22 +186,11 @@ test('M06-T01/S05-T06 actual TeamoRouter body fragments reach the selected Markd
       await selectVisibleText(page, editor, round.selected)
       const before = await readSelectionDocument(page, document.documentId)
       await installProbe(page, document.documentId)
-      // The compact inline AI field is single-line. Encode the requested value
-      // so a literal line break and backslash survive that input boundary.
-      await sendInline(page, `只修改已选中的正文，调用 text.replace。content 必须等于此 JSON 字符串解码后的值：${JSON.stringify(round.replacement)}。其中 \\n 表示真实换行 U+000A；保留其余正文。收到 applied 回执后结束，不要再读取已修改的旧选区。`)
-      const submission = await expect.poll(async () => {
-        const all = await page.evaluate(input => window.desktopAPI.execution!.submissions(input), scope)
-        return all.length > previousSubmissions ? all.at(-1) : null
-      }, { timeout: 45_000 }).toBeTruthy()
-      void submission
-      const all = await page.evaluate(input => window.desktopAPI.execution!.submissions(input), scope)
-      previousSubmissions = all.length
+      await sendInline(page, `只修改已选中的正文，调用 file.write，mode 设为 replace，先写选区 target 再写 content。content 必须等于此 JSON 字符串解码后的值：${JSON.stringify(round.replacement)}。其中 \\n 表示真实换行 U+000A；保留其余正文。收到 applied 回执后结束，不要再读取已修改的旧选区。`)
+      // Each text card owns an unlisted conversation. The edit event binds this probe to its actual run.
+      await expect.poll(async () => (await readProbe(page))?.runId, { timeout: 180_000 }).toBeTruthy()
       await expectNoDisclosure(page)
-      const latest = all.at(-1)!
-      const runId = await expect.poll(async () => (await page.evaluate(input => window.desktopAPI.execution!.submission(input),
-        { ...scope, submissionId: latest.submissionId }))?.runId ?? null, { timeout: 45_000 }).not.toBeNull()
-      void runId
-      const id = (await page.evaluate(input => window.desktopAPI.execution!.submission(input), { ...scope, submissionId: latest.submissionId }))!.runId!
+      const id = (await readProbe(page))!.runId!
       await expect.poll(async () => {
         const status = (await page.evaluate(run => window.desktopAPI.execution!.run(run), id))?.status
         return status && terminal.has(status) ? status : null
@@ -214,10 +199,14 @@ test('M06-T01/S05-T06 actual TeamoRouter body fragments reach the selected Markd
       const after = await readSelectionDocument(page, document.documentId)
       const probe = await readProbe(page)
       const observation = await page.evaluate(() => window.desktopAPI.executionSettings!.read())
-      const eventPage = await page.evaluate(input => window.desktopAPI.execution!.events(input, 0, 500), scope.conversationId)
+      const latest = (await page.evaluate(input => window.desktopAPI.execution!.submission(input), {
+        workspaceId, conversationId: result!.input.conversationId, submissionId: result!.input.taskId,
+      }))!
+      expect(latest.runId).toBe(id)
+      const eventPage = await page.evaluate(input => window.desktopAPI.execution!.events(input, 0, 500), result!.input.conversationId)
       const roundEvents = eventPage.events.filter(event => event.runId === id)
-      const firstTextReplace = result?.tools.find(tool => tool.call.name === 'text.replace')
-      const appliedEdit = result?.tools.find(tool => tool.call.name === 'text.replace'
+      const firstFileWrite = result?.tools.find(tool => tool.call.name === 'file.write')
+      const appliedEdit = result?.tools.find(tool => tool.call.name === 'file.write'
         && tool.result?.kind === 'document-operation' && tool.result.result.status === 'applied')
       const editRequestId = appliedEdit?.requestId
       const streamed = observation.bodyStreamingObservations?.find(item => item.latest.requestId === editRequestId)
@@ -242,7 +231,7 @@ test('M06-T01/S05-T06 actual TeamoRouter body fragments reach the selected Markd
         tools: result?.tools.map(tool => ({ name: tool.call.name, resultKind: tool.result?.kind ?? null,
           status: tool.result?.kind === 'document-operation' ? tool.result.result.status : null,
           errorCode: tool.result?.kind === 'error' ? tool.result.code : null })) ?? [],
-        firstTextReplaceApplied: Boolean(firstTextReplace && firstTextReplace === appliedEdit),
+        firstFileWriteApplied: Boolean(firstFileWrite && firstFileWrite === appliedEdit),
         providerFirstContent: firstProvider ? { requestId: firstProvider.requestId, contentKind: firstProvider.detail?.contentKind } : null,
         firstToolArgumentHostEvent: firstToolFragment ? { wallTimeMs: firstToolFragment.time,
           note: 'Durable host event after fragment receipt; not the raw Provider byte arrival instant.' } : null,
@@ -272,9 +261,9 @@ test('M06-T01/S05-T06 actual TeamoRouter body fragments reach the selected Markd
       expect(result?.requests.length, 'A completed run must include an actual provider request').toBeGreaterThan(0)
       expect(result?.requests.every(request => request.state === 'completed' && !request.failure),
         'Unknown or failed provider requests cannot be carried into the warm or cancel probe').toBe(true)
-      expect(result?.tools.filter(tool => tool.call.name === 'text.replace' && tool.result?.kind === 'document-operation'
+      expect(result?.tools.filter(tool => tool.call.name === 'file.write' && tool.result?.kind === 'document-operation'
         && tool.result.result.status === 'applied')).toHaveLength(1)
-      expect(streamed?.latest.result, 'Only a real incomplete text.replace content argument counts as body streaming').toBe('progressive')
+      expect(streamed?.latest.result, 'Only a real incomplete file.write content argument counts as body streaming').toBe('progressive')
       expect(previewBeforeFinish, 'The selected document must show new text before tool completion').toBe(true)
       expect(receiptToVisibleMs, 'Renderer IPC content receipt to visible body must be measured').not.toBeNull()
       expect(receiptToVisibleMs!).toBeLessThanOrEqual(200)
@@ -283,7 +272,8 @@ test('M06-T01/S05-T06 actual TeamoRouter body fragments reach the selected Markd
       expect(decodedToVisibleUpperBoundMs!).toBeLessThanOrEqual(200)
       expect(after.revision).toBe(before.revision + 1)
       expect(after.undoDepth).toBe(before.undoDepth + 1)
-      expect(after.model).toMatchObject({ source: (before.model as { source: string }).source.replace(round.selected, round.replacement) })
+      const markdownText = round.replacement.replaceAll('\\', '\\\\').replaceAll('\n', '  \n')
+      expect(after.model).toMatchObject({ source: (before.model as { source: string }).source.replace(round.selected, markdownText) })
       if (round.name === 'cold') {
         await region.getByRole('button', { name: '撤销', exact: true }).click()
         await expect.poll(async () => (await readSelectionDocument(page, document.documentId)).model).toEqual(before.model)
@@ -305,17 +295,11 @@ test('M06-T01/S05-T06 actual TeamoRouter body fragments reach the selected Markd
     const beforeCancel = await readSelectionDocument(page, document.documentId)
     await installProbe(page, document.documentId)
     const longText = '停止检验😀：' + '先记录，再比较，再用观察解释结论。'.repeat(30)
-    await sendInline(page, `只用 text.replace 改写已选中正文；替换为下面的长文本，不要改其他内容：${longText}`)
-    await expect.poll(async () => (await page.evaluate(input => window.desktopAPI.execution!.submissions(input), scope)).length,
-      { timeout: 45_000 }).toBeGreaterThan(previousSubmissions)
-    const cancelSubmission = (await page.evaluate(input => window.desktopAPI.execution!.submissions(input), scope)).at(-1)!
+    await sendInline(page, `只用 file.write 改写已选中正文，mode 设为 replace，先写选区 target 再写 content。替换为下面的长文本，不要改其他内容：${longText}`)
     await expectNoDisclosure(page)
-    await expect.poll(async () => (await page.evaluate(input => window.desktopAPI.execution!.submission(input),
-      { ...scope, submissionId: cancelSubmission.submissionId }))?.runId ?? null, { timeout: 45_000 }).not.toBeNull()
-    const cancelRunId = (await page.evaluate(input => window.desktopAPI.execution!.submission(input),
-      { ...scope, submissionId: cancelSubmission.submissionId }))!.runId!
-    await expect.poll(async () => (await readProbe(page))?.firstContentReceipt !== null, { timeout: 180_000 }).toBe(true)
-    await page.getByRole('button', { name: '停止生成', exact: true }).click()
+    await expect.poll(async () => (await readProbe(page))?.firstContentReceipt, { timeout: 180_000 }).toBeTruthy()
+    await page.getByRole('button', { name: '停止生成第 1 处', exact: true }).click()
+    const cancelRunId = (await readProbe(page))!.runId!
     await expect.poll(async () => {
       const status = (await page.evaluate(run => window.desktopAPI.execution!.run(run), cancelRunId))?.status
       return status && terminal.has(status) ? status : null
@@ -323,7 +307,7 @@ test('M06-T01/S05-T06 actual TeamoRouter body fragments reach the selected Markd
     await expect.poll(async () => (await readSelectionDocument(page, document.documentId)).model).toEqual(beforeCancel.model)
     const cancelled = await readSelectionDocument(page, document.documentId)
     const cancelledRun = await page.evaluate(run => window.desktopAPI.execution!.run(run), cancelRunId)
-    evidence.cancel = { runId: cancelRunId, submissionId: cancelSubmission.submissionId,
+    evidence.cancel = { runId: cancelRunId, submissionId: cancelledRun?.input.taskId,
       runStatus: cancelledRun?.status ?? null, requests: cancelledRun?.requests.map(request => ({
         state: request.state, actualModel: request.actualModel ?? null, failure: request.failure ?? null })) ?? [],
       beforeRevision: beforeCancel.revision, afterRevision: cancelled.revision,

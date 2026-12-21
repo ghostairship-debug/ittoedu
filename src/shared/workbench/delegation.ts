@@ -4,7 +4,7 @@ import type { NativeDocumentGrant } from './toolPorts'
 import type { AcpWorkerExecutor } from './acp'
 import type { TaskCapabilitySelection } from './taskCapabilities'
 import { z } from 'zod'
-import { componentFrameSchema } from '../contracts/component-platform/schema'
+import { taskFrameSchema } from './taskTargetContext'
 
 /** External workers receive one local goal and frozen sources, without the parent's model history. */
 export type AcpDelegationIntent = TaskCapabilitySelection & {
@@ -61,8 +61,8 @@ export const executionDelegationChildViewSchema = z.object({
   executionKind: z.enum(['readonly', 'acp']).optional(),
   status: z.string(), terminal: z.boolean(), stopped: z.boolean(), updatedAt: z.string().optional(),
   target: z.object({ project: z.string().optional(), path: z.string(), paths: z.array(z.string()).optional(),
-    region: componentFrameSchema.optional() }).strict().optional(),
-  frame: componentFrameSchema.optional(), role: z.string().optional(), reason: z.string().optional(),
+    region: taskFrameSchema.optional() }).strict().optional(),
+  frame: taskFrameSchema.optional(), role: z.string().optional(), reason: z.string().optional(),
   delivery: z.enum(['text', 'files', 'document']).optional(),
   documentDelivery: z.object({ documentId: z.string(), status: z.enum(['committed', 'no-change']) }).strict().optional(),
   resumedFrom: z.object({ runId: z.string(), jobId: z.string(), childRunId: z.string() }).strict().optional(),

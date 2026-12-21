@@ -36,7 +36,7 @@ function provider(content: string): ModelProvider {
     const first = ++requests === 1
     const target = first ? (JSON.parse(String(request.messages[1].content).split('：')[1]) as
       { writable: { target: string }[] }[])[0]!.writable[0]!.target : ''
-    const calls = first ? [{ id: 'provider-call', name: 'text.replace', argumentsText: JSON.stringify({ target, content }) }] : []
+    const calls = first ? [{ id: 'provider-call', name: 'file.write', argumentsText: JSON.stringify({ target, mode: 'replace', content }) }] : []
     yield { requestId: request.requestId, sequence: 1, type: 'response.completed' as const,
       responseId: `fixture-${requests}`, actualModel: 'fixture', nativeResponse: {},
       finishReason: first ? 'tool_calls' : 'stop', toolCalls: calls,
@@ -112,6 +112,7 @@ it('M09-T03 keeps tool, canonical application and disk save distinct after real 
     const projection = await reopened.snapshot(f.conversation.conversationId)
     const locate = vi.fn()
     const view = render(<ExecutionTimeline projection={projection} onLocateDocument={locate} />)
+    for (const group of screen.getAllByRole('article', { name: '工具组' })) expand(group)
     const rejectedCard = screen.getAllByRole('article', { name: '工具执行' }).find(card => card.getAttribute('data-execution-item')?.startsWith(rejected.runId))!
     const appliedCard = screen.getAllByRole('article', { name: '工具执行' }).find(card => card.getAttribute('data-execution-item')?.startsWith(applied.runId))!
     expand(rejectedCard); expand(appliedCard)
@@ -165,6 +166,7 @@ it('M09-T03 does not rewrite an earlier saved commit as failed when a newer revi
       .some(item => item.data.revision === 2 && item.data.saveStatus === 'failed')).toBe(true)
 
     render(<ExecutionTimeline projection={projection} />)
+    for (const group of screen.getAllByRole('article', { name: '工具组' })) expand(group)
     const firstCard = screen.getAllByRole('article', { name: '工具执行' }).find(card => card.getAttribute('data-execution-item')?.startsWith(first.runId))!
     const secondCard = screen.getAllByRole('article', { name: '工具执行' }).find(card => card.getAttribute('data-execution-item')?.startsWith(second.runId))!
     expand(firstCard); expand(secondCard)
@@ -190,6 +192,7 @@ it('M09-T03 retains the saved revision while showing a separate failed save atte
     const saves = projection.items.filter(item => item.type === 'document.save' && item.runId === run.runId)
     expect(saves.map(item => [item.data.revision, item.data.saveStatus])).toEqual([[1, 'saved'], [1, 'failed']])
     render(<ExecutionTimeline projection={projection} />)
+    for (const group of screen.getAllByRole('article', { name: '工具组' })) expand(group)
     const toolCard = screen.getByRole('article', { name: '工具执行' })
     expand(toolCard)
     expect(within(toolCard).getByText('已保存')).toBeInTheDocument()

@@ -1,17 +1,20 @@
+import { randomUUID } from 'node:crypto'
+import { unlink } from 'node:fs/promises'
 import path from 'node:path'
-import type { BrowserWindow } from 'electron'
-import { detachProgramLink } from '../../core/course/embeddedProgram'
-import { CourseV10Driver } from '../../core/drivers/CourseV10Driver'
-import type { EmbeddedWorkbookOrigin } from '../../shared/contracts/component-platform/project'
+import { dialog, type BrowserWindow } from 'electron'
+import { isGlxV2Model } from '../../core/drivers/GlxV2Driver'
+import type { EmbeddedWorkbookOrigin } from '../../shared/workbench/workbookStructureSchema'
 import { nativeProjectStem } from '../../shared/nativeProjectFile'
-import type { DocumentHostAPI } from '../../shared/workbench/desktop'
 import type { DocumentBinding, DocumentModel } from '../../shared/workbench/document'
+import { DocumentSaveFailure } from '../../shared/workbench/documentSave'
 import type { IndependentCopyReceipt, PortableOfficePreview, PortableOfficeSelection } from '../../shared/workbench/portableOffice'
+import { nativeProjectSaveSelection } from '../nativeProjectSaveSelection'
+import { recordRecentProject } from '../projectPersistence'
+import type { DocumentHostService } from './DocumentHostService'
+import { publishNewFile } from './publishNewFile'
 import { operateWorkspaceFiles } from './workspaceFilesDesktopService'
-import { saveProjectFile } from '../fileDialogs'
 
-type AuthorModel = Extract<DocumentModel, { kind: 'course-v10' }>
-type Documents = Pick<DocumentHostAPI, 'read'>
+type Documents = Pick<DocumentHostService, 'registry' | 'fileCoordinator' | 'assertFileAvailable'>
 
 function workbookReader(binding: DocumentBinding, directory?: string) {
   async function resolveRoot() {
@@ -28,76 +31,84 @@ function workbookReader(binding: DocumentBinding, directory?: string) {
   }
   let scope: Promise<string> | undefined
   return async (source: string, embedded?: EmbeddedWorkbookOrigin) => {
-    if (embedded ? !/\.glx$/i.test(source) : !/\.xlsx$/i.test(source)) throw new Error('只能收录已明确引用的 Excel 工作簿。')
+    if (embedded ? !/\.glx$/i.test(source) : !/\.(xlsx|docx)$/i.test(source)) throw new Error('只能收录已明确引用的 Excel 工作簿或 Word 文稿。')
     const workspaceId = await (scope ??= resolveRoot())
     return operateWorkspaceFiles({ type: 'workspace-links', workspaceId, request: { action: 'read', path: source, embedded } })
   }
 }
 
 export async function previewOfficeCopy(documents: Documents, documentId: string, epoch: string, directory?: string): Promise<PortableOfficePreview> {
-  const snapshot = await documents.read(documentId)
-  if (snapshot.epoch !== epoch || snapshot.model.kind !== 'course-v10') throw new Error('工程已关闭或重开，请重新选择。')
+  const snapshot = await documents.registry.get(documentId).drain()
+  if (snapshot.epoch !== epoch || !isGlxV2Model(snapshot.model)) throw new Error('工程已关闭或重开，请重新选择。')
   const { portableOfficeCopy } = await import('./portableOfficeCopy.js')
   const { summary } = await portableOfficeCopy(snapshot.model, workbookReader(snapshot.binding, directory))
   return { ...summary, revision: snapshot.revision }
 }
 
-async function externalFieldCount(model: AuthorModel) {
+async function externalFieldCount(model: DocumentModel) {
   let count = 0
-  for (const asset of Object.values(model.project.assets)) {
-    if (!asset.officeVersion) continue
+  for (const [name, bytes] of Object.entries(model.resources.assets)) {
+    if (!/\.(docx|pptx)$/i.test(name)) continue
     // A partially readable Office file can still be carried intact.
     const { inspectOfficeFieldsOffThread } = await import('./office/officeContentWorker.js')
-    const result = await inspectOfficeFieldsOffThread(model.resources.assets[asset.id]).catch(() => null)
+    const result = await inspectOfficeFieldsOffThread(bytes).catch(() => null)
     if (result) count += result.fields.length
   }
   return count
 }
 
-/** Use the originals already adopted by this revision, even when a workspace
- * source has moved or changed. The original session and its binding stay live. */
 export async function saveIndependentCourseCopy(window: BrowserWindow, documents: Documents,
   documentId: string, epoch: string, office?: PortableOfficeSelection): Promise<IndependentCopyReceipt | null> {
-  const { model: original, binding, revision, epoch: current } = await documents.read(documentId)
-  if (current !== epoch || original.kind !== 'course-v10') throw new Error('工程已关闭或重开，请重新另存副本。')
-  let model = original, converted = 0
-  if (office) {
-    if (office.revision !== revision) throw new Error('当前稿已变化，请重新核对要带走的关联。')
+  const session = documents.registry.get(documentId)
+  const { model: original, binding, revision, epoch: current } = await session.drain()
+  const driver = session.glx
+  if (!driver || current !== epoch || !isGlxV2Model(original)) throw new Error('工程已关闭或重开，请重新另存副本。')
+  const key = driver.key
+  if (office && office.revision !== revision) throw new Error('当前稿已变化，请重新核对要带走的关联。')
+  const name = binding.kind === 'file' ? path.basename(binding.path) : binding.suggestedName
+  const suggested = nativeProjectStem(name) + (office ? ' - 联动副本.glx' : ' - 独立副本.glx')
+  const selection = await dialog.showSaveDialog(window, {
+    title: '另存独立 GLX 副本', filters: [{ name: '果铃工程', extensions: ['glx'] }],
+    defaultPath: binding.kind === 'file' ? path.join(path.dirname(binding.path), suggested) : suggested,
+    properties: ['dontAddToRecent'],
+  })
+  if (selection.canceled || !selection.filePath) return null
+  const target = nativeProjectSaveSelection(selection.filePath).path
+  let model: Extract<DocumentModel, { kind: 'text' }> = original, converted = 0
+  if (office?.selected.length) {
     const { portableOfficeCopy } = await import('./portableOfficeCopy.js')
     const result = await portableOfficeCopy(original, workbookReader(binding, office.directory), office.selected)
     model = result.model
     converted = result.converted
   }
-  const assets = { ...model.project.assets }
-  let detached = 0
-  for (const [id, asset] of Object.entries(assets)) {
-    if (!asset.workspaceLink) continue
-    const { workspaceLink: _origin, ...independent } = asset
-    assets[id] = independent
-    detached++
-  }
-  const instances = { ...model.project.instances }
-  for (const [id, instance] of Object.entries(instances)) {
-    if (instance.authoring?.programLink) {
-      instances[id] = { ...instance, authoring: detachProgramLink(instance.authoring) }
-      detached++
-    }
-    const states = instance.container?.presentation?.states
-    if (states?.some(state => Object.values(state.overrides).some(item => item.authoring?.programLink))) {
-      const container = structuredClone(instance.container!)
-      for (const state of container.presentation!.states)
-        for (const item of Object.values(state.overrides))
-          if (item.authoring?.programLink) item.authoring = detachProgramLink(item.authoring)
-      instances[id] = { ...instances[id], container }
-    }
-  }
-  const bytes = new CourseV10Driver().serialize({ ...model, project: { ...model.project, assets, instances } })
-  const name = binding.kind === 'file' ? path.basename(binding.path) : binding.suggestedName
-  const saved = await saveProjectFile(window, {
-    suggestedName: nativeProjectStem(name) + (office ? ' - 联动副本.glx' : ' - 独立副本.glx'), bytes,
-    suggestedDirectory: binding.kind === 'file' ? path.dirname(binding.path) : undefined,
-  }, 'independent-copy')
-  if (!saved) return null
+  // V2 links and programs already name internal originals. Only the copy gets a
+  // new identity and a separate save history, even with no Office conversions.
+  model = { ...model, source: JSON.stringify({ ...JSON.parse(model.source), projectId: randomUUID() }) }
   const remaining = await externalFieldCount(model)
-  return { path: saved.path, detached, ...(converted && { converted }), ...(remaining && { remaining }) }
+  await documents.fileCoordinator.withFileAccess(async () => {
+    const check = () => {
+      const live = documents.registry.get(documentId).readIdentity()
+      if (live.epoch !== epoch || live.revision !== revision || session.glx !== driver || driver.key !== key)
+        throw new Error('当前稿已变化，请重新另存副本。')
+    }
+    const exists = () => Object.assign(new Error('所选文件已存在，请为副本选择新文件名。'), { code: 'PROJECT_SAVE_TARGET_EXISTS' })
+    if (documents.registry.findOpenFile(target)) throw exists()
+    await documents.assertFileAvailable(target)
+    check()
+    const temporary = path.join(path.dirname(target), '.' + randomUUID() + '.glx.tmp')
+    await driver.writeIndependentCopy(temporary, model)
+    let uncertain = false
+    try {
+      check()
+      await publishNewFile(temporary, target)
+    } catch (error) {
+      uncertain = error instanceof DocumentSaveFailure && error.publication === 'unknown'
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw exists()
+      throw error
+    } finally {
+      if (!uncertain) await unlink(temporary).catch(() => undefined)
+    }
+  })
+  await recordRecentProject(target).catch(error => console.error('更新最近工程列表失败', error))
+  return { path: target, detached: 0, ...(converted && { converted }), ...(remaining && { remaining }) }
 }

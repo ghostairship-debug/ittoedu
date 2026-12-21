@@ -52,6 +52,8 @@ function assertRunningCard(projection: Awaited<ReturnType<ExecutionEventStore['s
   expect(tools[0]!.data.status).toBe('running')
   expect(tools[0]!.content).toEqual(parts.map(text => ({ kind: 'text', text })))
   const { unmount } = render(<ExecutionTimeline projection={projection} />)
+  const group = screen.getByRole('article', { name: '工具组' }).querySelector('details')!
+  act(() => { group.open = true; fireEvent(group, new Event('toggle')) })
   const card = screen.getByRole('article', { name: '工具执行' })
   const details = card.querySelector('details')!
   act(() => { details.open = true; fireEvent(details, new Event('toggle')) })
@@ -72,7 +74,7 @@ it('S07-T01 receives three real HTTP SSE tool fragments and reopens one built-in
       const refs = JSON.parse(payload.messages[1].content.split('：')[1])
       const args = JSON.stringify({ target: refs[0].target, limit: 100 })
       const cut1 = Math.floor(args.length / 3), cut2 = Math.floor(args.length * 2 / 3)
-      response.write(wire({ role: 'assistant', tool_calls: [{ index: 0, id: 'provider-call', type: 'function', function: { name: modelToolWireName('read'), arguments: args.slice(0, cut1) } }] }))
+      response.write(wire({ role: 'assistant', tool_calls: [{ index: 0, id: 'provider-call', type: 'function', function: { name: modelToolWireName('file.read'), arguments: args.slice(0, cut1) } }] }))
       response.write(wire({ tool_calls: [{ index: 0, function: { arguments: args.slice(cut1, cut2) } }] }))
       response.write(wire({ tool_calls: [{ index: 0, function: { arguments: args.slice(cut2) } }] }, 'tool_calls'))
       await release.promise
@@ -93,11 +95,11 @@ it('S07-T01 receives three real HTTP SSE tool fragments and reopens one built-in
     documents: [{ documentId: h.document.documentId, writable: [] }] })
   // The fragments of one call show live on one card as the tool being prepared (coalesced, never the argument text).
   const increments = await until(() => toolEvents(h.reopen(), 'builtin', 'conversation', 'snapshot'), rows => rows.length > 0)
-  expect(increments.every(row => row.data.text === '正在准备读取内容…')).toBe(true)
+  expect(increments.every(row => row.data.text === '正在准备读取文件…')).toBe(true)
   expect(new Set(increments.map(row => `${row.runId}:${row.itemId}`)).size).toBe(1)
   expect(JSON.stringify(increments)).not.toContain('PRIVATE_DOCUMENT_BODY')
   expect(JSON.stringify(increments)).not.toContain('fixture-key')
-  assertRunningCard(await h.reopen().snapshot('conversation'), 'builtin', ['正在准备读取内容…'])
+  assertRunningCard(await h.reopen().snapshot('conversation'), 'builtin', ['正在准备读取文件…'])
   release.resolve()
   expect((await engine.wait(started.runId)).status).toBe('completed')
   expect(requests).toBe(2)

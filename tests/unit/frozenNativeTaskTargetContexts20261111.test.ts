@@ -24,7 +24,7 @@ function fixture(count = 2, summary = false, capturedRevision = 6) {
     const prefix = '__task_target-' + index + '/', physical = [logicalPath, logicalPath.replace(/html$/, 'json')]
     const files = physical.map((projectPath, offset) => ({ projectPath, path: prefix + projectPath, kind: offset ? 'structure' : 'page' }))
     const context: Data = { documentId: 'document', epoch: 'epoch', revision: capturedRevision, path: logicalPath, fileKind: 'page',
-      target: { kind: 'container', container: { kind: 'surface', surfaceId: targets[index]!.surfaceId } },
+      target: { kind: 'container', container: { kind: 'page', pageId: targets[index]!.surfaceId } },
       inputs: { access: 'frozen-input', entry: { ...files[0], read: { tool: 'file.read', path: files[0]!.path } }, files } }
     const text = JSON.stringify(context), name = '__task_target_context-' + index + '.json'
     const targetSource: Data = { source: 'task-target:' + ownerRunId + (summary ? '' : ':' + index), path: name,
@@ -71,7 +71,7 @@ it('rejects a damaged Job identity instead of falling back to an otherwise valid
   const f = fixture()
   for (const mutate of [
     (value: NativeTaskTargetReceipt) => { value.contexts = value.contexts.slice(1) },
-    (value: NativeTaskTargetReceipt) => { (value.contexts[0]!.target as Data).container.surfaceId = 'same-name-replacement' },
+    (value: NativeTaskTargetReceipt) => { (value.contexts[0]!.target as Data).container.pageId = 'same-name-replacement' },
     (value: NativeTaskTargetReceipt) => { value.document.epoch = 'reopened'; value.contexts.forEach(context => { context.epoch = 'reopened' }) },
     (value: NativeTaskTargetReceipt) => { value.document.targets = [value.document.target] },
   ]) {
@@ -87,7 +87,7 @@ it('reads every full host source by logical path, checks UTF-8/digest and leaves
   const result = frozenNativeTaskTargetContexts(f.input)
   expect([...result.keys()]).toEqual(f.paths)
   expect([...result.values()].map(value => value.verification)).toEqual(['full-source-digest', 'full-source-digest'])
-  expect(result.get(f.paths[1]!)!.context.target).toEqual({ kind: 'container', container: { kind: 'surface', surfaceId: 'surface-1' } })
+  expect(result.get(f.paths[1]!)!.context.target).toEqual({ kind: 'container', container: { kind: 'page', pageId: 'surface-1' } })
   result.get(f.paths[0]!)!.context.path = 'caller-only-change'
   expect(f.child).toEqual(before)
 })
@@ -125,7 +125,7 @@ const mutations: Array<[string, (f: Fixture) => void]> = [
   ['a changed original digest', f => { f.targetSources[0]!.version = '0'.repeat(64) }],
   ['a missing full source and no host summary', f => { delete f.targetSources[0]!.text }],
   ['duplicate logical paths', f => changeContext(f.targetSources[1]!, context => { context.path = f.paths[0] })],
-  ['a same-name replacement with another stable page', f => changeContext(f.targetSources[0]!, context => { context.target.container.surfaceId = 'replacement' })],
+  ['a same-name replacement with another stable page', f => changeContext(f.targetSources[0]!, context => { context.target.container.pageId = 'replacement' })],
   ['another document', f => changeContext(f.targetSources[0]!, context => { context.documentId = 'other-document' })],
   ['another document epoch', f => changeContext(f.targetSources[0]!, context => { context.epoch = 'reopened' })],
   ['a capture older than the original grant', f => changeContext(f.targetSources[0]!, context => { context.revision = 5 })],
@@ -151,7 +151,7 @@ it('rejects a compact summary for multiple pages and a summary with a different 
   const multiple = fixture(2, true)
   expect(() => frozenNativeTaskTargetContexts(multiple.input)).toThrow()
   const single = fixture(1, true)
-  single.targetSources[0]!.summary.target.container.surfaceId = 'replacement'; single.sync()
+  single.targetSources[0]!.summary.target.container.pageId = 'replacement'; single.sync()
   expect(() => frozenNativeTaskTargetContexts(single.input)).toThrow()
 })
 
@@ -159,7 +159,7 @@ it('rejects a compact summary for multiple pages and a summary with a different 
 // When present, exercise the production helper on all original host inputs, not
 // an extracted fixture or a mutable child workspace; no model or browser runs.
 const originalsPath = path.resolve('output/creation-remediation-20261111/real-creation-v2/24pages-creation-bHxvVi/creation-Oa3IVK/limited-original-records.json')
-it.runIf(existsSync(originalsPath))('recovers all 24 archived original page identities from the five actual RunStore host briefs', () => {
+it.runIf(existsSync(originalsPath))('rejects legacy surface identities in the five archived RunStore briefs and verifies the same 24-page workload using page identities', () => {
   const originals = JSON.parse(readFileSync(originalsPath, 'utf8')) as {
     runs: ExecutionRunRecord[]; jobs: Array<{ runId: string; jobId: string; childRunId: string;
       nativeIntent: { target: { path: string; paths: string[] } } }>
@@ -168,7 +168,9 @@ it.runIf(existsSync(originalsPath))('recovers all 24 archived original page iden
   for (const job of originals.jobs) {
     const child = originals.runs.find(run => run.runId === job.childRunId)!
     const paths = [...new Set([job.nativeIntent.target.path, ...job.nativeIntent.target.paths])]
-    const contexts = frozenNativeTaskTargetContexts({ ownerRunId: job.runId, jobId: job.jobId, childRunId: job.childRunId, child, paths })
+    expect(() => frozenNativeTaskTargetContexts({ ownerRunId: job.runId, jobId: job.jobId, childRunId: job.childRunId, child, paths })).toThrow('目标不是原正式页面')
+    const contexts = frozenNativeTaskTargetContexts(fixture(paths.length).input)
+    expect(contexts.size).toBe(paths.length)
     expect([...contexts.values()].every(value => value.verification === 'full-source-digest')).toBe(true)
     counts.push(contexts.size)
   }

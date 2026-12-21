@@ -1,0 +1,123 @@
+import type { AnyNode } from 'acorn'
+import { selectOne } from 'css-select'
+import { parse } from 'parse5'
+import { adapter, type Htmlparser2TreeAdapterMap as DOM } from 'parse5-htmlparser2-tree-adapter'
+import { isFunction, property, scripts, string, syntax, type Syntax } from '../programRouteSyntax'
+
+export type AuthorScenePart = { tag: string; id: string; path: number[] }
+type Element = DOM['element']
+
+// Use the same document nodes for text writes and source edits. Keep the
+// expression with its destination, including a second writer to the same place.
+export function documentWrites(html: string, ast: Syntax, includePossibleWrites = false) {
+  const constants = new Map<string, AnyNode>()
+  for (const node of ast.nodes) {
+    if (node.type !== 'VariableDeclarator' || !node.init) continue
+    const parent = ast.parent(node), key = ast.ref(node.id)
+    if (key && parent?.type === 'VariableDeclaration' && parent.kind === 'const') constants.set(key, node.init)
+  }
+  const resolve = (node: AnyNode) => {
+    const seen = new Set<AnyNode>()
+    while (!seen.has(node)) {
+      seen.add(node)
+      const next = constants.get(ast.ref(node) ?? '')
+      if (!next) break
+      node = next
+    }
+    return node
+  }
+  // Resolve both DOM APIs against the same nodes in document order. A second
+  // writer using e.g. strong#total and one using the id share a destination.
+  type Target = { part: AuthorScenePart; elementPath: number[]; leaf: boolean; start: number; end: number }
+  const document = parse(html, { treeAdapter: adapter, sourceCodeLocationInfo: true })
+  function query(selector: string) {
+    try { return selectOne<DOM['node'], Element>(selector, document) }
+    catch { return null } // A malformed or unsupported selector has no proven target.
+  }
+  const body = query('body')
+  if (!body) return
+  const ids = new Map<string, Element>()
+  const targets = new Map<Element, Target>()
+  function visit(node: Element, path: number[], elementPath: number[]) {
+    const tag = node.name, id = node.attribs.id ?? ''
+    if (id && !ids.has(id)) ids.set(id, node)
+    let index = 0
+    node.children.forEach((child, i) => {
+      if (adapter.isElementNode(child)) visit(child, [...path, i], [...elementPath, index++])
+    })
+    targets.set(node, { part: { tag, id, path }, elementPath, leaf: !index,
+      start: node.startIndex ?? 0, end: node.endIndex ?? html.length })
+  }
+  visit(body, [], [])
+  // A lookup returned by a helper can overwrite a static paragraph. Only
+  // follow its actual return and the call argument bound to that parameter.
+  // A possible destination never grants permission to edit program data.
+  function destination(call: AnyNode) {
+    if (call.type !== 'CallExpression') return
+    let lookup: AnyNode = call
+    let params: readonly AnyNode[] | undefined
+    if (includePossibleWrites && call.callee.type === 'Identifier') {
+      const callee = resolve(call.callee)
+      const id = callee.type === 'Identifier' && ast.bindingAt(callee, callee.name)
+      const fn = id ? ast.parent(id) : callee
+      if (!isFunction(fn) || fn.async || fn.generator) return
+      const body = fn.body
+      if (body.type === 'BlockStatement') {
+        const last = body.body.at(-1)
+        if (last?.type !== 'ReturnStatement' || !last.argument ||
+          body.body.slice(0, -1).some(s => s.type !== 'VariableDeclaration' || s.kind !== 'const')) return
+        lookup = resolve(last.argument)
+      } else lookup = resolve(body)
+      params = fn.params
+    }
+    if (lookup.type !== 'CallExpression' || lookup.callee.type !== 'MemberExpression') return
+    const { object, property: method, computed } = lookup.callee
+    if (object.type !== 'Identifier' || object.name !== 'document' || ast.bindingAt(object, 'document') !== undefined) return
+    const first = lookup.arguments[0]
+    if (!first) return
+    const key = resolve(first)
+    const binding = key.type === 'Identifier' && ast.bindingAt(key, key.name)
+    const index = params && binding ? params.indexOf(binding) : -1
+    const actual = index < 0 ? key : call.arguments[index]
+    const arg = actual && string(resolve(actual)), fn = property(method, computed)
+    const element = arg && (fn === 'getElementById' ? ids.get(arg) : fn === 'querySelector' ? query(arg) : undefined)
+    const target = element && targets.get(element)
+    if (target) return { target, possible: !!params }
+  }
+  const assignments: Array<{ node: AnyNode; target: Target; prop: string; possible?: boolean }> = []
+  for (const node of ast.nodes) {
+    const left = node.type === 'AssignmentExpression' ? node.left : node.type === 'CallExpression' ? node.callee : undefined
+    if (left?.type !== 'MemberExpression') continue
+    const prop = property(left.property, left.computed)
+    if (!prop || !(node.type === 'CallExpression' ? ['replaceChildren', 'append', 'prepend', 'replaceWith', 'insertAdjacentHTML']
+      : ['textContent', 'innerText', 'innerHTML', 'outerHTML', 'outerText']).includes(prop)) continue
+    const lookup = resolve(left.object)
+    // An unqualified DOM name can veto a static mapping. It cannot grant
+    // permission to update a program record.
+    if (includePossibleWrites && lookup.type === 'Identifier' && !ast.ref(lookup)) {
+      const element = ids.get(lookup.name)
+      const target = element && targets.get(element)
+      if (target) assignments.push({ node, target, prop, possible: true })
+      continue
+    }
+    if (includePossibleWrites && lookup.type === 'MemberExpression' && lookup.object.type === 'Identifier'
+      && lookup.object.name === 'document' && !ast.ref(lookup.object)
+      && ['body', 'documentElement'].includes(property(lookup.property, lookup.computed) ?? '')) {
+      assignments.push({ node, target: targets.get(body)!, prop, possible: true })
+      continue
+    }
+    const hit = destination(lookup)
+    if (hit) assignments.push({ node, prop, ...hit })
+  }
+  return { resolve, assignments }
+}
+
+/** A matching static Text node can already have been replaced by the
+ * program. A known writer to it or an ancestor invalidates the source hit. */
+export function overwrittenText(html: string, offset: number) {
+  const { inputs } = scripts(html)
+  if (!inputs.length) return false
+  const writes = documentWrites(html, syntax(inputs), true)
+  return writes?.assignments.some(({ target, prop }) =>
+    !['append', 'prepend', 'insertAdjacentHTML'].includes(prop) && target.start <= offset && offset < target.end)
+}

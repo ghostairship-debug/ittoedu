@@ -143,16 +143,17 @@ describe('formal text-card targets in actual document consumers', () => {
     }
   })
   it('exposes a real TXT range card entry and keeps current raw CRLF offsets for preview and explicit result selection', async () => {
-    const source = '一二\r\n三四五', current = { ...snapshot(source), documentId: 'txt', model: { kind: 'text' as const, source } }
+    const source = '一二\r\n三四五', current = { ...snapshot(source), documentId: 'txt', model: { kind: 'text' as const, source, resources: { assets: {}, components: {} } } }
     let listener!: (event: EditEvent) => void
     Object.defineProperty(window, 'desktopAPI', { configurable: true, value: { documents: { read: async () => current }, execution: {
       edits: async () => [], subscribeEdits: (next: (event: EditEvent) => void) => { listener = next; return () => {} }, stop: vi.fn(),
     } } })
     vi.spyOn(EditorView.prototype, 'coordsAtPos').mockImplementation(position => ({ left: 10 + position * 8, right: 12 + position * 8, top: 20, bottom: 40 }))
-    const ui = render(<PlainTextDocumentEditor documentId="txt" source={source} revision={0} onDraft={() => {}} onUndo={() => {}} onRedo={() => {}} />)
+    const ui = render(<PlainTextDocumentEditor documentId="txt" documentEpoch={current.epoch} snapshot={current} source={source} revision={0} onDraft={() => {}} onUndo={() => {}} onRedo={() => {}} />)
     const raw = EditorView.findFromDOM(ui.container.querySelector('.cm-editor')!)!
+    vi.spyOn(raw.scrollDOM, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 640, 320))
     await act(async () => { raw.dispatch({ selection: { anchor: 3, head: 5 } }) })
-    expect(screen.getByRole('button', { name: 'AI 修改' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'AI 修改' })).toBeTruthy()
     expect(workbenchSelection.getManual('txt')?.targets).toEqual([{ kind: 'markdown-range', from: 4, to: 6 }])
     const preview: EditSessionSnapshot = { editId: 'txt-edit', runId: 'run', documentId: 'txt', epoch: 'epoch', baseRevision: 0, revision: 0,
       targetHandle: 'handle', target: { kind: 'markdown-range', from: 4, to: 6 }, value: '新稿', sequence: 0, status: 'active' }

@@ -14,7 +14,7 @@ import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 import type { ExternalUiState } from '../../src/shared/workbench/external'
 import type { ExecutionEventInput } from '../../src/shared/workbench/executionEvents'
 import type { ExecutionPermissionMode } from '../../src/shared/workbench/executionPermission'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import sharp from 'sharp'
 import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { AgentFileOutcomeUnknown } from '../../src/core/tools/AgentFileTools'
@@ -113,7 +113,7 @@ it('prepares the actual run and selected skill before initialize without adding 
   const names = frozen.map(tool => tool.name)
   for (const name of ['project.read', 'project.apply', 'course.createFromHtml', 'skills.read', 'file.create'])
     expect(names).not.toContain(name)
-  const create = { name: 'new-lesson.glx', kind: 'course-v10' }
+  const create = { name: 'new-lesson.glx', kind: 'glx-v2' }
   expect((await client.invoke('file.create', create)).isError).toBe(true)
   await expect(fs.stat(path.join(f.workspace, create.name))).rejects.toMatchObject({ code: 'ENOENT' })
   await f.service.suspendManaged()
@@ -199,9 +199,8 @@ it.each(['workspace', 'read-only'] as const)('keeps the %s selection across a fo
   const { documentId, epoch, revision } = await f.host.open(filename)
   expect(await f.host.internalAPI.dispatch({ documentId, epoch, actor: 'human', operationId: 'signature',
     baseRevision: revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: current } } })).toMatchObject({ status: 'applied' })
-  const project = createBlankCourseProjectV10('Unrelated')
-  const other = await f.host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'other.glx')
-  await f.host.internalAPI.save(other.documentId, path.join(f.workspace, 'other.glx'))
+  const other = await f.host.createGlx(createGlxModel({ title: 'Unrelated' }))
+  await f.host.saveGlx(other.documentId, path.join(f.workspace, 'other.glx'))
   const begin = vi.spyOn(f.host.tools, 'beginRun')
   const selected = { from: source.lastIndexOf('Morning'), to: source.length }
   const range = { kind: 'markdown-range' as const, ...selected }
@@ -209,7 +208,7 @@ it.each(['workspace', 'read-only'] as const)('keeps the %s selection across a fo
   await f.service.prepareManagedTask({ documents: [reference] })
   expect(begin.mock.calls[0]![0].documents).toEqual([{ ...reference, writable: permission === 'read-only' ? [] : [range] }])
   f.state.ui = { workspaceId: 'space', activeDocumentId: other.documentId,
-    selection: { documentId: other.documentId, targets: [{ kind: 'course-surface', surfaceId: project.rootIds[0]! }] } }
+    selection: { documentId: other.documentId, targets: [{ kind: 'course-surface', surfaceId: 'start' }] } }
   const client = await f.connect()
   const pathInput = { path: 'selected.md' }
   expect((await client.invoke('file.read', pathInput)).structuredContent.result.data.text).toBe(current)
@@ -227,6 +226,7 @@ it.each(['workspace', 'read-only'] as const)('keeps the %s selection across a fo
   expect(await f.host.internalAPI.read(documentId)).toMatchObject({ dirty: true, model: { source: current } })
   expect(await fs.readFile(filename, 'utf8')).toBe(source)
   expect((await f.host.internalAPI.read(other.documentId)).dirty).toBe(false)
+  await f.host.registry.close(other.documentId)
 })
 
 it.each(['inside', 'outside'] as const)('checks the current workspace boundary for a rebound %s target after dropping full access', async location => {
@@ -325,25 +325,31 @@ it('locates the current author source precisely while keeping hand edits, contin
   expect(first.isError).toBe(false)
   const read = first.structuredContent.result.data
   expect(first.content).toEqual([])
-  expect(read).toMatchObject({ text: source.slice(0, 100), offset: 0, view: 'author', truncated: true,
-    authoring: { edits: [{ key: 'label', text: 'Green Quay' }] } })
-  expect((await call('file.grep', { query: 'Rural Harbour' })).structuredContent.result.data.matches).toHaveLength(1)
-  expect((await call('file.grep', { query: 'Green Quay' })).structuredContent.result.data).toMatchObject({
-    matches: [], handEdits: [{ key: 'label', text: 'Green Quay' }] })
+  // A direct edit now changes the actual HTML and offsets. No hidden replay
+  // layer should be needed to search for the author's rendered wording.
+  expect(disk).toContain('Green Quay')
+  expect(disk).toMatch(/color:\s*red/)
+  expect(disk).toMatch(/translate:\s*11px/)
+  expect(disk).not.toContain('Rural Harbour')
+  expect(read).toMatchObject({ text: disk.slice(0, 100), offset: 0, view: 'author', truncated: true })
+  expect((await call('file.grep', { query: 'Rural Harbour' })).structuredContent.result.data.matches).toHaveLength(0)
+  expect((await call('file.grep', { query: 'Green Quay' })).structuredContent.result.data.matches).toMatchObject([
+    { offset: disk.indexOf('Green Quay') }])
   expect(read.nextCursor).toEqual(expect.any(String))
   const page = await call('file.read', { cursor: read.nextCursor, limit: 100 })
-  expect(page.structuredContent.result.data).toMatchObject({ offset: 100, version: read.version, text: source.slice(100, 200) })
+  expect(page.structuredContent.result.data).toMatchObject({ offset: 100, version: read.version, text: disk.slice(100, 200) })
   const lookup = await call('file.grep', { query: 'function depart' })
   const [hit] = lookup.structuredContent.result.data.matches
-  expect(hit).toMatchObject({ version: read.version, view: 'author', offset: source.indexOf('function depart') })
+  expect(hit).toMatchObject({ version: read.version, view: 'author', offset: disk.indexOf('function depart') })
   const { offset } = hit
   const segment = (await call('file.read', { offset, limit: 31 })).structuredContent.result.data
-  expect(segment).toMatchObject({ view: 'author', version: read.version, text: source.slice(offset, offset + 31) })
+  expect(segment).toMatchObject({ view: 'author', version: read.version, text: disk.slice(offset, offset + 31) })
   const rawOffset = disk.lastIndexOf('function depart')
   expect((await call('file.read', { view: 'raw', offset: rawOffset, limit: 31 })).structuredContent.result.data)
     .toMatchObject({ view: 'raw', version: read.version, text: disk.slice(rawOffset, rawOffset + 31) })
   expect((await call('file.patch', { oldText: '4 pm', newText: '5 pm' })).structuredContent.result.data.status).toBe('applied')
   expect((await call('file.read', { offset, limit: 31 })).structuredContent.result.data.text).toContain('5 pm')
+  expect((await f.host.internalAPI.read(documentId)).model).toMatchObject({ source: disk.replace('4 pm', '5 pm') })
   expect(await fs.readFile(filename, 'utf8')).toBe(disk)
   expect(Buffer.byteLength(JSON.stringify([first, lookup]))).toBeLessThan(Buffer.byteLength(source.slice(0, 4000)))
 })

@@ -4,7 +4,7 @@ import type { HtmlTargetReport } from '../../src/renderer/documentFiles/html/htm
 import * as sourceParser from '../../src/shared/html/htmlSourceParser'
 import { inspectHtmlSource, flattenHtmlSourceNodes } from '../../src/shared/html/htmlSourceStructure'
 import { bindingAtSource, observeHtmlSourceOrder } from '../../src/shared/html/htmlSourceOrder'
-import { createDomAuthoring } from '../../src/components/web/authoringDom'
+import { createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
 
 const identity = { documentId: 'doc', epoch: 'epoch', revision: 4, bindingVersion: 2 }
 const rectangle = { x: 1, y: 2, width: 30, height: 20 }

@@ -1,18 +1,15 @@
-import { testContainerInstance } from '../helpers/glxWorkFixture'
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
-import { createTextComponentData } from '../../src/components/text/data'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { glxObservationFixture } from '../helpers/glxObservationFixture'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { createGlxProjectSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
 import { ViewObservationService } from '../../src/main/workbench/observation/ViewObservationService'
 import { observationModelMessage } from '../../src/main/workbench/execution/observationModelInput'
 import { executionExitDecision, hasUnresolvedToolFailure } from '../../src/main/workbench/execution/executionOutcome'
-import type { JsonValue } from '../../src/shared/contracts/component-platform/project'
 import type { ObservationResult, ObservationServicePort } from '../../src/shared/workbench/toolPorts'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../src/shared/workbench/execution'
 import type { ToolResult } from '../../src/shared/workbench/tools'
@@ -22,18 +19,18 @@ const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
 
 async function fixture(readOnly = false, startsNamed = false) {
-  const driver = new CourseV10Driver()
-  const registry = new DocumentRegistry({ drivers: [driver], createId: () => crypto.randomUUID(),
-    bindingKey: binding => binding.path, persistence: { async append() {}, async save() { throw new Error('unused') } } })
-  const project = createBlankCourseProjectV10('公开页面操作')
-  project.definitions.text = { id: 'text', role: 'mixed', implementation: { kind: 'builtin', key: 'guoling.text' } }
-  project.instances.body = { id: 'body', definitionId: 'text', data: JSON.parse(JSON.stringify(createTextComponentData('作者正文'))) as JsonValue }
-  const page = testContainerInstance(project, 0)
-  page.childIds = ['body']
-  if (startsNamed) page.container.presentation = { initialStateId: 'title', states: [
-    { id: 'title', title: '标题', overrides: {} }, { id: 'started', title: '开始', overrides: {} },
-  ] }
-  const session = await registry.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'view-actions.h5lesson')
+  const directory = await mkdtemp(path.join(tmpdir(), 'glx-view-tools-'))
+  cleanups.push(() => rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
+  const host = new DocumentHostService(directory)
+  const { registry, tools: gateway } = host
+  const { snapshot } = glxObservationFixture('公开页面操作', ['start'], project => {
+    project.files['start.html'] = '<p>作者正文</p>'
+    if (startsNamed) project.canvas.states = [
+      { id: 'title', pageId: 'start', name: '标题', initial: true },
+      { id: 'started', pageId: 'start', name: '开始' },
+    ]
+  })
+  const session = registry.get((await host.createGlx(snapshot.model)).documentId)
   const images = new ObservationImageStore()
   cleanups.push(() => images.clearRun('run'))
   let identity: ObservationResult['identity'] | null = null
@@ -79,15 +76,15 @@ async function fixture(readOnly = false, startsNamed = false) {
   const stopRun = vi.fn(async (runId: string) => { identity = null; await service.stopRun(runId) })
   const observations: ObservationServicePort = { observe: request => service.observe(request), actionIdentity: () => identity,
     click, input, readResource, stopRun }
-  const gateway = new DocumentToolGateway(registry, [driver], () => crypto.randomUUID(), { services: { observations } })
+  gateway.configureHostServices({ observations })
   await gateway.beginRun({ runId: 'run', actor: 'agent', documents: [{ documentId: session.documentId,
     writable: readOnly ? [] : [{ kind: 'document' }] }], ...(readOnly ? { fileAccess: { permission: 'read-only' as const } } : {}) })
-  const target = await gateway.issueTarget('run', session.documentId, { kind: 'course-surface', surfaceId: componentSurfaces(project)[0].id })
+  const target = await gateway.issueTarget('run', session.documentId, { kind: 'course-surface', surfaceId: 'start' })
   const execute = (name: string, input: unknown) => gateway.executeOrdinary('run', crypto.randomUUID(), { name, input })
   const observe = () => execute('view.observe', { target })
   const check = (handle: string, value?: string) => execute('view.check',
     { steps: [value === undefined ? { action: 'click', target: { handle } } : { action: 'input', target: { handle }, value }] })
-  return { registry, session, gateway, target, execute, observe, check, click, input, readResource, stopRun, observeInteractive,
+  return { host, registry, session, gateway, target, execute, observe, check, click, input, readResource, stopRun, observeInteractive,
     runtimeValue: () => runtimeValue, setIdentity: (next: ObservationResult['identity']) => { identity = next } }
 }
 
@@ -102,8 +99,7 @@ const stepFailure = (code: string) => ({ kind: 'read', data: { check: { steps: [
 describe('published view actions through the public document gateway', () => {
   it('opens the named author entry for a course and checks its entry button, preserving an explicitly selected state', async () => {
     const f = await fixture(false, true), before = f.session.read()
-    if (before.model.kind !== 'course-v10') throw new Error('Expected course fixture')
-    const surfaceId = componentSurfaces(before.model.project)[0]!.id
+    const surfaceId = 'start'
     const document = await f.gateway.issueTarget('run', before.documentId, { kind: 'document' })
     const base = await f.gateway.issueTarget('run', before.documentId, { kind: 'course-surface', surfaceId, stateId: null })
     const started = await f.gateway.issueTarget('run', before.documentId, { kind: 'course-surface', surfaceId, stateId: 'started' })
@@ -111,7 +107,7 @@ describe('published view actions through the public document gateway', () => {
     expect(observation(await f.observe()).identity.stateId).toBe('title')
     expect(observation(await f.execute('view.observe', { target: base })).identity.stateId).toBeNull()
     expect(observation(await f.execute('view.observe', { target: started })).identity.stateId).toBe('started')
-    expect(await f.execute('view.check', { project: document, path: 'pages/01-第 1 页.json', steps: [
+    expect(await f.execute('view.check', { project: document, path: 'start.html', steps: [
       { action: 'click', target: { label: '增加', role: 'button' }, expect: { locationId: surfaceId, stateId: 'started' } },
     ] })).toMatchObject({ kind: 'read', data: { identity: { locationId: surfaceId, stateId: 'started' },
       check: { status: 'passed', steps: [{ before: { locationId: surfaceId, stateId: 'title' }, expectation: { status: 'matched' } }] } } })
@@ -171,19 +167,19 @@ describe('published view actions through the public document gateway', () => {
 
   it('checks the Registry revision before dispatching an observed action', async () => {
     const f = await fixture(), seen = observation(await f.observe()), snapshot = f.session.read()
-    if (snapshot.model.kind !== 'course-v10') throw new Error('fixture')
-    expect(await f.session.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch, baseRevision: snapshot.revision,
-      actor: 'human', operationId: crypto.randomUUID(), mutation: { type: 'command', command: captureComponentOperation(snapshot.model.project,
-        [{ type: 'data.set', instanceId: 'body', path: ['content'], value: { inlines: [{ type: 'text', text: '人工改字' }] } }]) } }))
-      .toMatchObject({ status: 'applied' })
+    const editable = createGlxProjectSession(f.session, { actor: 'human' })
+    const draft = editable.snapshot()
+    draft.files['start.html'] = '<p>人工改字</p>'
+    await editable.commit(draft, snapshot.revision)
+    expect(f.session.read().revision).toBe(snapshot.revision + 1)
     expect(await f.check(seen.elements![0].handle)).toMatchObject(stepFailure('observation-stale'))
     expect(f.click).not.toHaveBeenCalled()
   })
 
   it('checks the frozen document grant even if a runtime supplies another document identity', async () => {
     const f = await fixture(), seen = observation(await f.observe())
-    const other = await f.registry.create({ kind: 'course-v10', project: createBlankCourseProjectV10(), resources: { assets: {}, components: {} } }, 'other.h5lesson')
-    f.setIdentity({ ...seen.identity, documentId: other.documentId, epoch: other.read().epoch })
+    const other = await f.host.createGlx(glxObservationFixture('other').snapshot.model)
+    f.setIdentity({ ...seen.identity, documentId: other.documentId, epoch: other.epoch })
     expect(await f.check(seen.elements![0].handle)).toMatchObject(stepFailure('not-authorized'))
     expect(f.click).not.toHaveBeenCalled()
   })

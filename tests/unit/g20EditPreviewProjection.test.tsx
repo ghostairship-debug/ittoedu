@@ -138,16 +138,17 @@ describe('mounted canonical editors with volatile generation projection', () => 
     expect(disk.source).not.toContain('最终😀正文')
   })
 
-  it.each(['flow-block', 'flow-range'] as const)('paints a %s widget, preserves the live editor/caret, guards overlapping input and copies presented text', async kind => {
-    const document = { content: { blocks: [
-      { id: 'one', type: 'paragraph' as const, content: { inlines: [{ type: 'text' as const, text: '甲😀乙丙' }] } },
-      { id: 'two', type: 'paragraph' as const, content: { inlines: [{ type: 'text' as const, text: '另一段' }] } },
-    ] }, resources: { assets: [], components: [] } }
-    const target = kind === 'flow-block' ? { kind, surfaceId: 'flow', blockId: 'one', parentId: null }
-      : { kind, surfaceId: 'flow', blockId: 'one', parentId: null, slot: { kind: 'field' as const, field: 'content' as const }, from: 1, to: 3 }
+  it.each(['paragraph', 'inline range'] as const)('paints a %s widget, preserves the live editor/caret, guards overlapping input and copies presented text', async kind => {
+    const parse = (second: string) => {
+      const parsed = parseDocumentMarkdown('甲😀乙丙\n\n' + second + '\n', { target: 'file', createId: () => crypto.randomUUID() })
+      if (parsed.status !== 'valid') throw new Error('fixture must parse')
+      return parsed
+    }
+    const { document, sourceMap } = parse('另一段')
+    const target = { kind: 'markdown-range' as const, from: kind === 'paragraph' ? 0 : 1, to: kind === 'paragraph' ? 5 : 4 }
     const cancel = vi.fn(), onChange = vi.fn(), onDraft = vi.fn(), onUndo = vi.fn(), factory = vi.spyOn(editorSession, 'createLayoutEditor')
-    const handle = createRef<SharedDocumentEditorHandle>(), props = { document, revision: '0', target: 'flow' as const, onChange, onDraft, onUndo, onRedo() {},
-      editPreview: { editId: 'flow-edit', target, value: '新内容😀', cancel } }
+    const handle = createRef<SharedDocumentEditorHandle>(), props = { document, sourceMap, revision: '0', target: 'file' as const, onChange, onDraft, onUndo, onRedo() {},
+      editPreview: { editId: 'selection-edit', target, value: '新内容😀', cancel } }
     const ui = render(<SharedDocumentEditor ref={handle} {...props} />)
     const editor = factory.mock.results.at(-1)!.value as ReturnType<typeof editorSession.createLayoutEditor>, originalView = editor.view
     expect(screen.getByText('新内容😀')).toBeTruthy(); expect(onChange).not.toHaveBeenCalled(); expect(onDraft).not.toHaveBeenCalled()
@@ -157,21 +158,21 @@ describe('mounted canonical editors with volatile generation projection', () => 
     act(() => editor.view.dispatch(editor.view.state.tr.setSelection(TextSelection.create(editor.view.state.doc, 1, 6))))
     const setData = vi.fn(), clipboard = new Event('copy', { bubbles: true, cancelable: true })
     Object.defineProperty(clipboard, 'clipboardData', { value: { setData } }); editor.view.dom.dispatchEvent(clipboard)
-    expect(setData).toHaveBeenCalledWith('text/plain', kind === 'flow-block' ? '新内容😀' : '甲新内容😀丙')
+    expect(setData).toHaveBeenCalledWith('text/plain', kind === 'paragraph' ? '新内容😀' : '甲新内容😀丙')
     const cut = new Event('cut', { bubbles: true, cancelable: true }), cutData = vi.fn()
     Object.defineProperty(cut, 'clipboardData', { value: { setData: cutData } })
     act(() => { editor.view.dom.dispatchEvent(cut) })
     expect(cut.defaultPrevented).toBe(true); expect(cutData).not.toHaveBeenCalled(); expect(cancel).not.toHaveBeenCalled()
     expect(onChange).not.toHaveBeenCalled(); expect(screen.getAllByRole('alert').every(node => node.textContent?.includes('暂时只读'))).toBe(true)
-    const next = structuredClone(document); next.content.blocks[1].content.inlines[0].text = '另一段人工更新'
+    const { document: next, sourceMap: nextMap } = parse('另一段人工更新')
     act(() => editor.view.dispatch(editor.view.state.tr.setSelection(TextSelection.create(editor.view.state.doc, editor.view.state.doc.content.size - 1))))
-    ui.rerender(<SharedDocumentEditor ref={handle} {...props} document={next} revision="1" editPreview={{ ...props.editPreview, value: '继续生成' }} />)
+    ui.rerender(<SharedDocumentEditor ref={handle} {...props} document={next} sourceMap={nextMap} revision="1" editPreview={{ ...props.editPreview, value: '继续生成' }} />)
     expect(factory.mock.calls).toHaveLength(1); expect(editor.view).toBe(originalView)
     expect(editor.view.state.doc.textContent).toBe('甲😀乙丙另一段人工更新')
     expect(handle.current!.flush().source).not.toContain('继续生成')
     fireEvent.click(screen.getByRole('button', { name: /^源码$/ }))
     const source = SourceView.findFromDOM(screen.getByLabelText('正文源文编辑'))!
-    expect(source.state.doc.toString()).toBe(serializeDocumentMarkdown(next, 'flow'))
+    expect(source.state.doc.toString()).toBe(serializeDocumentMarkdown(next, 'file'))
     expect(source.dom.querySelector('[data-edit-preview]')?.textContent).toBe('继续生成')
     const activeRange = source.state.field(sourcePreviewField)[0]
     act(() => source.dispatch({ selection: { anchor: activeRange.from, head: activeRange.to } }))

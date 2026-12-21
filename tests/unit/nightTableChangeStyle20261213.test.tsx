@@ -1,31 +1,13 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, cleanup } from '@testing-library/react'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { afterEach, expect, it } from 'vitest'
-import { parseTableData, tableCellContent } from '../../src/components/table/data'
-import { usePropertiesAuthoringBinding } from '../../src/renderer/composition/properties/usePropertiesAuthoringBinding'
-import { createCourseFromPptx } from '../../src/renderer/project/pptxCourseCreation'
-import { useEditorStore } from '../../src/renderer/store/editorStore'
-import { NativeTableProperties } from '../../src/renderer/ui/properties/NativeTableProperties'
-import { discardPropertiesDrafts, PropertyDraftBoundary } from '../../src/renderer/ui/properties/PropertyControls'
+import { GlxOfficeEditor } from '../../src/renderer/glx/GlxOfficeEditor'
+import { projectEmbeddedOffice } from '../../src/main/workbench/office/embeddedOfficeProjection'
+import type { OfficeEditContent } from '../../src/shared/workbench/officeFiles'
 import { pptxImportFixture } from '../fixtures/pptxImport'
-import { createV10StoreHost } from '../helpers/courseV10StoreHost'
-
-const store = () => useEditorStore.getState()
-afterEach(() => {
-  cleanup()
-  const id = store().courseView.activeDocumentId
-  if (id) discardPropertiesDrafts(id)
-  store().courseBridge.dispose()
-})
-
-function Panel() {
-  const current = usePropertiesAuthoringBinding({ onReplaceImage() {} })
-  if (current.kind !== 'slide-native' || current.view.type !== 'table' || !current.commands.table) throw new Error('Missing table')
-  return <PropertyDraftBoundary bindingKey={current.draftBindingKey} onStale={() => {}}>
-    <NativeTableProperties node={current.view} bindingKey={current.draftBindingKey} commands={current.commands.table} />
-  </PropertyDraftBoundary>
-}
+import { pptxGlx } from '../helpers/pptxGlx'
+afterEach(cleanup)
 
 it('retains the replaced run after a line break and the left run for insertion in an imported PPTX cell', async () => {
   const files = unzipSync(pptxImportFixture()), path = 'ppt/slides/slide1.xml'
@@ -40,29 +22,33 @@ it('retains the replaced run after a line break and the left run for insertion i
     <a:tcPr><a:solidFill><a:srgbClr val="1F2937"/></a:solidFill></a:tcPr>
     </a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>`
   files[path] = strToU8(strFromU8(files[path]!).replace('</p:spTree>', table + '</p:spTree>'))
-  const { project, resources } = await createCourseFromPptx(zipSync(files), 'Dark')
-  const id = Object.values(project.instances).find(instance => instance.name === 'Dark')!.id
-  const host = await createV10StoreHost(project, resources, false)
-  await store().connectCourseDocuments(host.api)
-  store().selectNode(id)
-  render(<Panel />)
-  const field = screen.getByLabelText('单元格 第 1 行，第 1 列')
-  expect(field).toHaveValue('甲😀\n乙丙')
-  act(() => field.focus())
+
+  const id = 'Dark.pptx'
+  let snapshot = await projectEmbeddedOffice({ id, format: 'pptx', bytes: await pptxGlx(zipSync(files)) })
+  let revision = 1
+  const read = async () => ({ inspection: snapshot.inspection, revision, binding: { ...snapshot.binding, path: id } })
+  render(<GlxOfficeEditor path={id} revision={1} inspect={read} onClose={() => undefined} point={{ shapeId: '18', x: 0, y: 0 }}
+    edit={async (input, expected) => {
+      expect(expected).toBe(revision)
+      const { expectedVersion, content } = input as { expectedVersion: string; content: Extract<OfficeEditContent, { format: 'pptx' }> }
+      snapshot = await projectEmbeddedOffice({ id, format: 'pptx', bytes: snapshot.bytes, expectedVersion, content })
+      revision++
+      return read()
+    }} />)
+  const field = await screen.findByLabelText('单元格 第 1 行，第 1 列') as HTMLTextAreaElement
+  expect(field.value).toBe('甲😀\n乙丙')
   for (const value of ['甲😀\n丁丙', '甲😀\n丁戊丙']) {
-    await act(async () => {
-      fireEvent.change(field, { target: { value } })
-      await store().drainCourseDocument()
-    })
+    fireEvent.change(field, { target: { value } })
+    fireEvent.click(screen.getByRole('button', { name: '应用到工程' }))
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('修改写入当前工程'))
+    expect(field.value).toBe(value)
   }
-  await act(async () => { field.blur(); await store().drainCourseDocument() })
-  await act(async () => { await host.api.save(host.first.documentId, 'dark.glx') })
-  const loaded = await host.driver.load(host.disk.get('dark.glx')!)
-  if (loaded.kind !== 'course-v10') throw new Error('Expected V10')
-  const data = parseTableData(loaded.project.instances[id]!.data)
-  const cell = data.rows[0]!.cells[0]!
-  expect(cell.style?.fillColor).toBe('#1f2937')
-  const runs = tableCellContent(cell).inlines.map(inline => inline.type === 'text'
-    ? [inline.text, inline.style?.color ?? cell.style?.textColor ?? data.style.textColor] : null)
-  expect(runs).toEqual([['甲😀', '#ffffff'], ['\n', '#1f2937'], ['丁戊', '#ffff00'], ['丙', '#00ff00']])
-}, 90_000)
+  const bytes = await pptxGlx(snapshot.bytes)
+  const slide = new DOMParser().parseFromString(strFromU8(unzipSync(bytes)[path]), 'application/xml')
+  const cell = slide.getElementsByTagNameNS('*', 'tc')[0]
+  expect(cell.getElementsByTagNameNS('*', 'p')).toHaveLength(2)
+  expect(cell.getElementsByTagNameNS('*', 'tcPr')[0].getElementsByTagNameNS('*', 'srgbClr')[0].getAttribute('val')).toBe('1F2937')
+  const runs = Array.from(cell.getElementsByTagNameNS('*', 'r'), run =>
+    [run.getElementsByTagNameNS('*', 't')[0].textContent, run.getElementsByTagNameNS('*', 'srgbClr')[0].getAttribute('val')])
+  expect(runs).toEqual([['甲😀', 'FFFFFF'], ['丁戊', 'FFFF00'], ['丙', '00FF00']])
+}, 30000)

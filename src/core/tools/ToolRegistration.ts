@@ -2,24 +2,55 @@ import { z } from 'zod'
 import type { ModelToolCall, ToolDefinition, ToolResult, ToolTarget } from '../../shared/workbench/tools'
 import type { DocumentKind } from '../../shared/workbench/document'
 import type { ImageRoleAvailabilitySnapshot } from '../../shared/workbench/toolPorts'
+import type { ModelToolDefinition } from '../../shared/workbench/modelProvider'
 
 export interface RunToolScope {
   kind: DocumentKind
+  glxV2?: boolean
   writableTargetKinds: readonly ToolTarget['kind'][]
   wholeDocumentWritable: boolean
 }
-export const toolFamilies = ['content', 'layout', 'navigation', 'interaction', 'media', 'build', 'jobs', 'office', 'external'] as const
+export const toolFamilies = ['layout', 'media', 'jobs', 'office', 'external'] as const
 export type ToolFamily = typeof toolFamilies[number]
+
+/** Discovery is shared by the desktop model and resident MCP. Each transport
+ * supplies only definitions visible under its own current run and permission. */
+export const loadToolsSchema = z.object({
+  families: z.array(z.enum(toolFamilies)).max(toolFamilies.length).optional(),
+  names: z.array(z.string().min(1)).optional(),
+}).strict()
+export const loadToolsDefinition: ModelToolDefinition = {
+  name: 'tools.load',
+  description: '空参数查看当前能力目录，按 names 或 families 展开具体定义。可直接调用已提供的工具。展开不增加权限，未知名称逐项诊断，有效项仍展开。',
+  inputSchema: z.toJSONSchema(loadToolsSchema) as ModelToolDefinition['inputSchema'],
+}
+
+export function requestedTools<T extends { name: string }>(
+  tools: readonly T[], families: ToolFamily[], names: string[],
+  familyOf: (name: string) => ToolFamily | null, registered: (name: string) => boolean,
+) {
+  const visible = new Set(tools.map(tool => tool.name))
+  const included = new Set(families)
+  return {
+    loaded: families.filter(family => tools.some(tool => familyOf(tool.name) === family)),
+    tools: tools.filter(tool => {
+      const family = familyOf(tool.name)
+      return names.includes(tool.name) || !!family && included.has(family)
+    }),
+    unavailable: names.filter(name => !visible.has(name)).map(name => registered(name)
+      ? { name, code: 'service-unavailable', message: '当前宿主服务未接通，有效工具已展开' }
+      : { name, code: 'unknown-tool', message: '未注册此工具名，有效工具已展开' }),
+  }
+}
 
 /** These are the existing service owners, supplied by the composition root. */
 export type ToolSupportContext = Partial<Record<'componentContent' | 'images' | 'skills' | 'deliveries' | 'observations' | 'viewActions'
-  | 'projectFiles' | 'files' | 'office' | 'artifacts' | 'materials' | 'htmlActions' | 'pptxImport' | 'jobs' | 'compute' | 'delegation' | 'nativeDelegation' | 'acpDelegation' | 'localTools' | 'web' | 'mcp' | 'media' | 'openImages' | 'assetLibrary', boolean>> & {
+  | 'files' | 'office' | 'artifacts' | 'materials' | 'htmlActions' | 'pptxImport' | 'jobs' | 'compute' | 'delegation' | 'nativeDelegation' | 'acpDelegation' | 'localTools' | 'web' | 'mcp' | 'media' | 'openImages', boolean>> & {
   scopes?: readonly RunToolScope[]
   htmlElement?: boolean
   standaloneImage?: boolean
   imageRoles?: ImageRoleAvailabilitySnapshot
   workspaceImages?: boolean
-  projectFilesAccess?: 'read' | 'write'
   fileAccess?: 'read' | 'write'
   courseAuthoring?: boolean
   /** The existing built-in actor/file grant for workbench service tools. */
@@ -97,7 +128,7 @@ export function hasRunDelivery(context: ToolSupportContext, kind?: DocumentKind)
   return context.scopes === undefined || context.scopes.some(scope => (!kind || scope.kind === kind)
     && (scope.wholeDocumentWritable || scope.writableTargetKinds.length > 0))
 }
-export function supportsWorkbenchService(context: ToolSupportContext, service: 'jobs' | 'compute' | 'delegation' | 'web' | 'mcp' | 'media' | 'openImages' | 'assetLibrary' | 'materials' | 'observations'): boolean {
+export function supportsWorkbenchService(context: ToolSupportContext, service: 'jobs' | 'compute' | 'delegation' | 'web' | 'mcp' | 'media' | 'openImages' | 'materials' | 'observations'): boolean {
   return context.workbenchServices !== false && context[service] !== false
 }
 

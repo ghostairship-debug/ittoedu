@@ -1,15 +1,17 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
+import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import type { ExecutionStart } from '../../src/shared/workbench/execution'
 import type { ExecutionEvent } from '../../src/shared/workbench/executionEvents'
 import type { ExecutionPermissionMode } from '../../src/shared/workbench/executionPermission'
@@ -50,11 +52,15 @@ async function fixture(provider: ModelProvider) {
     for (;;) {
       const open = events.filter(event => event.type === 'tool' && event.data.status === 'approval' && !(event as { seen?: boolean }).seen)
       if (open.length) { (open[0] as { seen?: boolean }).seen = true; return open[0]! }
+      if (events.some(event => event.type === 'run.state' && ['failed', 'partial', 'stopped', 'completed'].includes(event.data.status ?? '')))
+        throw new Error('审批请求未发出：' + JSON.stringify(events.at(-1)?.data))
       await new Promise<void>(resolve => { notify = resolve })
     }
   }
+  // Native document tools belong to the professional editing surface. Main supplies the frozen grants.
   const start = (permission: ExecutionPermissionMode, documents: ExecutionStart['documents']) => engine.start({ conversationId: 'c', taskId: randomUUID(),
-    instruction: '修改', selection, documents, permission, workspaceRoot: workspace })
+    instruction: '修改', selection, documents, permission, workspaceRoot: workspace }, undefined, undefined,
+    { delegatedBy: { runId: 'editing-owner', jobId: 'scoped-editor' } })
   const source = (id: string) => { const model = host.registry.get(id).read().model; return model.kind === 'markdown' ? model.source : '' }
   return { host, engine, events, nextApproval, start, inside, external, source }
 }
@@ -147,7 +153,8 @@ describe('S04-T06 selected content travels with the task', () => {
     expect(frozen!.selection[0]).toMatchObject({ kind: 'markdown-range', content: { text: 'OLD', total: 3, truncated: false } })
     expect(frozen!.selection[0]!.writableTarget).toBe(frozen!.writable[1]!.target)
     expect(frozen!.selection[0]!.target).not.toBe(frozen!.selection[0]!.writableTarget) // the selection handle itself stays read-only
-    expect(String(requests[0]!.messages[0]!.content)).toContain('不必先读取')
+    expect(String(requests[0]!.messages[0]!.content)).toContain('已有 content 可直接用')
+    expect(requests[0]!.tools?.map(tool => tool.name)).toContain('text.replace')
     expect(run).toMatchObject({ status: 'completed', requests: [{}, {}], tools: [{ call: { name: 'text.replace' }, result: { kind: 'document-operation', result: { status: 'applied' } } }] })
     expect(h.source(h.inside.documentId)).toBe('内部 NEW 文本')
   })
@@ -192,19 +199,24 @@ describe('S04-T06 selected content travels with the task', () => {
     expect(snapshot).toMatchObject({ total: 6000, truncated: true, nextCursor: expect.any(String) })
     expect(snapshot.text).toBe('长'.repeat(4000))
     // The preview's cursor continues exactly where the snapshot ended.
+    expect(requests[0]!.tools?.map(tool => tool.name)).toContain('read')
     expect(lastTool(requests[1]!)).toMatchObject({ kind: 'read', data: { text: '长'.repeat(2000), offset: 4000, total: 6000, truncated: false } })
     expect(run.status).toBe('completed')
   })
 })
 
 describe('S10-T07 read-only is enforced by Main', () => {
-  it('strips writable scopes whatever the renderer sent, so no modification tool is offered', async () => {
+  it('strips writable scopes and declines ordinary writes before invoking them even with a writable renderer grant', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'g20-readonly-'))
     cleanup.push(() => rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
     const bodies: { tools?: { function: { name: string } }[] }[] = []
     const fetch = (async (_url: unknown, init?: RequestInit) => {
       bodies.push(JSON.parse(String(init?.body)))
-      return new Response(`data: ${JSON.stringify({ id: 'r', model: 'fixture-model', choices: [{ index: 0, delta: { role: 'assistant', content: '只读回答' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`, { headers: { 'Content-Type': 'text/event-stream' } })
+      const tool = bodies.length === 1
+      const delta = tool ? { role: 'assistant', tool_calls: [{ index: 0, id: 'blocked-patch', type: 'function',
+        function: { name: modelToolWireName('file.patch'), arguments: JSON.stringify({ path: 'note.md', oldText: '正文', newText: '不应写入' }) } }] }
+        : { role: 'assistant', content: '只读回答' }
+      return new Response(`data: ${JSON.stringify({ id: 'r', model: 'fixture-model', choices: [{ index: 0, delta, finish_reason: tool ? 'tool_calls' : 'stop' }] })}\n\ndata: [DONE]\n\n`, { headers: { 'Content-Type': 'text/event-stream' } })
     }) as typeof globalThis.fetch
     const documents = new DocumentHostService(path.join(root, 'documents'))
     const settings = new ExecutionSettingsStore({ directory: path.join(root, 'settings'), encryption: {
@@ -212,22 +224,27 @@ describe('S10-T07 read-only is enforced by Main', () => {
     const connection = await settings.saveConnection({ apiKey: 'fixture', connection: { provider: 'fixture', protocol: 'openai-chat', baseURL: 'https://fixture.invalid/v1',
       accountId: 'account', authKind: 'api-key', billing: { kind: 'metered' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unknown', reasoning: 'unknown' } } })
     await settings.saveProfile({ roles: { conversation: { connectionId: connection.connection.id, model: 'fixture-model' }, vision: null, imageGenerate: null, imageEdit: null } })
-    const service = new ExecutionDesktopService({ directory: path.join(root, 'desktop'), documents, settings, fetch, authorizeWorkspaceRoot: async value => ({ resolvedPath: value }) })
-    const space = await service.operate({ type: 'workspace', root: null }) as { workspace: { workspaceId: string } }
+    const delegation = new DelegationJobService({ directory: path.join(root, 'jobs'), copyRootBase: path.join(root, 'copies') })
+    const service = new ExecutionDesktopService({ directory: path.join(root, 'desktop'), documents, settings, fetch, delegation,
+      authorizeWorkspaceRoot: async value => ({ resolvedPath: value }) })
+    cleanup.push(async () => { await service.shutdown(); await service.events.flushMaintenance() })
+    const workspace = path.join(root, 'workspace'); await mkdir(workspace)
+    const space = await service.operate({ type: 'workspace', root: workspace }) as { workspace: { workspaceId: string } }
     const conversation = await service.operate({ type: 'create-conversation', workspaceId: space.workspace.workspaceId }) as ConversationRecord
-    await writeFile(path.join(root, 'note.md'), '正文')
-    const document = await documents.open(path.join(root, 'note.md'))
+    await writeFile(path.join(workspace, 'note.md'), '正文')
+    const document = await documents.open(path.join(workspace, 'note.md'))
     const sent = await service.operate({ type: 'send', workspaceId: conversation.workspaceId, conversationId: conversation.conversationId, submissionId: randomUUID(),
       expectedRevision: conversation.revision, text: '看看', attachments: [], mode: 'queue', permission: 'read-only',
-      documents: [{ documentId: document.documentId, epoch: document.epoch, revision: document.revision, writable: [range] }] }) as ExecutionSendResult
+      documents: [{ documentId: document.documentId, epoch: document.epoch, revision: document.revision, writable: [{ kind: 'markdown-range', from: 0, to: 2 }] }] }) as ExecutionSendResult
     const run = await service.engine.wait(sent.run!.runId)
     expect(sent.submission).toMatchObject({ permission: 'read-only', documents: [{ writable: [] }] })
     expect(run.input).toMatchObject({ permission: 'read-only', documents: [{ writable: [] }] })
     const names = bodies[0]!.tools!.map(tool => tool.function.name)
-    expect(names).toEqual(expect.arrayContaining(['read', 'ask_user']))
-    expect(names).not.toContain('batch')
-    const wireName = (name: string) => `tool_${createHash('sha256').update(name).digest('hex').slice(0, 48)}`
-    expect(names).not.toContain(wireName('text.replace'))
-    expect(names).not.toContain(wireName('file.create'))
+    expect(names).toEqual(['file.list', 'file.read', 'file.grep', 'file.write', 'file.patch', 'ask_user'].map(modelToolWireName))
+    expect(bodies).toHaveLength(2)
+    expect(run).toMatchObject({ status: 'completed', tools: [{ call: { name: 'file.patch' }, notInvokedReason: 'kept-current',
+      result: { kind: 'read', data: { status: 'not-started', applied: false, notice: '本次只读，未执行修改。' } } }] })
+    expect((await documents.internalAPI.read(document.documentId)).model).toMatchObject({ kind: 'markdown', source: '正文' })
+    expect(await readFile(path.join(workspace, 'note.md'), 'utf8')).toBe('正文')
   })
 })

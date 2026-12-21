@@ -10,14 +10,11 @@ interface Anchor { bounds: Box; visible: Box; candidate: Candidate; frame?: HTML
 
 function describe(element: Element): Candidate | undefined {
   const attribute = (name: string) => element.getAttribute(name)
-  const instance = attribute('data-component-instance') || attribute('data-component-instance-id') || attribute('data-flow-block-id')
-    || attribute('data-component-container-preview') || attribute('data-runtime-instance-id')
-  if (instance) return { kind: 'instance', id: instance }
+  if (attribute('data-block-id')) return { kind: 'block', id: attribute('data-block-id')! }
+  if (attribute('data-page-id')) return { kind: 'page', id: attribute('data-page-id')! }
   if (attribute('data-el')) return { kind: 'shape', id: attribute('data-el')! }
-  if (attribute('data-spatial-path-id')) return { kind: 'path', id: attribute('data-spatial-path-id')! }
-  if (attribute('data-spatial-relation-id')) return { kind: 'relation', id: attribute('data-spatial-relation-id')! }
   if (attribute('data-word-editing-page')) return { kind: 'page', id: String(Number(attribute('data-word-editing-page')) - 1) }
-  if (element.matches('.canvas-stage--authoring, .pptx-editor__surface, .pptx-file-preview__surface, .flow-paper, [data-spatial-graph-layer]'))
+  if (element.matches('.pptx-editor__surface, .pptx-file-preview__surface'))
     return { kind: 'page', id: 'viewport' }
   if (attribute('data-edit-id')) {
     const id = attribute('data-edit-id')!, shape = regionShapeId(element, id)
@@ -38,10 +35,9 @@ function describe(element: Element): Candidate | undefined {
 }
 
 const selector = [
-  '[data-component-instance]', '[data-component-instance-id]', '[data-component-container-preview]', '[data-runtime-instance-id]',
-  '[data-flow-block-id]', '.pptx-editor__surface [data-edit-id]', '[data-word-image-index]', '[data-paragraph-index]',
-  '.pptx-file-preview__surface [data-el]', '[data-word-editing-page]', '.canvas-stage--authoring', '.pptx-editor__surface',
-  '.pptx-file-preview__surface', '.flow-paper', '[data-spatial-graph-layer]', '[data-spatial-path-id]', '[data-spatial-relation-id]',
+  '.glx-surface-page[data-page-id]', '.glx-surface-block[data-block-id]',
+  '.pptx-editor__surface [data-edit-id]', '[data-word-image-index]', '[data-paragraph-index]',
+  '.pptx-file-preview__surface [data-el]', '[data-word-editing-page]', '.pptx-editor__surface', '.pptx-file-preview__surface',
   '.office-xlsx-cell-input[data-cell]', '.cm-line', '.html-preview-pane__body > iframe[title="HTML 预览"]',
   '.media-file-editor__page', 'canvas',
 ].join(',')
@@ -59,7 +55,8 @@ export function freezeRegionTargets(root: HTMLElement, viewport: Box): Anchor[] 
     return clip
   }
   const anchors: Anchor[] = []
-  for (const node of root.querySelectorAll(selector)) {
+  const editor = root.querySelector('.glx-deep') ?? root
+  for (const node of editor.querySelectorAll(selector)) {
     const rect = node.getBoundingClientRect()
     if (!intersection(rect, viewport) || node.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false) continue
     const clip = clipOf(node.parentElement), visible = clip && intersection(clip, rect)
@@ -105,7 +102,7 @@ export async function resolveRegionTargets(anchors: readonly Anchor[], viewport:
         }
       }
     }
-    add({ ...candidate, ...(['html', 'media', 'canvas', 'instance', 'shape', 'page'].includes(candidate.kind)
+    add({ ...candidate, ...(['html', 'media', 'canvas', 'block', 'shape', 'page'].includes(candidate.kind)
       ? { cropPermille: withinObject(selected, bounds) } : {}) })
   }
   return { candidates: candidates.slice(0, 32), ...(candidates.length > 32 ? { truncated: true } : {}) }

@@ -1,73 +1,125 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
-import { expect, it, vi } from 'vitest'
-import { createDomAuthoring } from '../../src/components/web/authoringDom'
-import { prepareWebAuthoringRecordEdits } from '../../src/components/web/authoringRecords'
-import { HTML_PROGRAM_DEFINITION, type WebData } from '../../src/components/web/data'
-import { authorSpotEditCapabilities, authorSpotEdits } from '../../src/core/components/authoring/componentAuthorEdits'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { applyComponentOperation, captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { prepareHtmlAuthoring } from '../../src/main/workbench/contentApply/applyService'
-import { visibleProgramEdits } from '../../src/renderer/course/programLocations'
-import type { ComponentAuthorSpot, ComponentInstance } from '../../src/shared/contracts/component-platform'
-import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
-import { reconcileHtmlRewrite } from '../../src/shared/html/htmlRewrite'
+import { expect, it, onTestFinished } from 'vitest'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import type { ProjectData } from '../../src/core/v2/guolingProject'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { renderGlxSource } from '../../src/main/workbench/glx/GlxPreview'
+import { createGlxProjectSession, modelToProjectData } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import { editorHit, fieldAt } from '../../src/renderer/glx/glxSourceEditing'
+import { inspectHtmlSource } from '../../src/shared/html/htmlSourceStructure'
+import { applyDirectEdit } from '../../src/shared/html/v2/directEditFacade'
+import { replayScriptBytes } from '../../src/shared/html/v2/organizeRemapVerify'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 
-vi.mock('../../src/renderer/composition/runtime/runtimeLightEditCommands', () => ({}))
-vi.mock('../../src/renderer/store/editorStore', () => ({}))
-vi.mock('../../src/renderer/course/programSections', () => ({}))
+const path = 'pages/show.html'
+const original = `<!doctype html><body><main></main><script>
+  document.querySelector('main').innerHTML = '<p class="event">May 17 / East</p>'
+</script></body>`
+const saved = 'May 17 / South', revised = 'May 18 / South', final = 'May 18 / North'
+const preview = (data: ProjectData, editing = false) =>
+  renderGlxSource(data, path, { editing, mediaUrl: url => url, renderOffice: async () => '' })
 
-async function importedProgram() {
-  const page = `<!doctype html><body><main></main><script>
-    document.querySelector('main').innerHTML = '<p class="event">May 17 / East</p>'
-  </script></body>`
-  const before = patchHtmlAuthoringRecords(page, {
-    event: { kind: 'text', binding: { kind: 'dom', baseline: 'May 17 / East', textIndex: 0, path: [
-      { tag: 'body', index: 1 }, { tag: 'main', index: 0 }, { tag: 'p', index: 0, attributes: { class: 'event' } },
-    ] }, overrides: { text: 'May 17 / South' } },
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), 'glx-program-text-'))
+  const host = new DocumentHostService(join(root, 'active')), cold = new DocumentHostService(join(root, 'cold'))
+  const runId = randomUUID()
+  onTestFinished(async () => {
+    await host.tools.stop(runId)
+    await closeTestDocuments(host)
+    await closeTestDocuments(cold)
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 })
   })
-  const from = before.indexOf('17')
-  const changed = reconcileHtmlRewrite(before, before.replace('17', '18'), { from, to: from + 2 })
-  const { prepared, records } = await prepareHtmlAuthoring(changed.source, undefined, randomUUID)
-  const project = createBlankCourseProjectV10()
-  project.definitions[HTML_PROGRAM_DEFINITION.id] = HTML_PROGRAM_DEFINITION
-  project.instances.show = { id: 'show', definitionId: HTML_PROGRAM_DEFINITION.id, data: { html: prepared.html }, authoring: { records } }
-  project.instances[project.rootIds[0]].childIds = ['show']
-  return project
+  const edit = applyDirectEdit(original, {
+    kind: 'text', hit: { tag: 'p', className: 'event', rawText: 'May 17 / East' },
+  }, saved)
+  expect(edit.status).toBe('applied')
+  const { documentId } = await host.createGlx(createGlxModel({ title: '日程', files: { [path]: Buffer.from(edit.source) } }))
+  const human = createGlxProjectSession(host.registry.get(documentId), { actor: 'human' })
+  await host.tools.beginRun({ runId, actor: 'agent', documents: [{ documentId, writable: [{ kind: 'document' }] }],
+    fileAccess: { permission: 'workspace', workspaceRoot: root } })
+  const call = (name: string, input: object) => host.tools.execute(runId, randomUUID(), {
+    name, input: { source: 'project', ...input },
+  })
+  async function lookup(query: string) {
+    const result = await call('file.grep', { path: 'pages', query })
+    if (result.kind !== 'read') throw new Error(JSON.stringify(result))
+    const { matches } = result.data as { matches: { path: string; version: string; range: { from: number; to: number } }[] }
+    expect(matches).toMatchObject([{ path, version: expect.any(String) }])
+    const { range, version } = matches[0]!
+    expect((human.snapshot().files[path] as string).slice(range.from, range.to)).toBe(query)
+    return { range, expectedVersion: version }
+  }
+  const patch = (oldText: string, newText: string, location = {}) =>
+    call('file.patch', { path, oldText, newText, ...location })
+  async function reopen() {
+    const file = join(root, '日程.glx')
+    await host.saveGlx(documentId, file)
+    await closeTestDocuments(host)
+    const reopened = modelToProjectData((await cold.open(file)).model)
+    const source = reopened.files[path] as string
+    expect(source).toBe(original.replace('May 17 / East', final))
+    expect(replayScriptBytes(source)).toBe(0)
+    const reader = await preview(reopened)
+    expect(replayScriptBytes(reader)).toBe(0)
+    const { window } = new JSDOM(reader, { runScripts: 'dangerously' })
+    try { expect(window.document.querySelector('p.event')?.textContent).toBe(final) }
+    finally { window.close() }
+  }
+  return { human, lookup, patch, reopen }
 }
 
-function observe(item: ComponentInstance): ComponentAuthorSpot {
-  const dom = new JSDOM((item.data as WebData).html, { runScripts: 'dangerously' })
-  const doc = dom.window.document
-  const author = createDomAuthoring(doc.documentElement, { records: () => item.authoring!.records! })
-  try {
-    const node = doc.querySelector('p')!.firstChild!
-    const { authorKey, record, initialValue, bindingStatus } = author.describe(node)!
-    return { id: 'label', instanceId: item.id, mountGeneration: 1, kind: 'text', authorKey, binding: record.binding,
-      initialValue, bindingStatus, displayText: node.textContent!, fieldScope: 'authoring', dataPath: ['records', authorKey, 'overrides', 'text'],
-      localBounds: { width: 120, height: 20, transform: [1, 0, 0, 1, 0, 0] } }
-  } finally { author.dispose(); dom.window.close() }
-}
-
-it('finds the displayed revision in the GLX directory and edits it in place across remounts', async () => {
-  const project = await importedProgram(), item = project.instances.show, spot = observe(item)
-  const resources = { assets: {}, components: {} }
-  expect(spot.displayText).toBe('May 18 / South')
-  expect(visibleProgramEdits(item, [spot])).toMatchObject([{ title: 'May 18 / South', location: { authorKey: 'event' } }])
-  expect(authorSpotEditCapabilities(project, spot, resources).content).toBe(true)
-  const edits = authorSpotEdits(project, spot, 'May 18 / North', resources)
-  const updated = applyComponentOperation(project, captureComponentOperation(project, edits))
-  expect(observe(updated.instances.show).displayText).toBe('May 18 / North')
+it('finds the revised label in the GLX directory and edits the real preview hit through a cold reopen', async () => {
+  const { human, lookup, patch, reopen } = await fixture()
+  expect(await patch('17', '18', await lookup('17'))).toMatchObject({ kind: 'read', data: { status: 'applied' } })
+  const { range } = await lookup(revised)
+  const project = human.snapshot(), revision = human.revision
+  const source = project.files[path] as string
+  const browser = await launchTestChromium()
+  onTestFinished(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  page.setDefaultTimeout(3500)
+  const body = await preview(project, true)
+  await page.route('https://glx.invalid/show', route => route.fulfill({ body, contentType: 'text/html; charset=utf-8' }))
+  await page.setContent('<iframe sandbox="allow-scripts" width="600" height="300" src="https://glx.invalid/show"></iframe>')
+  const label = page.frameLocator('iframe').locator('p.event')
+  expect(await label.textContent()).toBe(revised)
+  const point = await label.evaluate(p => {
+    const box = p.getBoundingClientRect()
+    return { x: (box.left + 10) / innerWidth, y: (box.top + box.height / 2) / innerHeight }
+  })
+  const hit = editorHit.parse(await page.evaluate(point => new Promise(resolve => {
+    const target = document.querySelector('iframe')!.contentWindow!
+    addEventListener('message', event => {
+      if (event.source === target && event.data?.type === 'glx.edit.hit') resolve(event.data)
+    })
+    target.postMessage({ type: 'glx.edit.activate', request: 1, ...point }, '*')
+  }), point))
+  expect(hit.text).toBe(revised)
+  const field = fieldAt(source, inspectHtmlSource(source), hit, [])
+  expect(field).toMatchObject({ ...range, value: revised })
+  project.files[path] = field!.replace(final)
+  await human.commit(project, revision)
+  await lookup(final)
+  await reopen()
 })
 
-it('merges a directory edit from the saved label while unmounted and rejects competing date changes', async () => {
-  const project = await importedProgram(), saved = project.instances.show.authoring!.records!.event
-  const edit = (text: string) => prepareWebAuthoringRecordEdits(project, {
-    instanceId: 'show', authorKey: 'event', kind: 'text', binding: saved.binding,
-    initialValue: saved.overrides.text!, bindingStatus: 'unmounted',
-  }, { text })
-  expect(() => edit('May 19 / South')).toThrow()
-  const updated = applyComponentOperation(project, captureComponentOperation(project, edit('May 17 / North')))
-  expect(observe(updated.instances.show).displayText).toBe('May 18 / North')
+it('applies an independent saved directory edit while unmounted and refuses a competing date change', async () => {
+  const { human, lookup, patch, reopen } = await fixture()
+  await lookup(saved)
+  const date = await lookup('17'), location = await lookup('South')
+  expect(await patch('17', '18', date)).toMatchObject({ kind: 'read', data: { status: 'applied' } })
+  const revision = human.revision
+  expect(await patch('17', '19', date)).toMatchObject({ kind: 'error', code: 'version-conflict' })
+  expect(await patch('17', '19', { range: date.range })).toMatchObject({ kind: 'error', code: 'patch-conflict' })
+  expect(human.revision).toBe(revision)
+  await lookup(revised)
+  // Only the exact saved substring remains valid. Do not replace the entire stale label.
+  expect(await patch('South', 'North', { range: location.range })).toMatchObject({ kind: 'read', data: { status: 'applied' } })
+  await reopen()
 })

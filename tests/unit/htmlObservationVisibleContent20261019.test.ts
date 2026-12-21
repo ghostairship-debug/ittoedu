@@ -142,7 +142,12 @@ it('returns the native capture-click target handle and prepares its own rectangl
   Object.defineProperty(document, 'elementFromPoint', { value: (x: number, y: number) =>
     x >= 400 && x < 510 && y >= 20 && y < 62 ? text : document.querySelector('#viewport') })
   const state = f.evaluate()
-  expect(state.elements.map(element => JSON.parse(element.fingerprint)[1])).toEqual(['viewport', 'next', 'icon', 'ordinary'])
+  expect(state.elements.map(element => {
+    const [identity, tag, id] = JSON.parse(element.fingerprint)
+    expect(identity).toBeTruthy()
+    expect(tag).toBe(element.tag)
+    return id
+  })).toEqual(['viewport', 'next', 'icon', 'ordinary'])
   expect(state.elements.find(element => element.label === '演示播放视口')!.text).toBe('')
   expect(state.elements.find(element => element.label === '02 · 比较')).toMatchObject({
     tag: 'div', text: '02 · 比较', rect: { x: 400, y: 20, width: 110, height: 42 },

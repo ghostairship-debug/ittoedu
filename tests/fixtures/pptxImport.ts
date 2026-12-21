@@ -20,6 +20,16 @@ export function pptxCommonMappingFixture(): Uint8Array {
   files['ppt/slideLayouts/slideLayout1.xml'] = strToU8('<p:sldLayout xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree/></p:cSld></p:sldLayout>')
   files['ppt/slideLayouts/_rels/slideLayout1.xml.rels'] = strToU8(rels('<Relationship Id="master" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/>'))
   files['ppt/slideMasters/slideMaster1.xml'] = strToU8('<p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree/></p:cSld><p:txStyles><p:bodyStyle><a:lvl1pPr><a:buChar char="•"/><a:defRPr sz="3200"/></a:lvl1pPr></p:bodyStyle><p:otherStyle><a:lvl1pPr><a:defRPr sz="1350"><a:latin typeface="Arial"/><a:solidFill><a:srgbClr val="123456"/></a:solidFill></a:defRPr></a:lvl1pPr></p:otherStyle></p:txStyles></p:sldMaster>')
+  // Keep the reverse master → layout graph intact for editable native PPT readers.
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  const master = 'ppt/slideMasters/slideMaster1.xml'
+  files[master] = strToU8(strFromU8(files[master]).replace('<p:txStyles>',
+    '<p:sldLayoutIdLst xmlns:r="' + rel + '"><p:sldLayoutId id="2147483649" r:id="layout"/></p:sldLayoutIdLst><p:txStyles>'))
+  files['ppt/slideMasters/_rels/slideMaster1.xml.rels'] = strToU8(rels(relationship))
+  files['ppt/_rels/presentation.xml.rels'] = strToU8(strFromU8(files['ppt/_rels/presentation.xml.rels']).replace('</Relationships>',
+    '<Relationship Id="master" Type="' + rel + '/slideMaster" Target="slideMasters/slideMaster1.xml"/></Relationships>'))
+  files['ppt/presentation.xml'] = strToU8(strFromU8(files['ppt/presentation.xml']).replace('<p:sldIdLst>',
+    '<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="master"/></p:sldMasterIdLst><p:sldIdLst>'))
   const shape = (id: number, name: string, geometry: string, body = '', preset = 'rect', adjustment = '', stroke = '') => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/></p:nvSpPr><p:spPr><a:xfrm>${geometry}</a:xfrm><a:prstGeom prst="${preset}"><a:avLst>${adjustment}</a:avLst></a:prstGeom>${body ? '<a:noFill/>' : '<a:solidFill><a:srgbClr val="2563EB"/></a:solidFill>'}<a:ln w="19050">${stroke || '<a:noFill/>'}</a:ln></p:spPr>${body}</p:sp>`
   const text = (value: string, align = 'l') => `<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn="${align}"/><a:r><a:rPr/><a:t>${value}</a:t></a:r></a:p></p:txBody>`
   const rect = (x: number, y: number, w: number, h: number) => `<a:off x="${x}" y="${y}"/><a:ext cx="${w}" cy="${h}"/>`

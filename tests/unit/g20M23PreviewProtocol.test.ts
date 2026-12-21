@@ -65,12 +65,11 @@ describe('M23 preview protocol', () => {
     expect(await response.text()).toBe('')
   })
 
-  it('lets only component bootstraps fetch their Blob data, without changing network origins', () => {
-    const connections = (componentBootstrap = false) => htmlPreviewResponse('', {
-      componentBootstrap, connectOrigins: ['https://declared.example', 'https://bad.example/path'],
+  it('allows only declared connection origins in ordinary HTML previews', () => {
+    const connections = htmlPreviewResponse('', {
+      connectOrigins: ['https://declared.example', 'https://bad.example/path'],
     }).headers.get('Content-Security-Policy')!.split('; ').find(item => item.startsWith('connect-src'))
-    expect(connections()).toBe("connect-src 'self' https://declared.example")
-    expect(connections(true)).toBe("connect-src 'self' blob: https://declared.example")
+    expect(connections).toBe("connect-src 'self' https://declared.example")
   })
 
   it('confines ordinary files and rejects a symlink outside the document folder', async () => {

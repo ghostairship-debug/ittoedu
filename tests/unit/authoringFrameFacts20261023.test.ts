@@ -1,15 +1,16 @@
 // @vitest-environment node
 import { afterAll, beforeAll, expect, it } from 'vitest'
-import { chromium, type Browser, type Page } from 'playwright'
+import type { Browser, Page } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { build } from 'esbuild'
 
 let browser: Browser, page: Page, script: string
 beforeAll(async () => {
-  browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  browser = await launchTestChromium()
   page = await browser.newPage({ viewport: { width: 1000, height: 700 } })
-  const bundle = await build({ stdin: { contents: `export { createDomAuthoring, domAuthoringFactorySource } from './src/components/web/authoringDom';
-    export { createNestedDomAuthoring } from './src/components/web/nestedAuthoringDom';
-    export { createAuthoringFrameGeometry } from './src/components/web/authoringFrame';`, resolveDir: process.cwd() }, bundle: true, write: false, format: 'iife', globalName: 'AuthorFacts' })
+  const bundle = await build({ stdin: { contents: `export { createDomAuthoring, domAuthoringFactorySource } from './src/shared/html/preview/authoringDom';
+    export { createNestedDomAuthoring } from './src/shared/html/preview/nestedAuthoringDom';
+    export { createAuthoringFrameGeometry } from './src/shared/html/preview/authoringFrame';`, resolveDir: process.cwd() }, bundle: true, write: false, format: 'iife', globalName: 'AuthorFacts' })
   script = bundle.outputFiles[0].text
 })
 afterAll(async () => { await browser?.close() })

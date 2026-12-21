@@ -2,9 +2,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, expect, it, vi } from 'vitest'
 import { WorkspaceRecoveryPanel } from '../../src/renderer/workbench/WorkspaceRecoveryPanel'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
-import { useDocumentTabsController, type CourseDocumentsPort, type DocumentTabsController } from '../../src/renderer/lessonWorkspace/controller/useDocumentTabsController'
+import { useDocumentTabsController, type DocumentTabsController } from '../../src/renderer/lessonWorkspace/controller/useDocumentTabsController'
 import type { RecoverableDocumentFilePort } from '../../src/renderer/documentFiles/documentFileSession'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 
 afterEach(() => cleanup())
 function deferred<Value>() {
@@ -79,28 +79,25 @@ it('consumes a successfully focused Markdown row using the existing single tab n
   expect(api.discardRecovery).not.toHaveBeenCalled()
 })
 
-it('keeps a Main-restored row when focus loses its course scope during the original read', async () => {
+it('keeps a Main-restored row when focus loses its GLX tab during the original read', async () => {
   const api = fixture(), pending = deferred<DocumentSnapshot>()
   const read = vi.fn().mockImplementationOnce(() => pending.promise).mockResolvedValue(recovered())
   const port = { documents: { subscribe: () => () => {}, read } } as unknown as RecoverableDocumentFilePort
-  const current: DocumentSnapshot = { ...recovered('current-course'), model: { kind: 'course-v10',
-    project: createBlankCourseProjectV10('current'), resources: { assets: {}, components: {} } } }
-  let view = 0, tabs!: DocumentTabsController
-  const courses: CourseDocumentsPort = { documents: [current], activeDocumentId: current.documentId,
-    captureScope: () => { const captured = view; return () => captured === view }, activate: vi.fn(async () => true), close: async () => false }
+  const current: DocumentSnapshot = { ...recovered('current'), model: createGlxModel({ title: 'current' }) }
+  let tabs!: DocumentTabsController
   const onRestored = vi.fn((id: string) => tabs.focusDocument(id))
   function Workspace() {
-    tabs = useDocumentTabsController({ documentPort: port, courseDocuments: courses })
+    tabs = useDocumentTabsController({ documentPort: port })
     return <WorkspaceRecoveryPanel api={api} onRestored={onRestored} captureNavigationIdentity={tabs.captureNavigationIdentity} />
   }
   render(<Workspace />)
   fireEvent.click(await screen.findByRole('button', { name: '恢复稿（1）' }))
   fireEvent.click(await screen.findByRole('button', { name: '恢复并打开' }))
   await waitFor(() => expect(read).toHaveBeenCalledTimes(1))
-  const unchangedTicket = tabs.captureNavigationIdentity()
-  view++
+  const earlier = tabs.captureNavigationIdentity()
+  act(() => { tabs.cancelNavigation(); tabs.attachGlx(current, true) })
   await act(async () => { pending.resolve(recovered()); await pending.promise })
-  expect(tabs.captureNavigationIdentity()).toBe(unchangedTicket)
+  expect(tabs.captureNavigationIdentity()).not.toBe(earlier)
   expect(tabs.activeTab).toBe(current.documentId)
   const manual = await screen.findByRole('button', { name: '打开已恢复稿' })
   expect(await onRestored.mock.results[0]!.value).toBe(false)

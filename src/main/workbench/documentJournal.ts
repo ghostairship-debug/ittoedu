@@ -5,7 +5,7 @@ import path from 'node:path'
 import { deserialize, serialize } from 'node:v8'
 import { isDeepStrictEqual } from 'node:util'
 import { DocumentSaveFailure, type DocumentSaveIdentity, type DocumentSaveProof, type DocumentSourcePublication } from '../../shared/workbench/documentSave'
-import type { HtmlResourceSource } from './htmlImport/types'
+import type { HtmlResourceSource } from '../../core/htmlImport/types'
 import { JournalBindingIndex, journalIdentity, type JournalBindingMetadata } from './JournalBindingIndex'
 import { DocumentJournalCodec, DocumentJournalDecoder } from './documentJournalCodec'
 import { bindGlxDocument, getGlxKey, GlxLockedError, protectGlx, protectGlxJson, readGlxJournalPayload, readGlxJson } from '../../core/glx/auxiliary'
@@ -16,7 +16,7 @@ import { captureDocumentSaveModel, prepareDocumentSave, markdownReferences, read
   sourceResourceFiles, sourceDocumentFormat, validateSourcePublication, type CaptureDocumentSourceOptions } from './documentSourceResources'
 import { createMarkdownDriver } from '../../core/drivers/MarkdownDriver'
 import { createTextDriver } from '../../core/drivers/TextDriver'
-import { createDocumentArchiveDriver, createDocumentJournalCheckpoint } from './documentArchiveWorker'
+import { createDocumentJournalCheckpoint } from './documentArchiveWorker'
 import { JOURNAL_MAGIC as MAGIC, JOURNAL_COMMIT as COMMIT, JOURNAL_HEADER_SIZE as HEADER_SIZE, recordDocumentJournalPayload as recordPayload } from './documentJournalRecord'
 import type { DocumentBinding, DocumentKind, DocumentModel, DocumentPersistence, DocumentStateTransition, DurableDocumentState } from '../../shared/workbench/document'
 
@@ -110,8 +110,8 @@ function checkState(state: DurableDocumentState, documentId: string): void {
   // models are checked by Session restore, which can retain the raw journal and
   // isolate a broken history without rejecting a usable current document.
   for (const model of [state.model]) {
-    if (!model || !['markdown', 'text', 'course-v9', 'course-v10'].includes(model.kind) || !model.resources ||
-        ((model.kind === 'markdown' || model.kind === 'text') && typeof model.source !== 'string')) throw new Error('恢复日志文档无效')
+    if (!model || !['markdown', 'text'].includes(model.kind) || !model.resources ||
+        typeof model.source !== 'string') throw new Error('恢复日志文档无效')
     const bytes = [...Object.values(model.resources.assets), ...Object.values(model.resources.components).flatMap(files => Object.values(files))]
     if (bytes.some(value => !(value instanceof Uint8Array))) throw new Error('恢复日志资源无效')
   }
@@ -202,7 +202,7 @@ async function scan(filename: string, documentId?: string, options: { offset?: n
 
 async function readSavedModel(filename: string, kind: DocumentKind, publication?: DocumentSourcePublication, key?: GlxKey): Promise<DocumentModel> {
   if (key) return readGlxModel(filename, key)
-  const driver = kind === 'markdown' ? createMarkdownDriver() : kind === 'text' ? createTextDriver() : createDocumentArchiveDriver()
+  const driver = kind === 'markdown' ? createMarkdownDriver() : createTextDriver()
   const model = await driver.load(new Uint8Array(await fs.readFile(filename)))
   if (publication) return { ...model, resources: await readPublishedSourceResources(path.dirname(filename), publication) }
   return captureDocumentSaveModel(model, { kind: 'file', path: filename, version: null, bindingVersion: 1 })
@@ -451,7 +451,10 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
   onBindingRecovered?(state: DurableDocumentState, before: DocumentBinding): Promise<void> }): DocumentJournal {
   const directory = path.resolve(options.directory)
   const bindings = new JournalBindingIndex()
-  const checkedProjectInputs = new Set<string>()
+  // A crash can leave a durable password-protected checkpoint before the
+  // optional locator index exists. Only a journal observed as locked may
+  // receive a temporary picker id. scan authenticates its real id on unlock.
+  const lockedTargets = new Map<string, string>()
   const unavailable = new Map<string, { documentId?: string; path?: string; message: string }>()
   const intentKeys = new WeakMap<SaveIntent, GlxKey>()
   // Save As/rekey can publish an intent before the new DEK is adopted. Keep
@@ -479,7 +482,10 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
   // Older indexes cannot tell whether a later revision is an Undo back to disk.
   // Keep their checkpoint offset and the stale binding used for unreadable journals.
   const needsBindingUpdate = (entry: JournalBindingMetadata | null) => !entry || entry.disposition === 'active'
-    && entry.dirty === undefined && entry.savedRevision !== null && entry.revision !== entry.savedRevision
+    && (entry.dirty === undefined && entry.savedRevision !== null && entry.revision !== entry.savedRevision
+      || entry.glx === undefined && /\.glx$/i.test(entry.binding.kind === 'file' ? entry.binding.path : entry.binding.suggestedName))
+  const updateBinding = (target: string, state: DurableDocumentState, offset: number, key = getGlxKey(state.documentId)) =>
+    bindings.update(target, indexState(state), offset, heads.get(target)?.identity ?? null, key?.header.keySlots[0]?.type === 'passphrase')
   const load = async (target: string, documentId?: string, recovery?: { passphrase?: string }): Promise<DurableDocumentState | null> => {
     const known = await bindings.read(target)
     let offset = known?.offset ?? 0
@@ -491,7 +497,7 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
       if (key && recovery && state.disposition === 'active' && !options.isLive?.(state.documentId))
         bindGlxDocument(state.documentId, key, state.binding.kind === 'file' ? state.binding.path : undefined)
       await rememberHead(target, state, offset, checkpointLength, codec, key?.header.fileId)
-      if (needsBindingUpdate(known)) await bindings.update(target, indexState(state), offset, heads.get(target)?.identity ?? null)
+      if (needsBindingUpdate(known)) await updateBinding(target, state, offset, key)
     } else heads.delete(target)
     return state
   }
@@ -538,7 +544,7 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
     if (record.key) intentKeys.set(intent, record.key)
     if (intent.schemaVersion !== 1 || intent.documentId !== documentId || !intent.epoch ||
       !Number.isSafeInteger(intent.revision) || intent.revision < 0 ||
-      !['markdown', 'text', 'course-v9', 'course-v10'].includes(intent.kind) ||
+      !['markdown', 'text'].includes(intent.kind) ||
       !intent.sourceBinding || !['file', 'untitled'].includes(intent.sourceBinding.kind) ||
       (intent.sourceBinding.kind === 'file' && (!path.isAbsolute(intent.sourceBinding.path) ||
         !Number.isSafeInteger(intent.sourceBinding.bindingVersion) || intent.sourceBinding.bindingVersion < 1 ||
@@ -560,18 +566,6 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
     if (!identity || current?.saveIdentity && matchesSaveIdentity(current.saveIdentity, identity)) return current
     return null
   }
-  const preserveLegacyProject = async (target: string, state: DurableDocumentState, offset?: number): Promise<void> => {
-    if (state.model.kind !== 'course-v10' || state.model.project.schemaVersion !== 11 || checkedProjectInputs.has(target)) return
-    const original = await scan(target, state.documentId, { offset, repairTail: false })
-    const models = original ? [original.model, ...(original.savedModel ? [original.savedModel] : []),
-      ...[...original.past, ...original.future].flatMap(entry => entry?.before && entry.after ? [entry.before, entry.after] : []),
-      ...original.operations.flatMap(operation => [...(operation.before ? [operation.before] : []), ...(operation.after ? [operation.after] : [])])] : []
-    // Decoded legacy input predates the current Project 11 static type.
-    const rawSchemaVersion = (project: object): unknown => Reflect.get(project, 'schemaVersion')
-    if (models.some(model => model?.kind === 'course-v10' && model.project && rawSchemaVersion(model.project) === 10))
-      await preserveJournalInput(target, path.join(directory, 'project-v10-inputs', path.basename(target, '.journal')))
-    checkedProjectInputs.add(target)
-  }
   const appendBytes = async (target: string, encoded: Buffer): Promise<number> => {
     await fs.mkdir(directory, { recursive: true })
     const handle = await fs.open(target, 'a+')
@@ -591,9 +585,6 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
   const appendWithinQueue = async (target: string, input: DurableDocumentState): Promise<void> => {
     checkState(input, input.documentId)
     const state: DurableDocumentState = { ...input, schemaVersion: input.schemaVersion === 3 ? 3 : 2, disposition: input.disposition ?? 'active' }
-    const indexed = await bindings.read(target)
-    // Preserve the actual old input before a recovery scan can repair its torn tail.
-    await preserveLegacyProject(target, state, indexed?.offset)
     const head = await verifiedHead(target, state.documentId)
     if (head && state.sequence <= head.sequence) {
       const previous = await load(target, state.documentId)
@@ -636,7 +627,7 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
     }
     await rememberHead(target, state, recordOffset, encoded.length, codec)
     pendingCheckpoints.delete(target)
-    await bindings.update(target, indexState(state), recordOffset, heads.get(target)?.identity ?? null).catch(() => undefined)
+    await updateBinding(target, state, recordOffset).catch(() => undefined)
   }
   const appendTransitionWithinQueue = async (target: string, transition: DocumentStateTransition, checkpoint: DurableDocumentState): Promise<void> => {
     const head = await verifiedHead(target, transition.documentId)
@@ -653,7 +644,7 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
     // No reference becomes reusable before its containing record is durable.
     prepared.commit()
     await rememberHead(target, checkpoint, head.checkpointOffset, head.checkpointLength, head.codec)
-    await bindings.update(target, indexState(checkpoint), head.checkpointOffset, heads.get(target)?.identity ?? null).catch(() => undefined)
+    await updateBinding(target, checkpoint, head.checkpointOffset).catch(() => undefined)
     // Maintenance is independent of the accepted ACK. Capture the immutable state now;
     // if a newer suffix wins the queue, leave it in place rather than overwrite it.
     const deltaBytes = before + encoded.length - head.checkpointOffset - head.checkpointLength
@@ -685,7 +676,7 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
             const codec = new DocumentJournalCodec()
             codec.adoptCheckpoint(checkpoint)
             await rememberHead(target, checkpoint, 0, compacted.length, codec)
-            await bindings.update(target, indexState(checkpoint), 0, heads.get(target)?.identity ?? null).catch(() => undefined)
+            await updateBinding(target, checkpoint, 0).catch(() => undefined)
           } finally { await fs.rm(temporary, { force: true }).catch(() => undefined) }
         })
       }
@@ -789,7 +780,20 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
         // opening the project to unlock that draft, or repair/truncate it.
         if (error instanceof GlxLockedError) {
           const locked = await bindings.read(target, true)
-          if (locked?.disposition === 'active') found.push(locked)
+          if (locked?.disposition === 'active') {
+            // A stale pre-edit index cannot prove the newer locked journal was clean.
+            const stale = locked.identity !== await journalIdentity(target)
+            found.push({ ...locked, glx: true, locked: true, ...(stale ? { dirty: true } : {}) })
+          } else if (!locked) {
+            const identity = await journalIdentity(target)
+            if (identity) {
+              const documentId = 'locked-glx:' + path.basename(name, '.journal')
+              lockedTargets.set(documentId, target)
+              found.push({ documentId, epoch: documentId, sequence: 0, revision: 0, savedRevision: null,
+                kind: 'text', disposition: 'active', binding: { kind: 'untitled', suggestedName: 'GLX.glx' },
+                glx: true, locked: true, dirty: true, identity, offset: 0 })
+            }
+          }
           unavailable.delete(target)
           continue
         }
@@ -874,13 +878,17 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
       return serial(fileKey(target), () => appendWithinQueue(target, frozen))
     },
     recover(documentId, passphrase) {
-      const target = filename(documentId)
+      const locked = lockedTargets.get(documentId)
+      const target = locked ?? filename(documentId)
       return serial(fileKey(target), async () => {
-        const state = await load(target, documentId, { passphrase })
+        if (locked && passphrase === undefined) throw new GlxLockedError()
+        const state = await load(target, locked ? undefined : documentId, { passphrase })
+        if (locked) lockedTargets.delete(documentId)
         return state && (!state.disposition || state.disposition === 'active') ? reconcileSave(target, state, passphrase) : null
       })
     },
     discard(documentId) {
+      if (lockedTargets.has(documentId)) return Promise.reject(new GlxLockedError())
       const target = filename(documentId)
       return serial(fileKey(target), async () => {
         // Registry close has already finalized and released the DEK. Its

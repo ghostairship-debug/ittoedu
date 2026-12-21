@@ -1,98 +1,70 @@
-import { afterEach, expect, it, vi } from 'vitest'
-import { createDomAuthoring } from '@/components/web/authoringDom'
-import { authorRouteForSource, revealWebAuthorLocation, verifiedAuthorRoute } from '@/components/web/authoringLocation'
-import type { ComponentAuthorRecord } from '@/shared/contracts/component-platform/runtime'
+// @vitest-environment node
+import { build } from 'esbuild'
+import { afterAll, beforeAll, expect, it } from 'vitest'
+import type { Browser } from 'playwright'
+import type { installOwnedDocumentAuthoring } from '../../src/shared/html/preview/ownedDocumentAuthoring'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 
-const reveal = new Function(`return (${revealWebAuthorLocation.toString()})`)() as typeof revealWebAuthorLocation
-const records: Record<string, ComponentAuthorRecord> = {}
-let dom: ReturnType<typeof createDomAuthoring>
-afterEach(() => {
-  dom?.dispose()
-  for (const key of Object.keys(records)) delete records[key]
-  document.body.replaceChildren()
+type Lab = Window & { author: ReturnType<typeof installOwnedDocumentAuthoring> }
+let browser: Browser, code: string
+beforeAll(async () => {
+  const script = await build({ stdin: { contents: `
+    import { createDomAuthoring } from './src/shared/html/preview/authoringDom'
+    import { installOwnedDocumentAuthoring } from './src/shared/html/preview/ownedDocumentAuthoring'
+    window.author = installOwnedDocumentAuthoring('lab', 'frame', createDomAuthoring, { observe: true })
+  `, resolveDir: process.cwd() }, bundle: true, write: false, format: 'iife' })
+  code = script.outputFiles[0].text
+  browser = await launchTestChromium()
+})
+afterAll(async () => { await browser?.close() })
+
+it('reveals the selected heading among duplicate labels without losing current form input', async () => {
+  const page = await browser.newPage()
+  try {
+    await page.setContent('<input><h2 id="first">重复</h2><h2 style="margin-top:1200px" id="second">重复</h2><h2 id="third">小结</h2>')
+    await page.fill('input', '正在试算')
+    await page.addScriptTag({ content: code })
+    const result = await page.evaluate(async () => {
+      const { author } = window as unknown as Lab
+      const headings = author.reports().filter(item => item.displayText === '重复')
+      const second = headings.find(item => item.rect.y > innerHeight)!.authoring.authorKey
+      const initial = scrollY
+      const missing = await author.reveal('unknown')
+      const unchanged = scrollY === initial
+      const revealed = await author.reveal(second)
+      const target = document.getElementById('second')!.getBoundingClientRect()
+      return { count: headings.length, unique: new Set(headings.map(item => item.authoring.authorKey)).size,
+        missing: missing === undefined, unchanged, exact: revealed === second, visible: target.top > 0 && target.bottom < innerHeight,
+        input: document.querySelector('input')!.value }
+    })
+    expect(result).toEqual({ count: 2, unique: 2, missing: true, unchanged: true, exact: true, visible: true, input: '正在试算' })
+  } finally { await page.close() }
 })
 
-function watchScroll(element: Element) {
-  element.getClientRects = () => [new DOMRect(0, 0, 180, 20)] as unknown as DOMRectList
-  return element.scrollIntoView = vi.fn()
-}
-
-it('scrolls the mounted document by id, stable binding or disambiguated heading', async () => {
-  document.body.innerHTML = '<h2>重复</h2><h2>重复</h2><h2 id="third">小  结</h2><input>'
-  const input = document.querySelector('input')!
-  input.value = '正在试算'
-  dom = createDomAuthoring(document.documentElement, { records: () => records })
-  const scroll = watchScroll(document.body.children[1]!)
-  const third = watchScroll(document.body.children[2]!)
-  const scene = {}
-  expect(await reveal({ tag: 'h2', text: '重复' }, dom, scene)).toBe(false)
-  expect(await reveal({ tag: 'h2', text: '重复', index: 1 }, dom, scene)).toBe(true)
-  expect(scroll).toHaveBeenCalledTimes(1)
-  const { authorKey } = dom.describe(document.body.children[2]!.firstChild!)!
-  expect(await reveal({ authorKey }, dom, scene)).toBe(true)
-  expect(await reveal({ elementId: 'third' }, dom, scene)).toBe(true)
-  expect(await reveal({ tag: 'h2', text: '小 结' }, dom, scene)).toBe(true)
-  const heading = document.body.children[2]!
-  heading.insertAdjacentHTML('afterbegin', '<i aria-hidden="true">03</i>')
-  const renamed = dom.describe(heading.lastChild!)!
-  records[renamed.authorKey] = { ...renamed.record, overrides: { text: '本课回顾' } }
-  dom.refresh()
-  expect(heading.textContent).toBe('03本课回顾')
-  expect(await reveal({ tag: 'h2', index: 2, text: '小 结' }, dom, scene)).toBe(true)
-  expect(third).toHaveBeenCalledTimes(4)
-  expect(input.value).toBe('正在试算')
-  expect(scene).toEqual({})
-})
-
-it('previews an edited branch without clicking reset or recording an answer, then resumes the same program', async () => {
-  const html = '<button>重置</button><button><i aria-hidden="true">2</i><b>打开</b></button><h2>开场</h2><button>返回</button><aside></aside>'
-  document.body.innerHTML = html
-  const [reset, choice, back] = document.querySelectorAll('button')
-  const heading = document.querySelector('h2')!, scroll = watchScroll(heading)
-  let stack: string[] = []
-  const render = () => { heading.textContent = stack.at(-1) ?? '开场' }
-  reset!.onclick = () => { stack = []; render() }
-  choice!.addEventListener('click', () => { stack.push('回信'); render() })
-  back!.onclick = () => { stack.pop(); render() }
-  dom = createDomAuthoring(document.documentElement, { records: () => records })
-  const edit = (node: Node, text: string) => {
-    const field = dom.describe(node)!
-    records[field.authorKey] = { ...field.record, overrides: { text } }
-    dom.refresh()
-  }
-  choice!.click()
-  edit(heading.firstChild!, '明天我来关灯')
-  back!.click()
-  edit(choice!.querySelector('b')!.firstChild!, '敲窗')
-  const preview = [{ path: [2], tag: 'h2', id: '', children: '回信' },
-    { path: [4], tag: 'aside', id: '', hidden: 'until-found' }]
-  const issued = verifiedAuthorRoute(html, {
-    reset: { path: [0], label: '重置' },
-    steps: [{ path: [1], labelPath: [1, 1, 0], label: '打开' }],
-    expected: { path: [2, 0], text: '回信' },
-  }, preview)
-  expect(authorRouteForSource(html, structuredClone(issued))).toBeUndefined()
-  expect(authorRouteForSource(html + '<script></script>', issued)).toBeUndefined()
-  issued.steps[0]!.path = [3]
-  preview[0]!.children = '后来的改动'
-  const route = authorRouteForSource(html, issued)!
-  const scene: { restore?: () => void } = {}
-  const previous = heading.firstChild
-  expect(await reveal({ route }, dom, scene)).toBe(true)
-  expect(stack).toEqual([])
-  expect(scroll).toHaveBeenCalledOnce()
-  expect(heading.textContent).toBe('明天我来关灯')
-  expect(document.querySelector('aside')!.getAttribute('hidden')).toBe('until-found')
-  expect(choice!.textContent).toBe('2敲窗')
-  scene.restore!()
-  expect(document.querySelector('aside')!.hasAttribute('hidden')).toBe(false)
-  expect(heading.firstChild).toBe(previous)
-  expect(heading.textContent).toBe('开场')
-  choice!.click()
-  expect(stack).toEqual(['回信'])
-  back!.click()
-  expect(heading.textContent).toBe('开场')
-  route.preview[0]!.children = '<img src="missing.png">'
-  expect(await reveal({ route }, dom, scene)).toBe(false)
-  expect(heading.textContent).toBe('开场')
+it('does not replay a choice or reset the program when a previous branch is no longer mounted', async () => {
+  const page = await browser.newPage()
+  try {
+    await page.setContent(`<button id="reset">重置</button><button id="choose">打开</button><button id="back">返回</button>
+      <h2>开场</h2><output>0</output><script>
+      let count = 0
+      document.getElementById('reset').onclick = () => document.querySelector('output').textContent='重置'
+      document.getElementById('choose').onclick = () => {
+        document.querySelector('h2').textContent='回信'
+        document.querySelector('output').textContent=String(++count)
+      }
+      document.getElementById('back').onclick = () => document.querySelector('h2').textContent='开场'
+      </script>`)
+    await page.addScriptTag({ content: code })
+    await page.click('#choose')
+    const currentKey = () => page.evaluate(() => (window as unknown as Lab).author.reports().find(item => item.displayText === '回信')!.authoring.authorKey)
+    const key = await currentKey()
+    await page.click('#back')
+    expect(await page.evaluate(key => (window as unknown as Lab).author.reveal(key), key)).toBeUndefined()
+    expect(await page.textContent('h2')).toBe('开场')
+    expect(await page.textContent('output')).toBe('1')
+    await page.click('#choose')
+    const fresh = await currentKey()
+    expect(await page.evaluate(key => (window as unknown as Lab).author.reveal(key), fresh)).toBe(fresh)
+    expect(await page.textContent('output')).toBe('2')
+  } finally { await page.close() }
 })

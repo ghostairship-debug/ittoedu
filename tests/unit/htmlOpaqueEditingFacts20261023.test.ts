@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createDomAuthoring } from '../../src/components/web/authoringDom'
-import { createAuthoringFrameGeometry } from '../../src/components/web/authoringFrame'
+import { createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
+import { createAuthoringFrameGeometry } from '../../src/shared/html/preview/authoringFrame'
 import { installHtmlFrameAuthoring, htmlFrameAuthoringBootstrapSource, type HtmlFrameAuthoringBridge } from '../../src/shared/html/htmlFrameAuthoring'
 import { locateHtmlSourceTarget } from '../../src/shared/html/htmlSourceLocator'
-import { mountHtmlPreviewAgent } from '../../src/player/htmlPreview/htmlPreviewAgent'
+import { mountHtmlPreviewAgent } from '../../src/shared/html/preview/htmlPreviewAgent'
 
 const bridges: HtmlFrameAuthoringBridge[] = []
 afterEach(() => { bridges.splice(0).forEach(bridge => bridge.dispose()); vi.restoreAllMocks(); document.body.replaceChildren() })
@@ -24,6 +24,7 @@ it('reports opaque text style and caret on selection, then enables text range dr
   const report = { node, authorKey: 'field', initialValue: 'Alpha Beta', bindingStatus: 'bound' as const,
     record: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'p', index: 0 }], textIndex: 0, baseline: 'Alpha Beta' }, overrides: {} } }
   const factory = (() => ({ describe: () => report, scan: () => [report], geometry: () => undefined,
+    withReadScope: (read: () => unknown) => read(), painted: () => true,
     textStyle: () => ({ 'font-family': 'Georgia', 'font-size': '24px', 'white-space': 'normal' }),
     visible: () => true, hit: () => report, roots: () => [doc], setActive() {}, suppressText() {}, refresh() {}, previewGeometry() {}, dispose() {} })) as unknown as typeof createDomAuthoring
   const sent = vi.spyOn(view.parent, 'postMessage').mockImplementation(() => {})

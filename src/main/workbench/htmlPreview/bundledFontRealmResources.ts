@@ -8,9 +8,9 @@ import { bundledFontDocumentCss, type BundledFontOutputManifest } from '../../..
 export interface BundledFontRealmFile { root: string; path: string }
 const contained = (root: string, file: string) => { const relative = path.relative(root, file); return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative) }
 
-/** Only application-bundled fonts can be mapped into a component's existing lease. */
+/** Map the bundled font manifest into passive design measurement documents. */
 export class BundledFontRealmResources {
-  private readonly files = new Map<string, { file: string; root: string; path: string }>()
+  private readonly files = new Map<string, BundledFontRealmFile>()
   private documentCss = ''
   constructor(options: { rendererDirectory: string; dependencyDirectory: string; developmentOrigin?: string }) {
     try {
@@ -21,10 +21,7 @@ export class BundledFontRealmResources {
         for (const family of descriptors) for (const face of family.faces) {
           const file = path.resolve(options.dependencyDirectory, face.specifier), root = realpathSync(path.dirname(file)), actual = realpathSync(file)
           if (!contained(root, actual)) continue
-          const url = new URL(`/@fs/${actual.replaceAll('\\', '/')}`, origin).href
-          this.files.set(url, { file: face.file, root, path: actual })
-          // Dependencies within the Vite project can also use its ordinary node_modules path.
-          this.files.set(new URL(`/node_modules/${face.specifier}`, origin).href, { file: face.file, root, path: actual })
+          this.files.set(`bundled-fonts/${face.file}`, { root, path: actual })
         }
         this.documentCss = bundledFontDocumentCss(descriptors)
       } else {
@@ -37,7 +34,7 @@ export class BundledFontRealmResources {
             if (path.basename(face.file) !== face.file || !face.file.endsWith('.woff2') || !face.path.startsWith('assets/') || !face.path.endsWith('.woff2')) continue
             const actual = realpathSync(path.resolve(root, face.path))
             if (!contained(path.join(root, 'assets'), actual)) continue
-            this.files.set(new URL(face.path, 'courseware-editor://app/').href, { file: face.file, root: path.join(root, 'assets'), path: actual })
+            this.files.set(`bundled-fonts/${face.file}`, { root: path.join(root, 'assets'), path: actual })
           }
         }
         this.documentCss = manifest.documentCss ?? ''
@@ -46,23 +43,7 @@ export class BundledFontRealmResources {
   }
 
   forDocument(): { css: string; files: Map<string, BundledFontRealmFile> } {
-    const files = new Map<string, BundledFontRealmFile>()
-    for (const { file, root, path } of this.files.values()) files.set(`bundled-fonts/${file}`, { root, path })
-    return { css: this.documentCss, files }
-  }
-
-  project(html: string, urlOf: (file: string) => string): { html: string; files: Map<string, BundledFontRealmFile> } {
-    const files = new Map<string, BundledFontRealmFile>()
-    html = html.replace(/\/\* guoling-bundled-font-faces:start \*\/[\s\S]*?\/\* guoling-bundled-font-faces:end \*\//g, block => {
-      for (const [url, source] of this.files) {
-        if (!block.includes(url)) continue
-        const name = `bundled-fonts/${source.file}`
-        block = block.split(url).join(urlOf(name))
-        files.set(name, { root: source.root, path: source.path })
-      }
-      return block
-    })
-    return { html, files }
+    return { css: this.documentCss, files: new Map(this.files) }
   }
 
   async read(file: BundledFontRealmFile): Promise<Uint8Array | undefined> {

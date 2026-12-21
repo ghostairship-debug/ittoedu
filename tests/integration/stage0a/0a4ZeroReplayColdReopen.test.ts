@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -10,13 +10,7 @@ import {
   locateTemplateStringSource, writeTemplateStringSource, type TemplateStringHit,
 } from '../../../src/shared/html/v2/templateStringSourceMap'
 
-function resolveSamplePath(sample: 1 | 2) {
-  const [local, submitted] = sample === 1
-    ? ['01-放映-空椅子坐满了吗.html', 'internal/submitted/01 放映｜空椅子坐满了吗.html']
-    : ['开场放映.html', 'independent/live/submitted/开场放映.html']
-  const preferred = resolve('.stage0a-samples', local)
-  return existsSync(preferred) ? preferred : resolve('output/ai-native-ultra/long-first-current', submitted)
-}
+const films = resolve('tests/fixtures/glx-v2/film')
 
 const directories: string[] = []
 function freshFile(name: string, from?: string) {
@@ -122,8 +116,8 @@ const timeHit = (rawText: string) => ({
   ...lastPage, rawText, tag: 'b', ancestors: [{ className: 'end' }, { className: 'slip' }],
 })
 
-it('edits lines 63 and 84 of the original 22-page film and reopens A → B → C → D without replay', () => {
-  let file = freshFile('A', resolveSamplePath(1))
+it('edits lines 63 and 84 of the internal 22-page film and reopens A → B → C → D without replay', () => {
+  let file = freshFile('A', join(films, 'internal.html'))
   let rendered = readFilm(file)
   expect(rendered).toEqual({
     title: '空椅子', question: '坐满了吗？', subtitle: '两条开场提醒，你会发哪一条？',
@@ -166,8 +160,8 @@ it('edits lines 63 and 84 of the original 22-page film and reopens A → B → C
   }
 })
 
-it('reopens the edited static section in another directory and navigates to 22 / 22', () => {
-  const file = freshFile('static', resolveSamplePath(2))
+it('reopens the edited independent film in another directory and navigates to 22 / 22', () => {
+  const file = freshFile('static', join(films, 'independent.html'))
   const value = '5月21日傍晚六点半　长街电影院二厅'
   const delta = edit(file, {
     pageIndex: 21, tag: 'p', ancestors: [{ tag: 'section', className: 'poster' }, { className: 'over' }],

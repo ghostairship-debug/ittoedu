@@ -7,7 +7,7 @@ import { freezeTaskInputs, freezeComputeInputs, type TaskInputFreezePorts } from
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
 import { ComputeJobService } from '../../src/main/workbench/compute/ComputeJobService'
 import type { ComputeBackend } from '../../src/main/workbench/compute/ComputeBackend'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import { artifactGroupInput } from '../../src/core/tools/artifactGroup'
 import { HostToolCoordinator } from '../../src/core/tools/HostToolServices'
@@ -41,13 +41,20 @@ it('authorizes then captures an opened current source even after the disk file d
   } finally { await fs.rm(root, { recursive: true, force: true }) }
 })
 
-it('freezes current V10 formal projection and resources, while explicit disk selection uses the file owner', async () => {
-  const project = createBlankCourseProjectV10('CURRENT TITLE', () => 'fixture')
-  project.assets['asset'] = { id: 'asset', path: 'assets/a.svg', mimeType: 'image/svg+xml' }
-  const opened = vi.fn(async () => snapshot({ kind: 'course-v10', project, resources: { assets: { asset: encode('<svg/>') }, components: {} } }))
+it('freezes current GLX v2 relationships and sources, while explicit disk selection uses the file owner', async () => {
+  const model = createGlxModel({ title: 'CURRENT TITLE', files: { 'index.html': encode('<main>UNSAVED</main>'),
+    'assets/a.svg': encode('<svg/>'), 'originals/sheet.xlsx': encode('ORIGINAL') } })
+  const opened = vi.fn(async () => snapshot(model))
   const owner = ports({ opened })
   const current = await freezeTaskInputs(['course.glx'], owner)
-  expect(current.some(input => input.name.endsWith('/project.json') && new TextDecoder().decode(input.bytes).includes('CURRENT TITLE'))).toBe(true)
+  expect(current.every(input => input.version === 'document:doc:epoch:4')).toBe(true)
+  const byName = new Map(current.map(input => [input.name, input]))
+  for (const name of ['manifest', 'deck', 'canvas', 'bindings'])
+    expect(byName.has('course.glx.current/.guoling/' + name + '.json')).toBe(true)
+  expect(byName.get('course.glx.current/.guoling/manifest.json')?.modelRepresentation?.text).toContain('CURRENT TITLE')
+  expect(byName.get('course.glx.current/index.html')?.modelRepresentation?.text).toContain('UNSAVED')
+  expect(byName.get('course.glx.current/originals/sheet.xlsx')?.modelRepresentation).toBeUndefined()
+  expect(byName.get('course.glx.current/originals/sheet.xlsx')?.bytes).toEqual(encode('ORIGINAL'))
   expect(current.find(input => input.name.endsWith('/assets/a.svg'))?.bytes).toEqual(encode('<svg/>'))
   expect(owner.disk).not.toHaveBeenCalled()
   const disk = await freezeTaskInputs(['course.glx'], owner, { sourceVersion: 'disk' })

@@ -1,10 +1,12 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import type { FormulaAstNode } from '@/shared/contracts/native-v1'
+import type { FormulaAstNode } from '@/shared/formulaAst'
 import { parseMtefEquation } from '@/renderer/project/mtefEquation'
-import { readEquationOle } from '@/renderer/project/pptxEquationImport'
-import { parsePptxImport } from '@/renderer/project/pptxImport'
+import { readEquationOle, parsePptxEquation } from '@/renderer/project/pptxEquationImport'
+import { inspectPptxCourse, pptxCourseCanvas } from '../../src/renderer/project/pptxCourseCreation'
+import { openPptxPackage, xmlFirst } from '../../src/renderer/project/pptxPackage'
+import { pptxGlx } from '../helpers/pptxGlx'
 import { formulaAstToAccessibleText } from '@/shared/formulaLinear'
-import { CANVAS_WIDTH } from '@/shared/constants'
 import { equationNativeBytes, equationOleFixture, pptxEquationFixture } from '../fixtures/pptxEquation'
 import equations from '../fixtures/pptxLegacyEquations.json'
 
@@ -49,19 +51,22 @@ describe('legacy Equation OLE import', () => {
     expect(() => readEquationOle(equationOleFixture(native))).toThrow('长度不匹配')
   })
 
-  it('imports a missing-progId placement as semantic Native content and reports layout normalization', async () => {
-    const draft = await parsePptxImport(pptxEquationFixture())
-    const formula = draft.slides[0]!.items.find(item => item.kind === 'native' && item.content.nativeType === 'formula')!
-    expect(formula).toMatchObject({ label: '概率公式', content: { nativeType: 'formula', data: { ast: { type: 'fraction' }, style: { color: '#ff0000' } } } })
-    expect(formula.frame.x).toBeCloseTo(7000000 * CANVAS_WIDTH / 12192000)
-    expect(formula.frame.y).toBeCloseTo(4000000 * CANVAS_WIDTH / 12192000)
-    expect(draft.assets).toHaveLength(0)
-    expect(draft.issues).toEqual([expect.objectContaining({ page: 1, type: '公式排版' })])
+
+  it('retains missing-progId formula geometry, original Office object and semantic content', async () => {
+    const bytes = await pptxGlx(pptxEquationFixture())
+    const pkg = openPptxPackage(bytes)
+    const path = 'ppt/slides/slide1.xml'
+    const graphic = xmlFirst(pkg.xml(path), 'graphicFrame')!
+    const { width } = pptxCourseCanvas(bytes)
+    const formula = parsePptxEquation(graphic, pkg, path, width / 12192000, { x: 0, y: 0 })!
+    expect(formula).toMatchObject({ name: '概率公式', ast: { type: 'fraction' }, color: '#ff0000' })
+    expect(formula.frame.x).toBeCloseTo(7000000 * width / 12192000)
+    expect(formula.frame.y).toBeCloseTo(4000000 * width / 12192000)
+    expect((await inspectPptxCourse(bytes)).issues).toEqual([expect.objectContaining({ page: 1, type: '旧版公式' })])
   })
 
-  it('reports external OLE relations without importing a formula', async () => {
-    const draft = await parsePptxImport(pptxEquationFixture(undefined, true))
-    expect(draft.slides[0]!.items.some(item => item.kind === 'native' && item.content.nativeType === 'formula')).toBe(false)
-    expect(draft.issues).toEqual([expect.objectContaining({ page: 1, type: '旧版公式（OLE）', message: expect.stringContaining('指向外部') })])
+  it('reports external OLE relations without loading outside files', async () => {
+    const { issues } = await inspectPptxCourse(await pptxGlx(pptxEquationFixture(undefined, true)))
+    expect(issues).toEqual([expect.objectContaining({ page: 1, type: '旧版公式（OLE）', message: expect.stringContaining('指向外部') })])
   })
 })

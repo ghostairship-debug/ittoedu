@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { BrowserWindow } from 'electron'
-import { chromium, type Page } from 'playwright'
+import type { Page } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { expect, it, vi } from 'vitest'
 import { PreviewNetworkPolicy } from '../../src/main/previewNetworkPolicy'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
@@ -74,7 +75,7 @@ it('runs a nested module fetching site-root JSON and document-relative GLB in pr
   })
   onTestFinished(() => preview.dispose())
   const lease = await preview.open({ type: 'html-preview.open', documentId, epoch, expectedBindingVersion: binding.bindingVersion, tabId: 'tab' })
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined })
+  const browser = await launchTestChromium()
   onTestFinished(() => browser.close())
   const page = await browser.newPage()
   const url = lease.url.replace(/^courseware-preview:/, 'https:'), origin = new URL(url).origin

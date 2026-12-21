@@ -210,8 +210,8 @@ it.skipIf(process.platform !== 'win32')('approves exact local commands, freezes 
     const preview = JSON.parse(approvals[1]!.data.approval!.preview!)
     expect(preview).toMatchObject({ executable: await fs.realpath(process.execPath), args: ['--sum', 'numbers.txt', 'current.json'],
       stdin: '批准输入正文', outputs: ['current.json'], sources: [
-        { source: 'numbers.txt', version: `document:${frozenSource.documentId}:${frozenSource.epoch}:${frozenSource.revision}` },
-        { source: expect.stringMatching(/^task-target:/), name: '__task_target_context.json' },
+        { source: 'numbers.txt', name: 'numbers.txt', byteLength: Buffer.byteLength('[10,20]'),
+          version: `document:${frozenSource.documentId}:${frozenSource.epoch}:${frozenSource.revision}` },
       ] })
     // prepare freezes bytes in the owner; the managed directory is populated only after approval.
     await expect(fs.stat(path.join(preview.cwd, 'current.json'))).rejects.toThrow()
@@ -221,6 +221,9 @@ it.skipIf(process.platform !== 'win32')('approves exact local commands, freezes 
     expect(final.status, JSON.stringify(final.failure)).toBe('completed')
     expect(launch).toHaveBeenCalledTimes(2)
     expect(launch.mock.calls[1]![0]).toMatchObject({ executable: preview.executable, args: preview.args, copyRoot: preview.cwd })
+    // A local file task has no GLX page grant. Only the declared frozen input reaches the command.
+    expect(await fs.readFile(path.join(preview.cwd, 'numbers.txt'), 'utf8')).toBe('[10,20]')
+    expect((await fs.readdir(preview.cwd)).sort()).toEqual(['current.json', 'numbers.txt'])
     expect(inputs).toEqual(['原样输入 ping', '批准输入正文'])
     expect(approvals).toHaveLength(2); expect(childPayloads).toHaveLength(1); expect(parentPayloads).toHaveLength(12)
     expect(final.input.selection.model).toBe('fixture-model')

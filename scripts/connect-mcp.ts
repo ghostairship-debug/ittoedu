@@ -2,7 +2,7 @@ import { readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { connectExplicitMcp, readExplicitMcpConnection, requireCurrentProjectSave } from './mcpSdkClient'
 
-const usage = 'tsx scripts/connect-mcp.ts --connection "<ready JSON文件>" --file "<已有课件绝对路径>" [--apply "<project.apply参数JSON文件>"] [--save]\n也可显式配置 --endpoint 或 GUOLING_MCP_ENDPOINT；此样例断开后保留宿主。'
+const usage = 'tsx scripts/connect-mcp.ts --connection "<ready JSON文件>" --file "<已有 GLX 工程绝对路径>" [--apply "<project.edit 参数 JSON 文件>"] [--save]\n可用 --endpoint 或 GUOLING_MCP_ENDPOINT。断开连接后保留宿主。'
 
 async function main(): Promise<void> {
   const options = new Map<string, string>()
@@ -40,18 +40,21 @@ async function main(): Promise<void> {
   try {
     if (connection.workspaceId) await call('workspace.switch', { workspaceId: connection.workspaceId })
     const opened = await call('file.read', { path: filename, detail: 'object' })
-    if (!('data' in opened) || !opened.data || typeof opened.data !== 'object' || !('target' in opened.data) || typeof opened.data.target !== 'string') {
-      throw new Error('file.read 未返回正式文档 target')
+    if (!('data' in opened) || !opened.data || typeof opened.data !== 'object' || !('target' in opened.data) || typeof opened.data.target !== 'string'
+      || !('kind' in opened.data) || opened.data.kind !== 'glx-v2') {
+      throw new Error('file.read 未返回 GLX v2 工程句柄')
     }
     const project = opened.data.target
-    await call('tools.load', { families: ['content'] })
-    await call('file.list', { project })
+    await call('file.list', { source: 'project', project })
     if (options.has('--apply')) {
       const input: unknown = JSON.parse(await readFile(options.get('--apply')!, 'utf8'))
-      if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('--apply 文件必须是 project.apply 的参数 JSON 对象')
-      const applied = await call('project.apply', { ...input, project })
-      if (!('data' in applied) || !applied.data || typeof applied.data !== 'object' || !('commit' in applied.data)
-        || !['committed', 'unchanged'].includes(String(applied.data.commit))) throw new Error('project.apply 未确认提交；请保留源码、诊断与恢复事实')
+      if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('--apply 文件必须是 project.edit 的参数 JSON 对象')
+      await call('tools.load', { names: ['project.edit'] })
+      const applied = await call('project.edit', { ...input })
+      if (!('data' in applied) || !applied.data || typeof applied.data !== 'object' || !('status' in applied.data)
+        || !['applied', 'unchanged'].includes(String(applied.data.status))
+        || !('operationId' in applied.data) || !('operationId' in input) || applied.data.operationId !== input.operationId)
+        throw new Error('未收到对应的 project.edit 提交回执，请保留当前工程并核对操作记录。')
     }
     if (save) requireCurrentProjectSave(await call('file.save', { target: project }), filename)
   } finally {

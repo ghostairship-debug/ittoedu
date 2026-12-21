@@ -1,8 +1,8 @@
 import { authorImageSources } from '../../../shared/html/authorImageSources'
 import type { HtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
 import { createHtmlSourceLocator } from '../../../shared/html/htmlSourceLocator'
-import { resolveRelative } from './extractHtmlResources'
-import type { ExtractHtmlResourcesResult } from './types'
+import { resolveRelative } from '../../../core/htmlImport/extractHtmlResources'
+import type { ExtractHtmlResourcesResult } from '../../../core/htmlImport/types'
 
 /** Import and offline export consume the same captured revision. A static DOM
  * slot proves its own URL. For a clone only translate its source reference,

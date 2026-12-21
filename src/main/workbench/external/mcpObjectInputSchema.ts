@@ -13,7 +13,7 @@ function relocatable(value: unknown): boolean {
 
 function objectBranches(value: unknown, root: Schema, active = new Set<string>()): ObjectBranch[] | null {
   if (!record(value)) return null
-  // The object.insert descriptor shares nested unions through root JSON pointers.
+  // Reused union branches can be shared through root JSON pointers.
   if (Object.keys(value).length === 1 && typeof value.$ref === 'string') {
     const match = /^#\/\$defs\/([^/]+)$/.exec(value.$ref)
     const name = match?.[1].replace(/~1/g, '/').replace(/~0/g, '~')

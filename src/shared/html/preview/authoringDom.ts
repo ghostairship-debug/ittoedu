@@ -848,12 +848,19 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     if (value === null) element.removeAttribute(name)
     else element.setAttribute(name, value)
   }
+  const beforeStyles = new WeakMap<Styles, { raw: string | null; css: string }>()
   const restoreStyles = (element: Styled, styles: Styles) => {
     for (const [name, property] of styles) if (element.style.getPropertyValue(name) === property.applied) {
       if (property.original) element.style.setProperty(name, property.original, property.priority)
       else element.style.removeProperty(name)
     }
     styles.clear()
+    // CSSOM normalises spacing and leaves an empty attribute after removing
+    // the last declaration. Restore the exact source spelling for the next
+    // native style patch only when the program has not changed the styles.
+    const before = beforeStyles.get(styles)
+    if (before && element.style.cssText === before.css) setAttribute(element, 'style', before.raw)
+    beforeStyles.delete(styles)
   }
   const removeIllustration = (state: Applied) => {
     if (!state.illustration) return
@@ -1033,6 +1040,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
       const declaration = doc.createElement('span').style
       declaration.setProperty(name, value)
       if (current !== declaration.getPropertyValue(name)) {
+        if (!beforeStyles.has(properties)) beforeStyles.set(properties, { raw: element.getAttribute('style'), css: element.style.cssText })
         const moves = name === 'translate' && input.moves
         const before = moves ? element.getAttribute('style') : null
         element.style.setProperty(name, value)
@@ -1336,7 +1344,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
     const { x, y } = path.getBBox()
     return { d, x, y, ...(use && { href: use.href.baseVal }), ...(styled ? { styled: true } : {}) }
   }
-  const visibleBounds = (node: Node, measured?: DOMRect) => {
+  const visibleBounds = (node: Node, measured?: DOMRect, paintHit = false) => {
     if (node.nodeType !== 1 && node.nodeType !== 3) return null
     const element = elementOf(node as Target), style = win.getComputedStyle(element)
     if (style.visibility === 'hidden' || style.visibility === 'collapse') return null
@@ -1355,8 +1363,12 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
     const range = node.nodeType === 3 ? doc.createRange() : undefined
     range?.selectNodeContents(node)
     const rect = range ? range.getBoundingClientRect?.() : measured ?? element.getBoundingClientRect()
-    let left = rect?.left ?? -Infinity, top = rect?.top ?? -Infinity
-    let right = rect?.right ?? Infinity, bottom = rect?.bottom ?? Infinity
+    // A confirmed paint hit can extend beyond the owner's layout rectangle
+    // (e.g. the stroke of a horizontal SVG line). Test only its clipping chain.
+    const area = paintHit ? { left: 0, top: 0, right: win.innerWidth, bottom: win.innerHeight } : rect
+    let left = area?.left ?? -Infinity, top = area?.top ?? -Infinity
+    let right = area?.right ?? Infinity, bottom = area?.bottom ?? Infinity
+    const tilted: Array<(x: number, y: number) => boolean> = []
     const clip = (x: number, y: number, width: number, height: number, horizontal = true, vertical = true) => {
       if (horizontal) { left = Math.max(left, x); right = Math.min(right, x + width) }
       if (vertical) { top = Math.max(top, y); bottom = Math.min(bottom, y + height) }
@@ -1392,7 +1404,32 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
       if (horizontal || vertical) {
         const viewport = current === doc.documentElement || current === doc.body && bodyOverflowOnViewport
         if (viewport) clip(0, 0, win.innerWidth, win.innerHeight, horizontal, vertical)
-        else if (!overflowContainingBlock) clip(box.left, box.top, box.width, box.height, horizontal, vertical)
+        else if (!overflowContainingBlock) {
+          // Chromium can hit a child through its ancestor's border even though
+          // overflow clips its paint to the client area. Keep the border of
+          // the target itself selectable and preserve true zero-size clips.
+          if ((current !== element || range) && current instanceof win.HTMLElement
+            && (horizontal && current.clientWidth !== current.offsetWidth || vertical && current.clientHeight !== current.offsetHeight)) {
+            const { clientLeft: x, clientTop: y, clientWidth: w, clientHeight: h, offsetWidth, offsetHeight } = current
+            if (horizontal && !w || vertical && !h) return null
+            const matrix = linearTransform(current)
+            if (matrix && (matrix[1] || matrix[2])) {
+              // A tilted client box is not axis aligned in the viewport.
+              // Test paint samples and pointer hits in the ancestor's space.
+              const inverse = new win.DOMMatrix(matrix).inverse()
+              if (horizontal && vertical) clip(box.left, box.top, box.width, box.height)
+              tilted.push((px, py) => {
+                const delta = inverse.transformPoint({ x: px - box.left - box.width / 2, y: py - box.top - box.height / 2, w: 0 })
+                const u = delta.x + offsetWidth / 2 - x, v = delta.y + offsetHeight / 2 - y
+                return (!horizontal || u >= 0 && u < w) && (!vertical || v >= 0 && v < h)
+              })
+            } else {
+              const dx = matrix && matrix[0] < 0 ? offsetWidth - x - w : x
+              const dy = matrix && matrix[3] < 0 ? offsetHeight - y - h : y
+              clip(box.left + dx * sx, box.top + dy * sy, w * sx, h * sy, horizontal, vertical)
+            }
+          } else clip(box.left, box.top, box.width, box.height, horizontal, vertical)
+        }
       }
       const oldClip = /^(?:absolute|fixed)$/.test(css.position) && /^rect\(([^)]+)\)$/.exec(css.clip)
       if (oldClip) {
@@ -1410,10 +1447,15 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
       if (left >= right || top >= bottom) return null
       if (!overflowContainingBlock && (css.position === 'fixed' || css.position === 'absolute')) overflowContainingBlock = containingBlock(current, css.position === 'fixed')
     }
-    return { x: left, y: top, width: right - left, height: bottom - top }
+    return { x: left, y: top, width: right - left, height: bottom - top, tilted }
   }
   const visible = (node: Node, measured?: DOMRect) => Boolean(visibleBounds(node, measured))
   const paintIgnore = '[data-html-preview-edit-markers]'
+  const paintedElementAt = (x: number, y: number) => paintStack(root, x, y, paintIgnore, shadowOf, paintScope).find(element => {
+    const bounds = visibleBounds(element, undefined, true)
+    return bounds && x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
+      && bounds.tilted.every(inside => inside(x, y))
+  })
   type PaintRect = { x: number; y: number; width: number; height: number }
   const intersectRect = (a: PaintRect, b: PaintRect): PaintRect | null => {
     const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y)
@@ -1451,6 +1493,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
         [box.x + box.width - dx, box.y + dy], [box.x + dx, box.y + box.height - dy], [box.x + box.width - dx, box.y + box.height - dy]]
       const blockers = new Set<Element>()
       for (const [x, y] of points) {
+        if (!bounds.tilted.every(inside => inside(x!, y!))) continue
         const top = paintStack(root, x!, y!, paintIgnore, shadowOf, paintScope)[0]
         if (top === element || top && graphic(node) && node.contains(top)) {
           if (!sample) return true
@@ -1871,7 +1914,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
     hit(x: number, y: number): DomAuthorObservation | undefined {
       return withReadScope(() => {
       const direct = doc.elementFromPoint?.(x, y)
-      let element = paintStack(root, x, y, paintIgnore, shadowOf, paintScope)[0]
+      let element = paintedElementAt(x, y)
       // The paint reader temporarily makes pointer-transparent ornaments hittable.
       // Honour the native recipient beneath such an overlay, including buttons.
       if (element && shape(element) && element.closest('[aria-hidden="true"]') && direct && direct !== element
@@ -1961,7 +2004,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
       return undefined
       })
     },
-    paintedElementAt(x: number, y: number): Element | undefined { return withReadScope(() => paintStack(root, x, y, paintIgnore, shadowOf, paintScope)[0]) },
+    paintedElementAt(x: number, y: number): Element | undefined { return withReadScope(() => paintedElementAt(x, y)) },
     dispose() {
       if (session.disposed) return
       highlightRegistry?.delete(inputPaintName)

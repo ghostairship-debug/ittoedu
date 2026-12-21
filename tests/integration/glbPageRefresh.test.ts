@@ -55,7 +55,7 @@ it('uses a GLB saved in a second tab for reload, offline export and saving the a
   await host.artifacts.media.save(opened.binding, [{ type: 'glb.move', node: 1, translation: [1, 2, 3] }])
   expect(await reload()).toEqual([1, 2, 3])
   const current = await host.captureHtmlExport({ type: 'html-document', documentId, epoch, revision: edited.revision, bindingVersion: binding.bindingVersion })
-  const offline = new TextDecoder().decode(await preparePortableHtml(current, host.compilation))
+  const offline = new TextDecoder().decode(await preparePortableHtml(current))
   const payload = /data:model\/gltf-binary;base64,([A-Za-z0-9+/=]+)/.exec(offline)?.[1]
   expect(payload).toBeTruthy()
   expect.soft(translation(Buffer.from(payload!, 'base64'))).toEqual([1, 2, 3])

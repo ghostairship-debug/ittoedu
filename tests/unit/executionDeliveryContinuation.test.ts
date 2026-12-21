@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
 import frozen from '../fixtures/execution-delivery-continuation/staged-layout-v1.json'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { continuationDocumentIds } from '../../src/main/workbench/execution/savedDocumentBinding'
 import { executionExitDecision, newFileDeliveryFacts, runEndSummary, type SettledExecutionRun } from '../../src/main/workbench/execution/executionOutcome'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../src/shared/workbench/execution'
@@ -19,6 +20,14 @@ function fixture() {
     documentBindings: structuredClone(frozen.current.documentBindings) as ExecutionRunRecord['documentBindings'],
     tools: structuredClone(frozen.current.tools) as unknown as ExecutionToolRecord[] }
   const snapshots = structuredClone(frozen.documents) as unknown as DocumentSnapshot[]
+  // Replay the recorded identity and clocks on the GLX v2 carrier. Never
+  // change a retained receipt or manufacture a match from its path.
+  for (const run of [prior, current]) for (const binding of Object.values(run.documentBindings!)) binding.kind = 'glx-v2'
+  for (const [index, snapshot] of snapshots.entries()) {
+    const model = createGlxModel({ title: '续接工程' })
+    model.source = JSON.stringify({ ...JSON.parse(model.source), projectId: frozen.documents[index].model.project.id })
+    snapshot.model = model
+  }
   const record: SettledExecutionRun = { ...current, tools: [...prior.tools, ...current.tools],
     continuationDocumentIds: continuationDocumentIds([prior, current], snapshots),
     currentDocuments: Object.fromEntries(snapshots.map(snapshot => [snapshot.documentId,
@@ -43,8 +52,7 @@ it('keeps the old creation unsaved when no continuation identity has been proved
 
 it('does not use another work at the same path to settle the original creation', () => {
   const { prior, current, snapshots, record } = fixture()
-  if (snapshots[0].model.kind !== 'course-v10') throw new Error('Expected frozen course')
-  snapshots[0].model.project.id = 'a-different-work'
+  snapshots[0].model = createGlxModel({ title: '另一个工程' })
   record.continuationDocumentIds = continuationDocumentIds([prior, current], snapshots)
   expect(record.continuationDocumentIds.size).toBe(0)
   expect(executionExitDecision(record).remaining).toContainEqual(expect.objectContaining({ name: 'project.save', status: 'unsaved' }))
@@ -79,7 +87,7 @@ it('retains an unknown original side effect and does not change a stopped run wh
 it('keeps a continued revision-zero PPTX import out of the empty-course scaffold summary', () => {
   const { prior, record } = fixture()
   const imported = structuredClone(prior.tools[0])
-  imported.call.name = 'course.importPptx'
+  imported.call.name = 'office.importPptx'
   if (imported.result?.kind !== 'read') throw new Error('Expected frozen file receipt')
   imported.result.data = { ...(imported.result.data as object), status: 'saved' }
   record.status = 'stopped'
@@ -87,4 +95,5 @@ it('keeps a continued revision-zero PPTX import out of the empty-course scaffold
   record.currentDocuments![frozen.documents[0].documentId] = { epoch: frozen.documents[0].epoch, revision: 0, dirty: false }
   expect(newFileDeliveryFacts(record)).toMatchObject([{ documentId: frozen.documents[0].documentId, revision: null }])
   expect(runEndSummary(record)).not.toContain('仅有创建回执、未见课件内容提交')
+  expect(runEndSummary(record)).not.toContain('个 Office 文件')
 })

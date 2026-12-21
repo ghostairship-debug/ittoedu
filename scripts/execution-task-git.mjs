@@ -17,9 +17,9 @@ function taskFiles(root, files) {
 }
 
 function gitAt(root) {
-  return (...args) => {
+  function run(args, input) {
     const result = spawnSync('git', ['--literal-pathspecs', ...args], {
-      cwd: root, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+      cwd: root, encoding: 'utf8', windowsHide: true, input, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
     })
     if (result.error) throw result.error
@@ -27,6 +27,26 @@ function gitAt(root) {
     if (result.status !== 0) throw new Error('git ' + args[0] + ': ' + (result.stderr || result.stdout).trim())
     return result.stdout.trimEnd()
   }
+  const git = (...args) => run(args)
+  git.withPaths = (files, ...args) => run([...args, '--pathspec-from-file=-', '--pathspec-file-nul'], [...files].join('\0') + '\0')
+  return git
+}
+
+// status and ls-files cannot consume a pathspec file. Leave room for Git's
+// executable, options and quoted arguments under the Windows command line limit.
+function* pathBatches(paths) {
+  let batch = [], bytes = 0
+  for (const file of paths) {
+    const size = Buffer.byteLength(file) + 3
+    if (batch.length && bytes + size > 24 * 1024) {
+      yield batch
+      batch = []
+      bytes = 0
+    }
+    batch.push(file)
+    bytes += size
+  }
+  if (batch.length) yield batch
 }
 
 export function publishVerifiedTask(root, patch, task) {
@@ -41,8 +61,13 @@ export function publishVerifiedTask(root, patch, task) {
   }
   const paths = taskFiles(root, files)
   const selected = new Set(paths)
-  const changes = git('status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--', ...paths).split('\0').filter(Boolean)
-  const tracked = new Set(git('ls-files', '--cached', '-z', '--', ...paths).split('\0'))
+  const changes = []
+  const tracked = new Set()
+  for (const batch of pathBatches(paths)) {
+    const status = git('status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--', ...batch)
+    changes.push(...status.split('\0').filter(Boolean))
+    for (const file of git('ls-files', '--cached', '-z', '--', ...batch).split('\0')) if (file) tracked.add(file)
+  }
   const changed = new Set()
   const additions = []
   for (const entry of changes) {
@@ -66,9 +91,9 @@ export function publishVerifiedTask(root, patch, task) {
   const base = git('rev-parse', 'HEAD')
   if (base !== git('rev-parse', '@{upstream}')) throw new Error('Resolve existing local or upstream commits before publishing this task.')
   // --only excludes other staged files. New paths need an index entry first.
-  if (additions.length) git('add', '--intent-to-add', '--', ...additions)
+  if (additions.length) git.withPaths(additions, 'add', '--intent-to-add')
   const title = String(patch.commitMessage || patch.changes?.[0] || 'Complete ' + patch.id).split(/[\r\n]/)[0]
-  git('commit', '--only', '-m', title, '-m', 'Task: ' + patch.id, '--', ...changed)
+  git.withPaths(changed, 'commit', '--quiet', '--only', '-m', title, '-m', 'Task: ' + patch.id)
   const commit = git('rev-parse', 'HEAD')
   const actual = git('diff', '--name-only', '--no-renames', '-z', base, commit).split('\0').filter(Boolean)
   if (git('rev-parse', 'HEAD^') !== base || actual.length !== changed.size || actual.some(file => !changed.has(file))) {

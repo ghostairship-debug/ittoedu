@@ -1,6 +1,6 @@
 import { focusPathKey } from '../../workbench/officeFocus'
 import { readXlsxLinks } from '../../workbench/xlsxSourceStorage'
-export * from '../../../core/course/trialFigure'
+export * from '../../../shared/html/trialFigure'
 
 /** The frame contains the result series. Its local workbook name is never a playback dependency. */
 export async function readGlxTrialOriginLink(workspace: string | null | undefined, id: string): Promise<{ id: string; label: string } | undefined> {

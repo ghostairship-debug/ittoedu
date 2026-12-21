@@ -7,14 +7,21 @@ import { AgentFileService } from '../../src/main/workbench/execution/AgentFileSe
 import { DocumentFileSession } from '../../src/renderer/documentFiles/documentFileSession'
 import { createLessonDocumentFiles } from '../../src/main/lessonDocumentFiles'
 import { createMarkdownTestHost } from '../helpers/markdownDocumentHost'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 
 const roots: string[] = []
 const sessions: DocumentFileSession[] = []
-afterEach(async () => { for (const session of sessions.splice(0)) session.dispose(); for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }) })
+const hosts: ReturnType<typeof createMarkdownTestHost>['host'][] = []
+afterEach(async () => {
+  for (const session of sessions.splice(0)) session.dispose()
+  for (const host of hosts.splice(0)) await closeTestDocuments(host)
+  for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true })
+})
 
 it('creates HTML as a formal text document and opens both HTML extensions', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-m23-html-route-')); roots.push(root)
   const { host } = createMarkdownTestHost(path.join(root, 'journal'))
+  hosts.push(host)
   const files = new AgentFileService(host)
   const context = { runId: 'html', workspaceRoot: root, permission: 'workspace' as const }
   const created = await files.execute(context, 'file.create', { name: 'page.html', kind: 'html' }, 'html-create')
@@ -32,7 +39,8 @@ it('commits HTML edits to main History without the 800 ms disk flush, then saves
   const original = '\ufeff<!doctype html>\r\n<p>old</p>\n'
   const changed = '\ufeff<!doctype html>\r\n<p>新文案 &amp; 😀</p>\n'
   await fs.writeFile(filename, original, 'utf8')
-  const { documents } = createMarkdownTestHost(path.join(root, 'journal'))
+  const { documents, host } = createMarkdownTestHost(path.join(root, 'journal'))
+  hosts.push(host)
   const files = createLessonDocumentFiles({ recoveryDirectory: path.join(root, 'recovery'), validateTarget: async () => {}, documents })
   const ref = { kind: 'file' as const, path: filename }
   const port = { ...files, documents }

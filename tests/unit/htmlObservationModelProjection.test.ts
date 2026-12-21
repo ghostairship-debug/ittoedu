@@ -31,14 +31,14 @@ function project(data: object, name = 'html.click') {
   return JSON.parse(JSON.stringify(result)).data
 }
 
-it('encodes only exact defaults on the HTML page, keeping cursor, roles, values, geometry and action evidence', () => {
+it('keeps small HTML observations intact with the action receipt and a path to the full controls', () => {
   const before = structuredClone(observation)
   const raw = { ...observation, fullObservation: observation }
   const projected = project(raw)
   const { currentUrl, elements, observationScope, ...facts } = before
-  expect(projected).toMatchObject({ ...facts, fullObservationSource: { sourceId, notice: expect.stringContaining('回执包含动作后的观察') } })
-  expect(projected.elements[0]).toEqual({ handle: 'one', tag: 'button', text: '下一页', rect })
-  expect(projected.elements[1]).toEqual(elements[1])
+  expect(projected).toMatchObject({ ...facts, fullObservationSource: { sourceId,
+    read: { tool: 'context.read', input: { sourceId } }, notice: expect.stringContaining('#/data/fullObservation/elements') } })
+  expect(projected.elements).toEqual(elements)
   expect(projected.currentUrl ?? projected.identity.url).toBe(currentUrl)
   expect(projected.observationScope.frames[1]).toEqual(observationScope!.frames[1])
   expect(JSON.stringify(projected)).not.toContain('fullObservation"')

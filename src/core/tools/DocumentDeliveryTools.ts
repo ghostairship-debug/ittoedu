@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { DocumentDeliveryServicePort, ExportReceipt, SaveReceipt } from '../../shared/workbench/toolPorts'
+import { readerFormats, type DocumentDeliveryServicePort, type ExportReceipt, type SaveReceipt } from '../../shared/workbench/toolPorts'
 import type { ToolResult } from '../../shared/workbench/tools'
 import type { DocumentSaveExpectedDocument } from '../../shared/workbench/documentSave'
 
@@ -10,12 +10,11 @@ export const fileSaveInputSchema = z.object({
 
 export const documentExportInputSchema = z.object({
   target: z.string().min(1).max(200).optional(),
-  format: z.enum(['html-offline', 'html-online', 'web-package', 'pptx', 'pdf', 'docx']).optional(),
+  format: z.enum(readerFormats).optional(),
   destination: z.string().min(1).max(1024).optional(),
-  options: z.object({ pageIds: z.array(z.string().min(1)).min(1).optional().describe('静态格式页面选择与顺序：surfaceId 或 Spatial 的 surfaceId:frameId；省略时按作品顺序输出。'),
-    programId: z.string().min(1).optional().describe('网页交付可指定可独立运行的网页程序或工作簿联动程序实例，只导出其读者视图。'),
-    pageSize: z.enum(['A4', 'letter', 'surface-native']).optional(),
-    orientation: z.enum(['auto', 'portrait', 'landscape']).optional() }).strict().optional(),
+  options: z.object({
+    readerProfile: z.enum(['safe', 'enhanced']).optional().describe('GLX v2 或独立 HTML 的读者网页保护。增强档加载自检失败时自动回退安全档。'),
+  }).strict().optional(),
 }).strict()
 
 /** One explicit save/export intent. The Gateway supplies an omitted current target. */
@@ -75,8 +74,8 @@ export async function executeDocumentDeliveryTool(
   const parsed = name === 'file.save' ? fileSaveInputSchema.safeParse(raw) : documentExportInputSchema.safeParse(raw)
   if (!parsed.success) return { kind: 'error', code: 'invalid-input',
     message: name === 'document.export' && raw && typeof raw === 'object' && 'format' in raw
-      && !['html-offline', 'html-online', 'web-package', 'pptx', 'pdf', 'docx'].includes(String(raw.format))
-      ? 'document.export 支持 html-offline、html-online、web-package、pptx、pdf、docx；DOCX 仅导出 Flow 讲义。'
+      && !documentExportInputSchema.shape.format.safeParse(raw.format).success
+      ? 'GLX 工程支持 html-offline、html-online、web-package，独立 HTML 支持 html-offline。原件保存请使用 file.save。'
       : '保存或导出参数无效：' + parsed.error.issues.map(issue => issue.message).join('；') }
   const existing = await service.lookup({ runId: context.runId, operationId: context.operationId, requestDigest: context.requestDigest })
   if (existing) return documentDeliveryReceiptResult(existing)

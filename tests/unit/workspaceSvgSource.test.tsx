@@ -48,9 +48,8 @@ it('opens SVG as a preview, edits the same file via its menu and keeps the live 
   let tabs!: DocumentTabsController
   function Harness() {
     tabs = useDocumentTabsController({ documentPort, mediaFiles })
-    const { state, actions } = useLessonWorkspaceController({ tabs, lessonOperation: operation,
-      projectPath: null, onNewProject: async () => true, onOpenProject: async () => true })
-    const props = { state: { ...state, workspace: directory }, actions, tabs, workspaceFiles, operation, documentPort, projectPath: null, children: null }
+    const { state, actions } = useLessonWorkspaceController({ tabs, lessonOperation: operation })
+    const props = { state: { ...state, workspace: directory }, actions, tabs, workspaceFiles, operation, documentPort }
     const layout = useWorkbenchLayoutPrefs()
     return <WorkbenchSessionPortalProvider>
       <WorkspaceResources props={props} layout={layout} />
@@ -97,7 +96,7 @@ it('opens SVG as a preview, edits the same file via its menu and keeps the live 
 
 it('deduplicates recovered source and pending previews by the actual file binding', async () => {
   const item = { name: 'logo.svg', path: 'C:/web/logo.svg', lesson: null }
-  const snapshot = { documentId: 'restored', model: { kind: 'text' }, dirty: true,
+  const snapshot = { documentId: 'restored', model: { kind: 'text', source: svg, resources: { assets: {}, components: {} } }, dirty: true,
     binding: { kind: 'file', path: 'C:\\web\\logo.svg' } }
   const documentPort = { documents: { read: async () => snapshot, subscribe: () => () => {} } } as unknown as RecoverableDocumentFilePort
   const mediaFiles = vi.fn(async () => preview(item.path))

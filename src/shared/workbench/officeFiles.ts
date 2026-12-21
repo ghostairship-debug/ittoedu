@@ -239,5 +239,5 @@ export type OfficeContentInspection =
         validation?: XlsxCellValidationFeedback; conditionalStyle?: { color?: string; background?: string };
         style?: { bold?: boolean; italic?: boolean; color?: string; background?: string; horizontal?: 'left' | 'center' | 'right'; wrapText?: boolean;
           fontFamily?: string; fontSize?: number; underline?: boolean; border?: Partial<Record<'left' | 'right' | 'top' | 'bottom', { style: string; color?: string }>> } }> }> }
-  | { format: 'pptx'; workspaceFields?: OfficeField[]; width: number; height: number; slides: Array<{ index: number; slideId?: string; part: string; partVersion: string;
+  | { format: 'pptx'; workspaceFields?: OfficeField[]; width: number; height: number; missingSlides?: number[]; slides: Array<{ index: number; sourceIndex?: number; slideId?: string; part: string; partVersion: string;
       notes?: string; notesPart?: string; notesVersion?: string; shapes: PptxObjectInspection[]; animations?: PptxAnimationInspection[] }> }

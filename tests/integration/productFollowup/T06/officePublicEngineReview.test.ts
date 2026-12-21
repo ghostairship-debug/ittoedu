@@ -22,7 +22,7 @@ function complete(request: ModelRequest, name?: string, input?: unknown): Extrac
       function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
 }
 
-it('default Office catalog edits through public Gateway and Engine receipts preserve binary before after for rollback and later human CAS conflict', async () => {
+it('loads Office on demand through delegated Gateway and preserves Engine receipts for rollback and later human CAS conflict', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'T06-office-public-'))
   try {
     const workspace = path.join(directory, 'workspace'); await fs.mkdir(workspace)
@@ -42,20 +42,27 @@ it('default Office catalog edits through public Gateway and Engine receipts pres
     const runs = new ExecutionRunStore(path.join(directory, 'runs'))
     let turn = 0
     const provider: ModelProvider = { async *stream(request) {
+      if (++turn === 1) {
+        expect(request.tools?.map(tool => tool.name)).toContain('tools.load')
+        yield complete(request, 'tools.load', { families: ['office'] })
+        return
+      }
       expect(request.tools?.map(tool => tool.name)).toEqual(expect.arrayContaining(['office.inspect', 'office.create', 'office.edit']))
-      if (++turn === 1) yield complete(request, 'office.inspect', { path: 'lesson.docx' })
-      else if (turn === 2) yield complete(request, 'office.edit', { path: 'lesson.docx', content: { format: 'docx', edits: [
+      if (turn === 2) yield complete(request, 'office.inspect', { path: 'lesson.docx' })
+      else if (turn === 3) yield complete(request, 'office.edit', { path: 'lesson.docx', content: { format: 'docx', edits: [
         { type: 'replaceText', oldText: 'Original teacher paragraph', text: 'Agent revised paragraph' } ] } })
       else yield complete(request)
     } }
     const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider, runs, changeReview: review,
       events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
     const start = await engine.start({ conversationId: 'conversation', taskId: 'office-review', instruction: '修改现有 Word 的第一段，保留第二段',
-      documents: [], workspaceRoot: workspace, permission: 'workspace', selection })
+      documents: [], workspaceRoot: workspace, permission: 'workspace', selection },
+      undefined, undefined, { delegatedBy: { runId: 'review-parent', jobId: 'office-review' } })
     const finished = await engine.wait(start.runId)
     expect(finished.status, JSON.stringify({ status: finished.status, failure: finished.failure, requests: finished.requests, tools: finished.tools })).toBe('completed')
     const stored = await runs.read(start.runId)
     if (!stored) throw new Error('Missing persisted Engine receipt')
+    expect(stored.tools.map(tool => tool.call.name)).toEqual(['tools.load', 'office.inspect', 'office.edit'])
     const edit = stored.tools.find(tool => tool.call.name === 'office.edit')!
     expect(edit.result).toMatchObject({ kind: 'read', data: { status: 'saved', saved: true } })
     expect(inspectOfficeContent(await fs.readFile(filename), 'docx')).toMatchObject({ paragraphs: [{ text: 'Agent revised paragraph' }, { text: 'Keep unrelated paragraph' }] })
@@ -76,4 +83,4 @@ it('default Office catalog edits through public Gateway and Engine receipts pres
     if (!path.resolve(directory).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('Unsafe cleanup')
     await fs.rm(directory, { recursive: true, force: true })
   }
-})
+}, 30_000)

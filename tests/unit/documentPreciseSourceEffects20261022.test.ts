@@ -21,7 +21,7 @@ it.each([
 it('keeps the normal lossless replacement when range facts omit another actual source change', () => {
   expect(sourceEditsFromChanges('abc', 'aXY', [{ from: 1, to: 2, inserted: 1 }])).toBeUndefined()
   const resources = { assets: {}, components: {} }
-  const effect = createDocumentAcceptedChange({ kind: 'text', source: 'abc', resources }, { kind: 'text', source: 'aXY', resources }, undefined, undefined,
+  const effect = createDocumentAcceptedChange({ kind: 'text', source: 'abc', resources }, { kind: 'text', source: 'aXY', resources }, undefined,
     [{ from: 1, to: 2, inserted: 1 }])
   expect(effect).toMatchObject({ kind: 'source', edits: [{ from: 1, removed: 'bc', text: 'XY' }] })
 })

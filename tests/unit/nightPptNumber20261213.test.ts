@@ -1,10 +1,22 @@
+// @vitest-environment jsdom
+import { parse, formatDrawingAutoNumber } from '@web-ppt/core'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { expect, it } from 'vitest'
-import { textComponentDataSchema } from '../../src/components/text/data'
-import { openCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
-import { createCourseFromPptx, pptxCourseArchive } from '../../src/renderer/project/pptxCourseCreation'
-import { parsePptxImport } from '../../src/renderer/project/pptxImport'
+import { pptxGlx } from '../helpers/pptxGlx'
+import { prepareLocalPreview } from '../../src/renderer/documentFiles/office/pptxLocalPreview'
 import { pptxImportFixture } from '../fixtures/pptxImport'
+
+async function read(source: Uint8Array) {
+  const presentation = await parse(await pptxGlx(source), { edit: true })
+  try {
+    prepareLocalPreview(presentation, formatDrawingAutoNumber)
+    const first = presentation.slides[0].elements[0]
+    if (!('text' in first) || !first.text) throw new Error('editable text expected')
+    const p = first.text.paragraphs
+    return { text: p.map(item => (item.bullet ? item.bullet + ' ' : '') + item.runs.map(r => r.text).join('')).join('\n'),
+      runs: p.flatMap(item => item.runs.map(run => run.text)) }
+  } finally { presentation.dispose?.() }
+}
 
 function deck(paragraphs: string[], listStyle = '') {
   const files = unzipSync(pptxImportFixture()), part = 'ppt/slides/slide1.xml'
@@ -24,26 +36,21 @@ it('counts only list items, resumes the outer level and restarts subitems in edi
     paragraph('乙', number), paragraph('选项三', '', 1), paragraph('提示', '<a:buChar char="•"/>'),
     paragraph('新题', number),
   ], '<a:lvl2pPr><a:buAutoNum type="alphaUcParenR"/></a:lvl2pPr>')
-  const course = await createCourseFromPptx(source, '练习')
-  const { project } = openCourseProjectV10Archive(pptxCourseArchive(course))
-  const textId = project.instances[project.rootIds[0]].childIds![0]
-  const { content } = textComponentDataSchema.parse(project.instances[textId].data)
-  expect(content.inlines.map(run => run.type === 'text' ? run.text : '').join(''))
+
+  expect((await read(source)).text)
     .toBe('练习\n1. 甲\nA) 选项一\nB) 选项二\n2. 乙\nA) 选项三\n• 提示\n1. 新题')
 })
 
 it('continues repeated or omitted starts and preserves run positions across changes of scheme and start', async () => {
   const roman = '<a:buAutoNum type="romanLcParenBoth" startAt="4"/>'
-  const draft = await parsePptxImport(deck([
+  const { text, runs } = await read(deck([
     paragraph('标题😀'), paragraph('甲', roman), paragraph('乙', roman),
     paragraph('丙', '<a:buAutoNum type="romanLcParenBoth"/>'),
     paragraph('丁', '<a:buAutoNum type="romanLcParenBoth" startAt="9"/>'),
     paragraph('戊', '<a:buAutoNum type="alphaUcPeriod"/>'),
     paragraph('己', '<a:buAutoNum type="circleNumDbPlain"/>'),
   ]))
-  const item = draft.slides[0].items[0]
-  if (item.kind !== 'native' || item.content.nativeType !== 'text') throw Error('editable text expected')
-  const { text, runs } = item.content.data
+
   expect(text).toBe('标题😀\n(iv) 甲\n(v) 乙\n(vi) 丙\n(ix) 丁\nA. 戊\n① 己')
-  expect(runs.map(run => Array.from(text).slice(run.start, run.end).join(''))).toEqual(['标题😀', '甲', '乙', '丙', '丁', '戊', '己'])
+  expect(runs).toEqual(['标题😀', '甲', '乙', '丙', '丁', '戊', '己'])
 })

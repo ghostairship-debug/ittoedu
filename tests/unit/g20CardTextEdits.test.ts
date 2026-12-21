@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { CardTextEdits, sourceTextCodec, flowTextCodec } from '../../src/main/workbench/execution/CardTextEdits'
+import { CardTextEdits, sourceTextCodec } from '../../src/main/workbench/execution/CardTextEdits'
 
 it('maps exact committed source edits and never hunts for identical text elsewhere', () => {
   const trace = new CardTextEdits(sourceTextCodec, 'AAA xx SAME', { from: 0, to: 3 })
@@ -28,8 +28,8 @@ it('reverts two separated owned source edits without touching the gap', () => {
   expect(trace.prepare(undo.value, 'redo')!.value).toBe('AA manual BB')
 })
 it('tracks rich text with inline styling and keeps a later disjoint manual paragraph edit', () => {
-  const rich = (text: string) => ({ inlines: [{ type: 'text' as const, text }] })
-  const trace = new CardTextEdits(flowTextCodec, rich('AA BB CC'), { from: 3, to: 5 })
+  const rich = (text: string) => '<b>' + text + '</b>'
+  const trace = new CardTextEdits(sourceTextCodec, rich('AA BB CC'), { from: 6, to: 8 })
   trace.advance(rich('AA BB CC'), rich('AA Better CC'), true)
   trace.advance(rich('AA Better CC'), rich('XX Better CC'), false)
   expect(trace.prepare(rich('XX Better CC'), 'undo')!.value).toEqual(rich('XX BB CC'))
@@ -45,8 +45,8 @@ it('keeps an owned inverse usable when the human editor replaces a disjoint part
 })
 
 it('restores rich-text inverse eligibility only after the same-card peer is explicitly undone', () => {
-  const rich = (text: string) => ({ inlines: [{ type: 'text' as const, text, style: { bold: true } }] })
-  const trace = new CardTextEdits(flowTextCodec, rich('one'), { from: 0, to: 3 })
+  const rich = (text: string) => '<b>' + text + '</b>'
+  const trace = new CardTextEdits(sourceTextCodec, rich('one'), { from: 3, to: 6 })
   trace.advance(rich('one'), rich('second'), true)
   trace.advance(rich('second'), rich('third'), false, false, undefined, { id: 'peer', direction: 'apply' })
   expect(trace.prepare(rich('third'), 'undo')).toBeNull()

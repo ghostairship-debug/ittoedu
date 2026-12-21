@@ -1,27 +1,84 @@
-import { posix } from 'node:path'
-import { build, transform, type TransformOptions } from 'esbuild'
+import { basename, posix } from 'node:path'
+import type { TransformOptions } from 'esbuild'
+import { parse } from 'acorn'
+import { browserCompatibilityTarget } from '../../shared/browser/browserCompatibility'
+import { loadRuntimeEsbuild, sourceLoader } from './esbuildRuntime'
+import { webModuleCompilationInput, type WebModuleGraph } from '../../shared/html/modules/moduleGraph'
+import { portableModuleMap } from '../../shared/html/modules/portablePrograms'
+import { sourceImports } from '../../shared/html/modules/sourceSyntax'
+import { moduleImportReferences } from '../../shared/runtime/moduleImportReferences'
+import { Marked } from 'marked'
+import { cssUrlReferences } from '../../shared/composition/projectReferences'
+import { renderReaderMath } from '../../shared/document/readerMath'
+import { renderDocumentMath } from '../../shared/document/render'
 import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
+import { mapSrcsetUrls } from '../../shared/html/responsiveImage'
 import type { ProjectData } from '../v2/guolingProject'
 import { assertSourcePath, sourceIndex } from '../v2/projectPaths'
+import { htmlSourceLocation } from '../v2/htmlLocation'
+import { legacyConsumerId, legacyRuleScript } from '../../shared/html/v2/legacyReplay'
 
 export const safeTransformOptions = Object.freeze({
-  minifyWhitespace: true, minifySyntax: true, minifyIdentifiers: true, legalComments: 'none',
+  target: browserCompatibilityTarget,
+  minifyWhitespace: true, minifySyntax: true, minifyIdentifiers: true, legalComments: 'none', charset: 'utf8',
 } satisfies TransformOptions)
 
 export const escapeHtml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
   .replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 
+/** The same text projection is used for previews and offline delivery. */
+export async function renderTextOriginal(source: string, path: string): Promise<string> {
+  const text = source.replace(/^\uFEFF/, '')
+  let body = '<pre>' + escapeHtml(text) + '</pre>'
+  if (/\.(?:md|markdown)$/i.test(path)) {
+    const markdown = new Marked({
+      renderer: { html: token => escapeHtml(token.text) },
+      extensions: [{
+        name: 'formula', level: 'inline', start: value => value.indexOf('$'),
+        tokenizer(value) {
+          const found = /^\$\$([\s\S]+?)\$\$|^\$(?!\s)([^$\n]+?)(?<!\s)\$/.exec(value)
+          if (found) return { type: 'formula', raw: found[0], latex: found[1] ?? found[2], display: !!found[1] }
+        },
+        renderer(token) {
+          try { return renderDocumentMath(token.latex, token.display) }
+          catch { return escapeHtml(token.raw) }
+        },
+      }],
+    })
+    body = await markdown.parse(text)
+  }
+  return '<!doctype html><html><head><meta charset="utf-8"><style>' +
+    'body{margin:auto;padding:1.5em;max-width:70ch;line-height:1.7;overflow-wrap:anywhere;font-family:system-ui,sans-serif}' +
+    'pre{white-space:pre-wrap}img{max-width:100%}table{border-collapse:collapse}th,td{border:1px solid #bbb;padding:.35em .65em}' +
+    '</style></head><body>' + body + '</body></html>'
+}
+
 const editor = /domTextOverrides|source-guoling\.|\.guoling[\\/]/i
+const editorAttribute = /^data-guoling-(?:editor|source|project|override|workbook-snapshot|module-base)(?:-|$)/
 const original = /\.(?:xls[xmb]?|doc[xm]?|ppt[xm]?|glx)$/i
 
 export function readerOnly(html: string) {
-  if (editor.test(html)) throw new Error('读者内容中仍有无法安全分离的工程元数据或覆盖回放脚本')
+  if (editor.test(html) || legacyRuleScript.test(html)) throw new Error('读者内容中仍有无法安全分离的工程元数据或覆盖回放脚本')
   return html
 }
 
 export async function minify(code: string, loader: 'js' | 'css' = 'js') {
+  const { transform } = await loadRuntimeEsbuild()
   const result = await transform(code, { ...safeTransformOptions, loader })
   return readerOnly(result.code.trimEnd())
+}
+
+// Keep native source verbatim. This preserves template offsets in the editor
+// and browser scope, event, this and the return value in event attributes.
+async function lowerClassicSource(code: string, eventBody: boolean) {
+  try {
+    parse(eventBody ? 'function handler(event){' + code + '\n}' : code, { ecmaVersion: 2023 })
+    return code
+  } catch {
+    const { transform } = await loadRuntimeEsbuild()
+    const result = await transform(code, { target: browserCompatibilityTarget, charset: 'utf8' })
+    return result.code.trimEnd()
+  }
 }
 
 /** resolveMedia returns an already packaged location, never an author file path or blob contents. */
@@ -40,9 +97,20 @@ export function mediaSource(path: string, resolve?: ResolveMedia) {
 const inlineAsset = /\.(?:jpe?g|gif|png|webp|avif|svg|ico|woff2?|otf|ttf|vtt)$/i
 const local = (ref: string) => !/^(?:[a-z][\w+.-]*:|\/\/|#)/i.test(ref)
 
+type ReaderImportMap = { document: string; bindings: Readonly<Record<string, string>> }
+type ReaderEntry = { path: string; inline?: string; loader: 'js' | 'css' }
+
 export class ReaderSources {
   private readonly resolve
-  constructor(private project: ProjectData, private media?: ResolveMedia) {
+  readonly externalHosts = new Set<string>()
+
+  noteExternal(ref: string) {
+    if (!/^(?:https?:)?\/\//i.test(ref)) return
+    try { this.externalHosts.add(new URL(ref, 'https://reader.invalid').host) }
+    catch { this.externalHosts.add('未知地址') }
+  }
+  constructor(private project: ProjectData, private mediaUrl?: (path: string) => string,
+    readonly markTextOrigins?: (source: string) => string) {
     this.resolve = sourceIndex([...Object.keys(project.files), ...project.manifest.media ?? []])
   }
 
@@ -50,6 +118,18 @@ export class ReaderSources {
     const address = decodeURIComponent(ref.split(/[?#]/)[0])
     if (address.startsWith('/')) throw new Error('只能引用工程内相对路径 ' + ref)
     return this.resolve(posix.join(posix.dirname(owner), address))
+  }
+
+  pageLink(owner: string, ref: string, current?: string) {
+    if (!/\.html?(?:[?#]|$)/i.test(ref)) return
+    // Authored hyperlinks may also address files outside the slide deck.
+    // A path by itself cannot disambiguate two pages sharing one source.
+    let path: string
+    try { path = this.path(owner, ref) } catch { return }
+    if (path === current && ref.includes('#')) return 'href="' + escapeHtml(ref.slice(ref.indexOf('#'))) + '"'
+    if (this.project.deck.pages.length < 2) return
+    const targets = this.project.deck.pages.filter(page => page.path === path)
+    if (targets.length === 1) return 'href="#" data-jump="' + escapeHtml(targets[0].id) + '"'
   }
 
   text(path: string) {
@@ -70,40 +150,166 @@ export class ReaderSources {
         /^(woff2?|otf|ttf)$/.test(ext) ? 'font/' + ext : 'image/' + (ext === 'jpg' ? 'jpeg' : ext)
       return 'data:' + mime + ';base64,' + Buffer.from(value).toString('base64')
     }
-    return mediaSource(path, this.media).url
+    if (!this.mediaUrl || original.test(path)) throw new Error('缺少交付媒体句柄 ' + path)
+    return this.mediaUrl(path)
   }
 
-  // The plugin resolves the entire graph in the authorized snapshot. No node
-  // resolution, disk reads, or embedding an original Office package as data.
-  async bundle(code: string, path: string, loader: 'js' | 'css') {
-    if (loader === 'css' && !/@import|url\s*\(/i.test(code)) return minify(code, loader)
+  assetUrl(owner: string, ref: string) {
+    const fragment = ref.indexOf('#')
+    return this.asset(this.path(owner, ref)) + (fragment < 0 ? '' : ref.slice(fragment))
+  }
+
+  // The bundled script runs from a data URL. Resolve static asset URLs against
+  // the original module before bundling, keeping URL objects and authored code intact.
+  private moduleSource(path: string, code: string) {
+    const typed = /\.(?:[cm]?ts|tsx)$/i.test(path)
+    if (!(code.includes('URL') && code.includes('meta')) && !(typed && code.includes('export') && code.includes('type'))) return code
+    const edits: { from: number; to: number; value: string }[] = []
+    sourceImports(code, undefined, (literal, base) => {
+      const ref = literal.value as string
+      const file = ref.split(/[?#]/, 1)[0]
+      if (!local(ref) || (!inlineAsset.test(file) && !/\.(?:mp3|wav|ogg|m4a|mp4|webm)$/i.test(file))) return
+      const url = this.assetUrl(path, ref)
+      edits.push({ from: literal.start, to: literal.end, value: JSON.stringify(url) })
+      if (local(url)) edits.push({ from: base.start, to: base.end, value: 'document.baseURI' })
+    }, typed ? node => {
+      // esbuild resolves "export { type X } from ..." before erasing it.
+      // No runtime module exists for a declaration-only dependency.
+      edits.push({ from: node.start, to: node.end, value: 'export {};' })
+    } : undefined)
+    for (const edit of edits.sort((a, b) => b.from - a.from))
+      code = code.slice(0, edit.from) + edit.value + code.slice(edit.to)
+    return code
+  }
+
+  // One parser document owns one graph, even when it starts several scripts.
+  // Keep each authored script slot; only the generated modules share chunks.
+  private async build(entries: Map<number, ReaderEntry>, map?: ReaderImportMap) {
+    const { build } = await loadRuntimeEsbuild()
     const result = await build({
-      ...safeTransformOptions, bundle: true, write: false, logLevel: 'silent',
-      stdin: { contents: code, loader, sourcefile: path }, format: 'esm',
+      ...safeTransformOptions, bundle: true, write: false, logLevel: 'silent', format: 'esm',
+      outdir: 'reader', splitting: entries.size > 1,
+      entryPoints: [...entries.keys()].map(id => ({ in: String(id), out: 'entry-' + id })),
       plugins: [{ name: 'project', setup: api => {
         api.onResolve({ filter: /.*/ }, args => {
-          if (!local(args.path)) return { path: args.path, external: true }
-          const target = this.path(args.namespace === 'project' ? args.importer : path, args.path)
-          if (args.kind === 'url-token') return { path: this.asset(target), external: true }
-          return { path: target, namespace: 'project' }
+          if (args.kind === 'entry-point') {
+            const entry = entries.get(Number(args.path))!
+            return entry.inline === undefined ? { path: entry.path, namespace: 'project' }
+              : { path: args.path, namespace: 'inline' }
+          }
+          if (map && ['import-statement', 'dynamic-import'].includes(args.kind) && Object.hasOwn(map.bindings, args.path))
+            return { path: this.path(map.document, map.bindings[args.path]), namespace: 'project' }
+          if (!local(args.path)) {
+            this.noteExternal(args.path)
+            return { path: args.path, external: true }
+          }
+          const owner = args.namespace === 'project' ? args.importer : entries.get(Number(args.importer))!.path
+          if (args.kind === 'url-token') return { path: this.assetUrl(owner, args.path), external: true }
+          return { path: this.path(owner, args.path), namespace: 'project', suffix: args.path.match(/[?#].*$/)?.[0] }
+        })
+        api.onLoad({ filter: /.*/, namespace: 'inline' }, args => {
+          const { path, inline, loader } = entries.get(Number(args.path))!
+          return { contents: loader === 'js' ? this.moduleSource(path, inline!) : inline, loader }
         })
         api.onLoad({ filter: /.*/, namespace: 'project' }, args => {
-          const ext = posix.extname(args.path).toLowerCase()
-          if (!/^\.(?:m?js|json|css)$/.test(ext)) throw new Error('不支持的导入 ' + args.path)
-          return { contents: this.text(args.path), loader: ext === '.css' ? 'css' : ext === '.json' ? 'json' : 'js' }
+          if (inlineAsset.test(args.path)) return { contents: this.asset(args.path), loader: 'text' }
+          const loader = sourceLoader(args.path)
+          if (!loader) throw new Error('不支持的导入 ' + args.path)
+          const body = this.text(args.path)
+          return { contents: loader === 'css' || loader === 'json' ? body : this.moduleSource(args.path, body), loader }
         })
       } }],
     })
-    if (result.outputFiles.length !== 1) throw new Error('网页依赖需要额外交付文件 ' + path)
-    return readerOnly(result.outputFiles[0].text)
+    // Outputs are virtual. No node resolution, disk reads or Office originals.
+    return new Map(result.outputFiles.map(file => [basename(file.path), readerOnly(file.text)]))
+  }
+
+  async stylesheet(code: string, path: string) {
+    if (!/@import|url\s*\(/i.test(code)) return minify(code, 'css')
+    const files = await this.build(new Map([[0, { path, inline: code, loader: 'css' }]]))
+    const text = files.get('entry-0.css')
+    if (text === undefined || files.size !== 1) throw new Error('样式表需要额外交付文件 ' + path)
+    return text
+  }
+
+  async scripts(entries: Map<number, ReaderEntry>, map?: ReaderImportMap) {
+    const files = await this.build(entries, map)
+    const graph: WebModuleGraph = { entries: {}, modules: {} }
+    const code = new Map<number, string>()
+    for (const [id] of entries) graph.entries[id] = 'entry-' + id + '.js'
+    for (const [file, js] of files) {
+      if (!file.endsWith('.js')) continue
+      const style = files.get(file.slice(0, -3) + '.css')
+      const css = style && JSON.stringify(style).replaceAll('<', '\\u003c')
+      const body = (css ? '{const s=document.createElement("style");s.textContent=' + css + ';document.head.append(s)}' : '') + js
+      const imports = entries.size === 1 ? [] : moduleImportReferences(body).flatMap(({ start, end, reference }) => {
+        if (!reference?.startsWith('./') || !files.has(reference.slice(2))) return []
+        return [{ start, end, path: reference.slice(2) }]
+      })
+      graph.modules[file] = { code: body, imports }
+    }
+    const shared = entries.size > 1 ? portableModuleMap(graph) : undefined
+    for (const [id, entry] of entries) {
+      const path = graph.entries[id]
+      if (!graph.modules[path]) throw new Error('模块需要额外交付文件 ' + entry.path)
+      code.set(id, shared ? 'import ' + JSON.stringify(shared.names.get(path)) + ';' : graph.modules[path].code)
+    }
+    return { code, element: shared?.element ?? '' }
   }
 }
 
+// A srcdoc's fallback base URL is the outer reader. Keep the author's href
+// and let native same-document navigation handle scrolling, :target and history.
+export const srcdocFragmentClick = `event => {
+  if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+  const link = event.target.closest?.('a[href],area[href]')
+  const href = link?.getAttribute('href').trim()
+  if (!href?.startsWith('#') || link.hasAttribute('download')) return
+  const doc = link.ownerDocument
+  const target = link.getAttribute('target') ?? doc.querySelector('base[target]')?.target
+  if ((target && target.toLowerCase() !== '_self') || doc.querySelector('base[href]')) return
+  event.preventDefault()
+  doc.location.assign('about:srcdoc' + href)
+}`
+
 /** Preserve authored markup, script order, classic script globals and inert
  * script types. Rebuilding the document through a DOM would add an HTML shell. */
-export async function compileHtml(html: string, owner = '', sources?: ReaderSources, setup = '') {
+export async function compileHtml(html: string, owner = '', sources?: ReaderSources, setup = '',
+  srcdocChain?: string[]): Promise<string> {
+  const ancestors = srcdocChain ?? [owner]
+  if (/cw-html-(?:authoring-|frame-bootstrap)|--flow-bilateral|cw-paragraph-image-layout|__cwPageTextOverrides/.test(html)) {
+    const { refreshHtmlAuthoringConsumer } = await import('../../shared/html/htmlAuthoringRecords.js')
+    html = refreshHtmlAuthoringConsumer(html)
+  }
+  if (sources?.markTextOrigins && /\.html?$/i.test(owner)) html = sources.markTextOrigins(html)
+  html = renderReaderMath(html)
   const { tokens } = scanHtmlSource(html)
+  if (srcdocChain && tokens.some(t => t.kind === 'start-tag' && (t.name === 'a' || t.name === 'area') &&
+      t.attributes?.some(a => a.name === 'href' && a.decodedValue?.includes('#')))) {
+    const listen = `addEventListener('DOMContentLoaded', () => addEventListener('click', ${srcdocFragmentClick}), {once:true})`
+    setup += '<script>' + await minify(listen) + '</script>'
+  }
+  const bindings = sources && /importmap/i.test(html) ? webModuleCompilationInput({ html })?.documentContexts['']?.bindings : undefined
+  const importMap = bindings && { document: owner, bindings }
+  const location = sources && htmlSourceLocation(owner, tokens)
+  if (location) owner = location.owner
   const slice = (n: number) => html.slice(tokens[n].span.start, tokens[n].span.end)
+  const entries = new Map<number, ReaderEntry>()
+  if (sources) tokens.forEach(({ kind, name, attributes = [] }, index) => {
+    if (kind !== 'start-tag' || name !== 'script' || attributes.some(a => editorAttribute.test(a.name))) return
+    const attr = (key: string) => attributes.find(a => a.name === key)?.decodedValue?.trim()
+    if (attr('type')?.split(';')[0].toLowerCase() !== 'module' || legacyConsumerId.test(attr('id') ?? '')) return
+    const ref = attr('src')
+    if (ref) {
+      if (!local(ref)) return
+      const path = sources.path(owner, ref)
+      if (!/\.[cm]?[jt]sx?$/i.test(path)) throw new Error('网页代码文件类型错误 ' + path)
+      entries.set(index, { path, loader: 'js' })
+    } else if (tokens[index + 1]?.kind === 'raw-text' && !legacyRuleScript.test(slice(index + 1))) {
+      entries.set(index, { path: owner, loader: 'js', inline: slice(index + 1) })
+    }
+  })
+  const scripts = sources && entries.size ? await sources.scripts(entries, importMap) : undefined
   let output = ''
   for (let i = 0; i < tokens.length; i++) {
     const { kind, name, attributes = [], span } = tokens[i]
@@ -122,40 +328,88 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
     const script = name === 'script'
     const js = script && (!type || type === 'module' || /^(?:text|application)\/(?:java|ecma)script$/.test(type))
     const css = name === 'style' && (!type || type === 'text/css')
-    const metadata = attributes.some(a => /^data-guoling-(?:editor|source|project|override|workbook-snapshot)/.test(a.name))
+    const metadata = attributes.some(a => editorAttribute.test(a.name))
+    const legacyConsumer = script && (legacyConsumerId.test(attr('id')) || tokens[i + 1]?.kind === 'raw-text' && legacyRuleScript.test(slice(i + 1)))
     if (name === 'meta' && (metadata || editor.test(slice(i)))) continue
-    if (script && (metadata || type === 'application/json' && tokens[i + 1]?.kind === 'raw-text' && editor.test(slice(i + 1)))) {
+    if (script && (metadata || legacyConsumer || type === 'application/json' && tokens[i + 1]?.kind === 'raw-text' && editor.test(slice(i + 1)))) {
       if (tokens[i + 1]?.kind === 'raw-text') i++
       if (tokens[i + 1]?.kind === 'end-tag' && tokens[i + 1].name === name) i++
       continue
     }
 
+    if (scripts?.element && scripts.code.has(i)) {
+      output += scripts.element
+      scripts.element = ''
+    }
     let tag = slice(i)
     for (const a of [...attributes].reverse()) {
       let replacement: string | undefined
-      const ref = a.decodedValue
-      if (/^data-guoling-(?:editor|source|project|override)/.test(a.name)) replacement = ''
-      else if (ref && a.name === 'srcdoc') {
-        replacement = 'srcdoc="' + escapeHtml(await compileHtml(ref, owner, sources)) + '"'
+      const ref = a.decodedValue?.trim()
+      // The packaged media URLs are relative to the reader, not the source.
+      if (a === location?.base || editorAttribute.test(a.name)) replacement = ''
+      else if (/^on[a-z]+$/i.test(a.name) && a.decodedValue) {
+        const lowered = await lowerClassicSource(a.decodedValue, true)
+        if (lowered !== a.decodedValue) replacement = a.name + '="' + escapeHtml(lowered) + '"'
+      } else if (a.name === 'srcdoc' && a.decodedValue) {
+        replacement = 'srcdoc="' + escapeHtml(await compileHtml(a.decodedValue, owner, sources, '', ancestors)) + '"'
+      } else if (name === 'iframe' && a.name === 'src' && attributes.some(item => item.name === 'srcdoc')) {
+        replacement = ''
+      } else if (sources && ref && a.name === 'srcset' && (name === 'source' || name === 'img')) {
+        const candidates = mapSrcsetUrls(ref, url => {
+          if (local(url)) return sources.assetUrl(owner, url)
+          sources.noteExternal(url)
+        })
+        replacement = 'srcset="' + escapeHtml(candidates) + '"'
+      } else if (sources && ref && a.name === 'style' && /url\s*\(/i.test(ref)) {
+        let style = ref
+        for (const { start, end, reference } of cssUrlReferences(ref).reverse()) {
+          if (!reference) continue
+          if (!local(reference)) { sources.noteExternal(reference); continue }
+          style = style.slice(0, start) + 'url(' + JSON.stringify(sources.assetUrl(owner, reference)) + ')' + style.slice(end)
+        }
+        replacement = 'style="' + escapeHtml(style) + '"'
+      } else if (sources && ref && !local(ref)) {
+        if (a.name === 'src' && /^(?:script|img|audio|source|video|iframe|track|embed)$/.test(name!) ||
+          a.name === 'poster' || name === 'object' && a.name === 'data' ||
+          name === 'image' && (a.name === 'href' || a.name === 'xlink:href') ||
+          name === 'link' && a.name === 'href' && /\b(?:stylesheet|preload|modulepreload|icon)\b/i.test(attr('rel')))
+          sources.noteExternal(ref)
       } else if (sources && ref && local(ref)) {
         const sheet = name === 'link' && a.name === 'href' && attr('rel').toLowerCase() === 'stylesheet'
-        if (a.name === 'src' && js || sheet) {
+        if (name === 'a' && a.name === 'href' &&
+          !attributes.some(item => ['download', 'data-jump', 'data-camera', 'data-state'].includes(item.name))) {
+          replacement = sources.pageLink(owner, ref, ancestors.at(-1))
+        } else if (a.name === 'src' && js || sheet) {
           const path = sources.path(owner, ref)
-          if (sheet ? !/\.css$/i.test(path) : !/\.m?js$/i.test(path)) throw new Error('网页代码文件类型错误 ' + path)
-          const code = sources.text(path)
-          const bundled = sheet || type === 'module' ? await sources.bundle(code, path, sheet ? 'css' : 'js') : await minify(code)
+          if (sheet ? !/\.css$/i.test(path) : !/\.[cm]?[jt]sx?$/i.test(path)) throw new Error('网页代码文件类型错误 ' + path)
+          const bundled = sheet ? await sources.stylesheet(sources.text(path), path) :
+            type === 'module' ? scripts!.code.get(i)! : await minify(sources.text(path))
           const uri = 'data:text/' + (sheet ? 'css' : 'javascript') + ';charset=utf-8,' + encodeURIComponent(bundled)
           replacement = a.name + '="' + escapeHtml(uri) + '"'
-        } else if (a.name === 'poster' || a.name === 'src' && ['img', 'source', 'audio', 'video', 'track'].includes(name!)) {
-          replacement = a.name + '="' + escapeHtml(sources.asset(sources.path(owner, ref))) + '"'
+        } else if (name === 'iframe' && a.name === 'src' && /\.html?(?:[?#]|$)/i.test(ref)) {
+          const path = sources.path(owner, ref)
+          if (ancestors.includes(path)) throw new Error('嵌套网页循环引用 ' + path)
+          const nested = await compileHtml(sources.text(path), path, sources, '', [...ancestors, path])
+          replacement = 'srcdoc="' + escapeHtml(nested) + '"'
+        } else if (a.name === 'poster' || a.name === 'src' && ['img', 'source', 'audio', 'video', 'track'].includes(name!) ||
+          name === 'image' && (a.name === 'href' || a.name === 'xlink:href')) {
+          replacement = a.name + '="' + escapeHtml(sources.assetUrl(owner, ref)) + '"'
         }
       }
-      if (replacement !== undefined) tag = tag.slice(0, a.span.start - span.start) + replacement + tag.slice(a.span.end - span.start)
+      if (replacement !== undefined) {
+        // The scanner's span covers the name only. Include the assignment,
+        // value and closing quote so the author source cannot trail a new URL.
+        const end = a.valueSpan ? a.valueSpan.end + (a.quote && html[a.valueSpan.end] === a.quote ? 1 : 0) : a.span.end
+        tag = tag.slice(0, a.span.start - span.start) + replacement + tag.slice(end - span.start)
+      }
     }
     output += tag
     if ((js || css) && tokens[i + 1]?.kind === 'raw-text') {
       const code = slice(++i)
-      output += sources && (css || type === 'module') ? await sources.bundle(code, owner, css ? 'css' : 'js') :
+      // Leave unfinished inline drafts editable even if they cannot yet run.
+      output += sources && css ? await sources.stylesheet(code, owner) :
+        scripts?.code.has(i - 1) ? scripts.code.get(i - 1)! :
+        sources?.markTextOrigins ? await lowerClassicSource(code, false).catch(() => code) :
         await minify(code, css ? 'css' : 'js')
     }
   }

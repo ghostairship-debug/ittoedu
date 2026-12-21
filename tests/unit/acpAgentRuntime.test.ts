@@ -9,7 +9,7 @@ import { readManagedPair } from '../../src/main/workbench/external/acp/AcpAgentD
 const windows = process.platform === 'win32';
 const roots: string[] = [];
 afterEach(async () => {
-  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 });
 });
 
 async function fixture() {
@@ -92,7 +92,8 @@ describe('ACP new connection runtime', () => {
     assert.equal(second.command, first.command);
     await vi.waitFor(async () => assert.match(await f.calls(), /view /));
     await f.release();
-    await vi.waitFor(async () => assert.ok((await readManagedPair(f.root)).previous));
+    // As with the native update below, wait for publication after the child process initializes.
+    await vi.waitFor(async () => assert.ok((await readManagedPair(f.root)).previous), { timeout: 5000 });
     const next = await prepare();
     assert.notEqual(next.command, first.command);
     assert.equal(next.adapterVersion, '2.6.0');
@@ -134,7 +135,7 @@ describe('ACP new connection runtime', () => {
     await vi.waitFor(async () => {
       assert.match(await f.events(), /initialize:2.7.0/);
       assert.equal((await readdir(f.root)).filter(name => name.startsWith('adapter-')).length, 1);
-    });
+    }, { timeout: 5000 });
     assert.equal((await prepare()).command, first.command);
   });
 

@@ -11,6 +11,7 @@ export interface CourseAgentCapabilityVariant {
 export interface CourseAgentCapabilityEntry {
   id: string
   kind: 'tool' | 'recipe' | 'component' | 'protocol' | 'skill' | 'reference'
+  catalog?: 'core' | 'extension' | 'service'
   label: string
   path: string
   scopes: string[]
@@ -36,11 +37,19 @@ export function courseAgentCapabilityDiskIndex(data: CourseAgentCapabilityData):
     entries: data.entries, resourcePaths: Object.keys(data.files).sort() }, null, 2) + '\n'
 }
 
+export const capabilitySurfaces = ['page', 'canvas', 'source'] as const
+export const capabilityOwners = ['project', 'page', 'block'] as const
+export const capabilityCarriers = ['glx-v2', 'workspace', 'office', 'html', 'markdown'] as const
+
+// Older query clients can keep their scope arguments. These are search aliases only.
+const surfaceAliases: Record<string, string> = { slide: 'page', spatial: 'canvas', flow: 'source', program: 'source' }
+const ownerAliases: Record<string, string> = { global: 'project', surface: 'page', instance: 'block' }
+
 export interface CourseAgentCapabilityQuery {
   query?: string
-  surface?: 'slide' | 'flow' | 'spatial' | 'program'
-  owner?: 'global' | 'surface' | 'instance'
-  carrier?: 'component'
+  surface?: typeof capabilitySurfaces[number] | 'slide' | 'flow' | 'spatial' | 'program'
+  owner?: typeof capabilityOwners[number] | 'global' | 'surface' | 'instance'
+  carrier?: typeof capabilityCarriers[number] | 'component'
   kind?: CourseAgentCapabilityEntry['kind']
   task?: 'create' | 'edit' | 'repair' | 'design'
   ids?: string[]
@@ -61,9 +70,9 @@ export interface CourseAgentCapabilityCardOptions {
   carrier?: CourseAgentCapabilityQuery['carrier']
 }
 
-const surfaces = ['slide', 'flow', 'spatial', 'program']
-const owners = ['global', 'surface', 'instance']
-const carriers = ['component']
+const surfaces = [...capabilitySurfaces, ...Object.keys(surfaceAliases)]
+const owners = [...capabilityOwners, ...Object.keys(ownerAliases)]
+const carriers = [...capabilityCarriers, 'component']
 const kinds = ['tool', 'recipe', 'component', 'protocol', 'skill', 'reference']
 const tasks = ['create', 'edit', 'repair', 'design']
 
@@ -88,10 +97,14 @@ function validateQuery(data: CourseAgentCapabilityData, input: CourseAgentCapabi
 }
 
 function matchingVariants(entry: CourseAgentCapabilityEntry, query: CourseAgentCapabilityCardOptions) {
-  const scopesMatch = (scopes: string[]) => scopes.some(scope => (!query.surface || scope.startsWith(`${query.surface}:`)) && (!query.owner || scope.endsWith(`:${query.owner}`)))
+  const legacy = entry.carriers.includes('component')
+  const surface = !legacy && query.surface ? surfaceAliases[query.surface] ?? query.surface : query.surface
+  const owner = !legacy && query.owner ? ownerAliases[query.owner] ?? query.owner : query.owner
+  const carrier = !legacy && query.carrier === 'component' ? 'glx-v2' : query.carrier
+  const scopesMatch = (scopes: string[]) => scopes.some(scope => (!surface || scope.startsWith(`${surface}:`)) && (!owner || scope.endsWith(`:${owner}`)))
   return (entry.variants ?? [{ scopes: entry.scopes }]).filter(variant =>
     (!query.operation || variant.operation === undefined || variant.operation === query.operation) && (!query.mode || variant.mode === undefined || variant.mode === query.mode)
-    && (!query.carrier || (variant.carriers ?? entry.carriers).includes(query.carrier)) && scopesMatch(variant.scopes))
+    && (!carrier || (variant.carriers ?? entry.carriers).includes(carrier)) && scopesMatch(variant.scopes))
 }
 
 export function courseAgentCapabilityCacheKey(data: CourseAgentCapabilityData, query: CourseAgentCapabilityQuery = {}): string {
@@ -99,15 +112,16 @@ export function courseAgentCapabilityCacheKey(data: CourseAgentCapabilityData, q
   return JSON.stringify([data.semanticVersion, Object.fromEntries(Object.entries(query).sort(([a], [b]) => a.localeCompare(b)))])
 }
 
+class UnsupportedSelector extends Error {}
+
 export function queryCourseAgentCapabilities(data: CourseAgentCapabilityData, query: CourseAgentCapabilityQuery = {}) {
   validateQuery(data, query)
   const words = (query.query ?? '').trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
+  const selection = Object.fromEntries(Object.entries({ operation: query.operation, mode: query.mode, nativeType: query.nativeType,
+    surface: query.surface, owner: query.owner, carrier: query.carrier }).filter(([, value]) => value !== undefined))
   const matches = data.entries.flatMap(entry => {
     if (query.ids && !query.ids.includes(entry.id)) return []
     if (query.kind && entry.kind !== query.kind) return []
-    if (query.carrier && !entry.carriers.includes(query.carrier)) return []
-    if (query.surface && !entry.scopes.some(scope => scope.startsWith(`${query.surface}:`) && (!query.owner || scope === `${query.surface}:${query.owner}`))) return []
-    if (!query.surface && query.owner && !entry.scopes.some(scope => scope.endsWith(`:${query.owner}`))) return []
     const variants = matchingVariants(entry, query)
     if (!variants.length) return []
     const text = `${entry.id} ${entry.label} ${entry.summary} ${entry.keywords ?? ''}`.toLocaleLowerCase()
@@ -116,7 +130,14 @@ export function queryCourseAgentCapabilities(data: CourseAgentCapabilityData, qu
     if (query.task === 'design' && !['recipe', 'component', 'reference', 'skill'].includes(entry.kind)) return []
     if (query.task === 'create' && entry.kind === 'tool' && /\.configure$|\.source$|\.package$/.test(entry.id)) return []
     if ((query.task === 'edit' || query.task === 'repair') && entry.kind === 'tool' && /\.insert$|\.import$|^recipe\.apply$/.test(entry.id)) return []
-    return [{ entry: entry.variants ? { ...entry, scopes: [...new Set(variants.flatMap(variant => variant.scopes))],
+    let selected: ReturnType<typeof readCourseAgentCapability> | undefined
+    if (query.operation || query.mode || query.nativeType) {
+      if (entry.kind !== 'tool') return []
+      // Narrow before pagination, including for summaries. A missing file or a broken reference still fails the query.
+      try { selected = readCourseAgentCapability(data, entry.id, selection) }
+      catch (error) { if (error instanceof UnsupportedSelector) return []; throw error }
+    }
+    return [{ selected, entry: entry.variants ? { ...entry, scopes: [...new Set(variants.flatMap(variant => variant.scopes))],
       carriers: [...new Set(variants.flatMap(variant => variant.carriers ?? entry.carriers))], variants } : entry, score }]
   }).sort((a, b) => b.score - a.score || a.entry.id.localeCompare(b.entry.id))
   return {
@@ -126,8 +147,8 @@ export function queryCourseAgentCapabilities(data: CourseAgentCapabilityData, qu
       const { keywords: _keywords, ...summary } = entry
       return structuredClone(summary)
     }),
-    ...(query.detail === 'full' ? { cards: matches.slice(0, query.limit ?? 30).map(({ entry }) => readCourseAgentCapability(data, entry.id,
-      Object.fromEntries(Object.entries({ operation: query.operation, mode: query.mode, nativeType: query.nativeType, surface: query.surface, owner: query.owner, carrier: query.carrier }).filter(([, value]) => value !== undefined)))) } : {}),
+    ...(query.detail === 'full' ? { cards: matches.slice(0, query.limit ?? 30).map(({ entry, selected }) =>
+      selected ?? readCourseAgentCapability(data, entry.id, selection)) } : {}),
   }
 }
 
@@ -160,13 +181,13 @@ function schemaSelection(value: unknown, selectors: Record<string, string>, root
     for (const [field, wanted] of Object.entries(selectors)) {
       if (!result[union].some((branch: any) => discriminator(root, branch, field) !== undefined)) continue
       const branches = result[union].filter((branch: any) => discriminator(root, branch, field)?.includes(wanted))
-      if (branches.length === 0) throw new Error(`当前能力不支持 ${field}=${wanted}`)
+      if (branches.length === 0) throw new UnsupportedSelector(`当前能力不支持 ${field}=${wanted}`)
       result[union] = branches
     }
   }
   for (const [field, wanted] of Object.entries(selectors)) {
     const values = discriminator(root, result, field)
-    if (values && !values.includes(wanted)) throw new Error(`当前能力不支持 ${field}=${wanted}`)
+    if (values && !values.includes(wanted)) throw new UnsupportedSelector(`当前能力不支持 ${field}=${wanted}`)
     if (values) result.properties[field] = { ...resolveLocalSchema(root, result.properties[field]), const: wanted }
     if (values) delete result.properties[field].enum
   }
@@ -221,6 +242,13 @@ export function readCourseAgentCapability(data: CourseAgentCapabilityData, id: s
     const value = variants[0]?.[field]
     if (!selectors[field] && value && variants.every(variant => variant[field] === value)) selectors[field] = value
   }
+  if (entry.id === 'project.edit' && selectors.operation) {
+    // GLX stores the discriminator on each operation, behind a reused schema reference.
+    selectors.op = selectors.operation
+    delete selectors.operation
+    const operations = content.inputSchema.properties.operations
+    operations.items = resolveLocalSchema(content.inputSchema, operations.items)
+  }
   if (entry.kind === 'tool' && Object.keys(selectors).length) {
     content.inputSchema = pruneDefinitions(object(schemaSelection(content.inputSchema, selectors, content.inputSchema)))
   }
@@ -235,7 +263,7 @@ export function readCourseAgentCapability(data: CourseAgentCapabilityData, id: s
       Object.values(node).forEach(visit)
     }
     visit(content.inputSchema)
-    if (!supported.has(wanted)) throw new Error(`当前能力不支持 ${field}=${wanted}`)
+    if (!supported.has(wanted)) throw new UnsupportedSelector(`当前能力不支持 ${field}=${wanted}`)
   }
   if (entry.kind === 'tool' && Object.keys(selectors).length) {
     if (content.references) {
@@ -254,7 +282,7 @@ export function readCourseAgentCapability(data: CourseAgentCapabilityData, id: s
     carriers: [...new Set(variants.flatMap(variant => variant.carriers ?? entry.carriers))], variants } : entry), content }
 }
 
-export const courseAgentCapabilityQueryHelp = '保持原生工作目录；node "<query.mjs绝对路径>" [--help] [--id <能力ID> | --query <关键词>] [--operation <操作>] [--mode <模式>] [--nativeType <类型>] [--surface <slide|flow|spatial|program>] [--owner <global|surface|instance>] [--carrier <component>] [--kind <种类>] [--task <create|edit|repair|design>] [--limit <1..100>] [--semanticVersion <当前版本>] [--summary]。program 查询根 Source 程序能力，不是第四种容器。无参数返回精简发现入口；定向查询默认返回完整卡片，--summary 只返回索引。'
+export const courseAgentCapabilityQueryHelp = '保持原生工作目录，运行 node "<query.mjs绝对路径>" [--help] [--id <能力ID> | --query <关键词>] [--operation <操作>] [--mode <模式>] [--nativeType <类型>] [--surface <page|canvas|source>] [--owner <project|page|block>] [--carrier <glx-v2|workspace|office|html|markdown>] [--kind <种类>] [--task <create|edit|repair|design>] [--limit <1..100>] [--semanticVersion <当前版本>] [--summary]。可用 --id project.edit --operation page.update 查看单个工程操作。无参数返回发现入口，定向查询默认返回完整卡片，--summary 只返回索引。'
 
 /** The generated CLI and app share parsing-independent query semantics. */
 export function runCourseAgentCapabilityQuery(data: CourseAgentCapabilityData, args: readonly string[]) {

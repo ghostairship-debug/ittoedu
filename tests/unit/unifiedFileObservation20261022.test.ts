@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DocumentFileSession } from '../../src/renderer/documentFiles/documentFileSession'
+import { JournalBindingIndex } from '../../src/main/workbench/JournalBindingIndex'
 import { createMarkdownTestHost } from '../helpers/markdownDocumentHost'
 import { createLessonDocumentFiles } from '../../src/main/lessonDocumentFiles'
 
@@ -109,7 +110,14 @@ it('lists cold recovery metadata without reading the journal model, then restore
   const snapshot = await f.documents.open(f.filename)
   await f.documents.dispatch({ documentId: snapshot.documentId, epoch: snapshot.epoch, operationId: 'retained-input',
     baseRevision: snapshot.revision, actor: 'human', mutation: { type: 'command', command: { type: 'markdown.splice', from: 0, to: 0, text: 'edited ' } } })
-  const cold = createMarkdownTestHost(path.join(f.root, 'journal'))
+  // Acknowledgement covers only the durable journal. Start the indexed recovery
+  // case after its asynchronous, rebuildable metadata has been published.
+  const directory = path.join(f.root, 'journal')
+  const journal = path.join(directory, (await fs.readdir(directory)).find(name => name.endsWith('.journal'))!)
+  await vi.waitFor(async () => expect(await new JournalBindingIndex().read(journal)).toMatchObject({
+    documentId: snapshot.documentId, revision: snapshot.revision + 1, dirty: true,
+  }))
+  const cold = createMarkdownTestHost(directory)
   const read = vi.spyOn(fs, 'readFile')
   const open = vi.spyOn(fs, 'open')
   const summaries = await cold.documents.recoverySummaries!()

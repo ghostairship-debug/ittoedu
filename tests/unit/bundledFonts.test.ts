@@ -279,10 +279,8 @@ describe('ensureBundledFonts', () => {
 })
 
 describe('bundled font asset boundary', () => {
-  // The Player bundle is read back as a single string and embedded into every
-  // exported lesson, and Vite's library mode inlines assets as base64 because
-  // it has no external asset URLs. Importing the asset manifest from the Player
-  // would therefore add ~5.7 MB to each exported file.
+  // Delivery and ordinary HTML previews consume document assets. Pulling in
+  // the desktop's entire font manifest would also package unrelated faces.
   function sourceFiles(directory: string): string[] {
     const result: string[] = []
     const visit = (path: string): void => {
@@ -303,8 +301,8 @@ describe('bundled font asset boundary', () => {
     'bundledFontSources',
   ]
 
-  it('keeps the Player free of font assets and of the build-time resolver', () => {
-    const violations = sourceFiles('src/player').flatMap((path) => {
+  it('keeps GLX delivery and HTML previews independent of desktop assets and the build-time resolver', () => {
+    const violations = ['src/core/delivery', 'src/shared/html/preview'].flatMap(sourceFiles).flatMap((path) => {
       const text = readFileSync(path, 'utf8')
       return assetOnlyModules
         .filter((module) => text.includes(`fonts/${module}`))
@@ -324,14 +322,7 @@ describe('bundled font asset boundary', () => {
     expect(BUNDLED_FONT_FAMILIES).toEqual([BUNDLED_TEXT_FONT_FAMILY, BUNDLED_MATH_FONT_FAMILY])
   })
 
-  it('keeps the explicit player preparation and moves editor precision waits to actual text consumers', () => {
-    const player = readFileSync(join(repoRoot, 'src/player/index.ts'), 'utf8')
-    expect(player).toContain('await ensureBundledFonts()')
-    // The exported bootstrap must stay synchronous; the wait lives in the
-    // DOMContentLoaded path around it.
-    expect(player).toContain('export function bootstrapPlayer(): PublishedCourseSession | null')
-    expect(player).toContain('bootstrapPlayerAfterFonts')
-
+  it('installs editor font declarations before rendering without eagerly loading every face', () => {
     // Installing declarations does not request every unicode slice at startup.
     const renderer = readFileSync(join(repoRoot, 'src/renderer/main.tsx'), 'utf8')
     const installIndex = renderer.indexOf('installBundledFontFaces()')
@@ -339,8 +330,5 @@ describe('bundled font asset boundary', () => {
     expect(installIndex).toBeGreaterThanOrEqual(0)
     expect(renderer).not.toContain('void ensureBundledFonts()')
     expect(renderIndex).toBeGreaterThan(installIndex)
-    const measurement = readFileSync(join(repoRoot, 'src/renderer/workbench/nativeText/measurementEntry.ts'), 'utf8')
-    expect(measurement.indexOf('await prepareTextFonts(')).toBeLessThan(measurement.indexOf('const result = analyzeTextNodeLayout('))
-    expect(readFileSync(join(repoRoot, 'src/renderer/app/BundledFontBoundary.tsx'), 'utf8')).not.toContain('ensureBundledFonts')
   })
 })

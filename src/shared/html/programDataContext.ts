@@ -1,7 +1,6 @@
 import { parse, type AnyNode, type Node } from 'acorn'
-import type { ComponentAuthorField } from '../contracts/component-platform/runtime'
+import type { HtmlAuthorField } from './preview/contracts'
 import type { PageTextScanInput } from '../runtimeText/scanPageText'
-import type { ToolTarget } from '../workbench/tools'
 import { scanHtmlSource } from './htmlSourceScanner'
 import { number, scripts, string, syntax } from './programRouteSyntax'
 
@@ -51,7 +50,7 @@ function excerpt(block: SourceBlock, span: Pick<Node, 'start' | 'end'>, focus: N
     place: place.slice(0, 120), status: status + (start > span.start || end < span.end ? '（节选）' : '') }
 }
 
-type FieldAddress = Pick<ComponentAuthorField, 'kind' | 'binding' | 'scope'>
+type FieldAddress = Pick<HtmlAuthorField, 'kind' | 'binding' | 'scope'>
 
 function findProgramData(blocks: readonly SourceBlock[], fields: readonly FieldAddress[]) {
   const probes = fields.flatMap(field => {
@@ -172,7 +171,7 @@ export function programRecordExcerpts(html: string, field: FieldAddress) {
 
 /** Keep each same-value location separate. A person must inspect the surrounding
  * record and pick the literal to change. Never bind by caption or by row order. */
-export function programValueLocations(html: string, field: ComponentAuthorField, scriptPath?: string) {
+export function programValueLocations(html: string, field: HtmlAuthorField, scriptPath?: string) {
   const caption = field.binding?.baseline.trim()
   if (!caption || field.kind !== 'text' || field.scope?.['document:path'] || field.scope?.['html:frame']) return []
   const candidates = scriptPath
@@ -228,9 +227,9 @@ export function programValueLocations(html: string, field: ComponentAuthorField,
 }
 
 /** Return source evidence only. A matching value is never a binding or a row identity. */
-export function programDataContext(blocks: readonly SourceBlock[], selection: readonly ToolTarget[]): DataExcerpt[] {
+export function programDataContext(blocks: readonly SourceBlock[], selection: readonly { kind: string; authorField?: HtmlAuthorField }[]): DataExcerpt[] {
   const found = findProgramData(blocks, selection.flatMap(target =>
-    target.kind === 'course-instance' && target.authorField ? [target.authorField] : []))
+    target.authorField ? [target.authorField] : []))
   if (!found) return []
   const { rows, captionMatches, declarations, uses, consumers, functions, aliases } = found
   const result: DataExcerpt[] = []

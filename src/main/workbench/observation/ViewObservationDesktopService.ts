@@ -1,31 +1,67 @@
-import { componentSurface, type ComponentContainerReadModel } from '../../../shared/contracts/component-platform/project'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { BrowserWindow, session } from 'electron'
-import { installEditorProtocol } from '../../protocols'
+import { HTML_PREVIEW_SCHEME, installEditorProtocol } from '../../protocols'
 import { configureRestrictedSession } from '../../security'
-import { PreviewNetworkPolicy } from '../../previewNetworkPolicy'
-import type { ViewObservationCapture, ViewObservationIdentity, ViewObservationSnapshot } from '../../../shared/workbench/viewObservation'
-import { buildPublishedCourseV3 } from '../../../core/publish/componentPlatform'
-import { InMemoryComponentCompilation } from '../../../core/components/compilation/InMemoryComponentCompilation'
-import { createEsbuildComponentCompiler } from '../contentApply/compilation/esbuildComponentCompiler'
-import { ObservationBootstrapService } from './ObservationBootstrapService'
-import type { PublishedCourseV3 } from '../../../shared/contracts/component-platform/published'
-import { waitForCaptureFramePaint } from './captureFramePaint'
-import { frozenCandidateObservationBindingSchema, observationEntryState, observationSnapshotMatches, sameFrozenCandidateObservation,
+import type { DocumentSession } from '../../../core/documents/DocumentSession'
+import type { NavigationBinding } from '../../../shared/navigationObservation'
+import type { GlxObservationInput, ViewObservationCapture, ViewObservationIdentity, ViewObservationSnapshot } from '../../../shared/workbench/viewObservation'
+import { frozenCandidateObservationBindingSchema, glxObservationTarget, observationSnapshotMatches, sameFrozenCandidateObservation,
   sameObservationIdentity } from '../../../shared/workbench/viewObservation'
+import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
+import { renderGlxSource } from '../glx/GlxPreview'
+import { glxPreviewHtmlResponse } from '../glx/GlxPreviewProtocol'
+import { GLX_MEDIA_SCHEME, GlxMediaRangeProtocol } from '../media/GlxMediaRangeProtocol'
+import { waitForCaptureFramePaint } from './captureFramePaint'
 import { observationDocumentIdentityMatches, type ViewObservationDocumentIdentity } from './observationSourceIdentity'
 import type { PublishedActionPreviewPort, PublishedActionTarget } from './HtmlActionService'
 import type { PublishedActionAutomationContext } from './HtmlActionDesktopPort'
 import type { ObservationViewport } from '../../../shared/workbench/toolPorts'
 import { captureRenderedContent } from './HtmlActionDesktopPort'
 import { measureProgramLayout, type ProgramLayoutInput } from './programLayout'
-type ObservationWorkerResult = Awaited<ReturnType<PublishedActionPreviewPort['readState']>> & { rect?: { x: number; y: number; width: number; height: number } }
+
+type ObservationWorkerResult = Awaited<ReturnType<PublishedActionPreviewPort['readState']>>
+
+/** Runs only in the authored original. The GLX preview binds data-jump to real
+ * pages. Arbitrary JavaScript, label text and host controls prove no binding. */
+function authoredJumps(stateIds: string[]) {
+  const links: { id: string; menu: boolean; x: number; y: number }[] = []
+  for (const button of document.querySelectorAll<HTMLElement>('[data-jump]')) {
+    if (!button.dataset.jump || button.closest('[hidden],[inert],:disabled')) continue
+    if (button.dataset.jumpWhen !== undefined) {
+      try {
+        const when = JSON.parse(button.dataset.jumpWhen)
+        if (!Array.isArray(when) || !stateIds.some(id => when.includes(id))) continue
+      } catch { continue }
+    }
+    const summary = button.closest('details')?.querySelector(':scope > summary')
+    const control = summary ?? button
+    if (!control.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue
+    const rect = control.getBoundingClientRect()
+    const x = (Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2
+    const y = (Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2
+    if (control.contains(document.elementFromPoint(x, y)))
+      links.push({ id: button.dataset.jump, menu: !!summary, x: x / innerWidth, y: y / innerHeight })
+  }
+  return links
+}
+
+/** The canvas may crop a locally visible link or place another block over it.
+ * Map the same hit point through the borderless, scaled original. */
+function reachableJumps(sources: { url: string; links: ReturnType<typeof authoredJumps> }[]) {
+  const frames = Array.from(document.querySelectorAll('iframe'))
+  return sources.flatMap(({ url, links }) => {
+    const frame = frames.find(frame => frame.src === url)
+    if (!frame) return []
+    const rect = frame.getBoundingClientRect()
+    return links.filter(({ x, y }) => document.elementFromPoint(rect.x + x * rect.width, rect.y + y * rect.height) === frame)
+  })
+}
 
 export interface ViewObservationDesktopOptions {
   rendererEntryUrl: string
-  /** The app supplies its DocumentHost owner; standalone capture compiles lazily when needed. */
-  compilation?: Pick<InMemoryComponentCompilation, 'compile'>
+  documentSession?(documentId: string): DocumentSession
+  renderOffice?(path: string, bytes: Uint8Array): Promise<string>
   /** Interactive contexts recheck their canonical document before any input. */
   snapshot?(documentId: string): Promise<import('../../../shared/workbench/document').DocumentSnapshot>
   currentIdentity?(documentId: string): Promise<ViewObservationDocumentIdentity>
@@ -33,32 +69,21 @@ export interface ViewObservationDesktopOptions {
   liveCapture?(input: { identity: ViewObservationIdentity; signal?: AbortSignal }): Promise<ViewObservationCapture | null>
 }
 
-interface PublishedCaptureTarget {
-  locationId: string; stateId?: string | null; instanceId?: string; spatialFrameId?: string; staticExport?: true; signal?: AbortSignal; interactive?: true
+interface CaptureTarget {
+  locationId: string
+  stateId?: string | null
   viewport?: ObservationViewport
-  /** A local checker may exercise runtime state, but cannot submit to external endpoints. */
-  frozenReview?: true
-}
-type PublishedCapture = Omit<ViewObservationCapture, 'identity'>
-
-function observationViewport(project: ComponentContainerReadModel, locationId: string) {
-  return componentSurface(project, locationId)?.designSize ?? { width: 1280, height: 720 }
+  signal?: AbortSignal
+  responsive?: boolean
 }
 
-/** A no-preload, isolated Published playback host. It never navigates the user's editor. */
 interface PreparedObservationHost {
   token: string
   worker: BrowserWindow
-  initial: ObservationWorkerResult
-  capture(): Promise<PublishedCapture>
-  read(): Promise<ObservationWorkerResult>
-  select(locationId: string, stateId: string | null, viewport: { width: number; height: number }): Promise<ObservationWorkerResult>
-  reset(input: PublishedCaptureTarget, publication: { payload: PublishedCourseV3; diagnostics: string[] }): Promise<void>
-  close(): Promise<void>
-}
-
-export interface PublishedObservationCaptureJob {
-  capture(input: Omit<PublishedCaptureTarget, 'signal' | 'interactive'> & { published: PublishedCourseV3 }): Promise<PublishedCapture>
+  viewport(locationId: string): ObservationViewport
+  capture(): Promise<Omit<ViewObservationCapture, 'identity'>>
+  read(includeNavigation?: boolean): Promise<ObservationWorkerResult>
+  select(locationId: string, stateId: string | null, viewport: ObservationViewport): Promise<ObservationWorkerResult>
   close(): Promise<void>
 }
 
@@ -66,95 +91,30 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
   private readonly owned = new Map<string, { context: PublishedActionAutomationContext; host: PreparedObservationHost;
     viewport?: ObservationViewport; snapshot?: ViewObservationSnapshot }>()
   private readonly stopped = new Set<string>()
-  private readonly compilation: Pick<InMemoryComponentCompilation, 'compile'>
-  constructor(private readonly options: ViewObservationDesktopOptions) {
-    let standalone: InMemoryComponentCompilation | undefined
-    this.compilation = options.compilation ?? { compile: input =>
-      (standalone ??= new InMemoryComponentCompilation(createEsbuildComponentCompiler())).compile(input) }
-  }
+  constructor(private readonly options: ViewObservationDesktopOptions) {}
 
   captureLive = async (input: { identity: ViewObservationIdentity; signal?: AbortSignal }): Promise<ViewObservationCapture | null> =>
     this.options.liveCapture ? this.options.liveCapture(input) : null
 
-  /** Each revision gets a local-only Player, independent of the user's viewport and live interaction state. */
   compareProgramLayout(input: ProgramLayoutInput) {
-    return measureProgramLayout(input, ({ project, resources }, target) =>
-      this.openPrepared({ ...target, interactive: true, frozenReview: true }, async resource => {
-        const publication = await buildPublishedCourseV3({ project, assetBytes: resources.assets, componentFiles: resources.components }, {
-          compilation: this.compilation, assetUrl: (asset, content) => resource(content, asset.mimeType ?? 'application/octet-stream').url })
-        return { payload: publication.payload, diagnostics: publication.diagnostics.map(item => item.message) }
-      }))
+    return measureProgramLayout(input, (snapshot, target) => this.openPrepared(snapshot, { ...target, responsive: true }))
   }
 
   captureIsolated = async (input: { identity: ViewObservationIdentity; snapshot: ViewObservationSnapshot;
     viewport?: ObservationViewport; signal?: AbortSignal }): Promise<ViewObservationCapture> => {
-    const { project, resources } = input.snapshot.model
-    const capture = await this.capturePrepared({ ...input.identity, viewport: input.viewport, signal: input.signal }, async resource => {
-      const publication = await buildPublishedCourseV3({ project, assetBytes: resources.assets, componentFiles: resources.components }, { compilation: this.compilation,
-        assetUrl: (asset, content) => resource(content, asset.mimeType ?? 'application/octet-stream').url })
-      return { payload: publication.payload, diagnostics: publication.diagnostics.map(diagnostic => diagnostic.message) }
-    })
-    return { ...capture, identity: input.identity }
-  }
-
-  /** Frozen export payloads use the same isolated host as view.observe. */
-  capturePublished = (input: PublishedCaptureTarget & { published: PublishedCourseV3 }): Promise<PublishedCapture> =>
-    this.capturePrepared(input, async () => ({ payload: input.published, diagnostics: [] }))
-
-  /** One export owns one hidden window. Each image still starts a new Player. */
-  createPublishedCaptureJob(signal?: AbortSignal): PublishedObservationCaptureJob {
-    const controller = new AbortController()
-    const abort = () => controller.abort()
-    signal?.addEventListener('abort', abort, { once: true })
-    if (signal?.aborted) abort()
-    const owner: { host?: PreparedObservationHost } = {}
-    const takeHost = (): PreparedObservationHost | undefined => {
-      const current = owner.host; owner.host = undefined
-      return current
-    }
-    let closed = false, closing: Promise<void> | undefined
-    let queue = Promise.resolve()
-    return {
-      capture: input => {
-        const work = queue.then(async () => {
-          if (closed || controller.signal.aborted) throw new Error('输出捕获已结束')
-          const { published, ...target } = input
-          const publication = { payload: published, diagnostics: [] }
-          try {
-            let current = owner.host
-            if (current) await current.reset({ ...target, signal: controller.signal }, publication)
-            else { current = await this.openPrepared({ ...target, signal: controller.signal }, async () => publication); owner.host = current }
-            if (closed || controller.signal.aborted) throw new Error('输出捕获已结束')
-            return await current.capture()
-          } catch (error) {
-            const failed = takeHost()
-            await failed?.close()
-            throw error
-          }
-        })
-        queue = work.then(() => {}, () => {})
-        return work
-      },
-      close: () => {
-        if (closing) return closing
-        closed = true; controller.abort(); signal?.removeEventListener('abort', abort)
-        closing = (async () => {
-          const current = takeHost()
-          await current?.close()
-          await queue
-          const late = takeHost()
-          await late?.close()
-        })()
-        return closing
-      },
-    }
+    const { snapshot, identity } = input
+    const target = glxObservationTarget(snapshot, { pageId: identity.locationId, stateId: identity.stateId })
+    if (!target || !observationSnapshotMatches(snapshot, identity, target.projectId)) throw new Error('工程观察身份已失效')
+    const host = await this.openPrepared(snapshot, { ...target, viewport: input.viewport, signal: input.signal })
+    try { return { ...await host.capture(), identity } }
+    finally { await host.close() }
   }
 
   async contextForTarget(input: PublishedActionTarget & { runId: string }): Promise<PublishedActionAutomationContext> {
-    if (this.stopped.has(input.runId) || input.signal?.aborted) throw new Error('课件观察已停止')
+    if (this.stopped.has(input.runId) || input.signal?.aborted) throw new Error('工程观察已停止')
     const frozenCandidate = input.frozenCandidate === undefined ? undefined : frozenCandidateObservationBindingSchema.parse(input.frozenCandidate)
     const snapshot = frozenCandidate ? structuredClone(input.snapshot) : input.snapshot
-    if (!observationSnapshotMatches(snapshot, input.identity, input.identity.projectId)) throw new Error('课件观察来源与正式文档不符')
+    if (!observationSnapshotMatches(snapshot, input.identity, input.identity.projectId)) throw new Error('工程观察来源与正式文档不符')
     const previous = this.owned.get(input.runId)
     if (previous && (previous.context.frozenCandidate || frozenCandidate)
       && previous.context.frozenCandidate?.candidateId !== frozenCandidate?.candidateId)
@@ -168,7 +128,7 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
         throw new Error('冻结候选范围的原身份或字节不能替换')
     }
     if (!frozenCandidate) {
-      if (!this.options.snapshot && !this.options.currentIdentity) throw new Error('课件观察缺少当前文档读取端口')
+      if (!this.options.snapshot && !this.options.currentIdentity) throw new Error('工程观察缺少当前文档读取端口')
       await this.assertCurrentSource(input.identity)
     }
     const viewport = input.viewport ?? (previous?.context.identity.documentId === input.identity.documentId
@@ -177,30 +137,24 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
       && previous.context.identity.epoch === input.identity.epoch && previous.context.identity.revision === input.identity.revision
       && previous.context.identity.projectId === input.identity.projectId
       && sameFrozenCandidateObservation(previous.context.frozenCandidate, frozenCandidate) && !previous.host.worker.isDestroyed()
-    const { project, resources } = snapshot.model
-    const entryStateId = observationEntryState(project, input.identity.locationId, input.identity.stateId)
+    const entryStateId = glxObservationTarget(snapshot, { pageId: input.identity.locationId, stateId: input.identity.stateId })!.stateId
     let host: PreparedObservationHost
     if (sameSource) host = previous.host
     else {
       // A closed frozen carrier retains its original candidate binding until
       // this run releases it; a failed switch cannot authorize another candidate.
       if (previous) { if (!previous.context.frozenCandidate) this.owned.delete(input.runId); await previous.host.close() }
-      host = await this.openPrepared({ ...input.identity, stateId: entryStateId, viewport, interactive: true, signal: input.signal,
-        ...(frozenCandidate ? { frozenReview: true as const } : {}) }, async resource => {
-        const publication = await buildPublishedCourseV3({ project, assetBytes: resources.assets, componentFiles: resources.components }, {
-          compilation: this.compilation, assetUrl: (asset, content) => resource(content, asset.mimeType ?? 'application/octet-stream').url })
-        return { payload: publication.payload, diagnostics: publication.diagnostics.map(item => item.message) }
-      })
+      host = await this.openPrepared(snapshot, { locationId: input.identity.locationId, stateId: entryStateId, viewport, signal: input.signal })
     }
     try {
-      if (this.stopped.has(input.runId) || input.signal?.aborted) throw new Error('课件观察已停止')
+      if (this.stopped.has(input.runId) || input.signal?.aborted) throw new Error('工程观察已停止')
       const current = await host.read()
       const stateId = frozenCandidate && input.identity.stateId === undefined && current.locationId === input.identity.locationId
         ? current.stateId : entryStateId
       const locationChanged = current.locationId !== input.identity.locationId || current.stateId !== stateId
       const [width, height] = host.worker.getContentSize()
       const size = viewport ?? (sameSource && !locationChanged ? { width, height }
-        : observationViewport(snapshot.model.project, input.identity.locationId))
+        : host.viewport(input.identity.locationId))
       if (locationChanged || width !== size.width || height !== size.height) {
         host.worker.setContentSize(Math.ceil(size.width), Math.ceil(size.height))
         await host.select(input.identity.locationId, stateId, size)
@@ -223,10 +177,10 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
       || owned.context.identity.projectId !== context.identity.projectId
       || !sameObservationIdentity(owned.context.identity, context.identity)
       || !sameFrozenCandidateObservation(owned.context.frozenCandidate, context.frozenCandidate))
-      throw new Error('课件观察载体已停止或切换，请重新观察')
+      throw new Error('工程观察载体已停止或切换，请重新观察')
     const frame = owned.host.worker.webContents.mainFrame
     if (frame.detached || frame.isDestroyed() || frame.processId !== context.frameProcessId || frame.frameToken !== context.frameToken)
-      throw new Error('课件观察页面已重新载入，请重新观察')
+      throw new Error('工程观察页面已重新载入，请重新观察')
     if (owned.context.frozenCandidate) {
       if (!owned.snapshot || !observationSnapshotMatches(owned.snapshot, context.identity, context.identity.projectId))
         throw new Error('冻结观察载体与原快照身份不一致')
@@ -238,12 +192,12 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
     const current = this.options.currentIdentity
       ? observationDocumentIdentityMatches(await this.options.currentIdentity(identity.documentId), identity)
       : this.options.snapshot && observationSnapshotMatches(await this.options.snapshot(identity.documentId), identity, identity.projectId)
-    if (!current) throw new Error('课件来源版本已改变，请重新观察')
+    if (!current) throw new Error('工程来源版本已改变，请重新观察')
   }
 
   async readState(context: PublishedActionAutomationContext): Promise<ObservationWorkerResult> {
     await this.currentContext(context)
-    const owned = this.owned.get(context.runId)!, result = await owned.host.read()
+    const owned = this.owned.get(context.runId)!, result = await owned.host.read(true)
     await this.currentContext(context)
     if (context.frozenCandidate && (!owned.snapshot || !observationSnapshotMatches(owned.snapshot,
       { ...context.identity, locationId: result.locationId, stateId: result.stateId }, context.identity.projectId)))
@@ -275,38 +229,34 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
 
   dispose(): void { for (const runId of this.owned.keys()) this.releaseRun(runId) }
 
-  private capturePrepared = async (input: PublishedCaptureTarget,
-    prepare: (resource: (content: Uint8Array, mime: string) => { url: string; byteLength: number }) =>
-      Promise<{ payload: PublishedCourseV3; diagnostics: string[] }>): Promise<PublishedCapture> => {
-    const host = await this.openPrepared(input, prepare)
-    try { return await host.capture() } finally { await host.close() }
-  }
-
-  private openPrepared = async (input: PublishedCaptureTarget,
-    prepare: (resource: (content: Uint8Array, mime: string) => { url: string; byteLength: number }) =>
-      Promise<{ payload: PublishedCourseV3; diagnostics: string[] }>): Promise<PreparedObservationHost> => {
+  /** The private partition owns the view URLs, never a plaintext project copy or a live editor tab. */
+  private async openPrepared(snapshot: ViewObservationSnapshot, input: CaptureTarget): Promise<PreparedObservationHost> {
     if (input.signal?.aborted) throw new Error('观察已取消')
-    const token = randomUUID()
-    const binarySources = new Map<string, { bytes: Uint8Array; mime: string }>()
-    const resource = (content: Uint8Array, mime: string) => {
-      const pathname = `/_observation/${token}/${binarySources.size}`
-      binarySources.set(pathname, { bytes: content, mime })
-      return { url: `courseware-editor://app${pathname}`, byteLength: content.byteLength }
+    const project = modelToProjectData(snapshot.model)
+    const { manifest, canvas, deck } = project
+    const viewport = (locationId: string) => {
+      const page = deck.pages.find(p => p.id === locationId)
+      if (!page) throw new Error('观察页面已不存在')
+      return { width: Math.ceil(page.width), height: Math.ceil(page.height) }
     }
-    const publication = await prepare(resource)
-    let project = publication.payload, target = input
+    const size = input.viewport ?? viewport(input.locationId)
+    const token = randomUUID()
     const entry = new URL('observation.html', this.options.rendererEntryUrl).toString()
-    const entryUrl = new URL(entry), entryOrigin = entryUrl.origin === 'null' ? `${entryUrl.protocol}//${entryUrl.host}` : entryUrl.origin
-    const connectOrigins = () => target.frozenReview ? [] : project.logic?.network?.connectOrigins ?? []
-    const bootstrap = new ObservationBootstrapService({ token, entryOrigin, connectOrigins })
+    const entryUrl = new URL(entry)
+    const entryOrigin = entryUrl.origin === 'null' ? `${entryUrl.protocol}//${entryUrl.host}` : entryUrl.origin
     const payloadPath = `/_observation/${token}/payload/${randomUUID()}`
     const payloadUrl = `courseware-editor://app${payloadPath}`
-    const workerInput = (diagnostics: string[]) => ({ published: project, locationId: target.locationId, stateId: target.stateId ?? null,
-      viewport: target.viewport ?? observationViewport(project, target.locationId),
-      bootstrapBaseUrl: bootstrap.baseUrl, diagnostics,
-      instanceId: target.instanceId, spatialFrameId: target.spatialFrameId, staticExport: target.staticExport, interactive: target.interactive })
-    let payload = workerInput(publication.diagnostics)
-    const isolatedSession = session.fromPartition(`observation-${randomUUID()}`)
+    const media = new GlxMediaRangeProtocol()
+    const sources = new Map<string, { pageId: string; path: string; blockId?: string }>()
+    const add = (pageId: string, path: string, blockId?: string) => {
+      const url = `${HTML_PREVIEW_SCHEME}://${token}/${randomUUID()}.html`
+      sources.set(url, { pageId, path, blockId })
+      return { url, pageId, blockId }
+    }
+    const frames = [...deck.pages.map(p => add(p.id, p.path)), ...canvas.blocks.map(b => add(b.pageId, b.path, b.id))]
+    const payload: GlxObservationInput = { manifest, canvas, deck, frames,
+      locationId: input.locationId, stateId: input.stateId, viewport: size, responsive: input.responsive }
+    const isolatedSession = session.fromPartition('observation-' + token, { cache: false })
     let closed = false
     installEditorProtocol(isolatedSession, async (url, request) => {
       if (url.hostname === 'app' && url.pathname === payloadPath) {
@@ -322,26 +272,40 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
         if (method !== 'GET' && method !== 'HEAD') return reply(405, 'Method not allowed')
         return reply(200, method === 'HEAD' ? undefined : JSON.stringify(payload))
       }
-      const bootstrapResponse = await bootstrap.handle(url, request)
-      if (bootstrapResponse) return bootstrapResponse
-      const entry = url.hostname === 'app' ? binarySources.get(url.pathname) : undefined
-      if (!entry) return undefined
-      const body = entry.bytes.buffer instanceof ArrayBuffer
-        ? new Uint8Array(entry.bytes.buffer, entry.bytes.byteOffset, entry.bytes.byteLength) : Uint8Array.from(entry.bytes)
-      return new Response(body, { headers: { 'Content-Type': entry.mime, 'Cache-Control': 'no-store' } })
+      return undefined
     })
-    const network = new PreviewNetworkPolicy(), base = new URL(this.options.rendererEntryUrl)
-    network.replaceBaseOrigins(['http:', 'https:'].includes(base.protocol) ? [base.origin] : [])
-    const owner = { processId: 0, frameToken: token, documentToken: token }
-    network.activateDocument(owner)
-    network.replacePreviewLease({ leaseId: token, connectOrigins: connectOrigins(), remoteAssetUrls: [] }, owner)
-    configureRestrictedSession(isolatedSession, url => network.allowsRequest(url))
-    const size = input.viewport ?? observationViewport(project, input.locationId)
-    const worker = new BrowserWindow({ width: size.width, height: size.height, useContentSize: true, frame: false, show: false,
-      ...(input.interactive !== true ? { transparent: true, backgroundColor: '#00000000' } : {}),
-      skipTaskbar: true, webPreferences: { session: isolatedSession, contextIsolation: true, sandbox: true,
-        // Trusted OOPIF input uses the ordinary hidden-window path, as TaskHtmlPreview does.
-        nodeIntegration: false, webSecurity: true, backgroundThrottling: false, offscreen: input.interactive !== true } })
+    isolatedSession.protocol.handle(GLX_MEDIA_SCHEME, media.handle)
+    const failures = new Map<string, string>()
+    isolatedSession.protocol.handle(HTML_PREVIEW_SCHEME, async request => {
+      const file = sources.get(request.url)
+      if (closed || !file) return new Response(null, { status: closed ? 410 : 404 })
+      if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 })
+      try {
+        const html = await renderGlxSource(project, file.path, {
+          ...file,
+          renderOffice: this.options.renderOffice ?? (async () => { throw new Error('观察宿主未连接 Office 预览') }),
+          mediaMime: path => snapshot.model.resources.glx?.media[path]?.mime,
+          mediaUrl: path => {
+            const current = !closed && this.options.documentSession?.(snapshot.documentId)
+            const expected = snapshot.model.resources.glx?.media[path]
+            if (!current || !expected || !isDeepStrictEqual(current.readMediaRef(path), expected))
+              throw new Error('当前工程的媒体原件不可用：' + path)
+            return media.previewUrl(current, path)
+          },
+        })
+        if (closed) return new Response(null, { status: 410 })
+        failures.delete(request.url)
+        return glxPreviewHtmlResponse(html, request.method)
+      } catch (error) {
+        if (closed) return new Response(null, { status: 410 })
+        failures.set(request.url, file.path + '：' + (error instanceof Error ? error.message : '预览失败'))
+        return new Response(null, { status: 422 })
+      }
+    })
+    configureRestrictedSession(isolatedSession, new Set(['http:', 'https:'].includes(entryUrl.protocol) ? [entryOrigin] : []))
+    const worker = new BrowserWindow({ ...size, useContentSize: true, frame: false, show: false, skipTaskbar: true,
+      webPreferences: { session: isolatedSession, contextIsolation: true, sandbox: true,
+        nodeIntegration: false, webSecurity: true, backgroundThrottling: false } })
     const contents = worker.webContents
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
     contents.on('will-navigate', (event, url) => { if (url !== entry) event.preventDefault() })
@@ -357,8 +321,9 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
       worker.removeListener('closed', onClosed)
       contents.removeListener('render-process-gone', onGone)
       if (!worker.isDestroyed()) worker.destroy()
-      binarySources.clear(); bootstrap.dispose()
-      isolatedSession.protocol.unhandle('courseware-editor')
+      sources.clear()
+      media.close()
+      for (const scheme of ['courseware-editor', HTML_PREVIEW_SCHEME, GLX_MEDIA_SCHEME]) isolatedSession.protocol.unhandle(scheme)
       closing = isolatedSession.clearStorageData()
       return closing
     }
@@ -375,55 +340,75 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
       try { return await Promise.race([stopped, work()]) }
       finally { clearTimeout(faultWait) }
     }
-    try {
-      const run = async () => {
-        const outcome = await contents.executeJavaScript(`window.__COURSEWARE_OBSERVATION_RUN__(${JSON.stringify(payloadUrl)})`) as ObservationWorkerResult
-        if (input.signal?.aborted || closed) throw new Error('观察已取消')
-        if (outcome.locationId !== target.locationId || !target.interactive && (outcome.stateId ?? null) !== (target.stateId ?? null))
-          throw new Error('观察宿主加载了错误页面或状态')
-        if (target.interactive) {
-          // Start native capture after mount so the hidden interactive host is
-          // compositing at normal speed before its first observation waits on rAF.
-          // The action port owns the paint-ready DOM and screenshot capture.
-          await contents.capturePage()
-        } else await waitForCaptureFramePaint(contents.mainFrame, token)
-        return outcome
+    const result = async (script: string) => {
+      const reading = await contents.executeJavaScript(script) as ObservationWorkerResult
+      if (!reading) throw new Error('工程预览尚未就绪')
+      for (const [url, error] of failures) {
+        if (sources.get(url)?.pageId === reading.locationId) throw new Error(error)
       }
-      let initial = await withFaultWait(async () => {
+      return reading
+    }
+    try {
+      await withFaultWait(async () => {
         await worker.loadURL(entry)
-        return run()
+        const initial = await result(`window.__COURSEWARE_OBSERVATION_RUN__(${JSON.stringify(payloadUrl)})`)
+        if (initial.locationId !== input.locationId || input.stateId !== undefined && initial.stateId !== input.stateId)
+          throw new Error('观察宿主加载了错误页面或状态')
+        await contents.capturePage()
       }, '观察宿主准备或截图无响应')
-      const read = () => withFaultWait(() => contents.executeJavaScript('window.__COURSEWARE_OBSERVATION_READ__()') as Promise<ObservationWorkerResult>, '观察宿主读取无响应')
-      return { token, worker, get initial() { return initial }, close, read,
-        reset: (next, publication) => withFaultWait(async () => {
-          target = next; project = publication.payload; binarySources.clear(); bootstrap.clear()
-          payload = workerInput(publication.diagnostics)
-          network.replacePreviewLease({ leaseId: token, connectOrigins: connectOrigins(), remoteAssetUrls: [] }, owner)
-          const size = target.viewport ?? observationViewport(project, target.locationId)
-          worker.setContentSize(Math.ceil(size.width), Math.ceil(size.height))
-          initial = await run()
-        }, '观察宿主准备或截图无响应'),
-        select: (locationId, stateId, viewport) => withFaultWait(() => contents.executeJavaScript(`window.__COURSEWARE_OBSERVATION_SELECT__(${JSON.stringify(locationId)},${JSON.stringify(stateId)},${JSON.stringify(viewport)})`) as Promise<ObservationWorkerResult>, '观察宿主切换无响应'),
+      const read = (includeNavigation = false) => withFaultWait(async () => {
+        const reading = await result('window.__COURSEWARE_OBSERVATION_READ__()')
+        const { locationId, stateId } = reading
+        // The worker document has one viewport regardless of deck length.
+        const index = deck.pages.findIndex(page => page.id === locationId)
+        const position = { pageIndex: index, pageCount: deck.pages.length }
+        if (!includeNavigation || deck.pages.length < 2) return { ...reading, ...position }
+        const state = canvas.states.find(s => s.pageId === locationId && s.id === stateId)
+        const originals = contents.mainFrame.frames.filter(frame => {
+          const source = sources.get(frame.url.split(/[?#]/, 1)[0]!)
+          return source?.pageId === locationId && (!source.blockId || !state?.visibleBlockIds || state.visibleBlockIds.includes(source.blockId))
+        })
+        const stateIds = state ? [state.id, ...state.sourceIds ?? []] : []
+        const script = '(' + authoredJumps.toString() + ')(' + JSON.stringify(stateIds) + ')'
+        const samples = await Promise.all(originals.map(async frame => ({ url: frame.url.split(/[?#]/, 1)[0]!,
+          links: await frame.executeJavaScript(script) as ReturnType<typeof authoredJumps> })))
+        const controls: ReturnType<typeof reachableJumps> = samples.some(entry => entry.links.length)
+          ? await contents.executeJavaScript('(' + reachableJumps.toString() + ')(' + JSON.stringify(samples) + ')') : []
+        const jumps = new Set(controls.filter(control => !control.menu).map(control => control.id))
+        const menuPages = new Set(controls.filter(control => control.menu).map(control => control.id))
+        const pageIds = deck.pages.filter(page => menuPages.has(page.id)).map(page => page.id)
+        const bindings: NavigationBinding[] = []
+        deck.pages.forEach((page, position) => {
+          if (!jumps.has(page.id)) return
+          if (position === index - 1) bindings.push({ type: 'scene.previous', targetPageId: page.id })
+          else if (position === index + 1) bindings.push({ type: 'scene.next', targetPageId: page.id })
+          else bindings.push({ type: 'scene.go', sceneId: page.id })
+        })
+        if (pageIds.length) bindings.push({ type: 'scene.open-picker', pageIds })
+        const navigation: NonNullable<ObservationWorkerResult['navigation']> = {
+          source: 'live-formal-bindings', locationId, hostFallback: { policy: 'intentionally-hidden', supplements: [] },
+          journeyEvidence: 'unverified', formalBindings: bindings,
+        }
+        return { ...reading, ...position, navigation }
+      }, '观察宿主读取无响应')
+      return { token, worker, viewport, close, read,
+        select: (locationId, stateId, size) => withFaultWait(
+          () => result(`window.__COURSEWARE_OBSERVATION_SELECT__(${JSON.stringify(locationId)},${JSON.stringify(stateId)},${JSON.stringify(size)})`),
+          '观察宿主切换无响应'),
         capture: () => withFaultWait(async () => {
-          const current = target.interactive ? await read() : initial, rect = current.rect
-          if (rect && !target.interactive) {
-            // capturePage clips to the hidden window's viewport. A local Flow
-            // picture can be taller than its author viewport: expand only this
-            // owned window, leaving the renderer's explicitly sized root and
-            // the captured instance's local viewport unchanged.
-            const [width, height] = worker.getContentSize()
-            const captureWidth = Math.max(width, Math.ceil(rect.x + rect.width))
-            const captureHeight = Math.max(height, Math.ceil(rect.y + rect.height))
-            if (captureWidth !== width || captureHeight !== height) worker.setContentSize(captureWidth, captureHeight)
-          }
-          await waitForCaptureFramePaint(contents.mainFrame, randomUUID())
-          const renderedContent = await captureRenderedContent(contents.mainFrame, input.signal)
-          const bitmap = await contents.capturePage(rect ? { x: Math.floor(rect.x), y: Math.floor(rect.y), width: Math.ceil(rect.width), height: Math.ceil(rect.height) } : undefined)
-          const size = bitmap.getSize()
-          if (size.width < 1 || size.height < 1 || bitmap.isEmpty()) throw new Error('观察宿主未生成真实画面')
-          return { png: new Uint8Array(bitmap.toPNG()), width: size.width, height: size.height, structure: current.structure, diagnostics: current.diagnostics, renderedContent,
-            ...(current.runtimeDiagnostics ? { runtimeDiagnostics: current.runtimeDiagnostics } : {}),
-            ...(current.navigation ? { navigation: current.navigation } : {}) }
+          contents.beginFrameSubscription(true, () => {})
+          try {
+            await waitForCaptureFramePaint(contents.mainFrame, randomUUID())
+            const renderedContent = await captureRenderedContent(contents.mainFrame, input.signal)
+            const viewport = await contents.executeJavaScript('({ width: innerWidth, height: innerHeight })') as ObservationViewport
+            const bitmap = await contents.capturePage()
+            const size = bitmap.getSize()
+            if (size.width < 1 || size.height < 1 || bitmap.isEmpty()) throw new Error('观察宿主未生成真实画面')
+            const current = await read(true)
+            if (current.locationId !== input.locationId || current.stateId !== input.stateId) throw new Error('截图时观察目标已变化')
+            return { png: new Uint8Array(bitmap.toPNG()), width: size.width, height: size.height, viewport,
+              structure: current.structure, diagnostics: current.diagnostics, navigation: current.navigation, renderedContent }
+          } finally { if (!contents.isDestroyed()) contents.endFrameSubscription() }
         }, '观察宿主准备或截图无响应') }
     } catch (error) { await close(); throw error }
   }

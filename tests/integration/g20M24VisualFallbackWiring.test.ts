@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
@@ -30,8 +30,7 @@ it('journals a separate visual request and its usage before returning analysis t
   const root = await mkdtemp(path.join(tmpdir(), 'g20-visual-wiring-'))
   cleanups.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }))
   const host = new DocumentHostService(path.join(root, 'documents'))
-  const model = { kind: 'course-v10' as const, project: createBlankCourseProjectV10('观察课件'), resources: { assets: {}, components: {} } }
-  const created = await host.internalAPI.create(model, 'course.h5lesson')
+  const created = await host.createGlx(createGlxModel({ title: '观察课件' }))
   const before = await host.internalAPI.read(created.documentId)
   host.tools.configureHostServices({ observations: {
     observe: async input => ({ source: 'isolated-published', identity: { documentId: input.documentId, epoch: input.epoch,
@@ -45,9 +44,8 @@ it('journals a separate visual request and its usage before returning analysis t
     const body = JSON.parse(raw); requests.push(body)
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
     if (requests.length === 1) {
-      const refs = JSON.parse(String(body.messages[1].content).split('：')[1])
       response.end(sse('first', 'conversation', { tool_calls: [{ index: 0, id: 'observe', type: 'function',
-        function: { name: modelToolWireName('view.observe'), arguments: JSON.stringify({ target: refs[0].target }) } }] }, 'tool_calls'))
+        function: { name: modelToolWireName('view.observe'), arguments: JSON.stringify({ path: 'index.html' }) } }] }, 'tool_calls'))
     } else if (body.model === 'frozen-vision') {
       expect(body.tools).toBeUndefined()
       expect(body.messages[1].content[1].image_url.url).toBe(`data:image/png;base64,${Buffer.from(png).toString('base64')}`)

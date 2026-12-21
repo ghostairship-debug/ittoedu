@@ -1,15 +1,19 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
 import { svgPathSource } from '../../src/shared/html/svgPathSource'
-import type { ComponentAuthorSpot } from '../../src/shared/contracts/component-platform/runtime'
+import type { HtmlAuthorHit } from '../../src/shared/html/preview/contracts'
 
 const d = 'M0 0q10 20 30 0', moved = 'M0 0q10 40 30 0'
 const def = '<defs><path id="line" d="' + d + '"/></defs>'
 const use = '<use href="#line"/>'
-function hit(tag: 'path' | 'use', attributes: Record<string, string> = tag === 'use' ? { href: '#line' } : { d }) {
+function hit(tag: 'path' | 'use', attributes: Record<string, string> = tag === 'use' ? { href: '#line' } : { d }): HtmlAuthorHit {
   return { authorKey: 'draw-A', kind: 'image', bindingStatus: 'bound', binding: { kind: 'dom', baseline: '', path: [
     { tag: 'svg', index: 0 }, { tag, index: tag === 'use' ? 1 : 0, attributes },
-  ] }, geometry: { svgPath: { x: 0, y: 0, d, ...(tag === 'use' && { href: '#line' }) } } } as ComponentAuthorSpot
+  ] }, geometry: {
+    frame: { width: 30, height: 20, transform: [1, 0, 0, 1, 0, 0] },
+    parentToInstance: [1, 0, 0, 1, 0, 0], boxInsets: { width: 0, height: 0 }, author: {},
+    svgPath: { x: 0, y: 0, d, ...(tag === 'use' && { href: '#line' }) },
+  } }
 }
 
 it('edits the path once for a shared change and forks only the selected use locally', () => {

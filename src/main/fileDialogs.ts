@@ -1,34 +1,17 @@
-import { isNativeProjectFilename, nativeProjectFilename, NATIVE_PROJECT_OPEN_EXTENSIONS } from '../shared/nativeProjectFile'
 import type { originalImageExtensions } from '../shared/document/fileResourceMime'
-import { nativeProjectSaveSelection } from './nativeProjectSaveSelection'
 import { publishNewFile } from './workbench/publishNewFile'
 import { DocumentSaveFailure } from '../shared/workbench/documentSave'
 import crypto from 'node:crypto'
 import path from 'node:path'
-import { projectFileStatus, prepareProjectFileObservation, rememberProjectFileBytes } from './projectFileObservation'
 import { promises as fs } from 'node:fs'
 import { dialog, type BrowserWindow } from 'electron'
-import type {
-  BatchFileDigest,
-  BatchFileRejection,
-  OpenProjectFileResult,
-  OpenBinaryFileResult,
-  SaveBinaryFileInput,
-  SaveBinaryFileResult,
-  SelectedFileBatch,
-  SelectedImageResult,
-  SelectedMediaResult,
-} from '../shared/ipcTypes'
+import type { BatchFileDigest, BatchFileRejection, OpenBinaryFileResult, SelectedFileBatch, SelectedImageResult, SelectedMediaResult } from '../shared/ipcTypes'
 import type { WorkspaceMediaFile } from '../shared/workbench/workspaceFiles'
 import {
   DesktopOperationError,
   normalizeDesktopError,
   type DesktopErrorPayload,
 } from './errors'
-import {
-  recordRecentProject,
-  resolveRecentProjectPath,
-} from './projectPersistence'
 
 const imageMimeTypes = new Map<string, string>([
   ['.png', 'image/png'],
@@ -51,62 +34,9 @@ const videoMimeTypes = new Map<string, string>([
   ['.webm', 'video/webm'],
 ])
 
-const approvedProjectPaths = new Set<string>()
-
-interface ProjectOpenConfirmation {
-  path: string
-  recordPromise: Promise<void> | null
-  confirmFile(): void
-}
-
-const projectOpenConfirmations = new Map<string, ProjectOpenConfirmation>()
-
 function canonicalPath(value: string): string {
   const resolved = path.resolve(value)
   return process.platform === 'win32' ? resolved.toLocaleLowerCase('en-US') : resolved
-}
-
-function rememberProjectPath(value: string): void {
-  approvedProjectPaths.add(canonicalPath(value))
-}
-
-async function recordRecentProjectSafely(value: string): Promise<void> {
-  await recordRecentProject(value).catch((error) => {
-    console.error('更新最近工程列表失败', error)
-  })
-}
-
-async function rememberSavedProject(value: string): Promise<void> {
-  rememberProjectPath(value)
-  await recordRecentProjectSafely(value)
-}
-
-function issueProjectOpenConfirmation(value: string, bytes: Uint8Array): string {
-  const confirmationId = crypto.randomUUID()
-  projectOpenConfirmations.set(confirmationId, {
-    path: path.resolve(value),
-    recordPromise: null,
-    confirmFile: prepareProjectFileObservation(value, bytes),
-  })
-  return confirmationId
-}
-
-export async function confirmProjectOpen(confirmationId: string): Promise<void> {
-  const confirmation = projectOpenConfirmations.get(confirmationId)
-  if (!confirmation) {
-    throw new DesktopOperationError(
-      'PROJECT_OPEN_CONFIRMATION_INVALID',
-      '工程打开确认失败',
-      '本次工程打开确认已失效。',
-      '工程仍可继续编辑；如果最近工程未更新，请重新打开一次。',
-    )
-  }
-  confirmation.recordPromise ??= (async () => { confirmation.confirmFile(); await recordRecentProjectSafely(confirmation.path) })()
-  await confirmation.recordPromise
-}
-
-function isApprovedProjectPath(value: string): boolean {
-  return approvedProjectPaths.has(canonicalPath(value))
 }
 
 function sanitizeSuggestedName(value: string, extension: string): string {
@@ -309,138 +239,6 @@ async function atomicWrite(filePath: string, data: Uint8Array | string, overwrit
   }
 }
 
-export async function openProjectFile(
-  window: BrowserWindow,
-): Promise<OpenProjectFileResult | null> {
-  const result = await dialog.showOpenDialog(window, {
-    title: '打开 果铃工程',
-    filters: [{ name: '果铃工程', extensions: [...NATIVE_PROJECT_OPEN_EXTENSIONS] }],
-    properties: ['openFile', 'dontAddToRecent'],
-  })
-  if (result.canceled || result.filePaths.length === 0) return null
-
-  return openSelectedProjectFile(result.filePaths[0])
-}
-
-/** Disk read with no recent-file, observation, or open-confirmation mutation. */
-export async function readProjectFileBytes(filePath: string): Promise<Uint8Array> {
-  return readSelectedFile(filePath, '工程读取失败', 'PROJECT_READ_FAILED')
-}
-
-/** A user-selected workspace file shares the same archive validation and confirmation owner. */
-export async function openSelectedProjectFile(filePath: string): Promise<OpenProjectFileResult> {
-  const bytes = await readProjectFileBytes(filePath)
-  if (!hasZipSignature(bytes)) {
-    throw new DesktopOperationError(
-      'PROJECT_ARCHIVE_INVALID',
-      '工程打开失败',
-      '所选文件不是有效的 果铃工程，或文件已经损坏。',
-      '请重新选择 .glx 文件，或从备份恢复该工程。',
-    )
-  }
-
-  rememberProjectPath(filePath)
-  return {
-    path: filePath,
-    name: path.basename(filePath),
-    bytes,
-    confirmationId: issueProjectOpenConfirmation(filePath, bytes),
-  }
-}
-
-export async function openRecentProjectFile(
-  requestedPath: string,
-): Promise<OpenProjectFileResult> {
-  const filePath = await resolveRecentProjectPath(requestedPath)
-  const bytes = await readSelectedFile(
-    filePath,
-    '最近工程打开失败',
-    'PROJECT_READ_FAILED',
-  )
-  if (!hasZipSignature(bytes)) {
-    throw new DesktopOperationError(
-      'PROJECT_ARCHIVE_INVALID',
-      '最近工程打开失败',
-      '该文件不是有效的 果铃工程，或文件已经损坏。',
-      '请从备份恢复该工程，或将它从最近工程列表中移除。',
-    )
-  }
-
-  rememberProjectPath(filePath)
-  return {
-    path: filePath,
-    name: path.basename(filePath),
-    bytes,
-    confirmationId: issueProjectOpenConfirmation(filePath, bytes),
-  }
-}
-
-export async function saveProjectFile(
-  window: BrowserWindow,
-  input: SaveBinaryFileInput,
-  mode: 'save' | 'independent-copy' = 'save',
-): Promise<SaveBinaryFileResult | null> {
-  if (!hasZipSignature(input.bytes)) {
-    throw new DesktopOperationError(
-      'PROJECT_ARCHIVE_INVALID',
-      '工程保存失败',
-      '待保存的工程数据不是有效的工程包。',
-      '请取消本次操作，重新打开工程后再试。',
-    )
-  }
-
-  const copy = mode === 'independent-copy'
-  let targetPath =
-    !copy &&
-    input.path &&
-    isNativeProjectFilename(input.path) &&
-    isApprovedProjectPath(input.path)
-      ? input.path
-      : undefined
-  let overwriteConfirmed = true
-
-  if (targetPath) {
-    const status = await projectFileStatus(targetPath)
-    const missing = await fs.stat(targetPath).then(() => false, (error: NodeJS.ErrnoException) => error.code === 'ENOENT')
-    // An explicit Save may recreate a deleted file; it must never overwrite changed bytes.
-    if (status.status !== 'current' && !missing) throw new DesktopOperationError('PROJECT_EXTERNAL_CHANGE', '磁盘工程已有变化', status.message, '请使用另存为保留当前稿，或重新打开磁盘文件；本次没有覆盖文件。')
-  }
-
-  if (!targetPath) {
-    const result = await dialog.showSaveDialog(window, {
-      title: copy ? '另存独立 GLX 副本' : '保存 果铃工程',
-      defaultPath: input.suggestedDirectory ? path.join(input.suggestedDirectory, sanitizeSuggestedName(nativeProjectFilename(input.suggestedName), '.glx')) : sanitizeSuggestedName(nativeProjectFilename(input.suggestedName), '.glx'),
-      filters: [{ name: '果铃工程', extensions: ['glx'] }],
-      properties: ['showOverwriteConfirmation', 'dontAddToRecent'],
-    })
-    if (result.canceled || !result.filePath) return null
-    const selected = nativeProjectSaveSelection(result.filePath)
-    targetPath = selected.path; overwriteConfirmed = !copy && selected.overwriteConfirmed
-  }
-
-  try {
-    await atomicWrite(targetPath, input.bytes, overwriteConfirmed)
-  } catch (error) {
-    if (!overwriteConfirmed && (error as NodeJS.ErrnoException).code === 'EEXIST') {
-      if (copy) throw new DesktopOperationError('PROJECT_SAVE_TARGET_EXISTS', '独立副本未保存',
-        '所选文件已存在，原件已保留。', '请为副本选择新文件名。', { cause: error })
-      throw new DesktopOperationError('PROJECT_SAVE_TARGET_EXISTS', '另存目标已存在',
-        `实际保存目标 ${targetPath} 已存在，尚未确认覆盖该文件。`, '请重新选择实际 .glx 文件确认覆盖，或使用新文件名。', { cause: error })
-    }
-    throw new DesktopOperationError(
-      'PROJECT_SAVE_FAILED',
-      '工程保存失败',
-      '果铃工程未能写入所选位置。',
-      '请确认文件未被占用并选择有足够空间的位置后重试。',
-      { cause: error },
-    )
-  }
-
-  await rememberSavedProject(targetPath)
-  rememberProjectFileBytes(targetPath, input.bytes)
-  return { path: targetPath }
-}
-
 async function readImageSelection(filePath: string): Promise<SelectedImageResult> {
   const mimeType = imageMimeTypes.get(path.extname(filePath).toLocaleLowerCase('en-US'))
   if (!mimeType) {
@@ -611,52 +409,6 @@ export function selectVideoFiles(
   return selectMediaFiles(window, 'video')
 }
 
-async function readComponentSelection(filePath: string): Promise<OpenBinaryFileResult> {
-  const bytes = await readSelectedFile(
-    filePath,
-    '组件导入失败',
-    'COMPONENT_READ_FAILED',
-  )
-  if (!hasZipSignature(bytes)) {
-    throw new DesktopOperationError(
-      'COMPONENT_ARCHIVE_INVALID',
-      '组件导入失败',
-      '所选文件不是有效的组件包，或文件已经损坏。',
-      '请让组件作者重新生成 .h5component 文件后再试。',
-    )
-  }
-
-  return { path: filePath, name: path.basename(filePath), bytes }
-}
-
-export async function selectComponentFile(
-  window: BrowserWindow,
-): Promise<OpenBinaryFileResult | null> {
-  const result = await dialog.showOpenDialog(window, {
-    title: '导入互动组件',
-    filters: [{ name: '互动组件', extensions: ['h5component'] }],
-    properties: ['openFile', 'dontAddToRecent'],
-  })
-  if (result.canceled || result.filePaths.length === 0) return null
-  return readComponentSelection(result.filePaths[0])
-}
-
-export function selectComponentFiles(
-  window: BrowserWindow,
-): Promise<SelectedFileBatch<OpenBinaryFileResult & BatchFileDigest> | null> {
-  return selectFileBatch(window, {
-    title: '批量导入互动组件',
-    filters: [{ name: '互动组件', extensions: ['h5component'] }],
-    fallback: {
-      code: 'COMPONENT_READ_FAILED',
-      title: '组件导入失败',
-      message: '无法读取所选组件包。',
-      suggestion: '请确认 .h5component 文件有效并重试。',
-    },
-    read: readComponentSelection,
-  })
-}
-
 function suggestedExportPath(suggestedName: string, extension: string, projectPath?: string): string {
   const filename = sanitizeSuggestedName(suggestedName, extension)
   return projectPath ? path.join(path.dirname(projectPath), filename) : filename
@@ -774,31 +526,10 @@ export async function writeWebPackageFile(
   }
 }
 
-export async function peekProjectArchiveFile(
-  filePath: string,
-): Promise<OpenBinaryFileResult | null> {
-  const resolved = path.resolve(filePath)
-  if (
-    !path.isAbsolute(resolved) ||
-    !isNativeProjectFilename(resolved)
-  ) return null
-  try {
-    const bytes = await readSelectedFile(
-      resolved,
-      '工程预检失败',
-      'PROJECT_PEEK_FAILED',
-    )
-    if (!hasZipSignature(bytes)) return null
-    return { path: resolved, name: path.basename(resolved), bytes }
-  } catch {
-    return null
-  }
-}
-
 export async function writeBinaryExportFile(
   window: BrowserWindow,
   suggestedName: string,
-  extension: 'pptx' | 'pdf' | 'json' | 'docx' | 'h5component' | 'webm' | 'vtt' | 'csv' | 'zip' | typeof originalImageExtensions[number],
+  extension: 'pptx' | 'pdf' | 'json' | 'docx' | 'webm' | 'vtt' | 'csv' | 'zip' | typeof originalImageExtensions[number],
   bytes: Uint8Array,
   projectPath?: string,
   signal?: AbortSignal,
@@ -817,7 +548,6 @@ export async function writeBinaryExportFile(
     pdf: 'PDF 文档',
     json: 'JSON 报告',
     docx: 'Word 讲义',
-    h5component: '结构资产',
     png: 'PNG 图片',
     jpg: 'JPEG 图片',
     jpeg: 'JPEG 图片',

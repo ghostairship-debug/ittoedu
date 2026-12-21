@@ -1,107 +1,72 @@
 // @vitest-environment node
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
-import { testContainerInstance, appendRootContainers } from '../helpers/glxWorkFixture'
 import { randomUUID } from 'node:crypto'
 import { expect, it } from 'vitest'
-import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { coursePresentationEdits } from '../../src/core/tools/coursePresentationEdits'
-import { applyComponentOperation, captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { componentRuleEdits, interactionBehavior, interactionRules } from '../../src/shared/componentInteractionData'
-import { defaultShapeData } from '../../src/components/shape/data'
-import type { ToolResult, ToolTarget } from '../../src/shared/workbench/tools'
+import { block, page, programSession } from '../helpers/glxProgramSession'
 
-const driver = new CourseV10Driver()
-function fixture() {
-  let project = createBlankCourseProjectV10('States'), surfaceId = componentSurfaces(project)[0].id
-  project.definitions.shape = { id: 'shape', role: 'content', implementation: { kind: 'builtin', key: 'guoling.shape' } }
-  project.instances.shape = { id: 'shape', definitionId: 'shape', data: defaultShapeData(), frame: { width: 100, height: 60, transform: [1, 0, 0, 1, 20, 30] } }
-  testContainerInstance(project, 0).childIds = ['shape']
-  testContainerInstance(project, 0).container.presentation = { initialStateId: 'a', thumbnailStateId: 'a', states: [
-    { id: 'a', title: 'A', overrides: { shape: { style: { opacity: .4 } } } }, { id: 'b', title: 'B', overrides: {} },
-  ] }
-  appendRootContainers(project, { id: 'other', kind: 'slide', title: 'Other', childIds: [], presentation: { states: [{ id: 'other-a', title: 'Other A', overrides: {} }] } })
-  const rule = { id: 'state-enter', name: 'State enter', enabled: true, trigger: { type: 'presentation.enter' as const, stateId: 'a' }, conditions: [],
-    actions: [{ id: 'state-enter-action', start: 'after-previous' as const, delayMs: 0, action: { type: 'presentation.set' as const, stateId: 'b' } }] }
-  project = applyComponentOperation(project, captureComponentOperation(project, componentRuleEdits(project, { kind: 'surface', surfaceId }, [rule])))
-  project = applyComponentOperation(project, captureComponentOperation(project, componentRuleEdits(project, { kind: 'project' }, [{ id: 'external-state', name: 'Go', enabled: true,
-    trigger: { type: 'presenter.command', command: 'next' }, conditions: [], actions: [{ id: 'external-action', start: 'after-previous', delayMs: 0,
-      action: { type: 'scene.go', sceneId: surfaceId, targetStateId: 'a' } }] }])))
-  const bytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>')
-  project.assets.original = { id: 'original', path: 'assets/original.svg', mimeType: 'image/svg+xml', byteLength: bytes.length }
-  return { kind: 'course-v10' as const, project, resources: { assets: { original: bytes }, components: {} } }
+async function fixture() {
+  const h = await programSession({ 'page.html': '<h1>原稿</h1>', 'answer.html': '<b>答案</b>', 'other.html': '旁页' })
+  expect(await h.project([
+    { op: 'page.add', page: page('other', 'other.html') },
+    { op: 'block.place', block: block('answer', 'answer.html') },
+    { op: 'state.add', state: { id: 'ask', pageId: 'start', name: '提问', visibleBlockIds: [], initial: true } },
+  ])).toMatchObject({ kind: 'read' })
+  return h
 }
-async function harness(stateOnly = false) {
-  const model = fixture(), surfaceId = componentSurfaces(model.project)[0].id
-  const registry = new DocumentRegistry({ drivers: [driver], createId: randomUUID, bindingKey: binding => binding.path, persistence: { async append() {}, async save() { throw new Error('No physical save requested') } } })
-  const session = await registry.create(model, 'states.glx'), gateway = new DocumentToolGateway(registry, [driver], randomUUID)
-  await gateway.beginRun({ runId: 'r', actor: 'agent', documents: [{ documentId: session.documentId, writable: [{ kind: 'course-surface', surfaceId, ...(stateOnly ? { stateId: 'a' } : {}) }] }] })
-  return { model, surfaceId, session, gateway,
-    project: () => { const current = session.read().model; if (current.kind !== 'course-v10') throw new Error('Expected V10'); return current.project },
-    issue: (target: ToolTarget, readOnly = false) => gateway.issueTarget('r', session.documentId, target, { readOnly }),
-    page: (stateId?: string) => gateway.issueTarget('r', session.documentId, { kind: 'course-surface', surfaceId, ...(stateId ? { stateId } : {}) }),
-    invoke: (id: string, name: string, input: unknown) => gateway.execute('r', id, { name, input }),
-    undo: async (operationId = 'undo') => { const s = session.read(); expect(await session.execute({ documentId: s.documentId, epoch: s.epoch, operationId, actor: 'human', baseRevision: s.revision, mutation: { type: 'undo' } })).toMatchObject({ status: 'applied' }) } }
-}
-function applied(result: ToolResult) { expect(result, JSON.stringify(result)).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } }) }
 
-it('renames, creates and selects a named state in one History, then duplicates exact overrides through whole-page authority with archive reopen and Undo', async () => {
-  const f = await harness(), target = await f.page()
-  applied(await f.invoke('states', 'batch', { operations: [
-    { name: 'presentation.update', input: { target, action: 'rename', state: 'a', title: '  Renamed  ' } },
-    { name: 'presentation.update', input: { target, action: 'add', title: 'New' } },
-    { name: 'presentation.update', input: { target, action: 'set-initial', state: 'b' } },
-  ] }))
-  expect(componentSurfaces(f.project())[0].presentation).toMatchObject({ initialStateId: 'b', states: [{ title: 'Renamed' }, { title: 'B' }, { title: 'New' }] })
-  expect(f.session.read().undoDepth).toBe(1); expect(f.session.read().model.resources).toEqual(f.model.resources)
-  expect(driver.load(driver.serialize(f.session.read().model))).toEqual(f.session.read().model)
-  await f.undo(); expect(componentSurfaces(f.project())).toEqual(componentSurfaces(f.model.project))
-  applied(await f.invoke('duplicate', 'presentation.update', { target: await f.page(), action: 'duplicate', state: 'a' }))
-  const states = componentSurfaces(f.project())[0].presentation!.states
-  expect(states.map(state => state.title)).toEqual(['A', 'A 副本', 'B'])
-  expect(states[1].id).not.toBe('a'); expect(states[1].overrides).toEqual(states[0].overrides)
-  expect(driver.load(driver.serialize(f.session.read().model))).toEqual(f.session.read().model)
-  await f.undo('undo-duplicate'); expect(componentSurfaces(f.project())).toEqual(componentSurfaces(f.model.project))
+it('renames and adds GLX states, switches the initial view in one history step and duplicates remapped visibility', async () => {
+  const h = await fixture(), before = h.snapshot()
+  expect(await h.project([
+    { op: 'state.update', stateId: 'ask', patch: { name: '猜一猜', initial: false } },
+    { op: 'state.add', state: { id: 'show', pageId: 'start', name: '揭晓', initial: true, visibleBlockIds: ['answer'] } },
+  ])).toMatchObject({ kind: 'read' })
+  const after = h.snapshot()
+  expect(after.canvas.states).toMatchObject([{ id: 'ask', name: '猜一猜', initial: false }, { id: 'show', initial: true, visibleBlockIds: ['answer'] }])
+  expect((await h.history('undo')).canvas).toEqual(before.canvas)
+  expect((await h.history('redo')).canvas).toEqual(after.canvas)
+  expect(await h.project([{ op: 'page.duplicate', pageId: 'start', newPageId: 'copy', path: 'copy.html' }])).toMatchObject({ kind: 'read' })
+  const saved = await h.save()
+  expect(saved.canvas.states.filter(s => s.pageId === 'copy')).toMatchObject([
+    { id: 'copy:ask', name: '猜一猜', visibleBlockIds: [] }, { id: 'copy:show', initial: true, visibleBlockIds: ['copy:answer'] },
+  ])
+  expect(saved.canvas.states.filter(s => s.pageId === 'start')).toEqual(after.canvas.states)
+  expect(saved.files['answer.html']).toBe('<b>答案</b>')
 })
 
-it('deletes state references and resets initial/thumbnail to the base, rejects invalid batches, and reverses all derived changes', async () => {
-  const f = await harness(), before = f.session.read()
-  applied(await f.invoke('delete-a', 'presentation.update', { target: await f.page(), action: 'delete', state: 'a' }))
-  expect(componentSurfaces(f.project())[0].presentation).toMatchObject({ initialStateId: null, thumbnailStateId: null, states: [{ id: 'b' }] })
-  expect(interactionRules(interactionBehavior(f.project(), { kind: 'surface', surfaceId: f.surfaceId }))).toEqual([])
-  expect(interactionRules(interactionBehavior(f.project(), { kind: 'project' }))[0].actions[0].action).not.toHaveProperty('targetStateId')
-  const deleted = f.session.read(), target = await f.page()
-  expect(await f.invoke('bad-batch', 'batch', { operations: [
-    { name: 'presentation.update', input: { target, action: 'rename', state: 'b', title: 'Uncommitted' } },
-    { name: 'presentation.update', input: { target, action: 'delete', state: 'missing' } },
-  ] })).toMatchObject({ kind: 'error' })
-  expect(f.session.read()).toEqual(deleted)
-  applied(await f.invoke('return-to-base', 'presentation.update', { target: await f.page(), action: 'delete', state: 'b' }))
-  expect(componentSurfaces(f.project())[0].presentation!.states).toEqual([])
-  expect(driver.load(driver.serialize(f.session.read().model))).toEqual(f.session.read().model)
-  await f.undo('undo-last-state'); expect(componentSurfaces(f.project())[0].presentation!.states[0].id).toBe('b')
-  await f.undo(); expect(componentSurfaces(f.project())).toEqual(componentSurfaces(f.model.project)); expect(f.project().instances).toEqual(f.model.project.instances); expect(f.session.read().model.resources).toEqual(before.model.resources)
+it('rejects invalid visibility atomically, transfers an initial state to a surviving view and restores both on undo', async () => {
+  const h = await fixture(), before = h.snapshot()
+  expect(await h.project([
+    { op: 'state.update', stateId: 'ask', patch: { name: '意外改动' } },
+    { op: 'state.add', state: { id: 'invalid', pageId: 'other', name: '越页', visibleBlockIds: ['answer'] } },
+  ])).toMatchObject({ kind: 'error' })
+  expect(await h.project([{ op: 'state.add', state: { id: 'duplicate', pageId: 'start', name: '重复', initial: true } }])).toMatchObject({ kind: 'error' })
+  expect(h.snapshot()).toEqual(before)
+  expect(await h.project([{ op: 'state.add', state: { id: 'show', pageId: 'start', name: '揭晓' } }])).toMatchObject({ kind: 'read' })
+  const both = h.snapshot()
+  expect(await h.project([{ op: 'state.remove', stateId: 'ask' }])).toMatchObject({ kind: 'read' })
+  expect(h.snapshot().canvas.states).toEqual([{ id: 'show', pageId: 'start', name: '揭晓', initial: true }])
+  expect((await h.history('undo')).canvas).toEqual(both.canvas)
 })
 
-it('matches the shared rename planner, preserves unrelated page edits and rejects stale, readonly and state-only management authority', async () => {
-  const f = await harness(), target = await f.page(), before = f.session.read()
-  expect(await f.session.execute({ documentId: before.documentId, epoch: before.epoch, operationId: 'human-other-page', actor: 'human', baseRevision: before.revision,
-    mutation: { type: 'command', command: captureComponentOperation(f.project(), [{ type: 'surface.title.set', surfaceId: 'other', title: 'Human other page' }]) } })).toMatchObject({ status: 'applied' })
-  const manual = applyComponentOperation(f.project(), captureComponentOperation(f.project(), coursePresentationEdits(f.project(), { kind: 'course-surface', surfaceId: f.surfaceId }, { action: 'rename', state: 'a', title: 'Same manual' })))
-  applied(await f.invoke('rename', 'presentation.update', { target, action: 'rename', state: 'a', title: 'Same manual' }))
-  expect(componentSurfaces(f.project())).toEqual(componentSurfaces(manual))
-  const acknowledged = f.session.read()
-  expect(await f.session.execute({ documentId: acknowledged.documentId, epoch: acknowledged.epoch, operationId: 'human-same-state', actor: 'human', baseRevision: acknowledged.revision,
-    mutation: { type: 'command', command: captureComponentOperation(f.project(), coursePresentationEdits(f.project(), { kind: 'course-surface', surfaceId: f.surfaceId }, { action: 'rename', state: 'a', title: 'Concurrent human A' })) } })).toMatchObject({ status: 'applied' })
-  const renamed = f.session.read()
-  expect(await f.invoke('stale', 'presentation.update', { target, action: 'rename', state: 'a', title: 'Lost update' })).toMatchObject({ kind: 'error', code: 'target-conflict' })
-  expect(await f.invoke('blank', 'presentation.update', { target: await f.page(), action: 'rename', state: 'a', title: '   ' })).toMatchObject({ kind: 'error', code: 'invalid-input' })
-  expect(await f.invoke('readonly', 'presentation.update', { target: await f.issue({ kind: 'course-surface', surfaceId: f.surfaceId }, true), action: 'duplicate', state: 'a' })).toMatchObject({ kind: 'error', code: 'not-authorized' })
-  expect(f.session.read()).toEqual(renamed)
-  const local = await harness(true), original = local.session.read()
-  expect(await local.invoke('whole-page-escape', 'presentation.update', { target: await local.page(), action: 'duplicate', state: 'a' })).toMatchObject({ kind: 'error', code: 'not-authorized' })
-  expect(await local.invoke('state-handle-escape', 'presentation.update', { target: await local.page('a'), action: 'duplicate', state: 'a' })).toMatchObject({ kind: 'error' })
-  expect(local.session.read()).toEqual(original)
+it('rejects stale, read-only and state-only management while preserving manual changes on another page', async () => {
+  const h = await fixture(), expectedRevision = h.session.revision
+  await h.author('other.html', '旁页', '人工修改')
+  const operations = [{ op: 'state.update' as const, stateId: 'ask', patch: { name: '已改名' } }]
+  const input = () => ({ operationId: randomUUID(), expectedRevision: h.session.revision, operations })
+  expect(await h.tool('project.edit', { ...input(), expectedRevision })).toMatchObject({ kind: 'read' })
+  const current = h.snapshot(), staleRevision = h.session.revision
+  current.canvas.states[0].name = '手工改名'
+  await h.session.commit(current, staleRevision)
+  const before = h.snapshot()
+  expect(await h.tool('project.edit', { ...input(), expectedRevision: staleRevision })).toMatchObject({ kind: 'error' })
+  for (const writable of [[], [{ kind: 'course-surface' as const, surfaceId: 'start', stateId: 'ask' }]]) {
+    const runId = randomUUID()
+    await h.host.tools.beginRun({ runId, actor: 'agent', documents: [{ documentId: h.documentId, writable }] })
+    try {
+      expect(await h.host.tools.execute(runId, randomUUID(), { name: 'project.edit', input: input() })).toMatchObject({ kind: 'error' })
+    } finally { await h.host.tools.stop(runId) }
+  }
+  expect(h.snapshot()).toEqual(before)
+  expect(await h.project(operations)).toMatchObject({ kind: 'read' })
+  expect(h.snapshot().canvas.states[0].name).toBe('已改名')
+  expect(h.snapshot().files['other.html']).toBe('人工修改')
 })

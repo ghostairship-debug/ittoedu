@@ -5,7 +5,7 @@ import { LessonWorkspaceShell, type LessonWorkspaceShellHandle } from '../../src
 import type { RecoverableDocumentFilePort } from '../../src/renderer/documentFiles/documentFileSession'
 import type { LessonDesktopRequest } from '../../src/shared/lessonDesktopContract'
 import { attachMarkdownRendererHost } from '../helpers/markdownRendererHost'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 
 beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }) })
 afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals() })
@@ -33,8 +33,7 @@ function mount() {
     }
   })
   const handle = createRef<LessonWorkspaceShellHandle>()
-  render(<LessonWorkspaceShell ref={handle} lessonOperation={operation} documentPort={port} projectPath={null}
-    onOpenProject={async () => true} onNewProject={async () => true}>课程宿主</LessonWorkspaceShell>)
+  render(<LessonWorkspaceShell ref={handle} lessonOperation={operation} documentPort={port} />)
   return { operation, handle, canonical, reveal }
 }
 
@@ -42,6 +41,7 @@ async function newDocument(name: string) {
   const newTab = screen.getByLabelText('新建标签页')
   fireEvent.click(newTab)
   const createDocument = within(newTab.closest('details')!)
+  fireEvent.click(createDocument.getByRole('button', { name: '自然语言创作' }))
   fireEvent.change(createDocument.getByLabelText('文档名'), { target: { value: name } })
   fireEvent.click(createDocument.getByRole('button', { name: '新建 MD 文档' }))
   await screen.findByRole('tab', { name: new RegExp(`${name}\\.md`) })
@@ -90,21 +90,25 @@ it('M21 gives each file tab one right-click menu whose unavailable items say why
 it('M21 closes the tabs to the right and the other tabs from a tab menu', async () => {
   const snapshot = (documentId: string, path: string) => ({ documentId, epoch: 'e', revision: 1, dirty: false, saving: false, recoverable: false, undoDepth: 0, redoDepth: 0,
     binding: { kind: 'file' as const, path, version: null, bindingVersion: 1 },
-    model: { kind: 'course-v10' as const, project: createBlankCourseProjectV10(path), resources: { assets: {}, components: {} } } })
+    model: createGlxModel({ title: documentId }) })
   const close = vi.fn<(documentId: string) => Promise<boolean>>(async () => true)
   const port: RecoverableDocumentFilePort = { openDocument: async () => { throw new Error('ENOENT') }, watchDocument: () => () => {}, saveDocument: vi.fn() }
-  render(<LessonWorkspaceShell lessonOperation={async () => ({ recent: [], lessons: [], projects: [] })} documentPort={port} projectPath={null}
-    onOpenProject={async () => true} onNewProject={async () => true}
-    courseDocuments={{ documents: [snapshot('one', 'D:/课/一.h5lesson'), snapshot('two', 'D:/课/二.h5lesson'), snapshot('three', 'D:/课/三.h5lesson')],
-      activeDocumentId: 'one', activate: async () => undefined, close }}>课程宿主</LessonWorkspaceShell>)
-  await waitFor(() => expect(openTabs()).toEqual(['一.h5lesson', '二.h5lesson', '三.h5lesson']))
-  let menu = tabMenu(/二\.h5lesson/)
+  const { documents } = attachMarkdownRendererHost(port)
+  const snapshots = [snapshot('one', 'D:/课/一.glx'), snapshot('two', 'D:/课/二.glx'), snapshot('three', 'D:/课/三.glx')]
+  documents.read = async id => snapshots.find(s => s.documentId === id)!
+  documents.closeWithDialog = close
+  vi.stubGlobal('desktopAPI', { glx: async () => false })
+  const handle = createRef<LessonWorkspaceShellHandle>()
+  render(<LessonWorkspaceShell ref={handle} lessonOperation={async () => ({ recent: [], lessons: [], projects: [] })} documentPort={port} />)
+  await act(async () => { for (const item of snapshots) await handle.current!.focusDocument(item.documentId) })
+  await waitFor(() => expect(openTabs()).toEqual(['一.glx', '二.glx', '三.glx']))
+  let menu = tabMenu(/二\.glx/)
   fireEvent.click(within(menu).getByRole('menuitem', { name: '关闭右侧' }))
-  await waitFor(() => expect(openTabs()).toEqual(['一.h5lesson', '二.h5lesson']))
+  await waitFor(() => expect(openTabs()).toEqual(['一.glx', '二.glx']))
   expect(close).toHaveBeenCalledWith('three')
-  menu = tabMenu(/二\.h5lesson/)
+  menu = tabMenu(/二\.glx/)
   fireEvent.click(within(menu).getByRole('menuitem', { name: '关闭其他' }))
-  await waitFor(() => expect(openTabs()).toEqual(['二.h5lesson']))
+  await waitFor(() => expect(openTabs()).toEqual(['二.glx']))
   expect(close.mock.calls.map(([id]) => id)).toEqual(['three', 'one'])
 })
 

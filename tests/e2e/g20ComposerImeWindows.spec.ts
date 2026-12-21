@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import sharp from 'sharp'
 import { BACKGROUND_E2E_ENV } from '../../src/main/windowVisibility'
-import { setupSelectionUI } from './helpers/g20SelectionHarness'
+import { selectionRuntime, setupSelectionUI } from './helpers/g20SelectionHarness'
 
 const root = resolve(__dirname, '../..')
 const helper = join(__dirname, 'helpers/g20WindowsImeInput.ps1')
@@ -43,7 +43,7 @@ async function target(app: ElectronApplication): Promise<Target> {
 
 async function observeIme(page: Page): Promise<void> {
   await page.evaluate(() => {
-    const textarea = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="给创作助手发消息"]')
+    const textarea = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="给果铃AI发消息"]')
     if (!textarea) throw new Error('Composer textarea is absent')
     const events: ImeEvent[] = []
     ;(window as unknown as { g20ImeEvents: ImeEvent[] }).g20ImeEvents = events
@@ -85,7 +85,7 @@ async function candidatePixels(before: string, during: string, cropPath: string,
 test('M07-T02 native Windows IME Enter, multiline, @ reference and one HTTP send', async ({}, info) => {
   test.skip(process.platform !== 'win32', 'Windows native IME and foreground HWND are required')
   test.setTimeout(150_000)
-  const output = join(root, 'output/g20/m07/ime-windows')
+  const output = join(process.env.AI_SCRATCH ?? join(root, 'output'), 'g20/m07/ime-windows')
   mkdirSync(output, { recursive: true })
   const directory = mkdtempSync(join(output, 'native-'))
   const workspace = join(directory, 'workspace')
@@ -130,7 +130,7 @@ test('M07-T02 native Windows IME Enter, multiline, @ reference and one HTTP send
   const spaceCandidateCrop = join(directory, 'native-space-candidate-crop.png')
   const preImeCapture = join(directory, 'pre-ime-native.png')
   try {
-    app = await electron.launch({ cwd: root, args: ['.', `--user-data-dir=${join(directory, 'profile')}`],
+    app = await electron.launch({ cwd: selectionRuntime, args: ['.', `--user-data-dir=${join(directory, 'profile')}`],
       env: { ...process.env, VITE_DEV_SERVER_URL: '', [BACKGROUND_E2E_ENV]: '0' } })
     page = await app.firstWindow()
     page.on('pageerror', error => errors.push(error.message))
@@ -142,7 +142,9 @@ test('M07-T02 native Windows IME Enter, multiline, @ reference and one HTTP send
         width: Math.min(1240, area.width - 40), height: Math.min(740, area.height - 100) })
     })
     await setupSelectionUI(app, page, `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`, workspace)
-    const composer = page.getByRole('textbox', { name: '给创作助手发消息' })
+    await expect(page.locator('.lesson-directory-tree').getByRole('button', { name: '参考资料.md', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '新建会话', exact: true })).toBeEnabled()
+    const composer = page.getByRole('textbox', { name: '给果铃AI发消息', exact: true })
     await expect(composer).toBeEnabled()
     await observeIme(page)
     await composer.click()
@@ -232,28 +234,28 @@ test('M07-T02 native Windows IME Enter, multiline, @ reference and one HTTP send
     expect(requests).toHaveLength(0)
 
     await page.getByRole('button', { name: '添加', exact: true }).click(); await page.getByRole('menuitem', { name: '引用工作空间文件', exact: true }).click()
-    const referenceDialog = page.getByRole('dialog', { name: '引用空间文件' })
+    const referenceDialog = page.getByRole('listbox', { name: '文件与当前上下文候选' })
     await expect(referenceDialog).toBeVisible()
-    const reference = referenceDialog.getByRole('button', { name: '引用：参考资料.md', exact: true })
+    const reference = referenceDialog.getByRole('option', { name: /^参考资料\.md/ })
     await expect(reference).toBeVisible()
     await reference.focus()
     native('focus', testWindow)
     native('enter', testWindow)
     await expect(referenceDialog).toBeHidden()
-    await expect(page.getByRole('button', { name: '预览发送内容', exact: true })).toBeEnabled()
+    await page.locator('.attachment-composer__reference > summary').filter({ hasText: '参考资料.md' }).click()
+    await expect(page.getByRole('button', { name: '预览材料内容', exact: true })).toBeEnabled()
     expect(requests).toHaveLength(0)
     await expect(composer).toHaveValue(multiline)
 
     await composer.click()
     native('focus', testWindow)
     native('enter', testWindow)
-    expect(requests).toHaveLength(0)
     await expect(page.getByRole('dialog', { name: '发送前的服务与范围说明' })).toHaveCount(0)
     await expect.poll(() => requests.length).toBe(1)
-    const sentUserContent = requests[0]?.messages?.find(message => message.role === 'user')?.content
-    expect(Array.isArray(sentUserContent)).toBe(true)
-    expect(sentUserContent).toContainEqual({ type: 'text', text: multiline })
-    expect(sentUserContent).toContainEqual({ type: 'text', text: referenceText })
+    const userText = requests[0]?.messages?.filter(message => message.role === 'user')
+      .flatMap(({ content }) => Array.isArray(content) ? content.map(part => part.text) : [content]).join('\n')
+    expect(userText).toContain(multiline)
+    expect(userText).toContain(referenceText)
     await expect(page.getByText('本地输入验证完成', { exact: true })).toBeVisible()
     expect(requests).toHaveLength(1)
     expect(errors).toEqual([])

@@ -1,18 +1,21 @@
 import { _electron as electron, expect, test } from '@playwright/test'
 import { build } from 'esbuild'
+import { observationElectronBuild, prepareObservationElectron } from '../helpers/observationElectronBuild'
 import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 test('Published native click waits for document transition hit readiness and still reports a stable cover', async () => {
   test.setTimeout(90_000)
   const root = path.resolve(__dirname, '../..')
-  const output = path.join(root, 'output/creation-transition-ready-20261118')
+  const output = path.join(process.env.AI_SCRATCH ?? path.join(root, 'output'), 'creation-transition-ready-20261118')
   await mkdir(output, { recursive: true })
   const directory = await mkdtemp(path.join(output, 'electron-'))
+  await prepareObservationElectron(directory)
+  await mkdir(path.join(directory, 'profile'))
   await symlink(process.env.VIEW_TRANSITION_RENDERER_DIR ?? path.join(root, 'dist-renderer'), path.join(directory, 'dist-renderer'), 'junction')
   const main = path.join(directory, 'main.cjs')
   await build({ entryPoints: [path.join(__dirname, 'helpers/publishedTransitionReadyMain20261118.ts')],
-    outfile: main, bundle: true, platform: 'node', format: 'cjs', packages: 'external' })
+    outfile: main, ...observationElectronBuild })
   const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
   delete env.ELECTRON_RUN_AS_NODE
   const app = await electron.launch({ args: [main], env: { ...env, VIEW_ACTIONS_FIXTURE_DIR: directory } })

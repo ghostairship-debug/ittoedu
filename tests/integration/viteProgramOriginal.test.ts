@@ -6,7 +6,7 @@ import { expect, it, vi } from 'vitest'
 import * as processes from '../../src/main/workbench/localProjectProcess'
 import { readVersionProgramFiles } from '../../src/main/workbench/htmlImport/workspaceProgramFiles'
 import { buildProgramProjection } from '../../src/main/workbench/htmlImport/viteProgram'
-import { extractHtmlResources } from '../../src/main/workbench/htmlImport/extractHtmlResources'
+import { extractHtmlResources } from '../../src/core/htmlImport/extractHtmlResources'
 
 const confirmBuild = vi.hoisted(() => vi.fn(async () => ({ response: 1 })))
 vi.mock('electron', () => ({ dialog: { showMessageBox: confirmBuild } }))

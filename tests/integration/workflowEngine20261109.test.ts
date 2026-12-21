@@ -242,7 +242,7 @@ it('does not let a delayed workflow control acknowledge steering absent from its
   })
   cleanups.push(async () => release.resolve())
   const execute = vi.spyOn(h.files, 'execute')
-  const started = await h.engine.start(h.input(), undefined, h.prepared)
+  const started = await h.engine.start(h.input({ orchestration: 'workflow' }), undefined, h.prepared)
   await entered.promise
   const accepted = await h.engine.steer(started.runId, 'during-control-preflight', '取消文件生成，只解释方案')
   expect(accepted.steering?.find(value => value.submissionId === 'during-control-preflight')?.messageIndex).toBeUndefined()
@@ -355,7 +355,7 @@ it('normalizes exact provider aliases in a dynamic parallel file graph, forwardi
     try { await new Promise(resolve => setTimeout(resolve, 20)); return await execute(...args) }
     finally { activeReads-- }
   })
-  const ended = await h.run()
+  const ended = await h.run({ orchestration: 'workflow' })
   expect(ended.status).toBe('completed')
   expect(ended.workflow).toMatchObject({ status: 'completed', nodes: { source: { status: 'succeeded' }, flag: { status: 'succeeded' }, write: { status: 'succeeded' }, unselected: { status: 'skipped' } } })
   expect(ended.workflow!.definition).toEqual(definition)
@@ -388,13 +388,14 @@ it('does not let a model-authored tool graph exceed a read-only task grant', asy
   const h = await fixture((_request, turn) => turn === 1
     ? { calls: [{ name: 'workflow', input: { action: 'start', definition } }] }
     : { content: '当前只读权限不允许写入。' })
-  const ended = await h.run({ permission: 'read-only' })
+  const ended = await h.run({ permission: 'read-only', orchestration: 'workflow' })
   expect(await readdir(h.workspaceRoot)).toEqual([])
   expect(ended.input.permission).toBe('read-only')
   // Capability validation can reject the graph before it becomes runnable.
   expect(ended.workflow).toBeUndefined()
   expect(ended.tools.map(tool => tool.call.name)).toEqual(['workflow'])
-  expect(ended.tools[0].result).toMatchObject({ kind: 'error', code: 'workflow-invalid' })
+  expect(ended.tools[0].result).toMatchObject({ kind: 'error', code: 'workflow-invalid',
+    message: expect.stringMatching(/只读.*file\.write/) })
 })
 
 it('rejects a malformed dynamic graph before dispatching any file operation', async () => {
@@ -404,8 +405,9 @@ it('rejects a malformed dynamic graph before dispatching any file operation', as
     expect(lastReceipt(request)).toMatchObject({ kind: 'error' })
     return { content: '依赖不存在，未执行该图。' }
   })
-  const ended = await h.run()
+  const ended = await h.run({ orchestration: 'workflow' })
   expect(ended.workflow).toBeUndefined()
+  expect(ended.tools[0].result).toMatchObject({ kind: 'error', code: 'workflow-invalid' })
   expect(ended.tools.map(tool => tool.call.name)).toEqual(['workflow'])
   expect(await readdir(h.workspaceRoot)).toEqual([])
 })
@@ -550,16 +552,17 @@ it('hands an unsaved real GLX draft from making to checking before whole-task sa
     const stage = currentStage(request)
     if (turn === 1) {
       expect(stage.current?.id).toBe('make')
-      return { calls: [{ name: 'file.create', input: { name: 'stage-draft.glx', kind: 'course-v10' } }] }
+      return { calls: [{ name: 'file.write', input: { mode: 'create', name: 'stage-draft.glx', kind: 'glx-v2' } }] }
     }
     if (turn === 2) {
       const data = lastReceipt(request).data; target = data.target; documentId = data.documentId
       originalBytes = await readFile(path.join(h.workspaceRoot, 'stage-draft.glx'))
-      return { calls: [{ name: 'course.configure', input: { target, settings: { playback: { hostNavigation: 'intentionally-hidden' } } } }] }
+      return { calls: [{ name: 'file.patch', input: { source: 'project', project: target, path: 'index.html',
+        oldText: '<!doctype html><meta charset="utf-8">', newText: '<h1>交给检查阶段的原件</h1>' } }] }
     }
     if (turn === 3) {
       expect(stage.current?.id).toBe('make')
-      expect(lastReceipt(request)).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+      expect(lastReceipt(request)).toMatchObject({ kind: 'read', data: { status: 'applied', path: 'index.html' } })
       expect(await h.host.internalAPI.read(documentId)).toMatchObject({ revision: 1, dirty: true })
       expect(await readFile(path.join(h.workspaceRoot, 'stage-draft.glx'))).toEqual(originalBytes)
       return { content: '本阶段创作稿已完成；交给检查阶段核对并保存。' }
@@ -595,13 +598,12 @@ it('hands an unsaved real GLX draft from making to checking before whole-task sa
     resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested, id => h.host.tools.runFileAccess(id)),
     resolveExportDestination: ({ runId, snapshot, requested, suggestedName, format }) =>
       resolveExportDestination(runId, snapshot, requested, suggestedName, format, id => h.host.tools.runFileAccess(id)),
-    build: { build: async () => { throw new Error('This save test does not request an export') } },
     writer: workbenchExportWriter,
   }) })
   const ended = await h.run({ workflow: definition })
   expect(ended.status).toBe('completed')
   expect(ended.workflow).toMatchObject({ status: 'completed', nodes: { make: { status: 'succeeded' }, check: { status: 'succeeded' } } })
-  expect(ended.tools.map(tool => tool.call.name)).toEqual(['file.create', 'course.configure', 'file.save'])
+  expect(ended.tools.map(tool => tool.call.name)).toEqual(['file.write', 'file.patch', 'file.save'])
   expect(executionCompletionIssues(ended)).toEqual([])
   expect(await readFile(path.join(h.workspaceRoot, 'stage-draft.glx'))).not.toEqual(originalBytes)
   expect(h.requests).toHaveLength(5)
@@ -619,7 +621,7 @@ it('cancels an old-round write after workflow.start without inventing an attempt
     return { content: '整理完成，无需生成文件。' }
   })
   const execute = vi.spyOn(h.files, 'execute')
-  const ended = await h.run()
+  const ended = await h.run({ orchestration: 'workflow' })
   expect(ended.status).toBe('completed')
   expect(ended.workflow?.status).toBe('completed')
   expect(ended.tools).toHaveLength(2)

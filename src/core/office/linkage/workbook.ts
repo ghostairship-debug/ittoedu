@@ -2,7 +2,7 @@ import { nanoid } from 'nanoid'
 import type { LinkageProjectSnapshot as Model, LinkagePlanOperation, EmbeddedSourceAddress, WorkspaceSourceLink,
   WorkbookView, WorkbookProgram, WorkbookProgramSelection } from './model'
 import { LinkageConflictError, originalReads, replaceOriginal } from './model'
-import { readCellEntry } from '../../../shared/workbench/officeCellValue'
+import { displayCell, readCellEntry } from '../../../shared/workbench/officeCellValue'
 import { shiftEmbeddedWorkbookRef, shiftEmbeddedWorkbookSelection, type WorkbookReferenceChange, type EmbeddedWorkbookRequest, type EmbeddedWorkbookResult } from '../../../shared/workbench/embeddedWorkbook'
 import type { OfficeEditContent } from '../../../shared/workbench/officeFiles'
 import { sameWorkbookMoves, structuralWorkbookEdits, workbookMovesBetween,
@@ -35,7 +35,7 @@ export function embeddedSource(model: Model, address: EmbeddedSourceAddress) {
   return { id, bytes, name: asset.filename ?? '工作簿.xlsx' }
 }
 
-export function visibleSheet(snapshot: WorkbookSnapshot, name: string) {
+export function visibleSheet(snapshot: Pick<WorkbookSnapshot, 'inspection'>, name: string) {
   const sheet = snapshot.inspection.sheets.find(item => item.name === name && !item.state)
   if (!sheet) throw new Error('找不到可见工作表 ' + name)
   return sheet
@@ -46,7 +46,7 @@ const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '
 const color = (value?: string) => value && /^#[0-9a-f]{6}$/i.test(value) ? value : undefined
 
 /** A placement contains a lightweight visible crop. The XLSX remains the only editable grid. */
-export function workbookViewHtml(snapshot: WorkbookSnapshot, view: Pick<WorkbookView, 'sheet' | 'range'>) {
+export function workbookViewHtml(snapshot: Pick<WorkbookSnapshot, 'inspection'>, view: Pick<WorkbookView, 'sheet' | 'range'>) {
   const sheet = visibleSheet(snapshot, view.sheet), area = parseXlsxSelectionRange(view.range)
   const cells = new Map(sheet.cells.map(cell => [cell.cell, cell]))
   const rows: string[] = [], columns: number[] = []
@@ -75,6 +75,25 @@ export function workbookViewHtml(snapshot: WorkbookSnapshot, view: Pick<Workbook
     'table{border-collapse:collapse;table-layout:fixed;text-align:center}td{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:1px solid #c7ded4;padding:3px}' +
     'tr:nth-child(even){background:#f2f8f3}tr:first-child{background:#dceee1;font-weight:600}</style></head>' +
     '<body><table data-embedded-workbook-view><tbody>' + rows.join('') + '</tbody></table></body></html>'
+}
+
+/** The canvas and its editor hit test must use the same cell geometry.
+ * A sparse sheet may have only a handful of cells a million rows apart. */
+export function workbookSheetHtml(snapshot: Pick<WorkbookSnapshot, 'inspection'>, sheet: Worksheet) {
+  let row = 1, column = 1
+  for (const entry of sheet.cells) {
+    const p = position(entry.cell)
+    if (p) { row = Math.max(row, p.row); column = Math.max(column, p.column) }
+  }
+  if (row * column <= 100000)
+    return workbookViewHtml(snapshot, { sheet: sheet.name, range: 'A1:' + cellName({ row, column }) })
+  return '<!doctype html><meta charset="utf-8"><table>' + sheet.cells.map(entry => {
+    const value = displayCell(sheet, entry)
+    const p = position(entry.cell)
+    if (!p || !value) return ''
+    const cell = cellName(p)
+    return '<tr><th data-cell="' + cell + '">' + cell + '</th><td data-cell="' + cell + '">' + escape(value) + '</td></tr>'
+  }).join('') + '</table>'
 }
 
 export function defaultRange(sheet: Worksheet) {

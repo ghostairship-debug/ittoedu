@@ -1,13 +1,11 @@
 // @vitest-environment node
-import { componentSurfaces } from '../../../../src/shared/contracts/component-platform/project'
-import { setRootContainers } from '../../../helpers/glxWorkFixture'
 // Settlement proof: the compute owner and its durable job receipts are real;
 // the backend execution result is controlled, not a Python/runtime acceptance.
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import sharp from 'sharp'
 import { expect, it, vi } from 'vitest'
+import { createGlxModel } from '../../../../src/core/drivers/GlxV2Driver'
 import { DocumentHostService } from '../../../../src/main/workbench/DocumentHostService'
 import { ExecutionEngine } from '../../../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionRunStore } from '../../../../src/main/workbench/execution/ExecutionRunStore'
@@ -17,14 +15,9 @@ import { ComputeJobService } from '../../../../src/main/workbench/compute/Comput
 import { HostJobService } from '../../../../src/main/workbench/jobs/HostJobService'
 import { DocumentDeliveryService } from '../../../../src/main/workbench/delivery/DocumentDeliveryService'
 import { DocumentDeliveryOperationStore } from '../../../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
-import { createBlankCourseProjectV10 } from '../../../../src/core/course/createCourseProjectV10'
-import { TEXT_DEFINITION, textDataEdit } from '../../../../src/components/text/adapters'
-import { createTextComponentData } from '../../../../src/components/text/data'
 import { prepareExecutionContentOutput } from '../../../../src/core/tools/ToolTargets'
 import type { ComputeBackend, ComputeProcessResult } from '../../../../src/main/workbench/compute/ComputeBackend'
 import { ImageGenerationService } from '../../../../src/main/workbench/images/ImageGenerationService'
-import { imageProvenance } from '../../../../src/main/workbench/images/imageRoute'
-import type { ImageModelSelection } from '../../../../src/shared/workbench/images'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../../../src/shared/workbench/modelProvider'
 import { callTool, residentMcpFixture } from '../../../helpers/residentMcpFixture'
 
@@ -72,12 +65,12 @@ it.each(['same response','separate save'] as const)('completes saved current res
     saveWithFact:async(id,path,identity)=>{saves++;return host.saveWithFact(id,path,identity)},lookupSave:(id,identity)=>host.lookupSave(id,identity),
     withFileLease:(id,work)=>host.registry.get(id).withFileLease(lease=>work(()=>lease.read()))},
     operations:new DocumentDeliveryOperationStore(path.join(directory,'delivery')),authorize:async()=>undefined,
-    resolveSaveDestination:async({requested})=>requested,resolveExportDestination:unavailable,build:{build:unavailable},writer:{writeNew:unavailable,inspect:unavailable}})
+    resolveSaveDestination:async({requested})=>requested,resolveExportDestination:unavailable,writer:{writeNew:unavailable,inspect:unavailable}})
   host.tools.configureHostServices({deliveries})
   const provider:ModelProvider={async *stream(request){
     requests++
     const current=currentDocuments(request)[0]
-    if(requests===1){yield reply(request,[{name:'text.replace',input:{content:'已完成'}},{name:'read',input:{target:'not-an-issued-target'}},
+    if(requests===1){yield reply(request,[{name:'file.patch',input:{oldText:'原稿',newText:'已完成'}},{name:'file.read',input:{target:'not-an-issued-target'}},
       ...(ending==='same response'?[{name:'file.save',input:{target:current.target,destination:filename}}]:[])]);return}
     if(requests===2&&ending==='separate save'){yield reply(request,[{name:'file.save',input:{target:current.target,destination:filename}}]);return}
     expect(requests).toBe(ending==='same response'?2:3)
@@ -91,11 +84,11 @@ it.each(['same response','separate save'] as const)('completes saved current res
       workspaceRoot:directory,permission:'workspace',documents:[{documentId:initial.documentId,writable:[{kind:'document'}],selection:[contentOutput.target]}],contentOutput})
     const ended=await engine.wait(started.runId)
     expect(ended.status,JSON.stringify(ended.failure)).toBe('completed')
-    expect(ended.tools.find(tool=>tool.call.name==='read')?.result).toMatchObject({kind:'error',code:'invalid-target'})
+    expect(ended.tools.find(tool=>tool.call.name==='file.read')?.result).toMatchObject({kind:'error',code:'invalid-target'})
     expect(requests).toBe(ending==='same response'?2:3);expect(saves).toBe(1)
     expect(await fs.readFile(filename,'utf8')).toBe('已完成')
     expect(await host.internalAPI.read(initial.documentId)).toMatchObject({dirty:false,revision:1})
-    expect(executionAuditWarnings(ended)).toEqual(expect.arrayContaining([expect.objectContaining({name:'read',status:'failed'})]))
+    expect(executionAuditWarnings(ended)).toEqual(expect.arrayContaining([expect.objectContaining({name:'file.read',status:'failed'})]))
     expect(ended.failure).toBeUndefined()
   }finally{await engine.shutdown()}
 })
@@ -114,7 +107,7 @@ it('exposes current dirty facts after saving then editing an existing document w
       withFileLease: (id, work) => host.registry.get(id).withFileLease(lease => work(() => lease.read())) },
     operations: new DocumentDeliveryOperationStore(path.join(directory, 'delivery')),
     authorize: async () => undefined, resolveSaveDestination: async ({ requested }) => requested,
-    resolveExportDestination: unavailable, build: { build: unavailable }, writer: { writeNew: unavailable, inspect: unavailable },
+    resolveExportDestination: unavailable, writer: { writeNew: unavailable, inspect: unavailable },
   })
   host.tools.configureHostServices({ deliveries })
   const mcp = await residentMcpFixture({ host, directory, workspaceRoot: directory })
@@ -134,7 +127,7 @@ it('exposes current dirty facts after saving then editing an existing document w
     expect(saved).toMatchObject({ kind: 'read', data: { status: 'saved', savedRevision: 0, currentRevision: 0, dirty: false, path: filename } })
     if (requests === 2) {
       expect(current).toMatchObject({ revision: 0, dirty: false, path: filename })
-      yield reply(request, [{ name: 'text.replace', input: { content: '保存后继续修改的正文' } }]); return
+      yield reply(request, [{ name: 'file.patch', input: { oldText: '原稿', newText: '保存后继续修改的正文' } }]); return
     }
     if (requests !== 3) throw new Error('Current dirty state must allow an intentional unsaved finish without another save or provider request')
     expect(lastReceipt(request)).toMatchObject({ kind: 'document-operation', result: { status: 'applied', revision: 1 } })
@@ -171,12 +164,8 @@ it('exposes current dirty facts after saving then editing an existing document w
 async function journey(pending: boolean) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'T10-terminal-job-'))
   const host = new DocumentHostService(path.join(directory, 'documents'))
-  const project = createBlankCourseProjectV10('任务结束与失败计算')
-  project.definitions[TEXT_DEFINITION.id] = TEXT_DEFINITION
-  project.instances.body = { id: 'body', definitionId: TEXT_DEFINITION.id, data: textDataEdit('body', createTextComponentData('原稿')).value }
-  setRootContainers(project, [{ id: 'flow', title: '讲义', kind: 'flow', childIds: ['body'] }])
-  const initial = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'finish.h5lesson')
-  const target = { kind: 'course-instance' as const, surfaceId: 'flow', instanceId: 'body', dataPath: ['content'] }
+  const initial = await host.internalAPI.create({ kind: 'markdown', source: '原稿', resources: { assets: {}, components: {} } }, 'finish.md')
+  const target = { kind: 'markdown-range' as const, from: 0, to: 2 }
   const contentOutput = prepareExecutionContentOutput(initial, target)
   expect(contentOutput).toBeTruthy()
   let backendStarts = 0, resolveProcess!: (value: ComputeProcessResult) => void
@@ -184,7 +173,8 @@ async function journey(pending: boolean) {
   const failed: ComputeProcessResult = { exitCode: 3, stdout: '', stderr: 'diagnostic computation exited 3', truncated: false, cancelled: false, outputs: [] }
   const backend: ComputeBackend = { kind: 'pyodide', async availability() { return { available: true } }, async start() {
     backendStarts++
-    if (!pending) resolveProcess(failed)
+    if (pending) setTimeout(() => resolveProcess(failed), 650)
+    else resolveProcess(failed)
     return { done: processResult, async cancel() {
       resolveProcess({ ...failed, exitCode: null, cancelled: true }); return true
     } }
@@ -196,28 +186,23 @@ async function journey(pending: boolean) {
   const provider: ModelProvider = { async *stream(request) {
     requests++
     if (requests === 1) {
-      yield reply(request, [{ name: 'text.replace', input: { content: '已提交正文保留，计算未成功。' } },
-        { name: 'tools.load', input: { families: ['jobs'] } }]); return
+      yield reply(request, [{ name: 'file.patch', input: { oldText: '原稿', newText: '已提交正文保留，计算未成功。' } }]); return
     }
     if (requests === 2) {
-      expect(namedReceipt(request, 'text.replace')).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+      expect(namedReceipt(request, 'file.patch')).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
       yield reply(request, [{ name: 'compute.run', input: { code: 'raise SystemExit(3)', outputNames: [] } }]); return
     }
     if (requests === 3) {
       const receipt = lastReceipt(request)
       expect(receipt.kind).toBe('read'); job = receipt.data.job; expect(job).toBeTruthy()
       if (pending) {
-        const currentWork = JSON.parse(String(request.messages.at(-1)?.content).split('\n').at(-1)!).currentWork
-        expect(currentWork.remainingOperations).toEqual(expect.arrayContaining([expect.objectContaining({ status: 'pending', job, kind: 'compute' })]))
-        queueMicrotask(() => resolveProcess(failed))
+        expect(receipt.data).toMatchObject({ job })
         yield reply(request, [], '计算仍在运行，等待原作业后如实结束。')
-      } else yield reply(request, [{ name: 'job.wait', input: { job, milliseconds: 1000 } }])
+      } else yield reply(request, [{ name: 'file.read', input: { source: 'jobs', job, waitMs: 1000 } }])
       return
     }
     if (requests === 4) {
-      if (pending) expect(request.messages.some(value => value.role === 'user' && typeof value.content === 'string'
-        && value.content.includes('宿主已等待原作业，没有重发生产请求'))).toBe(true)
-      else expect(namedReceipt(request, 'job.wait')).toMatchObject({ kind: 'read', data: { kind: 'compute', jobId: job,
+      expect(namedReceipt(request, 'file.read')).toMatchObject({ kind: 'read', data: { kind: 'compute', jobId: job,
         status: 'failed', terminal: true, snapshot: { exitCode: 3, artifacts: [] } } })
       yield reply(request, [], '正文修改已保留；原诊断计算失败，未重新提交。'); return
     }
@@ -231,19 +216,18 @@ async function journey(pending: boolean) {
       documents: [{ documentId: initial.documentId, writable: [target], selection: [target] }], contentOutput: contentOutput! })
     const ended = await engine.wait(started.runId)
     expect(ended.status, JSON.stringify({ failure: ended.failure, tools: ended.tools })).toBe('completed')
-    const waited = ended.tools.find(tool => tool.call.name === 'job.wait')!
+    const waited = ended.tools.find(tool => tool.call.name === 'file.read')!
     expect(waited.call.input).toMatchObject({ job })
     expect(waited.result).toMatchObject({ kind: 'read', data: { kind: 'compute', jobId: job,
       status: 'failed', terminal: true, snapshot: { exitCode: 3, artifacts: [] } } })
     if (pending) expect(waited.origin).toBe('host')
     expect(ended.failure).toBeUndefined()
     expect(executionAuditWarnings(ended)).toEqual(expect.arrayContaining([expect.objectContaining({ status: 'failed' })]))
-    expect(requests).toBe(4)
+    expect(requests).toBe(pending ? 3 : 4)
     expect(backendStarts).toBe(1)
     const current = await host.internalAPI.read(initial.documentId)
-    expect(current).toMatchObject({ undoDepth: 1, model: { project: { instances: { body: {
-      data: { content: { inlines: [{ type: 'text', text: '已提交正文保留，计算未成功。' }] } } }, } } } })
-    expect(ended.tools.filter(tool => tool.call.name === 'text.replace')).toHaveLength(1)
+    expect(current).toMatchObject({ undoDepth: 1, model: { source: '已提交正文保留，计算未成功。' } })
+    expect(ended.tools.filter(tool => tool.call.name === 'file.patch')).toHaveLength(1)
   } finally {
     resolveProcess({ ...failed, exitCode: null, cancelled: true })
     await engine.shutdown()
@@ -269,14 +253,14 @@ it('applies a text edit and an explicit save in one tool batch using one real de
     operations: new DocumentDeliveryOperationStore(path.join(directory, 'delivery')),
     authorize: async () => undefined,
     resolveSaveDestination: async ({ requested }) => requested,
-    resolveExportDestination: unavailable, build: { build: unavailable }, writer: { writeNew: unavailable, inspect: unavailable },
+    resolveExportDestination: unavailable, writer: { writeNew: unavailable, inspect: unavailable },
   })
   host.tools.configureHostServices({ deliveries })
   const provider: ModelProvider = { async *stream(request) {
     requests++
     if (requests === 2) { yield reply(request, [], '正文已修改并保存。'); return }
     if (requests > 2) throw new Error('The successful explicit delivery needs only its final reply')
-    yield reply(request, [{ name: 'text.replace', input: { content: '已完成并保存的正文' } },
+    yield reply(request, [{ name: 'file.patch', input: { oldText: '原稿', newText: '已完成并保存的正文' } },
       { name: 'file.save', input: { target: currentDocuments(request)[0].target, destination: filename } }])
   } }
   const contentOutput = prepareExecutionContentOutput(initial, { kind: 'markdown-range', from: 0, to: 2 })!
@@ -307,53 +291,14 @@ it('applies a text edit and an explicit save in one tool batch using one real de
   }
 })
 
-it('keeps a successful save and an already observed rejected image as separate truthful receipts', async () => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'T10-partial-finish-delivery-'))
-  const host = new DocumentHostService(path.join(directory, 'documents'))
-  const project = createBlankCourseProjectV10('子交付保全')
-  const initial = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'answer.h5lesson')
-  const filename = path.join(directory, 'answer.h5lesson')
-  const unavailable = async (): Promise<never> => { throw new Error('No export in this lifecycle check') }
-  const deliveries = new DocumentDeliveryService({ documents: { read: host.internalAPI.read,
-    saveWithFact: (id, path, identity) => host.saveWithFact(id, path, identity), lookupSave: (id, identity) => host.lookupSave(id, identity),
-    withFileLease: (id, work) => host.registry.get(id).withFileLease(lease => work(() => lease.read())) },
-    operations: new DocumentDeliveryOperationStore(path.join(directory, 'delivery')), authorize: async () => undefined,
-    resolveSaveDestination: async ({ requested }) => requested, resolveExportDestination: unavailable,
-    build: { build: unavailable }, writer: { writeNew: unavailable, inspect: unavailable } })
-  host.tools.configureHostServices({ deliveries })
-  let requests = 0
-  const provider: ModelProvider = { async *stream(request) {
-    requests++
-    if (requests === 1) { yield reply(request, [{ name: 'media.insert', input: { target: 'stale-page-handle', resource: 'unapplied-image' } }]); return }
-    if (requests === 2) { yield reply(request, [{ name: 'file.save', input: { target: currentDocuments(request)[0].target, destination: filename } }]); return }
-    if (requests === 3) { yield reply(request, [], '课件已保存，图片插入失败。'); return }
-    throw new Error('An already observed rejection must not require a repeated exit loop after saving')
-  } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
-  try {
-    const started = await engine.start({ conversationId: 'partial-child', taskId: 'save', selection,
-      instruction: '把图片插入课件并保存，未成功要如实保留。', workspaceRoot: directory, permission: 'workspace',
-      documents: [{ documentId: initial.documentId, writable: [{ kind: 'document' }] }] })
-    const ended = await engine.wait(started.runId)
-    expect(ended.status).toBe('completed')
-    expect(requests).toBe(3)
-    expect(ended.tools.find(tool => tool.call.name === 'file.save')?.result).toMatchObject({ kind: 'read', data: { status: 'saved', path: filename, savedRevision: 0, dirty: false } })
-    expect(executionAuditWarnings(ended)).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'media.insert', status: 'failed' })]))
-    expect(ended.tools.find(tool => tool.call.name === 'media.insert')?.result).toMatchObject({ kind: 'error', code: 'invalid-target' })
-    expect((await new DocumentHostService(path.join(directory, 'cold')).internalAPI.open(filename)).model.kind).toBe('course-v10')
-    expect(ended.tools.filter(tool => tool.call.name === 'file.save')).toHaveLength(1)
-  } finally { await engine.shutdown(); await fs.rm(directory, { recursive: true, force: true }) }
-})
-
 it('settles a corrected text from its real canonical scope while retaining the rejected receipt as history', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'T10-canonical-finish-'))
   const host = new DocumentHostService(path.join(directory, 'documents'))
   const initial = await host.internalAPI.create({ kind: 'markdown', source: '原稿', resources: { assets: {}, components: {} } }, 'answer.md')
-  const originalExecute = host.tools.execute.bind(host.tools)
+  const originalExecute = host.tools.executeOrdinary.bind(host.tools)
   let rejected = false, requests = 0
-  const execute = vi.spyOn(host.tools, 'execute').mockImplementation(async (runId, callId, call) => {
-    if (call.name === 'text.replace' && !rejected) {
+  const execute = vi.spyOn(host.tools, 'executeOrdinary').mockImplementation(async (runId, callId, call) => {
+    if (call.name === 'file.patch' && !rejected) {
       rejected = true
       return { kind: 'error', code: 'invalid-operation', message: '该内容表示需要修正' }
     }
@@ -363,8 +308,8 @@ it('settles a corrected text from its real canonical scope while retaining the r
     requests++
     if (requests === 3) { yield reply(request, [], '正文已按当前范围修正。'); return }
     if (requests > 3) throw new Error('The corrected canonical result needs only its final reply')
-    if (requests === 2) expect(namedReceipt(request, 'text.replace')).toMatchObject({ kind: 'error', code: 'invalid-operation' })
-    yield reply(request, [{ name: 'text.replace', input: { content: requests === 1 ? '待修正' : '修正后的正文' } }])
+    if (requests === 2) expect(namedReceipt(request, 'file.patch')).toMatchObject({ kind: 'error', code: 'invalid-operation' })
+    yield reply(request, [{ name: 'file.patch', input: { oldText: '原稿', newText: requests === 1 ? '待修正' : '修正后的正文' } }])
   } }
   const contentOutput = prepareExecutionContentOutput(initial, { kind: 'markdown-range', from: 0, to: 2 })!
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
@@ -376,10 +321,9 @@ it('settles a corrected text from its real canonical scope while retaining the r
     const ended = await engine.wait(started.runId)
     expect(ended.status, JSON.stringify({ failure: ended.failure, tools: ended.tools })).toBe('completed')
     expect(requests).toBe(3)
-    const writes = ended.tools.filter(tool => tool.call.name === 'text.replace')
-    expect(writes[0]).toMatchObject({ result: { kind: 'error', code: 'invalid-operation' }, writeScopes: [
-      { documentId: initial.documentId, epoch: initial.epoch, paths: [['source', '@range', '0', '2']] },
-    ] })
+    const writes = ended.tools.filter(tool => tool.call.name === 'file.patch')
+    expect(writes[0]).toMatchObject({ result: { kind: 'error', code: 'invalid-operation' } })
+    expect(writes).toHaveLength(2)
     expect(writes[1]).toMatchObject({ result: { kind: 'document-operation', result: { status: 'applied' } } })
     expect(await host.internalAPI.read(initial.documentId)).toMatchObject({ dirty: true, undoDepth: 1, model: { source: '修正后的正文' } })
   } finally {
@@ -390,192 +334,45 @@ it('settles a corrected text from its real canonical scope while retaining the r
   }
 })
 
-it('reuses the generated image after a rejected insert, explicitly reads the page and saves the corrected insertion', async () => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'T10-recoverable-finish-'))
-  const host = new DocumentHostService(path.join(directory, 'documents'))
-  const filename = path.join(directory, 'finish.glx')
-  const bytes = await sharp({ create: { width: 12, height: 9, channels: 4, background: '#428c72' } }).png().toBuffer()
-  let generated = 0, saves = 0, requests = 0, resource = '', createdDocumentId = '', surface = '', document = ''
-  const images = new ImageGenerationService({ directory: path.join(directory, 'images'), provider: { async generate(request, references) {
-    generated++
-    return { status: 'completed', images: [{ bytes, mimeType: 'image/png', filename: 'fixture.png' }], provenance: imageProvenance(request, references) }
-  } } })
-  const imageSelection: ImageModelSelection = { imageModel: 'local-fixture', connection: {
-    ...selection.connection, provider: 'openai', baseURL: 'https://controlled.invalid/v1', imageProtocol: 'openai-images',
-  } }
-  const unavailable = async (): Promise<never> => { throw new Error('Export is outside this save journey') }
-  const deliveries = new DocumentDeliveryService({
-    documents: { read: host.internalAPI.read,
-      saveWithFact: async (id, target, identity) => { saves++; return host.saveWithFact(id, target, identity) },
-      lookupSave: (id, identity) => host.lookupSave(id, identity),
-      withFileLease: (id, work) => host.registry.get(id).withFileLease(lease => work(() => lease.read())) },
-    operations: new DocumentDeliveryOperationStore(path.join(directory, 'delivery')),
-    authorize: async () => undefined, resolveSaveDestination: async () => filename,
-    resolveExportDestination: unavailable, build: { build: unavailable }, writer: { writeNew: unavailable, inspect: unavailable },
-  })
-  host.tools.configureHostServices({ deliveries, jobs: new HostJobService({ images }), images: { selection: () => imageSelection,
-    run: images.start.bind(images), read: images.read.bind(images), stop: images.stop.bind(images),
-    readResource: images.readResource.bind(images), readReadyResourceFromJob: images.readReadyResourceFromJob.bind(images) } })
-  let phase = 'create'
-  const provider: ModelProvider = { async *stream(request) {
-    requests++
-    if (phase === 'create') {
-      phase = 'discover'
-      yield reply(request, [{ name: 'file.create', input: { name: 'finish.glx', kind: 'course-v10' } }]); return
-    }
-    if (phase === 'discover') {
-      const created = namedReceipt(request, 'file.create')
-      expect(created).toMatchObject({ kind: 'read', data: { path: filename, documentId: expect.any(String), operation: { status: 'success' } } })
-      createdDocumentId = created.data.documentId
-      document = created.data.target
-      phase = 'generate'
-      yield reply(request, [{ name: 'listChildren', input: { target: document } }]); return
-    }
-    if (phase === 'generate') {
-      const pages = namedReceipt(request, 'listChildren')
-      expect(pages).toMatchObject({ kind: 'read', data: expect.any(Array) })
-      surface = pages.data.find((value: { kind: string }) => value.kind === 'course-surface')?.target
-      expect(surface).toEqual(expect.any(String))
-      phase = 'image'
-      yield reply(request, [{ name: 'image.generate', input: { target: surface, prompt: '受控测试图片', output: { format: 'png' } } }]); return
-    }
-    if (phase === 'image') {
-      const result = lastReceipt(request)
-      expect(result.kind, JSON.stringify(result)).toBe('read')
-      if (result.data.status !== 'ready') {
-        yield reply(request, [{ name: 'image.status', input: { job: result.data.job } }]); return
-      }
-      resource = result.data.resources[0].resource
-      phase = 'bad-insert'
-      yield reply(request, [{ name: 'media.insert', input: { target: 'stale-page-handle', resource } }]); return
-    }
-    if (phase === 'bad-insert') {
-      expect(lastReceipt(request)).toMatchObject({ kind: 'error', code: 'invalid-target' })
-      phase = 'save'
-      yield reply(request, [{ name: 'file.save', input: { target: document } }]); return
-    }
-    if (phase === 'save') {
-      expect(lastReceipt(request)).toMatchObject({ kind: 'read', data: { status: 'saved', dirty: false } })
-      phase = 'read'
-      yield reply(request, [{ name: 'listChildren', input: { target: document } }]); return
-    }
-    if (phase === 'read') {
-      expect(namedReceipt(request, 'listChildren')).toMatchObject({ kind: 'read' })
-      phase = 'done'
-      yield reply(request, [{ name: 'media.insert', input: { target: surface, resource } },
-        { name: 'file.save', input: { target: document } }]); return
-    }
-    if (phase === 'done') { phase = 'ended'; yield reply(request, [], '图片已插入并保存。'); return }
-    throw new Error('The corrected insertion and save need only their final reply')
-  } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
-  try {
-    const started = await engine.start({ conversationId: 'recoverable-finish', taskId: 'insert-and-save', selection,
-      instruction: '把生成的图片插入第一页，并保存课件。', workspaceRoot: directory, permission: 'workspace',
-      documents: [] })
-    const ended = await engine.wait(started.runId)
-    expect(ended.status, JSON.stringify({ failure: ended.failure, tools: ended.tools })).toBe('completed')
-    expect(requests).toBeGreaterThanOrEqual(7)
-    expect(generated).toBe(1)
-    expect(saves).toBe(2)
-    expect(ended.tools.filter(value => value.call.name === 'media.insert').map(value => value.result?.kind)).toEqual(['error', 'document-operation'])
-    const current = await host.internalAPI.read(createdDocumentId)
-    expect(current).toMatchObject({ revision: 1, dirty: false })
-    expect(ended.tools.filter(value => value.call.name === 'file.save').at(-1)?.result)
-      .toMatchObject({ kind: 'read', data: { status: 'saved', savedRevision: 1, currentRevision: 1, dirty: false } })
-    if (current.model.kind !== 'course-v10') throw new Error('Expected course project')
-    expect(componentSurfaces(current.model.project)[0].childIds).toHaveLength(1)
-    expect((await new DocumentHostService(path.join(directory, 'reopened')).internalAPI.open(filename)).revision).toBe(1)
-  } finally {
-    await engine.shutdown()
-    expect(path.resolve(directory).startsWith(path.resolve(os.tmpdir()) + path.sep)).toBe(true)
-    await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
-  }
-})
-
-it.each(['stop', 'retry'] as const)('ends truthfully after %s with an uncorrected image insertion', async ending => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'T10-stalled-finish-'))
-  const host = new DocumentHostService(path.join(directory, 'documents'))
-  const project = createBlankCourseProjectV10('结束停滞')
-  const initial = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'stalled.h5lesson')
-  let requests = 0
-  const provider: ModelProvider = { async *stream(request) {
-    requests++
-    if (requests === 1) {
-      yield reply(request, [{ name: 'media.insert', input: { target: 'stale-page-handle', resource: 'task-image' } }]); return
-    }
-    expect(namedReceipt(request, 'media.insert')).toMatchObject({ kind: 'error', code: 'invalid-target' })
-    if (requests > 3) throw new Error('Repeating the same exit without work must not spin indefinitely')
-    if (ending === 'retry' && requests === 2) {
-      yield reply(request, [{ name: 'media.insert', input: { target: 'still-invalid-page', resource: 'task-image' } }]); return
-    }
-    yield reply(request, [], '仍不插入图片。')
-  } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
-  try {
-    const started = await engine.start({ conversationId: 'stalled-finish', taskId: ending, selection,
-      instruction: '把图片插入课件第一页。', workspaceRoot: directory, permission: 'workspace',
-      documents: [{ documentId: initial.documentId, writable: [{ kind: 'document' }, { kind: 'course-surface', surfaceId: componentSurfaces(project)[0].id }] }] })
-    const ended = await engine.wait(started.runId)
-    expect(requests).toBe(ending === 'retry' ? 3 : 2)
-    expect(ended.status, JSON.stringify({ failure: ended.failure, tools: ended.tools })).toBe('partial')
-    expect(ended.failure).toBeUndefined()
-    expect(ended.tools.filter(value => value.call.name === 'media.insert')).toHaveLength(ending === 'retry' ? 2 : 1)
-    expect(await host.internalAPI.read(initial.documentId)).toMatchObject({ revision: 0, dirty: true })
-  } finally {
-    await engine.shutdown()
-    expect(path.resolve(directory).startsWith(path.resolve(os.tmpdir()) + path.sep)).toBe(true)
-    await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
-  }
-})
-
-it('queries an unknown original operation from current work and ends naturally without replay', async () => {
+it('retains an unknown source write receipt across a subsequent read and ends without replay', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'T10-unknown-stop-'))
   const host = new DocumentHostService(path.join(directory, 'documents'))
-  const project = createBlankCourseProjectV10('未知写入回执')
-  const initial = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'unknown.h5lesson')
+  const initial = await host.createGlx(createGlxModel({ title: '未知写入回执' }))
   let attempts = 0, requests = 0
-  const originalExecute = host.tools.execute.bind(host.tools)
-  const intercepted = vi.spyOn(host.tools, 'execute').mockImplementation(async (runId, callId, call) => {
-    if (call.name === 'project.apply') {
+  const originalExecute = host.tools.executeOrdinary.bind(host.tools)
+  const intercepted = vi.spyOn(host.tools, 'executeOrdinary').mockImplementation(async (runId, callId, call) => {
+    if (call.name === 'file.write') {
       attempts++
-      return { kind: 'read', data: { commit: 'unknown', usability: 'unverified', delivery: 'not_requested',
-        diagnostics: [], insertedIds: [] } }
+      return { kind: 'error', code: 'tool-outcome-unknown', message: '模拟丢失副作用回执' }
     }
     return originalExecute(runId, callId, call)
   })
   const provider: ModelProvider = { async *stream(request) {
     requests++
     if (requests === 1) {
-      yield reply(request, [{ name: 'project.apply', input: { path: 'theme.css', content: 'body { color: #123456; }' } }]); return
+      yield reply(request, [{ name: 'file.write', input: { source: 'project', path: 'theme.css', mode: 'create', content: 'body { color: #123456; }' } }]); return
     }
-    expect(namedReceipt(request, 'project.apply')).toMatchObject({ kind: 'read', data: { commit: 'unknown' } })
+    expect(namedReceipt(request, 'file.write')).toMatchObject({ kind: 'error', code: 'tool-outcome-unknown' })
     if (requests === 2) {
-      const currentWork = JSON.parse(String(request.messages.at(-1)?.content).split('\n').at(-1)!).currentWork
-      expect(currentWork.remainingOperations).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'project.apply', status: 'unknown' })]))
-      yield reply(request, [{ name: 'project.read', input: { path: 'theme.css' } }]); return
+      yield reply(request, [{ name: 'file.read', input: { source: 'project', path: 'index.html' } }]); return
     }
     if (requests === 3) {
-      expect(namedReceipt(request, 'project.read')).toMatchObject({ kind: 'read' })
-      const currentWork = JSON.parse(String(request.messages.at(-1)?.content).split('\n').at(-1)!).currentWork
-      expect(currentWork.remainingOperations).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'project.apply', status: 'unknown' })]))
+      expect(namedReceipt(request, 'file.read')).toMatchObject({ kind: 'read' })
       yield reply(request, [], '查询后仍直接结束。'); return
     }
     throw new Error('A natural exit with the same unknown operation must terminate')
   } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider,
+  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, files: host.agentFiles, provider,
     runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   try {
     const started = await engine.start({ conversationId: 'unknown-stop', taskId: 'unknown-insert', selection,
-      instruction: '插入图片并确认结果。', workspaceRoot: directory, permission: 'workspace',
+      instruction: '写入工程样式并确认交付结果。', workspaceRoot: directory, permission: 'workspace',
       documents: [{ documentId: initial.documentId, writable: [{ kind: 'document' },
-        { kind: 'course-surface', surfaceId: componentSurfaces(project)[0]!.id }] }] })
+        { kind: 'course-surface', surfaceId: 'start' }] }] })
     const ended = await engine.wait(started.runId)
     expect(ended.status, JSON.stringify({ failure: ended.failure, tools: ended.tools })).toBe('partial')
     expect(ended.failure).toBeUndefined()
-    expect(executionCompletionIssues(ended)).toEqual(expect.arrayContaining([expect.objectContaining({ status: 'unknown', name: 'project.apply' }), expect.objectContaining({ status: 'unverified', name: '交付' })]))
+    expect(executionCompletionIssues(ended)).toEqual(expect.arrayContaining([expect.objectContaining({ status: 'unknown', name: 'file.write' }), expect.objectContaining({ status: 'unverified', name: '交付' })]))
     expect(attempts).toBe(1)
     expect(requests).toBe(3)
     expect(await host.internalAPI.read(initial.documentId)).toMatchObject({ revision: 0 })

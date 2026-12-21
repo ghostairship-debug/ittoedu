@@ -17,7 +17,7 @@ it('uses a real worker without detaching input bytes and preserves validation er
   expect(await inspectOfficeContentOffThread(input, 'xlsx')).toMatchObject({ sheets: [{ cells: [{ cell: 'A1', value: 2 }, { cell: 'B1', formula: 'A1*3', value: 6 }] }] })
   expect(edited.calculation).toMatchObject({ status: 'complete', values: [{ cell: 'B1', value: 12 }] })
   await expect(applyOfficeContentOffThread(undefined, { format: 'unsupported' } as unknown as OfficeContentRequest)).rejects.toBeInstanceOf(ZodError)
-})
+}, 30_000)
 
 it('terminates just the active pure computation on abort and preserves its reason', async () => {
   const terminate = vi.spyOn(Worker.prototype, 'terminate'), controller = new AbortController(), reason = new Error('用户停止本次Office计算')

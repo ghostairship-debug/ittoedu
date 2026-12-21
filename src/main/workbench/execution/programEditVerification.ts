@@ -1,7 +1,7 @@
 import { committedFact } from '../../../core/tools/modelToolResult'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ExecutionToolRecord } from '../../../shared/workbench/execution'
-import type { ToolTarget } from '../../../shared/workbench/tools'
+import type { ExecutionDocumentReference } from '../../../shared/workbench/executionDesktop'
 import type { ProgramLayoutInput, ProgramLayoutReport } from '../observation/programLayout'
 import { programEditProof, type ProgramEditProof } from './programEditProof'
 
@@ -14,12 +14,15 @@ interface ProgramVerification {
 
 /** Only compare the two revisions actually covered by this receipt. A late
  * observation must never convert a successful write into a retryable failure. */
-export async function verifyProgramEdit(tool: ExecutionToolRecord, before: DocumentSnapshot,
-  current: () => DocumentSnapshot, selection: readonly ToolTarget[], selector: ProgramLayoutInput['selector'] | undefined,
-  measure: ProgramLayoutCheck | undefined, signal: AbortSignal) {
-  const result = tool.result
-  const receipt = committedFact(tool.call.name, result)
-  if (!result || receipt?.status !== 'applied' || receipt.documentId !== before.documentId) return
+export function verifyProgramEdit(tool: ExecutionToolRecord, before: DocumentSnapshot,
+  current: () => DocumentSnapshot, selected?: ExecutionDocumentReference['glxSelection']) {
+  const result = tool.result, name = tool.call.name
+  if (result?.kind !== 'read' || !before.model.resources.glx ||
+    !['file.write', 'file.patch', 'project.edit'].includes(name)) return
+  const receipt = committedFact(name, result)
+  const data = result.data as { epoch?: string; path?: string }
+  if (receipt?.status !== 'applied' || receipt.documentId !== before.documentId || data.epoch !== before.epoch ||
+    name !== 'project.edit' && typeof data.path !== 'string') return
   const verification: ProgramVerification = {}
   try {
     const after = current()
@@ -27,20 +30,13 @@ export async function verifyProgramEdit(tool: ExecutionToolRecord, before: Docum
       || before.epoch !== after.epoch || before.documentId !== after.documentId) {
       verification.note = '核对期间当前稿有其他改动，未归因到这次修改。'
     } else {
-      verification.source = programEditProof(before, after, selection, receipt.appliedChanges?.affectedTargets)
-      if (measure && selector && verification.source?.stylesChanged && !signal.aborted) {
-        verification.layout = await measure({ before, after, selector, signal })
-      }
+      verification.source = programEditProof(before, after, selected, name === 'project.edit' ? undefined : data.path)
     }
   } catch (error) {
     verification.note = '修改已提交，自动核对未完成。' + (error instanceof Error ? error.message : '')
   }
   if (!verification.source && !verification.note) return
-  if (result.kind === 'read') tool.result = { ...result, data: { ...result.data as object, verification } }
-  else if (result.kind === 'document-operation') {
-    const checked = { ...result, verification }
-    tool.result = checked
-  }
+  tool.result = { ...result, data: { ...data, verification } }
 }
 
 function verificationOf(tool?: ExecutionToolRecord) {
@@ -60,9 +56,10 @@ export function programVerificationSummary(tool?: ExecutionToolRecord) {
   const lines: string[] = []
   if (source?.members?.totalChanged) {
     const { changed, totalChanged, unchanged } = source.members
-    lines.push('已更新 ' + changed.join('、') + (totalChanged > changed.length ? ' 等 ' + totalChanged + ' 份作者文件' : '')
-      + (unchanged ? '，另有 ' + unchanged + ' 份作者文件未改动' : '') + '。')
+    lines.push('已更新 ' + changed.join('、') + (totalChanged > changed.length ? ' 等 ' + totalChanged + ' 份文本原件' : '')
+      + (unchanged ? '，另有 ' + unchanged + ' 份文本原件未改动' : '') + '。')
   }
+  if (source?.changed.length) lines.push('已变更' + source.changed.join('、') + '。')
   if (source?.routeChanges?.length) lines.push(...source.routeChanges)
   else if (source?.unchanged.length) lines.push('已核对' + source.unchanged.join('、') + '未变。')
   if (layout) {

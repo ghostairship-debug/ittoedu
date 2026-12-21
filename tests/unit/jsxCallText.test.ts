@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { parseSourceSyntax, type SourceSyntaxNode } from '../../src/core/components/compilation/liveSourceReferences'
-import { jsxCallText } from '../../src/core/course/jsxData'
+import { parseSourceSyntax, type SourceSyntaxNode } from '../../src/shared/html/modules/sourceSyntax'
+import { jsxCallText } from '../../src/shared/html/modules/jsxData'
 import { replaceJsxText, updateJsxCall } from '../../src/renderer/documentFiles/html/HtmlJsxTextEditor'
 
 const source = `function Note({open}:{open:()=>void}) {

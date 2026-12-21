@@ -157,7 +157,9 @@ describe('native Office content operations', () => {
     const reopened = inspectOfficeContent(edited.bytes, 'xlsx')
     if (reopened.format !== 'xlsx') throw new Error('wrong format')
     expect(reopened.sheets[0].cells).toEqual(expect.arrayContaining([
-      { cell: 'A1', value: 9 }, { cell: 'B1', value: null, formula: 'UNSUPPORTED(A1)' }, { cell: 'C1', value: null, formula: 'B1+1' },
+      { cell: 'A1', value: 9, numberFormatId: 0 },
+      { cell: 'B1', value: null, formula: 'UNSUPPORTED(A1)', numberFormatId: 0 },
+      { cell: 'C1', value: null, formula: 'B1+1', numberFormatId: 0 },
     ]))
   })
 

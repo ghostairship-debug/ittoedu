@@ -21,8 +21,8 @@ it('keeps same-document unknown splices blocked but allows independent documents
   expect(conflictsWithUnresolvedEffects(effects, ['text.replace'], [{ ...range, documentId: 'B' }])).toBe(false)
   expect(conflictsWithUnresolvedEffects(effects, ['text.replace'], [{ ...range, target: { ...range.target, from: 100, to: 110 } }])).toBe(true)
   expect(conflictsWithUnresolvedEffects(effects, ['text.replace'], undefined)).toBe(true)
-  const object = { documentId: 'A', target: { kind: 'course-object' as const, locationId: 'page', itemId: 'one' } }
-  expect(conflictsWithUnresolvedEffects([{ names: ['native.modify'], targets: [object] }], ['native.modify'], [{ ...object, target: { ...object.target, itemId: 'two' } }])).toBe(false)
+  const object = { documentId: 'A', target: { kind: 'course-instance' as const, surfaceId: 'page', instanceId: 'one' } }
+  expect(conflictsWithUnresolvedEffects([{ names: ['native.modify'], targets: [object] }], ['native.modify'], [{ ...object, target: { ...object.target, instanceId: 'two' } }])).toBe(false)
 })
 it.each([400, 402, 403, 429])('classifies declared quota at HTTP %i without echoing provider messages', async status => {
   const response = new Response(JSON.stringify({ error: { code: 'insufficient_quota', message: 'secret should not escape' } }), { status, headers: { 'Content-Type': 'application/json' } })

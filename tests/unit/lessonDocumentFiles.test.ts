@@ -9,16 +9,29 @@ import { lessonDocumentRequestSchema } from '../../src/shared/lessonDocumentDesk
 
 describe('lessonDocumentFiles real disk', () => {
   let directory: string, lessonDirectory: string, ref: DocumentFileRef, files: ReturnType<typeof createLessonDocumentFiles>
+  const hosts: (typeof files.documents)[] = []
+  function openFiles(validateTarget: (target: DocumentFileRef) => Promise<void> = async () => {}) {
+    const instance = createLessonDocumentFiles({ recoveryDirectory: path.join(directory, 'recovery'), validateTarget })
+    hosts.push(instance.documents)
+    return instance
+  }
   beforeEach(async () => {
     directory = await fs.mkdtemp(path.join(os.tmpdir(), 'lesson-doc-'))
     lessonDirectory = path.join(directory, 'lesson')
     ref = { kind: 'lesson', lessonId: 'lesson-a', lessonDirectory, relativePath: 'plan.md' }
     await fs.mkdir(lessonDirectory)
-    files = createLessonDocumentFiles({ recoveryDirectory: path.join(directory, 'recovery'), validateTarget: async target => { if (target.kind !== 'lesson' || target.lessonId !== 'lesson-a') throw new Error('wrong lesson') } })
+    files = openFiles(async target => {
+      if (target.kind !== 'lesson' || target.lessonId !== 'lesson-a') throw new Error('wrong lesson')
+    })
   })
   afterEach(async () => {
     const resolved = path.resolve(directory)
     if (path.dirname(resolved) !== path.resolve(os.tmpdir()) || !path.basename(resolved).startsWith('lesson-doc-')) throw new Error('Unexpected test directory')
+    // Keep both hosts alive through the recovery assertions. Closing through
+    // Main drains their deferred journal index writes before removing the fixture.
+    for (const documents of hosts.splice(0).reverse()) {
+      for (const { documentId } of await documents.list()) await documents.close(documentId, true)
+    }
     await fs.rm(resolved, { recursive: true, force: true })
   })
   const save = (source: string, expectedVersion: Awaited<ReturnType<typeof files.openDocument>>['version'] | null = null, operationId = source) => files.saveDocument({ ref, source, expectedVersion, operationId, attachments: [] })
@@ -26,7 +39,7 @@ describe('lessonDocumentFiles real disk', () => {
     await save('磁盘稿')
     const disk = await files.openDocument(ref)
     await files.preserveDraft(ref, '未保存稿', disk.version)
-    const restarted = createLessonDocumentFiles({ recoveryDirectory: path.join(directory, 'recovery'), validateTarget: async () => {} })
+    const restarted = openFiles()
     const legacy = vi.spyOn(restarted.documents, 'recoverable').mockRejectedValue(new Error('无关文档恢复记录无法解码'))
     expect((await restarted.openDocument(ref)).source).toBe('未保存稿')
     expect(await fs.readFile(path.join(lessonDirectory, 'plan.md'), 'utf8')).toBe('磁盘稿')
@@ -36,7 +49,7 @@ describe('lessonDocumentFiles real disk', () => {
     await save('磁盘稿')
     const disk = await files.openDocument(ref)
     await files.preserveDraft(ref, '未保存稿', disk.version)
-    const restarted = createLessonDocumentFiles({ recoveryDirectory: path.join(directory, 'recovery'), validateTarget: async () => {} })
+    const restarted = openFiles()
     const recovery = (await restarted.documents.recoverySummaries!())[0]!
     const restore = vi.spyOn(restarted.documents, 'restore').mockRejectedValue(new Error('目标恢复记录无法解码，原记录保留'))
     const open = vi.spyOn(restarted.documents, 'open')
@@ -103,7 +116,7 @@ describe('lessonDocumentFiles real disk', () => {
     const results = await Promise.all([save('甲', disk.version), save('乙', disk.version)])
     expect(results.map(result => result.status)).toEqual(['saved', 'conflict'])
     expect((await files.openDocument(ref)).source).toBe('甲')
-    const restarted = createLessonDocumentFiles({ recoveryDirectory: path.join(directory, 'recovery'), validateTarget: async () => {} })
+    const restarted = openFiles()
     expect(await restarted.readRecovery(ref)).toBeNull()
     expect((await restarted.openDocument(ref)).source).toBe('甲')
   })
@@ -125,7 +138,7 @@ describe('lessonDocumentFiles real disk', () => {
     const version = (await files.openDocument(ref)).version
     await save('恢复稿', version, 'interrupted')
     const document = (await files.documents.list())[0]!
-    const restarted = createLessonDocumentFiles({ recoveryDirectory: path.join(directory, 'recovery'), validateTarget: async () => {} })
+    const restarted = openFiles()
     await restarted.documents.restore(document.documentId)
     expect(await restarted.documents.lookup(document.documentId, 'interrupted')).toMatchObject({ status: 'applied', revision: document.revision })
     expect(await files.readRecovery(ref)).toBeNull()

@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { propertyDraftSuspended, usePropertyDraftBindingKey, usePropertyDraftFlush, type PropertyCommitFailure } from './properties/PropertyControls'
-import { isCourseComponentInputFailure, settleCourseComponentInput } from '../documents/CourseV10DocumentBridge'
+import { isPropertyInputFailure, propertyDraftSuspended, usePropertyDraftBindingKey, usePropertyDraftFlush, type PropertyCommitFailure } from './properties/PropertyControls'
 
 export interface ColorPreset {
   readonly name: string
@@ -197,9 +196,9 @@ export function ColorInput({
         setPickerDraft(trimmed)
         const finish = () => { failure.current = undefined; lastCommittedRef.current = trimmed; setInputError(''); setInputEpoch(epoch => epoch + 1); return draftRef.current === trimmed }
         const fail = (error: unknown) => {
-          if (isCourseComponentInputFailure(error)) failure.current = { error, value: trimmed, bindingKey: ownerBinding.current, label, kind: 'text' }
+          if (isPropertyInputFailure(error)) failure.current = { error, value: trimmed, bindingKey: ownerBinding.current, label, kind: 'text' }
           setInputError(error instanceof Error ? error.message : String(error))
-          return isCourseComponentInputFailure(error) ? settleCourseComponentInput(error).then(outcome => outcome === 'applied' && failure.current?.error === error ? finish() : false,
+          return isPropertyInputFailure(error) ? error.resolveInput('cancel').then(outcome => outcome === 'applied' && failure.current?.error === error ? finish() : false,
             reason => { setInputError(reason instanceof Error ? reason.message : String(reason)); return false }) : false
         }
         try {

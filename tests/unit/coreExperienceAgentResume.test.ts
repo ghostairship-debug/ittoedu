@@ -13,10 +13,9 @@ afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals() })
 
 const workspace: WorkspaceRecord = { workspaceId: 'workspace', rootPath: 'C:/workspace', managed: false,
   authorization: 'user-selected', revision: 1, createdAt: 1, updatedAt: 1 }
-const instance = { kind: 'course-instance' as const, surfaceId: 'surface-a', instanceId: 'text-a', stateId: null,
-  fieldScope: 'authoring' as const, dataPath: ['records', 'author-a', 'overrides', 'text'], from: 2, to: 6 }
+const instance = { kind: 'course-instance' as const, surfaceId: 'surface-a', instanceId: 'text-a' }
 const reference: ExecutionDocumentReference = { documentId: 'doc', epoch: 'epoch', revision: 3,
-  writable: [instance], selection: [instance] }
+  writable: [instance], selection: [instance], glxSelection: { pageId: instance.surfaceId, blockIds: [instance.instanceId] } }
 const settings: ExecutionSettingsView = { secureStorageAvailable: true, modelFavorites: [],
   connections: [{ connection: { id: 'connection', revision: 1, provider: 'fixture', protocol: 'openai-chat',
     baseURL: 'https://fixture.invalid/v1', accountId: 'account', auth: { kind: 'api-key', credentialRef: 'private' },
@@ -68,19 +67,19 @@ function fixture(writeScope: ConversationRecord['frozenContextRefs'][number]['wr
   return { api, captureDocuments, prepareSend }
 }
 
-it('sends a normal continuation of a partial task with its frozen V10 selection and grant', async () => {
+it('sends a normal continuation of a partial task with its frozen GLX block selection and grant', async () => {
   const { api, captureDocuments, prepareSend } = fixture()
-  await waitFor(() => expect(screen.getByRole('textbox', { name: '给创作助手发消息' })).toHaveValue('继续修改所选正文'))
+  await waitFor(() => expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('继续修改所选正文'))
   expect(screen.queryByRole('button', { name: '连接恢复后继续此任务' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '发送' }))
   await waitFor(() => expect(api.send).toHaveBeenCalledTimes(1))
   expect(vi.mocked(api.send).mock.calls[0]![0]).toMatchObject({ documents: [reference] })
   expect(captureDocuments).toHaveBeenCalledWith(true, false)
   expect(captureDocuments).not.toHaveBeenCalledWith(true, true)
-  expect(prepareSend).toHaveBeenCalledWith([expect.objectContaining({ ...reference, pinned: true, referenceId: 'ref' })])
+  expect(prepareSend).toHaveBeenCalledWith([expect.objectContaining({ ...reference, pinned: true, referenceId: 'ref' })], [])
 })
 
-it('continues a connection failure with the original V10 selection instead of treating restored scope as a new draft', async () => {
+it('continues a connection failure with the original GLX block selection instead of treating restored scope as a new draft', async () => {
   const { api } = fixture(reference.writable, true)
   fireEvent.click(await screen.findByRole('button', { name: '连接恢复后继续此任务' }))
   await waitFor(() => expect(api.send).toHaveBeenCalledTimes(1))
@@ -90,7 +89,7 @@ it('continues a connection failure with the original V10 selection instead of tr
 
 it('keeps a filtered unsupported recovery grant empty on send rather than granting the document', async () => {
   const { api } = fixture([{ kind: 'course-asset', assetId: 'image' }])
-  await waitFor(() => expect(screen.getByRole('textbox', { name: '给创作助手发消息' })).toHaveValue('继续修改所选正文'))
+  await waitFor(() => expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('继续修改所选正文'))
   fireEvent.click(screen.getByRole('button', { name: '发送' }))
   await waitFor(() => expect(api.send).toHaveBeenCalledTimes(1))
   expect(vi.mocked(api.send).mock.calls[0]![0].documents).toMatchObject([{ ...reference, writable: [] }])

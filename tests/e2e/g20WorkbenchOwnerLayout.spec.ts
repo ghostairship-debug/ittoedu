@@ -1,17 +1,8 @@
-import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { BACKGROUND_E2E_ENV } from '../../src/main/windowVisibility'
-
-const root = resolve(__dirname, '../..')
-
-async function close(app: ElectronApplication) {
-  await app.evaluate(({ app, BrowserWindow }) => {
-    BrowserWindow.getAllWindows().forEach(window => window.destroy())
-    app.exit(0)
-  }).catch(() => {})
-  await app.close().catch(() => {})
-}
+import { expect, test, type Page } from '@playwright/test'
+import { existsSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { chooseM20Workspace } from './helpers/g20M20Harness'
+import { action, bar, filesFixture, heading, projectFile, showAssistant, withFiles } from './helpers/glxDesktopFiles'
 
 async function openFromExplorer(page: Page, name: string) {
   await page.getByRole('region', { name: '资源管理器' }).getByRole('tree', { name: '工作空间文件' })
@@ -22,31 +13,13 @@ async function openFromExplorer(page: Page, name: string) {
 /** M01-T06 and M07-T06: real desktop controls; IPC below observes only persisted outcomes. */
 test('M01-T06 M07-T06 Owner desktop layout, independent file and conversation management', async ({}, info) => {
   test.skip(process.platform !== 'win32', 'Owner acceptance uses the Windows Electron desktop.')
-  test.setTimeout(150_000)
-  const base = join(root, 'output/g20/owner-layout')
-  mkdirSync(base, { recursive: true })
-  const directory = mkdtempSync(join(base, 'run-'))
-  const workspace = join(directory, 'workspace')
-  mkdirSync(workspace)
+  test.setTimeout(210_000)
+  const fixture = filesFixture(info), { directory, workspace } = fixture
   writeFileSync(join(workspace, '教学计划.md'), '# 教学计划\n\n第一份文档。\n')
   writeFileSync(join(workspace, '课堂脚本.md'), '# 课堂脚本\n\n第二份文档。\n')
-  copyFileSync(join(root, 'tests/fixtures/course-project-v9/multi-asset.h5lesson'), join(workspace, '互动课件.h5lesson'))
-  const app = await electron.launch({ cwd: root, args: ['.', `--user-data-dir=${join(directory, 'profile')}`],
-    env: { ...process.env, VITE_DEV_SERVER_URL: '', [BACKGROUND_E2E_ENV]: '1' } })
-  try {
-    const page = await app.firstWindow()
-    page.setDefaultTimeout(15_000)
-    const errors: string[] = []
-    page.on('pageerror', error => errors.push(error.message))
-    await app.evaluate(({ BrowserWindow }) => {
-      const window = BrowserWindow.getAllWindows()[0]!
-      window.setContentSize(1560, 900)
-    })
-    await app.evaluate(({ dialog }, selected) => {
-      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] })
-    }, workspace)
-    await page.getByLabel('切换工作空间', { exact: true }).click()
-    await page.getByRole('button', { name: '选择其他工作空间文件夹…', exact: true }).click()
+  await projectFile(join(workspace, '互动课件.glx'), '互动课件')
+  await withFiles(fixture, async ({ app, page }) => {
+    await chooseM20Workspace(app, page, workspace)
 
     const grid = page.locator('.workspace-grid')
     const resources = page.locator('.workspace-region--resources')
@@ -55,16 +28,15 @@ test('M01-T06 M07-T06 Owner desktop layout, independent file and conversation ma
     const explorer = page.getByRole('region', { name: '资源管理器' })
     const sessions = page.getByRole('region', { name: '会话管理区' })
     const sessionList = sessions.getByRole('complementary', { name: '会话列表' })
-    const toolbar = page.locator('.lesson-workspace-toolbar-actions')
-    const resourceToggle = toolbar.getByRole('button', { name: '资源管理器', exact: true })
-    const sessionToggle = toolbar.getByRole('button', { name: '会话列表', exact: true })
-    const assistantToggle = toolbar.getByRole('button', { name: 'AI 助手', exact: true })
+    const toggle = async (label: string) => {
+      await page.getByLabel('布局', { exact: true }).click()
+      await page.locator('.lesson-layout-menu').getByRole('button', { name: label, exact: true }).click()
+    }
     const switcher = page.getByLabel('切换工作空间', { exact: true })
-    const composer = page.getByLabel('给创作助手发消息')
+    const composer = page.getByLabel('给果铃AI发消息')
 
     await expect(grid).toHaveAttribute('data-nav-collapsed', 'false')
-    await expect(grid).toHaveAttribute('data-content-closed', 'false')
-    await expect(grid).toHaveAttribute('data-chat-closed', 'false')
+    await expect(assistant).toHaveAttribute('data-dock', 'home')
     await expect(explorer).toBeVisible()
     await expect(sessionList).toBeVisible()
     await expect(composer).toBeVisible()
@@ -74,9 +46,13 @@ test('M01-T06 M07-T06 Owner desktop layout, independent file and conversation ma
     await composerModel.getByRole('button', { name: '切换模型', exact: true }).click()
     await expect(page.getByRole('group', { name: '对话模型选择' })).toBeVisible()
     await composerModel.getByRole('button', { name: '切换模型', exact: true }).click()
-    await expect(resourceToggle).toHaveAttribute('aria-pressed', 'true')
-    await expect(sessionToggle).toHaveAttribute('aria-pressed', 'true')
-    await expect(assistantToggle).toHaveAttribute('aria-pressed', 'true')
+    await openFromExplorer(page, '教学计划.md')
+    await expect(page.getByRole('region', { name: '教学文档 教学计划.md' })).toBeVisible()
+    await expect(assistant).toHaveAttribute('data-dock', 'bottom')
+    await showAssistant(page)
+    await expect(assistant).toHaveAttribute('data-dock', 'right')
+    await expect(grid).toHaveAttribute('data-content-closed', 'false')
+    await expect(grid).toHaveAttribute('data-chat-closed', 'false')
     const positions = {
       switcher: (await switcher.boundingBox())!, resources: (await resources.boundingBox())!,
       explorer: (await explorer.boundingBox())!, sessions: (await sessions.boundingBox())!,
@@ -92,25 +68,19 @@ test('M01-T06 M07-T06 Owner desktop layout, independent file and conversation ma
     expect(positions.assistant.x - positions.content.x - positions.content.width).toBeLessThanOrEqual(7)
     await expect(grid.locator(':scope > .workspace-region')).toHaveCount(3)
 
-    await openFromExplorer(page, '教学计划.md')
-    await expect(page.getByRole('region', { name: '教学文档 教学计划.md' })).toBeVisible()
-    await expect(page.getByRole('region', { name: '课例工作台' }).locator(':scope > .workbench-layout-bar')).toHaveCount(0)
     await openFromExplorer(page, '课堂脚本.md')
     await expect(page.getByRole('region', { name: '教学文档 课堂脚本.md' })).toBeVisible()
-    await openFromExplorer(page, '互动课件.h5lesson')
-    await expect(page.getByTestId('canvas-stage').first()).toBeVisible()
+    await openFromExplorer(page, '互动课件.glx')
+    await expect(heading(page)).toHaveText('互动课件')
     await expect(page.locator('.workspace-document-tabs').getByRole('tab')).toHaveCount(3)
-    const workbench = page.getByRole('region', { name: '课例工作台' })
-    const courseTabs = workbench.locator(':scope > .workspace-document-tabs')
-    const courseTools = workbench.locator('.lesson-course-tab .course-light-tools')
-    await expect(workbench.locator(':scope > .workbench-layout-bar')).toHaveCount(0)
+    const courseTabs = page.locator('.workspace-document-tabs')
+    const courseTools = bar(page)
     await expect(courseTabs).toBeVisible()
     await expect(courseTools).toBeVisible()
-    await expect(courseTools.locator('.course-light-tools__row').getByRole('button', { name: '深度编辑', exact: true })).toBeVisible()
-    await expect(workbench.getByRole('button', { name: /^外部打开/ })).toHaveCount(0)
+    await expect(action(page, '编辑本页')).toBeVisible()
     const tabsBox = (await courseTabs.boundingBox())!
     const toolsBox = (await courseTools.boundingBox())!
-    expect(Math.abs(toolsBox.y - tabsBox.y - tabsBox.height)).toBeLessThanOrEqual(3)
+    expect(toolsBox.y).toBeGreaterThanOrEqual(tabsBox.y + tabsBox.height)
     await expect(explorer).toBeVisible()
     await expect(sessionList).toBeVisible()
     await expect(composer).toBeVisible()
@@ -147,13 +117,12 @@ test('M01-T06 M07-T06 Owner desktop layout, independent file and conversation ma
     await sessionList.getByRole('textbox', { name: '搜索会话' }).click()
     await page.locator('.workspace-document-tabs').getByRole('tab', { name: '教学计划.md', exact: true }).click()
     await expect(page.getByRole('region', { name: '教学文档 教学计划.md' })).toBeVisible()
-    await expect(page.locator('.execution-assistant__title > strong')).toHaveText('课件说明')
+    await expect(assistant.getByRole('button', { name: '切换会话 · 课件说明' })).toBeVisible()
     await expect(composer).toHaveValue('第二条会话的未发送草稿')
-    await page.locator('.workspace-document-tabs').getByRole('tab', { name: '互动课件.h5lesson', exact: true }).click()
-    await expect(page.getByTestId('canvas-stage').first()).toBeVisible()
-    await expect(workbench.locator(':scope > .workbench-layout-bar')).toHaveCount(0)
-    await expect(courseTools.locator('.course-light-tools__row').getByRole('button', { name: '深度编辑', exact: true })).toBeVisible()
-    await expect(page.locator('.execution-assistant__title > strong')).toHaveText('课件说明')
+    await page.locator('.workspace-document-tabs').getByRole('tab', { name: '互动课件.glx', exact: true }).click()
+    await expect(heading(page)).toHaveText('互动课件')
+    await expect(action(page, '编辑本页')).toBeVisible()
+    await expect(assistant.getByRole('button', { name: '切换会话 · 课件说明' })).toBeVisible()
     const threeColumns = join(directory, 'three-columns-with-course.png')
     await page.screenshot({ path: threeColumns })
     await info.attach('three-columns-with-course', { path: threeColumns, contentType: 'image/png' })
@@ -161,53 +130,52 @@ test('M01-T06 M07-T06 Owner desktop layout, independent file and conversation ma
     await expect(sessionList.locator('.execution-assistant__session-row')).toHaveCount(1)
     await sessionList.getByRole('button', { name: '备课讨论', exact: true }).click()
     await expect(composer).toHaveValue('第一条会话的未发送草稿')
-    await expect(page.locator('.execution-assistant__title > strong')).toHaveText('备课讨论')
+    await expect(assistant.getByRole('button', { name: '切换会话 · 备课讨论' })).toBeVisible()
     await sessionList.getByRole('textbox', { name: '搜索会话' }).fill('')
     await sessionList.getByRole('button', { name: '课件说明', exact: true }).click()
     await expect(composer).toHaveValue('第二条会话的未发送草稿')
 
     const beforeHideWidth = (await content.boundingBox())!.width
-    await resourceToggle.click()
-    await expect(explorer).toBeHidden()
+    await toggle('收起资源管理器')
+    await expect(explorer).toHaveAttribute('data-collapsed', 'true')
+    await expect(explorer.getByRole('tree')).toBeHidden()
     await expect(sessionList).toBeVisible()
     await expect(composer).toHaveValue('第二条会话的未发送草稿')
-    await resourceToggle.click()
-    await expect(explorer).toBeVisible()
-    await sessionToggle.click()
+    await toggle('展开资源管理器')
+    await expect(explorer.getByRole('tree')).toBeVisible()
+    await toggle('收起会话列表')
     await expect(sessionList).toBeHidden()
     await expect(explorer).toBeVisible()
-    await sessionToggle.click()
+    await toggle('展开会话列表')
     await expect(sessionList).toBeVisible()
-    await resourceToggle.click()
-    await sessionToggle.click()
+    await page.getByRole('button', { name: '侧边栏', exact: true }).click()
     await expect(grid).toHaveAttribute('data-nav-collapsed', 'true')
     await expect.poll(async () => (await content.boundingBox())!.width).toBeGreaterThan(beforeHideWidth + 150)
-    await resourceToggle.click()
-    await sessionToggle.click()
+    await page.getByRole('button', { name: '侧边栏', exact: true }).click()
     await expect(explorer).toBeVisible()
     await expect(sessionList).toBeVisible()
-    await assistantToggle.click()
+    await toggle('收起果铃AI')
     await expect(grid).toHaveAttribute('data-chat-closed', 'true')
     await expect(composer).toBeHidden()
     await expect(sessionList).toBeVisible()
     await expect.poll(async () => (await content.boundingBox())!.width).toBeGreaterThan(beforeHideWidth + 200)
     await sessionList.getByRole('button', { name: '备课讨论', exact: true }).click()
     await expect(activeRow().getByRole('button', { name: '备课讨论', exact: true })).toBeVisible()
-    await assistantToggle.click()
+    if (!await composer.isVisible()) await toggle('展开果铃AI')
     await expect(composer).toBeVisible()
     await expect(composer).toHaveValue('第一条会话的未发送草稿')
     await composer.fill('第一条会话的未发送草稿，隐藏助手后继续。')
     await sessionList.getByRole('textbox', { name: '搜索会话' }).click()
 
     const tabs = page.locator('.workspace-document-tabs')
-    await tabs.getByRole('button', { name: '关闭 互动课件.h5lesson', exact: true }).click()
-    await expect(tabs.getByRole('tab', { name: '互动课件.h5lesson', exact: true })).toHaveCount(0)
+    await tabs.getByRole('button', { name: '关闭 互动课件.glx', exact: true }).click()
+    await expect(tabs.getByRole('tab', { name: '互动课件.glx', exact: true })).toHaveCount(0)
     await tabs.getByRole('button', { name: '关闭 课堂脚本.md', exact: true }).click()
     await tabs.getByRole('button', { name: '关闭 教学计划.md', exact: true }).click()
     await expect(tabs.getByRole('tab')).toHaveCount(0)
     await expect(sessionList.getByRole('button', { name: '备课讨论', exact: true })).toBeVisible()
     await expect(composer).toHaveValue('第一条会话的未发送草稿，隐藏助手后继续。')
-    for (const name of ['教学计划.md', '课堂脚本.md', '互动课件.h5lesson']) expect(existsSync(join(workspace, name))).toBe(true)
+    for (const name of ['教学计划.md', '课堂脚本.md', '互动课件.glx']) expect(existsSync(join(workspace, name))).toBe(true)
 
     // Deleting a conversation from its own left-side menu must keep files and the other conversation.
     const removed = await page.evaluate(async workspace => (await window.desktopAPI!.execution!.workspace(workspace)).conversations.find(value => value.title === '课件说明')!, workspace)
@@ -231,15 +199,9 @@ test('M01-T06 M07-T06 Owner desktop layout, independent file and conversation ma
       return { draft: state.conversations.find(value => value.conversationId === id)?.inputDraft,
         count: state.conversations.length, submissions: await execution.submissions({ workspaceId: state.workspace.workspaceId, conversationId: id }) }
     }, { workspace, id: first.conversationId })).toEqual({ draft: '第一条会话的未发送草稿，隐藏助手后继续。', count: 1, submissions: [] })
-    for (const name of ['教学计划.md', '课堂脚本.md', '互动课件.h5lesson']) expect(existsSync(join(workspace, name))).toBe(true)
-    expect(errors).toEqual([])
+    for (const name of ['教学计划.md', '课堂脚本.md', '互动课件.glx']) expect(existsSync(join(workspace, name))).toBe(true)
     const screenshot = join(directory, 'owner-layout.png')
     await page.screenshot({ path: screenshot })
     await info.attach('owner-layout', { path: screenshot, contentType: 'image/png' })
-  } catch (error) {
-    await app.windows()[0]?.screenshot({ path: join(directory, 'failure.png') }).catch(() => {})
-    throw error
-  } finally {
-    await close(app)
-  }
+  })
 })

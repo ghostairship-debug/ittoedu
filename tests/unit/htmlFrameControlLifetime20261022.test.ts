@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createDomAuthoring } from '../../src/components/web/authoringDom'
-import { createNestedDomAuthoring } from '../../src/components/web/nestedAuthoringDom'
+import { createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
+import { createNestedDomAuthoring } from '../../src/shared/html/preview/nestedAuthoringDom'
 import { installHtmlFrameAuthoring } from '../../src/shared/html/htmlFrameAuthoring'
-import type { ComponentAuthorRecord } from '../../src/shared/contracts/component-platform/runtime'
+import type { ComponentAuthorRecord } from '../../src/shared/html/preview/contracts'
 
 const disposers: Array<() => void> = []
 afterEach(() => {

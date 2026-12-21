@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { m23Fixture, m23ReplacementPng } from './helpers/g20M23Fixtures'
-import { chooseM23Workspace, closeM23, launchM23, m23Editor, m23ReadDocument, m23Shot, m23Snapshot, openM23Html, writeM23Evidence } from './helpers/g20M23Harness'
+import { chooseM23Workspace, closeM23, launchM23, m23ReadDocument, m23Shot, m23Snapshot, openM23Html, writeM23Evidence } from './helpers/g20M23Harness'
 
 async function currentSource(page: import('@playwright/test').Page, documentId: string) {
   const snapshot = await m23ReadDocument(page, documentId)
@@ -11,14 +11,7 @@ async function currentSource(page: import('@playwright/test').Page, documentId: 
 }
 
 async function nativeHistory(app: import('@playwright/test').ElectronApplication, direction: 'undo' | 'redo') {
-  await app.evaluate(({ BrowserWindow }) => {
-    const window = BrowserWindow.getAllWindows()[0]!
-    if (!window.isVisible()) window.show()
-    window.focus()
-  })
-  // Showing a background Electron window and sending a shortcut in the same
-  // main-process turn can precede its focused-frame update. Wait for the real
-  // preview focus, without retrying Ctrl+Z or bypassing the native input route.
+  // Keep the shortcut in the isolated Electron window and let Main route it to the focused preview.
   await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.focusedFrame?.url ?? ''))
     .toMatch(/^courseware-preview:/)
   await app.evaluate(({ BrowserWindow }, keyCode) => {
@@ -29,17 +22,15 @@ async function nativeHistory(app: import('@playwright/test').ElectronApplication
 }
 
 async function applyTextEdit(page: import('@playwright/test').Page, preview: import('@playwright/test').FrameLocator, selector: string, value: string) {
-  await preview.locator(selector).dblclick()
-  const dialog = page.getByRole('dialog', { name: '编辑 HTML 文字', exact: true })
-  await expect(dialog).toBeVisible()
-  const editor = dialog.getByLabel('HTML 文字', { exact: true })
-  const before = await editor.inputValue()
+  const target = preview.locator(selector)
+  const before = await target.innerText()
+  await target.dblclick({ position: { x: 32, y: 18 } })
+  const editor = page.getByRole('textbox', { name: '编辑此处文字', exact: true })
+  await expect(editor).toHaveText(before)
   await editor.fill(value)
-  const button = dialog.getByRole('button', { name: '应用', exact: true })
-  await button.press('Enter')
-  await expect(dialog).toHaveCount(0)
-  await expect(preview.locator(selector)).toHaveText(value)
-  return before
+  await editor.press('Escape')
+  await expect(editor).toHaveCount(0)
+  await expect(target).toHaveText(value)
 }
 
 test('M23-T03 preview text and image edits use document history, explicit save and reopen', async ({}, info) => {
@@ -56,14 +47,18 @@ test('M23-T03 preview text and image edits use document history, explicit save a
     await chooseM23Workspace(app, page, fixture.workspace)
     let regionA = await openM23Html(page, 'light-edit.html')
     const viewA = regionA.frameLocator('iframe[title="HTML 预览"]')
-    await regionA.getByRole('toolbar', { name: 'HTML 分页', exact: true }).getByRole('button', { name: '编辑预览', exact: true }).click()
+    const toolbar = regionA.getByRole('toolbar', { name: 'HTML 分页', exact: true })
+    const edit = toolbar.getByRole('button', { name: '编辑', exact: true })
+    await expect(edit).toBeEnabled()
     const openedA = await m23Snapshot(page, fixture.files.lightEdit)
     expect(openedA?.model.kind).toBe('text')
     const docA = openedA!.documentId
     const original = fixture.sources.lightEdit
     expect((openedA!.model as { kind: 'text'; source: string }).source).toBe(original)
-    const regionStatus = regionA.getByRole('status')
+    const regionStatus = regionA.locator('.lesson-document-status')
 
+    // Native capture submits the hidden Windows preview's hit-test surface before mouse input.
+    await m23Shot(fixture, page, info, 'light-edit-before', app)
     await viewA.locator('#count-up').click()
     await viewA.locator('#count-up').click()
     await expect(viewA.locator('#count-value')).toHaveText('计数：2')
@@ -93,35 +88,44 @@ test('M23-T03 preview text and image edits use document history, explicit save a
     await app.evaluate(({ dialog }, path) => {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
     }, fixture.files.replacement)
-    await viewA.locator('#responsive').click()
-    const imageDialog = page!.getByRole('dialog', { name: '替换 HTML 图片', exact: true })
+    await edit.click()
+    const finishEditing = toolbar.getByRole('button', { name: '完成编辑', exact: true })
+    await expect(finishEditing).toBeEnabled()
+    await viewA.locator('#responsive').dblclick()
+    const imageDialog = page.getByRole('dialog', { name: '图片简易编辑', exact: true })
     await expect(imageDialog).toBeVisible()
-    await imageDialog.getByRole('button', { name: '选择图片', exact: true }).press('Enter')
+    await imageDialog.getByRole('button', { name: '替换图片', exact: true }).click()
+    const imageUrl = `data:image/png;base64,${m23ReplacementPng.toString('base64')}`
+    const afterImage = afterSpecial.replace(/old-(?:source-small|source-large|image-2x|image)\.png/g, imageUrl)
+    await expect.poll(() => currentSource(page!, docA)).toBe(afterImage)
+    await expect(viewA.locator('#responsive')).toHaveAttribute('src', imageUrl)
+    await expect(viewA.locator('#responsive')).toHaveAttribute('srcset', `${imageUrl} 2x`)
+    await expect(viewA.locator('#responsive-source')).toHaveAttribute('srcset', `${imageUrl} 1x, ${imageUrl} 2x`)
+    await imageDialog.getByRole('button', { name: '完成', exact: true }).click()
     await expect(imageDialog).toHaveCount(0)
-    await expect.poll(() => currentSource(page!, docA)).not.toBe(afterSpecial)
-    const afterImage = await currentSource(page!, docA)
+    await finishEditing.click()
+    await expect(edit).toBeEnabled()
     facts.sourceAfterImage = afterImage
-    expect(afterImage).toContain('src="light-edit.assets/image-')
-    expect(afterImage).not.toContain('old-source-small.png')
-    expect(afterImage).not.toContain('old-source-large.png')
-    expect(afterImage).not.toContain('old-image-2x.png')
-    expect(afterImage).not.toContain('sizes="300px"')
-    const assetsPath = join(fixture.workspace, 'light-edit.assets')
-    const assetNames = readdirSync(assetsPath)
-    expect(assetNames).toHaveLength(1)
-    expect(readFileSync(join(assetsPath, assetNames[0]!))).toEqual(m23ReplacementPng)
+    expect(existsSync(join(fixture.workspace, 'light-edit.assets'))).toBe(false)
+    expect(readFileSync(fixture.files.lightEdit, 'utf8')).toBe(original)
     await expect(viewA.locator('#count-value')).toHaveText('计数：2')
 
-    await viewA.locator('#script-generated').dblclick()
-    const runtimeDialog = page!.getByRole('dialog', { name: '编辑 HTML 文字', exact: true })
-    await expect(runtimeDialog.getByText('不能直接修改这个位置，可用 AI 修改 HTML 源码。', { exact: true })).toBeVisible()
-    await expect(runtimeDialog.getByLabel('HTML 文字', { exact: true })).toHaveCount(0)
-    await expect(runtimeDialog.getByRole('button', { name: '应用', exact: true })).toHaveCount(0)
-    await runtimeDialog.getByRole('button', { name: '关闭', exact: true }).click()
-    facts.scriptCreated = { disabled: true, visibleText: await viewA.locator('#script-generated').textContent() }
+    // This script-created element has a unique text producer. Inspecting it without typing
+    // must leave the author's script and the document history untouched.
+    const runtime = viewA.locator('#script-generated')
+    const runtimeText = await runtime.innerText()
+    await runtime.dblclick({ position: { x: 32, y: 18 } })
+    const runtimeEditor = page.getByRole('textbox', { name: '编辑此处文字', exact: true })
+    await expect(runtimeEditor).toHaveText(runtimeText)
+    await runtimeEditor.press('Escape')
+    await expect(runtimeEditor).toHaveCount(0)
+    await expect(runtime).toHaveText(runtimeText)
+    expect(await currentSource(page, docA)).toBe(afterImage)
+    facts.scriptCreated = { visibleText: runtimeText, scriptUnchanged: true }
 
     // Undo and redo must update canonical source through DocumentSession without reloading this live page.
     await viewA.locator('#count-up').click()
+    await expect(viewA.locator('#count-value')).toHaveText('计数：3')
     await nativeHistory(app, 'undo')
     await expect.poll(() => currentSource(page!, docA)).toBe(afterSpecial)
     await expect(viewA.locator('#count-value')).toHaveText('计数：3')
@@ -144,8 +148,7 @@ test('M23-T03 preview text and image edits use document history, explicit save a
     await regionA.getByRole('button', { name: '保存', exact: true }).click()
     await expect.poll(() => readFileSync(fixture.files.lightEdit, 'utf8')).toBe(afterImage)
     await expect(regionStatus).toHaveText('已保存')
-    facts.saved = { path: fixture.files.lightEdit, sourceSha256: await page.evaluate(source => crypto.subtle.digest('SHA-256', new TextEncoder().encode(source)).then(bytes =>
-      Array.from(new Uint8Array(bytes), value => value.toString(16).padStart(2, '0')).join('')), afterImage), imageAssets: assetNames }
+    facts.saved = { path: fixture.files.lightEdit, sourceExact: true, embeddedImage: true }
 
     // Edit two open HTML documents, then verify Main routes each trusted shortcut only to the focused preview URL.
     const finalA = '甲标签历史测试已编辑'
@@ -153,7 +156,8 @@ test('M23-T03 preview text and image edits use document history, explicit save a
     const expectedA = afterImage.replace('<h1 id="lesson-title">可编辑 HTML 课例</h1>', `<h1 id="lesson-title">${finalA}</h1>`)
     const regionB = await openM23Html(page, 'sibling.html')
     const viewB = regionB.frameLocator('iframe[title="HTML 预览"]')
-    await regionB.getByRole('toolbar', { name: 'HTML 分页', exact: true }).getByRole('button', { name: '编辑预览', exact: true }).click()
+    await expect(regionB.getByRole('button', { name: '编辑', exact: true })).toBeEnabled()
+    await m23Shot(fixture, page, info, 'sibling-before', app)
     const openedB = await m23Snapshot(page, fixture.files.sibling)
     expect(openedB?.model.kind).toBe('text')
     const docB = openedB!.documentId
@@ -163,6 +167,7 @@ test('M23-T03 preview text and image edits use document history, explicit save a
 
     await page.locator('.workspace-document-tabs').getByRole('tab', { name: /^light-edit\.html/ }).click()
     await expect(regionA).toBeVisible()
+    await m23Shot(fixture, page, info, 'first-tab-refocused', app)
     await viewA.locator('#lesson-title').click()
     await nativeHistory(app, 'undo')
     await expect.poll(() => currentSource(page!, docA)).toBe(afterImage)
@@ -193,11 +198,13 @@ test('M23-T03 preview text and image edits use document history, explicit save a
     await expect(reopenedPreview.locator('#duplicate-a')).toHaveText(duplicateText)
     await expect(reopenedPreview.locator('#duplicate-b')).toHaveText('同一文案。')
     await expect(reopenedPreview.locator('#count-value')).toHaveText('计数：0')
-    await expect(reopenedPreview.locator('#responsive')).toHaveAttribute('src', /light-edit\.assets\/image-/)
-    const persistedImageSrc = await reopenedPreview.locator('#responsive').getAttribute('src')
-    expect(readFileSync(join(fixture.workspace, persistedImageSrc!))).toEqual(m23ReplacementPng)
+    await expect(reopenedPreview.locator('#responsive')).toHaveAttribute('src', imageUrl)
+    await expect.poll(() => reopenedPreview.locator('#responsive').evaluate(node => {
+      const image = node as HTMLImageElement
+      return { source: image.currentSrc, loaded: image.complete && image.naturalWidth > 0 }
+    })).toEqual({ source: imageUrl, loaded: true })
     facts.reopen = { documentIdBefore: docA, documentIdAfter: reopenedA!.documentId, sourceExact: true,
-      noPreviewProxyMaterial: true, imageSrc: persistedImageSrc, imageBytesMatch: true }
+      noPreviewProxyMaterial: true, embeddedImage: true, imageBytesMatch: true }
     facts.status = 'passed'
     expect(capture.pageErrors).toEqual([])
     await m23Shot(fixture, page, info, 'reopened-saved-html')

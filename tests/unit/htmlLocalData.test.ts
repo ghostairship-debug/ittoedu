@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { extractHtmlResources, type JavaScriptAnalysisCache } from '../../src/main/workbench/htmlImport/extractHtmlResources'
+import { extractHtmlResources, type JavaScriptAnalysisCache } from '../../src/core/htmlImport/extractHtmlResources'
 
 const bytes = (text: string) => new TextEncoder().encode(text)
 const json = bytes('[{"name":"原始数据","count":0}]')

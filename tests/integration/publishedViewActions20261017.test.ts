@@ -1,12 +1,10 @@
 // @vitest-environment node
-import { setRootContainers } from '../helpers/glxWorkFixture'
+import { glxObservationFixture } from '../helpers/glxObservationFixture'
 import { expect, it } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { HtmlActionService, type PublishedActionPreviewPort, type PublishedActionTarget } from '../../src/main/workbench/observation/HtmlActionService'
 import type { HtmlActionFramePort, PublishedActionAutomationContext } from '../../src/main/workbench/observation/HtmlActionDesktopPort'
 import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
 import { ViewObservationService } from '../../src/main/workbench/observation/ViewObservationService'
-import type { ViewObservationSnapshot } from '../../src/shared/workbench/viewObservation'
 import { mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -21,16 +19,14 @@ import { modelToolResult } from '../../src/core/tools/modelToolResult'
 const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'))
 
 function fixture(showCheckFeedback = false) {
-  const project = createBlankCourseProjectV10('View actions'); project.id = 'project'
-  setRootContainers(project, ['first', 'second'].map(id => ({ id, kind: 'slide', title: id, childIds: [] })))
-  const snapshot: ViewObservationSnapshot = { documentId: 'doc', epoch: 'epoch', revision: 1,
-    model: { kind: 'course-v10', project, resources: { assets: {}, components: {} } }, binding: { kind: 'untitled', suggestedName: 'view' },
-    dirty: true, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
+  const { snapshot, projectId } = glxObservationFixture('View actions', ['first', 'second'])
+  snapshot.documentId = 'doc'
+  snapshot.revision = 1
   let current: PublishedActionAutomationContext | undefined, mounts = 0, clicks = 0, value = '', slider = '0', failAfterInput = false, lastFrame = ''
   let mismatch = false, inputs = 0
   const images = new ObservationImageStore()
   const target = (locationId = 'first'): PublishedActionTarget => ({ snapshot,
-    identity: { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, projectId: project.id, locationId, stateId: null } })
+    identity: { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, projectId, locationId, stateId: null } })
   const published: PublishedActionPreviewPort = {
     async contextForTarget(input) {
       if (!current || current.identity.revision !== input.identity.revision) {
@@ -45,12 +41,13 @@ function fixture(showCheckFeedback = false) {
       return context
     },
     async readState(context) { return { locationId: context.identity.locationId, stateId: null,
+      pageIndex: context.identity.locationId === 'first' ? 0 : 1, pageCount: 2,
       structure: [`clicks:${clicks};value:${value};slider:${slider}`], diagnostics: [] } },
     releaseRun() { current = undefined },
   }
   const frames: HtmlActionFramePort = {
     async frameToken(context) { return 'frameToken' in context ? context.frameToken : 'html-root' },
-    async observe() { return { url: 'courseware-editor://app/observation.html', title: 'Published', readyState: 'complete', pageIndex: 0, pageCount: 2,
+    async observe() { return { url: 'courseware-editor://app/observation.html', title: 'Published', readyState: 'complete', pageIndex: 0, pageCount: 1,
       structure: [], diagnostics: [], elements: [
         { path: [0], fingerprint: 'button', tag: 'button', role: '', label: 'Increment', text: 'Increment', editable: false, rect: { x: 0, y: 0, width: 80, height: 30 } },
         { path: [1], fingerprint: 'input', tag: 'input', role: '', label: 'Answer', text: '', editable: true, value, rect: { x: 0, y: 40, width: 80, height: 30 } },
@@ -96,6 +93,8 @@ it('shares one action owner for persistent Published click, fill, nested slider,
   const second = await f.service.observePublished('run', f.target('second'))
   const returned = await f.service.observePublished('run', f.target())
   expect(second.identity.locationId).toBe('second')
+  expect(second).toMatchObject({ pageIndex: 1, pageCount: 2 })
+  expect(returned).toMatchObject({ pageIndex: 0, pageCount: 2 })
   expect(returned.structure).toEqual(range.structure)
   expect(returned.identity.viewGeneration).toBe(first.identity.viewGeneration)
   expect(f.mounts()).toBe(1)
@@ -182,7 +181,7 @@ it('checks a sequence with fresh handles and returns the same receipt without re
   const host = new DocumentHostService(path.join(directory, 'documents'))
   const runId = 'check'
   try {
-    const session = await host.internalAPI.create(f.snapshot.model, 'view.glx')
+    const session = await host.createGlx(f.snapshot.model)
     Object.assign(f.snapshot, session)
     host.tools.configureHostServices({ observations: {
       observe: ({ runId }) => f.service.observePublished(runId, f.target()),
@@ -266,7 +265,7 @@ it('keeps the captured GLX frame in place and adds no pixels during state-only a
   const requests: ModelRequest[] = []
   let engine: ExecutionEngine | undefined, captures = 0
   try {
-    const session = await host.internalAPI.create(f.snapshot.model, 'view.glx')
+    const session = await host.createGlx(f.snapshot.model)
     Object.assign(f.snapshot, session)
     const capture = f.frames.capture
     f.frames.capture = async (...args) => { captures++; return capture(...args) }
@@ -342,7 +341,7 @@ it.each(['measured-mismatch', 'unknown', 'unknown-replay'] as const)('uses the f
   const directory = await mkdtemp(path.join(os.tmpdir(), 'view-input-outcome-')), f = fixture()
   try {
     const host = new DocumentHostService(path.join(directory, 'documents'))
-    const session = await host.internalAPI.create(f.snapshot.model, 'view.glx')
+    const session = await host.createGlx(f.snapshot.model)
     Object.assign(f.snapshot, session)
     host.tools.configureHostServices({ observations: {
       observe: ({ runId }) => f.service.observePublished(runId, f.target()),
@@ -398,7 +397,7 @@ it('blocks a legacy unknown preview input without effectTargets after a cold Eng
   let engine: ExecutionEngine | undefined, coldEngine: ExecutionEngine | undefined
   try {
     const host = new DocumentHostService(path.join(directory, 'documents'))
-    const session = await host.internalAPI.create(f.snapshot.model, 'legacy-view.glx')
+    const session = await host.createGlx(f.snapshot.model)
     Object.assign(f.snapshot, session)
     host.tools.configureHostServices({ observations: {
       observe: ({ runId }) => f.service.observePublished(runId, f.target()),

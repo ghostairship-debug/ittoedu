@@ -1,9 +1,12 @@
 import { _electron as electron, expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { openCourseProjectArchive } from '../../src/core/drivers/codecs/courseProjectArchive'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { active, openProject, projectFile, save, showAssistant, snapshot } from './helpers/glxDesktopFiles'
+import { chooseM20Workspace } from './helpers/g20M20Harness'
 import { BACKGROUND_E2E_ENV } from '../../src/main/windowVisibility'
 import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import { disclosedExecutionSettings } from '../../src/shared/workbench/executionDesktop'
@@ -11,6 +14,7 @@ import { disclosedExecutionSettings } from '../../src/shared/workbench/execution
 const root = resolve(__dirname, '../..')
 const teamoEndpoint = 'https://api.teamorouter.com/v1'
 const imageModel = 'gpt-image-2'
+const prompt = '简洁教学插图：一片绿色叶子和一束温暖阳光，纯白背景，无文字。'
 const sse = (value: unknown) => `data: ${JSON.stringify(value)}\n\n`
 
 function expectSupportedRaster(mimeType: string, raw: Uint8Array) {
@@ -43,28 +47,17 @@ function textFixture() {
     for await (const chunk of request) chunks.push(Buffer.from(chunk))
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
     if (body.model !== 'fixture-image-controller') throw new Error('Unexpected text model')
-    const prior = body.messages.flatMap((message: any) => message.role === 'assistant' && Array.isArray(message.tool_calls)
-      ? message.tool_calls.map((call: any) => call.function?.name) : [])
-    const load = modelToolWireName('tools.load'), generate = modelToolWireName('image.generate')
+    const generate = modelToolWireName('file.write')
+    const write = body.tools?.find((item: any) => item.function?.name === generate)
+    if (!write?.function?.parameters?.properties?.kind?.enum?.includes('image')) throw new Error('Image creation is unavailable')
+    const returned = body.messages.some((message: any) => message.role === 'tool' && message.tool_call_id === 'make-image')
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
-    if (!prior.includes(load)) {
-      requests.push('tools.load')
-      response.write(sse({ id: 'load-media', model: body.model, choices: [{ index: 0,
-        delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'load-media', type: 'function',
-          function: { name: load, arguments: JSON.stringify({ families: ['media'] }) } }] }, finish_reason: null }] }))
-      response.end(sse({ id: 'load-media', model: body.model, choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] }) + 'data: [DONE]\n\n')
-    } else if (!prior.includes(generate)) {
+    if (!returned) {
+      if (requests.length) throw new Error('Second image request refused')
       requests.push('image.generate')
-      if (requests.filter(value => value === 'image.generate').length !== 1) throw new Error('Second image request refused')
-      const fixed = body.messages.find((message: any) => typeof message.content === 'string'
-        && message.content.startsWith('本次固定文档与权限'))
-      if (!fixed) throw new Error('Missing frozen document target')
-      const references = JSON.parse(fixed.content.slice(fixed.content.indexOf('：') + 1))
-      if (!references[0]?.target) throw new Error('Missing image target')
       response.write(sse({ id: 'make-image', model: body.model, choices: [{ index: 0,
         delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'make-image', type: 'function',
-          function: { name: generate, arguments: JSON.stringify({ target: references[0].target,
-            prompt: '简洁教学插图：一片绿色叶子和一束温暖阳光，纯白背景，无文字。' }) } }] },
+          function: { name: generate, arguments: JSON.stringify({ mode: 'create', kind: 'image', prompt }) } }] },
         finish_reason: null }] }))
       response.end(sse({ id: 'make-image', model: body.model, choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] }) + 'data: [DONE]\n\n')
     } else {
@@ -88,8 +81,8 @@ test('TeamoRouter gpt-image-2: live catalog, one image job, raster preview and s
   const directory = mkdtempSync(join(base, 'run-'))
   const workspace = join(directory, 'workspace'), profile = join(directory, 'profile')
   mkdirSync(workspace)
-  const filename = join(workspace, 'TeamoRouter图片验收.h5lesson')
-  copyFileSync(join(root, 'tests/fixtures/course-project-v9/slide-native.h5lesson'), filename)
+  const name = 'TeamoRouter图片验收.glx', filename = join(workspace, name)
+  await projectFile(filename, 'TeamoRouter 图片验收')
   const fixture = textFixture()
   await new Promise<void>(done => fixture.server.listen(0, '127.0.0.1', done))
   const localBase = `http://127.0.0.1:${(fixture.server.address() as { port: number }).port}/v1`
@@ -153,32 +146,31 @@ test('TeamoRouter gpt-image-2: live catalog, one image job, raster preview and s
     // Settings were written through the product IPC after the first render. Reload the
     // renderer so the visible composer freezes the same roles at Send.
     await page.reload()
-    await expect(page.getByLabel('给创作助手发消息')).toBeVisible()
-
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1600, 900))
     stage = 'workspace'
-    await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }) }, workspace)
-    await page.getByLabel('切换工作空间', { exact: true }).click()
-    await page.getByRole('button', { name: '选择其他工作空间文件夹…', exact: true }).click()
-    const tree = page.locator('.lesson-directory-tree')
-    await tree.getByRole('button', { name: 'TeamoRouter图片验收.h5lesson', exact: true }).dblclick()
-    await expect.poll(async () => (await page.evaluate(async path => (await window.desktopAPI!.documents!.list())
-      .some(item => item.binding.kind === 'file' && item.binding.path === path), filename))).toBe(true)
-    const initial = await page.evaluate(async path => (await window.desktopAPI!.documents!.list())
-      .find(item => item.binding.kind === 'file' && item.binding.path === path), filename)
-    expect(initial?.model.kind).toBe('course-v9')
-    if (!initial || initial.model.kind !== 'course-v9') throw new Error('V9 document not open')
-    const location = initial.model.project.locations.find(value => value.kind === 'slide-scene')
-    if (!location) throw new Error('Slide target missing')
+    await chooseM20Workspace(app, page, workspace)
+    await openProject(page, name)
+    const initial = await snapshot(page, filename)
+    const read = () => page.evaluate(id => window.desktopAPI!.documents!.read(id), initial.documentId)
+    const project = modelToProjectData(initial.model)
+    expect(project.canvas.blocks).toHaveLength(0)
+    const targetPage = project.deck.pages[0]!
+    await showAssistant(page)
 
     stage = 'one-paid-image-request'
     evidence.result = 'send-intended'
     writeFileSync(join(directory, 'send-intent.json'), JSON.stringify({ stage, at: new Date().toISOString(),
       route: 'teamorouter', model: imageModel, repeatPolicy: 'never retry after unknown result' }, null, 2))
-    await page.getByLabel('给创作助手发消息').fill('生成一张叶子与阳光的教学插图，先给我预览，不要自动插入。')
+    await page.getByLabel('给果铃AI发消息').fill('生成一张叶子与阳光的教学插图，先给我预览，不要自动插入。')
     await page.getByRole('button', { name: '发送', exact: true }).click()
     await expect(page.getByRole('dialog', { name: '发送前的服务与范围说明' })).toHaveCount(0)
     evidence.result = 'send-clicked'
 
+    stage = 'single-image-grant'
+    const grant = page.getByRole('region', { name: '工具执行请求' })
+    await expect(grant).toContainText('向图片服务发送提示以生图')
+    await expect(grant.getByLabel('执行内容')).toContainText('一片绿色叶子和一束温暖阳光')
+    await grant.getByRole('button', { name: '允许', exact: true }).click()
     stage = 'image-job'
     await expect.poll(async () => {
       const state = await page.evaluate(async path => {
@@ -229,11 +221,14 @@ test('TeamoRouter gpt-image-2: live catalog, one image job, raster preview and s
     evidence.actualImageFormat = preview.mimeType
 
     stage = 'visible-preview-and-apply'
-    const card = page.locator('.execution-timeline__card--image').first()
+    const latest = page.getByRole('button', { name: /回到最新/ })
+    if (await latest.isVisible()) await latest.click()
+    const card = page.locator('.execution-timeline__card--image')
+    await expect(card).toHaveCount(1)
     await expect(card).toBeVisible()
     const details = card.locator('details').first()
     if (!await details.evaluate(element => (element as HTMLDetailsElement).open)) await details.locator('summary').click()
-    await expect(card.getByRole('status')).toHaveText('已生成，尚未应用')
+    await expect(card.locator('header').getByRole('status')).toHaveText('图片已生成')
     await card.getByRole('button', { name: '预览图片', exact: true }).click()
     await expect(card.getByAltText('生成的图片预览')).toBeVisible()
     const visiblePreview = await card.getByAltText('生成的图片预览').evaluate(async node => {
@@ -244,8 +239,9 @@ test('TeamoRouter gpt-image-2: live catalog, one image job, raster preview and s
     expect(visiblePreview.naturalWidth).toBe(resource.width)
     expect(visiblePreview.naturalHeight).toBe(resource.height)
     expect(Buffer.from(visiblePreview.bytes)).toEqual(Buffer.from(preview.bytes))
-    await card.getByLabel('应用到 H5 演示').selectOption(initial.documentId)
-    await card.getByLabel('插入位置').selectOption(location.id)
+    expect((await read()).revision).toBe(initial.revision)
+    await card.getByLabel('应用到文档').selectOption(initial.documentId)
+    await card.getByLabel('目标页面').selectOption(targetPage.id)
     const placement = card.locator('details.image-result-card__placement')
     await placement.locator('summary').click()
     await placement.getByLabel('X', { exact: true }).fill('760')
@@ -253,31 +249,28 @@ test('TeamoRouter gpt-image-2: live catalog, one image job, raster preview and s
     await placement.getByLabel('宽', { exact: true }).fill('400')
     await placement.getByLabel('高', { exact: true }).fill('280')
     await card.getByRole('button', { name: '插入图片', exact: true }).click()
-    const read = () => page.evaluate(id => window.desktopAPI!.documents!.read(id), initial.documentId)
-    await expect.poll(async () => (await read()).revision).toBeGreaterThan(initial.revision)
+    await expect.poll(async () => (await read()).undoDepth).toBe(initial.undoDepth + 1)
     const applied = await read()
-    if (applied.model.kind !== 'course-v9') throw new Error('Course changed type')
-    const oldIds = new Set(initial.model.project.surfaces.flatMap(surface => surface.type === 'slide'
-      ? surface.scenes.flatMap(scene => scene.layerItems.map(item => item.layerItemId)) : []))
-    const inserted = applied.model.project.surfaces.flatMap(surface => surface.type === 'slide'
-      ? surface.scenes.flatMap(scene => scene.layerItems.filter(item => item.kind === 'native'
-        && item.content.nativeType === 'image' && !oldIds.has(item.layerItemId))) : [])
-    expect(inserted).toHaveLength(1)
-    await page.locator('.course-light-tools').getByRole('button', { name: '保存', exact: true }).click()
-    await expect(page.locator('.workspace-document-status')).toHaveText('已保存')
-    const archive = openCourseProjectArchive(new Uint8Array(readFileSync(filename)))
-    expect(archive.project).toEqual(applied.model.project)
-    const insertedItem = inserted[0]
-    if (!insertedItem || insertedItem.kind !== 'native' || insertedItem.content.nativeType !== 'image')
-      throw new Error('Inserted image missing from saved course')
-    expect(Buffer.from(archive.assetFiles[insertedItem.content.data.assetId]!)).toEqual(Buffer.from(preview.bytes))
-    await page.locator('.workspace-document-tabs').getByRole('button', { name: '关闭 TeamoRouter图片验收.h5lesson', exact: true }).click()
-    await tree.getByRole('button', { name: 'TeamoRouter图片验收.h5lesson', exact: true }).dblclick()
-    const reopenedId = await page.locator('.course-editor-frame:visible').getAttribute('data-document-id')
-    expect(reopenedId).toBeTruthy()
-    expect(reopenedId).not.toBe(initial.documentId)
-    const reopened = await page.evaluate(id => window.desktopAPI!.documents!.read(id!), reopenedId)
-    expect(reopened.model).toEqual(applied.model)
+    const current = modelToProjectData(applied.model)
+    expect(current.canvas.blocks).toHaveLength(1)
+    const inserted = current.canvas.blocks[0]!
+    expect(inserted).toMatchObject({ pageId: targetPage.id, frame: { x: 760, y: 380, w: 400, h: 280 } })
+    const expected = Buffer.from(preview.bytes)
+    expect(Buffer.from(applied.model.resources.assets[inserted.path]!)).toEqual(expected)
+    await save(page)
+    const disk = await readGlxModel(filename)
+    expect(modelToProjectData(disk).canvas).toEqual(current.canvas)
+    expect(Buffer.from(disk.resources.assets[inserted.path]!)).toEqual(expected)
+    await page.getByRole('button', { name: '关闭 ' + name, exact: true }).click()
+    await expect(active(page)).toHaveCount(0)
+    await openProject(page, name)
+    const reopened = await snapshot(page, filename)
+    expect(reopened.documentId).not.toBe(initial.documentId)
+    const restored = modelToProjectData(reopened.model)
+    expect(restored.manifest.projectId).toBe(project.manifest.projectId)
+    expect(restored.deck).toEqual(current.deck)
+    expect(restored.canvas).toEqual(current.canvas)
+    expect(Buffer.from(reopened.model.resources.assets[inserted.path]!)).toEqual(expected)
     evidence.result = 'ready-preview-insert-saved-reopened'
     evidence.imageGenerateToolCalls = fixture.requests.filter(value => value === 'image.generate').length
     evidence.textFixtureRequests = fixture.requests.length

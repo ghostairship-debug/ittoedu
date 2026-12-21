@@ -15,11 +15,11 @@ import { HtmlPreviewPane } from '../../src/renderer/documentFiles/html/HtmlPrevi
 import { sourceTextChange } from '../../src/renderer/documentFiles/html/htmlEditingTarget'
 import { HtmlSourceAnalysis } from '../../src/renderer/documentFiles/html/htmlSourceAnalysis'
 import { htmlPaintFixture } from '../helpers/htmlPaintFixture'
-import { mountHtmlPreviewAgent } from '../../src/player/htmlPreview/htmlPreviewAgent'
+import { mountHtmlPreviewAgent } from '../../src/shared/html/preview/htmlPreviewAgent'
 import { HtmlPreviewController } from '../../src/renderer/documentFiles/html/htmlPreviewController'
 import { HtmlLightEditOverlay } from '../../src/renderer/documentFiles/html/HtmlLightEditOverlay'
 import { HtmlTextDrafts } from '../../src/renderer/documentFiles/html/htmlTextDrafts'
-import { createDomAuthoring } from '../../src/components/web/authoringDom'
+import { createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
 import { HTML_AUTHORING_CONSUMER_ID, extractHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 
 const imageUrl = (bytes: Uint8Array, mimeType = 'image/png') => `data:${mimeType};base64,${Buffer.from(bytes).toString('base64')}`
@@ -43,7 +43,7 @@ async function setup(source: string, entryName = 'lesson.html') {
   return { root, filename, host, snapshot, lease, context, service }
 }
 
-it('saves an independent HTML text format through Main, undo/redo and a cold saved consumer without changing its neighbor', async () => {
+it('saves an independent HTML text format through Main, undo/redo and a cold native reopen without changing its neighbor', async () => {
   const source = '<html><head><style>p{font-size:12px}</style></head><body><p id="title">Title</p><p id="neighbor">Keep</p><button onclick="window.clicked=true">Run</button></body></html>'
   const f = await setup(source)
   const frame = document.createElement('iframe'); document.body.append(frame)
@@ -63,14 +63,13 @@ it('saves an independent HTML text format through Main, undo/redo and a cold sav
     const patch = { 'font-size': '24px', color: '#123456' }
     expect(await f.service.edit({ type: 'html-preview.edit', operationId: 'format-title', documentId: f.snapshot.documentId, epoch: f.snapshot.epoch,
       baseRevision: f.snapshot.revision, bindingVersion: f.lease.bindingVersion, leaseId: 'lease', loadId: 'load', target: 'title',
-      change: { kind: 'style', patch } }, f.context)).toMatchObject({ status: 'applied', patch: { authoringRecords: {
-        [authoring.authorKey]: { overrides: { style: patch } },
-      } } })
+      change: { kind: 'style', patch } }, f.context)).toMatchObject({ status: 'applied' })
     const after = await f.host.internalAPI.read(f.snapshot.documentId)
     expect(after.undoDepth).toBe(f.snapshot.undoDepth + 1)
     expect(after.model.kind).toBe('text')
     if (after.model.kind !== 'text') throw new Error('text')
-    expect(extractHtmlAuthoringRecords(after.model.source).source).toBe(source)
+    expect(extractHtmlAuthoringRecords(after.model.source).source).toBe(after.model.source)
+    expect(after.model.source).toContain('<p id="neighbor">Keep</p>')
     const undo = await f.host.internalAPI.dispatch({ documentId: after.documentId, epoch: after.epoch, baseRevision: after.revision,
       operationId: 'undo-format', actor: 'human', mutation: { type: 'undo' } })
     expect(undo.status).toBe('applied')
@@ -81,16 +80,17 @@ it('saves an independent HTML text format through Main, undo/redo and a cold sav
     await f.host.internalAPI.save(after.documentId)
     const cold = await new DocumentHostService(path.join(f.root, 'reopen-format')).open(f.filename)
     if (cold.model.kind !== 'text') throw new Error('text')
-    expect(readHtmlAuthoringRecords(cold.model.source)[authoring.authorKey].overrides.style).toEqual(patch)
+    expect(cold.model.source).toBe(after.model.source)
+    expect(readHtmlAuthoringRecords(cold.model.source)).toEqual({})
     doc.open(); doc.write(cold.model.source); doc.close()
-    new Function('window', 'document', doc.getElementById(HTML_AUTHORING_CONSUMER_ID)!.textContent!)(doc.defaultView!, doc)
+    expect(doc.getElementById(HTML_AUTHORING_CONSUMER_ID)).toBeNull()
     expect(doc.defaultView!.getComputedStyle(doc.getElementById('title')!).fontSize).toBe('24px')
     expect(doc.defaultView!.getComputedStyle(doc.getElementById('title')!).color).toBe('rgb(18, 52, 86)')
     expect(doc.defaultView!.getComputedStyle(doc.getElementById('neighbor')!).fontSize).toBe('12px')
     expect(doc.getElementById('neighbor')!.textContent).toBe('Keep')
     doc.querySelector('button')!.click()
     expect(Reflect.get(doc.defaultView!, 'clicked')).toBe(true)
-    Reflect.get(doc.defaultView!, '__cwHtmlAuthoringConsumer').dispose()
+    expect(Reflect.get(doc.defaultView!, '__cwHtmlAuthoringConsumer')).toBeUndefined()
   } finally { frame.remove() }
 })
 
@@ -121,7 +121,9 @@ it('moves an inline drawing as a single authored frame without turning it into a
     const cold = await new DocumentHostService(path.join(f.root, 'reopen-map')).open(f.filename)
     if (cold.model.kind !== 'text') throw new Error('text')
     expect(cold.model.source).toContain('<circle cx="26" cy="18" r="12"/></svg><p>Trail</p>')
-    expect(readHtmlAuthoringRecords(cold.model.source)[authorKey].overrides).toEqual({ geometry })
+    expect(readHtmlAuthoringRecords(cold.model.source)).toEqual({})
+    doc.open(); doc.write(cold.model.source); doc.close()
+    expect(doc.querySelector('svg')!.style.translate).toBe('12px 35px')
   } finally { frame.remove() }
 })
 

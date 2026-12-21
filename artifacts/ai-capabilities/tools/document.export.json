@@ -11,39 +11,18 @@
         "enum": [
           "html-offline",
           "html-online",
-          "web-package",
-          "pptx",
-          "pdf",
-          "docx"
+          "web-package"
         ],
         "type": "string"
       },
       "options": {
         "additionalProperties": false,
         "properties": {
-          "orientation": {
+          "readerProfile": {
             "enum": [
-              "auto",
-              "portrait",
-              "landscape"
+              "safe",
+              "enhanced"
             ],
-            "type": "string"
-          },
-          "pageIds": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "pageSize": {
-            "enum": [
-              "A4",
-              "letter",
-              "surface-native"
-            ],
-            "type": "string"
-          },
-          "programId": {
             "type": "string"
           }
         },
@@ -55,7 +34,7 @@
     },
     "type": "object"
   },
-  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
+  "invocation": "普通连接启动时确定核心工具。专业工具按真实授权和当前任务发现，离线索引只提供查询。",
   "name": "document.export",
   "version": 1
 }

@@ -2,6 +2,7 @@ import { documentSaveLabel } from '../lessonWorkspace/view/WorkspaceDocumentStat
 import { editorShortcut } from '../../shared/editorShortcuts'
 import type { MarkdownProjection } from '../../shared/document/markdownIdentity'
 import { captureMarkdownSelection, capturePlainTextSelection, usePinnedSelection, workbenchSelection } from '../workbench/SelectionContextController'
+import { ElementCardIndicator, documentCardNavigation } from '../workbench/elementCards/ElementCardIndicator'
 import { TextAiButton, textCardLabel } from '../workbench/elementCards/ElementTextCards'
 import { prepareDocumentTextEdit, requestDocumentSelection } from '../document/documentSelectionCommands'
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -137,7 +138,7 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
   const draftTicket = useRef(0)
   const currentRef = session.ref
   const resolveImage = (href: string) => resolveFileDocumentImage(href)
-  const isText = committed?.model.kind === 'text'
+  const isText = committed?.model.kind === 'text' && !committed.model.resources?.glx
   const isHtml = isText && /\.html?$/i.test(committed.binding.kind === 'file' ? committed.binding.path : committed.binding.suggestedName)
   const textPath = committed?.binding.kind === 'file' ? committed.binding.path : undefined
   const isTxt = isText && /\.txt$/i.test(textPath ?? (committed.binding.kind === 'untitled' ? committed.binding.suggestedName : ''))
@@ -309,6 +310,7 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
   }, preserveAndClose }))
   const status = state.conflict ? state.conflictOrigin === 'session' ? '本次输入待合并' : '存在文件冲突' : committed ? `${documentSaveLabel({ ...committed, dirty: state.dirty, saving: state.saving })}${htmlPendingDraft ? ' · 有未应用文字稿' : ''}` : '正在打开'
   const documentActions = <>
+    {active && committed && <ElementCardIndicator documentId={committed.documentId} navigation={documentCardNavigation(setError)} />}
     <span role="status" className="lesson-document-status" title={pendingScripts.join('、') || undefined}>
       {pendingScripts.length ? `网页${status} · ${pendingScripts.length} 份脚本未存` : status}
     </span>
@@ -352,7 +354,7 @@ export const LessonDocumentEditor = forwardRef<LessonDocumentEditorHandle, Lesso
     </aside>}
     {isHtml && committed && <div className="lesson-document-editor__html-body" inert={state.conflictHunks.length > 0}><HtmlDocumentEditor ref={htmlEditor} active={active} tabId={htmlTabId} committed={committed} source={state.source} documents={port.documents} onOpenDocument={onOpenDocument} onOpenModel={onOpenModel} documentActions={documentActions} onPendingDraftChange={setHtmlPendingDraft} onPendingScriptsChange={setPendingScripts} onDraft={source => { const ticket = ++draftTicket.current; queueMicrotask(() => { if (ticket === draftTicket.current) session.edit(source, operationGroup.current) }) }} onUndo={() => session.undo()} onRedo={() => session.redo()} onSave={() => { void flush(true) }} /></div>}
     {isText && !isHtml && !lightFormat && committed && <div className="lesson-document-editor__text-body" inert={state.conflictHunks.length > 0}><PlainTextDocumentEditor snapshot={committed} documentEpoch={committed.epoch} documentId={session.documentId ?? undefined} active={active} ref={textEditor} source={state.source} revision={committed.revision} onDraft={source => { const ticket = ++draftTicket.current; queueMicrotask(() => { if (ticket === draftTicket.current) session.edit(source, operationGroup.current) }) }} onUndo={() => session.undo()} onRedo={() => session.redo()} /></div>}
-    {committed && isMarkdown && parsedSource && <div className="lesson-document-editor__markdown-body" inert={state.conflictHunks.length > 0}><SharedDocumentEditor ref={editor} toolbarHost={markdownToolbar} compactDocumentToolbar lightTextFormatting={lightFormat} cardDocumentId={session.documentId ?? undefined} active={active} document={document} revision={state.source} sourceDraft={state.source} target="file" initialMode={parsedSource.status === 'valid' ? 'layout' : 'source'} resolveImage={resolveImage}
+    {committed && isMarkdown && parsedSource && <div className="lesson-document-editor__markdown-body" inert={state.conflictHunks.length > 0}><SharedDocumentEditor ref={editor} toolbarHost={markdownToolbar} compactDocumentToolbar lightTextFormatting={lightFormat} cardDocumentId={session.documentId ?? undefined} cardEpoch={committed.epoch} cardRevision={committed.model.source === state.source ? committed.revision : undefined} active={active} document={document} revision={state.source} sourceDraft={state.source} target="file" initialMode={parsedSource.status === 'valid' ? 'layout' : 'source'} resolveImage={resolveImage}
       projectionDiagnostics={parsedSource.diagnostics}
       sourceMap={parsedSource.status === 'valid' ? parsedSource.sourceMap : undefined}
       editPreviews={editPreviews}

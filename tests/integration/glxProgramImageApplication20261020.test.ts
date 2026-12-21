@@ -1,7 +1,4 @@
 // @vitest-environment node
-import { beforeAll as prepareProgramSourceForTests } from 'vitest'
-import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
-prepareProgramSourceForTests(async () => { await loadBuiltinComponentSource('guoling.html-program') })
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -14,37 +11,33 @@ import { ExecutionEventStore } from '../../src/main/workbench/execution/Executio
 import { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 import { ImageResultsDesktopService } from '../../src/main/workbench/images/ImageResultsDesktopService'
 import { imageProvenance } from '../../src/main/workbench/images/imageRoute'
-import { createBlankCourseProjectV10, createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
-import { courseAuthorFieldTarget } from '../../src/core/tools/ToolTargets'
-import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { documentDigest } from '../../src/core/documents/documentDigest'
 import { collectPageFiles, pageImageReader, prepareDirectHtml } from '../../src/main/workbench/execution/directHtml'
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
 import type { ImageModelSelection } from '../../src/shared/workbench/images'
-import type { DocumentSnapshot } from '../../src/shared/workbench/document'
+import { applyProjectEditToSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 
-function model(snapshot: DocumentSnapshot) {
-  if (snapshot.model.kind !== 'course-v10') throw new Error('Expected component project')
-  return snapshot.model
-}
+const program = '<!doctype html><html><body><button id="go">保持互动</button><script>document.querySelector("#go").onclick=()=>document.body.dataset.clicked="yes"</script></body></html>'
 const selection: ImageModelSelection = { imageModel: 'local-fixture', connection: { id: 'fixture', revision: 1, provider: 'openai', protocol: 'chatgpt-responses',
   baseURL: 'https://chatgpt.com/backend-api/codex', accountId: 'fixture', auth: { kind: 'oauth', credentialRef: 'fixture' }, billing: { kind: 'unknown' },
   capabilities: { tools: 'unknown', vision: 'unknown', stream: 'unknown', reasoning: 'unknown' } } }
 
-async function fixture(program = true, content?: string) {
+async function fixture(content?: string) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'glx-program-image-')), documents = new DocumentHostService(path.join(root, 'documents'))
-  const project = program ? createBlankProgramProject('程序图片') : createBlankCourseProjectV10('幻灯片图片')
-  const rootId = project.rootIds[0]!
-  if (program) project.instances[rootId].data = { html: content ?? '<!doctype html><html><body><button id="go">保持互动</button><script>document.querySelector("#go").onclick=()=>document.body.dataset.clicked="yes"</script></body></html>' }
-  const snapshot = await documents.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'images.glx')
+  const snapshot = content
+    ? await documents.internalAPI.create({ kind: 'text', source: content, resources: {
+      assets: { 'scene.png': await fs.readFile('tests/fixtures/g20M17/local-media.png') }, components: {},
+    } }, 'images.html')
+    : await documents.createGlx(createGlxModel({ title: '程序图片', files: { 'index.html': Buffer.from(program) } }))
   const conversations = new ConversationStore({ directory: path.join(root, 'conversations') })
   await conversations.registerWorkspace({ workspaceId: 'workspace', rootPath: root, managed: false, authorization: 'user-selected' })
   const conversation = await conversations.createConversation({ workspaceId: 'workspace', conversationId: 'conversation' })
   await conversations.updateConversation({ workspaceId: 'workspace', conversationId: 'conversation', expectedRevision: conversation.revision,
     patch: { runIndex: { builtinRunIds: [], externalRunIds: ['images'], externalPortIds: [] } } })
   const runs = new ExecutionRunStore(path.join(root, 'runs')), events = new ExecutionEventStore({ directory: path.join(root, 'events') })
-  const bytes = content ? await fs.readFile('tests/fixtures/g20M17/local-media.png')
-    : await sharp({ create: { width: 32, height: 24, channels: 4, background: '#3377bb' } }).png().toBuffer()
+  const bytes = await sharp({ create: { width: 32, height: 24, channels: 4, background: '#3377bb' } }).png().toBuffer()
   const images = new ImageGenerationService({ directory: path.join(root, 'images'), provider: { async generate(request, references) {
     return { status: 'completed', images: [{ bytes, mimeType: 'image/png', filename: 'fixture.png' }], provenance: imageProvenance(request, references) }
   } } })
@@ -52,93 +45,106 @@ async function fixture(program = true, content?: string) {
     execution: { conversations, runs, events, appendExternalEvent: async input => { await events.append(input) } }, selection: async () => selection })
   const owner = { workspaceId: 'workspace', conversationId: 'conversation', runId: 'images', jobId: 'generated' }
   const generated = await images.run({ jobId: owner.jobId, runId: owner.runId, documentId: snapshot.documentId, operation: 'generate', prompt: 'local fixture', selection })
-  return { root, documents, project, snapshot, rootId, service, images, owner, resourceId: generated.resources[0]!.resourceId,
-    async cleanup() { await service.flush(); service.dispose(); await fs.rm(root, { recursive: true, force: true }) } }
+  return { root, documents, snapshot, service, images, bytes, owner, resourceId: generated.resources[0]!.resourceId,
+    async reopen(filename: string) {
+      const cold = new DocumentHostService(path.join(root, 'cold'))
+      try { return await cold.internalAPI.open(filename) } finally { await closeTestDocuments(cold) }
+    },
+    async cleanup() {
+      await service.flush(); service.dispose()
+      await closeTestDocuments(documents)
+      await fs.rm(root, { recursive: true, force: true })
+    } }
 }
 
-it('applies a ready image into the actual Source program native plane with one History entry and preserved program source', async () => {
+it('adds a GLX image beside the authored HTML and keeps it in place through subsequent source edits', async () => {
   const h = await fixture()
   try {
+    const { documentId, epoch, revision } = h.snapshot
+    const initial = modelToProjectData(h.snapshot.model), page = initial.deck.pages[0]!
     const input = { type: 'apply', ...h.owner, actionId: crypto.randomUUID(), resourceId: h.resourceId, frame: { x: 28, y: 41, width: 160, height: 120 },
-      target: { documentId: h.snapshot.documentId, epoch: h.snapshot.epoch, revision: h.snapshot.revision, label: '程序根', address: { kind: 'course-instance', instanceId: h.rootId } } }
+      target: { documentId, epoch, revision, label: page.title, address: { kind: 'glx-page', pageId: page.id } } }
     const result = await h.service.operate(input)
     expect(result).toMatchObject({ status: 'applied' }); expect(await h.service.operate(input)).toEqual(result)
-    const after = await h.documents.internalAPI.read(h.snapshot.documentId), project = model(after).project, original = h.project.instances[h.rootId]
-    expect(after.undoDepth).toBe(1); expect(project.rootIds).toEqual([h.rootId]); expect(componentSurfaces(project)).toEqual([])
-    const { childIds, ...root } = project.instances[h.rootId]
-    expect(root).toEqual(original); expect(root).not.toHaveProperty('frame'); expect(childIds).toHaveLength(1)
-    expect(project.definitions[original.definitionId]).toEqual(h.project.definitions[original.definitionId])
-    const image = project.instances[childIds![0]!]
-    expect(image.frame).toEqual({ width: 160, height: 120, transform: [1, 0, 0, 1, 28, 41] })
-    expect(project.definitions[image.definitionId].implementation).toMatchObject({ kind: 'builtin', key: 'guoling.image' })
-    expect(Object.keys(model(after).resources.assets)).toHaveLength(1)
-    await h.documents.tools.beginRun({ runId: 'program-edit', actor: 'agent', documents: [{ documentId: after.documentId,
-      writable: [{ kind: 'course-instance', surfaceId: h.rootId, instanceId: h.rootId }] }] })
+    const after = await h.documents.internalAPI.read(documentId), project = modelToProjectData(after.model)
+    expect(after.undoDepth).toBe(1)
+    expect(project.deck).toEqual(initial.deck)
+    expect(project.files[page.path]).toBe(program)
+    expect(project.canvas.blocks).toMatchObject([{ pageId: page.id, frame: { x: 28, y: 41, w: 160, h: 120 } }])
+    expect(Buffer.from(after.model.resources.assets[project.canvas.blocks[0]!.path]!)).toEqual(h.bytes)
+    await h.documents.tools.beginRun({ runId: 'program-edit', actor: 'agent', documents: [{ documentId, writable: [{ kind: 'document' }] }],
+      fileAccess: { workspaceRoot: h.root, permission: 'workspace' } })
     try {
-      const selector = await h.documents.tools.issueTarget('program-edit', after.documentId, { kind: 'course-instance', surfaceId: h.rootId, instanceId: h.rootId })
-      expect(await h.documents.tools.execute('program-edit', 'read-entry', { name: 'project.read', input: { project: selector, path: 'entry.html' } })).toMatchObject({ kind: 'read' })
-      const edit = await h.documents.tools.execute('program-edit', 'edit-entry', { name: 'project.apply', input: { project: selector, path: 'entry.html', edits: [{ old: '保持互动', new: '继续互动' }] } })
-      expect(edit, JSON.stringify(edit)).toMatchObject({ kind: 'read', data: { commit: 'committed' } })
-      const edited = await h.documents.internalAPI.read(after.documentId)
-      expect(model(edited).project.instances[h.rootId].childIds).toEqual(childIds)
-      expect(model(edited).project.instances[image.id]).toEqual(image)
-      expect(model(edited).project.instances[h.rootId].data).toMatchObject({ html: expect.stringContaining('继续互动') })
-      expect(await h.documents.internalAPI.dispatch({ documentId: edited.documentId, epoch: edited.epoch, baseRevision: edited.revision,
+      const entry = { source: 'project', path: page.path }
+      expect(await h.documents.tools.execute('program-edit', 'read-entry', { name: 'file.read', input: entry }))
+        .toMatchObject({ kind: 'read', data: { content: program } })
+      const edit = await h.documents.tools.execute('program-edit', 'edit-entry', { name: 'file.patch',
+        input: { ...entry, oldText: '保持互动', newText: '继续互动' } })
+      expect(edit, JSON.stringify(edit)).toMatchObject({ kind: 'read', data: { status: 'applied' } })
+      const edited = await h.documents.internalAPI.read(documentId), next = modelToProjectData(edited.model)
+      expect(next.canvas).toEqual(project.canvas)
+      expect(next.files[page.path]).toBe(program.replace('保持互动', '继续互动'))
+      expect(await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: edited.revision,
         actor: 'human', operationId: 'undo-program-text', mutation: { type: 'undo' } })).toMatchObject({ status: 'applied' })
     } finally { await h.documents.tools.stop('program-edit') }
-    const savedSnapshot = await h.documents.internalAPI.read(after.documentId)
-    const saved = path.join(h.root, 'saved.glx'); await h.documents.internalAPI.save(after.documentId, saved)
-    const cold = await new DocumentHostService(path.join(h.root, 'cold')).internalAPI.open(saved)
-    expect(cold.model).toEqual(savedSnapshot.model)
-    expect(await h.documents.internalAPI.dispatch({ documentId: after.documentId, epoch: after.epoch, baseRevision: savedSnapshot.revision,
+    const savedSnapshot = await h.documents.internalAPI.read(documentId)
+    expect(savedSnapshot.model).toEqual(after.model)
+    const saved = path.join(h.root, 'saved.glx'); await h.documents.internalAPI.save(documentId, saved)
+    expect((await h.reopen(saved)).model).toEqual(savedSnapshot.model)
+    expect(await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: savedSnapshot.revision,
       actor: 'human', operationId: 'undo-image', mutation: { type: 'undo' } })).toMatchObject({ status: 'applied' })
-    const undone = model(await h.documents.internalAPI.read(after.documentId))
-    expect(undone.project.instances).toEqual(model(h.snapshot).project.instances)
-    expect(undone.resources).toEqual(model(h.snapshot).resources)
+    expect((await h.documents.internalAPI.read(documentId)).model).toEqual(h.snapshot.model)
   } finally { await h.cleanup() }
 })
 
-it.each(['caption', 'image'])('keeps a concurrent human %s change when applying a ready result to a program image', async change => {
+it.each(['caption', 'image'])('keeps a concurrent human %s change when replacing one of two equal HTML image URLs', async change => {
   const original = 'scene.png'
-  const source = `<p>今天</p><img id="hero" src="${original}"><img src="${original}"><script>document.body.dataset.ready="yes"</script>`
-  const h = await fixture(true, source)
+  const source = `<!doctype html><html><head></head><body><p>今天</p><img id="hero" src="${original}"><img src="${original}"><script>document.body.dataset.ready="yes"</script></body></html>`
+  const h = await fixture(source)
   try {
-    const { documentId, epoch, revision } = h.snapshot, start = source.indexOf(original)
-    const address = courseAuthorFieldTarget(h.rootId, { instanceId: h.rootId, kind: 'image', initialValue: original,
-      sourceRegion: { kind: 'data', path: ['html'], start, end: start + original.length, encoding: 'html-attribute' } })
+    const { documentId, epoch, revision } = h.snapshot
+    const address = (html: string) => {
+      const from = html.indexOf(original)
+      return { kind: 'html-author-field', authorKey: 'hero', field: 'src', source: { from, to: from + original.length, quote: '"' },
+        record: { kind: 'image', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag: 'img', index: 1, attributes: { id: 'hero' } }], baseline: original }, overrides: {} } }
+    }
     const apply = { type: 'apply', ...h.owner, actionId: crypto.randomUUID(), resourceId: h.resourceId,
-      target: { documentId, epoch, revision, label: '所选内部图片', address } }
+      target: { documentId, epoch, revision, label: '所选网页图片', address: address(source) } }
     const draft = change === 'caption' ? source.replace('今天', '今天的风景') : source.replace(original, 'human.jpg')
-    const provide = h.documents.tools.provideImage.bind(h.documents.tools)
-    vi.spyOn(h.documents.tools, 'provideImage').mockImplementationOnce(async (...args) => {
+    const read = h.images.readOwnedResultResourceFromJob.bind(h.images)
+    vi.spyOn(h.images, 'readOwnedResultResourceFromJob').mockImplementationOnce(async input => {
       expect(await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, actor: 'human', operationId: 'manual',
-        mutation: { type: 'command', command: captureComponentOperation(h.project, [{ type: 'data.set', instanceId: h.rootId, path: ['html'], value: draft }]) } }))
-        .toMatchObject({ status: 'applied' })
-      return provide(...args)
+        mutation: { type: 'command', command: { type: 'markdown.replace', source: draft } } })).toMatchObject({ status: 'applied' })
+      return read(input)
     })
-    if (change === 'image') await expect(h.service.operate(apply)).rejects.toThrow()
-    else expect(await h.service.operate(apply)).toMatchObject({ status: 'applied' })
-    const snapshot = await h.documents.internalAPI.read(documentId), after = model(snapshot), root = after.project.instances[h.rootId]
-    expect(root.childIds ?? []).toEqual([])
+    await expect(h.service.operate(apply)).rejects.toThrow('目标文档已改变')
+    const current = await h.documents.internalAPI.read(documentId)
+    expect(current.undoDepth).toBe(1)
+    expect(current.model).toEqual({ ...h.snapshot.model, source: draft })
+    const next = { ...apply, actionId: crypto.randomUUID(), target: { ...apply.target, revision: current.revision } }
     if (change === 'image') {
-      expect(snapshot.undoDepth).toBe(1)
-      expect(root.data).toEqual({ html: draft })
-      expect(after.resources.assets).toEqual({})
-      await expect(h.service.operate({ ...apply, actionId: crypto.randomUUID(), target: { ...apply.target, revision: snapshot.revision } }))
-        .rejects.toThrow('内部图片已改变')
+      // Refreshing only the revision must not turn an old capture into a valid replacement.
+      await expect(h.service.operate(next)).rejects.toThrow('图片已改变')
+      expect((await h.documents.internalAPI.read(documentId)).model).toEqual(current.model)
       return
     }
-    const [[token, assetId]] = Object.entries(root.authoring!.resourceBindings!)
-    expect(snapshot.undoDepth).toBe(2)
-    expect(root.data).toEqual({ html: draft.replace(original, token) })
-    expect(after.resources.assets[assetId]).toBeDefined()
-    const file = path.join(h.root, 'page.glx')
+    next.target.address = address(draft)
+    const wrong = structuredClone(next)
+    wrong.actionId = crypto.randomUUID()
+    const other = draft.lastIndexOf(original)
+    wrong.target.address.source = { from: other, to: other + original.length, quote: '"' }
+    await expect(h.service.operate(wrong)).rejects.toThrow('图片位置已改变')
+    expect(await h.service.operate(next)).toMatchObject({ status: 'applied' })
+    const after = await h.documents.internalAPI.read(documentId)
+    expect(after.undoDepth).toBe(2)
+    const expected = draft.replace(original, 'data:image/png;base64,' + h.bytes.toString('base64'))
+    expect(after.model).toMatchObject({ source: expected })
+    const file = path.join(h.root, 'page.html')
     await h.documents.internalAPI.save(documentId, file)
-    const reopened = await new DocumentHostService(path.join(h.root, 'cold')).internalAPI.open(file)
-    expect(reopened.model).toEqual(after)
-    expect(await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: snapshot.revision, actor: 'human',
+    expect((await h.reopen(file)).model).toMatchObject({ kind: 'text', source: expected })
+    expect(await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: after.revision, actor: 'human',
       operationId: 'undo-replace', mutation: { type: 'undo' } })).toMatchObject({ status: 'applied' })
-    expect(model(await h.documents.internalAPI.read(documentId)).project.instances[h.rootId].data).toEqual({ html: draft })
+    expect((await h.documents.internalAPI.read(documentId)).model).toEqual(current.model)
   } finally { await h.cleanup() }
 })
 
@@ -172,19 +178,31 @@ it('adopts Agent and generated results in chat and direct pages without hauling 
     await h.documents.internalAPI.save(draft.documentId, filename)
     expect(await fs.readFile(path.join(h.root, 'assets/result-1.png'))).toEqual(bytes)
     expect((await sharp(path.join(h.root, 'assets/result-2.png')).metadata()).width).toBe(32)
-    const cold = await new DocumentHostService(path.join(h.root, 'cold')).internalAPI.open(filename)
+    const cold = await h.reopen(filename)
     expect(cold.model).toMatchObject({ kind: 'text', source: direct.source })
   } finally { vi.doUnmock('../../src/main/workbench/workbenchToolServices.js'); await h.cleanup() }
 })
 
-it('retains the existing explicit Slide image insertion behavior', async () => {
-  const h = await fixture(false)
+it('places an image on the chosen GLX page, including its initial state, and rejects replacement across pages', async () => {
+  const h = await fixture()
   try {
-    const result = await h.service.operate({ type: 'apply', ...h.owner, actionId: crypto.randomUUID(), resourceId: h.resourceId, frame: { x: 80, y: 60, width: 320, height: 240 },
-      target: { documentId: h.snapshot.documentId, epoch: h.snapshot.epoch, revision: h.snapshot.revision, label: '幻灯片', address: { kind: 'course-surface', surfaceId: h.rootId } } })
-    expect(result).toMatchObject({ status: 'applied' })
-    const after = await h.documents.internalAPI.read(h.snapshot.documentId)
-    expect(componentSurfaces(model(after).project)[0].childIds).toHaveLength(1)
-    expect(after.undoDepth).toBe(1)
+    const { documentId, epoch, revision } = h.snapshot
+    const page = modelToProjectData(h.snapshot.model).deck.pages[0]!, pageId = 'second'
+    const session = h.documents.registry.get(documentId)
+    const before = await applyProjectEditToSession(session, { operationId: 'add-page', expectedRevision: revision, operations: [
+      { op: 'page.duplicate', pageId: page.id, newPageId: pageId, path: 'second.html' },
+      { op: 'state.add', state: { id: 'initial', name: '开场', pageId, initial: true, visibleBlockIds: [] } },
+    ] }, { actor: 'human' })
+    const input = { type: 'apply', ...h.owner, actionId: crypto.randomUUID(), resourceId: h.resourceId,
+      target: { documentId, epoch, revision: before.revision, label: '第二页', address: { kind: 'glx-page', pageId } } }
+    expect(await h.service.operate({ ...input, frame: { x: 80, y: 60, width: 320, height: 240 } })).toMatchObject({ status: 'applied' })
+    const after = session.read(), { canvas } = modelToProjectData(after.model)
+    expect(canvas.blocks).toMatchObject([{ pageId, frame: { x: 80, y: 60, w: 320, h: 240 } }])
+    const blockId = canvas.blocks[0]!.id
+    expect(canvas.states).toMatchObject([{ id: 'initial', visibleBlockIds: [blockId] }])
+    expect(after.undoDepth).toBe(2)
+    await expect(h.service.operate({ ...input, actionId: crypto.randomUUID(), target: { ...input.target, revision: after.revision,
+      address: { kind: 'glx-block', pageId: page.id, blockId } } })).rejects.toThrow('目标页')
+    expect(session.read().model).toEqual(after.model)
   } finally { await h.cleanup() }
 })

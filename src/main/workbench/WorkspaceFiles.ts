@@ -6,23 +6,29 @@ import path from 'node:path'
 import type { WorkspaceEntryKind, WorkspaceOperationStatus, WorkspaceMutationKind, RegisteredWorkspaceRoot, ResolvedWorkspaceEntry, WorkspaceListItem, WorkspaceListPage, WorkspaceItemResult, WorkspaceOperationResult, WorkspaceMutationAction } from '../../shared/workbench/workspaceFiles'
 import type { DocumentKind, DocumentResources } from '../../shared/workbench/document'
 import type { WorkbookChanges } from '../../shared/workbench/workbookStructure'
+import type { AuthorizedProjectRead } from './workspaceEmbeddedReferences'
 export type { WorkspaceEntryKind, WorkspaceOperationStatus, WorkspaceMutationKind, RegisteredWorkspaceRoot, ResolvedWorkspaceEntry, WorkspaceListItem, WorkspaceListPage, WorkspaceItemResult, WorkspaceOperationResult, WorkspaceMutationAction } from '../../shared/workbench/workspaceFiles'
 import { readDocumentFileVersion } from './documentJournal'
 import { markdownReferences } from './documentSourceResources'
 import { documentOperationDigest } from '../../core/documents/documentDigest'
 import { prepareMarkdownMoveResources, prepareSourceAttachments } from './markdownMoveResources'
+import { publishNewFile } from './publishNewFile'
 
 export type WorkspaceAroundMutation = (
   action: WorkspaceMutationAction,
   perform: () => Promise<WorkspaceItemResult>,
 ) => Promise<WorkspaceItemResult>
 
+type CapturedCopy = { sourcePath: string; relativePath: string } & (
+  | { writeGlx(temporary: string): Promise<void> }
+  | { bytes: Uint8Array; htmlResources?: DocumentResources; markdown?: { source: string; resources: DocumentResources } }
+)
+
 export interface WorkspaceFilesDependencies {
+  readOpenGlx?(filename: string): Promise<AuthorizedProjectRead | undefined>
   workbookChanges?(filename: string, from: readonly string[], to: string): Promise<WorkbookChanges | undefined>
   creationReceiptDirectory?: string
-  captureCopyContent?(source: string, kind: WorkspaceEntryKind): Promise<readonly { sourcePath: string; relativePath: string; bytes: Uint8Array;
-    htmlResources?: DocumentResources
-    markdown?: { source: string; resources: DocumentResources } }[]>
+  captureCopyContent?(source: string, kind: WorkspaceEntryKind): Promise<readonly CapturedCopy[]>
   createId?: () => string
   trashItem?: (resolvedPath: string) => Promise<void>
   showItemInFolder?: (resolvedPath: string) => void
@@ -208,6 +214,10 @@ export class WorkspaceFiles {
     return this.dependencies.workbookChanges?.(filename, from, to)
   }
 
+  readOpenGlx(filename: string) {
+    return this.dependencies.readOpenGlx?.(filename)
+  }
+
   /** The document writer calls this only after an acknowledged atomic save. */
   async acknowledgeDocumentSave(filename: string, kind: DocumentKind, expectedVersion: string | null): Promise<boolean> {
     if (!expectedVersion) return false
@@ -315,7 +325,7 @@ export class WorkspaceFiles {
   }
 
   createFile(input: { operationId: string; workspaceId: string; targetDirectoryId: string; name: string;
-    format: 'markdown' | 'course-v9' | 'course-v10' | 'file'; bytes: Uint8Array; overwrite?: boolean; exclusive?: true;
+    format: 'markdown' | 'glx-v2' | 'file'; bytes: Uint8Array; overwrite?: boolean; exclusive?: true;
     htmlResources?: DocumentResources
     creationReceipt?: { runId: string; requestDigest: string; details: Record<string, unknown> } }, beforeCommit?: () => void): Promise<WorkspaceOperationResult> {
     const bytes = Uint8Array.from(input.bytes)
@@ -718,17 +728,33 @@ export class WorkspaceFiles {
   }
 
   private async copyCurrentContent(source: string, target: string, kind: WorkspaceEntryKind, operationId: string,
-    content: Awaited<ReturnType<NonNullable<WorkspaceFilesDependencies['captureCopyContent']>>>, affectedPaths: string[],
+    content: readonly CapturedCopy[], affectedPaths: string[],
     resourcePolicy?: 'copy' | 'cancel', beforeCommit?: () => void): Promise<() => Promise<void>> {
     const temporary = this.temporarySibling(target, operationId)
     const resources: { rollback(): Promise<void> }[] = []
     const rollbackResources = async () => { for (const resource of resources.reverse()) await resource.rollback() }
+    // GLX uses the open Session's protected container and streams staged media.
+    // Do not copy the old on-disk container first or replace an unrelated file.
+    if (kind === 'file' && 'writeGlx' in content[0]) {
+      await content[0].writeGlx(temporary)
+      try {
+        beforeCommit?.()
+        await publishNewFile(temporary, target)
+      } finally { await fs.unlink(temporary).catch(() => {}) }
+      return rollbackResources
+    }
     await fs.rm(temporary, { recursive: true, force: true })
     try {
       await this.copyPath(source, temporary, kind)
       for (const captured of content) {
         const filename = kind === 'file' ? temporary : path.resolve(temporary, captured.relativePath)
         if (kind === 'directory' && !this.isSameOrDescendant(filename, temporary)) throw new Error('当前稿副本越出复制目录')
+        if ('writeGlx' in captured) {
+          // Only the private staged directory contains this disk-version placeholder.
+          await fs.unlink(filename)
+          await captured.writeGlx(filename)
+          continue
+        }
         if (kind === 'file' && captured.htmlResources && resourcePolicy === 'copy'
           && this.pathKey(path.dirname(source)) !== this.pathKey(path.dirname(target))) {
           const prepared = await prepareSourceAttachments(path.dirname(source), target, captured.htmlResources, beforeCommit)

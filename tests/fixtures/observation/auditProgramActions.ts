@@ -7,15 +7,15 @@ import { HtmlActionService, type PublishedActionObservation } from '../../../src
 import { ViewObservationDesktopService } from '../../../src/main/workbench/observation/ViewObservationDesktopService'
 import { ViewObservationService } from '../../../src/main/workbench/observation/ViewObservationService'
 import { ObservationImageStore } from '../../../src/main/workbench/observation/ObservationImageStore'
-import { componentProjectFiles } from '../../../src/core/projectFiles/componentPlatform'
-import { captureComponentOperation } from '../../../src/core/drivers/courseV10Operations'
+import { createGlxProjectSession, modelToProjectData } from '../../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import type { ViewCheckReceipt } from '../../../src/core/tools/ViewActionTools'
 import type { DocumentModel } from '../../../src/shared/workbench/document'
 
 /** The ordinary Published action owners operate a disposable document copy. */
 export async function auditProgramActions(directory: string, rendererEntryUrl: string,
-  model: Extract<DocumentModel, { kind: 'course-v10' }>) {
+  model: Extract<DocumentModel, { kind: 'text' }>) {
   const host = new DocumentHostService(join(directory, 'program-actions-recovery'))
-  const desktop = new ViewObservationDesktopService({ rendererEntryUrl, compilation: host.compilation, snapshot: host.internalAPI.read })
+  const desktop = new ViewObservationDesktopService({ rendererEntryUrl, snapshot: host.internalAPI.read })
   const images = new ObservationImageStore()
   const actions = new HtmlActionService({ published: desktop, frames: new HtmlActionDesktopPort(), images,
     preview: { automationContext: async () => { throw new Error('Expected a Published context') },
@@ -31,7 +31,7 @@ export async function auditProgramActions(directory: string, rendererEntryUrl: s
     readResource: input => observations.readResource(input),
     stopRun: async runId => { actions.stopRun(runId); await observations.stopRun(runId) },
   } })
-  const opened = await host.internalAPI.create(structuredClone(model), 'program-actions.h5lesson')
+  const opened = await host.createGlx(structuredClone(model))
   const runId = 'program-action-audit'
   let started = false, stopped = false
   const steps: Array<PublishedActionObservation & { name: string; windowCount: number; hostGeometry: {
@@ -61,10 +61,7 @@ export async function auditProgramActions(directory: string, rendererEntryUrl: s
   }
   const observe = async (locationId: string, name: string) => {
     const snapshot = await host.internalAPI.read(opened.documentId)
-    if (snapshot.model.kind !== 'course-v10') throw new Error('Expected component project')
-    const file = componentProjectFiles(snapshot.model.project, snapshot.model.resources).find(file =>
-      file.kind === 'structure' && file.target?.kind === 'container' && file.target.container.kind === 'surface' && file.target.container.surfaceId === locationId
-      || file.kind === 'html' && file.target?.kind === 'instance' && file.target.instanceId === locationId)
+    const file = modelToProjectData(snapshot.model).deck.pages.find(page => page.id === locationId)
     if (!file) throw new Error(`Observation path unavailable: ${locationId}`)
     const result = await host.tools.execute(runId, name, { name: 'view.observe', input: { path: file.path } })
     if (result.kind !== 'read') throw new Error(JSON.stringify(result))
@@ -75,34 +72,41 @@ export async function auditProgramActions(directory: string, rendererEntryUrl: s
     if (!found) throw new Error(`Program button not observed: ${JSON.stringify(observation.elements)}`)
     return found
   }
+  const click = async (operationId: string, observation: PublishedActionObservation) => {
+    const result = await host.tools.execute(runId, operationId, { name: 'view.check',
+      input: { steps: [{ action: 'click', target: { handle: button(observation).handle } }] } })
+    if (result.kind !== 'read') throw new Error(JSON.stringify(result))
+    const { check } = result.data as { check: ViewCheckReceipt }
+    if (check.steps.length !== 1) throw new Error(JSON.stringify(check))
+    return check.steps[0]!.result
+  }
   try {
     await host.tools.beginRun({ runId, actor: 'agent', documents: [{ documentId: opened.documentId, writable: [{ kind: 'document' }] }],
       fileAccess: { permission: 'workspace', workspaceRoot: directory } })
     started = true
-    await host.tools.loadToolFamilies(runId, ['content'])
     const before = await host.internalAPI.read(opened.documentId)
     const initial = await observe('program-root', '06-program-interactive')
-    const clicked = await host.tools.execute(runId, 'program-button-click', { name: 'view.click', input: { handle: button(initial).handle } })
+    const clicked = await click('program-button-click', initial)
     if (clicked.kind !== 'read') throw new Error(JSON.stringify(clicked))
     const afterClick = await remember('07-program-after-click', clicked.data as PublishedActionObservation)
     const reread = await observe('program-root', '08-program-reread')
     await observe('second', '09-mixed-slide')
     const returned = await observe('program-root', '10-mixed-program')
     const afterActions = await host.internalAPI.read(opened.documentId)
-    if (afterActions.model.kind !== 'course-v10') throw new Error('Expected component project')
     const authorUnchangedByActions = before.epoch === afterActions.epoch && before.revision === afterActions.revision
       && JSON.stringify(before.model) === JSON.stringify(afterActions.model)
-    const previousHtml = String(afterActions.model.project.instances['program-root']!.data.html)
-    const commit = await host.internalAPI.dispatch({ documentId: opened.documentId, epoch: opened.epoch, baseRevision: afterActions.revision,
-      operationId: 'program-source-update', requestDigest: 'program-action-audit-source-update', actor: 'human', mutation: { type: 'command', command:
-        captureComponentOperation(afterActions.model.project, [{ type: 'data.set', instanceId: 'program-root', path: ['html'], value: `${previousHtml}<!-- revised source -->` }]) } })
-    if (commit.status !== 'applied') throw new Error(JSON.stringify(commit))
-    const staleAction = await host.tools.execute(runId, 'stale-program-button-click', { name: 'view.click', input: { handle: button(returned).handle } })
+    const session = createGlxProjectSession(host.registry.get(opened.documentId), { actor: 'human', operationId: 'program-source-update' })
+    const revisedSource = session.snapshot()
+    revisedSource.files['program.html'] += '<!-- revised source -->'
+    await session.commit(revisedSource, afterActions.revision)
+    const commit = await host.internalAPI.lookup(opened.documentId, 'program-source-update')
+    if (commit?.status !== 'applied') throw new Error(JSON.stringify(commit))
+    const staleAction = await click('stale-program-button-click', returned)
     const revised = await observe('program-root', '11-program-revised-source')
     await host.tools.stop(runId)
     stopped = true
     return { observations: steps, authorUnchangedByActions, commit, staleAction,
-      labels: [initial, afterClick, reread, revised].map(value => button(value).label),
+      labels: [initial, afterClick, reread, returned, revised].map(value => button(value).label),
       windowCountAfterStop: BrowserWindow.getAllWindows().length }
   } finally {
     if (started && !stopped) await host.tools.stop(runId)

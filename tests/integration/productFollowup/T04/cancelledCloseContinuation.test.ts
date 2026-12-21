@@ -1,15 +1,13 @@
 // @vitest-environment node
-import { testContainerInstance } from '../../../helpers/glxWorkFixture'
 import { promises as fs } from 'node:fs'
+import { teacherEdit } from '../glxFixture'
+import { modelToProjectData } from '../../../../src/core/v2/glxDocumentModel'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it } from 'vitest'
+import { createGlxModel } from '../../../../src/core/drivers/GlxV2Driver'
 import { DocumentHostService } from '../../../../src/main/workbench/DocumentHostService'
 import { closeDocumentFlow } from '../../../../src/main/workbench/documentCloseFlow'
-import { createBlankCourseProjectV10 } from '../../../../src/core/course/createCourseProjectV10'
-import { captureComponentOperation } from '../../../../src/core/drivers/courseV10Operations'
-import { TEXT_DEFINITION , textDataEdit } from '../../../../src/components/text/adapters'
-import { createTextComponentData } from '../../../../src/components/text/data'
 import { connectExplicitMcp, readExplicitMcpConnection } from '../../../../scripts/mcpSdkClient'
 import { residentMcpFixture } from '../../../helpers/residentMcpFixture'
 
@@ -21,32 +19,26 @@ it('closing tab A leaves both existing external document handles usable', async 
     const workspace = path.join(directory, 'workspace'); await fs.mkdir(workspace)
     const host = new DocumentHostService(path.join(directory, 'documents'))
     const make = async (name: string) => {
-      const project = createBlankCourseProjectV10(name)
-      project.definitions.text = { ...TEXT_DEFINITION, id: 'text' }
-      project.instances.content = { id: 'content', definitionId: 'text', data: textDataEdit('fixture', createTextComponentData(name)).value }
-      testContainerInstance(project, 0).childIds = ['content']
-      const snapshot = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, `${name}.h5lesson`)
-      await host.saveToPath(snapshot.documentId, path.join(workspace, `${name}.h5lesson`))
+      const snapshot = await host.createGlx(createGlxModel({ title: name, files: { 'index.html': Buffer.from('<p>' + name + '</p>') } }))
+      await host.saveToPath(snapshot.documentId, path.join(workspace, `${name}.glx`))
       return { snapshot }
     }
     const a = await make('A'), b = await make('B')
-    if (a.snapshot.model.kind !== 'course-v10') throw new Error('Expected V10')
-    await host.internalAPI.dispatch({ documentId: a.snapshot.documentId, epoch: a.snapshot.epoch, baseRevision: a.snapshot.revision, operationId: 'dirty-A', actor: 'human',
-      mutation: { type: 'command', command: captureComponentOperation(a.snapshot.model.project, [{ type: 'project.title.set', title: 'A dirty teacher content' }]) } })
+    await teacherEdit(host, a.snapshot, project => { project.manifest.title = 'A dirty teacher content' })
     fixture = await residentMcpFixture({ host, directory, workspaceRoot: workspace })
     client = await connectExplicitMcp(readExplicitMcpConnection({ endpoint: (await fixture.service.status()).endpoint }))
-    const openedA = await client.call('file.open', { path: 'A.h5lesson' })
-    const openedB = await client.call('file.open', { path: 'B.h5lesson' })
+    const openedA = await client.call('file.open', { path: 'A.glx' })
+    const openedB = await client.call('file.open', { path: 'B.glx' })
     expect(openedA.isError).toBe(false); expect(openedB.isError).toBe(false)
     const targetA = (openedA.structuredContent?.result as { data: { target: string } }).data.target
     const targetB = (openedB.structuredContent?.result as { data: { target: string } }).data.target
     const observePath = async (project: string) => {
-      const listed = await client!.call('project.list', { project })
+      const listed = await client!.call('file.list', { source: 'project', project })
       expect(listed.isError, JSON.stringify(listed)).toBe(false)
       const files = (listed.structuredContent?.result as { data: { files: Array<{ path: string }> } }).data.files
-      const filename = files.find(file => file.path.endsWith('.data.json'))?.path
+      const filename = files.find(file => file.path.endsWith('.html'))?.path
       if (!filename) throw new Error('Public catalog did not expose the text data file')
-      const read = await client!.call('project.read', { project, path: filename })
+      const read = await client!.call('file.read', { source: 'project', project, path: filename })
       expect(read.isError, JSON.stringify(read)).toBe(false)
       expect((read.structuredContent?.result as { data: { content: string } }).data.content).toBeTruthy()
       return filename
@@ -60,15 +52,14 @@ it('closing tab A leaves both existing external document handles usable', async 
       closeIfIdle: async () => { closes++; return false },
     })).toBe(true)
     expect(closes).toBe(0)
-    const editedA = await client.call('object.update', { project: targetA, path: pathA, properties: { opacity: .7 } })
-    expect(editedA.structuredContent, JSON.stringify(editedA))
-      .toMatchObject({ result: { kind: 'document-operation', result: { status: 'applied' } } })
-    const editedB = await client.call('object.update', { project: targetB, path: pathB, properties: { opacity: .4 } })
-    expect(editedB.structuredContent, JSON.stringify(editedB))
-      .toMatchObject({ result: { kind: 'document-operation', result: { status: 'applied' } } })
-    expect(await host.open(path.join(workspace, 'A.h5lesson'))).toMatchObject({ documentId: a.snapshot.documentId, epoch: a.snapshot.epoch,
-      model: { project: { title: 'A dirty teacher content', instances: { content: { style: { opacity: .7 } } } } } })
-    expect(await host.internalAPI.read(b.snapshot.documentId)).toMatchObject({ model: { project: { instances: { content: { style: { opacity: .4 } } } } } })
+    for (const [project, path, value] of [[targetA, pathA, 'A'], [targetB, pathB, 'B']]) {
+      const edited = await client.call('file.patch', { source: 'project', project, path, oldText: value, newText: value + ' changed' })
+      expect(edited.structuredContent, JSON.stringify(edited)).toMatchObject({ result: { kind: 'read', data: { status: 'applied' } } })
+    }
+    const reopened = await host.open(path.join(workspace, 'A.glx'))
+    expect(reopened).toMatchObject({ documentId: a.snapshot.documentId, epoch: a.snapshot.epoch })
+    expect(modelToProjectData(reopened.model)).toMatchObject({ manifest: { title: 'A dirty teacher content' }, files: { 'index.html': '<p>A changed</p>' } })
+    expect(modelToProjectData((await host.internalAPI.read(b.snapshot.documentId)).model).files['index.html']).toBe('<p>B changed</p>')
   } finally {
     await client?.detach(); await fixture?.close()
     if (!path.resolve(directory).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('Unsafe fixture cleanup')

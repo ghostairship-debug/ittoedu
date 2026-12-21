@@ -24,7 +24,8 @@ import { officeFocus } from '../../src/renderer/workbench/officeFocus'
 beforeEach(() => { vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () { return new DOMRect(100, 200, 120, 40) }) })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
-const target = (itemId: string): ExecutionSelectionTarget => ({ kind: 'course-object', locationId: 'location', itemId })
+const target = (authorKey: string) => ({ kind: 'html-author-field' as const, field: 'src' as const, authorKey,
+  record: { kind: 'image' as const, binding: { kind: 'dom' as const, path: [{ tag: 'img', index: 0 }], baseline: authorKey + '.png' }, overrides: {} } })
 const capture = (itemId: string): SelectionCapture => ({ documentId: 'doc', epoch: 'epoch', revision: 3, targets: [target(itemId)], label: '所选 1 个对象' })
 const textCapture = (target: ExecutionSelectionTarget, revision: number): SelectionCapture => ({ documentId: 'doc', epoch: 'epoch', revision, targets: [target], label: '文字' })
 
@@ -282,7 +283,7 @@ it('shows retry and a non-stopping fold action when the visible card cannot refr
   const key = elementCards.ensure({ documentId: 'doc', target: target('refresh'), label: '标题' })
   elementCards.reveal(key)
   try {
-    render(<><ElementTextCardLayer /><div data-layer-item-id="refresh" /></>)
+    render(<><ElementTextCardLayer /><div data-element-card-anchor={elementCardKey('doc', target('refresh'))} /></>)
     await act(() => elementCards.send(key, '修改标题', capture('refresh')))
     f.api.submissions.mockRejectedValueOnce(new Error('read unavailable'))
     act(() => { f.finish('c1', 'run-1', { state: 'applied', fields: ['文字'] }) })
@@ -414,8 +415,8 @@ it('M15 the quick bar opens the card, the top bar shows cards at work and jumps 
   const existing = new Set(['a'])
   const jump = vi.fn((card: ElementCardView) => elementCards.requestOpen(card.key))
   const view = () => <>
-    <ElementTextCardLayer />{existing.has('a') && <div data-layer-item-id="a" />}
-    <ElementCardIndicator documentId="doc" navigation={{ exists: card => card.target.kind === 'course-object' && existing.has(card.target.itemId), jump }} />
+    <ElementTextCardLayer />{existing.has('a') && <div data-element-card-anchor={elementCardKey('doc', target('a'))} />}
+    <ElementCardIndicator documentId="doc" navigation={{ exists: card => card.target.kind === 'html-author-field' && existing.has(card.target.authorKey), jump }} />
     <SelectionQuickBar label="选中对象快捷工具" anchor={{ left: 100, top: 200, width: 120, height: 40 }} bounds={{ left: 0, top: 0, right: 1000, bottom: 800 }} selectionKey="doc:a">
       <ElementAiButton documentId="doc" target={target('a')} label="标题" capture={async () => capture('a')} />
     </SelectionQuickBar>
@@ -425,7 +426,7 @@ it('M15 the quick bar opens the card, the top bar shows cards at work and jumps 
     expect(screen.queryByRole('button', { name: /AI 进行中|AI 需回答/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'AI 修改' }))
     const card = screen.getByRole('dialog', { name: 'AI 修改：标题' })
-    expect(card).toHaveTextContent('AI 会优先处理这个对象，也可按要求协调同文档中的其他内容。')
+    expect(card).toHaveTextContent('告诉 AI 怎么修改这张图片。')
     const restriction = within(card).getByRole('checkbox', { name: '仅修改此选区' })
     expect(restriction).not.toBeChecked()
     fireEvent.click(restriction)
@@ -469,7 +470,7 @@ it('M15 the card undoes and redoes its latest request, and asks before overwriti
   window.desktopAPI = { execution: f.execution, executionSettings: settings(), documents: d.documents } as unknown as typeof window.desktopAPI
   elementCards.setWorkspace('workspace')
   try {
-    render(<><ElementTextCardLayer /><div data-layer-item-id="a" /><div data-layer-item-id="partial" /><SelectionQuickBar label="选中对象快捷工具" anchor={{ left: 100, top: 200, width: 120, height: 40 }} bounds={{ left: 0, top: 0, right: 1000, bottom: 800 }} selectionKey="doc:a">
+    render(<><ElementTextCardLayer /><div data-element-card-anchor={elementCardKey('doc', target('a'))} /><div data-element-card-anchor={elementCardKey('doc', target('partial'))} /><SelectionQuickBar label="选中对象快捷工具" anchor={{ left: 100, top: 200, width: 120, height: 40 }} bounds={{ left: 0, top: 0, right: 1000, bottom: 800 }} selectionKey="doc:a">
       <ElementAiButton documentId="doc" target={target('a')} label="标题" capture={async () => capture('a')} />
     </SelectionQuickBar></>)
     fireEvent.click(screen.getByRole('button', { name: 'AI 修改' }))
@@ -512,7 +513,7 @@ it('sends a selected HTML heading as plain text only for the explicit click and 
   const f = executionFixture(), previous = window.desktopAPI
   window.desktopAPI = { execution: f.execution, executionSettings: settings() } as unknown as typeof window.desktopAPI
   elementCards.setWorkspace('html-workspace')
-  const snapshot = { documentId: 'doc', epoch: 'epoch', revision: 1, model: { kind: 'text', source: '<h1>旧标题</h1>' } } as DocumentSnapshot
+  const snapshot = { documentId: 'doc', epoch: 'epoch', revision: 1, model: { kind: 'text', source: '<h1>旧标题</h1>', resources: { assets: {}, components: {} } } } as DocumentSnapshot
   const unregister = workbenchSelection.register('doc', async () => snapshot)
   const heading = { kind: 'html-author-field' as const, authorKey: 'heading', field: 'text' as const, source: { from: 4, to: 7 },
     record: { kind: 'text' as const, binding: { kind: 'dom' as const, path: [{ tag: 'h1', index: 0 }], textIndex: 0, baseline: '旧标题' }, overrides: {} } }
@@ -560,11 +561,13 @@ it('sends a selected HTML heading as plain text only for the explicit click and 
 it('offers explicit direct text only for the selected standalone program field without changing ordinary sends', async () => {
   const f = executionFixture(), cards = new ElementCardController({ execution: () => f.execution, settings: () => settings() })
   cards.setWorkspace('workspace')
-  const root = { kind: 'course-instance' as const, instanceId: 'program', surfaceId: 'program' }
-  const field = { ...root, authorField: { kind: 'text' as const, initialValue: '✦', authorKey: 'marker', bindingStatus: 'bound' as const,
-    binding: { kind: 'dom' as const, path: [{ tag: 'button', index: 0 }], textIndex: 0, baseline: '✦' } } }
+  const root = { kind: 'course-surface' as const, surfaceId: 'program' }
+  const field = { kind: 'html-author-field' as const, field: 'text' as const, authorKey: 'marker',
+    record: { kind: 'text' as const, binding: { kind: 'dom' as const, path: [{ tag: 'button', index: 0 }], textIndex: 0, baseline: '✦' }, overrides: {} } }
   const ensure = (target: ExecutionSelectionTarget) => cards.ensure({ documentId: 'doc', target, label: '所选内部文字' })
-  for (const other of [root, { ...field, surfaceId: 'slide' }, { ...field, authorField: { ...field.authorField, kind: 'image' as const } }])
+  const block = { kind: 'course-instance' as const, surfaceId: root.surfaceId, instanceId: 'heading' }
+  expect(ensure(block)).not.toBe(ensure({ ...block, stateId: 'alternate' }))
+  for (const other of [root, block, target('slide'), { ...field, record: { ...field.record, kind: 'image' as const } }])
     expect(cards.view(ensure(other))?.canDirectText).toBe(false)
   const key = ensure(field)
   cards.setPermission('read-only')
@@ -588,9 +591,8 @@ it('presents the three versions after the author has moved to another field, wit
   window.desktopAPI = { execution: f.execution, executionSettings: settings() } as unknown as typeof window.desktopAPI
   elementCards.setWorkspace('workspace')
   elementCards.setPermission('workspace')
-  const field: ExecutionSelectionTarget = { kind: 'course-instance', instanceId: 'p', surfaceId: 'p',
-    authorField: { kind: 'text', initialValue: '观察哪里？', authorKey: 'tip', bindingStatus: 'bound',
-      binding: { kind: 'dom', path: [{ tag: 'p', index: 0 }], textIndex: 0, baseline: '观察哪里？' } } }
+  const field: ExecutionSelectionTarget = { kind: 'html-author-field', field: 'text', authorKey: 'tip',
+    record: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'p', index: 0 }], textIndex: 0, baseline: '观察哪里？' }, overrides: {} } }
   const key = elementCards.ensure({ documentId: 'doc', target: field, label: '提示' })
   try {
     elementCards.reveal(key)
@@ -776,7 +778,7 @@ it('M26 partial remains visible and terminal while an applied change stays undoa
   window.desktopAPI = { execution: f.execution, executionSettings: settings(), documents: d.documents } as unknown as typeof window.desktopAPI
   elementCards.setWorkspace('partial-workspace')
   try {
-    render(<><ElementTextCardLayer /><div data-layer-item-id="a" /><div data-layer-item-id="partial" /><SelectionQuickBar label="选中对象快捷工具" anchor={{ left: 100, top: 200, width: 120, height: 40 }} bounds={{ left: 0, top: 0, right: 1000, bottom: 800 }} selectionKey="doc:partial">
+    render(<><ElementTextCardLayer /><div data-element-card-anchor={elementCardKey('doc', target('a'))} /><div data-element-card-anchor={elementCardKey('doc', target('partial'))} /><SelectionQuickBar label="选中对象快捷工具" anchor={{ left: 100, top: 200, width: 120, height: 40 }} bounds={{ left: 0, top: 0, right: 1000, bottom: 800 }} selectionKey="doc:partial">
       <ElementAiButton documentId="doc" target={target('partial')} label="部分交付" capture={async () => capture('partial')} />
     </SelectionQuickBar></>)
     fireEvent.click(screen.getByRole('button', { name: 'AI 修改' }))

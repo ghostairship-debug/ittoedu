@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { ArrowLeft, ArrowRight, Clapperboard, Copy, Download, FileArchive, Film, ImagePlus, MessageSquarePlus, Pause, Play, Redo2, RotateCcw, Scissors, SlidersHorizontal, Square, Trash2, Undo2 } from 'lucide-react'
 import { useWorkbenchSurface } from '../../lessonWorkspace/view/WorkbenchSurface'
 import { StudioToolbar } from './StudioToolbar'
+import { StudioClip } from './StudioClip'
 import { StudioZoom, useStudioViewport } from './StudioViewport'
 import { archiveStory, emptyStory, frameSizes, hasShotLength, maxRate, minRate, shotSeconds, sourceAt, maxShots, maxSources, minSeconds, moveShot, openStoryArchive, storyboardTypes, storyPrompt, storyTime, storyTimeline, validateStory, type Story, type StoryProject, type StoryShot } from './storyboard'
 import { importVtt, splitCaptions, writeVtt } from './storyboardCaptions'
@@ -126,6 +127,7 @@ export function StudioStoryboard(props: Props) {
 }
 
 function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
+  const [clipOpen, setClipOpen] = useState(false)
   const surface = useWorkbenchSurface()
   const inspectorHost = embedded ? null : surface?.storyboardInspectorHost
   const initial = embedded?.initial
@@ -462,6 +464,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
         <button type="button" className="studio-inspector-toggle" aria-pressed={panel} aria-label="镜头设置" title="显示或收起镜头设置"
           onClick={() => inspectorHost ? surface?.toggleInspector?.() : setLocalPanel(!localPanel)}><SlidersHorizontal size={15}/><span>镜头设置</span></button> }] : []),
     ]} more={<>
+      {!embedded && workspaceId && <button type="button" disabled={busy} onClick={() => setClipOpen(true)}>单片段裁剪</button>}
       <button type="button" disabled={busy} onClick={() => editList.current?.click()}
         title="按 CSV 行序导入文件、入点和出点，可同时选择本机素材">导入剪辑表</button>
       <button type="button" disabled={busy || !rows.length} onClick={exportEditList}
@@ -470,6 +473,7 @@ function WorkspaceStoryboard({ workspaceId, onInsert, embedded }: Props) {
       onClick={() => play(true)} title={webmSupported() ? '本机实时合成，合成期间请保持窗口可见' : '当前环境不支持 WebM 录制'}>
       <Film size={16}/><span>导出 WebM</span>
     </button>}/>
+    {clipOpen && <StudioClip workspaceId={workspaceId} close={() => setClipOpen(false)} />}
     {storageError && <div className="story-alert" role="alert">{storageError}</div>}
     {error && <div className="story-alert" role="alert">{error}</div>}
     {pendingList && <div className="story-confirm" role="status">

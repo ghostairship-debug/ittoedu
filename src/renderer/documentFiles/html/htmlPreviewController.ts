@@ -6,6 +6,7 @@ import {
 import { htmlPreviewBindingVersion, htmlPreviewTargetReportSchema } from '../../../shared/workbench/htmlPreview'
 import type { z } from 'zod'
 import { readHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
+import { textBlockAddress } from '../../../shared/html/preview/authoringDom'
 import { equalComponentValue } from '../../../shared/componentValue'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 import type { PlacedImagePatch } from '../../../shared/workbench/htmlPreview'
@@ -41,9 +42,21 @@ export interface HtmlPreviewControllerEvents {
 // unambiguous binding, including its context, scope and original value.
 function sameReloadedField(before: HtmlTargetReport, after: HtmlTargetReport): boolean {
   const left = before.authoring?.record, right = after.authoring?.record
-  return !!left && !!right && after.bindingStatus === 'bound' && before.kind === after.kind
-    && before.rawText === after.rawText && before.scriptCreated === after.scriptCreated
-    && equalComponentValue(left.scope ?? {}, right.scope ?? {}) && equalComponentValue(left.binding, right.binding)
+  if (!left || !right || after.bindingStatus !== 'bound' || before.kind !== after.kind
+    || before.rawText !== after.rawText || before.scriptCreated !== after.scriptCreated) return false
+  // A newly formatted run moves into its own span. Another direct text node
+  // may inherit the old textIndex and even have the same exact value.
+  const run = before.geometry?.textBlock?.runIndex
+  if (run !== after.geometry?.textBlock?.runIndex) return false
+  if (equalComponentValue(left.binding, right.binding)) return equalComponentValue(left.scope ?? {}, right.scope ?? {})
+  if (run == null || before.kind !== 'text') return false
+  const [parent, child] = left.binding.path.length < right.binding.path.length
+    ? [left.binding, right.binding] : [right.binding, left.binding]
+  const span = child.path.at(-1)
+  const block = textBlockAddress(left.binding, left.scope)
+  return span?.tag === 'span' && !span.attributes && !child.textIndex
+    && equalComponentValue(parent, { ...child, path: child.path.slice(0, -1), textIndex: parent.textIndex })
+    && !!block && equalComponentValue(block, textBlockAddress(right.binding, right.scope))
 }
 
 /** Renderer broker. The opaque page only reports observations; all writes go through Main. */
@@ -436,28 +449,29 @@ export class HtmlPreviewController {
       baseRevision: this.revision, bindingVersion: this.bindingVersion,
       leaseId: this.lease.leaseId, loadId: this.lease.loadId, target: target.report.handle,
       change: change.kind === 'image' ? { ...change, bytes: Uint8Array.from(change.bytes) } : change }
-    // Only the author record changes. The committed snapshot projects it
-    // on apply, undo and redo, even if the page has since unmounted the text.
+    // Structural image edits are projected by the committed snapshot.
     if (change.kind === 'inline-image') return window.desktopAPI.workspaceFiles!(request)
-    this.events.onEditing()
+    // Native style changes use the same source-to-frame patch as undo and
+    // redo. A second transient record would apply the drag twice.
+    const nativeStyle = change.kind === 'geometry' || change.kind === 'style'
+    if (!nativeStyle) this.events.onEditing()
     this.writing++
     try {
       const result = await window.desktopAPI.workspaceFiles!(request) as HtmlPreviewEditOutcome
       if (result.status === 'applied' && this.active) {
         const superseded = this.revision > result.revision
         this.revision = Math.max(this.revision, result.revision)
-        if (!superseded) {
+        if (!superseded && !nativeStyle) {
           this.patch({ ...result.patch, expected: target.report.rawText })
           if (result.patch.authoringRecords) this.iframe.contentWindow?.postMessage({ type: 'html-preview.authoring-records',
             loadId: this.lease.loadId, records: result.patch.authoringRecords }, '*')
           this.events.onApplied(result.revision, result.patch, target.report.rawText)
-          if (change.kind === 'style' && !result.patch.authoringRecords) this.events.onPatchMismatch()
         }
         if (this.selected === target && !superseded) {
           const report = { ...target.report, rawText: result.patch.value }
           if (frame && report.geometry && change.kind === 'geometry') {
             const previous = report.geometry, offset = previous.sourceOffset
-            report.geometry = { ...previous, frame, author: { ...previous.author, ...change.geometry },
+            report.geometry = { ...previous, frame, author: {},
               ...(offset ? { sourceOffset: { ...offset, current: {
                 x: offset.current.x + (frame.width - previous.frame.width) * offset.widthDelta.x + (frame.height - previous.frame.height) * offset.heightDelta.x,
                 y: offset.current.y + (frame.width - previous.frame.width) * offset.widthDelta.y + (frame.height - previous.frame.height) * offset.heightDelta.y,
@@ -486,7 +500,7 @@ export class HtmlPreviewController {
       return result
     } finally {
       this.writing--
-      this.events.onEditSettled()
+      if (!nativeStyle) this.events.onEditSettled()
     }
   }
 

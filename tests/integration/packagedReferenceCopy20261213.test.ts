@@ -4,24 +4,28 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { workbenchReferenceLibrary } from '../../src/main/workbench/referenceLibrary'
 import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 
 it('copies a GLX next to its original under the preflight name without staging a folder or overwriting', async () => {
   const output = await fs.mkdtemp(path.join(process.env.GUOLING_TEST_WORKSPACE_PARENT ?? tmpdir(), 'guoling-flagship-'))
+  const host = new DocumentHostService(path.join(output, 'journal'))
   try {
     const workspaceRoot = path.join(output, 'workspace')
     await fs.mkdir(workspaceRoot)
     const source = path.join(workspaceRoot, '母稿.glx'), target = path.join(workspaceRoot, '改编稿.glx')
-    await fs.copyFile(path.resolve('docs/creative-production/templates/interactive-slides/controlled-experiment/控制变量实验.glx'), source)
-    const files = new DocumentHostService(path.join(output, 'journal')).agentFiles
+    await fs.copyFile(path.resolve('creative-reference/samples/自然馆原稿.glx'), source)
+    const files = host.agentFiles
     const context = { runId: 'copy-as', workspaceRoot, permission: 'workspace' as const }
     const request = { sources: ['母稿.glx'], destination: '.', name: '改编稿.glx' }
     expect(await files.preflightMutation(context, 'file.copy', request)).toEqual({ paths: [source, target], outside: false })
     expect((await files.execute(context, 'file.copy', request, 'copy')).data).toMatchObject({
       operation: { status: 'success', affectedPaths: [source, target], items: [{ sourcePath: source, targetPath: target }] },
     })
-    expect((await files.execute(context, 'file.open', { path: target }, 'open')).opened).toMatchObject({ kind: 'course-v10', writable: true })
+    const result = await files.execute(context, 'file.read', { path: target }, 'open')
+    expect(result.opened).toMatchObject({ writable: true })
+    expect(result.data).toMatchObject({ kind: 'glx-v2', path: target, project: { pages: [{ id: 'start' }] } })
     expect((await files.execute(context, 'file.copy', request, 'collision')).data).toMatchObject({
       operation: { status: 'failed', items: [{ targetPath: target, error: { code: 'same-name-conflict' } }] },
     })
@@ -29,6 +33,7 @@ it('copies a GLX next to its original under the preflight name without staging a
     await expect(files.preflightMutation(context, 'file.copy', { ...request, sources: [source, target] })).rejects.toThrow('单个源')
     expect((await fs.readdir(workspaceRoot)).sort()).toEqual(['母稿.glx', '改编稿.glx'].sort())
   } finally {
+    await closeTestDocuments(host)
     await fs.rm(output, { recursive: true, force: true, maxRetries: 3 })
   }
 })

@@ -5,20 +5,19 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import type { ExecutionStart } from '../../src/shared/workbench/execution'
-import type { ToolTarget } from '../../src/shared/workbench/tools'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { executionContextToolProfile } from '../../src/main/workbench/execution/ExecutionContextProjection'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { createTextComponentData } from '../../src/components/text/data'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
-import { componentProjectFiles } from '../../src/core/projectFiles/componentPlatform/projection'
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
-import { captureCourseDocumentReference, captureCourseInstanceRange, captureSelection, selectionReference, workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
-import { setRootContainers, testContainerInstance } from '../helpers/glxWorkFixture'
+import { captureDocumentReference, captureSelection, selectionReference, workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
+import { glxPageSelections } from '../../src/shared/workbench/executionDesktop'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
+import { createNamedSelectionFixture, sceneTarget } from '../helpers/g20NamedSelectionFixture'
 
 const documentId = 'focus-context-document'
 const directories: string[] = []
@@ -33,23 +32,13 @@ afterEach(async () => {
 })
 
 it.each([false, true])('retains the captured focus revision when draining input advances the document (writable=%s)', async writable => {
-  const project = createBlankCourseProjectV10('Focused canvas')
-  setRootContainers(project, [{ ...componentSurfaces(project)[0], kind: 'flow' }])
-  project.definitions.focusText = { id: 'focusText', role: 'content', implementation: { kind: 'builtin', key: 'guoling.text' } }
-  project.instances.focusHeading = { id: 'focusHeading', definitionId: 'focusText', data: JSON.parse(JSON.stringify(createTextComponentData('before focused after'))) }
-  const page = testContainerInstance(project, 0)
-  page.childIds = ['focusHeading']
-  const before: DocumentSnapshot = { documentId, epoch: 'focus-context-epoch', revision: 7, dirty: true,
-    binding: { kind: 'file', path: 'focused.glx', version: 'disk-v1', bindingVersion: 1 },
-    model: { kind: 'course-v10', project, resources: { assets: {}, components: {} } },
-    saving: false, recoverable: true, undoDepth: 1, redoDepth: 0 }
-  const captured = captureCourseInstanceRange(before, page.id, 'focusHeading', ['content'], 7, 14)
+  const before = { ...snapshot(7), model: createNamedSelectionFixture() }
+  const captured = captureSelection(before, [sceneTarget('first')], '选中原件')
   workbenchSelection.setManual(documentId, captured)
   const current = structuredClone(before)
   current.revision = 8
-  if (current.model.kind === 'course-v10') current.model.project.instances.focusHeading.data = JSON.parse(JSON.stringify(createTextComponentData('human prefix before focused after')))
-  const reference = await captureCourseDocumentReference({ documentId, surfaceId: page.id }, writable, async () => current)
-
+  current.model.resources.assets['first.html'] = Buffer.from('<p>人工输入正文</p>')
+  const reference = captureDocumentReference(current, writable)
   expect(reference).toEqual({ documentId, epoch: before.epoch, revision: 7,
     selection: captured.targets, writable: writable ? [{ kind: 'document' }] : [] })
   expect(reference.selection).not.toBe(captured.targets)
@@ -61,7 +50,8 @@ it('keeps the original focus while preparation drains input and the user selects
   workbenchSelection.setManual(documentId, captured)
   let complete!: (value: DocumentSnapshot) => void
   const preparing = new Promise<DocumentSnapshot>(resolve => { complete = resolve })
-  const pending = captureCourseDocumentReference({ documentId, surfaceId: null }, true, () => preparing)
+  const original = workbenchSelection.getManual(documentId)
+  const pending = preparing.then(value => captureDocumentReference(value, true, original))
   const after = snapshot(8, 'human prefix before focused after')
   const later = captureSelection(after, [{ kind: 'markdown-range', from: 0, to: 5 }], 'human')
   workbenchSelection.setManual(documentId, later)
@@ -85,27 +75,19 @@ it('keeps the same minimal focus independently of an explicit write restriction 
   expect(readOnly.writable).toEqual([])
 })
 
-it('chooses disclosure from the precise focus without narrowing or inferring its write grant', () => {
-  const target: ToolTarget = { kind: 'course-instance', surfaceId: 'page', instanceId: 'heading', stateId: null }
+it('chooses disclosure from the actual GLX context without changing the write grant', () => {
+  const target = sceneTarget('first')
   for (const writable of [[], [{ kind: 'document' as const }], [target]]) {
-    const input: Pick<ExecutionStart, 'documents' | 'contentOutput'> = { documents: [{ documentId, writable, selection: [target] }] }
+    const input = { documents: [{ documentId, writable, selection: [target], glxSelection: { pageId: 'start', blockIds: ['first'] } }] }
     const before = structuredClone(input)
-    expect(executionContextToolProfile(input)).toBe('content-edit')
+    expect(executionContextToolProfile(input)).toBe('glx')
     expect(input).toEqual(before)
   }
   expect(executionContextToolProfile({ documents: [{ documentId, writable: [], selection: [{ kind: 'markdown-range', from: 1, to: 4 }] }] })).toBe('text')
-  expect(executionContextToolProfile({ documents: [{ documentId, writable: [], selection: [{ ...target, dataPath: ['content'], from: 0, to: 4 }] }] })).toBe('text')
-  expect(executionContextToolProfile({ documents: [{ documentId, writable: [], selection: [{ ...target, dataPath: ['content'] }] }] })).toBe('content-edit')
 })
 
-it('classifies explicit text fields equally for selection and bound output while retaining object and image scopes', () => {
-  const object = { kind: 'course-instance' as const, surfaceId: 'page', instanceId: 'focused', stateId: null }
+it('classifies real text and image fields equally for selection and bound output', () => {
   const cases: { target: NonNullable<ExecutionStart['contentOutput']>['target']; profile: 'text' | 'content-edit' }[] = [
-    { target: object, profile: 'content-edit' },
-    { target: { ...object, dataPath: ['title'] }, profile: 'content-edit' },
-    { target: { ...object, dataPath: ['title'], from: 0, to: 4 }, profile: 'text' },
-    { target: { ...object, authorField: { kind: 'text', dataPath: ['title'], initialValue: '标题' } }, profile: 'text' },
-    { target: { ...object, authorField: { kind: 'image', dataPath: ['src'], initialValue: 'image.png' } }, profile: 'content-edit' },
     { target: { kind: 'html-author-field', authorKey: 'title', field: 'text', record: { kind: 'text',
       binding: { kind: 'dom', path: [{ tag: 'p', index: 0 }], baseline: '标题' }, overrides: {} } }, profile: 'text' },
     { target: { kind: 'html-author-field', authorKey: 'image', field: 'src', record: { kind: 'image',
@@ -116,7 +98,7 @@ it('classifies explicit text fields equally for selection and bound output while
   for (const { target, profile } of cases) for (const writable of [[], [{ kind: 'document' as const }], [target]]) {
     const selection: Pick<ExecutionStart, 'documents' | 'contentOutput'> = { documents: [{ documentId, writable, selection: [target] }] }
     const output: Pick<ExecutionStart, 'documents' | 'contentOutput'> = {
-      documents: [{ documentId, writable, selection: [object] }], contentOutput: { kind: 'content', documentId, target } }
+      documents: [{ documentId, writable, selection: [{ kind: 'document' }] }], contentOutput: { kind: 'content', documentId, target } }
     for (const input of [selection, output]) {
       const before = structuredClone(input)
       expect(executionContextToolProfile(input)).toBe(profile)
@@ -125,75 +107,60 @@ it('classifies explicit text fields equally for selection and bound output while
   }
 })
 
-it('keeps untyped documents general and uses the broad GLX profile for explicit page or multiple object references', () => {
-  const object: ToolTarget = { kind: 'course-instance', surfaceId: 'page', instanceId: 'heading', stateId: null }
-  for (const selection of [undefined, [{ kind: 'course-surface' as const, surfaceId: 'page' }], [{ kind: 'document' as const }], [object, { ...object, instanceId: 'body' }]]) {
-    expect(executionContextToolProfile({ documents: [{ documentId, writable: [{ kind: 'document' }], selection }] }))
-      .toBe(selection?.some(target => target.kind !== 'document') ? 'glx' : 'general')
+it('keeps untyped documents general and explicit pages, blocks and multiple references in GLX', () => {
+  const object = sceneTarget('first'), page = { kind: 'course-surface' as const, surfaceId: 'start' }
+  for (const selection of [undefined, [{ kind: 'document' as const }]]) {
+    expect(executionContextToolProfile({ documents: [{ documentId, writable: [{ kind: 'document' }], selection }] })).toBe('general')
+  }
+  for (const selection of [[page], [object, sceneTarget('common')]]) {
+    expect(executionContextToolProfile({ documents: [{ documentId, writable: [{ kind: 'document' }], selection }] }, ['glx-v2'])).toBe('glx')
   }
   expect(executionContextToolProfile({ documents: [
     { documentId, writable: [], selection: [object] }, { documentId: 'reference-document', writable: [] },
-  ] })).toBe('glx')
+  ] }, ['glx-v2', 'text'])).toBe('glx')
 })
 
-it('recognizes a canvas object with its own page context without merging independent pages or display states', () => {
-  const object: ToolTarget = { kind: 'course-instance', surfaceId: 'page', instanceId: 'heading', stateId: null }
-  const page: ToolTarget = { kind: 'course-surface', surfaceId: 'page' }
+it('groups a focus with its own page without merging independent pages or broadening a state scope', () => {
+  const object = sceneTarget('first', 'a')
+  const page = { kind: 'course-surface' as const, surfaceId: 'start', stateId: 'a' }
   for (const selection of [[page, object], [object, page]]) {
-    const input = { documents: [{ documentId, writable: [{ kind: 'document' as const }], selection }] }
+    expect(glxPageSelections({ selection })).toEqual([{ pageId: 'start', blockIds: ['first'] }])
+  }
+  expect(glxPageSelections({ selection: [object, { ...page, surfaceId: 'other' }] })).toEqual([
+    { pageId: 'start', blockIds: ['first'] }, { pageId: 'other', blockIds: [] },
+  ])
+  for (const [focus, profile] of [[page, 'glx-page'], [{ ...page, stateId: 'b' }, 'glx']] as const) {
+    const input = { documents: [{ documentId, writable: [page], selection: [focus] }] }
     const before = structuredClone(input)
-    expect(executionContextToolProfile(input)).toBe('content-edit')
+    expect(executionContextToolProfile(input)).toBe(profile)
     expect(input).toEqual(before)
   }
-  for (const selection of [
-    [{ ...page, surfaceId: 'other' }, object],
-    [{ ...page, stateId: 'reveal' }, object],
-    [page, object, { ...object, instanceId: 'body' }],
-  ]) expect(executionContextToolProfile({ documents: [{ documentId, writable: [], selection }] })).toBe('glx')
-  expect(executionContextToolProfile({ documents: [{ documentId, writable: [], selection: [page,
-    { ...object, dataPath: ['title'], from: 0, to: 4 }] }] })).toBe('text')
 })
 
-it.each(['object', 'object-with-page', 'text-range'] as const)('gives a %s focus the actual model catalog and expands Source and file reads without changing authority', async focus => {
+it.each(['object', 'object-with-page', 'read-only', 'code-edit'] as const)('passes a %s focus to the model with explicit workspace and project reads', async focus => {
   const directory = await mkdtemp(path.join(tmpdir(), 'canvas-focus-context-'))
   directories.push(directory)
   const host = new DocumentHostService(path.join(directory, 'documents'))
-  const project = createBlankCourseProjectV10('Focused model context')
-  const source = 'export default { mount() { return { update() {}, dispose() {} }; } }; // focused source fixture'
-  project.definitions.focused = { id: 'focused', role: 'content', implementation: { kind: 'source', language: 'javascript', source } }
-  project.instances.focused = { id: 'focused', definitionId: 'focused', data: { title: 'Selected object context' } }
-  setRootContainers(project, [{ id: 'focus-page', kind: 'flow', title: 'Page', childIds: ['focused'] }])
-  const resources = { assets: {}, components: {} }
-  const initial = await host.internalAPI.create({ kind: 'course-v10', project, resources }, 'focused.glx')
-  const sourceFile = componentProjectFiles(project, resources).find(file => file.binding?.kind === 'instance-source'
-    && file.binding.instanceId === 'focused' && !file.authorSource?.dependencyId)!
-  expect(sourceFile).toBeDefined()
+  const oldText = "root.style.setProperty('--caption-motion', '0px')"
+  const newText = "root.style.setProperty('--caption-motion', '12px')"
+  const source = '<p id="caption">Editable kinetic caption</p><script>const root=document.querySelector("#caption");' + oldText + '</script>'
+  const initial = await host.createGlx(createGlxModel({ title: '选中对象', entry: 'page.html', files: {
+    'page.html': Buffer.from('<h1>页面</h1>'), 'selected.html': Buffer.from(source),
+    '.guoling/canvas.json': Buffer.from(JSON.stringify({ states: [], cameras: [],
+      blocks: [{ id: 'focused', path: 'selected.html', pageId: 'start', frame: { x: 10, y: 20, w: 400, h: 150, z: 1 } }] })),
+  } }))
   await writeFile(path.join(directory, 'reference.txt'), 'Explicit related file context')
-  const captured = focus === 'text-range'
-    ? captureCourseInstanceRange(initial, 'focus-page', 'focused', ['title'], 0, Array.from('Selected object context').length)
-    : captureSelection(initial, [{ kind: 'course-instance', surfaceId: 'focus-page', instanceId: 'focused', stateId: null }], 'Selected object')
-  const documents = [selectionReference(captured, true)] // The default card does not restrict the document write grant.
-  if (focus === 'object-with-page') documents[0].selection = [{ kind: 'course-surface', surfaceId: 'focus-page' }, ...documents[0].selection!]
+  const captured = captureSelection(initial, [sceneTarget('focused')], '所选对象')
+  const reference = selectionReference(captured, focus !== 'read-only')
+  if (focus === 'object-with-page') reference.selection!.unshift({ kind: 'course-surface', surfaceId: 'start' })
+  const documents = [{ ...reference, glxSelection: glxPageSelections(reference)[0] }]
   const requests: ModelRequest[] = []
-  let projectTarget = ''
   const provider: ModelProvider = { async *stream(request) {
     const index = requests.length
     requests.push(structuredClone(request))
-    if (index === 0) {
-      const prefix = '本次固定文档与权限（切换界面不改变它们）：'
-      const context = request.messages.find(message => message.role === 'system' && typeof message.content === 'string' && message.content.startsWith(prefix))
-      expect(typeof context?.content).toBe('string')
-      const references = JSON.parse((context!.content as string).slice(prefix.length))
-      projectTarget = references[0].target
-      expect(references[0].writable).toMatchObject([{ kind: 'document' }])
-      const selectedObject = references[0].selection.find((item: { kind: string }) => item.kind === 'course-instance')
-      expect(selectedObject).toMatchObject({ kind: 'course-instance', writableTarget: expect.any(String) })
-      expect(selectedObject.content.text).toContain('Selected object context')
-      expect(JSON.stringify(request.messages)).not.toContain('focused source fixture')
-    }
-    const call = index === 0 ? { name: 'tools.load', input: { names: ['project.read', 'project.apply', 'file.read'] } }
-      : index === 1 ? { name: 'project.read', input: { project: projectTarget, path: sourceFile.path } }
-      : index === 2 ? { name: 'file.read', input: { path: 'reference.txt' } } : undefined
+    const call = index === 0 ? { name: 'file.read', input: { source: 'project', path: 'selected.html' } }
+      : index === 1 ? { name: 'file.read', input: { path: 'reference.txt' } }
+        : index === 2 && focus === 'code-edit' ? { name: 'file.patch', input: { source: 'project', path: 'selected.html', oldText, newText } } : undefined
     const toolCalls = call ? [{ id: `focus-${index}`, name: call.name, argumentsText: JSON.stringify(call.input) }] : []
     const completed: Extract<ModelEvent, { type: 'response.completed' }> = { type: 'response.completed', requestId: request.requestId,
       sequence: 1, actualModel: 'fixture', responseId: `focus-${index}`, nativeResponse: {}, finishReason: call ? 'tool_calls' : 'stop', toolCalls,
@@ -206,94 +173,37 @@ it.each(['object', 'object-with-page', 'text-range'] as const)('gives a %s focus
     capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } }
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
     runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
-  const started = await engine.start({ conversationId: 'focused', taskId: 'focused', instruction: '核对当前对象，再按需读取它的 Source 和 reference.txt；保留当前稿。',
-    selection: model, documents, workspaceRoot: directory, permission: 'workspace' })
-  const run = await engine.wait(started.runId)
-  expect(run.status, JSON.stringify(run.failure)).toBe('completed')
-  expect(requests).toHaveLength(4)
-  const initialNames = requests[0].tools!.map(tool => tool.name)
-  expect(initialNames).toEqual(expect.arrayContaining(['read', 'text.replace', 'tools.load']))
-  if (focus !== 'text-range') expect(initialNames).toContain('project.apply')
-  else {
-    expect(initialNames).not.toContain('project.apply')
-    expect(initialNames).not.toContain('project.read')
-  }
-  expect(initialNames).not.toContain('object.update')
-  expect(initialNames).toContain('file.read')
-  expect(initialNames).toContain('programmatic.execute')
-  for (const request of requests.slice(1)) expect(request.tools!.map(tool => tool.name)).toEqual(expect.arrayContaining(['project.read', 'project.apply', 'file.read']))
-  expect(run.tools.find(tool => tool.call.name === 'tools.load')?.result).toMatchObject({ kind: 'read', data: { unavailable: [] } })
-  expect(run.tools.find(tool => tool.call.name === 'project.read')?.result).toMatchObject({ kind: 'read', data: { content: sourceFile.content } })
-  expect(JSON.stringify(run.tools.find(tool => tool.call.name === 'file.read')?.result)).toContain('Explicit related file context')
-  expect(run.input.documents).toEqual(documents)
-  expect(run.input.permission).toBe('workspace')
-  expect(run.input.contentOutput).toBeUndefined()
-  const after = await host.internalAPI.read(initial.documentId)
-  for (const key of ['documentId', 'epoch', 'revision', 'model', 'binding', 'dirty', 'undoDepth', 'redoDepth'] as const)
-    expect(after[key], key).toEqual(initial[key])
-})
-
-it('allows code-driven typography from a text-range focus through the same component Source and formal edit transaction', async () => {
-  const directory = await mkdtemp(path.join(tmpdir(), 'canvas-code-typography-'))
-  directories.push(directory)
-  const host = new DocumentHostService(path.join(directory, 'documents'))
-  const project = createBlankCourseProjectV10('Editable code typography')
-  const oldEffect = "root.style.setProperty('--caption-motion', '0px')"
-  const newEffect = "root.style.setProperty('--caption-motion', '12px')"
-  const source = `export default { mount(root) { ${oldEffect}; return { update() {}, dispose() {} }; } }`
-  project.definitions.kineticText = { id: 'kineticText', role: 'content', implementation: { kind: 'source', language: 'javascript', source } }
-  project.instances.kineticText = { id: 'kineticText', definitionId: 'kineticText', data: { title: 'Editable kinetic caption' } }
-  setRootContainers(project, [{ id: 'kinetic-page', kind: 'flow', title: 'Page', childIds: ['kineticText'] }])
-  const resources = { assets: {}, components: {} }
-  const initial = await host.internalAPI.create({ kind: 'course-v10', project, resources }, 'kinetic.glx')
-  const file = componentProjectFiles(project, resources).find(candidate => candidate.binding?.kind === 'instance-source'
-    && candidate.binding.instanceId === 'kineticText' && !candidate.authorSource?.dependencyId)!
-  expect(file.content).toContain(oldEffect)
-  const capture = captureCourseInstanceRange(initial, 'kinetic-page', 'kineticText', ['title'], 0, 8)
-  const documents = [selectionReference(capture, true)]
-  const requests: ModelRequest[] = []
-  const provider: ModelProvider = { async *stream(request) {
-    const index = requests.length
-    requests.push(structuredClone(request))
-    const call = index === 0 ? { name: 'tools.load', input: { names: ['project.read', 'project.apply'] } }
-      : index === 1 ? { name: 'project.read', input: { path: file.path } }
-        : index === 2 ? { name: 'project.apply', input: { path: file.path, edits: [{ old: oldEffect, new: newEffect }] } } : undefined
-    const calls = call ? [{ id: `kinetic-${index}`, name: call.name, argumentsText: JSON.stringify(call.input) }] : []
-    const completed: Extract<ModelEvent, { type: 'response.completed' }> = {
-      type: 'response.completed', requestId: request.requestId, sequence: 1, actualModel: 'fixture', responseId: `kinetic-${index}`,
-      nativeResponse: {}, finishReason: call ? 'tool_calls' : 'stop', toolCalls: calls,
-      assistant: { role: 'assistant', content: call ? '' : '已沿当前选中的文字组件完成 Source 效果修改。',
-        ...(call ? { tool_calls: calls.map(value => ({ id: value.id, type: 'function' as const,
-          function: { name: value.name, arguments: value.argumentsText } })) } : {}) },
+  try {
+    const instruction = focus === 'code-edit' ? '仅调整所选网页块的代码动效，保留正文' : '核对所选网页块和 reference.txt，保留当前稿'
+    const started = await engine.start({ conversationId: 'focused', taskId: 'focused', instruction,
+      selection: model, documents, workspaceRoot: directory, permission: focus === 'read-only' ? 'read-only' : 'workspace' })
+    const run = await engine.wait(started.runId)
+    expect(run.status, JSON.stringify(run.failure)).toBe('completed')
+    expect(requests).toHaveLength(focus === 'code-edit' ? 4 : 3)
+    const first = requests[0].messages.map(message => String(message.content)).join('\n')
+    expect(first).toContain('"selection":["focused"]')
+    expect(first).toContain('selected.html')
+    for (const request of requests) {
+      const names = request.tools!.map(tool => tool.name)
+      expect(names).toContain('file.read')
+      expect(names.includes('project.edit')).toBe(focus !== 'read-only')
     }
-    yield completed
-  } }
-  const model: ModelSelection = { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture',
-    protocol: 'openai-chat', baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture',
-    auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' },
-    capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
-    runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
-  const started = await engine.start({ conversationId: 'kinetic', taskId: 'kinetic',
-    instruction: '当前选中文字需要代码级动效，保持对象身份和原有正文，仅修改该组件的内部 Source。',
-    selection: model, documents, workspaceRoot: directory, permission: 'workspace' })
-  const run = await engine.wait(started.runId)
-  expect(run.status, JSON.stringify(run.failure)).toBe('completed')
-  expect(requests).toHaveLength(4)
-  expect(requests[0].tools!.map(tool => tool.name)).not.toContain('project.apply')
-  for (const request of requests.slice(1)) expect(request.tools!.map(tool => tool.name)).toContain('project.apply')
-  expect(run.tools.find(tool => tool.call.name === 'project.read')?.result).toMatchObject({ kind: 'read' })
-  const applied = run.tools.find(tool => tool.call.name === 'project.apply')?.result
-  expect(applied, JSON.stringify(applied)).toMatchObject({ kind: 'read', data: { commit: 'committed',
-    receipt: { status: 'applied', appliedChanges: { affectedTargets: ['kineticText'] } } } })
-  const after = await host.internalAPI.read(initial.documentId)
-  expect(after.revision).toBe(initial.revision + 1)
-  expect(after.undoDepth).toBe(initial.undoDepth + 1)
-  expect(after.model.kind).toBe('course-v10')
-  if (after.model.kind !== 'course-v10') return
-  expect(after.model.project.instances.kineticText.data).toEqual(project.instances.kineticText.data)
-  expect(after.model.project.instances.kineticText.definitionId).toBe('kineticText')
-  const updated = componentProjectFiles(after.model.project, after.model.resources).find(candidate => candidate.path === file.path)
-  expect(updated?.content).toContain(newEffect)
-  expect(updated?.content).not.toContain(oldEffect)
+    expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { content: source } })
+    expect(JSON.stringify(run.tools[1].result)).toContain('Explicit related file context')
+    expect(run.input.documents).toMatchObject(documents)
+    expect(run.input.contentOutput).toBeUndefined()
+    const after = await host.internalAPI.read(initial.documentId)
+    if (focus === 'code-edit') {
+      expect(run.tools[2].result).toMatchObject({ kind: 'read', data: { path: 'selected.html', status: 'applied' } })
+      expect(after.revision).toBe(initial.revision + 1)
+      expect(after.undoDepth).toBe(initial.undoDepth + 1)
+      const project = modelToProjectData(after.model)
+      expect(project.canvas).toEqual(modelToProjectData(initial.model).canvas)
+      expect(project.files['selected.html']).toBe(source.replace(oldText, newText))
+      expect(project.files['page.html']).toBe('<h1>页面</h1>')
+    } else {
+      for (const key of ['documentId', 'epoch', 'revision', 'model', 'binding', 'dirty', 'undoDepth', 'redoDepth'] as const)
+        expect(after[key], key).toEqual(initial[key])
+    }
+  } finally { await closeTestDocuments(host) }
 })

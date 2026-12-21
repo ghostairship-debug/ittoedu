@@ -1,8 +1,7 @@
 import { afterEach, expect, it } from 'vitest'
-import { createDomAuthoring, domAuthoringFactorySource } from '../../src/components/web/authoringDom'
-import { createWebReadoutLocator } from '../../src/core/components/authoring/webReadout'
-import { componentAuthorRecordsSchema } from '../../src/shared/contracts/component-platform/schema'
-import type { ComponentAuthorRecord } from '../../src/shared/contracts/component-platform/runtime'
+import { createDomAuthoring, domAuthoringFactorySource } from '../../src/shared/html/preview/authoringDom'
+import { componentAuthorRecordsSchema } from '../../src/shared/html/preview/contracts'
+import type { ComponentAuthorRecord } from '../../src/shared/html/preview/contracts'
 
 let controller: ReturnType<typeof createDomAuthoring>
 afterEach(() => { controller?.dispose(); document.body.replaceChildren() })
@@ -11,15 +10,10 @@ it('edits only a numeric template prefix and follows its own state, redraw, undo
   const root = document.body
   root.innerHTML = '<section class="experiment"><svg><text id="temp">温度 12.5 °C</text></svg></section>'
   const label = root.querySelector('text')!, scene = root.querySelector('section')!
-  const source = '<script>const find = name => document.getElementById(name); find("temp").textContent = enabled ? `温度 ${n} °C` : "仪表"</script>'
   let records: Record<string, ComponentAuthorRecord> = {}
   controller = createDomAuthoring(root, { records: () => records })
   const observed = controller.describe(label.firstChild!)!
-  const locate = createWebReadoutLocator()
-  const binding = locate(source, observed.record.binding)!
-  expect(binding).toMatchObject({ baseline: '温度', textSlot: { separator: ' ', suffix: ' °C' } })
-  expect(locate(source.replace('"temp"', '"another"'), observed.record.binding)).toBeUndefined()
-  expect(locate(source.replace('${n}', '12.5'), observed.record.binding)).toBeUndefined()
+  const binding = { ...observed.record.binding, baseline: '温度', textSlot: { separator: ' ', suffix: ' °C' } }
   records[observed.authorKey] = { ...observed.record, binding, overrides: { geometry: { translateX: 15 }, text: '室温' } }
   controller.refresh()
   expect(label.textContent).toBe('室温 12.5 °C')

@@ -1,12 +1,14 @@
 // @vitest-environment node
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
 import { z } from 'zod'
 import { expect, it, vi } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
+import { mediaDeliveries, saveAndInsertImage } from '../helpers/glxMediaResources'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { OpenImageService } from '../../src/main/workbench/assetSources/OpenImageService'
 import type { OpenImageCandidate } from '../../src/main/workbench/assetSources/assetSourceTypes'
@@ -69,22 +71,22 @@ it('keeps previews run-scoped and fetched images workspace-owned, permits indepe
   const openImages = new OpenImageService({ http: { getJson: async () => { throw new Error('No remote JSON in this fixture') }, getBytes }, libraries: [['openverse', search]] })
   const host = new DocumentHostService(path.join(root, 'documents'))
   const imageOwner = new ImageGenerationService({ directory: path.join(root, 'images'), provider: { generate: async () => { throw new Error('Fetched images must not call a generator') } } })
-  host.tools.configureHostServices({ openImages, beginRun: async grant => { openImages.beginRun(grant.runId) }, stopRun: runId => { openImages.stopRun(runId) },
+  host.tools.configureHostServices({ artifacts: mediaDeliveries(host), openImages, beginRun: async grant => { openImages.beginRun(grant.runId) }, stopRun: runId => { openImages.stopRun(runId) },
     images: { selection: () => { throw new Error('No model selection for fetched images') }, run: imageOwner.run.bind(imageOwner), read: imageOwner.read.bind(imageOwner),
       stop: imageOwner.stop.bind(imageOwner), readResource: imageOwner.readResource.bind(imageOwner),
       registerWorkspaceResource: imageOwner.registerWorkspaceResource.bind(imageOwner), readWorkspaceResource: imageOwner.readWorkspaceResource.bind(imageOwner) } })
-  const initial = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10('秋天'), resources: { assets: {}, components: {} } }, '秋天.h5lesson')
-  if (initial.model.kind !== 'course-v10') throw new Error('V10 required')
-  const surfaceId = componentSurfaces(initial.model.project)[0].id
+  const initial = await host.createGlx(createGlxModel({ title: '秋天' }))
   const begin = (runId: string, permission: 'workspace' | 'read-only') => host.tools.beginRun({ runId, actor: 'agent',
     documents: [{ documentId: initial.documentId, writable: permission === 'read-only' ? [] : [{ kind: 'document' }] }], fileAccess: { permission, workspaceRoot: root } })
   const call = (runId: string, id: string, name: string, input: unknown) => host.tools.execute(runId, id, { name, input })
   try {
     await begin('reader', 'read-only')
     expect(data(await call('reader', 'reader-search', 'image.search', { query: 'maple' }))).toMatchObject({ status: 'results', candidates: [{ image: 'img1' }] })
-    expect(data(await call('reader', 'independent-fetch', 'image.fetch', { image: 'img1' })))
-      .toMatchObject({ status: 'ready', resource: expect.stringMatching(/^workspace-image:/) })
-    expect(await call('reader', 'denied-apply', 'image.fetch', { image: 'img1', path: 'assets/x.jpg' })).toMatchObject({ kind: 'error', code: 'not-authorized' })
+    const downloaded = z.object({ status: z.literal('ready'), resource: z.string().regex(/^workspace-image:/) })
+      .parse(data(await call('reader', 'independent-fetch', 'image.fetch', { image: 'img1' })))
+    expect(await call('reader', 'denied-save', 'file.save', { source: downloaded.resource, destination: 'x.jpg' }))
+      .toMatchObject({ kind: 'error', code: 'invalid-operation', message: expect.stringContaining('只读') })
+    await expect(fs.stat(path.join(root, 'x.jpg'))).rejects.toMatchObject({ code: 'ENOENT' })
     expect(getBytes).toHaveBeenCalledTimes(1)
     expect(await host.internalAPI.read(initial.documentId)).toEqual(initial)
     getBytes.mockClear()
@@ -112,29 +114,23 @@ it('keeps previews run-scoped and fetched images workspace-owned, permits indepe
       attribution: '“Autumn maple leaves”，作者：Jane Doe，来源：Flickr（https://www.flickr.com/photos/1/2），授权：CC BY 2.0（https://creativecommons.org/licenses/by/2.0/）' })
     expect(await host.internalAPI.read(initial.documentId)).toEqual(initial)
     const resource = await host.tools.readImageResource('writer', initial.documentId, fetched.resource)
+    expect(resource.source).toEqual(fetched.source)
     expect(await sharp(resource.bytes).metadata()).toMatchObject({ format: 'jpeg', width: 1024, height: 768 })
-    const target = await host.tools.issueTarget('writer', initial.documentId, { kind: 'course-surface', surfaceId })
-    await host.tools.loadToolFamilies('writer', ['media'])
-    expect(await call('writer', 'insert', 'media.insert', { target, resource: fetched.resource }))
-      .toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
-    const inserted = await host.internalAPI.read(initial.documentId)
-    if (inserted.model.kind !== 'course-v10') throw new Error('V10 required')
-    expect(inserted.undoDepth).toBe(1)
-    const [asset] = Object.values(inserted.model.project.assets)
-    expect(asset.source).toEqual(fetched.source)
-    expect(Buffer.from(inserted.model.resources.assets[asset.id])).toEqual(Buffer.from(resource.bytes))
-    expect(componentSurfaces(inserted.model.project)[0].childIds).toHaveLength(1)
-    const saved = path.join(root, 'saved.h5lesson'); await host.internalAPI.save(initial.documentId, saved)
+    const inserted = await saveAndInsertImage(host, 'writer', initial.documentId, fetched.resource, 'picture.jpg')
+    const { canvas } = modelToProjectData(inserted.model)
+    expect(canvas.blocks).toHaveLength(1)
+    expect(Buffer.from(inserted.model.resources.assets[canvas.blocks[0]!.path]!)).toEqual(Buffer.from(resource.bytes))
+    const saved = path.join(root, 'saved.glx')
+    await host.internalAPI.save(initial.documentId, saved)
+    await fs.unlink(path.join(root, 'picture.jpg'))
     const head = await host.internalAPI.read(initial.documentId)
     expect(await host.internalAPI.dispatch({ documentId: head.documentId, epoch: head.epoch, baseRevision: head.revision, actor: 'human', operationId: 'undo-insert', mutation: { type: 'undo' } }))
       .toMatchObject({ status: 'applied' })
     const undone = await host.internalAPI.read(initial.documentId)
-    if (undone.model.kind !== 'course-v10') throw new Error('V10 required')
-    expect(undone.model.project.instances).toEqual(initial.model.project.instances)
-    expect(undone.model.project.assets).toEqual(initial.model.project.assets)
-    expect(undone.model.resources).toEqual(initial.model.resources)
-    const reopened = await new DocumentHostService(path.join(root, 'cold')).open(saved)
-    expect(reopened.model).toEqual(inserted.model)
+    expect(undone.model).toEqual(initial.model)
+    const cold = new DocumentHostService(path.join(root, 'cold'))
+    try { expect((await cold.open(saved)).model).toEqual(inserted.model) }
+    finally { await closeTestDocuments(cold) }
     await host.tools.stop('writer')
     await expect(host.tools.readOpenImagePreview('writer', previewed.previews[0].resourceId)).rejects.toThrow('任务已停止')
     await imageOwner.releaseRunJobs(['reader', 'writer'])
@@ -146,5 +142,5 @@ it('keeps previews run-scoped and fetched images workspace-owned, permits indepe
       .toMatchObject({ status: 'failed', failures: [{ reason: expect.stringContaining('不属于当前工作空间') }] })
     expect(getBytes).toHaveBeenCalledTimes(2)
     expect(search).toHaveBeenCalledTimes(2)
-  } finally { await host.tools.stop('reader'); await fs.rm(root, { recursive: true, force: true }) }
+  } finally { await host.tools.stop('reader'); await closeTestDocuments(host); await fs.rm(root, { recursive: true, force: true }) }
 })

@@ -1,6 +1,4 @@
-import type {
-  XlsxCalculationInput, XlsxScalar, calculateXlsxHeadless,
-} from '../../main/workbench/office/xlsxHeadlessCalculation'
+import type { XlsxCalculationInput, XlsxScalar, XlsxCalculator } from '../office/xlsxCalculation'
 import { cellName } from '../../shared/workbench/xlsxCoordinates'
 import type { ProjectData } from '../v2/guolingProject'
 
@@ -8,7 +6,7 @@ import type { ProjectData } from '../v2/guolingProject'
  * Neither OfficePackage nor the calculation engine is a dependency of the reader. */
 export interface WorkbookAdapter {
   project(bytes: Uint8Array): { input: XlsxCalculationInput; diagnostics: { message: string }[] }
-  calculate: typeof calculateXlsxHeadless
+  calculate: XlsxCalculator
 }
 
 type Series = {

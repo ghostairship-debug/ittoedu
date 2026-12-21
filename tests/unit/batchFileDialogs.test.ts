@@ -14,7 +14,6 @@ vi.mock('electron', () => ({
 
 import {
   selectAudioFiles,
-  selectComponentFiles,
   selectImageFiles,
   selectVideoFiles,
 } from '@/main/fileDialogs'
@@ -105,29 +104,6 @@ describe('batch file dialogs', () => {
     expect(result?.acceptedByteLength).toBe(125 * image.byteLength)
   })
 
-  it('validates every component ZIP independently', async () => {
-    const validPath = path.join(temporaryDirectory, 'valid.h5component')
-    const invalidPath = path.join(temporaryDirectory, 'broken.h5component')
-    await fs.writeFile(validPath, Uint8Array.from([0x50, 0x4b, 0x03, 0x04]))
-    await fs.writeFile(invalidPath, Uint8Array.from([0, 0, 0, 0]))
-    electron.showOpenDialog.mockResolvedValue({
-      canceled: false,
-      filePaths: [validPath, invalidPath],
-    })
-
-    const result = await selectComponentFiles(windowStub)
-    expect(electron.showOpenDialog).toHaveBeenCalledWith(
-      windowStub,
-      expect.objectContaining({
-        properties: expect.arrayContaining(['openFile', 'multiSelections']),
-      }),
-    )
-    expect(result?.accepted).toHaveLength(1)
-    expect(result?.rejected).toMatchObject([{
-      name: 'broken.h5component',
-      code: 'COMPONENT_ARCHIVE_INVALID',
-    }])
-  })
 
   it('uses plural dialogs and media magic validation for audio and video', async () => {
     const audioPath = path.join(temporaryDirectory, 'valid.mp3')

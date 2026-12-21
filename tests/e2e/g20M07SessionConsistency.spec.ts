@@ -1,9 +1,10 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { createServer } from 'node:http'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { BACKGROUND_E2E_ENV } from '../../src/main/windowVisibility'
-import { setupSelectionUI } from './helpers/g20SelectionHarness'
+import { writeGlxFixture } from './helpers/g20M03Glx'
+import { setupSelectionUI, selectionRuntime, openSelectionModelSettings } from './helpers/g20SelectionHarness'
 
 const root = resolve(__dirname, '../..')
 const frame = (model: string, text: string) =>
@@ -30,13 +31,13 @@ async function expectNoServiceNotice(page: Page) {
 test('M07-T01/T05 one composer and conversation survive Markdown/course, model, file and history switches', async ({}, info) => {
   test.skip(process.platform !== 'win32', 'Owner acceptance uses the Windows Electron desktop.')
   test.setTimeout(150_000)
-  const base = join(root, 'output/g20/m07/session-consistency'); mkdirSync(base, { recursive: true })
+  const base = join(process.env.AI_SCRATCH ?? join(root, 'output'), 'g20/m07/session-consistency'); mkdirSync(base, { recursive: true })
   const directory = mkdtempSync(join(base, 'run-')), workspace = join(directory, 'workspace'); mkdirSync(workspace)
-  const markdown = join(workspace, '教案.md'), course = join(workspace, '演示.h5lesson')
+  const markdown = join(workspace, '教案.md'), course = join(workspace, '演示.glx')
   const originalMarkdown = '# 同一会话\n\n先预测，再观察。\n'
   writeFileSync(markdown, originalMarkdown)
-  copyFileSync(join(root, 'tests/fixtures/course-project-v9/slide-native.h5lesson'), course)
-  const requests: { model: string; documentIds: string[] }[] = [], errors: string[] = []
+  await writeGlxFixture(course)
+  const requests: { model: string; glxManuscript: boolean }[] = [], errors: string[] = []
   const server = createServer((request, response) => { void (async () => {
     if (request.url === '/v1/models') {
       response.setHeader('Content-Type', 'application/json')
@@ -46,10 +47,7 @@ test('M07-T01/T05 one composer and conversation survive Markdown/course, model, 
     expect(request.method).toBe('POST'); expect(request.url).toBe('/v1/chat/completions')
     const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk))
     const body = JSON.parse(Buffer.concat(chunks).toString()) as { model: string; messages: { content?: unknown }[] }
-    const prefix = '本次固定文档与权限（切换界面不改变它们）：'
-    const frozen = body.messages.find(message => typeof message.content === 'string' && message.content.startsWith(prefix))
-    const refs = frozen ? JSON.parse((frozen.content as string).slice(prefix.length)) as { documentId: string }[] : []
-    requests.push({ model: body.model, documentIds: refs.map(ref => ref.documentId) })
+    requests.push({ model: body.model, glxManuscript: JSON.stringify(body.messages).includes('演示.glx') })
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
     response.end(frame(body.model, `会话回复 ${requests.length}`) + 'data: [DONE]\n\n')
   })().catch(error => { errors.push(String(error)); response.destroy() }) })
@@ -57,7 +55,7 @@ test('M07-T01/T05 one composer and conversation survive Markdown/course, model, 
   const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`
   let app: ElectronApplication | undefined
   try {
-    app = await electron.launch({ cwd: root, args: ['.', `--user-data-dir=${join(directory, 'profile')}`],
+    app = await electron.launch({ cwd: selectionRuntime, args: ['.', `--user-data-dir=${join(directory, 'profile')}`],
       env: { ...process.env, VITE_DEV_SERVER_URL: '', [BACKGROUND_E2E_ENV]: '1' } })
     const page = await app.firstWindow(); page.setDefaultTimeout(15_000)
     page.on('pageerror', error => errors.push(error.message))
@@ -66,7 +64,7 @@ test('M07-T01/T05 one composer and conversation survive Markdown/course, model, 
 
     const rail = page.getByRole('complementary', { name: '会话列表', exact: true })
     const tabs = page.locator('.workspace-document-tabs')
-    const composer = page.getByLabel('给创作助手发消息')
+    const composer = page.getByLabel('给果铃AI发消息')
     await expect(composer).toHaveCount(1)
     const tree = page.locator('.lesson-directory-tree')
     await tree.getByRole('button', { name: '教案.md', exact: true }).dblclick()
@@ -79,15 +77,15 @@ test('M07-T01/T05 one composer and conversation survive Markdown/course, model, 
     await page.getByRole('button', { name: '发送', exact: true }).click(); await expectNoServiceNotice(page)
     await expect(page.getByText('会话回复 1', { exact: true })).toBeVisible()
 
-    await tree.getByRole('button', { name: '演示.h5lesson', exact: true }).dblclick()
-    await expect(tabs.getByRole('tab', { name: /^演示.h5lesson/ })).toHaveAttribute('aria-selected', 'true')
+    await tree.getByRole('button', { name: '演示.glx', exact: true }).dblclick()
+    await expect(tabs.getByRole('tab', { name: /^演示.glx/ })).toHaveAttribute('aria-selected', 'true')
     await expect.poll(() => documentId(course)).not.toBeNull()
     const courseId = await documentId(course)
+    await expect(page.locator('.glx-workspace[data-active="true"]')).toHaveAttribute('data-document-id', courseId!)
+    await expect(page.frameLocator('.glx-workspace .glx-frame').getByRole('heading')).toHaveText('先预测，再观察')
     await composer.fill('在课件中续谈，切模型后发送')
-    await page.getByRole('button', { name: '切换模型', exact: true }).click()
-    await page.getByRole('button', { name: '管理模型与连接…', exact: true }).click()
-    await page.getByText('高级：分别指定视觉和图片模型', { exact: true }).click()
-    await page.getByLabel('对话与规划模型', { exact: true }).selectOption('fixture-selection-2')
+    await openSelectionModelSettings(page)
+    await page.getByLabel('主力模型', { exact: true }).selectOption('fixture-selection-2')
     await page.getByRole('button', { name: '保存模型角色', exact: true }).click()
     await expect(page.getByText('模型角色已保存', { exact: false })).toBeVisible()
     await page.getByRole('button', { name: '关闭模型连接设置', exact: true }).click()
@@ -95,13 +93,15 @@ test('M07-T01/T05 one composer and conversation survive Markdown/course, model, 
     await expect(composer).toHaveValue('在课件中续谈，切模型后发送')
     await composer.press('Enter'); await expectNoServiceNotice(page)
     await expect(page.getByText('会话回复 2', { exact: true })).toBeVisible()
-    expect(requests).toEqual([
-      { model: 'fixture-selection', documentIds: [markdownId] },
-      { model: 'fixture-selection-2', documentIds: [courseId] },
-    ])
-
+    expect(requests.map(request => request.model)).toEqual(['fixture-selection', 'fixture-selection-2'])
     const original = (await conversations(page, workspace)).find(value => value.messages.some(message => message.text === '在 Markdown 中讨论'))!
     expect(original.runIndex.builtinRunIds).toHaveLength(2)
+    const documentIds = await page.evaluate(async ids => Promise.all(ids.map(async id => {
+      const owner = await window.desktopAPI.execution!.run(id)
+      return owner!.input.documents.map(value => value.documentId)
+    })), original.runIndex.builtinRunIds)
+    expect(documentIds).toEqual([[markdownId], [courseId]])
+    expect(requests[1]!.glxManuscript).toBe(true)
     await composer.fill('原会话未发草稿')
     const titleBeforeRename = (await rail.locator('.execution-assistant__session-row > button[aria-current="page"]').innerText()).trim()
     await rail.getByRole('button', { name: `管理会话 ${titleBeforeRename}`, exact: true }).click()
@@ -112,7 +112,7 @@ test('M07-T01/T05 one composer and conversation survive Markdown/course, model, 
     await rail.getByRole('button', { name: '新建会话', exact: true }).click()
     await composer.fill('新会话独立草稿')
     await tabs.getByRole('button', { name: '关闭 教案.md', exact: true }).click()
-    await tabs.getByRole('button', { name: '关闭 演示.h5lesson', exact: true }).click()
+    await tabs.getByRole('button', { name: '关闭 演示.glx', exact: true }).click()
     await expect(tabs.getByRole('tab')).toHaveCount(0)
     await rail.getByRole('button', { name: '备课历史', exact: true }).click()
     await expect(composer).toHaveValue('原会话未发草稿')
@@ -130,11 +130,12 @@ test('M07-T01/T05 one composer and conversation survive Markdown/course, model, 
     const screenshot = join(directory, 'session-consistency.png')
     await page.screenshot({ path: screenshot })
     writeFileSync(join(directory, 'evidence.json'), JSON.stringify({ models: requests.map(value => value.model),
-      documentIds: requests.map(value => value.documentIds), originalConversationId: original.conversationId,
+      documentIds, originalConversationId: original.conversationId,
       originalRuns: restored.runIndex.builtinRunIds, requestCount: requests.length, filesPreserved: true, errors,
       provider: 'local HTTP fixture' }, null, 2))
     await info.attach('M07 session consistency', { path: screenshot, contentType: 'image/png' })
   } catch (error) {
+    writeFileSync(join(directory, 'failure-requests.json'), JSON.stringify({ requests, errors }))
     await app?.windows()[0]?.screenshot({ path: join(directory, 'failure.png') }).catch(() => {})
     throw error
   } finally {

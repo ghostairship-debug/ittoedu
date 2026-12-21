@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { componentAuthorFieldSchema } from './executionDesktop'
+import { componentAuthorRecordSchema } from '../html/preview/contracts'
+import { authorInlineGraphic } from '../html/inlineGraphic'
 import type { ImageJobSnapshot } from './images'
 import type { DocumentOperationResult } from './document'
 import type { AssetSource } from '../contracts/media-v1'
@@ -17,9 +18,11 @@ export interface WorkspaceImageChoice {
   source?: AssetSource
 }
 export const imageApplyTargetSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('course-surface'), surfaceId: id }).strict(),
-  z.object({ kind: z.literal('course-instance'), surfaceId: id.optional(), instanceId: id, stateId: id.nullable().optional(),
-    authorField: componentAuthorFieldSchema.refine(field => field.kind === 'image', '请选择图片字段').optional() }).strict(),
+  z.strictObject({ kind: z.literal('glx-page'), pageId: id }),
+  z.strictObject({ kind: z.literal('glx-block'), pageId: id, blockId: id }),
+  z.strictObject({ kind: z.literal('html-author-field'), authorKey: id, field: z.literal('src'),
+    record: componentAuthorRecordSchema.refine(record => record.kind === 'image' && !authorInlineGraphic(record), '请选择一张可替换的图片'),
+    source: z.strictObject({ from: index, to: index, quote: z.enum(['"', "'", '']).optional() }).refine(value => value.to >= value.from).optional() }),
 ])
 export const imageApplyCaptureSchema = z.object({ documentId: id, epoch: id, revision: index, address: imageApplyTargetSchema, label: z.string().min(1).max(1024) }).strict()
 export type ImageApplyCapture = z.infer<typeof imageApplyCaptureSchema>

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { domAuthoringFactorySource, createDomAuthoring } from '../../src/components/web/authoringDom'
-import type { ComponentAuthorRecord } from '../../src/shared/contracts/component-platform/runtime'
+import { domAuthoringFactorySource, createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
+import type { ComponentAuthorRecord } from '../../src/shared/html/preview/contracts'
 
 const adapters: ReturnType<typeof createDomAuthoring>[] = []
 afterEach(() => { for (const adapter of adapters.splice(0)) adapter.dispose(); document.body.replaceChildren(); vi.restoreAllMocks() })
@@ -32,6 +32,8 @@ it('uses a retained closed root for direct text and image records without openin
   document.body.innerHTML = '<div id="closed"></div>'
   const host = document.querySelector('#closed')!, shadow = host.attachShadow({ mode: 'closed' })
   shadow.innerHTML = 'Direct text<img src="data:image/png;base64,T0xE">'
+  // jsdom supplies no layout. The scanner only includes painted images.
+  vi.spyOn(shadow.querySelector('img')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 20, 24, 24))
   const roots = new WeakMap<Element, ShadowRoot>([[host, shadow]])
   let records: Record<string, ComponentAuthorRecord> = {}
   const adapter = createDomAuthoring(document.documentElement, { records: () => records, shadowRoot: element => roots.get(element) }); adapters.push(adapter)

@@ -12,5 +12,6 @@ export const htmlDocumentExportSchema = z.object({
   epoch: z.string().min(1),
   revision: z.number().int().nonnegative(),
   bindingVersion: z.number().int().nonnegative().nullable(),
+  readerProfile: z.enum(['safe', 'enhanced', 'uncompressed']).optional(),
 }).strict()
 export type HtmlDocumentExportRequest = z.infer<typeof htmlDocumentExportSchema>

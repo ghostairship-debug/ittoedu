@@ -1,20 +1,30 @@
 import path from 'node:path'
+import { isGlxV2Model } from '../../../core/drivers/GlxV2Driver'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { SavedCourseIdentity } from '../../../shared/workbench/documentSave'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 
 const pathKey = (value: string) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value)
 
+function projectIdentity({ model }: DocumentSnapshot) {
+  if (isGlxV2Model(model)) {
+    const { projectId } = JSON.parse(model.source)
+    if (typeof projectId === 'string' && projectId) return { kind: 'glx-v2' as const, projectId }
+  }
+}
+
 /** Clean file snapshots prove their save revision; dirty snapshots require the actual successful-save fact. */
 export function savedDocumentBinding(snapshot: DocumentSnapshot): SavedCourseIdentity | undefined {
-  if (snapshot.binding.kind !== 'file' || snapshot.model.kind !== 'course-v10' || snapshot.dirty) return
-  return { kind: 'course-v10', path: snapshot.binding.path, projectId: snapshot.model.project.id,
+  if (snapshot.binding.kind !== 'file' || snapshot.dirty) return
+  const identity = projectIdentity(snapshot)
+  if (!identity) return
+  return { ...identity, path: snapshot.binding.path,
     epoch: snapshot.epoch, savedRevision: snapshot.revision, fileVersion: snapshot.binding.version }
 }
 export function matchesSavedDocument(binding: SavedCourseIdentity, snapshot: DocumentSnapshot): boolean {
-  return binding.kind === 'course-v10' && snapshot.model.kind === binding.kind
-    && snapshot.binding.kind === 'file' && pathKey(binding.path) === pathKey(snapshot.binding.path)
-    && binding.projectId === snapshot.model.project.id
+  if (snapshot.binding.kind !== 'file' || pathKey(binding.path) !== pathKey(snapshot.binding.path)) return false
+  const identity = projectIdentity(snapshot)
+  return binding.kind === identity?.kind && binding.projectId === identity.projectId
 }
 /** The rebind observer needs file/project identity, never a cloned document body or resources. */
 export type ReboundDocumentIdentity = Pick<DocumentSnapshot, 'binding'> & {
@@ -22,7 +32,7 @@ export type ReboundDocumentIdentity = Pick<DocumentSnapshot, 'binding'> & {
 }
 /** A formal rename changes location, never the revision/epoch proved by the last save. */
 export function reboundSavedDocumentBinding(snapshot: ReboundDocumentIdentity, binding: SavedCourseIdentity): SavedCourseIdentity | undefined {
-  if (snapshot.binding.kind !== 'file' || snapshot.model.kind !== binding.kind
+  if (snapshot.binding.kind !== 'file' || snapshot.model.kind !== (binding.kind === 'glx-v2' ? 'text' : binding.kind)
     || snapshot.model.project?.id !== binding.projectId) return
   return { ...binding, path: snapshot.binding.path }
 }

@@ -6,11 +6,11 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { HtmlSourceEditService } from '../../src/main/workbench/htmlPreview/HtmlSourceEditService'
-import { createDomAuthoring } from '../../src/components/web/authoringDom'
+import { createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
 import { HTML_AUTHORING_CONSUMER_ID, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import type { HtmlTargetReport } from '../../src/renderer/documentFiles/html/htmlPreviewController'
 
-it('clears two text leaves sharing one source parent without replacing its first software anchor or reviving either value after cold open', async () => {
+it('clears two text leaves sharing one source parent without storing software anchors or reviving either value after cold open', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'html-empty-fields-')), filename = path.join(directory, 'fields.html')
   const source = '<html><head></head><body><p>A<span>B</span>C</p></body></html>'
   await fs.writeFile(filename, source)
@@ -38,17 +38,16 @@ it('clears two text leaves sharing one source parent without replacing its first
     }
     const current = await host.internalAPI.read(initial.documentId)
     if (current.model.kind !== 'text') throw new Error('Expected source')
-    const records = Object.values(readHtmlAuthoringRecords(current.model.source))
-    expect(records).toHaveLength(2)
-    expect(records.map(record => record.binding.textIndex)).toEqual([0, 1])
-    expect(new Set(records.map(record => record.binding.path.at(-1)?.attributes?.['data-cw-author-key'])).size).toBe(1)
+    expect(current.model.source).toBe(source.replace('A<span>B</span>C', '<span>B</span>'))
+    expect(readHtmlAuthoringRecords(current.model.source)).toEqual({})
+    expect(current.undoDepth).toBe(2)
     await host.internalAPI.save(initial.documentId)
     const cold = await new DocumentHostService(path.join(directory, 'cold')).open(filename)
     if (cold.model.kind !== 'text') throw new Error('Expected source')
     doc.open(); doc.write(cold.model.source); doc.close()
-    new Function('window', 'document', doc.getElementById(HTML_AUTHORING_CONSUMER_ID)!.textContent!)(doc.defaultView!, doc)
+    expect(doc.getElementById(HTML_AUTHORING_CONSUMER_ID)).toBeNull()
     expect(doc.querySelector('p')!.textContent).toBe('B')
     expect(doc.querySelector('span')!.textContent).toBe('B')
-    Reflect.get(doc.defaultView!, '__cwHtmlAuthoringConsumer').dispose()
+    expect(Reflect.get(doc.defaultView!, '__cwHtmlAuthoringConsumer')).toBeUndefined()
   } finally { frame.remove(); await fs.rm(directory, { recursive: true, force: true }) }
 })

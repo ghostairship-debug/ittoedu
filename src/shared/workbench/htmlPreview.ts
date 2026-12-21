@@ -16,8 +16,13 @@
  */
 import { z } from 'zod'
 import { htmlSourceEditCommandSchema, type HtmlSourceEditOutcome } from '../html/sourceEditCommands'
-import { componentAuthorGeometryObservationSchema, componentAuthorRecordSchema, componentAuthorRecordsSchema } from '../contracts/component-platform/schema'
-import type { ComponentAuthorRecord } from '../contracts/component-platform/runtime'
+import { HTML_PREVIEW_TARGET_MAX, htmlElementProbeSchema, htmlPreviewTargetKindSchema, htmlPreviewTargetReportSchema,
+  componentAuthorRecordSchema, componentAuthorRecordsSchema, jsxCallSite, type ComponentAuthorRecord, type HtmlJsxText,
+} from '../html/preview/contracts'
+export { HTML_PREVIEW_TARGET_MAX, htmlElementProbeSchema, htmlPreviewTargetKindSchema, htmlPreviewTargetReportSchema,
+  type HtmlAnimationCommand, type HtmlElementProbe, type HtmlEntryStylePatch, type HtmlJsxText, type HtmlPointProbeRequest,
+  type HtmlPreviewStylePatch, type PlacedImagePatch, type PlacedImageState,
+} from '../html/preview/contracts'
 import type { DocumentBinding } from './document'
 
 const id = z.string().min(1)
@@ -31,127 +36,14 @@ export function htmlPreviewBindingVersion(binding: DocumentBinding): number {
   return binding.kind === 'file' ? binding.bindingVersion : 0
 }
 
-/** Bounded number of targets one page report may carry. */
-export const HTML_PREVIEW_TARGET_MAX = 64
-
 const text = z.string()
-
-export const htmlPreviewTargetKindSchema = z.enum(['text', 'image'])
-
+const targetHandle = id
 const span = z.object({
   start: z.number().int().nonnegative(),
   end: z.number().int().nonnegative(),
 }).strict()
 
 const rect = z.object({ x: coordinate, y: coordinate, width: extent, height: extent }).strict()
-
-/** Read-only point probes. No HTML or user-input values cross this boundary. */
-export const htmlElementProbeSchema = z.object({
-  path: z.array(z.object({
-    name: z.string().min(1).max(100), index: z.number().int().nonnegative(), peers: z.number().int().positive(),
-    id: z.string().max(160), classes: z.string().max(300),
-  }).strict()).min(1).max(128),
-  rect,
-  directText: z.string().max(160),
-  /** One explicit element pick can also identify its sole direct text node. */
-  textTarget: z.lazy(() => htmlPreviewTargetReportSchema).optional(),
-  dynamic: z.boolean(),
-  styles: z.array(z.tuple([z.string().max(50), z.string().max(160)])).max(32),
-  /** A single explicit pick can see different paint and pointer owners. */
-  receiver: z.boolean().optional(),
-  /** A separate layer at an explicit inspector pick, never an ancestor. */
-  behind: z.literal(true).optional(),
-  /** The nearest inline script write, only while its owner still has the same identity. */
-  markup: z.object({
-    depth: revision, script: revision,
-    keys: z.array(z.tuple([z.string().max(80), z.string().max(160)])).max(32),
-  }).strict().optional(),
-  animation: z.object({
-    name: text, duration: z.number().finite().nonnegative(), selector: text.optional(),
-    offsets: z.array(z.number().min(0).max(1)), playbackKey: id.optional(),
-  }).strict().optional(),
-  paint: z.array(z.object({
-    property: id, value: text, declaration: text, selector: text,
-    variables: z.array(z.object({ property: text, selector: text }).strict()).optional(),
-  }).strict()).max(8).optional(),
-  drag: z.object({
-    authorKey: id,
-    parentToViewport: z.tuple([coordinate, coordinate, coordinate, coordinate, coordinate, coordinate]),
-  }).strict().optional(),
-}).strict()
-export type HtmlElementProbe = z.infer<typeof htmlElementProbeSchema>
-export type HtmlAnimationCommand = {
-  type: 'html-preview.animation'; loadId: string; key: string; action: 'pause' | 'step' | 'resume'
-}
-export type HtmlPointProbeRequest = {
-  type: 'html-preview.inspect-points'; loadId: string; requestId: string
-  points: Array<{ x: number; y: number }>; includeAncestors: boolean; includeLayers?: boolean
-}
-
-/** A transient UI handle chosen by the workbench; never a persistent identity. */
-const targetHandle = id
-
-/** A generated call site observed inside the preview. Only Main can map it to an actual project file. */
-const generatedPoint = z.object({
-  url: id, line: z.number().int().positive(), column: z.number().int().positive(),
-}).strict()
-const jsxCallSite = generatedPoint.extend({
-  child: z.number().int().nonnegative(), count: z.number().int().positive(),
-  reactKey: z.string().optional(),
-  owner: generatedPoint.optional(),
-  directReturn: z.literal(true).optional(),
-  vueKey: z.union([z.string(), z.number()]).optional(),
-}).strict()
-export interface HtmlJsxText {
-  name: string
-  path: string
-  line: number
-  source: string
-  from: number
-  to: number
-  expression: boolean
-  callEdit?: {
-    line: number
-    property: string
-    from: number
-    to: number
-    fallback?: string
-    prepare: { from: number; to: number; text: string }[]
-  }
-  jsxAttribute?: boolean
-  vueTemplate?: boolean
-  declaration?: string
-}
-
-/**
- * The page's description of what it believes it is pointing at. Main never
- * trusts this: it re-resolves against the current canonical source and rejects
- * a mismatch rather than writing to a guessed position.
- */
-export const htmlPreviewTargetReportSchema = z.object({
-  handle: targetHandle,
-  kind: htmlPreviewTargetKindSchema,
-  /** Source context the page observed, used to disambiguate identical text. */
-  domPath: z.array(z.object({ name: z.string(), index: z.number().int().nonnegative(), originalClass: z.string().optional() }).strict()),
-  sectionOrder: z.number().int().nonnegative().nullable(),
-  /** Raw (entity-encoded) source text or attribute value the page displayed. */
-  rawText: text,
-  displayText: z.string().optional(),
-  readingState: z.enum(['hidden', 'selected', 'current']).optional(),
-  layerPath: componentAuthorRecordSchema.shape.binding.shape.path.optional(),
-  attributeName: z.string().nullable(),
-  rect,
-  /** The rendered paragraph floats this image, including via a stylesheet. */
-  paragraphFloat: z.literal(true).optional(),
-  /** True when the page created this node at runtime rather than parsing it. */
-  scriptCreated: z.boolean(),
-  jsxCall: jsxCallSite.optional(),
-  authoring: z.object({ authorKey: id, record: componentAuthorRecordSchema }).strict().optional(),
-  bindingStatus: z.enum(['bound', 'unmounted', 'unresolved', 'source-required']).optional(),
-  geometry: componentAuthorGeometryObservationSchema.optional(),
-  textStyle: z.record(z.string(), z.string()).optional(),
-  selection: z.object({ anchor: z.number().int().nonnegative(), focus: z.number().int().nonnegative(), word: z.boolean().optional() }).strict().optional(),
-}).strict()
 
 export const htmlPreviewRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('html-preview.jsx-text'), leaseId: id, loadId: id,
@@ -230,10 +122,6 @@ export interface HtmlPreviewSourceLocator {
 export type HtmlPreviewResolvedTarget =
   | { handle: string; status: 'editable'; locator: HtmlPreviewSourceLocator }
   | { handle: string; status: 'not-editable'; reason: 'script-created' | 'not-unique' | 'source-changed' | 'unsupported-target' }
-
-export type HtmlEntryStylePatch = { expected: string; css: string }
-export type HtmlPreviewStylePatch = HtmlEntryStylePatch
-  | { domPath: z.infer<typeof htmlPreviewTargetReportSchema>['domPath']; attributes: Record<string, string>; style: string | null }
 
 export interface HtmlDevelopmentStatus {
   /** A status check can discover a project after its entry was opened. It never starts the script. */
@@ -424,13 +312,3 @@ export function isHtmlPreviewRequest(value: unknown): value is HtmlPreviewReques
 }
 
 export { span as htmlPreviewSpanSchema, rect as htmlPreviewRectSchema }
-export type PlacedImageState = {
-  path: Array<{ name: string; index: number }>
-  attributes: Record<string, string>
-}
-
-export type PlacedImagePatch = {
-  before?: PlacedImageState
-  after?: PlacedImageState
-  paragraph?: { path: PlacedImageState['path']; style: string | null }
-}

@@ -1,20 +1,19 @@
-import { createBlankCourseProject } from '../../src/core/course/createCourseProject'
-import { createCourseProjectArchive } from '../../src/core/drivers/codecs/courseProjectArchive'
-import { _electron as electron, expect, test, type ElectronApplication } from '@playwright/test'
+import { expect, test, type ElectronApplication } from '@playwright/test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { r19ScannedMaterial } from '../fixtures/r19ScannedMaterial'
 import { decodeImageTransformPng } from '../../src/shared/imageTransform'
-import { BACKGROUND_E2E_ENV } from '../../src/main/windowVisibility'
+import { closeSelectionApp, launchSelectionApp, openSelectionFile } from './helpers/g20SelectionHarness'
+import { writeGlxFixture } from './helpers/g20M03Glx'
 
 test('r19 scanned PDF: real page extraction, selected PNG and readable provenance without a model', async ({}, testInfo) => {
  test.setTimeout(120_000)
- const directory = resolve('output/r19-scanned-material', new Date().toISOString().replace(/[:.]/g, '-'))
+ const directory = resolve(process.env.AI_SCRATCH ?? 'output', 'r19-scanned-material', new Date().toISOString().replace(/[:.]/g, '-'))
  const workspace = join(directory, 'workspace'); mkdirSync(workspace, { recursive: true })
  const source = join(directory, 'scanned-circuit.pdf'); writeFileSync(source, r19ScannedMaterial())
  let app: ElectronApplication | undefined
  try {
-  app = await electron.launch({ args: ['.', `--user-data-dir=${join(directory, 'profile')}`], cwd: resolve(__dirname, '../..'), env: { ...process.env, VITE_DEV_SERVER_URL: '', ELECTRON_DISABLE_SECURITY_WARNINGS: 'true', [BACKGROUND_E2E_ENV]: '1' } })
+  app = await launchSelectionApp(directory)
   const page = await app.firstWindow()
   const choose = async (filename: string) => app!.evaluate(({ dialog }, filename) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filename] }) }, filename)
   const lesson = await page.evaluate(async directory => {
@@ -22,16 +21,16 @@ test('r19 scanned PDF: real page extraction, selected PNG and readable provenanc
    if (!result.lesson) throw new Error('Lesson fixture missing')
    return result.lesson
   }, workspace)
-  const project = createBlankCourseProject({ title: '扫描电路材料', includeDefaultController: false, controls: 'none' })
-  writeFileSync(join(lesson.identity.normalizedDirectory, 'course.h5lesson'), createCourseProjectArchive({ project, assetFiles: {}, componentFiles: {} }))
-  writeFileSync(join(lesson.identity.normalizedDirectory, '.courseware', 'lesson.json'), JSON.stringify({ ...lesson.manifest, coursePath: 'course.h5lesson' }))
+  await writeGlxFixture(join(lesson.identity.normalizedDirectory, 'course.glx'))
+  writeFileSync(join(lesson.identity.normalizedDirectory, '.courseware', 'lesson.json'), JSON.stringify({ ...lesson.manifest, coursePath: 'course.glx' }))
   await choose(workspace)
-  await page.getByRole('button', { name: '打开工作空间', exact: true }).first().click()
-  await page.locator('.lesson-directory-tree').getByRole('button', { name: '扫描电路材料', exact: true }).click()
-  await page.locator('.lesson-directory-tree').getByRole('button', { name: 'course.h5lesson', exact: true }).click()
+  await page.getByLabel('切换工作空间', { exact: true }).click()
+  await page.getByRole('button', { name: '选择其他工作空间文件夹…', exact: true }).click()
+  await page.locator('.lesson-directory-tree').getByRole('button', { name: '展开 扫描电路材料', exact: true }).click()
+  await openSelectionFile(page, lesson.identity.normalizedDirectory, 'course.glx')
   await page.getByRole('tab', { name: '材料', exact: true }).click()
   await choose(source)
-  await page.getByRole('button', { name: /^添加材料（PDF/ }).click()
+  await page.getByRole('button', { name: '添加材料', exact: true }).click()
   const article = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'scanned-circuit.pdf', exact: true }) })
   await expect(article).toBeVisible()
   await article.getByRole('button', { name: /第 1 页 · 图像/ }).click()
@@ -62,6 +61,6 @@ test('r19 scanned PDF: real page extraction, selected PNG and readable provenanc
   if (page) await testInfo.attach('last-ui', { body: await page.screenshot(), contentType: 'image/png' })
   throw error
  } finally {
-  if (app) { await app.evaluate(({ BrowserWindow, app }) => { BrowserWindow.getAllWindows().forEach(window => window.destroy()); app.exit(0) }).catch(() => {}); await app.close().catch(() => {}) }
+  if (app) await closeSelectionApp(app)
  }
 })

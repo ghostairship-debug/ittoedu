@@ -148,13 +148,15 @@ it('S08-T03 extracts selected text and scanned PDF pages without hiding page gap
   expect(errors).toEqual([]); expect(bodies).toHaveLength(1)
   const body = JSON.parse(bodies[0]!) as { messages: { role: string; content: unknown }[] }
   const content = body.messages.at(-1)?.content as { type: string; text?: string; image_url?: { url: string } }[]
-  expect(content.map(part => part.type)).toEqual(['text', 'image_url', 'image_url'])
-  expect(content[0]?.text).toBe(`附件名称：${JSON.stringify('text.pdf')}\n附件正文开始\nReadable second page\n附件正文结束`)
+  expect(content.map(part => part.type)).toEqual(['text', 'text', 'image_url', 'text', 'image_url'])
+  expect(content[0]?.text).toBe(`附件名称：${JSON.stringify('text.pdf')}\n附件用途：参考资料\n附件正文开始\nReadable second page\n附件正文结束`)
+  expect(content[1]?.text).toContain('附件名称："text.pdf"\n附件用途：参考资料')
+  expect(content[3]?.text).toContain('附件名称："scan.pdf"\n附件用途：参考资料')
   expect(bodies[0]).not.toContain('Readable first page')
   expect(run.initialPayload?.explicitAttachments).toHaveLength(3)
   expect(run.initialPayload?.explicitAttachments.map(item => item.provenance.locator?.page)).toEqual([2, 2, 1])
   expect(run.initialPayload).toMatchObject({ payloadDigest: sha256(bodies[0]!), delivery: { status: 'sent' }, readStatus: 'unknown' })
-  const sentScan = Buffer.from(content[2]!.image_url!.url.split(',')[1]!, 'base64')
+  const sentScan = Buffer.from(content[4]!.image_url!.url.split(',')[1]!, 'base64')
   expect(sentScan).toEqual(Buffer.from(imageBytes))
   expect(sent.conversation.messages[0]?.attachmentIds).toEqual([selectedText.id, selectedScan.id])
 })

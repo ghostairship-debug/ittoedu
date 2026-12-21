@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LessonDocumentEditor } from '../../src/renderer/documentFiles/LessonDocumentEditor'
@@ -7,7 +9,7 @@ import { attachMarkdownRendererHost } from '../helpers/markdownRendererHost'
 import { serializeDocumentMarkdown } from '../../src/shared/document/markdown'
 import type { RecoverableDocumentFilePort } from '../../src/renderer/documentFiles/documentFileSession'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
-import { createChartNode, createChartLayerItem } from '../../src/core/tools/nativeNodeFactories'
+import { createChartData } from '../../src/shared/nativeChartData'
 afterEach(cleanup)
 
 describe('Audit save view consumers', () => {
@@ -27,13 +29,14 @@ describe('Audit save view consumers', () => {
   it('CA361 paints the formal file chart with real category and value marks', async () => {
     const ref = { kind: 'file' as const, path: '/lesson/chart.md' }
     const port: RecoverableDocumentFilePort = { openDocument: vi.fn(), watchDocument: () => () => {}, saveDocument: vi.fn() }, host = attachMarkdownRendererHost(port, ref)
-    const chart = (createChartLayerItem(createChartNode({ title: '成绩', chartType: 'bar' })).content as any).data
+    const chart = createChartData()
+    chart.categories[0]!.label = '类别 1'
     const source = serializeDocumentMarkdown({ content: { blocks: [{ id: 'chart', type: 'chart', chart, height: 320 }] }, resources: { assets: [], components: [] } }, 'file')
     const snapshot = await host.documents.create({ kind: 'markdown', source, resources: { assets: {}, components: {} } }, 'chart.md')
     const view = render(<LessonDocumentEditor documentRef={ref} documentId={snapshot.documentId} port={port} />)
     await waitFor(() => expect(view.container.querySelector('svg[data-native-chart-id="chart"]')).not.toBeNull())
     const painted = view.container.querySelector('svg[data-native-chart-id="chart"]')!
-    expect(painted.querySelectorAll('rect').length).toBeGreaterThanOrEqual(3)
+    expect(painted.querySelectorAll('rect').length).toBeGreaterThanOrEqual(chart.categories.length)
     expect(painted.textContent).toContain('类别 1')
   })
 

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createDomAuthoring } from '../../src/components/web/authoringDom'
+import { createDomAuthoring } from '../../src/shared/html/preview/authoringDom'
 
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren() })
 

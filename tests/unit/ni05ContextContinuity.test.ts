@@ -35,7 +35,9 @@ async function fixture(provider: ModelProvider) {
     persistence: createDocumentJournal({ directory: path.join(root, 'documents') }), createId: randomUUID, bindingKey: binding => binding.path })
   const gateway = new DocumentToolGateway(registry, [driver], randomUUID), runs = new ExecutionRunStore(path.join(root, 'runs'))
   const engine = new ExecutionEngine({ registry, gateway, provider, runs, events: new ExecutionEventStore({ directory: path.join(root, 'events') }) })
-  const session = await registry.create(driver.load(new TextEncoder().encode('OLD\n' + 'x'.repeat(62_000) + '\nTAIL_FACT=42')), 'long.md')
+  // Stay within one default file.read page while exceeding the delivery byte budget.
+  // An explicit limit requests the original page and would bypass the bounded receipt.
+  const session = await registry.create(driver.load(new TextEncoder().encode('OLD\n' + '文'.repeat(11_000) + '\nTAIL_FACT=42')), 'long.md')
   return { registry, gateway, engine, session, runs }
 }
 
@@ -44,7 +46,7 @@ function deliveredSource(request: ModelRequest, callId: string): string {
   const message = request.messages.find(item => item.role === 'tool' && item.tool_call_id === callId)
   expect(message).toBeDefined()
   const receipt = JSON.parse(String(message!.content))
-  const source = receipt.modelDelivery?.source?.sourceId
+  const source = receipt.modelDelivery?.source?.sourceId ?? receipt.modelDelivery?.sourceId
   expect(source).toEqual(expect.any(String))
   expect(receipt.modelDelivery.complete).toBe(false)
   return source
@@ -66,21 +68,21 @@ it('NI05 repeated production compaction keeps short decisions, long result tails
     modelPayloads.push(JSON.stringify(request.messages))
     const refs = JSON.parse(String(request.messages[1]!.content).split('：')[1]!)
     turns++
-    if (turns === 1) { yield complete(request, [{ id: 'commit-once', name: 'text.replace', argumentsText: JSON.stringify({ target: refs[0].writable[0].target, content: 'NEW' }) }], '否决重生'); return }
-    if (turns === 2) { yield complete(request, [{ id: 'long-read', name: 'read', argumentsText: JSON.stringify({ target: refs[0].target, limit: 1000 }) }]); return }
+    if (turns === 1) { yield complete(request, [{ id: 'commit-once', name: 'file.write', argumentsText: JSON.stringify({ mode: 'replace', target: refs[0].writable[0].target, content: 'NEW' }) }], '否决重生'); return }
+    if (turns === 2) { yield complete(request, [{ id: 'long-read', name: 'file.read', argumentsText: JSON.stringify({ target: refs[0].target }) }]); return }
     if (turns === 3) {
       const sourceId = deliveredSource(request, 'long-read')
-      yield complete(request, [{ id: 'tail-page', name: 'context.read', argumentsText: JSON.stringify({ sourceId, offset: 61_000, maxChars: 2000 }) }]); return
+      yield complete(request, [{ id: 'tail-page', name: 'file.read', argumentsText: JSON.stringify({ source: 'history', sourceId, offset: 10_000, maxChars: 2000 }) }]); return
     }
     if (turns === 4) expect(String(request.messages.find(message => message.role === 'tool' && message.tool_call_id === 'tail-page')?.content)).toContain('TAIL_FACT=42')
-    if (turns === 4 || turns === 5) { yield complete(request, [{ id: `inspect-${turns}`, name: 'inspect', argumentsText: JSON.stringify({ target: refs[0].target }) }], '过程数据' + 'y'.repeat(180_000)); return }
+    if (turns === 4 || turns === 5) { yield complete(request, [{ id: `inspect-${turns}`, name: 'file.read', argumentsText: JSON.stringify({ target: refs[0].target, limit: 1000 }) }], '过程数据' + 'y'.repeat(180_000)); return }
     yield complete(request)
   } }
   const h = await fixture(provider)
   const started = await h.engine.start({ conversationId: 'c', taskId: 'long-task', instruction: '禁止改图。只改首词并研究长结果，复用原Ready。', selection,
     documents: [{ documentId: h.session.documentId, writable: [{ kind: 'markdown-range', from: 0, to: 3 }] }] })
   const final = await h.engine.wait(started.runId)
-  expect(final.status).toBe('completed')
+  expect(final.status, final.failure?.message).toBe('completed')
   expect(final.compacted?.summary).toContain('否决重生')
   expect(final.compacted?.summary).toContain('TAIL_FACT=42')
   expect(final.compacted?.summaryThroughMessage).toBeGreaterThan(final.initialMessageCount)
@@ -89,11 +91,11 @@ it('NI05 repeated production compaction keeps short decisions, long result tails
   const intervals = sourceParts.map(source => `${source.sourceId}:${source.offset}:${source.to}`)
   expect(new Set(intervals).size).toBe(intervals.length)
   expect(modelPayloads.at(-1)).toContain('禁止改图')
-  expect(JSON.stringify(final.tools.find(tool => tool.call.name === 'read')?.result)).toContain('TAIL_FACT=42')
+  expect(JSON.stringify(final.tools.find(tool => tool.call.name === 'file.read')?.result)).toContain('TAIL_FACT=42')
   expect(JSON.stringify(final.tools.find(tool => tool.providerCallId === 'tail-page')?.result)).toContain('TAIL_FACT=42')
-  expect(final.tools.filter(tool => tool.call.name === 'text.replace')).toHaveLength(1)
+  expect(final.tools.filter(tool => tool.call.name === 'file.write')).toHaveLength(1)
   expect((await h.session.drain()).undoDepth).toBe(1)
-  expect((await h.session.drain()).model).toMatchObject({ source: 'NEW\n' + 'x'.repeat(62_000) + '\nTAIL_FACT=42' })
+  expect((await h.session.drain()).model).toMatchObject({ source: 'NEW\n' + '文'.repeat(11_000) + '\nTAIL_FACT=42' })
   const stored = await h.runs.read(final.runId)
   expect(stored?.messages.some(message => String(message.content).includes('TAIL_FACT=42'))).toBe(true)
 })
@@ -107,20 +109,20 @@ it('NI05 summary failure keeps the prior note and never advances uncompleted sou
     turns++
     if (turns === 2) {
       const sourceId = deliveredSource(request, 'read-1')
-      yield complete(request, [{ id: 'failure-tail-page', name: 'context.read', argumentsText: JSON.stringify({ sourceId, offset: 61_000, maxChars: 2000 }) }]); return
+      yield complete(request, [{ id: 'failure-tail-page', name: 'file.read', argumentsText: JSON.stringify({ source: 'history', sourceId, offset: 10_000, maxChars: 2000 }) }]); return
     }
     if (turns === 3) {
       tailReachedModel = String(request.messages.find(message => message.role === 'tool' && message.tool_call_id === 'failure-tail-page')?.content).includes('TAIL_FACT=42')
       expect(tailReachedModel).toBe(true)
     }
-    if (turns === 1 || turns === 3 || turns === 4) { yield complete(request, [{ id: `read-${turns}`, name: 'read', argumentsText: JSON.stringify({ target: refs[0].target, limit: 1000 }) }], 'z'.repeat(180_000)); return }
+    if (turns === 1 || turns === 3 || turns === 4) { yield complete(request, [{ id: `read-${turns}`, name: 'file.read', argumentsText: JSON.stringify({ target: refs[0].target }) }], 'z'.repeat(180_000)); return }
     yield complete(request)
   } }
   const h = await fixture(provider)
   const started = await h.engine.start({ conversationId: 'c', taskId: 'failed-note', instruction: '禁止重放，只读取长结果。', selection,
     documents: [{ documentId: h.session.documentId, writable: [] }] })
   const final = await h.engine.wait(started.runId)
-  expect(final.status).toBe('completed')
+  expect(final.status, final.failure?.message).toBe('completed')
   expect(summaryCalls).toBeGreaterThan(0)
   expect(final.compacted?.summaryThroughMessage).toBeUndefined()
   expect(tailReachedModel).toBe(true)
@@ -172,7 +174,7 @@ it('NI05 the configured compression selection owns its protocol, window, output 
     }
     expect(request.selection.model).toBe('fixture')
     const refs = JSON.parse(String(request.messages[1]!.content).split('：')[1]!)
-    if (++turns <= 3) { yield complete(request, [{ id: `helper-read-${turns}`, name: 'read', argumentsText: JSON.stringify({ target: refs[0].target, limit: 1000 }) }], 'x'.repeat(180_000)); return }
+    if (++turns <= 3) { yield complete(request, [{ id: `helper-read-${turns}`, name: 'file.read', argumentsText: JSON.stringify({ target: refs[0].target, limit: 1000 }) }], 'x'.repeat(180_000)); return }
     yield complete(request)
   } }
   const h = await fixture(provider)

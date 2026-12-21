@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { estimateSerializedTokens, modelContextBudget } from '../../src/core/execution/modelContextBudget'
 import { modelToolResult } from '../../src/core/tools/modelToolResult'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
@@ -40,9 +40,9 @@ it('keeps bootstrap transport out of real observation tool messages, dispatched 
   let actions: HtmlActionService | undefined
   try {
     const host = new DocumentHostService(path.join(directory, 'documents'))
-    const project = createBlankCourseProjectV10('Observation boundary')
-    const document = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'boundary.glx')
+    const document = await host.createGlx(createGlxModel({ title: 'Observation boundary' }))
     const rootUrl = 'courseware-editor://app/observation.html'
+    const frameUrl = 'courseware-preview://019fea58-161d-70b0-b044-37f8a706bbba/b1472e82-1ec3-4382-9186-4eecf81634b1.html'
     const bootstrapSource = 'courseware-editor://app/_observation/fixture/bootstrap/lab'
     const payloadMarker = 'BOOTSTRAP_TRANSPORT_BODY'
     const internalUrl = `${bootstrapSource}?html=${payloadMarker.repeat(15_000)}&variant=web`
@@ -61,6 +61,7 @@ it('keeps bootstrap transport out of real observation tool messages, dispatched 
           ], observationScope: { kind: 'visible-preview-frames', frames: [
             { frameId: 12, url: internalUrl, status: 'observed', returnedElements: 2, matchedElements: 2, truncatedElements: 0 },
             { frameId: 13, url: publicUrl, status: 'observed', returnedElements: 0, matchedElements: 0, truncatedElements: 0 },
+            { frameId: 14, url: frameUrl, status: 'observed', returnedElements: 0, matchedElements: 0, truncatedElements: 0 },
           ] } }
         rawStates.push(state)
         return state
@@ -157,6 +158,7 @@ it('keeps bootstrap transport out of real observation tool messages, dispatched 
       const { fullObservationSource: _source, ...data } = projected.data
       expect({ ...projected, data }).toEqual(expected)
       expect(String(message.content)).not.toContain(payloadMarker)
+      expect(String(message.content)).not.toContain(frameUrl)
       expect(String(message.content)).toContain(publicUrl)
       expect(JSON.parse(String(message.content)).data.observationScope.frames[0]).toMatchObject({
         frameId: 12, url: `${bootstrapSource}?variant=web`, status: 'observed',
@@ -173,7 +175,7 @@ it('keeps bootstrap transport out of real observation tool messages, dispatched 
     expect(toolSummary).toContain(usedHandles[0]!)
     expect(summaryParts.map(part => part.text).join('')).not.toContain(payloadMarker)
     expect(summaryParts.map(part => part.text).join('')).toContain('业务说明')
-    expect(wires.every(wire => !wire.includes(payloadMarker))).toBe(true)
+    expect(wires.every(wire => !wire.includes(payloadMarker) && !wire.includes(frameUrl))).toBe(true)
     expect((await host.internalAPI.read(document.documentId)).revision).toBe(0)
   } finally {
     actions?.dispose()

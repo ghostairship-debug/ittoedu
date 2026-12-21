@@ -4,10 +4,6 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DocumentHostService } from '../../../../src/main/workbench/DocumentHostService'
-import { documentHostAPI } from '../../../helpers/documentHostAPI'
-import { createBlankCourseProjectV10 } from '../../../../src/core/course/createCourseProjectV10'
-import { CourseV10DocumentBridge } from '../../../../src/renderer/documents/CourseV10DocumentBridge'
-import { createCourseInputLifecycle } from '../../../../src/renderer/authoring/courseDraftLifecycle'
 import { BufferedInput, PropertyDraftBoundary, discardPropertiesDrafts, flushPropertiesDrafts,
   hasPropertiesDrafts, preservePropertiesDrafts, restorePropertiesDrafts } from '../../../../src/renderer/ui/properties/PropertyControls'
 
@@ -37,12 +33,11 @@ it('claims only input actually retained when a mounted property already has a di
 })
 
 it('keeps a rejected same-epoch property original in the real Host when a remounted control persists newer input', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'property-same-epoch-')), bridge = new CourseV10DocumentBridge()
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'property-same-epoch-'))
   const host = new DocumentHostService(path.join(root, 'recovery'))
-  const snapshot = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10(), resources: { assets: {}, components: {} } }, 'properties.glx')
-  const api = documentHostAPI(host), key = JSON.stringify([snapshot.documentId, snapshot.epoch, 'slide', null, ['shape'], false])
+  const snapshot = await host.internalAPI.create({ kind: 'text', source: '', resources: { assets: {}, components: {} } }, 'properties.txt')
+  const api = host.internalAPI, key = JSON.stringify([snapshot.documentId, snapshot.epoch, 'slide', null, ['shape'], false])
   try {
-    await bridge.connect(api)
     const original = { bindingKey: key, label: 'X', kind: 'number' as const, raw: '90', baseline: '35', composing: false }
     await api.writeAuthoringDrafts(snapshot.documentId, { properties: [original] }, snapshot.epoch)
     const old = (await api.readAuthoringDrafts(snapshot.documentId))!.recoveryRecords![0]!
@@ -51,22 +46,19 @@ it('keeps a rejected same-epoch property original in the real Host when a remoun
     </PropertyDraftBoundary>)
     fireEvent.focus(screen.getByLabelText('X'))
     fireEvent.change(screen.getByLabelText('X'), { target: { value: '-' } })
-    const lifecycle = createCourseInputLifecycle(bridge, {
-      capture: () => ({ snapshot: bridge.read().documents[0]!, records: { advanced: [], properties: preservePropertiesDrafts(snapshot.documentId) }, flowDraft: null }),
-      restore: (documentId, epoch, records) => ({ advanced: [], properties: restorePropertiesDrafts(documentId, records.properties, epoch).adopted }),
-      drain: async () => {}, suspend: () => {}, resume: () => {}, error: () => {}, status: () => {},
-    })
-    lifecycle.connect(api)
-    await lifecycle.restore(snapshot.documentId)
-    await lifecycle.persist([snapshot.documentId])
+    const adoption = restorePropertiesDrafts(snapshot.documentId, [original], snapshot.epoch)
+    expect(adoption).toEqual({ adopted: [], ambiguous: true })
+    await api.writeAuthoringDrafts(snapshot.documentId, { properties: preservePropertiesDrafts(snapshot.documentId),
+      retainedRecords: [{ id: old.id, digest: old.digest }] }, snapshot.epoch)
     const retained = await api.readAuthoringDrafts(snapshot.documentId)
     expect(retained!.properties.map(record => record.raw)).toEqual(expect.arrayContaining(['90', '-']))
     expect(retained!.recoveryRecords!.some(record => record.id === old.id && record.digest === old.digest)).toBe(true)
     expect(screen.getByLabelText('X')).toHaveValue('-')
   } finally {
-    cleanup(); discardPropertiesDrafts(snapshot.documentId); bridge.dispose()
+    cleanup(); discardPropertiesDrafts(snapshot.documentId)
     if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('unexpected fixture path')
-    await fs.rm(root, { recursive: true, force: true })
+    await host.operate({ type: 'close', documentId: snapshot.documentId, discardDirty: true })
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 4 })
   }
 })
 

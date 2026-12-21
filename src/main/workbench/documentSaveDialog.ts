@@ -15,14 +15,17 @@ export async function saveDocumentWithDialog(
   documentId: string,
   saveAs = false,
   suggestedDirectory?: SaveDirectoryContext,
+  passphrase?: string | null,
 ): Promise<DocumentSnapshot | null> {
-  const current = await documents.registry.get(documentId).drainIdentity()
-  if (!saveAs && current.binding.kind === 'file') return documents.saveToPath(documentId)
+  const session = documents.registry.get(documentId)
+  const current = await session.drainIdentity()
+  const project = !!session.glx
+  if (!saveAs && current.binding.kind === 'file') return documents.saveToPath(documentId, undefined, false, undefined, undefined, passphrase)
   const currentName = current.binding.kind === 'file' ? current.binding.path : current.binding.suggestedName
   const isHtml = current.kind === 'text' && /\.html?$/i.test(currentName)
-  const extension = current.kind === 'markdown' ? 'md' : isHtml ? /\.htm$/i.test(currentName) ? 'htm' : 'html' : current.kind === 'text' ? 'txt' : 'glx'
+  const extension = project ? 'glx' : current.kind === 'markdown' ? 'md' : isHtml ? /\.htm$/i.test(currentName) ? 'htm' : 'html' : 'txt'
   let defaultPath: string
-  if (current.binding.kind === 'file') defaultPath = current.kind === 'course-v10' ? nativeProjectFilename(current.binding.path) : current.binding.path
+  if (current.binding.kind === 'file') defaultPath = project ? nativeProjectFilename(current.binding.path) : current.binding.path
   else {
     let directory: string
     if (suggestedDirectory) {
@@ -38,11 +41,11 @@ export async function saveDocumentWithDialog(
   const result = await dialog.showSaveDialog(window, {
     title: saveAs ? '另存文档' : '保存文档',
     defaultPath,
-    filters: [{ name: current.kind === 'markdown' ? 'Markdown 文档' : isHtml ? 'HTML 文档' : current.kind === 'text' ? '文本文档' : '果铃工程', extensions: [extension] }],
+    filters: [{ name: project ? '果铃工程' : current.kind === 'markdown' ? 'Markdown 文档' : isHtml ? 'HTML 文档' : '文本文档', extensions: [extension] }],
     properties: ['showOverwriteConfirmation'],
   })
   if (result.canceled || !result.filePath) return null
-  const selected = current.kind === 'course-v10' ? nativeProjectSaveSelection(result.filePath)
+  const selected = project ? nativeProjectSaveSelection(result.filePath)
     : { path: result.filePath, overwriteConfirmed: true }
-  return documents.saveToPath(documentId, selected.path, selected.overwriteConfirmed)
+  return documents.saveToPath(documentId, selected.path, selected.overwriteConfirmed, undefined, undefined, passphrase)
 }

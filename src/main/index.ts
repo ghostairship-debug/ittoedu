@@ -8,6 +8,7 @@ import { startExternalMcpService, externalMcpService, closeExternalMcpService,
   configureHeadlessExternalMcp, bindHeadlessMcpWorkspace } from './workbench/external/externalDesktopService'
 import { installWorkbenchToolServices, disposeHeadlessWorkbenchWorkers } from './workbench/workbenchToolServices'
 import { documentHost } from './workbench/documentHost'
+import { desktopGlxMedia, GLX_MEDIA_SCHEME } from './workbench/media/GlxMediaRangeProtocol'
 import { executionDesktopService } from './workbench/execution/ExecutionDesktopService'
 import { parseHeadlessMcpLaunch, writeMcpLaunchReply, type HeadlessMcpLaunch } from './headlessMcpLaunch'
 import { resolveRendererEntryUrl } from './rendererEntry'
@@ -238,6 +239,7 @@ app
 
     installEditorProtocol(session.defaultSession)
     installHtmlPreviewProtocol(session.defaultSession)
+    session.defaultSession.protocol.handle(GLX_MEDIA_SCHEME, desktopGlxMedia.handle)
     rendererEntryUrl = resolveRendererEntryUrl()
     context = {
       getMainWindow: () => mainWindow,
@@ -292,6 +294,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('will-quit', () => {
+  desktopGlxMedia.close()
   lifecycle?.dispose()
   removeDiagnosticHandlers?.()
   removeDiagnosticHandlers = null

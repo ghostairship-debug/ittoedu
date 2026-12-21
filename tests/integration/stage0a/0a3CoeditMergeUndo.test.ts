@@ -76,6 +76,36 @@ describe('Stage 0A-3 · 三方结构合并与独立撤销', () => {
     expect(session.readSavedSource()).toBe(base)
   })
 
+describe('placing a newly authored inline style among existing attributes', () => {
+  it.each([
+    ['<p id="item">甲</p>', '<p style="color:blue" id="item">甲</p>'],
+    ['<p class="line" id="item">甲</p>', '<p class="line" style="color:blue" id="item">甲</p>'],
+    ['<p id="item">甲</p>', '<p id="item" style="color:blue">甲</p>'],
+  ])('preserves the actual source position while accepting independent AI text for %s', (base, human) => {
+    const ai = base.replace('甲', '返回稿')
+    expect(mergeCoeditHtml({ base, human, ai })).toMatchObject({
+      status: 'merged', html: human.replace('甲', '返回稿'), conflicts: [], unplaced: [],
+      appliedHumanEdits: [{ field: 'style.color', base: null, local: 'blue' }],
+    })
+  })
+
+  it('preserves independently changed remote attributes and still detects edits to the same CSS property', () => {
+    const base = '<p id="item">甲</p>', human = '<p style="color:blue" id="item">甲</p>'
+    const ai = '<p class="fresh" id="item">返回稿</p>'
+    expect(mergeCoeditHtml({ base, human, ai })).toMatchObject({
+      status: 'merged', html: '<p class="fresh" id="item" style="color:blue">返回稿</p>',
+    })
+    const conflicting = '<p id="item" style="color:red">返回稿</p>'
+    expect(mergeCoeditHtml({ base, human, ai: conflicting })).toMatchObject({
+      status: 'conflict', conflicts: [{ field: 'style.color', local: 'blue', remote: 'red' }], html: conflicting, retainedHuman: human,
+    })
+    const withOtherChange = human.replace('id=', 'lang="zh" id=')
+    expect(mergeCoeditHtml({ base, human: withOtherChange, ai })).toMatchObject({
+      status: 'unplaced', html: ai, retainedHuman: withOtherChange,
+    })
+  })
+})
+
   it('只撤销 AI 后仍是未存的完整人稿，再撤销才回到干净基稿', async () => {
     const { session, undoActor } = await createCoeditSession(draft())
     await undoActor('agent')

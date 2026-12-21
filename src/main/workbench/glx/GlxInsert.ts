@@ -1,0 +1,314 @@
+import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
+import { documentDigest } from '../../../core/documents/documentDigest'
+import { renderTextOriginal } from '../../../core/delivery/html'
+import type { DocumentSession } from '../../../core/documents/DocumentSession'
+import { isGlxV2Model } from '../../../core/drivers/GlxV2Driver'
+import { createGlxModel } from '../../../core/drivers/GlxV2Driver'
+import { id, parseProject, type ProjectData } from '../../../core/v2/guolingProject'
+import { prepareProjectEdit, type ProjectEditInput } from '../../../core/v2/projectEdit'
+import { pathKey } from '../../../core/v2/projectPaths'
+import { fileResourceMime, originalImageExtension } from '../../../shared/document/fileResourceMime'
+import { UserFacingError } from '../../../shared/errors'
+import { decodeHtmlSource, encodePortableHtml } from '../../../shared/html/sourceEncoding'
+import { attachmentMediaType } from '../../../shared/workbench/attachments'
+import type { DocumentSnapshot } from '../../../shared/workbench/document'
+import { AttachmentService } from '../attachments/AttachmentService'
+import { prepareImageResource } from '../admittedImageResource'
+import { ImageDecoderUnavailableError } from '../imageDecoder'
+import type { GlxImportSource } from '../../../shared/workbench/glxDesktop'
+import { canImportGlx } from '../../../shared/workbench/glxDesktop'
+import { fitPptxCanvas } from '../../../shared/workbench/pptxImport'
+import { createCourseFromPptx } from '../pptxImport/pptxCourseCreation'
+import { inspectOfficeContentOffThread } from '../office/officeContentWorker'
+import type { DocumentHostService } from '../DocumentHostService'
+import { readGlxWorkbook, savedWorkspaceProject } from '../workspaceEmbeddedReferences'
+import { readHtmlClosure } from '../htmlImport/readHtmlClosure'
+import { sourceResourceFiles } from '../documentSourceResources'
+import { modelToProjectData, projectDataToGlxModel } from './GlxV2ProjectAdapter'
+
+type Placement = { epoch: string; baseRevision: number; pageId: string; blockId?: string; replaceInitial?: boolean }
+type Member = Uint8Array | { mediaFile: string }
+type Source = {
+  kind: 'page' | 'block' | 'captions'
+  name: string
+  content: Member
+  siblings?: Map<string, Member>
+}
+
+const playable = (name: string) => attachmentMediaType(fileResourceMime(name))
+
+type OriginalDraft = {
+  host?: DocumentHostService
+  current?: Uint8Array
+  virtual?: boolean
+  assets?: Map<string, Uint8Array>
+}
+
+async function webSource(filename: string, kind: 'page' | 'block', draft: OriginalDraft): Promise<Source> {
+  const { host } = draft
+  let { current, assets = new Map<string, Uint8Array>() } = draft
+  // A file chosen through the picker can also be open with unsaved edits.
+  const opened = !current && await host?.readOpenedSource(filename)
+  if (opened && 'source' in opened.model) {
+    current = /\.html?$/i.test(filename) ? encodePortableHtml(opened.model.source) : Buffer.from(opened.model.source)
+    assets = sourceResourceFiles(opened.model.resources)
+  }
+  // The closure reader verifies the real path before asking for a draft.
+  const currentSource = host && (async (target: string) => {
+    const dependency = await host.readOpenedSource(target)
+    if (!dependency || !('source' in dependency.model)) return
+    const relative = path.relative(path.dirname(filename), target).split(path.sep).join('/')
+    assets.delete(relative)
+    return dependency.model.source
+  })
+  const bytes = current ?? await readFile(filename)
+  const markdown = /\.(?:md|markdown)$/i.test(filename)
+  const { text } = decodeHtmlSource(bytes, !markdown)
+  // Resolve precisely what the Markdown reader renders, while keeping the editable original.
+  const sourceHtml = markdown ? await renderTextOriginal(text, filename) : text
+  const streams = new Map<Uint8Array, string>()
+  // Keep the author's original HTML, CSS and scripts. Only use closure analysis
+  // to discover local members under its realpath root. Media are never buffered.
+  const { siblingFiles } = await readHtmlClosure({ htmlPath: filename, sourceHtml, currentSource, portableData: true,
+    readFile: async file => {
+      if (!playable(file)) return readFile(file)
+      const marker = new Uint8Array()
+      streams.set(marker, file)
+      return marker
+    },
+  })
+  const name = path.basename(filename)
+  const siblings = new Map<string, Member>()
+  for (const [relative, member] of siblingFiles) {
+    if (pathKey(relative) === pathKey(name)) continue
+    const mediaFile = streams.get(member)
+    siblings.set(relative, mediaFile ? { mediaFile } : member)
+  }
+  for (const [asset, value] of assets) siblings.set(asset, value)
+  // The editor and reader share a UTF-8 source. Keep a separately extractable
+  // original when transcoding a legacy page, including UTF-16 with a BOM.
+  let content: Uint8Array = bytes
+  let utf8: string | undefined
+  try { utf8 = new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch { /* transcode below */ }
+  if (text !== utf8) {
+    const used = new Set([...siblings.keys()].map(pathKey))
+    let backup = name + '.bak'
+    for (let n = 2; used.has(pathKey(backup)); n++) backup = name + '.' + n + '.bak'
+    siblings.set(backup, bytes)
+    content = encodePortableHtml(text)
+  }
+  return { kind, name, content, siblings }
+}
+
+function sourceName(source: Source, occupied: string[]) {
+  // Each source with siblings gets its own directory, including repeated imports of index.html.
+  if (source.siblings) return 'web/' + randomUUID() + '/' + source.name
+  const directory = 'mediaFile' in source.content ? 'media' : source.kind === 'page' ? 'pages' : 'files'
+  const { name, ext } = path.parse(source.name)
+  const used = new Set(occupied.map(pathKey))
+  let file = directory + '/' + source.name
+  for (let n = 2; used.has(pathKey(file)); n++) file = directory + '/' + name + '-' + n + ext
+  return file
+}
+
+function place(project: ProjectData, input: Placement, source: Source, file: string, operationId: string) {
+  const page = project.deck.pages.find(p => p.id === input.pageId)
+  if (!page) throw new Error('要插入的页面已不存在')
+  if (source.kind === 'captions') {
+    const block = project.canvas.blocks.find(b => b.id === input.blockId && b.pageId === page.id)
+    if (!block || !project.manifest.media?.includes(block.path)) throw new Error('请先选中本页要添加字幕的音视频')
+    block.captions = file
+    return parseProject(project)
+  }
+  const operations: ProjectEditInput['operations'] = []
+  if (source.kind === 'page') {
+    const { width, height, chapter, chapterPath } = page
+    const title = id.safeParse(path.parse(source.name).name)
+    if (input.replaceInitial) {
+      delete project.files[page.path]
+      page.path = project.manifest.entry = file
+      return parseProject(project)
+    }
+    operations.push({ op: 'page.add', index: project.deck.pages.indexOf(page) + 1, page: {
+      id: randomUUID(), title: title.success ? title.data : '新页面', path: file, width, height, chapter, chapterPath,
+    } })
+  } else {
+    const blockId = randomUUID()
+    const w = input.replaceInitial ? page.width : Math.min(page.width, 640)
+    const h = Math.min(page.height, fileResourceMime(file).startsWith('audio/') ? 54 : input.replaceInitial ? page.height : w * 9 / 16)
+    const z = project.canvas.blocks.reduce((z, b) => b.pageId === page.id ? Math.max(z, b.frame.z) : z, 0) + 1
+    operations.push({ op: 'block.place', block: {
+      id: blockId, pageId: page.id, path: file, frame: { x: (page.width - w) / 2, y: (page.height - h) / 2, w, h, z },
+    } })
+    const initial = project.canvas.states.find(s => s.pageId === page.id && s.initial)
+    if (initial?.visibleBlockIds) operations.push({ op: 'state.update', stateId: initial.id,
+      patch: { visibleBlockIds: [...initial.visibleBlockIds, blockId] } })
+  }
+  return prepareProjectEdit(project, input.baseRevision, { operationId, expectedRevision: input.baseRevision, operations }).next
+}
+
+/** Stage encrypted streams outside the queue. Publish their handles, sibling files
+ * and visual destination together in a single recoverable Session operation. */
+async function insert(session: DocumentSession, source: Source, input: Placement): Promise<DocumentSnapshot> {
+  const driver = session.glx
+  const before = session.readIdentity()
+  if (!driver || before.epoch !== input.epoch || before.revision !== input.baseRevision)
+    throw new Error('当前工程已改变，请重新选择插入位置')
+  const key = driver.key
+  const operationId = randomUUID()
+  const staged = new Map<string, Awaited<ReturnType<typeof AttachmentService.importSelectedMedia>>>()
+  let submitted = false
+  try {
+    const members = new Map(source.siblings)
+    members.set(source.name, source.content)
+    for (const [name, member] of members) {
+      if ('mediaFile' in member) staged.set(name, await AttachmentService.importSelectedMedia(member.mediaFile,
+        { directory: driver.mediaDirectory, key }))
+    }
+    const result = await session.executeGlx({ documentId: session.documentId, epoch: input.epoch, actor: 'human', operationId,
+      requestDigest: documentDigest({ operationId, input, name: source.name, kind: source.kind }) }, ({ model, revision }) => {
+      if (!isGlxV2Model(model) || revision !== input.baseRevision || key !== driver.key)
+        throw new Error('导入期间工程已改变，请重新选择插入位置')
+      const { assets, glx: { media } } = model.resources
+      const file = sourceName(source, [...Object.keys(assets), ...Object.keys(media)])
+      const folder = path.posix.dirname(file) + '/'
+      for (const [name, member] of members) {
+        const logical = name === source.name ? file : folder + name
+        if ('mediaFile' in member) media[logical] = staged.get(name)!.ref
+        else assets[logical] = member
+      }
+      const next = place(modelToProjectData(model), input, source, file, operationId)
+      const updated = projectDataToGlxModel(next, model)
+      for (const { ref, stream, previous } of staged.values()) driver.registerMedia(ref, stream, previous)
+      submitted = true
+      return updated
+    })
+    if ('code' in result || result.status === 'unchanged') {
+      submitted = false
+      throw new Error('code' in result ? result.message : '文件未插入')
+    }
+    return session.read()
+  } finally {
+    // If the durable write's outcome is unknown, leave its sources available for recovery.
+    if (!submitted) for (const { ref, previous } of staged.values()) await driver.discardMediaImport(ref, previous)
+  }
+}
+
+export async function importGlxMedia(session: DocumentSession, filename: string, input: Placement): Promise<DocumentSnapshot> {
+  return insert(session, { kind: 'block', name: path.basename(filename), content: { mediaFile: filename } }, input)
+}
+
+/** Main-process picker paths already have a file grant. */
+export async function insertGlxFile(session: DocumentSession, filename: string, input: Placement, host?: DocumentHostService): Promise<DocumentSnapshot> {
+  return insert(session, await originalFile(filename, 'block', { host }), input)
+}
+
+async function originalFile(filename: string, kind: 'page' | 'block', draft: OriginalDraft): Promise<Source> {
+  const { current, virtual } = draft
+  const name = path.basename(filename)
+  if (kind === 'block' && /\.vtt$/i.test(name)) {
+    const content = current ?? await readFile(filename)
+    if (!/^\uFEFF?WEBVTT(?:\s|$)/.test(new TextDecoder().decode(content))) throw new Error('请选择 WebVTT 字幕文件')
+    return { name, kind: 'captions', content }
+  }
+  if (!canImportGlx(name)) throw new Error('不支持此原件格式')
+  if (/\.(?:html?|md|markdown)$/i.test(name) && !virtual) return webSource(filename, kind, draft)
+  // A picked raster bypasses the media editor. Decode it before committing,
+  // retaining the original bytes, including transparency and animation.
+  const image = originalImageExtension(name)
+  if (!current && image && image !== 'svg') {
+    const content = await readFile(filename)
+    try {
+      await prepareImageResource({ filename: name, mimeType: fileResourceMime(name), bytes: content }, randomUUID)
+    } catch (error) {
+      if (error instanceof ImageDecoderUnavailableError || error instanceof UserFacingError) throw error
+      throw new UserFacingError('图片读取失败', '无法完整解码所选图片，文件可能已损坏或扩展名不正确。',
+        '请确认图片格式，或用图片软件重新保存后再导入。', { cause: error })
+    }
+    return { name, kind, content }
+  }
+  return { name, kind, ...(draft.assets?.size && { siblings: draft.assets }), content: current ?? (playable(name) ? { mediaFile: filename } : await readFile(filename)) }
+}
+
+export async function addGlxPage(session: DocumentSession, input: Placement & { filename?: string }, host?: DocumentHostService): Promise<DocumentSnapshot> {
+  if (!input.filename) return insert(session, { kind: 'page', name: '新页面.html',
+    content: Buffer.from('<!doctype html><meta charset="utf-8">') }, input)
+  if (!/\.html?$/i.test(input.filename)) throw new Error('请选择 HTML 页面')
+  return insert(session, await webSource(input.filename, 'page', { host }), input)
+}
+
+async function readOriginal(host: DocumentHostService, input: GlxImportSource, authorize: (path: string) => Promise<string>, standalone: boolean) {
+  let filename: string
+  let current: Uint8Array | undefined
+  let assets = new Map<string, Uint8Array>()
+  let virtual = false
+  if ('mediaDraft' in input) {
+    const { binding, operations } = input.mediaDraft
+    const { content } = await host.artifacts.media.preview(binding, operations)
+    if (content.kind !== 'image') throw new Error('当前媒体稿无法作为图片导入。')
+    filename = binding.path
+    current = content.bytes
+  } else if ('officeDraft' in input) {
+    const { OfficeFileService } = await import('../office/OfficeFileService.js')
+    const office = new OfficeFileService(host)
+    filename = office.verifyDraftTarget(input.officeDraft)
+    current = await office.readWorking(input.officeDraft)
+    office.verifyDraftTarget(input.officeDraft)
+  } else if ('documentId' in input) {
+    const { epoch, binding, model } = await host.registry.get(input.documentId).drain()
+    if (input.epoch !== epoch) throw new Error('原件已关闭或重新打开。')
+    if (input.embedded && model.resources.glx) {
+      const book = readGlxWorkbook({ snapshot: () => modelToProjectData(model) }, input.embedded)
+      return originalFile(book.name, 'block', { current: book.bytes, virtual: true })
+    }
+    if (model.resources.glx || !('source' in model)) throw new Error('当前文件无法作为原件导入。')
+    virtual = binding.kind !== 'file'
+    filename = binding.kind === 'file' ? binding.path : binding.suggestedName
+    current = /\.html?$/i.test(filename) ? encodePortableHtml(model.source) : Buffer.from(model.source)
+    assets = sourceResourceFiles(model.resources)
+  } else {
+    filename = await authorize(input.path)
+    if (input.embedded) {
+      const book = readGlxWorkbook(await savedWorkspaceProject(filename), input.embedded)
+      return originalFile(book.name, 'block', { current: book.bytes, virtual: true })
+    }
+  }
+  const page = standalone && /\.(?:html?|md|markdown|txt)$/i.test(filename)
+  const kind = page ? 'page' : 'block'
+  const source = await originalFile(filename, kind, { host, current, virtual, assets })
+  if (standalone && source.kind === 'captions') throw new Error('请先选中音视频，再插入字幕文件。')
+  return source
+}
+
+export async function insertGlxOriginal(host: DocumentHostService, session: DocumentSession, input: GlxImportSource,
+  placement: Placement, authorize: (path: string) => Promise<string>) {
+  return insert(session, await readOriginal(host, input, authorize, false), placement)
+}
+
+export async function importGlxPptx(host: DocumentHostService, filename: string, bytes: Uint8Array) {
+  const name = path.basename(filename)
+  if (!/\.pptx$/i.test(name)) throw new Error('请选择已转换的 PPTX 演示文稿。')
+  const inspection = await inspectOfficeContentOffThread(bytes, 'pptx')
+  if (inspection.format !== 'pptx') throw new Error('请选择演示文稿')
+  const course = createCourseFromPptx(bytes, name, fitPptxCanvas(inspection.width, inspection.height))
+  return host.createGlx(course.model)
+}
+
+/** The selected file stays bound to its own editor. Only the new, untitled project is changed. */
+export async function importGlxOriginal(host: DocumentHostService, input: GlxImportSource, authorize: (path: string) => Promise<string>) {
+  const source = await readOriginal(host, input, authorize, true)
+  const { name, content } = source
+  if (/\.pptx$/i.test(name) && content instanceof Uint8Array) return importGlxPptx(host, name, content)
+  const title = id.safeParse(path.parse(name).name)
+  const initial = await host.createGlx(createGlxModel({ title: title.success ? title.data : '未命名' }))
+  try {
+    return await insert(host.registry.get(initial.documentId), source, {
+      epoch: initial.epoch, baseRevision: initial.revision, pageId: 'start', replaceInitial: true,
+    })
+  } catch (error) {
+    await host.closeIdleDocument(initial.documentId, initial, true, () => false)
+    throw error
+  }
+}

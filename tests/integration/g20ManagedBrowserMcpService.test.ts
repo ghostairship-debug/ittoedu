@@ -2,19 +2,18 @@ import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { ManagedBrowserMcpService, type ManagedBrowserResult } from '../../src/main/workbench/externalTools/ManagedBrowserMcpService'
 
 it('manages a real Edge MCP browser with per-action approval, scoped transfer and stop cleanup', async () => {
-  const root = resolve('output/g20/b23')
-  await fs.mkdir(root, { recursive: true })
-  const fixture = await fs.mkdtemp(join(root, 'managed-browser-fixture-'))
+  const fixture = await fs.mkdtemp(join(tmpdir(), 'managed-browser-fixture-'))
   const scratchRoot = join(fixture, 'runs')
   const uploadRoot = join(fixture, 'uploads')
   await fs.mkdir(uploadRoot)
   await fs.writeFile(join(uploadRoot, 'test.txt'), 'managed-browser-upload')
   const received: string[] = []
+  let downloadRequests = 0
   const server = createServer((request, response) => {
     if (request.url === '/') {
       response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
@@ -31,6 +30,7 @@ it('manages a real Edge MCP browser with per-action approval, scoped transfer an
       request.on('data', chunk => chunks.push(chunk))
       request.on('end', () => { received.push(Buffer.concat(chunks).toString()); response.end('Saved test only') })
     } else if (request.url === '/download') {
+      downloadRequests++
       response.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Disposition': 'attachment; filename="artifact.txt"' })
       response.end('managed-browser-download')
     } else { response.writeHead(404); response.end('missing') }
@@ -129,6 +129,7 @@ it('manages a real Edge MCP browser with per-action approval, scoped transfer an
     const download = await invoke('authorized', 'download', 'browser_click', { target: '#download' }, snapshot.snapshotId)
     expect(download).toMatchObject({ status: 'returned' })
     expect(download.downloads).toHaveLength(1)
+    expect(downloadRequests).toBe(1)
     expect(Buffer.from((await service.readResource('authorized', download.downloads![0]!.resourceId)).bytes).toString())
       .toBe('managed-browser-download')
     await service.stopRun('authorized')

@@ -1,14 +1,12 @@
-import { beforeAll as prepareProgramSourceForTests } from 'vitest'
-import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
-prepareProgramSourceForTests(async () => { await loadBuiltinComponentSource('guoling.html-program') })
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ImageResultCard } from '../../src/renderer/workbench/ImageResultCard'
 import type { ImageResultEvent, ImageResultView, ImageResultsDesktopAPI } from '../../src/shared/workbench/imageResultsDesktop'
 import type { DocumentHostAPI } from '../../src/shared/workbench/desktop'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
-import { createBlankCourseProjectV10, createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
-import { captureCourseAuthorField, workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { prepareGlxImage } from '../../src/core/v2/glxImage'
+import { captureSelection, workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 it('S14 image result updates preserve edit focus and previews never start image generation or application', async () => {
@@ -50,10 +48,10 @@ function readyView(documentId: string): ImageResultView {
   } }
 }
 
-it.each(['slide', 'program'] as const)('lets the user inspect and change the %s insertion frame while replacement stays independent', async kind => {
-  const model = { kind: 'course-v10' as const, project: kind === 'slide' ? createBlankCourseProjectV10('图片测试') : createBlankProgramProject('图片测试'), resources: { assets: {}, components: {} } }
-  const location = model.project.instances[model.project.rootIds[0]]
-  const snapshot: DocumentSnapshot = { documentId: 'document', epoch: 'epoch', revision: 0, binding: { kind: 'untitled', suggestedName: '图片测试.h5lesson' },
+it('lets the user set a GLX insertion frame or independently replace one existing picture', async () => {
+  const model = prepareGlxImage(createGlxModel({ title: '图片测试' }), { pageId: 'start' },
+    { width: 64, height: 32, mimeType: 'image/png', bytes: new Uint8Array([1]) }, 'existing')
+  const snapshot: DocumentSnapshot = { documentId: 'document', epoch: 'epoch', revision: 0, binding: { kind: 'untitled', suggestedName: '图片测试.glx' },
     model, dirty: false, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
   const view = readyView(snapshot.documentId)
   const api: ImageResultsDesktopAPI = { read: vi.fn(async () => view), list: vi.fn(async () => [view]), subscribe: () => () => {}, preview: vi.fn(), edit: vi.fn(), stop: vi.fn(),
@@ -63,10 +61,10 @@ it.each(['slide', 'program'] as const)('lets the user inspect and change the %s 
   try {
     render(<ImageResultCard api={api} owner={owner} documents={documents} />)
     await screen.findByRole('button', { name: '插入图片' })
-    fireEvent.change(screen.getByLabelText('应用到 果铃工程'), { target: { value: snapshot.documentId } })
-    fireEvent.change(screen.getByLabelText('插入位置'), { target: { value: location.id } })
+    fireEvent.change(screen.getByLabelText('应用到文档'), { target: { value: snapshot.documentId } })
+    fireEvent.change(screen.getByLabelText('目标页面'), { target: { value: 'start' } })
     const details = screen.getByText(/画布位置与尺寸：/).closest('details')!
-    await waitFor(() => expect(details.querySelector('summary')).toHaveTextContent(kind === 'slide' ? 'X 752 · Y 352 · 480×320' : 'X 80 · Y 80 · 480×320'))
+    await waitFor(() => expect(details.querySelector('summary')).toHaveTextContent('X 752 · Y 352 · 480×320'))
     expect(screen.getByRole('button', { name: '插入图片' })).toBeEnabled()
     fireEvent.click(details.querySelector('summary')!)
     fireEvent.change(screen.getByLabelText('X', { exact: true }), { target: { value: '730' } })
@@ -77,20 +75,23 @@ it.each(['slide', 'program'] as const)('lets the user inspect and change the %s 
     fireEvent.change(screen.getByLabelText('高', { exact: true }), { target: { value: '280' } })
     fireEvent.click(screen.getByRole('button', { name: '插入图片' }))
     await waitFor(() => expect(api.apply).toHaveBeenCalledWith(expect.objectContaining({ frame: { x: 730, y: 355, width: 400, height: 280 } })))
-    expect(api.apply).toHaveBeenCalledWith(expect.objectContaining({ target: expect.objectContaining({ address: kind === 'slide'
-      ? { kind: 'course-surface', surfaceId: location.id } : { kind: 'course-instance', instanceId: location.id } }) }))
+    expect(vi.mocked(api.apply).mock.calls[0][0].target.address).toEqual({ kind: 'glx-page', pageId: 'start' })
+    fireEvent.change(screen.getByLabelText('替换目标'), { target: { value: 'existing' } })
+    fireEvent.change(screen.getByLabelText('宽', { exact: true }), { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: '替换选中图片' }))
+    await waitFor(() => expect(api.apply).toHaveBeenCalledTimes(2))
+    const [input] = vi.mocked(api.apply).mock.calls[1]
+    expect(input.target.address).toEqual({ kind: 'glx-block', pageId: 'start', blockId: 'existing' })
+    expect(input.frame).toBeUndefined()
   } finally { unregister() }
 })
 
-it('sends the selected HTML image address even when flushing a draft shifts two identical URLs', async () => {
-  const project = createBlankProgramProject('封面'), instanceId = project.rootIds[0]!
-  const initialValue = 'photo.png', html = '<p>春</p><img src="photo.png"><img src="photo.png">'
-  project.instances[instanceId].data = { html }
-  const snapshot: DocumentSnapshot = { documentId: 'program', epoch: 'epoch', revision: 0, binding: { kind: 'untitled', suggestedName: '封面.glx' },
-    model: { kind: 'course-v10', project, resources: { assets: {}, components: {} } }, dirty: false, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
-  const current = structuredClone(snapshot), edited = html.replace('春', '春天的花')
-  if (current.model.kind !== 'course-v10') throw Error('Expected project')
-  current.model.project.instances[instanceId].data = { html: edited }
+it.each(['caption', 'image'])('tracks the second of two identical HTML image URLs across a pending %s edit', async change => {
+  const url = 'photo.png', html = '<p>春</p><img src="photo.png"><img src="photo.png">'
+  const snapshot: DocumentSnapshot = { documentId: 'web', epoch: 'epoch', revision: 0, binding: { kind: 'untitled', suggestedName: '封面.html' },
+    model: { kind: 'text', source: html, resources: { assets: {}, components: {} } }, dirty: false, saving: false, recoverable: true, undoDepth: 0, redoDepth: 0 }
+  const current = structuredClone(snapshot)
+  current.model.source = change === 'caption' ? html.replace('春', '春天的花') : html.replace(/photo.png">$/, 'new.png">')
   current.revision++
   const view = readyView(snapshot.documentId)
   const api: ImageResultsDesktopAPI = { read: vi.fn(async () => view), list: vi.fn(), subscribe: () => () => {},
@@ -99,15 +100,22 @@ it('sends the selected HTML image address even when flushing a draft shifts two 
   const unregister = workbenchSelection.setFallback(async () => current)
   try {
     render(<ImageResultCard api={api} owner={owner} documents={documents} />)
-    fireEvent.change(await screen.findByLabelText('应用到 果铃工程'), { target: { value: snapshot.documentId } })
-    const start = html.lastIndexOf(initialValue)
-    act(() => workbenchSelection.setManual(snapshot.documentId, captureCourseAuthorField(snapshot, instanceId,
-      { instanceId, kind: 'image', initialValue, sourceRegion: { kind: 'data', path: ['html'], start, end: start + initialValue.length, encoding: 'html-attribute' } })))
+    fireEvent.change(await screen.findByLabelText('应用到文档'), { target: { value: snapshot.documentId } })
+    const from = html.lastIndexOf(url)
+    act(() => workbenchSelection.setManual(snapshot.documentId, captureSelection(snapshot, [{
+      kind: 'html-author-field', field: 'src', authorKey: 'image', source: { from, to: from + url.length, quote: '"' },
+      record: { kind: 'image', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag: 'img', index: 2 }], baseline: url }, overrides: {} },
+    }], '所选图片')))
     fireEvent.click(screen.getByRole('button', { name: '替换选中图片' }))
+    if (change === 'image') {
+      await screen.findByRole('alert')
+      expect(api.apply).not.toHaveBeenCalled()
+      return
+    }
     await waitFor(() => expect(api.apply).toHaveBeenCalledOnce())
     const [input] = vi.mocked(api.apply).mock.calls[0]
     expect(input.frame).toBeUndefined()
-    expect(input.target).toMatchObject({ revision: current.revision, address: { instanceId, authorField: { kind: 'image', initialValue,
-      sourceRegion: { start: edited.lastIndexOf(initialValue) } } } })
+    expect(input.target).toMatchObject({ revision: current.revision, address: { kind: 'html-author-field', field: 'src',
+      source: { from: current.model.source.lastIndexOf(url) } } })
   } finally { act(() => workbenchSelection.closeDocument(snapshot.documentId)); unregister() }
 })

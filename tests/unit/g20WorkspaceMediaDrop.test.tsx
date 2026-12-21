@@ -1,20 +1,21 @@
+// @vitest-environment node
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { WorkspaceFilesDesktopService } from '../../src/main/workbench/workspaceFilesDesktopService'
-import { createMarkdownTestHost } from '../helpers/markdownDocumentHost'
-import { deliverWorkspaceMediaDrop } from '../../src/renderer/lessonWorkspace/workspaceMediaDrop'
-import { flowMediaDropAfterBlock } from '../../src/renderer/ui/flow/flowMediaDropPosition'
+import { WorkspaceFiles } from '../../src/main/workbench/WorkspaceFiles'
+import { readWorkspaceMediaDrag } from '../../src/renderer/lessonWorkspace/workspaceMediaDrag'
 import type { WorkspaceFilesAPI, WorkspaceFilesRequest } from '../../src/shared/workbench/workspaceFiles'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import type { WorkspaceMediaDropRequest, WorkspaceMediaDropTarget } from '../../src/renderer/lessonWorkspace/workspaceMediaDrop'
-
+vi.mock('electron', () => ({ app: {}, dialog: {} }))
 const roots: string[] = []
 const services: WorkspaceFilesDesktopService[] = []
 afterEach(async () => {
   for (const service of services.splice(0)) service.dispose()
-  for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true })
+  for (const root of roots.splice(0)) {
+    if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw Error('Unexpected workspace')
+    await fs.rm(root, { recursive: true, force: true })
+  }
 })
 
 it('reads an authorized media handle with picker content checks and never returns a path', async () => {
@@ -24,8 +25,7 @@ it('reads an authorized media handle with picker content checks and never return
   await fs.writeFile(path.join(directory, 'photo.png'), image)
   await fs.writeFile(path.join(directory, 'fake.png'), 'not an image')
   await fs.writeFile(path.join(directory, 'note.md'), '# Notes')
-  const { host } = createMarkdownTestHost(path.join(directory, 'journal'))
-  const service = new WorkspaceFilesDesktopService(host.files)
+  const service = new WorkspaceFilesDesktopService(new WorkspaceFiles())
   services.push(service)
   const root = await service.authorizeRoot(directory)
   const listed = await service.operate({ type: 'list', workspaceId: root.workspaceId, directoryEntryId: root.rootEntryId })
@@ -55,41 +55,17 @@ it('reads the entire media selection before one callback, and rejects a failed m
     throw new Error(`Unexpected ${request.type}`)
   }) as WorkspaceFilesAPI
   const source = { directory: 'C:\\lesson', files: api }
-  const project = createBlankCourseProjectV10('媒体目标')
-  const target: WorkspaceMediaDropTarget = {
-    documentId: 'document', projectId: project.id, revision: project.revision,
-    locationId: 'surface', surfaceId: 'surface', sessionGeneration: 3,
-    captured: {
-      documentId: 'document', epoch: 'epoch', project, editingProject: project,
-      resources: { assets: {}, components: {} }, activeStateId: null, surfaceId: 'surface',
-      instanceIds: [], instanceId: null,
-    },
-  }
   const raw = JSON.stringify({ version: 1, workspaceId: 'workspace', entryIds: ['first', 'second'] })
-  const commit = vi.fn(async (_request: WorkspaceMediaDropRequest) => ({ ok: true }))
-  const failed = await deliverWorkspaceMediaDrop(raw, source, { surface: 'slide', x: 200, y: 100 }, target, commit)
-  expect(failed).toEqual({ ok: false, reason: '“second.png”：第二张图片已经损坏' })
+  const commit = vi.fn()
+  const drop = () => readWorkspaceMediaDrag(raw, source.directory, api).then(commit)
+  await expect(drop()).rejects.toThrow('“second.png”：第二张图片已经损坏')
   expect(commit).not.toHaveBeenCalled()
   rejectSecond = false
-  expect(await deliverWorkspaceMediaDrop(raw, source, { surface: 'slide', x: 200, y: 100 }, target, commit)).toEqual({ ok: true })
+  await drop()
+  expect(commit).toHaveBeenCalledExactlyOnceWith([
+    expect.objectContaining({ entryId: 'first' }), expect.objectContaining({ entryId: 'second' }),
+  ])
+  await expect(readWorkspaceMediaDrag(raw.replace('"workspace"', '"other"'), source.directory, api).then(commit))
+    .rejects.toThrow('媒体不属于当前工作空间')
   expect(commit).toHaveBeenCalledTimes(1)
-  expect(commit.mock.calls[0]?.[0]?.target.captured).toBe(target.captured)
-  expect(commit).toHaveBeenCalledWith(expect.objectContaining({ placement: { surface: 'slide', x: 200, y: 100 }, target,
-    items: [expect.objectContaining({ entryId: 'first' }), expect.objectContaining({ entryId: 'second' })] }))
-  expect(await deliverWorkspaceMediaDrop(raw, source, { surface: 'slide', x: 200, y: 100 }, target, commit, () => false))
-    .toEqual({ ok: false, reason: '工作空间已切换，请重新拖入媒体' })
-  expect(commit).toHaveBeenCalledTimes(1)
-})
-
-it('uses Flow document order and block midpoints for insertion, including before the first and after the last', () => {
-  const paper = document.createElement('article')
-  for (const [id, top] of [['first', 100], ['second', 200]] as const) {
-    const block = document.createElement('p')
-    block.dataset.flowBlockId = id
-    block.getBoundingClientRect = () => ({ top, bottom: top + 40, height: 40, left: 0, right: 100, width: 100, x: 0, y: top, toJSON: () => ({}) })
-    paper.append(block)
-  }
-  expect(flowMediaDropAfterBlock(paper, ['first', 'second'], 90)).toBeNull()
-  expect(flowMediaDropAfterBlock(paper, ['first', 'second'], 150)).toBe('first')
-  expect(flowMediaDropAfterBlock(paper, ['first', 'second'], 230)).toBe('second')
 })

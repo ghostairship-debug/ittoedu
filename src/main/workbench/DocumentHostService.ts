@@ -1,10 +1,11 @@
+import { readWorkflowSource, readInlinePageDraftInput, readPresentationScriptFile } from './projectFiles/readWorkflowSource'
+import { currentEmbeddedSource } from './office/embeddedWorkbook'
 import { HTML_DRAFT_COMMIT_ITEM_ID } from '../../shared/workbench/executionEvents'
-import { componentContainers } from '../../shared/contracts/component-platform/project'
 import { DocumentSaveFailure, type DocumentSaveFact, type DocumentSaveIdentity, type DocumentSourcePublication, type SavedCourseIdentity } from '../../shared/workbench/documentSave'
 import type { SaveReceipt } from '../../shared/workbench/toolPorts'
 import { documentDigest } from '../../core/documents/documentDigest'
 import { sourceFileKind } from '../../shared/workbench/sourceFileKind'
-import { analyzeHtmlAuthoringRecords, patchHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
+import { analyzeHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
 import { reconcileHtmlRewrite } from '../../shared/html/htmlRewrite'
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
@@ -15,57 +16,40 @@ import type { DocumentSession, DocumentSaveObserver } from '../../core/documents
 import { documentHasUnsavedChanges } from '../../core/documents/documentStateEffects'
 import { createMarkdownDriver } from '../../core/drivers/MarkdownDriver'
 import { createTextDriver, TextEncodingError } from '../../core/drivers/TextDriver'
-import { GlxV2Driver, readGlxModel } from '../../core/drivers/GlxV2Driver'
+import { GlxV2Driver, isGlxV2Model, readGlxModel } from '../../core/drivers/GlxV2Driver'
 import { createGlxKey, isGlxV2, unlockGlxKey } from '../../core/glx/container'
 import { GlxWorkspace } from '../../core/glx/workspace'
+import { applyProjectEditToSession, createGlxProjectSession } from './glx/GlxV2ProjectAdapter'
 import { GlxLockedError } from '../../core/glx/auxiliary'
-import { createDocumentArchiveDriver, loadDocumentArchive } from './documentArchiveWorker'
-import type { WorkProjectMigrationMap } from '../../shared/contracts/component-platform/workProjectMigration'
 import { isSourceDocumentModel, type DocumentDispatchOptions, type DocumentDriver, type DocumentEvent, type DocumentKind, type DocumentModel, type DocumentResources, type DocumentSnapshot, type DocumentOperation, type DocumentOperationResult } from '../../shared/workbench/document'
 import { DesktopOperationError } from '../errors'
 import { authoringDraftRecoverySchema, documentHostRequestSchema, type AuthoringDraftRecovery, type AuthoringDraftWrite, type AuthoringRecoveryClaim, type DocumentHostRequest, type DocumentHostAPI, type DocumentFileObservation, type DocumentRecoverySummary, type ReconcileDocumentFile } from '../../shared/workbench/desktop'
-import { createDocumentJournal, readDocumentFileVersion, readVersionedBinaryDocument, type PublishedSourceObservation } from './documentJournal'
+import { createDocumentJournal, readDocumentFileVersion, type PublishedSourceObservation } from './documentJournal'
 import { captureDocumentHtml, captureDocumentSaveModel, prepareDocumentSave, readSourceResource } from './documentSourceResources'
-import type { HtmlResourceSource } from './htmlImport/types'
+import type { HtmlResourceSource } from '../../core/htmlImport/types'
 import { readHtmlMediaDirectory } from './htmlImport/readHtmlClosure'
 import { DocumentToolGateway, type DocumentToolGatewayOptions } from '../../core/tools/DocumentToolGateway'
-import { currentEmbeddedSource, embeddedWorkbook } from './office/embeddedWorkbook'
-import { embeddedOffice } from './office/embeddedOffice'
-import { rememberOfficeTargets, resolveOfficeEdit, type OfficeTargets } from './office/resolveOfficeEdit'
-import type { OfficeRenderer } from '../../core/course/embeddedOffice'
-import type { DesignRenderer } from '../../core/course/embeddedDesignFields'
+import type { OfficeRenderer } from '../../core/office/linkage'
 import { readUtf8File } from './readUtf8File'
 import { WorkspaceFiles, type WorkspaceFilesDependencies } from './WorkspaceFiles'
-import { documentRelativePathSchema } from '../../shared/document/resources'
-import { isInsideRoot } from '../../shared/workbench/executionPermission'
 import { DocumentFileCoordinator } from './DocumentFileCoordinator'
 import { FileArtifactService } from './FileArtifactService'
 import { prepareImageResource } from './admittedImageResource'
 import { prepareMediaResource } from './admittedMediaResource'
-import { createBlankCourseProjectV10 } from '../../core/course/createCourseProjectV10'
-import { InMemoryComponentCompilation } from '../../core/components/compilation/InMemoryComponentCompilation'
-import { createEsbuildComponentCompiler } from './contentApply/compilation/esbuildComponentCompiler'
-import { ContentApplyService, type ContentApplyPlanOptions } from './contentApply/applyService'
-import { readComponentProjectFileInput, readInlinePageDraftInput, readPresentationScriptFile, prepareComponentProjectFileSource } from './projectFiles/componentPlatformFileInput'
 import { AgentFileService } from './execution/AgentFileService'
 import { HostArtifactDeliveryService } from './execution/HostArtifactDeliveryService'
-import { verifyContentResourceDiagnostic } from './contentApply/resources/verifyContentResourceDiagnostic'
 import { app } from 'electron'
 import { diagnosticLog } from '../diagnosticLog'
 import { DocumentInputRecovery } from './DocumentInputRecovery'
 import type { MediaFileDraftInput } from '../../shared/workbench/mediaFiles'
 import { matchesSavedDocument } from './execution/savedDocumentBinding'
-import { spatialViewportCaptureSchema, type SpatialViewportCapture, type SpatialViewportRequest } from '../../shared/workbench/spatialViewport'
 
 function canonicalKey(filename: string): string {
   return process.platform === 'win32' ? filename.toLowerCase() : filename
 }
 
-async function loadDocumentModel(driver: DocumentDriver, bytes: Uint8Array, identities?: WorkProjectMigrationMap): Promise<{ model: DocumentModel; courseProjectMigrationIds?: WorkProjectMigrationMap }> {
+async function loadDocumentModel(driver: DocumentDriver, bytes: Uint8Array): Promise<{ model: DocumentModel }> {
   try {
-    if (driver.kind === 'course-v10') {
-      return await loadDocumentArchive(bytes, { identities, includeMigrationIds: true })
-    }
     return { model: await driver.load(bytes) }
   }
   catch (error) {
@@ -88,8 +72,6 @@ export class DocumentHostService {
   readonly artifacts: FileArtifactService
   readonly agentFiles: AgentFileService
   readonly artifactDeliveries: HostArtifactDeliveryService
-  /** Main consumers share compilation output; each runtime still owns its own load lease. */
-  readonly compilation: Pick<InMemoryComponentCompilation, 'compile' | 'clear'>
   private readonly journal
   private readonly drivers
   readonly glxWorkspace: GlxWorkspace
@@ -103,11 +85,8 @@ export class DocumentHostService {
   private readonly reapingTabs = new Set<string>()
   private hasTaskReferences?: (documentId: string) => boolean
   private documentInputPreparer?: (documentId: string) => Promise<void>
-  private spatialViewportPreparer?: (input: SpatialViewportRequest) => Promise<SpatialViewportCapture>
   private officeRenderer?: OfficeRenderer
-  private designRenderer?: DesignRenderer
   private mediaCopyPreparer?: (source: string, kind: 'file' | 'directory') => Promise<readonly MediaFileDraftInput[]>
-  private bootstrapping?: Promise<DocumentSnapshot>
   private readonly inputs: DocumentInputRecovery
   /** A projection of the last disk read, owned by the same session and never persisted. */
   private readonly htmlDiskObservations = new WeakMap<DocumentSession, HtmlDiskObservation>()
@@ -119,7 +98,7 @@ export class DocumentHostService {
     this.glxWorkspace = new GlxWorkspace(directory)
     this.inputs = new DocumentInputRecovery(path.join(directory, 'authoring-drafts'), options.legacyFlowRecoveryDirectory
       ?? (typeof app?.getPath === 'function' ? path.join(app.getPath('userData'), 'flow-document-recovery', 'v1') : undefined))
-    this.drivers = [createMarkdownDriver(), createTextDriver(), createDocumentArchiveDriver()]
+    this.drivers = [createMarkdownDriver(), createTextDriver()]
     this.journal = createDocumentJournal({ directory, isLive: documentId => this.registry?.has(documentId) ?? false,
       currentSource: this.currentResource,
       observeSourcePublication: documentId => {
@@ -131,9 +110,7 @@ export class DocumentHostService {
         }
       },
       onBindingRecovered: state => this.refreshInputBinding(state) })
-    this.registry = new DocumentRegistry({ persistence: this.journal, drivers: this.drivers, createId: randomUUID, bindingKey: binding => canonicalKey(binding.path),
-      onClosed: () => { if (this.registry.size === 0) this.compilation.clear() } })
-    this.compilation = new InMemoryComponentCompilation(createEsbuildComponentCompiler())
+    this.registry = new DocumentRegistry({ persistence: this.journal, drivers: this.drivers, createId: randomUUID, bindingKey: binding => canonicalKey(binding.path) })
     const currentSource = (filename: string) => this.currentSource(filename)
     const runFiles = (fileAccess: Parameters<NonNullable<DocumentToolGatewayOptions['resolveFilePath']>>[1], runId: string) => {
       if (!fileAccess?.workspaceRoot) throw new Error('读取文件需要本任务的工作空间范围')
@@ -143,22 +120,10 @@ export class DocumentHostService {
     const resolveRunFilePath: NonNullable<DocumentToolGatewayOptions['resolveFilePath']> = (from, fileAccess, runId) =>
       this.agentFiles.resolveReadPath(runFiles(fileAccess, runId), from)
     this.tools = new DocumentToolGateway(this.registry, this.drivers, randomUUID, { prepareImage: prepareImageResource, prepareMedia: prepareMediaResource,
-      embeddedWorkbook, embeddedOffice,
-      embeddedProgram: async request => (await import('./htmlImport/embeddedProgramFiles.js')).prepareEmbeddedProgramFiles(request),
-      resolveEmbeddedOfficeEdit: (input, snapshot, readImage) => {
-        if (input.format !== snapshot.inspection.format) throw new Error('编辑类型与内嵌原件不一致。')
-        const targets: OfficeTargets = {}
-        rememberOfficeTargets(targets, snapshot.inspection)
-        return resolveOfficeEdit(input, targets.slides, readImage)
-      },
-      renderOffice: async (snapshot, view) => {
-        if (!this.officeRenderer) throw new Error('当前未连接文档渲染界面，内嵌原件和显示内容已保留。')
-        return this.officeRenderer(snapshot, view)
-      },
-      renderDesign: async bytes => {
-        if (!this.designRenderer) throw new Error('当前未连接设计渲染界面，内嵌原件和显示内容已保留。')
-        return this.designRenderer(bytes)
-      },
+      glx: { edit: applyProjectEditToSession, session: createGlxProjectSession,
+        office: async (session, name, input, options) => (await import('./glx/GlxOffice.js')).executeGlxOffice(session, name, input,
+          { ...options, renderOffice: (path, bytes) => this.renderGlxOffice(path, bytes) }),
+        source: async (...args) => (await import('./glx/GlxSourceTools.js')).executeGlxSourceTool(...args) },
       resolveFilePath: resolveRunFilePath,
       openHtmlPreview: async (filename, fileAccess, runId, operationId) => {
         const result = await this.agentFiles.execute(runFiles(fileAccess, runId), 'file.open', { path: filename }, operationId)
@@ -170,67 +135,25 @@ export class DocumentHostService {
         return await currentSource(filename) ?? (await readUtf8File(filename)).text
       },
       prepareInput: documentId => this.prepareDocumentInput(documentId),
-      measureExistingLayout: async request=>{
-        const measured=await (await import('./contentApply/measurement/ElectronHtmlDesignMeasurement.js')).measureHtmlAtDesignViewport({html:request.html,viewport:request.viewport,layoutSlots:request.slots,resourceUrls:request.resourceUrls,framing:'viewport'})
-        if(!measured.layoutMeasurements)throw new Error('布局测量没有返回当前对象几何')
-        return measured.layoutMeasurements
-      },
-      prepareSpatialViewport: (documentId: string, surfaceId: string) => this.prepareSpatialViewport(documentId, surfaceId),
-      componentContent: {
-        verifyDiagnostic: (snapshot, diagnostic) => verifyContentResourceDiagnostic({ project: snapshot.model.project,
-          resources: snapshot.model.resources, diagnostic }),
-        source: (from, fileAccess, sourceHtml, sharedCss) => readComponentProjectFileInput({ from, fileAccess, sourceHtml, sharedCss, currentSource,
+      workflowSources: {
+        source: (from, fileAccess, sourceHtml, sharedCss) => readWorkflowSource({ from, fileAccess, sourceHtml, sharedCss, currentSource,
           currentWorkbook: filename => currentEmbeddedSource(this, filename) }),
-        // Persistent relationships use the saved workspace revision. The ordinary
-        // from path can also supply a draft, task artifact or temporary assembly.
-        savedWorkspaceSource: async (request, access, binding) => {
-          if (!access.workspaceRoot || access.permission === 'read-only') throw new Error('当前任务不能关联工作空间文件。')
-          const name = documentRelativePathSchema.parse(request.path)
-          const root = await this.files.registerRoot(access.workspaceRoot)
-          const exclude = [access.assemblyRoot, ...access.assemblyReadRoots ?? []].filter((dir): dir is string => !!dir)
-          const temporary = (file: string) => exclude.some(dir => isInsideRoot(dir, file))
-          if (temporary(path.join(root.resolvedPath, name))) throw new Error('请先将临时装配文件保存到工作空间。')
-          if (binding.kind === 'file') {
-            const { restoredWorkspaceBoundary } = await import('./workspaceVersions.js')
-            if (request.action === 'read' && request.embedded !== undefined && path.relative(binding.path, path.join(root.resolvedPath, name)) === '')
-              throw new Error('同一工程中请使用已有工作簿的共享视图。')
-            if (!isInsideRoot(root.resolvedPath, binding.path) || temporary(binding.path) || await restoredWorkspaceBoundary(root, binding.path))
-              throw new Error('请将工程所在的目录作为工作空间打开后再关联。')
-          }
-          const { readWorkspaceProgramSource, readWorkspaceSource } = await import('./workspaceLinks.js')
-          return request.action === 'program' ? readWorkspaceProgramSource(this.files, root.workspaceId, request, exclude)
-            : readWorkspaceSource(this.files, root.workspaceId, name, request.workbookFrom, request.embedded)
-        },
         presentationScript: (from, fileAccess) => readPresentationScriptFile(from, fileAccess, currentSource),
         inlinePage: (assetBase, content, fileAccess) => readInlinePageDraftInput({ assetBase, content, fileAccess, currentSource }),
-        prepareSource: prepareComponentProjectFileSource,
-        plan: (input, options?: ContentApplyPlanOptions) => new ContentApplyService({
-          session: { project: () => input.baseline.model.project, resources: () => input.baseline.model.resources,
-            async dispatch() { throw new Error('工程内容规划不能提交正式状态') } },
-          measure: async request => (await import('./contentApply/measurement/ElectronHtmlDesignMeasurement.js')).measureHtmlAtDesignViewport(request),
-          compilation: this.compilation,
-        }).plan(input.request, undefined, options),
-        apply: input => new ContentApplyService({
-          session: { project: () => input.baseline.model.project,
-            resources: () => input.baseline.model.resources,
-            dispatch: async command => {
-              input.assertActive()
-              const current = await this.registry.get(input.baseline.documentId).drain()
-              input.assertActive()
-              return this.dispatch({ documentId: current.documentId, epoch: input.baseline.epoch, baseRevision: current.revision,
-                operationId: input.operationId, requestDigest: input.requestDigest, actor: input.actor, runId: input.runId, runLeaseId: input.runLeaseId,
-                // The selected field may still match in a newer source. Its
-                // dependencies must not replace the plan's older write basis.
-                mutation: { type: 'command', command: { ...command, expected: [...command.expected, ...input.readExpectations ?? []] } } })
-            } },
-          measure: async request => (await import('./contentApply/measurement/ElectronHtmlDesignMeasurement.js')).measureHtmlAtDesignViewport(request),
-          compilation: this.compilation,
-        }).apply(input.request),
       },
     })
     this.fileCoordinator = new DocumentFileCoordinator(this.registry, this.journal, path.join(directory, 'binding-intents'))
     this.fileCoordinator.subscribeRelocations(action => this.inputs.relocate(action))
     this.files = new WorkspaceFiles({ ...fileDependencies, aroundMutation: this.fileCoordinator.aroundMutation,
+      readOpenGlx: async filename => {
+        const session = this.registry.findOpenFile(filename)
+        if (!session?.glx) return
+        await this.prepareDocumentInput(session.documentId)
+        const snapshot = await session.drain()
+        if (this.registry.findOpenFile(filename) !== session) throw new Error('读取期间工程位置已改变，请重新选择来源')
+        const { modelToProjectData } = await import('./glx/GlxV2ProjectAdapter.js')
+        return { snapshot: () => modelToProjectData(snapshot.model) }
+      },
       workbookChanges: (filename, from, to) => this.artifacts.workbookChanges(filename, from, to),
       creationReceiptDirectory: path.join(directory, 'creation-receipts'),
       aroundOperation: perform => this.fileCoordinator.withFileOperation(perform),
@@ -244,10 +167,18 @@ export class DocumentHostService {
           await this.prepareDocumentInput(observed.documentId)
           const snapshot = await this.registry.get(observed.documentId).drain()
           if (snapshot.binding.kind !== 'file' || canonicalKey(snapshot.binding.path) !== canonicalKey(observed.binding.path)) throw new Error('复制期间当前稿文件位置已变化')
-          // The workspace may copy a clean encrypted file as-is. A dirty one
-          // must use Save As instead of serializing its manifest as plain text.
           if (snapshot.model.resources.glx) {
-            if (snapshot.dirty) throw new Error('请先保存 GLX 工程或使用另存为，当前稿已保留')
+            if (!snapshot.dirty) continue
+            const session = this.registry.get(snapshot.documentId)
+            const driver = this.glx(snapshot.documentId), key = driver.key
+            const model = { ...snapshot.model, source: JSON.stringify({ ...JSON.parse(snapshot.model.source), projectId: randomUUID() }) }
+            captured.push({ sourcePath: snapshot.binding.path, relativePath: kind === 'file' ? '' : relative,
+              writeGlx: (temporary: string) => session.withFileLease(async () => {
+                const live = session.readIdentity()
+                if (live.epoch !== snapshot.epoch || live.revision !== snapshot.revision || driver.key !== key)
+                  throw new Error('复制期间当前工程已改变，请重新复制。')
+                await driver.writeIndependentCopy(temporary, model)
+              }) })
             continue
           }
           const driver = this.drivers.find(driver => driver.kind === snapshot.model.kind)
@@ -311,19 +242,6 @@ export class DocumentHostService {
     }
   }
 
-  bootstrapCourse(): Promise<DocumentSnapshot> {
-    const live = this.registry.list().find(snapshot => snapshot.model.kind === 'course-v10')
-    if (live) return Promise.resolve(live)
-    if (!this.bootstrapping) {
-      const project = createBlankCourseProjectV10()
-      this.bootstrapping = this.registry.create({ kind: 'course-v10', project,
-        resources: { assets: {}, components: {} },
-      }, `${project.title}.glx`, true).then(session => this.attach(session))
-        .finally(() => { this.bootstrapping = undefined })
-    }
-    return this.bootstrapping
-  }
-
   async readAuthoringDrafts(documentId: string): Promise<AuthoringDraftRecovery | null> {
     return this.inputs.read(await this.registry.get(documentId).drain())
   }
@@ -333,10 +251,9 @@ export class DocumentHostService {
     if (snapshot.epoch !== epoch) throw new Error('输入所属文档已关闭或重开，原恢复记录未覆盖')
     const model = snapshot.model
     if ((drafts.advanced ?? []).some(record => record.documentId !== documentId || record.epoch !== epoch
-      || (model.kind === 'course-v10' ? record.projectId !== model.project.id
-        : (model.kind !== 'text' && model.kind !== 'markdown') || record.kind !== 'source' || record.projectId !== documentId))
-      || [...(drafts.sourceConflicts ?? []), ...(drafts.sourceConflict ? [drafts.sourceConflict] : [])].some(record => model.kind === 'course-v10' || record.documentId !== documentId || record.epoch !== epoch)
-      || (drafts.flow ?? []).some(record => model.kind !== 'course-v10' || record.projectId !== model.project.id || record.documentId && record.documentId !== documentId || record.documentEpoch !== epoch))
+      || record.kind !== 'source' || record.projectId !== documentId || !!model.resources.glx)
+      || [...(drafts.sourceConflicts ?? []), ...(drafts.sourceConflict ? [drafts.sourceConflict] : [])].some(record => record.documentId !== documentId || record.epoch !== epoch)
+      || drafts.flow?.length)
       throw new Error('原始输入不属于当前文档，原恢复记录未覆盖')
     for (const record of drafts.properties ?? []) {
       const binding: unknown = JSON.parse(record.bindingKey)
@@ -413,7 +330,7 @@ export class DocumentHostService {
         if (event.type === 'changed' || event.type === 'state') {
           const head = event.head
           const owner = head ? { documentId: head.documentId, epoch: head.epoch, binding: head.binding,
-            model: head.kind === 'course-v10' ? { kind: head.kind, project: { id: head.projectId! } } : { kind: head.kind } }
+            model: { kind: head.kind } }
             : event.type === 'changed' ? event.snapshot : undefined
           if (owner) void this.refreshInputBinding(owner)
           if (event.type === 'state' && !event.head.dirty && !event.head.saving) this.reapDetachedTab(session.documentId)
@@ -477,24 +394,7 @@ export class DocumentHostService {
     })
   }
 
-  setSpatialViewportPreparer(prepare?: (input: SpatialViewportRequest) => Promise<SpatialViewportCapture>): void { this.spatialViewportPreparer = prepare }
   setOfficeRenderer(render?: OfficeRenderer): void { this.officeRenderer = render }
-  setDesignRenderer(render?: DesignRenderer): void { this.designRenderer = render }
-
-  async prepareSpatialViewport(documentId: string, surfaceId: string): Promise<SpatialViewportCapture> {
-    await this.prepareDocumentInput(documentId)
-    const before = this.registry.get(documentId).read()
-    if (before.model.kind !== 'course-v10' || !componentContainers(before.model.project).some(surface => surface.id === surfaceId && surface.kind === 'spatial'))
-      throw new Error('原空间表面已不存在，请重新观察。')
-    if (!this.spatialViewportPreparer) throw new Error('当前空间视口尚未运行，请打开原空间视口后重试。')
-    const capture = spatialViewportCaptureSchema.parse(await this.spatialViewportPreparer({ documentId, epoch: before.epoch, surfaceId }))
-    const after = this.registry.get(documentId).read()
-    if (capture.documentId !== documentId || capture.epoch !== before.epoch || after.epoch !== before.epoch || capture.surfaceId !== surfaceId
-      || after.model.kind !== 'course-v10' || !componentContainers(after.model.project).some(surface => surface.id === surfaceId && surface.kind === 'spatial'))
-      throw new Error('原空间视口的文档身份或表面已变化，请重新观察。')
-    return capture
-  }
-
   setMediaCopyPreparer(prepare?: (source: string, kind: 'file' | 'directory') => Promise<readonly MediaFileDraftInput[]>): void {
     this.mediaCopyPreparer = prepare
   }
@@ -510,7 +410,8 @@ export class DocumentHostService {
     const observed = this.registry.listIdentities().find(snapshot => snapshot.binding.kind === 'file'
       && canonicalKey(snapshot.binding.path) === canonicalKey(filename))
     if (!observed) return undefined
-    if (this.registry.get(observed.documentId).glx) return undefined
+    // The task input freezer projects a GLX snapshot into its own members.
+    // Ordinary source reads filter out GLX above and never consume its manifest as text.
     await this.prepareDocumentInput(observed.documentId)
     const snapshot = await this.registry.get(observed.documentId).drain()
     if (snapshot.epoch !== observed.epoch || snapshot.binding.kind !== 'file'
@@ -540,19 +441,13 @@ export class DocumentHostService {
         throw new Error('网页内容或文件位置已变化，请重新导出。')
       if (model.kind !== 'text' || !/\.html?$/i.test(filename)) throw new Error('请从 HTML 文档导出离线网页。')
       if (confirmedBuild && binding.kind === 'file') {
-        // The build owns its code and assets. Replace any previously built editor
-        // wrapper with the current entry's records, without opening or saving dist.
+        // The build owns its code and assets. Apply any proven legacy edits
+        // before resolving dependencies, without changing the build on disk.
         const built = analyzeHtmlAuthoringRecords((await readUtf8File(confirmedBuild)).text).source
         if (!built.trim()) throw new Error('已有构建的 dist/index.html 为空，请检查构建结果。')
         const { source: text, notice } = reconcileHtmlRewrite(frozenEntry ?? model.source, built)
-        // Analyze only the site's code. The editor's replay script is added after
-        // resource rewriting so it cannot trigger warnings about dynamic app code.
-        const closure = await captureDocumentHtml({ kind: 'text', source: built, resources: { assets: {}, components: {} } },
+        const closure = await captureDocumentHtml({ kind: 'text', source: text, resources: { assets: {}, components: {} } },
           { ...binding, path: confirmedBuild })
-        if (text !== built) {
-          const { authoringRecords, frameSources } = analyzeHtmlAuthoringRecords(text)
-          closure.html = patchHtmlAuthoringRecords(closure.html, authoringRecords, { sources: frameSources })
-        }
         return { filename, sourcePath: binding.path, text, closure, notice }
       }
       const closure = await captureDocumentHtml(model, binding, { currentSource: this.currentResource })
@@ -560,20 +455,34 @@ export class DocumentHostService {
     })
   }
 
-  /** Replan only known local reads; Session still performs the final CAS and durable commit. */
   private async dispatch(input: DocumentOperation, options?: DocumentDispatchOptions): Promise<DocumentOperationResult> {
     const session = this.registry.get(input.documentId)
-    if (input.mutation.type !== 'command' || input.mutation.command.type !== 'component-platform.apply') return session.execute(input, options)
-    return session.execute(input, { sourceChangeHints: options?.sourceChangeHints, rebaseComponentExpectations: true })
+    // GLX uses source history internally. Desktop source commands must not
+    // replace its manifest. Undo and Redo still travel through this queue.
+    if (session.glx && input.mutation.type === 'command')
+      return { status: 'denied', documentId: input.documentId, operationId: input.operationId, applied: false,
+        code: 'project-edit-required', message: '请在工程画布或对应原件中编辑。' }
+    return session.execute(input, options)
   }
   async assertFileAvailable(filename: string): Promise<void> { this.fileCoordinator.assertResolved([filename]); await this.journal.assertAvailable([filename]) }
 
-  private kind(filename: string): DocumentKind { return sourceFileKind(filename) }
+  private kind(filename: string) { return sourceFileKind(filename) }
 
   /** Passwords are transient main-process arguments, never save identities, commands or models. */
   async createGlx(model: DocumentModel, passphrase?: string): Promise<DocumentSnapshot> {
     const driver = new GlxV2Driver(await createGlxKey(passphrase), this.glxWorkspace)
-    return this.attach(await this.registry.create(model, '未命名.glx', false, driver))
+    const title = isGlxV2Model(model) ? String(JSON.parse(model.source).title ?? '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim() : ''
+    return this.attach(await this.registry.create(model, (title || '未命名') + '.glx', false, driver))
+  }
+
+  async createGlxRecovery(documentId: string, model: DocumentModel): Promise<DocumentSnapshot> {
+    const driver = new GlxV2Driver(this.glx(documentId).key.newFileKey(), this.glxWorkspace)
+    return this.attach(await this.registry.create(model, '外接修改恢复.glx', false, driver))
+  }
+
+  async renderGlxOffice(filename: string, bytes: Uint8Array) {
+    const { renderOffice } = await import('./glx/GlxOffice.js')
+    return renderOffice(filename, bytes, this.officeRenderer)
   }
 
   glx(documentId: string): GlxV2Driver {
@@ -587,12 +496,20 @@ export class DocumentHostService {
     return this.saveToPath(documentId, filename, false, undefined, undefined, passphrase)
   }
 
-  restoreGlx(documentId: string, passphrase?: string): Promise<DocumentSnapshot> {
+  restoreGlx(documentId: string, passphrase?: string, unbound = false): Promise<DocumentSnapshot> {
     return this.fileCoordinator.withFileAccess(async () => {
-      this.fileCoordinator.assertResolved([], [documentId])
+      if (!unbound) this.fileCoordinator.assertResolved([], [documentId])
       const state = await this.journal.recover(documentId, passphrase)
       if (!state?.model.resources.glx) throw new Error('未找到可解锁的 GLX 恢复记录')
-      const restored = this.attach(await this.registry.restore(state, () => GlxV2Driver.restore(state, this.glxWorkspace)))
+      if (!unbound && state.documentId !== documentId) this.fileCoordinator.assertResolved([], [state.documentId])
+      const recoverySource = state.binding
+      if (unbound) {
+        if (this.registry.has(state.documentId)) throw new Error('该恢复稿已经打开，请使用另存为。')
+        state.binding = { kind: 'untitled', suggestedName: recoverySource.kind === 'file'
+          ? path.basename(recoverySource.path) : recoverySource.suggestedName }
+        state.savedRevision = null
+      }
+      const restored = this.attach(await this.registry.restore(state, () => GlxV2Driver.restore(state, this.glxWorkspace, recoverySource)))
       await this.refreshInputBinding(restored)
       return restored
     })
@@ -688,7 +605,8 @@ export class DocumentHostService {
       return this.attach(current)
     }
     const kind = this.kind(canonical)
-    if (kind === 'course-v10' && await isGlxV2(canonical)) {
+    if (kind === 'glx-v2') {
+      if (!await isGlxV2(canonical)) throw new Error('该文件不是可打开的 GLX v2 工程。已保留原文件。')
       let loaded = false
       const session = await this.registry.open({ kind: 'file', path: canonical, version: null, bindingVersion: 1 }, async () => {
         loaded = true
@@ -698,19 +616,16 @@ export class DocumentHostService {
       if (attachTab) this.attachTab(session.documentId)
       return this.attach(session)
     }
-    const archive = kind === 'course-v10' ? await readVersionedBinaryDocument(canonical) : undefined
-    const version = archive === undefined ? await readDocumentFileVersion(canonical, kind) : archive?.version ?? null
+    const version = await readDocumentFileVersion(canonical, kind)
     if (version === null) throw new Error('文档已不存在')
     let observation: HtmlDiskObservation | undefined
     const session = await this.registry.open({ kind: 'file', path: canonical, version, bindingVersion: 1 }, async () => {
       const driver = this.drivers.find(value => value.kind === kind)!
-      const loaded = await loadDocumentModel(driver, archive?.bytes ?? new Uint8Array(await fs.readFile(canonical)))
+      const loaded = await loadDocumentModel(driver, new Uint8Array(await fs.readFile(canonical)))
       const { model } = loaded
       const captured = await this.captureDiskModel(model, { kind: 'file', path: canonical, version, bindingVersion: 1 })
       model.resources = captured.model.resources
       if (await readDocumentFileVersion(canonical, kind) !== version) throw new Error('读取期间文档已改变，请重新打开')
-      // Session.create validates once; the archive worker already checked this
-      // owned GLX model, including its resources and professional data.
       observation = captured.observation
       return loaded
     })
@@ -719,18 +634,18 @@ export class DocumentHostService {
     return this.attach(session)
   }
 
-  private async readDisk(filename: string, kind: DocumentKind, identities?: WorkProjectMigrationMap, observed?: (value: HtmlDiskObservation | undefined) => void): Promise<{ version: string | null; model: DocumentSnapshot['model'] | null; courseProjectMigrationIds?: WorkProjectMigrationMap }> {
+  private async readDisk(filename: string, kind: DocumentKind, observed?: (value: HtmlDiskObservation | undefined) => void): Promise<{ version: string | null; model: DocumentSnapshot['model'] | null }> {
     const version = await readDocumentFileVersion(filename, kind)
     if (version === null) return { version, model: null }
-    if (/\.glx$/i.test(filename) && await isGlxV2(filename)) {
+    if (this.kind(filename) === 'glx-v2') {
+      if (!await isGlxV2(filename)) throw new Error('磁盘文件不是可打开的 GLX v2 工程，当前稿已保留。')
       const glx = this.registry.findOpenFile(filename)?.glx
-      if (!glx) throw new Error('请先解锁 GLX 工程')
-      const model = await readGlxModel(filename, glx.key)
+      const model = await readGlxModel(filename, glx?.key)
       if (await readDocumentFileVersion(filename, kind) !== version) throw new Error('读取期间文件已改变，请重新比较')
       return { version, model }
     }
     const driver = this.drivers.find(value => value.kind === kind)!
-    const loaded = await loadDocumentModel(driver, new Uint8Array(await fs.readFile(filename)), identities)
+    const loaded = await loadDocumentModel(driver, new Uint8Array(await fs.readFile(filename)))
     const { model } = loaded
     const captured = await this.captureDiskModel(model, { kind: 'file', path: filename, version, bindingVersion: 1 })
     // Use the session's Uint8Array representation for freshly read HTML
@@ -739,7 +654,7 @@ export class DocumentHostService {
     model.resources = model.kind === 'text' && /\.html?$/i.test(filename)
       ? structuredClone(captured.model.resources) : captured.model.resources
     if (await readDocumentFileVersion(filename, kind) !== version) throw new Error('读取期间文件已改变，请重新比较')
-    if (kind !== 'course-v10') driver.validate(model)
+    driver.validate(model)
     observed?.(captured.observation)
     return { version, ...loaded }
   }
@@ -762,7 +677,7 @@ export class DocumentHostService {
         model: !previous.dependenciesChanged && knownVersion === previous.version && previous.version === snapshot.binding.version
           ? null : structuredClone(previous.model) }
     let captured: HtmlDiskObservation | undefined
-    const { version, model } = await this.readDisk(snapshot.binding.path, snapshot.kind, session.readCourseProjectMigrationIds(), observation => {
+    const { version, model } = await this.readDisk(snapshot.binding.path, snapshot.kind, observation => {
       captured = observation
       if (observation) this.htmlDiskObservations.set(session, observation)
       else this.htmlDiskObservations.delete(session)
@@ -787,18 +702,18 @@ export class DocumentHostService {
     const result = await session.reconcileFile(input, async current => {
       assertActive?.()
       if (current.binding.kind !== 'file') throw new Error('文件位置已改变')
-      const disk = await this.readDisk(current.binding.path, current.model.kind, session.readCourseProjectMigrationIds(),
+      if (session.glx && input.source !== undefined) throw new Error('果铃工程不能使用 Markdown 合并正文')
+      const disk = await this.readDisk(current.binding.path, current.model.kind,
         observation => { captured = observation })
       assertActive?.()
       if (disk.version !== input.version) throw new Error('磁盘文件再次改变，请重新比较')
       if (!disk.model) throw new Error('磁盘文件已删除或移动，请另存当前稿或重新定位')
       if (input.choice === 'disk') {
         if (input.source !== undefined) throw new Error('采纳磁盘版本不能夹带其他正文')
-        return { model: disk.model, diskModel: disk.model, version: disk.version, matchesDisk: true, courseProjectMigrationIds: disk.courseProjectMigrationIds }
+        return { model: disk.model, diskModel: disk.model, version: disk.version, matchesDisk: true }
       }
       const model = structuredClone(current.model)
       if (input.source !== undefined) {
-        if (!isSourceDocumentModel(model)) throw new Error('果铃工程不能使用 Markdown 合并正文')
         model.source = input.source
         if (model.kind === disk.model.kind && (model.kind === 'markdown' || /\.html?$/i.test(current.binding.path))) {
           const base = session.readSavedModel()?.resources
@@ -813,7 +728,7 @@ export class DocumentHostService {
             components: merge(model.resources.components, disk.model.resources.components, base?.components) }
         }
       }
-      return { model, diskModel: disk.model, version: disk.version, matchesDisk: false, courseProjectMigrationIds: disk.courseProjectMigrationIds }
+      return { model, diskModel: disk.model, version: disk.version, matchesDisk: false }
     })
     if (captured) this.htmlDiskObservations.set(session, captured)
     else this.htmlDiskObservations.delete(session)
@@ -823,10 +738,10 @@ export class DocumentHostService {
   /** Relate a persisted source to an already-authorized live session; this grants no document access. */
   async matchesSavedDocument(sourceDocumentId: string, currentDocumentId: string): Promise<boolean> {
     const source = await this.journal.inspect(sourceDocumentId)
-    if (!source || source.binding.kind !== 'file' || source.model.kind !== 'course-v10' || source.savedRevision === null) return false
+    if (!source || source.binding.kind !== 'file' || !isGlxV2Model(source.model) || source.savedRevision === null) return false
     const current = this.registry.list().find(snapshot => snapshot.documentId === currentDocumentId)
     if (!current) return false
-    return matchesSavedDocument({ kind: 'course-v10', path: source.binding.path, projectId: source.model.project.id,
+    return matchesSavedDocument({ kind: 'glx-v2', path: source.binding.path, projectId: JSON.parse(source.model.source).projectId,
       epoch: source.epoch, savedRevision: source.savedRevision, fileVersion: source.binding.version }, current)
   }
 
@@ -890,7 +805,7 @@ export class DocumentHostService {
           else this.htmlDiskObservations.delete(session)
         }
         const savedBinding: SavedCourseIdentity | undefined = savingProjectId && progress.binding.kind === 'file'
-          ? { kind: 'course-v10', path: progress.binding.path, projectId: savingProjectId, epoch: initial.epoch,
+          ? { kind: 'glx-v2', path: progress.binding.path, projectId: savingProjectId, epoch: initial.epoch,
             savedRevision: progress.savedRevision, fileVersion: progress.binding.version } : undefined
         this.publishSave({ ...base, documentName, time: Date.now(), status: 'saved', savedRevision: progress.savedRevision,
           currentRevision: progress.currentRevision, warnings: progress.warnings, ...(savedBinding ? { savedBinding } : {}) })
@@ -979,7 +894,6 @@ export class DocumentHostService {
     const input: DocumentHostRequest = documentHostRequestSchema.parse(raw)
     switch (input.type) {
       case 'list': return this.registry.list()
-      case 'bootstrap-course': return this.bootstrapCourse()
       case 'create': return this.attach(await this.registry.create(input.model, input.suggestedName))
       case 'open': return this.open(input.path)
       case 'read': return this.registry.get(input.documentId).drain()
@@ -1016,6 +930,7 @@ export class DocumentHostService {
           if (!(entry.dirty ?? entry.savedRevision !== entry.revision) && !unresolved
             && !inputs.some(envelope => envelope.documentId === entry.documentId) && !await this.inputs.hasStoredInput(entry.documentId)) continue
           summaries.push({ documentId: entry.documentId, epoch: entry.epoch, revision: entry.revision,
+            ...(entry.glx && { glx: true }), ...(entry.locked && { locked: true }),
             binding: entry.binding, kind: entry.kind, name: name(entry.binding, entry.title), dirty: true, recoverable: true })
         }
         for (const envelope of inputs) {
@@ -1089,6 +1004,7 @@ export class DocumentHostService {
           if (raw) return this.attach(await this.registry.create(this.inputs.material(raw), '原始输入材料.txt'))
           throw new Error('正式恢复稿不存在；保留的原始输入可在原文件打开后认领')
         }
+        if (input.mode !== 'unbound' && state.documentId !== input.documentId) this.fileCoordinator.assertResolved([], [state.documentId])
         const recoverySource = state.binding
         if (input.mode === 'unbound') {
           if (this.registry.has(input.documentId))

@@ -1,10 +1,6 @@
 import { createServer, type ServerResponse } from 'node:http'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { createBlankCourseProject } from '../../../src/core/course/createCourseProject'
-import { CourseV9Driver } from '../../../src/core/drivers/CourseV9Driver'
-import { createTextNode } from '../../../src/core/tools/nativeNodeFactories'
-import { sceneNodeToCourseLayerItem } from '../../../src/shared/courseProjectModel'
-import { courseProjectDocumentSchema } from '../../../src/shared/courseProjectSchema'
+import { createGlxBytes, createGlxModel } from '../../../src/core/drivers/GlxV2Driver'
 import { modelToolWireName } from '../../../src/main/workbench/providers/OpenAIChatProvider'
 import { answerG20VisionCapabilityProbe } from '../../helpers/g20CapabilityProbeFixture'
 import sharp from 'sharp'
@@ -16,12 +12,12 @@ export const G20_M24_MODELS = {
 } as const
 
 export const G20_M24_PAGES = [
-  { id: 'm24-page-red', sceneId: 'm24-scene-red', label: '红色目标页', color: '#b91c1c', rgb: [185, 28, 28] as const, textId: 'm24-text-red' },
-  { id: 'm24-page-green', sceneId: 'm24-scene-green', label: '绿色目标页', color: '#166534', rgb: [22, 101, 52] as const, textId: 'm24-text-green' },
-  { id: 'm24-page-blue', sceneId: 'm24-scene-blue', label: '蓝色目标页', color: '#1d4ed8', rgb: [29, 78, 216] as const, textId: 'm24-text-blue' },
+  { id: 'm24-page-red', label: '红色目标页', color: '#b91c1c', rgb: [185, 28, 28] as const, textId: 'm24-text-red' },
+  { id: 'm24-page-green', label: '绿色目标页', color: '#166534', rgb: [22, 101, 52] as const, textId: 'm24-text-green' },
+  { id: 'm24-page-blue', label: '蓝色目标页', color: '#1d4ed8', rgb: [29, 78, 216] as const, textId: 'm24-text-blue' },
 ] as const
 
-export type G20M24ObservationMode = 'direct' | 'fallback' | 'stale'
+export type G20M24ObservationMode = 'direct' | 'fallback' | 'renewed' | 'stale'
 
 export interface G20M24ObservationRound {
   id: string
@@ -32,7 +28,8 @@ export interface G20M24ObservationRound {
   completed: boolean
   error?: string
   frozenDocumentTarget?: string
-  children?: Array<{ target: string; label: string; kind: string }>
+  frozenPageTarget?: string
+  pages?: Array<{ id: string; title: string; path: string }>
   observation?: Record<string, any>
   imageReceipt?: { model: string; targetLabel: string; pixelCounts: Record<string, number>; width: number; height: number; pngPath: string }
   visualRequest?: { model: string; targetLabel: string; pixelCounts: Record<string, number>; width: number; height: number; pngPath: string }
@@ -90,33 +87,26 @@ async function inspectImagePart(request: ChatRequest, targetLabel: string, image
   return { model: request.model ?? '', targetLabel, pixelCounts, width: info.width, height: info.height, pngPath: imagePath }
 }
 
-/** Three distinct Course V9 slide locations; each Published render has a machine-checkable background. */
+/** Three real page backgrounds with independently selectable title blocks. */
 export function createG20M24ObservationModel() {
-  const project = createBlankCourseProject({ id: 'm24-observe-project', title: 'M24 观察验收', includeDefaultController: false, controls: 'none' })
-  const surface = project.surfaces[0]
-  if (surface?.type !== 'slide') throw new Error('Expected the default Slide surface')
-  const templateScene = surface.scenes[0]!
-  const locations = G20_M24_PAGES.map(page => ({ id: page.id, label: page.label, kind: 'slide-scene' as const,
-    surfaceId: surface.id, sceneId: page.sceneId }))
-  surface.scenes = G20_M24_PAGES.map(page => {
-    const item = sceneNodeToCourseLayerItem(createTextNode({ id: page.textId, text: `${page.label} 标题`,
-      x: 120, y: 120, width: 520, height: 96, style: { overflow: 'fixed', fontSize: 36 } }))
-    item.order = 1
-    item.label = `${page.label} 标题`
-    const sceneId = page.sceneId
-    return { ...structuredClone(templateScene), id: sceneId, name: page.label, backgroundColor: page.color,
-      backgroundAssetId: null, layerItems: [item], presentation: { initialStateId: `${sceneId}-initial`,
-        thumbnailStateId: `${sceneId}-initial`, states: [{ id: `${sceneId}-initial`, name: '初始', layerItemOverrides: {} }] },
-      interactions: [] }
+  const files: Record<string, Uint8Array> = {}
+  const pages = G20_M24_PAGES.map(({ id, label, color }) => {
+    const path = id + '.html'
+    files[path] = Buffer.from('<!doctype html><meta charset="utf-8"><style>html,body{background:' + color + '}</style>')
+    return { id, path, title: label, width: 1280, height: 720 }
   })
-  project.locations = locations
-  project.startLocationId = locations[0]!.id
-  const valid = courseProjectDocumentSchema.parse(project)
-  return { kind: 'course-v9' as const, project: valid, resources: { assets: {}, components: {} } }
+  const blocks = G20_M24_PAGES.map(({ id, textId, label }) => {
+    const path = textId + '.html'
+    files[path] = Buffer.from('<!doctype html><meta charset="utf-8"><h1>' + label + ' 标题</h1>')
+    return { id: textId, path, pageId: id, shared: false, frame: { x: 120, y: 120, w: 520, h: 96, z: 1 } }
+  })
+  files['.guoling/deck.json'] = Buffer.from(JSON.stringify({ pages, toc: [{ pageIds: pages.map(page => page.id) }] }))
+  files['.guoling/canvas.json'] = Buffer.from(JSON.stringify({ blocks, cameras: [], states: [] }))
+  return createGlxModel({ title: 'M24 观察验收', entry: pages[0].path, files })
 }
 
 export function serializeG20M24ObservationModel() {
-  return new CourseV9Driver().serialize(createG20M24ObservationModel())
+  return createGlxBytes(createG20M24ObservationModel())
 }
 
 /** Local HTTP/SSE fake; it validates the exact image JSON part and never edits the document. */
@@ -155,23 +145,33 @@ export async function startG20M24ModelServer(evidenceDirectory: string) {
         const prefix = '本次固定文档与权限（切换界面不改变它们）：'
         const frozen = data.messages?.find(message => typeof message.content === 'string' && message.content.startsWith(prefix))
         if (!frozen) throw new Error('The real Engine request omitted its frozen document grant')
-        const references = JSON.parse(String(frozen.content).slice(prefix.length))
-        if (!Array.isArray(references) || references.length !== 1 || typeof references[0]?.target !== 'string')
-          throw new Error('The real Engine request did not freeze one authorized Course V9 document')
+        const references = JSON.parse(String(frozen.content).slice(prefix.length).split('\n')[0])
+        if (!Array.isArray(references) || references.length !== 1 || !references[0]?.glx || typeof references[0]?.target !== 'string')
+          throw new Error('The real Engine request did not freeze one authorized GLX document')
         round.frozenDocumentTarget = references[0].target
-        sendTool(response, data, data.model ?? '', 'listChildren', { target: round.frozenDocumentTarget }, `${round.id}-children`)
+        if (round.mode === 'stale') {
+          const selected = references[0].selection?.filter((item: { kind: string }) => item.kind === 'course-surface')
+          if (selected?.length !== 1 || typeof selected[0]?.target !== 'string')
+            throw new Error('The edited page was not explicitly pinned for this observation')
+          round.frozenPageTarget = selected[0].target
+        }
+        sendTool(response, data, data.model ?? '', 'file.read', { source: 'project', project: round.frozenDocumentTarget, section: 'deck' }, `${round.id}-deck`)
         return
       }
       if (step === 1) {
-        const children = parseToolResult(data, `${round.id}-children`)
-        if (children?.kind !== 'read' || !Array.isArray(children.data)) throw new Error(`listChildren failed: ${JSON.stringify(children)}`)
-        round.children = children.data.filter((item: any) => item?.kind === 'course-location' && typeof item.target === 'string')
-        const target = round.children?.find(item => item.label === round.targetLabel)
-        if (!target) throw new Error(`Target page ${round.targetLabel} was absent from actual listChildren output`)
+        const result = parseToolResult(data, `${round.id}-deck`)
+        if (result?.kind !== 'read' || !Array.isArray(result.data?.content?.pages))
+          throw new Error(`Reading deck failed: ${JSON.stringify(result)}`)
+        round.pages = result.data.content.pages
+        const target = round.pages?.find(page => page.title === round.targetLabel)
+        if (!target) throw new Error(`Target page ${round.targetLabel} was absent from the current GLX deck`)
         if (round.held) throw new Error('Round was already held')
         round.held = true; run.resolveHeld()
         await run.heldPromise
-        sendTool(response, data, data.model ?? '', 'view.observe', { target: target.target }, `${round.id}-observe`)
+        const input = round.mode === 'stale' ? { target: round.frozenPageTarget }
+          : round.mode === 'renewed' ? { target: round.frozenDocumentTarget, detail: 'high' }
+          : { project: round.frozenDocumentTarget, path: target.path, detail: 'high' }
+        sendTool(response, data, data.model ?? '', 'view.observe', input, `${round.id}-observe`)
         return
       }
       if (step === 2) {
@@ -189,7 +189,7 @@ export async function startG20M24ModelServer(evidenceDirectory: string) {
         if (result?.kind !== 'read' || result.data?.identity?.locationId !== G20_M24_PAGES.find(page => page.label === round.targetLabel)?.id)
           throw new Error(`Observation receipt has the wrong identity: ${JSON.stringify(result)}`)
         if (result.data?.source !== 'isolated-published') throw new Error(`Expected safe isolated capture, received ${result.data?.source}`)
-        if (round.mode === 'direct') {
+        if (round.mode === 'direct' || round.mode === 'renewed') {
           round.imageReceipt = await inspectImagePart(data, round.targetLabel, `${evidenceDirectory}/${round.id}-conversation-request.png`)
           round.completed = true
           sendText(response, data.model ?? '', `${round.id} 已收到${round.targetLabel}的真实 PNG。`)
@@ -208,7 +208,7 @@ export async function startG20M24ModelServer(evidenceDirectory: string) {
       }
       throw new Error(`Unexpected M24 model request step ${step}`)
     } catch (error) {
-      if (active) active.round.error = error instanceof Error ? error.stack ?? error.message : String(error)
+      if (active) active.round.error ??= error instanceof Error ? error.stack ?? error.message : String(error)
       if (!response.headersSent) response.writeHead(500, { 'Content-Type': 'application/json' })
       response.end(JSON.stringify({ error: { message: error instanceof Error ? error.message : String(error) } }))
     }

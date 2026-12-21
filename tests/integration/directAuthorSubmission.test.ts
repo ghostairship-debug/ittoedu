@@ -4,12 +4,11 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { chromium, type Page } from 'playwright'
+import type { Page } from 'playwright'
 import sharp from 'sharp'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
-import { createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
-import { courseAuthorFieldTarget, readTarget } from '../../src/core/tools/ToolTargets'
+import type { HtmlAuthorFieldTarget } from '../../src/core/tools/ToolTargets'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { PreviewNetworkPolicy } from '../../src/main/previewNetworkPolicy'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
@@ -98,25 +97,25 @@ it('sends ordinary instructions and the image without tools, then commits one un
 
 it('rewrites one standalone program field through Main, retaining its unsaved placement and the running source', async () => {
   const { documents, service, input, send, requests } = await fixture(response('月'))
-  await loadBuiltinComponentSource('guoling.html-program')
-  const project = createBlankProgramProject(), instanceId = project.rootIds[0]!
-  const html = '<button id="mark"></button><script>document.querySelector("button").textContent="✦"</script>'
-  const binding = { kind: 'dom' as const, baseline: '✦', textIndex: 0, path: [{ tag: 'button', index: 0, attributes: { id: 'mark' } }] }
-  const geometry = { translateX: 32, translateY: 17 }
-  const instance = project.instances[instanceId]!
-  instance.data = { html }
-  instance.authoring = { records: { mark: { kind: 'text', binding, overrides: { text: '星星', geometry } } } }
-  const session = await documents.registry.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, '标记.glx')
+  const html = '<!doctype html><html><body><h2 id="mark" style="translate:32px 17px"></h2><button id="next">切换</button>'
+    + '<script>const signs=[{id:"first",title:"星星"},{id:"other",title:"太阳"}];let n=0;'
+    + 'function draw(){document.querySelector("h2").textContent=signs[n].title}'
+    + 'document.getElementById("next").onclick=()=>{n=(n+1)%signs.length;draw()};draw()</script></body></html>'
+  const target: HtmlAuthorFieldTarget = { kind: 'html-author-field', authorKey: 'mark', field: 'text',
+    record: { kind: 'text', binding: { kind: 'dom', baseline: '星星', textIndex: 0,
+      path: [{ tag: 'body', index: 1 }, { tag: 'h2', index: 0, attributes: { id: 'mark' } }] }, overrides: {} } }
+  const session = await documents.registry.create({ kind: 'text', source: html, resources: { assets: {}, components: {} } }, '标记.html')
   const { documentId, epoch, revision } = session.read()
-  const target = courseAuthorFieldTarget(instanceId, { instanceId, kind: 'text', initialValue: '星星', authorKey: 'mark', bindingStatus: 'bound', binding })
-  input.documents = [{ documentId, epoch, revision, selection: [target], writable: [target] }]
+  const value = html.indexOf('星星')
+  input.documents = [{ documentId, epoch, revision, selection: [target],
+    writable: [target, { kind: 'markdown-range', from: value - 1, to: value + 3 }] }]
   input.contentOutput = { kind: 'content', documentId, target }
   input.directOutput = 'text'
   input.text = '改成一个月字'
   const sent = await send()
   expect(sent.run, sent.submission.failure?.message).toBeDefined()
   const run = await service.engine.wait(sent.run!.runId)
-  expect(run.status, run.failure?.message).toBe('completed')
+  expect(run.status, JSON.stringify(run.tools.map(tool => tool.result))).toBe('completed')
   expect(requests).toHaveLength(1)
   expect(requests[0]).not.toHaveProperty('tools')
   const messages = JSON.stringify(requests[0]!.messages)
@@ -124,10 +123,19 @@ it('rewrites one standalone program field through Main, retaining its unsaved pl
   expect(messages).not.toMatch(/querySelector|authorKey|translateX|✦/)
   const { model, undoDepth } = session.read()
   expect(undoDepth).toBe(1)
-  expect(readTarget(model, target)).toBe('月')
-  if (model.kind !== 'course-v10') throw new Error('Expected GLX')
-  expect(model.project.instances[instanceId]!.data).toEqual({ html })
-  expect(model.project.instances[instanceId]!.authoring!.records!.mark!.overrides.geometry).toEqual(geometry)
+  if (model.kind !== 'text') throw new Error('Expected HTML')
+  expect(model.source).toBe(html.replace('星星', '月'))
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage()
+    await page.setContent(model.source)
+    expect(await page.locator('#mark').innerText()).toBe('月')
+    expect(await page.locator('#mark').evaluate(node => getComputedStyle(node).translate)).toBe('32px 17px')
+    await page.locator('#next').click()
+    expect(await page.locator('#mark').innerText()).toBe('太阳')
+    await page.locator('#next').click()
+    expect(await page.locator('#mark').innerText()).toBe('月')
+  } finally { await browser.close() }
 })
 
 it('does not duplicate an explicitly requested page or overwrite edits on a repeated acknowledgement or open', async () => {
@@ -250,7 +258,7 @@ document.querySelector('button').onclick = () => { document.querySelector('outpu
   })
   onTestFinished(() => preview.dispose())
   const lease = await preview.open({ type: 'html-preview.open', documentId: draft.documentId, epoch: draft.epoch, expectedBindingVersion: 0, tabId: 'tab' })
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined })
+  const browser = await launchTestChromium()
   onTestFinished(() => browser.close())
   const live = await browser.newPage()
   // Chromium lacks Electron's custom scheme. Keep its own path resolution and use the actual preview responses.
@@ -275,7 +283,7 @@ document.querySelector('button').onclick = () => { document.querySelector('outpu
   if (binding.kind !== 'file') throw new Error('Expected the saved webpage')
   const captured = await documents.captureHtmlExport({ type: 'html-document', documentId, epoch, revision, bindingVersion: binding.bindingVersion })
   const file = path.join(delivery, 'offline.html')
-  await fs.writeFile(file, await preparePortableHtml(captured, documents.compilation))
+  await fs.writeFile(file, await preparePortableHtml(captured))
   const offline = await browser.newPage({ offline: true })
   const url = pathToFileURL(file).href, unexpected: string[] = []
   offline.on('pageerror', error => unexpected.push(error.message))

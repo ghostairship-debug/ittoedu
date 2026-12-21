@@ -9,14 +9,12 @@ import { parseGeneratedImageReference } from '../../shared/workbench/images'
 import type { HostImageInput, HostImageReference, HostImageRunOptions } from './imageResource'
 import type { HostMediaInput } from './mediaResource'
 import type { AssetSource } from '../../shared/contracts/media-v1'
-import type { ComponentLibraryEntry } from '../../shared/contracts/component-platform/library'
 import type { ComputeArtifact, ComputeJobInput, ComputeJobSnapshot, ComputeProgramMember } from '../../shared/workbench/compute'
 import { isProjectPythonScript, scriptDependencies } from './projectPythonScript'
 import { DocumentRegistry } from '../documents/DocumentRegistry'
 import { documentDigest } from '../documents/documentDigest'
 import type { SkillServicePort, LocalToolRunIntent, LocalToolRunPreview, ReadonlyDelegationIntent, NativeDelegationIntent,
   NativeDelegationResumeIntent, NativeDelegationMessageIntent, PreparedTaskSource, ImageRoleAvailabilitySnapshot, DelegationTarget, FrozenReviewGrant } from '../../shared/workbench/toolPorts'
-import type { ComponentProjectFileInput } from '../projectFiles/componentPlatform'
 import { executeSkillRead, executeSkillList } from './SkillTools'
 import { documentDeliveryReceiptResult, executeDocumentDeliveryTool, executeTaskFinishDelivery, type DocumentDeliveryToolContext, type TaskFinishDeliveryContext } from './DocumentDeliveryTools'
 import { executeViewObserveTool, type ViewObserveToolContext } from './ViewObserveTools'
@@ -24,17 +22,16 @@ import type { DocumentDeliveryServicePort, ObservationServicePort } from '../../
 import { type ToolSupportContext } from './ToolRegistration'
 import { officeContentSchemas, type OfficeContentToolName } from './OfficeContentTools'
 import { computeArtifactSource, delegationArtifactSource, resolveArtifactSource, resolveJobArtifactSource, type HostArtifactSaveInput, type HostArtifactResolvedSource } from './HostArtifactTools'
-import { artifactGroupInput } from './artifactGroup'
+import { artifactGroupInput, type ArtifactGroupInput } from './artifactGroup'
 import type { MaterialToolName } from './MaterialTools'
 import type { HtmlActionToolName } from './HtmlActionTools'
 import { viewActionToolSchemas, type ViewActionToolName } from './ViewActionTools'
 import { projectModelJobSnapshot, serviceToolOutcome } from './modelToolResult'
 import { taskTargetDeclaration } from '../../shared/workbench/taskTargetContext'
+import { glxPageContext } from './GlxWorkflowScope'
 import { ToolError } from './ToolError'
 import { validateSealedTaskModuleBindings, TaskSourceBindingError, type SealedTaskModuleBindings } from '../../shared/workbench/taskSourceBindings'
-import { BUILTIN_DISCOVERY_ENTRIES, createRecipeDiscoveryEntries, createWorkAssetDiscoveryEntry, searchDiscoveryEntries, type ComponentDiscoveryEntry } from '../../shared/componentDiscovery'
-import { RECIPE_CATALOG } from '../course/courseRecipeEdits'
-import { builtInWorkAssetMetadata, loadBuiltInWorkAsset } from '../components/library/workAssets'
+import { isSourcePath } from '../v2/projectPaths'
 import { fileResourceMime } from '../../shared/document/fileResourceMime'
 import type { AcpDelegationIntent } from '../../shared/workbench/delegation'
 import type { AcpWorkerExecutor } from '../../shared/workbench/acp'
@@ -68,7 +65,7 @@ export interface HostToolServices {
     readResource(input: { runId: string; resourceId: string; purpose?: 'image' | 'media' }): Promise<{ mimeType: string; bytes: Uint8Array; filename?: string }>
   }
   artifacts?: {
-    portableHtml?(group: ComponentProjectFileInput): Promise<Uint8Array>
+    portableHtml?(group: ArtifactGroupInput): Promise<Uint8Array>
     /** Named job files default to this run's internal assembly; explicit destinations bypass it. */
     assemblyDestination?(input: { grant: ToolRunGrant; job: string; name: string }): Promise<string> | string
     preflight?(input: { grant: ToolRunGrant; destination: string; prepareParent?: boolean }): Promise<{ path: string; parent: string; outsideWorkspace: boolean; approvalRequired: boolean }>
@@ -83,11 +80,6 @@ export interface HostToolServices {
   skills?: SkillServicePort
   deliveries?: DocumentDeliveryServicePort
   observations?: ObservationServicePort
-  /** Course paths open through the formal document host under the frozen file grant. */
-  projectFiles?: {
-    /** Open a course named by path through the document host, within the task's file access. */
-    openProject?(input: { runId: string; path: string; fileAccess: ToolRunGrant['fileAccess'] }): Promise<{ documentId: string; writable: boolean }>
-  }
   /** Thin routes to the existing durable owners; this is not a second job store. */
   jobs?: {
     list?(runIds: readonly string[]): Promise<readonly (HostJobRef & { status: string })[]>
@@ -160,17 +152,6 @@ export interface HostToolServices {
       | { status: 'ready'; file: HostImageInput; width: number; height: number; source: AssetSource }
       | { status: 'failed' | 'rejected'; reason: string }>
   }
-  /** The same Component API 5 catalog used by the component panel. */
-  assetLibrary?: {
-    import(input: { runId: string; file: string }): Promise<unknown>
-    delete(input: { runId: string; packageId: string; version?: string; sourceId?: string }): Promise<unknown>
-    search(input: { runId: string; query: string; limit?: number }): Promise<unknown>
-    read(input: { runId: string; packageId: string; version?: string; sourceId?: string }): Promise<
-      | { status: 'ready'; packageId: string; version: string; name: string; entry: ComponentLibraryEntry }
-      | { status: 'rejected' | 'failed'; reason: string }>
-    save(input: { runId: string; entry: ComponentLibraryEntry; description?: string; subject?: readonly string[]; schoolStage?: readonly string[];
-      tags?: readonly string[]; sourceCourse?: string }): Promise<unknown>
-  }
   /** Freeze role/connection selections before the run can issue any service operation. */
   beginRun?(grant: ToolRunGrant): Promise<void>
   stopRun?(runId: string): Promise<void> | void
@@ -217,11 +198,7 @@ const schema = {
 export type HostToolName = keyof typeof schema
 export { schema as hostImageSchemas }
 export const isHostToolName = (name: string): name is HostToolName => Object.hasOwn(schema, name)
-const hostTaskTargetContextSchema = z.object({
-  path: z.string().min(1), documentId: z.string().min(1), epoch: z.string().min(1),
-  target: z.object({ kind: z.literal('container'),
-    container: z.object({ kind: z.literal('surface'), surfaceId: z.string().min(1) }).strict() }).strict(),
-}).passthrough()
+const hostTaskTargetContextSchema = glxPageContext.passthrough()
 
 /** Host receipt identities accompany logical paths; they are never model arguments or new authority. */
 export function hostTaskTargetContexts(target: DelegationTarget | undefined, facts: readonly unknown[]) {
@@ -256,11 +233,8 @@ function logicalTaskTargetContext(context: unknown, original: z.infer<typeof hos
 
 interface HostAuthority {
   currentComputeProject?(runId: string): Promise<string>
-  resolveComputeProject?(runId: string, project: string): Promise<{ target: ToolTarget; model: DocumentSnapshot['model']
-    member(path: string): { name: string; bytes: Uint8Array; instanceId?: string } | undefined }>
+  resolveComputeProject?(runId: string, project: string): Promise<{ target: ToolTarget; model: DocumentSnapshot['model'] }>
   prepareNativeDocument?(runId: string, target: DelegationTarget, hostTaskTargets?: readonly unknown[]): Promise<import('../../shared/workbench/toolPorts').NativeDocumentGrant>
-  /** Only the Gateway may project current project facts through this run's actual readable scope. */
-  projectDiscovery?(runId: string): Promise<readonly ComponentDiscoveryEntry[]>
   /** Current file/selection projection, resolved by the existing Gateway owner. */
   taskTargetContext?(runId: string, target?: DelegationTarget, resumeContext?: unknown): Promise<unknown | null>
   prepareTaskTargetInputs?(runId: string, target: DelegationTarget | undefined, resumeContext: unknown,
@@ -343,7 +317,6 @@ export class HostToolCoordinator {
   parseStandaloneImageReference(value: string): { jobId: string; resourceId: string } | null {
     return parseGeneratedImageReference(value)
   }
-  projectFileServices() { return this.services.projectFiles }
   authorizeOperationPaths(runId: string, operationId: string, paths: readonly string[]): void {
     this.serviceRun(runId)
     this.approvedPaths.set(operationId, { runId, paths: [...paths] })
@@ -395,7 +368,7 @@ export class HostToolCoordinator {
     const previous = this.results.get(operationId)
     if (previous) return structuredClone(await previous.promise)
     const result = service.import({ grant: run.grant, operationId, requestDigest, ...input, assertActive: () => { this.writableRun(runId) } })
-    this.rememberResult(runId, operationId, 'course.importPptx', result)
+    this.rememberResult(runId, operationId, 'office.importPptx', result)
     return structuredClone(await result)
   }
   async readMaterial(runId: string, name: MaterialToolName, input: unknown): Promise<ToolResult> {
@@ -466,12 +439,12 @@ export class HostToolCoordinator {
       workspaceImages: !!this.services.images?.listWorkspaceResources && !!this.services.images.list,
       observations: !!this.services.observations,
       viewActions: !!(this.services.observations?.actionIdentity && this.services.observations.click && this.services.observations.input),
-      projectFiles: !!this.services.projectFiles, jobs: !!this.services.jobs,
+      jobs: !!this.services.jobs,
       compute: !!this.services.compute, delegation: !!this.services.delegation, web: !!this.services.web,
       nativeDelegation: !!this.services.delegation?.startNative && (this.services.delegation.nativeAvailable?.() ?? true),
       acpDelegation: !!this.services.delegation?.startAcp,
       localTools: !!this.services.delegation?.prepareLocal,
-      mcp: !!this.services.mcp, media: !!this.services.media, openImages: !!this.services.openImages, assetLibrary: !!this.services.assetLibrary }
+      mcp: !!this.services.mcp, media: !!this.services.media, openImages: !!this.services.openImages }
   }
   describeSearch(runId: string) { return this.services.web?.describe?.(runId) }
   describeImages(runId: string) { return this.services.images?.describe?.(runId) }
@@ -799,36 +772,19 @@ export class HostToolCoordinator {
     if (project) {
       // One authorized current revision supplies both the program and all its workbook inputs.
       const resolved = await this.authority.resolveComputeProject?.(runId, project)
-      if (resolved?.target.kind !== 'document' || resolved.model.kind !== 'course-v10')
+      if (resolved?.target.kind !== 'document' || resolved.model.kind !== 'text' || !resolved.model.resources.glx)
         throw new Error('使用工程内工具需要本次任务的整件可编辑工程句柄。')
-      const { project: course, resources } = resolved.model
+      const { assets } = resolved.model.resources
       const asset = (path: string) => {
-        const item = Object.values(course.assets).find(value => value.path === path)
-        const bytes = item && resources.assets[item.id]
-        if (!item || !bytes) throw new Error(`工程内找不到素材 ${path}，请用 file.list source=project 查看当前路径。`)
-        return { name: item.filename || path.split('/').at(-1)!, bytes }
+        if (!isSourcePath(path) || !Object.hasOwn(assets, path))
+          throw new Error(`工程内找不到原件 ${path}，请用 file.list source=project 查看当前路径。`)
+        return { name: path, bytes: assets[path] }
       }
       if (script) {
         if (!isProjectPythonScript(script)) throw new Error('工程脚本路径应为 tools/ 下的 .py 文件。')
         scriptBytes = asset(script).bytes
       }
-      const pages = new Set<(typeof inputs)[number]>()
-      for (const path of projectSources) {
-        const original = path.includes('.program/')
-        const member = original || path === 'entry.html' || path.endsWith('.content.html') ? resolved.member(path) : undefined
-        if (member?.instanceId) members.push({ projectId: course.id, instanceId: member.instanceId, name: member.name })
-        if (member && !original) pages.add(member)
-        inputs.push(member ?? asset(path))
-      }
-      // An original named entry.html keeps its relative path. Disambiguate
-      // only colliding current pages, without changing argument order.
-      if (pages.size) {
-        const occupied = new Set(inputs.filter(file => !pages.has(file)).map(file => file.name.toLowerCase()))
-        const roots = new Set(inputs.map(file => file.name.split('/')[0]!.toLowerCase()))
-        let folder = 'current'
-        for (let i = 2; roots.has(folder); i++) folder = 'current-' + i
-        for (const page of pages) if (occupied.has(page.name.toLowerCase())) page.name = folder + '/' + page.name
-      }
+      for (const path of projectSources) inputs.push(asset(path))
     } else if (script) {
       const file = inputs.shift()
       if (!file || !/\.py$/i.test(file.name) || file.name.includes('/')) throw new Error('script 需要一个已授权的 Python 文件。')
@@ -1191,7 +1147,7 @@ export class HostToolCoordinator {
     return result
   }
   /** Only sealed result identities enter here; normal paths retain the FileService authority. */
-  async readArtifactGroup(runId: string, source: string): Promise<ComponentProjectFileInput | null> {
+  async readArtifactGroup(runId: string, source: string): Promise<ArtifactGroupInput | null> {
     const selected = resolveJobArtifactSource(source)
     if (!selected) return null
     this.builtInRun(runId)
@@ -1447,87 +1403,6 @@ export class HostToolCoordinator {
     this.builtInRun(runId)
     return resource
   }
-  async assetSearch(runId: string, input: { query: string; limit?: number } | { packageId: string; version?: string; sourceId?: string; detail?: 'summary' | 'full' }): Promise<ToolResult> {
-    const run = this.serviceRun(runId)
-    if ('query' in input) {
-      const directory = this.services.assetLibrary && run.grant.fileAccess
-        ? await this.services.assetLibrary.search({ runId, ...input }) : undefined
-      const result = directory && typeof directory === 'object' && !Array.isArray(directory) ? directory as Record<string, unknown> : {}
-      const catalog = Array.isArray(result.entries) ? result.entries as ComponentDiscoveryEntry[] : []
-      const matches = searchDiscoveryEntries([...BUILTIN_DISCOVERY_ENTRIES, ...createRecipeDiscoveryEntries(RECIPE_CATALOG),
-        ...builtInWorkAssetMetadata().map(createWorkAssetDiscoveryEntry), ...(await this.authority.projectDiscovery?.(runId) ?? []), ...catalog], input.query, input.limit ?? 3,
-        { precise: true, preferBuiltins: true })
-      // A direct native action needs no second page/template suggestion. Explicit limits still allow inspection.
-      const selected = input.limit === undefined && matches[0]?.source.kind === 'builtin' ? matches.slice(0, 1) : matches
-      const entries = selected.map(({ aliases: _aliases, preview: _preview, ...entry }) => entry)
-      // Compatibility locators follow the final shortlist; never expose a second independently ranked candidate stream.
-      const directoryCandidates = Array.isArray(result.candidates) ? result.candidates as Array<Record<string, unknown>> : []
-      const candidates = selected.flatMap(entry => {
-        if (entry.source.kind !== 'catalog') return []
-        const input = entry.action.input
-        const candidate = directoryCandidates.find(value => value.packageId === input?.packageId && value.version === input?.version && value.sourceId === input?.sourceId)
-        return candidate ? [{ packageId: candidate.packageId, version: candidate.version, sourceId: candidate.sourceId, removable: candidate.removable }] : []
-      })
-      return { kind: 'read', data: { status: 'results', query: input.query, libraryEntries: 0, ...result, candidates, entries,
-        hint: entries.length ? undefined : '没有确定匹配；直接使用现有基础能力或原创即可，无需反复检索。',
-        ...(!this.services.assetLibrary ? { directory: { available: false, reason: '资产目录服务尚未配置；内置能力仍可查询。' } }
-          : !run.grant.fileAccess ? { directory: { available: false, reason: '当前任务未授权读取资产目录；内置与已授权工程能力仍可查询。' } } : {}) } }
-    }
-    let result: Awaited<ReturnType<NonNullable<HostToolServices['assetLibrary']>['read']>>
-    const builtin = !input.sourceId && (!input.version || input.version === '1.0.0') ? await loadBuiltInWorkAsset(input.packageId) : undefined
-    if (builtin) result = { status: 'ready', packageId: builtin.id, version: '1.0.0', name: builtin.title, entry: builtin }
-    else {
-      this.builtInRun(runId)
-      if (!this.services.assetLibrary) return this.serviceUnavailable('资产库检索服务尚未配置')
-      result = await this.services.assetLibrary.read({ runId, ...input })
-    }
-    if (result.status !== 'ready') return { kind: 'read', data: result }
-    const { entry } = result
-    return { kind: 'read', data: { status: 'entry', packageId: result.packageId, version: result.version, title: entry.title,
-      kind: entry.kind ?? 'objects', detail: input.detail ?? 'summary', ...(entry.usage ? { usage: entry.usage } : {}), rootIds: entry.example.rootIds,
-      counts: { objects: Object.keys(entry.example.instances).length, definitions: Object.keys(entry.definitions).length, assets: Object.keys(entry.assets).length,
-        sourceFiles: Object.values(entry.resources.components).reduce((count, files) => count + Object.keys(files).length, 0) },
-      objects: Object.values(entry.example.instances).map(instance => ({
-        id: instance.id, title: instance.name ?? entry.definitions[instance.definitionId]?.title, definitionId: instance.definitionId,
-        childIds: instance.childIds ?? [], ...(instance.container ? { container: { kind: instance.container.kind } } : {}),
-        ...(input.detail === 'full' ? { data: instance.data, ...(instance.container ? { container: instance.container } : {}) } : {}) })),
-      pages: entry.example.rootIds.flatMap(id => { const instance = entry.example.instances[id]; return instance?.container ? [{ id, kind: instance.container.kind,
-        title: instance.name ?? entry.definitions[instance.definitionId]?.title, childIds: instance.childIds ?? [] }] : [] }), inputs: entry.inputs ?? [],
-      ...(input.detail !== 'full' ? { hint: `${entry.inputs?.length ? 'inputs 可直接填写声明的业务值。' : '未声明 asset.use.inputs；采用后可通过当前对象数据、结构与 Source 继续深改。'}需要原示例值时用相同 packageId 加 detail:full 读取。` } : {}) } }
-  }
-  /** One complete API 5 example for the canonical project writer. */
-  async libraryComponent(runId: string, packageId: string, version?: string, sourceId?: string) {
-    this.serviceRun(runId)
-    const builtin = !sourceId && (!version || version === '1.0.0') ? await loadBuiltInWorkAsset(packageId) : undefined
-    if (builtin) return { status: 'ready' as const, packageId, version: '1.0.0', name: builtin.title, entry: builtin }
-    this.writableRun(runId)
-    if (!this.services.assetLibrary) throw new Error('资产库服务尚未配置')
-    return this.services.assetLibrary.read({ runId, packageId, ...(version ? { version } : {}), ...(sourceId ? { sourceId } : {}) })
-  }
-  async saveLibraryComponent(runId: string, operationId: string, input: Omit<Parameters<NonNullable<HostToolServices['assetLibrary']>['save']>[0], 'runId'>): Promise<ToolResult> {
-    this.writableRun(runId)
-    const existing = this.results.get(operationId)
-    if (existing) return structuredClone(await existing.promise)
-    const result: Promise<ToolResult> = this.services.assetLibrary
-      ? this.services.assetLibrary.save({ runId, ...input }).then(data => ({ kind: 'read', data }))
-      : Promise.resolve(this.serviceUnavailable('资产库服务尚未配置'))
-    this.rememberResult(runId, operationId, 'asset.save', result)
-    return structuredClone(await result)
-  }
-  async changeLibrary(runId: string, operationId: string, change: { kind: 'import'; file: string }
-    | { kind: 'delete'; packageId: string; version?: string; sourceId?: string }): Promise<ToolResult> {
-    this.writableRun(runId)
-    const previous = this.results.get(operationId)
-    if (previous) return structuredClone(await previous.promise)
-    const service = this.services.assetLibrary
-    if (!service) return this.serviceUnavailable('资产库服务尚未配置')
-    const { kind, ...input } = change
-    const result: Promise<ToolResult> = (kind === 'import' ? service.import({ runId, file: (input as { file: string }).file })
-      : service.delete({ runId, ...(input as { packageId: string; version?: string; sourceId?: string }) }))
-      .then(data => ({ kind: 'read', data }))
-    this.rememberResult(runId, operationId, `asset.${kind}`, result)
-    return structuredClone(await result)
-  }
   /** The caller proves durable continuation lineage or current authority over the exact source document. */
   reissueImageForContinuation(currentRunId: string, sourceDocumentId: string, destinationDocumentId: string,
     sourceRunId: string, jobId: string, resourceId: string): Promise<string> {
@@ -1593,8 +1468,8 @@ export class HostToolCoordinator {
   }
   private rememberResult(runId: string, operationId: string, name: string, promise: Promise<ToolResult>): void {
     const entry: CachedResult = { runId, name, promise, pending: true, uncertain: false,
-      receipt: name.startsWith('office.') || name === 'asset.save' || name === 'asset.import' || name === 'asset.delete'
-        || name === 'course.importPptx' && !this.services.pptxImport?.lookup }
+      receipt: name === 'office.importPptx' ? !this.services.pptxImport?.lookup
+        : name.startsWith('office.') }
     this.results.set(operationId, entry)
     void promise.then(result => {
       entry.pending = false
@@ -1653,7 +1528,7 @@ export class HostToolCoordinator {
       const receipt = await this.services.artifacts.lookup(runId, operationId)
       return receipt ? { kind: 'read', data: receipt } : null
     }
-    if (name === 'course.importPptx' && this.services.pptxImport?.lookup) {
+    if (name === 'office.importPptx' && this.services.pptxImport?.lookup) {
       const receipt = await this.services.pptxImport.lookup(runId, operationId, requestDigest)
       if (receipt) return structuredClone(receipt)
     }

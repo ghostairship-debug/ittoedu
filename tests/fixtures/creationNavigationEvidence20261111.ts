@@ -4,19 +4,25 @@ import { promises as fs } from 'node:fs'
 import { createServer } from 'node:http'
 import path from 'node:path'
 import { app, BrowserWindow } from 'electron'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
+import { GlxV2Driver } from '../../src/core/drivers/GlxV2Driver'
+import { createGlxKey } from '../../src/core/glx/container'
+import { GlxWorkspace } from '../../src/core/glx/workspace'
+import { DocumentSession } from '../../src/core/documents/DocumentSession'
+import { freezeGlxPage, glxWorkflowPage } from '../../src/core/tools/GlxWorkflowScope'
+import { createGlxProjectSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import { glxObservationFixture } from '../helpers/glxObservationFixture'
 import { delegationArtifactSource } from '../../src/core/tools/HostArtifactTools'
 import { registerPrivilegedSchemes } from '../../src/main/protocols'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
-import { captureCreationCandidate, evaluateCreationReview, recoverCreationCandidate, validateCreationDelivery,
+import { currentCreationScopes, captureCreationCandidate, evaluateCreationReview, recoverCreationCandidate, validateCreationDelivery,
   type CreationCandidateCapturePort, type CreationReviewHostEvidence } from '../../src/main/workbench/execution/creationWorkflow'
 import { ViewObservationService } from '../../src/main/workbench/observation/ViewObservationService'
 import { ViewObservationDesktopService } from '../../src/main/workbench/observation/ViewObservationDesktopService'
 import { HtmlActionService } from '../../src/main/workbench/observation/HtmlActionService'
 import { HtmlActionDesktopPort } from '../../src/main/workbench/observation/HtmlActionDesktopPort'
 import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
-import type { CreationCandidate, CreationCandidateFile, CreationReviewGate, CreationReviewIntent } from '../../src/shared/workbench/creationWorkflow'
-import type { ObservationResult, PreparedTaskSource } from '../../src/shared/workbench/toolPorts'
+import type { CreationCandidate, CreationReviewGate, CreationReviewIntent } from '../../src/shared/workbench/creationWorkflow'
+import type { ObservationResult } from '../../src/shared/workbench/toolPorts'
 import type { ToolResult } from '../../src/shared/workbench/tools'
 import type { ViewObservationSnapshot } from '../../src/shared/workbench/viewObservation'
 
@@ -25,39 +31,51 @@ app.disableHardwareAcceleration()
 app.on('window-all-closed', () => {})
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const data = <T>(result: ToolResult) => (result as { kind: 'read'; data: T }).data
-const sourceRoot = path.resolve('output/creation-remediation-20261111/real-creation/small-creation-Dyn7ds/creation-vOaXtz')
-const sourceCopy = path.join(sourceRoot, 'profile/workbench-v2/delegation/copies/41ba8be4d4f8d533deba114fe083205a0250f45ecadd9c77a8ebd11b30721578')
-
 async function main() {
   await app.whenReady()
-  const directory = process.argv[2]!, rendererRoot = path.resolve('dist-renderer')
-  const sourceManifest = await fs.readFile(path.join(sourceCopy, '__creation_candidate.json'))
-  const sealed = JSON.parse(sourceManifest.toString('utf8')) as { candidate: Omit<CreationCandidate, 'schemaVersion' | 'files'>; files: CreationCandidateFile[] }
-  const original = sealed.candidate, originalScope = original.scopes[0]!, originalRuntime = original.runtimes![0]!
-  const runtimeBytes = await fs.readFile(path.join(sourceCopy, originalRuntime.file))
-  const rootRecord = JSON.parse(await fs.readFile(path.join(sourceRoot, 'run-60a549a5-c2ee-4686-afd4-8c6a4ca17019.json'), 'utf8'))
-  const originalCall = rootRecord.tools.find((tool: any) => tool.call?.name === 'workflow.candidate'
-    && tool.result?.kind === 'read' && tool.result.data?.candidate?.id === original.id)
-  assert.ok(originalCall, 'Read the original capture receipt, never a reconstructed production claim')
-  const review = originalCall.call.input.review as CreationReviewIntent
-  const model = new CourseV10Driver().load(runtimeBytes)
-  assert.equal(model.kind, 'course-v10')
-  if (model.kind !== 'course-v10') throw new Error('Expected original GLX')
-  const frozen: ViewObservationSnapshot = { documentId: originalScope.documentId, epoch: originalScope.epoch, revision: originalScope.revision,
-    model, binding: { kind: 'untitled', suggestedName: '原封存候选.glx' }, dirty: false, saving: false,
-    recoverable: true, humanEditingBlocked: true, undoDepth: 0, redoDepth: 0 }
-  const sourcePrefix = originalScope.files[0]!.split('/').slice(0, 2).join('/') + '/'
-  const version = 'document:' + frozen.documentId + ':' + frozen.epoch + ':' + frozen.revision
-  const source = (name: string) => 'project:' + frozen.documentId + '#project:' + name.slice(sourcePrefix.length)
-  const prepared: PreparedTaskSource[] = []
-  for (const name of originalScope.files) {
-    const metadata = sealed.files.find(file => file.name === name)!
-    const bytes = await fs.readFile(path.join(sourceCopy, name))
-    assert.equal(hash(bytes), metadata.digest); assert.equal(bytes.byteLength, metadata.byteLength)
-    prepared.push({ name: name.slice(sourcePrefix.length), source: source(name), version, bytes, mimeType: metadata.mimeType,
-      modelRole: metadata.modelRole, ...(metadata.moduleBindings ? { moduleBindings: Object.fromEntries(
-        Object.entries(metadata.moduleBindings).map(([specifier, binding]) => [specifier, { source: source(binding.name), version }])) } : {}) })
+  const directory = process.argv[2]!, rendererRoot = path.join(directory, 'dist-renderer')
+  const review: CreationReviewIntent = { criteria: '原页的上一页、下一页和目录可以操作。', checks: ['interaction'], maxRepairs: 1 }
+  const driver = new GlxV2Driver(await createGlxKey(), new GlxWorkspace(directory))
+  const { snapshot } = glxObservationFixture('雨后观察', ['opening', 'rain', 'record'])
+  const session = await DocumentSession.create({ ...snapshot, saved: false }, driver,
+    { async append() {}, async save() { throw new Error('No live save') } })
+  const editor = createGlxProjectSession(session, { actor: 'human', operationId: 'author-navigation' })
+  const draft = editor.snapshot()
+  draft.files['rain.html'] = `<!doctype html><h1>一场雨之后</h1>
+    <button onclick="document.querySelector('nav').hidden=false">展开全局控制台</button>
+    <button style="position:absolute;left:20px;top:250px" data-jump="record">原件内遮挡</button>
+    <div style="position:absolute;left:20px;top:250px;width:160px;height:50px;background:white"></div>
+    <button style="position:absolute;left:250px;top:250px" data-jump="opening">画布块遮挡</button>
+    <nav hidden><button data-jump="opening">上一场景</button>
+      <button data-jump="record">下一场景</button>
+      <details><summary>场景目录</summary>
+        <button data-jump="opening">导入</button>
+        <button data-jump="record">雨后记录</button>
+      </details>
+    </nav>`
+  draft.files['record.html'] = '<button data-jump="rain">上一场景</button>'
+  draft.files['cover.html'] = '<body style="background:white"></body>'
+  draft.canvas.blocks.push({ id: 'cover', path: 'cover.html', pageId: 'rain', shared: true,
+    frame: { x: 250, y: 250, w: 160, h: 50, z: 1 } })
+  await editor.commit(draft, editor.revision)
+  const commit = session.lookupOperation('author-navigation')
+  const frozen = session.read() as ViewObservationSnapshot
+  const { documentId, epoch, revision } = frozen
+  const entry = 'rain.html'
+  const prepareTarget: CreationCandidateCapturePort['prepareTarget'] = async target => {
+    assert.equal(target.path, entry)
+    const { context } = glxWorkflowPage(frozen, entry)
+    const { sources } = freezeGlxPage(frozen, context, [])
+    // Seal an independent runtime artifact so recovery never needs the editor.
+    const { storage: _storage, ...detached } = context
+    return { context: detached, sources, glx: { snapshot: frozen, driver } }
   }
+  const input = { project: documentId, paths: [entry], producer: 'navigation-evidence-regression', review,
+    production: { kind: 'read', data: { status: 'ready', candidateComplete: true, documentDelivery: {
+      documentId, epoch, revision, status: 'committed', commits: [commit], target: { kind: 'course-surface', surfaceId: 'rain' },
+    } } } }
+  const [originalScope] = await currentCreationScopes(input, prepareTarget)
+  assert.ok(originalScope)
   const server = createServer(async (request, response) => {
     try {
       const filename = path.resolve(rendererRoot, '.' + decodeURIComponent(new URL(request.url ?? '/', 'http://fixture').pathname))
@@ -87,18 +105,15 @@ async function main() {
   const receipts: CreationReviewHostEvidence['receipts'] = []
   try {
     let initial: ObservationResult | undefined
-    const prepareTarget: CreationCandidateCapturePort['prepareTarget'] = async target => {
-      assert.equal(target.path, originalScope.path)
-      return { context: { documentId: frozen.documentId, epoch: frozen.epoch, revision: frozen.revision,
-        path: originalScope.path, target: originalScope.target }, sources: prepared, snapshot: frozen }
-    }
-    const captured = await captureCreationCandidate({ ...originalCall.call.input,
-      producer: original.producer + ':navigation-evidence-regression' }, {
+    const captured = await captureCreationCandidate({ ...input, requirements: { ...review, conditions: [
+      { id: 'slide1-title', kind: 'visible-text', description: '标题可见', text: '一场雨之后' },
+      { id: 'slide1-navigation', kind: 'author-navigation', description: '作者导航', actions: ['previous', 'next', 'directory'] },
+    ] } }, {
       prepareTarget,
       evidence: async scopes => {
         const scope = scopes[0]!
         initial = await observations.observeFrozen({ runId: parent, requestId: 'initial-capture', snapshot: frozen,
-          locationId: originalRuntime.locationId })
+          locationId: 'rain' })
         const image = await observations.readResource({ runId: parent, resourceId: initial.image.resourceId })
         await fs.writeFile(path.join(directory, 'initial-collapsed.png'), image.bytes)
         return { sources: [{ name: 'evidence/initial.png', source: 'navigation-initial-pixels', version: scope.version,
@@ -122,6 +137,9 @@ async function main() {
     assert.deepEqual(initial!.navigation!.formalBindings, [])
     const candidateBefore = JSON.stringify(candidate)
     const runtime = candidate.runtimes![0]!
+    const sourceManifest = (await jobs.readArtifact(parent, snapshotJob, '__creation_candidate.json')).bytes
+    const runtimeBytes = (await jobs.readArtifact(parent, snapshotJob, runtime.file)).bytes
+    const reopened: ViewObservationSnapshot = { ...frozen, model: await driver.load(runtimeBytes) }
     const frozenCandidate = { candidateId: candidate.id, scope: runtime.scope, scopeVersion: runtime.scopeVersion }
     const record = async (callId: string, tool: 'view.observe' | 'view.click', observation: ObservationResult) => {
       receipts.push({ callId, tool, result: { kind: 'read', data: structuredClone(observation) } })
@@ -129,10 +147,10 @@ async function main() {
       return observation
     }
     const observe = async (callId: string) => record(callId, 'view.observe', await observations.observeFrozen({
-      runId: child, requestId: callId, snapshot: frozen, frozenCandidate, locationId: runtime.locationId }))
+      runId: child, requestId: callId, snapshot: reopened, frozenCandidate, locationId: runtime.locationId }))
     let current = await observe('observe-original')
     const click = async (callId: string, label: string) => {
-      const matches = current.elements?.filter(element => element.label === label && (element.tag === 'button' || element.role === 'button')) ?? []
+      const matches = current.elements?.filter(element => element.label === label && (element.tag === 'button' || element.tag === 'summary' || element.role === 'button')) ?? []
       assert.equal(matches.length, 1, 'Observed author button: ' + label + '; actual: ' + JSON.stringify(current.elements))
       current = await record(callId, 'view.click', await actions.clickPublished(child, { operationId: callId, handle: matches[0]!.handle }))
       assert.equal(current.actionReceipt?.application, 'applied'); assert.equal(current.actionReceipt?.observation, 'complete')
@@ -140,7 +158,7 @@ async function main() {
     }
     await click('expand-author-console', '展开全局控制台')
     current = await observe('observe-expanded-original')
-    assert.ok(current.navigation!.formalBindings.length >= 5)
+    assert.deepEqual(current.navigation!.formalBindings.map(binding => binding.type).sort(), ['scene.next', 'scene.open-picker', 'scene.previous'])
     assert.deepEqual(current.navigation!.hostFallback.supplements, [])
     await fs.writeFile(path.join(directory, 'expanded-author-console.png'), (await actions.readResource(child, current.image.resourceId)).bytes)
     const first = current.identity.locationId
@@ -150,7 +168,7 @@ async function main() {
     assert.equal((await click('author-previous', '上一场景')).identity.locationId, first)
     await click('author-directory', '场景目录')
     await fs.writeFile(path.join(directory, 'author-directory.png'), (await actions.readResource(child, current.image.resourceId)).bytes)
-    const secondTitle = model.project.instances[second]!.name
+    const secondTitle = '雨后记录'
     assert.ok(secondTitle)
     assert.equal((await click('author-directory-choice', secondTitle)).identity.locationId, second)
     assert.equal((await click('author-return', '上一场景')).identity.locationId, first)
@@ -177,17 +195,18 @@ async function main() {
     const recovered = recoverCreationCandidate(new Uint8Array(manifest.bytes), coldState.artifacts.map(file => ({
       ...file, source: delegationArtifactSource(snapshotJob, file.name) })), review)
     assert.deepEqual(recovered, captured, 'Cold recovery does not rewrite the original unknown condition')
-    assert.equal(hash(await fs.readFile(path.join(sourceCopy, '__creation_candidate.json'))), hash(sourceManifest))
-    assert.equal(hash(await fs.readFile(path.join(sourceCopy, originalRuntime.file))), hash(runtimeBytes))
+    assert.equal(hash(manifest.bytes), hash(sourceManifest))
+    assert.equal(hash((await cold.readArtifact(parent, snapshotJob, runtime.file)).bytes), hash(runtimeBytes))
     assert.equal(forbiddenReads, 0)
     await fs.writeFile(path.join(directory, 'result.json'), JSON.stringify({ status: 'FROZEN_NAVIGATION_EVIDENCE_OK',
-      originalCandidateId: original.id, originalRevision: frozen.revision, originalScopeVersion: originalScope.version,
+      originalCandidateId: candidate.id, originalRevision: frozen.revision, originalScopeVersion: originalScope.version,
       originalManifestSha256: hash(sourceManifest), originalRuntimeSha256: hash(runtimeBytes),
       initial, captured, candidate, review, reply, proof, gate, delivery, forbiddenReads, modelRequests: 0,
       actualActions: receipts.filter(receipt => receipt.tool === 'view.click').length, candidateUnchanged: true,
       originalFilesUnchanged: true, coldCandidateUnchanged: true, beforeWindows }, null, 2))
   } finally {
     actions.dispose(); desktop.dispose()
+    await session.close({ discardDirty: true })
     await observations.stopRun(parent); await observations.stopRun(child)
     await new Promise<void>(resolve => server.close(() => resolve()))
     await fs.writeFile(path.join(directory, 'cleanup.json'), JSON.stringify({ beforeWindows, afterWindows: BrowserWindow.getAllWindows().length }))

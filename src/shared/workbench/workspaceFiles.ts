@@ -92,7 +92,7 @@ export const workspaceFilesRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('root'), directory: z.string().min(1).max(32767) }).strict(),
   z.object({ type: z.literal('watch'), ...scope, watchId: id }).strict(),
   z.object({ type: z.literal('unwatch'), ...scope, watchId: id }).strict(),
-  // `archive` is a ready-made H5 presentation (e.g. made from a PPTX); main validates it before writing.
+  // The optional archive is an already prepared GLX v2 project.
   z.object({ type: z.literal('create-course'), ...mutation, targetDirectoryId: id, name, canvas: slideCanvasSchema.optional(),
     archive: z.instanceof(Uint8Array).optional() }).strict(),
   z.object({ type: z.literal('create-text'), ...mutation, targetDirectoryId: id, name }).strict(),

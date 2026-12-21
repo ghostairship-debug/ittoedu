@@ -1,7 +1,8 @@
+// @vitest-environment jsdom
 import { strToU8 } from 'fflate'
 import { expect, it, vi } from 'vitest'
 import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
-import { importFlowDocument } from '../../src/main/workbench/office/flowDocumentImport'
+import { wordBodyHtml } from '../../src/renderer/composition/officePreviewWord'
 import { NS, OfficePackage } from '../../src/main/workbench/office/officePackage'
 import { createWordEditor } from '../../src/renderer/documentFiles/office/wordEditorKernel'
 import type { WordEdit } from '../../src/renderer/documentFiles/office/wordEditorModel'
@@ -37,7 +38,7 @@ async function fixture() {
   return pkg.save()
 }
 
-it('respects explicit list restarts through live splitting, native Word write, reopen and Flow import', async () => {
+it('respects explicit list restarts through live splitting, native Word write, reopen and embedded preview', async () => {
   const bytes = await fixture(), edits: WordEdit[] = [], error = vi.fn()
   const host = document.createElement('div')
   const editor = createWordEditor(host, inspect(bytes), {
@@ -59,8 +60,8 @@ it('respects explicit list restarts through live splitting, native Word write, r
     expect(reopened.paragraphs[3].text).toBe('新增')
     editor.reset(reopened)
     expect.soft(numbers()).toEqual(expected)
-    const flow = await importFlowDocument('分级练习.docx', saved.bytes)
-    expect(flow.blocks.flatMap(block => block.type === 'list' && block.ordered
-      ? block.items.map((_, i) => (block.start ?? 1) + i) : [])).toEqual(expected)
+    const preview = new DOMParser().parseFromString(wordBodyHtml(reopened, { format: 'docx', assetId: '练习.docx' }), 'text/html')
+    expect(Array.from(preview.querySelectorAll<HTMLElement>('[data-word-number]'), node => Number(node.dataset.wordNumber)))
+      .toEqual(expected)
   } finally { editor.destroy() }
 })

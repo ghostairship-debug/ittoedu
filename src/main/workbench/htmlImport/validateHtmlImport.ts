@@ -1,4 +1,4 @@
-import type { ExtractHtmlResourcesResult, ImportDiagnostic } from './types'
+import type { ExtractHtmlResourcesResult, ImportDiagnostic } from '../../../core/htmlImport/types'
 import { remoteReferenceDiagnostic } from './remoteHtmlReferences'
 
 export function validateHtmlImport(result: ExtractHtmlResourcesResult): ImportDiagnostic[] {

@@ -46,7 +46,7 @@ document.getElementById('attempt-window').addEventListener('click', function () 
 </script></body></html>`
 
 export function m23Fixture(spec: string): M23Fixture {
-  const base = join(root, 'output/g20/m23', spec)
+  const base = join(process.env.AI_SCRATCH ?? join(root, 'output'), 'g20/m23', spec)
   mkdirSync(base, { recursive: true })
   const directory = mkdtempSync(join(base, 'run-'))
   const workspace = join(directory, 'workspace')

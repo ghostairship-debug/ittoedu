@@ -1,279 +1,128 @@
 // @vitest-environment node
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
-import { testContainerInstance } from '../helpers/glxWorkFixture'
+import { randomUUID } from 'node:crypto'
 import { expect, it } from 'vitest'
-import { createBlankCourseProjectV10 } from '@/core/course/createCourseProjectV10'
-import { DocumentSession } from '@/core/documents/DocumentSession'
-import { CourseV10Driver } from '@/core/drivers/CourseV10Driver'
-import { captureComponentOperation } from '@/core/drivers/courseV10Operations'
-import { componentProjectFiles } from '@/core/projectFiles/componentPlatform/projection'
-import { HTML_PROGRAM_DEFINITION, WEB_DEFINITION } from '@/components/web/data'
-import { TEXT_DEFINITION } from '@/components/text/adapters'
-import { ContentApplyService } from '@/main/workbench/contentApply/applyService'
-import type { ContentApplyResult, ContentApplySource } from '@/core/contentApply/planning/types'
-import type { ComponentEdit, ComponentFrame, CourseProjectV10 } from '@/shared/contracts/component-platform'
-import { modelToolResult } from '@/core/tools/modelToolResult'
-import { ComponentProjectFileCoordinator, type ComponentProjectSnapshot } from '@/core/projectFiles/componentPlatform/coordinator'
-import { componentProjectApplyReceiptFiles } from '@/core/projectFiles/componentPlatform/applyReceiptFiles'
+import { committedFact, modelToolResult } from '../../src/core/tools/modelToolResult'
+import { block, glxProjectGateway } from '../helpers/glxProjectGateway'
 
-const frame = { width: 320, height: 180, transform: [1, 0, 0, 1, 0, 0] as [number, number, number, number, number, number] }
-const objects = (html: string): ContentApplySource => ({ kind: 'objects', objects: [{ definitionId: WEB_DEFINITION.id, data: { html }, frame }] })
-function project() {
-  const value = createBlankCourseProjectV10('Receipt')
-  value.definitions[WEB_DEFINITION.id] = WEB_DEFINITION
-  return value
-}
-async function fixture(initial: CourseProjectV10) {
-  let nextSource: ContentApplySource | undefined, outcome: 'unknown' | 'not_committed' | undefined
-  let afterApply: (() => Promise<void>) | undefined, readFailure: Error | undefined, reads = 0, applies = 0, sequence = 0
-  const session = await DocumentSession.create({ documentId: 'receipt', epoch: 'epoch',
-    binding: { kind: 'untitled', suggestedName: 'receipt.h5lesson' },
-    model: { kind: 'course-v10', project: initial, resources: { assets: {}, components: {} } } }, new CourseV10Driver(),
-  { async append() {}, async save() { throw new Error('Fixture does not save') } })
-  const snapshot = () => session.read() as ComponentProjectSnapshot
-  const coordinator = new ComponentProjectFileCoordinator({
-    async document(_run, _selector, access) { if (access === 'read') { reads++; if (readFailure) throw readFailure } return snapshot() },
-    async source() { return { filename: 'fixture.html', bytes: new TextEncoder().encode('<p>fixture</p>'), text: '<p>fixture</p>' } },
-    async prepareSource(_input, file) { return nextSource ?? { kind: 'html', html: file.content ?? '' } },
-    async apply(_run, operationId, _digest, baseline, request) {
-      applies++
-      if (outcome) return { commit: outcome, usability: 'unverified', delivery: 'not_requested', input: request, insertedIds: [], diagnostics: [] }
-      const service = new ContentApplyService({
-        session: { project: () => baseline.model.project, resources: () => baseline.model.resources,
-          async dispatch(command) {
-            const receipt = await session.execute({ documentId: baseline.documentId, epoch: baseline.epoch, operationId,
-              baseRevision: snapshot().revision, actor: 'agent', mutation: { type: 'command', command } })
-            if (receipt.status === 'applied') coordinator.acknowledge('run', baseline.documentId, baseline.epoch, receipt.revision, command)
-            return receipt
-          } },
-        async measure() { throw new Error('The receipt fixture uses canonical object drafts') },
-        compilation: { async compile() { return { status: 'ready', artifact: { diagnostics: [] } } as never } },
-        createId: () => `new-${++sequence}`,
-      })
-      const result = await service.apply(request)
-      await afterApply?.()
-      return result
-    },
-  })
-  const execute = (name: 'project.list' | 'project.read' | 'project.apply', input: unknown) =>
-    coordinator.execute('run', `operation-${++sequence}`, `digest-${sequence}`, name, input)
-  const files = () => componentProjectFiles(snapshot().model.project, snapshot().model.resources)
-  const human = async (edits: ComponentEdit[]) => {
-    const before = snapshot()
-    return session.execute({ documentId: before.documentId, epoch: before.epoch, operationId: `human-${++sequence}`,
-      baseRevision: before.revision, actor: 'human', mutation: { type: 'command', command: captureComponentOperation(before.model.project, edits) } })
+const path = '原件/互动.html'
+const code = '<main>人工保留正文</main><script src="interaction.js"></script>'
+const dependency = '原件/interaction.js'
+const script = 'window.example = "独立依赖"'
+const source = 'project'
+const create = { name: 'file.write', input: { source, mode: 'create', path, content: code } }
+
+it('returns a usable source version for immediate editing without echoing page content or dependencies', async () => {
+  const h = await glxProjectGateway({ [dependency]: script })
+  const ticket = randomUUID()
+  const result = modelToolResult(create.name, await h.host.tools.execute(h.runId, ticket, create))
+  const expected = { documentId: h.documentId, epoch: h.epoch, status: 'applied', beforeRevision: 0, revision: 1,
+    operationId: h.host.tools.operationIdentity(h.runId, ticket), persistence: 'recoverable' }
+  expect(committedFact(create.name, result)).toMatchObject(expected)
+  expect(result).toMatchObject({ kind: 'read', data: { path, version: expect.any(String), ...expected } })
+  expect(JSON.stringify(result)).not.toMatch(/人工保留正文|interaction\.js|独立依赖/)
+  if (result.kind !== 'read') throw Error(JSON.stringify(result))
+  const { version } = result.data as { version: string }
+  const replaced = await h.write(path, code.replace('人工', '新稿'), version)
+  expect(replaced).toMatchObject({ kind: 'read', data: { path, beforeRevision: 1, revision: 2, status: 'applied' } })
+  expect(h.snapshot().files).toMatchObject({ [path]: code.replace('人工', '新稿'), [dependency]: script })
+  expect((await h.history('undo')).files[path]).toBe(code)
+  expect((await h.history('undo')).files).not.toHaveProperty([path])
+})
+
+it('recovers the committed source fact and never adopts an intervening human change as the next baseline', async () => {
+  const h = await glxProjectGateway()
+  const ticket = randomUUID(), gateway = h.host.tools
+  const receipt = await gateway.execute(h.runId, ticket, create)
+  if (receipt.kind !== 'read') throw Error(JSON.stringify(receipt))
+  const { version } = receipt.data as { version: string }
+  expect((await h.readSource(path)).version).toBe(version)
+  await h.humanWrite(path, '用户继续编辑')
+  const before = h.owner.read()
+  expect(await gateway.lookup(h.runId, ticket, create)).toEqual(receipt)
+  expect(await gateway.execute(h.runId, ticket, create)).toEqual(receipt)
+  const changed = { ...create, input: { ...create.input, content: '新内容' } }
+  expect(await gateway.execute(h.runId, ticket, changed)).toMatchObject({ kind: 'error', code: 'operation-payload-mismatch' })
+  expect(await h.write(path, '不能覆盖', version)).toMatchObject({ kind: 'error', code: 'version-conflict' })
+  expect(h.owner.read()).toEqual(before)
+  const current = await h.readSource(path)
+  expect(current).toMatchObject({ content: '用户继续编辑', revision: 2 })
+  expect(current.version).not.toBe(version)
+  expect(await h.write(path, '基于新稿完成', current.version)).toMatchObject({ kind: 'read', data: { beforeRevision: 2, revision: 3 } })
+})
+
+it('preserves final geometry in the layout receipt and replays it exactly once after a later move', async () => {
+  const h = await glxProjectGateway({ [path]: code, [dependency]: script })
+  const input = h.request([
+    { op: 'block.place', block: block('left', path, 'start', 0) },
+    { op: 'block.place', block: block('right', path, 'start', 500) },
+    { op: 'block.move', blockId: 'right', x: -20, y: 60 },
+  ])
+  const result = modelToolResult('project.edit', await h.tool('project.edit', input))
+  expect(committedFact('project.edit', result)).toMatchObject({ documentId: h.documentId, epoch: h.epoch, operationId: input.operationId,
+    beforeRevision: 0, revision: 1, status: 'applied', persistence: 'recoverable' })
+  expect(result).toMatchObject({ kind: 'read', data: {
+    pageCount: 1, overlaps: [{ pageId: 'start', rect: { x: 0, y: 60, w: 300, h: 180 }, area: 54000 }],
+    outOfBounds: [{ blockId: 'right', left: 20, right: 0 }],
+  } })
+  expect(JSON.stringify(result)).not.toMatch(/人工保留正文|独立依赖/)
+  await h.human([{ op: 'block.move', blockId: 'right', x: 500, y: 90 }])
+  const after = h.owner.read()
+  expect(modelToolResult('project.edit', await h.tool('project.edit', input))).toEqual(result)
+  expect(h.owner.read()).toEqual(after)
+  expect((await h.section('canvas')).blocks.find(item => item.id === 'right')?.frame).toMatchObject({ x: 500, y: 90 })
+})
+
+it('discovers private copies of page and child sources by identity after same-title duplication and reorder', async () => {
+  const h = await glxProjectGateway({ [path]: code, [dependency]: script })
+  await h.human([
+    { op: 'block.place', block: { ...block('author', path), shared: false } },
+    { op: 'state.add', state: { id: 'shown', pageId: 'start', name: '显示', visibleBlockIds: ['author'] } },
+  ])
+  const receipt = await h.change([
+    { op: 'page.duplicate', pageId: 'start', newPageId: 'clone', path: '副本.html' },
+    { op: 'page.move', pageId: 'clone', index: 0 },
+  ])
+  expect(receipt.pageCount).toBe(2)
+  const pages = (await h.section('deck')).pages
+  expect(pages[0]).toMatchObject({ id: 'clone', path: '副本.html', title: pages[1].title })
+  const { blocks, states } = await h.section('canvas')
+  const child = blocks.find(item => item.pageId === 'clone')!
+  expect(child.path).not.toBe(path)
+  expect(states.find(item => item.pageId === 'clone')?.visibleBlockIds).toEqual([child.id])
+  const read = await h.readSource(child.path)
+  expect(read.content).toBe(code)
+  expect(await h.write(child.path, '只改副本', read.version)).toMatchObject({ kind: 'read', data: { revision: 3 } })
+  const committed = await h.save()
+  expect(committed.files).toMatchObject({ [path]: code, [child.path]: '只改副本', [dependency]: script })
+  expect((await h.history('undo')).files[child.path]).toBe(code)
+  expect((await h.history('redo')).files[child.path]).toBe('只改副本')
+})
+
+it('rejects a conflicting source creation without rebinding the already observed path', async () => {
+  const h = await glxProjectGateway({ [path]: code })
+  const observed = await h.readSource(path)
+  const before = h.owner.read()
+  const collision = await h.tool(create.name, { ...create.input, path: path.toUpperCase(), content: '不应同名覆盖' })
+  expect(collision).toMatchObject({ kind: 'error', code: 'already-exists' })
+  expect(committedFact(create.name, collision)).toBeNull()
+  expect(h.owner.read()).toEqual(before)
+  expect(await h.patch(path, { expectedVersion: observed.version, oldText: '人工', newText: '编辑' }))
+    .toMatchObject({ kind: 'read', data: { path, status: 'applied', revision: 1 } })
+})
+
+it.each(['documentId', 'epoch', 'revision'])('does not publish a commit for mismatched host %s', async field => {
+  const h = await glxProjectGateway()
+  const before = h.owner.read()
+  const expected = { documentId: h.documentId, epoch: h.epoch, revision: 0, [field]: field === 'revision' ? 1 : randomUUID() }
+  const ticket = randomUUID()
+  const call = { ...create, input: { ...create.input, project: h.documentId } }
+  const failure = await h.host.tools.execute(h.runId, ticket, call, expected)
+  expect(failure).toMatchObject({ kind: 'error', code: 'stale-revision' })
+  expect(committedFact(create.name, failure)).toBeNull()
+  expect(await h.host.tools.lookup(h.runId, ticket, call, expected)).toBeNull()
+  if (field === 'documentId') {
+    // Without an explicit selector, the host document ID itself must resolve under this grant.
+    expect(await h.host.tools.execute(h.runId, randomUUID(), create, expected)).toMatchObject({ kind: 'error', code: 'target-required' })
   }
-  return { snapshot, execute, files, human, coordinator, get reads() { return reads }, get applies() { return applies },
-    source(value: ContentApplySource) { nextSource = value }, outcome(value: typeof outcome) { outcome = value },
-    afterApply(value: typeof afterApply) { afterApply = value }, failReads() { readFailure = new Error('任务已停止') } }
-}
-const data = (result: Awaited<ReturnType<Awaited<ReturnType<typeof fixture>>['execute']>>) => {
-  if (result.kind !== 'read') throw new Error(JSON.stringify(result))
-  return result.data as ContentApplyResult & { path: string; content?: string; currentPath?: string; files?: {
-    path: string; type: string; content?: string; frame?: ComponentFrame; viewport?: { width: number; height: number };
-    revision?: number; currentRevision?: number; staleSnapshot?: true;
-  }[]; next?: string; repair?: { next?: string; read: Array<{ tool: string; input: { path: string; refresh?: boolean; project?: string } }> } }
-}
-
-it('returns geometry and the generated program author entry for immediate Source editing, without echoing native content or dependencies', async () => {
-  const initial = project()
-  initial.definitions[HTML_PROGRAM_DEFINITION.id] = HTML_PROGRAM_DEFINITION
-  initial.definitions[TEXT_DEFINITION.id] = TEXT_DEFINITION
-  const f = await fixture(initial), page = f.files().find(file => file.kind === 'structure')!
-  const listing = data(await f.execute('project.list', {}))
-  expect(listing.files?.every(file => file.content === undefined)).toBe(true)
-  const placed = { ...frame, transform: [1, 0, 0, 1, 52, 196] as ComponentFrame['transform'] }
-  f.source({ kind: 'objects', objects: [
-    { definitionId: HTML_PROGRAM_DEFINITION.id, data: { html: '<button>Run</button><script>void 0;</script>' }, frame: placed },
-    { definitionId: TEXT_DEFINITION.id, data: { content: { inlines: [{ type: 'text', text: 'Independent explanation' }] } }, frame },
-  ] })
-  const reply = await f.execute('project.apply', { path: page.path, intent: 'insert', content: '<button>Run</button>' })
-  const result = data(reply), entries = result.files?.filter(file => file.content !== undefined) ?? []
-  expect(result.commit).toBe('committed')
-  expect(entries).toHaveLength(1)
-  const entry = entries[0]
-  expect(entry.path).toMatch(/\.view\.js$/)
-  expect(entry.path).not.toContain('.dependencies/')
-  expect(entry.content).toContain("import implementation from './implementation'")
-  expect(entry).toMatchObject({ frame: placed, viewport: { width: 320, height: 180 }, revision: result.receipt && 'revision' in result.receipt ? result.receipt.revision : -1 })
-  expect(result.files?.find(file => file.path === result.path)).toMatchObject({ frame: placed, viewport: { width: 320, height: 180 } })
-  expect(f.coordinator.captureFile('run', f.snapshot(), entry.path, true).file.content).toBe(entry.content)
-  expect(modelToolResult('project.apply', reply)).toMatchObject({ kind: 'read', data: { files: result.files } })
-  const source = entry.content!.replace('return implementation.mount(context);', 'context.root?.setAttribute("data-authored", "first");\n    return implementation.mount(context);')
-  const written = data(await f.execute('project.apply', { path: entry.path, content: source }))
-  expect(written.commit).toBe('committed')
-  expect(written.files?.find(file => file.path === entry.path)?.content).toBe(source)
-  expect(data(await f.execute('project.apply', { path: entry.path, edits: [{ old: '"first"', new: '"second"' }] })).commit).toBe('committed')
-  expect(f.files().find(file => file.path === entry.path)?.content).toContain('"second"')
-  const currentListing = data(await f.execute('project.list', {}))
-  expect(currentListing.files?.find(file => file.path === entry.path)).toMatchObject({ frame: placed, viewport: { width: 320, height: 180 } })
-  expect(currentListing.files?.every(file => file.content === undefined)).toBe(true)
-})
-
-it('returns the committed Source fact rather than absorbing a later human edit into the next CAS baseline', async () => {
-  const initial = project(), implementation = { kind: 'source' as const, language: 'javascript' as const,
-    source: 'export default { mount() { return { dispose() {} }; } };' }
-  initial.instances.item = { id: 'item', definitionId: WEB_DEFINITION.id, data: { html: '<p>Preserve</p>' }, frame, implementationOverride: implementation }
-  testContainerInstance(initial, 0).childIds = ['item']
-  const f = await fixture(initial), entry = f.files().find(file => file.binding?.kind === 'instance-source' && !file.authorSource?.dependencyId)!
-  await f.execute('project.read', { path: entry.path })
-  const ownSource = implementation.source.replace('dispose() {}', 'dispose() { /* own */ }')
-  const humanSource = implementation.source.replace('dispose() {}', 'dispose() { /* human */ }')
-  f.afterApply(async () => {
-    f.afterApply(undefined)
-    await f.human([{ type: 'implementation.set', instanceId: 'item', implementation: { ...implementation, source: humanSource } }])
-  })
-  const result = data(await f.execute('project.apply', { path: entry.path, content: ownSource }))
-  expect(result.commit).toBe('committed')
-  const fact = result.files?.find(file => file.path === entry.path)
-  expect(fact).toMatchObject({ content: ownSource, staleSnapshot: true })
-  expect(fact!.currentRevision).toBe(fact!.revision! + 1)
-  expect(f.coordinator.captureFile('run', f.snapshot(), entry.path, true).file.content).toBe(ownSource)
-  const rejected = data(await f.execute('project.apply', { path: entry.path, edits: [{ old: '/* own */', new: '/* continue */' }] }))
-  expect(rejected).toMatchObject({ commit: 'not_committed', receipt: { status: 'conflict', code: 'component-field-conflict' } })
-  expect(f.files().find(file => file.path === entry.path)?.content).toBe(humanSource)
-})
-
-it('returns inserted object paths, including descendants, and introduces their ACK baseline for the next edit', async () => {
-  const f = await fixture(project()), page = f.files().find(file => file.kind === 'structure')!
-  await f.execute('project.list', {})
-  f.source({ kind: 'objects', objects: [{ definitionId: WEB_DEFINITION.id, data: { html: '<section>parent</section>' }, frame,
-    children: [{ definitionId: WEB_DEFINITION.id, data: { html: '<button>child</button>' }, frame }] }] })
-  const reply = await f.execute('project.apply', { path: page.path, intent: 'insert', content: '<section>parent</section>' })
-  const result = data(reply), inserted = new Set(result.insertedIds)
-  expect(result.commit).toBe('committed')
-  const rootId = componentSurfaces(f.snapshot().model.project)[0].childIds[0]
-  const relevant = f.files().filter(file => file.target?.kind === 'instance' && inserted.has(file.target.instanceId))
-  expect(result.files?.map(file => file.path)).toEqual(relevant.map(file => file.path))
-  const child = f.files().find(file => file.target?.kind === 'instance' && file.target.instanceId !== rootId && file.kind === 'html')!
-  f.source({ kind: 'data', fields: [{ path: ['html'], value: '<button>updated</button>' }] })
-  expect(data(await f.execute('project.apply', { path: child.path, edits: [{ old: 'child', new: 'updated' }] })).commit).toBe('committed')
-  const projected = modelToolResult('project.apply', reply)
-  expect(projected).toMatchObject({ kind: 'read', data: { files: result.files } })
-  expect(JSON.stringify(projected)).not.toContain('<section>parent</section>')
-})
-
-it('returns current definition and instance paths after title and role changes without matching another same-named definition', async () => {
-  const initial = project()
-  initial.definitions.changed = { id: 'changed', title: 'Same', role: 'content', implementation: { kind: 'source', language: 'javascript', source: 'export default { mount() {} }' } }
-  initial.definitions.other = { ...initial.definitions.changed, id: 'other' }
-  initial.instances.changed = { id: 'changed', definitionId: 'changed', data: { value: 'old' }, frame }
-  initial.instances.other = { id: 'other', definitionId: 'other', data: { value: 'neighbor' }, frame }
-  testContainerInstance(initial, 0).childIds = ['changed', 'other']
-  const f = await fixture(initial), definition = f.files().find(file => file.binding?.kind === 'definition' && file.binding.definitionId === 'changed')!
-  await f.execute('project.list', {})
-  const result = data(await f.execute('project.apply', { path: definition.path, content: JSON.stringify({ title: 'Renamed', role: 'behavior' }) }))
-  expect(result.commit).toBe('committed')
-  expect(result.path).toContain('Renamed.definition.json')
-  expect(result.files?.some(file => file.path.includes('Renamed.view.js'))).toBe(true)
-  expect(result.files?.every(file => !file.path.includes('Same'))).toBe(true)
-  const current = f.files().find(file => file.target?.kind === 'instance' && file.target.instanceId === 'changed' && file.kind === 'data')!
-  expect(f.coordinator.captureFile('run', f.snapshot(), current.path, true).snapshot.model.project.instances.changed.data).toEqual({ value: 'old' })
-})
-
-it('returns the new content path when redo keeps an instance identity but changes its content role', async () => {
-  const initial = project()
-  initial.definitions.old = { id: 'old', title: 'Old', role: 'content', implementation: { kind: 'source', language: 'javascript', source: 'export default { mount() {} }' } }
-  initial.instances.selected = { id: 'selected', definitionId: 'old', data: { value: 'old' }, frame }
-  testContainerInstance(initial, 0).childIds = ['selected']
-  const f = await fixture(initial), old = f.files().find(file => file.target?.kind === 'instance' && file.kind === 'data')!
-  await f.execute('project.list', {}); f.source(objects('<button>redo</button>'))
-  // The source port supplies object drafts; this fixture exercises receipt and Session semantics, not HTML admission.
-  const result = data(await f.execute('project.apply', { path: old.path, intent: 'redo', from: 'fixture.html' }))
-  expect(result.commit).toBe('committed')
-  expect(result.path).toMatch(/\.content\.html$/)
-  expect(result.path).not.toBe(old.path)
-  expect(f.coordinator.captureFile('run', f.snapshot(), result.path, true).file.target).toEqual({ kind: 'instance', instanceId: 'selected' })
-})
-
-it('keeps authoring separate from business data and introduces descendant paths when the parent definition is renamed', async () => {
-  const initial = project(), authoring = (text: string) => ({ records: { title: { kind: 'text' as const,
-    binding: { kind: 'dom' as const, path: [{ tag: 'p', index: 0 }], baseline: 'Original' }, overrides: { text } } } })
-  initial.definitions.parent = { id: 'parent', title: 'Parent', role: 'content', implementation: { kind: 'source', language: 'javascript', source: 'export default { mount() {} }' } }
-  initial.instances.parent = { id: 'parent', definitionId: 'parent', data: { business: 'preserve' }, authoring: authoring('Before'), frame, childIds: ['child'] }
-  initial.instances.child = { id: 'child', definitionId: WEB_DEFINITION.id, data: { html: '<p>child</p>' }, frame }
-  testContainerInstance(initial, 0).childIds = ['parent']
-  const f = await fixture(initial), definition = f.files().find(file => file.binding?.kind === 'definition' && file.binding.definitionId === 'parent')!
-  await f.execute('project.list', {})
-  const renamed = data(await f.execute('project.apply', { path: definition.path, content: JSON.stringify({ title: 'Renamed Parent', role: 'content' }) }))
-  expect(renamed.commit).toBe('committed')
-  const currentAuthoring = f.files().find(file => file.binding?.kind === 'instance-authoring' && file.binding.instanceId === 'parent')!
-  const currentChild = f.files().find(file => file.target?.kind === 'instance' && file.target.instanceId === 'child' && file.kind === 'html')!
-  expect(renamed.files?.some(file => file.path === currentChild.path)).toBe(true)
-  expect(f.coordinator.captureFile('run', f.snapshot(), currentChild.path, true).file.target).toEqual({ kind: 'instance', instanceId: 'child' })
-  expect(f.coordinator.captureFile('run', f.snapshot(), currentAuthoring.path, true).file.binding).toEqual({ kind: 'instance-authoring', instanceId: 'parent' })
-  expect(data(await f.execute('project.apply', { path: currentAuthoring.path, content: JSON.stringify(authoring('After')) })).commit).toBe('committed')
-  expect(f.snapshot().model.project.instances.parent.data).toEqual({ business: 'preserve' })
-  expect(f.snapshot().model.project.instances.parent.authoring).toEqual(authoring('After'))
-})
-
-it('does not refresh unread human content when a definition rename introduces a new path', async () => {
-  const initial = project()
-  initial.definitions.custom = { ...WEB_DEFINITION, id: 'custom', title: 'Before' }
-  initial.instances.item = { id: 'item', definitionId: 'custom', data: { html: '<p>observed</p>' }, frame }
-  testContainerInstance(initial, 0).childIds = ['item']
-  const f = await fixture(initial), definition = f.files().find(file => file.binding?.kind === 'definition' && file.binding.definitionId === 'custom')!
-  await f.execute('project.list', {})
-  await f.human([{ type: 'data.set', instanceId: 'item', path: ['html'], value: '<p>human</p>' }])
-  expect(data(await f.execute('project.apply', { path: definition.path, content: JSON.stringify({ title: 'After', role: 'content' }) })).commit).toBe('committed')
-  const current = f.files().find(file => file.target?.kind === 'instance' && file.kind === 'html')!
-  expect(f.coordinator.captureFile('run', f.snapshot(), current.path, true).file.content).toBe('<p>observed</p>')
-  f.source({ kind: 'data', fields: [{ path: ['html'], value: '<p>overwrite</p>' }] })
-  expect(data(await f.execute('project.apply', { path: current.path, content: '<p>overwrite</p>' }))).toMatchObject({
-    commit: 'not_committed', receipt: { status: 'conflict', code: 'component-field-conflict' },
-  })
-  expect(f.snapshot().model.project.instances.item.data).toEqual({ html: '<p>human</p>' })
-})
-
-it('reports a same-name path collision without rebinding the old observed object', async () => {
-  const initial = project()
-  for (const id of ['first', 'second']) initial.instances[id] = { id, definitionId: WEB_DEFINITION.id, data: { html: `<p>${id}</p>` }, frame }
-  testContainerInstance(initial, 0).childIds = ['first', 'second']
-  const f = await fixture(initial), first = f.files().find(file => file.target?.kind === 'instance' && file.target.instanceId === 'first' && file.kind === 'html')!
-  const second = f.files().find(file => file.target?.kind === 'instance' && file.target.instanceId === 'second' && file.kind === 'html')!
-  await f.execute('project.list', {}); f.source(objects('<p>inserted</p>'))
-  const result = data(await f.execute('project.apply', { path: first.path, intent: 'insert', content: '<p>inserted</p>' }))
-  expect(result.commit).toBe('committed'); expect(result.next).toContain('project.read refresh:true')
-  expect(result.repair).toBeDefined()
-  expect(result.repair!.read).toEqual(expect.arrayContaining([{ tool: 'project.read', input: { path: second.path, refresh: true } }]))
-  expect(result.currentPath).toBe(second.path)
-  expect(f.coordinator.captureFile('run', f.snapshot(), second.path, true).file.target).toEqual({ kind: 'instance', instanceId: 'second' })
-})
-
-it('preserves committed receipts after read failure and supplies local repair without writing or replaying unresolved results', async () => {
-  const f = await fixture(project()), page = f.files().find(file => file.kind === 'structure')!
-  await f.execute('project.list', {}); f.source(objects('<p>committed</p>')); f.afterApply(async () => f.failReads())
-  const result = data(await f.execute('project.apply', { path: page.path, intent: 'insert', content: '<p>committed</p>' }))
-  expect(result).toMatchObject({ commit: 'committed', receipt: { status: 'applied' }, diagnostics: [{ code: 'content-paths-unavailable', message: '任务已停止' }] })
-  for (const outcome of ['unknown', 'not_committed'] as const) {
-    const g = await fixture(project()), target = g.files().find(file => file.kind === 'structure')!
-    const pendingSource = objects('<p>not applied</p>')
-    await g.execute('project.list', {}); g.source(pendingSource); g.outcome(outcome)
-    const before = g.snapshot()
-    const rejected = data(await g.execute('project.apply', { path: target.path, intent: 'insert', content: '<p>not applied</p>' }))
-    expect(rejected).toMatchObject({ commit: outcome, input: { intent: 'insert', target: target.target, source: pendingSource } })
-    const local = rejected.repair?.read.find(read => read.tool === 'project.read' && read.input.path === target.path)
-    expect(local).toBeDefined()
-    const repair = data(await g.execute('project.read', local!.input))
-    expect(repair).toMatchObject({ path: target.path })
-    expect(repair.content).toBe(target.content)
-    if (outcome === 'unknown') expect(rejected.repair?.next).toContain('不重新应用原输入')
-    expect(g.applies).toBe(1)
-    expect(g.snapshot().revision).toBe(before.revision)
-    expect(g.snapshot().undoDepth).toBe(before.undoDepth)
-    expect(g.snapshot().model).toEqual(before.model)
-  }
-})
-
-it('selects only current authorized scope and refuses another epoch', async () => {
-  const initial = project()
-  for (const id of ['selected', 'neighbor']) initial.instances[id] = { id, definitionId: WEB_DEFINITION.id, data: { html: `<p>${id}</p>` }, frame }
-  testContainerInstance(initial, 0).childIds = ['selected', 'neighbor']
-  const f = await fixture(initial), before = f.snapshot(), original = f.files().find(file => file.kind === 'structure')!
-  const result: ContentApplyResult = { commit: 'committed', usability: 'usable', delivery: 'not_requested', diagnostics: [], insertedIds: ['selected', 'neighbor'],
-    input: { intent: 'insert', target: original.target!, source: objects('<p>selected</p>') } }
-  const scoped = componentProjectApplyReceiptFiles(before, original, result, before, { kind: 'instance', instanceId: 'selected' })
-  expect(scoped.files.every(file => file.target?.kind === 'instance' && file.target.instanceId === 'selected')).toBe(true)
-  expect(scoped.files.length).toBeGreaterThan(0)
-  expect(() => componentProjectApplyReceiptFiles(before, original, result, { ...before, epoch: 'replacement' })).toThrow('工程身份已变化')
+  expect(h.owner.read()).toEqual(before)
 })

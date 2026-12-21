@@ -1,5 +1,5 @@
 import path from 'node:path'
-import type { NativeChartContent, NativeChartSeries } from '../../../shared/contracts/native-v1/types'
+import type { ChartData } from '../../../shared/nativeChartData'
 import type { XlsxChartDataSource, XlsxChartInspection } from '../../../shared/workbench/xlsxCharts'
 import { xlsxChartNumberFormat, xlsxNumberDisplay } from '../../../shared/workbench/xlsxNumberDisplay'
 import { children, descendants, NS, type OfficePackage } from './officePackage'
@@ -114,7 +114,7 @@ export function inspectXlsxCharts(pkg: OfficePackage, sheet: Sheet, workbookShee
       if (color && /^[0-9a-f]{6}$/i.test(color)) theme.set(node.localName, '#' + color)
     }
   } catch { /* Missing theme is a presentation fallback, not a data fallback. */ }
-  function parse(part: string, item: XlsxChartInspection): NativeChartContent {
+  function parse(part: string, item: XlsxChartInspection): ChartData {
     const { sources, warnings } = item
     const root = pkg.xml(part).documentElement
     if (root.namespaceURI !== CHART || root.localName !== 'chartSpace') return reject('此图表格式暂不支持显示。')
@@ -201,7 +201,7 @@ export function inspectXlsxCharts(pkg: OfficePackage, sheet: Sheet, workbookShee
       }
       const name = label(child(source, 'tx'), 'seriesName', index) || `系列 ${index + 1}`
       return { id: `series-${index}`, name, color: color(source, index), points: points.map((point, category) => ({ id: `point-${index}-${category}`, categoryId: `category-${category}`, value: point })) }
-    }) satisfies NativeChartSeries[]
+    }) satisfies ChartData['series'][number][]
     // The category axis is shared. Number it only when no series supplies labels.
     const categories = (labels ?? series[0].points.map((_, point) => String(point + 1))).map((label, index) => ({ id: `category-${index}`, label }))
     if (series.some(entry => entry.points.length !== categories.length)) return reject('图表系列之间的分类或数据点数量不一致。')

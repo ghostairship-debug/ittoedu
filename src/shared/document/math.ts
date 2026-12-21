@@ -1,4 +1,6 @@
-/** Finite LaTeX grammar for shared documents. Trees are derived, never persisted. */
+import katex from 'katex'
+
+/** Optional projections for speech and Office. Only the LaTeX source is editable. */
 export type MathNode =
   | { type: 'row'; children: MathNode[] }
   | { type: 'symbol'; value: string }
@@ -20,7 +22,6 @@ export const MATH_SYMBOLS: Readonly<Record<string, string>> = Object.freeze({
   leftarrow: '←', leftrightarrow: '↔',
 })
 export const MATH_FUNCTIONS = ['sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'log', 'ln', 'exp', 'lim', 'min', 'max'] as const
-export const MATH_STRUCTURES = ['frac', 'sqrt', 'text', 'mathrm', 'sum', 'prod', 'int', 'limits', 'nolimits', 'left', 'right', 'begin', 'end'] as const
 
 export class DocumentMathError extends Error {
   constructor(message: string, readonly offset: number) { super(message); this.name = 'DocumentMathError' }
@@ -29,7 +30,7 @@ const row = (children: MathNode[]): MathNode => children.length === 1 ? children
 const symbol = (value: string): MathNode => ({ type: 'symbol', value })
 const relations = new Set('=<>≤≥≠≈∝∈∉→←↔,:;')
 
-class Parser {
+class OfficeMathProjection {
   private i = 0
   private environment = false
   constructor(private source: string) {}
@@ -110,7 +111,7 @@ class Parser {
     }
     const start = this.i
     const name = this.command()
-    if (MATH_SYMBOLS[name]) return symbol(MATH_SYMBOLS[name]!)
+    if (Object.hasOwn(MATH_SYMBOLS, name)) return symbol(MATH_SYMBOLS[name]!)
     if ((MATH_FUNCTIONS as readonly string[]).includes(name)) return { type: 'roman', body: symbol(name) }
     if ([',', ';', ':', ' ', 'quad', 'qquad', '!'].includes(name)) return symbol(name === '!' ? '' : name === 'qquad' ? '\u2003\u2003' : name === 'quad' ? '\u2003' : '\u2009')
     if (['{', '}', '%', '_', '$', '|'].includes(name)) return symbol(name)
@@ -169,7 +170,7 @@ class Parser {
       this.i--
       const name = this.command()
       const values: Record<string, string> = { '{': '{', '}': '}', langle: '⟨', rangle: '⟩', vert: '|', Vert: '‖', '|': '‖' }
-      if (!(name in values)) this.fail('不支持的括号')
+      if (!Object.hasOwn(values, name)) this.fail('不支持的括号')
       return values[name]!
     }
     if (c && '()[]|.'.includes(c)) return c === '.' ? '' : c
@@ -203,11 +204,45 @@ class Parser {
   }
 }
 
-export function parseDocumentMath(latex: string): MathNode { return new Parser(latex).parse() }
+/** Shared by draft, import, preview and reader rendering. Never normalize stored source. */
+export function documentMathRenderSource(latex: string): string {
+  if (typeof latex !== 'string' || !latex.trim()) throw new DocumentMathError('请输入公式', 0)
+  if (latex.length > 16384) throw new DocumentMathError('公式不能超过 16384 个字符', 16384)
+  // KaTeX with trust:false shows a coloured placeholder for these commands
+  // instead of throwing. Do not present such a draft as successfully rendered.
+  const unsafe = /<\/?script\b|\\(?:href|url|includegraphics|htmlClass|htmlId|htmlStyle|htmlData)\b/i.exec(latex)
+  if (unsafe) throw new DocumentMathError('公式不能包含脚本、外部资源或 HTML 扩展', unsafe.index)
+  // Existing documents use a bare percent as a literal, including adjacent signs.
+  return latex.replace(/\\[\s\S]|%/g, token => token === '%' ? '\\%' : token)
+}
 
-/** The formal grammar treats percent as a literal symbol, including unescaped source. */
-export function documentMathRenderSource(latex:string):string {
-  return latex.replace(/(^|[^\\])((?:\\\\)*)%/g,'$1$2\\%')
+/** The editor can reuse the validation render. MathML never enters a MathNode. */
+interface MathPreview {
+  render(latex: string, displayMode: boolean): string
+  html: string
+}
+
+// Standalone equations can use display-only commands such as \tag.
+export function parseDocumentMath(latex: string, preview?: MathPreview, displayMode = false): MathNode {
+  const source = documentMathRenderSource(latex)
+  let projection: MathNode | undefined
+  try {
+    projection = new OfficeMathProjection(latex).parse()
+  } catch (error) {
+    if (!(error instanceof DocumentMathError || error instanceof RangeError)) throw error
+  }
+  // An Office projection neither proves valid TeX nor limits the supported
+  // grammar. For extended syntax the KaTeX check itself supplies the preview.
+  try {
+    const html = projection && preview ? preview.render(latex, displayMode) : katex.renderToString(source, {
+      output: 'mathml', displayMode, strict: 'error', throwOnError: true, trust: false, maxExpand: 1000,
+    })
+    if (preview) preview.html = html
+  } catch (error) {
+    if (error instanceof katex.ParseError) throw new DocumentMathError(error.message, error.position ?? 0)
+    throw new DocumentMathError('公式过于复杂，无法排版', 0)
+  }
+  return projection ?? { type: 'text', value: latex }
 }
 /** Default description, overridden by an explicitly edited accessibleText. */
 export function describeDocumentMath(node: MathNode): string {

@@ -23,7 +23,7 @@ const authoringMethods = [
   'references/teacher-controller.md',
   'references/material-assembly.md',
 ] as const
-it('packages current method and runnable HTML examples and reads them through the actual skills.read Gateway', async () => {
+it('packages current method and runnable HTML examples and reads them through ordinary file.read', async () => {
   const generated = await generateBundledSkillArtifacts(path.resolve(__dirname, '../..'))
   const bundle = JSON.parse(generated.bundle)
   const entry = generated.manifest.skills.find(skill => skill.name === 'orchestrate-courseware')!
@@ -36,11 +36,11 @@ it('packages current method and runnable HTML examples and reads them through th
   await host.tools.beginRun({ runId: 'bundled-html', actor: 'agent', documents: [] })
   try {
     for (const [resource, marker] of examples) {
-      const result = await host.tools.execute('bundled-html', resource, { name: 'skills.read', input: { skill: 'orchestrate-courseware', path: resource, limit: 64000 } })
+      const result = await host.tools.executeOrdinary('bundled-html', resource, { name: 'file.read', input: { source: 'skill', sourceId: 'orchestrate-courseware', path: resource, limit: 64000 } })
       expect(result).toMatchObject({ kind: 'read', data: { status: 'read', path: resource, content: expect.stringContaining(marker), truncated: false } })
     }
     for (const resource of authoringMethods) {
-      const result = await host.tools.execute('bundled-html', resource, { name: 'skills.read', input: { skill: 'orchestrate-courseware', path: resource, limit: 64000 } })
+      const result = await host.tools.executeOrdinary('bundled-html', resource, { name: 'file.read', input: { source: 'skill', sourceId: 'orchestrate-courseware', path: resource, limit: 64000 } })
       expect(result).toMatchObject({ kind: 'read', data: {
         status: 'read', path: resource,
         content: await fs.readFile(path.resolve(__dirname, '../../.agents/skills/orchestrate-courseware', resource), 'utf8'),

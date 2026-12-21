@@ -11,5 +11,5 @@ export interface ViewObservationDocumentIdentity {
 
 export function observationDocumentIdentityMatches(current: ViewObservationDocumentIdentity, identity: ViewObservationIdentity): boolean {
   return current.documentId === identity.documentId && current.epoch === identity.epoch
-    && current.revision === identity.revision && current.kind === 'course-v10'
+    && current.revision === identity.revision && current.kind === 'text'
 }

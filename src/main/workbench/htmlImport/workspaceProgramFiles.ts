@@ -1,8 +1,8 @@
 import { programVersion } from './programOriginal'
 import { readFile, readdir } from 'node:fs/promises'
 import { posix, isAbsolute, relative, sep } from 'node:path'
-import { parseSourceSyntax, sourceImports } from '../../../core/components/compilation/liveSourceReferences'
-import { componentModuleSpecifier } from '../../../core/components/source/moduleSpecifier'
+import { sourceImports } from '../../../shared/html/modules/sourceSyntax'
+import { modulePathname } from '../../../shared/html/modules/modulePath'
 import { cssImportReferences, cssUrlReferences } from '../../../shared/composition/projectReferences'
 import { documentRelativePathSchema } from '../../../shared/document/resources'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
@@ -74,7 +74,7 @@ async function viteInputs(base: string, source: ProgramSource, html: string, not
   // belong to the selected project, never to the filesystem or workspace root.
   const extensions = ['', '.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json']
   async function follow(from: string, url: string, module = false) {
-    const { pathname } = componentModuleSpecifier(url.trim(), 'resource')
+    const pathname = modulePathname(url.trim())
     if (!pathname || pathname.startsWith('//') || module && !/^(?:\.{1,2})?\//.test(pathname)) return
     const ref = pathname.startsWith('/') ? posix.normalize(pathname.slice(1)) : posix.join(from, pathname)
     return includeFile(ref, module)
@@ -104,7 +104,7 @@ async function viteInputs(base: string, source: ProgramSource, html: string, not
   const references = new Map<string, { modules: string[]; packages: string[] }>()
   async function scripts(file: string, text: string) {
     const globs: ProjectMatch[] = []
-    const imports = sourceImports(text, parseSourceSyntax, node => {
+    const imports = sourceImports(text, node => {
       const match = viteGlob(node, file, notices)
       if (match) globs.push(match)
     })

@@ -1,9 +1,10 @@
 import type { DocumentModel } from '../../shared/workbench/document'
+import { isSourcePath } from '../v2/projectPaths'
 
 /** A project tool is a regular source asset. */
 export function isProjectPythonScript(path: string): boolean {
   return /^tools\/(?:[^/\\]+\/)*[^/\\]+\.py$/i.test(path)
-    && !path.split('/').some(part => part === '.' || part === '..')
+    && isSourcePath(path)
 }
 
 /** A module docstring is authored data, not a command. Ignore executable code,
@@ -18,22 +19,20 @@ function scriptSummary(bytes: Uint8Array): string | undefined {
 }
 
 export function projectScriptDirectory(model: DocumentModel) {
-  if (model.kind !== 'course-v10') return {}
-  const assets = Object.values(model.project.assets)
-  const scripts = assets.filter(asset => isProjectPythonScript(asset.path))
+  if (model.kind !== 'text' || !model.resources.glx) return {}
+  const { assets } = model.resources
+  const paths = Object.keys(assets)
+  const scripts = paths.filter(isProjectPythonScript)
   if (!scripts.length) return {}
   const scriptDocs: Record<string, string> = {}
-  for (const { id, path } of scripts) {
-    const bytes = model.resources.assets[id]
-    const summary = bytes && scriptSummary(bytes)
+  for (const path of scripts) {
+    const summary = scriptSummary(assets[path])
     if (summary) scriptDocs[path] = summary
   }
-  // Show both the author's filename and the path compute.run accepts. They
-  // are choices, never implicit inputs or bindings to a particular script.
-  const tables = assets.filter(asset => /\.(xlsx|csv|tsv)$/i.test(asset.path) && model.resources.assets[asset.id])
-  return { projectScripts: scripts.map(script => script.path),
+  const tables = paths.filter(path => /\.(xlsx|csv|tsv)$/i.test(path) && isSourcePath(path))
+  return { projectScripts: scripts,
     ...(Object.keys(scriptDocs).length && { scriptDocs }),
-    ...(tables.length && { projectTables: tables.slice(0, 8).map(({ path, filename }) => ({ path, filename })) }),
+    ...(tables.length && { projectTables: tables.slice(0, 8).map(path => ({ path, filename: path.split('/').at(-1)! })) }),
     ...(tables.length > 8 && { moreTables: tables.length - 8 }) }
 }
 

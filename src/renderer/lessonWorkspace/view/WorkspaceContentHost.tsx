@@ -1,5 +1,3 @@
-import { CourseEditorChromeContext } from '../../documents/CourseEditorChromeContext'
-import { QuickBarHostVisible } from '../../editing/quickbar/SelectionQuickBar'
 import { useLayoutEffect, useState } from 'react'
 import { officeFocus } from '../../workbench/officeFocus'
 import type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
@@ -7,6 +5,7 @@ import type { WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
 import type { LessonWorkspace } from '../../../shared/lessonWorkspace'
 import { WorkspaceDocumentStatus } from './WorkspaceDocumentStatus'
 import { LessonDocumentEditor } from '../../documentFiles/LessonDocumentEditor'
+import { GlxWorkspace } from '../../glx/GlxWorkspace'
 import { MediaFileEditor } from '../../documentFiles/media/MediaFileEditor'
 import { PptxFileEditor } from '../../documentFiles/office/PptxFileEditor'
 import { DocxFilePreview } from '../../documentFiles/office/DocxFilePreview'
@@ -32,7 +31,6 @@ export function WorkspaceContentHost({ props, layout }: {
   const [layoutPreview, setLayoutPreview] = useState<string | null>(null);
   const surface = useWorkbenchSurface()
   const visible = !surface || surface.mode === 'document'
-  const courseVisible = visible && tabs.isCourseActive
   const activeFileTab =
     tabs.tabs.find((tab) => tab.id === tabs.activeTab) ?? null;
   const target = tabs.officeFieldTarget
@@ -49,6 +47,15 @@ export function WorkspaceContentHost({ props, layout }: {
   }, [tabs.tabs, tabs.activeTab, visible])
   const fileSession = tabs.activeDocumentTarget()?.getEditor()?.session;
   const showDocumentHeader = activeFileTab?.kind === 'material' || activeFileTab?.kind === 'media';
+  const importOffice = (tabId: string) => actions.run(async () => {
+    const captured = await tabs.captureOfficeForImport(tabId)
+    if (!captured) return
+    const binding = captured.officeSnapshot?.binding ?? captured.pptxSnapshot?.binding
+    if (!binding) throw new Error('当前原件尚未载入，请稍后再试。')
+    if (!await actions.importGlx({ officeDraft: binding })) return
+    if (surface) surface.showDocument()
+    else { layout.setContentClosed(false); actions.setMobilePane('workbench') }
+  })
   const openWordLayout = (tabId: string) => void actions.run(async () => {
     const target = tabs.tabs.find(tab => tab.id === tabId)
     if (!target || !await tabs.prepareOfficeFiles([target.path])) return
@@ -74,12 +81,6 @@ export function WorkspaceContentHost({ props, layout }: {
   };
 
   return (
-    <CourseEditorChromeContext.Provider value={{
-      documentId: activeFileTab?.documentId ?? null,
-      workbench: {
-        documentStatus: <WorkspaceDocumentStatus api={props.documentPort.documents} documentId={activeFileTab?.documentId} session={fileSession} />,
-      },
-    }}>
     <section
       className="lesson-workspace-workbench"
       aria-label="课例工作台"
@@ -116,16 +117,18 @@ export function WorkspaceContentHost({ props, layout }: {
           )}
         </div>
       )}
-      <div className="lesson-course-tab" hidden={!courseVisible}>
-        <QuickBarHostVisible.Provider value={courseVisible}>{props.children}</QuickBarHostVisible.Provider>
-      </div>
-      {tabs.tabs.filter(tab => tab.kind !== "course").map((tab) => (
+      {tabs.tabs.map((tab) => (
         <div
           key={tab.id}
           hidden={!visible || tabs.activeTab !== tab.id}
           className={`lesson-file-tab${tab.kind === "document" && /\.html?$/i.test(tab.path || tab.name) ? " lesson-file-tab--html" : tab.kind === "document" && /\.(md|markdown)$/i.test(tab.path || tab.name) ? " lesson-file-tab--markdown" : ""}`}
         >
-          {tab.kind === "document" ? (
+          {tab.glx && tab.documentId && props.documentPort.documents ? (
+            <GlxWorkspace ref={tabs.editorRef(tab.id)} api={props.documentPort.documents} workspaceDirectory={state.workspace ?? undefined}
+              prepareSource={actions.prepareGlxSource} reveal={tabs.glxTarget?.tabId === tab.id ? tabs.glxTarget : undefined}
+              documentId={tab.documentId} active={visible && tabs.activeTab === tab.id}
+              onDirtyChange={dirty => tabs.updateDirty(tab.id, dirty)} />
+          ) : tab.kind === "document" ? (
             tab.lesson && relativeFile(tab.lesson, tab.path) ? (
               <LessonDocumentEditor
                 ref={tabs.editorRef(tab.id)}
@@ -167,12 +170,9 @@ export function WorkspaceContentHost({ props, layout }: {
             <OfficeSelectionHost.Provider value={{ path: tab.path, prepare: () => tabs.prepareOfficeFiles([tab.path]), inputPending: tab.officeInputDirty, closing: tab.officeClosePending || tab.officeCloseLocked || tab.officeWindowSuspended,
               toolbarTrailing: tab.kind === 'word' && layoutPreview !== tab.path ? <>
                 <button type="button" disabled={tab.officePending || !!tab.docxProgress} onClick={() => openWordLayout(tab.id)}>版式预览</button>
-                {props.onImportFlow && <button type="button" disabled={tab.officePending || state.busy || tab.officeClosePending || !tab.officeSnapshot}
-                  title="将当前文稿（含未保存修改）复制为可编辑的 Flow 工程，保留 Word 原件"
-                  onClick={() => void actions.run(async () => {
-                    const snapshot = (await tabs.captureOfficeForImport(tab.id))?.officeSnapshot
-                    if (snapshot) await props.onImportFlow?.(undefined, undefined, snapshot.binding)
-                  })}>转为 Flow</button>}
+                <button type="button" disabled={tab.officePending || state.busy || tab.officeClosePending || !tab.officeSnapshot}
+                  title="用当前文稿创建 GLX 工程，包含未保存的修改并保留 Word 原件"
+                  onClick={() => void importOffice(tab.id)}>从原件创建工程</button>
               </> : undefined }}>
             {tab.officeClosePending && <div className="office-file-view__modes" role="group" aria-label="关闭前处理未保存的修改">
               <span>关闭前保存修改？</span>
@@ -211,13 +211,7 @@ export function WorkspaceContentHost({ props, layout }: {
                   const result = await props.operation({ operation: 'open-external', path: tab.path })
                   if (result.opened === false) throw new Error(result.openError ?? '没有可用的关联程序')
                 }}
-                onImportToCourse={async () => {
-                  const snapshot = (await tabs.captureOfficeForImport(tab.id))?.pptxSnapshot
-                  if (!snapshot) return
-                  const file = new File([Uint8Array.from(snapshot.bytes)], snapshot.binding.path.split(/[\\/]/).pop() ?? tab.name,
-                    { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' })
-                  if (await actions.newCourseFromPptx(file)) { layout.setContentClosed(false); actions.setMobilePane('workbench') }
-                }} /> : tab.kind === 'word' && layoutPreview !== tab.path && tab.officeSnapshot ? <DocxFileEditor
+                onImportGlx={() => importOffice(tab.id)} /> : tab.kind === 'word' && layoutPreview !== tab.path && tab.officeSnapshot ? <DocxFileEditor
                   revealField={target?.tabId === tab.id && !('cell' in target) ? target : undefined}
                   ref={tabs.officeEditorRef(tab.id)} snapshot={tab.officeSnapshot} name={tab.name} active={visible && tabs.activeTab === tab.id && !layout.prefs.contentClosed}
                   autoSave={Boolean(tab.officeAutoSave)} onAutoSaveChange={enabled => tabs.setOfficeAutoSave(tab.id, enabled)} onSave={() => tabs.saveOffice(tab.id)} onSaveAs={() => tabs.saveOfficeAs(tab.id)}
@@ -288,7 +282,6 @@ export function WorkspaceContentHost({ props, layout }: {
         </div>
       ))}
     </section>
-    </CourseEditorChromeContext.Provider>
   );
 
 }

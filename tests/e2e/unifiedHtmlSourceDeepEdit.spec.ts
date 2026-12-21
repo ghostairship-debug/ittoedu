@@ -36,10 +36,10 @@ test('U08 edits source-owned third-party layout, shared CSS and program data, sa
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
     requests++
     if (requests === 1) {
-      const name = modelToolWireName('html.observe')
+      const name = modelToolWireName('view.observe')
       if (!data.tools?.some(tool => tool.function.name === name)) throw new Error('The bound HTML did not expose its real observation tool')
       response.end(event({ role: 'assistant', tool_calls: [{ index: 0, id: 'u08-live-observe', type: 'function',
-        function: { name, arguments: '{}' } }] }, 'tool_calls'))
+        function: { name, arguments: JSON.stringify({ detail: 'high' }) } }] }, 'tool_calls'))
     } else if (requests === 2) {
       const receipt = data.messages.find(message => message.role === 'tool' && message.tool_call_id === 'u08-live-observe')
       if (typeof receipt?.content !== 'string') throw new Error('Missing real HTML observation receipt')
@@ -95,6 +95,10 @@ test('U08 edits source-owned third-party layout, shared CSS and program data, sa
     await expect.poll(() => duringReload(() => preview.locator('#left').evaluate(element => getComputedStyle(element).backgroundColor))).toBe('rgb(255, 248, 230)')
     await expect.poll(() => duringReload(() => preview.locator('#right').evaluate(element => getComputedStyle(element).backgroundColor))).toBe('rgb(255, 248, 230)')
     await inspector.getByRole('button', { name: '结构', exact: true }).click()
+    for (const label of ['html', 'body', 'main#garden']) {
+      const expand = inspector.getByRole('button', { name: '展开 ' + label, exact: true })
+      if (await expand.isVisible()) await expand.click()
+    }
     await inspector.getByRole('button', { name: 'article#right.card', exact: true }).click()
     await inspector.getByLabel('元素 CSS 属性', { exact: true }).fill('padding')
     await inspector.getByLabel('元素 CSS 属性值', { exact: true }).fill('32px')
@@ -135,10 +139,12 @@ test('U08 edits source-owned third-party layout, shared CSS and program data, sa
     expect(liveUrl).not.toBe(originalPreviewUrl)
     expect(await app.evaluate(async ({ net }, url) => (await net.fetch(url)).status, originalPreviewUrl!)).toBe(404)
     await page.getByRole('button', { name: '新建会话', exact: true }).click()
-    await page.getByLabel('给创作助手发消息', { exact: true }).fill('观察当前 garden.html，确认修改后的计划和当前互动。')
+    await page.getByLabel('给果铃AI发消息', { exact: true }).fill('观察当前 garden.html，确认修改后的计划和当前互动。')
     await page.getByRole('button', { name: '添加', exact: true }).click()
     await page.getByRole('menu', { name: '添加内容' }).getByRole('menuitem', { name: '引用当前文档' }).click()
-    await expect(page.locator('.execution-assistant__chip')).toContainText('garden.html')
+    await page.getByRole('button', { name: /^查看引用与附件/ }).click()
+    await expect(page.getByLabel('本条消息的引用', { exact: true })).toContainText('garden.html')
+    await page.getByRole('button', { name: '关闭引用与附件', exact: true }).click()
     await page.getByRole('region', { name: '创作助手', exact: true }).getByRole('button', { name: '发送', exact: true }).click()
     await expect(page.getByText('已观察修改后的当前网页。', { exact: true })).toBeVisible({ timeout: 45_000 })
     expect(requests).toBe(2)

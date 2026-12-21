@@ -533,8 +533,30 @@ export async function scanReleaseArtifactFile(
   label: string = filePath,
   rules: readonly ReleaseArtifactBoundaryRule[] = RELEASE_ARTIFACT_BOUNDARY_RULES,
 ): Promise<ReleaseArtifactBoundaryFinding[]> {
+  if (path.extname(filePath).toLowerCase() === '.glx') return scanGlx(filePath, label, rules)
   const bytes = new Uint8Array(await fs.readFile(filePath))
   return scanReleaseArtifactBytes(bytes, { artifact: label }, rules)
+}
+
+// A raw scan only sees ciphertext. Use the product reader and propagate any
+// unlock or integrity failure rather than reporting an unreadable file clean.
+async function scanGlx(filePath: string, artifact: string, rules: readonly ReleaseArtifactBoundaryRule[],
+  coverage = emptyCoverage()): Promise<ReleaseArtifactBoundaryFinding[]> {
+  const { openGlx } = await import('../src/core/glx/container')
+  const container = await openGlx(filePath)
+  const findings: ReleaseArtifactBoundaryFinding[] = []
+  try {
+    coverage.archives++
+    for (const [entry, info] of container.entries) {
+      if (info.size > MAX_ARTIFACT_FILE_BYTES) throw new Error(`${artifact} 条目 ${entry} 超过读取上限`)
+      const bytes = await container.readEntry(entry)
+      coverage.entries++
+      coverage.bytes += bytes.byteLength
+      findings.push(...scanReleaseArtifactText(entry, { artifact, entry, location: 'entry-name' }, rules))
+      findings.push(...scanReleaseArtifactBytes(bytes, { artifact, entry, location: 'entry-content' }, rules))
+    }
+    return findings
+  } finally { await container.close() }
 }
 
 export async function assertReleaseArtifactFileClean(
@@ -551,11 +573,11 @@ export async function assertReleaseArtifactFileClean(
 export interface ReleaseArtifactScanCoverage {
   /** 逐字节扫描的普通文件数（含按 ZIP 签名解压的归档本身）。 */
   readonly files: number
-  /** 逐条目扫描的 asar 归档数。 */
+  /** 逐条目扫描的 asar 和 GLX 归档数。 */
   readonly archives: number
-  /** asar 条目总数。 */
+  /** asar 和 GLX 条目总数。 */
   readonly entries: number
-  /** 实际检查过的内容字节数（普通文件字节 + asar 条目字节）。 */
+  /** 实际检查过的内容字节数（普通文件字节 + 归档条目字节）。 */
   readonly bytes: number
 }
 
@@ -791,6 +813,7 @@ async function scanOneReleaseArtifactFile(
         '拒绝跳过未检查的文件放行',
     )
   }
+  if (path.extname(filePath).toLowerCase() === '.glx') return scanGlx(filePath, filePath, rules, coverage)
   if (path.extname(filePath).toLowerCase() === '.asar') {
     const result = scanReleaseArtifactAsar(filePath, { artifact: filePath }, rules)
     coverage.archives += result.coverage.archives
@@ -805,7 +828,7 @@ async function scanOneReleaseArtifactFile(
 }
 
 /**
- * 递归扫描一个目录下的每一个文件。`*.asar` 走条目扫描，其余走字节扫描
+ * 递归扫描一个目录下的每一个文件。`*.asar` 和 `*.glx` 走条目扫描，其余走字节扫描
  * （带 ZIP 签名的会自行解压）。不设任何跳过规则：目录读不动、遇到非普通
  * 文件、文件超过读取上限，一律抛错而不是放过。
  */
@@ -849,7 +872,7 @@ export async function scanReleaseArtifactTree(
 }
 
 /**
- * 按路径形态分派：目录走树扫描，`*.asar` 走条目扫描，普通文件走字节扫描。
+ * 按路径形态分派：目录走树扫描，`*.asar` 和 `*.glx` 走条目扫描，普通文件走字节扫描。
  * 这是发布脚本的入口；`scanReleaseArtifactBytes` 只处理「已经是字节」的情况，
  * 对 asar 用它会丢掉条目归属与 unpacked 条目。
  */

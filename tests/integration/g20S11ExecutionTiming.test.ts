@@ -59,14 +59,14 @@ it('records Main preparation before request serialization and distinguishes prov
   const provider: ModelProvider = { async *stream(request) {
     if (++turns > 1) { yield completed(request); return }
     const references = JSON.parse(String(request.messages[1].content).split('：')[1]) as { writable: { target: string }[] }[]
-    const args = JSON.stringify({ target: references[0]!.writable[0]!.target, content: '新文' })
+    const args = JSON.stringify({ target: references[0]!.writable[0]!.target, oldText: '原文', newText: '新文' })
     yield { type: 'reasoning.delta', requestId: request.requestId, sequence: 1, text: '思考' }
     yield { type: 'text.delta', requestId: request.requestId, sequence: 2, text: '开始' }
-    yield completed(request, [{ id: 'replace', name: 'text.replace', argumentsText: args }], '')
+    yield completed(request, [{ id: 'replace', name: 'file.patch', argumentsText: args }], '')
   } }
-  const entered = deferred(), release = deferred(), describe = gateway.describeRun.bind(gateway)
+  const entered = deferred(), release = deferred(), begin = gateway.beginRun.bind(gateway)
   let runId = ''
-  vi.spyOn(gateway, 'describeRun').mockImplementation(async id => { runId = id; entered.resolve(); await release.promise; return describe(id) })
+  vi.spyOn(gateway, 'beginRun').mockImplementation(async grant => { runId = grant.runId; entered.resolve(); await release.promise; return begin(grant) })
   const engine = new ExecutionEngine({ registry, gateway, runs, events, provider })
   const input: ExecutionStart = { conversationId: 'conversation', taskId: 'submission', instruction: '替换原文', selection,
     documents: [{ documentId: session.documentId, writable: [{ kind: 'markdown-range', from: 0, to: 2 }] }] }

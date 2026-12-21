@@ -6,19 +6,21 @@ import { buildCreationWorkflow, creationTaskContract, validateCreationTaskContra
 import { createWorkflow, readyWorkflowNodes, reviseWorkflow } from '../../src/main/workbench/execution/workflowGraph'
 import { settleWorkflowTool } from '../../src/main/workbench/execution/workflowExecution'
 import { creationExperienceFlowFacts, creationExperienceObservations } from '../../src/main/workbench/execution/creationExperienceFlow'
-import { NavigationControlBindings, observeNavigationBindings } from '../../src/player/behaviors/navigation/navigationControls'
+import { evaluateNecessaryConditions } from '../../src/main/workbench/execution/creationRequirements'
 import type { CreationWorkflowIntent } from '../../src/shared/workbench/creationWorkflow'
 import type { ExecutionToolRecord } from '../../src/shared/workbench/execution'
-import type { TeacherControllerSnapshot } from '../../src/shared/contracts/component-platform/teacherController'
+import type { FormalNavigationObservation } from '../../src/shared/navigationObservation'
+import type { ObservationResult } from '../../src/shared/workbench/toolPorts'
 
 const intent = () => ({ project: 'parent-course-handle',
   design: { mode: 'designed', summary: '由实验结果进入建议；返回时保留预算。', shared: '虚构教学数据，独立原生标题。' },
-  pages: [{ name: '实验', path: 'pages/experiment/page.json', task: '制作可修改预算的实验。', materials: ['data.csv'] },
-    { name: '建议', path: 'pages/advice/page.json', task: '制作可输入建议的页面。' }] } satisfies CreationWorkflowIntent)
-const state = (): TeacherControllerSnapshot => ({ locationId: 'experiment', interactive: true,
-  scenes: [{ id: 'experiment', name: '实验' }, { id: 'advice', name: '建议' }],
-  progress: { sceneIndex: 0, sceneCount: 2, sceneName: '实验', stepIndex: 0, stepCount: 1, stepName: '' },
-  zoom: 1, muted: false, fullscreen: false })
+  pages: [{ name: '实验', path: 'pages/experiment/page.html', task: '制作可修改预算的实验。', materials: ['data.csv'] },
+    { name: '建议', path: 'pages/advice/page.html', task: '制作可输入建议的页面。' }] } satisfies CreationWorkflowIntent)
+const liveNavigation = (next: boolean): FormalNavigationObservation => ({
+  source: 'live-formal-bindings', locationId: 'experiment', journeyEvidence: 'unverified',
+  formalBindings: next ? [{ type: 'scene.next', targetPageId: 'advice' }] : [],
+  hostFallback: { policy: 'auto', supplements: next ? [] : ['next'] },
+})
 
 it('compiles explicit design and formal independent page production through the existing graph contract', () => {
   const input = creationWorkflowSchema.parse(intent()), before = structuredClone(input)
@@ -77,7 +79,7 @@ it('saves the wired draft before checking and distinguishes missing evidence fro
 })
 
 it('hands shot and material choices to their own unit and leaves both endings to one saved playback check', () => {
-  const start = 'pages/01-入口.json', ending = 'pages/02-回声.json'
+  const start = 'pages/01-入口.html', ending = 'pages/02-回声.html'
   const step = (label: string, path: string, state?: string) => ({
     action: 'click' as const, target: { label }, expect: { path, ...(state ? { state } : {}) },
   })
@@ -96,7 +98,7 @@ it('hands shot and material choices to their own unit and leaves both endings to
   const nodes = buildCreationWorkflow(input).nodes
   const [first, last] = nodes.filter(node => node.kind === 'worker')
   expect(first).toMatchObject({ task: units[0]!.task, delegation: { sources: units[0]!.materials },
-    shared: expect.stringContaining('01-入口.json「看地图」') })
+    shared: expect.stringContaining('01-入口.html「看地图」') })
   expect(first!.shared).not.toContain('右岸留灯.png')
   expect(last).toMatchObject({ task: units[1]!.task, delegation: { sources: units[1]!.materials },
     shared: expect.stringContaining('跳转和实点留到宿主接线后') })
@@ -116,7 +118,7 @@ it('uses stable name identities during local revision and declines duplicate pag
   const next = reviseWorkflow(original, buildCreationWorkflow({ ...input, pages: [...input.pages].reverse() }), 1, '仅调整未执行顺序')
   expect(next.nodes[produced.id]!.status).toBe('succeeded')
   expect(creationWorkflowSchema.safeParse({ ...input, pages: [input.pages[0], input.pages[0]] }).success).toBe(false)
-  expect(creationWorkflowSchema.safeParse({ ...input, pages: [input.pages[0], { ...input.pages[1], path: './pages/experiment/page.json' }] }).success).toBe(false)
+  expect(creationWorkflowSchema.safeParse({ ...input, pages: [input.pages[0], { ...input.pages[1], path: './pages/experiment/page.html' }] }).success).toBe(false)
   expect(creationWorkflowSchema.safeParse({ ...input, pages: [{ ...input.pages[0], id: 'model-internal-id' }] }).success).toBe(false)
   const longName = '页面内容与交互设计'.repeat(100)
   const long = createWorkflow(buildCreationWorkflow({ ...input, pages: [{ ...input.pages[0]!, name: longName }] }))
@@ -142,12 +144,12 @@ it.each(['designed', 'existing', 'open'] as const)('saves the %s draft without i
 it('lets the planner group coupled pages and use the existing capacity without a fixed page/worker count', () => {
   const { pages: _pages, ...input } = intent()
   const graph = createWorkflow(buildCreationWorkflow({ ...input, units: [
-    { name: '共同实验', paths: ['pages/a.json', 'pages/b.json'], task: '制作同一实验的两个相互衔接页面。' },
-    ...Array.from({ length: 5 }, (_, index) => ({ name: `独立单元${index}`, paths: [`pages/${index}.json`], task: '制作完整单元。' })),
+    { name: '共同实验', paths: ['pages/a.html', 'pages/b.html'], task: '制作同一实验的两个相互衔接页面。' },
+    ...Array.from({ length: 5 }, (_, index) => ({ name: `独立单元${index}`, paths: [`pages/${index}.html`], task: '制作完整单元。' })),
   ] }))
   const workers = graph.definition.nodes.filter(node => node.kind === 'worker')
   expect(workers).toHaveLength(6)
-  expect(workers[0]!.delegation).toMatchObject({ target: { path: 'pages/a.json', paths: ['pages/a.json', 'pages/b.json'] } })
+  expect(workers[0]!.delegation).toMatchObject({ target: { path: 'pages/a.html', paths: ['pages/a.html', 'pages/b.html'] } })
   graph.nodes.design!.status = 'succeeded'
   expect(readyWorkflowNodes(graph, () => undefined).ready).toHaveLength(6)
 })
@@ -155,7 +157,7 @@ it('lets the planner group coupled pages and use the existing capacity without a
 it('compiles explicitly needed checks into independent readonly requests and finite local repairs', () => {
   const { pages: _pages, ...input } = intent()
   const graph = createWorkflow(buildCreationWorkflow({ ...input, units: [
-    { name: '实验', paths: ['pages/a.json', 'pages/b.json'], task: '制作实验。', review: { criteria: '算式与题意一致。', maxRepairs: 2 } },
+    { name: '实验', paths: ['pages/a.html', 'pages/b.html'], task: '制作实验。', review: { criteria: '算式与题意一致。', maxRepairs: 2 } },
   ] }))
   const requests = graph.definition.nodes.filter(node => node.kind === 'tool' && node.call.name === 'workflow.interaction-review')
   const repairs = graph.definition.nodes.filter(node => node.kind === 'worker' && node.id.includes(':repair:'))
@@ -189,25 +191,22 @@ it('binds checker inputs to their own candidate and save guards to the original 
 })
 
 it('projects live bindings separately from fallback and never promotes coverage into a journey result', () => {
-  const bindings = new NavigationControlBindings()
-  const first = observeNavigationBindings(state(), bindings.read('experiment'))
-  expect(first.formalBindings).toEqual([])
-  expect(first.hostFallback.supplements).toContain('next')
-  let present = true
-  const retire = bindings.register({ actions: [{ type: 'scene.next' }], present: () => present }, () => 'experiment')
-  const bound = observeNavigationBindings(state(), bindings.read('experiment'))
-  expect(bound.hostFallback.supplements).toEqual([])
-  expect(bound.formalBindings).toEqual([{ type: 'scene.next' }])
+  const scope = { path: 'pages/experiment/page.html', documentId: 'work', epoch: 'e', revision: 2,
+    version: 'scope', files: [], target: { kind: 'container', container: { kind: 'page', pageId: 'experiment' } } }
+  const check = (navigation: FormalNavigationObservation, revision = 2) => evaluateNecessaryConditions({
+    criteria: '有作者提供的下一页入口', conditions: [{ id: 'exit', description: '继续', kind: 'author-navigation', actions: ['next'] }],
+  }, [scope], new Map(), new Map([[scope.path, { source: 'isolated-published',
+    identity: { documentId: 'work', epoch: 'e', revision, locationId: 'experiment' }, navigation } as ObservationResult]]))
+  expect(check(liveNavigation(false)).verdict).toBe('unverified')
+  const bound = liveNavigation(true)
+  expect(check(bound).verdict).toBe('pass')
   expect(bound.journeyEvidence).toBe('unverified')
-  present = false
-  expect(observeNavigationBindings(state(), bindings.read('experiment')).formalBindings).toEqual([])
-  expect(observeNavigationBindings(state(), bindings.read('experiment'), { hostNavigationHidden: true })).toMatchObject({
-    formalBindings: [], hostFallback: { policy: 'intentionally-hidden', supplements: [] }, journeyEvidence: 'unverified' })
-  retire(); bindings.dispose()
+  expect(check(bound, 1).verdict).toBe('unverified')
+  expect(check({ ...liveNavigation(false), hostFallback: { policy: 'intentionally-hidden', supplements: [] } }).verdict).toBe('unverified')
 })
 
 it('links decisions to original observation/action receipts without laundering stale or unrelated evidence', () => {
-  const navigation = observeNavigationBindings(state(), { actions: [{ type: 'scene.next' }] })
+  const navigation = liveNavigation(true)
   const record = (name: string, callId: string, documentId: string, revision: number, action = false): ExecutionToolRecord => ({
     callId, providerCallId: callId, requestId: 'r', state: 'returned', call: { name, input: {} },
     result: { kind: 'read', data: { source: 'isolated-published', identity: { documentId, epoch: 'e', revision, locationId: 'experiment' }, navigation,
@@ -217,13 +216,13 @@ it('links decisions to original observation/action receipts without laundering s
   const observations = creationExperienceObservations(receipts, 'parent')
   expect(observations.map(item => item.sourceId)).toEqual(['run:parent:tool:checked', 'run:parent:tool:observed', 'run:parent:tool:other'])
   const choices = [{ documentId: 'work', mode: 'designed' as const, summary: '进入建议。' }]
-  const facts = creationExperienceFlowFacts([{ documentId: 'work', kind: 'course-v10', epoch: 'e', revision: 3 }], [], choices, new Map(), observations)
+  const facts = creationExperienceFlowFacts([{ documentId: 'work', kind: 'text', glx: true, epoch: 'e', revision: 3 }], [], choices, new Map(), observations)
   expect(facts[0]).toMatchObject({ decision: { mode: 'designed' },
     observation: { sourceId: 'run:parent:tool:observed', atCurrentRevision: false, navigation: { formalBindingCount: 1, journeyEvidence: 'unverified' } },
     action: { sourceId: 'run:parent:tool:checked', atCurrentRevision: false, receipt: { application: 'applied', goal: 'unverified' } } })
-  const current = creationExperienceFlowFacts([{ documentId: 'work', kind: 'course-v10', epoch: 'e', revision: 2 }], [], choices, new Map(), observations)
+  const current = creationExperienceFlowFacts([{ documentId: 'work', kind: 'text', glx: true, epoch: 'e', revision: 2 }], [], choices, new Map(), observations)
   expect(current[0]!.observation?.atCurrentRevision).toBe(true)
-  const reopened = creationExperienceFlowFacts([{ documentId: 'reopened', kind: 'course-v10', epoch: 'new', revision: 2 }], [], choices,
+  const reopened = creationExperienceFlowFacts([{ documentId: 'reopened', kind: 'text', glx: true, epoch: 'new', revision: 2 }], [], choices,
     new Map([['work', 'reopened']]), observations)
   expect(reopened[0]!.observation?.atCurrentRevision).toBe(false)
 })

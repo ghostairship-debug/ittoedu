@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { FrozenSnapshotFiles } from '../../src/main/workbench/delegation/frozenSnapshotFiles'
 import { SnapshotCaptureMetrics } from '../../src/main/workbench/delegation/snapshotCaptureMetrics'
-import { extractHtmlResources, type JavaScriptAnalysisCache } from '../../src/main/workbench/htmlImport/extractHtmlResources'
+import { extractHtmlResources, type JavaScriptAnalysisCache } from '../../src/core/htmlImport/extractHtmlResources'
 import type { PreparedTaskSource } from '../../src/shared/workbench/toolPorts'
 
 const hash = (s: string) => createHash('sha256').update(s).digest('hex')

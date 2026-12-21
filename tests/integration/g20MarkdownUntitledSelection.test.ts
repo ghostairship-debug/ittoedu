@@ -30,7 +30,7 @@ it('M05-T03 an unsaved Markdown input can be selected and changed through the Ga
   expect(mapped).toEqual({ status: 'mapped', ranges: [{ from: 0, to: 5, before: '先预测😀' }] })
   if (mapped.status !== 'mapped') throw new Error('new input was not mapped')
   const selection = captureMarkdownSelection(typed, { mode: 'layout', source, revision: String(typed.revision), label: '未保存正文', selection: null, ranges: mapped.ranges })
-  const reference = selectionReference(selection, true), gateway = new DocumentToolGateway(registry, [driver], randomUUID)
+  const reference = selectionReference(selection, true, true), gateway = new DocumentToolGateway(registry, [driver], randomUUID)
   await gateway.beginRun({ runId: 'untitled', actor: 'agent', documents: [{ documentId: typed.documentId, writable: reference.writable }] })
   const handle = await gateway.issueTarget('untitled', typed.documentId, reference.writable[0])
   expect(await gateway.execute('untitled', 'replace-input', { name: 'text.replace', input: { target: handle, content: '先讨论😀' } }))

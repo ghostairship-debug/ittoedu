@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { TextDriver } from '../../src/core/drivers/TextDriver'
 import type { DocumentModel, DocumentSnapshot } from '../../src/shared/workbench/document'
-import { uiDocumentEvent, uiDocumentResult, uiDocumentSnapshot, uiExportBuildRequest } from '../../src/main/workbench/uiDocumentSnapshot'
+import { uiDocumentEvent, uiDocumentResult, uiDocumentSnapshot } from '../../src/main/workbench/uiDocumentSnapshot'
 
 function model(): DocumentModel {
   const backing = new Uint8Array(4096).fill(217)
@@ -63,21 +63,15 @@ describe('UI document resource backing', () => {
     expect(uiDocumentResult({ type: 'lookup', documentId: original.documentId, operationId: 'original-operation' }, receipt)).toBe(receipt)
   })
 
-  it('uses the same snapshot owner for changed events and both export producers without changing ACK identities', () => {
+  it('uses the same snapshot owner for changed events without changing ACK identities', () => {
     const original = snapshot()
-    const event = uiDocumentEvent({ type: 'changed', snapshot: original, operationId: 'operation', appliedChanges: { changes: [], affectedTargets: [] } })
+    const event = uiDocumentEvent({ type: 'changed', snapshot: original, operationId: 'operation' })
     if (event.type !== 'changed') throw new Error('Expected changed event')
     bounded(event.snapshot.model)
     expect(event.operationId).toBe('operation')
-    expect(event.appliedChanges).toEqual({ changes: [], affectedTargets: [] })
+    expect(event.snapshot).toMatchObject({ documentId: original.documentId, epoch: original.epoch, revision: original.revision })
     const closed = { type: 'closed' as const, documentId: original.documentId, epoch: original.epoch }
     expect(uiDocumentEvent(closed)).toBe(closed)
-    const identity = { documentId: original.documentId, epoch: original.epoch, revision: original.revision, projectId: 'project' }
-    const request = uiExportBuildRequest({ requestId: 'request', identity, format: 'html-offline', phase: 'drain', snapshot: original })
-    bounded(request.snapshot.model)
-    expect(request.requestId).toBe('request')
-    expect(request.identity).toBe(identity)
-    expect(request.phase).toBe('drain')
     expect(original.model.resources.assets.asset.buffer.byteLength).toBe(4096)
   })
 })

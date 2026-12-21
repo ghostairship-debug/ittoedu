@@ -1,100 +1,66 @@
 // @vitest-environment node
-import { build } from 'esbuild'
-import { chromium } from 'playwright'
-import { mkdir, writeFile } from 'node:fs/promises'
 import { expect, it } from 'vitest'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { glxPreviewResponse } from '../../src/main/workbench/glx/GlxPreviewProtocol'
+import { createGlxProjectSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import { glxWorkspaceBrowser } from '../helpers/glxWorkspaceBrowser'
 
-it('keeps a running document realm through Flow placement, history and editing, then cold-opens the saved author content', async () => {
-  const bundle = await build({ stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
-    import { mountCurrentCourseBrowserHarness } from './tests/helpers/currentFlowBrowserHarness'
-    import { useEditorStore } from './src/renderer/store/editorStore'
-    import { createV10StoreHost } from './tests/helpers/courseV10StoreHost'
-    import { createCourseProjectContent } from './src/renderer/store/slices/courseLifecycleSlice'
-    import { componentSurfaces } from './src/shared/contracts/component-platform/project'
-    import { HTML_PROGRAM_DEFINITION } from './src/components/web/data'
-    import { TEXT_DEFINITION } from './src/components/text/adapters'
-    import { createTextComponentData } from './src/components/text/data'
-    import { flowPlacementEdits } from './src/core/course/courseFlowEdits'
-    import './src/renderer/styles/variables.css'
-    import './src/renderer/styles/globals.css'
-    async function main() {
-      const { project, resources } = createCourseProjectContent('flow'), surface = componentSurfaces(project)[0]
-      project.global = { underlay: [], overlay: [] }
-      project.definitions[HTML_PROGRAM_DEFINITION.id] = HTML_PROGRAM_DEFINITION
-      project.definitions[TEXT_DEFINITION.id] = TEXT_DEFINITION
-      project.instances.body = { id: 'body', definitionId: TEXT_DEFINITION.id, data: createTextComponentData('继续编辑正文。') }
-      project.instances.program = { id: 'program', definitionId: HTML_PROGRAM_DEFINITION.id,
-        frame: { width: 600, height: 180, transform: [1, 0, 0, 1, 0, 0] },
-        data: { html: '<!doctype html><body style="margin:20px;background:#e0f1eb"><button id="counter">Count 0</button><script>window.keep={counter:0};document.querySelector("button").onclick=()=>document.querySelector("button").textContent="Count "+(++window.keep.counter)</script></body>' } }
-      project.instances[surface.id].childIds = ['body', 'program']
-      const transport = await createV10StoreHost(project, resources, false)
-      const host = document.createElement('main'); host.style.cssText = 'width:960px;height:680px;display:flex;position:relative'; document.body.append(host)
-      const mounted = await mountCurrentCourseBrowserHarness(host, transport.api, true)
-      const bridge = () => useEditorStore.getState().courseBridge
-      const id = () => bridge().read().activeDocumentId
-      window.attachmentProbe = { reports: mounted.errors,
-        async move(floating) { const target = bridge().captureTarget();
-          await bridge().editCaptured(bridge().capture(flowPlacementEdits(target.project, 'program', floating
-            ? { kind: 'overlay', surfaceId: surface.id, placement: { space: 'paper', plane: 'overlay' }, frame: { width: 600, height: 180, transform: [1, 0, 0, 1, 50, 220] } }
-            : { kind: 'document', surfaceId: surface.id }), target)) },
-        undo: () => bridge().undo(id()), redo: () => bridge().redo(id()),
-        read: () => transport.api.read(id()),
-        async saveClose() { await transport.api.save(id(), 'attachment.glx'); return bridge().close(id()) },
-        reopen: () => bridge().open('attachment.glx'), dispose: () => mounted.dispose() }
-    }
-    main().catch(error => window.failure = String(error.stack || error))
-  ` }, bundle: true, write: false, outfile: 'attachment.js', format: 'iife', platform: 'browser',
-    loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.ttf': 'dataurl', '.svg': 'dataurl', '.png': 'dataurl' }, logLevel: 'silent' })
-  const browser = await chromium.launch({ headless: true })
-  try {
-    const page = await browser.newPage({ viewport: { width: 1100, height: 800 } }), errors: string[] = []
-    page.on('pageerror', error => errors.push(error.message))
-    await page.route('http://localhost/attachment', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body></body></html>' }))
-    await page.goto('http://localhost/attachment')
-    for (const file of bundle.outputFiles.filter(file => file.path.endsWith('.css'))) await page.addStyleTag({ content: file.text })
-    await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js'))!.text })
-    await page.waitForFunction(() => (window as any).attachmentProbe || (window as any).failure)
-    expect(await page.evaluate(() => (window as any).failure)).toBeUndefined()
-    const iframe = page.locator('[data-component-runtime-root="program"] iframe')
-    await iframe.waitFor()
-    const handle = await iframe.elementHandle(), realm = await handle!.contentFrame()
-    if (!realm) throw new Error('Missing program realm')
-    await realm.waitForFunction(() => Boolean((window as any).keep))
-    await realm.evaluate(() => { const current = (window as any); current.firstKeep = current.keep; current.keep.counter = 7; document.querySelector('button')!.textContent = 'Count 7' })
-    const retained = async () => {
-      expect(realm.isDetached()).toBe(false)
-      expect(await realm.evaluate(() => (window as any).keep === (window as any).firstKeep && (window as any).keep.counter === 7)).toBe(true)
-      expect(await realm.locator('button').textContent()).toBe('Count 7')
-      expect(await page.locator('[data-component-runtime-root="program"]').count()).toBe(1)
-    }
-    await page.evaluate(() => (window as any).attachmentProbe.move(true))
-    await expect.poll(() => page.locator('[data-flow-block-id="program"]').count()).toBe(0)
-    await retained()
-    await page.evaluate(() => (window as any).attachmentProbe.undo())
-    await page.locator('[data-flow-block-id="program"]').waitFor(); await retained()
-    await page.evaluate(() => (window as any).attachmentProbe.redo())
-    await expect.poll(() => page.locator('[data-flow-block-id="program"]').count()).toBe(0); await retained()
-    await page.evaluate(() => (window as any).attachmentProbe.move(false))
-    await page.locator('[data-flow-block-id="program"]').waitFor(); await retained()
-    await page.setViewportSize({ width: 900, height: 760 }); await retained()
-    await page.locator('[data-flow-block-id="body"]').dblclick({ position: { x: 50, y: 15 } })
-    await expect.poll(() => page.locator('.ProseMirror').evaluate(element =>
-      element.contains(document.activeElement) && (element as HTMLElement).isContentEditable)).toBe(true)
-    await page.keyboard.press('End'); await page.keyboard.insertText(' 迁移后续写。'); await page.keyboard.press('Escape')
-    await expect.poll(async () => JSON.stringify(await page.evaluate(() => (window as any).attachmentProbe.read()))).toContain('迁移后续写')
-    await retained()
-    await mkdir('output/architecture-first-round-20261024', { recursive: true })
-    await page.screenshot({ path: 'output/architecture-first-round-20261024/flow-retained.png' })
-    expect(await page.evaluate(() => (window as any).attachmentProbe.saveClose())).toBe(true)
-    await expect.poll(() => page.locator('[data-component-runtime-root="program"]').count()).toBe(0)
-    await page.evaluate(() => (window as any).attachmentProbe.reopen())
-    const reopened = page.locator('[data-component-runtime-root="program"] iframe').contentFrame()
-    await expect.poll(() => reopened.locator('button').textContent()).toBe('Count 0')
-    expect(JSON.stringify(await page.evaluate(() => (window as any).attachmentProbe.read()))).toContain('迁移后续写')
-    expect(await page.evaluate(() => (window as any).attachmentProbe.reports)).toEqual([])
-    expect(errors).toEqual([])
-    await writeFile('output/architecture-first-round-20261024/flow-browser.json', JSON.stringify({ browser: browser.version(),
-      bodyOverlayRoundTrip: true, undoRedo: true, realmStateRetained: true, viewportRetained: true, continuedEditing: true, savedReopen: true, errors }, null, 2))
-    await page.evaluate(() => (window as any).attachmentProbe.dispose())
-  } finally { await browser.close() }
+it('keeps the running original through GLX placement, history and editing, and refreshes changed dependencies', async () => {
+  const block = { id: 'program', path: 'program.html', pageId: 'start', shared: true,
+    frame: { x: 50, y: 200, w: 600, h: 180, z: 1 } }
+  const model = createGlxModel({ title: '运行状态', files: {
+    'index.html': Buffer.from('继续编辑正文。'),
+    'program.html': Buffer.from('<button id="counter">Count 0</button><script src="./counter.js"></script>'),
+    'counter.js': Buffer.from('let count=0;const button=document.querySelector("button");button.onclick=()=>button.textContent="Count "+(++count)'),
+    '.guoling/canvas.json': Buffer.from(JSON.stringify({ blocks: [block], cameras: [], states: [] })),
+  } })
+  const { ids: [id], host, page, active, open, source, reopen, previews, errors } = await glxWorkspaceBrowser([model])
+  const port = createGlxProjectSession(host.registry.get(id), { actor: 'human' })
+  const program = active.locator('[data-block-id="program"]')
+  const frame = program.locator('iframe').contentFrame()
+  await active.getByRole('button', { name: '预览', exact: true }).click()
+  await frame.getByRole('button', { name: 'Count 0' }).click()
+  await active.getByRole('button', { name: '返回编辑' }).click()
+  const original = previews.get('program')!.url
+  const retained = async (revision: number) => {
+    await expect.poll(() => previews.get('program')).toEqual({ revision, url: original })
+    expect(await program.count()).toBe(1)
+    expect(await frame.locator('button').textContent()).toBe('Count 1')
+  }
+  const box = (await program.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2 + 80, box.y + box.height / 2 + 40, { steps: 8 })
+  await page.mouse.up()
+  await retained(1)
+  const moved = port.snapshot().canvas.blocks[0].frame
+  expect(moved.x).toBeGreaterThan(block.frame.x)
+  await active.getByTitle('撤销', { exact: true }).click()
+  await retained(2)
+  expect(port.snapshot().canvas.blocks[0].frame).toEqual(block.frame)
+  await active.getByTitle('重做', { exact: true }).click()
+  await retained(3)
+  expect(port.snapshot().canvas.blocks[0].frame).toEqual(moved)
+  await page.setViewportSize({ width: 1000, height: 750 })
+  await open()
+  await source.press('End')
+  await page.keyboard.insertText(' 迁移后续写。')
+  await active.getByRole('button', { name: '返回画布' }).click()
+  await retained(4)
+  const changed = port.snapshot()
+  changed.files['counter.js'] = 'document.querySelector("button").textContent="新版本"'
+  await port.commit(changed, port.revision)
+  expect(glxPreviewResponse(new Request(original))).toBeUndefined()
+  await frame.getByText('新版本').waitFor()
+  expect(previews.get('program')!.url).not.toBe(original)
+  await active.getByTitle('撤销', { exact: true }).click()
+  await frame.getByText('Count 0').waitFor()
+  expect(glxPreviewResponse(new Request(original))).toBeUndefined()
+  const beforeClose = previews.get('program')!.url
+  const reopened = await reopen(id)
+  expect(glxPreviewResponse(new Request(beforeClose))).toBeUndefined()
+  expect(modelToProjectData(reopened.model).files['index.html']).toBe('继续编辑正文。 迁移后续写。')
+  await frame.getByText('Count 0').waitFor()
+  expect(errors).toEqual([])
 }, 30_000)

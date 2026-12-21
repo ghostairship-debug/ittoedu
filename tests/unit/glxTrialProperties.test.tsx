@@ -1,31 +1,32 @@
-// @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+// @vitest-environment node
+import { JSDOM } from 'jsdom'
+import { cleanup, renderHook } from '@testing-library/react/pure'
 import { afterEach, expect, it, vi } from 'vitest'
-import { applyTrialFieldEdit, readTrialAuthorField, rebaseTrialPatch } from '../../src/core/course/trialAuthorField'
-import { XlsxCourseTables } from '../../src/renderer/composition/XlsxCourseTables'
-import { XlsxChartSourceTabs } from '../../src/renderer/documentFiles/html/useXlsxChartSources'
+import { XlsxChartSourceTabs, useXlsxChartSources } from '../../src/renderer/documentFiles/html/useXlsxChartSources'
 import type { LessonFileTab } from '../../src/renderer/lessonWorkspace/controller/useDocumentTabsController'
 import { officeFocus } from '../../src/renderer/workbench/officeFocus'
-import type { ComponentAuthorField } from '../../src/shared/contracts/component-platform/runtime'
 import { xlsxTrialDataScript } from '../../src/shared/workbench/xlsxTrialData'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { usePropertiesAuthoringBinding } from '../../src/renderer/composition/properties/usePropertiesAuthoringBinding'
-import { readGlxTrialFigure } from '../../src/renderer/documentFiles/html/glxTrialFigure'
+import { editGlxTrialFigure, readGlxTrialFigure, refreshGlxTrialFigure } from '../../src/shared/html/trialFigure'
 import { HtmlSourceAnalysis } from '../../src/renderer/documentFiles/html/htmlSourceAnalysis'
 import { insertTableFigure } from '../../src/renderer/documentFiles/html/htmlTableFigureSource'
 import { createProfessionalTrialFigure } from '../../src/renderer/documentFiles/html/professionalTrialFigure'
-import { useEditorStore } from '../../src/renderer/store/editorStore'
-import { PropertiesPanelRouter } from '../../src/renderer/ui/properties/PropertiesPanelRouter'
-import { createV10StoreHost } from '../helpers/courseV10StoreHost'
+import { glxOfficeSession } from '../helpers/glxOfficeSession'
 
-const state = () => useEditorStore.getState()
-afterEach(() => { cleanup(); state().courseBridge.dispose(); officeFocus.setOpenFiles([], null); vi.unstubAllGlobals() })
+vi.mock('electron', () => ({ app: {}, dialog: {} }))
+afterEach(() => { cleanup(); officeFocus.setOpenFiles([], null); globalThis.window?.close(); vi.unstubAllGlobals() })
 
-function Inspector() {
-  return <PropertiesPanelRouter context={usePropertiesAuthoringBinding({ onReplaceImage() {} })} />
+async function report(html: string) {
+  const scope = await glxOfficeSession({ 'index.html': html })
+  const current = () => scope.snapshot().files['index.html'] as string
+  const commit = async (value: string, revision = scope.session.revision) => {
+    const next = scope.snapshot()
+    next.files['index.html'] = value
+    return scope.session.commit(next, revision)
+  }
+  return { ...scope, current, commit }
 }
 
-it('edits one embedded trial from the selected field or program, preserving other content and history', async () => {
+it('edits the selected embedded trial, preserves neighbouring content and records each change once', async () => {
   const source = insertTableFigure(new HtmlSourceAnalysis('<!doctype html><body></body>'), {
     label: '报名.xlsx · 原表!H1:I4', headers: 1, coordinates: { rows: [1, 2, 3, 4], columns: [8, 9] },
     rows: [['班级', '暂缓'], ['甲班', '90.0%'], ['乙班', '57.5%'], ['合计', '68.3%']],
@@ -37,45 +38,22 @@ it('edits one embedded trial from the selected field or program, preserving othe
   })
   const outer = '<h1>手改标题</h1><iframe srcdoc="其他说明"></iframe>'
   const html = outer + '<iframe srcdoc="' + source.replaceAll('&', '&amp;').replaceAll('"', '&quot;') + '"></iframe>'
-  const project = createBlankCourseProjectV10('图表试算')
-  project.definitions = { program: { id: 'program', role: 'mixed', implementation: { kind: 'builtin', key: 'guoling.html-program' } } }
-  project.instances = { program: { id: 'program', definitionId: 'program', data: { html } } }
-  project.rootIds = ['program']; project.entry = { rootInstanceId: 'program' }
-  const host = await createV10StoreHost(project, undefined, false)
-  const current = () => (host.model().project.instances.program!.data as { html: string }).html
-  await state().connectCourseDocuments(host.api)
-  const bridge = state().courseBridge
-  const select = (path: string) => bridge.selectAuthorSpot(host.first.documentId, {
-    id: 'live', authorKey: 'title', kind: 'text', instanceId: 'program', mountGeneration: 1,
-    initialValue: '乙班', scope: { 'document:path': path },
-    binding: { kind: 'dom', path: [{ tag: 'td', index: 0 }], baseline: '乙班', textIndex: 0 },
-    localBounds: { width: 48, height: 20, transform: [1, 0, 0, 1, 0, 0] },
-  })
-  select('pending:0:note')
-  render(<Inspector />)
-  expect(screen.queryByTestId('glx-trial-properties')).toBeNull()
-  act(() => select('pending:1:report'))
-  expect(screen.getByTestId('glx-trial-source')).toHaveTextContent('H1:I4')
-  await act(async () => {
-    fireEvent.change(screen.getByRole('combobox', { name: '试算输入 C3' }), { target: { value: '24' } })
-    await state().drainCourseDocument()
-  })
+  const { current, commit, owner, history, save } = await report(html)
+  expect(readGlxTrialFigure(current(), 'pending:0:note')).toBeUndefined()
+  const selected = readGlxTrialFigure(current(), 'pending:1:report')!
+  expect(selected).toMatchObject({ id: 'rates', input: 'C3', source: 'Excel 选区 H1:I4', value: 23 })
+  await commit(editGlxTrialFigure(current(), 'pending:1:report', selected.id, { value: 24 }))
   const moved = current()
   expect(moved.startsWith(outer)).toBe(true)
   expect(readGlxTrialFigure(moved, 'key:report')).toMatchObject({ value: 24, original: 23 })
-  act(() => bridge.selectInstance(host.first.documentId, 'program'))
-  const color = screen.getByLabelText('强调颜色')
-  fireEvent.change(color, { target: { value: '#305eaf' } })
-  await act(async () => { fireEvent.blur(color); await state().drainCourseDocument() })
+  await commit(editGlxTrialFigure(moved, '', selected.id, { accent: '#305eaf' }))
   expect(readGlxTrialFigure(current(), '')).toMatchObject({ value: 24, accent: '#305eaf' })
-  expect(host.first.read().undoDepth).toBe(2)
-  await act(async () => { await state().undo(); await state().drainCourseDocument() })
+  expect(owner.read().undoDepth).toBe(2)
+  await history('undo')
   expect(current()).toBe(moved)
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: '恢复原值 23' }))
-    await state().drainCourseDocument()
-  })
-  expect(readGlxTrialFigure(current(), '')?.value).toBe(23)
+  await commit(editGlxTrialFigure(moved, '', selected.id, { value: selected.original }))
+  const reopened = await save()
+  expect(readGlxTrialFigure(reopened.files['index.html'] as string, '')?.value).toBe(23)
 })
 
 it.each(['chart', 'data'])('refreshes the linked %s from the open worksheet and retains independent author edits', async mode => {
@@ -106,85 +84,74 @@ it.each(['chart', 'data'])('refreshes the linked %s from the open worksheet and 
   const html = '<h1>达到 70% 就成行</h1>\n' + (mode === 'data'
     ? '<script>' + xlsxTrialDataScript(source) + '</script>' + drawing
     : '<iframe srcdoc="' + source.replaceAll('&', '&amp;').replaceAll('"', '&quot;') + '"></iframe>')
-  const project = createBlankCourseProjectV10('更新门槛')
-  project.definitions = { program: { id: 'program', role: 'mixed', implementation: { kind: 'builtin', key: 'guoling.html-program' } } }
-  project.instances = { program: { id: 'program', definitionId: 'program', data: { html } } }
-  project.rootIds = ['program']; project.entry = { rootInstanceId: 'program' }
-  const host = await createV10StoreHost(project, undefined, false)
-  const current = () => (host.model().project.instances.program!.data as { html: string }).html
+  const { current, commit, owner, history, save, session } = await report(html)
   const calculate = vi.fn(async () => series(75))
-  vi.stubGlobal('desktopAPI', { xlsxTrialSeries: calculate })
-  await state().connectCourseDocuments(host.api)
+  const dom = new JSDOM()
+  vi.stubGlobal('window', dom.window)
+  vi.stubGlobal('document', dom.window.document)
+  Reflect.set(dom.window, 'desktopAPI', { xlsxTrialSeries: calculate })
   officeFocus.setOpenFiles([{ path, format: 'xlsx' }], null)
   officeFocus.updateLocation(path, { sheet: '原表', part, range: 'H1:I4' })
-  const panel = <XlsxChartSourceTabs value={[tab]}><XlsxCourseTables><Inspector /></XlsxCourseTables></XlsxChartSourceTabs>
-  const change = (action: () => void) => act(async () => {
-    action()
-    await Promise.resolve()
-    await state().drainCourseDocument()
-  })
+  const hook = renderHook(useXlsxChartSources, { wrapper: ({ children }) =>
+    <XlsxChartSourceTabs value={[tab]}>{children}</XlsxChartSourceTabs> })
+  const selection = hook.result.current, id = selection.sources[0].id
+  const incoming = selection.read(id)
+  expect(incoming).toMatchObject({ rows, coordinates: { rows: [1, 2, 3, 4], columns: [8, 9] } })
+  const updated = await selection.trials(id)[0].calculate()
+  expect(calculate).toHaveBeenCalledExactlyOnceWith({ binding: tab.officeSnapshot!.binding, sheet: '原表', input: 'C3', range: 'H1:I4' })
   if (mode === 'data') {
-    state().courseBridge.selectInstance(host.first.documentId, 'program')
-    render(panel)
-    expect(screen.queryByTestId('chart-properties')).toBeNull()
-    await change(() => fireEvent.click(screen.getByRole('button', { name: '从所选范围刷新' })))
-    expect(await screen.findByTestId('glx-trial-refresh')).toHaveTextContent('达到 70% 就成行')
+    // Refresh only the detached reader assignment and preserve the author's drawing script.
+    const next = createProfessionalTrialFigure(incoming,
+      { category: 0, value: 1, headers: 1, reading: 3, readerInputLabel: '乙班人数' }, 'rates', updated)
+    const beforeScript = xlsxTrialDataScript(source)!, nextScript = xlsxTrialDataScript(next)!
+    await commit(current().replace(beforeScript, nextScript))
     expect(current()).toContain('"threshold":0.75')
     expect(current()).toContain(drawing)
-    await act(async () => { await state().undo(); await state().drainCourseDocument() })
+    expect(current()).toContain('<h1>达到 70% 就成行</h1>')
+    expect(current()).not.toContain(path)
+    expect(owner.read().undoDepth).toBe(1)
+    await history('undo')
     expect(current()).toBe(html)
     return
   }
   const figure = () => readGlxTrialFigure(current(), '')!
-  const baseline = figure()
-  const pending = structuredClone(baseline.chart!)
-  pending.style.showLegend = !pending.style.showLegend
-  const field = (id: string, initialValue: string): ComponentAuthorField => ({
-    kind: 'text', initialValue, authorKey: 'selected', scope: { 'document:path': 'pending:0:rates', 'dom:1:data-id': 'rates' },
-    binding: { kind: 'dom', path: [{ tag: 'text', attributes: { id }, index: 0 }], baseline: initialValue, textIndex: 0 },
-  })
-  const point = figure().chart!.series[0].points[1]
-  const selected = field('trial-point-' + point.id, '57.5%')
-  expect(() => applyTrialFieldEdit(html, selected, '85%')).toThrow('工作簿')
-  const category = field('trial-category-' + point.categoryId, '乙班')
-  const renamed = applyTrialFieldEdit(html, category, '乙班家长')!
-  expect(readTrialAuthorField(renamed, category)?.value).toBe('乙班家长')
-  expect(() => applyTrialFieldEdit(renamed, category, '覆盖别人')).toThrow('已变化')
-  state().courseBridge.selectAuthorSpot(host.first.documentId, { ...selected, id: 'live', instanceId: 'program',
-    mountGeneration: 1, localBounds: { width: 48, height: 20, transform: [1, 0, 0, 1, 0, 0] } })
-  render(panel)
-  expect(screen.getByText('读数 · 乙班')).toBeVisible()
-  const direction = screen.getByLabelText('条形方向')
-  const next = (direction as HTMLSelectElement).value === 'vertical' ? 'horizontal' : 'vertical'
-  await change(() => fireEvent.change(direction, { target: { value: next } }))
-  const show = !figure().chart!.style.showLegend
-  await change(() => fireEvent.click(screen.getByLabelText('显示图例')))
-  await change(() => fireEvent.change(screen.getByLabelText('试算输入 C3'), { target: { value: '24' } }))
+  const original = figure().chart!
+  const invalid = structuredClone(original)
+  invalid.series[0].points[1].value = 85
+  expect(() => editGlxTrialFigure(current(), '', 'rates', { chart: invalid })).toThrow('工作簿')
+  const chart = structuredClone(original)
+  if (chart.chartType !== 'bar') throw new Error('Expected a bar chart')
+  const before = session.revision
+  const next = chart.style.barDirection === 'vertical' ? 'horizontal' : 'vertical'
+  const show = !chart.style.showLegend
+  chart.style.barDirection = next
+  chart.style.showLegend = show
+  chart.categories[1].label = '乙班家长'
+  chart.title = '另一位作者的标题'
+  chart.series[0].color = '#1299aa'
+  await commit(editGlxTrialFigure(current(), '', 'rates', {
+    value: 24, chart, feedback: { result: '暂缓', text: '请再问问其他家长。' },
+  }))
+  const edited = current()
+  await expect(commit(editGlxTrialFigure(html, '', 'rates', { chart: original }), before)).rejects.toThrow('工程已改变')
+  expect(current()).toBe(edited)
+  const depth = owner.read().undoDepth
+  const refreshed = refreshGlxTrialFigure(edited, '', 'rates', incoming, updated)
+  expect(refreshed.review).toContainEqual(expect.objectContaining({ text: '达到 70% 就成行' }))
+  await commit(refreshed.html)
+  expect(owner.read().undoDepth).toBe(depth + 1)
   const live = figure()
-  live.chart!.title = '另一位作者的标题'
-  live.chart!.categories[1].label = '第二班'
-  live.chart!.series[0].color = '#1299aa'
-  const merged = rebaseTrialPatch(baseline, live, { chart: pending }).chart!
-  expect(merged.title).toBe('另一位作者的标题')
-  expect(merged.style).toMatchObject({ barDirection: next, showLegend: show })
-  expect(merged.categories[1].label).toBe('第二班')
-  expect(merged.series[0].color).toBe('#1299aa')
-  expect(merged.series[0].points[1].value).toBe(60)
-  pending.title = '冲突的修改'
-  expect(() => rebaseTrialPatch(baseline, live, { chart: pending })).toThrow('同一处')
-  const explanation = screen.getByLabelText('暂缓时的说明')
-  fireEvent.change(explanation, { target: { value: '请再问问其他家长。' } })
-  await change(() => fireEvent.blur(explanation))
-  const before = host.first.read().undoDepth
-  await change(() => fireEvent.click(screen.getByRole('button', { name: '从所选范围刷新' })))
-  expect(await screen.findByTestId('glx-trial-refresh')).toHaveTextContent('达到 70% 就成行')
-  expect(calculate).toHaveBeenCalledWith(expect.objectContaining({ binding: tab.officeSnapshot!.binding }))
-  expect(host.first.read().undoDepth).toBe(before + 1)
-  expect(figure()).toMatchObject({ value: 24, original: 23, threshold: { value: 0.75 },
-    chart: { style: { barDirection: next, showLegend: show } } })
-  expect(figure().feedback).toContainEqual(expect.objectContaining({ result: '暂缓', values: [23, 24, 25, 26], text: '请再问问其他家长。' }))
+  expect(live).toMatchObject({ value: 24, original: 23, threshold: { value: 0.75 },
+    chart: { title: '另一位作者的标题', style: { barDirection: next, showLegend: show } } })
+  expect(live.chart!.categories[1].label).toBe('乙班家长')
+  expect(live.chart!.series[0].color).toBe('#1299aa')
+  expect(live.chart!.series[0].points[1].value).toBe(60)
+  expect(live.feedback).toContainEqual(expect.objectContaining({ result: '暂缓', values: [23, 24, 25, 26], text: '请再问问其他家长。' }))
   expect(current()).toContain('<h1>达到 70% 就成行</h1>')
   expect(current()).not.toContain(path)
-  await act(async () => { await state().undo(); await state().drainCourseDocument() })
+  const reopened = await save()
+  expect(readGlxTrialFigure(reopened.files['index.html'] as string, '')).toEqual(live)
+  await history('undo')
+  expect(current()).toBe(edited)
   expect(figure()).toMatchObject({ value: 24, threshold: { value: 0.7 } })
 }, 20000)

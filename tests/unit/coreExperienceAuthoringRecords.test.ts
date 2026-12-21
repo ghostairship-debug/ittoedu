@@ -1,55 +1,39 @@
-import { testContainerInstance } from '../helpers/glxWorkFixture'
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
-import { applyComponentOperation, captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { prepareWebAuthoringRecordEdits } from '../../src/components/web/authoringRecords'
-import { WEB_DEFINITION, webDataSchema } from '../../src/components/web/data'
-import type { ComponentAuthorSpotInput } from '../../src/shared/contracts/component-platform/runtime'
+import { createGlxBytes, createGlxModel, readGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { patchHtmlAuthoringRecords, readHtmlAuthoringRecords, UnresolvedHtmlAuthoringEdit } from '../../src/shared/html/htmlAuthoringRecords'
+import type { ComponentAuthorRecord } from '../../src/shared/html/preview/contracts'
+import { replayScriptBytes } from '../../src/shared/html/v2/organizeRemapVerify'
 import { htmlPreviewRequestSchema, htmlPreviewTargetReportSchema } from '../../src/shared/workbench/htmlPreview'
 import { htmlSourceEditCommandSchema } from '../../src/shared/html/sourceEditCommands'
 
-const spot: ComponentAuthorSpotInput & { instanceId: string } = { instanceId: 'web', kind: 'text', authorKey: 'local-a',
-  scope: { 'item.id': 'conversation-1' }, binding: { kind: 'dom', path: [{ tag: 'p', index: 0 }], baseline: 'Original' },
-  initialValue: 'Original', localBounds: { width: 100, height: 20, transform: [1, 0, 0, 1, 0, 0] } }
-function fixture() {
-  const project = createBlankCourseProjectV10('内部编辑')
-  project.definitions[WEB_DEFINITION.id] = WEB_DEFINITION
-  project.instances.web = { id: 'web', definitionId: WEB_DEFINITION.id, data: { html: '<div id="root"></div>' } }
-  testContainerInstance(project, 0).childIds = ['web']
-  return project
+const source = '<body><p id="first">Original</p><p id="second">Original</p></body>'
+const spot: ComponentAuthorRecord = {
+  kind: 'text', binding: { kind: 'dom', baseline: 'Original', textIndex: 0,
+    path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0, attributes: { id: 'first' } }] },
+  overrides: { text: 'Edited' },
 }
-it('saves a first internal text edit with its local binding and reopens the same author value', () => {
-  const project = fixture(), edits = prepareWebAuthoringRecordEdits(project, spot, { text: 'Edited' })
-  const driver = new CourseV10Driver(), model = driver.apply({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, captureComponentOperation(project, edits))
-  const reopened = driver.load(driver.serialize(model))
-  if (reopened.kind !== 'course-v10') throw new Error('Expected V10')
-  const data = reopened.project.instances.web.authoring!
-  expect(data.records?.['local-a']).toEqual({ kind: 'text', scope: spot.scope, binding: spot.binding, overrides: { text: 'Edited' } })
+
+it('persists the first text edit in its HTML original and reopens it without an overlay', async () => {
+  const updated = patchHtmlAuthoringRecords(source, { first: spot })
+  const model = createGlxModel({ title: '内部编辑', files: { 'index.html': Buffer.from(updated) } })
+  const reopened = modelToProjectData(await readGlxModel(await createGlxBytes(model))).files['index.html'] as string
+  expect(reopened).toBe(source.replace('Original', 'Edited'))
+  expect(readHtmlAuthoringRecords(reopened)).toEqual({})
+  expect(replayScriptBytes(reopened)).toBe(0)
 })
-it('merges a delayed text edit with newer geometry and another internal object but rejects changed text', () => {
-  let project = fixture()
-  // A first AI reply is prepared against current data after the human has created local records.
-  project = applyComponentOperation(project, captureComponentOperation(project, prepareWebAuthoringRecordEdits(project, spot, { geometry: { translateX: 12 } })))
-  project = applyComponentOperation(project, captureComponentOperation(project, prepareWebAuthoringRecordEdits(project, { ...spot, authorKey: 'local-b' }, { text: 'Other edit' })))
-  project = applyComponentOperation(project, captureComponentOperation(project, prepareWebAuthoringRecordEdits(project, spot, { text: 'Edited' })))
-  expect(project.instances.web.authoring!.records!['local-a'].overrides).toEqual({ text: 'Edited', geometry: { translateX: 12 } })
-  const capture = { ...spot, initialValue: 'Edited' }
-  const text = captureComponentOperation(project, prepareWebAuthoringRecordEdits(project, capture, { text: 'AI revision' }))
-  project = applyComponentOperation(project, captureComponentOperation(project, prepareWebAuthoringRecordEdits(project, capture, { geometry: { translateX: 35, width: 210 } })))
-  project = applyComponentOperation(project, captureComponentOperation(project, prepareWebAuthoringRecordEdits(project, { ...spot, authorKey: 'local-b', initialValue: 'Other edit' }, { text: 'Newer other edit' })))
-  project = applyComponentOperation(project, text)
-  const records = project.instances.web.authoring!.records!
-  expect(records['local-a'].overrides).toEqual({ text: 'AI revision', geometry: { translateX: 35, width: 210 } })
-  expect(records['local-b'].overrides.text).toBe('Newer other edit')
-  expect(() => prepareWebAuthoringRecordEdits(project, capture, { text: 'Stale' })).toThrow('内容已变化')
-  const nextText = captureComponentOperation(project, prepareWebAuthoringRecordEdits(project, { ...capture, initialValue: 'AI revision' }, { text: 'Later' }))
-  const rebound = structuredClone(project)
-  ;rebound.instances.web.authoring!.records!['local-a'].scope = { 'item.id': 'another-item' }
-  expect(() => applyComponentOperation(rebound, nextText)).toThrow('目标内容或归属已变化')
-  expect(() => prepareWebAuthoringRecordEdits(rebound, { ...capture, initialValue: 'AI revision' }, { text: 'Old object reply' })).toThrow('对象绑定已变化')
+
+it('merges a delayed text edit with a newer drag and another object while refusing stale text and mismatched bindings', () => {
+  const moved = patchHtmlAuthoringRecords(source, { first: { ...spot, overrides: { geometry: { translateX: 35 } } } })
+  const draft = moved.replace('id="second">Original', 'id="second">Human')
+  const updated = patchHtmlAuthoringRecords(draft, { first: spot })
+  expect(updated).toMatch(/translate:\s*35px 0px/)
+  expect(updated).toContain('>Edited</p><p id="second">Human</p>')
+  for (const changed of [updated, draft.replace('id="first"', 'id="other"')])
+    expect(() => patchHtmlAuthoringRecords(changed, { first: spot })).toThrow(UnresolvedHtmlAuthoringEdit)
 })
+
 it('carries the same local record through HTML reports and accepts a single source gesture batch', () => {
   const record = { kind: 'text', scope: spot.scope, binding: spot.binding, overrides: { text: 'Edited', geometry: { translateX: 35 } } }
   const report = htmlPreviewTargetReportSchema.parse({ handle: 'hit', kind: 'text', domPath: [], sectionOrder: null,

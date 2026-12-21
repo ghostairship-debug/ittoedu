@@ -8,9 +8,13 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { MediaCapabilityService, type MediaConnectionCapability } from '../../src/main/workbench/media/MediaCapabilityService'
 import { SpeechMediaJobAdapter } from '../../src/main/workbench/media/SpeechMediaJobAdapter'
 import { prepareMediaResource } from '../../src/main/workbench/admittedMediaResource'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { importCourseSounds } from '../../src/renderer/media/commitCourseMediaAuthoring'
-import { createV10StoreHost } from '../helpers/courseV10StoreHost'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { insertGlxFile } from '../../src/main/workbench/glx/GlxInsert'
+import { exportGlxOriginal } from '../../src/main/workbench/glx/GlxDelivery'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
+import { mediaDeliveries, wavFixture } from '../helpers/glxMediaResources'
 import type { ModelConnectionSnapshot } from '../../src/shared/workbench/modelProvider'
 
 const roots: string[] = [], servers: Server[] = []
@@ -21,17 +25,6 @@ afterEach(async () => {
     await fs.rm(root, { recursive: true, force: true })
   }
 })
-
-/** Fixed one-second mono PCM fixture. This is test audio, never claimed as generated speech. */
-function wavFixture(): Uint8Array {
-  const bytes = Buffer.alloc(44 + 16_000)
-  bytes.write('RIFF', 0); bytes.writeUInt32LE(bytes.length - 8, 4); bytes.write('WAVEfmt ', 8)
-  bytes.writeUInt32LE(16, 16); bytes.writeUInt16LE(1, 20); bytes.writeUInt16LE(1, 22)
-  bytes.writeUInt32LE(8_000, 24); bytes.writeUInt32LE(16_000, 28); bytes.writeUInt16LE(2, 32); bytes.writeUInt16LE(16, 34)
-  bytes.write('data', 36); bytes.writeUInt32LE(16_000, 40)
-  for (let index = 0; index < 8_000; index++) bytes.writeInt16LE(Math.round(Math.sin(index * Math.PI * 2 * 440 / 8_000) * 2_000), 44 + index * 2)
-  return new Uint8Array(bytes)
-}
 
 const capability: MediaConnectionCapability = { kind: 'speech', connectionId: 'speech-connection', connectionRevision: 1,
   model: 'fixture-speech', verified: true, billing: 'unknown',
@@ -51,7 +44,7 @@ async function fixture(handler: RequestListener) {
   return { directory, options, service, connection }
 }
 
-it('routes one real local HTTP response through durable audio, formal sounds, save and a fresh archive load', async () => {
+it('routes one real local HTTP response through durable audio, GLX placement, save and extraction from a fresh archive', async () => {
   const requests: { path: string; body: unknown }[] = [], audio = wavFixture()
   const f = await fixture(async (request, response) => {
     const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk))
@@ -69,20 +62,38 @@ it('routes one real local HTTP response through durable audio, formal sounds, sa
   const file = await reopenedService.readResource('author', resource.resourceId)
   expect(file).toMatchObject({ mimeType: 'audio/wav', filename: 'speech.wav' })
   const prepared = await prepareMediaResource(file, () => 'speech-fixture')
-  const h = await createV10StoreHost(createBlankCourseProjectV10('Fixed audio software verification'))
+  expect(prepared.meta).toMatchObject({ kind: 'audio', mimeType: 'audio/wav' })
+  const host = new DocumentHostService(path.join(f.directory, 'documents'))
+  const cold = new DocumentHostService(path.join(f.directory, 'cold'))
+  host.tools.configureHostServices({ media: reopenedService, artifacts: mediaDeliveries(host) })
   try {
-    await importCourseSounds(h.kernel, h.kernel.captureTarget(), [prepared])
-    expect(Object.values(h.model().project.media!.audio.sounds)).toEqual([expect.objectContaining({ assetId: prepared.meta.id })])
-    expect(h.first.read().undoDepth).toBe(1)
-    await h.bridge.save()
+    const initial = await host.createGlx(createGlxModel({ title: 'Fixed audio software verification' }))
+    await host.tools.beginRun({ runId: 'author', actor: 'agent', documents: [], fileAccess: { permission: 'workspace', workspaceRoot: f.directory } })
+    const saved = await host.tools.execute('author', 'save-speech', { name: 'file.save', input: { source: resource.source, destination: 'speech.wav' } })
+    const speech = path.join(f.directory, 'speech.wav')
+    expect(saved).toMatchObject({ kind: 'read', data: { status: 'written', path: speech, byteLength: audio.length } })
+    const session = host.registry.get(initial.documentId)
+    const inserted = await insertGlxFile(session, speech, { epoch: initial.epoch, baseRevision: initial.revision, pageId: 'start' })
+    expect(inserted.undoDepth).toBe(1)
+    await fs.unlink(speech)
     const archivePath = path.join(f.directory, 'fixture.glx')
-    await fs.writeFile(archivePath, h.disk.get('saved.glx')!)
-    const loaded = h.driver.load(new Uint8Array(await fs.readFile(archivePath)))
-    if (loaded.kind !== 'course-v10') throw new Error('Expected fresh V10 archive load')
-    expect(loaded.project.assets[prepared.meta.id]).toMatchObject({ kind: 'audio', mimeType: 'audio/wav' })
-    expect(loaded.resources.assets[prepared.meta.id].byteLength).toBe(16_044)
-    await h.bridge.undo(); expect(h.model().project.assets[prepared.meta.id]).toBeUndefined()
-  } finally { h.bridge.dispose() }
+    await host.saveGlx(initial.documentId, archivePath)
+    const loaded = await cold.open(archivePath)
+    const blocks = modelToProjectData(loaded.model).canvas.blocks
+    expect(blocks).toHaveLength(1)
+    const original = blocks[0]!.path
+    expect(loaded.model.resources.glx!.media[original]).toMatchObject({ mime: 'audio/wav', size: 16_044 })
+    const extracted = path.join(f.directory, 'extracted.wav')
+    await exportGlxOriginal(cold.registry.get(loaded.documentId), loaded, original, extracted)
+    expect(await fs.readFile(extracted)).toEqual(Buffer.from(audio))
+    expect(await session.execute({ documentId: initial.documentId, epoch: initial.epoch, actor: 'human',
+      operationId: 'undo', baseRevision: session.read().revision, mutation: { type: 'undo' } })).toMatchObject({ status: 'applied' })
+    expect(session.read().model).toEqual(initial.model)
+  } finally {
+    await host.tools.stop('author')
+    await closeTestDocuments(cold)
+    await closeTestDocuments(host)
+  }
   reopenedService.beginRun('other', { writable: true })
   await expect(reopenedService.readResource('other', resource.resourceId)).rejects.toThrow('不属于当前任务')
   await reopenedService.stopRun('author')

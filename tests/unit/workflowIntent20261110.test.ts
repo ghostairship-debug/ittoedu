@@ -42,7 +42,7 @@ describe('intent compilation using the existing workflow graph', () => {
   })
   const slideAuthor = { name: '呈现稿', task: '分幕讲述海底生态', materials: ['采访记录.md'] }
   const script = '稿件/呈现稿.md'
-  const slides = { project: 'document-1', firstPage: 'pages/01-第1页.json' }
+  const slides = { project: 'document-1', firstPage: 'index.html' }
   const reader = { name: '核对讲义', task: '根据已装配的作品核对讲义', after: [slideAuthor.name] }
   it('creates named GLX files with the same file.write contract for programs and slides', () => {
     const graph = compileWorkflowPlan({ tasks: [
@@ -53,55 +53,48 @@ describe('intent compilation using the existing workflow graph', () => {
     const created = graph.nodes.filter(node => node.kind === 'tool' && node.call.name === 'file.write')
     expect(created).toMatchObject([
       { id: program + ':create-program', needs: [program], call: { input: {
-        mode: 'create', kind: 'course-v10', content: '', path: '.', name: '互动.glx' } } },
+        mode: 'create', kind: 'glx-v2', destination: '互动.glx', manuscript: { from: { $artifact: { node: program, name: 'index.html' } } } } } },
       { id: deck + ':create-slides', needs: [deck + ':save'], call: { input: {
-        mode: 'create', kind: 'course-v10', content: '', path: '成品', name: '海底.glx', prepareParent: true } } },
+        mode: 'create', kind: 'glx-v2', destination: '成品/海底.glx', manuscript: { pagesFrom: { $artifact: { node: deck, name: script } } } } } },
     ])
     expect(graph.nodes.some(node => node.kind === 'tool' && node.call.name === 'file.create')).toBe(false)
   })
   it('seals the author reply and adopts the published manuscript before saving and checking its GLX', () => {
-    const check = { name: 'file.read', input: { source: 'project', project: slides.project, path: 'pages' } }
+    const check = { name: 'file.read', input: { source: 'project', project: slides.project, section: 'deck' } }
     const compiled = resolveWorkflowDefinition({ action: 'start', plan: { tasks: [
       { ...slideAuthor, output: { path: script, slides: { ...slides, assetBase: '照片', save: true } }, check }, reader,
     ] } })!
     const id = workflowTaskIdentity(slideAuthor.name)
-    const [author, publish, adopt, save, reveal, choice, inspect, review] = validateWorkflowDefinition(compiled).nodes
+    const [author, publish, adopt, save, inspect, review] = validateWorkflowDefinition(compiled).nodes
     expect(author).toMatchObject({ id, kind: 'worker', product: { file: script, format: 'text' },
       delegation: { delivery: 'text', sources: slideAuthor.materials } })
     if (author?.kind !== 'worker' || adopt?.kind !== 'tool') throw new Error('Expected slide author and adoption tool')
     expect(author.task).toContain(slideAuthor.task)
     expect(author.task).toMatch(/html/i)
-    expect(author.task).toContain('data-guoling-reveal')
-    expect(author.task).toContain('data-guoling-nav="step.next"')
-    expect(author.task).toContain('data-guoling-nav="step.previous"')
+    expect(author.task).toContain('data-jump="start"')
+    expect(author.task).toContain('data-jump="page-2"')
     expect(publish).toMatchObject({ id: id + ':save', needs: [id], call: { name: 'file.save',
       input: { source: { $artifact: { node: id, name: script } }, destination: script } } })
-    expect(adopt).toMatchObject({ id: id + ':slides', needs: [publish!.id], call: { name: 'project.apply',
-      input: { ...slides, assetBase: '照片', path: 'pages', intent: 'surface.add', pagesFrom: script } } })
+    expect(adopt).toMatchObject({ id: id + ':slides', needs: [publish!.id], call: { name: 'project.edit',
+      input: { ...slides, assetBase: '照片', pagesFrom: { $artifact: { node: id, name: script } } } } })
     expect(save).toMatchObject({ id: id + ':save-slides', needs: [adopt.id], call: { name: 'file.save', input: { target: slides.project } } })
-    for (const [kind, node, dependency] of [['reveal', reveal, save], ['choice', choice, reveal]] as const) {
-      const path = ['data', 'playbackChecks', kind]
-      expect(node).toMatchObject({ id: id + ':check-' + kind, needs: [dependency!.id],
-        when: { node: adopt.id, path: [...path, 'available'], equals: true },
-        call: { name: 'view.check', input: { $ref: { node: adopt.id, path: [...path, 'input'] } } } })
-    }
-    expect(inspect).toMatchObject({ id: id + ':check', needs: [choice!.id], call: check })
+    expect(inspect).toMatchObject({ id: id + ':check', needs: [save!.id], call: check })
     const dependencies = [id, inspect!.id]
     expect(review!.needs).toEqual(dependencies)
     const revised = resolveWorkflowDefinition({ action: 'revise', revision: 1, reason: '复核交付', plan: { tasks: [reader] } }, compiled)!
     expect(revised.nodes[0]!.needs).toEqual(dependencies)
 
-    for (const commit of ['committed', 'not_committed'] as const) {
+    for (const applied of [true, false]) {
       const state = createWorkflow(compiled)
       state.nodes[id]!.status = state.nodes[publish!.id]!.status = 'succeeded'
       const application = state.nodes[adopt.id]!
       application.status = 'running'
       settleWorkflowTool(application, { origin: 'host', callId: 'adopt', providerCallId: 'adopt', requestId: 'workflow:1',
-        call: adopt.call, state: 'returned', result: { kind: 'read', data: { commit, usability: commit === 'committed' ? 'partial' : 'unusable',
-          delivery: 'not_requested', insertedIds: commit === 'committed' ? ['page-one'] : [],
-          diagnostics: [{ level: 'error', code: 'presentation-script-incomplete', message: '部分画面缺少内容' }] } } }, 1)
-      expect(application.status).toBe(commit === 'committed' ? 'succeeded' : 'failed')
-      expect(readyWorkflowNodes(state, () => undefined).ready.map(node => node.id)).toEqual(commit === 'committed' ? [save!.id] : [])
+        call: adopt.call, state: 'returned', result: applied ? { kind: 'read', data: {
+          operationId: 'adopt', status: 'applied', pageCount: 2, beforeRevision: 0, revision: 1, overlaps: [], outOfBounds: [] } }
+          : { kind: 'error', code: 'workflow-source-invalid', message: '部分画面缺少内容' } }, 1)
+      expect(application.status).toBe(applied ? 'succeeded' : 'failed')
+      expect(readyWorkflowNodes(state, () => undefined).ready.map(node => node.id)).toEqual(applied ? [save!.id] : [])
     }
   })
   it.each([[false, ':slides'], [true, ':save-slides']] as const)(
@@ -110,8 +103,8 @@ describe('intent compilation using the existing workflow graph', () => {
       const graph = compileWorkflowPlan({ tasks: [author, reader] })
       const id = workflowTaskIdentity(author.name)
       const calls = graph.nodes.flatMap(node => node.kind === 'tool' ? [node.call.name] : [])
-      expect(calls).toEqual(save ? ['file.save', 'project.apply', 'file.save', 'view.check', 'view.check'] : ['file.save', 'project.apply'])
-      const dependencies = save ? [id, id + suffix, id + ':check-reveal', id + ':check-choice'] : [id, id + suffix]
+      expect(calls).toEqual(save ? ['file.save', 'project.edit', 'file.save'] : ['file.save', 'project.edit'])
+      const dependencies = [id, id + suffix]
       expect(graph.nodes.at(-1)!.needs).toEqual(dependencies)
       const revised = resolveWorkflowDefinition({ action: 'revise', revision: 1, reason: '核对最终作品', plan: { tasks: [reader] } }, graph)!
       expect(revised.nodes[0]!.needs).toEqual(dependencies)
@@ -128,46 +121,36 @@ describe('intent compilation using the existing workflow graph', () => {
     { present: ['choice'] },
     { present: ['reveal'] },
     { present: ['reveal', 'choice'] },
-  ])('checks only the available interactions in the saved preview, in order: $present', async ({ present }) => {
+  ])('checks only the requested interactions in the saved preview, in order: $present', async ({ present }) => {
+    const steps = present.map(kind => ({ action: 'click', target: { label: kind === 'reveal' ? '下一步' : '提交选择' }, expect: { text: kind } }))
+    const check = { name: 'view.check', input: { project: slides.project, path: slides.firstPage, purpose: 'required', steps } }
     const graph = createWorkflow(compileWorkflowPlan({ tasks: [
-      { ...slideAuthor, output: { path: script, slides: { ...slides, save: true } } }, reader,
+      { ...slideAuthor, output: { path: script, slides: { ...slides, save: true } }, ...(steps.length && { check }) }, reader,
     ] }))
     const authorId = workflowTaskIdentity(slideAuthor.name)
     for (const suffix of ['', ':save', ':slides', ':save-slides']) graph.nodes[authorId + suffix]!.status = 'succeeded'
-    const check = (kind: string, label: string) => present.includes(kind) ? { available: true,
-      input: { project: slides.project, path: kind + '.json', purpose: 'required',
-        steps: [{ action: 'click', target: { label }, expect: { text: kind } }] } } : { available: false }
-    const playbackChecks = { reveal: check('reveal', '下一步'), choice: check('choice', '提交选择') }
-    const output = (node: string) => node === authorId + ':slides' ? { kind: 'read', data: { playbackChecks } } : undefined
+    const output = () => undefined
     const clicks: string[] = []
-    for (const kind of present) {
+    if (steps.length) {
       const frontier = readyWorkflowNodes(graph, output)
-      expect(frontier.ready.map(node => node.id)).toEqual([authorId + ':check-' + kind])
-      for (const skipped of frontier.skipped) graph.nodes[skipped]!.status = 'skipped'
+      expect(frontier.ready.map(node => node.id)).toEqual([authorId + ':check'])
       const node = frontier.ready[0]!
       if (node.kind !== 'tool') throw new Error('Expected a playback check')
       const input = viewCheckInputSchema.parse(resolveWorkflowInput(node.call.input, output))
-      const expectedLabel = kind === 'reveal' ? '下一步' : '提交选择'
-      expect(input).toMatchObject({ path: kind + '.json', purpose: 'required' })
-      const result = await executeViewCheck(input, async () => ({ kind: 'read', data: {
-        elements: [{ label: expectedLabel, text: expectedLabel, role: 'button', handle: kind }],
-      } }), async (_index, tool, target) => {
+      expect(input).toMatchObject({ path: slides.firstPage, purpose: 'required' })
+      const elements = steps.map(({ target }, i) => ({ ...target, text: target.label, role: 'button', handle: present[i] }))
+      const result = await executeViewCheck(input, async () => ({ kind: 'read', data: { elements } }), async (_index, tool, target) => {
         expect(tool).toBe('view.click')
         clicks.push(target.handle)
         return { kind: 'read', data: { actionReceipt: { dispatch: 'dispatched', application: 'applied', observation: 'complete' },
-          elements: [{ text: kind }] } }
+          elements: [...elements, { text: target.handle, role: 'status', label: target.handle }] } }
       }, () => null)
       settleWorkflowTool(graph.nodes[node.id]!, { callId: node.id, providerCallId: node.id, requestId: 'workflow:1',
         call: { name: node.call.name, input }, state: 'returned', result }, 1)
       expect(graph.nodes[node.id]!.status).toBe('succeeded')
     }
     expect(clicks).toEqual(present)
-    const settled = readyWorkflowNodes(graph, output)
-    expect(settled.ready.map(node => node.id)).toEqual([workflowTaskIdentity(reader.name)])
-    for (const kind of ['reveal', 'choice'].filter(kind => !present.includes(kind))) {
-      const id = authorId + ':check-' + kind
-      expect(settled.skipped.includes(id) || graph.nodes[id]!.status === 'skipped').toBe(true)
-    }
+    expect(readyWorkflowNodes(graph, output).ready.map(node => node.id)).toEqual([workflowTaskIdentity(reader.name)])
   })
   it('reports an incompatible Slides manuscript at planning time and accepts a .markdown source', () => {
     const compile = (path: string, format: 'json' | 'text') => compileWorkflowPlan({
@@ -176,7 +159,7 @@ describe('intent compilation using the existing workflow graph', () => {
     expect(() => compile('呈现.txt', 'text')).toThrow(/\.md/)
     expect(() => compile('呈现.md', 'json')).toThrow(/text/)
     expect(compile('呈现.markdown', 'text').nodes).toContainEqual(expect.objectContaining({
-      call: expect.objectContaining({ name: 'project.apply', input: expect.objectContaining({ pagesFrom: '呈现.markdown' }) }),
+      call: expect.objectContaining({ name: 'project.edit', input: expect.objectContaining({ pagesFrom: { $artifact: { node: workflowTaskIdentity(slideAuthor.name), name: '呈现.markdown' } } }) }),
     }))
   })
   it('resolves a remaining-task plan against preserved named outputs without asking the model to repeat executed nodes', () => {

@@ -1,73 +1,69 @@
-import { createTestProjectFromLegacy } from '../helpers/glxWorkFixture'
-import { componentSurfaces } from '../../src/shared/contracts/component-platform/project'
-import { existsSync, readFileSync } from 'node:fs'
+import { parse } from '@babel/parser'
+import { act, renderHook } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
-import { resolveWorkspaceRoute } from '@/renderer/ui/workspaces/WorkspaceRouteContext'
-import type { CourseProjectV10 } from '@/shared/contracts/component-platform'
+import { describe, expect, it, vi } from 'vitest'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { useDocumentTabsController } from '../../src/renderer/lessonWorkspace/controller/useDocumentTabsController'
+import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import { LEGACY_QUERY_CATALOG_DIGEST, LEGACY_RECORD_STATUSES, LEGACY_SCAN_SCOPE, LEGACY_SCANNER_VERSION, LEGACY_SCOPE_DIGEST } from '../../scripts/check-legacy-consumers'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..')
-const source = (path: string) => readFileSync(join(root, 'src/renderer', path), 'utf8')
 
 describe('current read models and authoring ownership boundaries', () => {
-  it('keeps property and workspace leaves independent of Store, archive and retired Surface writers', () => {
-    const leaves = ['ui/properties/PropertyControls.tsx', 'ui/properties/SlideNativePropertiesPanel.tsx',
-      'ui/properties/CourseGlobalPropertiesPanel.tsx', 'ui/properties/RuntimePropertiesPanel.tsx',
-      'ui/properties/FlowPropertiesPanel.tsx', 'ui/properties/SpatialPropertiesPanel.tsx',
-      'ui/workspaces/SlideLocationWorkspace.tsx', 'ui/workspaces/SlideDynamicAuthoringOverlay.tsx',
-      'ui/workspaceSlideAuthoring.ts', 'ui/workspaces/FlowLocationWorkspace.tsx',
-      'ui/flow/useFlowTextAuthoringController.ts']
-    expect(existsSync(join(root, 'src/renderer/ui/flow/FlowOverlayAuthoringLayer.tsx'))).toBe(false)
-    for (const file of leaves) {
-      expect(source(file), file).not.toMatch(/from ['"][^'"]*editorStore['"]|useEditorStore|slideEditorProjection/)
-      expect(source(file), file).not.toMatch(/from ['"][^'"]*\/projectTypes['"]|selectActiveScene|\bCourseProjectDocument\b/)
-      expect(source(file), file).not.toMatch(/spatialEditorCommands|spatialCameraCommands|spatialPathCommands|spatialRelationCommands|spatialSemanticZoom/)
-      expect(source(file), file).not.toMatch(/executeFlowEditorCommand|updateFlowEditorBlock|commitFlowFormulaAst|importAndReplaceFlowMediaBlock|courseAssetSidecar|\bnextDocument\b/)
+  it('keeps the GLX canvas and document views independent of archive writers and private editor stores', () => {
+    const views = ['lessonWorkspace/view/WorkspaceContentHost', 'documentFiles/LessonDocumentEditor',
+      'glx/GlxWorkspace', 'glx/GlxSurface', 'glx/GlxInspector', 'glx/GlxPageRail',
+      'glx/GlxSourceEditor', 'glx/GlxOfficeEditor', 'glx/GlxBindingsDialog', 'glx/GlxDeliveryDialog']
+    for (const view of views) {
+      const code = readFileSync(join(root, 'src/renderer', view + '.tsx'), 'utf8')
+      // Check imports, not text containing "getState" in an unrelated callback.
+      const { program } = parse(code, { sourceType: 'module', plugins: ['typescript', 'jsx'] })
+      const refs = program.body.flatMap(item => item.type === 'ImportDeclaration' ? [item.source.value] : [])
+      expect(refs.filter(path => /(?:^|\/)(?:store\/editorStore|core\/(?:glx\/container|drivers|delivery)|shared\/contracts\/component-platform)(?:\/|$)|^(?:node:)?fs(?:\/|$)/.test(path)), view).toEqual([])
     }
-    expect(source('ui/NodesTab.tsx')).not.toMatch(/courseProjectArchive|courseProjectMigration|slideEditorProjection/)
-    expect(source('ui/Workspace.tsx')).not.toMatch(/editorStore|getState|setState|playerAuthoringProtocol|materializeScene|selectActiveScene|slideEditorCommands|mountPublished/)
-    expect(source('ui/PropertiesTab.tsx')).not.toMatch(/(?:SlideNative|Flow|Spatial|CourseGlobal)PropertiesPanel/)
-    expect(source('ui/properties/PropertiesPanelRouter.tsx')).not.toMatch(/editorStore|useEditorStore|AuthoringIntent/)
-    // FlowWorkspace is the current composition entry: its Store selectors obtain the
-    // shared Bridge/Kernel and draft owners, while formal edits use captured commands.
-    const flow = source('ui/FlowWorkspace.tsx')
-    expect(flow).toMatch(/state => state\.courseBridge/); expect(flow).toMatch(/state => state\.courseKernel/)
-    expect(flow).not.toMatch(/setState|\bCourseProjectDocument\b|executeFlowEditorCommand|updateFlowEditorBlock|courseAssetSidecar|\bnextDocument\b/)
   })
 
-  it('keeps the application composition and Store free of retired schemas, archive writers and duplicated lifecycle ownership', () => {
-    for (const file of ['app/useCourseProjectLifecycle.ts', 'app/useCourseDelivery.ts', 'app/useMediaImport.ts',
-      'app/useComponentLibrary.ts', 'app/useEditorKeyboardRouter.ts', 'runtime/commitRuntimeAuthoring.ts',
-      'media/commitCourseMediaAuthoring.ts', 'components/commitComponentPackageAuthoring.ts', 'interactions/commitInteractionAuthoring.ts']) {
-      expect(source(file), file).not.toMatch(/from ['"][^'"]*editorStore['"]|useEditorStore/)
-      expect(source(file), file).not.toMatch(/from ['"][^'"]*\/projectTypes['"]|\bProjectDocument\b/)
-    }
-    const lifecycle = source('app/useCourseProjectLifecycle.ts')
-    expect(lifecycle).not.toMatch(/from ['"][^'"]*\/export\/|buildPublishedCourse|coursePlayerTryRun|openDefaultCourseProjectAsync|saveCourseProjectDocumentAsync|RecoveryWriteCoordinator/)
-    expect(source('app/useCourseDelivery.ts')).not.toMatch(/EditorState\.project|\bExportPayload\b|\bPlayerApp\b/)
-    const app = source('App.tsx')
-    expect(app).not.toMatch(/saveInFlightRef|saveCourseProjectDocumentAsync|openDefaultCourseProjectAsync|RecoveryWriteCoordinator|createRecoveryWriteCoordinator|courseArchiveDataFromSnapshot|shouldOfferCourseProjectRecovery|recoveryCoordinatorRef|recoveryRevisionRef|recoveryDecisionComplete|coordinator\.schedule\(/)
-    expect(app).not.toMatch(/buildPublishedCourseStandaloneHtml|buildPublishedCourseWebPackageAsync|\bbuildCoursePptx\b|buildCoursePrintArtifacts|\bbuildFlowDocx\b|buildPublishedCourseV2Payload|activeCoursePublishSources|courseDeliveryUnavailable|const handleExport(?:Html|Pptx|Pdf|Docx|WebPackage)|const handlePreview/)
-    expect(app).not.toMatch(/planMediaBatchImport|createImageAssetImport|createMediaAssetImport|prepareHashedMediaBatch|prepareAssetBatch|buildAssetContentHashIndex|dedupeCourseMediaImports|commitMediaBatchImport|importComponentPackageAsync|planCatalogBatchJoin|componentCatalogInstallStatus|shouldIgnoreSlideLayerDeleteForFocus|window\.addEventListener\('keydown'|event\.key === '(?:Delete|Backspace)'|resolveKeyboardDeleteDisposition|\bcollectProjectHealth\b/)
-    const store = source('store/editorStore.ts')
-    expect(store).not.toMatch(/CourseV9Driver|schemaVersion:\s*9|slideCandidateSidecar|derivedV8ProjectFrom|projectCandidatePreviewDocument|\bproduce\(|\bcreateCourseProjectArchive\b|\bopenCourseProjectArchive\b/)
-    const composition = store.slice(store.indexOf('export const useEditorStore = create<EditorState>'), store.indexOf('export const selectActiveScene'))
-    expect(composition).not.toMatch(/\bplan[A-Z]\w+\(|\b(?:addSlide(?:Text|Image|Video|Shape|Formula|Component)Layer|executeFlowEditorCommand|commitSlideProjectMutation)\(/)
-    expect(source('store/slices/courseLifecycleSlice.ts')).not.toMatch(/migrateProjectV8ToCourseProjectV9/)
-    expect(readFileSync(join(root, 'src/shared/courseProjectModel.ts'), 'utf8')).not.toMatch(/migrateProjectV8ToCourseProjectV9/)
-    expect(source('components/teacherControllerComponent.ts')).not.toMatch(/useEditorStore/)
+  it('only reveals a target in its active GLX session and keeps a newer selection when the prior one completes', ({ onTestFinished }) => {
+    // GLX models contain Node Buffers. Use the same typed-array realm as the file host.
+    vi.stubGlobal('Uint8Array', Object.getPrototypeOf(Buffer.prototype).constructor)
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    const documentPort = { openDocument: vi.fn(), saveDocument: vi.fn(), watchDocument: vi.fn() }
+    const { result, unmount } = renderHook(() => useDocumentTabsController({ documentPort }))
+    onTestFinished(unmount)
+    const snapshot = (id: string): DocumentSnapshot => ({
+      documentId: id, epoch: 'open-' + id, revision: 0,
+      binding: { kind: 'file', path: '/' + id + '/same.glx', bindingVersion: 1, version: 'saved' },
+      model: createGlxModel({ title: 'same' }), dirty: false, saving: false,
+      recoverable: true, undoDepth: 0, redoDepth: 0,
+    })
+    const first = snapshot('first'), second = snapshot('second')
+    act(() => {
+      result.current.attachGlx(first, true)
+      result.current.attachGlx(second, false)
+      result.current.attachGlx(first, true)
+    })
+    expect(result.current.tabs.map(tab => [tab.documentId, tab.glx])).toEqual([['first', true], ['second', true]])
+    const a = { projectId: 'first', instanceId: 'photo' }, b = { sheet: '统计', cell: 'A2', version: 'v2' }
+    act(() => result.current.revealGlx('/second/same.glx', b))
+    expect(result.current.glxTarget).toBeUndefined()
+    act(() => result.current.revealGlx('/first/same.glx', a))
+    const previous = result.current.glxTarget!
+    expect(previous).toMatchObject({ tabId: 'first', target: a })
+    act(() => result.current.revealGlx('/first/same.glx', b))
+    act(() => previous.handled())
+    expect(result.current.glxTarget).toMatchObject({ tabId: 'first', target: b })
+    act(() => result.current.setActiveTab('second'))
+    expect(result.current.glxTarget).toBeUndefined()
+    // A .glx filename does not turn a plain text document into a project.
+    expect(() => result.current.attachGlx({ ...snapshot('plain'),
+      model: { kind: 'text', source: 'plain', resources: { assets: {}, components: {} } } }, true)).toThrow(/GLX v2/)
+    expect(result.current.activeTab).toBe('second')
+    expect(result.current.tabs).toHaveLength(2)
+    expect(documentPort.saveDocument).not.toHaveBeenCalled()
   })
 
-  it('routes the single V10 surface identity for all three projections and rejects unavailable targets', () => {
-    const project: CourseProjectV10 = createTestProjectFromLegacy({ schemaVersion: 10, id: 'route', title: 'Mixed', revision: 0, definitions: {}, instances: {},
-      surfaces: [{ id: 'slide', kind: 'slide', title: 'Slide', childIds: [] }, { id: 'flow', kind: 'flow', title: 'Flow', childIds: [] },
-        { id: 'spatial', kind: 'spatial', title: 'Spatial', childIds: [] }], global: { underlay: [], overlay: [] }, assets: {} })
-    for (const surface of componentSurfaces(project)) expect(resolveWorkspaceRoute({ project, surfaceId: surface.id })).toEqual({ kind: surface.kind })
-    for (const signals of [{ project, surfaceId: 'deleted' }, { project, surfaceId: null }, { project: null, surfaceId: 'slide' }])
-      expect(resolveWorkspaceRoute(signals)).toMatchObject({ kind: 'conflict' })
-  })
   it('reads the unique legacy inventory structure and status enum', () => {
     const inventoryPath = join(
       dirname(fileURLToPath(import.meta.url)),

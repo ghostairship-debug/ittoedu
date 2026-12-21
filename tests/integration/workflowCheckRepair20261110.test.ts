@@ -3,21 +3,31 @@ import { spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { build } from 'esbuild'
+import { observationElectronBuild, prepareObservationElectron } from '../helpers/observationElectronBuild'
+import { build as buildRenderer } from 'vite'
 import { tmpdir } from 'node:os'
 import { expect, it } from 'vitest'
 
 async function runCarrier(extra: string[] = []) {
-  const directory = await fs.mkdtemp(path.join(process.cwd(), 'output', 'workflow-check-repair-carrier-'))
+  const base = process.env.AI_SCRATCH ?? path.join(process.cwd(), 'output')
+  await fs.mkdir(base, { recursive: true })
+  const directory = await fs.mkdtemp(path.join(base, 'workflow-check-repair-carrier-'))
+  await prepareObservationElectron(directory)
   try {
     const entry = path.join(directory, 'main.cjs'), preload = path.join(directory, 'programmatic.cjs'), marker = path.join(directory, 'result.json')
     await build({ entryPoints: ['tests/fixtures/workflowCheckRepairCarrier20261110.ts'], outfile: entry,
-      bundle: true, platform: 'node', format: 'cjs', packages: 'external', logLevel: 'silent',
-      banner: { js: "process.on('uncaughtException',error=>{console.error(error);process.exit(1)});process.on('unhandledRejection',error=>{console.error(error);process.exit(1)});" } })
+      ...observationElectronBuild })
     await build({ entryPoints: ['src/preload/programmatic.ts'], outfile: preload,
       bundle: true, platform: 'node', format: 'cjs', external: ['electron'], logLevel: 'silent' })
-    if (extra.includes('--presentation-delivery')) await build({ entryPoints: ['src/main/workbench/documentArchiveWorkerEntry.ts',
-      'src/main/workbench/htmlImport/htmlResourceAnalysisWorker.ts'], outdir: directory, entryNames: '[name]', outExtension: { '.js': '.cjs' },
-      bundle: true, platform: 'node', format: 'cjs', packages: 'external', logLevel: 'silent' })
+    if (extra.includes('--presentation-delivery')) {
+      await build({ entryPoints: ['src/main/workbench/documentArchiveWorkerEntry.ts', 'src/main/workbench/htmlImport/htmlResourceAnalysisWorker.ts'],
+        outdir: directory, entryNames: '[name]', outExtension: { '.js': '.cjs' },
+        ...observationElectronBuild })
+      const renderer = path.join(directory, 'dist-renderer')
+      if (process.env.VIEW_TRANSITION_RENDERER_DIR) await fs.symlink(process.env.VIEW_TRANSITION_RENDERER_DIR, renderer, 'junction')
+      else await buildRenderer({ configFile: false, logLevel: 'error', base: './', publicDir: false, cacheDir: path.join(directory, 'vite-cache'),
+        build: { outDir: renderer, rollupOptions: { input: path.resolve('observation.html') } } })
+    }
     const executable = path.join(process.cwd(), 'node_modules', 'electron', 'dist', 'electron.exe')
     const result = await new Promise<{ code: number | null; output: string }>((resolve, reject) => {
       const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
@@ -38,14 +48,14 @@ it('repairs a real native workflow check through Chromium tools.call and retains
   expect(evidence.results.map((row: { mode: string }) => row.mode)).toEqual(['safe', 'write', 'unknown', 'stale', 'stop', 'permission'])
 }, 90_000)
 
-it('publishes the named presentation manuscript, adopts its pages into the authorized course and saves before the next parent turn', async () => {
-  expect(await runCarrier(['--presentation-delivery'])).toEqual({ pages: 2, commit: 'committed', usability: 'usable',
-    saved: 'saved', revision: 1, dirty: false, childRequests: 1, parentRequests: 2, humanEdit: 'applied' })
+it('publishes the named presentation manuscript, assembles its HTML pages into GLX and saves before the next parent turn', async () => {
+  expect(await runCarrier(['--presentation-delivery'])).toEqual({ pages: 2, commit: 'applied',
+    saved: 'saved', revision: 1, dirty: false, childRequests: 1, parentRequests: 4, humanEdit: 'applied' })
 }, 90_000)
 
 it('delivers the matched reveal frame and the later mismatched step to the parent for a targeted follow-up', async () => {
   const evidence = await runCarrier(['--presentation-delivery', '--mismatched-destination'])
-  expect(evidence).toMatchObject({ revision: 1, parentRequests: 4, humanEdit: 'applied' })
+  expect(evidence).toMatchObject({ revision: 1, parentRequests: 6, humanEdit: 'applied' })
 }, 90_000)
 
 async function cold(mode: string, directory: string) {

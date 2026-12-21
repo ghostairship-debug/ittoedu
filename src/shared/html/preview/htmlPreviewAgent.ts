@@ -324,12 +324,12 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   const sourceChildren: SourceChildren = parent => order.get(parent)?.filter((node): node is Element =>
     node.nodeType === Node.ELEMENT_NODE) ?? parent.children
   const changedSiblings = new WeakSet<Node>()
-  function sourceElement(domPath: HtmlPreviewTargetReport['domPath'], patching = false) {
+  function sourceElement(domPath: HtmlPreviewTargetReport['domPath'], patching = false, owner = doc) {
     const path = htmlPreviewTargetReportSchema.shape.domPath.safeParse(domPath)
     if (!path.success) return
     let element: Element | undefined
     for (const step of path.data) {
-      const parent: Element | Document = element ?? doc
+      const parent: Element | Document = element ?? owner
       if (patching && changedSiblings.has(parent) && !order.has(parent)) return
       element = sourceChildren(parent)[step.index]
       if (element?.localName !== step.name) return
@@ -1146,7 +1146,15 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       const elements = new Map<Element, string | null>()
       for (const patch of message.inline ?? []) {
         if ('domPath' in patch) {
-          const node = sourceElement(patch.domPath, true)
+          let owner = doc
+          for (const path of patch.framePaths ?? []) {
+            const frame = sourceElement(path, true, owner)
+            if (frame?.localName !== 'iframe' || !frame.hasAttribute('srcdoc')) return reject()
+            const child = (frame as HTMLIFrameElement).contentDocument
+            if (!child) return reject()
+            owner = child
+          }
+          const node = sourceElement(patch.domPath, true, owner)
           if (!node || tracking.isRuntimeNode(node) || node.getAttribute('style') !== (patch.attributes.style ?? null)
             || Object.entries(patch.attributes).some(([name, value]) => node.getAttribute(name) !== value)) return reject()
           elements.set(node, patch.style)
@@ -1307,7 +1315,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
         return
       }
       const node = patchNode(message)
-      if (node?.isConnected && node.ownerDocument !== doc && message.authoringRecords) {
+      if (node?.isConnected && node.ownerDocument !== doc && message.authoringRecords && Object.keys(message.authoringRecords).length) {
         // Nested records own the projection, including the entry-relative image
         // base. A raw patch here would resolve replacement URLs in the child.
         const parsed = componentAuthorRecordsSchema.safeParse(message.authoringRecords)

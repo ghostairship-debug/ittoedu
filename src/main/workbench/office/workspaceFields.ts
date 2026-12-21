@@ -6,7 +6,7 @@ import { isWordSource, officeExcelSourceSchema, officeFieldSourceSchema, officeW
   type OfficeFieldInspection, type OfficeFieldParagraph, type OfficeFieldSource, type OfficeRangeCell } from '../../../shared/workbench/officeFields'
 import { wordBody } from './docxContent'
 import { children, descendants, NS, OfficePackage, textOf } from './officePackage'
-import { objects, slideParts } from './pptxContent'
+import { objects, orderedSlides } from './pptxContent'
 import { paragraphText } from './pptxParagraphs'
 import { pptxFieldExtension as extension, tagPrefix } from './workspaceFieldsMarker'
 import { officeTableRange, pptxParagraphCells, wordTableLabels } from './workspaceFieldsTable'
@@ -33,17 +33,25 @@ function paragraphsOf(pkg: OfficePackage): { format: OfficeFieldInspection['form
     })
     return { format: 'docx', paragraphs }
   }
-  slideParts(pkg).forEach((part, slide) => {
-    for (const shape of objects(pkg, part)) {
+  orderedSlides(pkg).forEach(({ part, sourceIndex }, slide) => {
+    const shapes = objects(pkg, part)
+    const kinds = new Map<string, Set<string>>()
+    for (const shape of shapes) {
+      const existing = kinds.get(shape.shapeId) ?? new Set<string>()
+      existing.add(shape.kind)
+      kinds.set(shape.shapeId, existing)
+    }
+    for (const shape of shapes) {
       const shapeId = shape.shapeId
+      const identity = kinds.get(shapeId)!.size > 1 ? shapeId + ':' + shape.kind : shapeId
       const cells = shape.kind === 'table' ? pptxParagraphCells(shape.node) : undefined
       const lines = cells ? descendants(shape.node, NS.drawing, 'p') : shape.paragraphs
       lines.forEach((node, paragraph) => {
         const tableCell = cells?.get(node)
         const label = tableCell
-          ? `第 ${slide + 1} 页 · 表格第 ${tableCell.row + 1} 行第 ${tableCell.column + 1} 列`
-          : `第 ${slide + 1} 页 · ${shape.name || '对象 ' + shapeId} · 第 ${paragraph + 1} 段`
-        paragraphs.push({ part, node, info: { id: `${part}#${shapeId}:${paragraph}`, slide, shapeId, shapeName: shape.name,
+          ? `第 ${sourceIndex + 1} 页 · 表格第 ${tableCell.row + 1} 行第 ${tableCell.column + 1} 列`
+          : `第 ${sourceIndex + 1} 页 · ${shape.name || '对象 ' + shapeId} · 第 ${paragraph + 1} 段`
+        paragraphs.push({ part, node, info: { id: `${part}#${identity}:${paragraph}`, slide, shapeId, shapeName: shape.name,
           paragraph, label, text: paragraphText(node), ...(tableCell && { tableCell }) } })
       })
     }
@@ -283,8 +291,9 @@ function bindRange(pkg: OfficePackage, current: ReturnType<typeof locate>, edit:
 // field extensions and native object identifiers. Distinguish that case from
 // unlinking text in the original object. Never identify a shape by its order.
 function returnedShapes(pkg: OfficePackage) {
-  const pages = descendants(pkg.xml(pkg.main()), NS.slide, 'sldId').map(node => node.getAttribute('id'))
-  const parts = slideParts(pkg)
+  const slides = orderedSlides(pkg)
+  const pages = slides.map(s => s.slideId)
+  const parts = slides.map(s => s.part)
   const byPart = new Map<string, ReturnType<typeof objects>>()
   return (p: OfficeFieldParagraph) => {
     if (p.slide === undefined || !p.shapeName || p.tableCell) return

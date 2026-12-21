@@ -1,19 +1,20 @@
 import path from 'node:path'
 import { compileExistingDelivery, type ExistingDelivery } from '../../../core/tools/WorkflowIntent'
 import { existingDeliveryStart } from '../../../core/tools/WorkflowTools'
-import { committedFact, contentApplyFact, isDynamicResourceNotice, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
+import { committedFact, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
 import { programLayoutIssues, programVerificationSummary } from './programEditVerification'
 import { isOrdinaryTool, ordinaryToolEffect } from '../../../core/tools/ordinaryTools'
 import type { DocumentSnapshotHead } from '../../../shared/workbench/document'
 import type { DocumentSaveExpectedDocument } from '../../../shared/workbench/documentSave'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { availableProgramNames } from '../delivery/programNames'
-import { currentContentRepaired, savedSelection, writtenCompanion, type SettledExecutionRun } from './executionOutcome'
+import { currentSourceDiagnostics, savedSelection, verifiableContentDiagnostics, writtenCompanion, type SettledExecutionRun } from './executionOutcome'
 
 export async function prepareExistingDelivery(record: ExecutionRunRecord, submission: ExecutionToolRecord, intent: ExistingDelivery,
-  snapshot: Pick<DocumentSnapshotHead, 'documentId' | 'epoch' | 'revision' | 'kind' | 'binding'>) {
+  snapshot: Pick<DocumentSnapshotHead, 'documentId' | 'epoch' | 'revision' | 'kind' | 'binding'> & { glx?: boolean }) {
   const { documentId, epoch, revision, binding } = snapshot
-  if (snapshot.kind !== 'course-v10' || !record.input.workspaceRoot) throw new Error('请在当前工作空间中选择要交付的 GLX 工程。')
+  if (!snapshot.glx || !record.input.workspaceRoot)
+    throw new Error('请在当前工作空间中选择要交付的 GLX 工程。')
   const index = record.tools.indexOf(submission)
   const prior = record.tools.slice(0, index)
   // A model may issue the edit and the handoff in one turn. Never publish the
@@ -22,7 +23,6 @@ export async function prepareExistingDelivery(record: ExecutionRunRecord, submis
     const { call } = tool
     if (tool.requestId !== submission.requestId || position === index
       || position < index && !toolFailed(call.name, tool.result)) continue
-    // Only a professional workflow can have e.g. pending object edits or a legacy batch.
     const hasEffect = isOrdinaryTool(call.name) ? ordinaryToolEffect(call.name, call.input) !== null
       : (await import('../../../core/tools/ToolCatalog.js')).toolEffectNames(call).length > 0
     if (!hasEffect) continue
@@ -69,13 +69,8 @@ export function retryableOfflineExport(receipt?: ExecutionToolRecord) {
   return data?.status === 'rejected' && data.format === 'html-offline' && !data.files?.length
 }
 
-/** Static analysis cannot enumerate every dynamic resource. Keep those
- * notices visible without treating them as evidence of broken content. */
 export function programEditNeedsReview(tool: ExecutionToolRecord) {
-  const { call: { name }, result } = tool
-  const apply = contentApplyFact(name, result)
-  return serviceToolOutcome(name, result)?.status === 'applied-with-diagnostics'
-    || !!apply?.diagnostics.some(item => item.level === 'error' || item.level === 'warning' && !isDynamicResourceNotice(item))
+  return serviceToolOutcome(tool.call.name, tool.result)?.status === 'applied-with-diagnostics'
 }
 
 // A completed project export does not settle a separate workbook draft.
@@ -110,10 +105,13 @@ export function existingDeliverySummary(record: SettledExecutionRun, last: Execu
   const version = save?.hostExpectedDocument ?? reader?.hostExpectedDocument
   if (!version) return
   // The ordinary assistant still needs to resolve real content defects.
-  const edits = record.tools.filter(tool => committedFact(tool.call.name, tool.result)?.documentId === version.documentId
-    && !currentContentRepaired(tool))
+  const edits = record.tools.filter(tool => committedFact(tool.call.name, tool.result)?.documentId === version.documentId)
   if (edits.some(programEditNeedsReview)) return
-  const dynamic = edits.some(tool => contentApplyFact(tool.call.name, tool.result)?.diagnostics.some(item => item.level === 'warning'))
+  const issues = record.tools.flatMap(tool => {
+    const receipt = verifiableContentDiagnostics(tool)
+    return receipt && (record.continuationDocumentIds?.get(receipt.documentId) ?? receipt.documentId) === version.documentId
+      ? currentSourceDiagnostics(tool) : []
+  })
   const changed = (record.currentDocuments?.[version.documentId]?.revision ?? 0) > version.revision
   const relative = (name: string) => path.relative(record.input.workspaceRoot!, name)
   const current = edits.findLast(tool => committedFact(tool.call.name, tool.result)?.revision === version.revision)
@@ -121,6 +119,6 @@ export function existingDeliverySummary(record: SettledExecutionRun, last: Execu
     + (exported?.path ? '已导出 ' + relative(exported.path) + '。' : '')
     + programVerificationSummary(current)
     + (changed ? '交付开始后的新修改留在当前稿中。' : '')
-    + [...new Set([...(saved?.warnings ?? []), ...(exported?.warnings ?? [])])].join('。')
-    + (dynamic ? '动态资源及播放效果尚未核验。' : '播放效果尚未核验。')
+    + [...new Set([...(saved?.warnings ?? []), ...(exported?.warnings ?? []), ...issues])].join('。')
+    + '播放效果尚未核验。'
 }

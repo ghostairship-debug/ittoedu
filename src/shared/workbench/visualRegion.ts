@@ -16,7 +16,7 @@ export const visualRegionSchema = z.object({
   surfaceId: identifier.optional(), stateId: identifier.optional(),
   page: index.optional(), part: identifier.optional(), sheet: identifier.optional(),
   candidates: z.array(z.object({
-    kind: z.enum(['instance', 'paragraph', 'image', 'cell', 'shape', 'editorElement', 'html', 'media', 'canvas', 'code', 'page', 'path', 'relation']),
+    kind: z.enum(['block', 'instance', 'paragraph', 'image', 'cell', 'shape', 'editorElement', 'html', 'media', 'canvas', 'code', 'page', 'path', 'relation']),
     id: identifier,
     // Relative to this specific object, in thousandths of its rendered width and height.
     cropPermille: coordinates.refine(box => box.x + box.width <= 1000 && box.y + box.height <= 1000).optional(),
@@ -35,7 +35,7 @@ export function regionSummary(region: VisualRegion): string {
 }
 
 const candidateNames = {
-  instance: '组件', paragraph: '段落', image: '图片', cell: '单元格', shape: '形状', editorElement: '编辑对象',
+  block: '原件块', instance: '组件', paragraph: '段落', image: '图片', cell: '单元格', shape: '形状', editorElement: '编辑对象',
   html: '网页元素', media: '媒体', canvas: '画布', code: '行', page: '页面', path: '路径', relation: '连线',
 }
 export function candidateSummary(item: VisualRegion['candidates'][number]) {

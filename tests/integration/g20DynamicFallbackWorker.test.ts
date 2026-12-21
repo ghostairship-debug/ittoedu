@@ -1,37 +1,42 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs'
-import { expect, it, vi } from 'vitest'
-import { CourseV9Driver } from '../../src/core/drivers/CourseV9Driver'
-import { discoverDynamicContentTargets } from '../../src/core/tools/DynamicContentEditPlanner'
-import { prepareDynamicContentFallbackCapture } from '../../src/main/workbench/observation/DynamicContentFallbackCaptureService'
-import { capturePublishedCourseV2Stage } from '../../src/renderer/export/playerCapture'
-import { renderDynamicFallbackCandidate } from '../../src/renderer/authoring/generation/dynamicFallbackWorker'
-import type { DocumentSnapshot } from '../../src/shared/workbench/document'
+import { afterEach, expect, it, vi } from 'vitest'
+import { glxObservationFixture } from '../helpers/glxObservationFixture'
+import { renderObservationSnapshot, type ObservationWorkerResult } from '../../src/renderer/authoring/generation/observationWorker'
 
-vi.mock('../../src/renderer/export/playerCapture', () => ({ capturePublishedCourseV2Stage: vi.fn()
-  .mockResolvedValue('data:image/png;base64,AA==') }))
-vi.mock('../../src/shared/fonts/installBundledFontFaces', () => ({ installBundledFontFaces: vi.fn() }))
-vi.mock('../../src/shared/fonts/ensureBundledFonts', () => ({ ensureBundledFonts: vi.fn().mockResolvedValue(undefined) }))
+afterEach(() => vi.unstubAllGlobals())
 
-it('M27-T03 worker sends the candidate to Published capture for the exact location and layer', async () => {
-  const driver = new CourseV9Driver()
-  const model = driver.load(new Uint8Array(readFileSync('tests/fixtures/course-project-v9/surface-runtime.h5lesson')))
-  if (model.kind !== 'course-v9') throw new Error('Runtime fixture missing')
-  const snapshot: DocumentSnapshot = { documentId: 'worker-runtime', epoch: 'worker-epoch', revision: model.project.revision,
-    binding: { kind: 'untitled', suggestedName: 'runtime.h5lesson' }, model, dirty: false, saving: false,
-    recoverable: true, undoDepth: 0, redoDepth: 0 }
-  const target = discoverDynamicContentTargets(snapshot, { target: { kind: 'course-object',
-    locationId: 'location-scene-1', itemId: 'slide-surface-runtime' } }).find(value => value.field.kind === 'runtime.value')
-  if (!target) throw new Error('Runtime target missing')
-  const request = prepareDynamicContentFallbackCapture({ target, candidate: model })
-  const result = await renderDynamicFallbackCandidate(request)
-  expect(result).toMatchObject({ projectId: model.project.id, revision: model.project.revision,
-    locationId: target.locationId, surfaceId: target.surfaceId, itemId: target.itemId,
-    dataUrl: 'data:image/png;base64,AA==' })
-  expect(vi.mocked(capturePublishedCourseV2Stage)).toHaveBeenCalledWith(expect.objectContaining({
-    locationId: target.locationId, surfaceId: target.surfaceId, layerItemId: target.itemId,
-    includeGlobalLayerItems: true,
-  }))
-  await expect(renderDynamicFallbackCandidate({ ...request, itemId: 'wrong-item' })).rejects.toThrow(/身份/)
-  expect(vi.mocked(capturePublishedCourseV2Stage)).toHaveBeenCalledTimes(1)
+it('renders the actual candidate block in its named state and respects conditional jumps and frame ownership', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const { project: { manifest, canvas, deck } } = glxObservationFixture('State', ['page', 'end'], data => {
+    data.files['card.html'] = '<button>Preview</button>'
+    data.canvas.blocks.push({ id: 'card', pageId: 'page', path: 'card.html', shared: true,
+      frame: { x: 40, y: 50, w: 180, h: 72, z: 1 } })
+    data.canvas.states.push({ id: 'start', name: 'Start', pageId: 'page', initial: true, visibleBlockIds: [] },
+      { id: 'ready', name: 'Ready', pageId: 'page', visibleBlockIds: ['card'] },
+      { id: 'done', name: 'Done', pageId: 'end' })
+  })
+  const pending = renderObservationSnapshot({ manifest, canvas, deck, locationId: 'page', frames: [
+    { pageId: 'page', url: 'courseware-preview://test/page.html' },
+    { pageId: 'page', blockId: 'card', url: 'courseware-preview://test/card.html' },
+    { pageId: 'end', url: 'courseware-preview://test/end.html' },
+  ] })
+  const read = Reflect.get(window, '__COURSEWARE_OBSERVATION_READ__') as () => Promise<ObservationWorkerResult>
+  const page = document.querySelector<HTMLIFrameElement>('iframe[title="page.html"]')!
+  const card = document.querySelector<HTMLIFrameElement>('iframe[title="card.html"]')!
+  for (const frame of [page, card]) frame.dispatchEvent(new Event('load'))
+  await expect(pending).resolves.toMatchObject({ stateId: 'start', structure: ['page', 'page.html', 'Start'] })
+  expect(card.closest('[hidden]')).not.toBeNull()
+  const go = (source: HTMLIFrameElement, command: object) => window.dispatchEvent(new MessageEvent('message',
+    { source: source.contentWindow, data: { type: 'glx.navigate', ...command } }))
+  go(card, { stateId: 'ready' })
+  go(page, { stateId: 'done', when: ['ready'] })
+  expect((await read()).stateId).toBe('start')
+  go(page, { stateId: 'ready' })
+  expect((await read()).structure).toContain('card.html')
+  expect(card.closest('[hidden]')).toBeNull()
+  expect(card.src).toBe('courseware-preview://test/card.html')
+  expect(card.parentElement!.parentElement!.style).toMatchObject({ left: '40px', top: '50px', width: '180px', height: '72px' })
+  go(card, { stateId: 'done', when: ['ready'] })
+  document.querySelector('iframe[title="end.html"]')!.dispatchEvent(new Event('load'))
+  expect(await read()).toMatchObject({ locationId: 'end', stateId: 'done' })
 })

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { BACKGROUND_E2E_ENV } from '../../src/main/windowVisibility'
 import { USER_QUESTION_TOOL } from '../../src/shared/workbench/userQuestion'
-import { openSelectionFile, readSelectionDocument, selectVisibleText } from './helpers/g20SelectionHarness'
+import { openSelectionCard, openSelectionFile, openSelectionModelSettings, readSelectionDocument, selectVisibleText } from './helpers/g20SelectionHarness'
 
 // M09-T04 real half: one ordinary task on the owner-authorized DeepSeek route (TeamoRouter, the
 // executor's API tool-calling path). The model must ask with the option card, not in plain text,
@@ -39,8 +39,9 @@ test('M09-T04 real DeepSeek task asks through the option card and continues with
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1600, 1000))
     page.on('pageerror', error => errors.push(scrub(error.message)))
     stage = 'connection'
-    await page.getByRole('button', { name: '切换模型', exact: true }).click()
-    await page.getByRole('button', { name: '管理模型与连接…', exact: true }).click()
+    await expect(page.getByRole('button', { name: '新建会话', exact: true })).toBeEnabled()
+    await openSelectionModelSettings(page)
+    await page.locator('details[data-settings-section="connections"] > summary').click()
     await page.getByLabel('供应商标识', { exact: true }).fill('teamorouter')
     await page.getByLabel('账号标识', { exact: true }).fill('owner-m09-real-question')
     await page.getByLabel('API 地址', { exact: true }).fill(endpoint)
@@ -54,38 +55,59 @@ test('M09-T04 real DeepSeek task asks through the option card and continues with
       { id: connection.connection.id, revision: connection.connection.revision })
     evidence.catalog = { checkedAt: new Date().toISOString(), modelCount: catalog.length, requestedModelPresent: catalog.includes(requestedModel) }
     expect(catalog, 'Requested model must be in the live supplier catalog before paid traffic').toContain(requestedModel)
-    await page.getByText('高级：分别指定视觉和图片模型', { exact: true }).click()
-    await page.getByLabel('对话与规划连接', { exact: true }).selectOption(connection.connection.id)
-    await page.getByLabel('对话与规划模型', { exact: true }).selectOption(requestedModel)
+    await page.getByLabel('主力模型连接', { exact: true }).selectOption(connection.connection.id)
+    await page.getByLabel('主力模型', { exact: true }).selectOption(requestedModel)
     await page.getByRole('button', { name: '保存模型角色', exact: true }).click()
-    await expect(page.getByRole('status').filter({ hasText: '模型角色已保存' })).toBeVisible()
+    await expect(page.getByText('模型角色已保存', { exact: false })).toBeVisible()
     await page.getByRole('button', { name: '关闭模型连接设置', exact: true }).click()
     stage = 'workspace'
     await app.evaluate(({ dialog }, selected) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] }) }, workspace)
     await page.getByLabel('切换工作空间', { exact: true }).click()
     await page.getByRole('button', { name: '选择其他工作空间文件夹…', exact: true }).click()
     const document = await openSelectionFile(page, workspace, '真实提问.md')
-    const scope = await page.evaluate(async selected => {
-      const space = await window.desktopAPI.execution!.workspace(selected)
-      const conversation = space.conversations[0] ?? await window.desktopAPI.execution!.createConversation(space.workspace.workspaceId)
-      return { workspaceId: space.workspace.workspaceId, conversationId: conversation.conversationId }
-    }, workspace)
+    const workspaceId = await page.evaluate(async selected => (await window.desktopAPI.execution!.workspace(selected)).workspace.workspaceId, workspace)
 
     stage = 'send'
     await selectVisibleText(page, page.getByRole('textbox', { name: '正文编辑', exact: true }).filter({ visible: true }), sentence)
-    const target = page.getByLabel('当前编辑目标', { exact: true })
+    const target = await openSelectionCard(page)
+    await expect(target.getByRole('checkbox', { name: '仅修改此选区' })).not.toBeChecked()
     const instruction = '把选中的句子改写成适合初二学生的讲解。动手前先问我要“简洁版”还是“详细版”，再按我的选择改写。'
-    await target.getByLabel('AI 指令', { exact: true }).fill(instruction)
-    await target.getByRole('button', { name: '发送', exact: true }).click()
-    await expect(page.getByRole('dialog', { name: '发送前的服务与范围说明' })).toHaveCount(0)
+    await target.getByLabel('AI 修改要求', { exact: true }).fill(instruction)
     evidence.instruction = instruction
-    runId = await expect.poll(async () => (await page.evaluate(input => window.desktopAPI.execution!.conversation(input.workspaceId, input.conversationId), scope))
-      ?.runIndex.builtinRunIds.at(-1) ?? null, { timeout: 60_000 }).not.toBeNull().then(() => page.evaluate(async input =>
-      (await window.desktopAPI.execution!.conversation(input.workspaceId, input.conversationId))!.runIndex.builtinRunIds.at(-1)!, scope))
+    // Text cards are not in the workspace's session list. Observe the actual send,
+    // including runs that end before the model presents a question.
+    const observed = await page.evaluateHandle(() => {
+      const runs = new Map<string, string>()
+      const unsubscribe = window.desktopAPI.execution!.subscribe(event => {
+        if (event.source === 'builtin') runs.set(event.runId, event.conversationId)
+      })
+      return { runs, unsubscribe }
+    })
+    let conversationId = ''
+    try {
+      await target.getByRole('button', { name: '发送', exact: true }).click()
+      await expect(page.getByRole('dialog', { name: '发送前的服务与范围说明' })).toHaveCount(0)
+      await expect.poll(async () => {
+        const match = await observed.evaluate(async ({ runs }, input) => {
+          for (const [runId, conversationId] of runs) {
+            const record = await window.desktopAPI.execution!.conversation(input.workspaceId, conversationId)
+            if (record?.element?.documentId === input.documentId && record.runIndex.builtinRunIds.includes(runId))
+              return { runId, conversationId }
+          }
+          return null
+        }, { workspaceId, documentId: document.documentId })
+        if (match) { runId = match.runId; conversationId = match.conversationId }
+        return runId
+      }, { timeout: 60_000 }).not.toBe('')
+    } finally {
+      await observed.evaluate(state => state.unsubscribe())
+      await observed.dispose()
+    }
+    evidence.conversationId = conversationId
     evidence.runId = runId
 
     stage = 'question'
-    const card = page.getByRole('region', { name: 'AI 的提问', exact: true })
+    const card = target.getByRole('region', { name: 'AI 的提问', exact: true })
     const askedOrEnded = await expect.poll(async () => await card.isVisible() ? 'asked'
       : ['completed', 'partial', 'failed', 'stopped', 'interrupted'].includes((await page.evaluate(id => window.desktopAPI.execution!.run(id), runId))?.status ?? '') ? 'ended' : null,
     { timeout: 300_000, intervals: [500] }).not.toBeNull().then(async () => await card.isVisible() ? 'asked' : 'ended')
@@ -111,11 +133,11 @@ test('M09-T04 real DeepSeek task asks through the option card and continues with
     await expect.poll(async () => (await page.evaluate(id => window.desktopAPI.execution!.run(id), runId))?.status, { timeout: 600_000, intervals: [1_000] })
       .toMatch(/^(completed|partial|failed|stopped|interrupted)$/)
     const run = (await page.evaluate(id => window.desktopAPI.execution!.run(id), runId))!
-    const usage = await page.evaluate(async id => {
+    const usage = await page.evaluate(async ({ conversationId, runId }) => {
       const all = []; let after = 0, more = true
-      while (more) { const chunk = await window.desktopAPI.execution!.events(id, after, 5000); all.push(...chunk.events); after = chunk.cursor; more = chunk.hasMore }
-      return all.filter(item => item.type === 'usage').map(item => item.data.usage ?? null)
-    }, scope.conversationId)
+      while (more) { const chunk = await window.desktopAPI.execution!.events(conversationId, after, 5000); all.push(...chunk.events); after = chunk.cursor; more = chunk.hasMore }
+      return all.filter(item => item.runId === runId && item.type === 'usage').map(item => item.data.usage ?? null)
+    }, { conversationId, runId })
     const after = await readSelectionDocument(page, document.documentId)
     const askIndex = run.tools.findIndex(tool => tool.call.name === USER_QUESTION_TOOL)
     const firstMutation = run.tools.findIndex(tool => tool.result?.kind === 'document-operation')

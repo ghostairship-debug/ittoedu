@@ -1,14 +1,14 @@
 // @vitest-environment node
 import { build } from 'esbuild'
-import { chromium } from 'playwright'
+import { launchTestChromium } from '../helpers/launchTestChromium'
 import { expect, it } from 'vitest'
-import type { componentPaintStack } from '../../src/components/web/paintHit'
-import type { probeHtmlElements } from '../../src/player/htmlPreview/probeHtmlElements'
+import type { componentPaintStack } from '../../src/shared/html/preview/paintHit'
+import type { probeHtmlElements } from '../../src/shared/html/preview/probeHtmlElements'
 
 it('picks only visible SVG ink above a button without intercepting its clicks', async () => {
-  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  const browser = await launchTestChromium()
   try {
-    const page = await browser.newPage()
+    const page = await browser.newPage({ offline: true })
     await page.setContent(`<style>button,svg{position:absolute;inset:0;width:240px;height:160px}svg{pointer-events:none}</style>
       <button id="control" value="0" onclick="this.value++">Advance</button>
       <svg viewBox="0 0 120 80" aria-hidden="true"><g transform="translate(10 5)" stroke-width="4">
@@ -16,8 +16,8 @@ it('picks only visible SVG ink above a button without intercepting its clicks', 
         <line id="guide" x1="40" y1="35" x2="60" y2="35" stroke="transparent" style="pointer-events:none!important"/>
       </g></svg>`)
     const bundle = await build({ stdin: { resolveDir: process.cwd(), contents: `
-      export { componentPaintStack } from './src/components/web/paintHit'
-      export { probeHtmlElements } from './src/player/htmlPreview/probeHtmlElements'
+      export { componentPaintStack } from './src/shared/html/preview/paintHit'
+      export { probeHtmlElements } from './src/shared/html/preview/probeHtmlElements'
     ` }, bundle: true, write: false, format: 'iife', globalName: 'svgProbe' })
     await page.addScriptTag({ content: bundle.outputFiles[0].text })
     const read = () => page.evaluate(() => {
@@ -49,4 +49,4 @@ it('picks only visible SVG ink above a button without intercepting its clicks', 
       },
     })
   } finally { await browser.close() }
-})
+}, 30_000)

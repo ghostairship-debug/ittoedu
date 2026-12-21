@@ -29,8 +29,8 @@ interface RawInline {
 const tagOf = (node: DocumentHtmlNode) => node.kind === 'element' ? node.tagName.toLowerCase() : ''
 const CJK = /[⺀-鿿豈-﫿＀-￯　-〿]/
 const HIGHLIGHT = '#fef08a'
-export function documentHtmlMathAccessibleText(latex: string): string | undefined {
-  try { return describeDocumentMath(parseDocumentMath(latex)).trim() || undefined } catch { return undefined }
+export function documentHtmlMathAccessibleText(latex: string, display = false): string | undefined {
+  try { return describeDocumentMath(parseDocumentMath(latex, undefined, display)).trim() || undefined } catch { return undefined }
 }
 
 export function htmlDeclarations(css: string | undefined): [string, string][] {

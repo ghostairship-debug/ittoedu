@@ -1,7 +1,7 @@
 import { WebResearchService } from '../../src/main/workbench/network/WebResearchService'
 // @vitest-environment node
 import { afterEach, expect, it } from 'vitest'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
@@ -61,7 +61,7 @@ const refs = (request: ModelRequest) => JSON.parse(String(request.messages[1].co
 const latestToolResult = (request: ModelRequest) => JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)?.content)) as {
   kind: string; data?: { target?: string; truncated?: boolean }
 }
-function complete(request: ModelRequest, calls: { id: string; name: string; input: unknown }[] = [], content = ''): Extract<ModelEvent, { type: 'response.completed' }> {
+function complete(request: ModelRequest, calls: { id: string; name: string; input: unknown }[] = [], content = calls.length ? '' : '已检查本轮结果。'): Extract<ModelEvent, { type: 'response.completed' }> {
   return { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: `response-${request.requestId}`,
     actualModel: 'local-fixture', nativeResponse: {}, finishReason: calls.length ? 'tool_calls' : 'stop',
     toolCalls: calls.map(call => ({ id: call.id, name: call.name, argumentsText: JSON.stringify(call.input) })),
@@ -87,7 +87,7 @@ it('reuses one measured serialization per round for the dispatched payload', asy
   const provider: ModelProvider = { async *stream(request) {
     dispatched.push(serializeModelPayload(request))
     yield dispatched.length === 1
-      ? complete(request, [{ id: 'read-current', name: 'read', input: { target: refs(request)[0]?.target } }])
+      ? complete(request, [{ id: 'read-current', name: 'file.read', input: { target: refs(request)[0]?.target } }])
       : complete(request, [], '当前内容已读取')
   } }
   const h = await fixture(provider)
@@ -99,7 +99,7 @@ it('reuses one measured serialization per round for the dispatched payload', asy
     } })
   const started = await engine.start(h.input), final = await engine.wait(started.runId)
   expect(final.status).toBe('completed')
-  expect(final.tools).toMatchObject([{ call: { name: 'read' }, state: 'returned', result: { kind: 'read' } }])
+  expect(final.tools).toMatchObject([{ call: { name: 'file.read' }, state: 'returned', result: { kind: 'read' } }])
   expect(dispatched).toHaveLength(2)
   expect(serialized).toEqual(dispatched)
   expect(final.requests.map(request => request.payload?.serializedBytes)).toEqual(dispatched.map(wire => Buffer.byteLength(wire)))
@@ -112,14 +112,14 @@ it('compacts a large completed turn while retaining canonical commit facts and e
     observed.push(structuredClone(request))
     const reference = refs(request)[0]!
     if (observed.length === 1) {
-      yield complete(request, [{ id: 'first', name: 'text.replace', input: { target: reference.writable[0]!.target, content: 'FIRST' } }], '工作过程。'.repeat(20_000))
+      yield complete(request, [{ id: 'first', name: 'file.patch', input: { target: reference.writable[0]!.target, oldText: 'AAA', newText: 'FIRST' } }], '工作过程。'.repeat(20_000))
     } else if (observed.length === 2) {
       expect(request.messages.some(message => String(message.content).includes('"status":"applied"'))).toBe(true)
       expect(request.messages.some(message => String(message.content).includes('工作过程。工作过程。'))).toBe(false)
-      yield complete(request, [{ id: 'observe', name: 'read', input: { target: reference.target } }])
+      yield complete(request, [{ id: 'observe', name: 'file.read', input: { target: reference.target } }])
     } else if (observed.length === 3) {
       expect(request.messages.some(message => message.role === 'tool' && String(message.content).includes('FIRST BBB'))).toBe(true)
-      yield complete(request, [{ id: 'second', name: 'text.replace', input: { target: reference.writable[1]!.target, content: 'SECOND' } }])
+      yield complete(request, [{ id: 'second', name: 'file.patch', input: { target: reference.writable[1]!.target, oldText: 'BBB', newText: 'SECOND' } }])
     } else yield complete(request, [], '两项均完成')
   } }
   const h = await fixture(provider)
@@ -128,7 +128,7 @@ it('compacts a large completed turn while retaining canonical commit facts and e
   expect(final.status).toBe('completed')
   expect(final.compacted?.facts).toContain('FIRST') // Original user goal remains in the summary.
   expect(final.compacted?.facts).toContain('applied')
-  expect(final.tools.map(tool => tool.call.name)).toEqual(['text.replace', 'read', 'text.replace'])
+  expect(final.tools.map(tool => tool.call.name)).toEqual(['file.patch', 'file.read', 'file.patch'])
   expect((await h.host.internalAPI.read(h.document.documentId))).toMatchObject({ revision: 2, undoDepth: 2, model: { source: 'FIRST SECOND' } })
   expect(observed).toHaveLength(4)
 })
@@ -138,13 +138,13 @@ it('records an unknown model outcome without retrying it; a resumed task can fin
   const provider: ModelProvider = { async *stream(request) {
     requests += 1
     const reference = refs(request)[0]!
-    if (requests === 1) yield complete(request, [{ id: 'first', name: 'text.replace', input: { target: reference.writable[0]!.target, content: 'FIRST' } }])
+    if (requests === 1) yield complete(request, [{ id: 'first', name: 'file.patch', input: { target: reference.writable[0]!.target, oldText: 'AAA', newText: 'FIRST' } }])
     else if (requests === 2) yield { requestId: request.requestId, sequence: 1, type: 'response.failed',
       failure: { outcome: 'unknown', kind: 'timeout', code: 'network-lost', message: '上游请求结果未知' } }
     else if (requests === 3) {
       expect(request.messages.some(message => String(message.content).includes('network-lost'))).toBe(true)
       expect(request.messages.some(message => String(message.content).includes('"status":"applied"'))).toBe(true)
-      yield complete(request, [{ id: 'remaining', name: 'text.replace', input: { target: reference.writable[0]!.target, content: 'SECOND' } }])
+      yield complete(request, [{ id: 'remaining', name: 'file.patch', input: { target: reference.writable[0]!.target, oldText: 'BBB', newText: 'SECOND' } }])
     } else yield complete(request, [], '目标完成')
   } }
   const h = await fixture(provider)
@@ -169,22 +169,23 @@ it('allows read-only file listing during recovery observation but still requires
     if (requests === 1) yield { requestId: request.requestId, sequence: 1, type: 'response.failed',
       failure: { outcome: 'unknown', kind: 'transport', code: 'network-lost', message: '连接中断' } }
     else if (requests === 2) yield complete(request, [{ id: 'list', name: 'file.list', input: {} }])
-    else if (requests === 3) yield complete(request, [{ id: 'search', name: 'file.search', input: { query: 'documents' } }])
-    else if (requests === 4) yield complete(request, [{ id: 'read', name: 'read', input: { target: reference.target } }])
+    else if (requests === 3) yield complete(request, [{ id: 'search', name: 'file.grep', input: { path: 'notes.md', query: 'AAA' } }])
+    else if (requests === 4) yield complete(request, [{ id: 'read', name: 'file.read', input: { target: reference.target } }])
     else yield complete(request, [], '观察完成')
   } }
   const h = await fixture(provider)
   const directory = path.dirname(h.documentDirectory)
   const engine = new ExecutionEngine({ registry: h.host.registry, gateway: h.host.tools, provider,
     runs: h.runs, events: h.events, files: new AgentFileService(h.host) })
+  await writeFile(path.join(directory, 'notes.md'), 'AAA')
   h.input.workspaceRoot = directory
   const first = await engine.start(h.input)
   expect((await engine.wait(first.runId)).status).toBe('failed')
   const continued = await engine.resume(first.runId, { ...h.input, taskId: 'continued' })
   const final = await engine.wait(continued.runId)
   expect(final.status).toBe('completed')
-  expect(final.tools.map(tool => tool.call.name)).toEqual(['file.list', 'file.search', 'read'])
-  expect(final.tools.every(tool => tool.result?.kind === 'read')).toBe(true)
+  expect(final.tools.map(tool => tool.call.name)).toEqual(['file.list', 'file.grep', 'file.read'])
+  expect(final.tools.every(tool => tool.result?.kind === 'read'), JSON.stringify(final.tools)).toBe(true)
   expect(requests).toBe(5)
   expect((await h.host.internalAPI.read(h.document.documentId)).revision).toBe(0)
 })
@@ -196,16 +197,16 @@ it('accepts a complete read of an inspect-refreshed document root before resumed
     const reference = refs(request)[0]!
     if (requests === 1) yield { requestId: request.requestId, sequence: 1, type: 'response.failed',
       failure: { outcome: 'unknown', kind: 'transport', code: 'network-lost', message: '连接中断' } }
-    else if (requests === 2) yield complete(request, [{ id: 'inspect-root', name: 'inspect', input: { target: reference.target } }])
+    else if (requests === 2) yield complete(request, [{ id: 'inspect-root', name: 'file.read', input: { target: reference.target, detail: 'object' } }])
     else if (requests === 3) {
       const refreshed = latestToolResult(request).data?.target
       expect(refreshed).toBeTruthy()
       expect(refreshed).not.toBe(reference.target)
-      yield complete(request, [{ id: 'read-refreshed-root', name: 'read', input: { target: refreshed } }])
+      yield complete(request, [{ id: 'read-refreshed-root', name: 'file.read', input: { target: refreshed } }])
     } else if (requests === 4) {
       expect(latestToolResult(request).data?.truncated).toBe(false)
-      yield complete(request, [{ id: 'write-after-observation', name: 'text.replace',
-        input: { target: reference.writable[0]!.target, content: 'FIRST' } }])
+      yield complete(request, [{ id: 'write-after-observation', name: 'file.patch',
+        input: { target: reference.writable[0]!.target, oldText: 'AAA', newText: 'FIRST' } }])
     } else yield complete(request, [], '已重新观察并修改')
   } }
   const h = await fixture(provider)
@@ -214,7 +215,7 @@ it('accepts a complete read of an inspect-refreshed document root before resumed
   const continued = await h.engine.resume(first.runId, { ...h.input, taskId: 'continued' })
   const final = await h.engine.wait(continued.runId)
   expect(final.status).toBe('completed')
-  expect(final.tools.map(tool => tool.call.name)).toEqual(['inspect', 'read', 'text.replace'])
+  expect(final.tools.map(tool => tool.call.name)).toEqual(['file.read', 'file.read', 'file.patch'])
   expect(final.tools[2]?.result).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
   expect((await h.host.internalAPI.read(h.document.documentId)).model).toMatchObject({ source: 'FIRST BBB' })
 })
@@ -227,7 +228,7 @@ it('keeps a stable root handle current after an acknowledged edit', async () => 
   const oldRoot = await gateway.issueTarget(runId, h.document.documentId, { kind: 'document' })
   const writable = await gateway.issueTarget(runId, h.document.documentId, { kind: 'markdown-range', from: 0, to: 3 })
   expect(await gateway.resolveObservationTarget(runId, oldRoot)).toMatchObject({ documentId: h.document.documentId, revision: 0, target: { kind: 'document' } })
-  expect(await gateway.execute(runId, 'change', { name: 'text.replace', input: { target: writable, content: 'FIRST' } }))
+  expect(await gateway.execute(runId, 'change', { name: 'file.patch', input: { target: writable, oldText: 'AAA', newText: 'FIRST' } }))
     .toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
   expect(await gateway.resolveObservationTarget(runId, oldRoot)).toMatchObject({ documentId: h.document.documentId, revision: 1 })
   await gateway.stop(runId)
@@ -237,7 +238,7 @@ it('queries a terminal run lost tool receipt when the task continues without rep
   let requests = 0
   const provider: ModelProvider = { async *stream(request) {
     requests += 1
-    if (requests === 1) yield complete(request, [{ id: 'first', name: 'text.replace', input: { target: refs(request)[0]!.writable[0]!.target, content: 'FIRST' } }])
+    if (requests === 1) yield complete(request, [{ id: 'first', name: 'file.patch', input: { target: refs(request)[0]!.writable[0]!.target, oldText: 'AAA', newText: 'FIRST' } }])
     else yield complete(request, [], '已完成本次修改。')
   } }
   const h = await fixture(provider)
@@ -271,10 +272,10 @@ it.each(['direct', 'batch'])('blocks a fresh same-name side effect when the prev
     requests += 1
     if (requests === 1) yield { requestId: request.requestId, sequence: 1, type: 'response.failed',
       failure: { outcome: 'unknown', kind: 'transport', code: 'lost-response', message: '结果未知' } }
-    else if (requests === 2) yield complete(request, [{ id: 'observe', name: 'read', input: { target: refs(request)[0]!.target } }])
+    else if (requests === 2) yield complete(request, [{ id: 'observe', name: 'file.read', input: { target: refs(request)[0]!.target } }])
     else if (requests === 3) {
-      const edit = { name: 'text.replace', input: { target: refs(request)[0]!.writable[0]!.target, content: 'DUPLICATE' } }
-      yield complete(request, [{ id: 'replay-attempt', ...(mode === 'batch' ? { name: 'batch', input: { operations: [edit] } } : edit) }])
+      const edit = { name: 'file.patch', input: { target: refs(request)[0]!.writable[0]!.target, oldText: 'AAA', newText: 'DUPLICATE' } }
+      yield complete(request, [{ id: 'replay-attempt', ...(mode === 'batch' ? { name: 'file.patch', input: { target: edit.input.target, edits: [{ oldText: 'AAA', newText: 'DUPLICATE' }] } } : edit) }])
     }
     else yield complete(request, [], '原操作结果仍未知，不能重放。')
   } }
@@ -283,7 +284,8 @@ it.each(['direct', 'batch'])('blocks a fresh same-name side effect when the prev
   expect((await h.engine.wait(started.runId)).status).toBe('failed')
   const uncertain = (await h.runs.read(started.runId))!
   uncertain.tools.push({ callId: 'unconfirmed-call', providerCallId: 'provider-unconfirmed', requestId: 'old-request',
-    call: { name: 'text.replace', input: { target: 'old-handle', content: 'DUPLICATE' } }, state: 'executing' })
+    call: { name: 'file.patch', input: { target: 'old-handle', oldText: 'AAA', newText: 'DUPLICATE' } }, state: 'executing',
+    effectTargets: [{ documentId: h.document.documentId, target: { kind: 'markdown-range', from: 0, to: 3 } }] })
   await h.runs.save(uncertain)
   const continued = await h.engine.resume(started.runId, { ...h.input, taskId: 'continued' })
   const final = await h.engine.wait(continued.runId)
@@ -346,11 +348,11 @@ it('uses the declared model window and preserves semantic decisions without repe
     requests.push(structuredClone(request))
     if (!request.tools?.length) { summaries++; yield complete(request, [], '已确定采用双栏，依据 source-one，保留用户原有结论，剩余只需保存。'); return }
     turns++
-    if (turns === 1) yield complete(request, [{ id: 'read-once', name: 'read', input: { target: refs(request)[0]!.target } }], original)
+    if (turns === 1) yield complete(request, [{ id: 'read-once', name: 'file.read', input: { target: refs(request)[0]!.target } }], original)
     else if (turns === 2) {
       summariesBeforeStaleUsage = summaries
       expect(JSON.stringify(request.messages)).toContain('source-one')
-      const event = complete(request, [{ id: 'note', name: 'task.note', input: { remaining: [] } }]); event.usage = { inputTokens: 200000, raw: {} }; yield event
+      const event = complete(request, [{ id: 'observe-latest', name: 'file.read', input: { target: refs(request)[0]!.target } }]); event.usage = { inputTokens: 200000, raw: {} }; yield event
     } else yield complete(request, [], '完成')
   } }
   const h = await fixture(provider)
@@ -374,7 +376,7 @@ it('summarizes a large ordinary source in one packet when the helper has a milli
     if (!request.tools?.length) { yield complete(request, [], '已保留 source-million 的结论，剩余只需完成。'); return }
     turns++
     yield turns === 1
-      ? complete(request, [{ id: 'read-once', name: 'read', input: { target: refs(request)[0]!.target } }], original)
+      ? complete(request, [{ id: 'read-once', name: 'file.read', input: { target: refs(request)[0]!.target } }], original)
       : complete(request, [], '完成')
   } }
   const h = await fixture(provider)
@@ -398,7 +400,7 @@ it('splits summary sources only as the helper input budget requires, including t
     if (!request.tools?.length) { yield complete(request, [], previous); return }
     turns++
     yield turns === 1
-      ? complete(request, [{ id: 'read-once', name: 'read', input: { target: refs(request)[0]!.target } }], original)
+      ? complete(request, [{ id: 'read-once', name: 'file.read', input: { target: refs(request)[0]!.target } }], original)
       : complete(request, [], '完成')
   } }
   const h = await fixture(provider)
@@ -434,7 +436,7 @@ it('stops during budgeted summarization without another provider request or repl
       return
     }
     turns++
-    yield complete(request, [{ id: 'one-edit', name: 'text.replace', input: { target: refs(request)[0]!.writable[0]!.target, content: 'FIRST' } }], '等待摘要的普通材料。'.repeat(10_000))
+    yield complete(request, [{ id: 'one-edit', name: 'file.patch', input: { target: refs(request)[0]!.writable[0]!.target, oldText: 'AAA', newText: 'FIRST' } }], '等待摘要的普通材料。'.repeat(10_000))
   } }
   const h = await fixture(provider)
   const run = await h.engine.start({ ...h.input, selection: { ...selection, contextWindow: 20_000 },
@@ -457,7 +459,7 @@ it('reduces a rejected context before retrying and never replays the completed d
   let turns = 0
   const provider: ModelProvider = { async *stream(request) {
     turns++
-    if (turns === 1) yield complete(request, [{ id: 'one-edit', name: 'text.replace', input: { target: refs(request)[0]!.writable[0]!.target, content: 'FIRST' } }], 'x'.repeat(120_000))
+    if (turns === 1) yield complete(request, [{ id: 'one-edit', name: 'file.patch', input: { target: refs(request)[0]!.writable[0]!.target, oldText: 'AAA', newText: 'FIRST' } }], 'x'.repeat(120_000))
     else if (turns === 2) yield { requestId: request.requestId, sequence: 1, type: 'response.failed', failure: { outcome: 'rejected', kind: 'server', httpStatus: 400, code: 'context_length_exceeded', message: 'maximum context window exceeded' } }
     else { expect(JSON.stringify(request.messages)).not.toContain('x'.repeat(10000)); yield complete(request, [], '完成') }
   } }
@@ -474,9 +476,9 @@ it('reads the original cited web excerpt by its host snapshot identity after the
   const web = new WebResearchService({ fetch: async url => { webFetches++; return { url, status: 200, contentType: 'text/html', bytes: new TextEncoder().encode('<title>Original source</title><main><p>The verified figure is 73.</p></main>') } } })
   const provider: ModelProvider = { async *stream(request) {
     turns++
-    if (turns === 1) yield complete(request, [{ id: 'source', name: 'web.open', input: { url: 'https://example.com/original' } }])
+    if (turns === 1) yield complete(request, [{ id: 'source', name: 'file.read', input: { source: 'web', url: 'https://example.com/original' } }])
     else if (turns === 2) yield complete(request, [], '已确认来源的数值为73。')
-    else if (turns === 3) yield complete(request, [{ id: 'old-excerpt', name: 'context.read', input: { sourceId: oldSource } }])
+    else if (turns === 3) yield complete(request, [{ id: 'old-excerpt', name: 'file.read', input: { source: 'history', sourceId: oldSource } }])
     else {
       const result = JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)?.content))
       expect(result.kind).toBe('read'); expect(result.data.text).toContain('The verified figure is 73.'); expect(result.data.text).toContain('https://example.com/original')
@@ -520,8 +522,8 @@ it('finishes sustained research under a 32k window and continues with cited deci
       return
     }
     turns++
-    if (turns <= 32) yield complete(request, Array.from({ length: 4 }, (_, index) => ({ id: `source-${turns}-${index}`, name: 'web.open',
-      input: { url: 'https://example.com/source-' + (index % 2 ? 'two' : 'one'), offset: index < 2 ? 0 : 1000, limit: 1000 } })))
+    if (turns <= 32) yield complete(request, Array.from({ length: 4 }, (_, index) => ({ id: `source-${turns}-${index}`, name: 'file.read',
+      input: { source: 'web', url: 'https://example.com/source-' + (index % 2 ? 'two' : 'one'), offset: index < 2 ? 0 : 1000, limit: 1000 } })))
     else {
       expect(JSON.stringify(request.messages)).toContain('结构化 JSON')
       yield complete(request, [], '两份来源支持结构化结果保存，合计73。')
@@ -557,14 +559,14 @@ it('reopens a cited ancestor snapshot through fresh URL permission after its tem
   }
   const provider: ModelProvider = { async *stream(request) {
     turns++
-    if (turns === 1) yield complete(request, [{ id: 'original-page', name: 'web.open', input: { url: 'https://example.com/original' } }])
+    if (turns === 1) yield complete(request, [{ id: 'original-page', name: 'file.read', input: { source: 'web', url: 'https://example.com/original' } }])
     else if (turns === 2) {
       const source = JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)!.content)).data.source
       sourceId = source.sourceId; sourceVersion = source.version
-      yield complete(request, [{ id: 'same-run-page', name: 'web.open', input: { sourceId, offset: 0, limit: 200 } }])
+      yield complete(request, [{ id: 'same-run-page', name: 'file.read', input: { source: 'web', sourceId, offset: 0, limit: 200 } }])
     }
     else if (turns === 3) { expect(JSON.stringify(latestToolResult(request))).toContain('Verified figure 73.'); yield complete(request, [], '来源已核对。') }
-    else if (turns === 4) yield complete(request, [{ id: 'continue-page', name: 'web.open', input: { sourceId } }])
+    else if (turns === 4) yield complete(request, [{ id: 'continue-page', name: 'file.read', input: { source: 'web', sourceId } }])
     else { expect(JSON.stringify(latestToolResult(request))).toContain('Verified figure 73.'); yield complete(request, [], '原来源已恢复。') }
   } }
   const h = await fixture(provider)
@@ -603,7 +605,7 @@ it('summarizes native budget thinking without conflicting with the helper output
     }
     expect(request.selection.parameters).toEqual(original)
     turns++
-    if (turns === 1) yield complete(request, [{ id: 'read-budget', name: 'read', input: { target: refs(request)[0]!.target } }], source)
+    if (turns === 1) yield complete(request, [{ id: 'read-budget', name: 'file.read', input: { target: refs(request)[0]!.target } }], source)
     else yield complete(request, [], '完成')
   } }
   const h = await fixture(provider)

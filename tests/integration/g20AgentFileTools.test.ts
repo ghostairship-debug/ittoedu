@@ -4,13 +4,14 @@ import { mkdtemp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from '
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { createCourseProjectV10Archive, openCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
+import { createGlxModel, decodeGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { createGlxKey, openGlxBytes, serializeGlx } from '../../src/core/glx/container'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { legacyHtml } from '../helpers/legacyHtml'
 import type { WorkspaceFilesDependencies } from '../../src/main/workbench/WorkspaceFiles'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
 import { attachmentHostToolServices } from '../helpers/attachmentHostToolServices'
-import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
 import { AgentFileMissingParent, type AgentFileContext } from '../../src/core/tools/AgentFileTools'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
@@ -117,19 +118,19 @@ describe('general agent file tools', () => {
   })
   it('creates explicit formats without suffixes at the same preflight path and reports the actual initial course', async () => {
     const h = await fixture()
-    for (const [kind, extension] of [['course-v10', '.glx'], ['markdown', '.md'], ['html', '.html']] as const) {
+    for (const [kind, extension] of [['glx-v2', '.glx'], ['markdown', '.md'], ['html', '.html']] as const) {
       const input = { mode: 'create', content: '', name: `无后缀-${kind}`, kind }
       const scope = await h.files.preflightMutation(h.context, 'file.write', input)
       const expected = path.join(h.workspace, input.name + extension)
       expect(scope).toEqual({ paths: [expected], outside: false })
       const result = await h.files.execute(h.context, 'file.write', input, `create-suffix-${kind}`)
       expect(result.opened?.name).toBe(expected)
-      expect(h.host.registry.get(result.opened!.documentId).read()).toMatchObject({ model: { kind: kind === 'html' ? 'text' : kind }, binding: { kind: 'file', path: expected } })
-      if (kind === 'course-v10') expect(result.data).toMatchObject({ course: { surfaceCount: 1, surfaces: [{ title: '第 1 页', kind: 'slide', childCount: 0 }] } })
+      expect(h.host.registry.get(result.opened!.documentId).read()).toMatchObject({ model: { kind: kind === 'markdown' ? 'markdown' : 'text' }, binding: { kind: 'file', path: expected } })
+      if (kind === 'glx-v2') expect(result.data).toMatchObject({ kind: 'glx-v2', project: { pages: [{ id: 'start', path: 'index.html' }], blocks: [] } })
       else expect(await readFile(expected, 'utf8')).toBe('')
     }
-    await expect(h.files.preflightMutation(h.context, 'file.create', { name: 'conflicting.md', kind: 'course-v10' })).rejects.toThrow('格式不符')
-    await expect(h.files.execute(h.context, 'file.create', { name: '无后缀-course-v10', kind: 'course-v10' }, 'same-name')).resolves.toMatchObject({ data: { operation: { status: 'failed' } } })
+    await expect(h.files.preflightMutation(h.context, 'file.create', { name: 'conflicting.md', kind: 'glx-v2' })).rejects.toThrow('格式不符')
+    await expect(h.files.execute(h.context, 'file.create', { name: '无后缀-glx-v2', kind: 'glx-v2' }, 'same-name')).resolves.toMatchObject({ data: { operation: { status: 'failed' } } })
     const text = await h.files.execute(h.context, 'file.create', { name: '无后缀文本', kind: 'text' }, 'text-no-suffix')
     expect(text.opened?.name).toBe(path.join(h.workspace, '无后缀文本'))
   })
@@ -303,9 +304,10 @@ describe('general agent file tools', () => {
   })
   it('opens an existing GLX through file.read with its live session and the current read grant', async () => {
     const h = await fixture()
-    const course = await h.files.execute(h.context, 'file.write', { mode: 'create', path: 'course.glx', content: '' }, 'course-fixture')
+    const course = await h.files.execute(h.context, 'file.write', { mode: 'create', path: 'course.glx' }, 'course-fixture')
+    expect(course.data).toMatchObject({ kind: 'glx-v2', saved: true, revision: 0, project: { pages: [{ id: 'start' }] } })
     const read = await h.files.execute({ ...h.context, permission: 'read-only' }, 'file.read', { path: 'course.glx' }, 'course-read')
-    expect(read.data).toMatchObject({ kind: 'course-v10', path: path.join(h.workspace, 'course.glx'), documentId: course.opened!.documentId })
+    expect(read.data).toMatchObject({ kind: 'glx-v2', path: path.join(h.workspace, 'course.glx'), documentId: course.opened!.documentId })
     expect(read.opened).toMatchObject({ documentId: course.opened!.documentId, writable: false })
   })
   it.each(['md', 'html', 'js'])('attaches only an explicit object read and continues the same %s text without widening rights', async extension => {
@@ -395,10 +397,11 @@ it('infers file.create kind from the extension and rejects utf-8 or incompatible
   // Strict kinds still enforce extension consistency.
   await expect(h.files.execute(h.context, 'file.create', { name: 'wrong.json', kind: 'markdown' }, 'wrong-md')).rejects.toThrow('格式不符')
   await expect(h.files.execute(h.context, 'file.create', { name: 'css.css', kind: 'html' }, 'wrong-html')).rejects.toThrow('格式不符')
-  await expect(h.files.execute(h.context, 'file.create', { name: 'lesson.md', kind: 'course-v10' }, 'wrong-course')).rejects.toThrow('格式不符')
+  await expect(h.files.execute(h.context, 'file.create', { name: 'lesson.md', kind: 'glx-v2' }, 'wrong-course')).rejects.toThrow('格式不符')
   for (const name of ['lesson.md', 'lesson.markdown', 'page.html', 'lesson.glx', 'legacy.chapter.h5lesson']) {
     const created = await h.files.execute(h.context, 'file.create', { name }, `create-${name}`)
-    const kind = /\.(?:glx|h5lesson)$/.test(name) ? 'course-v10' : name.endsWith('.html') ? 'text' : 'markdown'
+    const kind = /\.(?:glx|h5lesson|html)$/.test(name) ? 'text' : 'markdown'
+    if (/\.(?:glx|h5lesson)$/.test(name)) expect(created.data).toMatchObject({ kind: 'glx-v2' })
     expect(created.data).toMatchObject({ operation: { status: 'success' } })
     expect(created.opened).toMatchObject({ kind, writable: true, name: path.join(h.workspace, name.replace(/\.h5lesson$/, '.glx')) })
     expect(h.host.registry.get(created.opened!.documentId).read().model.kind).toBe(kind)
@@ -576,7 +579,7 @@ it('requires an actual source handle and copies its unsaved HTML hand edits and 
   await writeFile(filename, original)
   await writeFile(path.join(h.workspace, 'lesson', 'guide.js'), script)
   const { documentId, epoch, revision } = await h.host.open(filename)
-  const edited = patchHtmlAuthoringRecords(source, {
+  const edited = legacyHtml(source, {
     title: { kind: 'text', binding: { kind: 'dom', textIndex: 0, baseline: '旧站',
       path: [{ tag: 'body', index: 0 }, { tag: 'h1', index: 0, attributes: { id: 'title' } }] },
       overrides: { geometry: { translateX: 11 } } },
@@ -592,16 +595,16 @@ it('requires an actual source handle and copies its unsaved HTML hand edits and 
   const target = await h.host.tools.issueTarget(runId, documentId, { kind: 'document' }, { readOnly: true })
   expect((await copy(target)).data).toMatchObject({ saved: true })
   expect((await h.files.execute(h.context, 'file.read', { path: file, view: 'author' }, randomUUID())).data)
-    .toMatchObject({ text: content, authoring: { edits: [{ key: 'title', geometry: { translateX: 11 } }] } })
+    .toMatchObject({ text: content.replace('<h1 id="title">', '<h1 id="title" style="translate: 11px 0px;">') })
   expect(await readFile(path.join(h.workspace, 'copy', 'guide.js'), 'utf8')).toBe(script)
   expect(await readFile(filename, 'utf8')).toBe(original)
   expect(h.host.registry.get(documentId).read()).toMatchObject({ dirty: true, model: { source: edited } })
 })
 
-it.each(['disk', 'open'])('maps later file.patch edits past regenerated playback records and preserves hand edits (%s)', async mode => {
+it.each(['disk', 'open'])('maps later file.patch edits past legacy records and preserves native hand edits (%s)', async mode => {
   const h = await fixture(), filename = path.join(h.workspace, 'guide.html')
   const source = '<!doctype html><html><body><h1 id="title">旧站</h1><p>署名</p></body></html>'
-  const disk = patchHtmlAuthoringRecords(source, {
+  const disk = legacyHtml(source, {
     title: { kind: 'text', binding: { kind: 'dom', textIndex: 0, baseline: '旧站',
       path: [{ tag: 'body', index: 0 }, { tag: 'h1', index: 0, attributes: { id: 'title' } }] },
       overrides: { geometry: { translateX: 11 } } },
@@ -622,7 +625,7 @@ it.each(['disk', 'open'])('maps later file.patch edits past regenerated playback
   expect(result.data).toMatchObject({ saved: !opened, dirty: !!opened })
   const expected = source.replace('旧站', '新站直播').replace('署名', opened ? '张老师' : '署名').replace('</body>', '<footer>补充</footer></body>')
   expect((await h.files.execute(h.context, 'file.read', { path: filename, view: 'author' }, randomUUID())).data)
-    .toMatchObject({ text: expected, authoring: { edits: [{ key: 'title', geometry: { translateX: 11 } }] } })
+    .toMatchObject({ text: expected.replace('<h1 id="title">', '<h1 id="title" style="translate: 11px 0px;">') })
   if (opened) {
     expect(await h.host.internalAPI.read(opened.documentId)).toMatchObject({ revision: 2, undoDepth: 2 })
     expect(await readFile(filename, 'utf8')).toBe(disk)
@@ -926,11 +929,11 @@ it('searches the same open HTML revision as file.read, distinguishes hand edits 
   const h = await fixture(), filename = path.join(h.workspace, 'lesson', 'coast.html')
   const source = '<!doctype html><html><body>\n<a id="label">Rural Harbour</a>\n'
     + '<script>document.querySelector("a").addEventListener("click",()=>alert(3))</script>\n</body></html>'
-  const disk = patchHtmlAuthoringRecords(source, {
+  const disk = source.replace('</body>', legacyHtml('', {
     label: { kind: 'text', binding: { kind: 'dom', textIndex: 0, baseline: 'Rural Harbour',
       path: [{ tag: 'body', index: 0 }, { tag: 'a', index: 0, attributes: { id: 'label' } }] },
     overrides: { text: 'Green Quay', style: { color: 'red' }, geometry: { translateX: 11 } } },
-  })
+  }) + '</body>')
   await writeFile(filename, disk)
   const { documentId, epoch } = await h.host.open(filename)
   const context = { ...h.context, preferHtmlAuthorSource: 'opened' as const }
@@ -973,7 +976,12 @@ it('searches the same open HTML revision as file.read, distinguishes hand edits 
   expect(change.data).toMatchObject({ status: 'applied', saved: false })
   await expect(readAt({ cursor: hit.nextCursor })).rejects.toThrow('版本')
   await expect(grep('Rural Harbour', { cursor: first.nextCursor })).rejects.toThrow('版本')
-  expect((await read()).text).toBe(source.replace('</body>', '<footer>Market Pier</footer></body>'))
+  const materialized = (await read()).text
+  expect(materialized).toContain('<footer>Market Pier</footer></body>')
+  expect(materialized).toContain('>Green Quay</a>')
+  expect(materialized).toMatch(/translate:\s*11px 0px/)
+  expect(materialized).toContain('color: red')
+  expect(materialized).not.toContain('cw-html-authoring-')
   const snapshot = await h.host.internalAPI.read(documentId)
   expect(snapshot.undoDepth).toBe(2)
   expect(await h.host.internalAPI.dispatch({ documentId, epoch, baseRevision: snapshot.revision, actor: 'human',
@@ -986,7 +994,7 @@ it('pages from the final source match into matching hand edits without an empty 
   const h = await fixture(), filename = path.join(h.workspace, 'lesson', 'captions.html')
   const labels = ['oak', 'spruce', 'birch']
   const source = '<html><body>' + labels.map(text => '<p>' + text + '</p>').join('') + '</body></html>'
-  await writeFile(filename, patchHtmlAuthoringRecords(source, Object.fromEntries(labels.map((baseline, index) => [baseline, {
+  await writeFile(filename, legacyHtml(source, Object.fromEntries(labels.map((baseline, index) => [baseline, {
     kind: 'text', binding: { kind: 'dom', textIndex: 0, baseline, path: [{ tag: 'body', index: 0 }, { tag: 'p', index }] },
     overrides: { text: ['oak grove', 'oak tree', 'cedar'][index] },
   }]))))
@@ -1140,31 +1148,56 @@ it.each([10, 12])('CA-103 adopts disk revision %s with truthful dirty/save facts
     catch (error) { trace(phase, 'error'); throw error }
   }
   const h = await step('fixture', () => fixture()), filename = path.join(h.workspace, 'lesson/course.glx')
-  const project = { ...createBlankCourseProjectV10('local title', randomUUID), revision: 10 }, resources = { assets: {}, components: {} }
-  await step('write-initial-archive', () => writeFile(filename, createCourseProjectV10Archive({ project, resources })))
+  const key = await createGlxKey(), project = createGlxModel({ title: 'local title' })
+  const archive = (title: string, revision: number) => serializeGlx(key, [
+    { id: '.guoling/manifest.json', data: Buffer.from(project.source.replace('local title', title)) },
+    ...Object.entries(project.resources.assets).map(([id, data]) => ({ id, data })),
+  ], undefined, { revision, media: {} })
+  await step('write-initial-archive', async () => writeFile(filename, await archive('local title', 10)))
   const opened = await step('initial-open', () => h.host.open(filename)), session = h.host.registry.get(opened.documentId)
-  await step('write-external-archive', () => writeFile(filename, createCourseProjectV10Archive({ project: { ...project, title: 'external title', revision: diskRevision }, resources })))
+  await step('write-external-archive', async () => {
+    await writeFile(filename, await archive('external title', diskRevision))
+  })
   await step('observe', () => h.files.execute(h.context, 'file.observe', { path: filename }, 'compare-course'))
   const adopted = (await step('reconcile', () => h.files.execute(h.context, 'file.reconcile', { path: filename, choice: 'disk' }, 'adopt-course'))).data
   const adoptedRevision = Math.max(11, diskRevision)
   expect(adopted).toMatchObject({ status: 'reconciled', revision: adoptedRevision, dirty: diskRevision < adoptedRevision, undoDepth: 1 })
-  expect(session.read()).toMatchObject({ revision: adoptedRevision, model: { project: { title: 'external title', revision: adoptedRevision } } })
+  expect(session.read().revision).toBe(adoptedRevision)
+  expect(modelToProjectData(session.read().model).manifest.title).toBe('external title')
   expect(session.committedChangesSince(10)).toMatchObject([{ result: { beforeRevision: 10, revision: adoptedRevision } }])
   const coldBeforeSave = new DocumentHostService(path.join(h.root, 'cold-before-save'))
-  expect(await step('cold-open-before-save', () => coldBeforeSave.open(filename))).toMatchObject({ revision: diskRevision, dirty: false, model: { project: { title: 'external title', revision: diskRevision } } })
+  const beforeSave = await step('cold-open-before-save', () => coldBeforeSave.open(filename))
+  expect(beforeSave).toMatchObject({ revision: diskRevision, dirty: false })
+  expect(modelToProjectData(beforeSave.model).manifest.title).toBe('external title')
+  await coldBeforeSave.operate({ type: 'close', documentId: beforeSave.documentId })
   const saved = await step('save', () => session.save())
   expect(saved).toMatchObject({ revision: adoptedRevision, dirty: false })
-  expect((await step('read-and-decode-saved-archive', async () => openCourseProjectV10Archive(await readFile(filename)))).project).toMatchObject({ title: 'external title', revision: adoptedRevision })
+  const savedArchive = await step('read-and-decode-saved-archive', async () => openGlxBytes(await readFile(filename)))
+  try {
+    expect(savedArchive.meta?.revision).toBe(adoptedRevision)
+    expect(modelToProjectData(await decodeGlxModel(savedArchive)).manifest.title).toBe('external title')
+  } finally { await savedArchive.close() }
   const coldSaved = new DocumentHostService(path.join(h.root, 'cold-saved'))
-  expect(await step('cold-open-after-save', () => coldSaved.open(filename))).toMatchObject({ revision: adoptedRevision, dirty: false })
+  const afterSave = await step('cold-open-after-save', () => coldSaved.open(filename))
+  expect(afterSave).toMatchObject({ revision: adoptedRevision, dirty: false })
+  expect(modelToProjectData(afterSave.model).manifest.title).toBe('external title')
+  await coldSaved.operate({ type: 'close', documentId: afterSave.documentId })
   const undo = await step('undo', () => session.execute({ documentId: session.documentId, epoch: saved.epoch, baseRevision: adoptedRevision,
     operationId: 'undo-adoption', actor: 'human', mutation: { type: 'undo' } }))
   expect(undo).toMatchObject({ status: 'applied', revision: adoptedRevision + 1 })
-  expect(session.read()).toMatchObject({ dirty: true, model: { project: { title: 'local title' } } })
+  expect(session.read().dirty).toBe(true)
+  expect(modelToProjectData(session.read().model).manifest.title).toBe('local title')
   const redo = await step('redo', () => session.execute({ documentId: session.documentId, epoch: saved.epoch, baseRevision: adoptedRevision + 1,
     operationId: 'redo-adoption', actor: 'human', mutation: { type: 'redo' } }))
   expect(redo).toMatchObject({ status: 'applied', revision: adoptedRevision + 2 })
-  expect(session.read()).toMatchObject({ model: { project: { title: 'external title' } } })
+  expect(modelToProjectData(session.read().model).manifest.title).toBe('external title')
+
+  const later = adoptedRevision + 5
+  await writeFile(filename, await archive('external title', later))
+  await h.files.execute(h.context, 'file.observe', { path: filename }, 'compare-metadata')
+  const metadata = await h.files.execute(h.context, 'file.reconcile', { path: filename, choice: 'disk' }, 'adopt-metadata')
+  expect(metadata.data).toMatchObject({ revision: later, saved: true, dirty: false, undoDepth: 1 })
+  expect(session.committedChangesSince(adoptedRevision + 2)).toMatchObject([{ result: { revision: later } }])
 })
 
 it.each([

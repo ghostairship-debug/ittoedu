@@ -1,4 +1,4 @@
-export { extractHtmlResources } from './extractHtmlResources'
+export { extractHtmlResources } from '../../../core/htmlImport/extractHtmlResources'
 export { readHtmlClosure } from './readHtmlClosure'
 export { validateHtmlImport } from './validateHtmlImport'
 export type { ReadHtmlClosureInput, ReadHtmlClosureResult } from './readHtmlClosure'
@@ -9,4 +9,4 @@ export type {
   ExtractHtmlResourcesResult,
   ImportDiagnostic,
   RemoteReference,
-} from './types'
+} from '../../../core/htmlImport/types'

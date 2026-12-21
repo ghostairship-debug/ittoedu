@@ -110,17 +110,25 @@ export function slideParts(pkg: OfficePackage): string[] {
   return orderedSlides(pkg).map(slide => slide.part)
 }
 
-function orderedSlides(pkg: OfficePackage) {
+/** Resolve visible positions once for inspection, field selection and editing.
+ * A dangling slide reference stays in the original archive. Valid slides retain
+ * their original part identity, including after a gap in presentation order. */
+export function orderedSlides(pkg: OfficePackage, missing: number[] = []) {
   const main = pkg.main()
   const relationships = pkg.relationships(main)
   const presentation = pkg.xml(main)
   if (presentation.documentElement.namespaceURI !== NS.slide) throw new Error('该文件不是支持的 PPTX 演示文稿')
-  return descendants(presentation, NS.slide, 'sldId').map(slide => {
+  const slides = descendants(presentation, NS.slide, 'sldId').flatMap((slide, sourceIndex) => {
     const part = relationships.get(slide.getAttributeNS(NS.officeRelationship, 'id') ?? '')
-    if (!part) throw new Error('PPTX 幻灯片关系不存在')
+    if (!part || !pkg.parts[part]) {
+      missing.push(sourceIndex + 1)
+      return []
+    }
     const slideId = slide.getAttribute('id')
-    return { part, ...(slideId && { slideId }) }
+    return [{ part, sourceIndex, ...(slideId && { slideId }) }]
   })
+  if (!slides.length && missing.length) throw new Error('PPTX 幻灯片关系不存在')
+  return slides
 }
 
 const EMU_PER_POINT = 12700
@@ -420,7 +428,7 @@ function tableCells(object: PptxObject): Element[][] {
 }
 
 export async function editPptx(pkg: OfficePackage, request: OfficeRequest<'pptx', 'edit'>, diagnostics: OfficeDiagnostic[] = []) {
-  const parts = slideParts(pkg)
+  const slides = orderedSlides(pkg)
   // Resolve only the text the author supplied for this edit. Apply chart values
   // first so every reference in one batch sees the same final set of points.
   const changesChart = (edit: typeof request.edits[number]) => edit.type === 'chartValue' || edit.type === 'chartRefresh'
@@ -437,13 +445,22 @@ export async function editPptx(pkg: OfficePackage, request: OfficeRequest<'pptx'
       write ??= chartTextWriter(inspectPptx(pkg), diagnostics)
       edit = { ...entry, to: write(entry.to, entry.slide) }
     }
-    const part = parts[edit.slide]
+    const slide = slides[edit.slide], part = slide?.part
     if (!part) throw new Error(`PPT 幻灯片不存在：${edit.slide}`)
+    if (slide.sourceIndex !== edit.slide && !edit.part)
+      throw new Error('原件中有缺失的幻灯片，请按已读取的原页部件确认目标。')
     if (edit.part !== undefined && edit.part !== part) throw new Error('PPT 幻灯片位置已改变，请重新读取原件后修改')
     if (edit.partVersion !== undefined && edit.partVersion !== pkg.partVersion(part)) throw new Error('PPT 幻灯片内容已改变，请重新读取原件后修改')
     if (edit.type === 'animationTiming') { editAnimationTiming(pkg, part, edit); continue }
     if (edit.type === 'notes') { editSpeakerNotes(pkg, relationshipOfType(pkg, part, 'notesSlide'), edit); continue }
-    const targets = objects(pkg, part).filter(object => edit.shapeId !== undefined ? object.shapeId === edit.shapeId : object.name === edit.shape)
+    let targets = objects(pkg, part).filter(object => edit.shapeId !== undefined ? object.shapeId === edit.shapeId : object.name === edit.shape)
+    // Some decks reuse a title's cNvPr id on a table. Only commands that
+    // identify the object type can distinguish those two source nodes.
+    if (targets.length > 1 && edit.shapeId !== undefined) {
+      if (edit.type === 'tableCell') targets = targets.filter(object => object.kind === 'table')
+      else if (edit.type === undefined || ['text', 'runText', 'replacePhrase', 'textStyle'].includes(edit.type))
+        targets = targets.filter(object => object.kind === 'shape')
+    }
     if (targets.length !== 1) throw new Error(`PPT 对象须唯一：${edit.shapeId ?? edit.shape}（匹配 ${targets.length}）`)
     const object = targets[0]
     if (edit.type === 'chartValue' || edit.type === 'chartRefresh') { await editChartValue(pkg, part, object.node, edit); continue }
@@ -497,8 +514,11 @@ export async function editPptx(pkg: OfficePackage, request: OfficeRequest<'pptx'
 
 export function inspectPptx(pkg: OfficePackage): Extract<OfficeContentInspection, { format: 'pptx' }> {
   const size = descendants(pkg.xml(pkg.main()), NS.slide, 'sldSz')[0]
+  const missingSlides: number[] = []
+  const slides = orderedSlides(pkg, missingSlides)
   const inspection: Extract<OfficeContentInspection, { format: 'pptx' }> = { format: 'pptx', width: numericAttribute(size, 'cx') / EMU_PER_POINT, height: numericAttribute(size, 'cy') / EMU_PER_POINT,
-    slides: orderedSlides(pkg).map(({ part, slideId }, index) => ({ index, part, ...(slideId && { slideId }), partVersion: pkg.partVersion(part), ...inspectSpeakerNotes(pkg, relationshipOfType(pkg, part, 'notesSlide')),
+    ...(missingSlides.length && { missingSlides }),
+    slides: slides.map(({ part, slideId, sourceIndex }, index) => ({ index, part, ...(index !== sourceIndex && { sourceIndex }), ...(slideId && { slideId }), partVersion: pkg.partVersion(part), ...inspectSpeakerNotes(pkg, relationshipOfType(pkg, part, 'notesSlide')),
       animations: inspectAnimations(pkg, part), shapes: objects(pkg, part).map(object => {
       const frame = frameOf(object, effectiveTransform(pkg, part, object)), properties = propertyContainer(object)
       const autoFields = object.paragraphs.flatMap((paragraph, paragraphIndex) => children(paragraph, NS.drawing, 'fld').map((field, fieldIndex) => ({

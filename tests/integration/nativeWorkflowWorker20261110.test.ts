@@ -254,7 +254,8 @@ it.each(['completed', 'running', 'foreign-child', 'changed-seal', 'document-gran
       expect(resume).not.toHaveBeenCalled(); expect(stop).not.toHaveBeenCalled(); expect(wait).toHaveBeenCalledOnce()
       if (mode === 'document-grant-missing') {
         expect(read.mock.calls).toEqual([['parent'], ['original-child']])
-        expect(result.reason).toContain('缺少持久化页授权回执')
+        expect(result.reason).toContain('缺少持久化目标回执')
+        expect(result.reason).toContain('未恢复写权或用当前页面替代原目标')
         expect(result).not.toHaveProperty('documentDelivery')
         expect(child.input.documents).toEqual(frozenDocuments)
       }

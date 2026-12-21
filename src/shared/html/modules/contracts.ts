@@ -15,7 +15,7 @@ export interface ModuleCompilationInput {
     entries: readonly string[]
     bindings: Readonly<Record<string, string>>
   }[]
-  options?: { preserveModules?: boolean; sourceMap?: boolean }
+  options?: { preserveModules?: boolean; sourceMap?: boolean; minify?: boolean }
 }
 
 export interface CompiledJavaScriptModule {

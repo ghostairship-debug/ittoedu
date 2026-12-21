@@ -1,9 +1,10 @@
-import type { Presentation, Slide } from '@web-ppt/core'
+import type { Paragraph, Presentation, Slide } from '@web-ppt/core'
 
 export interface PageNotice { externalAssets: number; media: number; unsupported: string[] }
 
 /** Policy applies only to a disposable render projection; the original OOXML is untouched. */
-export function prepareLocalPreview(presentation: Presentation): Map<number, PageNotice> {
+export function prepareLocalPreview(presentation: Presentation,
+  number?: typeof import('@web-ppt/core').formatDrawingAutoNumber): Map<number, PageNotice> {
   const sourceSlides = presentation.slides
   const notices = new Map<number, PageNotice>()
   const slides = new Array<Slide>(sourceSlides.length)
@@ -17,6 +18,24 @@ export function prepareLocalPreview(presentation: Presentation): Map<number, Pag
           if (!value || typeof value !== 'object' || visited.has(value)) return
           visited.add(value)
           const record = value as Record<string, unknown>
+          if (number && Array.isArray(record.paragraphs)) {
+            // The SDK's default counter continues across scheme changes.
+            // Only the preview label changes, preserving text offsets and OOXML.
+            const counters: { scheme: string; start: number; value: number }[] = []
+            for (const paragraph of record.paragraphs as Paragraph[]) {
+              const numbering = paragraph.editInfo?.autoNumbering
+              const level = paragraph.lvl
+              if (!Number.isInteger(level) || level < 0 || level > 8) continue
+              counters.length = numbering ? level + 1 : level
+              if (!numbering) continue
+              const { scheme, startAt } = numbering
+              const previous = counters[level]?.scheme === scheme ? counters[level] : undefined
+              const start = startAt > 1 ? startAt : previous?.start ?? 1
+              const value = previous?.start === start ? previous.value + 1 : start
+              counters[level] = { scheme, start, value }
+              paragraph.bullet = number(scheme, value)
+            }
+          }
           if (record.kind === 'unsupported' && typeof record.label === 'string') notice.unsupported.push(record.label)
           if ((record.kind === 'audio' || record.kind === 'video') && 'src' in record) notice.media++
           for (const [key, child] of Object.entries(record)) {

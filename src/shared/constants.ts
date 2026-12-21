@@ -8,26 +8,7 @@ export const APP_PREVIEW_TEMP_DIRECTORY_NAME = `${APP_EXECUTABLE_NAME}-preview`
 export const APP_PDF_TEMP_FILE_PREFIX = 'ittoedu-courseware-pdf-'
 export const APP_E2E_TEMP_DIRECTORY_NAME = `${APP_EXECUTABLE_NAME}-e2e`
 export const APP_VERSION = '0.0.1'
-/**
- * Legacy 1280×720 project default. Not the current Slide canvas — read
- * `surface.canvas` or `courseSlideCanvas`. Flow overlay placement and the
- * Spatial design viewport still use this size as their own default box.
- */
-export const CANVAS_WIDTH = 1280 as const
-export const CANVAS_HEIGHT = 720 as const
-export const RUNTIME_API_VERSION = 2 as const
-export const RUNTIME_AUTHORING_API_VERSION = 1 as const
-/** Historical .h5component/V9 consumer version; current component-platform runtime is API 5. */
-export const COMPONENT_SCHEMA_VERSION = 4 as const
-/** Historical Component V4 host version. Do not use it to label the current V10 runtime. */
-export const COMPONENT_RUNTIME_API_VERSION = 4 as const
-export const MAX_HISTORY_STEPS = 50
-/** Product guidance only; projects remain valid beyond this point. */
-export const RECOMMENDED_PROJECT_SCENES = 200
-/** Product guidance only; component-heavy scenes usually stay well below this. */
-export const RECOMMENDED_SCENE_NODES = 250
 export const MIN_NODE_SIZE = 16
-export const MIN_VISIBLE_NODE_EDGE = 20
 export const SUPPORTED_IMAGE_MIME_TYPES = [
   'image/png',
   'image/jpeg',

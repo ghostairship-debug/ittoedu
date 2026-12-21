@@ -1,0 +1,83 @@
+{
+  "catalog": "core",
+  "description": "需要用户作决定时提问，开放回答传空选项。",
+  "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "currentDraft": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "candidateId": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "multiple": {
+        "type": "boolean"
+      },
+      "options": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "description": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "value": {
+              "enum": [
+                "automatic",
+                "stepwise"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "label"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "purpose": {
+        "enum": [
+          "advancement-mode"
+        ],
+        "type": "string"
+      },
+      "question": {
+        "type": "string"
+      },
+      "responseKind": {
+        "enum": [
+          "choice",
+          "free-text",
+          "confirm"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "question",
+      "options"
+    ],
+    "type": "object"
+  },
+  "invocation": "仅内置会话可向用户提问。",
+  "name": "ask_user",
+  "version": 1
+}

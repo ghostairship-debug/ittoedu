@@ -2,11 +2,7 @@ import { createElement as h } from 'react'
 import { cleanup, render, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { placeQuickBar, rotatedBoundingBox, unionBoxes } from '../../src/renderer/editing/quickbar/placeQuickBar'
-import { createCourseDocumentHost } from '../helpers/courseDocumentHost'
-import { CourseEditorChromeContext } from '../../src/renderer/documents/CourseEditorChromeContext'
-import { useEditorStore } from '../../src/renderer/store/editorStore'
-import { NativeSelectionContext } from '../../src/renderer/workbench/NativeSelectionContext'
-import { SlideLayerSelectionOverlay } from '../../src/renderer/ui/workspaces/SlideLayerSelectionOverlay'
+import { SelectionQuickBar } from '../../src/renderer/editing/quickbar/SelectionQuickBar'
 
 it('keeps the selected object toolbar in the canvas when panning past either vertical edge', () => {
   const bounds = { left: 300, right: 1260, top: 120, bottom: 820 }
@@ -27,35 +23,24 @@ it('keeps the design toolbar above equivalent layer bounds at the exact fit thre
   }
 })
 
-it('leaves the actual rotation handle reachable after a half-turn near the top edge', async () => {
-  const host = await createCourseDocumentHost(), store = () => useEditorStore.getState()
+it('repositions the mounted toolbar when a rotation handle moves below the selected object', async () => {
   try {
-    await store().connectCourseDocuments(host.api)
-    store().setEditingScope('scene')
-    store().addTextNode()
-    await store().drainCourseDocument()
-    const view = store().courseView, documentId = view.activeDocumentId!, instanceId = view.selectedInstanceIds[0]!
-    // jsdom has no layout. Read the handle coordinates produced by the selection overlay.
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      if (this.tagName === 'MAIN') return new DOMRect(0, 0, 800, 500)
-      return new DOMRect(...[this.style.left, this.style.top, this.style.width, this.style.height].map(value => parseFloat(value) || 0))
-    })
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(320)
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(34)
-    const canvas = (flipped: boolean) => h(CourseEditorChromeContext.Provider, { value: { documentId } },
-      h('main', null,
-        h(NativeSelectionContext, { documentId, revision: view.snapshot!.revision, surfaceId: view.surfaceId, itemIds: [instanceId], enabled: true,
-          bounds: () => ({ left: 100, top: 10, width: 200, height: 100 }) }),
-        h(SlideLayerSelectionOverlay, { scale: 1, targets: [{ instanceId, preserveAspectRatio: false, ancestors: [], parentToSurface: [1, 0, 0, 1, 0, 0],
-          parent: { kind: 'surface', surfaceId: view.surfaceId! }, frame: { width: 200, height: 100, transform: flipped ? [-1, 0, 0, -1, 300, 110] : [1, 0, 0, 1, 100, 10] } }] })))
-    const ui = render(canvas(false))
+    const canvas = (angle: number) => {
+      const anchor = { left: 100, top: 10, width: 200, height: 100,
+        rotationHandles: [{ left: 196, top: angle === 180 ? 134 : -22, width: 8, height: 8 }] }
+      return h(SelectionQuickBar, {
+        anchor, bounds: { left: 0, top: 0, right: 800, bottom: 500 },
+        label: '选中对象快捷工具', aboveOffset: 34, children: h('button', null, '调整'),
+      })
+    }
+    const ui = render(canvas(0))
     const bar = (await screen.findByRole('toolbar', { name: '选中对象快捷工具' })).parentElement!
     expect(bar.style.top).toBe('118px')
-    ui.rerender(canvas(true))
-    const handle = ui.container.querySelector('[data-handle="rotate"]')!.getBoundingClientRect()
-    expect(handle.top).toBe(134)
-    expect(parseFloat(bar.style.top)).toBe(handle.bottom + 8)
-  } finally { cleanup(); vi.restoreAllMocks(); store().courseBridge.dispose() }
+    ui.rerender(canvas(180))
+    expect(bar.style.top).toBe('150px')
+  } finally { cleanup(); vi.restoreAllMocks() }
 })
 
 it('only moves a flipped bar for a handle in its path, falling back inside if needed', () => {

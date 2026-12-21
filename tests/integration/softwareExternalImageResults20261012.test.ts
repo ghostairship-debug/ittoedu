@@ -4,21 +4,24 @@ import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import sharp from 'sharp'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { committedFact } from '../../src/core/tools/modelToolResult'
 import { ConversationStore } from '../../src/main/workbench/conversations/ConversationStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
+import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
 import { ImageResultsDesktopService } from '../../src/main/workbench/images/ImageResultsDesktopService'
 import { imageProvenance } from '../../src/main/workbench/images/imageRoute'
 import { residentMcpFixture, callTool, type ResidentToolReply } from '../helpers/residentMcpFixture'
 import type { ImageModelSelection } from '../../src/shared/workbench/images'
 import type { ToolResult } from '../../src/shared/workbench/tools'
 
-const evidence = path.resolve('output/repair-external-image-results')
+const evidence = path.resolve(process.env.AI_SCRATCH ?? 'output', 'repair-external-image-results')
 const selection: ImageModelSelection = { imageModel: 'controlled-png-no-network', connection: {
   id: 'fixture', revision: 1, provider: 'openai', protocol: 'chatgpt-responses', baseURL: 'https://chatgpt.com/backend-api/codex',
   accountId: 'fixture', auth: { kind: 'oauth', credentialRef: 'unused' }, billing: { kind: 'unknown' },
@@ -36,7 +39,7 @@ it('cold external image results recover only the owned job application from actu
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'software-external-image-results-'))
   const workspace = path.join(root, 'workspace'); await fs.mkdir(workspace)
   const documents = new DocumentHostService(path.join(root, 'documents'))
-  const initial = await documents.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10('外部图片回执'), resources: { assets: {}, components: {} } }, 'source.glx')
+  const initial = await documents.createGlx(createGlxModel({ title: '外部图片回执' }))
   await documents.internalAPI.save(initial.documentId, path.join(workspace, 'source.glx'))
   const bytes = new Uint8Array(await sharp({ create: { width: 32, height: 24, channels: 4, background: '#237dab' } }).png().toBuffer())
   let requests = 0
@@ -48,7 +51,9 @@ it('cold external image results recover only the owned job application from actu
   const imagesDirectory = path.join(root, 'images'), eventsDirectory = path.join(root, 'events'), imageActionsDirectory = path.join(root, 'image-actions')
   const images = new ImageGenerationService({ directory: imagesDirectory, provider: imageProvider })
   const events = new ExecutionEventStore({ directory: eventsDirectory, inlineBytes: 1 })
-  documents.tools.configureHostServices({ images: { selection: () => selection, run: images.run.bind(images), read: images.read.bind(images),
+  const background = '同任务另一张自动插入'
+  documents.tools.configureHostServices({ jobs: new HostJobService({ images }), images: { selection: () => selection,
+    run: (input, options) => input.prompt === background ? images.start(input, options) : images.run(input, options), read: images.read.bind(images),
     stop: images.stop.bind(images), readResource: images.readResource.bind(images), readReadyResourceFromJob: images.readReadyResourceFromJob.bind(images) } })
   const mcp = await residentMcpFixture({ host: documents, directory: root, workspaceRoot: workspace, settings: { permission: 'workspace' }, appendEvent: event => events.append(event) })
   let results: ImageResultsDesktopService | undefined
@@ -68,10 +73,17 @@ it('cold external image results recover only the owned job application from actu
       return { data, receipt: receipt!, raw: result.structuredContent.result as ToolResult, job: await images.read(data.job) }
     }
     const first = await generate(client, '本任务第一张自动插入')
-    const sameRunOtherJob = await generate(client, '同任务另一张自动插入')
+    const pending = read<{ job: string }>(await callTool(client, 'image.generate', {
+      prompt: background, application: { mode: 'insert', target: await surface(client) },
+    }))
+    await vi.waitFor(async () => expect((await images.read(pending.job)).status).toBe('ready'))
+    const completed = await callTool(client, 'file.read', { source: 'jobs', job: pending.job })
+    const sameRunOtherJob = { job: await images.read(pending.job), receipt: committedFact('file.read', completed.structuredContent.result as ToolResult) }
+    expect(sameRunOtherJob.receipt, JSON.stringify(completed.structuredContent)).toBeTruthy()
     expect(sameRunOtherJob.job.runId).toBe(first.job.runId); expect(sameRunOtherJob.job.jobId).not.toBe(first.job.jobId)
-    const status = await callTool(client, 'image.status', { job: first.job.jobId })
-    expect(committedFact('image.status', status.structuredContent.result as ToolResult)?.operationId).toBe(first.receipt.operationId)
+    const status = await callTool(client, 'file.read', { source: 'jobs', job: first.job.jobId })
+    expect(status.isError, JSON.stringify(status.structuredContent)).toBe(false)
+    expect(committedFact('file.read', status.structuredContent.result as ToolResult)?.operationId).toBe(first.receipt.operationId)
     const otherClient = await mcp.connect('F21 image owner')
     const otherRun = await generate(otherClient, '另一外部任务自动插入')
     expect(otherRun.job.runId).not.toBe(first.job.runId)
@@ -95,6 +107,12 @@ it('cold external image results recover only the owned job application from actu
       data: { toolName: 'image.generate', status: 'completed', output: JSON.stringify(wrongRun) } })
     const beforeRead = await documents.internalAPI.read(initial.documentId)
     expect(beforeRead.undoDepth).toBe(3); expect(requests).toBe(3)
+    const project = modelToProjectData(beforeRead.model)
+    expect(project.canvas.blocks).toHaveLength(3)
+    for (const block of project.canvas.blocks) {
+      expect(block.pageId).toBe(project.deck.pages[0].id)
+      expect(await sharp(beforeRead.model.resources.assets[block.path]).metadata()).toMatchObject({ width: 32, height: 24 })
+    }
     const coldConversations = new ConversationStore({ directory: path.join(root, 'conversations') })
     const coldEvents = new ExecutionEventStore({ directory: eventsDirectory, inlineBytes: 1 })
     const coldImages = new ImageGenerationService({ directory: imagesDirectory, provider: imageProvider })
@@ -104,6 +122,8 @@ it('cold external image results recover only the owned job application from actu
       execution: { conversations: coldConversations, runs, events: coldEvents, appendExternalEvent: async input => { await coldEvents.append(input) } }, selection: () => selection })
     const owner = { workspaceId: 'space', conversationId: conversation.conversationId, runId: first.job.runId, jobId: first.job.jobId }
     const cold = await results.read(owner)
+    expect((await results.read({ ...owner, jobId: pending.job })).applications)
+      .toMatchObject([{ actionId: sameRunOtherJob.receipt!.operationId, documentId: initial.documentId }])
     expect(cold.source).toBe('external-mcp'); expect(cold.applications).toHaveLength(1)
     expect(cold.applications[0]).toEqual({ actionId: first.receipt.operationId, documentId: initial.documentId, result: actualReceipt })
     expect((await results.read(owner)).applications).toEqual(cold.applications)
@@ -121,7 +141,7 @@ it('cold external image results recover only the owned job application from actu
       otherSameRunJob: { job: sameRunOtherJob.job.jobId, receipt: sameRunOtherJob.receipt }, otherRun: { job: otherRun.job.jobId, runId: otherRun.job.runId, receipt: otherRun.receipt },
       sourceOutputRef: firstOutput.data.outputRef, revisionBeforeRead: beforeRead.revision, undoDepth: beforeRead.undoDepth, requests }, null, 2), 'utf8')
   } finally {
-    await results?.flush(); results?.dispose(); await mcp.close()
+    await results?.flush(); results?.dispose(); await mcp.close(); await closeTestDocuments(documents)
     const resolved = path.resolve(root)
     if (!resolved.startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('Fixture cleanup escaped temp directory')
     await fs.rm(resolved, { recursive: true, force: true })

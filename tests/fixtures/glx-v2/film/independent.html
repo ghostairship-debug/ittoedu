@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>空椅子坐满了吗？ · 里弄影社</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#091d23}body,button,input{font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+:root{--ink:#102e34;--paper:#fff5db;--a:#b73b25;--b:#006c67;--gold:#ffcc60;--fog:#acc9bf}
+main{position:absolute;width:1366px;height:768px;left:50%;top:50%;transform-origin:center center;background:var(--paper);color:var(--ink)}
+section{position:absolute;inset:0;padding:69px 82px 77px;display:none;background:var(--paper);overflow:hidden}
+section.on{display:flex;flex-direction:column}
+.dark{background:#102e34;color:var(--paper);--a:#ff8969;--b:#74dfcc}
+.poster{background:#0c272e;color:var(--paper)}
+h1,h2,h3,p,blockquote{margin:0}
+h2{font-size:57px;line-height:1.3;letter-spacing:-1.7px;font-weight:800}
+.serif,h1,.artTitle{font-family:"Noto Serif SC","STZhongsong","SimSun",serif;font-weight:900}
+h1{line-height:1.13;font-size:116px;letter-spacing:2px}h1 span,.gold{color:var(--gold)}
+.big{font-size:76px;line-height:1.35}.small{font-size:28px}.medium{font-size:36px}.strong{font-weight:800}
+p{font-size:33px;line-height:1.55}
+.sub{font-size:31px;margin-top:13px;color:#36535a}.dark .sub{color:#d1e2db}
+.a{color:var(--a)}.b{color:var(--b)}
+.center{text-align:center}.fill{flex:auto;display:flex;flex-direction:column;justify-content:center}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:64px;align-items:center}
+.call{font-size:35px;font-weight:700;line-height:1.45}
+.mark{display:inline-block;vertical-align:middle;width:43px;height:43px;margin-right:14px}
+#nav{position:absolute;bottom:17px;right:36px;display:flex;align-items:center;gap:11px;color:var(--ink);font-size:22px;font-weight:700}
+#nav.light{color:var(--paper)}
+button{color:inherit;background:transparent;border:0;font-size:inherit;cursor:pointer;font-weight:700}
+button:focus-visible,input:focus-visible{outline:4px solid #e78c22;outline-offset:4px}button:hover{background:#8883}
+#nav button{width:54px;height:46px;border:1.6px solid;border-radius:4px;line-height:40px;font:700 30px/34px Arial}#nav button:disabled{opacity:.25;cursor:default}
+#nav #full{width:auto;font:600 21px "Microsoft YaHei",sans-serif;padding:0 12px;border:0}
+#page{min-width:94px;text-align:center;letter-spacing:1px}
+.brand{font-size:25px;font-weight:700;letter-spacing:4px;display:flex;align-items:center}
+.artbg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.over{position:relative;z-index:1}
+.cover{position:absolute;left:86px;top:79px}.cover h1{margin:89px 0 50px}
+.cover p{font-size:34px;letter-spacing:2px}
+.ghost{position:absolute;bottom:25px;left:82px;font-size:21px;color:#bcd4cf;letter-spacing:1px}
+.letter{position:relative;width:720px}.letter p{font-size:37px;line-height:1.76;margin-top:22px}
+.signed{font-family:KaiTi,serif;font-size:38px;transform:rotate(-4deg);display:inline-block;margin:26px 0 0 364px}
+.stamp{width:100%;height:182px}.choice{font-size:45px;margin:13px 0 11px}.choice b{margin-right:20px}
+.vote{display:grid;grid-template-columns:1fr 1fr;gap:70px;margin:50px 0 57px}
+.vote strong{display:block;font-size:90px;line-height:1.35}.vote p{font-size:38px}
+table{border-collapse:collapse;width:100%;font-size:33px;line-height:1.26}
+th,td{padding:10px 14px;text-align:right;white-space:nowrap}th{font-size:28px;border-bottom:3px solid}td{border-bottom:1.5px solid #183e4455}
+td:first-child,th:first-child{text-align:left;padding-left:0}td:last-child,th:last-child{padding-right:0}
+#rawA td,#rawB td{padding-top:16px;padding-bottom:16px}
+.audit td,.audit th{padding-top:15px;padding-bottom:15px}
+.formula{display:grid;grid-template-columns:1fr 1fr;gap:36px;margin:51px 0 34px}
+.formula h3{font-size:35px;font-weight:500}.formula b{font-size:65px;display:block;line-height:1.6}
+.outcome{font-size:45px;line-height:1.45;font-weight:bold}
+.chairs{width:100%;display:block}.seatbox{margin-top:21px}
+.score{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px;font-size:33px;font-weight:700}
+.score strong{font-size:68px;line-height:1.25}
+.mix{display:grid;grid-template-columns:80px 1fr;gap:26px;align-items:center;font-size:50px;font-weight:bold;margin:20px 0}
+.mixbar{height:100px;display:flex;font-size:33px;line-height:100px;text-align:center;color:#132e33}.family{background:#ffcc60}.owl{background:#376062;color:white}
+.results{display:grid;grid-template-columns:315px 1fr 200px;align-items:center;gap:32px;margin:17px 0}
+.results>strong{font-size:67px;text-align:right}.results h3{font-size:36px}.results p{font-size:30px}
+.track{background:#e1d9c3;height:54px;position:relative}.track i{display:block;height:100%;background:currentColor}
+.track:after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(to right,transparent 0 calc(10% - 2px),#fff5db99 calc(10% - 2px) 10%)}
+.ledger{display:grid;grid-template-columns:390px 1fr;align-items:center;gap:40px;margin:20px 0}
+.ledger h3{font-size:38px}.ledger p{font-size:30px}.math{font-size:52px;font-weight:800}.math em{font-style:normal;font-size:70px}
+.calc{display:grid;grid-template-columns:68px 1fr 230px;align-items:center;gap:24px;margin:16px 0;font-size:49px;font-weight:bold}
+.calc b{text-align:right;font-size:66px}
+#lab{padding-top:49px}#lab h2{font-size:49px}
+.controls{display:flex;align-items:center;gap:18px;font-size:31px;font-weight:bold;margin:23px 0 10px}
+.controls button{height:55px;min-width:61px;border:2px solid #416062;border-radius:5px;padding:0 13px;font-size:32px}
+.controls #reset{margin-left:auto;font-size:26px;padding:0 20px}
+#pct,#rest{display:inline-block;font-size:47px;line-height:1.2;min-width:145px;text-align:center}
+#pct{background:#ffcc60}#rest{background:#376062;color:white}
+#mixline{height:60px;margin:9px 0 0}#mixline svg{height:100%}
+#ratio{width:100%;margin:0;height:45px;appearance:none;background:transparent;cursor:pointer;accent-color:#102e34}
+#ratio::-webkit-slider-runnable-track{height:10px;background:#a4b5a9;border-radius:6px}
+#ratio::-webkit-slider-thumb{appearance:none;width:36px;height:36px;border-radius:50%;background:#102e34;border:5px solid #fff5db;box-shadow:0 0 0 2px #102e34;margin-top:-13px}
+#ratio::-moz-range-track{height:10px;background:#a4b5a9}#ratio::-moz-range-thumb{width:32px;height:32px;border-radius:50%;background:#102e34}
+#lab .calc{font-size:34px;margin:5px 0;grid-template-columns:245px 1fr 250px}#lab .calc b{font-size:53px}#lab .track{height:39px}
+#verdict{font-size:41px;font-weight:800;margin:13px 0 8px;line-height:1.45}
+#lab .help{font-size:24px;color:#39555b}
+.half{display:flex;align-items:center;gap:65px}.half>div{flex:1}.half>svg{width:43%;flex-shrink:0}
+.figure{font-size:114px;font-weight:900;line-height:1.3}
+.axis{width:715px;height:406px}.rules{font-size:35px;line-height:2.15;font-weight:bold}
+.plan{display:grid;grid-template-columns:182px 1fr;gap:20px 38px;align-items:baseline;font-size:35px;line-height:1.55}
+.plan b{font-size:38px;color:var(--b)}.end{margin-top:85px;font-size:68px;line-height:1.38}
+</style></head>
+<body>
+<svg aria-hidden="true" width="0" height="0" style="position:absolute"><defs>
+<path id="chair" d="M4 16V5Q4 1 8 1H20Q24 1 24 5V16H21L20 14H8L7 16ZM1 13H3V18H25V13H27V22H24V25H21V22H7V25H4V22H1Z" fill="currentColor"/>
+<linearGradient id="seatRed" x2="0" y2="1"><stop stop-color="#ff985d"/><stop offset=".14" stop-color="#ec5d3b"/><stop offset="1" stop-color="#9a2d24"/></linearGradient>
+<linearGradient id="seatBlue" x2="0" y2="1"><stop stop-color="#54817a"/><stop offset=".16" stop-color="#28545a"/><stop offset="1" stop-color="#0d2932"/></linearGradient>
+<linearGradient id="glow" x1=".5" y1="0" x2=".5" y2="1"><stop stop-color="#ffeab2" stop-opacity=".75"/><stop offset="1" stop-color="#ffdd84" stop-opacity=".03"/></linearGradient>
+<pattern id="lining" width="7" height="7" patternUnits="userSpaceOnUse"><path d="M0 0V7" stroke="#0b2830" opacity=".24" stroke-width="1.6"/></pattern>
+<pattern id="tiles" width="42" height="42" patternUnits="userSpaceOnUse"><rect x="1" y="1" width="39" height="39" fill="#99c3b3"/><path d="M2 40V2H40" fill="none" stroke="#d7ead5" stroke-width="3"/></pattern>
+<g id="armchair" stroke="#0a2229" stroke-width="4" stroke-linejoin="round">
+<path d="M29 165L27 200H44L54 166M151 165L153 200H136L126 166" fill="#071f27"/>
+<path d="M19 136L14 31Q11 6 40 4Q90 -3 140 4Q169 6 166 31L161 136Z" fill="currentColor"/>
+<path d="M25 126L21 32Q19 12 42 10Q90 4 138 10Q161 12 159 32L155 126Z" fill="url(#lining)" stroke="#fff2c5" stroke-opacity=".23" stroke-width="2"/>
+<path d="M24 124Q90 111 156 124L166 159Q164 179 147 180H33Q16 179 14 159Z" fill="currentColor"/>
+<path d="M18 153Q90 164 162 153" fill="none" stroke="#08222c" stroke-opacity=".6"/>
+<path d="M26 127Q90 117 154 127" fill="none" stroke="#ffefd0" stroke-opacity=".5" stroke-width="3"/>
+<path d="M-1 108L21 105L26 169H3ZM181 108L159 105L154 169H177Z" fill="#0a2830"/>
+<path d="M-4 111Q-6 101 1 99L18 96Q27 95 27 105L23 116H-2ZM184 111Q186 101 179 99L162 96Q153 95 153 105L157 116H182Z" fill="#9d7150"/>
+</g>
+<g id="stub"><path d="M0 0H110V22A10 10 0 0 0 110 42V64H0V42A10 10 0 0 0 0 22Z" fill="#ffdb7d"/><path d="M75 0V64" stroke="#a54b32" stroke-width="2" stroke-dasharray="4 4"/><path d="M16 17H60M16 26H48M16 46H62M90 12V52M96 12V52" stroke="#8a392a" stroke-width="4"/></g>
+<g id="cinema"></g>
+</defs></svg>
+<main id="deck">
+<section class="poster on">
+<svg class="artbg" viewBox="0 0 1366 768" aria-hidden="true"><use href="#cinema"/></svg>
+<div class="cover"><div class="brand"><svg class="mark" viewBox="0 0 28 26"><use href="#chair"/></svg>里弄影社　青年志愿者故事会</div>
+<h1>空椅子<br><span>坐满了吗？</span></h1><p>下季的开场提醒，听你们的。</p></div>
+<div class="ghost">按 F11 全屏　　用 ← → 翻页</div>
+</section>
+<section>
+<div class="half fill" style="flex-direction:row">
+<div class="letter"><h2 class="serif">放映员花栗来信了</h2>
+<p>老澡堂改成了放映厅。<br>座位免费，大家提前预约。<br>可一到开场，总有椅子空着。</p>
+<p class="strong">下季只能发一种提醒。<br>你们会挑哪一种？</p>
+<div class="signed">放映员　花栗</div></div>
+<svg viewBox="0 0 500 560" aria-hidden="true"><path fill="#153e41" d="M20 535V245A230 230 0 0 1 480 245V535Z"/>
+<path fill="url(#tiles)" d="M39 514V242A211 211 0 0 1 461 242V514Z"/>
+<path fill="#163338" d="M97 514V240A153 153 0 0 1 403 240V514Z"/><path fill="#ffcb66" d="M117 270V240A133 133 0 0 1 383 240V270Z"/>
+<path stroke="#15383d" stroke-width="11" d="M250 100V275M103 234H396M250 234L149 142M250 234L351 142"/>
+<use href="#armchair" x="160" y="297" style="color:#e86643"/><use href="#stub" transform="translate(269 414) rotate(-13) scale(.57)"/>
+<path d="M2 536H498" stroke="#15383d" stroke-width="13"/></svg></div>
+</section>
+<section>
+<h2>同样用手机发，花费也相同</h2>
+<div class="pair fill center">
+<div><svg class="stamp" viewBox="0 0 430 182" aria-hidden="true"><g transform="translate(83 18) rotate(-5 130 76)">
+<rect width="264" height="145" fill="#bd422b" stroke="#fff5db" stroke-width="12" stroke-dasharray="6 9"/><rect x="15" y="15" width="234" height="115" fill="none" stroke="#ffdfaa" stroke-width="2"/>
+<path d="M74 82Q104 6 177 53L209 82Q188 71 164 83Q136 69 112 83Q93 71 74 82Z" fill="#ffe3a5"/><path d="M140 32V105Q140 121 155 113L159 104" stroke="#ffe3a5" fill="none" stroke-width="5"/><path d="M111 82Q111 42 140 42Q167 45 165 82" fill="none" stroke="#bd422b" stroke-width="3"/></g><g stroke="#163338" stroke-width="3" fill="none"><circle cx="322" cy="105" r="43"/><circle cx="322" cy="105" r="34"/><path d="M261 97q34 -9 64 0t88 0M261 108q34 -9 64 0t88 0M261 119q34 -9 64 0t88 0"/></g></svg>
+<h3 class="choice a"><b>A</b>散场邮票</h3><p>画下上回散场后留下的小物件，<br>背面写上场次。</p></div>
+<div><svg class="stamp" viewBox="0 0 430 182" aria-hidden="true"><path d="M150 64H280L381 172H49Z" fill="#ffd16c"/><path d="M215 0V24" stroke="#102e34" stroke-width="7"/><path d="M139 66L172 23H258L291 66Z" fill="#006961"/><path d="M140 66H290" stroke="#102e34" stroke-width="7"/><path d="M193 72A22 22 0 0 0 237 72" fill="#fff9e1"/><path d="M135 104H217M135 122H198M135 140H210M248 125H300L282 106M300 125L282 144" stroke-width="8" stroke="#113a3e" fill="none"/></svg>
+<h3 class="choice b"><b>B</b>亮灯时刻</h3><p>只写亮灯时间、片名<br>和入口。</p></div></div>
+<p class="center call">我们比到场率。每个有效预约座位只算一次，越高越好。</p>
+</section>
+<section class="dark center">
+<div class="fill"><p class="gold strong medium">请先押一票</p>
+<h2 style="margin-top:19px;font-size:62px">猜猜这几场合起来，哪种到场率更高？</h2>
+<div class="vote"><div><strong class="a">举左手</strong><p>A　散场邮票</p></div><div><strong class="b">举右手</strong><p>B　亮灯时刻</p></div></div>
+<p class="medium">猜打平就举双手。先别放下，看看身边的人怎么选。</p></div>
+</section>
+<section>
+<h2>闸口导出了 10 行，哪两行要划掉？</h2>
+<p class="sub">先看这 3 行。秘书组说，联调只用来测试设备。</p>
+<div class="fill"><table class="audit"><thead><tr><th>单号</th><th>场次</th><th>客群</th><th>提醒</th><th>预约</th><th>映前取消</th><th>扫码</th></tr></thead><tbody id="audit"></tbody></table></div>
+<p class="call">同一个单号只能算一次。谁来点出要留的那一行？</p>
+</section>
+<section>
+<h2>槐巷有一位观众没扫码，算到场吗？</h2>
+<p class="sub">T34 只留一份，去掉联调 Z01，还剩 8 单。再看亲子组的 T35。</p>
+<div class="fill"><p class="medium strong">T35　槐巷　B　　预约 42 席，映前取消 2 席，扫码 29 人。</p>
+<div class="formula"><div><h3>有效预约要扣掉取消的座位</h3><b>42 − 2 = 40 席</b></div><div><h3>到场要加上核准的手签</h3><b class="a">29 + 1 = 30 人</b></div></div>
+<p class="outcome">这单到场率是 30 ÷ 40 = 75%。</p></div>
+<p class="call">只有 T35 要补这 1 人，其余各单直接用扫码人数。</p>
+</section>
+<section><h2><span class="a">A　散场邮票</span>发出去，来了多少人？</h2>
+<p class="sub">请左半边的朋友报有效预约，右半边报到场人数。</p>
+<div id="rawA" class="fill"></div><p class="call">先把人数和座位分别相加，再算到场率。</p></section>
+<section><h2><span class="b">B　亮灯时刻</span>的四单也来算一遍</h2>
+<p class="sub">这次换边算。别忘了槐巷的那张手签。</p>
+<div id="rawB" class="fill"></div><p class="call">算好了吗？把两边的到场人数和有效预约席数报出来。</p></section>
+<section class="dark">
+<h2>这几场合起来，B 的到场率高 20 个百分点</h2>
+<p class="sub">每把椅子代表 1 个有效预约座位。亮色表示观众来了。</p>
+<div class="pair fill" id="totals"></div>
+<p class="call gold">如果现在就给花栗回信，你会让她下季全发 B 吗？</p>
+</section>
+<section>
+<h2>两边各有 100 席，预约的人有何不同？</h2>
+<p class="sub">影社在发提醒前就分好了亲子和夜猫。这里数的是有效预约。</p>
+<div class="fill">
+<div class="mix"><span class="a">A</span><div class="mixbar"><div class="family" style="width:20%">亲子 20 席</div><div class="owl" style="width:80%">夜猫 80 席</div></div></div>
+<div class="mix"><span class="b">B</span><div class="mixbar"><div class="family" style="width:80%">亲子 80 席</div><div class="owl" style="width:20%">夜猫 20 席</div></div></div></div>
+<p class="call">A 的预约里八成是夜猫，B 的预约里八成是亲子。</p>
+</section>
+<section>
+<h2>只看亲子，A 的到场率更高</h2><p class="sub">把同一客群中收到同一种提醒的两单合起来。</p>
+<div class="fill" id="families"></div><p class="call">亲子组里，A 比 B 高 15 个百分点。</p></section>
+<section>
+<h2>只看夜猫，B 的到场率更高</h2><p class="sub">夜猫中收到 A 的人多，实际到场人数也多。比例呢？</p>
+<div class="fill" id="owls"></div><p class="call">夜猫组里，B 比 A 高 10 个百分点。</p></section>
+<section>
+<h2>把 A 的亲子预约也换成八成呢？</h2>
+<p class="sub">仍按 A 的旧到场率估算。亲子 90%，夜猫 40%，每次都算 100 席。</p>
+<div class="fill">
+<div class="ledger"><div><h3>原来亲子占 20%</h3><p>亲子 20 席，夜猫 80 席</p></div><div class="math">(18 + 32) ÷ 100 = <em>50%</em></div></div>
+<div class="ledger"><div><h3>假如亲子占 80%</h3><p>亲子 80 席，夜猫 20 席</p></div><div class="math a">(72 + 8) ÷ 100 = <em>80%</em></div></div>
+</div><p class="call">只改客群比例，A 就从 50% 升到 80%，超过 B 原来的 70%。</p>
+</section>
+<section class="dark">
+<div class="half fill" style="flex-direction:row;gap:48px">
+<svg aria-hidden="true" viewBox="0 0 470 520"><path d="M18 494V215A217 204 0 0 1 452 215V494Z" fill="#21494e"/><path d="M18 330L452 248V494H18Z" fill="#14373d"/>
+<path d="M287 50A92 92 0 1 0 398 172A104 104 0 0 1 287 50" fill="#ffcc60"/>
+<g fill="#fff5db"><path d="M115 80l5 20 18 4-18 5-5 19-4-19-19-5 19-4Z"/><circle cx="68" cy="201" r="4"/><circle cx="150" cy="172" r="4"/><circle cx="377" cy="220" r="4"/><circle cx="196" cy="55" r="3"/></g>
+<g transform="translate(55 296) rotate(-10)"><path fill="#fff1cc" d="M0 0H270V176H0Z"/><path fill="#dd6442" d="M14 14H256V162H14Z"/>
+<path d="M89 63Q134 20 182 63L216 111Q181 96 135 122Q89 96 54 111Z" fill="#ffdb82"/><path d="M135 36V136Q135 154 150 144" fill="none" stroke="#ffdb82" stroke-width="6"/></g>
+<g transform="translate(288 389) rotate(-47)"><path d="M0 -12L-51 0L0 12Z" fill="#f4d7a7"/><path d="M-35 -4L-51 0L-35 4Z" fill="#0a1c22"/><path d="M0 -12H205V12H0Z" fill="#ffca68"/><path d="M0 3H205V12H0Z" fill="#c97c42"/><path d="M198 -12H224V12H198Z" fill="#e96f4f"/></g></svg>
+<div><h2 class="gold" style="font-size:53px">谁在值夜班？</h2><p style="font-size:36px;margin-top:35px">会画画的志愿者多值夜班，白天给亲子发的邮票就少。</p>
+<p style="font-size:36px;margin-top:32px">当时没有抽签。天气、片子和观众的意愿都可能影响到场。</p>
+<p style="margin-top:36px" class="call gold">光凭这几场，还不能断定是提醒起了作用。</p></div></div>
+</section>
+<section class="center"><div class="fill">
+<p class="strong medium">花栗请大家再投一次票</p>
+<h2 style="font-size:62px;margin-top:21px">下季两群各占一半，统一发哪种？</h2>
+<div class="mixbar" style="margin:46px 0 36px"><div class="family" style="width:50%">亲子 50 席</div><div class="owl" style="width:50%">夜猫 50 席</div></div>
+<p class="medium">先假设各组到场率不变。亲子中 A 高 15 个百分点，<br>夜猫中 B 高 10 个百分点。</p>
+<p class="call" style="margin-top:31px">左手选 A，右手选 B，打平举双手。谁换了手？</p>
+</div></section>
+<section>
+<h2>两群各半时，试算结果支持选 A</h2>
+<p class="sub">两种提醒都用同一份下季预约比例，各组沿用这几场的到场率。</p>
+<div class="fill">
+<div class="calc a"><span>A</span><span>50% × 90% + 50% × 40%</span><b>65%</b></div>
+<div class="calc b"><span>B</span><span>50% × 75% + 50% × 50%</span><b>62.5%</b></div>
+</div>
+<p class="call">A 预计高 2.5 个百分点。要是夜猫来预约的人更多呢？</p>
+</section>
+<section id="lab">
+<h2>下季亲子占多少？报个整数试试</h2>
+<p class="sub">按同一份客群比例试算预计到场率，假设各组表现不变。</p>
+<div class="controls"><label for="ratio">亲子</label><output id="pct" for="ratio"></output>
+<button type="button" id="minus" aria-label="亲子占比减少一个百分点">−</button><button type="button" id="plus" aria-label="亲子占比增加一个百分点">＋</button>
+<span style="margin-left:33px">夜猫</span><output id="rest" for="ratio"></output>
+<button type="button" id="reset">恢复各半</button></div>
+<div id="mixline" aria-hidden="true"></div><input type="range" id="ratio" min="0" max="100" value="50" step="1" aria-label="亲子占有效预约的百分比" autocomplete="off">
+<div class="calc a"><span>A　散场邮票</span><div class="track"><i id="abar"></i></div><b id="ar"></b></div>
+<div class="calc b"><span>B　亮灯时刻</span><div class="track"><i id="bbar"></i></div><b id="br"></b></div>
+<div id="verdict" aria-live="polite"></div>
+<p class="help">拖动滑杆或按 ↑ ↓ 调整亲子占比，每次 1 个百分点。按 Page Down 翻页。</p>
+</section>
+<section>
+<h2>亲子占 40% 时，为什么刚好打平？</h2>
+<p class="sub">假设各组到场率不变。100 席中有 40 席亲子、60 席夜猫。</p>
+<div class="fill">
+<div class="ledger"><div><h3 class="a">亲子这边，A 多 6 人</h3><p>40 × (90% − 75%) = 6</p></div><div class="math"><span class="a">A 来 36 人</span>　<span class="b">B 来 30 人</span></div></div>
+<div class="ledger"><div><h3 class="b">夜猫这边，B 多 6 人</h3><p>60 × (50% − 40%) = 6</p></div><div class="math"><span class="a">A 来 24 人</span>　<span class="b">B 来 30 人</span></div></div>
+</div>
+<p class="call">两边正好抵消。预计都是 60%，按到场率选哪种都行。</p>
+</section>
+<section>
+<h2>下季怎么选，先问亲子占几成</h2><p class="sub">沿用旧的分群到场率，两条线在亲子占 40% 时相交。</p>
+<div class="fill" style="flex-direction:row;align-items:center;gap:54px">
+<svg viewBox="0 0 735 416" class="axis" role="img" aria-label="横轴为亲子占比，纵轴为预计到场率。A 从百分之四十升至九十，B 从百分之五十升至七十五，在亲子占百分之四十时都为百分之六十。">
+<g font-size="25" fill="#102e34">
+<text x="3" y="26">预计到场率</text>
+<path d="M82 79V329H638M82 179H638M82 79H638" stroke="#9dafa2" fill="none" stroke-width="2"/>
+<path d="M304.4 179V329" stroke="#102e34" stroke-width="3" stroke-dasharray="7 6"/>
+<g text-anchor="end"><text x="71" y="337">0%</text><text x="71" y="187">60%</text><text x="71" y="87">100%</text></g>
+<g text-anchor="middle"><text x="82" y="365">0%</text><text x="304.4" y="365" font-weight="800">40%</text><text x="638" y="365">100%</text><text x="369" y="406">亲子占有效预约的比例</text></g>
+<path d="M82 229L638 104" stroke="#b73b25" stroke-width="7" fill="none"/>
+<path d="M82 204L638 141.5" stroke="#006c67" stroke-width="7" fill="none" stroke-dasharray="17 7"/>
+<g fill="#b73b25" font-weight="800"><text x="89" y="263">A 40%</text><text x="635" y="94" text-anchor="end">A 90%</text></g>
+<g fill="#006c67" font-weight="800"><text x="89" y="172">B 50%</text><text x="635" y="178" text-anchor="end">B 75%</text></g>
+<circle cx="304.4" cy="179" r="11" fill="#ffcc60" stroke="#102e34" stroke-width="4"/><text x="304.4" y="145" text-anchor="middle" font-weight="800">打平</text>
+</g></svg>
+<div class="rules"><div class="b">亲子低于 40%，选 B</div><div>亲子等于 40%，都行</div><div class="a">亲子高于 40%，选 A</div></div></div>
+<p class="call">拿不准亲子占比在四成以上还是以下？先查预约名单再定。</p>
+</section>
+<section class="dark">
+<div class="fill"><p class="gold medium strong">请和身边的人商量 30 秒</p>
+<h2 class="serif big" style="margin:27px 0 32px">下次发提醒，<br>怎么让两种做法比得更公平？</h2>
+<p class="medium">假如你今晚值班，手里有同一场的亲子预约名单。<br>你会怎么决定谁收 A，谁收 B？</p></div></section>
+<section>
+<h2>下次试试在同一场、同一客群里抽签</h2>
+<p class="sub">这样两种提醒都能碰到同一部片子、同一晚的天气。</p>
+<div class="fill"><div class="plan">
+<b>发之前</b><span>把亲子、夜猫分开。每组随机抽一半发 A，其余发 B。</span>
+<b>开场时</b><span>按预约座位记到场，扣掉映前取消，核准手签也计入。</span>
+<b>多做几场</b><span>先在各组内比到场率，再用同一份下季客群比例试算。</span>
+</div></div><p class="call">谁愿意负责抽签？再请一位伙伴帮忙核对签到。</p>
+</section>
+<section class="poster">
+<svg class="artbg" viewBox="0 0 1366 768" aria-hidden="true"><use href="#cinema"/></svg>
+<div class="over"><div class="brand"><svg class="mark" viewBox="0 0 28 26"><use href="#chair"/></svg>里弄影社</div>
+<h2 class="end serif">下次亮灯，<br><span class="gold">给你留把椅子。</span></h2>
+<p style="margin:62px 0 10px;font-size:31px">下次看片会</p>
+<p style="font-size:43px;font-weight:800">1月17日晚七点　梧桐小厅</p></div>
+</section>
+<nav id="nav" class="light" aria-label="放映控制"><button id="full" aria-label="切换全屏">全屏</button><button id="prev" aria-label="上一页">‹</button><span id="page"></span><button id="next" aria-label="下一页">›</button></nav>
+</main>
+<script>
+'use strict';
+const id=x=>document.getElementById(x), pages=[...document.querySelectorAll('section')];
+function paint(){
+ let hall='<path d="M676 0H1366V768H676Z" fill="#0c272e"/>';
+ for(let i=0;i<15;i++)hall+='<path d="M'+(742+i*48)+' 0v620" stroke="#1c4044" stroke-width="2"/>';
+ hall+='<path d="M801 -20H922L1425 660H658Z" fill="url(#glow)"/>';
+ let seed=27;const rand=()=>((seed=seed*16807%2147483647)/2147483647);
+ for(let i=0;i<115;i++){const y=rand()*485,x=810-.2*y+rand()*(110+.91*y);hall+='<circle cx="'+x+'" cy="'+y+'" r="'+(.5+rand()*2.2)+'" fill="#fff6d8" opacity="'+(.12+.65*rand())+'"/>'}
+ function seat(x,y,z,c,o=1){return '<g transform="translate('+x+' '+y+') scale('+z+')" opacity="'+o+'"><use href="#armchair" style="color:'+c+'"/></g>'}
+ for(let i=0;i<6;i++)hall+=seat(696+i*127,219+Math.abs(2-i)*12,.67,'#386064',.73);
+ for(let i=0;i<5;i++)hall+=seat(652+i*172,319+Math.abs(2-i)*11,.91,'#316068');
+ for(let i=0;i<4;i++)hall+=seat(676+i*238,427+Math.abs(1-i)*15,1.26,'#214852');
+ hall+=seat(883,391,1.55,'#ec6746');
+ hall+='<use href="#stub" transform="translate(983 581) rotate(-12) scale(.87)"/>';
+ for(let i=0;i<5;i++)hall+=seat(460+i*299,662+Math.abs(2-i)*12,1.58,'#16363d');
+ id('cinema').innerHTML=hall;
+}
+paint();
+const exported=[["T31","柳岸","亲子","A",12,2,9],["T32","新桥","夜猫","B",13,3,5],["T33","柳岸","夜猫","A",44,4,17],["T34","新桥","亲子","B",43,3,30],["T35","槐巷","亲子","B",42,2,29],["T36","旧井","夜猫","A",45,5,15],["T37","旧井","亲子","A",11,1,9],["T38","槐巷","夜猫","B",12,2,5],["T34","新桥","亲子","B",43,3,30],["Z01","联调","亲子","A",60,0,58]];
+const rows=[...new Map(exported.filter(r=>r[0]!=='Z01').map(r=>[r[0],r])).values()].map(([no,film,group,key,book,cancel,scan])=>({no,film,group,key,book,cancel,scan,valid:book-cancel,here:scan+(no==='T35'?1:0)}));
+function sum(key,group){
+ const items=rows.filter(r=>r.key===key&&(!group||r.group===group)),n=items.reduce((s,r)=>s+r.valid,0),h=items.reduce((s,r)=>s+r.here,0);
+ return {items,n,h,rate:100*h/n}
+}
+const tr=cells=>'<tr>'+cells.map(c=>'<td>'+c+'</td>').join('')+'</tr>';
+id('audit').innerHTML=exported.filter(r=>['T34','Z01'].includes(r[0])).map(tr).join('');
+function chairs(n,f,mode=false){
+ let s='<svg class="chairs" aria-hidden="true" viewBox="0 0 '+(mode?1500:600)+' '+(mode?57:143)+'">';
+ for(let i=0;i<100;i++){let k=mode?50:20;let c=mode?(i<n?'#d78b14':'#27565a'):(i<n?f:'#536e70');
+ s+='<use href="#chair" x="'+(i%k*30)+'" y="'+(Math.floor(i/k)*29)+'" color="'+c+'"/>'}
+ return s+'</svg>'
+}
+for(const key of ['A','B']){
+ const {items,n,h,rate}=sum(key),c=key.toLowerCase();
+ id('raw'+key).innerHTML='<table><thead><tr><th>单号 / 场次</th><th>客群</th><th>预约</th><th>取消</th><th>有效预约</th><th>扫码</th><th>手签</th><th>到场</th></tr></thead><tbody>'+items.map(r=>tr([r.no+'　'+r.film,r.group,r.book,r.cancel,r.valid,r.scan,r.here-r.scan,r.here])).join('')+'</tbody></table>';
+ id('totals').innerHTML+='<div class="seatbox"><div class="score"><span>'+key+'　'+h+' 人 / '+n+' 席</span><strong class="'+c+'">'+rate+'%</strong></div>'+chairs(h,'var(--'+c+')')+'</div>';
+ for(const g of ['亲子','夜猫']){
+ const t=sum(key,g);
+ id(g==='亲子'?'families':'owls').innerHTML+='<div class="results"><div><h3>'+key+'　'+t.h+' 人 / '+t.n+' 席</h3><p>'+t.items.map(r=>r.no).join(' + ')+'</p></div><div class="track '+c+'"><i style="width:'+t.rate+'%"></i></div><strong class="'+c+'">'+t.rate+'%</strong></div>'}
+}
+const ratio=id('ratio'),rates=['A','B'].map(k=>[sum(k,'亲子').rate,sum(k,'夜猫').rate]);
+function setRatio(v){
+ ratio.value=v;let p=+ratio.value;
+ const [a,b]=rates.map(([f,n])=>p*f+(100-p)*n);
+ id('pct').textContent=p+'%';id('rest').textContent=(100-p)+'%';
+ id('mixline').innerHTML=chairs(p,'',true);
+ for(const [k,n] of [['a',a],['b',b]]){
+ id(k+'r').textContent=n/100+'%';id(k+'bar').style.width=n/100+'%'}
+ const best=a>b?'A':'B';
+ id('verdict').textContent=a===b?'预计到场率打平，差 0 个百分点。两种都可选。':'按预计到场率选 '+best+'，比另一种高 '+Math.abs(a-b)/100+' 个百分点。';
+ id('verdict').className=a===b?'':best.toLowerCase();
+ id('minus').disabled=p===0;id('plus').disabled=p===100;
+}
+ratio.oninput=()=>setRatio(ratio.value);id('minus').onclick=()=>setRatio(+ratio.value-1);id('plus').onclick=()=>setRatio(+ratio.value+1);id('reset').onclick=()=>setRatio(50);setRatio(50);
+let pos=0;
+function show(n){
+ if(n<0||n>=pages.length)return;
+ document.activeElement.blur();pages[pos].classList.remove('on');pos=n;pages[pos].classList.add('on');
+ id('page').textContent=String(pos+1).padStart(2,'0')+' / '+pages.length;
+ id('prev').disabled=pos===0;id('next').disabled=pos===pages.length-1;
+ id('nav').className=pages[pos].matches('.dark,.poster')?'light':'';
+}
+function fit(){id('deck').style.transform='translate(-50%,-50%) scale('+Math.min(innerWidth/1366,innerHeight/768)+')'}
+addEventListener('resize',fit);fit();show(0);
+id('prev').onclick=()=>show(pos-1);id('next').onclick=()=>show(pos+1);
+id('full').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen().catch(()=>{id('full').textContent='请按 F11'})};
+document.onfullscreenchange=()=>id('full').textContent=document.fullscreenElement?'退出全屏':'全屏';
+document.addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.metaKey||e.altKey)return;
+ const k=e.key;
+ if(pages[pos].id==='lab'&&['ArrowUp','ArrowDown'].includes(k)){e.preventDefault();setRatio(+ratio.value+(k==='ArrowUp'?1:-1));return}
+ if(e.target===ratio&&['ArrowLeft','ArrowRight','Home','End'].includes(k))return;
+ if(k==='Escape'&&e.target===ratio){ratio.blur();return}
+ if(e.target.tagName==='BUTTON'&&(k==='Enter'||k===' '))return;
+ const forward=['ArrowRight','PageDown',' ','Enter','ArrowDown'].includes(k),back=['ArrowLeft','PageUp','ArrowUp'].includes(k);
+ if(forward||back||k==='Home'){e.preventDefault();if(!e.repeat)show(k==='Home'?0:pos+(forward?1:-1))}
+});
+</script></body></html>

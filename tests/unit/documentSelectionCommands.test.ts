@@ -29,6 +29,15 @@ it('prepares a text card and sends content-only AI for the same held source rang
   } finally { release(); releaseRequest() }
 })
 
+it('rejects a different document even when the prepared text and offsets happen to match', async () => {
+  const { snapshot, target } = fixture()
+  const release = workbenchSelection.register(snapshot.documentId, async () => ({ ...snapshot, documentId: 'another' }))
+  try {
+    await expect(prepareDocumentTextEdit(snapshot.documentId, target, captureMarkdownSelection)).rejects.toThrow('文档已切换')
+    expect(() => captureMarkdownSelection(snapshot, { ...target, ranges: [{ from: 0, to: 4, before: '选中文字' }] })).toThrow('选区已改变')
+  } finally { release() }
+})
+
 it('does not send or retarget a held selection after its source changes during input preparation', async () => {
   const { snapshot, target } = fixture(), sent = vi.fn()
   const release = workbenchSelection.register(snapshot.documentId, async () => ({ ...snapshot, revision: 4,

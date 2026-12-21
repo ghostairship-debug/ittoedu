@@ -4,16 +4,73 @@ import { createReadStream, promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it, vi } from 'vitest'
-import { createGlxModel } from '../../../src/core/drivers/GlxV2Driver'
+import { createBlankGlxBytes, createGlxModel } from '../../../src/core/drivers/GlxV2Driver'
+import { compileDelivery } from '../../../src/core/delivery'
 import { AttachmentService } from '../../../src/main/workbench/attachments/AttachmentService'
 import { DocumentHostService } from '../../../src/main/workbench/DocumentHostService'
 import { JournalBindingIndex } from '../../../src/main/workbench/JournalBindingIndex'
-import { GlxMediaRangeProtocol } from '../../../src/main/workbench/media/GlxMediaRangeProtocol'
+import { modelToProjectData } from '../../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import { exportGlxOriginal } from '../../../src/main/workbench/glx/GlxDelivery'
+import { desktopGlxMedia, GlxMediaRangeProtocol } from '../../../src/main/workbench/media/GlxMediaRangeProtocol'
+import { createGlxMediaExport, glxMediaUrl, importGlxMedia } from '../../../src/main/workbench/media/glxMedia'
 import type { DocumentSnapshot, MediaBlobRef } from '../../../src/shared/workbench/document'
 
 vi.mock('electron', () => ({ app: {} }))
 
 const block = 65536, size = 150 * 1024 * 1024
+
+it('places a playable original in one edit and publishes only the media used by the cold-opened reader', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'glx-view-'))
+  const first = new DocumentHostService(path.join(root, 'first')), cold = new DocumentHostService(path.join(root, 'cold'))
+  try {
+    const original = path.resolve('tests/fixtures/r18CommonTasks/materials/motion.webm')
+    const filename = path.join(root, '演示.glx')
+    await fs.writeFile(filename, await createBlankGlxBytes('演示', { width: 960, height: 540 }))
+    const opened = await first.open(filename)
+    const session = first.registry.get(opened.documentId)
+    const placed = await importGlxMedia(session, original, { epoch: opened.epoch, baseRevision: opened.revision, pageId: 'start' })
+    expect(placed.undoDepth).toBe(1)
+    const project = modelToProjectData(placed.model)
+    const id = project.canvas.blocks[0].path
+    expect(project.deck.pages[0]).toMatchObject({ width: 960, height: 540 })
+    expect(project.manifest.media).toEqual([id])
+    expect(project.files[id]).toBeUndefined()
+    const url = glxMediaUrl(session, id)
+    const navigate = (type: 'undo' | 'redo') => session.execute({ documentId: opened.documentId, epoch: opened.epoch,
+      baseRevision: session.readIdentity().revision, actor: 'human', operationId: randomUUID(), mutation: { type } })
+    await navigate('undo')
+    expect(modelToProjectData(session.read().model).canvas.blocks).toHaveLength(0)
+    expect((await desktopGlxMedia.handle(new Request(url))).status).toBe(403)
+    await navigate('redo')
+    const live = glxMediaUrl(session, id)
+    await first.saveGlx(opened.documentId)
+    expect(glxMediaUrl(session, id)).toBe(live)
+    await first.registry.close(opened.documentId)
+    expect((await desktopGlxMedia.handle(new Request(live))).status).toBe(403)
+    const snapshot = await cold.open(filename)
+    const reopened = cold.registry.get(snapshot.documentId)
+    const seek = await desktopGlxMedia.handle(new Request(glxMediaUrl(reopened, id), { headers: { Range: 'bytes=10-99' } }))
+    expect(seek.status).toBe(206)
+    const bytes = await fs.readFile(original)
+    expect(Buffer.from(await seek.arrayBuffer())).toEqual(bytes.subarray(10, 100))
+    const exportMedia = createGlxMediaExport(reopened, snapshot)
+    const { html } = await compileDelivery(modelToProjectData(snapshot.model), { media: exportMedia.media })
+    const files = await exportMedia.write(root)
+    expect(files).toHaveLength(1)
+    expect(html).toContain(path.relative(root, files[0]).split(path.sep).join('/'))
+    expect(html).not.toContain('glx-media:')
+    await expect(exportGlxOriginal(reopened, snapshot, id, files[0])).rejects.toMatchObject({ code: 'EEXIST' })
+    expect(await fs.readFile(files[0])).toEqual(bytes)
+    await exportMedia.rollback()
+    await expect(fs.stat(files[0])).rejects.toMatchObject({ code: 'ENOENT' })
+  } finally {
+    for (const host of [first, cold]) for (const { documentId } of host.registry.listIdentities())
+      await host.registry.close(documentId, { discardDirty: true })
+    if (path.dirname(root) !== path.resolve(os.tmpdir()) || !path.basename(root).startsWith('glx-view-'))
+      throw new Error('Invalid fixture root')
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 3 })
+  }
+})
 
 async function measure<T>(label: string, run: () => Promise<T>) {
   const start = performance.now(), rss = process.memoryUsage.rss()
@@ -203,15 +260,7 @@ it('streams a real 150 MiB through encrypted intake, Session, cold open, title-o
       expect(decrypt).not.toHaveBeenCalled()
     } finally { decrypt.mockRestore(); await source.close() }
 
-    await measure('5 full streaming export', async () => {
-      const response = await get()
-      expect(response.status).toBe(200)
-      const output = await fs.open(exported, 'wx')
-      try {
-        await response.body!.pipeTo(new WritableStream({ write: chunk => output.writeFile(chunk) }))
-        await output.sync()
-      } finally { await output.close() }
-    })
+    await measure('5 full streaming export', () => exportGlxOriginal(session, session.read(), ref.storageRef, exported))
     const hash = createHash('sha256')
     for await (const chunk of createReadStream(exported, { highWaterMark: block })) hash.update(chunk)
     const actual = hash.digest('hex')

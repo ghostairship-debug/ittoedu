@@ -6,11 +6,9 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it } from 'vitest'
-import { WEB_DEFINITION } from '../../src/components/web/data'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { localProgramVersion } from '../../src/core/course/embeddedProgram'
-import { createCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
-import { readProgramDiskFiles } from '../../src/main/workbench/htmlImport/workspaceProgramFiles'
+import { createGlxBytes, createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { savedWorkspaceProject, workspaceEmbeddedWorkbooks } from '../../src/main/workbench/workspaceEmbeddedReferences'
+import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
 import { createDocx } from '../../src/main/workbench/office/docxContent'
 import { createXlsx } from '../../src/main/workbench/office/xlsxContent'
 import { newDesign } from '../../src/renderer/workbench/studio/designBoard'
@@ -101,39 +99,41 @@ it('optionally saves the selected GLX and Word sources once, skips pinned copies
   try {
     const directory = path.join(base, 'workspace')
     await fs.mkdir(path.join(directory, '原表'), { recursive: true })
-    const project = createBlankCourseProjectV10()
-    project.definitions[WEB_DEFINITION.id] = WEB_DEFINITION
     const workbook = (n: number) => createXlsx({ format: 'xlsx', operation: 'create', sheets: [{ name: '汇总', rows: [[n]] }] })
     const [original, newer, docx] = await Promise.all([workbook(41), workbook(45),
-      createDocx({ format: 'docx', operation: 'create', blocks: [{ type: 'paragraph', text: '41' }] })])
+      createDocx({ format: 'docx', operation: 'create', blocks: ['41', '45', '41', '41', '41'].map(text => ({ type: 'paragraph' as const, text })) })])
     const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
-    const assets: Record<string, Uint8Array> = {}
-    for (const mode of ['live', 'manual', 'pinned'] as const) {
-      const filename = mode === 'pinned' ? '不需要磁盘原件.xlsx' : '原表/报名.xlsx'
-      assets[mode] = original
-      project.assets[mode] = { id: mode, path: 'workbooks/' + mode + '.xlsx', workbookVersion: digest(original),
-        workspaceLink: { path: filename, version: digest(mode === 'manual' ? newer : original), mode } }
-      project.instances[mode] = { id: mode, definitionId: WEB_DEFINITION.id, data: { html: '<table></table>' },
-        authoring: { workbook: { assetId: mode, sheet: '汇总', range: 'A1:A1' } } }
+    const glx = await createGlxBytes(createGlxModel({ title: '展示', files: {
+      '工作簿/报名.xlsx': newer,
+      '.guoling/bindings.json': Buffer.from(JSON.stringify({ links: [],
+        publicCells: [{ path: '工作簿/报名.xlsx', sheet: '汇总', cells: ['A1'] }] })),
+    } }))
+    const [embedded] = workspaceEmbeddedWorkbooks(await savedWorkspaceProject(glx))
+    let report = docx
+    const links = [
+      { path: '原表/报名.xlsx', mode: 'live', adoptedVersion: digest(original) },
+      { path: '原表/报名.xlsx', mode: 'manual', adoptedVersion: digest(newer) },
+      { path: '不需要磁盘原件.xlsx', mode: 'pinned', commit: 'a'.repeat(40) },
+      { path: '展示.glx', embedded, mode: 'live', adoptedVersion: digest(newer) },
+      { path: '费用.xlsx', mode: 'manual' },
+    ] as const
+    for (const [index, link] of links.entries()) {
+      const { id, text } = inspectOfficeFields(report).paragraphs[index]
+      const { adoptedVersion, ...source } = { adoptedVersion: undefined as string | undefined, ...link }
+      report = applyOfficeFields(report, { type: 'bind', paragraphId: id, start: 0, text,
+        value: text, adoptedVersion, source: { ...source, sheet: '汇总', cell: 'A1' } }).bytes
     }
-    const linked = applyOfficeFields(docx, { type: 'bind', paragraphId: inspectOfficeFields(docx).paragraphs[0].id,
-      start: 0, text: '41', value: '41', source: { path: '费用.xlsx', mode: 'manual', sheet: '汇总', cell: 'A1' } })
-    project.assets.notice = { id: 'notice', path: 'office/notice.docx', officeVersion: digest(linked.bytes),
-      workspaceLink: { path: '报告.docx', version: digest(linked.bytes), mode: 'live' } }
-    project.instances.notice = { id: 'notice', definitionId: WEB_DEFINITION.id, data: { html: '<p>41</p>' },
-      authoring: { officeView: { assetId: 'notice', format: 'docx' } } }
-    assets.notice = linked.bytes
-    project.instances[project.rootIds[0]].childIds = Object.keys(assets)
-    const glx = createCourseProjectV10Archive({ project, resources: { assets, components: {} } })
-    await Promise.all([fs.writeFile(path.join(directory, '展示.glx'), glx), fs.writeFile(path.join(directory, '报告.docx'), linked.bytes),
+    report = (await applyOfficeContent(report, { format: 'docx', operation: 'edit',
+      edits: [{ type: 'paragraph', index: 1, text: '46' }] })).bytes
+    await Promise.all([fs.writeFile(path.join(directory, '展示.glx'), glx), fs.writeFile(path.join(directory, '报告.docx'), report),
       fs.writeFile(path.join(directory, '原表/报名.xlsx'), newer), fs.writeFile(path.join(directory, '费用.xlsx'), original)])
     const storage = path.join(base, 'storage')
     const { entry, run } = await open(directory, storage)
     const entryIds = await Promise.all([entry('展示.glx'), entry('报告.docx')])
-    const create = { action: 'create' as const, name: '与来源一起', entryIds: [entryIds[0]], includeSources: true }
+    const create = { action: 'create' as const, name: '与来源一起', entryIds: [entryIds[1]], includeSources: true }
     const version = await run(create)
-    expect(version.files.map(file => file.path)).toEqual(['展示.glx', '原表/报名.xlsx', '报告.docx', '费用.xlsx'])
-    expect(await run({ action: 'text', commit: version.commit, path: '报告.docx' })).toMatchObject([{ text: '41' }])
+    expect(version.files.map(file => file.path)).toEqual(['报告.docx', '原表/报名.xlsx', '费用.xlsx', '展示.glx'])
+    expect((await run({ action: 'text', commit: version.commit, path: '报告.docx' }))[0]).toMatchObject({ text: '41' })
     expect((await run({ action: 'read', commit: version.commit, path: '原表/报名.xlsx' })).bytes).toEqual(Buffer.from(newer))
     const copy = await run({ action: 'restore', commit: version.commit })
     const moved = path.join(directory, '存档')
@@ -144,7 +144,7 @@ it('optionally saves the selected GLX and Word sources once, skips pinned copies
     expect(await isRestored(moved)).toBe(true)
     expect(await isRestored(path.join(directory, copy.directory))).toBe(false)
     expect(await restoredWorkspaceBoundary(reopened.root, path.join(moved, '原表', '报名.xlsx'), storage)).toBe(moved)
-    const fromCopy = await reopened.entry('展示.glx', await reopened.entry('存档'))
+    const fromCopy = await reopened.entry('报告.docx', await reopened.entry('存档'))
     await expect(reopened.run({ ...create, entryIds: [fromCopy] })).rejects.toThrow(/存档.*独立工作空间/)
     const independent = await open(moved, storage)
     expect(await restoredWorkspaceBoundary(independent.root, path.join(moved, '展示.glx'), storage)).toBeUndefined()
@@ -155,10 +155,10 @@ it('optionally saves the selected GLX and Word sources once, skips pinned copies
     // The deleted workbook is available in the first commit. The fee sheet
     // present on disk cannot fill a gap in the second commit.
     expect(await run({ action: 'sources', commit: version.commit })).toMatchObject({ skipped: [], relations: [
-      { destination: '展示.glx', source: '原表/报名.xlsx', mode: 'live', state: 'different', locallyEdited: false },
+      { destination: '报告.docx', source: '原表/报名.xlsx', mode: 'live', state: 'different', locallyEdited: false },
       { source: '原表/报名.xlsx', mode: 'manual', state: 'same', locallyEdited: true },
       { source: '不需要磁盘原件.xlsx', state: 'pinned' },
-      { source: '报告.docx', state: 'same', locallyEdited: false },
+      { source: '展示.glx', embedded, state: 'same', locallyEdited: false },
       { destination: '报告.docx', source: '费用.xlsx', state: 'unknown' },
     ] })
     expect((await run({ action: 'sources', commit: only.commit })).relations).toContainEqual(expect.objectContaining({
@@ -170,19 +170,11 @@ it('optionally saves the selected GLX and Word sources once, skips pinned copies
   }
 }, 15_000)
 
-it('captures only real HTML dependencies for selected pages and GLX links, without following a downloaded document into private sources', async () => {
+it('captures only real HTML dependencies for selected pages alongside a self-contained GLX, without following a downloaded document into private sources', async () => {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'guoling-page-versions-'))
   try {
     const directory = path.join(base, '工作区'), web = path.join(directory, '网页')
     await fs.mkdir(web, { recursive: true })
-    const project = createBlankCourseProjectV10()
-    project.definitions[WEB_DEFINITION.id] = WEB_DEFINITION
-    for (const mode of ['live', 'pinned'] as const) {
-      const link = { path: mode === 'live' ? '网页/index.html' : '已固定.html', mode, version: 'old', adopted: 'old', paths: ['旧稿遗留.xlsx'] }
-      project.instances[mode] = { id: mode, definitionId: WEB_DEFINITION.id, data: { html: '<div>保留的内嵌稿</div>' },
-        authoring: { programLink: link } }
-    }
-    project.instances[project.rootIds[0]].childIds = ['live', 'pinned']
     const doc = await createDocx({ format: 'docx', operation: 'create', blocks: [{ type: 'paragraph', text: '41' }] })
     const linked = applyOfficeFields(doc, { type: 'bind', paragraphId: inspectOfficeFields(doc).paragraphs[0].id,
       start: 0, text: '41', value: '41', source: { path: '私有来源.xlsx', mode: 'live', sheet: '汇总', cell: 'A1' } })
@@ -200,29 +192,25 @@ it('captures only real HTML dependencies for selected pages and GLX links, witho
       fs.writeFile(path.join(web, 'label.js'), 'document.title = "春游"\r\n'),
     ])
     const storage = path.join(base, 'storage')
-    const { entry, run, root } = await open(directory, storage)
-    const program = project.instances.live.authoring!.programLink!
-    program.version = (await readProgramDiskFiles(root, program.path, storage)).version
-    program.adopted = localProgramVersion(project.instances.live, {})
-    const glx = createCourseProjectV10Archive({ project, resources: { assets: {}, components: {} } })
+    const { entry, run } = await open(directory, storage)
+    const glx = await createGlxBytes(createGlxModel({ title: '春游', files: {
+      'index.html': Buffer.from('<div>保留的内嵌稿</div>'),
+    } }))
     await fs.writeFile(path.join(directory, '春游.glx'), glx)
     const glxId = await entry('春游.glx'), htmId = await entry('说明.htm', await entry('网页'))
-    const version = await run({ action: 'create', name: '连带来源', entryIds: [glxId, htmId], includeSources: true })
+    const htmlId = await entry('index.html', await entry('网页'))
+    const version = await run({ action: 'create', name: '连带来源', entryIds: [glxId, htmlId, htmId], includeSources: true })
     const expected = ['春游.glx', '网页/index.html', '网页/说明.htm', '网页/main.js', '网页/theme.css', '网页/label.js', '网页/logo.svg', '网页/附件.docx']
     expect(version.files.map(file => file.path).sort()).toEqual(expected.sort())
     const only = await run({ action: 'create', name: '只存入口', entryIds: [htmId] })
     expect(only.files.map(file => file.path)).toEqual(['网页/说明.htm'])
-    const partial = await run({ action: 'create', name: '未留依赖', entryIds: [glxId, await entry('index.html', await entry('网页'))] })
-    const missing = await run({ action: 'sources', commit: partial.commit })
-    expect(missing.relations[0]).toMatchObject({ state: 'missing', missing: expect.arrayContaining(['网页/main.js', '网页/theme.css']) })
     await fs.writeFile(path.join(web, 'label.js'), 'document.title = "秋游"')
-    const changed = await run({ action: 'create', name: '只改了网页依赖', entryIds: [glxId], includeSources: true })
-    expect((await run({ action: 'sources', commit: changed.commit })).relations[0]).toMatchObject({ state: 'different' })
+    const changed = await run({ action: 'create', name: '只改了网页依赖', entryIds: [htmlId], includeSources: true })
+    const label = async (commit: string) => Buffer.from((await run({ action: 'read', commit, path: '网页/label.js' })).bytes).toString()
+    expect(await label(changed.commit)).toBe('document.title = "秋游"')
     await fs.unlink(path.join(web, 'label.js'))
-    expect((await run({ action: 'sources', commit: version.commit })).relations[0]).toMatchObject({
-      source: '网页/index.html', state: 'same', locallyEdited: false,
-    })
-    await expect(run({ action: 'create', name: '缺少依赖', entryIds: [glxId], includeSources: true })).rejects.toThrow(/label.js.*只存所选文件/s)
+    expect(await label(version.commit)).toBe('document.title = "春游"\r\n')
+    await expect(run({ action: 'create', name: '缺少依赖', entryIds: [htmlId], includeSources: true })).rejects.toThrow(/label.js.*只存所选文件/s)
     const copy = await run({ action: 'restore', commit: version.commit })
     expect(copy.errors).toEqual([])
     expect(await fs.readFile(path.join(directory, copy.directory, '网页/label.js'), 'utf8')).toBe('document.title = "春游"\r\n')
@@ -237,15 +225,15 @@ it('compares one committed selection to disk without taking another snapshot and
     const directory = path.join(base, '工作区'), storage = path.join(base, 'storage')
     await fs.mkdir(directory)
     const save = (file: string, data: string | Uint8Array) => fs.writeFile(path.join(directory, file), data)
-    const project = createBlankCourseProjectV10('上一版标题')
-    const glx = () => createCourseProjectV10Archive({ project, resources: { assets: {}, components: {} } })
+    const project = createGlxModel({ title: '上一版标题' })
+    const glx = () => createGlxBytes(project)
     const board = newDesign()
     const design = () => JSON.stringify({ format: 'guoling.design', version: 1, board, assets: [] })
     const doc = (text: string) => createDocx({ format: 'docx', operation: 'create', blocks: [{ type: 'paragraph', text }] })
     const sheet = (n: number) => createXlsx({ format: 'xlsx', operation: 'create', sheets: [{ name: '报名', rows: [[n]] }] })
     const [notice, edited, book, currentBook] = await Promise.all([doc('周三'), doc('周四'), sheet(40), sheet(41)])
     const selected = ['首屏.html','通知.docx','报名.xlsx','介绍.glx','海报.design.json','保留.md','移走.txt','已换成目录.txt']
-    await Promise.all([save('首屏.html', '<p>甲</p>'), save('通知.docx', notice), save('报名.xlsx', book), save('介绍.glx', glx()),
+    await Promise.all([save('首屏.html', '<p>甲</p>'), save('通知.docx', notice), save('报名.xlsx', book), save('介绍.glx', await glx()),
       save('海报.design.json', design()), save('保留.md', '# 昨天\r\n'), save('移走.txt', '已移走'), save('已换成目录.txt', '一份旧文档')])
     const { run, entry } = await open(directory, storage)
     const version = await run({ action: 'create', name: '唯一本地版本', entryIds: await Promise.all(selected.map(name => entry(name))) })
@@ -253,10 +241,10 @@ it('compares one committed selection to disk without taking another snapshot and
     const repo = path.join(storage, (await fs.readdir(storage))[0])
     const objects = () => execFileSync('git', ['--git-dir=.', 'count-objects'], { cwd: repo, windowsHide: true, encoding: 'utf8' })
     const before = objects()
-    project.title = '磁盘标题'
+    project.source = JSON.stringify({ ...JSON.parse(project.source), title: '磁盘标题' })
     board.name = '最新海报'
     await Promise.all([
-      save('首屏.html', '<p>乙</p>'), save('通知.docx', edited), save('报名.xlsx', currentBook), save('介绍.glx', glx()),
+      save('首屏.html', '<p>乙</p>'), save('通知.docx', edited), save('报名.xlsx', currentBook), save('介绍.glx', await glx()),
       save('海报.design.json', design()), save('无关.html', '<p>乙</p>'), fs.unlink(path.join(directory, '移走.txt')),
       fs.unlink(path.join(directory, '已换成目录.txt')).then(() => fs.mkdir(path.join(directory, '已换成目录.txt'))),
     ])

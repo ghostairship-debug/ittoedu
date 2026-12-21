@@ -9,7 +9,7 @@ import { closeM23, openM23Html } from './helpers/g20M23Harness'
 type Prompts = typeof globalThis & { buildChoices: string[] }
 const edited = '周五读书会'
 
-function createProject(root: string) {
+function writeViteBuildFixture(root: string) {
   mkdirSync(join(root, 'src'), { recursive: true })
   mkdirSync(join(root, 'dist'))
   writeFileSync(join(root, 'package.json'), JSON.stringify({
@@ -70,7 +70,7 @@ async function answerDialogs(app: ElectronApplication, output: string) {
 test('confirmed Vite build exports current code with an unsaved visual edit and preserves the old release', async ({}, info) => {
   test.setTimeout(150_000)
   const workspace = info.outputPath('项目 副本'), delivery = info.outputPath('delivery'), output = join(delivery, 'offline.html')
-  createProject(workspace)
+  writeViteBuildFixture(workspace)
   mkdirSync(delivery)
   const previous = process.env.PATH!
   process.env.PATH = resolve(__dirname, '../../node_modules/.bin') + delimiter + previous

@@ -1,7 +1,7 @@
 import { posix } from 'node:path'
 import { parseExpression } from '@babel/parser'
 import type { CallExpression } from 'acorn'
-import type { SourceSyntaxNode } from '../../../core/components/compilation/liveSourceReferences'
+import type { SourceSyntaxNode } from '../../../shared/html/modules/sourceSyntax'
 import { documentRelativePathSchema } from '../../../shared/document/resources'
 
 export type ProjectMatch = (path: string, directory: boolean) => boolean

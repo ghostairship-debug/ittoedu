@@ -5,9 +5,7 @@ export interface UnresolvedEffect { names: readonly string[]; targets?: Executio
 
 const sameDocumentOverlap = (a: ToolTarget, b: ToolTarget) => {
   if (a.kind === 'course-instance' && b.kind === 'course-instance') return a.instanceId === b.instanceId
-  if (a.kind === 'course-object' && b.kind === 'course-object') return a.itemId === b.itemId
-  if ((a.kind === 'flow-range' || a.kind === 'flow-block') && (b.kind === 'flow-range' || b.kind === 'flow-block'))
-    return a.surfaceId === b.surfaceId && a.blockId === b.blockId
+  if (a.kind === 'source-asset' && b.kind === 'source-asset') return a.path === b.path
   // Unknown source splices can move every later offset. A fresh coordinate is
   // not sufficient proof that another range of that source is independent.
   return true

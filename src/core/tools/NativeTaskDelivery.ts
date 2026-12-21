@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { componentFrameSchema } from '../../shared/contracts/component-platform'
+import { taskFrameSchema } from '../../shared/workbench/taskTargetContext'
 import { executionSettingsRolesSchema } from '../../shared/workbench/executionSettingsDesktop'
 import { taskCapabilitySelectionSchema } from '../../shared/workbench/taskCapabilities'
 
@@ -7,7 +7,7 @@ const handle = z.string().min(1)
 const contentText = z.string().min(1)
 const sourceVersion = z.enum(['current', 'disk']).optional()
 export const nativeTask = z.object({ ...taskCapabilitySelectionSchema.shape, goal: contentText, sources: z.array(handle).optional(), sharedBrief: contentText.optional(),
-  sourceVersion, target: z.object({ project: handle.optional(), path: handle, paths: z.array(handle).min(1).optional(), region: componentFrameSchema.optional() }).strict().optional(),
+  sourceVersion, target: z.object({ project: handle.optional(), path: handle, paths: z.array(handle).min(1).optional(), region: taskFrameSchema.optional() }).strict().optional(),
   role: contentText.optional(), model: executionSettingsRolesSchema.shape.conversation.unwrap().optional() })
 export const fileDelivery = { delivery: z.literal('files').optional(),
   outputs: z.array(handle).min(1).describe('候选工作空间内必须实际保存的相对文件路径，如widget/index.html；不是成果内容描述。') }

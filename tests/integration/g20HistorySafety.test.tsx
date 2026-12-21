@@ -93,7 +93,9 @@ it('M09-T05 opens, exports diagnostics and reopens persisted script-like output 
     await waitFor(() => expect(reply).toHaveTextContent(script))
     const user = screen.getByRole('article', { name: '用户消息' })
     expect(user).toHaveTextContent(script)
-    const tool = screen.getByRole('article', { name: '工具执行' })
+    const group = screen.getByRole('article', { name: '工具组' })
+    fireEvent.click(group.querySelector('summary')!)
+    const tool = await within(group).findByRole('article', { name: '工具执行' })
     const details = tool.querySelector('details')!
     act(() => { details.open = true; fireEvent(details, new Event('toggle')) })
     expect(within(tool).getByText(command, { exact: false })).toBeInTheDocument()

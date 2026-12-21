@@ -12,8 +12,8 @@ import { ConversationStore } from '../../src/main/workbench/conversations/Conver
 import { ExternalMcpService, type ExternalMcpServiceOptions } from '../../src/main/workbench/external/ExternalMcpService'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
 import type { ResidentMcpCall } from '../../src/main/workbench/external/ResidentMcpServer'
-import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
-import { openCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
+import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
 import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
 import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
 import { resolveSaveDestination } from '../../src/main/workbench/workbenchDeliveryAdapters'
@@ -39,7 +39,6 @@ async function fixture(channel: 'managed' | 'external' = 'managed', services?: (
     authorize: async () => {},
     resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested, id => host.tools.runFileAccess(id)),
     resolveExportDestination: async () => { throw new Error('No export requested') },
-    build: { build: async () => { throw new Error('No export requested') } },
     writer: { writeNew: async () => { throw new Error('No export requested') }, inspect: async () => null },
   })
   host.tools.configureHostServices({ deliveries, ...services?.(host) })
@@ -56,7 +55,12 @@ async function fixture(channel: 'managed' | 'external' = 'managed', services?: (
       ? { workspaceId: 'space', conversationId: conversation.conversationId, linkRun: async () => conversation.conversationId,
           readHandoff: async input => ({ section: input.section, instructions: [] }) } : undefined,
   })
-  cleanups.push(async () => { await service.close(); await host.settleSaveObservations() })
+  cleanups.push(async () => {
+    await service.close()
+    await host.settleSaveObservations()
+    for (const item of host.registry.listIdentities()) if (host.registry.get(item.documentId).glx)
+      await host.registry.close(item.documentId, { discardDirty: true })
+  })
   await service.start()
   const { sessionId } = await service.initialize({ name: 'actual-managed-host', version: '1', structuredContent: true })
   const invoke = async (name: string, input: Record<string, unknown> = {}, delivery = Promise.resolve(true)) =>
@@ -375,10 +379,9 @@ it('reads authorized handoff facts through the frozen file schema and loses acce
 
 it('retains professional GLX discovery, editing and delivery on the independent MCP connection', async () => {
   const { service, sessionId, invoke, host, workspace } = await fixture('external')
-  const initial = await host.internalAPI.create({ kind: 'course-v10', project: createBlankCourseProjectV10('Before'),
-    resources: { assets: {}, components: {} } }, 'lesson.glx')
+  const initial = await host.createGlx(createGlxModel({ title: 'Before' }))
   const filename = path.join(workspace, 'lesson.glx')
-  await host.internalAPI.save(initial.documentId, filename)
+  await host.saveGlx(initial.documentId, filename)
   const before = await fs.readFile(filename)
   const catalog = ListToolsResultSchema.parse(await service.request(sessionId, { ...call(''), method: 'tools/list' }))
   expect(catalog.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(['tools.load', 'tools.call']))
@@ -387,14 +390,15 @@ it('retains professional GLX discovery, editing and delivery on the independent 
   expect(readOnlyOpen.isError).toBe(false)
   expect(readOnlyOpen.structuredContent.result.data.writable).toBe(false)
   const readTarget = readOnlyOpen.structuredContent.result.data.target
-  const readProject = (project: string) => invoke('file.read', { project, path: 'project.json' })
+  const readProject = (project: string) => invoke('file.read', { source: 'project', project, section: 'deck' })
   const first = await readProject(readTarget)
   expect(first.isError, JSON.stringify(first.structuredContent.result)).toBe(false)
   expect(JSON.stringify(first.structuredContent.result.data)).toContain('Before')
   const readOnlyBefore = await host.internalAPI.read(initial.documentId)
-  const content = JSON.stringify({ title: 'Workspace edit' })
-  expect((await invoke('project.apply', { project: readTarget, path: 'project.json', content })).isError).toBe(true)
-  expect((await invoke('tools.call', { name: 'project.apply', input: { project: readTarget, path: 'project.json', content } })).isError).toBe(true)
+  const change = { operationId: 'rename-page', expectedRevision: readOnlyBefore.revision,
+    operations: [{ op: 'page.update', pageId: 'start', patch: { title: 'Workspace edit' } }] }
+  expect((await invoke('project.edit', change)).isError).toBe(true)
+  expect((await invoke('tools.call', { name: 'project.edit', input: change })).isError).toBe(true)
   expect((await invoke('file.save', { target: readTarget })).isError).toBe(true)
   expect((await invoke('file.write', { mode: 'create', path: 'readonly.txt', content: 'forbidden' })).isError).toBe(true)
   expect(await host.internalAPI.read(initial.documentId)).toEqual(readOnlyBefore)
@@ -405,7 +409,7 @@ it('retains professional GLX discovery, editing and delivery on the independent 
   const discovery = await invoke('tools.load', { names: ['file.write'] })
   const definitions = ListToolsResultSchema.parse({ tools: discovery.structuredContent.result.data.tools })
   const create = new AjvJsonSchemaValidator().getValidator(definitions.tools.find(tool => tool.name === 'file.write')!.inputSchema)
-  const draft = { mode: 'create', path: 'new-lesson.glx', kind: 'course-v10', content: '' }
+  const draft = { mode: 'create', path: 'new-lesson.glx', kind: 'glx-v2', content: '' }
   expect(create(draft).valid).toBe(true)
   expect(create({ ...draft, kind: 'unknown' }).valid).toBe(false)
   const made = await invoke('tools.call', { name: 'file.write', input: draft })
@@ -417,10 +421,11 @@ it('retains professional GLX discovery, editing and delivery on the independent 
   const target = opened.structuredContent.result.data.target
   expect((await readProject(readTarget)).isError).toBe(true) // Old read-only run did not acquire a new grant.
   expect((await readProject(target)).isError).toBe(false)
-  const change = { project: target, path: 'project.json', content }
-  const applied = await invoke('project.apply', change)
+  const loaded = await invoke('tools.load', { names: ['project.edit'] })
+  expect(loaded.structuredContent.result.data.tools).toMatchObject([{ name: 'project.edit', inputSchema: expect.any(Object) }])
+  const applied = await invoke('project.edit', change)
   expect(applied.isError, JSON.stringify(applied.structuredContent.result)).toBe(false)
-  expect(applied.structuredContent.result).toMatchObject({ kind: 'read', data: { commit: 'committed' } })
+  expect(applied.structuredContent.result).toMatchObject({ kind: 'read', data: { status: 'applied', documentId: initial.documentId } })
   expect((await host.internalAPI.read(initial.documentId)).dirty).toBe(true)
   const saved = await invoke('file.save', { target })
   expect(saved.isError, JSON.stringify(saved.structuredContent.result)).toBe(false)
@@ -428,9 +433,10 @@ it('retains professional GLX discovery, editing and delivery on the independent 
   expect((await host.internalAPI.read(initial.documentId)).dirty).toBe(false)
   expect(await fs.readFile(filename)).not.toEqual(before)
   const savedBytes = await fs.readFile(filename)
-  expect((await openCourseProjectV10Archive(savedBytes)).project.title).toBe('Workspace edit')
   await service.stopSession(sessionId)
-  await expect(invoke('project.apply', change)).rejects.toThrow('停止')
+  await expect(invoke('project.edit', change)).rejects.toThrow('停止')
   expect(await fs.readFile(filename)).toEqual(savedBytes)
+  await host.registry.close(initial.documentId)
+  expect(modelToProjectData((await host.open(filename)).model).deck.pages[0].title).toBe('Workspace edit')
 })
 

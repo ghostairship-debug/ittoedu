@@ -6,7 +6,7 @@ export interface FileCapabilities {
   /** The default action shared by the file tree and launch arguments. */
   openKind: FileOpenKind
   /** AI and human source editing use the same driver eligibility. */
-  sourceKind: DocumentKind | null
+  sourceKind: DocumentKind | 'glx-v2' | null
   /** Source scripts may be edited but must never be passed to their OS execution association. */
   externalOpenAllowed: boolean
 }
@@ -18,7 +18,7 @@ const binaryExtensions = new Set('doc docx docm dot dotx dotm ppt pptx pptm pps 
 
 /** Unknown and extensionless files are candidates only; TextDriver validates their actual bytes. */
 export function fileCapabilities(filename: string): FileCapabilities {
-  if (isNativeProjectFilename(filename)) return { openKind: 'project', sourceKind: 'course-v10', externalOpenAllowed: true }
+  if (isNativeProjectFilename(filename)) return { openKind: 'project', sourceKind: 'glx-v2', externalOpenAllowed: true }
   const extension = /(?:^|[\\/])[^\\/]*?\.([^.\\/]+)$/.exec(filename)?.[1]?.toLowerCase() ?? ''
   if (extension === 'md' || extension === 'markdown') return { openKind: 'document', sourceKind: 'markdown', externalOpenAllowed: true }
   if (executableExtensions.has(extension)) return { openKind: 'blocked', sourceKind: null, externalOpenAllowed: false }
@@ -32,7 +32,7 @@ export function fileCapabilities(filename: string): FileCapabilities {
 }
 
 /** Source files share TextDriver; structured/binary formats keep their own importers. */
-export function sourceFileKind(filename: string): DocumentKind {
+export function sourceFileKind(filename: string): DocumentKind | 'glx-v2' {
   const capability = fileCapabilities(filename)
   if (capability.sourceKind) return capability.sourceKind
   if (capability.openKind === 'blocked') throw new Error('可执行文件或系统快捷方式不能在果铃中打开或运行')

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { DocumentHostAPI } from '../../../shared/workbench/desktop'
-import { workbookScale } from '../../../core/course/workbookScale'
+import { workbookScale } from '../../../shared/html/workbookScale'
 import { valueAxisMaximumInput } from '../../ui/properties/valueAxisMaximum'
 import { commitHtmlSource } from './commitHtmlSource'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
@@ -153,18 +153,18 @@ function ChartDialog({ committed, analysis, documents, close, excel, origins }: 
       </div>}
       {origins.storageIssue && <p role="alert">{origins.storageIssue}</p>}
       {selection === 'paste' && <textarea aria-label="粘贴表格选区" placeholder="从 Excel 复制表格，在此粘贴。每行一条记录，列之间用制表符分隔。" rows={4}
-        value={pasted} onChange={event => { paste(event.target.value); setReading(undefined) }} />}
+        value={pasted} disabled={busy} onChange={event => { paste(event.target.value); setReading(undefined) }} />}
       {rows.length > 0 && <label className="html-table-chart__header">
-        <input type="checkbox" checked={headers > 0} disabled={table.headers > 1}
+        <input type="checkbox" checked={headers > 0} disabled={busy || table.headers > 1}
           onChange={event => { setAsHeader(event.target.checked); setReading(undefined) }} />
         {table.headers > 1 ? `前 ${headers} 行是表头` : '首行是表头'}
       </label>}
       {!issue && rows.length > 0 && <>
         <div className="html-table-chart__columns">
-          <label>分类列<select value={category} onChange={e => setCategory(Number(e.target.value))}>{columns}</select></label>
-          <label>数值列<select value={value} onChange={e => setValue(Number(e.target.value))}>{columns}</select></label>
+          <label>分类列<select value={category} disabled={busy} onChange={e => setCategory(Number(e.target.value))}>{columns}</select></label>
+          <label>数值列<select value={value} disabled={busy} onChange={e => setValue(Number(e.target.value))}>{columns}</select></label>
         </div>
-        <label>重点读数<select value={line} onChange={e => setReading(Number(e.target.value))}>
+        <label>重点读数<select value={line} disabled={busy} onChange={e => setReading(Number(e.target.value))}>
           {rows.slice(headers).map((row, i) => <option key={i} value={i + headers}>{i + headers + 1}　{row[category]}　{row[value]}</option>)}
         </select></label>
         {trials.length > 0 && <label className="html-table-chart__header"><input type="checkbox"

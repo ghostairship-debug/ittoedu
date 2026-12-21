@@ -1,14 +1,9 @@
 // @vitest-environment jsdom
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { expect, it } from 'vitest'
-import { replaceTableContentData } from '../../src/components/table/content'
-import { parseTableData, tableCellContent } from '../../src/components/table/data'
-import { outputTableHtml } from '../../src/components/table/output'
-import { planCourseProductivityEdits } from '../../src/core/course/courseProductivityEdits'
-import { applyComponentOperation, captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
-import { plainDocumentText } from '../../src/shared/document/content'
-import { buildComponentPptx } from '../../src/renderer/export/componentPlatform/pptx'
-import { createCourseFromPptx } from '../../src/renderer/project/pptxCourseCreation'
+import { parse } from '@web-ppt/core'
+import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+import { pptxGlx } from '../helpers/pptxGlx'
 import { pptxImportFixture } from '../fixtures/pptxImport'
 
 const elements = (node: Document | Element, name: string) => Array.from(node.getElementsByTagNameNS('*', name))
@@ -34,51 +29,42 @@ it('keeps paragraph defaults and local run overrides through table editing and e
     </a:tbl></a:graphicData></a:graphic></p:graphicFrame>`
   const path = 'ppt/slides/slide1.xml'
   files[path] = strToU8(strFromU8(files[path]).replace('</p:spTree>', table + '</p:spTree>'))
-  const { project, resources, issues } = await createCourseFromPptx(zipSync(files), 'Mixed')
-  const instance = Object.values(project.instances).find(item => item.name === 'Mixed')!
-  const data = parseTableData(instance.data)
-  const [mixed, plain] = data.rows[0].cells
+
+  const source = await pptxGlx(zipSync(files), 'Mixed')
+  const inspection = inspectOfficeContent(source, 'pptx')
+  if (inspection.format !== 'pptx') throw new Error('需要可编辑的演示文稿')
+  const slide = inspection.slides[0]
+  const target = slide.shapes.find(shape => shape.kind === 'table')!
   const lines = ['', '甲😀乙', '丙', '', '丁', '']
-  expect(plainDocumentText(tableCellContent(mixed))).toBe(lines.join('\n'))
-  expect(mixed.style).toMatchObject({ horizontalAlign: 'center', verticalAlign: 'middle', fillColor: '#eeeeee' })
-  expect(plain.text).toBe('一般')
-  expect(plain.content).toBeUndefined()
-  const edited = replaceTableContentData(data, { rows: [[lines.join('\n'), '改后'], ['😀\n锚点\n补充', '']] })
-  expect(edited.rows[0].cells[0].content).toEqual(mixed.content)
-  const view = document.createElement('div')
-  view.innerHTML = outputTableHtml(edited)
-  const cell = view.querySelector('td')!
-  expect(cell.querySelectorAll('br')).toHaveLength(lines.length - 1)
-  const segments = Array.from(cell.querySelectorAll<HTMLElement>('span[style]')).filter(span => !span.children.length)
-  expect(segments.map(({ textContent, style }) => [textContent, style.color, style.fontSize, style.fontFamily])).toEqual([
-    ['甲😀', 'rgb(204, 0, 0)', '28px', 'Arial'], ['乙', 'rgb(0, 136, 0)', '28px', 'Arial'],
-    ['丙', 'rgb(204, 0, 0)', '28px', 'Arial'], ['丁', 'rgb(0, 0, 0)', '20px', 'Georgia'],
-  ])
-  expect(segments[0].style.fontWeight).toBe('700')
-  expect(segments[0].style.fontStyle).toBe('italic')
-  expect(segments[1].style.textDecorationLine).toBe('underline line-through')
-  expect(segments[1].style.backgroundColor).toBe('rgb(255, 240, 0)')
-  expect(edited.rows[0].cells[0].text).toBeUndefined()
-  expect(issues.filter(issue => issue.type === '表格样式')).toEqual([])
-  instance.data = JSON.parse(JSON.stringify(edited))
-  const { edits } = planCourseProductivityEdits(project, project.rootIds[0], { kind: 'text', scope: 'page', find: '乙', replacement: '乙改' })
-  const changed = applyComponentOperation(project, captureComponentOperation(project, edits), resources)
-  const result = await buildComponentPptx(changed, { pageIds: changed.rootIds })
-  expect(result.diagnostics.filter(d => d.severity === 'error')).toEqual([])
-  const slide = new DOMParser().parseFromString(strFromU8(unzipSync(result.bytes)[path]), 'application/xml')
-  const [first, second, merged] = elements(slide, 'tc')
-  expect(elements(first, 'p').map(p => elements(p, 't').map(t => t.textContent).join(''))).toEqual(['', '甲😀乙改', '丙', '', '丁', ''])
-  expect(elements(second, 't')[0].textContent).toBe('改后')
-  expect(merged.getAttribute('gridSpan')).toBe('2')
-  expect(elements(merged, 'r').filter(r => elements(r, 't')[0]?.textContent).map(r =>
-    [elements(r, 't')[0].textContent, elements(r, 'srgbClr')[0].getAttribute('val')])).toEqual([
-    ['😀', 'AA1122'], ['锚点', '123456'], ['补充', '557799'],
-  ])
-  const styles = elements(first, 'r').filter(r => elements(r, 't')[0]?.textContent).map(r => elements(r, 'rPr')[0])
-  expect(styles.map(s => [elements(elements(s, 'solidFill')[0], 'srgbClr')[0].getAttribute('val'), s.getAttribute('sz'), s.getAttribute('b') === '1', s.getAttribute('i') === '1'])).toEqual([
-    ['CC0000', '2100', true, true], ['008800', '2100', false, false], ['CC0000', '2100', true, true], ['000000', '1500', false, false],
-  ])
-  expect(styles[1].getAttribute('u')).toBe('sng')
-  expect(styles[1].getAttribute('strike')).toBe('sngStrike')
-  expect(elements(elements(styles[1], 'highlight')[0], 'srgbClr')[0].getAttribute('val')).toBe('FFF000')
-}, 90_000)
+  expect(target.cells![0]).toEqual([lines.join('\n'), '一般'])
+  const edits = [lines.join('\n').replace('乙', '乙改'), '改后'].map((text, column) => ({ type: 'tableCell' as const,
+    slide: 0, part: slide.part, partVersion: slide.partVersion, shapeId: target.shapeId, row: 0, column, text }))
+  const changed = await applyOfficeContent(source, { format: 'pptx', operation: 'edit', edits })
+  const original = await pptxGlx(changed.bytes)
+  const deck = await parse(original, { edit: true })
+  try {
+    const table = deck.slides[0].elements.find(item => item.kind === 'table')!
+    const [mixed, plain] = table.rows[0].cells
+    expect(mixed.fill).toMatchObject({ color: 'rgb(238,238,238)' })
+    expect(mixed.vAlign).toBe('middle')
+    expect(mixed.text!.paragraphs[1].align).toBe('center')
+    expect(plain.text!.paragraphs[0].runs[0].text).toBe('改后')
+    const paragraphs = mixed.text!.paragraphs
+    expect(paragraphs.map(p => p.runs.map(r => r.text).join('')).join('\n')).toBe(lines.join('\n').replace('乙', '乙改'))
+    const runs = paragraphs.flatMap(p => p.runs.filter(r => r.text.trim()))
+    expect(runs.map(r => [r.text, r.color, r.size, r.fonts[0], r.b, r.i])).toEqual([
+      ['甲😀', 'rgb(204,0,0)', 28, 'Arial', true, true], ['乙改', 'rgb(0,136,0)', 28, 'Arial', false, false],
+      ['丙', 'rgb(204,0,0)', 28, 'Arial', true, true], ['丁', 'rgb(0,0,0)', 20, 'Georgia', false, false],
+    ])
+    expect(runs[1]).toMatchObject({ highlight: 'rgb(255,240,0)', strike: true, u: true })
+    const [merged, continuation] = table.rows[1].cells
+    expect(merged.colSpan).toBe(2)
+    expect(continuation.merged).toBe(true)
+    expect([merged, continuation].flatMap(c => c.text!.paragraphs.flatMap(p => p.runs.map(r => [r.text, r.color])))).toEqual([
+      ['😀', 'rgb(170,17,34)'], ['锚点', 'rgb(18,52,86)'], ['补充', 'rgb(85,119,153)'],
+    ])
+  } finally { deck.dispose?.() }
+  const xml = new DOMParser().parseFromString(strFromU8(unzipSync(original)[path]), 'application/xml')
+  expect(elements(xml, 'br')).toHaveLength(1)
+  expect(elements(elements(xml, 'tc')[2], 'tcPr')).toHaveLength(1)
+}, 30000)

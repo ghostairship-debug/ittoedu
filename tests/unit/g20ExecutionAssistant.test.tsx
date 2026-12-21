@@ -549,7 +549,7 @@ it('labels a recovered stale document reference and only refreshes it after expl
   const { api } = executionFixture([recovered])
   vi.stubGlobal('desktopAPI', { documents: { read: vi.fn(async () => ({
     documentId: 'doc', epoch: 'new-epoch', revision: 2, binding: { kind: 'file', path: 'C:/workspace/reopened.html' },
-    model: { kind: 'text', source: '<p>正文</p>' },
+    model: { kind: 'text', source: '<p>正文</p>', resources: { assets: {}, components: {} } },
   })) } })
   const captureDocuments = vi.fn(async () => [{ documentId: 'doc', epoch: 'new-epoch', revision: 2, writable: [{ kind: 'document' as const }] }])
   render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)} captureDocuments={captureDocuments} prepareSend={vi.fn(async () => true)} />)
@@ -568,7 +568,7 @@ it('keeps a visible reference name current after save-as without rebinding the f
   ] }])
   let notify!: (event: any) => void
   const snapshot = { documentId: 'doc-rename', epoch: 'same-epoch', revision: 1, binding: { kind: 'file', path: 'C:/workspace/原文件.glx' },
-    model: { kind: 'text', source: '正文' } }
+    model: { kind: 'text', source: '正文', resources: { assets: {}, components: {} } } }
   const read = vi.fn(async (_id: string) => snapshot)
   vi.stubGlobal('desktopAPI', { documents: { read, subscribe: (listener: typeof notify) => { notify = listener; return () => {} } } })
   const capture = vi.fn(async () => [{ documentId: snapshot.documentId, epoch: snapshot.epoch, revision: 1, writable: [{ kind: 'document' as const }] }])
@@ -1137,6 +1137,12 @@ it('switches a verified configured conversation model from the composer and conf
 it('reports an empty directory and retries into a selectable model without losing the current choice', async () => {
   const { api } = executionFixture([conversation('a', '课堂讨论')])
   const settingsAPI = settingsFixture(true)
+  let current = settingsView(true)
+  vi.mocked(settingsAPI.read).mockImplementation(async () => structuredClone(current))
+  vi.mocked(settingsAPI.saveProfile).mockImplementation(async ({ roles }) => {
+    current = { ...current, profile: { ...current.profile, revision: current.profile.revision + 1, roles } }
+    return structuredClone(current.profile)
+  })
   vi.mocked(settingsAPI.discoverModels).mockResolvedValueOnce({ connectionId: 'connection', connectionRevision: 1,
     models: [], capabilitiesVerified: false, source: 'live', checkedAt: '2026-09-25T00:00:00.000Z' })
     .mockResolvedValue({ connectionId: 'connection', connectionRevision: 1,
@@ -1150,6 +1156,7 @@ it('reports an empty directory and retries into a selectable model without losin
   const menu = screen.getByRole('group', { name: '对话模型选择' })
   const retry = await within(menu).findByRole('button', { name: '重试目录' })
   expect(within(menu).getByText(/服务返回了空模型目录/)).toBeVisible()
+  expect(settingsAPI.discoverModels).toHaveBeenCalledOnce()
   expect(screen.getByLabelText('当前模型')).toHaveTextContent('fixture-model')
   expect(settingsAPI.saveProfile).not.toHaveBeenCalled()
   fireEvent.click(retry)
@@ -1161,6 +1168,8 @@ it('reports an empty directory and retries into a selectable model without losin
   expect(settingsAPI.discoverModels).toHaveBeenCalledTimes(2)
   expect(settingsAPI.discoverModels).toHaveBeenNthCalledWith(1, 'connection', 1, 'auto')
   expect(settingsAPI.discoverModels).toHaveBeenNthCalledWith(2, 'connection', 1)
+  await waitFor(() => expect(screen.getByLabelText('当前模型')).toHaveAttribute('title', expect.stringContaining('fixture-provider · retry-model')))
+  expect(screen.queryByRole('group', { name: '对话模型选择' })).toBeNull()
   expect(api.send).not.toHaveBeenCalled()
 })
 
@@ -1181,6 +1190,8 @@ it('checks an OAuth connection used by managed image roles at startup while the 
     captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
   await waitFor(() => expect(settingsAPI.discoverModels).toHaveBeenCalledWith('images', 1, 'auto'))
   expect(settingsAPI.discoverModels).toHaveBeenCalledOnce()
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  expect(settingsAPI.discoverModels).toHaveBeenNthCalledWith(2, 'images', 1, 'auto')
   expect(screen.getByLabelText('当前模型')).toHaveTextContent('fixture-model')
   expect(settingsAPI.saveProfile).not.toHaveBeenCalled()
 })
@@ -1915,7 +1926,7 @@ it('appends a hand-edit example to the main draft without submitting or losing t
   const { api } = executionFixture([{ ...conversation('sample', '示范'), inputDraft: '保留封面' }])
   const target = { kind: 'markdown-range' as const, from: 0, to: 2 }
   const selection = { documentId: 'example', epoch: 'current', revision: 1, targets: [target], label: '标题' }
-  const snapshot = { ...selection, model: { kind: 'markdown', source: '标题' } }
+  const snapshot = { ...selection, model: { kind: 'markdown', source: '标题', resources: { assets: {}, components: {} } } }
   vi.stubGlobal('desktopAPI', { documents: { read: async () => snapshot, subscribe: () => () => {} } })
   render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)} captureDocuments={async () => []} prepareSend={async () => true} />)
   const input = await screen.findByDisplayValue('保留封面')
@@ -1935,21 +1946,21 @@ it('removing the current automatic page drops dependent references while preserv
   const { api } = executionFixture([conversation('page-context', '当前页面')])
   const a1 = { kind: 'course-instance' as const, surfaceId: 'A', instanceId: 'A1' }
   const a2 = { kind: 'course-instance' as const, surfaceId: 'A', instanceId: 'A2' }
-  workbenchSelection.setManual('page-project', { documentId: 'page-project', epoch: 'epoch', revision: 1, targets: [a1, a2], label: '所选对象' })
+  workbenchSelection.setManual('page-project', { documentId: 'page-project', epoch: 'epoch', revision: 1, targets: [a1, a2], label: '所选内容块' })
   const clear = vi.fn(), release = workbenchSelection.registerSelectionClearer('page-project', clear)
-  const capture = vi.fn(async () => [{ documentId: 'page-project', epoch: 'epoch', revision: 1, writable: [{ kind: 'document' as const }], selection: [a1, a2] }])
+  const capture = vi.fn(async () => [{ documentId: 'page-project', epoch: 'epoch', revision: 1, writable: [{ kind: 'document' as const }], selection: [a1, a2], glxSelection: { pageId: 'A', blockIds: ['A1', 'A2'] } }])
   render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)} captureDocuments={capture} prepareSend={async () => true} />)
   await screen.findByRole('button', { name: /移除引用.*当前页面/ })
-  const pins = screen.getAllByRole('button', { name: /固定 .*所选对象/ })
+  const pins = screen.getAllByRole('button', { name: /固定 .*所选内容块/ })
   fireEvent.click(pins[0]!)
   await waitFor(() => expect(api.draft).toHaveBeenCalled())
   fireEvent.click(screen.getByRole('button', { name: /移除引用.*当前页面/ }))
   await waitFor(() => expect(screen.queryByRole('button', { name: /移除引用.*当前页面/ })).toBeNull())
-  expect(screen.getAllByRole('button', { name: /移除引用.*所选对象/ })).toHaveLength(1)
+  expect(screen.getAllByRole('button', { name: /移除引用.*所选内容块/ })).toHaveLength(1)
   expect(clear).not.toHaveBeenCalled()
   expect(workbenchSelection.getManual('page-project')?.targets).toEqual([a1, a2])
   await act(async () => workbenchSelection.setManual('unrelated-focus', null))
-  expect(screen.getAllByRole('button', { name: /移除引用.*所选对象/ })).toHaveLength(1)
+  expect(screen.getAllByRole('button', { name: /移除引用.*所选内容块/ })).toHaveLength(1)
   release(); workbenchSelection.setManual('page-project', null)
 })
 

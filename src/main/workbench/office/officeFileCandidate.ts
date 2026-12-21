@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { unzipSync } from 'fflate'
-import { workbookCopyEdits } from '../../../core/course/workbookRowIdentity'
+import { workbookCopyEdits } from '../../../core/office/linkage/workbookRowIdentity'
 import type { OfficeCandidateContent, OfficeCandidatePlan } from '../../../shared/workbench/officeCandidate'
 import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
 import type { PptxObjectPathStep } from '../../../shared/workbench/officeObjectEdit'

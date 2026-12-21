@@ -5,8 +5,8 @@ import { calculateXlsxTrialSeriesOffThread } from '../../src/main/workbench/offi
 import { OfficePackage } from '../../src/main/workbench/office/officePackage'
 import { inspectXlsx } from '../../src/main/workbench/office/xlsxContent'
 import { calculateXlsxTrialSeries } from '../../src/main/workbench/office/xlsxTrialSeries'
-import { bindTableTrial, setTableTrial } from '../../src/core/course/tableTrial'
-import { createTableContentData } from '../../src/components/table/content'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { projectModel, openReadings } from '../helpers/glxOfficeSession'
 
 function whole(max: number): ExcelJS.DataValidation {
   return { type: 'whole', operator: 'between', formulae: [0, max], showErrorMessage: true }
@@ -43,14 +43,18 @@ it('recalculates the complete 0–40 series in one worker without publishing the
   expect(trial.decision?.unit).toBeUndefined()
   expect(trial.decision?.numerator?.slice(23, 25)).toEqual([41, 42])
   expect(trial.decision?.achieved.indexOf(true)).toBe(24)
-  const bound = bindTableTrial(createTableContentData({ rows: [
-    ['班级', '旧标题'], ['甲班', '12.3%'], ['乙班', '12.3%'], ['合计', '12.3%'],
-  ] }), { series: trial, coordinates: { rows: [1, 2, 3, 4], columns: [8, 9] } })
-  const results = (value: number) => setTableTrial(bound, value).rows.map(row => row.cells[1].text)
+  const project = modelToProjectData(projectModel({ '报名.xlsx': bytes }, {
+    links: [], trials: [{ id: '报名', path: '报名.xlsx', sheet: '报名', input: 'C3', minimum: 0, maximum: 40, outputs: ['I1', 'I2', 'I3', 'I4'] }],
+  }))
+  const reader = (await openReadings(project)).sheet('报名')
+  const results = (value: number) => {
+    const output = reader.trial({ C3: value })
+    return [output.I1, ...['I2', 'I3', 'I4'].map(key => (Number(output[key]) * 100).toFixed(1) + '%')]
+  }
   for (let n = 0; n <= 40; n++) expect(results(n)).toEqual(row(n))
-  expect(bound.rows.map(row => row.cells[1].text)).toEqual(row(23))
-  expect(() => setTableTrial(bound, 41)).toThrow('整数')
-  expect(() => setTableTrial(bound, 23.5)).toThrow('整数')
+  expect(() => reader.cell('C3')).toThrow('未开放')
+  expect(() => results(41)).toThrow(RangeError)
+  expect(() => results(23.5)).toThrow(RangeError)
   const original = inspectXlsx(new OfficePackage(bytes)).sheets[0].cells
   expect(original.find(item => item.cell === 'C3')?.value).toBe(23)
   expect(original.find(item => item.cell === 'I1')?.value).toBe('旧标题')

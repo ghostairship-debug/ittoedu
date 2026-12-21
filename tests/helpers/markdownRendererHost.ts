@@ -36,7 +36,6 @@ export function attachMarkdownRendererHost(port: RecoverableDocumentFilePort, fi
     return session.read()
   }
   const documents: DocumentHostAPI = {
-    async bootstrapCourse() { throw new Error('Course bootstrap is outside this Markdown fixture') },
     list: async () => registry.list(),
     create: async (initial, name) => attach(await registry.create(initial, name)),
     open: async filename => {

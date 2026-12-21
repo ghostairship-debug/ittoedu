@@ -5,6 +5,7 @@ import { createServer, type Server } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
@@ -15,7 +16,10 @@ import type { ConversationRecord } from '../../src/shared/workbench/conversation
 import type { ExecutionSendResult } from '../../src/shared/workbench/executionDesktop'
 
 const roots: string[] = [], servers: Server[] = []
+let host: DocumentHostService | undefined, execution: ExecutionDesktopService | undefined
 afterEach(async () => {
+  await execution?.shutdown()
+  if (host) await closeTestDocuments(host)
   for (const server of servers.splice(0)) await new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) })
   for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true })
 })
@@ -27,12 +31,12 @@ function frame(delta: object, finish: 'stop' | 'tool_calls'): string {
     + 'data: [DONE]\n\n'
 }
 
-it('HTML text card uses the existing markdown-range text.replace path through local SSE', async () => {
+it('HTML text card uses the authorized markdown-range file.write target through local SSE', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-m23-html-ai-')); roots.push(root)
   const filename = path.join(root, 'lesson.html')
   const original = '<html><body><h1>原来的标题</h1><p>保持原文</p></body></html>'
   await fs.writeFile(filename, original)
-  const documents = new DocumentHostService(path.join(root, 'documents'))
+  const documents = host = new DocumentHostService(path.join(root, 'documents'))
   const snapshot = await documents.open(filename)
   if (snapshot.model.kind !== 'text' || snapshot.binding.kind !== 'file') throw new Error('HTML text document required')
   const report = { handle: 'heading', kind: 'text' as const,
@@ -46,19 +50,26 @@ it('HTML text card uses the existing markdown-range text.replace path through lo
   const range = { kind: 'markdown-range' as const, from: located.locator.valueSpan.start, to: located.locator.valueSpan.end }
   expect(captureSelection(snapshot, [range], '标题', snapshot.model.source).targets).toEqual([range])
 
-  const requests: unknown[] = []
+  const write = modelToolWireName('file.write')
+  const requests: { tools?: Array<{ function: { name: string } }> }[] = []
+  let issuedTarget: string | undefined
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk))
-    const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { messages: Array<{ content?: string }> }
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as typeof requests[number] & { messages: Array<{ content?: string }> }
     requests.push(body)
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
     if (requests.length === 1) {
       const context = body.messages.find(message => typeof message.content === 'string' && message.content.includes('本次固定文档与权限'))?.content ?? ''
-      const frozen = JSON.parse(context.slice(context.indexOf('：') + 1)) as Array<{ writable: Array<{ target: string }> }>
+      // The provider can append other instructions after the permission record.
+      const record = context.slice(context.indexOf('：') + 1).trimStart().split('\n', 1)[0]
+      let frozen: Array<{ writable: Array<{ target: string }> }>
+      try { frozen = JSON.parse(record) }
+      catch { response.end(frame({ role: 'assistant', content: '无法读取写入权限' }, 'stop')); return }
       const target = frozen[0]?.writable[0]?.target
       if (!target) { response.end(frame({ role: 'assistant', content: '缺少写入目标' }, 'stop')); return }
+      issuedTarget = target
       response.end(frame({ role: 'assistant', tool_calls: [{ index: 0, id: 'html-replace', type: 'function', function: {
-        name: modelToolWireName('text.replace'), arguments: JSON.stringify({ target, content: '新的标题' }),
+        name: write, arguments: JSON.stringify({ mode: 'replace', target, content: '新的标题' }),
       } }] }, 'tool_calls'))
     } else response.end(frame({ role: 'assistant', content: '标题已修改' }, 'stop'))
   }); servers.push(server)
@@ -76,7 +87,7 @@ it('HTML text card uses the existing markdown-range text.replace path through lo
   } })
   await settings.saveProfile({ roles: { conversation: { connectionId: connection.connection.id, model: 'fixture' },
     vision: null, imageGenerate: null, imageEdit: null } })
-  const service = new ExecutionDesktopService({ directory: path.join(root, 'execution'), documents, settings,
+  const service = execution = new ExecutionDesktopService({ directory: path.join(root, 'execution'), documents, settings,
     authorizeWorkspaceRoot: async value => ({ resolvedPath: value }) })
   const workspace = await service.operate({ type: 'workspace', root }) as { workspace: { workspaceId: string } }
   const card = await service.operate({ type: 'create-conversation', workspaceId: workspace.workspace.workspaceId,
@@ -89,7 +100,11 @@ it('HTML text card uses the existing markdown-range text.replace path through lo
   if (!sent.run) return
   const run = await service.engine.wait(sent.run.runId)
   expect(run.status, JSON.stringify(run.failure)).toBe('completed')
-  expect(run.tools.some(tool => tool.call.name === 'text.replace' && tool.result?.kind === 'document-operation')).toBe(true)
+  expect(requests[0]?.tools?.map(tool => tool.function.name)).toContain(write)
+  expect(issuedTarget).toBeTruthy()
+  expect(run.tools.find(tool => tool.call.name === 'file.write')).toMatchObject({
+    call: { input: { mode: 'replace', target: issuedTarget, content: '新的标题' } }, result: { kind: 'document-operation' },
+  })
   expect((await documents.internalAPI.read(snapshot.documentId)).model).toMatchObject({
     source: '<html><body><h1>新的标题</h1><p>保持原文</p></body></html>',
   })
@@ -98,4 +113,4 @@ it('HTML text card uses the existing markdown-range text.replace path through lo
   expect(await service.operate({ type: 'element-revert', submissionId: sent.submission.submissionId, direction: 'undo' }))
     .toMatchObject({ status: 'applied', change: { state: 'undone', content: '原来的标题' } })
   expect((await documents.internalAPI.read(snapshot.documentId)).model).toMatchObject({ source: original })
-})
+}, 20_000)

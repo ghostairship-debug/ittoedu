@@ -1,6 +1,6 @@
 {
   "catalog": "core",
-  "description": "整稿写入。create 仅新建，省略 path 和 name 建未命名稿；replace 替换当前稿。from 可指定副本来源。",
+  "description": "create 仅新建。按 kind 或后缀新建空白 .glx、.docx、.xlsx、.pptx，省略 content 或传空串。文本须给 content，省略 path 和 name 建未命名稿，from 可指定副本来源。replace 用 content 替换当前稿。",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -18,7 +18,10 @@
           "html",
           "markdown",
           "text",
-          "course-v10"
+          "glx-v2",
+          "docx",
+          "xlsx",
+          "pptx"
         ],
         "type": "string"
       },
@@ -53,12 +56,11 @@
       }
     },
     "required": [
-      "mode",
-      "content"
+      "mode"
     ],
     "type": "object"
   },
-  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
+  "invocation": "普通连接启动时确定核心工具。专业工具按真实授权和当前任务发现，离线索引只提供查询。",
   "name": "file.write",
   "version": 1
 }

@@ -38,15 +38,30 @@ try {
   const results = []
   for (const filename of ['可编辑分数.pptx', '可编辑表格.pptx', '分数与可编辑表格.pptx', '多母版与表格.pptx', '应提示的合并表格.pptx', '小尺寸与分组文字.pptx']) {
     const result = await page.evaluate(async (bytes) => {
-      const { parsePptxImport } = await import('/src/renderer/project/pptxImport.ts')
-      try { const draft = await parsePptxImport(new Uint8Array(bytes)); return { ok: true, pages: draft.slides.length, items: draft.slides.flatMap(s => s.items.map(i => i.content.nativeType)), shared: draft.shared?.length ?? 0, assets: draft.assets.length, issues: draft.issues } }
-      catch (error) { return { ok: false, message: error.message } }
+      const { inspectPptxCourse } = await import('/src/renderer/project/pptxCourseCreation.ts')
+      const { openPptxPackage, xmlAll, xmlFirst } = await import('/src/renderer/project/pptxPackage.ts')
+      try {
+        const source = Uint8Array.from(bytes)
+        const { issues } = await inspectPptxCourse(source)
+        const pkg = openPptxPackage(source)
+        const paths = Object.keys(pkg.files)
+        const slides = paths.filter(path => /^ppt\/slides\/slide\d+\.xml$/.test(path))
+        const items = slides.flatMap(path => {
+          const slide = pkg.xml(path)
+          return ['sp', 'pic', 'cxnSp', 'graphicFrame'].flatMap(type =>
+            xmlAll(slide, type).map(element => xmlFirst(element, 'tbl') ? 'table' : type))
+        })
+        const shared = paths.filter(path => /^ppt\/slide(Masters|Layouts)\/[^/]+\.xml$/.test(path))
+          .flatMap(path => xmlAll(pkg.xml(path), 'cNvPr').filter(element => /^(装饰|母版)[AB]$/.test(element.getAttribute('name'))))
+        return { ok: true, pages: slides.length, items, shared: shared.length,
+          assets: paths.filter(path => /^ppt\/media\/.+/.test(path)).length, issues }
+      } catch (error) { return { ok: false, message: error.message } }
     }, [...readFileSync(resolve(directory, filename))])
     results.push({ filename, ...result })
   }
   if (!results[0].ok || results[0].assets !== 1 || !results[1].ok || results[1].items.join() !== 'table') throw new Error(JSON.stringify(results))
   if (!results[2].ok || results[2].items.length !== 8 || results[2].assets !== 1 || !results[2].items.includes('table')) throw new Error(JSON.stringify(results))
-  if (!results[3].ok || results[3].pages !== 4 || results[3].shared !== 4 || results[4].ok || !results[4].message.includes('合并表格')) throw new Error(JSON.stringify(results))
+  if (!results[3].ok || results[3].pages !== 4 || results[3].shared !== 4 || !results[4].ok || !results[4].issues.some(i => i.type === '合并表格')) throw new Error(JSON.stringify(results))
   if (!results[5].ok || results[5].items.length !== 6 || results[5].issues.some(i => i.message.startsWith('已跳过'))) throw new Error(JSON.stringify(results))
   writeFileSync(resolve(directory, 'pptx-input-check.json'), JSON.stringify(results, null, 2))
   console.log(JSON.stringify(results, null, 2))
