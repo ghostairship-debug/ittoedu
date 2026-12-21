@@ -201,11 +201,9 @@ const controlIdentity = (tag: string, name: string, value: string) => Boolean(va
   name === 'aria-controls' || name === 'aria-labelledby' || tag === 'button' && name === 'value'
   || tag === 'a' && name === 'href' && value.startsWith('#') && value.length > 1)
 
-/** A script literal may contain only the inner part of a rendered field.
- * Prove the text span and its enclosing markup, with the same attribute
- * checks as the live record. Never infer a source from caption order. */
+/** Match a complete computed fragment within its proven destination. */
 export function matchesLiteralText(source: string, start: number, text: string, record: ComponentAuthorRecord,
-  destination?: { complete: boolean; part: { tag: string; id: string }; elementPath: number[] }) {
+  destination: { part: { tag: string; id: string }; elementPath: number[] }) {
   const parsed = prepareSource(source), root = parsed.tree()
   if (!root) return false
   let node: RenderedElement | null | undefined = sourceElements(root).find(item => {
@@ -215,21 +213,16 @@ export function matchesLiteralText(source: string, start: number, text: string, 
       && decodeHtmlEntities(source.slice(start, element.content.end)) === text
   })
   if (!node) return false
-  let identified = false, i = record.binding.path.length
+  let i = record.binding.path.length
   while (node && node.sourceIndex !== null) {
     const step = record.binding.path[--i]
     if (!step || step.tag !== node.name || !matchesAttributes(node, step.attributes)) return false
     const attributes = pathAttributes(node.name, node.attributes)
     if (Object.keys(node.attributes).some(name => dataIdentity.test(name))
       || Object.keys(attributes).some(name => name !== 'class' && attributes[name] !== step.attributes?.[name])) return false
-    if (destination?.complete && node.parent?.children.indexOf(node) !== step.index) return false
-    if (Object.keys(step.attributes ?? {}).length) identified = true
+    if (node.parent?.children.indexOf(node) !== step.index) return false
     node = node.parent
   }
-  if (!destination) return identified
-  // A template segment can follow other emitted children. Require the
-  // existing field identity when the segment cannot establish its index.
-  if (!destination.complete && !identified) return false
   const path = record.binding.path, body = path.findIndex(step => step.tag === 'body')
   const { part, elementPath } = destination
   const owner = path[i - 1]
@@ -312,7 +305,7 @@ function locateAuthorRecord(source: string, record: ComponentAuthorRecord, autho
   read: () => ReturnType<typeof prepareSource>, rewrite?: { id?: string }) {
   // A nested document's path describes its own DOM, never an equal-looking
   // path in this source document. Its existing scoped record remains intact.
-  if (record.scope?.['html:frame']) return null
+  if (record.scope?.['html:frame'] || record.binding.textOrigin || record.binding.textRevision) return null
   const parsed = read(), { scan, index } = parsed, root = parsed.tree()
   if (!root) return null
   const nodes = sourceElements(root)

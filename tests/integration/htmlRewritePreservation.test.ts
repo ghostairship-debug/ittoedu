@@ -5,9 +5,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { HtmlTextDrafts } from '../../src/renderer/documentFiles/html/htmlTextDrafts'
+import { markTextOrigins } from '../../src/shared/html/htmlTextOrigin'
 import { reconcileHtmlRewrite } from '../../src/shared/html/htmlRewrite'
 import { createDomAuthoring } from '../../src/components/web/authoringDom'
 import { mapAcknowledgedRange, type SourceSplice } from '../../src/core/tools/ToolReadCoverage'
+import { prepareHtmlAuthoring } from '../../src/main/workbench/contentApply/applyService'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { analyzeHtmlAuthoringRecords, HTML_AUTHORING_CONSUMER_ID, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import type { DocumentOperation, DocumentSnapshot } from '../../src/shared/workbench/document'
@@ -204,6 +206,103 @@ it('reports competing edits and retires a matching override without losing style
   expect(adopted.notice).toBeUndefined()
   expect(adopted.record?.binding.textRevision).toEqual({ baseline: 'Morning / South' })
   expect(adopted.record?.overrides.style).toEqual(style)
+})
+
+it('carries the selected text origin through preview, a separate title edit and a redraw in the same container', async () => {
+  const html = page('<main></main><code></code><script>'
+    + 'const example = "<p>Morning / East</p>"; document.querySelector("code").textContent=example;'
+    + 'function draw(){document.querySelector("main").innerHTML="<p>Morning / East</p><b>Seats</b>"}draw()'
+    + '</script>')
+  const view = new JSDOM(markTextOrigins(html), { runScripts: 'dangerously' })
+  const doc = view.window.document
+  const editor = createDomAuthoring(doc.documentElement, { records: () => ({}) })
+  const first = editor.describe(doc.querySelector('p')!.firstChild!)!
+  const second = editor.describe(doc.querySelector('b')!.firstChild!)!
+  editor.dispose()
+  expect(doc.querySelector('code')!.textContent).toBe('<p>Morning / East</p>')
+  view.window.close()
+  const label = { ...first.record, overrides: { text: 'Morning / South' } }
+  const a = patchHtmlAuthoringRecords(html, { label })
+  const before = patchHtmlAuthoringRecords(a, { label, other: { ...second.record, overrides: { text: 'Tables' } } })
+  const from = before.indexOf('Morning', before.indexOf('function draw'))
+  const after = reconcileHtmlRewrite(before, before.slice(0, from) + 'Afternoon' + before.slice(from + 7), { from, to: from + 7 })
+  const result = reconcileHtmlRewrite(after.source, after.source.replace('<head>', '<head><title>Tickets</title>'))
+  const { prepared, records } = await prepareHtmlAuthoring(result.source, undefined, randomUUID)
+  const rendered = new JSDOM(prepared.html, { runScripts: 'dangerously' })
+  const root = rendered.window.document
+  const consumer = createDomAuthoring(root.documentElement, { records: () => records })
+  try {
+    expect(root.querySelector('b')!.textContent).toBe('Tables')
+    const field = root.querySelector('p')!
+    expect(field.textContent).toBe('Afternoon / South')
+    field.textContent = 'Afternoon / East'
+    consumer.refresh()
+    expect(field.textContent).toBe('Afternoon / East')
+    ;(rendered.window as unknown as { draw(): void }).draw()
+    consumer.refresh()
+    expect(root.querySelector('p')!.textContent).toBe('Afternoon / South')
+    root.querySelector('p')!.firstChild!.replaceWith(root.createTextNode('Afternoon / East'))
+    consumer.refresh()
+    expect(root.querySelector('p')!.textContent).toBe('Afternoon / East')
+    ;(rendered.window as unknown as { draw(): void }).draw()
+    consumer.refresh()
+    root.querySelector('p')!.firstChild!.nodeValue = 'Afternoon / East'
+    await new Promise(resolve => setImmediate(resolve))
+    expect(root.querySelector('p')!.textContent).toBe('Afternoon / East')
+  } finally { consumer.dispose(); rendered.window.close() }
+})
+
+it('keeps an unverified saved revision recoverable without authorizing it on another scene', () => {
+  const html = page('<main><p>Afternoon / East</p></main>')
+  const binding = { kind: 'dom' as const, baseline: caption, textIndex: 0, path: [
+    { tag: 'body', index: 1 }, { tag: 'main', index: 0 }, { tag: 'p', index: 0 },
+  ], textRevision: { baseline: 'Afternoon / East', text: 'Afternoon / South' } }
+  const saved = patchHtmlAuthoringRecords(html, { label: { kind: 'text', binding, overrides: { text: 'Morning / South' } } })
+  const records = readHtmlAuthoringRecords(saved)
+  const dom = new JSDOM(saved), root = dom.window.document
+  const consumer = createDomAuthoring(root.documentElement, { records: () => records })
+  try {
+    expect(root.querySelector('p')!.textContent).toBe('Afternoon / East')
+    expect(records.label!.binding.textRevision).toEqual(binding.textRevision)
+    root.querySelector('p')!.textContent = caption
+    consumer.refresh()
+    expect(root.querySelector('p')!.textContent).toBe(caption)
+  } finally { consumer.dispose(); dom.window.close() }
+})
+
+it('preserves a shared producer for plain-text consumers on save and on a local source edit', async () => {
+  const html = page('<main></main><code></code><script>const make=()=>"<p>Morning / East</p>";'
+    + 'document.querySelector("main").innerHTML=make();document.querySelector("code").textContent=make();'
+    + 'function change(){document.querySelector("main").innerHTML=make()}</script>')
+  const view = new JSDOM(markTextOrigins(html), { runScripts: 'dangerously' })
+  const doc = view.window.document
+  const editor = createDomAuthoring(doc.documentElement, { records: () => ({}) })
+  const { record } = editor.describe(doc.querySelector('p')!.firstChild!)!
+  editor.dispose()
+  view.window.close()
+  const saved = patchHtmlAuthoringRecords(html, { label: { ...record, overrides: { text: 'Morning / South' } } })
+  expect(analyzeHtmlAuthoringRecords(saved).source).toBe(html)
+  const from = saved.indexOf('Morning')
+  const result = reconcileHtmlRewrite(saved, saved.replace('Morning', 'Afternoon'), { from, to: from + 7 })
+  const { prepared, records } = await prepareHtmlAuthoring(result.source, undefined, randomUUID)
+  const imported = new JSDOM(prepared.html, { runScripts: 'dangerously' })
+  const root = imported.window.document
+  const consumer = createDomAuthoring(root.documentElement, { records: () => records })
+  try {
+    expect(root.querySelector('p')!.textContent).toBe('Afternoon / South')
+    expect(root.querySelector('code')!.textContent).toBe('<p>Afternoon / East</p>')
+    imported.window.change!()
+    consumer.refresh()
+    expect(root.querySelector('p')!.textContent).toBe('Afternoon / East')
+  } finally { consumer.dispose(); imported.window.close() }
+  for (const [source, time] of [[saved, 'Morning'], [result.source, 'Afternoon']] as const) {
+    const dom = new JSDOM(source, { runScripts: 'dangerously' })
+    const root = dom.window.document
+    try {
+      expect(root.querySelector('code')!.textContent).toBe('<p>' + time + ' / East</p>')
+      expect(root.querySelector('p')!.textContent).toBe(time + ' / South')
+    } finally { dom.window.close() }
+  }
 })
 
 function headings(source: string) {

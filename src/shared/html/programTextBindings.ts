@@ -3,8 +3,9 @@ import { selectOne } from 'css-select'
 import { parse } from 'parse5'
 import { adapter, type Htmlparser2TreeAdapterMap as DOM } from 'parse5-htmlparser2-tree-adapter'
 import { analyzeRouteSyntax } from './programRoutes'
-import { number, property, scripts, string, syntax, type Syntax } from './programRouteSyntax'
+import { isFunction, number, property, scripts, string, syntax, type Syntax } from './programRouteSyntax'
 import { writeProgramValue } from './programDataRows'
+import { scanHtmlSource } from './htmlSourceScanner'
 import { editProgramStructure } from './programStructure'
 
 type AuthorScenePart = { tag: string; id: string; path: number[] }
@@ -92,32 +93,81 @@ function documentWrites(html: string, ast: Syntax) {
   return { resolve, assignments }
 }
 
-/** A complete literal written directly or via a constant has a checkable
- * destination. A spare value or a competing writer cannot prove a revision. */
-export function literalDestination(html: string, ast: Syntax, literal: AnyNode) {
-  const parent = ast.parent(literal)
-  if (parent?.type === 'ConditionalExpression' || parent?.type === 'LogicalExpression') return null
-  const factory = parent?.type === 'ArrowFunctionExpression' ? parent
-    : parent?.type === 'ReturnStatement' ? ast.enclosing(parent) : undefined
-  // A call names the function, not the branch that produced this row.
-  if (parent?.type === 'ReturnStatement' && ast.nodes.some(node => node !== parent
-    && node.type === 'ReturnStatement' && ast.enclosing(node) === factory)) return null
-  const owner = factory ? ast.parent(factory) : parent
-  if (owner?.type !== 'VariableDeclarator' && owner?.type !== 'AssignmentExpression'
-    && factory?.type !== 'FunctionDeclaration') return
+/** Without an observed origin we can bind only a closed, constant render.
+ * Start at the page entry and account for the entire computation. A writer
+ * found by documentWrites on its own is only a navigation candidate. */
+export function constantHtmlRender(html: string, ast: Syntax) {
   const dom = documentWrites(html, ast)
-  if (!dom) return null
-  const use = dom.assignments.find(({ node, prop }) => {
-    if (node.type !== 'AssignmentExpression' || node.operator !== '=' || prop !== 'innerHTML') return false
-    const value = dom.resolve(node.right)
-    if (!factory) return value === literal
-    if (value.type !== 'CallExpression') return false
-    const callee = dom.resolve(value.callee)
-    return callee === factory || factory.type === 'FunctionDeclaration' && callee.type === 'Identifier'
-      && ast.bindingAt(callee, callee.name) === factory.id
-  })
-  if (!use || dom.assignments.some(other => other.target === use.target && other !== use)) return null
-  return { ...use.target, complete: string(literal) !== undefined }
+  const write = dom?.assignments[0]
+  if (!dom || dom.assignments.length !== 1 || !write || write.prop !== 'innerHTML' || !write.target.leaf) return
+  const { node, target } = write
+  if (node.type !== 'AssignmentExpression' || node.operator !== '=' || node.left.type !== 'MemberExpression') return
+  const lookup = dom.resolve(node.left.object)
+  if (lookup.type !== 'CallExpression' || lookup.arguments.length !== 1) return
+
+  const entry = ast.script(node)
+  const tags = scanHtmlSource(html).tokens.filter(t => t.kind === 'start-tag')
+  const script = tags.filter(t => t.name === 'script')
+  if (script.length !== 1 || script[0]!.span.end !== entry.offset || entry.attribute || entry.module
+    || tags.some(t => t.attributes?.some(a => /^on/.test(a.name) || t.name === 'script' && a.name === 'src'))) return
+
+  // All effects must belong to this one straight-line computation. Unknown
+  // code is not evidence of either execution or exclusivity.
+  const root = entry.root
+  if (root.type !== 'Program') return
+  const bindings = new Map<AnyNode, AnyNode>()
+  const consumed = new Set<AnyNode>()
+  const take = (ref: AnyNode) => {
+    const id = ref.type === 'Identifier' && ast.bindingAt(ref, ref.name)
+    if (id && bindings.has(id)) { consumed.add(id); return bindings.get(id)! }
+    return ref
+  }
+  let effect: AnyNode | undefined
+  for (const statement of root.body) {
+    if (statement.type === 'EmptyStatement') continue
+    if (statement.type === 'ExpressionStatement' && !effect) { effect = statement.expression; continue }
+    if (statement.type === 'FunctionDeclaration' && statement.id) bindings.set(statement.id, statement)
+    else if (statement.type === 'VariableDeclaration' && statement.kind === 'const' && !effect) {
+      for (const item of statement.declarations) {
+        if (item.id.type !== 'Identifier' || !item.init) return
+        bindings.set(item.id, item.init)
+      }
+    } else return
+  }
+  // Follow only an actual invocation with fixed inputs, never a declaration
+  // or a possible return site. No program code is executed by the editor.
+  const result = (expression: AnyNode | undefined, output: boolean) => {
+    if (!expression) return
+    const value = take(expression)
+    if (value.type !== 'CallExpression') return value
+    const callee = take(value.callee)
+    if (!isFunction(callee) || callee.async || callee.generator || callee.params.length !== value.arguments.length) return
+    for (const [i, param] of callee.params.entries()) {
+      const arg = value.arguments[i]!
+      if (param.type !== 'Identifier' || string(arg) === undefined) return
+      bindings.set(param, arg)
+    }
+    if (callee.body.type !== 'BlockStatement') return callee.body
+    const [only] = callee.body.body
+    if (callee.body.body.length !== 1) return
+    if (output) return only?.type === 'ReturnStatement' ? only.argument : undefined
+    return only?.type === 'ExpressionStatement' ? only.expression : undefined
+  }
+  if (result(effect, false) !== node || take(node.left.object) !== lookup) return
+  const literal = result(node.right, true)
+  if (!literal) return
+  let markup = string(literal)
+  if (literal.type === 'TemplateLiteral') {
+    markup = ''
+    for (const [i, part] of literal.quasis.entries()) {
+      const arg = literal.expressions[i]
+      const text = arg ? string(take(arg)) : ''
+      if (text === undefined || part.value.cooked == null) return
+      markup += part.value.cooked + text
+    }
+  }
+  if (markup == null || consumed.size !== bindings.size) return
+  return { target, literal, markup }
 }
 
 // Use the same cursor and literals as page reordering. Project direct text

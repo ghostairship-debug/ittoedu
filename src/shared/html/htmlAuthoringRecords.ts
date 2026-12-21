@@ -6,6 +6,7 @@ import { createAuthoringFrameGeometry } from '../../components/web/authoringFram
 import { decorateHtmlFrameAuthoring, htmlFrameAuthoringBootstrapSource, type HtmlFrameSources } from './htmlFrameAuthoring'
 import { indexHtmlElements, parseHtmlStartTag, scanHtmlSource, type HtmlSourceToken } from './htmlSourceScanner'
 import { createHtmlSourceLocator } from './htmlSourceLocator'
+import { boundTextOrigin, markTextOrigins, textOriginRegions } from './htmlTextOrigin'
 import { htmlImageLayoutSource } from './htmlInlineImageStyle'
 
 export const HTML_AUTHORING_DATA_ID = 'cw-html-authoring-records'
@@ -68,6 +69,18 @@ function sourcesFromData(value: ReturnType<typeof JSON.parse>): HtmlFrameSources
   return sources
 }
 
+// A saved revision is recoverable data, not permission to project onto
+// another program. Recheck its source when importing or preparing playback.
+function currentRecords(records: HtmlAuthoringRecords, source: () => string) {
+  for (const record of Object.values(records)) {
+    const { binding } = record
+    if (!binding.textVersion) continue
+    const field = binding.textRevision && boundTextOrigin(source(), record, binding.textRevision.baseline)
+    if (field?.version !== binding.textVersion) delete binding.textVersion
+  }
+  return records
+}
+
 export interface HtmlAuthoringAnalysis {
   readonly source: string
   readonly authoringRecords: HtmlAuthoringRecords
@@ -78,22 +91,23 @@ export interface HtmlAuthoringAnalysis {
 export function analyzeHtmlAuthoringRecords(source: string, tokens?: () => readonly HtmlSourceToken[]):
   HtmlAuthoringAnalysis & { readonly offsetStyle: boolean; readonly omitted: readonly { start: number; end: number }[] } {
   const regions = readableRegions(source, tokens)
+  const omitted = [...regions.map(r => r.full), ...textOriginRegions(source)].sort((a, b) => a.start - b.start)
   let parsed = false, value: ReturnType<typeof JSON.parse>, clean: string | undefined
   let records: HtmlAuthoringRecords | undefined, sources: HtmlFrameSources | undefined
   const data = () => { if (!parsed) { value = authoringData(source, regions); parsed = true }; return value }
   return {
     offsetStyle: regions.some(region => region.name === 'style' && region.id === HTML_AUTHORING_CONSUMER_ID),
-    get omitted() { return regions.map(region => region.full) },
+    omitted,
     get source() {
       if (clean === undefined) {
         clean = source
-        for (const region of [...regions].sort((a, b) => b.full.start - a.full.start)) {
-          clean = clean.slice(0, region.full.start) + clean.slice(region.full.end)
+        for (const { start, end } of [...omitted].reverse()) {
+          clean = clean.slice(0, start) + clean.slice(end)
         }
       }
       return clean
     },
-    get authoringRecords() { return records ??= recordsFromData(data()) },
+    get authoringRecords() { return records ??= currentRecords(recordsFromData(data()), () => this.source) },
     get frameSources() { return sources ??= sourcesFromData(data()) },
   }
 }
@@ -108,10 +122,12 @@ export function readHtmlFrameSources(source: string): HtmlFrameSources {
   return analyzeHtmlAuthoringRecords(source).frameSources
 }
 
-/** Import removes software wrapper regions before handing records to the H5 consumer. */
+/** The H5 component mounts its own consumer. Keep the same origins on
+ * the imported nodes even though the standalone playback layer is removed. */
 export function extractHtmlAuthoringRecords(source: string): HtmlAuthoringAnalysis {
   const analysis = analyzeHtmlAuthoringRecords(source)
-  return { authoringRecords: analysis.authoringRecords, frameSources: analysis.frameSources, source: analysis.source }
+  const { authoringRecords, frameSources } = analysis
+  return { authoringRecords, frameSources, source: markTextOrigins(analysis.source, authoringRecords) }
 }
 
 // Top-level text and images with ordinary URLs use the same playback adapter.
@@ -234,6 +250,11 @@ export function refreshHtmlAuthoringConsumer(source: string, tokens?: () => read
   if (!consumer || !regions.some(region => region.id === HTML_AUTHORING_DATA_ID)) return source
   const data = authoringData(source, regions)
   const records = recordsFromData(data)
+  if (Object.values(records).some(record => record.binding.textVersion)) {
+    const checked = readHtmlAuthoringRecords(source)
+    if (Object.keys(records).some(key => records[key]!.binding.textVersion !== checked[key]?.binding.textVersion))
+      return patchHtmlAuthoringRecords(source, checked, { tokens })
+  }
   // Reconsider legacy offsets and newly added stylesheet dependencies at
   // export. Reuse the save path so stale runtimes are replaced as a unit.
   if (!options?.editing && (consumer.name === 'style' || pageRecordsOnly(records, sourcesFromData(data)) || Object.values(records).some(record =>
@@ -266,14 +287,17 @@ export function patchHtmlAuthoringRecords(source: string, records: HtmlAuthoring
   const regions = softwareRegions(source, tokens), previous = authoringData(source, regions)
   recordsFromData(previous)
   const sources = { ...sourcesFromData(previous), ...options.sources }
-  const json = JSON.stringify({ version: 1, records: componentAuthorRecordsSchema.parse(records), ...(Object.keys(sources).length ? { sources } : {}) }).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
   let clean = source
-  for (const region of regions.sort((a, b) => b.full.start - a.full.start)) {
-    clean = clean.slice(0, region.full.start) + clean.slice(region.full.end)
-    changes?.push({ from: region.full.start, to: region.full.end, inserted: 0 })
+  const omitted = [...regions.map(r => r.full), ...textOriginRegions(source)]
+  for (const { start, end } of omitted.sort((a, b) => b.start - a.start)) {
+    clean = clean.slice(0, start) + clean.slice(end)
+    changes?.push({ from: start, to: end, inserted: 0 })
   }
+  records = currentRecords(componentAuthorRecordsSchema.parse(records), () => clean)
+  clean = markTextOrigins(clean, records, changes)
+  const json = JSON.stringify({ version: 1, records, ...(Object.keys(sources).length ? { sources } : {}) }).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
   let cleanScan: readonly HtmlSourceToken[] | undefined
-  const cleanTokens = regions.length ? () => cleanScan ??= scanHtmlSource(clean).tokens : tokens
+  const cleanTokens = clean !== source ? () => cleanScan ??= scanHtmlSource(clean).tokens : tokens
   const data = `<script id="${HTML_AUTHORING_DATA_ID}" type="application/json">${json}</script>`
   const translation = !Object.keys(sources).length && translationLayer(clean, records, cleanTokens)
   if (translation || pageRecordsOnly(records, sources)) {

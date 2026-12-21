@@ -234,7 +234,11 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         const records = readHtmlAuthoringRecords(source)
         const previous = records[authoring.authorKey]
         let current = previous ? { ...previous, ...(anchoredBinding ? { binding: authoring.record.binding } : {}) } : authoring.record
-        if (request.change.kind === 'text') current = atTextRevision(current, authoring.record.binding.baseline)
+        if (request.change.kind === 'text') {
+          current = atTextRevision(current, authoring.record.binding.baseline)
+          const { textOrigin } = authoring.record.binding
+          if (textOrigin && !current.binding.textOrigin) current = { ...current, binding: { ...current.binding, textOrigin } }
+        }
         const call = record.report.jsxCall
         if (!otherRun && !current.binding.jsxLiteral && call?.reactKey && call.count === 1 && context.jsxMaps && current.kind === 'text') {
           const literal = await locateJsxText(context.rootRealPath, context.jsxMaps, { call,

@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { documentOperationDigest } from '../../../core/documents/documentDigest'
 import type { HtmlSourceEditOutcome } from '../../../shared/html/sourceEditCommands'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
+import { markTextOrigins } from '../../../shared/html/htmlTextOrigin'
 import { refreshHtmlAuthoringConsumer } from '../../../shared/html/htmlAuthoringRecords'
 import { projectSiteEntry } from '../htmlImport/siteEntry'
 import { LocalDevelopment, readViteDevScript, type ConfirmDevelopment } from './localDevelopment'
@@ -176,7 +177,7 @@ function injectEarlyPreviewAgent(source: string, script: string): string {
     if (token.kind === 'doctype') offset = token.span.end
     break
   }
-  const page = refreshHtmlAuthoringConsumer(source, () => tokens, { editing: true })
+  const page = markTextOrigins(refreshHtmlAuthoringConsumer(source, () => tokens, { editing: true }))
   return `${page.slice(0, offset)}${script}${page.slice(offset)}`
 }
 

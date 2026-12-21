@@ -4,7 +4,7 @@
 
 ## 接手现场
 
-**12 月 21 日接手。** 按[当前未决结果](NEXT_EXECUTION.md#active-frontier)和[来源与写入权限](../../DEVELOPMENT.md#source-identity)执行。手改在换场后误移，见[行为验收](../../scripts/check-html-source-identity.mjs)。先修共同写入边界，再回同稿交接。普通聊天正文不写入。[轻量建议和困难回执](../../output/ai-native-ultra/ordinary-boundary/创作建议与交接回执.md)已接入，真实采用、作者协助和断模再改分别核对。内置与 ACP 专项保持原分工。下列既有结果按各自版本和范围保留，不据其排列接续顺序。
+**12 月 21 日接手。** 按[当前未决结果](NEXT_EXECUTION.md#active-frontier)和[来源与写入权限](../../DEVELOPMENT.md#source-identity)执行。同址换场与未用字段串改已在[来源行为验收](../../output/ai-native-ultra/source-identity-1221/source-identity.json)修复。实际画面带有来源时可接回，缺证的旧修订暂存可取回。见[同稿手改、改源与独立交付](../../output/ai-native-ultra/source-identity-1221/同稿接手.md)。G24.A2、P1、M3 和 J03 仍待同一委托的真实作者与接手证据。普通聊天正文不写入。[轻量建议和困难回执](../../output/ai-native-ultra/ordinary-boundary/创作建议与交接回执.md)已接入，真实采用、作者协助和断模再改分别核对。内置与 ACP 专项保持原分工。下列既有结果按各自版本和范围保留，不据其排列接续顺序。
 
 - [夜读换批](../../output/ai-native-ultra/workflow-reuse/秋声下一场/换批接手.md)从中断后已恢复的第 9 版续作，换新表、沿用工程计算、保留未存标题，撤销只回排期。第 13 版[按原生网页再交](../../output/ai-native-ultra/workflow-reuse/秋声下一场/原生交付.md)单页 1,281,245 B，ZIP 944,513 B，各自离线实点。P2 按实际换批与独收签收。计算和接回真实执行，普通答复走本地固定回环。
 - O2 从原表继续到[公式失算与冷开修复](../../output/ai-native-ultra/o2-current/公式来源/桌面接续.md)，[重名错读两次追补](../../output/ai-native-ultra/o2-current/重名回件/接收终核.md)后保留原稿和具体受影响格。O3 [演示文稿去标回件](../../output/ai-native-ultra/o3-current/字段恢复/主线复评.md)可恢复已核实的五处字段，首次外改与人工解除同一关系仍报冲突。O4 [两镜分镜独收](../../output/ai-native-ultra/o4-current/O4终核.md)核到顺序、色彩、声音和字幕。三包按实测范围签收，未验独立配乐的离场恢复。

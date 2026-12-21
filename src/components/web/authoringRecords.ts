@@ -110,7 +110,7 @@ export function prepareWebAuthoringRecordEdits(project: CourseProjectV10,
   const set = (path: string[], value: unknown): ComponentEdit => ({ type: 'authoring.set', instanceId: instance.id, path, value: value as JsonValue })
   if (!instance.authoring?.records) return [...identityEdits, set(['records'], { [authorKey]: record })]
   if (!previous) return [...identityEdits, set(['records', authorKey], record)]
-  if (patch.text !== undefined && stored.binding.textRevision) {
+  if (patch.text !== undefined && stored.binding.textVersion && stored.binding.textRevision) {
     // Only a live hit can consume a revision. A directory edit made off
     // screen must apply to both readings without undoing the source patch.
     const revision = record.binding.textRevision

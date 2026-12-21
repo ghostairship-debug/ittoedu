@@ -1,9 +1,8 @@
 import { equalComponentValue } from '../componentValue'
 import { mergedDocumentSource, planDocumentSourceMerge } from '../document/sourceMerge'
 import { analyzeHtmlAuthoringRecords, atTextRevision, HTML_AUTHORING_DATA_ID, HTML_AUTHORING_CONSUMER_ID, patchHtmlAuthoringRecords } from './htmlAuthoringRecords'
-import { createHtmlSourceLocator, matchesLiteralText } from './htmlSourceLocator'
-import { literalDestination } from './programTextBindings'
-import { scripts, syntax } from './programRouteSyntax'
+import { createHtmlSourceLocator } from './htmlSourceLocator'
+import { revisedTextOrigin } from './htmlTextOrigin'
 import type { ComponentAuthorRecord } from '../contracts/component-platform/runtime'
 import { scanHtmlSource, type HtmlSpan } from './htmlSourceScanner'
 
@@ -25,39 +24,13 @@ function replacesField(edit: SourceEdit | undefined, before: string, next: strin
     && (edit.to <= end || before.slice(end, edit.to) === next.slice(current.end, edit.to + next.length - before.length))
 }
 
-/** Project only an actual local change inside one complete literal field.
- * Never change the author's script here. Playback still requires both the
- * original DOM address and the new baseline to match the rendered value. */
-function patchedLiteral(before: string, next: string, record: ComponentAuthorRecord) {
+/** A local delta can identify a candidate for diagnosis. Only the same
+ * bound field on both sides of the delta can transfer the hand edit. */
+function changedText(before: string, next: string, record: ComponentAuthorRecord) {
   const { baseline, textIndex, textSlot } = record.binding
   if (record.kind !== 'text' || record.overrides.text === undefined || textIndex || textSlot || !baseline
     || record.workbookReading || Object.keys(record.scope ?? {}).length) return
-  const start = before.indexOf(baseline), end = start + baseline.length
-  if (start < 0 || start !== before.lastIndexOf(baseline)) return
-  const after = end + next.length - before.length
-  if (after <= start || !next.startsWith(before.slice(0, start)) || !next.endsWith(before.slice(end))) return
-  const value = next.slice(start, after)
-  if (value === baseline || next.indexOf(value) !== start || next.lastIndexOf(value) !== start) return
-  function matches(source: string, to: number, text: string) {
-    const script = scripts(source).inputs.find(input => !input.attribute && input.offset <= start && to <= input.offset + input.code.length)
-    if (!script) return false
-    const ast = syntax([script])
-    for (const part of ast.nodes) {
-      const quote = part.type === 'Literal' && typeof part.value === 'string'
-      if (!quote && part.type !== 'TemplateElement') continue
-      const offset = script.offset + part.start + (quote ? 1 : 0)
-      const limit = script.offset + part.end - (quote ? 1 : 0)
-      if (offset > start || limit < to) continue
-      const literal = quote ? part : ast.parent(part)
-      if (!literal || ast.parent(literal)?.type === 'TaggedTemplateExpression') return false
-      const content = source.slice(offset, limit)
-      if (content !== (quote ? part.value : part.type === 'TemplateElement' && part.value.cooked)) return false
-      const target = literalDestination(source, ast, literal)
-      return target !== null && matchesLiteralText(content, start - offset, text, record, target)
-    }
-    return false
-  }
-  if (matches(before, end, baseline) && matches(next, after, value)) return value
+  return revisedTextOrigin(before, next, record)
 }
 
 function mergeOverrides(record: ComponentAuthorRecord, value: string, explicit: boolean, onConflict: () => void) {
@@ -126,13 +99,18 @@ export function reconcileHtmlRewrite(before: string, next: string, edit?: Source
           continue
         }
       }
+      if (record.binding.textRevision && !record.binding.textVersion) continue
       if (!edit || edit === 'replace-file' || edit.from === 0 && edit.to === before.length) continue
       const priorText = atTextRevision(record, record.binding.textRevision?.baseline)
-      const value = patchedLiteral(previous.source, incoming.source, priorText)
-      if (value === undefined) continue
+      const change = changedText(previous.source, incoming.source, priorText)
+      if (!change) {
+        if (change === null) unplaced.push('“' + priorText.binding.baseline.slice(0, 48) + '”的文字手改')
+        continue
+      }
+      const { value, version } = change
       const { text } = mergeOverrides(priorText, value, false, () => conflicts.push(attrs?.id ? '#' + attrs.id : key))
       const textRevision = text === undefined ? { baseline: value } : { baseline: value, text }
-      records[key] = { ...record, binding: { ...record.binding, textRevision } }
+      records[key] = { ...record, binding: { ...record.binding, textRevision, textVersion: version } }
       continue
     }
     const id = old.path.at(-1)?.attributes?.id
@@ -164,7 +142,7 @@ export function reconcileHtmlRewrite(before: string, next: string, edit?: Source
   ].filter(Boolean).join(' ') || undefined
   // A source edit can add a base translation or duplicate an anchor
   // without changing the recorded delta. Rebuild a derived style as needed.
-  if (!incoming.offsetStyle && equalComponentValue(records, incoming.authoringRecords) && next.includes(HTML_AUTHORING_CONSUMER_ID)
+  if (!incoming.offsetStyle && !prior.some(([, r]) => r.binding.textOrigin || r.binding.textRevision && !r.binding.textVersion) && equalComponentValue(records, incoming.authoringRecords) && next.includes(HTML_AUTHORING_CONSUMER_ID)
     && equalComponentValue(previous.frameSources, incoming.frameSources)) return { ...untouched, notice }
   const source = patchHtmlAuthoringRecords(next, records, { sources: previous.frameSources }, changes)
   return { source, changes: source === next ? [] : changes, notice }

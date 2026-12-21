@@ -67,8 +67,8 @@ export interface DomAuthorObservation {
 
 /** Select a script edit only for the exact text actually observed at the field. */
 export function atTextRevision(record: ComponentAuthorRecord, value: string | null | undefined): ComponentAuthorRecord {
-  if (!record.binding.textRevision || record.binding.textRevision.baseline !== value) return record
-  const { textRevision, ...binding } = record.binding
+  if (!record.binding.textVersion || !record.binding.textRevision || record.binding.textRevision.baseline !== value) return record
+  const { textRevision, textVersion: _, ...binding } = record.binding
   const overrides = { ...record.overrides }
   if (textRevision.text === undefined) delete overrides.text
   else overrides.text = textRevision.text
@@ -237,8 +237,22 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
       || (node.localName === 'path' || symbolInstance(node)) && style.stroke !== 'none' && Number(style.strokeOpacity) > 0 && parseFloat(style.strokeWidth) > 0)
   }
   const valueOf = (node: Target) => node.nodeType === 3 ? imageLayout?.textRun(node as Text)?.text ?? node.nodeValue ?? '' : graphic(node) ? '' : (node as HTMLImageElement).getAttribute('src') ?? ''
+  // A marker identifies only the text it arrived with. It cannot be
+  // inherited by a replacement node or by a later external text write.
+  const marked = new WeakMap<Node, Node>()
+  const replaced = new WeakSet<Node>()
+  const ownWrites = new WeakSet<Node>()
+  const originOf = (node: Node) => {
+    const mark = node.nextSibling
+    if (!mark || mark.nodeType !== 8 || replaced.has(node)) return
+    const key = /^cw-text:(t[\w-]+)$/.exec(mark.nodeValue ?? '')?.[1]
+    if (!key || marked.has(mark) && marked.get(mark) !== node) return
+    marked.set(mark, node)
+    return key
+  }
   const setText = (node: Text, value: string | null) => {
     for (const fragment of imageLayout?.textRun(node)?.fragments.slice(1) ?? []) fragment.remove()
+    if (originOf(node)) ownWrites.add(node)
     node.nodeValue = value ?? ''
   }
   const authorValueOf = (node: Target) => node.nodeType === 3 ? options.originalText?.(node as Text) ?? valueOf(node)
@@ -666,10 +680,16 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
   }
   const resolve = (record: ComponentAuthorRecord, previous?: Applied): Resolution => withLookup<Resolution>(() => {
     if (record.kind === 'image' && record.binding.imageSource?.unresolved) return { status: 'unresolved' }
+    // One active field per source version. Never search a second time for
+    // a different caption if its proven source or node is absent.
+    if (record.binding.textRevision && !record.binding.textVersion) return { status: 'unmounted' }
+    const revision = record.binding.textRevision
+    if (revision) record = observedRecord(record, revision.baseline)
     const scan = lookup!
     const path = record.binding.path.map(({ tag, attributes }) => ({ tag, attributes }))
     const buttonAnchor = record.kind === 'text' && record.overrides.geometry?.textBlock && !!path.at(-1)?.attributes?.id
-    const group = JSON.stringify([path, ordered(record.scope ?? {}), record.kind, record.binding.textIndex ?? 0, buttonAnchor])
+    const group = JSON.stringify([path, ordered(record.scope ?? {}), record.kind, record.binding.textIndex ?? 0, buttonAnchor, record.binding.textOrigin,
+      revision || record.binding.textOrigin ? record.binding.path.map(step => step.index) : undefined])
     let values = scan.values.get(group)
     if (!values) {
       const identity = fieldIdentity(record.binding.path, record.scope)
@@ -696,9 +716,10 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
       }
       let candidates = identity && (identity.keyed || fields?.length === 1) ? fields ?? []
         : elementsAt(record.binding.path).filter(element => sameScope(element, record.scope))
+      const origin = record.binding.textOrigin
       // An identified caption can anchor a moved button as its accessible
       // summary changes. Keep the containing scene and all other facts exact.
-      if (!candidates.length && buttonAnchor && path.some(step => step.tag === 'button' && step.attributes?.['aria-label'])) {
+      if (!origin && !candidates.length && buttonAnchor && path.some(step => step.tag === 'button' && step.attributes?.['aria-label'])) {
         const stable = record.binding.path.map(step => {
           if (step.tag !== 'button' || !step.attributes) return step
           const { 'aria-label': _, ...attributes } = step.attributes
@@ -712,7 +733,11 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
       for (const element of candidates) {
         const node = record.kind === 'image' ? graphic(element) ? element : (element as Element).localName === 'img' ? element as HTMLImageElement : undefined
           : textAt(element, record.binding.textIndex ?? 0)
-        if (!node) continue
+        if (!node || origin && originOf(node) !== origin) continue
+        if (origin || revision) {
+          const current = pathFor(element)
+          if (current.length !== path.length || current.some((step, i) => record.binding.path[i]?.index !== step.index)) continue
+        }
         const value = node.nodeType === 3 ? authorValueOf(node) : valueOf(node)
         const bucket = values.get(value) ?? []; bucket.push(node); values.set(value, bucket)
         const indexes = scan.nodeIndexes.get(node) ?? new Set<ValueIndex>()
@@ -783,18 +808,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
       for (const [anchor, values] of accepted) if (!values.has(contextValueOf(anchor) ?? '')) return { status: 'unmounted' }
     }
     if (!nodes.size && slot && !slot.allStates) return { status: 'unmounted' }
-    // A literal in a script need not be used by the page. Prefer the original
-    // rendered value. A revision cannot relocate the edit to another row.
-    const revision = record.binding.textRevision
-    if (!nodes.size && revision && values.size === 1) {
-      const matches = values.get(revision.baseline)
-      const node = matches?.length === 1 && matches[0]
-      if (node) {
-        const current = pathFor(containerOf(node))
-        if (current.length === path.length && current.every((step, i) => step.index === record.binding.path[i]?.index))
-          return { node, status: 'bound' }
-      }
-    }
+    if (!nodes.size && (revision || record.binding.textOrigin)) return { status: 'unmounted' }
     // Vite has identified a shared static JSX literal. A source rename keeps
     // the local override only on its unique keyed item and single text leaf.
     if (!nodes.size && !slot && record.kind === 'text' && record.binding.jsxLiteral && values.size === 1
@@ -1091,6 +1105,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     if (disposed || refreshing) return
     refreshing = true
     try {
+      trackOrigins(observer.takeRecords())
       syncObservedRoots()
       readReactScopes()
       const records = { ...options.records() }
@@ -1207,7 +1222,15 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
   win.addEventListener('__runtime.activity', activity)
   const initialActivity = (win as Window & { __guolingRuntimeActivity?: { active: boolean; visible: boolean } }).__guolingRuntimeActivity
   if (initialActivity) { runtimeActive = initialActivity.active && initialActivity.visible; updateActive() }
+  function trackOrigins(changes: MutationRecord[]) {
+    for (const change of changes) {
+      if (change.type === 'characterData' && !ownWrites.delete(change.target) && originOf(change.target)) replaced.add(change.target)
+      if (change.type === 'childList' && change.nextSibling?.nodeType === 8 && change.nextSibling.previousSibling)
+        replaced.add(change.nextSibling.previousSibling)
+    }
+  }
   const observer = new win.MutationObserver(changes => {
+    trackOrigins(changes)
     // Opaque-frame hints are regular DOM children. Their redraw is software
     // chrome, not an authored change that should trigger scan -> redraw again.
     if (mutationRoots(changes, input.moves).length) enqueue()
@@ -1244,7 +1267,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     doc, win, withLookup, descriptions, observedNodes, active, previews, parentOf, shadowOf, within, elementOf,
     sourceNodes, nodesWithin, displayOnly, containerOf, ordered, scopeOf, pathFor, eligible, authorValueOf, resolve,
     graphic, shape, symbolInstance, pathOf, movableDrawing, controlOf, controlSelector, textBlockOf, figureOf, figureLabel,
-    svgLabelOf, flowSpace, currentImageStep, blockAddress, cssAxes, imageLayout, observedRecord }
+    svgLabelOf, flowSpace, currentImageStep, blockAddress, cssAxes, imageLayout, observedRecord, originOf }
 }
 
 /** Only the editor needs paint reads, selection, gestures and input overlays. */
@@ -1497,6 +1520,9 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
       const resolved = resolve(record ?? previous.observation.record, state)
       if (record?.binding.textRevision && resolved.node === node)
         record = session.observedRecord(record, state?.content?.original ?? authorValueOf(node))
+      const origin = record && node.nodeType === 3 && resolved.node === node && session.originOf(node)
+      if (record && origin && !record.binding.textOrigin && !record.binding.textRevision)
+        record = { ...record, binding: { ...record.binding, textOrigin: origin } }
       if (resolved.status !== 'unmounted' && (record || previous.observation.record.binding.baseline === authorValueOf(node))) return { ...previous.observation,
         record: record ?? { ...previous.observation.record, overrides: {} },
         bindingStatus: resolved.node === node && resolved.status === 'bound' ? 'bound' : 'unresolved',
@@ -1516,6 +1542,8 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
     const observation: DomAuthorObservation = { node, authorKey: newKey(),
       record: { kind: node.nodeType === 3 ? 'text' : 'image', binding, ...(Object.keys(scope).length ? { scope } : {}), overrides: {} },
       initialValue: authorValueOf(node), bindingStatus: 'bound' }
+    const origin = node.nodeType === 3 && session.originOf(node)
+    if (origin) binding.textOrigin = origin
     if (resolve(observation.record).node !== node) observation.bindingStatus = 'unresolved'
     descriptions.set(node, { scope: scopeKey, observation })
     observedNodes.set(observation.authorKey, node)

@@ -117,7 +117,10 @@ export interface ComponentAuthorBinding {
   path: ComponentAuthorBindingStep[]
   textIndex?: number
   baseline: string
-  /** A local source patch can change a generated field. The original wins until the page shows this value. */
+  /** Origin attached to the actual rendered text, not its parent. */
+  textOrigin?: string
+  /** Only a revision verified against the current authored source can be projected. */
+  textVersion?: string
   textRevision?: { baseline: string; text?: string }
   /** A portable program can still name the same file after its contents changed.
    * Keep the edit even when a captured revision cannot prove its origin. */

@@ -701,6 +701,9 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     if (active && stale && !inlineComposing && !contentEditing) refreshPreservingView()
   }, [active, stale, inlineComposing, contentEditing, lease.url])
 
+  const detached = useMemo(() => Object.values(analysis.authoring.authoringRecords).flatMap(({ binding, overrides }) =>
+    binding.textRevision && !binding.textVersion
+      ? [binding.textRevision.text ?? overrides.text ?? binding.baseline] : []), [analysis])
   const selectedOverrides = selected?.report.authoring && analysis.authoring.authoringRecords[selected.report.authoring.authorKey]?.overrides
   const dynamic = selected?.report.kind === 'text' && selected.resolved.status === 'editable' && !!selected.resolved.locator.authoring
   const programField = useMemo(() => {
@@ -922,6 +925,10 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     </div>
     {ambiguous && <span className="html-preview-pane__notice" role="status">分页结构不明确，按连续页面预览。</span>}
     {responsiveNotice && <p role="status" className="html-preview-pane__notice">{responsiveNotice}</p>}
+    {!!detached.length && <details className="html-preview-pane__notice">
+      <summary>{detached.length} 处手改暂时无法核实来源，展开查看保留的文字</summary>
+      {detached.map((text, i) => <p key={i}>{text || '（空文字）'}</p>)}
+    </details>}
     {issue && <p role="alert" className="html-preview-pane__notice">{issue}</p>}
     {(modeIssue || !frameReady) && <p role={modeIssue ? 'alert' : 'status'} className="html-preview-pane__notice">
       {modeIssue ?? '正在连接预览…'}

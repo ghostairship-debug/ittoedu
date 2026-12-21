@@ -81,6 +81,7 @@ function mapped(draft: HtmlTextDraft, source: string, records: () => ReturnType<
   const current = saved && draft.authoring ? atTextRevision(saved, draft.authoring.record.binding.baseline) : saved
   if (current && address) {
     const expected = structuredClone(draft.sourceAuthoring ? { ...address.record.binding, baseline: draft.original } : address.record.binding)
+    if (draft.authoring && !current.binding.textOrigin) delete expected.textOrigin
     // The exact source adapter can anchor this same selected static element on its first geometry edit.
     const anchor = current.binding.path.at(-1)?.attributes?.['data-cw-author-key']
     const last = expected.path.at(-1)
@@ -285,7 +286,8 @@ export class HtmlTextDrafts {
       for (const draft of dynamic) {
         const authoring = draft.authoring!
         const previous = atTextRevision(records[authoring.authorKey] ?? authoring.record, authoring.record.binding.baseline)
-        records[authoring.authorKey] = { ...previous, overrides: { ...previous.overrides, text: draft.value } }
+        const textOrigin = authoring.record.binding.textOrigin
+        records[authoring.authorKey] = { ...previous, ...(textOrigin && { binding: { ...previous.binding, textOrigin } }), overrides: { ...previous.overrides, text: draft.value } }
         changed = true
         submitted.push({ id: draft.id, value: draft.value, from: 0, to: 0 })
       }
