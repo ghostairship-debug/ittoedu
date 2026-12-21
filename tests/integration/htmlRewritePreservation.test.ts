@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
+import { HtmlTextDrafts } from '../../src/renderer/documentFiles/html/htmlTextDrafts'
+import { reconcileHtmlRewrite } from '../../src/shared/html/htmlRewrite'
 import { createDomAuthoring } from '../../src/components/web/authoringDom'
 import { mapAcknowledgedRange, type SourceSplice } from '../../src/core/tools/ToolReadCoverage'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
@@ -35,6 +37,104 @@ async function fixture(source: string) {
   const context = { runId: randomUUID(), workspaceRoot, permission: 'workspace' as const }
   return { host, path, context }
 }
+
+const caption = 'Morning / East'
+const markup = '<aside class="ticket"><strong>' + caption + '</strong></aside>'
+const dynamic = (content: string) => patchHtmlAuthoringRecords(page('<main id="stage"></main><script>' + content + '</script>'), {
+  label: { kind: 'text', binding: { kind: 'dom', path: [
+    { tag: 'body', index: 1 }, { tag: 'main', index: 0, attributes: { id: 'stage' } },
+    { tag: 'aside', index: 1, attributes: { class: 'ticket' } }, { tag: 'strong', index: 0 },
+  ], textIndex: 0, baseline: caption }, overrides: { text: 'Morning / South', style } },
+})
+
+it('keeps a human edit on the same generated text after a local author patch and redraw', async () => {
+  const source = dynamic('const draw = title => `<h2>${title}</h2>' + markup + '`; document.getElementById("stage").innerHTML=draw("A")')
+  const { host, path, context } = await fixture(source)
+  const { documentId } = await host.open(path)
+  const session = host.registry.get(documentId)
+  await host.tools.beginRun({ runId: context.runId, actor: 'agent', documents: [{ documentId, writable: [{ kind: 'document' }] }] })
+  await host.agentFiles.execute(context, 'file.patch', { path, oldText: 'Morning', newText: 'Afternoon' }, randomUUID())
+  const result = sourceOf(session.read())
+  const records = readHtmlAuthoringRecords(result)
+  expect(result).toContain(markup.replace('Morning', 'Afternoon'))
+  expect(session.read().undoDepth).toBe(1)
+  const dom = new JSDOM(result), root = dom.window.document
+  const render = () => { root.querySelector('main')!.innerHTML = '<h2>A</h2>' + markup.replace('Morning', 'Afternoon') }
+  render()
+  const consumer = createDomAuthoring(root.documentElement, { records: () => records })
+  try {
+    for (let i = 0; i < 2; i++) {
+      const label = root.querySelector('strong')!
+      expect(label.textContent).toBe('Afternoon / South')
+      expect(label.style.color).toBe('teal')
+      const observed = consumer.describe(label.firstChild!)!
+      expect(observed.initialValue).toBe('Afternoon / South')
+      expect(observed.record.binding.baseline).toBe('Afternoon / East')
+      if (!i) {
+        const drafts = new HtmlTextDrafts()
+        drafts.restore([{ original: observed.initialValue, value: 'Afternoon / North', source: result,
+          from: 0, to: 0, authoring: { authorKey: observed.authorKey, record: observed.record } }])
+        const saved = drafts.prepare(result)
+        expect(saved.ready).toBe(true)
+        const edited = readHtmlAuthoringRecords(saved.source).label
+        expect(edited?.binding.baseline).toBe('Afternoon / East')
+        expect(edited?.binding.textRevision).toBeUndefined()
+        expect(edited?.overrides).toEqual({ text: 'Afternoon / North', style })
+        drafts.reconcile(saved.source)
+        expect(drafts.read()).toEqual([])
+      }
+      render(); consumer.refresh()
+    }
+  } finally { consumer.dispose(); dom.window.close() }
+})
+
+function patchLabel(content: string, oldText: string, newText: string) {
+  const source = dynamic(content)
+  const from = source.indexOf(oldText)
+  const result = reconcileHtmlRewrite(source, source.replace(oldText, newText), { from, to: from + oldText.length })
+  return { record: readHtmlAuthoringRecords(result.source).label, notice: result.notice }
+}
+
+it('leaves the original record alone for unrelated or ambiguous script text', () => {
+  for (const content of [
+    '// ' + markup,
+    "const label = '" + caption + "'",
+    'const example = "' + caption + '"; const draw = `' + markup + '`',
+    'const draw = `' + markup.replace('ticket', 'other') + '`',
+    'const draw = `' + markup.replace('<aside ', '<aside id="other" ') + '`',
+    'const draw = `' + markup.replace('<aside ', '<aside data-item-id="other" ') + '`',
+    'const draw = `' + markup + '`; const other = "Afternoon / East"',
+  ]) {
+    const { record } = patchLabel(content, 'Morning', 'Afternoon')
+    expect(record?.binding.textRevision, content).toBeUndefined()
+    expect(record?.binding.baseline, content).toBe(caption)
+    expect(record?.overrides.text).toBe('Morning / South')
+  }
+})
+
+it('never moves a human edit to the other row when a matching unused template changes', () => {
+  const code = 'const example = `' + markup + '`; const row = time => `' + markup.replace('Morning', '${time}') + '`;'
+    + 'document.getElementById("stage").innerHTML = "<h2>A</h2>" + row("Morning") + row("Afternoon")'
+  const { record } = patchLabel(code, 'Morning', 'Afternoon')
+  const dom = new JSDOM(page('<main id="stage"><h2>A</h2>' + markup + markup.replace('Morning', 'Afternoon') + '</main>'))
+  const root = dom.window.document
+  const consumer = createDomAuthoring(root.documentElement, { records: () => ({ label: record! }) })
+  try {
+    expect(Array.from(root.querySelectorAll('strong'), node => node.textContent)).toEqual(['Morning / South', 'Afternoon / East'])
+  } finally { consumer.dispose(); dom.window.close() }
+})
+
+it('reports competing edits and retires a matching override without losing style', () => {
+  const content = "document.getElementById('stage').innerHTML='<h2>A</h2>" + markup + "'"
+  const conflict = patchLabel(content, 'East', 'West')
+  expect(conflict.notice).toContain('已保留手改')
+  expect(conflict.record?.binding.textRevision).toEqual({ baseline: 'Morning / West', text: 'Morning / South' })
+  expect(conflict.record?.overrides.text).toBe('Morning / South')
+  const adopted = patchLabel(content, 'East', 'South')
+  expect(adopted.notice).toBeUndefined()
+  expect(adopted.record?.binding.textRevision).toEqual({ baseline: 'Morning / South' })
+  expect(adopted.record?.overrides.style).toEqual(style)
+})
 
 function headings(source: string) {
   const dom = new JSDOM(source), records = readHtmlAuthoringRecords(source)

@@ -2,6 +2,8 @@ import type { ComponentAuthorRecord, ComponentAuthorField, ComponentAuthorSpot }
 import type { ComponentEdit } from '../../shared/contracts/component-platform/operations'
 import type { CourseProjectV10, JsonValue } from '../../shared/contracts/component-platform/project'
 import { webAuthoringRecordSchema, webAuthoringRecordsSchema } from './data'
+import { atTextRevision } from './authoringDom'
+import { mergedDocumentSource, planDocumentSourceMerge } from '../../shared/document/sourceMerge'
 import { captionFormat } from './workbookCaption'
 import { equalComponentValue } from '../../shared/componentValue'
 import { anchorOwnedDocumentAuthoring } from './ownedDocumentIdentity'
@@ -81,7 +83,8 @@ export function prepareWebAuthoringRecordEdits(project: CourseProjectV10,
     if (anchored.html !== data.html) identityEdits = [{ type: 'data.set', instanceId: instance.id, path: ['html'], value: anchored.html }]
   }
   const records = webAuthoringRecordsSchema.parse(instance.authoring?.records ?? {})
-  const previous = records[authorKey]
+  const stored = records[authorKey]
+  const previous = stored && spot.bindingStatus === 'bound' ? atTextRevision(stored, spot.binding?.baseline) : stored
   // Re-preparation reads the current project; CAS alone cannot prove that a reused local key is still this object.
   assertAuthorRecordBinding(previous, spot)
   const property = spot.kind === 'text' ? 'text' : 'src'
@@ -107,6 +110,17 @@ export function prepareWebAuthoringRecordEdits(project: CourseProjectV10,
   const set = (path: string[], value: unknown): ComponentEdit => ({ type: 'authoring.set', instanceId: instance.id, path, value: value as JsonValue })
   if (!instance.authoring?.records) return [...identityEdits, set(['records'], { [authorKey]: record })]
   if (!previous) return [...identityEdits, set(['records', authorKey], record)]
+  if (patch.text !== undefined && stored.binding.textRevision) {
+    // Only a live hit can consume a revision. A directory edit made off
+    // screen must apply to both readings without undoing the source patch.
+    const revision = record.binding.textRevision
+    if (revision && typeof spot.initialValue === 'string') {
+      const merge = planDocumentSourceMerge(spot.initialValue, patch.text, revision.text ?? revision.baseline)
+      if (merge.conflicts.length) throw new Error('此处内容已变化，修改内容已保留，请重新比较')
+      revision.text = mergedDocumentSource(merge)
+    }
+    return [...identityEdits, set(['records', authorKey], record)]
+  }
   return [...identityEdits, ...Object.keys(patch).flatMap(key => {
     const name = key as keyof ComponentAuthorRecord['overrides'], value = record.overrides[name]
     if (value === undefined) return []

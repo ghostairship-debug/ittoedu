@@ -1,7 +1,7 @@
 import { mapMarkdownRange } from '../../../core/tools/ToolTargets'
 import type { HtmlSelectedTarget } from './htmlPreviewController'
 import type { ComponentAuthorRecord } from '../../../shared/contracts/component-platform/runtime'
-import { analyzeHtmlAuthoringRecords, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
+import { analyzeHtmlAuthoringRecords, atTextRevision, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { equalComponentValue } from '../../../shared/componentValue'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
@@ -77,7 +77,8 @@ function mapSourceText(before: string, after: string, from: number, to: number) 
 
 function mapped(draft: HtmlTextDraft, source: string, records: () => ReturnType<typeof readHtmlAuthoringRecords>) {
   const address = draft.authoring ?? draft.sourceAuthoring
-  const current = address && records()[address.authorKey]
+  const saved = address && records()[address.authorKey]
+  const current = saved && draft.authoring ? atTextRevision(saved, draft.authoring.record.binding.baseline) : saved
   if (current && address) {
     const expected = structuredClone(draft.sourceAuthoring ? { ...address.record.binding, baseline: draft.original } : address.record.binding)
     // The exact source adapter can anchor this same selected static element on its first geometry edit.
@@ -283,7 +284,7 @@ export class HtmlTextDrafts {
       }
       for (const draft of dynamic) {
         const authoring = draft.authoring!
-        const previous = records[authoring.authorKey] ?? authoring.record
+        const previous = atTextRevision(records[authoring.authorKey] ?? authoring.record, authoring.record.binding.baseline)
         records[authoring.authorKey] = { ...previous, overrides: { ...previous.overrides, text: draft.value } }
         changed = true
         submitted.push({ id: draft.id, value: draft.value, from: 0, to: 0 })

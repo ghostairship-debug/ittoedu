@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import type { ComponentInstance, ProgramBookmark } from '../../shared/contracts/component-platform/project'
+import { atTextRevision } from '../../components/web/authoringDom'
 import type { ComponentAuthorBinding, ComponentAuthorLocation, ComponentAuthorSpot } from '../../shared/contracts/component-platform/runtime'
 import { readRuntimeAuthorSpots, runtimeAuthorWorld, useRuntimeAuthorSpots } from '../composition/runtime/runtimeLightEditCommands'
 import { useEditorStore } from '../store/editorStore'
@@ -63,7 +64,7 @@ function visibleEdit(item: ComponentInstance, spot: ComponentAuthorSpot) {
     || spot.readingState === 'hidden' || spot.scope?.['document:path']) return
   const record = item.authoring?.records?.[spot.authorKey]
   if (record?.kind !== 'text' || record.scope?.['document:path']) return
-  const text = record.overrides.text?.trim()
+  const text = atTextRevision(record, spot.binding?.baseline).overrides.text?.trim()
   if (text && norm(text) === norm(spot.displayText ?? String(spot.initialValue))) return text
 }
 

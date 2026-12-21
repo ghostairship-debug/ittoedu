@@ -65,6 +65,16 @@ export interface DomAuthorObservation {
   layerPath?: ComponentAuthorBinding['path']
 }
 
+/** Select a script edit only for the exact text actually observed at the field. */
+export function atTextRevision(record: ComponentAuthorRecord, value: string | null | undefined): ComponentAuthorRecord {
+  if (!record.binding.textRevision || record.binding.textRevision.baseline !== value) return record
+  const { textRevision, ...binding } = record.binding
+  const overrides = { ...record.overrides }
+  if (textRevision.text === undefined) delete overrides.text
+  else overrides.text = textRevision.text
+  return { ...record, binding: { ...binding, baseline: value }, overrides }
+}
+
 /** Keep the exact live spelling, including its separator, decimal and unit. */
 export function webReadoutTail(binding: ComponentAuthorBinding, value: string) {
   const slot = binding.textSlot
@@ -127,7 +137,7 @@ interface DomAuthorOptions {
 function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
   mutationRoots = authoringMutationRoots, cssAxes = splitCssAxes,
   readoutTail = webReadoutTail, unitFormat = captionFormat, blockAddress = textBlockAddress, authorClasses = htmlAuthorClasses, imageStyle = htmlInlineImageStyle,
-  shapeKeys = svgShapeKeys, imageLayout: typeof htmlImageLayout | null = htmlImageLayout) {
+  shapeKeys = svgShapeKeys, observedRecord = atTextRevision, imageLayout: typeof htmlImageLayout | null = htmlImageLayout) {
   type Container = Element | ShadowRoot
   type Path = ComponentAuthorBinding['path']
   type Property = { original: string | null; applied: string | null; priority?: string; computed?: string }
@@ -773,6 +783,18 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
       for (const [anchor, values] of accepted) if (!values.has(contextValueOf(anchor) ?? '')) return { status: 'unmounted' }
     }
     if (!nodes.size && slot && !slot.allStates) return { status: 'unmounted' }
+    // A literal in a script need not be used by the page. Prefer the original
+    // rendered value. A revision cannot relocate the edit to another row.
+    const revision = record.binding.textRevision
+    if (!nodes.size && revision && values.size === 1) {
+      const matches = values.get(revision.baseline)
+      const node = matches?.length === 1 && matches[0]
+      if (node) {
+        const current = pathFor(containerOf(node))
+        if (current.length === path.length && current.every((step, i) => step.index === record.binding.path[i]?.index))
+          return { node, status: 'bound' }
+      }
+    }
     // Vite has identified a shared static JSX literal. A source rename keeps
     // the local override only on its unique keyed item and single text leaf.
     if (!nodes.size && !slot && record.kind === 'text' && record.binding.jsxLiteral && values.size === 1
@@ -894,8 +916,9 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
   const apply = (record: ComponentAuthorRecord, state: Applied, contentBound: boolean, key: string) => {
     const element = state.element
     if (!state.node) return applyPresentation({ ...record, overrides: { geometry: record.overrides.geometry } }, state, element)
-    const value = !contentBound || graphic(state.node) ? undefined : record.kind === 'text' ? record.overrides.text : record.overrides.src
     const original = state.content && valueOf(state.node) === state.content.applied ? state.content.original : authorValueOf(state.node)
+    if (record.binding.textRevision) record = observedRecord(record, original)
+    const value = !contentBound || graphic(state.node) ? undefined : record.kind === 'text' ? record.overrides.text : record.overrides.src
     const tail = record.binding.textSlot ? readoutTail(record.binding, original ?? '') : ''
     const unit = record.workbookReading && value !== undefined && record.kind === 'text'
       ? unitFormat(record.binding.baseline, value) : undefined
@@ -1221,7 +1244,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     doc, win, withLookup, descriptions, observedNodes, active, previews, parentOf, shadowOf, within, elementOf,
     sourceNodes, nodesWithin, displayOnly, containerOf, ordered, scopeOf, pathFor, eligible, authorValueOf, resolve,
     graphic, shape, symbolInstance, pathOf, movableDrawing, controlOf, controlSelector, textBlockOf, figureOf, figureLabel,
-    svgLabelOf, flowSpace, currentImageStep, blockAddress, cssAxes, imageLayout }
+    svgLabelOf, flowSpace, currentImageStep, blockAddress, cssAxes, imageLayout, observedRecord }
 }
 
 /** Only the editor needs paint reads, selection, gestures and input overlays. */
@@ -1469,8 +1492,11 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
     const element = elementOf(node), scope = scopeOf(element), scopeKey = ordered(scope)
     const previous = descriptions.get(node)
     if (previous?.scope === scopeKey) {
-      const record = options.records()[previous.observation.authorKey]
-      const resolved = resolve(record ?? previous.observation.record, active.get(previous.observation.authorKey))
+      let record = options.records()[previous.observation.authorKey]
+      const state = active.get(previous.observation.authorKey)
+      const resolved = resolve(record ?? previous.observation.record, state)
+      if (record?.binding.textRevision && resolved.node === node)
+        record = session.observedRecord(record, state?.content?.original ?? authorValueOf(node))
       if (resolved.status !== 'unmounted' && (record || previous.observation.record.binding.baseline === authorValueOf(node))) return { ...previous.observation,
         record: record ?? { ...previous.observation.record, overrides: {} },
         bindingStatus: resolved.node === node && resolved.status === 'bound' ? 'bound' : 'unresolved',
@@ -1921,7 +1947,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
 export function domAuthoringFactorySource(includeImageLayout = true, mode: 'edit' | 'playback' = 'edit'): string {
   // Ordinary HTML supplies this once in the consumer, only if needed.
   const layout = includeImageLayout ? htmlImageLayoutSource() : 'options.imageLayout??null'
-  const session = `(${mountDomRecords.toString()})(root,options,(${authoringMutationRoots.toString()}),(${splitCssAxes.toString()}),(${webReadoutTail.toString()}),(${captionFormat.toString()}),(${textBlockAddress.toString()}),(${htmlAuthorClasses.toString()}),(${htmlInlineImageStyle.toString()}),(${svgShapeKeys.toString()}),${layout})`
+  const session = `(${mountDomRecords.toString()})(root,options,(${authoringMutationRoots.toString()}),(${splitCssAxes.toString()}),(${webReadoutTail.toString()}),(${captionFormat.toString()}),(${textBlockAddress.toString()}),(${htmlAuthorClasses.toString()}),(${htmlInlineImageStyle.toString()}),(${svgShapeKeys.toString()}),(${atTextRevision.toString()}),${layout})`
   if (mode === 'playback') return `((root,options)=>${session}.playback)`
   return `((root,options)=>(${createDomAuthoring.toString()})(root,options,(${componentPaintStack.toString()}),${session}))`
 }

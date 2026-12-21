@@ -11,7 +11,7 @@ import { prepareHtmlImage } from './htmlImagePreparation'
 import { replaceSrcsetUrls } from '../../../shared/html/responsiveImage'
 import type { HtmlSourceEditOutcome } from '../../../shared/html/sourceEditCommands'
 import { applyHtmlSourceEdit, exitGeometryStyleProperty, prepareHtmlSourceEdit } from '../../../shared/html/htmlSourceEdits'
-import { analyzeHtmlAuthoringRecords, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
+import { analyzeHtmlAuthoringRecords, atTextRevision, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../../shared/html/htmlAuthoringRecords'
 import { neededHtmlFrameSources } from '../../../shared/html/htmlFrameAuthoring'
 import { prepareHtmlFramePassiveResources } from './htmlFramePassiveResources'
 import { sourceDocumentFormat } from '../documentSourceResources'
@@ -234,6 +234,7 @@ export class HtmlSourceEditService implements HtmlPreviewEditPort {
         const records = readHtmlAuthoringRecords(source)
         const previous = records[authoring.authorKey]
         let current = previous ? { ...previous, ...(anchoredBinding ? { binding: authoring.record.binding } : {}) } : authoring.record
+        if (request.change.kind === 'text') current = atTextRevision(current, authoring.record.binding.baseline)
         const call = record.report.jsxCall
         if (!otherRun && !current.binding.jsxLiteral && call?.reactKey && call.count === 1 && context.jsxMaps && current.kind === 'text') {
           const literal = await locateJsxText(context.rootRealPath, context.jsxMaps, { call,

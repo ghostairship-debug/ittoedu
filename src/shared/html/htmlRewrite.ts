@@ -1,7 +1,9 @@
 import { equalComponentValue } from '../componentValue'
 import { mergedDocumentSource, planDocumentSourceMerge } from '../document/sourceMerge'
-import { analyzeHtmlAuthoringRecords, HTML_AUTHORING_DATA_ID, HTML_AUTHORING_CONSUMER_ID, patchHtmlAuthoringRecords } from './htmlAuthoringRecords'
-import { createHtmlSourceLocator } from './htmlSourceLocator'
+import { analyzeHtmlAuthoringRecords, atTextRevision, HTML_AUTHORING_DATA_ID, HTML_AUTHORING_CONSUMER_ID, patchHtmlAuthoringRecords } from './htmlAuthoringRecords'
+import { createHtmlSourceLocator, matchesLiteralText } from './htmlSourceLocator'
+import { scripts, syntax } from './programRouteSyntax'
+import type { ComponentAuthorRecord } from '../contracts/component-platform/runtime'
 import { scanHtmlSource, type HtmlSpan } from './htmlSourceScanner'
 
 type SourceEdit = 'replace-file' | { from: number; to: number }
@@ -20,6 +22,61 @@ function replacesField(edit: SourceEdit | undefined, before: string, next: strin
   const { start, end } = old.elementSpan
   return (edit.from >= start || before.slice(edit.from, start) === next.slice(edit.from, current.start))
     && (edit.to <= end || before.slice(end, edit.to) === next.slice(current.end, edit.to + next.length - before.length))
+}
+
+/** Project only an actual local change inside one complete literal field.
+ * Never change the author's script here. Playback still requires both the
+ * original DOM address and the new baseline to match the rendered value. */
+function patchedLiteral(before: string, next: string, record: ComponentAuthorRecord) {
+  const { baseline, textIndex, textSlot } = record.binding
+  if (record.kind !== 'text' || record.overrides.text === undefined || textIndex || textSlot || !baseline
+    || record.workbookReading || Object.keys(record.scope ?? {}).length) return
+  const start = before.indexOf(baseline), end = start + baseline.length
+  if (start < 0 || start !== before.lastIndexOf(baseline)) return
+  const after = end + next.length - before.length
+  if (after <= start || !next.startsWith(before.slice(0, start)) || !next.endsWith(before.slice(end))) return
+  const value = next.slice(start, after)
+  if (value === baseline || next.indexOf(value) !== start || next.lastIndexOf(value) !== start) return
+  function matches(source: string, to: number, text: string) {
+    const script = scripts(source).inputs.find(input => !input.attribute && input.offset <= start && to <= input.offset + input.code.length)
+    if (!script) return false
+    const ast = syntax([script])
+    for (const part of ast.nodes) {
+      const quote = part.type === 'Literal' && typeof part.value === 'string'
+      if (!quote && part.type !== 'TemplateElement') continue
+      const offset = script.offset + part.start + (quote ? 1 : 0)
+      const limit = script.offset + part.end - (quote ? 1 : 0)
+      if (offset > start || limit < to) continue
+      const literal = ast.parent(part)
+      if (literal && ast.parent(literal)?.type === 'TaggedTemplateExpression') return false
+      const content = source.slice(offset, limit)
+      if (content !== (quote ? part.value : part.type === 'TemplateElement' && part.value.cooked)) return false
+      return matchesLiteralText(content, start - offset, text, record)
+    }
+    return false
+  }
+  if (matches(before, end, baseline) && matches(next, after, value)) return value
+}
+
+function mergeOverrides(record: ComponentAuthorRecord, value: string, explicit: boolean, onConflict: () => void) {
+  const { baseline } = record.binding
+  const overrides = { ...record.overrides }
+  const field = record.kind === 'image' ? 'src' : 'text'
+  const local = overrides[field]
+  if (local === undefined || baseline === value) return overrides
+  const formatting = field === 'text' ? collapsed(baseline) === collapsed(value) : baseline.trim() === value.trim()
+  if (local === value || local === baseline || explicit && !formatting) delete overrides[field]
+  else if (!formatting) {
+    // The original source, live canvas override and returned page are
+    // distinct. A whole-page reply does not authorize dropping the override.
+    const plan = field === 'text' && planDocumentSourceMerge(baseline, local, value)
+    if (plan && !plan.conflicts.length) {
+      const merged = mergedDocumentSource(plan)
+      if (merged === value) delete overrides[field]
+      else overrides[field] = merged
+    } else onConflict()
+  }
+  return overrides
 }
 
 /** A source replacement edits the page. Preserve its separate, software-owned edits
@@ -44,10 +101,17 @@ export function reconcileHtmlRewrite(before: string, next: string, edit?: Source
   const conflicts: string[] = []
   for (const [key, record] of prior) {
     const attrs = record.binding.path.at(-1)?.attributes
-    // JS-generated nodes and embedded documents are rebound only by their own runtime.
-    if (!attrs?.['data-cw-author-key'] && !attrs?.id) continue
-    const old = from.locateRewritten(record, key, attrs.id)
-    if (!old || old.value !== record.binding.baseline) continue
+    const old = attrs?.['data-cw-author-key'] || attrs?.id ? from.locateRewritten(record, key, attrs.id) : undefined
+    if (!old || old.value !== record.binding.baseline) {
+      if (!edit || edit === 'replace-file' || edit.from === 0 && edit.to === before.length) continue
+      const priorText = atTextRevision(record, record.binding.textRevision?.baseline)
+      const value = patchedLiteral(previous.source, incoming.source, priorText)
+      if (value === undefined) continue
+      const { text } = mergeOverrides(priorText, value, false, () => conflicts.push(attrs?.id ? '#' + attrs.id : key))
+      const textRevision = text === undefined ? { baseline: value } : { baseline: value, text }
+      records[key] = { ...record, binding: { ...record.binding, textRevision } }
+      continue
+    }
     const id = old.path.at(-1)?.attributes?.id
     const current = to.locateRewritten(record, key, id && ids.get(id) === 1 ? id : undefined)
     if (!current || !equalComponentValue(current.scope, old.scope)) {
@@ -62,25 +126,8 @@ export function reconcileHtmlRewrite(before: string, next: string, edit?: Source
     const anchor = current.path.at(-1)?.attributes?.['data-cw-author-key']
     const path = !anchor ? current.path : current.path.map(({ tag, index }, i) => i < current.path.length - 1 ? { tag, index }
       : { tag, index, attributes: { 'data-cw-author-key': anchor } })
-    const overrides = { ...record.overrides }
-    const field = record.kind === 'image' ? 'src' : 'text'
-    const local = overrides[field]
-    if (local !== undefined && old.value !== current.value) {
-      const explicit = replacesField(edit, before, next, old, current.elementSpan)
-      const formatting = field === 'text' ? collapsed(old.value) === collapsed(current.value)
-        : old.value.trim() === current.value.trim()
-      if (local === current.value || local === old.value || explicit && !formatting) delete overrides[field]
-      else if (!formatting) {
-        // The original source, live canvas override and returned page are
-        // distinct. A whole-page reply does not authorize dropping the override.
-        const plan = field === 'text' && planDocumentSourceMerge(old.value, local, current.value)
-        if (plan && !plan.conflicts.length) {
-          const merged = mergedDocumentSource(plan)
-          if (merged === current.value) delete overrides[field]
-          else overrides[field] = merged
-        } else conflicts.push(id ? '#' + id : key)
-      }
-    }
+    const explicit = replacesField(edit, before, next, old, current.elementSpan)
+    const overrides = mergeOverrides(record, current.value, explicit, () => conflicts.push(id ? '#' + id : key))
     records[key] = { ...record, binding: { ...record.binding, path, baseline: current.value }, overrides }
   }
   const notice = [

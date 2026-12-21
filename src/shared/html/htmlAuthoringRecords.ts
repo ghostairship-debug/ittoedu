@@ -10,6 +10,7 @@ import { htmlImageLayoutSource } from './htmlInlineImageStyle'
 
 export const HTML_AUTHORING_DATA_ID = 'cw-html-authoring-records'
 export const HTML_AUTHORING_CONSUMER_ID = 'cw-html-authoring-consumer'
+export { atTextRevision } from '../../components/web/authoringDom'
 export type HtmlAuthoringRecords = Record<string, ComponentAuthorRecord>
 
 function softwareRegions(source: string, tokens?: () => readonly HtmlSourceToken[]) {

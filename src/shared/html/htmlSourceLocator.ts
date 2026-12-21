@@ -201,6 +201,31 @@ const controlIdentity = (tag: string, name: string, value: string) => Boolean(va
   name === 'aria-controls' || name === 'aria-labelledby' || tag === 'button' && name === 'value'
   || tag === 'a' && name === 'href' && value.startsWith('#') && value.length > 1)
 
+/** A script literal may contain only the inner part of a rendered field.
+ * Prove the text span and its enclosing markup, with the same attribute
+ * checks as the live record. Never infer a source from caption order. */
+export function matchesLiteralText(source: string, start: number, text: string, record: ComponentAuthorRecord) {
+  const parsed = prepareSource(source), root = parsed.tree()
+  if (!root) return false
+  let node: RenderedElement | null | undefined = sourceElements(root).find(item => {
+    if (item.sourceIndex === null || item.children.length) return false
+    const element = parsed.index.elements[item.sourceIndex]!
+    return element.endTag && element.content.start === start && element.content.end === start + text.length
+      && decodeHtmlEntities(source.slice(start, element.content.end)) === text
+  })
+  let identified = false, i = record.binding.path.length
+  while (node && node.sourceIndex !== null) {
+    const step = record.binding.path[--i]
+    if (!step || step.tag !== node.name || !matchesAttributes(node, step.attributes)) return false
+    const attributes = pathAttributes(node.name, node.attributes)
+    if (Object.keys(node.attributes).some(name => dataIdentity.test(name))
+      || Object.keys(attributes).some(name => name !== 'class' && attributes[name] !== step.attributes?.[name])) return false
+    if (Object.keys(step.attributes ?? {}).length) identified = true
+    node = node.parent
+  }
+  return identified
+}
+
 /** A group label alone does not identify a repeated child in that group. */
 export function hasHtmlItemAddress(field: Pick<ComponentAuthorField, 'binding' | 'scope'>) {
   return Object.keys(field.scope ?? {}).some(name => /^dom:\d+:data-.*(?:id|key)$/.test(name))
