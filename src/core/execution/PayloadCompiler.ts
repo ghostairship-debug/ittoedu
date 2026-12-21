@@ -47,6 +47,7 @@ export class PayloadCompiler {
 
   /** Complete the first request after the host has read current facts and selected actual tools. */
   finalize(input: PayloadSerializerInput & { manifest: PayloadManifest; sourceMessages?: readonly ModelChatMessage[]; sourceUserMessageIndex?: number;
+    history?: ReadonlyMap<ModelChatMessage, string>
     /** Exact wire payload already prepared from these messages and tools by the current request owner. */
     serialized?: string }): CompiledPayload {
     const { selection, messages, tools, manifest } = structuredClone(input)
@@ -82,9 +83,11 @@ export class PayloadCompiler {
           textCharacters += part.text.length
       }
       if (messageIndex === userIndex) return
-      const serializedMessage = JSON.stringify(message)
-      automaticContext.push({ messageIndex, provenance: known.get(digest(serializedMessage))?.provenance
-        ?? { kind: 'runtime', id: `final-context-${messageIndex}` }, digest: digest(serializedMessage), serializedBytes: size(serializedMessage) })
+      const serializedMessage = JSON.stringify(message), messageDigest = digest(serializedMessage)
+      const source = input.history?.get(input.messages[messageIndex]!)
+      automaticContext.push({ messageIndex, provenance: source ? { kind: 'history', id: source }
+        : known.get(messageDigest)?.provenance ?? { kind: 'runtime', id: `final-context-${messageIndex}` },
+        digest: messageDigest, serializedBytes: size(serializedMessage) })
     })
     const serialized = input.serialized ?? this.options.serializePayload({ selection, messages, tools })
     const connection = selection.connection

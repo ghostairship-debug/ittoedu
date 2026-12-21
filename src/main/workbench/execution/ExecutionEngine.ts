@@ -832,6 +832,7 @@ const containsImage = (messages: readonly ModelChatMessage[]): boolean => messag
     && !Array.isArray(part) && 'type' in part && part.type === 'image_url'))
 interface PreparedExecutionContext {
   messages: ModelChatMessage[]
+  history?: ReadonlyMap<ModelChatMessage, string>
   serialized: string
   prepared?: PreparedModelRequest
   toolAdditions?: ModelRequest['toolAdditions']
@@ -4776,6 +4777,16 @@ export class ExecutionEngine {
       const result = this.preparePayload(record.input.selection, messages, tools,
         { key: `conversation:${active.affinityConversationId}:main` }, preparation.tokens,
         preparation.disclosures?.project(tailStart, messages.length - record.messages.length))
+      // A shortened history entry still belongs to its frozen source. Follow
+      // the actual message through reordering, never give its ID to a summary.
+      if (record.initialPayload?.delivery.status === 'prepared' && historySources.size) {
+        const history = new Map<ModelChatMessage, string>()
+        for (const [index, id] of historySources) {
+          const message = preparation.historyExcerpts?.get(index) ?? projection.messages[index]
+          if (message) history.set(message, id)
+        }
+        result.history = history
+      }
       candidates.set(messages, result)
       return result
     }
@@ -6571,7 +6582,8 @@ export class ExecutionEngine {
           : !record.requests.some(request => request.kind === undefined && request.state === 'completed')
         const finalPayload = initial && record.initialPayload && this.options.initialCompiler
           ? this.options.initialCompiler.finalize({ selection, messages: workingMessages, tools, manifest: record.initialPayload,
-            sourceMessages: record.messages, sourceUserMessageIndex: record.initialUserMessageIndex, serialized: context.serialized }) : undefined
+            sourceMessages: record.messages, sourceUserMessageIndex: record.initialUserMessageIndex,
+            history: context.history, serialized: context.serialized }) : undefined
         if (finalPayload) record.initialPayload = finalPayload.manifest
         const serialized = context.serialized
         const payloadDigest = createHash('sha256').update(serialized).digest('hex')
