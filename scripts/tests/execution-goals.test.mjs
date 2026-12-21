@@ -85,7 +85,7 @@ function fixture(t) {
   return { root, write, ok, reject, state, file, ppt, word, evidence }
 }
 
-test('AI-native tasks need an open condition or an existing regression, including direct verification and run', t => {
+test('AI-native tasks need an open condition, regression or documented gap, including direct verification and run', t => {
   const f = fixture(t)
   const task = { id: 'AI-NATIVE-EDIT', status: 'in_progress', goalRefs: ['PPT'] }
   const save = patch => f.write('task.json', { ...task, ...patch })
@@ -104,6 +104,11 @@ test('AI-native tasks need an open condition or an existing regression, includin
   f.reject(/regressionEvidence/, 'task', save(revisit))
   f.reject(/missing evidence/, 'task', save({ ...revisit, regressionEvidence: 'missing.json' }))
   f.ok('task', save({ ...revisit, regressionEvidence: 'preview.json' }))
+  const gap = { id: 'AI-NATIVE-NEW-INPUT', criterionRef: 'PPT.preview' }
+  f.reject(/missing evidence/, 'task', save({ ...gap, gapEvidence: 'missing.md' }))
+  f.reject(/criterionRef/, 'task', save({ ...gap, criterionRef: 'WORD.preview', gapEvidence: 'plan.md' }))
+  f.ok('task', save({ ...gap, gapEvidence: 'plan.md' }))
+  assert.equal(f.state().goals.PPT.criteria[0].status, 'verified')
   f.ok('goal-audit')
 })
 

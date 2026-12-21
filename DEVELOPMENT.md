@@ -48,7 +48,7 @@
 
 ## 日常工作只形成一个闭环
 
-围绕用户在原稿上要完成的动作，说明结果会改变什么判断，或指出受支持动作的真实回归。主 Agent 负责实质工作和集成，按收益并行。找到首个断点就修，修后立即回原稿完成受阻动作。任务说明或消息即可，不另写方案。
+从[产品目标](docs/development-plan/ai-native/README.md#product-outcomes)和当前材料出发，说清谁做不到什么、改完能自己完成哪一步。明确承诺缺入口和已有操作受阻都值得处理。证据含混时先做能区分原因的最小观察。主 Agent 负责实质工作和集成，按收益并行。修到能完成原动作就回原稿，不能用局部通过推断产品齐全，也不为等待外部验收而扩题。沿用任务说明或消息。
 
 AI-native 主线见[当前未决结果](docs/development-plan/NEXT_EXECUTION.md#active-frontier)。[长程分工](docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#rounds)和[监督换窗](docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#course-review)沿用用户决定。
 

@@ -4,7 +4,7 @@
 
 ## 接手现场
 
-**12 月 21 日接手。** 主线 `fd52d8d3b` [修复手改串场](../../output/ai-native-ultra/source-identity-1221/同稿接手.md)，`2f40be29f` [修复未接回手改的检索遗漏](../../output/execution-checkpoints/1797848220747-642fc5ac/command.log)。A2、P1 已由[独立监督核定](../../output/ai-native-ultra/author-current/A2与P1独立核定-1221.md)。本机仍有六项目标、八条待验判据，G24 仅余 M3。主开发已停，按[实际动作与恢复条件](NEXT_EXECUTION.md#active-frontier)接续。下列结果保留各自版本与证据范围。
+**12 月 21 日用户批准修订方案并恢复原主开发。** 从[外表换列与普通原稿首次关联](NEXT_EXECUTION.md#active-frontier)接回。核心复核已读到换列后随原地址变化的通知，桌面提示与交件影响待核。按[产品目标](ai-native/README.md#product-outcomes)保留首创、独立办公、深编和交付范围。原检查点仍有六项目标、八条待验判据，G24 仅余 M3 待验。现有签收沿用原范围。主线 `fd52d8d3b` [修复手改串场](../../output/ai-native-ultra/source-identity-1221/同稿接手.md)，`2f40be29f` [修复检索遗漏](../../output/execution-checkpoints/1797848220747-642fc5ac/command.log)。[A2、P1 已独立核定](../../output/ai-native-ultra/author-current/A2与P1独立核定-1221.md)。
 
 - [夜读换批](../../output/ai-native-ultra/workflow-reuse/秋声下一场/换批接手.md)从中断后已恢复的第 9 版续作，换新表、沿用工程计算、保留未存标题，撤销只回排期。第 13 版[按原生网页再交](../../output/ai-native-ultra/workflow-reuse/秋声下一场/原生交付.md)单页 1,281,245 B，ZIP 944,513 B，各自离线实点。P2 按实际换批与独收签收。计算和接回真实执行，普通答复走本地固定回环。
 - O2 从原表继续到[公式失算与冷开修复](../../output/ai-native-ultra/o2-current/公式来源/桌面接续.md)，[重名错读两次追补](../../output/ai-native-ultra/o2-current/重名回件/接收终核.md)后保留原稿和具体受影响格。O3 [演示文稿去标回件](../../output/ai-native-ultra/o3-current/字段恢复/主线复评.md)可恢复已核实的五处字段，首次外改与人工解除同一关系仍报冲突。O4 [两镜分镜独收](../../output/ai-native-ultra/o4-current/O4终核.md)核到顺序、色彩、声音和字幕。三包按实测范围签收，未验独立配乐的离场恢复。

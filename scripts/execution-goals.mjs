@@ -45,9 +45,11 @@ export function checkTaskFocus(state, root, next) {
     fail(next.id + ': criterionRef must identify a required condition in goalRefs')
   // A task can finish after its own evidence has just closed the condition.
   const closing = next.status === 'verified' && previous?.status === 'in_progress' && previous.criterionRef === ref
-  if (condition.status === 'verified' && !closing && !nonempty(next.regressionEvidence))
-    fail(ref + ': already accepted, supply regressionEvidence for a reproduced failure')
+  // Prior acceptance may cover a narrower use case than the approved outcome.
+  if (condition.status === 'verified' && !closing && !nonempty(next.regressionEvidence) && !nonempty(next.gapEvidence))
+    fail(ref + ': supply regressionEvidence for a reproduced failure or gapEvidence for an uncovered user outcome')
   if (next.regressionEvidence !== undefined) file(root, next.regressionEvidence)
+  if (next.gapEvidence !== undefined) file(root, next.gapEvidence)
 }
 
 function contract(goal) {
