@@ -29,18 +29,31 @@ export interface AcpPermissionRequest {
   toolCall: JsonObject;
   /** For display only. Neither a native option nor a grant to MCP. */
   activity?: string;
+  mcp?: { server: string; tool: string; innerTool?: string; path?: string };
   options: Array<{ optionId: string; kind: string; name?: string }>;
 }
 
 // Codex can send the MCP request separately from its permission prompt.
 // Retain only what identifies the operation, never file bodies, stdin or credentials.
-function mcpActivity(value: unknown) {
+type McpActivity = NonNullable<AcpPermissionRequest['mcp']>;
+const nonempty = (value: unknown): value is string => typeof value === 'string' && !!value.trim();
+function mcpActivity(value: unknown, previous?: McpActivity | null): McpActivity | null | undefined {
   const { server, tool, arguments: args } = object(value);
-  if (typeof server !== 'string' || typeof tool !== 'string') return;
-  const bridge = tool === 'tools.call' && typeof object(args).name === 'string';
-  const { path: target } = object(bridge ? object(args).input : args);
-  return [server, tool, bridge && object(args).name, typeof target === 'string' && target]
-    .filter(Boolean).join(' · ').slice(0, 1000);
+  if (server === undefined && tool === undefined) return previous;
+  // A native command's arguments are not required to use the MCP envelope.
+  if (previous === undefined && (server === undefined || tool === undefined)) return;
+  if (!nonempty(server) || !nonempty(tool) || args !== undefined && !declared(args)) return null;
+  const bridge = tool === 'tools.call';
+  const innerTool = bridge ? object(args).name : undefined;
+  const target = bridge ? object(args).input : args;
+  if (innerTool !== undefined && !nonempty(innerTool) || target !== undefined && !declared(target)) return null;
+  const filename = object(target).path;
+  const current = { server, tool, ...(innerTool && { innerTool }), ...(nonempty(filename) && { path: filename }) };
+  // Reused IDs must not label one request with another operation's scope.
+  if (previous === null || previous && (previous.server !== server || previous.tool !== tool
+    || previous.innerTool && innerTool && previous.innerTool !== innerTool
+    || previous.path && current.path && previous.path !== current.path)) return null;
+  return { ...previous, ...current };
 }
 
 export interface AcpSessionOptions {
@@ -66,7 +79,7 @@ interface Pending {
   timer?: ReturnType<typeof setTimeout>;
 }
 interface Turn {
-  toolActivity?: Map<string, string>;
+  toolActivity?: Map<string, McpActivity | null>;
   requestId?: number;
   cancelled: boolean;
   failure?: Error;
@@ -511,12 +524,11 @@ export class AcpAgentSession {
             ...(kind === 'tool_call_content_chunk' ? { content: [update.content] } : {}) };
         }
       }
-      if (live && !this.replay && (kind === 'tool_call' || kind === 'tool_call_update') && typeof update.toolCallId === 'string') {
-        const activity = mcpActivity(update.rawInput);
-        if (update.sessionUpdate === 'tool_call' || update.status === 'completed' || update.status === 'failed')
-          turn.toolActivity?.delete(update.toolCallId);
-        if (activity && update.status !== 'completed' && update.status !== 'failed')
-          (turn.toolActivity ??= new Map()).set(update.toolCallId, activity);
+      if (live && !this.replay && (kind === 'tool_call' || kind === 'tool_call_update') && nonempty(update.toolCallId)) {
+        const id = update.toolCallId;
+        const activity = mcpActivity(update.rawInput, turn.toolActivity?.get(id));
+        if (update.status === 'completed' || update.status === 'failed') turn.toolActivity?.delete(id);
+        else if (activity !== undefined) (turn.toolActivity ??= new Map()).set(id, activity);
       }
       if (update.sessionUpdate === 'config_option_update') {
         this.config = this.readConfig(update.configOptions);
@@ -561,26 +573,43 @@ export class AcpAgentSession {
     if (!turn || !this.isActiveTurn(turn)) {
       this.send({ jsonrpc: '2.0', id: message.id, result: { outcome: { outcome: 'cancelled' } } }); return;
     }
-    const options = Array.isArray(params.options) ? params.options.map(object).filter(value => typeof value.optionId === 'string' && typeof value.kind === 'string') as AcpPermissionRequest['options'] : [];
+    const duplicate = this.permissions.get(message.id!);
+    if (duplicate) { this.settlePermission(duplicate); return; }
     const permission: Permission = { id: message.id!, turn, abort: new AbortController() };
     this.permissions.set(permission.id, permission);
     this.refreshPromptTimer();
+    const options: AcpPermissionRequest['options'] = [], offered = new Set<string>();
+    for (const entry of Array.isArray(params.options) ? params.options : []) {
+      const { optionId, kind, name } = object(entry);
+      if (!nonempty(optionId) || !nonempty(kind) || name !== undefined && typeof name !== 'string'
+        || offered.has(optionId)) return this.settlePermission(permission);
+      offered.add(optionId);
+      options.push({ optionId, kind, ...(name && { name }) });
+    }
+    if (!options.length) return this.settlePermission(permission);
+    const reject = options.find(option => option.kind === 'reject_once')?.optionId;
     let picked: string | undefined;
     const subject = object(params.subject);
+    const command = this.protocolVersion === 2 && subject.type === 'command';
+    if (!command && !declared(this.protocolVersion === 2 ? subject.toolCall : params.toolCall)) return this.settlePermission(permission);
     const toolCall: JsonObject = this.protocolVersion === 2 ? {
       title: params.title, description: params.description,
-      ...(subject.type === 'command' ? { kind: 'execute', rawInput: subject } : object(subject.toolCall)),
+      ...(command ? { kind: 'execute', rawInput: subject } : object(subject.toolCall)),
     } : object(params.toolCall);
     const description = toolCall.description ?? object(object(params._meta).permission_prompt).description ?? object(toolCall.rawInput).description;
-    const activity = mcpActivity(toolCall.rawInput)
-      ?? (typeof toolCall.toolCallId === 'string' ? turn.toolActivity?.get(toolCall.toolCallId) : undefined)
-      ?? (subject.type === 'command' && typeof subject.command === 'string' ? subject.command : undefined)
-      ?? (typeof description === 'string' ? description : undefined);
-    try { picked = await this.options.permissionPolicy?.({ sessionId: this.sessionId!, toolCall, options, ...(activity && { activity }) }, permission.abort.signal); }
+    const id = toolCall.toolCallId;
+    if (id !== undefined && !nonempty(id)) return this.settlePermission(permission);
+    const mcp = command ? undefined : mcpActivity(toolCall.rawInput, id ? turn.toolActivity?.get(id) : undefined);
+    if (mcp === null) return this.settlePermission(permission);
+    const activity = mcp ? [mcp.server, mcp.tool, mcp.innerTool, mcp.path].filter(Boolean).join(' · ').slice(0, 1000)
+      : command && typeof subject.command === 'string' ? subject.command
+      : typeof description === 'string' ? description : undefined;
+    const visible = mcp ? { toolCallId: id, title: toolCall.title, kind: toolCall.kind, locations: toolCall.locations, rawInput: mcp } : toolCall;
+    try { picked = await this.options.permissionPolicy?.({ sessionId: this.sessionId!, toolCall: visible, options,
+      ...(mcp && { mcp }), ...(activity && { activity }) }, permission.abort.signal); }
     catch { /* A failed or dismissed policy never grants permission. */ }
     if (this.permissions.get(permission.id) !== permission) return;
-    const chosen = options.find(option => option.optionId === picked) ?? options.find(option => option.kind === 'reject_once');
-    this.settlePermission(permission, chosen?.optionId);
+    this.settlePermission(permission, picked !== undefined && offered.has(picked) ? picked : reject);
   }
 
   private settlePermission(permission: Permission, optionId?: string): void {

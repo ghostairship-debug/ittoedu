@@ -398,7 +398,7 @@ function ControlledTimeline({ window: control, readBlob, onLocateDocument, onOpe
     .map(fact => [JSON.stringify([fact.runId, fact.itemId]), fact])), [page.itemFacts, visibleEntries])
   const activityText = page.end === page.total && (page.activity.busy || page.activity.waitingRuns > 0)
     ? [page.status, page.activity.activeRuns ? `${page.activity.activeRuns} 个任务进行中` : '', page.activity.waitingRuns ? `${page.activity.waitingRuns} 个任务等待你的选择` : '',
-      page.activity.externalTools ? `${page.activity.externalTools} 个外部工具执行中` : ''].filter(Boolean).join(' · ') : ''
+      page.activity.externalTools ? `${page.activity.externalTools} 个外部工具未结束` : ''].filter(Boolean).join(' · ') : ''
   // Window producers stamp every changed item with its durable event sequence. Full
   // public snapshots additionally carry a local epoch, since they need not use it.
   // Compare only mounted content/facts and rendered page controls, never the cursor.

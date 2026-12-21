@@ -14,6 +14,7 @@ import { agentFileTools } from '../../src/core/tools/AgentFileExtensions'
 import { describeTools } from '../../src/core/tools/ToolCatalog'
 import { toolFailed } from '../../src/core/tools/modelToolResult'
 import type { ToolResult } from '../../src/shared/workbench/tools'
+import type { ComputeJobInput } from '../../src/shared/workbench/compute'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import type { ExternalFilePort } from '../../src/main/workbench/external/ExternalMcpService'
 import { mcpObjectInputSchema } from '../../src/main/workbench/external/mcpObjectInputSchema'
@@ -159,6 +160,55 @@ it('loads exact names and families together over real MCP while diagnosing unava
     unavailable: [{ name: 'another.unknown', code: 'unknown-tool' }] })
   expect((await client.listTools()).tools.some(tool => tool.name === 'interaction.update')).toBe(true)
   expect(changed).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['compute.run', { code: 'print(42)' }],
+  ['image.generate', { prompt: 'Draw a coast' }],
+  ['image.edit', { prompt: 'Edit the coast', references: ['workspace-image:original-image'] }],
+] as const)('rejects %s before selecting a connection or starting a job on workspace permission alone', async (name, input) => {
+  const f = await fixture({ permission: 'workspace', confirm: () => false })
+  const unexpected = vi.fn(async (): Promise<never> => { throw new Error('Denied operation reached a service') })
+  f.host.tools.configureHostServices({
+    compute: { usesNativePython: true, start: unexpected, readArtifact: unexpected, cancel: unexpected, cancelRun: async () => {} },
+    images: { selection: unexpected, run: unexpected, read: unexpected, stop: unexpected, readResource: unexpected,
+      readWorkspaceResource: unexpected },
+  })
+  const client = await f.connect('workspace-denial')
+  const denied = await callTool(client, name, input, 'denied')
+  expect(denied.isError).toBe(true)
+  expect(denied.structuredContent.result, JSON.stringify(denied.structuredContent.result)).toMatchObject({ code: 'approval-denied' })
+  const retry = await callTool(client, 'tools.call', { name, input }, 'denied')
+  expect(retry.structuredContent).toMatchObject({ replayed: true, ticket: 'denied', result: { code: 'approval-denied' } })
+  expect(f.approvals).toHaveLength(1)
+  if (name === 'compute.run') expect(f.approvals[0]?.python).toMatchObject(input)
+  else expect(f.approvals[0]?.image).toBeDefined()
+  expect(unexpected).not.toHaveBeenCalled()
+})
+
+it.each(['workspace', 'ask'] as const)('runs exactly the Python source confirmed once under %s, even if the script changes', async permission => {
+  const original = 'print(42)', input = { script: 'chart.py', dependencies: ['matplotlib'] }
+  let source = original
+  const f = await fixture({ permission, confirm: () => { source = 'print(99)'; return true } })
+  const freeze = vi.fn(async () => [{ name: input.script, bytes: Buffer.from(source) }])
+  const start = vi.fn(async ({ jobId, runId }: ComputeJobInput) => ({
+    jobId, runId, requestDigest: 'fixture', status: 'ready' as const, outputNames: [], artifacts: [],
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), stopped: false,
+  }))
+  const unused = async (): Promise<never> => { throw new Error('Unexpected compute service call') }
+  f.host.tools.configureHostServices({ computeInputs: { freeze },
+    compute: { usesNativePython: true, start, readArtifact: unused, cancel: unused, cancelRun: async () => {} } })
+  const client = await f.connect('native-python')
+  const submitted = await callTool(client, 'compute.run', input, 'chart')
+  expect(submitted.isError, JSON.stringify(submitted.structuredContent.result)).toBe(false)
+  expect(data(submitted)).toMatchObject({ status: 'ready' })
+  const retry = await callTool(client, 'compute.run', input, 'chart')
+  expect(retry.structuredContent).toMatchObject({ replayed: true, ticket: 'chart', result: submitted.structuredContent.result })
+  expect(f.approvals).toHaveLength(1)
+  expect(f.approvals[0]?.python).toMatchObject({ ...input, code: original })
+  expect(freeze).toHaveBeenCalledOnce()
+  expect(start).toHaveBeenCalledOnce()
+  expect(start.mock.calls[0]![0]).toMatchObject({ code: original, dependencies: input.dependencies, jobId: data(submitted).job })
 })
 
 it.each(['full', 'workspace', 'ask', 'read-only', 'stop', 'unknown'] as const)('prepares local MCP commands with the original ticket and preserves %s authority and receipts', async scenario => {
@@ -331,7 +381,7 @@ it('puts pixels only in image blocks, with an addressable single text receipt on
 })
 
 it('keeps pending image jobs non-error on the real MCP transport without claiming completion or resending', async () => {
-  const f = await fixture()
+  const f = await fixture({ confirm: request => !!request.image })
   // Control only the Gateway receipt; exercise the resident server, SDK envelope,
   // session, operation summaries and timeline used by an external image client.
   vi.spyOn(f.host.tools, 'resolveRunTool').mockImplementation(async (_run, name) => describeTools([name])[0] ?? null)
@@ -356,6 +406,7 @@ it('keeps pending image jobs non-error on the real MCP transport without claimin
   const status = await call('file.read', { source: 'jobs', job: data(pending).job })
   expect(status.isError).toBe(false)
   expect(data(status)).toMatchObject({ job: 'image-pending', status: 'ready' })
+  expect(f.approvals).toHaveLength(1)
   expect(execute.mock.calls.filter(call => call[2].name === 'image.edit')).toHaveLength(1)
   expect((await f.service.status()).sessions).toHaveLength(1)
   for (const state of ['running', 'failed', 'unknown', 'stopped'] as const) {

@@ -94,6 +94,7 @@ export class ComputeJobService {
   }
   private readonly backend: ComputeBackend
   private readonly now: () => Date
+  get usesNativePython() { return this.backend.kind === 'native-python' }
   availability() { return this.backend.availability() }
   private folder(jobId: string) {
     if (typeof jobId !== 'string' || !jobId) throw new ComputeJobError('invalid-job', '计算作业身份无效')

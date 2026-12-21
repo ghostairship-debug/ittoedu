@@ -1,4 +1,4 @@
-import type { ExecutionItem, ExecutionProjection } from './executionEvents'
+import type { ExecutionBlobRef, ExecutionItem, ExecutionProjection } from './executionEvents'
 import { HTML_DRAFT_COMMIT_ITEM_ID, emptyExecutionProjection, executionProjectionChange, executionProjectionToken, type ExecutionProjectionPlan } from './executionEvents'
 import { ExecutionTimelineBody } from './executionTimelineBody'
 import type { ExecutionTimelineBodyRequest, ExecutionTimelineEntryPage, ExecutionTimelineGroupPage,
@@ -44,7 +44,9 @@ export function currentExecutionStatus(projection: ExecutionProjection): string 
     || activeTool(item)))
     .sort((left, right) => right.sequence - left.sequence)[0]
   if (active?.type === 'tool') {
-    const phase = active.data.origin === 'host' ? '工作台处理中' : active.source === 'external-mcp' ? '外部工具执行中' : '工具执行中'
+    const phase = active.data.origin === 'host' ? '工作台处理中' : active.source === 'external-mcp'
+      ? active.data.status === 'pending' ? '外部工具等待中' : '外部工具执行中'
+      : '工具执行中'
     const label = active.data.label || active.data.toolName
     return label ? `${phase} · ${label}` : phase
   }
@@ -162,16 +164,24 @@ export function toolGroupSummary(items: readonly ExecutionItem[]): string {
 }
 
 type DelegationReference = NonNullable<ExecutionItem['data']['delegationRef']>
-export interface PendingApproval { runId: string; callId: string; approval: ApprovalView; delegation?: DelegationReference }
+export interface PendingApproval {
+  runId: string; callId: string; approval: ApprovalView; delegation?: DelegationReference
+  /** The prepared command is already stored with the tool event. Its preview can be shorter. */
+  localDetail?: string | ExecutionBlobRef
+}
+function approvalForItem(item: ExecutionItem): PendingApproval {
+  const { delegationRef, approval, outputRef, output } = item.data
+  return { runId: delegationRef?.runId ?? item.runId, callId: delegationRef?.callId ?? item.itemId,
+    approval: approval!, ...(approval?.kind === 'local-command' ? { localDetail: outputRef ?? output } : {}),
+    ...(delegationRef ? { delegation: delegationRef } : {}) }
+}
 /** A built-in modification waiting for the user's approval in a run that has not ended. */
 export function pendingApproval(projection: ExecutionProjection): PendingApproval | null {
   const ends = executionTimelineIndex(projection).ends
   for (let index = projection.items.length - 1; index >= 0; index--) {
     const item = projection.items[index]!
     if (item.type === 'tool' && item.source === 'builtin' && item.data.approval && item.data.status === 'approval'
-      && !ends.has(item.runId)) return { runId: item.data.delegationRef?.runId ?? item.runId,
-        callId: item.data.delegationRef?.callId ?? item.itemId, approval: item.data.approval,
-        ...(item.data.delegationRef ? { delegation: item.data.delegationRef } : {}) }
+      && !ends.has(item.runId)) return approvalForItem(item)
   }
   return null
 }
@@ -355,7 +365,8 @@ class ToolGroupFacts {
       this.hostActions ? `${this.hostActions} 次工作台操作` : '',
       !this.calls && !this.hostActions ? '执行记录' : '',
       this.modifications.size ? `${this.modifications.size} 项修改` : '',
-      active ? `正在${active.data.label || active.data.toolName || '执行'}` : '',
+      active?.source === 'external-mcp' && active.data.status === 'pending' ? '外部工具等待中'
+        : active ? `正在${active.data.label || active.data.toolName || '执行'}` : '',
       this.failures ? `${this.failures} 次调用有错误` : '',
       this.hostFailures ? `${this.hostFailures} 次工作台操作失败` : '',
     ].filter(Boolean).join(' · ')
@@ -683,8 +694,7 @@ export class ExecutionTimelineReadModel {
       activity: { ...this.activityValue }, status: this.status(),
       pendingQuestion: this.pending(this.questions, item => ({ runId: item.data.delegationRef?.runId ?? item.runId, callId: item.data.delegationRef?.callId ?? item.itemId,
         question: item.data.question!, ...(item.data.delegationRef ? { delegation: item.data.delegationRef } : {}) })),
-      pendingApproval: this.pending(this.approvals, item => ({ runId: item.data.delegationRef?.runId ?? item.runId, callId: item.data.delegationRef?.callId ?? item.itemId,
-        approval: item.data.approval!, ...(item.data.delegationRef ? { delegation: item.data.delegationRef } : {}) })),
+      pendingApproval: this.pending(this.approvals, approvalForItem),
       ...(input.includeEndedRuns ? { endedRunIds: [...this.index.ends.keys()] } : {}) }
   }
 }

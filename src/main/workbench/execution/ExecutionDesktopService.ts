@@ -162,6 +162,7 @@ export class ExecutionDesktopService {
     this.runs = new ExecutionRunStore(path.join(options.directory, 'runs'))
     this.events = new ExecutionEventStore({ directory: path.join(options.directory, 'events') })
     this.delegationProjection = new ExecutionDelegationProjection({ readRun: runId => this.engine.read(runId),
+      readBlob: (conversation, ref) => this.events.readBlob(conversation, ref),
       jobAnchor: (runId, operationId) => this.engine.delegationTimelineAnchor(runId, operationId),
       readJob: async (runId, jobId) => (await this.delegationOwner()).status(runId, jobId),
       publishedJob: async jobId => (await this.delegationOwner()).publishedChildJob(jobId),

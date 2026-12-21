@@ -46,5 +46,7 @@
 .acp-permission-request__details { max-height: min(15vh, 120px); overflow: auto; overflow-wrap: anywhere; user-select: text; }
 .acp-permission-request__details > strong { display: block; font-weight: 550; }
 .acp-permission-request__details > code { display: block; margin-top: 4px; white-space: pre-wrap; }
+.acp-permission-request__scope { margin: 5px 0 0; color: var(--text-secondary); font-size: 12px; overflow-wrap: anywhere; }
 .acp-permission-request__actions { margin-top: 7px; display: flex; flex-wrap: wrap; gap: 6px; }
-.acp-permission-request button { padding: 4px 8px; min-height: 30px; font-size: 13px; white-space: normal; overflow-wrap: anywhere; }
+.acp-permission-request button { flex-direction: column; gap: 1px; padding: 4px 9px; min-height: 32px; font-size: 13px; white-space: normal; overflow-wrap: anywhere; }
+.acp-permission-request button small { font-size: 11px; font-weight: 400; }

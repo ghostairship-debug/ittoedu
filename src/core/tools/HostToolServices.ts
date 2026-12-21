@@ -97,6 +97,7 @@ export interface HostToolServices {
     cancel(ref: HostJobRef): Promise<HostJobView>
   }
   compute?: {
+    readonly usesNativePython?: boolean
     availability?(): Promise<{ available: boolean; reason?: string }> | { available: boolean; reason?: string }
     start(input: ComputeJobInput, members?: readonly ComputeProgramMember[]): Promise<ComputeJobSnapshot>
     readProgramInput?(runId: string, jobId: string, member: ComputeProgramMember): Promise<string | undefined>
@@ -276,6 +277,7 @@ interface HostAuthority {
   /** The Gateway resolves its current-run resource or whole-image handle; absent means another image source. */
   readRunImage?(runId: string, resource: string): Promise<HostImageInput | null>
 }
+interface PreparedCompute { request: ComputeJobInput; members: ComputeProgramMember[] }
 interface Job { runId: string; documentId: string; epoch: string; jobId: string }
 interface ImageJob extends Job { kind: 'image'; scope: 'document' | 'workspace'; sourceRunId?: string; sourceDocumentId?: string; controller: AbortController; resources: Map<string, string> }
 interface CachedResult { runId: string; name: string; promise: Promise<ToolResult>; pending: boolean; uncertain: boolean; receipt: boolean }
@@ -284,6 +286,7 @@ interface CachedResult { runId: string; name: string; promise: Promise<ToolResul
 export class HostToolCoordinator {
   private readonly jobs = new Map<string, ImageJob>()
   private readonly runs = new Map<string, { grant: ToolRunGrant; stopped: boolean; officePreview?: AbortController;
+    approvedCompute?: Map<string, PreparedCompute & { inputDigest: string }>
     computeJobs: Set<string>; pendingCompute: Set<Promise<ComputeJobSnapshot>>; continuationReads: Set<string>;
     delegationJobs: Set<string>; pendingDelegation: Set<Promise<HostDelegationSnapshot>> }>()
   private readonly results = new Map<string, CachedResult>()
@@ -760,7 +763,24 @@ export class HostToolCoordinator {
     }
     return view
   }
-  async runCompute(runId: string, operationId: string, input: ComputeRunInput): Promise<ToolResult> {
+  get usesNativePython() { return this.services.compute?.usesNativePython === true }
+
+  /** Freeze script bytes and inputs once. A path can change while the user is deciding. */
+  async prepareNativeCompute(runId: string, operationId: string, input: ComputeRunInput) {
+    if (!this.usesNativePython) throw new Error('当前计算服务不是本机 Python')
+    const frozen = await this.prepareCompute(runId, operationId, input)
+    if ('kind' in frozen) throw new Error(frozen.kind === 'error' ? frozen.message : '计算任务准备失败')
+    const inputDigest = documentDigest(input)
+    const { code, dependencies } = frozen.request
+    const { language: _language, inputs: _inputs, ...intent } = input
+    return { preview: { ...intent, code, dependencies }, approve: () => {
+      const run = this.writableRun(runId)
+      run.approvedCompute ??= new Map()
+      run.approvedCompute.set(operationId, { ...frozen, inputDigest })
+    } }
+  }
+
+  private async prepareCompute(runId: string, operationId: string, input: ComputeRunInput): Promise<PreparedCompute | ToolResult> {
     const run = this.writableRun(runId)
     if (!this.services.compute) return this.serviceUnavailable('内置 Python 计算服务未配置')
     const { sources = [], script, project: explicitProject, projectSources = [], ...request } = input
@@ -821,14 +841,27 @@ export class HostToolCoordinator {
     }
     this.writableRun(runId)
     if (!paths.length && !project) this.services.office?.captureInputs?.(runId, jobId)
-    const pending = this.services.compute.start({ ...structuredClone(request), ...(inputs.length ? { inputs } : {}),
-      ...(request.dependencies?.length ? { scope: run.grant.fileAccess?.workspaceRoot ?? runId } : {}), runId, jobId }, members)
+    return { request: { ...structuredClone(request), ...(inputs.length ? { inputs } : {}),
+      ...(request.dependencies?.length ? { scope: run.grant.fileAccess?.workspaceRoot ?? runId } : {}), runId, jobId }, members }
+  }
+
+  async runCompute(runId: string, operationId: string, input: ComputeRunInput): Promise<ToolResult> {
+    const run = this.writableRun(runId)
+    const approved = run.approvedCompute?.get(operationId)
+    run.approvedCompute?.delete(operationId)
+    if (this.usesNativePython && run.grant.fileAccess?.permission !== 'full' && approved?.inputDigest !== documentDigest(input))
+      throw new Error('本机 Python 需要本次运行的单独批准')
+    const frozen = approved ?? await this.prepareCompute(runId, operationId, input)
+    if ('kind' in frozen) return frozen
+    this.writableRun(runId)
+    const { request, members } = frozen, { jobId } = request
+    const pending = this.services.compute!.start(request, members)
     run.pendingCompute.add(pending)
     try {
       const snapshot = await pending
       run.computeJobs.add(jobId)
       if (run.stopped) {
-        const stopped = await this.services.compute.cancel(runId, jobId)
+        const stopped = await this.services.compute!.cancel(runId, jobId)
         return { kind: 'read', data: { job: jobId, status: stopped.status, stopped: true, outputNames: stopped.outputNames,
           artifacts: stopped.artifacts, reason: stopped.reason ?? '任务已停止；成果不自动应用' } }
       }

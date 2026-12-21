@@ -9,7 +9,7 @@ import { agentFileReceipt, applicationEventFacts, committedFact, contentApplyFac
   operationFact, saveFact, serviceToolOutcome, toolFailed, viewCheckModelResult, webSearchSources } from '../../../core/tools/modelToolResult'
 import type { ToolRegistrationMetadata } from '../../../core/tools/ToolRegistration'
 import { AgentFileMissingParent, isAgentFileMutation, isAgentFileTool, type AgentFileContext, type AgentFileMutationName,
-  type AgentFileOutcome, type AgentFileToolName } from '../../../core/tools/AgentFileTools'
+  type AgentFileOutcome, type AgentFileToolName, type AgentFileService } from '../../../core/tools/AgentFileTools'
 import { isOrdinaryTool, ordinaryToolCapability, ordinaryToolEffect, ordinaryToolRoute } from '../../../core/tools/ordinaryTools'
 import { ordinaryExternalCall, parseOrdinaryInput } from '../../../core/tools/ordinaryInput'
 import { localRunSchema } from '../../../core/tools/ordinaryJobs'
@@ -38,8 +38,10 @@ import { mcpObjectInputSchema } from './mcpObjectInputSchema'
 export interface ExternalApproval {
   clientName: string; label: string; reason: 'ask' | 'outside-workspace'; paths?: readonly string[]
   local?: LocalToolRunPreview & Pick<LocalToolRunIntent, 'stdin' | 'timeoutMs'>
+  python?: Awaited<ReturnType<DocumentToolGateway['prepareNativeCompute']>>['preview']
+  image?: unknown
 }
-export interface ExternalFilePort {
+export interface ExternalFilePort extends Pick<AgentFileService, 'captureOfficeDraftTargets'> {
   execute(context: AgentFileContext, name: AgentFileToolName, raw: unknown, operationId: string): Promise<AgentFileOutcome>
   preflightMutation(context: AgentFileContext, name: AgentFileMutationName, raw: unknown): Promise<{ paths: string[]; outside: boolean }>
   releaseRun(runId: string): void
@@ -477,6 +479,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
       await this.options.gateway.beginRun({ runId, actor: 'agent', documents, fileAccess: { permission, workspaceRoot: root, boundPaths },
         ...(task?.contentOutput && !worker && permission !== 'read-only' ? { contentOutput: task.contentOutput } : {}),
         ...(worker ? { delegatedBy: { runId: worker.parentRunId, jobId: worker.jobId } } : {}) })
+      if (!worker && task?.fileContext) this.options.files.captureOfficeDraftTargets?.(runId, task.fileContext)
       if (worker && (task || worker.capabilities)) this.options.gateway.setInitialToolProfile(runId, toolProfile,
         { capabilityProfile: executionContextCapabilityProfile(context, []), ...(context.skills ? { skills: context.skills } : {}) })
       else if (task?.skills?.length) this.options.gateway.setInitialToolProfile(runId, 'general', { skills: task.skills })
@@ -486,10 +489,14 @@ export class ExternalMcpService implements ResidentMcpHandler {
         session.sourceRevisions = new Map()
         for (const { documentId, epoch, revision } of documents) {
           if (!epoch || revision === undefined) continue
+          const document = this.options.registry.get(documentId)
           const last = prior?.get(documentId)
-          const carried = previous && last && 'epoch' in last && last.epoch === epoch && last.revision <= revision
-            ? pendingRewriteSource(this.options.registry.get(documentId), previous, last.revision, revision, last.priorSource)
-            : undefined
+          const continued = last && 'epoch' in last && last.epoch === epoch && last.revision <= revision ? last : undefined
+          // Refocusing or reconnecting is not a read. A native peer may still be
+          // editing the saved copy until delivery of the full current source.
+          const carried = previous && continued
+            ? pendingRewriteSource(document, previous, continued.revision, revision, continued.priorSource)
+            : document.readIdentity().dirty ? document.readSavedSource() : undefined
           const priorSource = carried ?? (documents.length === 1 ? task?.pageBeforeChanges : undefined)
           session.sourceRevisions.set(documentId, { epoch, revision, priorSource })
         }
@@ -1034,10 +1041,37 @@ export class ExternalMcpService implements ResidentMcpHandler {
         this.assertActive(session, runId)
         this.options.gateway.authorizeOperationPaths(runId, ticket, [artifact.path])
       }
-      const modifies = registration ? effect !== 'delegation-message' && (registration.capability === 'write' || registration.capability === 'save' || effect === 'document-edit')
-        : !tool.read && effect !== 'job-cancel'
-      if (!local && !artifact && modifies && scope.permission === 'ask' && tool.kind !== 'file' && tool.kind !== 'course'
-        && !await this.options.confirm({ clientName: session.clientName, label: tool.label, reason: 'ask' })) return failure('approval-denied', '用户未批准此次修改，未执行。')
+      const modifies = registration ? registration.capability === 'write' || registration.capability === 'save' || effect === 'document-edit'
+        : !tool.read
+      const image = effect === 'image-generation'
+      if (!local && !artifact && tool.kind === 'gateway' && effect !== 'job-cancel' && effect !== 'delegation-message'
+        && (image || modifies && scope.permission !== 'full')) {
+        if (scope.permission === 'read-only') return failure('not-authorized', '只读任务不能执行此操作。')
+        const python = effect === 'compute-job' && this.options.gateway.usesNativePython
+          ? await this.options.gateway.prepareNativeCompute(runId, ticket, input) : undefined
+        // A fresh handle identifies the document, not permission for its file.
+        // Resolve implicit save targets and project handles in the same owning run.
+        const targets = await this.options.gateway.effectTargets(runId, { name: tool.name, input })
+        const locations = () => [...new Set((targets ?? []).flatMap(({ documentId, epoch }) => {
+          const doc = this.options.registry.get(documentId).readIdentity()
+          if (epoch && doc.epoch !== epoch) throw new Error('文档已重新打开，请重新确认当前稿。')
+          return doc.binding.kind === 'file' ? [doc.binding.path] : []
+        }))]
+        const paths = locations()
+        const outside = scope.permission !== 'full' && paths.some(filename => !isInsideRoot(scope.workspaceRoot, filename))
+        if (outside && this.options.managedConversation?.worker)
+          return failure('worker-scope-denied', 'ACP worker 修改超出当前工作副本。')
+        if (outside || python || image || scope.permission === 'ask') {
+          this.assertActive(session, runId)
+          if (!await this.options.confirm({ clientName: session.clientName, label: tool.label,
+            reason: outside ? 'outside-workspace' : 'ask', ...(paths.length && { paths }),
+            ...(python && { python: python.preview }), ...(image && { image: input }) }))
+            return failure('approval-denied', '用户未批准此次操作，未执行。')
+          this.assertActive(session, runId)
+          if (!isDeepStrictEqual(paths, locations())) return failure('target-changed', '文档路径已改变，未执行。')
+          python?.approve()
+        }
+      }
       this.assertActive(session, runId)
       if (tool.kind === 'gateway') return core
         ? await this.options.gateway.executeOrdinary(runId, ticket, { name: tool.name, input })

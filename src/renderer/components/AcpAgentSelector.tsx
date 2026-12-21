@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { createPortal } from 'react-dom';
 import { ApprovalSurface } from '../lessonWorkspace/view/WorkbenchSurface';
 import { ArrowLeftRight, Check, ChevronDown, Download, LoaderCircle } from 'lucide-react';
-import { acpModeControl, type AcpAgentId, type AcpConfigurationControl, type AcpHostSnapshot } from '../../shared/workbench/acp';
+import { acpModeControl, type AcpAgentId, type AcpConfigurationControl, type AcpHostSnapshot, type AcpPermissionPrompt } from '../../shared/workbench/acp';
 import './AcpAgentSelector.css';
 
 export interface AcpAgentSelectorProps {
@@ -223,33 +223,62 @@ export interface AcpPermissionRequestsProps {
   onPermission(id: string, optionId: string): Promise<unknown>;
 }
 
+// Codex uses the same ACP kind for a session choice and a lasting rule.
+// Only describe scopes we know. The native option ID is always sent unchanged.
+function codexChoice({ optionId, kind }: AcpPermissionPrompt['options'][number]) {
+  if (optionId === 'allow_session' && kind === 'allow_always') return { label: '允许本会话', scope: 'session' };
+  if (optionId === 'allow_always' && kind === 'allow_always') return { label: '始终允许', scope: 'always' };
+  if (optionId === 'allow_once' && kind === 'allow_once') return { label: '允许一次' };
+  if (optionId === 'cancel' && kind === 'reject_once') return { label: '拒绝' };
+}
+
+function AcpPermissionCard({ permission, agentId, onPermission }: {
+  permission: AcpPermissionPrompt; agentId: AcpAgentId; onPermission: AcpPermissionRequestsProps['onPermission'];
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const decide = async (optionId: string) => {
+    if (busy) return;
+    setBusy(true); setError(undefined);
+    try { await onPermission(permission.id, optionId); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); setBusy(false); }
+  };
+  const { mcp, activity, paths, title } = permission;
+  const locations = new Set([...(mcp?.path ? [mcp.path] : []), ...(paths ?? [])]);
+  const choices = permission.options.map(option => {
+    const known = agentId === 'codex' ? codexChoice(option) : undefined;
+    const name = option.name !== option.kind && option.name !== option.optionId && option.name?.trim() ? option.name : undefined;
+    const fallback = option.kind === 'allow_once' ? '允许一次' : option.kind === 'reject_once' ? '拒绝'
+      : option.kind === 'allow_always' ? '允许（期限未说明）' : option.kind === 'reject_always' ? '拒绝（期限未说明）' : option.optionId;
+    return { id: option.optionId, label: known?.label, scope: known?.scope, name: name ?? (known ? undefined : fallback) };
+  });
+  const session = choices.some(choice => choice.scope === 'session');
+  const always = choices.some(choice => choice.scope === 'always');
+  return <section className="acp-permission-request" role="group" aria-label={title}>
+    <div className="acp-permission-request__details">
+      {mcp ? <strong title={title}>{mcp.server} · {mcp.tool}{mcp.innerTool && <> → {mcp.innerTool}</>}</strong>
+        : <><strong>{title}</strong>{activity && activity !== title && <code>{activity}</code>}</>}
+      {[...locations].map(path => <code key={path}>{path}</code>)}
+    </div>
+    {mcp && (session || always) && <p className="acp-permission-request__scope">
+      {session && always ? '会话和长期授权' : session ? '会话授权' : '长期授权'}适用于该服务器的 {mcp.tool}，{mcp.tool === 'tools.call' ? '可覆盖其他内层工具和路径。' : '可覆盖其他路径。'}
+    </p>}
+    <div className="acp-permission-request__actions">{choices.map(({ id, label, name }) =>
+      <button key={id} type="button" className="secondary-button" disabled={busy} onClick={() => { void decide(id); }}>
+        {label || name}{label && name && label !== name && <> <small>{name}</small></>}
+      </button>)}</div>
+    {error && <p role="alert" className="acp-menu__error">{error}</p>}
+  </section>;
+}
+
 /** Pending native decisions stay visible without opening the header's Agent list. */
 export function AcpPermissionRequests({ snapshot, onPermission }: AcpPermissionRequestsProps) {
-  const [busyId, setBusyId] = useState<string>();
-  const inFlight = useRef(false);
-  const [error, setError] = useState<string>();
   if (!snapshot.pendingPermissions.length) return null;
   const agentName = snapshot.selectedAgentId === 'builtin' ? '外部 Agent'
     : snapshot.agents.find(agent => agent.id === snapshot.selectedAgentId)?.name ?? agentNames[snapshot.selectedAgentId];
-  const decide = async (id: string, optionId: string) => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setBusyId(id); setError(undefined);
-    try { await onPermission(id, optionId); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
-    finally { inFlight.current = false; setBusyId(undefined); }
-  };
   return <ApprovalSurface><div className="acp-permission-requests" aria-label="Agent 权限请求">
-    <strong role="status">{agentName} 正在等待你批准</strong>
-    {snapshot.pendingPermissions.map(permission => <section key={permission.id} className="acp-permission-request" role="group" aria-label={permission.title}>
-      <div className="acp-permission-request__details">
-        <strong>{permission.title}</strong>
-        {permission.activity && <code>{permission.activity}</code>}
-        {permission.paths?.map(path => <code key={path}>{path}</code>)}
-      </div>
-      <div className="acp-permission-request__actions">{permission.options.map(option => <button key={option.optionId} type="button" className="secondary-button" disabled={Boolean(busyId)}
-        onClick={() => { void decide(permission.id, option.optionId); }}>{option.name}{option.kind === 'allow_once' && ' · 仅本次'}</button>)}</div>
-    </section>)}
-    {error && <p role="alert" className="acp-menu__error">{error}</p>}
+    <strong role="status">{agentName} 原生权限 · 待批准{snapshot.pendingPermissions.length > 1 && ` ${snapshot.pendingPermissions.length} 项`}</strong>
+    {snapshot.pendingPermissions.map(permission => <AcpPermissionCard key={permission.id} permission={permission}
+      agentId={snapshot.selectedAgentId} onPermission={onPermission} />)}
   </div></ApprovalSurface>;
 }

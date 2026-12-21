@@ -79,6 +79,8 @@ export interface AgentFileContext {
   /** Last source the author saw or supplied, before any concurrent edits were merged. */
   sourceBasis?: (filename: string, document?: Pick<DocumentSnapshot, 'documentId' | 'epoch'>) =>
     number | { revision: number; source: string } | { diskVersion: string; revision?: number } | undefined
+  /** Single-call reference for a literal patch waiting for a human decision. */
+  patchAtApproval?: { path: string; source: string }
   htmlCopyFrom?: string
   /** The ordinary web editor reads the author's work before the playback wrapper. */
   preferHtmlAuthorSource?: boolean | 'opened'

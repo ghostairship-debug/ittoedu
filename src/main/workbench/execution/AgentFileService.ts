@@ -348,7 +348,11 @@ export class AgentFileService implements AgentFilePort {
       paths = [await this.documentFilename(context, input.path, true)]
     } else if (name === 'file.patch') {
       const input = agentFileSchemas[name].parse(raw)
-      paths = [await this.filename(context, input.path, 'write', true)]
+      const file = await this.filename(context, input.path, 'write', true)
+      paths = [file]
+      if (!context.operationCall && !input.expectedVersion && (context.permission === 'ask'
+        || context.permission === 'workspace' && !this.inWriteRoot(context, file)) && await this.mayRead(context, file))
+        context.patchAtApproval = { path: file, source: (await this.text.searchable(file)).source }
     } else if (name === 'file.mkdir') {
       const input = agentFileSchemas[name].parse(raw)
       validateWorkspaceEntryName(input.name)

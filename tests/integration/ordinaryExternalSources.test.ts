@@ -37,7 +37,7 @@ it.each(['openai-chat', 'openai-responses', 'chatgpt-responses', 'anthropic-mess
 const url = 'https://example.invalid/entry'
 const hit = { title: '公开来源', url, sourceId: 'result-1' }
 
-async function run(actions: { name: string; input: unknown }[], deny = false) {
+async function run(actions: { name: string; input: unknown }[], deny = false, professional = false) {
   const root = await mkdtemp(join(tmpdir(), 'ordinary-external-'))
   onTestFinished(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
   const host = new DocumentHostService(join(root, 'journal'))
@@ -67,7 +67,8 @@ async function run(actions: { name: string; input: unknown }[], deny = false) {
     }
   })
   const { runId } = await engine.start({ conversationId: 'demo', taskId: 'task', instruction: '核对资料', selection,
-    documents: [], workspaceRoot: root, permission: deny ? 'ask' : 'workspace' })
+    documents: [], workspaceRoot: root, permission: deny && !professional ? 'ask' : 'workspace',
+    ...(professional && { orchestration: 'workflow' as const }) })
   const record = await engine.wait(runId)
   return { record, packets, approvals, search, open, generate, imageConnection }
 }
@@ -109,4 +110,13 @@ it('rejects image service work before any image delivery or file operation on de
   expect(f.imageConnection).not.toHaveBeenCalled()
   expect(f.generate).not.toHaveBeenCalled()
   expect(f.record.tools[0].result).toMatchObject({ kind: 'error', code: 'user-denied' })
+})
+
+it('requires a separate image decision on the built-in professional path under workspace permission', async () => {
+  const f = await run([{ name: 'tools.load', input: { names: ['image.generate'] } },
+    { name: 'image.generate', input: { prompt: '海岸线' } }], true, true)
+  expect(f.approvals, JSON.stringify(f.record.tools[1]?.result)).toEqual(['image.generate'])
+  expect(f.imageConnection).not.toHaveBeenCalled()
+  expect(f.generate).not.toHaveBeenCalled()
+  expect(f.record.tools[1].result).toMatchObject({ kind: 'error', code: 'user-denied' })
 })

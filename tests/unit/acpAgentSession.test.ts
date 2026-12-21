@@ -1,6 +1,6 @@
 import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
-import { AcpAgentSession, createStdioAcpTransport, type AcpTransport } from '../../src/main/workbench/external/acp/AcpAgentSession';
+import { AcpAgentSession, createStdioAcpTransport, type AcpPermissionRequest, type AcpTransport } from '../../src/main/workbench/external/acp/AcpAgentSession';
 
 type Message = Parameters<AcpTransport['send']>[0];
 const modelId = 'gpt-6.1-terra';
@@ -115,8 +115,8 @@ describe('AcpAgentSession lifecycle', () => {
   });
 
   it('retains MCP targets across v2 status upserts for an otherwise opaque native approval', async () => {
-    const transport = preview(), activities: Array<string | undefined> = [];
-    const session = await ready(transport, { permissionPolicy: request => { activities.push(request.activity); return 'once'; } });
+    const transport = preview(), requests: AcpPermissionRequest[] = [];
+    const session = await ready(transport, { permissionPolicy: request => { requests.push(request); return 'once'; } });
     const running = session.prompt(content);
     transport.update(user);
     transport.reply(transport.promptId(), { messageId: 'u' });
@@ -129,10 +129,74 @@ describe('AcpAgentSession lifecycle', () => {
       sessionId: 'session-1', title: 'Run MCP tool?', subject: { type: 'tool_call', toolCall: { toolCallId: 'exec-1', kind: 'execute' } },
       options: [{ optionId: 'once', name: 'Allow', kind: 'allow_once' }] } });
     await tick();
-    assert.deepEqual(activities, ['guoling · file.read · 草稿.html']);
+    assert.equal(requests[0].activity, 'guoling · file.read · 草稿.html');
+    assert.deepEqual(requests[0].mcp, { server: 'guoling', tool: 'file.read', path: '草稿.html' });
     assert.deepEqual(transport.sent.find(message => message.id === 204)?.result, { outcome: { outcome: 'selected', optionId: 'once' } });
     transport.update(ended);
     await running;
+    await session.close();
+  });
+
+  it('keeps the original session option ID and the outer MCP scope for the matching live call only', async () => {
+    const transport = new FakeTransport(), requests: AcpPermissionRequest[] = [];
+    const session = await ready(transport, { permissionPolicy: request => { requests.push(request); return 'allow_session'; } });
+    const running = session.prompt(content);
+    const options = [
+      { optionId: 'allow_always', kind: 'allow_always', name: 'Always allow' },
+      { optionId: 'allow_session', kind: 'allow_always', name: 'Allow for this session' },
+      { optionId: 'deny', kind: 'reject_once', name: 'Decline' },
+    ];
+    const ask = (id: number, toolCallId: string, offered = options) => transport.emit({ jsonrpc: '2.0', id, method: 'session/request_permission',
+      params: { sessionId: 'session-1', toolCall: { toolCallId, title: 'Run MCP tool?' }, options: offered } });
+    for (const toolCallId of ['one', 'two']) transport.update({ sessionUpdate: 'tool_call', toolCallId,
+      rawInput: { server: 'guoling', tool: 'tools.call', arguments: { name: 'file.patch',
+        input: { path: toolCallId + '.html', newText: 'private draft' } } } });
+    ask(801, 'one');
+    ask(802, 'two', [options[0], options[2]]);
+    transport.emit({ jsonrpc: '2.0', id: 804, method: 'session/request_permission', params: { sessionId: 'session-1', options,
+      toolCall: { kind: 'edit', locations: [{ path: 'report.md' }],
+        rawInput: { server: 'guoling', tool: 'file.write', arguments: { path: 'report.md', content: 'private draft' } } } } });
+    await tick();
+    assert.deepEqual(requests[0].mcp, { server: 'guoling', tool: 'tools.call', innerTool: 'file.patch', path: 'one.html' });
+    assert.equal(requests[1].mcp?.path, 'two.html');
+    assert.deepEqual(requests[2].mcp, { server: 'guoling', tool: 'file.write', path: 'report.md' });
+    assert.deepEqual(requests[2].toolCall.locations, [{ path: 'report.md' }]);
+    assert.ok(!JSON.stringify(requests).includes('private draft'));
+    const reply = (id: number) => transport.sent.find(message => message.id === id)?.result;
+    assert.deepEqual(reply(801), { outcome: { outcome: 'selected', optionId: 'allow_session' } });
+    assert.deepEqual(reply(802), { outcome: { outcome: 'selected', optionId: 'deny' } });
+    transport.reply(transport.promptId(), { stopReason: 'end_turn' }); await running;
+    const next = session.prompt(content);
+    ask(803, 'one'); await tick();
+    assert.equal(requests[3].mcp, undefined);
+    transport.reply(transport.promptId(), { stopReason: 'end_turn' }); await next;
+    await session.close();
+  });
+
+  it('does not forward a conflicting MCP scope, ambiguous options or stale RPC decisions', async () => {
+    const transport = new FakeTransport();
+    let prompts = 0, decide!: (option: string) => void;
+    const session = await ready(transport, { permissionPolicy: () => { prompts++; return new Promise(resolve => { decide = resolve; }); } });
+    const running = session.prompt(content);
+    const option = { optionId: 'yes', kind: 'allow_once' };
+    const ask = (id: number, rawInput: unknown, options = [option]) => transport.emit({ jsonrpc: '2.0', id, method: 'session/request_permission',
+      params: { sessionId: 'session-1', toolCall: { toolCallId: 'op', rawInput }, options } });
+    const raw = { server: 'guoling', tool: 'file.read', arguments: { path: 'a.txt' } };
+    transport.update({ sessionUpdate: 'tool_call', toolCallId: 'op', rawInput: raw });
+    ask(901, { ...raw, tool: 'file.write' });
+    ask(902, { ...raw, arguments: 'not an object' });
+    ask(903, raw, [option, { ...option, kind: 'allow_always' }]);
+    assert.equal(prompts, 0);
+    ask(904, raw); ask(904, raw); decide('yes'); await tick();
+    assert.equal(prompts, 1);
+    ask(905, raw);
+    transport.emit({ jsonrpc: '2.0', method: '$/cancel_request', params: { requestId: 904 } });
+    assert.equal(session.snapshot.pendingPermissions, 1);
+    transport.emit({ jsonrpc: '2.0', method: '$/cancel_request', params: { requestId: 905 } });
+    decide('yes'); await tick();
+    for (const id of [901, 902, 903, 904, 905])
+      assert.deepEqual(transport.sent.filter(message => message.id === id).map(message => message.result), [{ outcome: { outcome: 'cancelled' } }]);
+    transport.reply(transport.promptId(), { stopReason: 'end_turn' }); await running;
     await session.close();
   });
 

@@ -113,13 +113,67 @@ describe('ACP product host', () => {
     ask(401, 'one'); await tick();
     const [first] = host.snapshot.pendingPermissions;
     assert.equal(first.activity, 'guoling · tools.call · file.patch · one.html');
+    assert.deepEqual(first.mcp, { server: 'guoling', tool: 'tools.call', innerTool: 'file.patch', path: 'one.html' });
+    assert.ok(!JSON.stringify(first).includes('body not for the label'));
     host.respondPermission(first.id, 'no'); await tick();
     agent.finish(); await pending;
     const next = host.prompt('Next turn'); await tick();
     ask(402, 'one'); await tick();
     const [second] = host.snapshot.pendingPermissions;
     assert.equal(second.activity, undefined);
+    assert.equal(second.mcp, undefined);
     host.respondPermission(second.id, 'no'); await tick();
+    agent.finish(); await next; await host.dispose();
+  });
+
+  it('returns native permission IDs per card and never reuses a session or permanent choice', async () => {
+    const { host, agent } = fixture();
+    await host.selectAgent('codex');
+    const options = [
+      { optionId: 'allow_once', kind: 'allow_once', name: 'Allow once' },
+      { optionId: 'allow_session', kind: 'allow_always', name: 'Allow for this session' },
+      { optionId: 'allow_always', kind: 'allow_always', name: 'Always allow' },
+      { optionId: 'cancel', kind: 'reject_once', name: 'Cancel' },
+    ];
+    const ask = (id: number, path: string, offered = options) => agent.emit({ jsonrpc: '2.0', id, method: 'session/request_permission',
+      params: { sessionId: 'native-1', toolCall: { title: 'Run MCP tool?', toolCallId: String(id), kind: 'execute',
+        rawInput: { server: 'guoling', tool: 'file.read', arguments: { path } } }, options: offered } });
+    const replies = (id: number) => agent.sent.filter(message => message.id === id).map(message => message.result);
+    const selected = (optionId: string) => [{ outcome: { outcome: 'selected', optionId } }];
+    const pending = host.prompt('Read two files'); await tick();
+    ask(601, '甲.html'); ask(602, '乙.html'); await tick();
+    const [first, second] = host.snapshot.pendingPermissions;
+    assert.deepEqual(first.options, options);
+    assert.deepEqual(second.options, options);
+    assert.deepEqual([first.mcp?.path, second.mcp?.path], ['甲.html', '乙.html']);
+    host.respondPermission(second.id, 'allow_session'); await tick();
+    assert.deepEqual(replies(602), selected('allow_session'));
+    assert.deepEqual(replies(601), []);
+    assert.deepEqual(host.snapshot.pendingPermissions, [first]);
+    host.respondPermission(first.id, 'allow_always'); await tick();
+    assert.deepEqual(replies(601), selected('allow_always'));
+    agent.finish(); await pending;
+
+    const next = host.prompt('Read the same files again'); await tick();
+    ask(603, '甲.html'); ask(604, '乙.html', [options[0], options[3]]); await tick();
+    const [third, fourth] = host.snapshot.pendingPermissions;
+    assert.deepEqual(replies(603), []);
+    assert.deepEqual(replies(604), []);
+    assert.deepEqual(fourth.options, [options[0], options[3]]);
+    assert.throws(() => host.respondPermission(fourth.id, 'allow_session'));
+    host.respondPermission(third.id, 'allow_once'); await tick();
+    assert.deepEqual(replies(603), selected('allow_once'));
+    ask(605, '甲.html'); await tick();
+    const [, withdrawn] = host.snapshot.pendingPermissions;
+    assert.equal(withdrawn.mcp?.path, '甲.html');
+    assert.deepEqual(replies(605), []);
+    agent.emit({ jsonrpc: '2.0', method: '$/cancel_request', params: { requestId: 605 } }); await tick();
+    assert.throws(() => host.respondPermission(withdrawn.id, 'allow_once'));
+    assert.deepEqual(host.snapshot.pendingPermissions, [fourth]);
+    host.respondPermission(fourth.id, 'cancel'); await tick();
+    assert.deepEqual(replies(604), selected('cancel'));
+    assert.deepEqual(replies(605), [{ outcome: { outcome: 'cancelled' } }]);
+    assert.deepEqual(host.snapshot.pendingPermissions, []);
     agent.finish(); await next; await host.dispose();
   });
 
@@ -465,6 +519,7 @@ describe('ACP product host', () => {
     const failed = assert.rejects(prompt, /会话已被停止/);
     const stop = host.cancel(); await tick(); activated.resolve();
     await Promise.all([failed, stop]);
+    assert.equal(host.snapshot.nativeDiskAccess, false);
     assert.equal(agent.sent.some(message => message.method === 'session/prompt'), false); assert.equal(agent.closed, true);
   });
 

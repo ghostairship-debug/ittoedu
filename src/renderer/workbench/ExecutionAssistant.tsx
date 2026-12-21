@@ -2279,7 +2279,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           const record = await api.answer!({ runId: openQuestion.runId, callId: openQuestion.callId, answer, ...(currentDraft ? { currentDraft } : {}) })
           if (runRef.current?.runId === record.runId) { setRun(record); runRef.current = record }
         } : undefined} />}
-      {openApproval && <ExecutionApprovalCard key={`${openApproval.runId}:${openApproval.callId}`} pending={openApproval}
+      {openApproval && <ExecutionApprovalCard key={`${openApproval.runId}:${openApproval.callId}`} pending={openApproval} readBlob={readTimelineBlob}
         onDecide={api?.approve ? async decision => {
           const record = await api.approve!({ runId: openApproval.runId, callId: openApproval.callId, decision })
           if (runRef.current?.runId === record.runId) { setRun(record); runRef.current = record }

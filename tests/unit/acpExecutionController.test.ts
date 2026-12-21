@@ -159,6 +159,8 @@ describe('ordinary HTML files from a native turn', () => {
     await f.controller.operate({ action: 'select', workspaceId: f.input.workspaceId, conversationId: f.input.conversationId, agentId: 'codex', fresh: true });
     const fresh = await send('fourth', 'workspace');
     assert.doesNotMatch(fresh, /上轮结束/);
+    assert.match(fresh, /未保存.*file\.read.*file\.patch/);
+    assert.doesNotMatch(second, /file\.patch/);
     assert.equal(await readFile(file, 'utf8'), original);
   });
 

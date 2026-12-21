@@ -12,7 +12,7 @@ import { htmlObservationAction } from './ViewObserveTools'
 import { connectedOrdinaryTools, isOrdinaryTool, ordinaryToolEffect } from './ordinaryTools'
 import { targetPatch, targetWrite, targetRead, type OrdinaryExternalCall } from './ordinaryInput'
 import { textReplaceInputSchema } from './TextReplaceInput'
-import { jobRef, ordinaryJobCall } from './ordinaryJobs'
+import { computeRunSchema, jobRef, ordinaryJobCall } from './ordinaryJobs'
 import { isOrdinarySource, readOrdinarySource } from './ordinarySources'
 import { executeOrdinaryProject, parseOrdinaryProjectInput } from './ordinaryProject'
 import { applyTextPatches, matchTextPatches } from './textPatchMatch'
@@ -2556,6 +2556,11 @@ export class DocumentToolGateway implements ToolGateway {
     return this.hostTools.preflightArtifactSave(runId, hostArtifactSaveSchema.parse(input), prepareParent)
   }
   /** Main prepares and approves an exact local command; these methods are not model tools. */
+  get usesNativePython() { return this.hostTools.usesNativePython }
+  prepareNativeCompute(runId: string, callId: string, input: unknown) {
+    return this.hostTools.prepareNativeCompute(runId, this.operationIdentity(runId, callId),
+      { language: 'python', ...computeRunSchema.parse(input) })
+  }
   async prepareLocalRun(runId: string, callId: string, intent: LocalToolRunIntent): Promise<LocalToolRunPreview> {
     if (this.run(runId).stopped) throw new ToolError('run-stopped', '任务已停止')
     return this.hostTools.prepareLocalRun(runId, this.operationIdentity(runId, callId), intent)

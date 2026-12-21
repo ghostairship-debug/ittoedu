@@ -99,6 +99,7 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
       </ol>}
     {question && <ExecutionQuestionCard pending={question} onAnswer={answer => elementCards.answer(cardKey, question.runId, question.callId, answer)} />}
     {approval && <ExecutionApprovalCard key={`${approval.runId}:${approval.callId}`} pending={approval}
+      readBlob={ref => window.desktopAPI!.execution!.blob(card.projection.conversationId, ref)}
       onDecide={decision => elementCards.approve(cardKey, approval.runId, approval.callId, decision)} />}
     {(error || card.error || card.textLost) && <p className="element-ai-card__failure" role="alert">{error || card.error || card.textLost}</p>}
     {card.refreshError && <div className="element-ai-card__failure" role="alert">

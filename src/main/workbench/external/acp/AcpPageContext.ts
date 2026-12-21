@@ -40,6 +40,9 @@ export function acpPagePrompt(input: AcpSendInput, page: ReturnType<typeof bound
     JSON.stringify({ path: page.path, version: sourceDocumentVersion(doc), dirty: page.snapshot.dirty,
       writable: input.permission === 'read-only' ? [] : doc.writable, selection: doc.selection, details: details.value }),
     ...(!details.complete ? ['选区或手改有省略，按需查读。'] : []),
+    ...(page.snapshot.dirty ? [input.permission === 'read-only' || !doc.writable.length
+      ? '未保存，磁盘不是当前稿。查读用果铃 file.read。'
+      : '未保存，磁盘不是当前稿。用果铃 file.read、file.patch 按当前稿查改，勿另写磁盘。'] : []),
     ...(changes ? [changes] : []),
   ].join('\n')
   return { text, duplicate }

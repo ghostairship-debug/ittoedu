@@ -137,12 +137,14 @@ describe('ACP Agent selector', () => {
     } finally { cleanup(); }
   });
 
-  it('shows native permission requests even with chat hidden and waits for the original native choice', async () => {
+  it('shows the real Codex choices and outer MCP scope even with chat hidden', async () => {
     const state = nativeSnapshot();
-    state.pendingPermissions = [{ id: 'request-1', title: 'Run MCP tool?', paths: ['原件/甲.html', '副本/甲.html'], options: [
-      { optionId: 'allow-1', name: 'Allow', kind: 'allow_once' },
-      { optionId: 'session', name: 'Allow for this session', kind: 'allow_always' },
-      { optionId: 'deny-1', name: 'Reject', kind: 'reject_once' },
+    state.pendingPermissions = [{ id: 'request-1', title: 'Run MCP tool?', paths: ['原件/甲.html', '副本/甲.html'],
+      mcp: { server: 'guoling', tool: 'tools.call', innerTool: 'file.patch', path: '原件/甲.html' }, options: [
+      { optionId: 'allow_once', name: 'Allow', kind: 'allow_once' },
+      { optionId: 'allow_session', name: 'Allow for this session', kind: 'allow_always' },
+      { optionId: 'allow_always', name: 'Always allow', kind: 'allow_always' },
+      { optionId: 'cancel', name: 'Cancel', kind: 'reject_once' },
     ] }];
     const permissions: string[] = [];
     state.pendingPermissions[0]!.activity = 'guoling · tools.call · file.patch · 原件/甲.html';
@@ -158,17 +160,74 @@ describe('ACP Agent selector', () => {
     try {
       assert.equal(view.queryByRole('menu'), null);
       assert.equal(view.queryByRole('button', { name: '选择 Agent' }), null);
-      assert.ok(view.getByText('Codex 正在等待你批准'));
+      assert.ok(view.getByText('Codex 原生权限 · 待批准'));
       assert.ok(view.getByRole('group', { name: 'Run MCP tool?' }));
-      assert.ok(view.getByRole('button', { name: 'Allow · 仅本次' }));
-      assert.ok(view.getByRole('button', { name: 'Allow for this session' }));
-      assert.ok(view.getByText('guoling · tools.call · file.patch · 原件/甲.html'));
+      assert.ok(view.getByRole('button', { name: '允许一次 Allow' }));
+      assert.ok(view.getByRole('button', { name: '始终允许 Always allow' }));
+      assert.ok(view.getByRole('button', { name: '拒绝 Cancel' }));
+      assert.ok(view.getByText('guoling · tools.call → file.patch'));
+      assert.ok(view.getByText(/tools\.call，可覆盖其他内层工具和路径/));
+      assert.equal(view.queryByText('guoling · tools.call · file.patch · 原件/甲.html'), null);
       assert.ok(view.getByText('原件/甲.html'));
       assert.ok(view.getByText('副本/甲.html'));
       assert.deepEqual(permissions, []);
-      await act(async () => { fireEvent.click(view.getByRole('button', { name: 'Reject' })); });
-      assert.deepEqual(permissions, ['request-1:deny-1']);
+      await act(async () => { fireEvent.click(view.getByRole('button', { name: '允许本会话 Allow for this session' })); });
+      assert.deepEqual(permissions, ['request-1:allow_session']);
       assert.equal(view.queryByRole('menu'), null);
+    } finally { cleanup(); }
+  });
+
+  it('does not infer a session or lasting rule from an unfamiliar ID, kind, agent or title', () => {
+    const state = nativeSnapshot();
+    state.pendingPermissions = [{ id: 'request', title: 'Run MCP tool?', activity: 'guoling · tools.call · file.patch',
+      options: [
+        { optionId: 'other', name: 'Trust', kind: 'allow_always' },
+        { optionId: 'allow_session', name: 'Proceed', kind: 'other' },
+        { optionId: 'unknown', name: 'allow_always', kind: 'allow_always' },
+      ] }];
+    const view = render(<AcpPermissionRequests snapshot={state} onPermission={noOp} />);
+    try {
+      assert.ok(view.getByText('guoling · tools.call · file.patch'));
+      assert.deepEqual(view.getAllByRole('button').map(button => button.textContent), ['Trust', 'Proceed', '允许（期限未说明）']);
+      state.pendingPermissions[0]!.options = [{ optionId: 'allow_session', name: 'Trust', kind: 'allow_always' }];
+      view.rerender(<AcpPermissionRequests snapshot={{ ...state, selectedAgentId: 'opencode' }} onPermission={noOp} />);
+      assert.ok(view.getByRole('button', { name: 'Trust' }));
+      assert.equal(view.queryByText(/会话授权|长期授权/), null);
+    } finally { cleanup(); }
+  });
+
+  it('keeps pending requests independent and sends only the chosen native option for each', async () => {
+    const state = nativeSnapshot();
+    state.pendingPermissions = [
+      { id: 'read', title: 'Read', mcp: { server: 'server', tool: 'file.read', path: 'notes.txt' }, options: [
+        { optionId: 'allow_session', name: 'allow_session', kind: 'allow_always' },
+        { optionId: 'allow_once', name: 'allow_once', kind: 'allow_once' },
+      ] },
+      { id: 'command', title: 'Run', activity: 'node --version', options: [{ optionId: 'cancel', kind: 'reject_once', name: '' }] },
+    ];
+    let fail!: (error: Error) => void;
+    const pending = new Promise<void>((_, reject) => { fail = reject; });
+    const decisions: string[] = [];
+    const view = render(<AcpPermissionRequests snapshot={state} onPermission={async (id, optionId) => {
+      decisions.push(id + ':' + optionId);
+      if (decisions.length === 1) await pending;
+    }} />);
+    try {
+      const read = within(view.getByRole('group', { name: 'Read' }));
+      const command = within(view.getByRole('group', { name: 'Run' }));
+      assert.ok(read.getByText(/file\.read，可覆盖其他路径/));
+      assert.equal(read.queryByText(/内层工具/), null);
+      assert.ok(read.getByRole('button', { name: '允许本会话' }));
+      const once = read.getByRole('button', { name: '允许一次' });
+      fireEvent.click(once);
+      fireEvent.click(once);
+      await act(async () => { fireEvent.click(command.getByRole('button', { name: '拒绝' })); });
+      assert.deepEqual(decisions, ['read:allow_once', 'command:cancel']);
+      await act(async () => { fail(new Error('未送达')); });
+      assert.equal(read.getByRole('alert').textContent, '未送达');
+      assert.equal(command.queryByRole('alert'), null);
+      await act(async () => { fireEvent.click(once); });
+      assert.deepEqual(decisions, ['read:allow_once', 'command:cancel', 'read:allow_once']);
     } finally { cleanup(); }
   });
 });

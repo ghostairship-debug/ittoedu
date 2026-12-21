@@ -52,7 +52,7 @@ async function fixture(provider: ModelProvider, resolveSelection?: ConstructorPa
   let engine!: ExecutionEngine
   const delegation = new DelegationJobService({ directory: path.join(root, 'jobs'), copyRootBase: path.join(root, 'copies'),
     nativeRunner: new NativeTaskRunner({ engine: () => engine, resolveSelection }) })
-  const jobs = new HostJobService({ delegation, images: {} as ImageGenerationService })
+  const jobs = new HostJobService({ delegation, images: { list: async () => [] } as unknown as ImageGenerationService })
   host.tools.configureHostServices({ jobs,
     beginRun: async grant => { grants.set(grant.runId, grant) }, stopRun: runId => { grants.delete(runId) },
     taskInputs: { freeze: async (runId, sources) => Promise.all(sources.map(async source => {
@@ -94,10 +94,10 @@ it('uses the same Engine for a complete tool loop, source reading, revision, sea
   let childTurns = 0, job = '', parentRunId = '', childRunId = ''
   const provider: ModelProvider = { async *stream(request) {
     expect(request.selection).toEqual(selection)
-    const delegate = request.tools?.find(tool => tool.name === 'delegate.agent')
-    expect(delegate?.description).toContain('"maxConcurrentNative":2')
-    expect(delegate?.description).toContain('"inheritedModel":"' + selection.model + '"')
     if (childRequest(request)) {
+      const delegate = request.tools?.find(tool => tool.name === 'delegate.agent')
+      expect(delegate?.description).toContain('"maxConcurrentNative":2')
+      expect(delegate?.description).toContain('"inheritedModel":"' + selection.model + '"')
       expect(body(request)).not.toContain('PRIVATE_PARENT_HISTORY_MUST_NOT_BE_FORKED')
       const parentJob = /"replyToParentJob":"([^"]+)"/.exec(body(request))?.[1]
       job ||= parentJob!
@@ -107,7 +107,7 @@ it('uses the same Engine for a complete tool loop, source reading, revision, sea
       childRunId = snapshot.childRunId!
       const steps = [
         { name: 'file.read', input: { path: 'input.txt' } },
-        { name: 'delegate.message', input: { job: parentJob!, text: '子任务已核对来源，正在形成候选。' } },
+        { name: 'delegate.agent', input: { job: parentJob!, text: '子任务已核对来源，正在形成候选。' } },
         { name: 'file.write', input: { mode: 'create', path: 'candidate.md', content: '# 场景\nsource = 7\n草稿' } },
         { name: 'file.patch', input: { path: 'candidate.md', oldText: '草稿', newText: '已修订' } },
         { name: 'file.read', input: { path: 'candidate.md' } },
@@ -117,14 +117,24 @@ it('uses the same Engine for a complete tool loop, source reading, revision, sea
       yield completed(request, step ? [step] : [], '候选文件已修订并回读'); return
     }
     const receipts = data(request)
-    const submitted = receipts.find(value => typeof value.job === 'string' && !value.kind)
-    if (!submitted) yield completed(request, [{ name: 'delegate.agent', input: { goal: '完成一个独立场景', sources: ['input.txt'],
-      sharedBrief: '沿来源陈述，形成候选正文', role: '场景作者', outputs: ['candidate.md'] } }])
-    else if (!receipts.some(value => value.kind === 'delegation' && value.status === 'ready')) {
-      job = String(submitted.job)
-      yield completed(request, [{ name: 'job.wait', input: { job, milliseconds: 30_000 } }])
+    expect(request.tools?.some(tool => tool.name.startsWith('delegate.'))).toBe(false)
+    const last = request.messages.findLast(message => message.role === 'tool')
+    if (last && JSON.parse(String(last.content)).kind === 'error') throw new Error(String(last.content))
+    const ready = receipts.find(value => value.kind === 'delegation' && value.status === 'ready')
+    if (!receipts.length) {
+      // The host submits the professional task. The ordinary parent discovers
+      // the same job through its fixed file tools.
+      const submitted = await h.host.tools.execute(parentRunId, 'scene-author', { name: 'delegate.agent',
+        input: { goal: '完成一个独立场景', sources: ['input.txt'], sharedBrief: '沿来源陈述，形成候选正文', role: '场景作者', outputs: ['candidate.md'] } })
+      if (submitted.kind !== 'read') throw new Error(JSON.stringify(submitted))
+      job = (submitted.data as { job: string }).job
+      yield completed(request, [{ name: 'file.list', input: { source: 'jobs' } }])
+    } else if (!ready) {
+      expect(receipts[0].entries).toContainEqual(expect.objectContaining({ job, historical: false }))
+      yield completed(request, [{ name: 'file.read', input: { source: 'jobs', job, waitMs: 30_000 } }])
     } else if (!receipts.some(value => value.status === 'read' && value.verifiedBytes === true)) {
-      yield completed(request, [{ name: 'delegate.read', input: { job, name: 'candidate.md' } }])
+      const artifact = (ready.snapshot as { artifacts: Array<{ source: string; digest: string }> }).artifacts[0]
+      yield completed(request, [{ name: 'file.read', input: { source: 'artifact', sourceId: artifact.source, version: artifact.digest } }])
     } else if (!receipts.some(value => value.saved === true)) {
       const candidate = receipts.find(value => value.status === 'read' && value.verifiedBytes === true)!
       expect(candidate).toMatchObject({ candidateComplete: true, childRunId, text: '# 场景\nsource = 7\n已修订' })
@@ -142,7 +152,8 @@ it('uses the same Engine for a complete tool loop, source reading, revision, sea
   expect(child?.input.documents).toEqual([])
   expect(child?.input.workspaceRoot).not.toBe(h.workspaceRoot)
   expect(child?.input.conversationId).not.toBe(parent.input.conversationId)
-  expect(child?.tools.map(tool => tool.call.name)).toEqual(['file.read', 'delegate.message', 'file.write', 'file.patch', 'file.read'])
+  expect(child?.tools.map(tool => tool.call.name)).toEqual(['file.read', 'delegate.agent', 'file.write', 'file.patch', 'file.read'])
+  expect(child?.tools[1].result).toMatchObject({ kind: 'read', data: { status: 'accepted' } })
   expect(parent.workingNote?.userConstraints).not.toContain('子任务已核对来源，正在形成候选。')
   expect(parent.steering).toEqual(expect.arrayContaining([expect.objectContaining({ senderRunId: childRunId,
     replyJob: job, senderRole: '场景作者' })]))
@@ -211,7 +222,7 @@ it('resumes the child history in a new candidate directory, keeps intermediate f
       await Promise.race([releaseParent.promise, new Promise<void>(resolve => options?.signal?.addEventListener('abort', () => resolve(), { once: true }))])
       if (!options?.signal?.aborted) yield completed(request); return
     }
-    if (!body(request).includes('来自父智能体')) {
+    if (!body(request).includes('继续原候选，修订到第二版')) {
       if (initialTurns === 0) { childEntered.resolve(); await releaseChild.promise }
       initialTurns++
       const receipts = data(request)
@@ -225,7 +236,7 @@ it('resumes the child history in a new candidate directory, keeps intermediate f
     if (resumedTurns > 0) expect(body(request)).toContain('private child intermediate')
     expect(body(request)).not.toContain('PRIVATE_PARENT_HISTORY_MUST_NOT_BE_FORKED')
     const step = [
-      { name: 'context.read', input: { sourceId: historySource } },
+      { name: 'file.read', input: { source: 'history', sourceId: historySource } },
       { name: 'file.read', input: { path: 'notes.txt' } },
       { name: 'file.patch', input: { path: 'candidate.md', oldText: 'candidate-v1', newText: 'candidate-v2' } },
     ][resumedTurns++]
@@ -239,7 +250,8 @@ it('resumes the child history in a new candidate directory, keeps intermediate f
   await childEntered.promise
   const childRunId = (await h.delegation.status(parent.runId, originalJob)).childRunId!
   const originalRecord = await h.engine.read(childRunId)
-  await h.host.tools.execute(parent.runId, 'to-child', { name: 'delegate.message', input: { job: originalJob, text: '继续保持独立来源记录' } })
+  expect(await h.host.tools.execute(parent.runId, 'to-child', { name: 'delegate.agent', input: { job: originalJob, text: '继续保持独立来源记录' } }))
+    .toMatchObject({ kind: 'read', data: { status: 'accepted' } })
   const received = await h.engine.read(childRunId)
   expect(received?.steering).toEqual(expect.arrayContaining([expect.objectContaining({ senderRunId: parent.runId,
     replyJob: originalJob, senderRole: '父任务', text: '继续保持独立来源记录' })]))
@@ -255,7 +267,7 @@ it('resumes the child history in a new candidate directory, keeps intermediate f
   const originalSource = await h.delegation.readArtifact(parent.runId, originalJob, 'candidate.md')
   expect(Buffer.from(originalSource.bytes).toString()).toBe('candidate-v1')
   const resumedInput = { job: originalJob, goal: '继续原候选，修订到第二版', outputs: ['candidate.md'] }
-  const resumed = await h.host.tools.execute(parent.runId, 'native-resume', { name: 'delegate.resume', input: resumedInput })
+  const resumed = await h.host.tools.execute(parent.runId, 'native-resume', { name: 'delegate.agent', input: resumedInput })
   if (resumed.kind !== 'read') throw new Error(JSON.stringify(resumed))
   const resumedJob = (resumed.data as { job: string }).job
   const ended = await h.delegation.wait(parent.runId, resumedJob, 30_000)
@@ -272,10 +284,10 @@ it('resumes the child history in a new candidate directory, keeps intermediate f
   const turns = initialTurns + resumedTurns
   // Job recovery returns its latest durable observation, not the dated start view.
   // Reusing the submission must preserve the original job and child identity.
-  expect(await h.host.tools.execute(parent.runId, 'native-resume', { name: 'delegate.resume', input: resumedInput }))
+  expect(await h.host.tools.execute(parent.runId, 'native-resume', { name: 'delegate.agent', input: resumedInput }))
     .toMatchObject({ kind: 'read', data: { job: resumedJob, requestDigest: ended.requestDigest, childRunId: ended.childRunId,
       status: 'ready', candidateComplete: true, artifacts: ended.artifacts } })
-  expect(await h.host.tools.execute(parent.runId, 'native-resume', { name: 'delegate.resume', input: { ...resumedInput, goal: '改成另一个任务' } }))
+  expect(await h.host.tools.execute(parent.runId, 'native-resume', { name: 'delegate.agent', input: { ...resumedInput, goal: '改成另一个任务' } }))
     .toMatchObject({ kind: 'error', code: 'operation-payload-mismatch' })
   expect(initialTurns + resumedTurns).toBe(turns)
   await h.engine.stop(parent.runId)
@@ -326,7 +338,7 @@ it('projects child questions and approvals into the parent timeline and accepts 
     childTurns++
     if (childTurns === 1) yield completed(request, [{ name: 'ask_user', input: { question: '候选场景要采用哪种语气？',
       options: [{ label: '正式' }, { label: '活泼' }] } }], 'PRIVATE_CHILD_PROCESS_TEXT')
-    else if (childTurns === 2) yield completed(request, [{ name: 'file.create', input: { path: h.workspaceRoot, name: 'unapproved.md' } }])
+    else if (childTurns === 2) yield completed(request, [{ name: 'file.write', input: { mode: 'create', path: path.join(h.workspaceRoot, 'unapproved.md'), content: '不得写入' } }])
     else if (childTurns === 3) {
       expect(body(request)).toContain('"status":"answered"')
       expect(body(request)).toContain('活泼')
@@ -347,7 +359,7 @@ it('projects child questions and approvals into the parent timeline and accepts 
     delegation: { parentRunId: parent.runId, jobId: job }, question: { text: '候选场景要采用哪种语气？' } })
   expect(question.runId).not.toBe(parent.runId)
   expect((await h.engine.read(question.runId))?.delegatedBy).toEqual({ runId: parent.runId, jobId: job })
-  expect(await h.host.tools.execute(parent.runId, 'suggest-answer', { name: 'delegate.message', input: { job, text: '父智能体建议选择正式。' } }))
+  expect(await h.host.tools.execute(parent.runId, 'suggest-answer', { name: 'delegate.agent', input: { job, text: '父智能体建议选择正式。' } }))
     .toMatchObject({ kind: 'read', data: { status: 'accepted' } })
   expect(childTurns).toBe(1)
   expect((await h.engine.read(question.runId))?.tools.find(tool => tool.callId === question.callId)?.state).toBe('executing')
@@ -359,7 +371,7 @@ it('projects child questions and approvals into the parent timeline and accepts 
   expect(approval).toMatchObject({ runId: question.runId, delegation: { parentRunId: parent.runId, jobId: job },
     approval: { reason: 'outside-workspace', documents: [path.join(h.workspaceRoot, 'unapproved.md')] } })
   await expect(fs.stat(path.join(h.workspaceRoot, 'unapproved.md'))).rejects.toThrow()
-  expect(await h.host.tools.execute(parent.runId, 'suggest-approval', { name: 'delegate.message', input: { job, text: '父智能体希望继续创建。' } }))
+  expect(await h.host.tools.execute(parent.runId, 'suggest-approval', { name: 'delegate.agent', input: { job, text: '父智能体希望继续创建。' } }))
     .toMatchObject({ kind: 'read', data: { status: 'accepted' } })
   expect(childTurns).toBe(2)
   expect(pendingApproval(await h.events.snapshot('parent-conversation'))?.callId).toBe(approval.callId)

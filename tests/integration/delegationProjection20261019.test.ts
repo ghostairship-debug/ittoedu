@@ -22,7 +22,8 @@ function run(runId: string, delegatedBy?: ExecutionRunRecord['delegatedBy']): Ex
 async function fixture(records: ExecutionRunRecord[], options?: Pick<ConstructorParameters<typeof ExecutionDelegationProjection>[0], 'jobAnchor' | 'readJob' | 'publishedJob' | 'viewJob'>) {
   const directory = await fs.mkdtemp(path.join(tmpdir(), 'delegation-projection-'))
   const events = new ExecutionEventStore({ directory }), runs = new Map(records.map(record => [record.runId, record]))
-  const projection = new ExecutionDelegationProjection({ ...options, readRun: async runId => runs.get(runId) ?? null, append: event => events.append(event) })
+  const projection = new ExecutionDelegationProjection({ ...options, readRun: async runId => runs.get(runId) ?? null,
+    readBlob: (conversationId, ref) => events.readBlob(conversationId, ref), append: event => events.append(event) })
   const unsubscribe = events.subscribe(event => projection.enqueue(event))
   const flush = async () => { await events.flushPending(); await projection.flush(); await events.flushPending() }
   cleanups.push(() => fs.rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
@@ -110,6 +111,30 @@ it('shows one original interaction through a nested owner chain without forwardi
   expect(executionActivity(parent)).toMatchObject({ activeRuns: 1, waitingRuns: 0, busy: true })
   const recovered = new ExecutionEventStore({ directory: h.directory })
   expect((await recovered.snapshot('root-conversation')).items).toEqual(parent.items)
+})
+
+it.each([4600, 17_000])('lets the parent read a delegated local command with a %i-character argument from its own timeline', async length => {
+  const h = await fixture([run('root'), run('child', { runId: 'root', jobId: 'job' }), run('unrelated')])
+  const stdin = '完整标准输入'
+  const prepared = { executable: 'C:/bin/node.exe', args: ['-e', 'x'.repeat(length), '末项'], cwd: 'C:/copy',
+    stdinByteLength: Buffer.byteLength(stdin), sources: [{ source: 'notes.txt', name: 'notes.txt', byteLength: 12 }], outputs: [] }
+  const approval = { kind: 'local-command' as const, reason: 'ask' as const, singleUse: true as const,
+    summary: '运行本地命令 node.exe', documents: [prepared.cwd, 'notes.txt'],
+    preview: JSON.stringify({ ...prepared, stdin }).slice(0, 3800) + '\n完整参数见本次工具调用详情。' }
+  const child = await h.append('child', 'command-open', 'tool', 'command', { status: 'approval', toolName: 'local.run',
+    approval, output: JSON.stringify({ prepared, stdin }) })
+  await h.flush()
+  expect(Boolean(child.data.outputRef)).toBe(length > 16 * 1024)
+  const parent = await h.events.timelinePage('root-conversation', 'assistant', [])
+  const pending = parent.pendingApproval
+  expect(pending).toMatchObject({ runId: 'child', callId: 'command', approval,
+    delegation: { runId: 'child', callId: 'command', parentRunId: 'root', jobId: 'job' } })
+  expect(pendingApproval(await h.events.snapshot('root-conversation'))).toEqual(pending)
+  const detail = pending?.localDetail
+  if (!detail) throw new Error('Missing full command in the parent approval')
+  const raw = typeof detail === 'string' ? detail : Buffer.from(await h.events.readBlob('root-conversation', detail)).toString('utf8')
+  expect(JSON.parse(raw)).toEqual({ prepared, stdin })
+  expect((await h.events.snapshot('unrelated-conversation')).items).toEqual([])
 })
 
 it('closes an unanswered child approval and keeps a sibling with the same call ID independently addressable', async () => {

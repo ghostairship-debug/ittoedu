@@ -26,13 +26,18 @@ export function configureHeadlessExternalMcp(): void { headless = true }
 
 async function confirmExternalChange(request: ExternalApproval, nativeWorker = false): Promise<boolean> {
   if (headless) throw new Error('后台宿主无法显示交互授权；请使用已授权工作空间内路径，或连接图形宿主完成批准。')
+  const local = request.local ?? request.python
   const options: MessageBoxOptions = { type: 'question',
-    title: nativeWorker ? '原生 Agent 子任务请求授权' : request.local ? '果铃请求运行本地命令' : '果铃请求代办修改',
+    title: nativeWorker ? '原生 Agent 子任务请求授权' : local ? '果铃请求运行本地程序'
+      : request.image ? '果铃请求发送图片任务' : '果铃请求代办修改',
     message: nativeWorker ? `${request.clientName} 请求「${request.label}」` : `${request.clientName} 请求果铃执行「${request.label}」`,
     detail: [nativeWorker ? '只批准原生子任务的本次操作。'
+      : request.python ? '本次使用本机 Python，以当前系统用户权限运行，可能安装所列依赖。'
       : request.local ? '请确认本次要运行的程序和输入。工作空间文件权限不包括本地命令。'
+      : request.image ? '本次会向图片服务发送提示词及指定的参考图，可能产生费用。'
       : request.reason === 'ask' ? '你要求果铃在修改前询问。' : '修改目标位于当前工作空间之外。',
-      ...(request.local ? [JSON.stringify(request.local, null, 2)] : []),
+      ...(request.image && request.reason === 'outside-workspace' ? ['修改目标位于当前工作空间之外。'] : []),
+      ...(local || request.image ? [JSON.stringify(local ?? request.image, null, 2)] : []),
       ...(request.paths?.length ? ['涉及：', ...request.paths] : [])].join('\n'),
     buttons: ['允许一次', '拒绝'], defaultId: 1, cancelId: 1, noLink: true }
   const window = mainWindow?.()

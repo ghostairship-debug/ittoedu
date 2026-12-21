@@ -1,3 +1,4 @@
+import type { ExecutionEventStore } from './ExecutionEventStore'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
 import type { ExecutionEvent, ExecutionEventInput } from '../../../shared/workbench/executionEvents'
 import type { ExecutionDelegationChildView } from '../../../shared/workbench/delegation'
@@ -17,6 +18,7 @@ export class ExecutionDelegationProjection {
   private readonly currentJobs = new Map<string, string>()
   constructor(private readonly options: {
     readRun(runId: string): Promise<ExecutionRunRecord | null>
+    readBlob?: ExecutionEventStore['readBlob']
     append(event: ExecutionEventInput): Promise<unknown>
     jobAnchor?(runId: string, operationId: string): Promise<JobAnchor | undefined>
     readJob?(runId: string, jobId: string): Promise<DelegationJobSnapshot>
@@ -138,8 +140,13 @@ export class ExecutionDelegationProjection {
       watched?.delete(event.itemId)
       if (!watched?.size) this.open.delete(event.runId)
     }
+    // Blob references are conversation-scoped. Let the parent's store own its copy.
+    const local = pending && approval?.kind === 'local-command'
+    const output = local && event.data.outputRef && this.options.readBlob
+      ? Buffer.from(await this.options.readBlob(event.conversationId, event.data.outputRef)).toString('utf8')
+      : local ? event.data.output : undefined
     await this.forward(child, event, event.itemId, {
-      ...interaction, status: event.data.status,
+      ...interaction, status: event.data.status, ...(output && { output }),
       ...(event.data.answer ? { answer: event.data.answer } : {}),
       ...(event.data.decision ? { decision: event.data.decision } : {}),
       ...(event.data.error ? { error: event.data.error } : {}),

@@ -229,6 +229,39 @@ it.each(['workspace', 'read-only'] as const)('keeps the %s selection across a fo
   expect((await f.host.internalAPI.read(other.documentId)).dirty).toBe(false)
 })
 
+it.each(['inside', 'outside'] as const)('checks the current workspace boundary for a rebound %s target after dropping full access', async location => {
+  const f = await fixture('full', undefined, 'codex')
+  const filename = path.join(location === 'inside' ? f.workspace : f.directory, 'agenda.html')
+  const source = '<!doctype html><h1>Morning</h1>'
+  await fs.writeFile(filename, source)
+  const { documentId, epoch, revision } = await f.host.open(filename)
+  const documents = [{ documentId, epoch, revision, writable: [{ kind: 'document' as const }] }]
+  const client = await f.connect()
+  const previous = await f.service.prepareManagedTask({ documents })
+  await f.service.suspendManaged()
+  f.state.permission = 'workspace'
+  const current = await f.service.prepareManagedTask({ documents })
+  expect(previous.pageTarget).toEqual(expect.any(String))
+  expect(current.pageTarget).toEqual(expect.any(String))
+  const patch = (target?: string) => client.invoke('file.patch', { target, oldText: 'Morning', newText: 'Evening' })
+  expect((await patch(previous.pageTarget)).isError).toBe(true)
+  expect((await client.invoke('file.read', { path: filename })).structuredContent.result.data.text).toBe(source)
+  expect(f.approvals).toEqual([])
+
+  const result = await patch(current.pageTarget)
+  if (location === 'outside') {
+    expect.soft(f.approvals).toEqual([expect.objectContaining({ reason: 'outside-workspace', paths: [await fs.realpath(filename)] })])
+    expect.soft(result).toMatchObject({ isError: true, structuredContent: { result: { code: 'approval-denied' } } })
+    expect.soft(await f.host.internalAPI.read(documentId)).toMatchObject({ revision, dirty: false, undoDepth: 0, model: { source } })
+  } else {
+    expect(result.isError).toBe(false)
+    expect(f.approvals).toEqual([])
+    expect(await f.host.internalAPI.read(documentId)).toMatchObject({ revision: revision + 1, dirty: true, undoDepth: 1,
+      model: { source: source.replace('Morning', 'Evening') } })
+  }
+  expect(await fs.readFile(filename, 'utf8')).toBe(source)
+})
+
 it('keeps one original confirmation for outside writes and cancels preparation before a late run can be used', async () => {
   const f = await fixture()
   await f.service.prepareManagedTask({ documents: [] })

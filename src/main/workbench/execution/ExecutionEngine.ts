@@ -67,7 +67,7 @@ import { createCourseFromHtml } from '../htmlImport/CreateCourseFromHtml'
 import { USER_QUESTION_TOOL, USER_QUESTION_USAGE_GUIDANCE, answerForModel, answerProblem, sameAnswer, userAnswerSchema, userQuestionInputSchema, userQuestionView, advancementModeForAnswer, type UserAnswer, type UserQuestionView } from '../../../shared/workbench/userQuestion'
 import { DEFAULT_PERMISSION_MODE, recordedPermissionMode, isInsideRoot, type ApprovalDecision, type ApprovalView, type ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
 import { modelGenerationRetry, waitForGenerationRetry } from './modelGenerationRetry'
-import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas, filePatchEdit, filePatchEdits, namedFile, sourceDraft, agentFileMutationNames, isAgentFileTool, type AgentFileService } from '../../../core/tools/AgentFileTools'
+import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas, filePatchEdit, filePatchEdits, namedFile, sourceDraft, agentFileMutationNames, isAgentFileTool, type AgentFileContext, type AgentFileService } from '../../../core/tools/AgentFileTools'
 import { isOfficeContentTool, officeContentSchemas } from '../../../core/tools/OfficeContentTools'
 import { taskNoteInputSchema, initialWorkingNote, continuedWorkingNote, prepareTaskNote } from '../../../core/tools/TaskNoteTools'
 import { artifactDeliverySource, delegationArtifactSource, hostArtifactSaveSchema, resolveArtifactSource, resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
@@ -316,8 +316,8 @@ type ProfessionalCatalog = typeof import('../../../core/tools/ToolCatalog')
 function externalService(call: ModelToolCall): call is OrdinaryExternalCall {
   return call.name === 'web.search' || call.name === 'web.open' || call.name === 'image.generate' || call.name === 'image.edit'
 }
-function ordinaryImageRequest(active: ActiveRun, call: ModelToolCall) {
-  return active.ordinary && (call.name === 'image.generate' || call.name === 'image.edit')
+function imageRequest(call: ModelToolCall) {
+  return call.name === 'image.generate' || call.name === 'image.edit'
 }
 function jobRead(call: { name: string; input?: unknown }) {
   if (call.name === 'job.wait') return 'wait'
@@ -3554,8 +3554,9 @@ export class ExecutionEngine {
     } catch { return null } // The executing owner rejects malformed input without a write prompt.
     if (effect === 'job-cancel' || effect === 'delegation-message') return null
     // File permission (including an earlier allow-all) cannot approve a billable external job.
-    if (ordinaryImageRequest(active, tool.call)) return 'ask'
-    if (name === 'local.run') return active.permission === 'full' ? null : 'ask' // Full permission is the existing OS-command authority; file grants alone are insufficient.
+    if (imageRequest(tool.call)) return 'ask'
+    if (name === 'local.run' || name === 'compute.run' && this.options.gateway.usesNativePython)
+      return active.permission === 'full' ? null : 'ask'
     if (this.browserWrite(tool)) return 'ask'
     if (name === 'mcp.invoke') return null
     const capability = ordinary ? ordinaryToolCapability(name) : registration?.capability
@@ -3603,23 +3604,28 @@ export class ExecutionEngine {
     }
     return safeDetailJson(tool.call.input, 3600).slice(0, 4000)
   }
-  private async requestApproval(active: ActiveRun, tool: ExecutionToolRecord, reason: ApprovalView['reason'], fileTargets?: readonly string[], local?: LocalToolRunPreview): Promise<ApprovalDecision | 'stopped' | 'steering'> {
+  private async requestApproval(active: ActiveRun, tool: ExecutionToolRecord, reason: ApprovalView['reason'], fileTargets?: readonly string[],
+    python?: Awaited<ReturnType<DocumentToolGateway['prepareNativeCompute']>>['preview'], local?: LocalToolRunPreview): Promise<ApprovalDecision | 'stopped' | 'steering'> {
     const { record } = active, label = toolLabel(tool.call.name)
     const touched = this.options.gateway.documentsOfHandles(record.runId, stringsIn(tool.call.input))
-    const image = ordinaryImageRequest(active, tool.call)
-    const documents = fileTargets?.length ? fileTargets.slice(0, 20)
+    const image = imageRequest(tool.call)
+    const documents = python ? [] : fileTargets?.length ? fileTargets.slice(0, 20)
       : (touched.length || image ? touched : [...active.documentNames.keys()]).map(id => active.documentNames.get(id) ?? '已引用文档').slice(0, 20)
     const summary = image ? (tool.call.name === 'image.edit' ? '向图片服务发送提示和参考图以改图' : '向图片服务发送提示以生图') + '（可能计费）'
+      : python ? '运行本机 Python（当前用户权限）'
       : local ? ('运行本地命令 ' + baseName(local.executable)).slice(0, 500) : label
-    const view: ApprovalView = { summary, documents, reason, ...(local ? { kind: 'local-command' as const } : {}), preview: await this.approvalPreview(active, tool, local) }
+    const view: ApprovalView = { summary, documents, reason, ...(local || python ? { kind: 'local-command' as const } : {}),
+      preview: python ? JSON.stringify(python).slice(0, 3900) : await this.approvalPreview(active, tool, local) }
+    const intent = local && localRunSchema.parse(tool.call.input)
     return this.waitForApproval(active, tool.callId, tool.call.name, view,
-      !image && !this.browserWrite(tool) && tool.call.name !== 'local.run', local ? {
-        input: JSON.stringify(localRunSchema.parse(tool.call.input)),
-        output: JSON.stringify({ prepared: local, stdin: localRunSchema.parse(tool.call.input).stdin ?? '' }),
+      !image && !this.browserWrite(tool) && !local && !python && reason !== 'outside-workspace',
+      python ? { output: JSON.stringify(python) } : intent ? {
+        input: JSON.stringify(intent),
+        output: JSON.stringify({ prepared: local, stdin: intent.stdin ?? '', timeoutMs: intent.timeoutMs }),
       } : undefined)
   }
   private async waitForApproval(active: ActiveRun, callId: string, toolName: string, view: ApprovalView,
-    allowAll: boolean, details?: { input: string; output: string }): Promise<ApprovalDecision | 'stopped' | 'steering'> {
+    allowAll: boolean, details?: { input?: string; output: string }): Promise<ApprovalDecision | 'stopped' | 'steering'> {
     const { record } = active, label = view.summary
     await active.steeringAcceptance?.catch(() => undefined)
     // Open the approval before anyone can see it, so an immediate decision or stop always finds it.
@@ -4744,6 +4750,7 @@ export class ExecutionEngine {
       tool.writeScopes ??= await this.options.gateway.effectWriteScopes(record.runId, tool.call)
     }
     let filePreflight: { paths: string[]; outside: boolean } | undefined
+    let patchAtApproval: AgentFileContext['patchAtApproval']
     const original = record.input.documents[0]
     const create = tool.call.name === 'file.write'
       ? agentFileSchemas['file.write'].options[0].safeParse(tool.call.input).data : undefined
@@ -4753,10 +4760,12 @@ export class ExecutionEngine {
     const named = !!(create?.name || create?.path)
     const readOnlyRoots = active.readOnlyRoots
     if (precomputed === undefined && !filePreflightError && tool.state !== 'returned' && route !== 'gateway' && fileMutationNames.has(tool.call.name) && this.options.files && record.input.workspaceRoot) try {
-      filePreflight = await this.options.files.preflightMutation({ runId: record.runId, workspaceRoot: record.input.workspaceRoot,
+      const context: AgentFileContext = { runId: record.runId, workspaceRoot: record.input.workspaceRoot,
         assemblyRoot: active.assemblyRoot, readOnlyRoots, htmlCopyFrom,
         conversationHomeRoot: record.input.conversationHomeRoot, conversationHome: record.input.conversationHome,
-        permission: active.permission, boundPaths: active.boundPaths }, tool.call.name as typeof agentFileMutationNames[number], tool.call.input)
+        permission: active.permission, boundPaths: active.boundPaths }
+      filePreflight = await this.options.files.preflightMutation(context, tool.call.name as typeof agentFileMutationNames[number], tool.call.input)
+      patchAtApproval = context.patchAtApproval
       tool.effectPaths = filePreflight.paths
       if (named) {
         const html = /\.html?$/i.test(filePreflight.paths[0] ?? '')
@@ -4825,7 +4834,11 @@ export class ExecutionEngine {
         let artifactPreflight: Awaited<ReturnType<HostArtifactDeliveryService['preflight']>> | undefined
         let preflightError = filePreflightError
         let artifactPreflightFailure = false
-        let local: LocalToolRunPreview | undefined
+        let local: LocalToolRunPreview | undefined, python: Awaited<ReturnType<DocumentToolGateway['prepareNativeCompute']>> | undefined
+        if (tool.call.name === 'compute.run' && this.options.gateway.usesNativePython && active.permission !== 'full'
+          && ordinaryToolEffect(tool.call.name, tool.call.input) !== 'job-cancel') try {
+          python = await this.options.gateway.prepareNativeCompute(record.runId, tool.callId, tool.call.input)
+        } catch (error) { preflightError = error instanceof Error ? error.message : String(error) }
         if (tool.call.name === 'local.run' && ordinaryToolEffect(tool.call.name, tool.call.input) !== 'job-cancel') try {
           local = await this.options.gateway.prepareLocalRun(record.runId, tool.callId, localRunSchema.parse(tool.call.input))
         } catch (error) { preflightError = error instanceof Error ? error.message : String(error) }
@@ -4856,7 +4869,7 @@ export class ExecutionEngine {
           ?? ((fileMutationNames.has(tool.call.name) || isOfficeContentTool(tool.call.name) && tool.call.name !== 'office.inspect') && active.permission === 'workspace' && filePreflight?.outside ? 'outside-workspace' : null)
           ?? (artifactPreflight?.approvalRequired ? artifactPreflight.outsideWorkspace ? 'outside-workspace' : 'ask' : null)
         const decision = reason ? await this.requestApproval(active, tool, reason,
-          filePreflight?.paths ?? (local ? [local.cwd, ...local.sources.map(source => source.name)] : artifactPreflight ? [artifactPreflight.path] : undefined), local) : 'allow'
+          filePreflight?.paths ?? (local ? [local.cwd, ...local.sources.map(source => source.name)] : artifactPreflight ? [artifactPreflight.path] : undefined), python?.preview, local) : 'allow'
         if (decision === 'steering') { await this.cancelUnstartedForSteering(active, tool); return }
         if ((decision === 'allow' || decision === 'allow-all') && browserWrite && !browserTaskAuthorized && !browserApprovalError && !active.stopped) {
           const input = tool.call.input as { arguments?: unknown; snapshotId?: unknown }
@@ -4874,15 +4887,18 @@ export class ExecutionEngine {
               tool: browserWrite, arguments: args, snapshotId })
           } catch (error) { browserApprovalError = error instanceof Error ? error.message : String(error) }
         }
-        if (local && !active.stopped && (decision === 'allow' || decision === 'allow-all')) try {
-          await this.options.gateway.authorizeLocalRun(record.runId, tool.callId, localRunSchema.parse(tool.call.input))
+        if ((local || python) && !active.stopped && (decision === 'allow' || decision === 'allow-all')) try {
+          if (python) python.approve()
+          else await this.options.gateway.authorizeLocalRun(record.runId, tool.callId, localRunSchema.parse(tool.call.input))
         } catch (error) { preflightError = error instanceof Error ? error.message : String(error) }
         if (nativeRejection) tool.result = nativeRejection
         else if (batchPreflight) tool.result = batchPreflight
         else if (preflightError) tool.result = { kind: 'error', code: artifactPreflightFailure ? 'artifact-not-published'
           : tool.call.name === 'local.run' ? 'local-tool-preparation-failed' : 'file-tool-failed', message: preflightError }
         else if (decision === 'deny') tool.result = { kind: 'error', code: 'user-denied',
-          message: local ? '你拒绝了这次本地命令，未执行。' : browserWrite ? '你拒绝了这次浏览器操作，未执行。' : '你拒绝了这次修改，文件没有改变' }
+          message: imageRequest(tool.call) ? '你拒绝了这次图片请求，未发送。'
+            : python ? '你拒绝了本次本机 Python 运行，未执行。' : local ? '你拒绝了这次本地命令，未执行。'
+            : browserWrite ? '你拒绝了这次浏览器操作，未执行。' : '你拒绝了这次修改，文件没有改变' }
         else if (decision === 'stopped' || active.stopped) tool.result = { kind: 'error', code: 'run-stopped', message: '运行已停止' }
         else if (browserApprovalError) tool.result = { kind: 'error', code: 'browser-approval-failed', message: browserApprovalError }
         else {
@@ -5123,7 +5139,7 @@ export class ExecutionEngine {
               const copy = manuscript?.from && page ? reconcileHtmlRewrite(active.copySource!.source, page.source) : undefined
               const outcome = await this.options.files!.execute({ runId: record.runId, workspaceRoot: record.input.workspaceRoot!,
                 draftResources: page?.resources ?? (named && htmlCopyFrom ? active.copySource?.resources : undefined),
-                sourceBasis: (filename, doc) => rewriteBasis(active, tool.requestId, filename, doc, name === 'file.write'),
+                patchAtApproval, sourceBasis: (filename, doc) => rewriteBasis(active, tool.requestId, filename, doc, name === 'file.write'),
                 assemblyRoot: active.assemblyRoot, readOnlyRoots,
                 htmlCopyFrom, ...(named && copy && { htmlCopy: copy }),
                 preferHtmlAuthorSource: active.htmlBinding === 'file' || !!record.input.fileContext?.references.length
@@ -6626,7 +6642,7 @@ export class ExecutionEngine {
               && input.mode === 'replace') patchGroup = tool.callId
             else patchGroup = undefined
             if (active.ordinary && active.permission === 'read-only' && (tool.call.name === 'file.patch'
-              || tool.call.name === 'file.write' || ordinaryImageRequest(active, tool.call))) {
+              || tool.call.name === 'file.write' || imageRequest(tool.call))) {
               const notice = '本次只读，未执行修改。'
               await this.skipUnstarted(active, tool, 'kept-current', notice, { applied: false, notice })
               return

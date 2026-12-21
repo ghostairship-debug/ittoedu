@@ -18,6 +18,7 @@ import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEng
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import type { ExecutionStart } from '../../src/shared/workbench/execution'
+import type { ExecutionEvent } from '../../src/shared/workbench/executionEvents'
 import type { ModelEvent, ModelProvider, ModelRequest } from '../../src/shared/workbench/modelProvider'
 import type { ToolResult } from '../../src/shared/workbench/tools'
 
@@ -50,7 +51,7 @@ function jobIn(request: ModelRequest): string {
 }
 const namesIn = (request: ModelRequest) => request.tools?.map(tool => tool.name) ?? []
 
-async function fixture(provider: ModelProvider) {
+async function fixture(provider: ModelProvider, kind: ComputeBackend['kind'] = 'pyodide') {
   const directory = await fs.mkdtemp(path.join(tmpdir(), 'job-discovery-'))
   cleanup.push(() => fs.rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
   const workspaceRoot = path.join(directory, 'workspace')
@@ -60,7 +61,7 @@ async function fixture(provider: ModelProvider) {
   const computeStart = vi.fn<ComputeBackend['start']>(async () => ({ done: Promise.resolve({ exitCode: 0, stdout: '42', stderr: '',
     truncated: false, cancelled: false, outputs: [] }), cancel: async () => true }))
   const compute = new ComputeJobService({ directory: path.join(directory, 'compute'),
-    backend: { kind: 'pyodide', availability: async () => ({ available: true }), start: computeStart } })
+    backend: { kind, availability: async () => ({ available: true }), start: computeStart } })
   const delegatedRun = vi.fn<Pick<CodexDelegationRunner, 'run'>['run']>(async (request, options) => {
     const filename = path.join(request.copyRoot, 'answer.txt'), bytes = Buffer.from('owned result')
     await fs.writeFile(filename, bytes)
@@ -74,8 +75,13 @@ async function fixture(provider: ModelProvider) {
     copyRootBase: path.join(directory, 'copies'), runner: { run: delegatedRun } })
   const images = new ImageGenerationService({ directory: path.join(directory, 'images'),
     provider: { generate: async () => { throw new Error('No image model in this fixture') } } })
+  const scriptPath = path.join(workspaceRoot, 'check.py')
+  const freeze = vi.fn(async (_runId: string, sources: readonly string[]) => {
+    if (sources.length !== 1 || sources[0] !== 'check.py') throw new Error('Only the fixture workspace script is authorized')
+    return [{ name: 'check.py', bytes: await fs.readFile(scriptPath) }]
+  })
   const gateway = new DocumentToolGateway(registry, [], randomUUID, { services: {
-    compute, jobs: new HostJobService({ images, compute, delegation }), delegation: {
+    compute, computeInputs: { freeze }, jobs: new HostJobService({ images, compute, delegation }), delegation: {
       availability: () => ({ ready: true, reason: 'controlled fixture' }),
       models: () => ({ job: 'compute-not-a-producer', status: 'ready', stopped: false }),
       startManaged: input => delegation.startManaged(input),
@@ -89,8 +95,84 @@ async function fixture(provider: ModelProvider) {
   const engine = new ExecutionEngine({ registry, gateway, provider, runs, events })
   const input: ExecutionStart = { conversationId: 'conversation', taskId: 'task', instruction: '完成已授权计算并查看结果',
     selection, permission: 'workspace', workspaceRoot, documents: [] }
-  return { engine, gateway, runs, input, compute, computeStart, delegation, delegatedRun }
+  return { engine, gateway, runs, events, input, compute, computeStart, delegation, delegatedRun, scriptPath, freeze }
 }
+
+const pythonInput = { code: '# ' + '检查长脚本'.repeat(810) + '\nprint(42)', outputNames: [] }
+
+async function nativeCalculation(permission: 'workspace' | 'ask' | 'full', options: { script?: string; cancelAfterStart?: boolean } = {}) {
+  let turn = 0
+  const h = await fixture({ async *stream(request) {
+    if (++turn === 1) yield reply(request, 'compute.run', options.script ? { script: 'check.py' } : pythonInput)
+    else if (turn === 2 && options.cancelAfterStart) yield reply(request, 'compute.run', { job: jobIn(request), cancel: true })
+    else yield reply(request)
+  } }, 'native-python')
+  if (options.script) await fs.writeFile(h.scriptPath, options.script)
+  const launch = vi.spyOn(h.compute, 'start')
+  const approvals: ExecutionEvent[] = []
+  const first = deferred<ExecutionEvent>()
+  h.events.subscribe(event => {
+    if (event.type !== 'tool' || event.data.status !== 'approval') return
+    approvals.push(event)
+    first.resolve(event)
+  })
+  const { runId } = await h.engine.start({ ...h.input, permission })
+  cleanup.push(() => h.engine.stop(runId))
+  const ended = h.engine.wait(runId)
+  const approval = await Promise.race([first.promise, ended.then(() => undefined)])
+  return { ...h, launch, approvals, approval, runId, ended }
+}
+
+it.each([['ask', 'deny'], ['workspace', 'deny'], ['workspace', 'stop']] as const)(
+  'shows the complete native Python request in %s and starts no job after %s', async (permission, action) => {
+    const h = await nativeCalculation(permission)
+    expect(h.approval?.data).toMatchObject({ toolName: 'compute.run',
+      approval: { kind: 'local-command', summary: expect.stringContaining('Python'), singleUse: true } })
+    expect(JSON.parse(h.approval!.data.output!)).toEqual(pythonInput)
+    expect(h.launch).not.toHaveBeenCalled()
+    if (action === 'deny') {
+      await h.engine.decide({ runId: h.runId, callId: h.approval!.itemId, decision: 'deny' })
+      expect((await h.ended).tools[0]?.result).toMatchObject({ kind: 'error', code: 'user-denied' })
+    } else {
+      await h.engine.stop(h.runId)
+      expect((await h.ended).status).toBe('stopped')
+    }
+    expect(h.launch).not.toHaveBeenCalled()
+    expect(h.computeStart).not.toHaveBeenCalled()
+  })
+
+it('runs native Python under existing full permission without another confirmation', async () => {
+  const h = await nativeCalculation('full')
+  expect(h.approval).toBeUndefined()
+  expect((await h.ended).tools[0]?.result).toMatchObject({ kind: 'read', data: { job: expect.stringMatching(/^compute-/) } })
+  expect(h.computeStart).toHaveBeenCalledOnce()
+})
+
+it('executes the reviewed workspace script even when the file is replaced during approval', async () => {
+  const script = 'print("原来的计算")\n'
+  const h = await nativeCalculation('workspace', { script })
+  expect(h.approval?.data.approval).toMatchObject({ kind: 'local-command', singleUse: true })
+  expect(JSON.parse(h.approval!.data.approval!.preview!)).toMatchObject({ script: 'check.py', code: script })
+  expect(JSON.parse(h.approval!.data.output!)).toMatchObject({ script: 'check.py', code: script })
+  expect(h.launch).not.toHaveBeenCalled()
+  await fs.writeFile(h.scriptPath, 'print("换过的计算")\n')
+  await h.engine.decide({ runId: h.runId, callId: h.approval!.itemId, decision: 'allow' })
+  expect((await h.ended).tools[0]?.result).toMatchObject({ kind: 'read' })
+  expect(h.freeze).toHaveBeenCalledOnce()
+  expect(h.computeStart).toHaveBeenCalledOnce()
+  expect(h.computeStart.mock.calls[0]![0].code).toBe(script)
+})
+
+it('asks for the native Python launch only, not cancellation of that same job', async () => {
+  const h = await nativeCalculation('ask', { cancelAfterStart: true })
+  expect(h.approval?.data.approval?.singleUse).toBe(true)
+  await h.engine.decide({ runId: h.runId, callId: h.approval!.itemId, decision: 'allow' })
+  const calls = (await h.ended).tools.filter(tool => tool.call.name === 'compute.run')
+  const job = h.launch.mock.calls[0]![0].jobId
+  expect(calls[1]).toMatchObject({ call: { input: { job, cancel: true } }, result: { kind: 'read', data: { jobId: job } } })
+  expect(h.approvals).toHaveLength(1)
+  expect(h.computeStart).toHaveBeenCalledOnce()
+})
 
 it('reads the exact submitted script from its receipt without scanning message positions or executing again', async () => {
   let turn = 0

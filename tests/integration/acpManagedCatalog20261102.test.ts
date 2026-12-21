@@ -6,6 +6,8 @@ import path from 'node:path'
 import { ListToolsResultSchema } from '@modelcontextprotocol/sdk/types.js'
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
+import { OfficeFileService } from '../../src/main/workbench/office/OfficeFileService'
 import { ConversationStore } from '../../src/main/workbench/conversations/ConversationStore'
 import { ExternalMcpService, type ExternalMcpServiceOptions } from '../../src/main/workbench/external/ExternalMcpService'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
@@ -109,6 +111,33 @@ it('omits an identical draft echo while the same operation ticket retains its fu
   const receipt = await invoke('file.read', { source: 'operation', ticket: created.structuredContent.ticket,
     keys: ['data', 'text', 'content'] })
   expect(receipt.structuredContent.result.data.value).toBe(content)
+})
+
+it('reads the pinned unsaved Excel cell through managed read-only file.read without saving the draft', async () => {
+  const { service, invoke, host, workspace } = await fixture()
+  const filename = path.join(workspace, '报价.xlsx')
+  const target = { sheet: '预算', cell: 'B2' }, focus = { sheet: target.sheet, range: target.cell }
+  const book = await applyOfficeContent(undefined, { format: 'xlsx', operation: 'create',
+    sheets: [{ name: target.sheet, rows: [['项目', '费用'], ['门票', 80]] }] })
+  await fs.writeFile(filename, book.bytes)
+  const office = new OfficeFileService(host)
+  await office.edit(await office.bindWorking(filename, true), { operation: 'edit', format: 'xlsx',
+    edits: [{ ...target, value: 125 }] }, { actor: 'human' })
+  const draft = await office.bindWorking(filename)
+  await service.prepareManagedTask({ documents: [], fileContext: {
+    openFiles: [{ ...draft, name: '报价.xlsx', format: 'xlsx', active: true, focus: { ...focus, range: 'A2' } }],
+    references: [{ ...draft, scope: 'range', pinned: true, focus }],
+  } })
+  const read = await invoke('file.read', { path: filename })
+  expect(read.isError, JSON.stringify(read.structuredContent.result)).toBe(false)
+  expect((await office.bindWorking(filename)).fileVersion).toBe(draft.fileVersion)
+  expect(inspectOfficeContent(await fs.readFile(filename), 'xlsx')).toMatchObject({
+    sheets: [{ cells: expect.arrayContaining([expect.objectContaining({ cell: 'B2', value: 80 })]) }],
+  })
+  expect(read.structuredContent.result.data).toMatchObject({
+    path: filename, focus, writable: false, binding: { fileVersion: draft.fileVersion },
+    object: { target, xml: expect.stringContaining('>125<') },
+  })
 })
 
 it('uses the already bound page directly through MCP, renewing handles and protecting unsaved edits', async () => {

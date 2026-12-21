@@ -72,3 +72,21 @@ it('reads the current phase from all history and never turns a heartbeat into th
     { ...item('external', 'tool', 1003, { status: 'running', toolName: 'project.read' }), runId: 'external-run', source: 'external-mcp' as const }] }
   expect(currentExecutionStatus(external)).toBe('外部工具执行中 · project.read')
 })
+
+it('distinguishes a pending external call from a running one while counting all unfinished tools', () => {
+  const base = { conversationId: 'c', runId: 'external-run', taskId: 't', source: 'external-mcp' as const,
+    type: 'tool' as const, update: 'snapshot' as const }
+  const pending = foldExecutionEvents(emptyExecutionProjection('c'), [
+    { ...base, eventId: '1', itemId: 'list', sequence: 1, time: 1, data: { status: 'running', toolName: 'project.list' } },
+    { ...base, eventId: '2', itemId: 'read', sequence: 2, time: 2, data: { status: 'pending', toolName: 'project.read' } },
+  ])
+  const view = render(<ExecutionTimeline projection={pending} />)
+  expect(screen.getByRole('status')).toHaveTextContent('外部工具等待中 · project.read · 2 个外部工具未结束')
+  expect(screen.getByRole('article', { name: '工具组' })).not.toHaveTextContent('正在project.read')
+  const running = foldExecutionEvents(pending, [
+    { ...base, eventId: '3', itemId: 'list', sequence: 3, time: 3, data: { status: 'completed' } },
+    { ...base, eventId: '4', itemId: 'read', sequence: 4, time: 4, data: { status: 'running' } },
+  ])
+  view.rerender(<ExecutionTimeline projection={running} />)
+  expect(screen.getByRole('status')).toHaveTextContent('外部工具执行中 · project.read · 1 个外部工具未结束')
+})

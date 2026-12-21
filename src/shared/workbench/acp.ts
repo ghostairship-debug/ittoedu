@@ -58,6 +58,8 @@ export interface AcpAuthenticationMethod { id: string; name: string; description
 export interface AcpPermissionPrompt {
   id: string;
   title: string;
+  /** Native request identity for display, never a host file grant. */
+  mcp?: { server: string; tool: string; innerTool?: string; path?: string };
   activity?: string;
   kind?: string;
   paths?: string[];

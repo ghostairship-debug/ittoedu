@@ -85,7 +85,13 @@ export function pendingRewriteSource(session: DocumentSession, runId: string, re
 /** Ordinary UTF-8 source operations. Open document writes use their existing canonical session. */
 export class AgentFileText {
   private readonly pages = new Map<string, Page>()
-  releaseRun(runId: string): void { for (const [id, value] of this.pages) if (value.runId === runId) this.pages.delete(id) }
+  // A disk hash identifies bytes, but alone cannot identify an occurrence after an edit.
+  // Retain only the last whole raw read per file. The caller's delivered version controls its use.
+  private readonly diskReads = new Map<string, Map<string, { version: string; text: string }>>()
+  releaseRun(runId: string): void {
+    this.diskReads.delete(runId)
+    for (const [id, value] of this.pages) if (value.runId === runId) this.pages.delete(id)
+  }
   constructor(private readonly host: DocumentHostService) {}
 
   private live(filename: string): DocumentSnapshot | undefined {
@@ -123,6 +129,11 @@ export class AgentFileText {
       const end = offset + length, truncated = end < current.total
       const nextCursor = truncated ? randomUUID() : undefined
       if (nextCursor) this.pages.set(nextCursor, { runId: context.runId, filename, version: current.version, offset: end, time: Date.now(), view })
+      if (!offset && !truncated) {
+        const reads = this.diskReads.get(context.runId) ?? new Map()
+        reads.set(filename, { version: current.version, text: current.text })
+        this.diskReads.set(context.runId, reads)
+      }
       return { data: { path: filename, text: current.text.slice(0, length), offset, total: current.total,
         ...(view ? { view } : html && !offset && htmlAuthorReadHint(current.text)),
         version: current.version, dirty: false, truncated, ...(nextCursor ? { nextCursor } : {}) } }
@@ -201,13 +212,16 @@ export class AgentFileText {
 
   /** Reconstruct what this author could edit without adopting unseen human
    * changes. Later commits from the same run contribute just their own edits. */
-  private authorSource(context: AgentFileContext, filename: string, current: Source) {
+  private authorSource(context: AgentFileContext, filename: string, current: Source, patch = false) {
     const snapshot = current.snapshot
     const basis = context.sourceBasis?.(filename, snapshot)
     if (basis === undefined) return
     if (!snapshot) {
-      if (typeof basis !== 'number' && 'diskVersion' in basis && current.version !== basis.diskVersion)
+      if (typeof basis !== 'number' && 'diskVersion' in basis && current.version !== basis.diskVersion) {
+        const read = patch && this.diskReads.get(context.runId)?.get(filename)
+        if (read && read.version === basis.diskVersion) return read.text
         throw new Error('原文件在读取后已改变，请重新读取当前稿。')
+      }
       return
     }
     const session = this.host.registry.get(snapshot.documentId)
@@ -243,7 +257,10 @@ export class AgentFileText {
       // A resolved edit already has the exact live version and range. An
       // unbound literal must be located before a human can move it elsewhere.
       const resolved = expectedVersion && ('edits' in patch ? patch.edits.every(edit => edit.range) : patch.range)
-      const base = !current.snapshot || resolved ? undefined : this.authorSource(context, filename, current)
+      const approved = context.patchAtApproval
+      if (approved && !samePath(approved.path, filename)) throw new Error('文件位置在批准前后已改变，请重新核对。')
+      const base = resolved || !current.snapshot && expectedVersion ? undefined
+        : this.authorSource(context, filename, current, true) ?? approved?.source
       const edits = matchTextPatches(current.source, patch, /\.html?$/i.test(filename), base)
       const next = applyTextPatches(current.source, edits)
       this.assertText(filename, next)

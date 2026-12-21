@@ -435,7 +435,7 @@ export class AcpAgentHost {
     if (this.state.segment) { this.state.segment.endedAt = new Date().toISOString(); await this.options.onSegment?.(structuredClone(this.state.segment)); }
     if (this.state.selectedAgentId !== 'builtin') this.setReadiness('unverified', '原生会话已关闭，可重新连接');
     this.session = undefined; this.connection = undefined; this.binding = undefined; this.handoff = undefined; this.nextSegmentId = undefined; this.recoverySegment = undefined; this.sessionMcpServers = undefined;
-    this.state.segment = undefined; this.state.configuration = []; this.state.authenticationMethods = [];
+    this.state.segment = undefined; this.state.configuration = []; this.state.authenticationMethods = []; this.state.nativeDiskAccess = false;
   }
 
   private requestPermission(request: AcpPermissionRequest, signal: AbortSignal): Promise<string | undefined> {
@@ -447,9 +447,10 @@ export class AcpAgentHost {
     }
     const prompt: AcpPermissionPrompt = { id, title: typeof request.toolCall.title === 'string' ? request.toolCall.title : 'Agent 请求执行操作',
       ...(request.activity && { activity: request.activity }),
+      ...(request.mcp && { mcp: { ...request.mcp } }),
       kind: typeof request.toolCall.kind === 'string' ? request.toolCall.kind : undefined,
       ...(paths.size ? { paths: [...paths] } : {}),
-      options: request.options.map(option => ({ ...option, name: option.name ?? option.kind })) };
+      options: request.options.map(({ optionId, kind, name }) => ({ optionId, kind, name: name ?? optionId })) };
     return new Promise(resolve => {
       const finish = (value?: string) => {
         if (!this.permissionDecisions.delete(id)) return;
