@@ -10,11 +10,11 @@ import { prepareMeasurementDocument } from '../contentApply/measurement/prepareM
 export interface CreateCourseFromHtmlInput {
   sourcePath: string
   name?: string
-  /** Output directory; file.create resolves it in the frozen run file context. */
+  /** Output directory; file.write resolves it in the frozen run file context. */
   path?: string
 }
 
-export type CreateCourseFromHtmlChild = 'file.open' | 'file.create' | 'read' | 'project.list' | 'project.apply' | 'file.save'
+export type CreateCourseFromHtmlChild = 'file.read' | 'file.write' | 'file.list' | 'project.apply' | 'file.save'
 
 export interface CreateCourseFromHtmlPorts {
   /** Query the existing child call and its original receipt. Unknown outcomes must not return null. */
@@ -76,25 +76,25 @@ export async function createCourseFromHtml(
     return ports.executeChild(callId, { name, input: childInput })
   }
 
-  const sourceResult = await child('open-source', 'file.open', () => ({ path: input.sourcePath }))
+  const sourceResult = await child('open-source', 'file.read', () => ({ path: input.sourcePath, detail: 'object', view: 'raw' }))
   if (sourceResult.kind === 'error') return sourceResult
   const source = data(sourceResult)
   if (typeof source?.documentId !== 'string' || typeof source.path !== 'string')
     return failure('invalid-html-source', '来源文件未打开；没有创建课件')
-  const sourceTarget = await ports.documentTarget(source.documentId, 'read')
-  let sourceHtml = '', cursor: string | undefined, part = 0
-  do {
-    // The semantic view omits persisted edits and image bytes. Import needs
-    // the complete current source, including author records, on every page.
-    const captured = await child(`capture-source-${part++}`, 'read', () => ({
-      target: sourceTarget, detail: 'object', limit: 640, ...(cursor ? { cursor } : {}),
+  // Capture the opened draft itself, including persisted edits and image bytes.
+  // The file cursor rejects a changed version before sections can be mixed.
+  if (typeof source.text !== 'string') return failure('invalid-html-source', '当前 HTML 正文未捕获；没有创建课件')
+  let sourceHtml = source.text, cursor = source.nextCursor, part = 0
+  while (typeof cursor === 'string' && cursor) {
+    const captured = await child(`capture-source-${part++}`, 'file.read', () => ({
+      path: source.path, view: 'raw', cursor,
     }))
     if (captured.kind === 'error') return captured
     const value = data(captured)
     if (typeof value?.text !== 'string') return failure('invalid-html-source', '当前 HTML 正文未捕获；没有创建课件')
     sourceHtml += value.text
-    cursor = captured.kind === 'read' ? captured.nextCursor : undefined
-  } while (cursor)
+    cursor = value.nextCursor
+  }
   // Full authored programs own their responsive viewport and navigation. Use
   // the existing program entry instead of shrinking them inside a Slide.
   // Dynamic fragments and independent pages retain the existing surface path.
@@ -105,8 +105,8 @@ export async function createCourseFromHtml(
 
   const requestedName = input.name ?? (path.parse(source.path).name || '课件')
   const name = nativeProjectFilename(requestedName)
-  const createdResult = await child('create', 'file.create', () => ({
-    name, kind: 'course-v10', ...(input.path === undefined ? {} : { path: input.path }),
+  const createdResult = await child('create', 'file.write', () => ({
+    mode: 'create', content: '', name, kind: 'course-v10', ...(input.path === undefined ? {} : { path: input.path }),
   }))
   if (createdResult.kind === 'error') return createdResult
   const created = data(createdResult)
@@ -118,7 +118,7 @@ export async function createCourseFromHtml(
   // A successful create can lose its open acknowledgement. Reopen that same file; never create another.
   let documentId = typeof created.documentId === 'string' ? created.documentId : undefined
   if (!documentId) {
-    const reopened = await child('open-target', 'file.open', () => ({ path: created.path }))
+    const reopened = await child('open-target', 'file.read', () => ({ path: created.path }))
     if (reopened.kind === 'error') return reopened
     const opened = data(reopened)
     if (typeof opened?.documentId !== 'string' || opened.kind !== 'course-v10')
@@ -129,7 +129,7 @@ export async function createCourseFromHtml(
   const project = await ports.documentTarget(targetDocumentId, 'write')
   let targetPath = 'entry.html'
   if (!programEntry) {
-    const listed = await child('list-target', 'project.list', () => ({ project }))
+    const listed = await child('list-target', 'file.list', () => ({ source: 'project', project }))
     if (listed.kind === 'error') return listed
     const files = data(listed)?.files
     const page = Array.isArray(files) ? files.find(file => file && typeof file === 'object'
@@ -145,7 +145,7 @@ export async function createCourseFromHtml(
       const added = await child(`page-${section.order}`, 'project.apply', () => ({ project, path: 'pages', intent: 'surface.add', kind: 'slide', title: section.title ?? `第 ${section.order + 1} 页` }))
       if (added.kind === 'error') return added
       const id = data(added)?.insertedIds
-      const listed = await child(`list-page-${section.order}`, 'project.list', () => ({ project }))
+      const listed = await child(`list-page-${section.order}`, 'file.list', () => ({ source: 'project', project }))
       if (listed.kind === 'error') return listed
       const files = data(listed)?.files
       // surface.add appends; read its formal directory instead of guessing a title slug.

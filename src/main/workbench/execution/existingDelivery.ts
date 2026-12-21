@@ -3,7 +3,7 @@ import { compileExistingDelivery, type ExistingDelivery } from '../../../core/to
 import { existingDeliveryStart } from '../../../core/tools/WorkflowTools'
 import { committedFact, contentApplyFact, isDynamicResourceNotice, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
 import { programLayoutIssues, programVerificationSummary } from './programEditVerification'
-import { toolEffectNames } from '../../../core/tools/ToolCatalog'
+import { isOrdinaryTool, ordinaryToolEffect } from '../../../core/tools/ordinaryTools'
 import type { DocumentSnapshotHead } from '../../../shared/workbench/document'
 import type { DocumentSaveExpectedDocument } from '../../../shared/workbench/documentSave'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/workbench/execution'
@@ -18,11 +18,17 @@ export async function prepareExistingDelivery(record: ExecutionRunRecord, submis
   const prior = record.tools.slice(0, index)
   // A model may issue the edit and the handoff in one turn. Never publish the
   // previous contents if that edit was rejected or a person changed it since.
-  if (prior.some(tool => tool.requestId === submission.requestId && toolFailed(tool.call.name, tool.result)
-    && toolEffectNames(tool.call).length))
-    throw new Error('本次修改未全部成功，尚未交付。请先核对失败的操作。')
-  if (record.tools.slice(index + 1).some(tool => tool.requestId === submission.requestId && toolEffectNames(tool.call).length))
+  for (const [position, tool] of record.tools.entries()) {
+    const { call } = tool
+    if (tool.requestId !== submission.requestId || position === index
+      || position < index && !toolFailed(call.name, tool.result)) continue
+    // Only a professional workflow can have e.g. pending object edits or a legacy batch.
+    const hasEffect = isOrdinaryTool(call.name) ? ordinaryToolEffect(call.name, call.input) !== null
+      : (await import('../../../core/tools/ToolCatalog.js')).toolEffectNames(call).length > 0
+    if (!hasEffect) continue
+    if (position < index) throw new Error('本次修改未全部成功，尚未交付。请先核对失败的操作。')
     throw new Error('本轮还有修改等待处理，尚未交付。请先确认后续修改结果，再单独提交交付请求。')
+  }
   const lastEdit = prior.findLast(tool => committedFact(tool.call.name, tool.result)?.documentId === documentId)
   const commit = lastEdit && committedFact(lastEdit.call.name, lastEdit.result)
   // Measurements describe deltas. A later edit can have no *new* overlap

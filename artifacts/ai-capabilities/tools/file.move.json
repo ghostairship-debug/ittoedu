@@ -1,13 +1,19 @@
 {
+  "catalog": "extension",
   "description": "把 sources 移动到 destination 文件夹，已打开文档的路径绑定由宿主协调；逐项返回结果。",
   "inputSchema": {
+    "$defs": {
+      "__schema0": {
+        "maxLength": 32767,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
       "destination": {
-        "maxLength": 32767,
-        "minLength": 1,
-        "type": "string"
+        "$ref": "#/$defs/__schema0"
       },
       "resourcePolicy": {
         "enum": [
@@ -18,9 +24,7 @@
       },
       "sources": {
         "items": {
-          "maxLength": 32767,
-          "minLength": 1,
-          "type": "string"
+          "$ref": "#/$defs/__schema0"
         },
         "minItems": 1,
         "type": "array"
@@ -32,7 +36,12 @@
     ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
+  "manual": {
+    "group": "edit",
+    "label": "file.move",
+    "targetKinds": []
+  },
   "name": "file.move",
   "version": 1
 }

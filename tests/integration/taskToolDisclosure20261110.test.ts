@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
@@ -13,12 +13,11 @@ import { componentProjectFiles } from '../../src/core/projectFiles/componentPlat
 import { serializeChatGPTResponsesRequest } from '../../src/main/workbench/providers/ChatGPTResponsesProvider'
 import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import { providerSessionAffinityHeaders } from '../../src/main/workbench/providers/providerSessionAffinity'
-import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkillService'
+import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { setRootContainers } from '../helpers/glxWorkFixture'
-import bundledSkills from '../../src/shared/generated/bundledSkills.json'
-import type { ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
-import type { ExecutionStart } from '../../src/shared/workbench/execution'
+import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
+import type { ModelToolCall } from '../../src/shared/workbench/tools'
 
 const directories: string[] = []
 afterEach(async () => {
@@ -29,8 +28,6 @@ afterEach(async () => {
 async function fixture() {
   const directory = await mkdtemp(path.join(tmpdir(), 'task-disclosure-')); directories.push(directory)
   const host = new DocumentHostService(path.join(directory, 'documents'))
-  const skills = new BundledSkillService(bundledSkills)
-  host.tools.configureHostServices({ skills })
   const project = createBlankCourseProjectV10('按需目录')
   setRootContainers(project, [
     { id: 'page-a', kind: 'slide', title: '独立页面', designSize: { width: 1280, height: 720 }, childIds: [] },
@@ -39,7 +36,7 @@ async function fixture() {
   const session = await host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'fixture.glx')
   const grant = { documentId: session.documentId, writable: [{ kind: 'course-surface' as const, surfaceId: 'page-a' }],
     selection: [{ kind: 'course-surface' as const, surfaceId: 'page-a' }] }
-  return { directory, host, skills, session, grant }
+  return { directory, host, session, grant }
 }
 
 const selection: ModelSelection = { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'openai', protocol: 'chatgpt-responses',
@@ -74,88 +71,67 @@ it('distinguishes the companion page of a selected instance from an explicit sec
   expect(profile({ ...page, surfaceId: 'b' })).toBe('glx')
 })
 
-it.each(['fixture', 'gpt-6.3-astra'])('sends compact Engine/OAuth payloads and appends the canonical loaded tool for %s', async model => {
+function completed(request: ModelRequest, reply: string | ModelToolCall): ModelEvent {
+  const content = typeof reply === 'string' ? reply : ''
+  const calls = typeof reply === 'string' ? [] : [{ id: request.requestId + '-call', name: reply.name, argumentsText: JSON.stringify(reply.input) }]
+  return { type: 'response.completed', requestId: request.requestId, sequence: 1, actualModel: 'fixture', responseId: request.requestId,
+    nativeResponse: {}, finishReason: calls.length ? 'tool_calls' : 'stop', toolCalls: calls,
+    assistant: { role: 'assistant', content, nativeResponses: {
+      protocol: 'chatgpt-responses', responseId: request.requestId, output: calls.length
+        ? calls.map(item => ({ type: 'function_call', call_id: item.id, name: modelToolWireName(item.name), arguments: item.argumentsText }))
+        : [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: content }] }],
+    }, ...(calls.length ? { tool_calls: calls.map(item => ({
+      id: item.id, type: 'function' as const, function: { name: item.name, arguments: item.argumentsText } })) } : {}) } }
+}
+
+function pageTarget(request: ModelRequest): string {
+  const reference = request.messages.find(message => typeof message.content === 'string' && message.content.startsWith('本次固定文档与权限'))
+  const text = String(reference?.content)
+  return JSON.parse(text.slice(text.indexOf('：') + 1))[0].writable[0].target
+}
+
+it.each(['fixture', 'gpt-6.3-astra'])('keeps the connected ordinary definitions through a GLX read for %s', async model => {
   const { directory, host, grant, session } = await fixture(), requests: ModelRequest[] = []
   const provider: ModelProvider = { async *stream(request) {
-    const index = requests.length; requests.push(structuredClone(request))
-    const references = JSON.parse(String(request.messages[1].content).split('：')[1])
-    const target = references[0].writable[0].target
-    const call = index === 0 ? { name: 'skills.read', input: { skill: 'orchestrate-courseware', path: 'references/production.md' } }
-      : index === 1 || index === 3 ? { name: 'tools.load', input: { names: ['object.insert'] } }
-      : index === 2 ? { name: 'object.insert', input: { target, kind: 'text', text: '真正进入正式草稿的标题' } } : undefined
-    const calls = call ? [{ id: `disclosure-${index}`, name: call.name, argumentsText: JSON.stringify(call.input) }] : []
-    yield { type: 'response.completed', requestId: request.requestId, sequence: 1, actualModel: 'fixture', responseId: `fixture-${index}`,
-      nativeResponse: {}, finishReason: call ? 'tool_calls' : 'stop', toolCalls: calls,
-      assistant: { role: 'assistant', content: call ? '' : '页面标题已提交。', nativeResponses: {
-        protocol: 'chatgpt-responses', responseId: `fixture-${index}`, output: calls.length
-          ? calls.map(item => ({ type: 'function_call', call_id: item.id, name: modelToolWireName(item.name), arguments: item.argumentsText }))
-          : [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '页面标题已提交。' }] }],
-      }, ...(call ? { tool_calls: calls.map(item => ({
-        id: item.id, type: 'function' as const, function: { name: item.name, arguments: item.argumentsText } })) } : {}) } }
+    requests.push(structuredClone(request))
+    yield completed(request, requests.length === 1 ? { name: 'file.read', input: { target: pageTarget(request) } } : '已读取所选页面。')
   } }
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles, diagnoseRequestPrefix: true,
+  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
     runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
-  const input: ExecutionStart = { conversationId: 'page-worker', taskId: 'page-worker', instruction: '在已授权页面加入标题。',
-    selection: { ...selection, model }, documents: [grant], permission: 'workspace', workspaceRoot: directory, capabilityProfile: 'glx',
-    skills: ['orchestrate-courseware#references/production.md'] }
-  const started = await engine.start(input), run = await engine.wait(started.runId)
+  const started = await engine.start({ conversationId: 'page-read', taskId: 'page-read', instruction: '读取当前所选页面。',
+    selection: { ...selection, model }, documents: [grant], permission: 'workspace', workspaceRoot: directory })
+  const run = await engine.wait(started.runId)
+  await engine.shutdown()
   expect(run.status, JSON.stringify(run.failure)).toBe('completed')
-  expect(requests).toHaveLength(5)
-  const initial = requests[0].tools!, expanded = requests[2].tools!
-  expect(requests[1].tools).toEqual(initial)
-  expect(initial.map(tool => tool.name)).toEqual(expect.arrayContaining(['project.list', 'project.read', 'project.apply', 'tools.load', 'skills.read', 'file.read', 'programmatic.execute', 'workflow']))
-  for (const name of ['object.insert', 'object.update', 'object.layout', 'object.structure', 'media.insert', 'media.apply', 'document.export', 'course.createFromHtml', 'office.inspect'])
-    expect(initial.map(tool => tool.name), name).not.toContain(name)
-  expect(JSON.stringify(requests[0].messages)).toContain('object.insert')
-  expect(JSON.stringify(requests[0].messages)).not.toContain('office.inspect')
-  expect(JSON.stringify(initial)).not.toContain('office-content')
-  expect(expanded.slice(0, initial.length)).toEqual(initial)
-  expect(expanded.slice(initial.length).map(tool => tool.name)).toEqual(['object.insert'])
-  expect(expanded.at(-1)!.inputSchema).toEqual((await host.tools.describe(['object.insert']))[0].schema)
-  expect(requests[3].tools).toEqual(expanded)
-  expect(requests[4].tools).toEqual(expanded)
+  expect(run.tools).toMatchObject([{ call: { name: 'file.read' }, result: { kind: 'read' } }])
+  expect(requests).toHaveLength(2)
+  const definitions = [...host.tools.ordinaryTools(), ordinaryTools.find(tool => tool.name === 'ask_user')!]
+  expect(definitions.length).toBeLessThanOrEqual(12)
+  const expected = definitions.map(({ name, description, inputSchema }) => ({
+    type: 'function', name: modelToolWireName(name), description, parameters: inputSchema, strict: false,
+  }))
   const wires = requests.map(request => JSON.parse(serializeChatGPTResponsesRequest(request)))
-  if (model === 'gpt-6.3-astra') {
-    expect(wires[0]).not.toHaveProperty('instructions')
-    expect(wires[0].input[0]).toMatchObject({ role: 'developer', content: [{ type: 'input_text', text: requests[0].messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n') }] })
-    expect(wires[2].input.at(-1)).toMatchObject({ type: 'additional_tools', role: 'developer',
-      tools: [{ name: modelToolWireName('object.insert'), parameters: expanded.at(-1)!.inputSchema }] })
-    for (const [i, wire] of wires.slice(1).entries()) {
-      expect(wire.tools).toEqual(wires[0].tools)
-      expect(wire.input.slice(0, wires[i].input.length)).toEqual(wires[i].input)
-    }
-  } else {
-    expect(wires[0].instructions.split(String(requests[0].messages[0].content)).length - 1).toBe(1)
-    expect(wires[2].tools.at(-1).name).toBe(modelToolWireName('object.insert'))
+  for (const [i, wire] of wires.entries()) {
+    expect(requests[i].tools).toEqual(definitions)
+    expect(wire.tools).toEqual(expected)
+    expect(Buffer.byteLength(JSON.stringify(wire.tools), 'utf8')).toBeLessThanOrEqual(15_000)
   }
-  expect(wires[1].tools).toEqual(wires[0].tools)
-  expect(wires[2].tools.slice(0, wires[0].tools.length)).toEqual(wires[0].tools)
-  expect(wires.map(wire => wire.instructions)).toEqual(Array(5).fill(wires[0].instructions))
   expect(new Set(requests.map(request => providerSessionAffinityHeaders(request)['session-id'])).size).toBe(1)
   expect(wires.every(wire => !('prompt_cache_key' in wire) && !('previous_response_id' in wire))).toBe(true)
-  const after = await host.internalAPI.read(session.documentId)
-  expect(after).toMatchObject({ revision: 1, undoDepth: 1, model: { kind: 'course-v10' } })
-  if (after.model.kind !== 'course-v10') throw new Error('Missing course')
-  expect(after.model.project.instances['page-a'].childIds).toHaveLength(1)
-  expect(after.model.project.instances['page-b'].childIds).toEqual([])
-  expect(run.input.documents).toEqual([grant])
-  console.info('PAGE_DISCLOSURE_WIRE', JSON.stringify({ initialCount: initial.length, expandedCount: expanded.length,
-    initialToolBytes: Buffer.byteLength(JSON.stringify(wires[0].tools)), afterSkillToolBytes: Buffer.byteLength(JSON.stringify(wires[1].tools)),
-    expandedToolBytes: Buffer.byteLength(JSON.stringify(wires[2].tools)),
-    existingToolPrefixUnchanged: true, instructionsUnchanged: true, oauthAffinityStable: true, liveProviderCalls: 0 }))
+  expect(await host.internalAPI.read(session.documentId)).toMatchObject({ revision: 0, undoDepth: 0 })
 })
 
-it('keeps sibling page tool definitions equal while independent grants follow the shared host instruction prefix', async () => {
+it('starts sibling professional workers with independent grants and inserts only on the requested page', async () => {
   const { directory, host, session } = await fixture(), requests: ModelRequest[] = []
   let release!: () => void, entered!: () => void
   const gate = new Promise<void>(resolve => { release = resolve }), sending = new Promise<void>(resolve => { entered = resolve })
   const provider: ModelProvider = { async *stream(request) {
     const index = requests.length; requests.push(structuredClone(request))
     if (index === 0) { entered(); await gate }
-    yield { type: 'response.completed', requestId: request.requestId, sequence: 1, actualModel: 'fixture', responseId: `prefix-${index}`,
-      nativeResponse: {}, finishReason: 'stop', toolCalls: [], assistant: { role: 'assistant', content: '本次范围已说明。',
-        nativeResponses: { protocol: 'chatgpt-responses', responseId: `prefix-${index}`, output: [
-          { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '本次范围已说明。' }] }] } } }
+    if (index === 2) yield completed(request, { name: 'tools.load', input: { names: ['object.insert'] } })
+    else if (index === 3) yield completed(request, { name: 'object.insert',
+      input: { target: pageTarget(request), kind: 'text', text: '真正进入正式草稿的标题' } })
+    else yield completed(request, index === 4 ? '页面标题已提交。' : '本次范围已说明。')
   } }
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
     runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
@@ -171,28 +147,34 @@ it('keeps sibling page tool definitions equal while independent grants follow th
     for (const surfaceId of ['page-a', 'page-b']) {
       const page = files.find(file => file.kind === 'structure' && file.target?.kind === 'container'
         && file.target.container.kind === 'surface' && file.target.container.surfaceId === surfaceId)!.path
-      expect(await host.tools.execute(parent.runId, `read-${surfaceId}`, { name: 'project.read', input: { path: page } })).toMatchObject({ kind: 'read' })
+      expect(await host.tools.executeOrdinary(parent.runId, `read-${surfaceId}`,
+        { name: 'file.read', input: { source: 'project', path: page } })).toMatchObject({ kind: 'read' })
       const documentGrant = await host.tools.prepareNativeDocument(parent.runId, { path: page })
       const copyRoot = path.join(directory, surfaceId); await mkdir(copyRoot)
       const result = await runner.run({ runId: parent.runId, jobId: surfaceId, taskId: surfaceId, permission: 'workspace', copyRoot,
-        sources: [], documentGrant, intent: { goal: `只判断本页 ${surfaceId}`, delivery: 'document', target: { path: page },
-          capabilityProfile: 'glx', skills: ['orchestrate-courseware#references/production.md'] } })
-      expect(result).toMatchObject({ status: 'verified' })
+        sources: [], documentGrant, intent: { goal: surfaceId === 'page-a' ? '只判断本页 page-a' : '仅在 page-b 加入标题',
+          delivery: 'document', target: { path: page }, capabilityProfile: 'glx' } })
+      expect(result).toMatchObject({ status: 'verified', documentDelivery: { status: surfaceId === 'page-a' ? 'no-change' : 'committed' } })
       expect((await engine.read(result.childRunId!))!.input.documents).toEqual([{ documentId: session.documentId,
         epoch: documentGrant.epoch, revision: documentGrant.revision,
         writable: [{ kind: 'course-surface', surfaceId }], selection: [{ kind: 'course-surface', surfaceId }] }])
     }
   } finally { release(); await engine.wait(parent.runId); await engine.shutdown() }
-  expect(requests).toHaveLength(3)
-  const children = requests.slice(1), wires = children.map(request => JSON.parse(serializeChatGPTResponsesRequest(request)))
+  const after = await host.internalAPI.read(session.documentId)
+  expect(after).toMatchObject({ revision: 1, undoDepth: 1 })
+  if (after.model.kind !== 'course-v10') throw new Error('Missing course')
+  expect(after.model.project.instances['page-a'].childIds).toEqual([])
+  expect(after.model.project.instances['page-b'].childIds).toHaveLength(1)
+  expect(requests).toHaveLength(5)
+  expect(requests[3].tools?.find(tool => tool.name === 'object.insert')?.inputSchema).toEqual((await host.tools.describe(['object.insert']))[0].schema)
+  const children = requests.slice(1, 3), wires = children.map(request => JSON.parse(serializeChatGPTResponsesRequest(request)))
   expect(wires[0].tools).toEqual(wires[1].tools)
-  const references = children.map(request => JSON.parse(String(request.messages.find(message => typeof message.content === 'string'
-    && message.content.startsWith('本次固定文档与权限'))!.content).split('：')[1]))
-  expect(references[0][0].writable[0].target).not.toBe(references[1][0].writable[0].target)
+  const targets = children.map(pageTarget)
+  expect(targets[0]).not.toBe(targets[1])
   for (const [index, child] of children.entries()) {
     const body = JSON.stringify(child.messages)
     expect(body).not.toContain('PRIVATE_PARENT_CONTEXT')
-    expect(body).not.toContain(index === 0 ? '只判断本页 page-b' : '只判断本页 page-a')
+    expect(body).not.toContain(index === 0 ? '仅在 page-b 加入标题' : '只判断本页 page-a')
   }
   const instructions = wires.map(wire => String(wire.instructions)), bytes = instructions.map(value => Buffer.from(value))
   let commonPrefixBytes = 0
@@ -203,17 +185,10 @@ it('keeps sibling page tool definitions equal while independent grants follow th
   for (const [index, text] of instructions.entries()) {
     expect(text.startsWith(shared)).toBe(true)
     expect(text.indexOf('本次固定文档与权限')).toBeGreaterThanOrEqual(shared.length)
-    expect(text).toContain(references[index][0].writable[0].target)
-    expect(text).not.toContain(references[1 - index][0].writable[0].target)
+    expect(text).toContain(targets[index])
+    expect(text).not.toContain(targets[1 - index])
   }
   expect(commonPrefixBytes).toBeGreaterThan(Buffer.byteLength(shared))
-  const phase = 'after'
-  const evidence = { phase, commonPrefixBytes, instructionsBytes: bytes.map(value => value.length),
-    toolBytes: wires.map(wire => Buffer.byteLength(JSON.stringify(wire.tools))), toolsEqual: true,
-    independentGrantHandles: true, parentHistoryCopied: false, instructions, liveProviderCalls: 0 }
-  await mkdir('output/context-disclosure-20261110', { recursive: true })
-  await writeFile(`output/context-disclosure-20261110/prefix-consumption-${phase}.json`, JSON.stringify(evidence, null, 2))
-  console.info('SIBLING_INSTRUCTION_PREFIX', JSON.stringify({ ...evidence, instructions: undefined }))
 }, 30_000)
 
 it('keeps a hidden canonical call usable under the same page grant and rejects an outside-page mutation', async () => {
@@ -234,38 +209,42 @@ it('keeps a hidden canonical call usable under the same page grant and rejects a
   expect(after.model.project.instances['page-b'].childIds).toEqual([])
 })
 
-it('does not publish a pending named disclosure when its actual Skill catalog read is cancelled', async () => {
-  const { directory, host, skills } = await fixture()
-  await host.tools.beginRun({ runId: 'cancelled', actor: 'agent', documents: [], fileAccess: { permission: 'workspace', workspaceRoot: directory } })
-  host.tools.setInitialToolProfile('cancelled', 'general', { capabilityProfile: 'general' })
-  const before = await host.tools.describeRun('cancelled')
+async function pendingPageDisclosure(runId: string) {
+  const { directory, host, session, grant } = await fixture()
+  await host.tools.beginRun({ runId, actor: 'agent', documents: [grant], fileAccess: { permission: 'workspace', workspaceRoot: directory } })
+  host.tools.setInitialToolProfile(runId, 'glx-page', { capabilityProfile: 'glx' })
+  const describe = () => host.tools.describeRun(runId)
+  const before = await describe()
+  expect(before.map(tool => tool.name)).not.toContain('object.insert')
+  const doc = host.registry.get(session.documentId)
+  const drain = doc.drain.bind(doc)
   let enter!: () => void, release!: () => void
   const entered = new Promise<void>(resolve => { enter = resolve }), gate = new Promise<void>(resolve => { release = resolve })
-  const catalog = skills.catalog.bind(skills)
-  vi.spyOn(skills, 'catalog').mockImplementationOnce(async (runId, selection) => { enter(); await gate; return catalog(runId, selection) })
+  // The candidate reads the live grant's document before publishing its new definitions.
+  vi.spyOn(doc, 'drain').mockImplementationOnce(async () => { enter(); await gate; return drain() })
   const controller = new AbortController()
-  const pending = host.tools.loadToolFamilies('cancelled', [], ['object.insert'], controller.signal)
-  const rejected = expect(pending).rejects.toThrow()
-  await entered
-  expect(host.tools.runCapabilitySelection('cancelled').capabilityProfile).toBe('general')
-  expect(await host.tools.describeRun('cancelled')).toEqual(before)
-  controller.abort(); release(); await rejected
-  expect(host.tools.runCapabilitySelection('cancelled').capabilityProfile).toBe('general')
-  expect(await host.tools.describeRun('cancelled')).toEqual(before)
+  const first = host.tools.loadToolFamilies(runId, [], ['object.insert'], controller.signal)
+  await Promise.race([entered, first.then(() => { throw new Error('专业能力未核对授权文档') })])
+  return { host, describe, before, controller, first, release }
+}
+
+it('does not publish a professional disclosure cancelled while reading its document', async () => {
+  const { before, describe, first, controller, release } = await pendingPageDisclosure('cancelled')
+  expect(await describe()).toEqual(before)
+  controller.abort(new Error('取消读取'))
+  release()
+  await expect(first).rejects.toThrow('取消读取')
+  expect(await describe()).toEqual(before)
 })
 
-it('merges concurrent catalog preparation without losing the other committed named disclosure', async () => {
-  const { directory, host, skills } = await fixture()
-  await host.tools.beginRun({ runId: 'concurrent', actor: 'agent', documents: [], fileAccess: { permission: 'workspace', workspaceRoot: directory } })
-  host.tools.setInitialToolProfile('concurrent', 'general', { capabilityProfile: 'general' })
-  await host.tools.describeRun('concurrent')
-  let enter!: () => void, release!: () => void
-  const entered = new Promise<void>(resolve => { enter = resolve }), gate = new Promise<void>(resolve => { release = resolve })
-  const catalog = skills.catalog.bind(skills)
-  vi.spyOn(skills, 'catalog').mockImplementationOnce(async (runId, selection) => { enter(); await gate; return catalog(runId, selection) })
-  const first = host.tools.loadToolFamilies('concurrent', [], ['object.insert'])
-  await entered
-  await host.tools.loadToolFamilies('concurrent', [], ['object.update'])
-  release(); await first
-  expect((await host.tools.describeRun('concurrent')).map(tool => tool.name)).toEqual(expect.arrayContaining(['object.insert', 'object.update']))
+it('merges concurrent professional disclosures without losing the first committed name', async () => {
+  const { host, describe, first, release } = await pendingPageDisclosure('concurrent')
+  try {
+    await host.tools.loadToolFamilies('concurrent', [], ['object.update'])
+    const interim = (await describe()).map(tool => tool.name)
+    expect(interim).toContain('object.update')
+    expect(interim).not.toContain('object.insert')
+  } finally { release() }
+  await first
+  expect((await describe()).map(tool => tool.name)).toEqual(expect.arrayContaining(['object.insert', 'object.update']))
 })

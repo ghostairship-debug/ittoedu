@@ -3,11 +3,10 @@ import type { ExecutionRunRecord, ExecutionToolRecord } from '../../../shared/wo
 import type { WorkflowNode, WorkflowNodeState, WorkflowState } from '../../../shared/workbench/workflow'
 import type { ToolResult } from '../../../shared/workbench/tools'
 import type { ContentApplyDiagnostic } from '../../../core/contentApply/planning/types'
-import { contentApplyFact } from '../../../core/tools/modelToolResult'
+import { contentApplyFact, jobViewReceipt } from '../../../core/tools/modelToolResult'
 import { modelJsonFits } from '../../../core/tools/modelDeliveryBudget'
 import type { ViewCheckInput, ViewCheckReceipt } from '../../../core/tools/ViewActionTools'
-import { savedSelection, serviceToolOutcome, toolFailed } from './executionOutcome'
-import { toolRegistration } from '../../../core/tools/ToolCatalog'
+import { delegationJobProducer, savedSelection, serviceToolOutcome, toolFailed } from './executionOutcome'
 import { workflowTextProduct } from '../../../core/tools/WorkflowIntent'
 import { contextMessageId, projectModelDeliveryValue } from './ExecutionContextProjection'
 import { resolveWorkflowInput, workflowNodeComplete } from './workflowGraph'
@@ -93,13 +92,13 @@ export function settleWorkflowTool(node: WorkflowNodeState, tool: ExecutionToolR
     return
   }
   const outcome = serviceToolOutcome(tool.call.name, tool.result)
-  if (tool.call.name === 'job.wait' && outcome?.status === 'pending') return
   const data = tool.result?.kind === 'read' && tool.result.data && typeof tool.result.data === 'object'
     ? tool.result.data as { job?: unknown; kind?: unknown; snapshot?: unknown; failure?: unknown;
       check?: { status?: string } } : undefined
+  if (outcome?.status === 'pending' && (tool.call.name === 'job.wait'
+    || tool.call.name === 'file.read' && (tool.call.input as { waitMs?: unknown } | null)?.waitMs !== undefined)) return
   const acceptedJob = outcome?.status === 'pending' && typeof data?.job === 'string' && !!data.job
-    && (toolRegistration(tool.call.name)?.effect === 'delegation-job'
-      || ['compute.run', 'image.generate', 'image.edit', 'workflow.interaction-review'].includes(tool.call.name))
+    && (delegationJobProducer(tool) || ['compute.run', 'image.generate', 'image.edit'].includes(tool.call.name))
   const requiredPlayback = tool.call.name === 'view.check' && (tool.call.input as { purpose?: string } | undefined)?.purpose === 'required'
   const playbackIncomplete = requiredPlayback && data?.check?.status !== 'passed'
   const failed = !tool.result || tool.observationFailure || playbackIncomplete
@@ -112,8 +111,8 @@ export function settleWorkflowTool(node: WorkflowNodeState, tool: ExecutionToolR
         : '必要播放检查证据不足。请核对起点、控件和预期结果后补查；仅凭此回执不能判断作品缺陷。'
       : '节点未取得成功回执；已发生的操作保留，未自动重放。')
   if (failed) {
-    const owner = ['job.wait', 'job.status', 'job.cancel'].includes(tool.call.name) && data?.kind === 'delegation'
-      ? data.snapshot : toolRegistration(tool.call.name)?.effect === 'delegation-job' || tool.call.name === 'workflow.interaction-review' ? data : undefined
+    const owner = jobViewReceipt(tool.call.name, data) && data?.kind === 'delegation'
+      ? data.snapshot : delegationJobProducer(tool) ? data : undefined
     const fact = owner && typeof owner === 'object' && 'failure' in owner ? owner.failure : undefined
     const failure = fact && typeof fact === 'object' && 'phase' in fact && 'code' in fact
       && (fact.phase === 'preparation' || fact.phase === 'execution') && typeof fact.code === 'string' && fact.code

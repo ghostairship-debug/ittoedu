@@ -11,6 +11,8 @@ import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseP
 import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
+import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
+import { committedFact, serviceToolOutcome } from '../../src/core/tools/modelToolResult'
 import * as imagePreparation from '../../src/main/workbench/admittedImageResource'
 import { imageProvenance } from '../../src/main/workbench/images/imageRoute'
 import type { ComponentEdit } from '../../src/shared/contracts/component-platform/operations'
@@ -18,7 +20,7 @@ import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import type { ImageModelSelection } from '../../src/shared/workbench/images'
 import type { ToolResult } from '../../src/shared/workbench/tools'
 
-const evidence = path.resolve('output/repair-image-composition')
+const evidence = path.resolve(process.env.AI_SCRATCH ?? 'output', 'repair-image-composition')
 const selection: ImageModelSelection = { imageModel: 'controlled-png-no-network', connection: {
   id: 'fixture', revision: 1, provider: 'openai', protocol: 'chatgpt-responses',
   baseURL: 'https://chatgpt.com/backend-api/codex', accountId: 'fixture',
@@ -32,6 +34,12 @@ type ImageResult = { job: string; status: string; stopped?: boolean;
 function read(result: ToolResult): ImageResult {
   if (result.kind !== 'read') throw new Error(JSON.stringify(result))
   return result.data as ImageResult
+}
+function jobSnapshot(result: ToolResult): ImageResult {
+  if (result.kind !== 'read') throw new Error(JSON.stringify(result))
+  const data = result.data as { kind: string; snapshot: ImageResult }
+  expect(data.kind).toBe('image')
+  return data.snapshot
 }
 function course(snapshot: DocumentSnapshot) {
   if (snapshot.model.kind !== 'course-v10') throw new Error('Expected V10')
@@ -77,7 +85,8 @@ async function fixture(withImage = false, deferred = false) {
     return { status: 'completed', images: [{ bytes: generated, mimeType: 'image/png', filename: 'generated.png' }], provenance: imageProvenance(request, refs) }
   } } })
   const gateway = documents.tools
-  gateway.configureHostServices({ images: { selection: () => selection, run: images.run.bind(images), read: images.read.bind(images),
+  gateway.configureHostServices({ jobs: new HostJobService({ images }),
+    images: { selection: () => selection, run: images.run.bind(images), read: images.read.bind(images),
     stop: images.stop.bind(images), readResource: images.readResource.bind(images), readReadyResourceFromJob: images.readReadyResourceFromJob.bind(images) } })
   await gateway.beginRun({ runId: 'author', actor: 'agent', documents: [{ documentId: initial.documentId, writable: [{ kind: 'document' }] }],
     fileAccess: { permission: 'workspace', workspaceRoot: root } })
@@ -140,7 +149,9 @@ it('automatically inserts once, replays without generation or application, and s
     const assetId = imageDataSchema.parse(model.project.instances[id].data).assetId
     expect((await sharp(model.resources.assets[assetId]).metadata())).toMatchObject({ format: 'png', width: 32, height: 24 })
     expect(read(await f.call('image.generate', input, 'insert-once')).application).toEqual(result.application)
-    expect(read(await f.call('image.status', { job: result.job })).application).toEqual(result.application)
+    const observed = await f.call('file.read', { source: 'jobs', job: result.job })
+    expect(jobSnapshot(observed).application).toEqual(result.application)
+    expect(committedFact('file.read', observed)).toMatchObject({ documentId: f.initial.documentId, revision: applied.revision })
     expect((await f.current()).revision).toBe(applied.revision); expect(f.calls()).toBe(1)
     expect(await f.history('undo')).toMatchObject({ status: 'applied' })
     expect(content(await f.current())).toEqual(content(f.initial))
@@ -195,7 +206,9 @@ it('retains a ready candidate when a human changes the same target during genera
     expect(result).toMatchObject({ status: 'ready', generation: { status: 'ready' }, application: { status: 'not_applied' }, save: { status: 'not_requested' } })
     expect(result.application?.reason).toBeTruthy(); expect(result.resources).toHaveLength(1)
     expect((await f.current()).model).toEqual(manual.model); expect((await f.current()).undoDepth).toBe(1)
-    expect(read(await f.call('image.status', { job: result.job })).resources[0].resourceId).toBe(result.resources[0].resourceId)
+    const observed = await f.call('file.read', { source: 'jobs', job: result.job })
+    expect(jobSnapshot(observed).resources[0].resourceId).toBe(result.resources[0].resourceId)
+    expect(serviceToolOutcome('file.read', observed)).toMatchObject({ status: 'failed', message: result.application?.reason })
     expect((await f.current()).model).toEqual(manual.model); expect(f.calls()).toBe(1)
     const fresh = await f.gateway.issueTarget('author', f.initial.documentId, { kind: 'course-instance', surfaceId: componentSurfaces(f.project)[0].id, instanceId: 'picture' })
     expect(await f.call('media.apply', { target: fresh, resource: result.resources[0].resource })).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
@@ -249,15 +262,23 @@ it('another run querying the same ready image during preparation cannot apply or
     const job = (await f.images.list())[0]
     expect(job.status).toBe('ready')
     expect((await f.current()).revision).toBe(f.initial.revision)
+    const lookup = { name: 'file.read', input: { source: 'jobs', job: job.jobId } }
+    const diagnostic = await f.call('file.read', { ...lookup.input, detail: 'diagnostic' })
+    expect(jobSnapshot(diagnostic).application).toBeUndefined()
+    expect(committedFact('file.read', diagnostic)).toBeNull()
+    expect(imagePreparations).toBe(1)
+    await f.gateway.beginRun({ runId: 'unrelated', actor: 'agent', documents: [],
+      fileAccess: { permission: 'read-only', workspaceRoot: f.root } })
+    expect(await f.gateway.execute('unrelated', 'observe-ready', lookup)).toMatchObject({ kind: 'error' })
     await f.gateway.beginRun({ runId: 'readonly', actor: 'agent', documents: [{ documentId: f.initial.documentId, writable: [] }],
       fileAccess: { permission: 'read-only', workspaceRoot: f.root } })
-    const readonly = await f.gateway.execute('readonly', 'observe-ready', { name: 'image.status', input: { job: job.jobId } })
-    expect(readonly).toMatchObject({ kind: 'error', code: 'not-authorized' })
-    // This run may use configured image tools but cannot write the original picture target.
+    const readonly = jobSnapshot(await f.gateway.execute('readonly', 'observe-ready', lookup))
+    expect(readonly.resources).toHaveLength(1)
+    expect(readonly.application).toBeUndefined()
     await f.gateway.beginRun({ runId: 'observer', actor: 'agent', documents: [{ documentId: f.initial.documentId,
       writable: [{ kind: 'course-instance', surfaceId: componentSurfaces(f.project)[0].id, instanceId: 'neighbor' }] }],
       fileAccess: { permission: 'read-only', workspaceRoot: f.root } })
-    const observer = read(await f.gateway.execute('observer', 'observe-ready', { name: 'image.status', input: { job: job.jobId } }))
+    const observer = jobSnapshot(await f.gateway.execute('observer', 'observe-ready', lookup))
     expect(observer.status).toBe('ready'); expect(observer.resources).toHaveLength(1)
     expect(observer.application?.status).not.toBe('not_applied')
     expect(observer.application?.code).toBeUndefined()
@@ -270,14 +291,16 @@ it('another run querying the same ready image during preparation cannot apply or
     expect(componentSurfaces(course(applied).project)[0].childIds).toEqual(['picture', 'neighbor'])
     expect(imageDataSchema.parse(course(applied).project.instances.picture.data).assetId).not.toBe('original')
     expect(course(applied).project.instances.neighbor).toEqual(f.project.instances.neighbor)
-    expect(read(await f.call('image.status', { job: job.jobId })).application).toEqual(author.application)
-    const observedComplete = read(await f.gateway.execute('observer', 'observe-complete', { name: 'image.status', input: { job: job.jobId } }))
-    expect(observedComplete.application).toEqual(author.application)
+    expect(jobSnapshot(await f.call('file.read', lookup.input)).application).toEqual(author.application)
+    const observedComplete = jobSnapshot(await f.gateway.execute('observer', 'observe-complete', lookup))
+    expect(observedComplete.application).toBeUndefined()
+    expect(imagePreparations).toBe(1)
     expect((await f.current()).revision).toBe(applied.revision); expect(f.calls()).toBe(1)
     await record('readonly-status-owner', { readonly, observer, author, observedComplete, imagePreparations,
       appliedRevision: applied.revision, undoDepth: applied.undoDepth, providerCalls: f.calls() })
   } finally {
     releasePreparation(); await pending
+    await f.gateway.stop('unrelated').catch(() => undefined)
     await f.gateway.stop('readonly').catch(() => undefined)
     await f.gateway.stop('observer').catch(() => undefined)
     await f.cleanup(); spy.mockRestore()

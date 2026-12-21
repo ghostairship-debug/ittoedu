@@ -9,11 +9,14 @@ import { runAcpMcpStdioBridge } from '../../src/main/workbench/external/acp/AcpM
 import { AcpAgentHost } from '../../src/main/workbench/external/acp/AcpAgentHost';
 import type { AcpTransport } from '../../src/main/workbench/external/acp/AcpAgentSession';
 import { emptyAcpHandoff } from '../../src/main/workbench/external/acp/AcpHandoff';
+import { ordinaryTools } from '../../src/core/tools/ordinaryTools';
 
 function deferred() { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done; }); return { promise, resolve }; }
 const call = (name: string, args: Record<string, unknown> = {}): ResidentMcpCall => ({ requestId: 1, method: 'tools/call', params: { name, arguments: args }, delivery: Promise.resolve(true), notify: () => undefined });
 
-function managedFixture(readHandoff?: NonNullable<ExternalMcpServiceOptions['managedConversation']>['readHandoff']) {
+type ManagedConversation = NonNullable<ExternalMcpServiceOptions['managedConversation']>;
+function managedFixture(readHandoff?: ManagedConversation['readHandoff'],
+  channel: 'managed' | 'external' | ManagedConversation['worker'] = 'managed') {
   const events: ExecutionEventInput[] = [], begun: string[] = [], stopped: string[] = [];
   let beforeBegin: (() => Promise<void>) | undefined;
   let beforeWrite: (() => Promise<void>) | undefined;
@@ -27,13 +30,15 @@ function managedFixture(readHandoff?: NonNullable<ExternalMcpServiceOptions['man
     registry: { list: () => [] },
     gateway: { beginRun: async ({ runId }: { runId: string }) => { begun.push(runId); await beforeBegin?.(); },
       stop: async (runId: string) => { stopped.push(runId); await beforeStop?.(); }, subscribeCatalogChanges: () => () => undefined,
-      describe: async () => [], describeRun: async () => [], availableToolFamilies: async () => [], runFileAccess: () => ({ boundPaths: {} }),
+      ordinaryTools: () => ordinaryTools, describe: async () => [], describeRun: async () => [], availableToolFamilies: async () => [], runFileAccess: () => ({ boundPaths: {} }),
       runCapabilitySelection: () => ({ capabilityProfile: 'general' }), prepareTaskSkills: async () => [],
       captureHostOperation: () => undefined, operationIdentity: (_run: string, ticket: string) => ticket },
     files: { preflightMutation: async () => ({ paths: [process.cwd()], outside: false }), releaseRun: () => undefined,
       execute: async (context: { assertActive(): void }) => { await beforeWrite?.(); context.assertActive(); writeCount++; contents = 'agent version'; return { data: { saved: true } }; } },
     workspaceRoot: async () => process.cwd(), uiState: async () => null, appendEvent: async (event: ExecutionEventInput) => { events.push(event); }, confirm: async () => true,
-    transportToken: 'private-test-token', managedConversation: { workspaceId: 'space', conversationId: 'chosen-conversation', linkRun: async () => 'chosen-conversation', readHandoff },
+    transportToken: 'private-test-token', managedConversation: channel === 'external' ? undefined : {
+      workspaceId: 'space', conversationId: 'chosen-conversation', linkRun: async () => 'chosen-conversation', readHandoff,
+      worker: typeof channel === 'object' ? channel : undefined },
   } as unknown as ExternalMcpServiceOptions;
   return { service: new ExternalMcpService(options), options, events, begun, stopped,
     setAppend: (append: ExternalMcpServiceOptions['appendEvent']) => { options.appendEvent = append; }, writeCount: () => writeCount,
@@ -48,7 +53,7 @@ function deliveryDeferred() {
   return { promise, resolve, reject };
 }
 const receiptCall = (ticket: string, delivery: Promise<boolean>) => {
-  const c = call('file.write', { path: 'x', content: 'x' });
+  const c = call('file.write', { mode: 'replace', path: 'x', content: 'x' });
   return { ...c, params: { ...c.params, _meta: { 'guoling/ticket': ticket } }, delivery };
 };
 const transportFacts = (f: ReturnType<typeof managedFixture>, ticket: string) =>
@@ -82,7 +87,7 @@ describe('ACP durable transport facts', () => {
       assert.equal(original.structuredContent.ticket, 'terminal'); assert.equal(f.writeCount(), 1);
       await assert.rejects(f.service.settleManaged(), /terminal unavailable/);
       assert.deepEqual(transportFacts(f, 'terminal'), ['unknown']);
-      const receipt = await f.service.request(session, call('operation.read', { ticket: 'terminal' }));
+      const receipt = await f.service.request(session, call('file.read', { source: 'operation', ticket: 'terminal' }));
       assert.match(JSON.stringify(receipt), /saved/); assert.equal(f.writeCount(), 1);
       const replay = await f.service.request(session, receiptCall('terminal', Promise.resolve(false))) as { structuredContent: { ticket: string; replayed: boolean; result: unknown } };
       assert.equal(replay.structuredContent.replayed, true); assert.deepEqual(replay.structuredContent.result, original.structuredContent.result);
@@ -158,9 +163,8 @@ describe('ACP durable transport facts', () => {
   });
 
   for (const managed of [true, false]) it('does not turn a large readonly reply rejection into a managed record failure: ' + managed, async () => {
-    const f = managedFixture(), delivery = deliveryDeferred();
+    const f = managedFixture(undefined, managed ? 'managed' : 'external'), delivery = deliveryDeferred();
     f.options.files.execute = async () => ({ data: { value: 'x'.repeat(200000) } });
-    if (!managed) f.options.managedConversation = undefined;
     try {
       await f.service.start(); const { sessionId } = await f.service.initialize({ name: 'native', version: '1' });
       if (managed) await f.service.activateManaged();
@@ -173,9 +177,10 @@ describe('ACP durable transport facts', () => {
 
 describe('ACP managed MCP authority', () => {
   it('keeps workflow workers on independent copies and task identities without foreground context or sibling cancellation', async () => {
-    const one = managedFixture(), two = managedFixture(), seen: unknown[] = [];
-    for (const [fixture, name] of [[one, 'one'], [two, 'two']] as const) {
-      fixture.options.managedConversation!.worker = { cwd: process.cwd() + '/worker-' + name, taskId: 'task-' + name, parentRunId: 'parent', jobId: 'job-' + name };
+    const worker = (name: string) => managedFixture(undefined, {
+      cwd: process.cwd() + '/worker-' + name, taskId: 'task-' + name, parentRunId: 'parent', jobId: 'job-' + name });
+    const one = worker('one'), two = worker('two'), seen: unknown[] = [];
+    for (const fixture of [one, two]) {
       fixture.options.gateway.beginRun = async grant => { seen.push(grant); };
       fixture.options.uiState = async () => ({ workspaceId: 'other', activeDocumentId: 'private-parent-document' }) as never;
       fixture.options.registry.list = () => [{ documentId: 'private-parent-document', binding: { kind: 'file', path: process.cwd() + '/parent.glx' } }] as never;
@@ -186,49 +191,51 @@ describe('ACP managed MCP authority', () => {
       const state = await one.service.request(first, call('workbench.state'));
       assert.equal(JSON.stringify(state).includes('private-parent-document'), false);
       assert.equal(JSON.stringify(state).includes('parent.glx'), false);
-      await one.service.request(first, call('file.write', { path: 'a.txt', text: 'one' }));
+      await one.service.request(first, call('file.write', { mode: 'replace', path: 'a.txt', content: 'one' }));
       assert.ok(one.events.every(event => event.taskId === 'task-one'));
       await one.service.suspendManaged();
-      await assert.rejects(one.service.request(first, call('file.write', { path: 'late.txt', text: 'late' })), /没有活动任务/);
-      await two.service.request(second, call('file.write', { path: 'b.txt', text: 'two' }));
+      await assert.rejects(one.service.request(first, call('file.write', { mode: 'replace', path: 'late.txt', content: 'late' })), /没有活动任务/);
+      await two.service.request(second, call('file.write', { mode: 'replace', path: 'b.txt', content: 'two' }));
       assert.equal(one.writeCount(), 1); assert.equal(two.writeCount(), 1);
       assert.ok(two.events.every(event => event.taskId === 'task-two'));
-      const outside = managedFixture();
+      const outside = worker('outside');
       try {
-        outside.options.managedConversation!.worker = { cwd: process.cwd() + '/worker-outside', taskId: 'outside', parentRunId: 'parent', jobId: 'outside' };
         outside.options.files.preflightMutation = async () => ({ paths: ['outside.txt'], outside: true });
         outside.options.confirm = async () => { throw new Error('must reject known scope escape without asking'); };
         const session = await startManaged(outside);
-        const denied = await outside.service.request(session, call('file.write', { path: 'outside.txt', text: 'bad' }));
+        const denied = await outside.service.request(session, call('file.write', { mode: 'replace', path: 'outside.txt', content: 'bad' }));
         assert.match(JSON.stringify(denied), /worker-scope-denied/); assert.equal(outside.writeCount(), 0);
       } finally { await outside.service.close(); }
     } finally { await one.service.close(); await two.service.close(); }
   });
 
-  it('advertises the scoped handoff reader only when installed and applies the same active-turn authority to it', async () => {
+  it('reads handoff through file.read only in its own conversation and active turn', async () => {
     const reads: unknown[] = [];
     const f = managedFixture(async input => { reads.push(input); return { instructions: [{ messageId: 'old-user', text: '保留原标题' }] }; });
     const without = managedFixture();
+    const request = { source: 'handoff', section: 'instructions' };
     try {
       await f.service.start(); const connected = await f.service.initialize({ name: 'native', version: '1' });
-      assert.match(connected.instructions, /handoff\.read/);
-      await assert.rejects(f.service.request(connected.sessionId, call('handoff.read', { section: 'instructions' })), /没有活动任务/);
+      assert.doesNotMatch(connected.instructions, /handoff\.read/);
+      const read = (input = request) => f.service.request(connected.sessionId, call('file.read', input));
+      await assert.rejects(read(), /没有活动任务/);
       assert.equal(reads.length, 0);
       await f.service.activateManaged();
       const listed = await f.service.request(connected.sessionId, { ...call(''), method: 'tools/list' }) as { tools: Array<{ name: string }> };
-      assert.ok(listed.tools.some(tool => tool.name === 'handoff.read'));
-      const result = await f.service.request(connected.sessionId, call('handoff.read', { section: 'instructions' }));
-      assert.match(JSON.stringify(result), /保留原标题/); assert.equal(reads.length, 1);
-      const forbidden = await f.service.request(connected.sessionId, call('handoff.read', { section: 'instructions', conversationId: 'someone-else' })) as { isError: boolean };
+      assert.ok(listed.tools.some(tool => tool.name === 'file.read'));
+      assert.equal(listed.tools.some(tool => tool.name === 'handoff.read'), false);
+      assert.match(JSON.stringify(await read()), /保留原标题/);
+      assert.deepEqual(reads, [{ section: 'instructions' }]);
+      const forbidden = await f.service.request(connected.sessionId, call('file.read', { ...request, conversationId: 'someone-else' })) as { isError: boolean };
       assert.equal(forbidden.isError, true); assert.equal(reads.length, 1);
       assert.equal(f.contents(), 'teacher version');
       await f.service.suspendManaged();
-      await assert.rejects(f.service.request(connected.sessionId, call('handoff.read', { section: 'work' })), /没有活动任务/);
+      await assert.rejects(read({ source: 'handoff', section: 'work' }), /没有活动任务/);
       await without.service.start(); const other = await without.service.initialize({ name: 'native', version: '1' });
-      assert.doesNotMatch(other.instructions, /handoff\.read/);
       await without.service.activateManaged();
-      const uninstalled = await without.service.request(other.sessionId, { ...call(''), method: 'tools/list' }) as { tools: Array<{ name: string }> };
-      assert.equal(uninstalled.tools.some(tool => tool.name === 'handoff.read'), false);
+      assert.deepEqual(await without.service.request(other.sessionId, { ...call(''), method: 'tools/list' }), listed);
+      const unavailable = await without.service.request(other.sessionId, call('file.read', request)) as { isError: boolean };
+      assert.equal(unavailable.isError, true); assert.equal(without.writeCount(), 0);
     } finally { await f.service.close(); await without.service.close(); }
   });
 
@@ -255,13 +262,13 @@ describe('ACP managed MCP authority', () => {
       await service.start(); const { sessionId } = await service.initialize({ name: 'native', version: '1' });
       const listed = await service.request(sessionId, { ...call(''), method: 'tools/list' }) as { tools: unknown[] };
       assert.ok(listed.tools.length > 0);
-      await assert.rejects(service.request(sessionId, call('workspace.list')), /没有活动任务/);
+      await assert.rejects(service.request(sessionId, call('file.list')), /没有活动任务/);
       await service.activateManaged();
-      await service.request(sessionId, call('file.write', { path: 'a.txt', text: 'agent version' }));
+      await service.request(sessionId, call('file.write', { mode: 'replace', path: 'a.txt', content: 'agent version' }));
       assert.equal(fixture.contents(), 'agent version');
       assert.ok(fixture.events.length > 0); assert.ok(fixture.events.every(event => event.conversationId === 'chosen-conversation'));
       await service.suspendManaged();
-      await assert.rejects(service.request(sessionId, call('workspace.list')), /没有活动任务/);
+      await assert.rejects(service.request(sessionId, call('file.list')), /没有活动任务/);
       assert.ok(fixture.stopped.includes(fixture.begun.at(-1)!));
     } finally { await service.close(); }
   });
@@ -274,10 +281,10 @@ describe('ACP managed MCP authority', () => {
       const activating = service.activateManaged(); const failed = assert.rejects(activating, /激活已被停止/);
       await began.promise; const stopped = service.suspendManaged(); released.resolve();
       await Promise.all([failed, stopped]);
-      await assert.rejects(service.request(sessionId, call('workspace.list')), /没有活动任务/);
+      await assert.rejects(service.request(sessionId, call('file.list')), /没有活动任务/);
       fixture.gateBegin();
       const late = await service.initialize({ name: 'late-native', version: '1' });
-      await assert.rejects(service.request(late.sessionId, call('workspace.list')), /没有活动任务/);
+      await assert.rejects(service.request(late.sessionId, call('file.list')), /没有活动任务/);
     } finally { released.resolve(); await service.close(); }
   });
 
@@ -287,10 +294,10 @@ describe('ACP managed MCP authority', () => {
       await service.start(); const { sessionId } = await service.initialize({ name: 'native', version: '1' });
       await service.activateManaged();
       fixture.gateWrite(async () => { entered.resolve(); await released.promise; });
-      const pending = service.request(sessionId, call('file.write', { path: 'a.txt', text: 'old agent edit' }));
+      const pending = service.request(sessionId, call('file.write', { mode: 'replace', path: 'a.txt', content: 'old agent edit' }));
       await entered.promise;
       assert.ok(fixture.events.some(event => event.type === 'tool' && event.data.status === 'running'
-        && event.data.input === JSON.stringify({ path: 'a.txt', text: 'old agent edit' })));
+        && event.data.input === JSON.stringify({ mode: 'replace', path: 'a.txt', content: 'old agent edit' })));
       let settled = false; const stopping = service.suspendManaged().then(() => { settled = true; });
       fixture.setTeacherVersion('new human edit');
       await new Promise<void>(resolve => setImmediate(resolve)); assert.equal(settled, false);
@@ -325,7 +332,7 @@ describe('ACP managed MCP authority', () => {
       assert.ok((await request('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'stdio-managed', version: '1' } })).result);
       input.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n');
       assert.ok((await request('tools/list', {})).result);
-      const write = () => request('tools/call', { name: 'file.write', arguments: { path: 'a.txt', text: 'agent version' } });
+      const write = () => request('tools/call', { name: 'file.write', arguments: { mode: 'replace', path: 'a.txt', content: 'agent version' } });
       assert.match(JSON.stringify((await write()).error), /没有活动任务/);
       await service.activateManaged();
       const accepted = await write(); assert.ok(accepted.result);
@@ -370,7 +377,7 @@ describe('ACP managed MCP authority', () => {
       const { sessionId } = await service.initialize({ name: 'native-probe', version: '1' });
       const turn = host.prompt('Explicit deterministic task'); await new Promise<void>(resolve => setImmediate(resolve));
       f.gateWrite(async () => { writeEntered.resolve(); await writeGate.promise; });
-      const mutation = service.request(sessionId, call('file.write', { path: 'a.txt', text: 'late native write' }));
+      const mutation = service.request(sessionId, call('file.write', { mode: 'replace', path: 'a.txt', content: 'late native write' }));
       await writeEntered.promise;
       f.gateStop(() => stopGate.promise);
       let settled = false; const stopping = host.cancel().then(() => { settled = true; });

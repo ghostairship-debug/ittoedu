@@ -1,4 +1,5 @@
 {
+  "catalog": "extension",
   "description": "按专业语义修改表格、图表、正文范围互动或填空判题。table 支持单元格/行列/合并/样式；chart 支持数据/样式/图型；input-rules 同步答案/反馈。text-interaction 使用已观察正文选区target及intent:{kind:annotation,content,label?}添加范围注释，或{kind:input,label?,placeholder?,acceptedAnswers?}在选区/光标加入行内填空；软件生成范围与组件身份、保邻文并统一映射改字，一次撤销。不要手填范围编号或DOM地址。",
   "inputSchema": {
     "$defs": {
@@ -1894,7 +1895,7 @@
     ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "manual": {
     "group": "edit",
     "label": "专业内容编辑",

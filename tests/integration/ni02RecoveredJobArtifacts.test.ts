@@ -7,8 +7,8 @@ import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { HostToolCoordinator, type HostToolServices } from '../../src/core/tools/HostToolServices'
-import { artifactDeliverySource, hostArtifactSaveRegistration } from '../../src/core/tools/HostArtifactTools'
-import { workbenchServiceRegistration } from '../../src/core/tools/WorkbenchServiceTools'
+import { artifactDeliverySource } from '../../src/core/tools/HostArtifactTools'
+import { ordinaryJobCall } from '../../src/core/tools/ordinaryJobs'
 import { ComputeJobService } from '../../src/main/workbench/compute/ComputeJobService'
 import type { ComputeBackend, ComputeProcessResult } from '../../src/main/workbench/compute/ComputeBackend'
 import { HostArtifactDeliveryService } from '../../src/main/workbench/execution/HostArtifactDeliveryService'
@@ -87,14 +87,11 @@ async function fixture(pending = false) {
   const begin = (runId: string, permission: 'workspace' | 'read-only' = 'workspace', workspaceRoot = root) => coordinator.beginRun({
     runId, actor: 'agent', documents: [], fileAccess: { permission, workspaceRoot },
   })
-  const call = async (runId: string, name: string, input: unknown): Promise<any> => {
-    const registration = workbenchServiceRegistration(name)!
-    const context = { runId, operationId: `${runId}:${name}`, host: coordinator }
-    return data(await registration.handler(context as never, input as never))
-  }
-  const save = async (runId: string, source: string, destination: string) => data(await hostArtifactSaveRegistration.handler({
-    runId, operationId: `${runId}:${destination}`, requestDigest: destination, host: coordinator,
-  }, { source, destination }))
+  const call = async (runId: string, name: string, input: unknown): Promise<any> =>
+    data(await ordinaryJobCall(coordinator, runId, `${runId}:${name}`, '', { name, input }))
+  const save = async (runId: string, source: string, destination: string) =>
+    data(await ordinaryJobCall(coordinator, runId, `${runId}:${destination}`, destination,
+      { name: 'file.save', input: { source, destination } }))
   return { root, bytes, images, generate, coordinator, begin, call, save, execute, deliveries,
     compute: () => compute, coldCompute: () => { compute = new ComputeJobService({ directory: computeDirectory, backend }); coordinator.configure(services()) } }
 }
@@ -103,37 +100,48 @@ it('reads original ready computation through verified continuation, then saves w
   const f = await fixture()
   await f.begin('original')
   const created = await f.call('original', 'compute.run', { code: 'result = 42' })
-  const initial = await f.call('original', 'job.wait', { job: created.job, milliseconds: 1000 })
+  const initial = await f.call('original', 'file.read', { source: 'jobs', job: created.job, waitMs: 1000 })
   expect(initial).toMatchObject({ status: 'ready', snapshot: { runId: 'original', stopped: false,
     artifacts: [{ name: '统计 表.csv', source: expect.any(String) }] } })
-  expect(await f.call('original', 'job.cancel', { job: created.job })).toMatchObject({
+  expect(await f.call('original', 'compute.run', { job: created.job, cancel: true })).toMatchObject({
     status: 'ready', snapshot: { runId: 'original', stopped: false },
   })
   await f.coordinator.stop('original')
   f.coldCompute()
   const cancelled = vi.spyOn(f.compute(), 'cancel')
   await f.begin('continued')
-  await expect(f.call('continued', 'job.status', { job: created.job })).rejects.toMatchObject({ code: 'job-not-authorized' })
+  await expect(f.call('continued', 'file.read', { source: 'jobs', job: created.job })).rejects.toMatchObject({ code: 'job-not-authorized' })
   f.coordinator.authorizeContinuationReads('continued', ['original'])
-  const status = await f.call('continued', 'job.status', { job: created.job })
-  const waited = await f.call('continued', 'job.wait', { job: created.job, milliseconds: 0 })
-  expect(waited).toEqual(status)
+  const status = await f.call('continued', 'file.read', { source: 'jobs', job: created.job })
+  const waited = await f.call('continued', 'file.read', { source: 'jobs', job: created.job, waitMs: 0 })
+  expect(waited).toMatchObject({ ...status, output: { complete: true, entries: [{ stream: 'stdout', message: 'ready' }] } })
+  const listed = await f.call('continued', 'file.list', { source: 'jobs' })
+  expect(listed.entries).toEqual([{ job: created.job, kind: 'compute', status: 'ready', historical: true }])
+  expect(await f.call('continued', 'file.list', { source: 'jobs', query: 'delegate-' })).toMatchObject({ entries: [] })
+  const first = await f.call('continued', 'file.read', { source: 'artifact', sourceId: initial.snapshot.artifacts[0].source, limit: 6 })
+  expect(first).toMatchObject({ text: 'label,', nextOffset: 6, version: initial.snapshot.artifacts[0].digest })
+  const rest = await f.call('continued', 'file.read', { source: 'artifact', sourceId: first.source, offset: first.nextOffset, version: first.version })
+  expect(first.text + rest.text).toBe('label,value\n正确,42\n')
+  await expect(f.call('continued', 'file.read', { source: 'artifact', sourceId: first.source, version: 'changed' })).rejects.toThrow('版本已变化')
+  expect(await f.call('continued', 'file.read', { source: 'jobs', job: created.job, after: 0, limit: 1 }))
+    .toMatchObject({ entries: [{ stream: 'stdout', message: 'ready' }], nextCursor: 1 })
   expect(status.snapshot.runId).toBe('original')
   expect(status.snapshot.artifacts[0].source).toBe(initial.snapshot.artifacts[0].source)
   const receipt = await f.save('continued', status.snapshot.artifacts[0].source, 'report.csv')
   expect(receipt).toMatchObject({ status: 'written', sourceKind: 'compute', path: path.join(f.root, 'report.csv') })
   expect(await f.deliveries.lookup('continued:report.csv', 'continued')).toEqual(receipt)
   expect(await fs.readFile(receipt.path, 'utf8')).toBe('label,value\n正确,42\n')
-  await expect(f.call('continued', 'job.cancel', { job: created.job })).rejects.toMatchObject({ code: 'job-not-authorized',
+  await expect(f.call('continued', 'compute.run', { job: created.job, cancel: true })).rejects.toMatchObject({ code: 'job-not-authorized',
     message: '当前任务只能读取其他任务的作业（包括只读和接续访问），不能取消；取消须由原所属任务发起' })
   await f.begin('unrelated')
-  await expect(f.call('unrelated', 'job.cancel', { job: created.job })).rejects.toMatchObject({ code: 'job-not-authorized' })
+  expect(await f.call('unrelated', 'file.list', { source: 'jobs' })).toMatchObject({ entries: [] })
+  await expect(f.call('unrelated', 'compute.run', { job: created.job, cancel: true })).rejects.toMatchObject({ code: 'job-not-authorized' })
   await expect(f.save('unrelated', status.snapshot.artifacts[0].source, 'foreign.csv')).rejects.toMatchObject({ code: 'job-not-authorized' })
   await f.begin('reader', 'read-only')
-  await expect(f.call('reader', 'job.cancel', { job: created.job })).rejects.toMatchObject({ code: 'job-not-authorized' })
+  await expect(f.call('reader', 'compute.run', { job: created.job, cancel: true })).rejects.toMatchObject({ code: 'job-not-authorized' })
   f.coordinator.authorizeContinuationReads('reader', ['original'])
-  expect(await f.call('reader', 'job.status', { job: created.job })).toMatchObject({ status: 'ready' })
-  await expect(f.call('reader', 'job.cancel', { job: created.job })).rejects.toMatchObject({ code: 'job-not-authorized',
+  expect(await f.call('reader', 'file.read', { source: 'jobs', job: created.job })).toMatchObject({ status: 'ready' })
+  await expect(f.call('reader', 'compute.run', { job: created.job, cancel: true })).rejects.toMatchObject({ code: 'job-not-authorized',
     message: '当前任务只能读取其他任务的作业（包括只读和接续访问），不能取消；取消须由原所属任务发起' })
   expect(cancelled).not.toHaveBeenCalled()
   await expect(f.save('reader', status.snapshot.artifacts[0].source, 'denied.csv')).rejects.toThrow('只读')
@@ -150,9 +158,9 @@ it('does not recover a stopped or unfinished original computation even with same
   const created = await f.call('original', 'compute.run', { code: 'wait_for_result()' })
   await f.begin('continued')
   f.coordinator.authorizeContinuationReads('continued', ['original'])
-  await expect(f.call('continued', 'job.status', { job: created.job })).rejects.toThrow('已完成成果')
+  await expect(f.call('continued', 'file.read', { source: 'jobs', job: created.job })).rejects.toThrow('已完成成果')
   await f.coordinator.stop('original')
-  await expect(f.call('continued', 'job.wait', { job: created.job, milliseconds: 0 })).rejects.toThrow('已完成成果')
+  await expect(f.call('continued', 'file.read', { source: 'jobs', job: created.job, waitMs: 0 })).rejects.toThrow('已完成成果')
 })
 
 it('lets read-only tasks inspect a same-workspace ready image without generation, editing, cancellation or saving', async () => {
@@ -161,8 +169,8 @@ it('lets read-only tasks inspect a same-workspace ready image without generation
   const created = data(await f.coordinator.invoke('original', 'ready-image', '', 'image.generate', { prompt: 'Existing offline image' }))
   await f.coordinator.stop('original')
   await f.begin('reader', 'read-only')
-  const status = await f.call('reader', 'job.status', { job: created.job })
-  expect(await f.call('reader', 'job.wait', { job: created.job, milliseconds: 0 })).toEqual(status)
+  const status = await f.call('reader', 'file.read', { source: 'jobs', job: created.job })
+  expect(await f.call('reader', 'file.read', { source: 'jobs', job: created.job, waitMs: 0 })).toEqual(status)
   const source = status.snapshot.resources[0].source
   expect(source).toBe(created.resources[0].source)
   const preview = await f.coordinator.imagePreview('reader', { images: [source] })
@@ -172,10 +180,10 @@ it('lets read-only tasks inspect a same-workspace ready image without generation
   expect(prepared[0]!.bytes.byteLength).toBe(f.bytes.byteLength)
   await expect(f.coordinator.invoke('reader', 'generate-denied', '', 'image.generate', { prompt: 'Denied' })).rejects.toThrow('只读')
   await expect(f.coordinator.invoke('reader', 'edit-denied', '', 'image.edit', { prompt: 'Denied', references: [source] })).rejects.toThrow('只读')
-  await expect(f.call('reader', 'job.cancel', { job: created.job })).rejects.toThrow('只读')
+  await expect(f.coordinator.jobCancel('reader', { kind: 'image', jobId: created.job })).rejects.toThrow('只读')
   await expect(f.save('reader', source, 'denied.png')).rejects.toThrow('只读')
   await f.begin('foreign', 'read-only', path.join(f.root, 'other-workspace'))
-  await expect(f.call('foreign', 'job.status', { job: created.job })).rejects.toThrow('工作空间')
+  await expect(f.call('foreign', 'file.read', { source: 'jobs', job: created.job })).rejects.toThrow('工作空间')
   expect(f.generate).toHaveBeenCalledOnce()
   expect(await f.images.read(created.job)).toMatchObject({ runId: 'original', status: 'ready', stopped: false })
 })
@@ -211,7 +219,7 @@ it('applies a material image source from its immutable directory entry as one ba
     resources: { assets: {}, components: {} } }, 'material.h5lesson')
   await host.tools.beginRun({ runId: 'material', actor: 'agent', documents: [{ documentId: doc.documentId, writable: [{ kind: 'document' }] }],
     materialIds: [original.id], fileAccess: { permission: 'workspace', workspaceRoot: root } })
-  const listed = data(await host.tools.execute('material', 'list', { name: 'material.list', input: { attachmentId: original.id } }))
+  const listed = data(await host.tools.execute('material', 'list', { name: 'file.list', input: { source: 'material', sourceId: original.id } }))
   const source = listed.representations.find((item: { kind: string }) => item.kind === 'image').source
   const target = await host.tools.issueTarget('material', doc.documentId, { kind: 'course-surface', surfaceId: componentSurfaces(course(doc).project)[0]!.id })
   expect(await host.tools.execute('material', 'background', { name: 'surface.configure',
@@ -300,7 +308,6 @@ it('applies the source recovered by actual MCP success lookup without replay or 
       resources: { assets: {}, components: {} } }, 'mcp.h5lesson')
     for (const runId of ['mcp', 'unrelated']) await host.tools.beginRun({ runId, actor: 'agent',
       documents: [{ documentId: doc.documentId, writable: [{ kind: 'document' }] }], fileAccess: { permission: 'workspace', workspaceRoot: root } })
-    await host.tools.execute('mcp', 'discover', { name: 'mcp.discover', input: {} })
     const call = { name: 'mcp.invoke', input: { name: 'mcp.fixture.image', arguments: {} } } as const
     const response = data(await host.tools.execute('mcp', 'remote', call))
     expect(response.content[0].source).toBe(`mcp:${response.content[0].resourceId}`)

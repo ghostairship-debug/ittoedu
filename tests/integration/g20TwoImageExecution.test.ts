@@ -42,13 +42,13 @@ it('S08-T02 sends two distinct image cards as decoded image bytes while read sta
     requests.push({ path: request.url, raw: Buffer.concat(chunks).toString() })
 
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
-    if (materialRound >= 1 && materialRound <= 3) {
+    if (materialRound >= 1 && materialRound <= 2) {
       const body = JSON.parse(requests.at(-1)!.raw)
-      const name = materialRound === 1 ? 'tools.load' : materialRound === 2 ? 'material.list' : 'material.read'
+      const name = materialRound === 1 ? 'file.list' : 'file.read'
       const tool = body.tools.find((tool: any) => tool.function.name === modelToolWireName(name))
       if (!tool) throw new Error('Material tool missing from actual request')
-      const args = materialRound === 1 ? { names: ['material.list', 'material.read'] }
-        : materialRound === 2 ? {} : { attachmentId: first.id, representationId: 'original-image' }
+      const args = materialRound === 1 ? { source: 'material' }
+        : { source: 'material', sourceId: first.id, representationId: 'original-image' }
       materialRound++
       response.end(`data: ${JSON.stringify({ id: `material-round-${materialRound}`, model: 'fixture-vision', choices: [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: `material-${materialRound}`, type: 'function', function: { name: tool.function.name, arguments: JSON.stringify(args) } }] }, finish_reason: 'tool_calls' }] })}\n\ndata: [DONE]\n\n`)
       return
@@ -170,11 +170,11 @@ it('S08-T02 sends two distinct image cards as decoded image bytes while read sta
     text: '按需再看原来的第一张图片', documents: [], attachments: [] }) as { run: ExecutionRunRecord }
   const rereadRun = await service.engine.wait(reread.run.runId)
   expect(rereadRun.status, JSON.stringify({ failure: rereadRun.failure, requests: rereadRun.requests, tools: rereadRun.tools, errors })).toBe('completed')
-  expect(rereadRun.tools.map(tool => tool.call.name)).toEqual(['tools.load', 'material.list', 'material.read'])
-  expect(rereadRun.tools.find(tool => tool.call.name === 'material.list')?.result).toMatchObject({ kind: 'read', data: { sources: expect.arrayContaining([
+  expect(rereadRun.tools.map(tool => tool.call.name)).toEqual(['file.list', 'file.read'])
+  expect(rereadRun.tools.find(tool => tool.call.name === 'file.list')?.result).toMatchObject({ kind: 'read', data: { sources: expect.arrayContaining([
     expect.objectContaining({ attachmentId: first.id, originalDigest: digest(firstBytes) }),
   ]), observation: 'index-only' } })
-  expect(rereadRun.tools.find(tool => tool.call.name === 'material.read')?.result).toMatchObject({ kind: 'read', data: { attachmentId: first.id, representationDigest: digest(firstBytes), observation: 'image-prepared-for-next-request' } })
+  expect(rereadRun.tools.find(tool => tool.call.name === 'file.read')?.result).toMatchObject({ kind: 'read', data: { attachmentId: first.id, representationDigest: digest(firstBytes), observation: 'image-prepared-for-next-request' } })
   // The text conversation model continues with the analysis; only the vision request carries the re-read bytes.
   const analysisBody = JSON.parse(requests.at(-2)!.raw), finalBody = JSON.parse(requests.at(-1)!.raw)
   expect(analysisBody.model).toBe('fixture-vision')
@@ -184,42 +184,42 @@ it('S08-T02 sends two distinct image cards as decoded image bytes while read sta
   expect(JSON.stringify(finalBody.messages)).not.toContain('data:image/')
   expect(rereadRun.initialPayload?.totals.imageBytes).toBe(0)
   expect(rereadRun.initialPayload?.readStatus).toBe('unknown')
-  expect(requests).toHaveLength(8)
+  expect(requests).toHaveLength(7)
 
   // Material grants are independent of workspace file grants and never cover other tasks' attachments.
   const scopedRun = randomUUID(), otherRun = randomUUID()
   await documents.tools.beginRun({ runId: scopedRun, actor: 'agent', documents: [], materialIds: [first.id] })
   await documents.tools.beginRun({ runId: otherRun, actor: 'agent', documents: [], materialIds: [second.id] })
-  expect((await documents.tools.describeRun(scopedRun)).map(tool => tool.name)).toContain('material.read')
-  expect(await documents.tools.execute(scopedRun, randomUUID(), { name: 'material.list', input: {} }))
+  expect(documents.tools.ordinaryTools().map(tool => tool.name)).toContain('file.read')
+  expect(await documents.tools.execute(scopedRun, randomUUID(), { name: 'file.list', input: { source: 'material' } }))
     .toMatchObject({ kind: 'read', data: { sources: [expect.objectContaining({ attachmentId: first.id })] } })
-  expect(await documents.tools.execute(scopedRun, randomUUID(), { name: 'material.read',
-    input: { attachmentId: second.id, representationId: 'original-image' } })).toMatchObject({ kind: 'error' })
-  expect(await documents.tools.execute(scopedRun, randomUUID(), { name: 'material.read',
-    input: { attachmentId: randomUUID(), representationId: 'original-image' } })).toMatchObject({ kind: 'error' })
-  expect(await documents.tools.execute(scopedRun, randomUUID(), { name: 'material.list', input: { path: '/private/ungranted.png' } }))
+  expect(await documents.tools.execute(scopedRun, randomUUID(), { name: 'file.read',
+    input: { source: 'material', sourceId: second.id, representationId: 'original-image' } })).toMatchObject({ kind: 'error' })
+  expect(await documents.tools.execute(scopedRun, randomUUID(), { name: 'file.read',
+    input: { source: 'material', sourceId: randomUUID(), representationId: 'original-image' } })).toMatchObject({ kind: 'error' })
+  expect(await documents.tools.execute(scopedRun, randomUUID(), { name: 'file.list', input: { source: 'material', path: '/private/ungranted.png' } }))
     .toMatchObject({ kind: 'error', code: 'not-authorized' })
-  expect(await documents.tools.execute(scopedRun, randomUUID(), { name: 'material.read', input: { path: '原图.png' } }))
+  expect(await documents.tools.execute(scopedRun, randomUUID(), { name: 'file.read', input: { source: 'material', path: '原图.png' } }))
     .toMatchObject({ kind: 'error', code: 'not-authorized' })
   const workspaceRun = randomUUID()
   await fs.writeFile(path.join(root, '原图.png'), firstBytes)
   await documents.tools.beginRun({ runId: workspaceRun, actor: 'agent', documents: [],
     fileAccess: { workspaceRoot: root, permission: 'workspace' } })
-  const direct = await documents.tools.execute(workspaceRun, randomUUID(), { name: 'material.read',
-    input: { path: '原图.png', representation: 'image' } })
+  const direct = await documents.tools.execute(workspaceRun, randomUUID(), { name: 'file.read',
+    input: { source: 'material', path: '原图.png', representation: 'image' } })
   expect(direct).toMatchObject({ kind: 'read', data: { name: '原图.png', originalDigest: digest(firstBytes),
     sections: [expect.objectContaining({ kind: 'image', width: 4, height: 5 })] } })
   if (direct.kind !== 'read') throw new Error('Missing image result')
   const { attachmentId } = direct.data as { attachmentId: string }
   await fs.writeFile(path.join(root, '原图.png'), secondBytes)
-  expect(await documents.tools.execute(workspaceRun, randomUUID(), { name: 'material.read', input: { attachmentId } }))
+  expect(await documents.tools.execute(workspaceRun, randomUUID(), { name: 'file.read', input: { source: 'material', sourceId: attachmentId } }))
     .toMatchObject({ kind: 'read', data: { originalDigest: digest(firstBytes) } })
   await documents.tools.stop(workspaceRun)
   const readResource = materialServices.materials!.readResource!
   expect(Buffer.from((await readResource({ runId: scopedRun, resourceId: materialImageSource(first.id, 'original-image') })).bytes)).toEqual(firstBytes)
   await expect(readResource({ runId: otherRun, resourceId: materialImageSource(first.id, 'original-image') })).rejects.toThrow('材料不在当前')
   await documents.tools.stop(scopedRun)
-  expect(await documents.tools.execute(scopedRun, randomUUID(), { name: 'material.list', input: {} })).toMatchObject({ kind: 'error', code: 'run-stopped' })
+  expect(await documents.tools.execute(scopedRun, randomUUID(), { name: 'file.list', input: { source: 'material' } })).toMatchObject({ kind: 'error', code: 'run-stopped' })
   await expect(readResource({ runId: scopedRun, resourceId: materialImageSource(first.id, 'original-image') })).rejects.toThrow('stopped')
   await documents.tools.stop(otherRun)
 })

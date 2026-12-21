@@ -667,6 +667,8 @@ it('keeps an unknown effect scoped to its document while an independent authoriz
   expect(other.read()).toMatchObject({ revision: 1, model: { source: 'safe' } })
 })
 
+const programmaticTask = { delegatedBy: { runId: 'programmatic-owner', jobId: 'programmatic-worker' } }
+
 it('routes programmatic children through the same Engine writer and retains only their requested aggregate in model history', async () => {
   let turns = 0
   const provider: ModelProvider = { async *stream(request) {
@@ -689,7 +691,8 @@ it('routes programmatic children through the same Engine writer and retains only
       return { status: 'completed', value: { changed: true } }
     } }) })
   cleanups.push(() => engine.shutdown())
-  const started = await engine.start(h.input), final = await engine.wait(started.runId)
+  const started = await engine.start({ ...h.input, capabilityProfile: 'general' }, undefined, undefined, programmaticTask)
+  const final = await engine.wait(started.runId)
   expect(final.failure).toBeUndefined()
   expect(final.status).toBe('completed')
   expect(final.tools.find(tool => tool.call.name === 'text.replace')).toMatchObject({ origin: 'host', state: 'returned', result: { kind: 'document-operation', result: { status: 'applied' } } })
@@ -703,13 +706,14 @@ it('routes programmatic children through the same Engine writer and retains only
 
 it.each([false, true])('reads a partial task programmatic child from its exact durable lineage without replaying the script or writer (insideScript=%s)', async insideScript => {
   let phase = 0, turns = 0, originalRun = '', childId = '', writes = 0
+  const source = () => ({ source: 'history', sourceId: `run:${originalRun}:tool:${encodeURIComponent(childId)}`, keys: [] })
   const provider: ModelProvider = { async *stream(request) {
     turns++
     if (phase === 0 && turns === 1) yield response(request, '执行并保留每个真实子回执', [{ name: 'programmatic.execute', input: { code: 'partial fixture' } }])
     else if (phase === 0) yield response(request, '已保留第一段；第二段原副作用未知，需要查证。')
     else if (turns === 1) yield response(request, '只读取原已完成子调用', insideScript
       ? [{ name: 'programmatic.execute', input: { code: 'read original child fixture' } }]
-      : [{ name: 'programmatic.read', input: { runId: originalRun, callId: childId } }])
+      : [{ name: 'file.read', input: source() }])
     else {
       const receipt = JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)!.content))
       expect(insideScript ? receipt.data.value : receipt).toMatchObject({ kind: 'read', data: { runId: originalRun, callId: childId,
@@ -725,20 +729,22 @@ it.each([false, true])('reads a partial task programmatic child from its exact d
   const engine = new ExecutionEngine({ provider, registry: h.registry, gateway: h.gateway,
     runs: new ExecutionRunStore(path.join(h.directory, 'lineage-runs')), events: new ExecutionEventStore({ directory: path.join(h.directory, 'lineage-events') }),
     programmatic: new ProgrammaticToolRunner({ execute: async input => {
-      if (phase === 1) return { status: 'completed', value: await input.call('programmatic.read', { runId: originalRun, callId: childId }) }
+      if (phase === 1) return { status: 'completed', value: await input.call('file.read', source()) }
       await input.call('text.replace', { content: 'first-part' })
       await input.call('text.replace', { content: 'unknown-part' })
       return { status: 'completed', value: null }
     } }) })
   cleanups.push(() => engine.shutdown())
-  const first = await engine.start(h.input), partial = await engine.wait(first.runId)
+  const first = await engine.start({ ...h.input, capabilityProfile: 'general' }, undefined, undefined, programmaticTask)
+  const partial = await engine.wait(first.runId)
   expect(partial.status).toBe('partial')
   expect(writes).toBe(2)
   originalRun = partial.runId; childId = partial.tools.find(tool => tool.origin === 'host')!.callId
   phase = 1; turns = 0
-  const resumed = await engine.resume(partial.runId, { ...partial.input, taskId: 'readback' }), ended = await engine.wait(resumed.runId)
+  const resumed = await engine.resume(partial.runId, { ...partial.input, taskId: 'readback' }, undefined, insideScript ? programmaticTask : undefined)
+  const ended = await engine.wait(resumed.runId)
   expect(ended.taskContinuedFrom).toBe(partial.runId)
-  expect(ended.tools.map(tool => tool.call.name)).toEqual(insideScript ? ['programmatic.execute', 'programmatic.read'] : ['programmatic.read'])
+  expect(ended.tools.map(tool => tool.call.name)).toEqual(insideScript ? ['programmatic.execute', 'file.read'] : ['file.read'])
   expect(ended.messages.some(message => message.role === 'tool' && String(message.tool_call_id).includes(':ptc:'))).toBe(false)
   expect(ended.failure).toBeUndefined()
   expect(writes).toBe(2)
@@ -766,7 +772,7 @@ it.each([false, true])('keeps programmatic questions and superseded children out
     } }) })
   cleanups.push(() => engine.shutdown())
   engine.subscribe(event => { if (event.type === 'tool' && event.data.status === 'waiting') { questionId = event.itemId; waiting.resolve() } })
-  const started = await engine.start(h.input)
+  const started = await engine.start({ ...h.input, capabilityProfile: 'general' }, undefined, undefined, programmaticTask)
   await waiting.promise
   if (steer) await engine.steer(started.runId, 'new-task-choice', '改为只报告，不修改正文')
   else await engine.answer({ runId: started.runId, callId: questionId, answer: { choices: [0] } })

@@ -4,20 +4,18 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { z } from 'zod'
+import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
-import { skillReadInputSchema, skillReadTool } from '../../src/core/tools/SkillTools'
 import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkillService'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
-import { OpenAIChatProvider } from '../../src/main/workbench/providers/OpenAIChatProvider'
+import { OpenAIChatProvider, modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import { callTool, residentMcpFixture } from '../helpers/residentMcpFixture'
 import type { ExecutionStart } from '../../src/shared/workbench/execution'
 import type { ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { courseAgentBundledSkills } from '../../src/shared/courseAgentSkills'
-import { taskSkillVisible } from '../../src/shared/workbench/taskCapabilities'
 
 const cleanups: (() => Promise<unknown>)[] = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
@@ -74,59 +72,51 @@ describe('M24-T01 bundled Skill through real execution and MCP', () => {
     const model = await localModel(body => {
       turn += 1
       if (mode === 'edit' && turn === 1) {
-        const refs = JSON.parse(String(body.messages[1].content).split('：')[1])
-        const name = body.tools.find((item: any) => item.function.parameters.properties.content)?.function.name
-        return sseCall(name, { target: refs[0].writable[0].target, content: 'NEW' }, 'edit-1')
+        const content = String(body.messages.find((message: any) => String(message.content).startsWith('本次固定文档'))?.content)
+        const [document] = JSON.parse(content.slice(content.indexOf('[')).split('\n')[0])
+        return sseCall(modelToolWireName('file.patch'), { target: document.writable[0].target, oldText: 'OLD', newText: 'NEW' }, 'edit-1')
       }
       if (mode === 'edit') return sseStop('修改完成')
-      const name = body.tools.find((item: any) => item.function.parameters.properties.skill)?.function.name
-      if (turn === 1) return sseCall(name, { skill: skill.name }, 'skill-1')
-      if (turn === 2) return sseCall(name, { skill: skill.name, path: referencePath }, 'skill-2')
+      const name = modelToolWireName('file.read')
+      if (turn === 1) return sseCall(name, { source: 'skill', sourceId: skill.name }, 'skill-1')
+      if (turn === 2) return sseCall(name, { source: 'skill', sourceId: skill.name, path: referencePath }, 'skill-2')
       return sseStop('已读取创作资料')
     })
     const provider = new OpenAIChatProvider({ credentialResolver: async () => 'fixture-key' })
     const engine = new ExecutionEngine({ registry: h.host.registry, gateway: h.host.tools, runs: h.runs, events: h.events, provider })
     const base: ExecutionStart = { conversationId: 'conversation', taskId: 'ordinary', instruction: '把局部改成 NEW', selection: selection(model.baseURL),
       documents: [{ documentId: h.document.documentId, writable: [{ kind: 'markdown-range', from: 3, to: 6 }] }] }
+    const readSkill = vi.spyOn(h.skills, 'read')
     const ordinary = await engine.start(base), ordinaryResult = await engine.wait(ordinary.runId)
-    expect(ordinaryResult.tools.map(tool => tool.call.name), JSON.stringify({ status: ordinaryResult.status, failure: ordinaryResult.failure })).toEqual(['text.replace'])
-    expect(ordinaryResult.tools[0]?.result).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+    expect(ordinaryResult.tools.map(tool => tool.call.name), JSON.stringify({ status: ordinaryResult.status, failure: ordinaryResult.failure })).toEqual(['file.patch'])
+    expect(readSkill).not.toHaveBeenCalled()
     expect((await h.host.internalAPI.read(h.document.documentId)).model).toMatchObject({ source: '前文 NEW 后文' })
     const ordinaryRequests = model.requests.slice()
     expect(ordinaryRequests).toHaveLength(2)
     mode = 'creative'; turn = 0
     const creative = await engine.start({ ...base, taskId: 'creative', instruction: '按随附 Skill 策划一课', documents: [] })
     const creativeResult = await engine.wait(creative.runId)
-    expect(creativeResult.tools.map(tool => tool.call.name)).toEqual(['skills.read', 'skills.read'])
+    expect(creativeResult.tools.map(tool => tool.call.name)).toEqual(['file.read', 'file.read'])
     expect(creativeResult.tools.map(tool => tool.result)).toMatchObject([
       { kind: 'read', data: { status: 'read', skill: skill.name, path: 'SKILL.md', version: entryRead.version, content: files[skill.path], truncated: false } },
       { kind: 'read', data: { status: 'read', skill: skill.name, path: referencePath, version: referenceRead.version, content: files[reference], truncated: false } },
     ])
     const creativeRequests = model.requests.slice(ordinaryRequests.length)
     expect(creativeRequests).toHaveLength(3)
-    for (const [index, request] of model.requests.entries()) {
+    const canonical = ordinaryTools.find(tool => tool.name === 'file.read')!
+    for (const request of model.requests) {
       const systems = request.messages.filter((message: any) => message.role === 'system').map((message: any) => String(message.content)).join('\n')
       expect(systems).not.toContain(files[skill.path])
-      const tool = request.tools.find((item: any) => item.function.parameters.properties.skill)
-      const capabilityProfile = index === ordinaryRequests.length + 2 ? 'glx' : 'general'
-      const skills = index > ordinaryRequests.length ? [skill.name] : []
-      const disclosedSkills = bundledSkills.manifest.skills.filter(entry => taskSkillVisible(entry, { capabilityProfile, skills }))
-      expect(tool.function.description).toBe(skillReadTool(disclosedSkills).description)
-      expect(systems.includes('同一场景内可独立进入、回看和编辑的分支优先用原生命名状态')).toBe(capabilityProfile === 'glx')
-      expect(tool.function.description).not.toContain(files[skill.path])
-      expect(tool.function.description).not.toContain(files[reference])
-      expect(tool.function.parameters).toEqual(z.toJSONSchema(skillReadInputSchema, { io: 'input' }))
+      const tool = request.tools.find((item: any) => item.function.name === modelToolWireName('file.read'))
+      expect(tool.function.description).toBe(canonical.description)
+      expect(tool.function.parameters).toEqual(canonical.inputSchema)
+      expect(request.tools).toEqual(model.requests[0].tools)
     }
     expect(bundledSkills.manifest.skills).toHaveLength(courseAgentBundledSkills.length)
-    const firstDescription = model.requests[0].tools.find((item: any) => item.function.parameters.properties.skill).function.description
-    for (const entry of bundledSkills.manifest.skills) {
-      if (taskSkillVisible(entry, { capabilityProfile: 'general' })) expect(firstDescription).toContain(`${entry.name}：${entry.description}`)
-      else expect(firstDescription).not.toContain(entry.name)
-    }
     expect(JSON.stringify(creativeRequests[1].messages)).toContain('SKILL.md')
     expect(JSON.stringify(creativeRequests[2].messages)).toContain(referencePath)
     const timeline = await h.events.snapshot('conversation')
-    const reads = timeline.items.filter(item => item.type === 'tool' && item.data?.toolName === 'skills.read')
+    const reads = timeline.items.filter(item => item.type === 'tool' && item.data?.toolName === 'file.read')
     expect(reads.length).toBeGreaterThanOrEqual(2)
     expect(reads.some(item => JSON.stringify(item.data).includes('SKILL.md') && JSON.stringify(item.data).includes(entryRead.version))).toBe(true)
     expect(reads.some(item => item.data?.input?.includes(referencePath) && item.data?.status === 'completed')).toBe(true)
@@ -144,19 +134,16 @@ describe('M24-T01 bundled Skill through real execution and MCP', () => {
     const client = await mcp.connect('skill-reader')
     const instructions = client.getInstructions()
     expect(instructions).not.toContain(skill.name)
-    expect(instructions).toContain('tools.load')
-    expect(instructions).toContain('skills.read')
     const tools = (await client.listTools()).tools
-    const listed = tools.find(tool => tool.name === 'skills.read')!
-    const canonical = (await h.host.tools.describe()).find(tool => tool.name === 'skills.read')!
-    expect(listed.description).toBe(skillReadTool(await h.skills.catalog(undefined, { capabilityProfile: 'general' })).description)
-    expect(listed.description).not.toContain('orchestrate-courseware')
-    expect(listed.inputSchema).toEqual(canonical.schema)
-    expect(canonical.schema).toEqual(z.toJSONSchema(skillReadInputSchema, { io: 'input' }))
-    const catalog = await callTool(client, 'skills.list')
+    expect(tools.map(item => item.name)).not.toContain('skills.read')
+    const listed = tools.find(tool => tool.name === 'file.read')!
+    const canonical = ordinaryTools.find(tool => tool.name === 'file.read')!
+    expect(listed.description).toBe(canonical.description)
+    expect(listed.inputSchema).toEqual(canonical.inputSchema)
+    const catalog = await callTool(client, 'file.list', { source: 'skill' })
     expect(catalog.structuredContent.result).toMatchObject({ kind: 'read', data: { entries: expect.any(Array) } })
     expect(read).not.toHaveBeenCalled()
-    const reply = await callTool(client, 'skills.read', { skill: skill.name, path: referencePath })
+    const reply = await callTool(client, 'file.read', { source: 'skill', sourceId: skill.name, path: referencePath })
     expect(reply.structuredContent.result).toMatchObject({ kind: 'read', data: { status: 'read', skill: skill.name,
       path: referencePath, version: referenceRead.version, content: files[reference] } })
   })

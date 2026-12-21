@@ -69,7 +69,7 @@ interface BrowserRun {
   tail: Promise<unknown>
   activeOperation?: AbortController
   results: Map<string, { digest: string; result: Promise<ManagedBrowserResult> }>
-  resources: Map<string, { mimeType: string; filename: string; byteLength: number }>
+  resources: Map<string, { mimeType: string; filename?: string; name?: string; byteLength: number }>
   downloads: Set<string>
   preserveScratch?: boolean
   pendingApproval?: { tool: string; digest: string }
@@ -471,7 +471,7 @@ export class ManagedBrowserMcpService {
       await fs.copyFile(actual, sealed)
       const after = await fs.stat(actual)
       if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || (await fs.stat(sealed)).size !== stat.size) { await fs.rm(sealed, { force: true }); throw new Error('下载文件在封存期间改变，未登记错误成果') }
-      run.resources.set(resourceId, { mimeType: mime(name), filename: sealed, byteLength: stat.size })
+      run.resources.set(resourceId, { mimeType: mime(name), name, filename: sealed, byteLength: stat.size })
       run.downloads.add(name)
       out.push({ resourceId, name, mimeType: mime(name), byteLength: stat.size })
     }
@@ -551,20 +551,27 @@ export class ManagedBrowserMcpService {
       if (effect === 'write' || tool === 'browser_navigate') run.snapshotId = undefined
       if (tool === 'browser_snapshot') run.snapshotId = randomUUID()
       const { downloads, issues } = await this.collectDownloads(run, before, result)
+      for (const item of result.content) if (item.type === 'binary')
+        run.resources.set(item.resourceId, { mimeType: item.mimeType, byteLength: item.byteLength })
       return { ...result, ...(run.snapshotId && tool === 'browser_snapshot' ? { snapshotId: run.snapshotId } : {}),
         ...(downloads.length ? { downloads } : {}), ...(issues.length ? { downloadIssues: issues } : {}) }
     }
     return result
   }
 
+  /** Listing existing results never starts the browser or enumerates remote tools. */
+  listResources(runId: string) {
+    const run = this.run(runId)
+    if (run.stopped) throw new Error('任务已停止')
+    return Array.from(run.resources, ([resourceId, { name, mimeType, byteLength }]) => ({ resourceId, name, mimeType, byteLength }))
+  }
+
   async readResource(runId: string, resourceId: string): Promise<{ mimeType: string; bytes: Uint8Array }> {
     const run = this.run(runId)
     if (run.stopped) throw new Error('任务已停止')
     const download = run.resources.get(resourceId)
-    if (!download) {
-      await this.ensurePrepared(runId, run)
-      return run.embedded ? run.embedded.readResource(resourceId) : run.client!.readResource(runId, resourceId)
-    }
+    if (!download) throw new Error('外部结果资源不属于当前任务')
+    if (!download.filename) return run.embedded ? run.embedded.readResource(resourceId) : run.client!.readResource(runId, resourceId)
     const bytes = await fs.readFile(download.filename)
     if (run.stopped || bytes.length !== download.byteLength) throw new Error('下载成果已停止或发生变化')
     return { mimeType: download.mimeType, bytes }

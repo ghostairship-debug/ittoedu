@@ -1,4 +1,5 @@
 {
+  "catalog": "extension",
   "description": "将当前表格转换为可编辑专业图表，保留对象身份、位置、样式和其它对象。用已观察的 target 或 path，to=chart；chartType 可选 bar/line/area/pie/donut。categoryColumn/valueColumns 按列从1计数，默认首列类别、其余列数值。软件读取当前表格及声明表头、产生图表身份并一次提交；不要求复制原表格数据或内部编号。",
   "inputSchema": {
     "$defs": {
@@ -108,7 +109,7 @@
     ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "manual": {
     "group": "edit",
     "label": "转换对象类型",

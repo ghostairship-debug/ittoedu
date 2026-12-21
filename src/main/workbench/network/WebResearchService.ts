@@ -40,7 +40,7 @@ export interface WebMaterialResult {
   material: { attachmentId: string; originalAttachmentId: string; derivedFrom?: string; originalDigest: string;
     coverage?: AttachmentSnapshot['coverage']; gaps: AttachmentSnapshot['gaps']; extractionError?: string }
   observation: 'index-only'
-  next: 'material.list / material.read / material.find / material.extract'
+  next: 'file.read / file.grep source=material, sourceId=material.attachmentId'
 }
 interface StoredSource { source: WebSource; filename: string; images?: readonly WebPageImage[] }
 interface RunState { stopped: boolean; controllers: Set<AbortController>; sources: Map<string, StoredSource>;
@@ -179,7 +179,7 @@ export class WebResearchService {
               ...(material.derivedFrom ? { derivedFrom: material.derivedFrom } : {}), originalDigest: material.digest,
               ...(material.coverage ? { coverage: material.coverage } : {}), gaps: material.gaps,
               ...(captured.extractionError ? { extractionError: captured.extractionError } : {}) },
-            observation: 'index-only', next: 'material.list / material.read / material.find / material.extract' }
+            observation: 'index-only', next: 'file.read / file.grep source=material, sourceId=material.attachmentId' }
           materialSources.set(result.source.sourceId, result)
           return structuredClone(result)
         }

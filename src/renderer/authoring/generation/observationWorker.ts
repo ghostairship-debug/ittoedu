@@ -71,7 +71,7 @@ async function readInteractiveObservation(): Promise<ObservationWorkerResult> {
     ? [`当前页正式导航绑定未覆盖的宿主补充入口：${missing.join('、')}；这是当前覆盖事实，不是作品必备按钮清单。`
       + '普通 HTML 用 window.courseNavigationReady.then(nav => nav.bindControl(element, action))；'
       + 'API5 Source 用 context.teacherController.bindControl(element, action)。'
-      + '参数与示例：skills.read({skill:"orchestrate-courseware",path:"references/teacher-controller.md"})。'] : []
+      + '参数与示例：file.read({source:"skill",sourceId:"orchestrate-courseware",path:"references/teacher-controller.md"})。'] : []
   return { locationId, stateId: player.navigation.currentStateId(),
     structure: observationStructure(input.published, locationId), diagnostics: [...diagnostics, ...navigationDiagnostics],
     navigation, runtimeDiagnostics: player.runtime.runtimeDiagnostics() }

@@ -1,4 +1,5 @@
 {
+  "catalog": "extension",
   "description": "query 按用途查找已有能力，entries 返回少量真实动作、条件与证据；已知原生能力直接用，零结果可直接原创。整作模板仅在查找模板或指定ID/标题时给出；实验候选和技术示例不等于精品。packageId（可选version/sourceId）默认读取结构、依赖数量与实际inputs，detail:full展开完整示例数据。无inputs的条目采用后仍可改数据、结构、样式、交互与Source。目录读取沿当前授权。",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -52,7 +53,7 @@
     ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "manual": {
     "group": "read",
     "label": "asset.search",

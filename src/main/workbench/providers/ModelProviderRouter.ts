@@ -13,7 +13,7 @@ export function routeModelProviders(providers: Record<ModelRequest['selection'][
 }
 
 /** Payload accounting and transport select the same frozen wire protocol. */
-export function serializeModelPayload(request: Pick<ModelRequest, 'selection' | 'messages' | 'tools' | 'toolAdditions' | 'nativeSearch' | 'sessionAffinity'>): string {
+export function serializeModelPayload(request: Pick<ModelRequest, 'selection' | 'messages' | 'tools' | 'nativeSearch' | 'sessionAffinity'>): string {
   switch (effectiveModelProtocol(request.selection)) {
     case 'anthropic-messages': return serializeAnthropicMessagesRequest(request)
     case 'openai-responses': return serializeOpenAIResponsesRequest(request)

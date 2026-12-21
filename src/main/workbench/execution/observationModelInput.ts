@@ -46,7 +46,7 @@ export function appendObservationModelMessages(messages: ModelChatMessage[], obs
 }
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
-const observationTools = ['view.observe', 'view.click', 'view.input', 'view.check', 'html.observe', 'html.navigate', 'html.click', 'html.input']
+export const observationTools = ['view.observe', 'view.click', 'view.input', 'view.check', 'html.observe', 'html.navigate', 'html.click', 'html.input']
 const observationWireNames = new Set(observationTools.flatMap(name => [name, modelToolWireName(name),
   `tool_${createHash('sha256').update(name).digest('hex').slice(0, 48)}`]))
 interface WorkingObservation {
@@ -70,7 +70,7 @@ function feedbackElements(data: Record<string, unknown>): unknown[] {
 /** Retire only host observations with a confirmed successor. Preserve the
  * original journal, feedback, action receipts and unconsumed pixels. */
 export function retireSupersededObservationMessages(runId: string, messages: readonly ModelChatMessage[],
-  protectedStart = messages.length, documents: readonly ObservationDocument[] = []): ModelChatMessage[] {
+  protectedStart = messages.length, documents: readonly ObservationDocument[] = [], read = 'context.read'): ModelChatMessage[] {
   const calls = new Map<string, string>(), observations = new Map<number, WorkingObservation>(), byCall = new Map<string, WorkingObservation>()
   messages.forEach((message, index) => {
     for (const call of Array.isArray(message.tool_calls) ? message.tool_calls : []) {
@@ -173,7 +173,7 @@ export function retireSupersededObservationMessages(runId: string, messages: rea
         ...(historicalText.length ? { historicalText } : {}), ...(historicalElements.length ? { historicalElements } : {}),
         ...(successor !== observation ? { supersededBy: { toolCallId: successor.callId,
           ...(!samePreview && { identity: successor.identity }), generation: successor.data.generation } } : {}),
-        notice: '仅供回顾。用 context.read 按 archivedContext 回读原回执，操作用最新观察。' } }) }
+        notice: '仅供回顾。用 ' + read + ' 按 archivedContext 回读原回执，操作用最新观察。' } }) }
     }
     if (message.role !== 'user' || !Array.isArray(message.content)) return message
     let changed = false, active: WorkingObservation | undefined, imageIndex = -1
@@ -194,7 +194,7 @@ export function retireSupersededObservationMessages(runId: string, messages: rea
         imageIndex++
         if (active && historical(active)) {
           changed = true
-          return { type: 'text', text: `原图由观察资源 owner 保留；需要比较时用 context.read 的 sourceId=${sourceId(index)}, imageIndexes=[${imageIndex}] 取回捕获时原图。` }
+          return { type: 'text', text: `原图由观察资源 owner 保留；需要比较时用 ${read} 的 sourceId=${sourceId(index)}, imageIndexes=[${imageIndex}] 取回捕获时原图。` }
         }
       }
       return part

@@ -67,20 +67,12 @@ async function fixture(options: { holdParent?: boolean; skills?: SkillServicePor
 
 it('assembles the explicitly selected root and exact provenance into each real Native first request without rediscovery or catalog expansion', async () => {
   const h = await fixture({ holdParent: true }), read = vi.spyOn(h.skills, 'read')
-  const prepare = h.host.tools.prepareTaskSkills.bind(h.host.tools)
-  const catalogPairs: Array<{ before: unknown; after: unknown }> = []
-  vi.spyOn(h.host.tools, 'prepareTaskSkills').mockImplementation(async (runId, signal) => {
-    const selected = h.host.tools.runCapabilitySelection(runId)
-    const before = await h.host.tools.describeRun(runId)
-    const result = await prepare(runId, signal)
-    if (selected.skills?.includes('orchestrate-courseware') && result.length)
-      catalogPairs.push({ before, after: await h.host.tools.describeRun(runId) })
-    return result
-  })
+  const professionalCatalog = vi.spyOn(h.host.tools, 'describeRun')
   const parent = await h.engine.start(h.input('parent', { instruction: 'PARENT_PRIVATE_GOAL',
     documents: [{ documentId: h.session.documentId, writable: [{ kind: 'document' }] }], capabilityProfile: 'glx',
     context: [{ role: 'assistant', content: 'PARENT_PRIVATE_HISTORY' }] }))
   await h.sending
+  expect(professionalCatalog).not.toHaveBeenCalled()
   const runner = new NativeTaskRunner({ engine: () => h.engine })
   const rootText = bundledSkills.files['skills/orchestrate-courseware/SKILL.md']
   const expectedVersion = `sha256:${createHash('sha256').update('skills/orchestrate-courseware/SKILL.md').update(rootText).digest('hex')}`
@@ -89,7 +81,9 @@ it('assembles the explicitly selected root and exact provenance into each real N
     if (snapshot.model.kind !== 'course-v10') throw new Error('Missing course')
     const page = componentProjectFiles(snapshot.model.project, snapshot.model.resources).find(file => file.kind === 'structure'
       && file.target?.kind === 'container' && file.target.container.kind === 'surface' && file.target.container.surfaceId === surfaceId)!.path
-    expect(await h.host.tools.execute(parent.runId, `read-${surfaceId}`, { name: 'project.read', input: { path: page } })).toMatchObject({ kind: 'read' })
+    expect(await h.host.tools.executeOrdinary(parent.runId, `read-${surfaceId}`, {
+      name: 'file.read', input: { source: 'project', path: page },
+    })).toMatchObject({ kind: 'read' })
     const documentGrant = await h.host.tools.prepareNativeDocument(parent.runId, { path: page })
     const copyRoot = path.join(h.directory, surfaceId); await mkdir(copyRoot)
     const result = await runner.run({ runId: parent.runId, jobId: surfaceId, taskId: surfaceId,
@@ -110,8 +104,7 @@ it('assembles the explicitly selected root and exact provenance into each real N
   }
   expect(read.mock.calls).toHaveLength(2)
   expect(read.mock.calls.every(([input]) => input.path === 'SKILL.md' && input.offset === 0 && input.limit === 64_000)).toBe(true)
-  expect(catalogPairs).toHaveLength(2)
-  for (const pair of catalogPairs) expect(pair.after).toEqual(pair.before)
+  expect(professionalCatalog.mock.calls.some(([id]) => id === parent.runId)).toBe(false)
   expect(h.requests[2]!.tools).toEqual(h.requests[1]!.tools)
   h.release(); await h.engine.wait(parent.runId)
 })
@@ -132,7 +125,7 @@ it('keeps general tasks without explicit Skills and frozen checkers free of prod
   await h.engine.wait(checker.runId)
   expect(skillMessages(h.requests[1]!.messages)).toEqual([])
   expect(h.requests[1]!.tools!.map(tool => tool.name)).toContain('context.read')
-  expect(h.requests[1]!.tools!.every(tool => ['context.read', 'view.click', 'view.input', 'view.observe'].includes(tool.name))).toBe(true)
+  expect(h.requests[1]!.tools!.every(tool => ['context.read', 'view.check', 'view.observe'].includes(tool.name))).toBe(true)
   expect(read).not.toHaveBeenCalled()
   h.release(); await h.engine.wait(parent.runId)
 })

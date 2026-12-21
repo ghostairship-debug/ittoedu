@@ -1,7 +1,7 @@
 import { z } from 'zod'
-import { componentBackgroundSchema, componentFlowAuthoringSchema, componentFlowBodyLayoutSchema, componentFlowPlacementSchema, componentFrameSchema, componentVisibilitySchema, componentBuiltinImplementationSchema, jsonValueSchema } from '../../shared/contracts/component-platform/schema'
-import { courseProjectDesignTokensSchema } from '../../shared/contracts/design-v1/schema'
-import { projectHostNavigationSchema, projectPresenterSettingsSchema } from '../../shared/contracts/playback-v1/schema'
+import { contentDependenciesSchema } from './TextReplaceInput'
+import { componentFlowAuthoringSchema, componentFlowBodyLayoutSchema, componentFlowPlacementSchema, componentFrameSchema, componentVisibilitySchema, componentBuiltinImplementationSchema, jsonValueSchema } from '../../shared/contracts/component-platform/schema'
+import { backgroundInputSchema, courseSettingsInputSchema } from './CourseSettingsInput'
 import { tableNativeContentObjectSchema } from '../../shared/contracts/native-v1/schema'
 import { documentTextContentSchema, documentTextStyleSchema } from '../../shared/document/content'
 import { chartDataSchema, chartTableDataSchema } from '../../components/chart/data'
@@ -179,15 +179,7 @@ export const courseMediaInputSchema = z.object({ target: semanticId, change: z.d
   z.object({ kind: z.literal('import-sounds'), assets: z.array(semanticId).min(1) }).strict(),
 ]) }).strict()
 
-const backgroundInputSchema = componentBackgroundSchema.extend({ source: z.string().min(1).optional()
-  .describe('来源返回的 source 或已授权图片路径；软件登记资源，不需要拼接 assetId。') })
-export const courseConfigureInputSchema = z.object({ target: z.string().min(1), settings: z.object({
-  title: z.string().optional(), background: backgroundInputSchema.nullable().optional(),
-  designTokens: courseProjectDesignTokensSchema.nullable().optional(),
-  playback: z.object({ controls: z.enum(['canvas', 'none']).optional(), keyboardNavigation: z.boolean().optional(),
-    hostNavigation: projectHostNavigationSchema.optional().describe('宿主补充导航策略：intentionally-hidden 明确关闭，auto 恢复自动补充；保留已有作者导航。'),
-    presenter: projectPresenterSettingsSchema.optional() }).strict().nullable().optional(),
-}).strict() }).strict()
+export const courseConfigureInputSchema = z.object({ target: z.string().min(1), settings: courseSettingsInputSchema }).strict()
 export const surfaceConfigureInputSchema = z.object({ target: z.string().min(1), settings: z.object({
   title: z.string().optional(), background: backgroundInputSchema.nullable().optional(),
   flowLayout: componentFlowAuthoringSchema.shape.layout.partial().optional(),
@@ -240,8 +232,7 @@ export const objectUpdatePropertiesInputSchema = z.object({
 }).strict()
 
 /** Paths bind the observed project file to its formal instance inside the Gateway. */
-export const contentDependenciesSchema = z.array(z.string().min(1)).optional()
-  .describe('仅填写生成本次修改确实依赖的其他已读取对象句柄或工程路径。例如用表格值更新图表时填表格路径。')
+export { contentDependenciesSchema }
 export const objectUpdateInputSchema = z.union([
   z.object({ target: z.string().min(1).max(100), properties: objectUpdatePropertiesInputSchema, dependsOn: contentDependenciesSchema }).strict(),
   z.object({ project: z.string().min(1).max(1000).optional(), path: z.string().min(1),

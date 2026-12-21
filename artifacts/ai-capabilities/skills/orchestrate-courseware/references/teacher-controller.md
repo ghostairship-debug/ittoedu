@@ -4,11 +4,11 @@
 
 在现有策划中说明动作改变什么、结果怎样展开下一段或进入哪里、何时需要返回；不套统一闯关、逐页登记或每页按钮模板。采用目录时才将真实场景/状态/标题/镜头组织为必要入口；按用户当前指令继续，不固定策划/框架确认。
 
-持续导航默认只在全局层设计一个实例，外观、位置、目录分组、文案与状态样式在整作策划中确定一次。通过 `project.list` 取得实际 `global/overlay.json` 结构路径后，可用 `project.apply {path:"global/overlay.json",intent:"insert",region:实际导航区域,content:导航HTML}` 直接装配；区域按本作真实构图，不用整页透明壳吞掉正文点击。每次跳页更新同一导航的当前状态，不向各页复制一套目录或监听。软件维护正式场景列表、目标引用、键盘语义和清理，模型不维护第二套页序、页码和键盘脚本。
+持续导航默认只在全局层设计一个实例，外观、位置、目录分组、文案与状态样式在整作策划中确定一次。通过 `file.list`（`source:"project"`）取得实际 `global/overlay.json` 结构路径后，可用 `project.apply {path:"global/overlay.json",intent:"insert",region:实际导航区域,content:导航HTML}` 直接装配；区域按本作真实构图，不用整页透明壳吞掉正文点击。每次跳页更新同一导航的当前状态，不向各页复制一套目录或监听。软件维护正式场景列表、目标引用、键盘语义和清理，模型不维护第二套页序、页码和键盘脚本。
 
 常用操作在课内保持稳定、容易发现，不能频繁拖走/展开/收起控制台才能阅读主要内容。可减少无关控件、把入口融入页面布局；不为兜底台规定统一安全区或开发智能避让。拖动、固定视口、收展是选用能力，不因组件承担导航就自动附加。
 
-完整台保留人工添加、用户明确要求及既有作品的合法使用。修改旧工程保留未要求改动的导航；仅实际选择/修改完整台时，才通过 `project.list` 找到 `global/overlay/` 中该实例 `.data.json` 和源码路径并 `project.read`。实例源码只影响当前实例，`components/` 的共享定义影响引用者，应按授权范围处理。AI 新作工厂不再自动插入可见完整台属于软件修复，不是要求模型逐课重复删除的长期步骤。
+完整台保留人工添加、用户明确要求及既有作品的合法使用。修改旧工程保留未要求改动的导航；仅实际选择/修改完整台时，才通过 `file.list`（`source:"project"`）找到 `global/overlay/` 中该实例 `.data.json` 和源码路径并 `file.read`（`source:"project"`）。实例源码只影响当前实例，`components/` 的共享定义影响引用者，应按授权范围处理。AI 新作工厂不再自动插入可见完整台属于软件修复，不是要求模型逐课重复删除的长期步骤。
 
 ## 当前实际接口的使用边界
 
@@ -24,7 +24,7 @@
 
 ## 局部增强的最短路径
 
-先用 `project.list` 找到目标实例主 `.view.js/.view.ts` 或 workspace 入口，再以 `project.apply {path:实际主入口,intent:"enhance",content:增强模块}` 提交。软件保留原内容、几何和实现，回执返回可继续局改的 `enhancementPath`。已有增强模块后续用普通 `content/edits` 更新该实际路径，不反复包一层完整组件。
+先用 `file.list`（`source:"project"`）找到目标实例主 `.view.js/.view.ts` 或 workspace 入口，再以 `project.apply {path:实际主入口,intent:"enhance",content:增强模块}` 提交。软件保留原内容、几何和实现，回执返回可继续局改的 `enhancementPath`。已有增强模块后续用普通 `content/edits` 更新该实际路径，不反复包一层完整组件。
 
 增强同样用 `teacherController.bindControl` 绑定实际导航控件；不要再为同一控件另绑一次 `listen → execute`。以下节点已由本地内容渲染；`findLocal` 只查当前根内的普通 DOM 和开放 Shadow DOM，不跨 iframe 或关闭的 Shadow DOM。自建控件可直接保留元素引用；跨边界内容沿自己的实际实现接线，不把外层猜到的节点交给当前端口。
 

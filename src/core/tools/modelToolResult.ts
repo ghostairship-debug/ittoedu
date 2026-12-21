@@ -13,6 +13,29 @@ import type { ViewCheckReceipt } from './ViewActionTools'
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
 
+/** Ordinary reads and stops carry the same owner view as retained historical job receipts. */
+export function jobViewReceipt(name: string, data: unknown) {
+  return ['job.status', 'job.wait', 'job.cancel'].includes(name)
+    || ['file.read', 'compute.run', 'local.run'].includes(name) && record(data)
+      && typeof data.jobId === 'string' && typeof data.terminal === 'boolean'
+      && ['image', 'compute', 'delegation'].includes(String(data.kind)) && record(data.snapshot)
+}
+
+function artifactReceipt(name: string, data: Record<string, unknown>) {
+  return name === 'artifact.save' || name === 'file.save' && typeof data.sourceId === 'string' && typeof data.sourceKind === 'string'
+}
+/** An image can finish generating without the original, separately authorized document edit succeeding. */
+function imageApplication(name: string, data: Record<string, unknown>) {
+  if (name === 'file.read' && data.detail !== 'diagnostic' && data.kind === 'image' && jobViewReceipt(name, data)
+    && record(data.snapshot) && record(data.snapshot.generation) && data.snapshot.generation.job === data.jobId)
+    return data.snapshot.application
+  return ['image.generate', 'image.edit', 'image.status'].includes(name) ? data.application : undefined
+}
+const projectWriter = (name: string) => name === 'project.apply' || name === 'file.write' || name === 'file.patch'
+const fileWriter = (name: string) => name === 'file.create' || name === 'file.write' || name === 'file.patch'
+const delegatedJob = (name: string) =>
+  ['delegate.start', 'delegate.acp', 'delegate.agent', 'delegate.resume', 'delegate.readonly', 'local.run'].includes(name)
+
 /** Job receipts expose work and readable results; request accounting stays in the internal journal. */
 export function projectModelJobSnapshot(value: unknown, options: { includeTaskContext?: boolean } = {}): unknown {
   if (!record(value)) return value
@@ -20,9 +43,11 @@ export function projectModelJobSnapshot(value: unknown, options: { includeTaskCo
   for (const key of ['job', 'jobId', 'runId', 'requestDigest', 'status', 'terminal', 'stopped', 'executionKind', 'executionStarted', 'childRunId',
     'candidateComplete', 'resumedFrom', 'summary', 'reason', 'failure', 'error', 'exitCode', 'artifacts', 'resources', 'documentDelivery',
     'goal', 'target', 'targetContext', 'role', 'nextCursor', 'read', 'source', 'outputNames', 'outputDiagnostics',
-    'locations', 'inputs', 'documentId', 'operation', 'retryAt'] as const)
+    'locations', 'inputs', 'documentId', 'operation', 'retryAt', 'generation', 'save'] as const)
     if (Object.hasOwn(value, key) && (options.includeTaskContext !== false || key !== 'goal' && key !== 'targetContext'))
       projected[key] = value[key]
+  if (record(value.application)) projected.application = operationReceipt(value.application.receipt)
+    ? { ...value.application, receipt: projectReceipt(value.application.receipt) } : value.application
   return projected
 }
 
@@ -205,15 +230,19 @@ function legacyModelToolResult(toolName: string, result: ToolResult): ToolResult
     return { ...result, data }
   }
   if (result.kind === 'read' && record(result.data)) {
-    if (toolName === 'job.status' && result.data.detail === 'diagnostic') return result
-    if (['job.status', 'job.wait', 'job.cancel'].includes(toolName) && record(result.data.snapshot))
+    if (fileWriter(toolName) && operationReceipt(result.data.documentResult))
+      return { ...result, data: { ...result.data, documentResult: projectReceipt(result.data.documentResult) } }
+    if ((toolName === 'job.status' || toolName === 'file.read') && jobViewReceipt(toolName, result.data)
+      && result.data.detail === 'diagnostic') return result
+    if (jobViewReceipt(toolName, result.data) && record(result.data.snapshot))
       return { ...result, data: { kind: result.data.kind, jobId: result.data.jobId, status: result.data.status,
         terminal: result.data.terminal, snapshot: projectModelJobSnapshot(result.data.snapshot),
-        ...(toolName === 'job.wait' && result.data.output ? { output: result.data.output } : {}) } }
-    if (['delegate.start', 'delegate.agent', 'delegate.resume', 'delegate.readonly', 'local.run'].includes(toolName))
+        ...(result.data.output ? { output: result.data.output } : {}) } }
+    if (toolName === 'delegate.agent' && result.data.status === 'accepted' && typeof result.data.submissionId === 'string') return result
+    if (delegatedJob(toolName))
       return { ...result, data: projectModelJobSnapshot(result.data) }
   }
-  if (toolName === 'project.apply' && result.kind === 'read' && record(result.data) && Array.isArray(result.data.operations)) {
+  if (projectWriter(toolName) && result.kind === 'read' && record(result.data) && Array.isArray(result.data.operations)) {
     return { ...result, data: { ...result.data,
       operations: result.data.operations.map(operation => {
         const item = modelToolResult(toolName, operation as ToolResult)
@@ -227,8 +256,8 @@ function legacyModelToolResult(toolName: string, result: ToolResult): ToolResult
       }),
       ...(operationReceipt(result.data.receipt) ? { receipt: projectReceipt(result.data.receipt) } : {}) } }
   }
-  // Only this write tool wraps its host receipt in read.data. Explicit reads are authored content.
-  if (toolName === 'project.apply' && result.kind === 'read' && contentApplyResult(result.data)) {
+  // Project writers wrap host receipts in read.data. Explicit reads are authored content.
+  if (projectWriter(toolName) && result.kind === 'read' && contentApplyResult(result.data)) {
     return { ...result, data: { ...result.data, input: projectInput(result.data.input),
       ...(operationReceipt(result.data.receipt) ? { receipt: projectReceipt(result.data.receipt) } : {}) } }
   }
@@ -317,7 +346,7 @@ export function agentFileReceipt(name: string, result: ToolResult): ToolResult {
 export function modelToolResult(toolName: string, result: ToolResult, origin?: Parameters<typeof boundedToolResult>[2]): ToolResult {
   let value = legacyModelToolResult(toolName, result)
   let data = value.kind === 'read' && record(value.data) ? value.data : undefined
-  if (toolName === 'project.apply' && data) {
+  if (projectWriter(toolName) && data && 'commit' in data) {
     const apply = contentApplyFact(toolName, value)
     if (apply && (apply.commit === 'committed' || apply.commit === 'unchanged')) {
       const diagnostics = compactResourceNotices(apply.diagnostics)
@@ -340,8 +369,8 @@ export function modelToolResult(toolName: string, result: ToolResult, origin?: P
       value = { ...value, data } as ToolResult
     }
   }
-  const source = origin ?? (['project.apply', 'project.read'].includes(toolName) && typeof data?.path === 'string'
-    ? { tool: 'project.read', input: { path: data.path } } : undefined)
+  const source = origin ?? ((toolName === 'project.read' || toolName === 'project.apply' || projectWriter(toolName) && data?.commit)
+    && typeof data?.path === 'string' ? { tool: 'file.read', input: { source: 'project', path: data.path } } : undefined)
   if (toolName === 'office.inspect' || toolName === 'office.create' || toolName === 'office.edit')
     return officeModelResult(toolName, value, source)
   return boundedToolResult(toolName, value, source)
@@ -353,7 +382,7 @@ type SuccessfulReceipt = Extract<DocumentOperationResult, { status: 'applied' | 
 
 /** Read only the named write tool's host envelope; authored reads are never execution facts. */
 export function contentApplyFact(name: string, result?: ToolResult): Omit<ContentApplyResult, 'input'> | null {
-  if (name !== 'project.apply' || result?.kind !== 'read' || !record(result.data)) return null
+  if (!projectWriter(name) || result?.kind !== 'read' || !record(result.data)) return null
   const data = result.data
   return ['committed', 'unchanged', 'not_committed', 'unknown'].includes(String(data.commit))
     && ['usable', 'partial', 'unusable', 'unverified'].includes(String(data.usability))
@@ -363,13 +392,15 @@ export function contentApplyFact(name: string, result?: ToolResult): Omit<Conten
 
 export function operationFact(name: string, result?: ToolResult): DocumentOperationResult | null {
   if (result?.kind === 'document-operation') return result.result
-  if (name === 'file.create' && result?.kind === 'read' && record(result.data)
+  if (fileWriter(name) && result?.kind === 'read' && record(result.data)
     && operationReceipt(result.data.documentResult)) return result.data.documentResult
   if (name === 'course.createFromHtml' && result?.kind === 'read' && record(result.data)
     && record(result.data.import) && result.data.import.kind === 'document-operation'
     && operationReceipt(result.data.import.result)) return result.data.import.result
-  if (['image.generate', 'image.edit', 'image.status'].includes(name) && result?.kind === 'read' && record(result.data)
-    && record(result.data.application) && operationReceipt(result.data.application.receipt)) return result.data.application.receipt
+  if (result?.kind === 'read' && record(result.data)) {
+    const application = imageApplication(name, result.data)
+    if (record(application) && operationReceipt(application.receipt)) return application.receipt
+  }
   return contentApplyFact(name, result)?.receipt ?? null
 }
 export function committedFact(name: string, result?: ToolResult): SuccessfulReceipt | null {
@@ -388,7 +419,7 @@ export function applicationEventFacts(name: string, result?: ToolResult) {
   const receipt = operationFact(name, result), apply = contentApplyFact(name, result)
   if (receipt) return { applicationStatus: receipt.status, operationId: receipt.operationId, documentId: receipt.documentId,
     ...('revision' in receipt ? { revision: receipt.revision } : { error: receipt.message }) }
-  if (result?.kind === 'error' && result.code === 'target-conflict' && (name === 'text.replace' || name === 'project.apply'))
+  if (result?.kind === 'error' && result.code === 'target-conflict' && (name === 'text.replace' || projectWriter(name)))
     return { applicationStatus: 'conflict' as const }
   if (apply?.commit === 'unchanged') return { applicationStatus: 'unchanged' as const }
   return {}
@@ -422,7 +453,7 @@ export function savedFilePath(tool: SaveTool): string | undefined {
   if (result?.kind !== 'read' || !record(result.data)) return
   const data = result.data
   if (typeof data.path !== 'string' || !data.path || data.purpose === 'assembly') return
-  if (name === 'artifact.save') return data.status === 'written' ? data.path : undefined
+  if (artifactReceipt(name, data)) return data.status === 'written' ? data.path : undefined
   if (name === 'file.write') return data.saved === true ? data.path : undefined
   return currentSave(saveFact(name, result)) || savedSelection(tool) ? data.path : undefined
 }
@@ -452,6 +483,12 @@ export function reconciledToolResult(name: string, previous: ToolResult | undefi
 export interface ServiceToolOutcome { status: 'failed' | 'unknown' | 'pending' | 'stopped' | 'saved' | 'generated' | 'written' | 'draft-applied' | 'applied-with-diagnostics'; message: string }
 const fileMutations = new Set<string>(agentFileMutationNames)
 
+function imageApplicationFailure(application: unknown): ServiceToolOutcome | null {
+  if (!record(application) || ['applied', 'unchanged', 'pending'].includes(String(application.status))) return null
+  return { status: application.status === 'unknown' ? 'unknown' : 'failed',
+    message: typeof application.reason === 'string' ? application.reason
+      : record(application.receipt) && typeof application.receipt.message === 'string' ? application.receipt.message : '图片已生成，正式应用未完成；候选保留' }
+}
 /** Only tools whose read receipt is itself a service job use its status for task settlement. */
 export const serviceToolOutcome = (name: string, result?: ToolResult): ServiceToolOutcome | null => {
   // This host-only Workflow node starts the existing native delegation Job.
@@ -464,8 +501,8 @@ export const serviceToolOutcome = (name: string, result?: ToolResult): ServiceTo
     return { status: 'unknown', message: '原预览动作结果未知。请观察当前状态并保留原回执，避免重发动作。' }
   // An explicit diagnostic read reports an existing job; it neither starts nor
   // settles that underlying operation and is not a new failed execution attempt.
-  if (name === 'job.status' && data.detail === 'diagnostic') return null
-  if (['job.status', 'job.wait', 'job.cancel'].includes(name)) {
+  if (jobViewReceipt(name, data)) {
+    if (data.detail === 'diagnostic') return null
     const snapshot = record(data.snapshot) ? data.snapshot : data
     const status = data.status ?? snapshot.status
     const failure = record(snapshot.failure) ? snapshot.failure : null
@@ -479,7 +516,7 @@ export const serviceToolOutcome = (name: string, result?: ToolResult): ServiceTo
       return { status: 'stopped', message: reason ?? '原作业已停止；保留原回执和候选，按需明确续接' }
     if (['failed', 'unconfigured', 'not-configured', 'rejected'].includes(String(status)))
       return { status: 'failed', message: reason ?? '原作业未完成；请读取原日志，修复后明确续接' }
-    return null
+    return imageApplicationFailure(imageApplication(name, data))
   }
   if (['asset.save', 'asset.import', 'asset.delete'].includes(name)) {
     if (['saved', 'imported', 'deleted'].includes(String(data.status))) return { status: 'saved', message: '资产库修改已完成' }
@@ -525,6 +562,12 @@ export const serviceToolOutcome = (name: string, result?: ToolResult): ServiceTo
     return {status:'written',message:'文件当前内容已保存'}
   const saved = saveFact(name, result)
   if (saved) return { status: 'saved', message: currentSave(saved) ? '文件已保存' : '文件已保存到原版本，期间的新修改仍未保存' }
+  if (artifactReceipt(name, data)) {
+    if (data.status === 'written') return { status: 'written', message: data.purpose === 'assembly'
+      ? '内部装配文件已写入，尚未作为用户文件交付' : '作业成果已保存为新文件' }
+    if (data.status === 'unknown') return { status: 'unknown', message: '成果交付回执未知，请核对目标文件，不要重试同一操作' }
+    if (data.status === 'rejected' || data.status === 'conflict' || data.status === 'stopped') return { status: 'failed', message: typeof data.message === 'string' ? data.message : '成果未保存' }
+  }
   if (name === 'file.save' && data.status === 'saved') return { status: 'saved', message: data.dirty === true ? '文件已保存到原版本，期间的新修改仍未保存' : '文件已保存' }
   if (name === 'file.save' || name === 'project.save') return { status: 'failed', message: typeof data.reason === 'string' ? data.reason : '当前文档保存尚未确认' }
   if (name === 'task.delivery') {
@@ -533,12 +576,6 @@ export const serviceToolOutcome = (name: string, result?: ToolResult): ServiceTo
     if (exported?.status === 'generated') return { status: 'failed', message: '导出内容已生成，但尚未写入交付文件' }
     return { status: 'failed', message: typeof data.reason === 'string' ? data.reason : '当前文档交付尚未完成' }
   }
-  if (name === 'artifact.save') {
-    if (data.status === 'written') return { status: 'written', message: data.purpose === 'assembly'
-      ? '内部装配文件已写入；尚未作为用户文件交付' : '作业成果已保存为新文件' }
-    if (data.status === 'unknown') return { status: 'unknown', message: '成果交付回执未知，请核对目标文件，不要重试同一操作' }
-    if (data.status === 'rejected' || data.status === 'conflict' || data.status === 'stopped') return { status: 'failed', message: typeof data.message === 'string' ? data.message : '成果未保存' }
-  }
   if (name === 'document.export' && data.status === 'generated') return { status: 'generated', message: '导出内容已生成，尚未写入文件' }
   if (name === 'document.export' && data.status === 'written') return { status: 'written', message: '导出文件已写入' }
   if (name === 'build.compile' && data.ok === false) return { status: 'failed', message: typeof data.message === 'string' ? data.message : '构建语法编译未通过' }
@@ -546,15 +583,14 @@ export const serviceToolOutcome = (name: string, result?: ToolResult): ServiceTo
     return { status: 'failed', message: data.status === 'failed' ? '构建检查未通过，请读取构建日志' : '构建检查已取消' }
   }
   if (name === 'web.search' || name === 'web.open' || name === 'mcp.discover' || name === 'mcp.invoke'
-    || name === 'media.start' || name === 'compute.run' || name === 'delegate.start' || name === 'local.run' || name === 'delegate.readonly'
-    || name === 'delegate.agent' || name === 'delegate.resume' || name === 'delegate.message'
+    || name === 'media.start' || name === 'compute.run' || delegatedJob(name) || name === 'delegate.message'
     || name === 'image.search' || name === 'image.preview' || name === 'image.fetch' || name === 'asset.search'
     || name === 'asset.use' || name === 'asset.save') {
     const message = typeof data.reason === 'string' ? data.reason.slice(0, 240) : '外部能力未返回可用成果'
     if (data.status === 'unknown') return { status: 'unknown', message }
     if (name === 'compute.run' && (data.status === 'preparing' || data.status === 'running'))
       return { status: 'pending', message: '受限计算作业仍在运行，请等待并读取成果' }
-    if (name === 'delegate.start' && (data.status === 'preparing' || data.status === 'running' || data.status === 'ready'))
+    if ((name === 'delegate.start' || name === 'delegate.acp') && (data.status === 'preparing' || data.status === 'running' || data.status === 'ready'))
       return { status: 'pending', message: '外部委派须等待并回读封存成果' }
     if ((name === 'local.run' || name === 'delegate.readonly') && (data.status === 'preparing' || data.status === 'running' || data.status === 'ready'))
       return { status: 'pending', message: name === 'local.run' ? '本地作业需等待终态并读取退出结果和所需成果' : '只读子任务需等待终态并回读结果' }
@@ -562,8 +598,7 @@ export const serviceToolOutcome = (name: string, result?: ToolResult): ServiceTo
       return { status: 'pending', message: '原生子任务须等待真实终态并回读候选；主任务审阅和正式采用仍需完成' }
     if (data.status === 'not-configured' || data.status === 'rejected' || data.status === 'failed'
       || data.status === 'stopped' || data.status === 'unconfigured' || data.status === 'access-required' || data.status === 'needs-material-reader'
-      || (name === 'compute.run' || name === 'delegate.start' || name === 'local.run' || name === 'delegate.readonly'
-        || name === 'delegate.agent' || name === 'delegate.resume') && (data.status === 'cancelled' || data.status === 'unapplied'))
+      || (name === 'compute.run' || delegatedJob(name)) && (data.status === 'cancelled' || data.status === 'unapplied'))
       return { status: 'failed', message }
   }
   if (name === 'image.generate' || name === 'image.edit' || name === 'image.status') {
@@ -576,10 +611,7 @@ export const serviceToolOutcome = (name: string, result?: ToolResult): ServiceTo
     if (data.status === 'failed') return { status: 'failed', message: message ?? '图片请求失败，未得到可应用成果' }
     if (data.status === 'stopped' || data.status === 'unapplied') return { status: 'stopped', message: message ?? '图片任务已停止，成果尚未应用' }
     if (data.status === 'preparing' || data.status === 'running') return { status: 'pending', message: '图片作业仍在运行，请等待并读取成果' }
-    if (record(data.application) && !['applied', 'unchanged', 'pending'].includes(String(data.application.status))) return {
-      status: data.application.status === 'unknown' ? 'unknown' : 'failed',
-      message: typeof data.application.reason === 'string' ? data.application.reason
-        : record(data.application.receipt) && typeof data.application.receipt.message === 'string' ? data.application.receipt.message : '图片已生成，正式应用未完成；候选保留' }
+    return imageApplicationFailure(imageApplication(name, data))
   }
   return null
 }

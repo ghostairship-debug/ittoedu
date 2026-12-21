@@ -1,10 +1,10 @@
 # 在工程里创作
 
-这些是正式课件内容的工程虚拟文件视图，不是磁盘里的同名文件。用 `project.list/read/apply` 读取和修改；普通策划、HTML 源文件等磁盘/工作区文件用 `file.*`。读取包含教师的当前修改，软件负责身份、资源、事务和撤销；页面顺序变化后路径也可能变化，使用本次 `project.list/read` 返回的路径。
+这些是正式课件内容的工程虚拟文件视图，不是磁盘里的同名文件。用 `file.list`、`file.read`、`file.grep` 加 `source:"project"` 查看或查找。工程源文可用同一来源的 `file.patch` 或 `file.write` 修改，结构装配用已提供的 `project.apply`。普通策划、HTML 等工作区文件省略来源。读取包含教师的当前修改，软件负责身份、资源、事务和撤销；页面顺序变化后路径也可能变化，使用本次 `file.list` 或 `file.read`（`source:"project"`）返回的路径。
 
-已有精确目标或实际路径时直接读取；需要内容地图时再 `project.list`。目录给正文摘要、类型入口和frame，共享API按单独reference读取，不逐组件重复展开。`project.list` 的 `limit` 是最多记录数，回包还受 24KB 预算约束，可能提前分页；有 `nextOffset` 时将它原样传给下一次的 `offset`，直至没有后续页，不用请求的 `limit` 推算偏移。新作品用 `file.create {name:"四季的成因.glx",kind:"course-v10"}` 新建一次，软件建立空工程，AI新作不默认插入可见完整教师台。已有用户指定课件则继续使用，不创建同名文件重做。仅有一个课件时省略 `project`；多个课件时填写实际文件名或路径。
+已有实际路径时直接 `file.read {source:"project",path}`，需要内容地图时再 `file.list {source:"project"}`。目录给正文摘要、类型入口和frame，共享API按单独reference读取，不逐组件重复展开。工程目录的 `limit` 是最多记录数，回包还受 24KB 预算约束，可能提前分页；有 `nextOffset` 时将它原样传给下一次的 `offset`，直至没有后续页，不用请求的 `limit` 推算偏移。新作品用 `file.write {mode:"create",content:"",name:"四季的成因.glx",kind:"course-v10"}` 新建一次，软件建立空工程，AI新作不默认插入可见完整教师台。已有用户指定课件则继续使用，不创建同名文件重做。仅有一个课件时省略 `project`；多个课件时填写实际文件名或路径。
 
-外部 MCP 使用软件提供的连接配置或可运行样例。相对文件名从宿主工作空间解析；用户指定已有课件时，`file.open` 可使用已授权的绝对路径。源 HTML 或素材所在目录不决定课件的保存位置，以工具返回的实际路径为准。
+外部 MCP 使用软件提供的连接配置或可运行样例。相对文件名从宿主工作空间解析；用户指定已有课件时，用 `file.read {path:"已授权的 GLX 文件路径"}` 打开。源 HTML 或素材所在目录不决定课件的保存位置，以工具返回的实际路径为准。
 
 | 文件视图 | 内容与作用 |
 |---|---|
@@ -26,13 +26,13 @@
 
 上表路径只是形状示例，名称和序号由软件从当前工程生成，不手工登记或推算。
 
-共享 Runtime 可沿 `project.list` 返回的全局底层结构路径用 `project.apply` 的 `insert` 装配，给出实际区域。GLX 保存可编辑的 Source、参数、正式场景和原生对象。共享 Runtime 从正式导航获取场景，临时相机和动画状态留在播放层。局部续改沿实际对象与绑定接续，交付文件的用途见[文件与保存](files-and-delivery.md)。
+共享 Runtime 可沿 `file.list`（`source:"project"`）返回的全局底层结构路径用 `project.apply` 的 `insert` 装配，给出实际区域。GLX 保存可编辑的 Source、参数、正式场景和原生对象。共享 Runtime 从正式导航获取场景，临时相机和动画状态留在播放层。局部续改沿实际对象与绑定接续，交付文件的用途见[文件与保存](files-and-delivery.md)。
 
 完整 HTML 程序作品可在同一工程使用 `project.apply {path:"entry.html",intent:"program.set",content:"完整 HTML"}`，或以 `from` 提交已授权来源及其相对资源闭包。软件建立或更新真实 Source 根和作品入口，按实际运行视口显示；已有内容根保留，仅全新未动过的工厂空白页可被替换。已有程序沿 `entry.html`、返回的 `.content.html`、`.data.json` 或源码路径继续修改，不创建第二份作品。三类容器仍可独立作为根或嵌入其他实例，进入容器编辑不会重建作品。
 
-长文本分页规则不同：`file.read` 将回执 `nextCursor` 传给 `cursor`；`project.read` 将回执 `nextOffset` 传给 `offset`，可设 `limit`。工程续页读取固定来源；省略offset新读当前稿，`refresh:true`可在指定offset局部刷新当前稿，按回执basis/revision/currentRevision区分。`project.read {path,query:"字面内容"}`直接搜索当前未保存文件，返回命中附近、行列、offset和版本；此时limit为命中数。`full:true`请求完整来源，超过实际交付容量仍返回 `complete:false/nextOffset`，可续读全部，不表示文件受大小限制或模型已读完整内容。不要混用游标和偏移。写结果只给最小提交/目标/版本事实，已提交 Source 正文不默认回显；`complete:true`才表示所附短入口全文实际交付，元数据不升级未读人工值。内置大结果按 context/programmatic 原引用续读；外部 MCP 大结果可用回执的 `operation.read {ticket,path,offset,limit}` 读取同连接当前授权范围的冻结原值，不重放原调用。
+工作区长文本用 `file.read` 将回执 `nextCursor` 传给 `cursor`。工程源文用 `file.read` 传 `source:"project"`，将回执 `nextOffset` 传给 `offset`，可设 `limit`。工程续页读取固定来源；省略offset新读当前稿，`refresh:true`可在指定offset局部刷新当前稿，按回执basis/revision/currentRevision区分。`file.grep {source:"project",path,query:"字面内容"}`直接搜索当前未保存文件，返回命中附近、行列、offset和版本；此时 `limit` 为命中数。`file.read` 可传 `full:true` 请求完整来源，超过实际交付容量仍返回 `complete:false/nextOffset`，可续读全部，不表示文件受大小限制或模型已读完整内容。不要混用游标和偏移。写结果只给最小提交/目标/版本事实，已提交 Source 正文不默认回显；`complete:true`才表示所附短入口全文实际交付，元数据不升级未读人工值。大结果按回执中的读取参数续读。内置历史用 `file.read` 的 `source:"history"`，受管 MCP 操作用 `source:"operation"` 和原票据。独立 MCP 若返回 `operation.read` 则沿该入口读同连接授权范围的冻结原值，不重放原调用。
 
-`read` 使用已观察的 `target` 读取语义正文，需完整对象时可传 `detail:"object"`；`project.read` 使用工程虚拟 `path` 读取源文、正式数据或结构，不接收 `detail`。`project.list/read` 回报的 `target` 可按其权限供原生工具接续，观察不额外授予写权；源文分页、字面查询和路径刷新仍使用 `project.read` 的参数，不把两种读取的选项混传。
+`read` 使用已观察的 `target` 读取语义正文，需完整对象时可传 `detail:"object"`；`file.read` 传 `source:"project"` 和工程虚拟 `path` 读取源文、正式数据或结构，不接收 `detail`。工程目录和读取回报的 `target` 可按其权限供原生工具接续，观察不额外授予写权；源文分页、字面查询和路径刷新沿工程文件入口，不把两种读取的选项混传。
 
 修改先读目标，再调用 `project.apply {path,content}`；`content` 是该文件的完整新文本，软件只提交实际改变的正式字段。也可用 `project.apply {path,from}` 读取已授权源文件或本任务成果来源及实际相对资源闭包。当前打开的Source是当前稿，尚未保存或原磁盘文件移动/删除时仍可沿其已绑定来源采用；单独导入新文件以实际文件为准。计算/委派回执的 `source` 可直接用作 `from`，软件采用入口和同组相对依赖，无需先逐文件落盘。读取后若人工修改与本次改动冲突，保留输入并重新读取目标，不覆盖教师的新改。
 
@@ -42,7 +42,7 @@
 
 按实际回执判断结果：`commit:"committed"` 表示已提交，`unchanged` 表示内容等价；同时读取 `usability` 和具体诊断。`not_committed` 或 `unknown` 不能宣称已应用，未知结果沿原操作查证，不重新提交同一修改。工具传输成功不代替提交回执，已提交也不代替实际画面或互动检查。
 
-插入、源码定制或定义改名后，回执 `files` 给出实际当前文件路径；可直接使用已回报的 `path` 继续。若返回 `readPaths`，先读相应文件；若返回 `refreshPaths`，说明与旧观察重名，用 `project.read {path:相应路径,refresh:true}` 局部绑定当前文件。`currentPath` 仅说明当前位置，不代表旧句柄或旧内容已经更新。路径读取失败的诊断不撤销已经提交的修改。
+插入、源码定制或定义改名后，回执 `files` 给出实际当前文件路径；可直接使用已回报的 `path` 继续。若返回 `readPaths`，先读相应文件；若返回 `refreshPaths`，说明与旧观察重名，用 `file.read {source:"project",path:相应路径,refresh:true}` 局部绑定当前文件。`currentPath` 仅说明当前位置，不代表旧句柄或旧内容已经更新。路径读取失败的诊断不撤销已经提交的修改。
 
 已确定页面可通过同一入口批量建立：
 
@@ -50,7 +50,7 @@
 {"path":"pages","intent":"surface.add","pages":[{"kind":"slide","title":"观察地轴"},{"kind":"slide","title":"比较两种倾角"}]}
 ```
 
-新course-v10自带一个空Slide，先计入并复用或改名；示例数组用于其余新增页面。单页或数组中的每页都可携带 `content` 或授权工作区源文件 `from` 首稿，软件先建页再装配内容，一次正式提交和撤销，保留已有空白页。回执`targets[].path`是各页的真实结构路径，可用于`project.read/apply`及 `object.insert {path:页面路径,…}`。已有页面或容器句柄也可继续作为 `object.insert.target`；需要句柄时，一次`listChildren {target:整文档句柄,limit:100}`取得各页`target`，更长目录按回执分页。同一课件多个已授权页面的原生插入/修改可用`batch`，软件维护身份、一次提交与撤销。已有目标沿本任务ACK续用，不逐对象刷新；明确冲突按诊断处理。单页仍可使用`kind/title`形式。现有页面用`surface.move`调整顺序，`before`填已观察的另一页路径，省略即移到末尾；`surface.title`携带`title`改名；`surface.remove`删除该页。
+新course-v10自带一个空Slide，先计入并复用或改名；示例数组用于其余新增页面。单页或数组中的每页都可携带 `content` 或授权工作区源文件 `from` 首稿，软件先建页再装配内容，一次正式提交和撤销，保留已有空白页。回执`targets[].path`是各页的真实结构路径，可用于`file.read`（`source:"project"`）及 `project.apply`及 `object.insert {path:页面路径,…}`。已有页面或容器句柄也可继续作为 `object.insert.target`；需要句柄时，一次`listChildren {target:整文档句柄,limit:100}`取得各页`target`，更长目录按回执分页。同一课件多个已授权页面的原生插入或修改可在同一回复中提交，软件维护身份并归并同版操作。已有目标沿本任务ACK续用，不逐对象刷新；明确冲突按诊断处理。单页仍可使用`kind/title`形式。现有页面用`surface.move`调整顺序，`before`填已观察的另一页路径，省略即移到末尾；`surface.title`携带`title`改名；`surface.remove`删除该页。
 
 `content` 修改已观察对象的内容，保留其他对象、顺序和人工位置；它不是向已有页面追加内容。向页面结构路径添加内容用 `intent:"insert"`，用户明确整页重做时用 `intent:"redo"`。普通局部修改用对象文件或已有 HTML 投影，不用重做覆盖人工位置。页面内容可以使用普通 HTML/CSS；简单示意图可内联 SVG，实际图片和组件引用沿用读取内容与当前工具返回的路径。
 
@@ -58,7 +58,7 @@
 
 同一工程已观察路径的多项内容、样式、HTML插入/重做或Source修改，可用 `project.apply {operations:[{path:"实际路径",content:"本项内容"},…]}`。各项沿用单项 content/from/edits/intent。普通项失败时，可用兄弟项仍可汇总为一次正式提交和撤销；建立源根及其首稿等必要候选链失败时，该链不提交。一次撤销不表示全部请求项成功。回执 `operations` 逐项给出 `operationIndex`、`tool`、`path`、`phase`、提交状态和诊断；只修 `not_committed` 项，保留 `committed` 项；`unknown` 沿原 `operationId` 结算，不能从头重放。字段合同错误按 `inputField` 修正输入，缺少事实才局部读，事实过期才刷新。此批引用已有路径，不接收 `surface.add`；批量新页走顶层 `path:"pages",intent:"surface.add",pages:[…]`，后续沿建页回执接续。
 
-原生 `batch` 与上述内容批量不同：各项按原工具合同规划，任一规划失败则全部不提交。可在顶层提供公共 `target` 与 `dependsOn`；项级 `target/path` 优先，`targets` 数组不继承标量。公共依赖只传给支持 `dependsOn` 的工具，并与项级依赖取并集，项级空数组不清除公共依赖。它不提供临时身份或任意步骤依赖；同任务已确认目标沿 ACK 续用，不逐对象重读。
+同一工程源文的多处替换可用 `file.patch {source:"project",path,edits:[{oldText,newText},…]}` 一次提交。原生对象操作各自携带实际目标与所需依赖，同版多项在同一回复中交宿主归并，按实际提交回执续作。需要新目标时先取创建回执。
 
 页/对象授权可完成实际影响闭包内的插入与内容批量，包括随新对象建立的局部定义和资源；软件在规划、提交及续接时核对真实影响。修改已有共享定义、共享状态或全局内容仍需相应整课授权，不能用局部路径或批量绕过范围。
 
@@ -103,7 +103,7 @@
 
 需要题干＋互动等组合时用 `course.recipes` 取得配方及正文槽位，再用 `surface.recipe` 提供选定配方和文案。省略 `placement` 默认新页；选择、揭示、分类/匹配/排序和连续变量可用 `placement:"current-page"` 在已观察的基础演示/空间页插入独立题干与完整互动，保留旧对象和布局，只需实际局部写权限。背景配方省略 placement，仍建立全局底层，适用范围用 `slots.scope`，不能借此新建页面。参考页改写用 `surface.remix.inspect` 取得可替换槽位，再由 `surface.remix` 完整复制并改文案；新增页、remix 及全局背景需整课授权。用户决定内容、项目正确顺序和设计，软件装配身份、布局、展示状态与内部引用。批量查找替换或项目颜色调整使用 `course.productivity` 的普通意图，选择本页、含全局层的表面或整课范围，不逐字段拼补丁；后两种范围需要整课授权。具体输入取当前工具定义，不另外维护模板或对象登记表。
 
-移动或缩放已有自由对象，使用 `object.update` 的路径入口，不改整页 HTML 来重新排版。`path` 使用本次 `project.list/read` 返回的对象 `.data.json`、`.style.json`、`.content.html` 或实例源码路径；页面结构、主题、共享定义和连续正文路径不代表单个自由对象。例如：
+移动或缩放已有自由对象，使用 `object.update` 的路径入口，不改整页 HTML 来重新排版。`path` 使用本次 `file.list` 或 `file.read`（`source:"project"`）返回的对象 `.data.json`、`.style.json`、`.content.html` 或实例源码路径；页面结构、主题、共享定义和连续正文路径不代表单个自由对象。例如：
 
 ```json
 {"path":"本次读取的对象文件路径","properties":{"frame":{"x":120,"y":80}}}
@@ -119,7 +119,7 @@
 
 Flow人工编辑中，图片和一般组件可直接拖到段落左右侧，拖动时显示真实绕排预览；正文占宽手柄或属性中的占宽可连续改宽。放开后一次History提交，Esc取消不写稿；前文增删后对象随段落移动，窄窗口沿现有响应式规则让出正文宽度。页面浮层与正文绕排不同；不把自由frame的修改套用到没有自由frame的正文对象，也不声称已经支持中央双侧绕排。
 
-Flow 连续正文首稿及续改使用实际 `.body.html` 或 `.body.md`，保留标题、段落及专业对象引用。新 Flow 建空后沿回执或一次 `project.list` 取正文路径，再用 `project.apply {path,content}` 或 `{path,from}` 一次采用。`surface.add` 附普通片段产生的原生文字不含正文标题语义，不能据此推定章节目录可用。正文采用不迁入 `head` 样式，共用外观与正文、对象样式沿现有主题及专业入口设置。两种正文视图指向同一正式内容，一次修改选一种提交，续改读当前稿。Spatial 用 `.spatial.json` 修改镜头与路径：`stops` 表示顺序停靠点，`target`、`objects` 引用已观察对象路径；保留已读 `ref` 可重排现项，新项省略 `ref`。`paths.stops` 使用已读镜头 `ref`，新镜头也可用本文件从 1 开始的镜头序号；对象路径用 `objects` 表达成员并置 `stops:[]`，镜头路径不填 `objects`。`defaultRoute:"frames"` 按镜头顺序播放，也可填已读路径 `ref` 或本文件从 1 开始的新路径序号。省略 `defaultRoute` 保留既有默认；尚无正式默认时按镜头顺序，读取不会补写。删除默认路径会明确提示并回到镜头顺序。编辑时临时选中的路径不改变正式默认；试运行与 Published 消费同一默认路线，明确指定镜头的跳转仍尊重目标。软件维护稳定身份，修改镜头不重排世界对象。
+Flow 连续正文首稿及续改使用实际 `.body.html` 或 `.body.md`，保留标题、段落及专业对象引用。新 Flow 建空后沿回执或一次 `file.list`（`source:"project"`）取正文路径，再用 `project.apply {path,content}` 或 `{path,from}` 一次采用。`surface.add` 附普通片段产生的原生文字不含正文标题语义，不能据此推定章节目录可用。正文采用不迁入 `head` 样式，共用外观与正文、对象样式沿现有主题及专业入口设置。两种正文视图指向同一正式内容，一次修改选一种提交，续改读当前稿。Spatial 用 `.spatial.json` 修改镜头与路径：`stops` 表示顺序停靠点，`target`、`objects` 引用已观察对象路径；保留已读 `ref` 可重排现项，新项省略 `ref`。`paths.stops` 使用已读镜头 `ref`，新镜头也可用本文件从 1 开始的镜头序号；对象路径用 `objects` 表达成员并置 `stops:[]`，镜头路径不填 `objects`。`defaultRoute:"frames"` 按镜头顺序播放，也可填已读路径 `ref` 或本文件从 1 开始的新路径序号。省略 `defaultRoute` 保留既有默认；尚无正式默认时按镜头顺序，读取不会补写。删除默认路径会明确提示并回到镜头顺序。编辑时临时选中的路径不改变正式默认；试运行与 Published 消费同一默认路线，明确指定镜头的跳转仍尊重目标。软件维护稳定身份，修改镜头不重排世界对象。
 
 复杂实验、模拟和游戏可以作为独立内容程序插入；需要继续改源码时读取对象实际的源码文件。共享定义源码与实例独立源码是两种明确范围，按用户意图选择。默认实现、专业数据与外部资源保持可编辑；局部无法处理的内容保留原文并报告诊断，不把静态截图当成功。
 
@@ -139,7 +139,7 @@ Flow 中由内置 `guoling.html-program` 承载、尚未定制 Source 实现的�
 
 正式导航、快捷键和可选教师控制台复用同一运行状态。AI 新作不自动插入可见完整教师台。独立对象点击跳页可用 `interaction.update {target:"已观察的独立对象句柄",change:{kind:"click",action:"location-go",value:"已观察的目的页面句柄"}}`，无需为此读取完整实现或改为 Source；一个 HTML 实例内部多个按钮的不同动作及程序共享状态，可按实际源码入口添加局部增强并使用宿主端口。按需读取创作方法的导航与控制参考。旧工程已有界面按用户要求保留或修改。程序自己处理的按键应阻止重复处理；未处理的翻页键交给宿主。
 
-新作沿自身内容提供导航和非键盘推进入口。软件依据真实绑定、目标与挂载情况自动补齐缺失入口；完整作者导航就绪后不重复显示宿主控件。`playback.controls:"none"`只是已有控制台呈现设置，不能证明作者导航完整，也不能禁用自动补缺；只有作者明确选择无宿主导航时才使用文末的`hostNavigation`设置。局部程序的完成动作需要跨页时，通过实际Source入口的 `context.teacherController.execute` 执行正式动作；普通HTML脚本没有这个全局变量，不能自造全局桥。`project.read`与内容应用回执的`frame/viewport`直接给出当前对象的正式几何和内部可用尺寸，素材按此接力；替换沿当前对象进行，软件保持未修改的外框，不为换内容另建同位置对象或重复补尺寸。
+新作沿自身内容提供导航和非键盘推进入口。软件依据真实绑定、目标与挂载情况自动补齐缺失入口；完整作者导航就绪后不重复显示宿主控件。`playback.controls:"none"`只是已有控制台呈现设置，不能证明作者导航完整，也不能禁用自动补缺；只有作者明确选择无宿主导航时才使用文末的`hostNavigation`设置。局部程序的完成动作需要跨页时，通过实际Source入口的 `context.teacherController.execute` 执行正式动作；普通HTML脚本没有这个全局变量，不能自造全局桥。`file.read`（`source:"project"`）与内容应用回执的`frame/viewport`直接给出当前对象的正式几何和内部可用尺寸，素材按此接力；替换沿当前对象进行，软件保持未修改的外框，不为换内容另建同位置对象或重复补尺寸。
 
 内置 `guoling.navigation` 的外观使用已读数据中的 `style`，例如 `{"backgroundColor":"#f3f0e8","backgroundOpacity":1,"textColor":"#17392f","accentColor":"#174f3d","cornerRadius":10}`；合并修改并保留其他数据和位置。`panelColor`、`borderRadius`、`theme:"light"` 不控制该内置组件，字段以其实际 schema 为准。自定配色时在实际导航上核对背景、普通文字和当前项。
 
@@ -147,6 +147,6 @@ Flow 中由内置 `guoling.html-program` 承载、尚未定制 Source 实现的�
 
 检查关键页用 `view.observe {path:"本次读取的页面路径"}`，多个课件时另填 `project`。观察不改变教师当前页面或文档；需要确认互动时执行对应操作并查看结果。观察失败、超时或没有返回图片时，报告该回执和缺少的证据，不把代码、应用成功或保存成功当成已看见画面；按具体诊断处理，不重复同因调用。
 
-修改进入正式工程与恢复稿。用户要求保存或交付已保存文件时使用本任务引用或 `file.open` 返回的整文档 target 调用 `file.save`，依据保存回执的实际路径与状态，再说明已保存；恢复稿提交本身不表示正式文件已更新。策划 MD 是普通工作区文件，通过 `file.write` 保存；策划与工程的保存状态分别说明。
+修改进入正式工程与恢复稿。用户要求保存或交付已保存文件时使用本任务引用或 `file.read` 返回的整文档 target 调用 `file.save`，依据保存回执的实际路径与状态，再说明已保存；恢复稿提交本身不表示正式文件已更新。策划 MD 是普通工作区文件，通过 `file.write` 保存；策划与工程的保存状态分别说明。
 
 成品设置中的 `playback.hostNavigation` 只在作者明确要求时使用 `"intentionally-hidden"`，表示预览/交付不显示宿主目录和兜底控制；恢复为 `"auto"`。它不删除内容内导航，不关闭编辑工具，也不由 `controls:"none"` 或未生成导航自动推导。未明确要求时保留当前设置。

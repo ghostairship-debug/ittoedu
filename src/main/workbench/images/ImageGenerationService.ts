@@ -51,14 +51,16 @@ export class ImageGenerationService {
   subscribe(listener: (job: ImageJobSnapshot) => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
   subscribeSettled(listener: () => void): () => void { this.settledListeners.add(listener); return () => { this.settledListeners.delete(listener) } }
   private publish(job: StoredImageJob) { for (const listener of this.listeners) { try { listener(expose(job)) } catch { /* Views never change a durable result. */ } } }
-  async list(filter?: 'completed'): Promise<ImageJobSnapshot[]> {
+  async list(filter?: 'completed' | ReadonlySet<string>): Promise<ImageJobSnapshot[]> {
     let names: string[]
     try { names = await fs.readdir(path.join(this.directory, 'jobs')) } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error }
     const results: ImageJobSnapshot[] = []
     for (const name of names.filter(value => /^[a-f0-9]{64}\.json$/.test(value))) {
       const stored = await this.load(path.join(this.directory, 'jobs', name))
       if (!stored) continue
-      if (filter === 'completed') {
+      if (filter && filter !== 'completed') {
+        if (filter.has(stored.runId)) results.push(expose(stored))
+      } else if (filter === 'completed') {
         // A picker only observes completed jobs. Do not reconcile interrupted requests here.
         if (stored.status === 'ready' && !stored.stopped || stored.status === 'unapplied') results.push(expose(stored))
       } else results.push(await this.read(stored.jobId))

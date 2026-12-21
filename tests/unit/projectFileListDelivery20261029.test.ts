@@ -39,9 +39,9 @@ it.each([80, 500])('pages complete project directory records through the public 
   let offset = 0, sequence = 0
   const paths: string[] = []
   while (true) {
-    const raw = await coordinator.execute('run', `list-${++sequence}`, 'read', 'project.list', { offset, limit })
+    const raw = await coordinator.execute('run', `list-${++sequence}`, 'read', 'file.list', { source: 'project', offset, limit })
     expect(raw).toMatchObject({ kind: 'read' })
-    const delivered = boundedToolResult('project.list', raw)
+    const delivered = boundedToolResult('file.list', raw)
     // The final public boundary must not replace items, truncate fields, or
     // hide the owner's continuation inside a structural-omission receipt.
     expect(delivered).toBe(raw)

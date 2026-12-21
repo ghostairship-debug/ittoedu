@@ -168,7 +168,7 @@ it('uses an authorized video snapshot for a selected time range, retaining the c
   const snapshot = await attachments.receiveBytes({ name: '实拍.webm', bytes, source: { kind: 'drop', pathHint: sourceFile } })
   const f = await harness({ attachments, id: snapshot.id })
   await fs.writeFile(sourceFile, f.model.resources.assets.video)
-  const read = await f.invoke('read-clip', 'material.read', { attachmentId: snapshot.id })
+  const read = await f.invoke('read-clip', 'file.read', { source: 'material', sourceId: snapshot.id })
   expect(read).toMatchObject({ kind: 'read', data: { observation: 'index-only', wholeSourceRead: false,
     media: { mimeType: 'video/webm', byteLength: bytes.length } } })
   const { media } = (read as { data: { media: { source: string } } }).data

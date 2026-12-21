@@ -1,39 +1,82 @@
 {
-  "description": "在文件或目录按字面量搜索 UTF-8 正文。query 可给字符串数组，一次定位多个词，命中按源码位置排列。HTML 视图同 file.read，author 下手改另列 handEdits，range 供 file.patch 定位原文。截断用相同 query 和返回的 nextCursor 传入 cursor 续读。",
+  "catalog": "core",
+  "description": "搜索正文，返回同一视图内的匹配位置和上下文。",
   "inputSchema": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
       "cursor": {
-        "format": "uuid",
-        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
         "type": "string"
       },
       "limit": {
-        "maximum": 9007199254740991,
-        "minimum": 1,
         "type": "integer"
       },
+      "offset": {
+        "type": "integer"
+      },
+      "pages": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "type": "integer"
+          },
+          "to": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
       "path": {
-        "maxLength": 32767,
-        "minLength": 1,
+        "type": "string"
+      },
+      "project": {
         "type": "string"
       },
       "query": {
         "anyOf": [
           {
-            "minLength": 1,
             "type": "string"
           },
           {
             "items": {
-              "minLength": 1,
               "type": "string"
             },
-            "minItems": 1,
             "type": "array"
           }
         ]
+      },
+      "representation": {
+        "type": "string"
+      },
+      "representationId": {
+        "type": "string"
+      },
+      "source": {
+        "enum": [
+          "workspace",
+          "project",
+          "material",
+          "skill",
+          "mcp",
+          "history",
+          "handoff",
+          "operation",
+          "jobs",
+          "artifact"
+        ],
+        "type": "string"
+      },
+      "sourceId": {
+        "type": "string"
+      },
+      "target": {
+        "type": "string"
+      },
+      "version": {
+        "type": "string"
       },
       "view": {
         "enum": [
@@ -48,7 +91,7 @@
     ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "name": "file.grep",
   "version": 1
 }

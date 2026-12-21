@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { build } from 'esbuild'
 import { spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { ProgrammaticToolRunner, projectProgrammaticModelResult, readProgrammaticResult } from '../../src/main/workbench/execution/ProgrammaticToolRunner'
 import { estimateSerializedTokens } from '../../src/core/execution/modelContextBudget'
@@ -10,6 +11,7 @@ import type { ProgrammaticJournalEntry, ProgrammaticReceipt } from '../../src/sh
 import type { ToolResult } from '../../src/shared/workbench/tools'
 
 const scratch: string[] = []
+const grant = (...names: string[]) => names.map(name => ({ name, description: name, inputSchema: {} }))
 afterEach(async () => { for (const directory of scratch.splice(0)) await fs.rm(directory, { recursive: true, force: true }) })
 
 describe('PTC model result projection', () => {
@@ -44,7 +46,7 @@ describe('PTC model result projection', () => {
       }
       return { status: 'completed', value: await input.call('project.apply', sources.at(-1)!.call.input) }
     } })
-    const raw = await runner.execute({ runId, callId, code: 'mechanical read then apply; return the original receipt', definitions: [],
+    const raw = await runner.execute({ runId, callId, code: 'mechanical read then apply; return the original receipt', definitions: grant('file.read', 'project.apply'),
       executeTool: async (childId, call) => {
         const source = sources[records.length]!
         expect(call.name).toBe(source.call.name)
@@ -59,7 +61,9 @@ describe('PTC model result projection', () => {
     expect(JSON.stringify(rawData.value) === JSON.stringify(sources.at(-1)!.result)).toBe(true)
     expect(view).not.toHaveProperty('value')
     expect(view).toMatchObject({ status: 'completed', atomic: false, read: { runId, callId }, failures: [],
-      valueRead: { tool: 'programmatic.read', input: { runId, callId, path: ['data', 'value'] } } })
+      valueRead: { tool: 'file.read', input: { source: 'history', sourceId: `run:${runId}:tool:${encodeURIComponent(callId)}`, keys: ['data', 'value'] } } })
+    expect(view.children[0].read).toEqual({ tool: 'file.read', input: { source: 'history',
+      sourceId: `run:${runId}:tool:${encodeURIComponent(sources[0]!.callId)}`, keys: [] } })
     expect(view.children.slice(0, 4).every((child: any) => child.result === undefined)).toBe(true)
     expect(view.children.at(-1).result).toMatchObject({ kind: 'read', data: { commit: 'committed', usability: 'partial',
       receipt: { status: 'applied', beforeRevision: 9, revision: 10 }, diagnostics: expect.any(Array) } })
@@ -67,10 +71,27 @@ describe('PTC model result projection', () => {
     expect(view.children.at(-1).result.data.diagnostics).toEqual((sources.at(-1)!.result as any).data.diagnostics)
     const readPath = ['data', 'value', 'data', 'operations', 0, 'data', 'input', 'source', 'html']
     const original = (rawData.value as any).data.operations[0].data.input.source.html as string
-    expect(readProgrammaticResult({ ...view.valueRead.input, path: readPath, offset: 117, limit: 79 }, records))
+    expect(readProgrammaticResult({ runId, callId, path: readPath, offset: 117, limit: 79 }, records))
       .toMatchObject({ kind: 'read', data: { value: original.slice(117, 196), offset: 117, total: original.length, nextOffset: 196 } })
     expect(estimateSerializedTokens(JSON.stringify(projection))).toBeLessThan(10_000)
     expect(JSON.stringify(projection).length).toBeLessThan(32_000)
+  })
+
+  it('returns usable history page offsets even if a short limit lands inside a character', () => {
+    const stored: ProgrammaticJournalEntry[] = [{ callId: 'one', call: { name: 'programmatic.execute', input: {} },
+      result: { kind: 'read', data: { value: '甲😀乙' } } }]
+    const source = { runId: 'current', callId: 'one', path: ['data', 'value'] }
+    let offset = 0, text = ''
+    for (const limit of [2, 1, 1]) {
+      const page = readProgrammaticResult({ ...source, offset, limit }, stored)
+      if (page.kind !== 'read') throw new Error(JSON.stringify(page))
+      const data = page.data as { value: string; complete: boolean; read: { input: { offset: number } } }
+      text += data.value
+      if (data.complete) break
+      expect(data.read).toMatchObject({ tool: 'file.read', input: { source: 'history', sourceId: 'run:current:tool:one', keys: source.path, offset: text.length } })
+      offset = data.read.input.offset
+    }
+    expect(text).toBe('甲😀乙')
   })
 
   it('leaves small values unchanged and does not infer child receipts from arbitrary large authored JSON', () => {
@@ -81,14 +102,30 @@ describe('PTC model result projection', () => {
     const large = entry({ kind: 'read', data: { commit: 'committed', receipt: { appliedChanges: { value: 'authored'.repeat(8000) } } } })
     const view = (projectProgrammaticModelResult(large, [large]) as any).data
     expect(view.children).toEqual([]); expect(view).not.toHaveProperty('value')
-    const read = readProgrammaticResult(view.valueRead.input, [large]) as any
+    const request = { runId: 'run', callId: 'parent', path: view.valueRead.input.keys }
+    const read = readProgrammaticResult(request, [large]) as any
     expect(read.data.complete).toBe(false)
+    expect(read.data.read).toMatchObject({ tool: 'file.read', input: view.valueRead.input })
     expect(JSON.stringify(read).length).toBeLessThan(25_000)
-    expect(readProgrammaticResult(view.valueRead.input, [large], { internal: true })).toMatchObject({ kind: 'read', data: { value: (large.result as any).data.value } })
+    expect(readProgrammaticResult(request, [large], { internal: true })).toMatchObject({ kind: 'read', data: { value: (large.result as any).data.value } })
   })
 })
 
 describe('PTC in its real sandbox carrier and canonical Gateway/Session', () => {
+  it.each([[], ['tools.load', 'tools.call', 'programmatic.read', 'programmatic.execute']].map(names => ({ names })))(
+    'does not fall back to host discovery or actions when a script has no callable grants ($names)', async ({ names }) => {
+      const reached: string[] = []
+      const runner = new ProgrammaticToolRunner({ execute: async input => {
+        const denied = ['read', 'tools.load', 'tools.call', 'programmatic.read', 'programmatic.execute']
+        for (const name of denied) await expect(input.call(name, {})).rejects.toThrow('未获授权')
+        return { status: 'completed', value: input.definitions.map(tool => tool.name) }
+      } })
+      const result = await runner.execute({ runId: 'run', callId: 'denied', code: '', definitions: grant(...names),
+        executeTool: async (_id, call) => { reached.push(call.name); return { kind: 'read', data: null } } })
+      expect(result).toMatchObject({ kind: 'read', data: { value: [], children: [] } })
+      expect(reached).toEqual([])
+    })
+
   it('retires an unawaited pure read, retains completed work and ignores its late completion', async () => {
     let release!: (result: ToolResult) => void
     const hanging = new Promise<ToolResult>(resolve => { release = resolve })
@@ -97,7 +134,7 @@ describe('PTC in its real sandbox carrier and canonical Gateway/Session', () => 
       await input.call('read', { hanging: false })
       return { status: 'completed', value: 'retained aggregate' }
     } })
-    const result = await runner.execute({ runId: 'run', callId: 'unawaited-read', code: '', definitions: [],
+    const result = await runner.execute({ runId: 'run', callId: 'unawaited-read', code: '', definitions: grant('read'),
       executeTool: async (_id, call) => (call.input as any).hanging ? hanging : { kind: 'read', data: 'already complete' } })
     expect(result).toMatchObject({ kind: 'error', data: { status: 'partial', value: 'retained aggregate',
       children: [{ status: 'cancelled' }, { status: 'completed' }] } })
@@ -115,7 +152,7 @@ describe('PTC in its real sandbox carrier and canonical Gateway/Session', () => 
       await Promise.resolve(); await Promise.resolve()
       return { status: 'completed', value: 'other independent work' }
     } })
-    const result = await runner.execute({ runId: 'run', callId: 'unknown-write', code: '', definitions: [],
+    const result = await runner.execute({ runId: 'run', callId: 'unknown-write', code: '', definitions: grant('text.replace'),
       executeTool: async () => { writes++; return original } })
     expect(result).toMatchObject({ kind: 'error', data: { status: 'partial', children: [{ status: 'unknown',
       read: { runId: 'run', callId: 'unknown-write:ptc:1' } }] } })
@@ -137,7 +174,7 @@ describe('PTC in its real sandbox carrier and canonical Gateway/Session', () => 
       return { status: 'completed', value: 'script ended with queued work' }
     } })
     let delivered: ToolResult | undefined
-    const pending = runner.execute({ runId: 'run', callId: 'queue-barrier', code: '', definitions: [], executeTool: async () => {
+    const pending = runner.execute({ runId: 'run', callId: 'queue-barrier', code: '', definitions: grant('read', 'text.replace'), executeTool: async () => {
       invoked++; entered(); return original
     } })
     void pending.then(result => { delivered = result })
@@ -167,7 +204,7 @@ describe('PTC in its real sandbox carrier and canonical Gateway/Session', () => 
       await expect(input.call('read', {})).rejects.toThrow(reason)
       return { status: 'completed', value: 'obsolete script finished' }
     } })
-    const result = await runner.execute({ runId: 'run', callId: 'steered', code: '', definitions: [], executeTool: async (_callId, call) => {
+    const result = await runner.execute({ runId: 'run', callId: 'steered', code: '', definitions: grant('read', 'text.replace'), executeTool: async (_callId, call) => {
       invoked.push(call.name)
       return call.name === 'read' ? { kind: 'read', data: { text: 'acknowledged prior result' } }
         : { kind: 'read', data: { status: 'not-started', reason } }
@@ -181,22 +218,22 @@ describe('PTC in its real sandbox carrier and canonical Gateway/Session', () => 
   })
 
   it('lets a script read and aggregate old receipts through the existing Engine callback', async () => {
-    const readInput = { runId: 'ancestor', callId: 'prior:ptc:1', path: ['data', 'rows'] }
+    const readInput = { source: 'history', sourceId: 'run:ancestor:tool:prior%3Aptc%3A1', keys: ['data', 'rows'] }
     const invoked: unknown[] = []
     const runner = new ProgrammaticToolRunner({ execute: async input => {
-      const result = await input.call('programmatic.read', readInput)
+      const result = await input.call('file.read', readInput)
       if (result.kind !== 'read') throw new Error('Expected actual read receipt')
       const rows = (result.data as { value: { amount: number }[] }).value
       return { status: 'completed', value: { total: rows.reduce((sum, row) => sum + row.amount, 0) } }
     } })
-    const result = await runner.execute({ runId: 'current', callId: 'resume', code: '', definitions: [], executeTool: async (_callId, call) => {
+    const result = await runner.execute({ runId: 'current', callId: 'resume', code: '', definitions: grant('file.read'), executeTool: async (_callId, call) => {
       invoked.push(call)
-      return readProgrammaticResult(readInput, [
+      return readProgrammaticResult({ runId: 'ancestor', callId: 'prior:ptc:1', path: readInput.keys }, [
         { callId: 'prior', call: { name: 'programmatic.execute', input: {} }, result: { kind: 'read', data: {} } },
         { callId: 'prior:ptc:1', call: { name: 'read', input: {} }, result: { kind: 'read', data: { rows: [{ amount: 2 }, { amount: 3 }] } } },
       ])
     } })
-    expect(invoked).toEqual([{ name: 'programmatic.read', input: readInput }])
+    expect(invoked).toEqual([{ name: 'file.read', input: readInput }])
     expect(result).toMatchObject({ kind: 'read', data: { status: 'completed', value: { total: 5 } } })
     expect(JSON.stringify(result)).not.toContain('"amount"')
   })
@@ -204,10 +241,10 @@ describe('PTC in its real sandbox carrier and canonical Gateway/Session', () => 
   it('uses direct-tool job outcomes and retains caught terminal failures', async () => {
     for (const status of ['running', 'failed', 'unknown'] as const) {
       const runner = new ProgrammaticToolRunner({ execute: async input => {
-        try { await input.call('job.status', {}) } catch { /* The parent must still expose the failure. */ }
+        try { await input.call('file.read', { source: 'jobs', job: 'compute-actual' }) } catch { /* The parent must still expose the failure. */ }
         return { status: 'completed', value: { handled: true } }
       } })
-      const result = await runner.execute({ runId: 'run', callId: `job-${status}`, code: '', definitions: [],
+      const result = await runner.execute({ runId: 'run', callId: `job-${status}`, code: '', definitions: grant('file.read'),
         executeTool: async () => ({ kind: 'read', data: { kind: 'compute', jobId: 'actual-job', status,
           terminal: status !== 'running', snapshot: { reason: 'Actual owner terminal reason' } } }) })
       if (status === 'running') expect(result).toMatchObject({ kind: 'read', data: { failures: [] } })
@@ -223,19 +260,20 @@ describe('PTC in its real sandbox carrier and canonical Gateway/Session', () => 
       try { await input.call('missing', {}); return { status: 'completed', value: null } }
       catch (error) { return { status: 'failed', error: String(error) } }
     } })
-    const result = await runner.execute({ runId: 'run', callId, code: '', definitions: [], executeTool: async () => missing })
+    const result = await runner.execute({ runId: 'run', callId, code: '', definitions: grant('missing'), executeTool: async () => missing })
     expect(result).toMatchObject({ kind: 'error', data: { children: [{ status: 'failed', read: { runId: 'run', callId: `${callId}:ptc:1` } }] } })
     expect(readProgrammaticResult({ callId }, [{ callId, call: { name: 'programmatic.execute', input: {} }, result }]))
       .toMatchObject({ kind: 'read', data: { value: result } })
   })
 
-  it('aggregates parallel reads, retains exact receipts, preserves partial work/batch history and stops CPU code', async () => {
-    const directory = await fs.mkdtemp(path.join(process.cwd(), 'output', 'ptc-carrier-'))
+  it('aggregates parallel reads, retains exact receipts, applies atomic edits and stops CPU code', async () => {
+    const directory = await fs.mkdtemp(path.join(tmpdir(), 'ptc-carrier-'))
     scratch.push(directory)
     const entry = path.join(directory, 'main.cjs'), preload = path.join(directory, 'programmatic.cjs'), marker = path.join(directory, 'result.json')
     await build({ entryPoints: ['tests/fixtures/ptc/programmaticCarrier.ts'], outfile: entry,
       bundle: true, platform: 'node', format: 'cjs', packages: 'external', logLevel: 'silent',
-      banner: { js: "process.on('uncaughtException',error=>{console.error(error);process.exit(1)});process.on('unhandledRejection',error=>{console.error(error);process.exit(1)});" } })
+      banner: { js: `module.paths.unshift(${JSON.stringify(path.join(process.cwd(), 'node_modules'))});`
+        + "process.on('uncaughtException',error=>{console.error(error);process.exit(1)});process.on('unhandledRejection',error=>{console.error(error);process.exit(1)});" } })
     await build({ entryPoints: ['src/preload/programmatic.ts'], outfile: preload,
       bundle: true, platform: 'node', format: 'cjs', external: ['electron'], logLevel: 'silent' })
     const executable = path.join(process.cwd(), 'node_modules', 'electron', 'dist', 'electron.exe')

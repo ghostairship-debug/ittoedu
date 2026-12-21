@@ -48,6 +48,19 @@ export class HostJobService {
     return this.owners.delegation
   }
 
+  async list(runIds: readonly string[]) {
+    const scope = new Set(runIds)
+    const [images, compute, delegation] = await Promise.all([
+      this.owners.images.list(scope), this.owners.compute?.listJobs(scope) ?? [], this.owners.delegation?.listJobs(scope) ?? [],
+    ])
+    const entry = (kind: HostJobRef['kind']) => ({ runId, jobId, status, createdAt }: {
+      runId: string; jobId: string; status: string; createdAt: string
+    }) => ({ runId, jobId, kind, status, createdAt })
+    return [...images.map(entry('image')), ...compute.map(entry('compute')), ...delegation.map(entry('delegation'))]
+      .filter(job => job.runId === runIds[0] || !['preparing', 'running'].includes(job.status))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.jobId.localeCompare(b.jobId))
+  }
+
   async status(ref: HostJobRef): Promise<HostJobSnapshot> {
     if (ref.kind === 'image') return this.image(ref.runId, await this.owners.images.read(ref.jobId))
     if (ref.kind === 'compute') return this.compute(await this.computeOwner().status(ref.runId, ref.jobId))

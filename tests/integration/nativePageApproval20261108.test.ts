@@ -31,7 +31,7 @@ function completed(request: ModelRequest, call?: ModelToolCall): Extract<ModelEv
 }
 
 it('commits an outside-copy formal page edit without approval while preserving save, current-page, detach and Stop boundaries', async () => {
-  const base = path.resolve('output/scoped-page-production-20261108')
+  const base = process.env.AI_SCRATCH ?? path.resolve('output/scoped-page-production-20261108')
   await fs.mkdir(base, { recursive: true })
   const root = await fs.mkdtemp(path.join(base, 'native-page-approval-'))
   const parentRoot = path.join(root, 'parent'), childRoot = path.join(root, 'child-copy')
@@ -65,9 +65,10 @@ it('commits an outside-copy formal page edit without approval while preserving s
   const pagePath = componentProjectFiles(snapshot().model.project, snapshot().model.resources)
     .find(file => file.kind === 'structure' && file.target?.kind === 'container'
       && file.target.container.kind === 'surface' && file.target.container.surfaceId === 'formal-page')!.path
-  expect(await host.tools.execute('parent', 'observe-formal', { name: 'project.read', input: { path: pagePath } })).toMatchObject({ kind: 'read' })
+  expect(await host.tools.execute('parent', 'observe-formal', { name: 'file.read', input: { source: 'project', path: pagePath } })).toMatchObject({ kind: 'read' })
   const grant = await host.tools.prepareNativeDocument('parent', { path: pagePath })
-  let mode: 'object.insert' | 'file.save' | 'view.click' = 'object.insert', turns = 0
+  const previewCall: ModelToolCall = { name: 'view.check', input: { steps: [{ action: 'click', target: { handle: 'outside-page-return-control' } }] } }
+  let mode: 'object.insert' | 'file.save' | 'view.check' = 'object.insert', turns = 0
   const provider: ModelProvider = { async *stream(request) {
     if (turns++) { yield completed(request); return }
     const message = request.messages.find(value => typeof value.content === 'string' && value.content.startsWith('本次固定文档与权限'))!
@@ -75,7 +76,7 @@ it('commits an outside-copy formal page edit without approval while preserving s
     yield completed(request, mode === 'object.insert'
       ? { name: 'object.insert', input: { target: refs[0]!.writable[0]!.target, kind: 'text', text: 'Formal native title' } }
       : mode === 'file.save' ? { name: 'file.save', input: { target: refs[0]!.target } }
-        : { name: 'view.click', input: { handle: 'outside-page-return-control' } })
+        : previewCall)
   } }
   const events = new ExecutionEventStore({ directory: path.join(root, 'events') })
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider,
@@ -120,12 +121,12 @@ it('commits an outside-copy formal page edit without approval while preserving s
 
   // A previous permitted Next action can leave the preview on another page.
   // The child's remaining control is a scope refusal, not new user approval.
-  mode = 'view.click'
+  mode = 'view.check'
   identity = { documentId: grant.documentId, epoch: grant.epoch, revision: snapshot().revision,
     locationId: first.id, stateId: null, viewGeneration: 'outside-page-preview' }
   const rejected = await execute(grant)
   expect(rejected.kind).toBe('ended')
-  expect(rejected.record?.tools.find(tool => tool.call.name === 'view.click')?.result)
+  expect(rejected.record?.tools.find(tool => tool.call.name === 'view.check')?.result)
     .toMatchObject({ kind: 'error', code: 'not-authorized' })
   expect(approvals).toEqual(['outside-workspace'])
   expect(previewActions).toBe(0)
@@ -145,9 +146,9 @@ it('commits an outside-copy formal page edit without approval while preserving s
     path: path.join(parentRoot, 'external.txt'), mode: 'create', content: 'Do not write' } }, effects)).toBe(false)
   identity = { documentId: grant.documentId, epoch: grant.epoch, revision: snapshot().revision,
     locationId: 'formal-page', stateId: null, viewGeneration: 'fixture-preview' }
-  for (const name of ['view.click', 'view.input']) expect(host.tools.nativeDocumentActionAuthorized('scope-check', 'scope-call',
-    { name, input: { handle: 'opaque-preview-control', value: '2' } })).toBe(true)
-  const previewCall: ModelToolCall = { name: 'view.click', input: { handle: 'outside-page-return-control' } }
+  const inputCall: ModelToolCall = { name: 'view.check', input: { steps: [{ action: 'input', target: { handle: 'opaque-preview-control' }, value: '2' }] } }
+  for (const action of [previewCall, inputCall])
+    expect(host.tools.nativeDocumentActionAuthorized('scope-check', 'scope-call', action)).toBe(true)
   host.tools.captureHostOperation('scope-check', host.tools.operationIdentity('scope-check', 'preview-scope-check'), previewCall)
   expect(host.tools.nativeDocumentActionPreflight('scope-check', 'preview-scope-check', previewCall)).toBe(true)
   identity = { ...identity, locationId: first.id }
@@ -155,15 +156,15 @@ it('commits an outside-copy formal page edit without approval while preserving s
     .toMatchObject({ kind: 'error', code: 'not-authorized' })
   // Direct Gateway dispatch must recheck after the preview moves beyond preflight.
   expect(await host.tools.execute('scope-check', 'preview-scope-check', previewCall))
-    .toMatchObject({ kind: 'error', code: 'not-authorized' })
+    .toMatchObject({ kind: 'read', data: { check: { steps: [{ result: { kind: 'error', code: 'not-authorized' } }] } } })
   expect(previewActions).toBe(0)
-  expect(host.tools.nativeDocumentActionAuthorized('scope-check', 'scope-call', { name: 'view.click', input: {} })).toBe(false)
+  expect(host.tools.nativeDocumentActionAuthorized('scope-check', 'scope-call', previewCall)).toBe(false)
   identity = { ...identity, locationId: 'formal-page', revision: snapshot().revision - 1 }
   // Approval recognizes the live page grant; the existing action consumer owns
   // stale-preview rejection and re-observation instead of another user approval.
-  expect(host.tools.nativeDocumentActionAuthorized('scope-check', 'scope-call', { name: 'view.input', input: {} })).toBe(true)
+  expect(host.tools.nativeDocumentActionAuthorized('scope-check', 'scope-call', inputCall)).toBe(true)
   identity = { ...identity, documentId: 'external-html-document', revision: snapshot().revision }
-  expect(host.tools.nativeDocumentActionAuthorized('scope-check', 'scope-call', { name: 'view.click', input: {} })).toBe(false)
+  expect(host.tools.nativeDocumentActionAuthorized('scope-check', 'scope-call', previewCall)).toBe(false)
   expect(host.tools.nativeDocumentActionAuthorized('scope-check', 'scope-call', { name: 'mcp.invoke', input: {} }, effects)).toBe(false)
   await host.tools.stopRunDocument('parent', grant.documentId)
   expect(host.tools.nativeDocumentActionAuthorized('scope-check', 'scope-call', call, effects)).toBe(false)

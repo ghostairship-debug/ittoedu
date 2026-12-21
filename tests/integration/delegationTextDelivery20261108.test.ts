@@ -8,7 +8,7 @@ import { delegationArtifactSource } from '../../src/core/tools/HostArtifactTools
 import { createNativeTaskRequirementsSource } from '../../src/main/workbench/delegation/nativeTaskRequirements'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { NativeTaskRunner, type NativeExecutionEnginePort } from '../../src/main/workbench/delegation/NativeTaskRunner'
-import { workbenchServiceSchemas } from '../../src/core/tools/WorkbenchServiceTools'
+import { nativeTaskDelivery } from '../../src/core/tools/NativeTaskDelivery'
 import type { DelegationExecutionResult } from '../../src/main/workbench/delegation/CodexDelegationRunner'
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
 import type { ModelSelection } from '../../src/shared/workbench/modelProvider'
@@ -33,16 +33,27 @@ async function fixture(run: NativeTaskRunner['run'], requirements?: NativeTaskRu
   return { service, options }
 }
 
-it('requires an explicit, exclusive text branch on agent and resume; omitted delivery still requires actual files', () => {
-  for (const name of ['delegate.agent', 'delegate.resume'] as const) {
-    const task = { goal: 'one unit', ...(name === 'delegate.resume' ? { job: 'old-job' } : {}) }
-    const schema = workbenchServiceSchemas[name]
-    expect(schema.safeParse({ ...task, delivery: 'text' }).success).toBe(true)
-    expect(schema.safeParse({ ...task, outputs: ['candidate.html'] }).success).toBe(true)
-    expect(schema.safeParse(task).success).toBe(false)
-    expect(schema.safeParse({ ...task, outputs: [] }).success).toBe(false)
-    expect(schema.safeParse({ ...task, delivery: 'text', outputs: ['missing.html'] }).success).toBe(false)
-  }
+it('requires explicit text delivery and resumes it through the original child owner', async () => {
+  const task = { goal: 'one unit' }
+  expect(nativeTaskDelivery.safeParse({ ...task, delivery: 'text' }).success).toBe(true)
+  expect(nativeTaskDelivery.safeParse({ ...task, outputs: ['candidate.html'] }).success).toBe(true)
+  expect(nativeTaskDelivery.safeParse(task).success).toBe(false)
+  expect(nativeTaskDelivery.safeParse({ ...task, outputs: [] }).success).toBe(false)
+  expect(nativeTaskDelivery.safeParse({ ...task, delivery: 'text', outputs: ['missing.html'] }).success).toBe(false)
+  const h = await fixture(async request => ({ ...result, taskId: request.taskId,
+    textDelivery: { text: request.taskId, complete: true } }))
+  await h.service.startNative(input)
+  expect((await h.service.wait(input.runId, input.jobId, 5000)).status).toBe('ready')
+  const resume = { ...input, sourceRunId: input.runId, sourceJobId: input.jobId, jobId: 'continued', taskId: 'revised' }
+  // Exercise the runtime owner with a malformed external request outside the typed contract.
+  const invalid = { ...resume, intent: { ...input.intent, outputs: ['missing.html'] } }
+  await expect(h.service.resumeNative(invalid as unknown as typeof resume))
+    .rejects.toMatchObject({ code: 'invalid-input' })
+  await h.service.resumeNative(resume)
+  expect(await h.service.wait(input.runId, resume.jobId, 5000)).toMatchObject({ status: 'ready',
+    resumedFrom: { runId: input.runId, jobId: input.jobId, childRunId: result.childRunId } })
+  for (const { jobId, taskId } of [input, resume])
+    expect(new TextDecoder().decode((await h.service.readArtifact(input.runId, jobId, 'report.md')).bytes)).toBe(taskId)
 })
 
 it('seals the full final body with incomplete status and keeps a frozen report.md source intact', async () => {

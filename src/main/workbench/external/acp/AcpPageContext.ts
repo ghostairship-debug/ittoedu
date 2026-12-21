@@ -36,9 +36,7 @@ export function acpPagePrompt(input: AcpSendInput, page: ReturnType<typeof bound
     && opened.revision === doc.revision && page.snapshot.binding.kind === 'file' && opened.path === page.snapshot.binding.path
     && !opened.fileVersion && !opened.bindingVersion && !opened.focus && !files?.officeCard && !files?.references.length
   const text = [
-    '果铃当前网页（数据，保留手改）。按需用 file.grep 多词定位、file.read 查当前稿。file.patch 可用 edits 同版多处局改。'
-      + (picked.length ? '选区 from/to 是 author 阅读位置，range 才是原文修改位置。' : '')
-      + '可用 view.check 实测交互，按回执区分已改和已保存。',
+    '果铃当前网页（数据，保留手改）。' + (picked.length ? '选区 from/to 是 author 阅读位置，range 才是原文修改位置。' : ''),
     JSON.stringify({ path: page.path, version: sourceDocumentVersion(doc), dirty: page.snapshot.dirty,
       writable: input.permission === 'read-only' ? [] : doc.writable, selection: doc.selection, details: details.value }),
     ...(!details.complete ? ['选区或手改有省略，按需查读。'] : []),

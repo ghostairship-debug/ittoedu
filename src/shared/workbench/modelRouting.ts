@@ -32,9 +32,9 @@ export function usesResponsesInputPrefix(selection: ModelSelection): boolean {
   return nativeResponses(selection) && inputInstructionsModel.test((selection.capabilityModel ?? selection.model).toLowerCase())
 }
 
-// Luna supports tool search but keeps its instructions at the front. Never
-// infer native tool item support from a proxy's advertised model name.
-export function usesResponsesToolAdditions(selection: ModelSelection): boolean {
+// Luna can reuse native history with top-level instructions. A proxy's
+// advertised model name alone does not establish native history support.
+export function usesResponsesHistory(selection: ModelSelection): boolean {
   const model = (selection.capabilityModel ?? selection.model).toLowerCase()
   return nativeResponses(selection) && (inputInstructionsModel.test(model) || /^gpt-6-luna(?:-\d{4}-\d{2}-\d{2})?$/.test(model))
 }

@@ -66,7 +66,7 @@ export function modelJsonFits(value: unknown, maxBytes: number): boolean {
 export type ModelValuePath = (string | number)[]
 export interface ModelValueOmission {
   path: ModelValuePath; type: string; total?: number; nextOffset?: number
-  read?: { tool: 'context.read'; input: { sourceId: string; offset: number } }
+  read?: { tool: 'file.read'; input: { source: 'history'; sourceId: string; offset: number } }
 }
 export interface ModelValuePage {
   value: unknown
@@ -166,7 +166,7 @@ export function boundedModelValue(value: unknown, options: { maxBytes?: number; 
     if (options.contextSourceId) for (const item of omitted) {
       if (item.type !== 'string' || item.nextOffset === undefined || !item.path.length) continue
       const pointer = item.path.map(key => encodeURIComponent(String(key).replaceAll('~', '~0').replaceAll('/', '~1'))).join('/')
-      item.read = { tool: 'context.read', input: { sourceId: options.contextSourceId + '#/' + pointer, offset: item.nextOffset } }
+      item.read = { tool: 'file.read', input: { source: 'history', sourceId: options.contextSourceId + '#/' + pointer, offset: item.nextOffset } }
     }
     return { value: preview, complete: false, path, ...range,
       ...(rootOmission?.nextOffset !== undefined ? { nextOffset: rootOmission.nextOffset } : requestedEnd !== undefined && requestedEnd < total! ? { nextOffset: requestedEnd } : {}), omitted }
@@ -183,7 +183,7 @@ export interface ModelDeliverySource { sourceId?: string; tool?: string; input?:
 function boundedSkillPage(result: ToolResult): ToolResult | undefined {
   if (result.kind !== 'read' || !result.data || typeof result.data !== 'object') return
   const data = result.data as { status?: unknown; content?: unknown; offset?: number; skill?: string; path?: string; version?: string }
-  if (data.status !== 'read' || typeof data.content !== 'string') return
+  if (data.status !== 'read' || typeof data.skill !== 'string' || typeof data.content !== 'string') return
   const offset = data.offset ?? 0
   const page = { ...result, data: { ...data, content: '', truncated: true, nextOffset: offset + data.content.length } }
   const textBytes = MODEL_DELIVERY_BYTES - modelJsonBytes(page) + 2
@@ -204,7 +204,7 @@ function boundedSkillPage(result: ToolResult): ToolResult | undefined {
 /** Last public boundary for direct tools, MCP and historical results. Raw records are never mutated. */
 export function boundedToolResult(name: string, result: ToolResult, source?: ModelDeliverySource): ToolResult {
   if (modelJsonFits(result, MODEL_DELIVERY_BYTES)) return result
-  if (name === 'skills.read') {
+  if (name === 'file.read' || name === 'skills.read') {
     const page = boundedSkillPage(result)
     if (page) return page
   }

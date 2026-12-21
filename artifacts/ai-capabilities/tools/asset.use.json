@@ -1,5 +1,6 @@
 {
-  "description": "把已找到的 API5 资产及实际依赖插入工程。path用project.list/read路径；默认页面末尾或对象其后，placement:local把页面/结构嵌入目标容器，root保留资产根用途。rootIds可选子树；inputs按检索返回的声明一次提供业务值，普通文字不猜成引用。stateBindings仅在有意共享时将来源状态键绑定已有目的声明，省略独立复制并保持副本内部关系。软件维护身份、引用、闭包和一次撤销；真正局部只需容器授权，现有共享定义/全局/新根修改仍需相应范围。ACK返回新根target直接续改。未确认目录信任需在组件库面板确认。",
+  "catalog": "extension",
+  "description": "把已找到的 API5 资产及实际依赖插入工程。path用file.list 或 file.read（source=project）路径；默认页面末尾或对象其后，placement:local把页面/结构嵌入目标容器，root保留资产根用途。rootIds可选子树；inputs按检索返回的声明一次提供业务值，普通文字不猜成引用。stateBindings仅在有意共享时将来源状态键绑定已有目的声明，省略独立复制并保持副本内部关系。软件维护身份、引用、闭包和一次撤销；真正局部只需容器授权，现有共享定义/全局/新根修改仍需相应范围。ACK返回新根target直接续改。未确认目录信任需在组件库面板确认。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
@@ -101,7 +102,7 @@
     ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "manual": {
     "group": "edit",
     "label": "asset.use",

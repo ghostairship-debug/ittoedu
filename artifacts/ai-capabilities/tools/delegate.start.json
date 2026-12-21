@@ -1,4 +1,5 @@
 {
+  "catalog": "service",
   "description": "兼容入口：通过现有 Codex ACP 渠道把点名来源冻结到独立工作副本，沿原Job保存与封存成果。默认取当前打开稿；sourceVersion=disk选磁盘版。模型配置沿Agent原生设置，不再使用独立固定模型循环；缺少ACP入口时明确blocked，不安装、不换渠道。新Workflow用delegate.acp明确executor。",
   "inputSchema": {
     "$defs": {
@@ -42,7 +43,7 @@
     ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "manual": {
     "group": "edit",
     "label": "delegate.start",

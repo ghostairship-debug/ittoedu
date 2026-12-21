@@ -1,13 +1,7 @@
 {
-  "description": "调用已安装的原生 EXE 工具。宿主先准备实际可执行路径、参数、隔离副本目录和冻结输入，按当前真实执行授权决定是否需要批准。sources 是已授权文件或文本材料来源，复制后的 name 位于 cwd；cwd 是副本内相对目录，stdin 为标准输入，outputs 点名相对成果。返回 job，用 job.wait/logs/read 与 artifact.save 读取或交付；失败退出或未知结果不重放。",
+  "catalog": "core",
+  "description": "调用本机程序，参数逐项提供，需独立命令授权。可取消原作业。",
   "inputSchema": {
-    "$defs": {
-      "__schema0": {
-        "minLength": 1,
-        "type": "string"
-      }
-    },
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
       "args": {
@@ -16,22 +10,27 @@
         },
         "type": "array"
       },
+      "cancel": {
+        "type": "boolean"
+      },
       "command": {
-        "minLength": 1,
         "type": "string"
       },
       "cwd": {
-        "$ref": "#/$defs/__schema0"
+        "type": "string"
+      },
+      "job": {
+        "type": "string"
       },
       "outputs": {
         "items": {
-          "$ref": "#/$defs/__schema0"
+          "type": "string"
         },
         "type": "array"
       },
       "sources": {
         "items": {
-          "$ref": "#/$defs/__schema0"
+          "type": "string"
         },
         "type": "array"
       },
@@ -46,22 +45,12 @@
         "type": "string"
       },
       "timeoutMs": {
-        "exclusiveMinimum": 0,
-        "maximum": 9007199254740991,
         "type": "integer"
       }
     },
-    "required": [
-      "command"
-    ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
-  "manual": {
-    "group": "edit",
-    "label": "local.run",
-    "targetKinds": []
-  },
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "name": "local.run",
   "version": 1
 }

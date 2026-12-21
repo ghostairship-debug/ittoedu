@@ -9,9 +9,9 @@ description: 修改已有课件、文档或 HTML 的局部文字、图表、布�
 
 已有 GLX 的普通改字、换图、局部布局或反馈直接读取当前目标与必要邻近事实，使用正式事务续改，不重做整作策划。主线、章节或重要互动关系实质改变时才同步已有策划的对应段落；策划不承担另一份保存义务或运行状态。
 
-另做改编稿时，单份母稿可用 `file.copy {sources:["母稿.glx"],destination:".",name:"改编稿.glx"}` 一次复制并命名。`destination` 是已有目录，`name` 只写新文件名，沿回执路径打开副本。默认复制磁盘版本。若要保留母稿当前未保存的修改，在复制时加 `sourceVersion:"current"`，母稿仍保持未保存。若用户给的已是工作副本，直接编辑。`file.save` 的 `destination` 仅用于另存为。客户已给逐页原文和定稿表时，用 `course.productivity` 直接采用原表。例如在副本文档的 `target` 上提交 `request:{kind:"fields",scope:"course",table:{from:"素材/导览稿.md",columns:{page:"页",original:"原文",replacement:"导览文案"}}}`。列名取自客户实际表头；资料明确用字面 `\n` 代替换行时，在 `table` 中传 `lineBreak:"\\n"`。软件在对应页按原文定位并一次改写，先核对回执中明确未能定位的行，再保存。自由拟稿或分散改字时，沿 `surface.remix.inspect {target,scope:"course"}` 读取目标。将该次返回的 `target` 与 `fields[].id` 配对，交给 `course.productivity` 的 `target` 和 `request:{kind:"fields",scope:"course",replacements:{字段引用:"新文案"}}`。原先 `file.open` 返回的文档句柄仍用于保存。组件源码内的文案沿对应 Source 修改。需要新构图时按本作题材设计。
+另做改编稿时，单份母稿可用 `file.copy {sources:["母稿.glx"],destination:".",name:"改编稿.glx"}` 一次复制并命名。`destination` 是已有目录，`name` 只写新文件名，沿回执路径打开副本。默认复制磁盘版本。若要保留母稿当前未保存的修改，在复制时加 `sourceVersion:"current"`，母稿仍保持未保存。若用户给的已是工作副本，直接编辑。`file.save` 的 `destination` 仅用于另存为。客户已给逐页原文和定稿表时，用 `course.productivity` 直接采用原表。例如在副本文档的 `target` 上提交 `request:{kind:"fields",scope:"course",table:{from:"素材/导览稿.md",columns:{page:"页",original:"原文",replacement:"导览文案"}}}`。列名取自客户实际表头；资料明确用字面 `\n` 代替换行时，在 `table` 中传 `lineBreak:"\\n"`。软件在对应页按原文定位并一次改写，先核对回执中明确未能定位的行，再保存。自由拟稿或分散改字时，沿 `surface.remix.inspect {target,scope:"course"}` 读取目标。将该次返回的 `target` 与 `fields[].id` 配对，交给 `course.productivity` 的 `target` 和 `request:{kind:"fields",scope:"course",replacements:{字段引用:"新文案"}}`。原先 `file.read` 返回的文档句柄仍用于保存。组件源码内的文案沿对应 Source 修改。需要新构图时按本作题材设计。
 
-用户为改编作品另定题名时，文件名、封面和播放器的作品标题分别有自己的来源。将填表与 `course.configure {target:副本文档,settings:{title:"用户给的新题名"}}` 放在同一 `batch` 即可，沿原保存流程交付。
+用户为改编作品另定题名时，文件名、封面和播放器的作品标题分别有自己的来源。在同一回复内提交填表和 `course.configure {target:副本文档,settings:{title:"用户给的新题名"}}`，由宿主归并同版操作。核对结果后沿原保存流程交付。
 
 先确定此次需要改变的内容与可见结果。模型负责替换文案、数据、样式、布局关系或局部行为；宿主维护目标身份、关联资源、事务和应用结果。依据当前环境提供的编辑入口交付修改，不自造接口，不手工登记对象、修订号或资源编号。
 
@@ -20,16 +20,16 @@ description: 修改已有课件、文档或 HTML 的局部文字、图表、布�
 - 局部调整或整页重排保留当前页数、画幅比例和方向，除非用户明确要求改变。遇到裁切，先分清是正文撑开、对象外框太小，还是父组裁切。按实际原因改局部留白、并置关系、外框或视口，保住关键证据和下一步。不要靠增高整张画布掩盖问题。
 - 普通组默认自由布局，已知成员可直接以精确目标调整位置；对齐和分布不留下持续约束。已有自动布局区域沿现有顺序、间距和尺寸能力处理，Flow继续绕排；不因拖动或局改转换旧布局。组合/解组沿正式结构能力保留内容与身份，不为移动成员重写整页。
 - 替换素材保留用户需要的主体、比例和标注，新的裁剪看实际结果。来源按本次目标选择：真实事件/实物优先核适用原始材料与互联网图片，连续故事可直接参考既有角色/场景生成或编辑，普通配图按适用性选搜索/生成，精确关系用原生或代码。无全局来源顺序或固定搜索次数，生成图不冒充事实图片；不因局部换图加载完整新课流程。
-- 只改原生覆盖对象时，沿当前对象和锚点续改，保留共享 Runtime 与未涉及的状态、导航和重置行为。确需改共享程序时，由一个负责人集成。已知在全局前景或底层，可用整课句柄直接 `project.read {project:文档句柄,path:"global/overlay.json",full:true}` 或读 `global/underlay.json`，从结构中取相应 `objects[].path`，按该路径读改，复核受影响的幕与操作。
+- 只改原生覆盖对象时，沿当前对象和锚点续改，保留共享 Runtime 与未涉及的状态、导航和重置行为。确需改共享程序时，由一个负责人集成。已知在全局前景或底层，可用整课句柄直接 `file.read {source:"project",project:文档句柄,path:"global/overlay.json",full:true}` 或读 `global/underlay.json`，从结构中取相应 `objects[].path`，按该路径读改，复核受影响的幕与操作。
 - 改数字、条件或任务时，沿真实依赖核对单位、分母、比较基准、题干、图注、反馈和结语。比如“比上次少”和“比起点多”可同时成立。保留原题的评分方式，已有作答程序就改原控件，避免新题盖住输入区。
 
 复杂动画/局部程序沿当前正式源码和参数修改，保留用户既有代码改动，不要求人工控件覆盖全部能力或在运行暂停点无损接续。已有导航保留未要求修改部分，不因新作规则自动删除已有全局控制台。
 
 HTML/CSS 修订保留原有 DOM 结构及相关选择器。专业正文或图表使用现有结构。普通选区有明确替换通道时，生成所需内容即可，不把整份工程 Schema 混入输出。
 
-修 GLX 画面或操作时，先看问题发生时的同版实图。已有图直接用，缺图时用 `view.observe` 看正式页，沿最新句柄操作。比如同时展开两份记录后挡住了“继续”，就从该页 `project.read` 找到展开区和按钮。用 `object.update` 调对象外框，或沿对象内容路径局改 CSS。改后重新观察，按原动作展开并实点“继续”，只复看受影响处。仅凭源码和控件尺寸无法判断屏上是否可见。详见[运行与观察](../workbench-usage/references/observation.md)。
+修 GLX 画面或操作时，先看问题发生时的同版实图。已有图直接用，缺图时用 `view.observe` 看正式页，沿最新句柄操作。比如同时展开两份记录后挡住了“继续”，就从该页 `file.read`（`source:"project"`）找到展开区和按钮。用 `object.update` 调对象外框，或沿对象内容路径局改 CSS。改后重新观察，按原动作展开并实点“继续”，只复看受影响处。仅凭源码和控件尺寸无法判断屏上是否可见。详见[运行与观察](../workbench-usage/references/observation.md)。
 
-当前精确选区可直接复用任务提供的内容和可写目标，生成所需替换即可。需要工程页、对象或源码操作说明时读取共享指南的[选择与局部编辑](../workbench-usage/references/selection-and-editing.md)或[工程内文件](../workbench-usage/references/project-files.md)；内置读取用 `skills.read {skill:"workbench-usage",path:"references/所需文件.md"}`，安装版用目录返回的完整名称。不为短编辑加载教学创作方法。不要修改外部源 HTML 后重导覆盖现有课件。
+当前精确选区可直接复用任务提供的内容和可写目标，生成所需替换即可。需要工程页、对象或源码操作说明时读取共享指南的[选择与局部编辑](../workbench-usage/references/selection-and-editing.md)或[工程内文件](../workbench-usage/references/project-files.md)；内置读取用 `file.read {source:"skill",sourceId:"workbench-usage",path:"references/所需文件.md"}`，安装版用目录返回的完整名称。不为短编辑加载教学创作方法。不要修改外部源 HTML 后重导覆盖现有课件。
 
 工程回执显示 `committed` 和 `usability:"partial"` 时，沿诊断修已写入的对象。`not_committed` 时只处理未提交项，结果未知先查原操作。按[文件与保存](../workbench-usage/references/files-and-delivery.md)保存当前修改。分别说明已保存内容、可操作结果和未完成项。若环境只能生成建议或候选，如实交付该状态。
 

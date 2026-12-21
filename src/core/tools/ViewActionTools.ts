@@ -1,9 +1,8 @@
 import { z } from 'zod'
 import type { ToolResult } from '../../shared/workbench/tools'
 import type { ActionReceiptFacts, ObservationResult, ObservationViewport } from '../../shared/workbench/toolPorts'
-import { MAX_VIEW_CHECK_STEPS, observationViewportSchema } from '../../shared/workbench/viewObservation'
+import { htmlObservationOptions, MAX_VIEW_CHECK_STEPS, observationViewportSchema } from '../../shared/workbench/viewObservation'
 import { isBlockingPreviewAction } from '../../shared/workbench/creationWorkflow'
-import { handleToolTarget, projectToolTarget, toolRegistrationFor } from './ToolRegistration'
 
 const handle = z.string().min(1).max(256)
 const label = z.string().trim().min(1).max(300)
@@ -37,39 +36,24 @@ export const viewCheckInputSchema = z.union([
 })
 export type ViewCheckInput = z.infer<typeof viewCheckInputSchema>
 
+/** Internal dispatch to the preview ports. Only view.check is callable. */
 export const viewActionToolSchemas = {
   'view.click': z.object({ handle, detail }).strict(),
   'view.input': z.object({ handle, value: z.string().max(8192), detail }).strict(),
 } as const
 export type ViewActionToolName = keyof typeof viewActionToolSchemas
-type ViewActionToolContext = { execute(name: ViewActionToolName, input: unknown): Promise<ToolResult> }
-const register = toolRegistrationFor<ViewActionToolContext>()
-export const viewActionToolRegistrations = (Object.keys(viewActionToolSchemas) as ViewActionToolName[]).map(name => register({
-  name,
-  description: name === 'view.click'
-    ? '点击最近一次 view/html 观察返回的元素 handle。同一会话返回实际结果、新句柄和截图，detail=state 只取状态和新句柄。actionReceipt 分别报告派发、应用确认、目标及观察事实。应用已确认而观察失败时仅重新观察，未知结果也不得重复点击。不改作者工程或用户现场。旧句柄冲突后重新观察。'
-    : '向最近一次 view/html 观察返回的控件 handle 输入 value，可操作文本和滑块。同一会话返回实际值、新句柄和截图，detail=state 只取状态和新句柄。actionReceipt 保留已发生的输入和实际值不匹配事实。观察失败不撤销应用确认，先重新观察再决定纠正动作。不可输入密码或文件控件，不改作者工程。源码变化后重新观察。',
-  inputSchema: viewActionToolSchemas[name],
-  manual: { label: name === 'view.click' ? '操作页面按钮' : '操作页面输入', group: 'edit', targetKinds: ['document'] },
-}, {
-  capability: 'read', effect: 'html-preview-action', exposure: 'direct',
-  supports: context => context.observations !== false && context.viewActions !== false || context.htmlActions !== false, targets: () => [],
-  handler: (context, input) => context.execute(name, input),
-}))
-export const viewActionToolRegistration = (name: string) => viewActionToolRegistrations.find(tool => tool.name === name)
 
-export const viewCheckRegistration = toolRegistrationFor<{ check(input: ViewCheckInput): Promise<ToolResult> }>()({
-  name: 'view.check',
-  description: '在获授权的预览中顺序检查关键路径。课件用 target/path 指定起点，按 view.observe 进入作者指定的初始状态或句柄绑定的状态。每步 action=click/input，target={label,role?} 精确匹配当前元素。沿用最新 handle 时仅首步可用，外层省略目标和尺寸。expect 优先用实际 locationId/stateId 核对跳转，也可匹配单个观察元素的 text 或控件标签及值。点击请选择能区分操作前后的预期结果。已明确的必要路径用 purpose=required，补充探查用 diagnostic。返回每步动作事实、匹配结果与最后可用画面。外层 detail=state 全程只查状态，不截图。目标歧义、失败或明确期望尚无证据时停止。冻结检查使用给定 scope path，导航离开原范围后在下一已授权范围另起检查。',
-  inputSchema: viewCheckInputSchema,
-  manual: { label: '检查交互路径', group: 'edit', targetKinds: ['document', 'course-surface'] },
-}, {
-  capability: 'read', effect: 'html-preview-action', exposure: 'direct',
-  supports: context => context.observations !== false && context.viewActions !== false || context.htmlActions !== false,
-  targets: (input, resolver) => 'target' in input ? handleToolTarget(input, resolver)
-    : 'path' in input ? projectToolTarget(input, resolver) : undefined,
-  handler: (context, input) => context.check(input),
-})
+/** The HTML preview shares these actions and the same observation viewport. */
+export const htmlActionToolSchemas = {
+  'html.observe': z.object({ ...htmlObservationOptions, detail: z.enum(['state', 'overview', 'full']).optional() }).strict(),
+  'html.navigate': z.object({ index: z.number().int().min(0).max(10_000) }).strict(),
+  'html.click': viewActionToolSchemas['view.click'],
+  'html.input': viewActionToolSchemas['view.input'],
+  'html.errors': z.object({}).strict(),
+} as const
+export type HtmlActionToolName = keyof typeof htmlActionToolSchemas
+export const isHtmlActionTool = (name: string): name is HtmlActionToolName =>
+  Object.hasOwn(htmlActionToolSchemas, name)
 
 type ReadResult = Extract<ToolResult, { kind: 'read' }>
 type ObservedElement = NonNullable<ObservationResult['elements']>[number]

@@ -28,8 +28,8 @@ it('projects a measured 2x HTML capture at the CSS viewport, retaining edges, de
   const { bytes, facts, detail } = represented(frame)
   expect(detail).toBe('auto')
   expect(facts).toMatchObject({ width: 390, height: 844, mimeType: 'image/webp', byteLength: bytes.length,
-    originalRead: { sourceId: 'run:html:0', imageIndexes: [0] } })
-  expect(facts.notice).toContain('context.read')
+    originalRead: { source: 'history', sourceId: 'run:html:0', imageIndexes: [0] } })
+  expect(facts.notice).toContain('file.read')
   const { data, info } = await sharp(bytes).removeAlpha().raw().toBuffer({ resolveWithObject: true })
   expect(info).toMatchObject({ width: 390, height: 844 })
   for (const [x, y] of [[0, 422], [389, 422], [195, 0], [195, 843]]) {

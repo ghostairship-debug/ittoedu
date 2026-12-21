@@ -681,14 +681,14 @@ export function componentProjectFiles(project: CourseProjectV10, resources: Docu
       asset.officeVersion && /\.docx$/i.test(asset.path)) && usedOriginals().has(asset.id)
     files.push(deferredFile({ path, kind: 'asset', bytes, mimeType: asset.mimeType, binding: { kind: 'asset', assetId: asset.id },
       ...(asset.workbookVersion || workbook ? { original: { kind: 'workbook' as const, instanceId: workbook, viaField }, name: asset.filename,
-        note: workbook || viaField ? '内嵌 Excel。project.read 读取工程当前单元格、公式、输入范围和关联程序，可编辑原表或连接网页。'
+        note: workbook || viaField ? '内嵌 Excel。file.read 指定 source=project 读取工程当前单元格、公式、输入范围和关联程序，可编辑原表或连接网页。'
           : '内嵌 Excel 原件。可直接读取单元格和引用。请先连接网页或在页面 insert 时用此路径作为 from 复用原表，再编辑。' }
         : asset.officeVersion ? { original: { kind: 'office' as const, instanceId: officeViews.get(asset.id), viaField }, name: asset.filename,
-          note: officeViews.has(asset.id) || viaField ? '内嵌 Office 原件。project.read 读取正文、对象及字段。project.apply 修改原件并更新所有视图。'
+          note: officeViews.has(asset.id) || viaField ? '内嵌 Office 原件。file.read 指定 source=project 读取正文、对象及字段。project.apply 修改原件并更新所有视图。'
             : '内嵌 Office 原件尚未使用。请先在页面 insert 时用此路径作为 from 复用原件，再编辑。' }
         : asset.designVersion ? { original: { kind: 'design' as const, instanceId: designViews.get(asset.id) }, name: asset.filename,
-          note: '内嵌分层设计。project.read 读取图层。project.apply 修改原件并更新所有共享画板。' }
-        : isProjectPythonScript(path) ? { note: '随工程携带的脚本。project.read 查看并可用 project.apply 修改，compute.run 可复用。' } : {}) },
+          note: '内嵌分层设计。file.read 指定 source=project 读取图层。project.apply 修改原件并更新所有共享画板。' }
+        : isProjectPythonScript(path) ? { note: '随工程携带的脚本。file.read 指定 source=project 查看，file.patch 在同一工程路径修改，compute.run 可复用。' } : {}) },
       { content: () => content() ?? undefined }))
   }
   for (const file of files) if (!Object.hasOwn(file, 'summary')) deferredFile(file, { summary: () => componentProjectFileSummary(file) })

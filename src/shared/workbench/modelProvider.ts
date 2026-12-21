@@ -51,8 +51,6 @@ export interface ModelRequest {
   selection: ModelSelection
   messages: readonly ModelChatMessage[]
   tools?: readonly ModelToolDefinition[]
-  /** Host-projected offsets into messages and the current authorized catalog. No tool definitions from history. */
-  toolAdditions?: readonly { beforeMessage: number; firstTool: number }[]
   /** Host-owned search subrequest only; model parameters cannot declare native tools. */
   nativeSearch?: { contextSize?: 'low' | 'medium' | 'high' }
 }

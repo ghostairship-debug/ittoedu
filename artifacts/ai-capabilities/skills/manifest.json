@@ -5,7 +5,7 @@
       "name": "orchestrate-workflow",
       "path": "skills/orchestrate-workflow/SKILL.md",
       "references": [],
-      "version": "16966b4a7044d5dd93720ebdc64282d1282332b56de6e652402c6c5aebe5602e"
+      "version": "880f0b11a7d9aa1d504d17d66a3d32a2fcace2c9c97c130ea53a37a5347475db"
     },
     {
       "description": "创建和续写可编辑作品；完整新作按内容策划、呈现脚本和正式制作分层推进，按已有授权确认或自动继续。",
@@ -30,7 +30,7 @@
         "skills/orchestrate-courseware/references/web-composition-examples.md",
         "skills/orchestrate-courseware/scripts/assemble-html.mjs"
       ],
-      "version": "1b7bc2324da3393db9a8fc6332a564a4ac6745436134b42956b5cfa7813c1bd5"
+      "version": "beeb3762abfccf440a6a7f103f497e5b8a0f7b22f64d6821278142f3e0b13855"
     },
     {
       "description": "将已有第三方或外来 HTML 保真导入可编辑课件；适用于 HTML 转课件，不承担新课创作与已有工程续改。",
@@ -48,14 +48,14 @@
         "skills/build-courseware-project/references/validation-boundaries.md",
         "skills/build-courseware-project/scripts/resolve-editor-root.mjs"
       ],
-      "version": "aa15b892ee361ee80dd4446c35191923e8d312c7925028972f6dab19fba7531e"
+      "version": "5c629b62f2d542899c9def5033f1e32a3d5e9519341c3df0e6aff75b6e597adc"
     },
     {
       "description": "修改已有课件、文档或 HTML 的局部文字、图表、布局与互动；保留未选内容、人工调整和既有设计。",
       "name": "edit-content",
       "path": "skills/edit-content/SKILL.md",
       "references": [],
-      "version": "97dfb5ec5fa740a6c930c3dc0db25f3fc3870cf0b0ec0fa67b67cb7d6b0c992d"
+      "version": "de285fe858226e0899426469893b2dd9c99c7ada374738bf92912283c79ddb12"
     },
     {
       "description": "新建、看稿和局部修改可编辑的 Word、Excel、PowerPoint 原格式文件，含 DOCX 文稿与印件、XLSX 公式试算、PPTX 图表与讲稿。",
@@ -67,21 +67,21 @@
         "skills/office-content/references/source-review.md",
         "skills/office-content/references/xlsx.md"
       ],
-      "version": "090ca5b25b3d46cf766710460e22420c209848465f724368ab23ece2d9b008bd"
+      "version": "32b5cdc7047a34bb4718243cbbb6767fe83141f4c7170fcf6408a98617e8757f"
     },
     {
       "description": "多来源研究并创作有可追溯引用的报告，支持材料阅读、网页核实和已有报告续写。",
       "name": "research-and-report",
       "path": "skills/research-and-report/SKILL.md",
       "references": [],
-      "version": "8550d646badf876cd2cae296726d224fbf99c4df659dcbe2582e1d66f1ce9d26"
+      "version": "f6534c8ff1cc7da264e3187321a894ddc7b376f9c851b7b111e75a081225a5c0"
     },
     {
       "description": "读取数据、原生 Python 计算并交付真实图表与报告，保证数值可核查、结果资源实际保存。",
       "name": "data-and-report",
       "path": "skills/data-and-report/SKILL.md",
       "references": [],
-      "version": "0501acd318bedc105be519c2d7ba968029015ed3e4a2285af5a50440e966647e"
+      "version": "f94976bc96f512c6ed81001e73cc6b5b49a55dc985cb49c07c82377d64c89e28"
     },
     {
       "description": "果铃工作台的共享操作指南；在需要理解当前编辑、来源、资源、保存或观察语义时按主题读取，不替代内容方法或实际工具目录。",
@@ -96,7 +96,7 @@
         "skills/workbench-usage/references/selection-and-editing.md",
         "skills/workbench-usage/references/sources-and-continuation.md"
       ],
-      "version": "4a04fbe5163e9ccdc3cf698d2b5ff3b7e32566e86499c77bf83c584af126eb54"
+      "version": "f9c41b658ee57dfb0d8613df3953177b26f10aeb5bcbf9128f7b577a493a8016"
     }
   ]
 }

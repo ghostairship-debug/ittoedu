@@ -72,6 +72,37 @@ function ParentTimeline({ api, projection = parentProjection([]) }: { api: Execu
 const mount = ({ api, state }: ReturnType<typeof fixture>) => render(<ParentTimeline api={api} projection={parentProjection([...state.values()])} />)
 const identity = { workspaceId: 'workspace', conversationId: 'parent-conversation', parentRunId: 'parent', jobId: 'A' }
 
+it('does not turn the destination of an accepted collaboration message into a new task card', () => {
+  const child = view('A'), { api } = fixture([child])
+  const receipt = { kind: 'read', data: { job: child.jobId, status: 'accepted', submissionId: 'message-one' } }
+  const item = { ...parentEntry(child, 1, identity.conversationId), data: { toolName: 'delegate.agent',
+    status: 'completed', output: JSON.stringify(receipt) } }
+  const projection = foldExecutionEvents(emptyExecutionProjection(identity.conversationId), [item])
+  render(<ParentTimeline api={api} projection={projection} />)
+  expect(screen.queryByRole('region', { name: '子任务' })).toBeNull()
+  expect(api.delegationChild).not.toHaveBeenCalled()
+})
+
+it('stops only the selected ACP child from its existing card without native message or resume controls', async () => {
+  const child: ExecutionDelegationChildView = { ...view('A'), executionKind: 'acp', childRunId: undefined, target: undefined }
+  const { api, state } = fixture([child, view('B')])
+  vi.mocked(api.delegationChild!).mockResolvedValue({ view: child, run: null, projection: emptyExecutionProjection('acp') })
+  const conversation = identity.conversationId
+  const original = { ...parentEntry(child, 1, conversation), data: { toolName: 'delegate.acp', delegationChild: child } }
+  const projection = foldExecutionEvents(emptyExecutionProjection(conversation), [original, parentEntry(view('B'), 2, conversation)])
+  render(<ParentTimeline api={api} projection={projection} />)
+  fireEvent.click(screen.getByRole('button', { name: /制作A场景.*进行中/ }))
+  const panel = await screen.findByRole('region', { name: '子任务详情' })
+  expect(within(panel).queryByRole('textbox')).toBeNull()
+  fireEvent.click(within(panel).getByRole('button', { name: '停止这个子任务' }))
+  expect(await within(panel).findByText('已停止')).toBeInTheDocument()
+  expect(api.delegationStop).toHaveBeenCalledExactlyOnceWith(identity)
+  expect(state.get('B')?.status).toBe('running')
+  expect(within(panel).queryByRole('button', { name: '继续这个子任务' })).toBeNull()
+  expect(api.delegationMessage).not.toHaveBeenCalled()
+  expect(api.delegationResume).not.toHaveBeenCalled()
+})
+
 it('opens the original child records, frozen target and candidate source while keeping the parent list compact', async () => {
   const fixtureState = fixture([view('A', 'ready'), view('B')]), { api } = fixtureState
   mount(fixtureState)

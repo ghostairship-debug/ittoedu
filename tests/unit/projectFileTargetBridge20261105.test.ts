@@ -89,11 +89,11 @@ async function fixture(options: { scope?: 'object' | 'read'; count?: number; lon
     durable: () => structuredClone(durable) }
 }
 
-it.each(['project.list', 'project.read'])('%s feeds inspect and a real recipe without an observation bridge', async method => {
+it.each(['file.list', 'file.read'])('%s feeds inspect and a real recipe without an observation bridge', async method => {
   const h = await fixture(), path = h.page().path
-  const entry = method === 'project.list'
-    ? data<Listing>(await h.call(method, {})).files.find(file => file.path === path)!
-    : data<FileRead>(await h.call(method, { path }))
+  const entry = method === 'file.list'
+    ? data<Listing>(await h.call(method, { source: 'project' })).files.find(file => file.path === path)!
+    : data<FileRead>(await h.call(method, { source: 'project', path }))
   expect(data(await h.call('inspect', { target: target(entry) }))).toMatchObject({ kind: 'course-surface', writable: true })
   applied(await h.call('surface.recipe', { target: target(entry), recipeId: 'choice-feedback-v1',
     slots: recipeDefaults('choice-feedback-v1') }))
@@ -101,21 +101,21 @@ it.each(['project.list', 'project.read'])('%s feeds inspect and a real recipe wi
   expect(h.snapshot().undoDepth).toBe(1)
 })
 
-it.each(['project.list', 'project.read'])('%s feeds native object edits through the ordinary atomic writer', async method => {
+it.each(['file.list', 'file.read'])('%s feeds native object edits through the ordinary atomic writer', async method => {
   const h = await fixture(), path = h.file('a').path, original = h.snapshot().model.project.instances.a.data
-  const entry = method === 'project.list'
-    ? data<Listing>(await h.call(method, {})).files.find(file => file.path === path)!
-    : data<FileRead>(await h.call(method, { path }))
+  const entry = method === 'file.list'
+    ? data<Listing>(await h.call(method, { source: 'project' })).files.find(file => file.path === path)!
+    : data<FileRead>(await h.call(method, { source: 'project', path }))
   applied(await h.call('object.update', { target: target(entry), properties: { label: 'Native edit' } }))
   expect(h.snapshot().model.project.instances.a).toMatchObject({ name: 'Native edit', data: original })
   expect(h.snapshot().undoDepth).toBe(1)
 })
 
-it.each(['project.list', 'project.read'])('%s preserves explicit read-only selectors even under a writable document grant', async method => {
+it.each(['file.list', 'file.read'])('%s preserves explicit read-only selectors even under a writable document grant', async method => {
   const h = await fixture(), path = h.file('a').path
   const project = await h.gateway.issueTarget(h.runId, h.session.documentId,
     { kind: 'course-surface', surfaceId: h.surfaceId }, { readOnly: true })
-  const entry = method === 'project.list'
+  const entry = method === 'file.list'
     ? data<Listing>(await h.call(method, { project })).files.find(file => file.path === path)!
     : data<FileRead>(await h.call(method, { project, path }))
   const inspected = data<{ target: string; writable: boolean }>(await h.call('inspect', { target: target(entry) }))
@@ -129,7 +129,7 @@ it.each(['project.list', 'project.read'])('%s preserves explicit read-only selec
 })
 
 it('does not widen an object grant or manufacture document handles for unrepresented file owners', async () => {
-  const h = await fixture({ scope: 'object' }), listing = data<Listing>(await h.call('project.list', {}))
+  const h = await fixture({ scope: 'object' }), listing = data<Listing>(await h.call('file.list', { source: 'project' }))
   const a = listing.files.find(file => file.path === h.file('a').path)!
   const b = listing.files.find(file => file.path === h.file('b').path)!
   expect(data(await h.call('inspect', { target: target(a) }))).toMatchObject({ writable: true })
@@ -146,15 +146,15 @@ it('does not widen an object grant or manufacture document handles for unreprese
 
 it('binds old aliases to their observed identities across reorder and explicit natural-path refresh', async () => {
   const h = await fixture(), path = h.file('a').path
-  const first = data<FileRead>(await h.call('project.read', { path }))
+  const first = data<FileRead>(await h.call('file.read', { source: 'project', path }))
   await h.human([{ type: 'instance.move', instanceId: 'b', container: { kind: 'surface', surfaceId: h.surfaceId }, index: 0 }])
-  const retained = data<FileRead>(await h.call('project.read', { path }))
+  const retained = data<FileRead>(await h.call('file.read', { source: 'project', path }))
   expect(retained.content).toContain('a:')
   const oldTarget = data<{ target: string }>(await h.call('inspect', { target: target(first) })).target
   applied(await h.call('object.update', { target: oldTarget, properties: { label: 'Still A' } }))
   expect(h.snapshot().model.project.instances.a.name).toBe('Still A')
   expect(h.snapshot().model.project.instances.b.name).toBeUndefined()
-  const refreshed = data<FileRead>(await h.call('project.read', { path, refresh: true }))
+  const refreshed = data<FileRead>(await h.call('file.read', { source: 'project', path, refresh: true }))
   expect(refreshed.content).toContain('b:')
   applied(await h.call('object.update', { target: target(refreshed), properties: { label: 'Now B' } }))
   expect(h.snapshot().model.project.instances.b.name).toBe('Now B')
@@ -162,7 +162,7 @@ it('binds old aliases to their observed identities across reorder and explicit n
 
 it('requires a fresh content read after human edits and rejects deleted owners without changing History', async () => {
   const h = await fixture(), path = h.file('a').path
-  const first = data<FileRead>(await h.call('project.read', { path }))
+  const first = data<FileRead>(await h.call('file.read', { source: 'project', path }))
   await h.human([{ type: 'data.set', instanceId: 'a', path: ['html'], value: '<p>Human content</p>' }])
   const before = h.snapshot()
   rejected(await h.call('object.update', { target: target(first), properties: { data: { html: '<p>Stale overwrite</p>' } } }))
@@ -172,10 +172,10 @@ it('requires a fresh content read after human edits and rejects deleted owners w
   expect(await h.call('object.update', { target: refreshed.target, properties: { data: { html: '<p>Unreviewed replacement</p>' } } }))
     .toMatchObject({ kind: 'error', code: 'read-basis-changed' })
   expect(h.snapshot()).toEqual(before)
-  const reviewed = data<FileRead>(await h.call('project.read', { path }))
+  const reviewed = data<FileRead>(await h.call('file.read', { source: 'project', path }))
   expect(reviewed.content).toContain('Human content')
   applied(await h.call('object.update', { target: target(reviewed), properties: { data: { html: '<p>Reviewed replacement</p>' } } }))
-  const current = data<FileRead>(await h.call('project.read', { path }))
+  const current = data<FileRead>(await h.call('file.read', { source: 'project', path }))
   await h.human([{ type: 'instance.remove', instanceId: 'a' }])
   const removed = h.snapshot()
   rejected(await h.call('object.update', { target: target(current), properties: { label: 'Must not retarget B' } }))
@@ -187,11 +187,11 @@ it('keeps named-state native edits separate from the base author content', async
   const h = await fixture(), path = h.file('a', 'style').path
   const project = await h.gateway.issueTarget(h.runId, h.session.documentId,
     { kind: 'course-surface', surfaceId: h.surfaceId, stateId: 'alternate' })
-  const stateRead = data<FileRead>(await h.call('project.read', { path, project }))
+  const stateRead = data<FileRead>(await h.call('file.read', { source: 'project', path, project }))
   applied(await h.call('object.update', { target: target(stateRead), properties: { style: { color: '#ff0000' } } }))
   expect(h.snapshot().model.project.instances.a.style?.color).toBeUndefined()
   expect(resolveComponentPresentation(h.snapshot().model.project, h.surfaceId, 'alternate').instances.a.style?.color).toBe('#ff0000')
-  const base = data<FileRead>(await h.call('project.read', { path }))
+  const base = data<FileRead>(await h.call('file.read', { source: 'project', path }))
   applied(await h.call('object.update', { target: target(base), properties: { style: { color: '#0000ff' } } }))
   expect(h.snapshot().model.project.instances.a.style?.color).toBe('#0000ff')
   expect(resolveComponentPresentation(h.snapshot().model.project, h.surfaceId, 'alternate').instances.a.style?.color).toBe('#ff0000')
@@ -200,11 +200,11 @@ it('keeps named-state native edits separate from the base author content', async
 
 it('keeps the original read-page target baseline after a human edit', async () => {
   const h = await fixture({ longContent: true }), path = h.file('a').path
-  const first = data<FileRead>(await h.call('project.read', { path, limit: 24 }))
+  const first = data<FileRead>(await h.call('file.read', { source: 'project', path, limit: 24 }))
   expect(first.nextOffset).toBeDefined()
   await h.human([{ type: 'data.set', instanceId: 'a', path: ['html'], value: '<p>Human current</p>' }])
   const recording = vi.spyOn(h.gateway as unknown as { recordContentRead(...args: unknown[]): void }, 'recordContentRead')
-  const continued = data<FileRead>(await h.call('project.read', { path, offset: first.nextOffset, limit: 24 }))
+  const continued = data<FileRead>(await h.call('file.read', { source: 'project', path, offset: first.nextOffset, limit: 24 }))
   expect(continued).toMatchObject({ revision: 0, currentRevision: 1, basis: 'captured', staleSnapshot: true })
   expect(recording).toHaveBeenCalledWith(h.runId, expect.objectContaining({ revision: continued.revision }),
     expect.objectContaining({ kind: 'course-instance', instanceId: 'a' }))
@@ -218,14 +218,14 @@ it('registers only handles disclosed by the selected directory page', async () =
   const h = await fixture({ count: 64 })
   const handles = (h.gateway as unknown as { handles: Map<string, unknown> }).handles
   const registration = vi.spyOn(handles, 'set')
-  const page = data<Listing>(await h.call('project.list', { limit: 1000 }))
+  const page = data<Listing>(await h.call('file.list', { source: 'project', limit: 1000 }))
   expect(page.nextOffset).toBeDefined()
   const registered = registration.mock.calls.map(([id]) => id)
   registration.mockRestore()
   expect(registered).toEqual(page.files.flatMap(file => file.target ? [file.target] : []))
 })
 
-it.each(['project.list', 'project.read'])('%s does not publish prepared targets when receipt encoding fails', async method => {
+it.each(['file.list', 'file.read'])('%s does not publish prepared targets when receipt encoding fails', async method => {
   const h = await fixture(), path = h.file('a').path
   const handles = (h.gateway as unknown as { handles: Map<string, unknown> }).handles
   const registration = vi.spyOn(handles, 'set'), encode = deliveryBudget.modelJsonBytes
@@ -233,14 +233,14 @@ it.each(['project.list', 'project.read'])('%s does not publish prepared targets 
   const budget = vi.spyOn(deliveryBudget, 'modelJsonBytes').mockImplementation(value => {
     if (value && typeof value === 'object' && 'target' in value && typeof value.target === 'string') {
       prepared++
-      if (method === 'project.read' || prepared === 3) throw new Error('receipt-encoding-probe')
+      if (method === 'file.read' || prepared === 3) throw new Error('receipt-encoding-probe')
     }
     return encode(value)
   })
   try {
-    expect(await h.call(method, method === 'project.read' ? { path } : {}))
+    expect(await h.call(method, method === 'file.read' ? { source: 'project', path } : { source: 'project' }))
       .toMatchObject({ kind: 'error', message: 'receipt-encoding-probe' })
-    expect(prepared).toBe(method === 'project.read' ? 1 : 3)
+    expect(prepared).toBe(method === 'file.read' ? 1 : 3)
     expect(registration).not.toHaveBeenCalled()
     expect(h.snapshot()).toMatchObject({ revision: 0, undoDepth: 0 })
   } finally { budget.mockRestore(); registration.mockRestore() }
@@ -251,7 +251,7 @@ it('uses one captured file observation through the complete successful read rece
   const h = await fixture({ prepareInput: async () => {
     if (++preparations > 1) throw new Error('The same read must not drain another document snapshot')
   } })
-  const entry = data<FileRead>(await h.call('project.read', { path: h.file('a').path }))
+  const entry = data<FileRead>(await h.call('file.read', { source: 'project', path: h.file('a').path }))
   expect(preparations).toBe(1)
   expect(target(entry)).toEqual(expect.any(String))
 })
@@ -262,7 +262,7 @@ it('does not publish a native handle if content read recording fails', async () 
     .mockImplementation(() => { throw new Error('content-read-recording-probe') })
   const registration = vi.spyOn(handles, 'set')
   try {
-    expect(await h.call('project.read', { path: h.file('a').path }))
+    expect(await h.call('file.read', { source: 'project', path: h.file('a').path }))
       .toMatchObject({ kind: 'error', message: 'content-read-recording-probe' })
     expect(recording).toHaveBeenCalledOnce()
     expect(registration).not.toHaveBeenCalled()
@@ -283,7 +283,7 @@ it.each(['epoch', 'grant'])('registers neither content dependencies nor handles 
     await prepare(file); entered(); await gate
   })
   try {
-    const reading = h.call('project.read', { path })
+    const reading = h.call('file.read', { source: 'project', path })
     await started
     if (change === 'epoch') {
       await h.registry.close(h.session.documentId, { discardDirty: true })
@@ -298,8 +298,8 @@ it.each(['epoch', 'grant'])('registers neither content dependencies nor handles 
 
 it('budgets directory handles before delivery and preserves immutable continuation targets', async () => {
   const h = await fixture({ count: 64 }), originalFiles = h.files()
-  const firstRaw = await h.call('project.list', { limit: 1000 })
-  expect(boundedToolResult('project.list', firstRaw)).toBe(firstRaw)
+  const firstRaw = await h.call('file.list', { source: 'project', limit: 1000 })
+  expect(boundedToolResult('file.list', firstRaw)).toBe(firstRaw)
   expect(modelJsonBytes(firstRaw)).toBeLessThanOrEqual(MODEL_DELIVERY_BYTES)
   const first = data<Listing>(firstRaw)
   expect(first.nextOffset).toBeDefined()
@@ -312,8 +312,8 @@ it('budgets directory handles before delivery and preserves immutable continuati
   let offset = first.nextOffset, oldTarget: string | undefined
   const delivered = first.files.map(file => file.path)
   while (offset !== undefined) {
-    const raw = await h.call('project.list', { offset, limit: 1000 })
-    expect(boundedToolResult('project.list', raw)).toBe(raw)
+    const raw = await h.call('file.list', { source: 'project', offset, limit: 1000 })
+    expect(boundedToolResult('file.list', raw)).toBe(raw)
     expect(modelJsonBytes(raw)).toBeLessThanOrEqual(MODEL_DELIVERY_BYTES)
     const page = data<Listing>(raw)
     expect(page).toMatchObject({ revision: 0, currentRevision: 1, staleSnapshot: true })
@@ -331,7 +331,7 @@ it('budgets directory handles before delivery and preserves immutable continuati
 
 it('rejects cross-run and revoked handles, then issues fresh authority only after host reattachment', async () => {
   const h = await fixture(), path = h.file('a').path
-  const first = data<FileRead>(await h.call('project.read', { path }))
+  const first = data<FileRead>(await h.call('file.read', { source: 'project', path }))
   await h.gateway.beginRun({ runId: 'other-run', actor: 'agent',
     documents: [{ documentId: h.session.documentId, writable: [{ kind: 'document' }] }] })
   expect(await h.call('inspect', { target: target(first) }, 'other-run')).toMatchObject({ kind: 'error', code: 'invalid-target' })
@@ -339,18 +339,18 @@ it('rejects cross-run and revoked handles, then issues fresh authority only afte
   await h.gateway.attachRunDocument(h.runId, h.session.documentId, true)
   expect(await h.call('object.update', { target: target(first), properties: { label: 'Expired' } }))
     .toMatchObject({ kind: 'error', code: 'invalid-target' })
-  const fresh = data<FileRead>(await h.call('project.read', { path }))
+  const fresh = data<FileRead>(await h.call('file.read', { source: 'project', path }))
   applied(await h.call('object.update', { target: target(fresh), properties: { label: 'Reattached' } }))
   expect(h.snapshot().undoDepth).toBe(1)
 })
 
 it('rejects both old native handles and file reads after the same document is restored in a new epoch', async () => {
   const h = await fixture(), path = h.file('a').path
-  const first = data<FileRead>(await h.call('project.read', { path })), original = h.durable()
+  const first = data<FileRead>(await h.call('file.read', { source: 'project', path })), original = h.durable()
   await h.registry.close(h.session.documentId, { discardDirty: true })
   const restored = await h.registry.restore(original)
   expect(restored.read().epoch).not.toBe(original.epoch)
   expect(await h.call('inspect', { target: target(first) })).toMatchObject({ kind: 'error', code: 'stale-epoch' })
-  expect(await h.call('project.read', { path })).toMatchObject({ kind: 'error', code: 'stale-epoch' })
+  expect(await h.call('file.read', { source: 'project', path })).toMatchObject({ kind: 'error', code: 'stale-epoch' })
   expect(restored.read()).toMatchObject({ revision: 0, undoDepth: 0 })
 })

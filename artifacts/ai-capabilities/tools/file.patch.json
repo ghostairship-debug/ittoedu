@@ -1,119 +1,89 @@
 {
-  "description": "同一文件多处局改用 edits:[{oldText,newText,range?}]，各项匹配同一版原文、不可重叠，一次提交，失败全部不改。单处也可直接传 oldText 和 newText。oldText 须唯一或给出原文 range。可选 expectedVersion 校验版本。已打开文件不自动保存。",
+  "catalog": "core",
+  "description": "在同一版按 oldText 和 newText 精确修改，或用 edits 原子修改多处。重名时给原稿 UTF-16 范围。",
   "inputSchema": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "anyOf": [
-      {
-        "additionalProperties": false,
-        "properties": {
-          "expectedVersion": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "newText": {
-            "type": "string"
-          },
-          "oldText": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "path": {
-            "maxLength": 32767,
-            "minLength": 1,
-            "type": "string"
-          },
-          "range": {
-            "additionalProperties": false,
-            "properties": {
-              "from": {
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "to": {
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              }
+    "additionalProperties": false,
+    "properties": {
+      "edits": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "newText": {
+              "type": "string"
             },
-            "required": [
-              "from",
-              "to"
-            ],
-            "type": "object"
-          }
-        },
-        "required": [
-          "oldText",
-          "newText",
-          "path"
-        ],
-        "type": "object"
-      },
-      {
-        "additionalProperties": false,
-        "properties": {
-          "edits": {
-            "items": {
+            "oldText": {
+              "type": "string"
+            },
+            "range": {
               "additionalProperties": false,
               "properties": {
-                "newText": {
-                  "type": "string"
+                "from": {
+                  "type": "integer"
                 },
-                "oldText": {
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "range": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "from": {
-                      "maximum": 9007199254740991,
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "to": {
-                      "maximum": 9007199254740991,
-                      "minimum": 0,
-                      "type": "integer"
-                    }
-                  },
-                  "required": [
-                    "from",
-                    "to"
-                  ],
-                  "type": "object"
+                "to": {
+                  "type": "integer"
                 }
               },
               "required": [
-                "oldText",
-                "newText"
+                "from",
+                "to"
               ],
               "type": "object"
-            },
-            "minItems": 1,
-            "type": "array"
+            }
           },
-          "expectedVersion": {
-            "minLength": 1,
-            "type": "string"
+          "required": [
+            "oldText",
+            "newText"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "expectedVersion": {
+        "type": "string"
+      },
+      "newText": {
+        "type": "string"
+      },
+      "oldText": {
+        "type": "string"
+      },
+      "path": {
+        "type": "string"
+      },
+      "project": {
+        "type": "string"
+      },
+      "range": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "type": "integer"
           },
-          "path": {
-            "maxLength": 32767,
-            "minLength": 1,
-            "type": "string"
+          "to": {
+            "type": "integer"
           }
         },
         "required": [
-          "edits",
-          "path"
+          "from",
+          "to"
         ],
         "type": "object"
+      },
+      "source": {
+        "enum": [
+          "project",
+          "workspace"
+        ],
+        "type": "string"
+      },
+      "target": {
+        "type": "string"
       }
-    ],
+    },
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "name": "file.patch",
   "version": 1
 }

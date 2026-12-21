@@ -12,6 +12,7 @@ import type { ConversationMessage } from '../../src/shared/workbench/conversatio
 import type { ExecutionEventInput } from '../../src/shared/workbench/executionEvents';
 
 const cleanup: Array<() => Promise<void>> = [];
+type HandoffPointer = { tool: 'file.read'; input: AcpHandoffReadInput & { source: 'handoff' } };
 afterEach(async () => { while (cleanup.length) await cleanup.pop()!(); });
 
 async function fixture(messages: ConversationMessage[] = []) {
@@ -74,8 +75,10 @@ it('reopens a completed operation with its independent undelivered fact and clea
     assert.match(handoff.userInstructions![0]!, /保留老师手写标题/);
     assert.equal(handoff.history?.instructionCount, 9);
     assert.deepEqual(handoff.confirmedDecisions, []); // Ordinary messages are not fabricated question/answer confirmations.
-    const page = await reader.read({ section: 'instructions', messageId: 'original' }) as { text: string; hasMore: boolean; next: { input: AcpHandoffReadInput } };
+    const page = await reader.read({ section: 'instructions', messageId: 'original' }) as { text: string; hasMore: boolean; next: HandoffPointer };
     assert.equal(page.hasMore, true);
+    assert.deepEqual(page.next, { tool: 'file.read', input: { source: 'handoff', section: 'instructions',
+      messageId: 'original', textOffset: page.text.length } });
     const tail = await reader.read(page.next.input) as { text: string; hasMore: boolean };
     assert.match(tail.text, /不要修改实验参数/);
     assert.equal(page.text + tail.text, original);
@@ -86,8 +89,14 @@ it('reopens a completed operation with its independent undelivered fact and clea
     const f = await fixture(messages), reader = f.fresh(), handoff = await reader.project();
     assert.equal(handoff.history?.instructionCount, 80);
     assert.ok(handoff.history!.includedInstructions < 80);
-    const next = await reader.read(handoff.history!.instructions.input) as { instructions: Array<{ messageId: string }> };
+    assert.deepEqual(handoff.history!.instructions, { tool: 'file.read', input: { source: 'handoff', section: 'instructions',
+      offset: handoff.history!.includedInstructions } });
+    const next = await reader.read(handoff.history!.instructions.input) as { instructions: Array<{ messageId: string; read: HandoffPointer }> };
     assert.equal(next.instructions[0]!.messageId, `user-${handoff.history!.includedInstructions}`);
+    const first = next.instructions[0]!;
+    assert.deepEqual(first.read, { tool: 'file.read', input: { source: 'handoff', section: 'instructions', messageId: first.messageId } });
+    const full = await reader.read(first.read.input) as { text: string };
+    assert.equal(full.text, messages[handoff.history!.includedInstructions]!.text);
     const middle = await reader.read({ section: 'instructions', messageId: 'user-43' }) as { text: string };
     assert.equal(middle.text, messages[43]!.text);
   });
@@ -121,7 +130,12 @@ it('reopens a completed operation with its independent undelivered fact and clea
     assert.match(handoff.unsettledOperations.join('\n'), /unknown-save/);
     assert.doesNotMatch(handoff.unsettledOperations.join('\n'), /old-connection-ticket/);
     assert.match(handoff.unfinishedWork.join('\n'), /不重复提交价格修改/);
-    const receipt = await reader.read({ section: 'item', runId: 'old-native-run', itemId: 'old-connection-ticket' }) as { text: string; applicationStatus: string; operationId: string };
+    assert.deepEqual(handoff.history!.work, { tool: 'file.read', input: { source: 'handoff', section: 'work', offset: 0 } });
+    const work = await reader.read(handoff.history!.work.input) as { items: Array<{ itemId: string; read: HandoffPointer }> };
+    const prior = work.items.find(item => item.itemId === 'old-connection-ticket')!;
+    assert.deepEqual(prior.read, { tool: 'file.read', input: { source: 'handoff', section: 'item',
+      runId: 'old-native-run', itemId: prior.itemId, field: 'output' } });
+    const receipt = await reader.read(prior.read.input) as { text: string; applicationStatus: string; operationId: string };
     assert.equal(receipt.text, result); assert.equal(receipt.applicationStatus, 'applied'); assert.equal(receipt.operationId, 'domain-op');
     const pending = await reader.read({ section: 'item', runId: 'old-native-run', itemId: 'unknown-save', field: 'input' }) as { text: string; status: string };
     assert.equal(pending.status, 'running'); assert.equal(JSON.parse(pending.text).expectedRevision, 3);

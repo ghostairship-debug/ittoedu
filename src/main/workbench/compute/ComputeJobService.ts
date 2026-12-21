@@ -347,6 +347,26 @@ export class ComputeJobService {
   async status(runId: string, jobId: string): Promise<ComputeJobSnapshot> {
     return this.expose(await this.ownedJob(runId, jobId))
   }
+  /** Enumerate the owner's original receipts. Looking at the list must not stop an interrupted process. */
+  async listJobs(runIds: ReadonlySet<string>) {
+    const folders = await fs.readdir(this.directory).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    })
+    const matches: Pick<ComputeJobSnapshot, 'jobId' | 'runId' | 'status' | 'createdAt'>[] = []
+    for (const folder of folders) {
+      if (!/^[a-f0-9]{64}$/.test(folder)) continue
+      try {
+        const job = JSON.parse(await fs.readFile(path.join(this.directory, folder, 'state.json'), 'utf8')) as StoredJob
+        if (!runIds.has(job.runId) || typeof job.jobId !== 'string' || digest(job.jobId) !== folder) continue
+        const { runId, jobId, status, createdAt } = job
+        matches.push({ runId, jobId, status, createdAt })
+      } catch (error) {
+        if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+    }
+    return matches
+  }
   async readProgramInput(runId: string, jobId: string, member: ComputeProgramMember): Promise<string | undefined> {
     const job = await this.ownedJob(runId, jobId)
     if (job.status !== 'ready' || job.stopped) throw new ComputeJobError('artifact-not-ready', '计算成果未准备好或已撤销')

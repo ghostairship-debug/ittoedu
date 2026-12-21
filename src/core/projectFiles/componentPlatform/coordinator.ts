@@ -6,6 +6,8 @@ import { SourceLinkConflict, WorkspaceViewConflict } from '../../course/embedded
 import { z } from 'zod'
 import { documentSourceReplacement, sourceEditsFromChanges, type SourceRangeChange } from '../../../shared/document/sourceMerge'
 import { literalTextMatches, sourceExcerpt } from '../../tools/literalTextSearch'
+import { ordinaryProjectSchemas } from '../../tools/ordinaryProject'
+import { applyTextPatches, matchTextPatches } from '../../tools/textPatchMatch'
 import { mapSequenceRange } from '../../tools/ToolTargets'
 import { taskTargetRegion, type TaskTargetMetadata } from '../../../shared/workbench/taskTargetContext'
 import { compactToolInputError } from '../../tools/ToolInputDiagnostic'
@@ -32,7 +34,7 @@ import { alignFlowBlocks, parseFlowHtml } from '../../../shared/document/html'
 import { componentSourceAuthoringEdits } from '../../components/source/sourceAuthoringEdits'
 import { componentAuthorSourceEdits, componentAuthorEnhancementEdits } from '../../components/source/componentAuthorSource'
 import { ComponentEnhancementContractError } from '../../components/source/componentEnhancementContract'
-import { courseConfigureInputSchema } from '../../tools/toolSchemas'
+import { courseSettingsInputSchema } from '../../tools/CourseSettingsInput'
 import { courseSettingsEdits } from '../../course/courseSemanticEdits'
 import { owningContainer, componentDefinitionBuiltinKey, isComponentVisibleAtSurface } from '../../../shared/contracts/component-platform'
 import { textComponentDataSchema } from '../../../components/text/data'
@@ -70,6 +72,7 @@ import { resolveJobArtifactSource } from '../../tools/HostArtifactTools'
 import { programWorkbookSchema } from '../../tools/WorkflowIntent'
 
 export type ComponentProjectSnapshot = DocumentSnapshot & { model: Extract<DocumentSnapshot['model'], { kind: 'course-v10' }> }
+const sourceVersion = (snapshot: ComponentProjectSnapshot) => [snapshot.documentId, snapshot.epoch, snapshot.revision].join(':')
 export interface ComponentProjectFileInput {
   metadata?: TaskTargetMetadata
   filename: string
@@ -223,14 +226,16 @@ const common = { project: selector, path, region, intent: z.enum(['content', 'in
 const batchFileCommon = { path, region, intent: common.intent }
 const newFiles = z.record(z.string(), z.string()).optional().describe('仅网页原稿。与本次修改一同新建文件，键为原稿目录相对路径，值为全文。')
 const reveals = z.array(z.object({ title: z.string().trim(), show: z.array(z.string()) }).strict()).optional()
-const firstPage = path.optional().describe('可传 file.create 返回的首个空白页 path，用它承载第一个首稿；省略则所有页面均新增。首条类型须与该页一致。')
+const firstPage = path.optional().describe('可传 file.write 返回的首个空白页 path，用它承载第一个首稿；省略则所有页面均新增。首条类型须与该页一致。')
 const contentApplyFileSchema = z.union([
   z.object({ ...batchFileCommon, content: z.string() }).strict(), z.object({ ...batchFileCommon, from: z.string().min(1), content: z.string().optional() }).strict(),
   z.object({ path, region, intent: textEditIntent, edits: textEdits }).strict(),
 ])
 export const componentProjectFileSchemas = {
-  'project.list': z.object({ project: selector, offset: z.number().int().nonnegative().optional().describe('续页传入上一页 nextOffset，并沿用 project。'), limit: z.number().int().positive().optional().describe('最多返回的目录项数；交付容量可能提前分页，以返回的 nextOffset 为准。') }).strict(),
-  'project.read': z.object({ project: selector, path, query: z.string().min(1).optional(), refresh: z.boolean().optional(), full: z.boolean().optional(), offset: z.number().int().nonnegative().optional(), limit: z.number().int().positive().optional() }).strict(),
+  ...ordinaryProjectSchemas,
+  // Existing host-side consumers share the readers, without additional model registrations.
+  'project.list': ordinaryProjectSchemas['file.list'],
+  'project.read': ordinaryProjectSchemas['file.read'],
   'project.apply': z.union([
     z.strictObject({ project: selector, path, workspaceLink: projectWorkspaceLink }),
     z.object({ project: selector, path: z.literal('entry.html'), intent: z.literal('program.set'), content: z.string(), workbook: programWorkbookSchema.optional() }).strict(),
@@ -281,7 +286,7 @@ function rebaseProgramEdit(before: string, current: string, from: number, edit: 
   return { conflict: '当前稿附近「' + excerpt + '」，未采用的建议「' + edit.new.slice(0, 160) + '」。' }
 }
 
-/** Same projected text as project.read. The submitted replacements only
+/** Same projected text as file.read. The submitted replacements only
  * locate edits; prove the unchanged spans and quote the committed file. */
 function updatedHtml(original: ComponentProjectFile, current: ComponentProjectFile, revision: number,
   changes: SourceRangeChange[], pageEnd?: number, project?: string) {
@@ -313,12 +318,12 @@ function updatedHtml(original: ComponentProjectFile, current: ComponentProjectFi
   }
   return { path, revision, total: after.length, offsetUnit: 'utf-16-code-unit', excerpts,
     ...(ranges.length > excerpts.length && { totalChanges: ranges.length }),
-    ...(offset > 0 && offset < after.length && { read: { tool: 'project.read', input: {
+    ...(offset > 0 && offset < after.length && { read: { tool: 'file.read', input: { source: 'project',
       ...(project && { project }), path, offset, refresh: true } } }) }
 }
 
 const projectDirectoryRepair = (project?: string) => ({
-  read: [{ tool: 'project.list', input: { ...(project ? { project } : {}) } }],
+  read: [{ tool: 'file.list', input: { source: 'project', ...(project ? { project } : {}) } }],
   next: '该路径当前不存在；先从当前工程目录取得实际路径，再读取所需文件，不刷新或猜测原路径。',
 })
 const key = (documentId: string, path: string) => `${documentId}\u0000${path}`
@@ -362,10 +367,10 @@ function programOriginalInfo(project: CourseProjectV10, instance: CourseProjectV
   return { entry: original.entry, directory,
     ...(instance.authoring?.programView && { shared: true, sharedSource: instance.authoring.programView.assetId }),
     ...(modelJsonBytes(paths) <= MODEL_DELIVERY_BYTES / 4 ? { files: paths } : { fileCount: paths.length }),
-    note: '在 directory 后接原稿相对路径。project.apply 用 content、edits 或 from 修改此文件并更新网页。拆分时用 content 或 edits 同传 newFiles（原稿相对路径到全文），一次更新。完整路径见 project.list。' }
+    note: '在 directory 后接原稿相对路径。project.apply 用 content、edits 或 from 修改此文件并更新网页。拆分时用 content 或 edits 同传 newFiles（原稿相对路径到全文），一次更新。完整路径见 file.list。' }
 }
 
-/** For a single web work, expose the same paths as project.read without reading
+/** For a single web work, expose the same paths as file.read without reading
  * the page, capturing an edit basis or expanding the source into the prompt. */
 export function projectEntryDirectory(model: DocumentSnapshot['model'], selection?: readonly ToolTarget[]) {
   if (model.kind !== 'course-v10') return
@@ -438,7 +443,8 @@ type ObservedFile = { snapshot: ComponentProjectSnapshot; file: ComponentProject
   /** ACK projections are explained values, not actual Session captures of that revision. */
   captured?: boolean
   /** Offset continuation reads this immutable capture, even after an ACK advances other observations. */
-  pagination?: { snapshot: ComponentProjectSnapshot; file: ComponentProjectFile; query?: string; end?: number } }
+  pagination?: { snapshot: ComponentProjectSnapshot; file: ComponentProjectFile; query?: string | string[]; end?: number;
+    search?: { offset: number; pending: number[] } } }
 
 /** The file adapter accepts authored settings; canonical identity and structure stay with their owners. */
 export function componentProjectSettings(snapshot: ComponentProjectSnapshot, content: string) {
@@ -451,7 +457,7 @@ export function componentProjectSettings(snapshot: ComponentProjectSnapshot, con
       && !equalComponentValue(item, project[key as keyof CourseProjectV10]))
       throw new Error(`project.json 的 ${key} 不是设置字段；请通过已观察的对象、页面或资源路径修改，原输入已保留。`)
   }
-  return courseConfigureInputSchema.shape.settings.parse(settings)
+  return courseSettingsInputSchema.parse(settings)
 }
 
 /** Translate a captured file projection into the existing formal edits; never a second store. */
@@ -687,42 +693,85 @@ export class ComponentProjectFileCoordinator {
       return [file]
     })
     return { path: inputPath, currentRevision: snapshot.revision, ...layoutContext(current),
-      files: listedFiles(files), ...(refreshPaths.length ? { refreshPaths, next: '部分当前路径与旧观察别名重名；按 repair.read 用 project.read refresh:true 局部刷新该文件。' } : {}),
-      repair: { read: files.filter(file => sameFile(original, file)).map(file => ({ tool: 'project.read', input: { ...(selector ? { project: selector } : {}), path: file.path, ...(refreshPaths.includes(file.path) ? { refresh: true } : {}) } })),
+      files: listedFiles(files), ...(refreshPaths.length ? { refreshPaths, next: '部分当前路径与旧观察别名重名；按 repair.read 用 file.read refresh:true 局部刷新该文件。' } : {}),
+      repair: { read: files.filter(file => sameFile(original, file)).map(file => ({ tool: 'file.read', input: { source: 'project', ...(selector ? { project: selector } : {}), path: file.path, ...(refreshPaths.includes(file.path) ? { refresh: true } : {}) } })),
         write: '读取对应当前源文后，用 project.apply 的 content/from/edits 修改同一路径；.content.html 可直接改 HTML/CSS/页内脚本，.data.json 需保留专业数据合同，主 Source 及依赖可完整续读和改写。',
         ...(current?.frame ? { geometry: { tool: 'object.update', properties: ['frame', 'rotation'],
           next: '用该对象已观察的 target 显式修改 properties.frame；内容改写保留当前正式 frame。' } } : {}) } }
   }
 
-  /** Ordinary target reads and project.list introduce paths through this existing observation owner. */
-  listScope(runId: string, current: ComponentProjectSnapshot, scope: ComponentProjectFileScope, offset = 0, limit = 100, selector?: string) {
-    const listingKey = key(current.documentId, JSON.stringify(scope))
+  private directory(runId: string, current: ComponentProjectSnapshot, scope: ComponentProjectFileScope, offset: number,
+    filter?: { path?: string; query?: string; refresh?: boolean }, search?: string | string[]) {
+    const prefix = filter?.path?.replace(/\/$/, ''), query = filter?.query?.toLowerCase()
+    const listingKey = key(current.documentId, JSON.stringify([scope, prefix, query, search]))
     const listings = this.listings.get(runId) ?? new Map<string, { snapshot: ComponentProjectSnapshot; files: ComponentProjectFile[] }>()
-    let captured = offset ? listings.get(listingKey) : undefined
+    let captured = offset && !filter?.refresh ? listings.get(listingKey) : undefined
     if (captured && captured.snapshot.epoch !== current.epoch) throw new Error('工程身份已变化，请从目录开头重新读取。')
-    if (offset && !captured) throw new Error('目录续页尚未读取，请从目录开头重新读取。')
+    if (offset && !captured && !filter?.refresh) throw new Error('目录续页尚未读取，请从目录开头重新读取。')
     if (!captured) {
-      captured = { snapshot: current, files: componentProjectScopeFiles(current.model.project, authoringFiles(current, scope.state, scopeFileRequest(scope)), scope) }
+      const files = componentProjectScopeFiles(current.model.project, authoringFiles(current, scope.state, scopeFileRequest(scope)), scope)
+      captured = { snapshot: current, files: files.filter(file => (!prefix || file.path === prefix || file.path.startsWith(prefix + '/'))
+        && (!query || file.path.toLowerCase().includes(query) || file.name?.toLowerCase().includes(query))) }
       listings.set(listingKey, captured); this.listings.set(runId, listings)
     }
+    return captured
+  }
+
+  private async grepScope(runId: string, current: ComponentProjectSnapshot, scope: ComponentProjectFileScope,
+    { query, offset = 0, limit = 20, version, refresh }: z.infer<typeof ordinaryProjectSchemas['file.grep']>): Promise<ToolResult> {
+    const { snapshot, files } = this.directory(runId, current, scope, offset, { refresh }, query)
+    if (version && version !== sourceVersion(snapshot)) return failure('version-conflict', '工程文件版本已经改变，请读取当前稿。')
+    const matches = [], observed: ComponentProjectFile[] = []
+    const count = Math.min(limit, 1000)
+    let skip = offset, used = 0, more = false
+    // Search the authorized text projections. Binary originals remain available
+    // through their explicit file readers without launching a conversion here.
+    search: for (const file of files) {
+      await prepareComponentProjectFileSource(file)
+      if (!file.content) continue
+      const found = literalTextMatches(file.content, query, { limit: skip + count - matches.length + 1 })
+      if (found.matches.length <= skip) { skip -= found.matches.length; continue }
+      const previous = this.reads.get(runId)?.get(fileKey(current.documentId, file.path, scope))
+      const conflict = previous && !sameFile(previous.file, file)
+      for (const match of found.matches.slice(skip)) {
+        const row = { ...match, path: file.path, ...(conflict && { refresh: true }) }
+        used += modelJsonBytes(row) + 1
+        if (matches.length >= count || (matches.length && used > MODEL_DELIVERY_BYTES - 1024)) { more = true; break search }
+        if (!conflict && observed.at(-1) !== file) observed.push(file)
+        matches.push(row)
+      }
+      skip = 0
+    }
+    this.remember(runId, snapshot, observed, true, scope)
+    return { kind: 'read', data: { query, matches, offset, hasMore: more, ...(more && { nextOffset: offset + matches.length }),
+      revision: snapshot.revision, currentRevision: current.revision, version: sourceVersion(snapshot),
+      ...(snapshot.revision !== current.revision && { staleSnapshot: true }),
+      ...(matches.some(hit => hit.refresh) && { next: '标记 refresh 的命中与先前路径重名，请按 path 用 file.read refresh:true 读取当前文件。' }) } }
+  }
+
+  /** Ordinary target reads and file.list introduce paths through this existing observation owner. */
+  listScope(runId: string, current: ComponentProjectSnapshot, scope: ComponentProjectFileScope, offset = 0, limit = 100, selector?: string,
+    filter?: { path?: string; query?: string; refresh?: boolean }) {
+    const captured = this.directory(runId, current, scope, offset, filter)
     const metadata = { offset, total: captured.files.length, revision: captured.snapshot.revision, currentRevision: current.revision,
+      version: sourceVersion(captured.snapshot),
       ...(captured.snapshot.revision !== current.revision ? { staleSnapshot: true } : {}),
       basis: scope.state ? 'state-data-style-and-base-source' : 'base',
-      note: `${scope.state ? 'data/style 为所选展示状态的有效内容；组件源码仍是基态。HTML/页面结构的状态修改使用该状态目标的 object.update、presentation.update。' : '这些工程文件是基础作者内容。'}limit 是目录项数上限，交付容量可能提前分页；续页把返回的 nextOffset 传给 project.list 的 offset，并沿用 project。` }
+      note: `${scope.state ? 'data/style 为所选展示状态的有效内容；组件源码仍是基态。HTML/页面结构的状态修改使用该状态目标的 object.update、presentation.update。' : '这些工程文件是基础作者内容。'}limit 是目录项数上限，交付容量可能提前分页；续页把返回的 nextOffset 传给 file.list 的 offset，并沿用 project 或 source=project。` }
     const requestedEnd = Math.min(captured.files.length, offset + Math.min(limit, 1000))
     const files: Array<ReturnType<typeof listedFiles>[number] & { target?: string }> = []
     const publishTargets: Array<() => void> = []
     let end = Math.min(offset, captured.files.length)
     // Page complete directory records before the generic public preview can
     // shorten their paths or replace items with null. Reserve the same envelope
-    // headroom as project.read; the largest possible cursor is counted upfront.
+    // headroom as file.read; the largest possible cursor is counted upfront.
     let used = modelJsonBytes({ kind: 'read', data: { files, ...metadata, nextOffset: captured.files.length } })
     while (end < requestedEnd) {
       const file = captured.files[end]!, target = this.host.target?.(runId, captured.snapshot, file, selector)
       const entry = { ...listedFiles([file])[0]!, ...(target ? { target: target.target } : {}) }
       const bytes = modelJsonBytes(entry) + (files.length ? 1 : 0)
       if (used + bytes > MODEL_DELIVERY_BYTES - 1024) {
-        if (!files.length) throw new Error('单个目录项超出本次交付容量；请按已知路径 project.read，或用已观察的页面/对象 target 限定 project。')
+        if (!files.length) throw new Error('单个目录项超出本次交付容量；请按已知路径 file.read，或用已观察的页面/对象 target 限定 project。')
         break
       }
       files.push(entry); used += bytes; end++
@@ -842,9 +891,9 @@ export class ComponentProjectFileCoordinator {
     const scope = this.host.scope?.(runId, selector, current)
     const seen = this.reads.get(runId)?.get(fileKey(current.documentId, path, scope))
     if (seen && seen.snapshot.epoch !== current.epoch) throw new Error('工程身份已变化，请读取当前工程文件。')
-    if (seen?.unavailable) throw new Error('原工程文件目标已不存在或类型已变化；请用 project.list 或 project.read 读取当前文件。')
+    if (seen?.unavailable) throw new Error('原工程文件目标已不存在或类型已变化；请用 file.list 或 file.read 指定 source=project 读取当前文件。')
     if (seen) return seen
-    if (requireObserved) throw new Error('对象路径尚未观察；请先用 project.list 或 project.read 读取当前工程文件。')
+    if (requireObserved) throw new Error('对象路径尚未观察；请先用 file.list 或 file.read 指定 source=project 读取当前工程文件。')
     const file = componentProjectScopeFiles(current.model.project, authoringFiles(current, scope?.state, path), scope ?? { kind: 'document' }).find(value => value.path === path)
     if (!file) throw new Error(`没有这个工程文件：${path}`)
     return { snapshot: current, file }
@@ -883,9 +932,9 @@ export class ComponentProjectFileCoordinator {
         const { file } = this.explicitTaskFile(runId, snapshot, path, selector, scope, files)
         if (file.target?.kind === 'container' && file.target.container.kind === 'surface') return file
       } catch (error) {
-        throw new ToolError('invalid-target', `工作单元的页面路径「${path}」不可用。${error instanceof Error ? error.message : ''}请用 project.list 取得当前 pages/ 下的结构路径。`)
+        throw new ToolError('invalid-target', `工作单元的页面路径「${path}」不可用。${error instanceof Error ? error.message : ''}请用 file.list 取得当前 pages/ 下的结构路径。`)
       }
-      throw new ToolError('invalid-target', `「${path}」不是正式页面目标。请用 project.list 取得现有 pages/ 下的结构路径；需要的新页面先用 project.apply 的 surface.add 建立。`)
+      throw new ToolError('invalid-target', `「${path}」不是正式页面目标。请用 file.list 取得现有 pages/ 下的结构路径；需要的新页面先用 project.apply 的 surface.add 建立。`)
     })
   }
 
@@ -1175,7 +1224,7 @@ export class ComponentProjectFileCoordinator {
       const currentFiles = authoringFiles(after, scope.state)
       const resolved = componentProjectApplyReceiptFiles(baseline, original, result, after, scope, currentFiles)
       // Result paths are lazy metadata. Prepare only their builtin closures before
-      // copying or returning Source values, just as an explicit project.read does.
+      // copying or returning Source values, just as an explicit file.read does.
       await Promise.all(resolved.files.map(prepareComponentProjectFileSource))
       const prefix = fileKey(baseline.documentId, '', scope), reads = this.reads.get(runId)
       const observations = [...(reads?.entries() ?? [])].filter(([savedKey, seen]) => savedKey.startsWith(prefix)
@@ -1236,9 +1285,9 @@ export class ComponentProjectFileCoordinator {
         ...(enhancementId ? { enhancementPath: resolved.files.find(file => file.authorSource?.dependencyId === enhancementId)?.path } : {}),
         files: listedFiles(resolved.files).map(file => ({ ...file, ...sourceFacts.get(file.path) })), currentRevision: after.revision,
         ...(currentPath ? available.has(currentPath) ? { path: currentPath } : { currentPath } : {}),
-        ...(collisions.length ? { next: '部分当前文件路径与此前观察重名；按 repair.read 的 project.read refresh:true 局部刷新对应文件。', refreshPaths: collisions,
-          repair: { read: collisions.map(path => ({ tool: 'project.read', input: { ...(selector ? { project: selector } : {}), path, refresh: true } })) } }
-          : unread.length ? { next: '这些文件路径已有结果，但尚无已观察内容；继续修改前使用 project.read。', readPaths: unread } : {}) } }
+        ...(collisions.length ? { next: '部分当前文件路径与此前观察重名；按 repair.read 的 file.read refresh:true 局部刷新对应文件。', refreshPaths: collisions,
+          repair: { read: collisions.map(path => ({ tool: 'file.read', input: { source: 'project', ...(selector ? { project: selector } : {}), path, refresh: true } })) } }
+          : unread.length ? { next: '这些文件路径已有结果，但尚无已观察内容；继续修改前使用 file.read。', readPaths: unread } : {}) } }
     } catch (error) {
       return { kind: 'read', data: { ...data, diagnostics: [...result.diagnostics,
         { level: 'warning', code: 'content-paths-unavailable', message: error instanceof Error ? error.message : String(error) }] } }
@@ -1269,7 +1318,7 @@ export class ComponentProjectFileCoordinator {
       try { captured = this.captureFile(runId, current, operation.path, false, input.project) }
       catch (error) {
         const seen = this.reads.get(runId)?.get(fileKey(current.documentId, operation.path, this.host.scope?.(runId, input.project, current)))
-        const repair = seen ? { read: [{ tool: 'project.read', input: { ...(input.project ? { project: input.project } : {}), path: operation.path, refresh: true } }] }
+        const repair = seen ? { read: [{ tool: 'file.read', input: { source: 'project', ...(input.project ? { project: input.project } : {}), path: operation.path, refresh: true } }] }
           : projectDirectoryRepair(input.project)
         outcomes.push(itemOutcome(failure('target-not-found', error instanceof Error ? error.message : String(error),
           { inputField: 'path', repair }), operationIndex, 'preparation')); continue
@@ -1495,9 +1544,9 @@ export class ComponentProjectFileCoordinator {
           replacedFactoryEmptyRoot: result.commit === 'committed' && factoryEmptyRootId !== undefined
             && !committed.instances[factoryEmptyRootId] && !committed.rootIds.includes(factoryEmptyRootId) }
       }
-    } catch { /* The commit receipt remains authoritative; project.list can read current shape. */ }
+    } catch { /* The commit receipt remains authoritative; file.list can read current shape. */ }
     return { kind: 'read', data: { path: 'entry.html', ...publicContentApplyReceipt(result), ...shape,
-      next: '通过 project.read 读取 entry.html，或 project.list 读取同一入口的参数和源码文件。' } }
+      next: '通过 file.read 指定 source=project 读取 entry.html，或 file.list 读取同一入口的参数和源码文件。' } }
   }
 
   async execute(runId: string, operationId: string, requestDigest: string, name: ComponentProjectFileToolName, raw: unknown,
@@ -1506,29 +1555,33 @@ export class ComponentProjectFileCoordinator {
     let repairContext: { snapshot: ComponentProjectSnapshot; file: ComponentProjectFile; path: string; project?: string } | undefined
     try {
       const apply = captureApply ?? this.host.apply.bind(this.host)
-      if (name === 'project.list') {
+      if (name === 'file.list' || name === 'project.list') {
         const input = componentProjectFileSchemas[name].parse(raw)
         const snapshot = await this.host.document(runId, input.project, 'read')
         const scope = this.host.scope?.(runId, input.project, snapshot) ?? { kind: 'document' }
         // A partial listing observes only its delivered entries. Unrelated
         // revisions must not erase previously published path identities; the
         // existing identity, epoch and command checks still govern their use.
-        return { kind: 'read', data: this.listScope(runId, snapshot, scope, input.offset, input.limit, input.project) }
+        return { kind: 'read', data: this.listScope(runId, snapshot, scope, input.offset, input.limit, input.project, input) }
       }
-      if (name === 'project.read') {
+      if (name === 'file.read' || name === 'file.grep' || name === 'project.read') {
         const input = componentProjectFileSchemas[name].parse(raw)
         const current = await this.host.document(runId, input.project, 'read')
         const scope = this.host.scope?.(runId, input.project, current)
+        if (!input.path) return await this.grepScope(runId, current, scope ?? { kind: 'document' }, ordinaryProjectSchemas['file.grep'].parse(raw))
         const seen = this.reads.get(runId)?.get(fileKey(current.documentId, input.path, scope))
         const offset = input.offset ?? 0
-        const reread = { tool: 'project.read', input: { ...(input.project ? { project: input.project } : {}), path: input.path,
+        const reread = { tool: input.query ? 'file.grep' : 'file.read', input: { source: 'project', ...(input.project ? { project: input.project } : {}), path: input.path,
           ...(input.query ? { query: input.query } : {}), refresh: true, ...(offset ? { offset } : {}) } }
-        if (offset && !input.refresh && (!seen?.pagination || seen.pagination.query !== input.query))
+        const continuing = !input.refresh && (offset > 0 || input.offset === 0 && seen?.pagination?.search?.offset === 0)
+        if (continuing && (!seen?.pagination || !equalComponentValue(seen.pagination.query, input.query)))
           return failure('read-page-unavailable', '此文件没有对应的固定来源续页；可局部读取当前稿。', { repair: { read: [reread] } })
-        if (offset && !input.refresh && seen?.pagination?.snapshot.epoch !== current.epoch)
+        if (continuing && seen?.pagination?.snapshot.epoch !== current.epoch)
           return failure('project-changed', '工程身份已变化；可局部读取当前稿。', { repair: { read: [reread] } })
-        const captured = offset && !input.refresh ? seen?.pagination : undefined
+        const captured = continuing ? seen?.pagination : undefined
         const snapshot = captured?.snapshot ?? current
+        if (input.version && input.version !== sourceVersion(snapshot))
+          return failure('version-conflict', '工程文件版本已经改变，请读取当前稿。')
         const projected = captured ? [] : componentProjectScopeFiles(snapshot.model.project,
           authoringFiles(snapshot, scope?.state, seen && !input.refresh ? seen.file : input.path), scope ?? { kind: 'document' })
         const currentFile = seen && !input.refresh && seen.snapshot.epoch === current.epoch
@@ -1552,7 +1605,7 @@ export class ComponentProjectFileCoordinator {
         if (file.target) this.focusedTargets.set(runId, { path: input.path, ...(input.project ? { project: input.project } : {}) })
         const saved = this.reads.get(runId)!.get(fileKey(current.documentId, input.path, scope))!
         saved.pagination = captured ?? { snapshot: saved.snapshot, file: saved.file, ...(input.query ? { query: input.query } : {}) }
-        const version = { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, currentRevision: current.revision,
+        const version = { documentId: snapshot.documentId, epoch: snapshot.epoch, version: sourceVersion(snapshot), revision: snapshot.revision, currentRevision: current.revision,
           basis: captured ? 'captured' : 'current',
           ...(snapshot.revision !== current.revision ? { staleSnapshot: true, refresh: reread, next: '正在续读固定来源；用 refresh 入口可局部读取当前稿。' } : {}) }
         const target = this.host.target?.(runId, snapshot, file, input.project)
@@ -1568,16 +1621,19 @@ export class ComponentProjectFileCoordinator {
         const instance = instanceId && !offset ? (scope?.state
           ? resolveComponentPresentation(snapshot.model.project, scope.state.surfaceId, scope.state.stateId)
           : snapshot.model.project).instances[instanceId] : undefined
-        const changes = instance && webAuthorChanges(instance, input.query)
+        const terms = typeof input.query === 'string' ? [input.query] : input.query
+        const authoredText = (edit: { current: string } | { unverified: string }) => 'current' in edit ? edit.current : edit.unverified
+        const changes = instance && webAuthorChanges(instance)?.filter(change => !terms ||
+          terms.some(term => change.original.includes(term) || authoredText(change).includes(term)))
         const authorPath = changes && projected.find(candidate => candidate.binding?.kind === 'instance-authoring'
           && candidate.binding.instanceId === instanceId)?.path
         const metadata = { path: file.path, type: file.kind, ...(target ? { target: target.target } : {}), ...layoutContext(file), ...version,
           ...await workspaceLinkInfo(snapshot.model, file, !scope || scope.kind === 'document' && !scope.state),
           ...(instance?.authoring?.programOriginal || instance?.authoring?.programView ? { programOriginal: currentFile?.path !== file.path
-            ? { note: '网页在工程中的位置已变化，请用 project.list 更新原稿目录后再按新路径读取。' }
+            ? { note: '网页在工程中的位置已变化，请用 file.list 更新原稿目录后再按新路径读取。' }
             : programOriginalInfo(snapshot.model.project, instance, projected) } : {}),
           ...(file.programMember ? { programMember: file.programMember } : {}),
-          ...(changes ? { currentEdits: changes, authorPath,
+          ...(changes?.length ? { currentEdits: changes, authorPath,
             editNote: 'current 是对应位置原文匹配时的作者值。unverified 尚未定位。源码只给原程序，局部改字沿当前选区或整课模板字段。' } : {}),
           ...(file.name ? { name: file.name } : {}),
           ...(file.imports ? { imports: file.imports } : {}),
@@ -1585,21 +1641,24 @@ export class ComponentProjectFileCoordinator {
         if (file.content === undefined) return readResult({ ...metadata, mimeType: file.mimeType, byteLength: file.bytes?.byteLength ?? 0 })
         if (input.query) {
           const found = literalTextMatches(file.content, input.query, { offset,
+            pending: captured?.search?.offset === offset ? captured.search.pending : undefined,
             limit: Math.min(input.limit ?? 20, Math.max(1, Math.floor(MODEL_DELIVERY_BYTES / 512))) })
-          const matches = found.matches.map(match => ({ ...match, read: { tool: 'project.read', input: {
+          saved.pagination.search = found.pending ? { offset: found.offset, pending: found.pending } : undefined
+          const matches = found.matches.map(match => ({ ...match, read: { tool: 'file.read', input: { source: 'project',
             ...(input.project ? { project: input.project } : {}), path: input.path, offset: match.excerptOffset,
             limit: Math.max(1200, match.excerpt.length), refresh: true,
           } } }))
           if (!matches.length && changes && authorPath) {
-            const hits = changes.flatMap(change => 'current' in change && change.current.includes(input.query!)
-              ? [{ path: authorPath, excerpt: change.current, place: change.place, read: { tool: 'project.read', input: {
+            const hits = changes.flatMap(change => terms!.some(term => authoredText(change).includes(term))
+              ? [{ path: authorPath, excerpt: authoredText(change), place: change.place,
+                ...('unverified' in change && { unverified: true }), read: { tool: 'file.grep', input: { source: 'project',
                   ...(input.project ? { project: input.project } : {}), path: authorPath, query: input.query, refresh: true } } }] : [])
             if (hits.length) return readResult({ ...metadata, query: input.query, matches: hits,
               offset, total: file.content.length, hasMore: false, next: '命中同一对象的作者修改。源码中没有这段文字，改写应按选区或模板字段。' })
           }
           return readResult({ ...metadata, query: input.query, matches, offset, total: file.content.length, hasMore: found.truncated,
             next: file.original ? file.note
-              : changes ? 'matches 是源码命中。对应位置另有作者修改，修改共用源会影响原文匹配，请先核对 currentEdits。'
+              : changes?.length ? 'matches 是源码命中。对应位置另有作者修改，修改共用源会影响原文匹配，请先核对 currentEdits。'
               : 'matches中的excerpt属于上述版本，可直接用于唯一命中的局部edits；read入口读取调用时的当前正文，以其返回版本为准。nextOffset仅继续同一查询，不是正文续页。',
             ...(found.truncated ? { nextOffset: found.offset } : {}) })
         }
@@ -1628,24 +1687,31 @@ export class ComponentProjectFileCoordinator {
         saved.pagination.end = end < file.content.length ? end : undefined
         return readResult({ ...metadata, content: file.content.slice(offset, end),
           complete: offset === 0 && end === file.content.length, hasMore: end < file.content.length,
-          ...(input.full && end < file.content.length ? { requestedFull: true,
+          ...('full' in input && input.full && end < file.content.length ? { requestedFull: true,
             next: '本次容量内仅交付此页；nextOffset继续同一固定版本，完整内容仍在原工程文件。' } : {}),
           ...(file.note ? { note: file.note } : {}), ...(offset || end < file.content.length ? { offset, total: file.content.length } : {}),
           ...(end < file.content.length ? { nextOffset: end } : {}) })
       }
-      const parsedInput = componentProjectFileSchemas['project.apply'].parse(raw)
+      const ordinary = name === 'project.apply' ? undefined : ordinaryProjectSchemas[name].parse(raw)
+      const parsedInput = !ordinary ? componentProjectFileSchemas['project.apply'].parse(raw)
+        : 'mode' in ordinary ? { project: ordinary.project, path: ordinary.path, content: ordinary.content, intent: undefined, region: undefined }
+        : { project: ordinary.project, path: ordinary.path, patch: ordinary, intent: undefined, region: undefined, newFiles: undefined }
       if ('operations' in parsedInput) return this.applyFiles(runId, operationId, requestDigest, parsedInput, preparedDocument)
       const current = preparedDocument ?? await this.host.document(runId, parsedInput.project, 'write')
       const scope = this.host.scope?.(runId, parsedInput.project, current)
       const seen = this.reads.get(runId)?.get(fileKey(current.documentId, parsedInput.path, scope))
+      if (ordinary?.expectedVersion && (ordinary.expectedVersion !== sourceVersion(current)
+        || seen && ordinary.expectedVersion !== sourceVersion(seen.snapshot)))
+        return failure('version-conflict', '工程文件版本已改变，未提交修改。请重新读取当前稿。',
+          { commit: 'not_committed', currentRevision: current.revision })
       if (seen && seen.snapshot.epoch !== current.epoch) return failure('project-changed', '工程身份已变化，请读取当前工程文件。')
-      if (seen?.unavailable) return failure('target-not-found', '原工程文件目标已不存在或类型已变化；请用 project.list 或 project.read 读取当前文件。')
+      if (seen?.unavailable) return failure('target-not-found', '原工程文件目标已不存在或类型已变化；请用 file.list 或 file.read 指定 source=project 读取当前文件。')
       if ('workspaceLink' in parsedInput) {
         const { project, path, workspaceLink } = parsedInput
         if (scope && (scope.kind !== 'document' || scope.state))
           return failure('document-required', '工作空间关联影响共享原件，请在整件工程范围内操作。')
         if (!seen?.pagination || !seen.captured)
-          return failure('source-file-not-read', '请用 project.read 读取要关联的工程原件或网页，再提交 workspaceLink。')
+          return failure('source-file-not-read', '请用 file.read 读取要关联的工程原件或网页，再提交 workspaceLink。')
         if (!this.host.savedWorkspaceReader) return failure('service-unavailable', '当前宿主不支持工作空间关联。')
         const read = this.host.savedWorkspaceReader(runId, current)
         const { snapshot, file } = seen
@@ -1662,7 +1728,7 @@ export class ComponentProjectFileCoordinator {
         return this.contentReceipt(runId, project, path, snapshot, file, result, scope)
       }
       let input = parsedInput
-      const projectionEdit = 'edits' in input
+      const projectionEdit = 'edits' in input || 'patch' in input
       let baseline = seen?.snapshot ?? current
       // A fresh alias (or a dynamic selection without a static source hit)
       // is not an observation of changes made while the assistant was waiting.
@@ -1673,6 +1739,14 @@ export class ComponentProjectFileCoordinator {
         baseline = initial
       }
       let file = seen?.file ?? componentProjectScopeFiles(baseline.model.project, authoringFiles(baseline, scope?.state, input.path), scope ?? { kind: 'document' }).find(file => file.path === input.path)
+      if (ordinary && 'mode' in ordinary) {
+        if (ordinary.mode === 'create') {
+          if (file) return failure('already-exists', '该工程文件已经存在，未覆盖原稿。')
+          if (baseline.revision !== current.revision) return failure('target-conflict', '当前稿已改变，请重新核对新建文件路径。')
+          if (ordinary.path === 'entry.html') return this.setProgramEntry(runId, operationId, requestDigest, baseline, ordinary, scope, true)
+          if (!isProjectPythonScript(ordinary.path)) return failure('unsupported-path', '可在工程中新建 entry.html 或 tools/ 下的 Python 脚本。')
+        } else if (!file) return failure('not-found', '要替换的工程文件不存在，未新建文件。', { repair: projectDirectoryRepair(ordinary.project) })
+      }
       await prepareComponentProjectFileSource(file)
       if ('newFiles' in input && input.newFiles && !file?.programMember)
         return failure('program-original-required', memberHelp)
@@ -1699,7 +1773,7 @@ export class ComponentProjectFileCoordinator {
         return failure('state-file-target-required', '该工程路径是基础结构或 HTML 源文，不能写入展示状态。请沿用此状态 target 使用 object.update 或 presentation.update；状态 data/style 文件可直接 project.apply。')
       if (input.intent === 'source.imports') {
         if (!seen?.pagination || !seen.captured || seen.pagination.snapshot.epoch !== current.epoch)
-          return failure('source-file-not-read', '连接模块前请用 project.read 读取使用方和共享 Source 主入口的当前版本；旧观察或修改回执不代替本次读取。')
+          return failure('source-file-not-read', '连接模块前请用 file.read 读取使用方和共享 Source 主入口的当前版本；旧观察或修改回执不代替本次读取。')
         if (scope?.state || !file || file.kind !== 'source' || file.builtinSource || !file.implementation || !file.authorSource
           || !['definition-source', 'instance-source'].includes(file.binding?.kind ?? '') || file.authorSource.dependencyId
           || file.sourceFile && file.sourceFile.path !== file.implementation.workspace?.entry)
@@ -1724,7 +1798,7 @@ export class ComponentProjectFileCoordinator {
           return true
         }
         if (!verifySourceRead(seen.pagination.snapshot, file))
-          return failure('source-file-not-read', '使用方源码或其依赖已修改，请 project.read 当前主入口后继续。')
+          return failure('source-file-not-read', '使用方源码或其依赖已修改，请 file.read 当前主入口后继续。')
         baseline = current
         const destination = file.binding as Extract<NonNullable<ComponentProjectFile['binding']>, { kind: 'definition-source' | 'instance-source' }>
         const target = destination.kind === 'definition-source'
@@ -1742,14 +1816,14 @@ export class ComponentProjectFileCoordinator {
           if (sourcePath === null) { delete bindings[specifier]; continue }
           const sourceSeen = this.reads.get(runId)?.get(fileKey(current.documentId, sourcePath, scope))
           if (!sourceSeen?.pagination || !sourceSeen.captured || sourceSeen.unavailable)
-            return failure('source-file-not-read', `共享入口尚未读取：${sourcePath}。请 project.read 后继续。`)
+            return failure('source-file-not-read', `共享入口尚未读取：${sourcePath}。请 file.read 后继续。`)
           const shared = sourceSeen.file, binding = shared.binding
           if (binding?.kind !== 'definition-source' || shared.kind !== 'source' || shared.builtinSource
             || shared.authorSource?.dependencyId || shared.sourceFile && shared.sourceFile.path !== shared.implementation?.workspace?.entry
             || baseline.model.project.definitions[binding.definitionId]?.implementation.kind !== 'source')
             return failure('source-import-shared-entry-required', `共享模块需使用 components 下已存在的 Source 主入口，不能把工作区子文件或实例依赖地址当作共享定义：${sourcePath}`)
           if (!verifySourceRead(sourceSeen.pagination.snapshot, shared))
-            return failure('source-import-version-mismatch', `共享入口或其依赖已改变：${sourcePath}。请 project.read 当前入口后继续。`)
+            return failure('source-import-version-mismatch', `共享入口或其依赖已改变：${sourcePath}。请 file.read 当前入口后继续。`)
           Object.defineProperty(bindings, specifier, { value: binding.definitionId, enumerable: true, configurable: true, writable: true })
         }
         const implementation = { ...file.implementation, moduleBindings: bindings }
@@ -1802,10 +1876,10 @@ export class ComponentProjectFileCoordinator {
       }
       let proposedMember: string | undefined
       let patch: { changes: SourceRangeChange[]; pageEnd?: number } | undefined
-      if ('edits' in input) {
+      if ('edits' in input || 'patch' in input) {
         if (file?.original)
           return failure('office-edit-required', '原件请用 project.apply 的 content 传 JSON 编辑指令。' + (file.note ?? ''))
-        if (!seen) return failure('file-not-observed', '局部替换需要已观察的工程文件；请先用 project.list 或 project.read 读取该路径。')
+        if (!seen) return failure('file-not-observed', '局部替换需要已观察的工程文件；请先用 file.list 或 file.read 指定 source=project 读取该路径。')
         if (seen.file.content === undefined) return failure('file-text-required', '该工程文件不是文本；请沿用 content 或授权工作区 from 修改原格式内容。')
         let content = seen.file.content
         const owner = seen.file.target?.kind === 'instance' && baseline.model.project.instances[seen.file.target.instanceId]
@@ -1818,7 +1892,28 @@ export class ComponentProjectFileCoordinator {
           const page = seen.pagination
           patch = { changes: [], pageEnd: page && page.snapshot.revision === (latest ? current : baseline).revision ? page.end : undefined }
         }
-        for (const [index, edit] of input.edits.entries()) {
+        if ('patch' in input) {
+          // Resolve the complete set against one immutable source. Never match a
+          // literal introduced by another replacement from this same request.
+          let matches: ReturnType<typeof matchTextPatches>
+          try { matches = matchTextPatches(content, input.patch, false) }
+          catch (error) { return failure('edit-mismatch', error instanceof Error ? error.message : String(error),
+            { commit: 'not_committed', path: input.path }) }
+          if (rebased !== undefined) {
+            const located = []
+            for (const [index, edit] of matches.entries()) {
+              const next = rebaseProgramEdit(content, rebased, edit.from, { old: content.slice(edit.from, edit.to), new: edit.text })
+              if (next.text === undefined)
+                return failure('target-conflict', `「${input.path}」第 ${index + 1} 处原文已改变或无法唯一定位，已保留当前稿。${next.conflict}`,
+                  { commit: 'not_committed', path: input.path, currentRevision: current.revision })
+              located.push({ ...edit, from: next.from, to: next.from + edit.to - edit.from })
+            }
+            if (seen.file.programMember) proposedMember = applyTextPatches(content, matches)
+            matches = located
+            rebased = applyTextPatches(rebased, matches)
+          } else content = applyTextPatches(content, matches)
+          patch?.changes.push(...matches.sort((a, b) => b.from - a.from).map(({ from, to, text }) => ({ from, to, inserted: text.length })))
+        } else for (const [index, edit] of input.edits.entries()) {
           const start = content.indexOf(edit.old)
           if (start < 0) return failure('edit-mismatch', `第 ${index + 1} 处原文未出现在已观察的文件中；请重新读取并提供准确原文。`)
           if (content.indexOf(edit.old, start + 1) >= 0)
@@ -1833,7 +1928,7 @@ export class ComponentProjectFileCoordinator {
           } else patch?.changes.push({ from: start, to: start + edit.old.length, inserted: edit.new.length })
           content = content.slice(0, start) + edit.new + content.slice(start + edit.old.length)
         }
-        if (seen.file.programMember) proposedMember = content
+        if (seen.file.programMember) proposedMember ??= content
         if (latest && rebased !== undefined) {
           baseline = current
           file = latest
@@ -1976,8 +2071,8 @@ export class ComponentProjectFileCoordinator {
             }
           }
           return { kind: 'read', data: { path: introduced && nextFile ? nextFile.path : input.path, ...publicContentApplyReceipt(result),
-            ...(collision ? { next: '页面路径与此前观察重名；调用 project.list 读取当前目录。' }
-              : nextFile && !introduced ? { next: '页面已提交；调用 project.list 读取当前目录。' } : {}) } }
+            ...(collision ? { next: '页面路径与此前观察重名；调用 file.list 读取当前目录。' }
+              : nextFile && !introduced ? { next: '页面已提交；调用 file.list 读取当前目录。' } : {}) } }
         } catch (error) {
           // A subsequent observation failure cannot erase the canonical commit receipt.
           return { kind: 'read', data: { path: input.path, ...publicContentApplyReceipt(result), diagnostics: [...result.diagnostics,
@@ -2079,7 +2174,7 @@ export class ComponentProjectFileCoordinator {
           return failure('document-required', '工作簿可能在多处使用，请在整件工程范围内更新原件。')
         const original = originalTarget(baseline.model, file), assetId = file.binding.assetId
         if ('from' in input || input.intent && input.intent !== 'content' || projectionEdit || !input.content)
-          return failure('workbook-edit-required', '请用 project.read 查看原表，再用 content 提交 Excel edits 或程序关联，原件保持不变。')
+          return failure('workbook-edit-required', '请用 file.read 查看原表，再用 content 提交 Excel edits 或程序关联，原件保持不变。')
         const change = JSON.parse(input.content)
         if (!original && (change?.program === undefined || change.unlink))
           return failure('workbook-view-required', '请先连接网页，或在页面结构路径用 intent:"insert" 和 from 复用此工作簿，再编辑原表。' + workbookReadHint)
@@ -2132,7 +2227,7 @@ export class ComponentProjectFileCoordinator {
         return failure('workbook-edit-required', '当前表格是 Excel 原件的局部显示。请使用其 XLSX 路径修改单元格和公式。')
       if (file?.target?.kind === 'instance' && baseline.model.project.instances[file.target.instanceId]?.authoring?.officeView
         && (file.kind === 'html' || file.kind === 'data' && !file.binding))
-        return failure('office-edit-required', '当前内容是 Office 原件的显示区域。请用 project.read 和 project.apply 编辑对应的 DOCX 或 PPTX。')
+        return failure('office-edit-required', '当前内容是 Office 原件的显示区域。请用 file.read 和 project.apply 编辑对应的 DOCX 或 PPTX。')
       if (file?.target?.kind === 'instance' && baseline.model.project.instances[file.target.instanceId]?.authoring?.designView
         && (file.kind === 'html' || file.kind === 'data' && !file.binding))
         return failure('design-edit-required', '请双击画布上的分层设计修改图层。')

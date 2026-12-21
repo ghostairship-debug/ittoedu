@@ -1,21 +1,18 @@
 {
-  "description": "原生子任务可交付文档、文件或文字。默认继承父任务冻结模型和执行权限，model仅可选已有费用授权的配置。goal指定局部目标，宿主提供原业务要求、已应用调整及实际来源；sharedBrief只补必要共同约定。正式内容用delivery:document和已观察target，省略outputs；target.paths可将同一文档的若干整页组成一个工作单元，宿主派生精确写权并排除并发writer冲突。producer完成正文和功能后提交候选，不自行追加全作品视觉或交互检查；creation Workflow负责封存、机械校验、按需独立检查、有限返修和保存，父任务负责设计与关键判断。文档交付需要已有可写目标。文件/源码用outputs声明真实相对文件；工具辅助文字交付用delivery:text，宿主封存完整正文为report.md；纯分析用delegate.readonly。sources冻结已授权材料（默认当前稿，sourceVersion=disk取磁盘）；target按已观察project/path/region定位，纯素材可省略。返回job后沿job.wait读取，准备完成才有childRunId。文件/文字候选需delegate.read回读或由受信Workflow节点消费；文件source可直接交project.apply from采用完整依赖，无需模型抄写。ready不代表正式采用或质量通过，缺失文件不降级成文字成功。正式内容回执保留原事务及子报告，作者报告不代替独立检查。并发按实际容量，排队不重复派工。",
+  "catalog": "service",
+  "description": "原生子任务可交付文档、文件或文字。只传 job 和 text 时，定向发给同一协作树中已知的父任务、同伴或子任务。传已结束子任务的 job 和新的 goal 及交付要求，沿该子任务历史续接，按本轮权限重新核定。省略 job 新建。默认继承父任务冻结模型和执行权限，model仅可选已有费用授权的配置。goal指定局部目标，宿主提供原业务要求、已应用调整及实际来源；sharedBrief只补必要共同约定。正式内容用delivery:document和已观察target，省略outputs；target.paths可将同一文档的若干整页组成一个工作单元，宿主派生精确写权并排除并发writer冲突。producer完成正文和功能后提交候选，不自行追加全作品视觉或交互检查；creation Workflow负责封存、机械校验、按需独立检查、有限返修和保存，父任务负责设计与关键判断。文档交付需要已有可写目标。文件/源码用outputs声明真实相对文件；工具辅助文字交付用delivery:text，宿主封存完整正文为report.md；纯分析用delegate.readonly。sources冻结已授权材料（默认当前稿，sourceVersion=disk取磁盘）；target按已观察project/path/region定位，纯素材可省略。返回job后沿file.read waitMs读取，准备完成才有childRunId。文件/文字候选需 file.read source=artifact 回读或由受信Workflow节点消费；文件source可直接交project.apply from采用完整依赖，无需模型抄写。ready不代表正式采用或质量通过，缺失文件不降级成文字成功。正式内容回执保留原事务及子报告，作者报告不代替独立检查。并发按实际容量，排队不重复派工。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
-        "enum": [
-          "general",
-          "glx",
-          "office"
-        ],
+        "minLength": 1,
         "type": "string"
       },
       "__schema1": {
-        "$ref": "#/$defs/__schema2",
-        "description": "Skill names or name#references/file.md for explicitly selected references read before the task starts."
+        "minLength": 1,
+        "type": "string"
       },
       "__schema10": {
-        "$ref": "#/$defs/__schema3"
+        "$ref": "#/$defs/__schema1"
       },
       "__schema11": {
         "additionalProperties": false,
@@ -89,16 +86,31 @@
         ]
       },
       "__schema15": {
-        "$ref": "#/$defs/__schema5"
+        "$ref": "#/$defs/__schema0"
       },
       "__schema16": {
+        "$ref": "#/$defs/__schema0"
+      },
+      "__schema17": {
         "items": {
-          "$ref": "#/$defs/__schema5"
+          "$ref": "#/$defs/__schema0"
         },
         "minItems": 1,
         "type": "array"
       },
       "__schema2": {
+        "enum": [
+          "general",
+          "glx",
+          "office"
+        ],
+        "type": "string"
+      },
+      "__schema3": {
+        "$ref": "#/$defs/__schema4",
+        "description": "Skill names or name#references/file.md for explicitly selected references read before the task starts."
+      },
+      "__schema4": {
         "items": {
           "maxLength": 200,
           "minLength": 1,
@@ -106,22 +118,14 @@
         },
         "type": "array"
       },
-      "__schema3": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "__schema4": {
+      "__schema5": {
         "items": {
-          "$ref": "#/$defs/__schema5"
+          "$ref": "#/$defs/__schema0"
         },
         "type": "array"
       },
-      "__schema5": {
-        "minLength": 1,
-        "type": "string"
-      },
       "__schema6": {
-        "$ref": "#/$defs/__schema3"
+        "$ref": "#/$defs/__schema1"
       },
       "__schema7": {
         "enum": [
@@ -134,17 +138,17 @@
         "additionalProperties": false,
         "properties": {
           "path": {
-            "$ref": "#/$defs/__schema5"
+            "$ref": "#/$defs/__schema0"
           },
           "paths": {
             "items": {
-              "$ref": "#/$defs/__schema5"
+              "$ref": "#/$defs/__schema0"
             },
             "minItems": 1,
             "type": "array"
           },
           "project": {
-            "$ref": "#/$defs/__schema5"
+            "$ref": "#/$defs/__schema0"
           },
           "region": {
             "additionalProperties": false,
@@ -203,15 +207,34 @@
       {
         "additionalProperties": false,
         "properties": {
-          "capabilityProfile": {
+          "job": {
             "$ref": "#/$defs/__schema0"
+          },
+          "text": {
+            "$ref": "#/$defs/__schema1"
+          }
+        },
+        "required": [
+          "job",
+          "text"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "capabilityProfile": {
+            "$ref": "#/$defs/__schema2"
           },
           "delivery": {
             "const": "files",
             "type": "string"
           },
           "goal": {
-            "$ref": "#/$defs/__schema3"
+            "$ref": "#/$defs/__schema1"
+          },
+          "job": {
+            "$ref": "#/$defs/__schema15"
           },
           "model": {
             "$ref": "#/$defs/__schema11"
@@ -219,7 +242,7 @@
           "outputs": {
             "description": "候选工作空间内必须实际保存的相对文件路径，如widget/index.html；不是成果内容描述。",
             "items": {
-              "$ref": "#/$defs/__schema5"
+              "$ref": "#/$defs/__schema0"
             },
             "minItems": 1,
             "type": "array"
@@ -231,10 +254,10 @@
             "$ref": "#/$defs/__schema6"
           },
           "skills": {
-            "$ref": "#/$defs/__schema1"
+            "$ref": "#/$defs/__schema3"
           },
           "sources": {
-            "$ref": "#/$defs/__schema4"
+            "$ref": "#/$defs/__schema5"
           },
           "sourceVersion": {
             "$ref": "#/$defs/__schema7"
@@ -253,7 +276,7 @@
         "additionalProperties": false,
         "properties": {
           "capabilityProfile": {
-            "$ref": "#/$defs/__schema0"
+            "$ref": "#/$defs/__schema2"
           },
           "delivery": {
             "const": "text",
@@ -261,7 +284,10 @@
             "type": "string"
           },
           "goal": {
-            "$ref": "#/$defs/__schema3"
+            "$ref": "#/$defs/__schema1"
+          },
+          "job": {
+            "$ref": "#/$defs/__schema15"
           },
           "model": {
             "$ref": "#/$defs/__schema11"
@@ -273,10 +299,10 @@
             "$ref": "#/$defs/__schema6"
           },
           "skills": {
-            "$ref": "#/$defs/__schema1"
+            "$ref": "#/$defs/__schema3"
           },
           "sources": {
-            "$ref": "#/$defs/__schema4"
+            "$ref": "#/$defs/__schema5"
           },
           "sourceVersion": {
             "$ref": "#/$defs/__schema7"
@@ -295,7 +321,7 @@
         "additionalProperties": false,
         "properties": {
           "capabilityProfile": {
-            "$ref": "#/$defs/__schema0"
+            "$ref": "#/$defs/__schema2"
           },
           "delivery": {
             "const": "document",
@@ -303,7 +329,10 @@
             "type": "string"
           },
           "goal": {
-            "$ref": "#/$defs/__schema3"
+            "$ref": "#/$defs/__schema1"
+          },
+          "job": {
+            "$ref": "#/$defs/__schema15"
           },
           "model": {
             "$ref": "#/$defs/__schema11"
@@ -315,10 +344,10 @@
             "$ref": "#/$defs/__schema6"
           },
           "skills": {
-            "$ref": "#/$defs/__schema1"
+            "$ref": "#/$defs/__schema3"
           },
           "sources": {
-            "$ref": "#/$defs/__schema4"
+            "$ref": "#/$defs/__schema5"
           },
           "sourceVersion": {
             "$ref": "#/$defs/__schema7"
@@ -328,13 +357,13 @@
             "description": "已创建并观察到的正式页面路径；可用 paths 组合独立工作所需的精确页面。宿主继承父执行权限并限制写入到这些页面。",
             "properties": {
               "path": {
-                "$ref": "#/$defs/__schema5"
+                "$ref": "#/$defs/__schema0"
               },
               "paths": {
-                "$ref": "#/$defs/__schema16"
+                "$ref": "#/$defs/__schema17"
               },
               "project": {
-                "$ref": "#/$defs/__schema15"
+                "$ref": "#/$defs/__schema16"
               }
             },
             "required": [
@@ -353,7 +382,7 @@
     ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "manual": {
     "group": "edit",
     "label": "delegate.agent",

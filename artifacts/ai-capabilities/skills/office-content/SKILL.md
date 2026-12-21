@@ -11,7 +11,7 @@ description: 新建、看稿和局部修改可编辑的 Word、Excel、PowerPoin
 - 接手已有文稿用 `office.inspect {path,preview:true}`。按回执定位，用 `office.edit {path,content:{format,edits:[…]},preview:{pages:[2]}}` 局改并回看受影响处。软件负责组装、版本绑定和保存。按回执区分已保存与草稿，结果未知先查原操作。
 - **直接看写入回执里的实图。** `true` 看前两页和末页，指定纸页从 1 起。图够用就不再读整稿。像读者一样[拿成品试做](references/source-review.md)，看重点是否醒目、句尾与单位是否完整、证据和解释能否对应。缺关键画面才补读指定页。印样按打印页排，动画另看放映。没有图就说明核到了哪里。
 
-只读当前格式。需要完整例子时沿链接读，例如 `skills.read {skill:"office-content",path:"references/docx.md"}`。安装版沿用目录返回的名称。能力不明时看[发现与可用性](../workbench-usage/references/discovery.md)。
+只读当前格式。需要完整例子时沿链接读，例如 `file.read {source:"skill",sourceId:"office-content",path:"references/docx.md"}`。安装版沿用目录返回的名称。能力不明时看[发现与可用性](../workbench-usage/references/discovery.md)。
 
 ## Word · [给手留地方](references/docx.md)
 

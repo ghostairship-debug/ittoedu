@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { ModelAssistantMessage, ModelConnectionSnapshot, ModelEvent, ModelFailure, ModelJsonObject, ModelProvider, ModelRequest, ModelUsage, PreparedModelRequest, ModelPreparationOptions, ModelTransportDiagnostic, ModelProviderTiming, ModelStreamOptions } from '../../../shared/workbench/modelProvider'
 import { modelAcceptsImages } from '../../../shared/workbench/modelProvider'
-import { effectiveModelProtocol, usesResponsesInputPrefix, usesResponsesToolAdditions } from '../../../shared/workbench/modelRouting'
+import { effectiveModelProtocol, usesResponsesInputPrefix } from '../../../shared/workbench/modelRouting'
 import { normalizeModelOutputParameters } from '../../../shared/workbench/modelOutputParameters'
 import { modelToolWireName, waitForModelOperation } from './OpenAIChatProvider'
 import { serverSentEvents } from './serverSentEvents'
@@ -35,7 +35,7 @@ class ProviderResponseError extends Error {
   constructor(readonly code: 'chatgpt-provider-sse-error' | 'chatgpt-provider-response-failed' | 'chatgpt-provider-response-incomplete',
     readonly incompleteReason?: 'max_output_tokens' | 'content_filter', readonly failure?: ReturnType<typeof providerStreamFailure>) { super(code) }
 }
-type Payload = Pick<ModelRequest, 'selection' | 'messages' | 'tools' | 'toolAdditions' | 'nativeSearch' | 'sessionAffinity'>
+type Payload = Pick<ModelRequest, 'selection' | 'messages' | 'tools' | 'nativeSearch' | 'sessionAffinity'>
 const diagnosticEventTypes = new Set<NonNullable<ModelTransportDiagnostic['lastEventType']>>([
   'response.created', 'response.in_progress', 'response.output_item.added', 'response.output_item.done',
   'response.content_part.added', 'response.content_part.done', 'response.output_text.delta', 'response.output_text.done',
@@ -75,24 +75,9 @@ function prepare(request: Payload, protocol: ResponsesProtocol) {
   }) ?? []
   if (request.nativeSearch) tools.push({ type: 'web_search', search_context_size: request.nativeSearch.contextSize ?? 'low', external_web_access: true })
   const inputPrefix = usesResponsesInputPrefix(request.selection)
-  const automatic = wireParameters.tool_choice === undefined || wireParameters.tool_choice === 'auto'
-  const additions = usesResponsesToolAdditions(request.selection) && !request.nativeSearch && automatic ? request.toolAdditions ?? [] : []
-  // Partition the SAME catalog used for decoding. Only genuinely new tools move
-  // into the input, after all preceding call outputs, never between native items.
-  const updates = new Map<number, ModelJsonObject>()
-  let through = request.messages.length + 1
-  for (let i = additions.length - 1; i >= 0; i--) {
-    const { beforeMessage, firstTool } = additions[i]!
-    if (!Number.isSafeInteger(beforeMessage) || beforeMessage < 0 || beforeMessage >= through
-      || !Number.isSafeInteger(firstTool) || firstTool < 0 || firstTool >= tools.length) throw new Error('invalid-tool-addition')
-    updates.set(beforeMessage, { type: 'additional_tools', role: 'developer', tools: tools.splice(firstTool) })
-    through = beforeMessage
-  }
   const input: ModelJsonObject[] = []
   const instructions: string[] = []
-  for (const [index, message] of request.messages.entries()) {
-    const update = updates.get(index)
-    if (update) input.push(update)
+  for (const message of request.messages) {
     if (message.nativeAnthropic !== undefined) throw new Error('incompatible-native-continuation')
     if (message.role === 'system') {
       if (typeof message.content !== 'string' || Object.keys(message).some(key => !['role', 'content'].includes(key))) throw new Error('unsupported-system-content')
@@ -133,8 +118,6 @@ function prepare(request: Payload, protocol: ResponsesProtocol) {
     input.push({ role: message.role, content })
   }
   if (!input.length) throw new Error('missing-input')
-  const last = updates.get(request.messages.length)
-  if (last) input.push(last)
   const guidance = instructions.join('\n\n') || 'You are a helpful assistant.'
   if (inputPrefix) input.unshift({ role: 'developer', content: [{ type: 'input_text', text: guidance }] })
   return { names, endpoint: connection.baseURL.replace(/\/+$/, '') + '/responses', body: { ...providerSessionCacheParameters(request), ...wireParameters, model, ...(!inputPrefix && { instructions: guidance }), input, ...(tools?.length ? { tools } : {}), stream: true, store: false,

@@ -64,7 +64,7 @@ export async function inspectProjectOffice(model: Model, file: ComponentProjectF
   const linking = words ? (targets.size
     ? 'PPT 引用整段时，word 用此路径，target 取该段 targets 中的一项。'
     : words.issue ?? 'PPT 可引用唯一主标题、带段落标识或 Excel 字段的单行段落。')
-    : '引用工程内 Word 段落时，把 bind 改成 bindWord，用 word 和 target 代替 workbook、sheet、cell。word 用 DOCX 路径，target 原样取自 project.read 返回的对应段落 targets。换源用 relinkWord。'
+    : '引用工程内 Word 段落时，把 bind 改成 bindWord，用 word 和 target 代替 workbook、sheet、cell。word 用 DOCX 路径，target 原样取自 file.read 指定 source=project 返回的对应段落 targets。换源用 relinkWord。'
   const note = (originalTarget(model, file) ? '用 project.apply 在同一路径的 content 传 JSON 字符串，如 ' + example +
     '。段落、幻灯片和起始位置从 0 计。用 {"field":{"type":"bind","paragraphId":"段落标识","start":0,"text":"原文","workbook":"工程内 XLSX 路径","sheet":"表名","cell":"A1"}} 关联文字。换源用 relink 和 id 代替选区，断开用 {"field":{"type":"unlink","id":"字段标识"}}。' + bindTable
     : '修改此原件前请先在画布中插入共享视图。') + '插入共享视图时 from 用此路径，content 可传 ' + option + '。' + linking

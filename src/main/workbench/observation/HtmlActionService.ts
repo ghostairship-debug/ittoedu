@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { htmlActionToolSchemas, type HtmlActionToolName } from '../../../core/tools/HtmlActionTools'
+import { htmlActionToolSchemas, type HtmlActionToolName } from '../../../core/tools/ViewActionTools'
 import type { ActionReceiptFacts, ObservationImageResource, ObservationResult, ObservationViewport, PreviewQuickFacts } from '../../../shared/workbench/toolPorts'
 import type { HtmlPreviewAutomationContext } from '../htmlPreview/HtmlPreviewService'
 import { ObservationImageStore } from './ObservationImageStore'
@@ -356,13 +356,13 @@ export class HtmlActionService {
     if (current.webContentsId !== session.context.webContentsId || current.bindingPath !== session.context.bindingPath
       || await wait(() => this.options.frames.frameToken(current)) !== session.frameToken)
       throw new Error('HTML 预览页面已切换，请重新开始观察')
-    if (current.resourcesChanged?.()) throw new Error('HTML 引用文件已变化，请用 html.observe 重新观察')
+    if (current.resourcesChanged?.()) throw new Error('HTML 引用文件已变化，请用 view.observe 重新观察')
     if (session.stopped || this.runs.get(session.runId) !== session) throw new Error('HTML 观察已停止')
   }
 
   private cursorExpired(query: string, cause?: unknown): Error {
-    const refresh = { tool: 'html.observe', input: { query } }
-    return Object.assign(new Error(`HTML 观察游标已失效；请直接执行 html.observe ${JSON.stringify(refresh.input)} 重新捕获当前版本。${cause instanceof Error ? ` 原因：${cause.message}` : ''}`),
+    const refresh = { tool: 'view.observe', input: { query } }
+    return Object.assign(new Error(`HTML 观察游标已失效；请直接执行 view.observe ${JSON.stringify(refresh.input)} 重新捕获当前版本。${cause instanceof Error ? ` 原因：${cause.message}` : ''}`),
       { code: 'html-observation-cursor-expired', refresh })
   }
 
@@ -452,7 +452,7 @@ export class HtmlActionService {
         runtimeDiagnostics: runtime?.runtimeDiagnostics, errors: session.errors }) } : { detail: 'state' as const,
         ...(state.observationIssues?.length && { observationIssues: state.observationIssues }) }),
       structure: state.structure, diagnostics: storedImage ? state.diagnostics : [...state.diagnostics,
-        '仅观察页面文字与控件状态，未截屏。画布内容与视觉效果需用 ' + (session.kind === 'html' ? 'html.observe' : 'view.observe') + ' 的默认截图。'],
+        '仅观察页面文字与控件状态，未截屏。画布内容与视觉效果需用 view.observe 的默认截图。'],
       errors: reportErrors(session.errors), elements, observationScope: state.observationScope && { ...state.observationScope,
         frames: state.observationScope.frames.map(frame => ({ ...frame, url: reportUrl(frame.url) })),
         truncatedStructureSegments: 0, truncatedDiagnostics: 0 } }
@@ -547,10 +547,10 @@ export class HtmlActionService {
     const family = session.kind === 'html' ? 'html' : 'view'
     const detail = cause instanceof Error ? ` 原因：${cause.message}` : ''
     const error = facts.application === 'unknown'
-      ? Object.assign(new Error(`页面动作结果未知；动作已经发出，请先用 ${family}.observe 查证当前页面，不要重新提交点击或输入。${detail}`),
+      ? Object.assign(new Error(`页面动作结果未知；动作已经发出，请先用 view.observe 查证当前页面，不要重新提交点击或输入。${detail}`),
         { code: `${family}-action-outcome-unknown` })
       : facts.application === 'applied' && facts.observation === 'failed'
-        ? Object.assign(new Error(`页面动作已确认应用，但后续观察失败；请用 ${family}.observe 继续查证，不要重复提交该动作。${detail}`),
+        ? Object.assign(new Error(`页面动作已确认应用，但后续观察失败；请用 view.observe 继续查证，不要重复提交该动作。${detail}`),
           { code: `${family}-action-observation-failed` })
         : cause instanceof Error ? cause : new Error(String(cause))
     return Object.assign(error, { actionReceipt: { ...facts },
@@ -607,7 +607,7 @@ export class HtmlActionService {
           if (result.blockedBy) facts.blockedBy = result.blockedBy
           if (result.reason === 'authoring-active' && session.kind === 'html') {
             this.retire(session, true)
-            throw new Error('该页面已切到人工编辑，未发送输入。请用 html.observe 重新观察当前稿后操作。')
+            throw new Error('该页面已切到人工编辑，未发送输入。请用 view.observe 重新观察当前稿后操作。')
           }
           throw new Error(result.reason === 'stale-element'
             ? 'HTML 元素已变化，请重新观察' : `HTML 操作未应用：${result.reason ?? '未知原因'}`)
@@ -617,7 +617,7 @@ export class HtmlActionService {
           // a failed input goal, not a lost action receipt. Keep the receipt so
           // the same operation cannot send its trusted events a second time.
           facts.goal = 'mismatch'
-          throw Object.assign(new Error(`输入动作已完成，但控件未保留请求值（请求：${result.inputOutcome.requestedValue.slice(0, 180)}；当前值：${result.inputOutcome.actualValue.slice(0, 180)}）。请用 ${session.kind === 'html' ? 'html.observe' : 'view.observe'} 重新观察后决定下一步。`),
+          throw Object.assign(new Error(`输入动作已完成，但控件未保留请求值（请求：${result.inputOutcome.requestedValue.slice(0, 180)}；当前值：${result.inputOutcome.actualValue.slice(0, 180)}）。请用 view.observe 重新观察后决定下一步。`),
             { code: `${session.kind === 'html' ? 'html' : 'view'}-input-value-mismatch` })
         }
         // The trusted input port measures retention before returning its ACK.

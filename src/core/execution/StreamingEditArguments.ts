@@ -1,4 +1,4 @@
-import { mutationCallSchema } from '../tools/ToolCatalog'
+import { textReplaceInputSchema } from '../tools/TextReplaceInput'
 
 export interface StreamingEditArgumentsSnapshot {
   readonly target?: string
@@ -27,9 +27,9 @@ class ArgumentSyntaxError extends Error {
 const invalid = (code: string, message: string): never => { throw new ArgumentSyntaxError(code, message) }
 
 function validateInput(input: unknown): TextReplaceArguments {
-  const parsed = mutationCallSchema.safeParse({ name: 'text.replace', input })
-  if (!parsed.success || parsed.data.name !== 'text.replace') return invalid('invalid-schema', '编辑参数不符合正式 text.replace 合同')
-  return parsed.data.input
+  const parsed = textReplaceInputSchema.safeParse(input)
+  if (!parsed.success) return invalid('invalid-schema', '编辑参数不符合正式 text.replace 合同')
+  return parsed.data
 }
 
 /** Emits only decoded, complete Unicode scalar values, including across transport chunks. */

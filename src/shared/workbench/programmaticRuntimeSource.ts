@@ -47,11 +47,7 @@ export const PROGRAMMATIC_WORKER_SOURCE = String.raw`
         async describe(names) {
           if (names !== undefined && (!Array.isArray(names) || names.some(name => typeof name !== 'string')))
             throw new Error('tools.describe expects an array of tool names');
-          const callId = ++sequence;
-          return new Promise((resolve, reject) => {
-            pending.set(callId, { resolve, reject });
-            send({ type: 'describe', callId, ...(names === undefined ? {} : { namesJSON: json(names) }) });
-          });
+          return structuredClone(names === undefined ? input.definitions : input.definitions.filter(tool => names.includes(tool.name)));
         },
       });
       const execute = new AsyncFunction('tools', '"use strict";' + input.code);
@@ -92,11 +88,6 @@ globalThis.programmaticRuntimeAPI.run((input, bridge) => new Promise(resolve => 
       finish(request);
     } else if (request?.type === 'call') {
       bridge.call(request.name, request.inputJSON).then(
-        resultJSON => { if (!settled) worker.postMessage({ type: 'tool-result', callId: request.callId, ok: true, resultJSON }); },
-        error => { if (!settled) worker.postMessage({ type: 'tool-result', callId: request.callId, ok: false, error: error instanceof Error ? error.message : String(error) }); },
-      );
-    } else if (request?.type === 'describe') {
-      bridge.describe(request.namesJSON).then(
         resultJSON => { if (!settled) worker.postMessage({ type: 'tool-result', callId: request.callId, ok: true, resultJSON }); },
         error => { if (!settled) worker.postMessage({ type: 'tool-result', callId: request.callId, ok: false, error: error instanceof Error ? error.message : String(error) }); },
       );

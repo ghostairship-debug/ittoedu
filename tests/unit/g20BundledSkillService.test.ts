@@ -109,7 +109,7 @@ describe('BundledSkillService', () => {
     let offset = 0, version: string | undefined, restored = '', pageCount = 0
     do {
       const raw = await executeSkillRead(service, { skill, path, offset, limit: 64_000, version })
-      const delivered = modelToolResult('skills.read', raw)
+      const delivered = modelToolResult('file.read', raw)
       expect(raw).toMatchObject({ kind: 'read', data: { truncated: false } })
       expect(delivered.kind).toBe('read')
       if (delivered.kind !== 'read') throw new Error('Expected paged text')

@@ -39,15 +39,13 @@ it('keeps usable CSV available when an auxiliary declared output is missing and 
     const jobs = new HostJobService({ images, compute: service })
     host.tools.configureHostServices({ jobs })
     await host.tools.beginRun({ runId: 'run', actor: 'agent', documents: [], fileAccess: { permission: 'read-only', workspaceRoot: directory } })
-    await host.tools.loadToolFamilies('run', [], ['job.wait', 'job.logs'])
-    expect((await host.tools.describeRun('run')).map(tool => tool.name)).toContain('job.logs')
-    const waited = await host.tools.execute('run', 'wait-summary', { name: 'job.wait', input: { job: 'compute-summary', milliseconds: 1000 } })
+    const waited = await host.tools.execute('run', 'wait-summary', { name: 'file.read', input: { source: 'jobs', job: 'compute-summary', waitMs: 1000 } })
     expect(waited).toMatchObject({ kind: 'read', data: { status: 'ready', terminal: true,
-      output: { complete: false, nextAfter: 32, source: { input: { job: 'compute-summary', after: 32 } } } } })
+      output: { complete: false, nextAfter: 32, source: { tool: 'file.read', input: { source: 'jobs', job: 'compute-summary', after: 32 } } } } })
     const retained: string[] = []
     let cursor = 0
     while (true) {
-      const result = await host.tools.execute('run', `logs-${cursor}`, { name: 'job.logs', input: { job: 'compute-summary', after: cursor, limit: 1000 } })
+      const result = await host.tools.execute('run', `logs-${cursor}`, { name: 'file.read', input: { source: 'jobs', job: 'compute-summary', after: cursor, limit: 1000 } })
       expect(result.kind, JSON.stringify(result)).toBe('read')
       if (result.kind !== 'read') throw new Error('Public job log request failed')
       const page = result.data as { entries: Array<{ stream: string; message: string }>; nextCursor: number }
@@ -57,7 +55,7 @@ it('keeps usable CSV available when an auxiliary declared output is missing and 
       cursor = page.nextCursor
     }
     expect(retained).toEqual(lines)
-    const empty = await host.tools.execute('run', 'logs-empty', { name: 'job.logs', input: { job: 'compute-summary', after: cursor, limit: 1000 } })
+    const empty = await host.tools.execute('run', 'logs-empty', { name: 'file.read', input: { source: 'jobs', job: 'compute-summary', after: cursor, limit: 1000 } })
     expect(empty).toMatchObject({ kind: 'read', data: { entries: [], nextCursor: cursor } })
     await host.tools.stop('run')
     const cold = new ComputeJobService({ directory, backend })

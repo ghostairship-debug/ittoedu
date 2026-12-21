@@ -22,7 +22,7 @@
 
 用户授权制作并保存新讲演时，给呈现任务声明 `output:{path:"作品/02-呈现脚本.md",format:"text",slides:{create:"作品/展览.glx",assetBase:"实际素材目录",save:true}}`。软件保存人读稿、创建工程、绑定空白页、装配画面并保存，再按可用路径实点导航和选择题。已有空白稿时，`slides` 里的 `create` 换成 `project` 和 `firstPage`。
 
-已有带逐幕 HTML 的脚本时，直接用 `project.apply {project:文档句柄,path:"pages",intent:"surface.add",firstPage:首个空白页路径,pagesFrom:"作品/02-呈现脚本.md",assetBase:"实际素材目录"}` 采用各页及共用样式。新建用 `file.create {name:"作品名.glx",kind:"course-v10"}`。文档句柄取创建回执的 `data.target`，`firstPage` 取 `data.course.surfaces[0].path` 的页面结构路径（`.json`）。页面正文 `.html` 不能充当结构路径。向已有作品追加页面时省略 `firstPage`。
+已有带逐幕 HTML 的脚本时，直接用 `project.apply {project:文档句柄,path:"pages",intent:"surface.add",firstPage:首个空白页路径,pagesFrom:"作品/02-呈现脚本.md",assetBase:"实际素材目录"}` 采用各页及共用样式。新建用 `file.write {mode:"create",content:"",name:"作品名.glx",kind:"course-v10"}`。文档句柄取创建回执的 `data.target`，`firstPage` 取 `data.course.surfaces[0].path` 的页面结构路径（`.json`）。页面正文 `.html` 不能充当结构路径。向已有作品追加页面时省略 `firstPage`。
 
 直接制作一组页面时，把 `pagesFrom` 换成 `sharedCss:"共用样式",pages:[{kind:"slide",title:"场景名",content:"本页 HTML"},…]`。已有 HTML 文件用本页的 `from` 直接采用。内联图文有工作区素材时，让 `assetBase` 指向已授权目录，页内按相对路径引用原图。宿主测量并装配正式对象，返回页面路径供接线和续改。Flow、Spatial 和不可拆分的程序沿实际用途选择。
 
@@ -39,11 +39,11 @@
 
 向已观察页面或容器加入新内容，用 `project.apply {path,intent:"insert",content}`，也可用 `from` 采用授权文件或子任务成果来源，软件收齐同组相对依赖。图片和视频用 `media.insert`。已有对象先读当前内容，再以 `project.apply {path,content}` 或 `{path,edits:[{old:"已读且唯一的原文",new:"新文"}]}` 续改；普通正文、样式和脚本优先沿实际 `.content.html`／`.data.json` 修改，保留未要求改变的外框、邻居和人工修改。
 
-页面路径已知就用 `project.read` 找到当前对象，确需内容地图才 `project.list`。只改外框用 `object.update`，保留当前正文。具体入口见[工程文件](../../workbench-usage/references/project-files.md)。
+页面路径已知就用 `file.read`（`source:"project"`）找到当前对象，确需内容地图才 `file.list`（`source:"project"`）。只改外框用 `object.update`，保留当前正文。具体入口见[工程文件](../../workbench-usage/references/project-files.md)。
 
 ## 检查与交回
 
-看同版首屏及关键动作后的实图。焦点是否落在本题的证据上？题目、反馈和下一步能否同时读清、点到？沿用工作流实图，缺图时用 `view.observe` 看正式页，沿最新 `handle` 用 `view.click` 或 `view.input` 实试。无图时只报告已有证据。结构里有文字和尺寸，仍可能折叠、被挡或在屏外。
+看同版首屏及关键动作后的实图。焦点是否落在本题的证据上？题目、反馈和下一步能否同时读清、点到？沿用工作流实图，缺图时用 `view.observe` 看正式页，沿最新 `handle` 用 `view.check` 的点击或输入步骤实试。无图时只报告已有证据。结构里有文字和尺寸，仍可能折叠、被挡或在屏外。
 
 自动检查的 `mode:"entry"` 表示从首页进入，`mode:"reveal"` 表示先做页内揭示。`passed` 只覆盖已匹配的步骤，`failed` 沿停下处找原因，`unverified` 只补所需证据。直接装配时可用 `playbackChecks` 中 `available:true` 的 `input` 调 `view.check`，看 `data.check.status` 和未匹配步骤。
 

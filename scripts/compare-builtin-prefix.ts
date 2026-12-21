@@ -3,8 +3,9 @@
 import { strict as assert } from 'node:assert'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { ordinaryTools } from '../src/core/tools/ordinaryTools'
 import type { ModelChatMessage, ModelJsonObject, ModelSelection } from '../src/shared/workbench/modelProvider'
-import { projectExecutionContext, ToolDisclosureHistory } from '../src/main/workbench/execution/ExecutionContextProjection'
+import { projectExecutionContext } from '../src/main/workbench/execution/ExecutionContextProjection'
 import { CHATGPT_RESPONSES_BASE_URL, serializeChatGPTResponsesRequest } from '../src/main/workbench/providers/ChatGPTResponsesProvider'
 
 type Part = { type: string; bytes: number }
@@ -75,9 +76,8 @@ function append(items: Item[], actions: Action[]) {
 const stats = () => ({ cumulativeItemBytes: 0, cumulativeImagePartBytes: 0, lastItemBytes: 0, lastItems: 0 })
 const observed = stats(), simulated = stats()
 let previous: string[] = [], appended = 0, withRecordedTools = 0
-const rewrites: number[] = [], additions: number[] = []
-const history = new ToolDisclosureHistory()
-let lastHeader = '', appendedWithProjectedTools = 0, placementOverheadBytes = 0
+const rewrites: number[] = []
+let lastHeader = '', appendedWithProjectedTools = 0
 for (let i = 1; i <= sent; i++) {
   const packet = i === 1 ? first : read('request', i)
   const items: Item[] = packet.input
@@ -87,30 +87,9 @@ for (let i = 1; i <= sent; i++) {
   for (const x of items) for (const p of x.parts ?? []) if (p.type === 'input_image') observed.cumulativeImagePartBytes += p.bytes
   if (i > 1) append(items, read('actions', i - 1))
   const view = projectExecutionContext('trace', messages, initialCount)
-  // Only names and lengths survived capture. This cannot detect a schema
-  // replacement of identical length, so it is a structural reconstruction.
-  const tools = packet.tools?.map(({ name, bytes: length }: { name: string; bytes: number }) => {
-    const empty = { type: 'function', name, description: '', parameters: {}, strict: false }
-    return { name, description: 'D'.repeat(length - bytes(empty)), inputSchema: {} }
-  })
-  if (tools) history.update(tools, messages.length)
-  const wire = JSON.parse(serializeChatGPTResponsesRequest({ selection, messages: view.messages,
-    tools, toolAdditions: history.project(initialCount, 0) }))
+  const wire = JSON.parse(serializeChatGPTResponsesRequest({ selection, messages: view.messages, tools: [...ordinaryTools] }))
   const { input: _items, ...header } = wire
-  // Compare the same synthetic items under the former top-level placement.
-  // Counting input items alone would charge moves from the header as new data.
-  if (tools && !wire.instructions) {
-    const originalTools = [...wire.tools ?? []], originalInput = []
-    for (const item of wire.input.slice(1)) {
-      if (item.type === 'additional_tools') originalTools.push(...item.tools)
-      else originalInput.push(item)
-    }
-    assert.deepEqual(originalTools.map(tool => tool.name), packet.tools.map((tool: { name: string }) => tool.name))
-    placementOverheadBytes += bytes(wire) - bytes({ ...header, instructions: wire.input[0].content[0].text,
-      tools: originalTools, input: originalInput })
-  }
   const currentHeader = JSON.stringify(header)
-  if (wire.input.at(-1)?.type === 'additional_tools') additions.push(i)
   const current: string[] = wire.input.map((x: object) => JSON.stringify(x))
   simulated.lastItems = current.length
   simulated.lastItemBytes = current.reduce((n, s) => n + Buffer.byteLength(s), 0)
@@ -132,6 +111,6 @@ console.log(JSON.stringify({
   requests: sent, pairs: sent - 1,
   recorded: { inputAppendedOnly, packetAppendedOnly, ...observed, tokens: summary ? { input: summary.input, cached: summary.cached, uncached: summary.uncached, output: summary.output } : null },
   offline: { images, imageBytes, inputAppendedOnly: appended, appendedWithRecordedToolsAndInstructions: withRecordedTools,
-    appendedWithProjectedTools: first.tools ? appendedWithProjectedTools : null, additions, placementOverheadBytes, rewrites, ...simulated, extraItemBytes: simulated.cumulativeItemBytes - observed.cumulativeItemBytes, tokens: null },
-  scope: 'Normal projection and Responses serialization only. Recorded call arguments, synthetic content and tool definitions by recorded name and size. Equal-size replacements cannot be detected. Item sums exclude array delimiters. No image processing, budget fallback or server cache measurement.',
+    appendedWithProjectedTools, rewrites, ...simulated, extraItemBytes: simulated.cumulativeItemBytes - observed.cumulativeItemBytes, tokens: null },
+  scope: 'Normal projection and Responses serialization only. Recorded call arguments, synthetic content and current static core. Item sums exclude array delimiters. No image processing, budget fallback or server cache measurement.',
 }, null, 2))

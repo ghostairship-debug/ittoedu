@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
-import { materialToolRegistration } from '../../src/core/tools/MaterialTools'
+import { readOrdinarySource } from '../../src/core/tools/ordinarySources'
 import { dispatchMaterialTool, readRunMaterial } from '../../src/main/workbench/execution/MaterialReadTools'
 import { r19LessonMaterials } from '../fixtures/r19LessonMaterials'
 
@@ -26,46 +26,62 @@ async function fixture() {
   const pdf = r19LessonMaterials().find(item => item.format === 'pdf')!
   const source = await service.receiveBytes({ name: pdf.name, bytes: pdf.bytes, source: { kind: 'paste' } })
   const ids = new Set([source.id])
-  const call = async (name: 'material.read' | 'material.find', input: unknown) => {
-    const result = await materialToolRegistration(name)!.handler({ runId: 'test', operationId: 'read',
-      host: { readMaterial: (runId, tool, raw) => readRunMaterial(service, ids, runId, tool, raw,
-        async () => { throw new Error('Unexpected file access') }) } }, input)
+  const unexpected = (): never => { throw new Error('Unexpected access outside material grant') }
+  const call = async (name: 'file.read' | 'file.grep' | 'file.list', input: Record<string, unknown>) => {
+    const result = await readOrdinarySource({
+      readMaterial: (runId, action, raw) => readRunMaterial(service, ids, runId, action, raw, unexpected),
+      readMcpResource: unexpected, listMcpResources: unexpected, listSkills: unexpected, readSkill: unexpected,
+    }, 'test', name, { source: 'material', ...input })
     if (result.kind !== 'read') throw new Error('Expected material read')
-    return result.data as { attachmentId: string; nextCursor?: string; sections: { text: string }[] }
+    return result.data as { sourceId: string; nextCursor?: string; sections: { text: string }[] }
   }
   return { service, source, batches, ids, call }
 }
 
-it('continues the selected representation through the registered tool without restating it', async () => {
+it('continues the selected representation through file.read without restating it', async () => {
   const h = await fixture()
-  const first = await h.call('material.read', { attachmentId: h.source.id, representation: 'text', maxChars: 3 })
+  const first = await h.call('file.read', { sourceId: h.source.id, representation: 'text', maxChars: 3 })
   expect(first).toMatchObject({ sections: [{ text: 'pag' }], truncated: true })
-  const resume = { attachmentId: first.attachmentId, cursor: first.nextCursor }
-  const second = await h.call('material.read', resume)
+  const resume = { sourceId: first.sourceId, cursor: first.nextCursor }
+  const second = await h.call('file.read', resume)
   expect(second.sections[0]).toMatchObject({ text: 'e 1', offset: 3 })
-  await expect(h.call('material.read', { ...resume, cursor: second.nextCursor, representation: 'auto' })).rejects.toThrow('表示偏好已改变')
-  await expect(h.call('material.read', { ...resume, representation: 'image' })).rejects.toThrow('表示偏好已改变')
-  const otherId = [...h.ids].find(id => id !== first.attachmentId)
-  await expect(h.call('material.read', { ...resume, attachmentId: otherId })).rejects.toThrow('当前来源或读取范围')
+  await expect(h.call('file.read', { ...resume, cursor: second.nextCursor, representation: 'auto' })).rejects.toThrow('表示偏好已改变')
+  await expect(h.call('file.read', { ...resume, representation: 'image' })).rejects.toThrow('表示偏好已改变')
+  const otherId = [...h.ids].find(id => id !== first.sourceId)
+  await expect(h.call('file.read', { ...resume, sourceId: otherId })).rejects.toThrow('当前来源或读取范围')
   vi.spyOn(h.service, 'readSnapshot').mockResolvedValueOnce({ ...h.source, digest: '0'.repeat(64) })
-  await expect(h.call('material.read', resume)).rejects.toThrow('原件版本')
-  h.ids.delete(first.attachmentId)
-  await expect(h.call('material.read', resume)).rejects.toThrow('当前显式输入')
+  await expect(h.call('file.read', resume)).rejects.toThrow('原件版本')
+  h.ids.delete(first.sourceId)
+  await expect(h.call('file.read', resume)).rejects.toThrow('当前显式输入')
 })
 
 it('keeps the requested page range across extraction batches for both reading and searching', async () => {
   const h = await fixture(), pages = { from: 28, to: 60 }
-  const start = { attachmentId: h.source.id, pages }
-  const first = await h.call('material.read', start)
-  const resume = { attachmentId: first.attachmentId, cursor: first.nextCursor }
-  await expect(h.call('material.read', { ...resume, pages: { from: 28, to: 70 } })).rejects.toThrow('读取范围')
-  expect(await h.call('material.read', resume)).toMatchObject({ sections: [{ text: 'page 60 target' }], truncated: false,
+  const start = { sourceId: h.source.id, pages }
+  const first = await h.call('file.read', start)
+  const resume = { sourceId: first.sourceId, cursor: first.nextCursor }
+  await expect(h.call('file.read', { ...resume, pages: { from: 28, to: 70 } })).rejects.toThrow('读取范围')
+  expect(await h.call('file.read', resume)).toMatchObject({ sections: [{ text: 'page 60 target' }], truncated: false,
     unreadPages: [{ from: 1, to: 27 }, { from: 61, to: 70 }] })
   const query = 'target'
-  const scan = await h.call('material.find', { ...start, query })
-  expect(await h.call('material.find', { attachmentId: scan.attachmentId, query, cursor: scan.nextCursor }))
+  const scan = await h.call('file.grep', { ...start, query })
+  expect(await h.call('file.grep', { sourceId: scan.sourceId, query, cursor: scan.nextCursor }))
     .toMatchObject({ hits: [{ location: { page: 60 } }], truncated: false, searchComplete: false })
   expect(h.batches).toEqual([{ from: 28, to: 59 }, { from: 60, to: 60 }])
+})
+
+it('lists an explicitly extracted page and retains its read-only identity across overlapping terms', async () => {
+  const h = await fixture()
+  const page = await h.call('file.list', { sourceId: h.source.id, pages: { from: 60, to: 60 } })
+  expect(page).toMatchObject({ derivedFrom: h.source.id, representations: [{ location: { page: 60 } }] })
+  const sourceId = page.sourceId
+  expect(h.ids.has(sourceId)).toBe(true)
+  const query = ['target', 'tar']
+  const first = await h.call('file.grep', { sourceId, query, limit: 1, pages: { from: 60, to: 60 } })
+  expect(first).toMatchObject({ hits: [{ query: 'target', location: { page: 60 } }], truncated: true })
+  const next = await h.call('file.grep', { sourceId, query, cursor: first.nextCursor })
+  expect(next).toMatchObject({ hits: [{ query: 'tar', location: { page: 60 } }], truncated: false })
+  expect(await h.call('file.read', { sourceId, representationId: 'extracted-1' })).toMatchObject({ text: 'page 60 target' })
 })
 
 it('prepares bounded reads directly from the original source and continues past the first batch without moving derived IDs', async () => {

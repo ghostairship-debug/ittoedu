@@ -55,7 +55,7 @@ async function fixture(html: string) {
     },
     executeChild: async (id, call) => {
       let result: ToolResult
-      if (call.name === 'file.open' || call.name === 'file.create') {
+      if (call.name === 'file.read' && !!(call.input as { path?: string }).path || call.name === 'file.write') {
         const outcome = await files.execute(context, call.name, call.input, host.tools.operationIdentity(runId, id))
         if (outcome.opened) await host.tools.attachRunDocument(runId, outcome.opened.documentId, outcome.opened.writable)
         result = { kind: 'read', data: outcome.data }
@@ -102,7 +102,7 @@ it.each([
   const saved = await createCourseFromHtml({ sourcePath: f.sourcePath }, f.context, f.ports)
   expect(saved).toMatchObject({ kind: 'read', data: { saved: true } })
   expect(tracked.mock.calls.filter(([id]) => id === 'create:import')).toHaveLength(1)
-  expect(tracked.mock.calls.filter(([, call]) => call.name === 'file.create')).toHaveLength(1)
+  expect(tracked.mock.calls.filter(([, call]) => call.name === 'file.write')).toHaveLength(1)
   expect(f.host.registry.get(beforeSave.documentId).read()).toMatchObject({ dirty: false, undoDepth: 1 })
 })
 
@@ -118,7 +118,7 @@ it('honors read-only and a stop barrier before creating any course file', async 
     .toMatchObject({ kind: 'error', code: 'permission-denied' })
   expect(tracked).not.toHaveBeenCalled()
   await expect(createCourseFromHtml({ sourcePath: f.sourcePath }, context, f.ports)).rejects.toThrow('Stopped')
-  expect(tracked.mock.calls.map(([, call]) => call.name)).toEqual(['file.open'])
+  expect(tracked.mock.calls.map(([, call]) => call.name)).toEqual(['file.read'])
   expect(f.host.registry.list().some(snapshot => snapshot.model.kind === 'course-v10')).toBe(false)
   expect((await fs.readdir(f.root)).some(filename => filename.endsWith('.glx'))).toBe(false)
 })
@@ -181,7 +181,7 @@ it('applies current opened JS and JSON plus module and CSS dependencies through 
   const target = await f.host.registry.create({ kind: 'course-v10', project: createBlankCourseProjectV10(), resources: { assets: {}, components: {} } }, 'current-source.h5lesson')
   await f.host.tools.attachRunDocument('import', target.documentId, true)
   const project = await f.host.tools.issueTarget('import', target.documentId, { kind: 'document' })
-  const listed = await f.host.tools.execute('import', 'source-list', { name: 'project.list', input: { project } })
+  const listed = await f.host.tools.execute('import', 'source-list', { name: 'file.list', input: { source: 'project', project } })
   const pagePath = (listed as { data: { files: { type: string; path: string }[] } }).data.files.find(file => file.type === 'structure' && file.path.startsWith('pages/'))!.path
   const applied = await f.host.tools.execute('import', 'source-apply', { name: 'project.apply', input: { project, path: pagePath, from: entryPath, intent: 'insert' } })
   expect(applied).toMatchObject({ kind: 'read', data: { commit: 'committed' } })
@@ -229,7 +229,7 @@ async function inlineProject(f: Awaited<ReturnType<typeof fixture>>, html: strin
   if (created.kind !== 'read') throw new Error('Expected a new course')
   const { documentId, path } = created.data as { documentId: string; path: string }
   const target = await f.ports.documentTarget(documentId, 'write')
-  const listed = await f.ports.executeChild('list', { name: 'project.list', input: { project: target } })
+  const listed = await f.ports.executeChild('list', { name: 'file.list', input: { source: 'project', project: target } })
   const surfaces = (listed as { data: { files: { type: string; path: string }[] } }).data.files.filter(file => file.type === 'structure')
   const output = () => ({ kind: 'read' as const, data: { target, course: { surfaces } } })
   for (const node of [assembly, save]) {
@@ -322,7 +322,7 @@ it('retains a full coupled program as the responsive work entry and accepts ordi
   const blank = await f.host.registry.create({ kind: 'course-v10', project: createBlankCourseProjectV10(), resources: { assets: {}, components: {} } }, 'blank.h5lesson')
   await f.host.tools.attachRunDocument('import', blank.documentId, true)
   const project = await f.host.tools.issueTarget('import', blank.documentId, { kind: 'document' })
-  const listed = await f.host.tools.execute('import', 'blank-list', { name: 'project.list', input: { project } })
+  const listed = await f.host.tools.execute('import', 'blank-list', { name: 'file.list', input: { source: 'project', project } })
   const file = (listed as { data: { files: { type: string; path: string }[] } }).data.files.find(file => file.type === 'structure')!
   // The project-file API intentionally requires insert at a structure path;
   // direct bound AI content uses the same apply service and empty surface owner.

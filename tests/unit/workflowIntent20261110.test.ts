@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { compileWorkflowPlan, validateWorkflowProduct, workflowProductSchema, workflowTaskIdentity } from '../../src/core/tools/WorkflowIntent'
+import { compileWorkflowPlan, plannedWorkflowProduct, validateWorkflowProduct, workflowProductSchema, workflowTaskIdentity } from '../../src/core/tools/WorkflowIntent'
 import { resolveWorkflowDefinition, workflowTool, workflowAdvancedInputSchema } from '../../src/core/tools/WorkflowTools'
 import { createWorkflow, readyWorkflowNodes, reviseWorkflow, validateWorkflowDefinition, resolveWorkflowInput } from '../../src/main/workbench/execution/workflowGraph'
 import { settleWorkflowTool } from '../../src/main/workbench/execution/workflowExecution'
 import { delegationArtifactSource } from '../../src/core/tools/HostArtifactTools'
-import { projectTaskToolDefinition } from '../../src/core/tools/ToolCatalog'
+import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
 import { executeViewCheck, viewCheckInputSchema } from '../../src/core/tools/ViewActionTools'
 
 describe('intent compilation using the existing workflow graph', () => {
@@ -20,8 +20,13 @@ describe('intent compilation using the existing workflow graph', () => {
     expect(income).toMatchObject({ kind: 'worker', label: '收入', product: { file: 'reports/revenue.json', format: 'json', requiredKeys: ['rows', 'total'] },
       delegation: { delivery: 'files', outputs: ['reports/revenue.json'], sources: ['orders.csv', 'stock.csv'] } })
     const save = compiled.nodes.find(node => node.id === income.id + ':save')!
-    expect(save).toMatchObject({ kind: 'tool', needs: [income.id], call: { name: 'artifact.save',
+    expect(save).toMatchObject({ kind: 'tool', needs: [income.id], call: { name: 'file.save',
       input: { source: { $artifact: { node: income.id, name: 'reports/revenue.json' } }, destination: 'reports/revenue.json' } } })
+    if (save.kind !== 'tool' || income.kind !== 'worker') throw new Error('缺少成果交付')
+    expect(plannedWorkflowProduct(compiled, save)).toEqual(income.product)
+    const legacy = { ...save, call: { ...save.call, name: 'artifact.save' } }
+    expect(plannedWorkflowProduct(compiled, legacy)).toEqual(income.product)
+    expect(plannedWorkflowProduct(compiled, { ...save, call: { name: 'file.save', input: { target: 'unrelated' } } })).toBeUndefined()
     const explain = compiled.nodes.find(node => node.id === workflowTaskIdentity('解释'))!
     expect(explain).toMatchObject({ delegation: { delivery: 'text', sources: [] } })
     expect(explain.needs).toContain(income.id)
@@ -54,7 +59,7 @@ describe('intent compilation using the existing workflow graph', () => {
     expect(author.task).toContain('data-guoling-reveal')
     expect(author.task).toContain('data-guoling-nav="step.next"')
     expect(author.task).toContain('data-guoling-nav="step.previous"')
-    expect(publish).toMatchObject({ id: id + ':save', needs: [id], call: { name: 'artifact.save',
+    expect(publish).toMatchObject({ id: id + ':save', needs: [id], call: { name: 'file.save',
       input: { source: { $artifact: { node: id, name: script } }, destination: script } } })
     expect(adopt).toMatchObject({ id: id + ':slides', needs: [publish!.id], call: { name: 'project.apply',
       input: { ...slides, assetBase: '照片', path: 'pages', intent: 'surface.add', pagesFrom: script } } })
@@ -90,7 +95,7 @@ describe('intent compilation using the existing workflow graph', () => {
       const graph = compileWorkflowPlan({ tasks: [author, reader] })
       const id = workflowTaskIdentity(author.name)
       const calls = graph.nodes.flatMap(node => node.kind === 'tool' ? [node.call.name] : [])
-      expect(calls).toEqual(save ? ['artifact.save', 'project.apply', 'file.save', 'view.check', 'view.check'] : ['artifact.save', 'project.apply'])
+      expect(calls).toEqual(save ? ['file.save', 'project.apply', 'file.save', 'view.check', 'view.check'] : ['file.save', 'project.apply'])
       const dependencies = save ? [id, id + suffix, id + ':check-reveal', id + ':check-choice'] : [id, id + suffix]
       expect(graph.nodes.at(-1)!.needs).toEqual(dependencies)
       const revised = resolveWorkflowDefinition({ action: 'revise', revision: 1, reason: '核对最终作品', plan: { tasks: [reader] } }, graph)!
@@ -195,7 +200,7 @@ describe('intent compilation using the existing workflow graph', () => {
       .toEqual({ source: delegationArtifactSource('delegate-one', 'result.json') })
     expect(() => resolveWorkflowInput({ $artifact: { node: 'a', name: 'guessed.json' } }, () => receipt)).toThrow()
     expect(() => validateWorkflowDefinition({ schemaVersion: 2, name: 'bad', nodes: [
-      { id: 'a', kind: 'worker', task: 'A' }, { id: 'b', kind: 'tool', call: { name: 'artifact.save', input: { source: { $artifact: { node: 'a' } } } } },
+      { id: 'a', kind: 'worker', task: 'A' }, { id: 'b', kind: 'tool', call: { name: 'file.save', input: { source: { $artifact: { node: 'a' } } } } },
     ] })).toThrow('outside its transitive dependencies')
   })
   it('checks actual JSON shape instead of treating any produced file as a successful business result', () => {
@@ -233,10 +238,7 @@ describe('intent compilation using the existing workflow graph', () => {
     expect(disclosed).not.toContain('outputs 和 sources')
     expect(JSON.stringify(workflowAdvancedInputSchema)).toContain('outputs 和 sources')
     expect(disclosed.length).toBeLessThan(JSON.stringify(workflowAdvancedInputSchema).length)
-    const general = projectTaskToolDefinition(workflowTool, 'general')
-    expect(JSON.stringify(general)).not.toContain('"const":"creation"')
-    expect(general.description).not.toContain('正式页面')
-    expect(JSON.stringify(projectTaskToolDefinition(workflowTool, 'glx'))).toContain('"const":"creation"')
-    expect(projectTaskToolDefinition(workflowTool, 'general', true)).toEqual(workflowTool)
+    expect(ordinaryTools.map(tool => tool.name)).not.toContain(workflowTool.name)
+    expect(disclosed).toContain('"const":"creation"')
   })
 })

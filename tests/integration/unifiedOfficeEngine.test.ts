@@ -58,15 +58,12 @@ async function fixture(provider: ModelProvider, auxiliary: Pick<HostToolServices
 }
 
 describe('Office content tools in the general execution engine', () => {
-  it('reads a pinned Excel cell from the human draft before offering edits and loads deep edits on demand', async () => {
+  it('reads a pinned Excel cell from the human draft with the ordinary file.read tool and no change to the original', async () => {
     const requests: ModelRequest[] = []
     const target = { sheet: '预算', cell: 'B2' }
     const f = await fixture({ async *stream(request) {
       requests.push(structuredClone(request))
-      if (requests.length === 1) yield complete(request, 'cell', 'office.inspect', {
-        path: filename, object: { format: 'xlsx', target },
-      })
-      else if (requests.length === 2) yield complete(request, 'deep-edit-tool', 'tools.load', { query: 'XML' })
+      if (requests.length === 1) yield complete(request, 'cell', 'file.read', { path: filename })
       else yield complete(request)
     } }, {}, new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('No attachments') } },
       serializePayload: serializeModelPayload }))
@@ -84,24 +81,25 @@ describe('Office content tools in the general execution engine', () => {
       documents: [], workspaceRoot: f.workspace, permission: 'workspace', selection,
       selectionSource: { role: 'conversation', reason: 'fixture' },
       inputContext: { id: 'question', capturedAt: Date.now(), instruction, context: [], attachments: [] },
-      fileContext: { openFiles: [{ ...draft, name: '报价.xlsx', format: 'xlsx', active: true, focus }],
-        references: [{ ...draft, scope: 'range', pinned: true, focus }] } })
+      fileContext: { openFiles: [{ ...draft, name: '报价.xlsx', format: 'xlsx', active: true, focus: { ...focus, range: 'A2' } }],
+        references: [{ ...draft, scope: 'range', pinned: false, focus: { ...focus, range: 'A2' } },
+          { ...draft, scope: 'range', pinned: true, focus }] } })
     const final = await f.engine.wait(started.runId)
     expect(final.status, JSON.stringify(final.failure)).toBe('completed')
     const cell = requests[1]!.messages.find(item => item.role === 'tool' && item.tool_call_id === 'cell')
     expect(JSON.parse(String(cell?.content))).toMatchObject({ kind: 'read', data: {
+      path: filename, focus, writable: false, binding: { fileVersion: draft.fileVersion },
       object: { target, xml: expect.stringContaining('>125<') },
     } })
-    const read = ['office.inspect', 'tools.load']
-    const edit = ['office.edit', ...read]
-    expect(requests.map(request => request.tools?.map(tool => tool.name).sort()))
-      .toEqual([read, edit, ['office.deepEdit', ...edit]])
-    const schema = requests[1]!.tools!.find(tool => tool.name === 'office.edit')!.inputSchema
-    const { content } = schema.properties as { content: { description: string; $ref?: string } }
-    expect(content.description).toMatch(/format.*edits.*sheet.*cell.*value/)
-    expect(content.$ref ? (schema.$defs as Record<string, unknown>)[content.$ref.split('/').at(-1)!] : content)
-      .toMatchObject({ type: 'object' })
-    expect(requests[2]!.tools?.find(tool => tool.name === 'office.deepEdit')?.inputSchema.properties).toHaveProperty('content')
+    expect(requests).toHaveLength(2)
+    const names = requests[0]!.tools!.map(tool => tool.name)
+    expect(names).toContain('file.read')
+    expect(names.some(name => name.startsWith('office.') || name === 'tools.load')).toBe(false)
+    expect(requests[1]!.tools).toEqual(requests[0]!.tools)
+    expect((await office.bindWorking(filename)).fileVersion).toBe(draft.fileVersion)
+    expect(inspectOfficeContent(await fs.readFile(filename), 'xlsx')).toMatchObject({
+      sheets: [{ cells: expect.arrayContaining([expect.objectContaining({ cell: 'B2', value: 80 })]) }],
+    })
   })
 
   it.each(['supported', 'unsupported'] as const)('delivers ordered Office print pages with vision %s and keeps the structural read', async vision => {

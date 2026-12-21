@@ -4,7 +4,6 @@ import { indexHtmlElements, scanHtmlSource } from '../../../shared/html/htmlSour
 import { scripts, syntax } from '../../../shared/html/programRouteSyntax'
 import type { ExecutionRunRecord, ExecutionStart, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { recordedPermissionMode } from '../../../shared/workbench/executionPermission'
-import { toolRegistration } from '../../../core/tools/ToolCatalog'
 import { serviceToolOutcome } from '../../../core/tools/modelToolResult'
 import { authorPageRange, htmlAuthorRead, rawPageRange } from '../../../core/tools/htmlAuthorRead'
 import { containsTarget, htmlProgramTextOrigin, readHtmlAuthorField, readTarget, replaceCourseAuthorField } from '../../../core/tools/ToolTargets'
@@ -20,16 +19,6 @@ import { projectEntryDirectory } from '../../../core/projectFiles/componentPlatf
 import { programAuthorFiles } from './programSelectionContext'
 import type { DocumentRegistry } from '../../../core/documents/DocumentRegistry'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
-
-/** A read-shaped result is not enough: file writes have that shape too. */
-export function manuscriptLookup({ call, result, notInvokedReason }: ExecutionToolRecord) {
-  if (notInvokedReason === 'kept-current' && (call.name === 'file.patch' || call.name === 'file.write')) return true
-  if (['tools.load', 'context.read', 'task.note'].includes(call.name)) return true
-  // Every child effect of a sandbox script is separately journalled.
-  if (call.name === 'programmatic.execute') return result?.kind === 'read' && (result.data as { status?: string })?.status === 'completed'
-  const tool = toolRegistration(call.name)
-  return tool?.capability === 'read' && tool.effect === null
-}
 
 export const FROZEN_HTML_DRAFT = 'frozen-html-draft'
 export const FROZEN_HTML_INPUT = 'frozen-html-input'

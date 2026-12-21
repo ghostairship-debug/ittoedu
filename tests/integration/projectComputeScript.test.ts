@@ -13,7 +13,6 @@ import { ComputeJobService } from '../../src/main/workbench/compute/ComputeJobSe
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
-import { ProgrammaticToolRunner } from '../../src/main/workbench/execution/ProgrammaticToolRunner'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
 import { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
@@ -52,9 +51,9 @@ it('gives the opening author the image geometry and returns a standalone calcula
         { type: 'image_url', image_url: { url: 'data:image/png;base64,' + bytes.toString('base64') } },
       ]))
     }
-    if (current === 3) expect(JSON.stringify(request.messages)).toContain('seats=42')
-    const calls = current === 1 ? [{ id: 'discover', name: 'tools.load', argumentsText: '{"names":["compute.run"]}' }]
-      : current === 2 ? [{ id: 'calculate', name: 'compute.run', argumentsText: JSON.stringify({ code: 'print("seats=42")' }) }] : []
+    if (current === 2) expect(JSON.stringify(request.messages)).toContain('seats=42')
+    expect(request.tools?.some(tool => tool.name === 'compute.run')).toBe(true)
+    const calls = current === 1 ? [{ id: 'calculate', name: 'compute.run', argumentsText: JSON.stringify({ code: 'print("seats=42")' }) }] : []
     yield { type: 'response.completed', requestId: request.requestId, sequence: 1, actualModel: 'fixture', responseId: request.requestId,
       nativeResponse: {}, finishReason: calls.length ? 'tool_calls' : 'stop', toolCalls: calls,
       assistant: { role: 'assistant', content: calls.length ? '' : '共42个座位', ...(calls.length ? { tool_calls: calls.map(call => ({
@@ -66,13 +65,14 @@ it('gives the opening author the image geometry and returns a standalone calcula
   try {
     const instruction = '根据图片和资料统计座位数。'
     const opened = await engine.start({ conversationId: 'author', taskId: 'seats', selection, instruction, permission: 'workspace',
+      selectionSource: { role: 'vision', reason: 'inline image' },
       workspaceRoot: root, documents: [], inputContext: { id: 'images', capturedAt: Date.now(), instruction, context: [],
         attachments: [{ attachmentId: image.id, representationId: 'original-image', role: 'reference', delivery: 'inline' }] } })
     const ended = await engine.wait(opened.runId)
     expect(ended.status, JSON.stringify(ended.failure)).toBe('completed')
-    expect(ended.requests).toHaveLength(3)
-    expect(ended.tools.map(t => t.call.name)).toEqual(['tools.load', 'compute.run', 'job.wait'])
-    expect(ended.tools[2]).toMatchObject({ origin: 'host', result: { kind: 'read', data: { status: 'ready',
+    expect(ended.requests).toHaveLength(2)
+    expect(ended.tools.filter(t => t.origin !== 'host').map(t => t.call.name)).toEqual(['compute.run'])
+    expect(ended.tools.at(-1)).toMatchObject({ result: { kind: 'read', data: { status: 'ready',
       output: { entries: [{ stream: 'stdout', message: 'seats=42' }] } } } })
     expect(start).toHaveBeenCalledOnce()
   } finally {
@@ -94,8 +94,8 @@ print("boundary")`
 it('discovers a newly written workspace tool in a fresh conversation, then runs its embedded copy against the authorized revision', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'project-compute-'))
   const host = new DocumentHostService(path.join(root, 'documents'))
-  // The provider and native process are controlled. The engine, PTC child
-  // dispatcher, file grants, GLX session, Gateway and job store are real.
+  // The provider and native process are controlled. The engine, file grants,
+  // GLX session, Gateway and job store are real.
   const start = vi.fn<ComputeBackend['start']>(async input => {
     input.onLog?.('environment log\n'.repeat(45))
     return { done: Promise.resolve({ exitCode: 0, stdout: 'boundary', stderr: '', truncated: false, cancelled: false }),
@@ -123,39 +123,35 @@ it('discovers a newly written workspace tool in a fresh conversation, then runs 
       expect(text).not.toContain('Long instructions')
       table = ref.projectTables[0].path
       project = ref.target
-    } else if (!turn) {
-      expect(request.tools?.find(tool => tool.name === 'tools.load')?.description).toContain('compute.run')
-      expect(request.tools?.some(tool => tool.name === 'programmatic.execute')).toBe(true)
     }
-    const calls = !turn++ ? [{ id: phase, name: 'programmatic.execute', argumentsText: JSON.stringify({ code: phase }) }] : []
+    const definition = request.tools?.find(tool => tool.name === 'compute.run')
+    expect(definition?.inputSchema.properties).toMatchObject({ script: {}, dependencies: {}, projectSources: {}, inputArgs: {} })
+    const call = (name: string, input: object) => [{ id: `${phase}-${turn}`, name, argumentsText: JSON.stringify(input) }]
+    const previous = request.messages.findLast(message => message.role === 'tool')
+    const receipt = previous && JSON.parse(String(previous.content))
+    let calls: ReturnType<typeof call> = []
+    if (phase === 'author') {
+      if (!turn) calls = call('file.write', { mode: 'create', path: script, content: code, prepareParent: true })
+    } else if (phase === 'reuse' && !turn) {
+      calls = call('file.list', { query: 'boundary.py' })
+    } else if (phase === 'reuse' && turn === 1) {
+      const [match] = receipt.data.matches
+      expect(path.relative(root, match).replaceAll('\\', '/')).toBe(script)
+      calls = call('compute.run', { script: match })
+    } else if (phase === 'embedded' && !turn) {
+      calls = call('compute.run', { project, script, projectSources: [table], inputArgs: true })
+    } else if (turn === (phase === 'reuse' ? 2 : 1)) {
+      const job = receipt.data.job ?? receipt.data.jobId
+      expect(job).toMatch(/^compute-/)
+      calls = call('file.read', { source: 'jobs', job, after: 0, limit: 1 })
+    } else expect(receipt).toMatchObject({ kind: 'read', data: { entries: [{ stream: 'system', message: 'environment log' }] } })
+    turn++
     yield { type: 'response.completed', requestId: request.requestId, sequence: 1, actualModel: 'fixture', responseId: request.requestId,
       nativeResponse: {}, finishReason: calls.length ? 'tool_calls' : 'stop', toolCalls: calls,
       assistant: { role: 'assistant', content: calls.length ? '' : '已核对', ...(calls.length ? { tool_calls: calls.map(call => ({
         id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
   } }
-  const programmatic = new ProgrammaticToolRunner({ execute: async runtime => {
-    if (runtime.code === 'author') {
-      await runtime.call('file.mkdir', { name: 'tools' })
-      await runtime.call('file.write', { path: script, mode: 'create', content: code })
-    } else {
-      const definition = (await runtime.describe!(['compute.run']))[0]
-      expect(definition?.inputSchema.properties).toMatchObject({ script: {}, dependencies: {}, projectSources: {}, inputArgs: {} })
-      const discovered = await runtime.call('tools.load', {})
-      expect(discovered).toMatchObject({ kind: 'read', data: { workspaceScripts: [script] } })
-      const launched = await runtime.call('compute.run', phase === 'embedded'
-        ? { project, script, projectSources: [table], inputArgs: true }
-        : { script: discovered.kind === 'read' && (discovered.data as { workspaceScripts: string[] }).workspaceScripts[0] })
-      if (launched.kind !== 'read') throw new Error('Unexpected compute response')
-      const { job } = launched.data as { job: string }
-      const waited = await runtime.call('job.wait', { job, milliseconds: 5000 })
-      expect(waited).toMatchObject({ kind: 'read', data: { status: 'ready',
-        output: { entries: [{ stream: 'stdout', message: 'boundary' }], complete: true, setupLogEntries: 45, nextAfter: 46 } } })
-      expect(await runtime.call('job.logs', { job, limit: 1 })).toMatchObject({ kind: 'read',
-        data: { entries: [{ stream: 'system', message: 'environment log' }] } })
-    }
-    return { status: 'completed', value: phase }
-  } })
-  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, programmatic, files: host.agentFiles,
+  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles,
     runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }),
     initialCompiler: new PayloadCompiler({ attachments: { readRepresentation: async () => { throw new Error('no attachments') } }, serializePayload: serializeModelPayload }) })
   const run = async (name: string, documentId?: string) => {
@@ -164,8 +160,13 @@ it('discovers a newly written workspace tool in a fresh conversation, then runs 
     const started = await engine.start({ conversationId: name, taskId: name, selection, permission: 'workspace', workspaceRoot: root,
       instruction: '处理报名表', documents: documentId ? [{ documentId, writable: [{ kind: 'document' }] }] : [] })
     const ended = await engine.wait(started.runId)
-    expect(ended.tools[0]?.result, JSON.stringify([ended.failure, ended.tools.map(item => item.result)])).toMatchObject({
-      kind: 'read', data: { status: 'completed' } })
+    expect(ended.status, JSON.stringify([ended.failure, ended.tools.map(item => item.result)])).toBe('completed')
+    if (name !== 'author') {
+      const ready = ended.tools.map(tool => tool.result).find(result => result?.kind === 'read'
+        && (result.data as { status?: string }).status === 'ready')
+      expect(ready).toMatchObject({ kind: 'read', data: { status: 'ready',
+        output: { entries: [{ stream: 'stdout', message: 'boundary' }], complete: true, setupLogEntries: 45, nextAfter: 46 } } })
+    }
   }
   try {
     await run('author')
@@ -203,7 +204,7 @@ it('discovers a newly written workspace tool in a fresh conversation, then runs 
       const result = await host.tools.execute('multi', id, { name: 'compute.run', input: args })
       if (result.kind !== 'read') throw new Error(JSON.stringify(result))
       const { job } = result.data as { job: string }
-      expect(await host.tools.execute('multi', 'wait-' + id, { name: 'job.wait', input: { job, milliseconds: 5000 } }))
+      expect(await host.tools.execute('multi', 'wait-' + id, { name: 'file.read', input: { source: 'jobs', job, waitMs: 5000 } }))
         .toMatchObject({ kind: 'read', data: { status: 'ready' } })
     }
     expect(start.mock.calls[2]?.[0]).toMatchObject({ code: current, inputs: [{ name: '报名.xlsx', bytes: new Uint8Array([41]) }] })

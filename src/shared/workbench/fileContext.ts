@@ -72,9 +72,10 @@ export function formatExecutionFileContext(context: ExecutionFileContext | undef
     ...(officeReference ? [
       '元数据的 page、paragraph、image 使用从 0 开始的索引；用户界面的序号从 1 开始。图片 image 是选择时版本的绘图索引，结构变化后需结合所属 paragraph、媒体 part 与 imageName 重新核实；part 与 shapeIds 是保存时的 OOXML 身份，修改前仍需核实。',
       ...(context.references.some(reference => reference.focus?.tableCells) || context.officeCard?.selection?.format === 'pptx' && context.officeCard.selection.tableCells
-        ? ['PPT 的 tableCells 列出选中单元格的零基 row、column，合并格取左上角。用 office.inspect 核对对应表格的 cells[row][column]，改文字用 office.edit 的 tableCell。'] : []),
+        ? ['PPT 的 tableCells 列出选中单元格的零基 row、column，合并格取左上角。'] : []),
       'Excel focus.ranges 或 selection.ranges 表示同一工作表内多个独立矩形，区域之间的空隙不属于选区；不能用外接矩形代替。',
-      '按需用 office.inspect 读取 PPTX/DOCX/XLSX 的目标页、对象、段落或单元格，其他格式使用现有文件/文档读取工具。写入仍遵守当前任务原有权限、文件版本及对象前置条件；不要把发现或读取范围当作写入授权。',
+      ...(context.officeCard ? ['用 office.inspect 核对目标页、对象、段落或单元格，读取范围不增加写入权限。']
+        : ['用 file.read(path) 读已引用的 Office 选区。按材料分片读取时再加 source=material。PPTX 的 pages 从 1 开始，DOCX 按段落、XLSX 按可见单元格读取。']),
     ] : []),
     JSON.stringify(context),
     ...(context.officeCard ? ['这是当前 Office 文件的临时 AI 编辑卡。选区是起始上下文。根据用户指令修改同一文件内必要的对象，保留其余内容。可按本任务已有授权读取其他文件和引用资料、进行计算并在冻结副本中准备候选。复杂整包修改用 office.acceptCandidate 接受已就绪的 source，不能通过本地代码或其他写入工具覆盖原件。用户明确要求只改选区时，每次修改都设置 onlySelection=true。若用户已启用仅修改此选区，工具会强制限制范围，且不提供能任意写入本地文件的 native compute/local；可用受控 Office 修改和只读材料工具。结果直接应用到当前草稿，请勿另行保存。'] : []),

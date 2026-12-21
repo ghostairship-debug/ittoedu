@@ -1,17 +1,16 @@
-import type { ModelChatMessage, ModelNativeToolCall, ModelToolDefinition, ModelRequest } from '../../../shared/workbench/modelProvider'
+import type { ModelChatMessage, ModelNativeToolCall } from '../../../shared/workbench/modelProvider'
 import type { ExecutionRunRecord, ExecutionStart } from '../../../shared/workbench/execution'
 import { createHash } from 'node:crypto'
 import type { ToolResult, ToolTarget } from '../../../shared/workbench/tools'
 import { isCourseInstanceRange } from '../../../core/tools/ToolTargets'
 import type { ProgrammaticJournalEntry } from '../../../shared/workbench/programmatic'
 import { agentFileReceipt, contentApplyFact, exportFact, modelToolResult, operationFact, saveFact, viewCheckModelResult } from '../../../core/tools/modelToolResult'
-import { htmlActionToolCatalog, isHtmlActionTool } from '../../../core/tools/HtmlActionTools'
 import { modelToolWireName } from '../providers/OpenAIChatProvider'
-import { retireSupersededObservationMessages, type ObservationDocument } from './observationModelInput'
+import { observationTools, retireSupersededObservationMessages, type ObservationDocument } from './observationModelInput'
 import { boundedModelValue, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits, type ModelValueOmission } from '../../../core/tools/modelDeliveryBudget'
 import { isViewObservationTool } from '../../../shared/workbench/viewObservation'
 import { projectProgrammaticModelResult } from './ProgrammaticToolRunner'
-import { familyOfTool, type InitialToolProfile } from '../../../core/tools/ToolCatalog'
+import type { InitialToolProfile } from '../../../core/tools/ToolCatalog'
 import type { DocumentKind } from '../../../shared/workbench/document'
 import { coursewarePlanningStage, type TaskCapabilityProfile } from '../../../shared/workbench/taskCapabilities'
 
@@ -118,7 +117,9 @@ export function projectContentApplyNavigation(result: ToolResult, sourceId: stri
 
 /** Catalog replies retain the actual request outcome while the full directory stays
  * in the original tool receipt. Compare registered family snapshots, not prose. */
-export function projectToolCatalogResult(tool: ProgrammaticJournalEntry, records: readonly ProgrammaticJournalEntry[], sourceId: string): ToolResult | undefined {
+type FamilyOfTool = (name: string) => string | null
+function projectToolCatalogResult(tool: ProgrammaticJournalEntry, records: readonly ProgrammaticJournalEntry[], sourceId: string,
+  familyOfTool?: FamilyOfTool): ToolResult | undefined {
   const result = tool.result
   if (tool.call.name !== 'tools.load' || result?.kind !== 'read' || !result.data || typeof result.data !== 'object'
     || Array.isArray(result.data)) return result
@@ -136,7 +137,7 @@ export function projectToolCatalogResult(tool: ProgrammaticJournalEntry, records
   const input = tool.call.input as { families?: unknown; names?: unknown }
   const requested = new Set([
     ...(Array.isArray(input?.families) ? input.families.filter((value): value is string => typeof value === 'string') : []),
-    ...(Array.isArray(input?.names) ? input.names.flatMap(value => typeof value === 'string' && familyOfTool(value) ? [familyOfTool(value)!] : []) : []),
+    ...(Array.isArray(input?.names) ? input.names.flatMap(value => typeof value === 'string' && familyOfTool?.(value) ? [familyOfTool(value)!] : []) : []),
   ])
   const old = new Map(previous?.map(item => [item.family, item]))
   const available = current.filter(item => previous
@@ -171,9 +172,14 @@ export function htmlObservationOverview(data: HtmlPage) {
     ...(table && modelJsonBytes(table) < modelJsonBytes({ elements: items }) ? table : { elements: items }) }
 }
 
-export function projectCurrentToolResult(tool: ProgrammaticJournalEntry, records: readonly ProgrammaticJournalEntry[], sourceId: string): ToolResult | undefined {
+const historyRead = (ordinary: boolean, sourceId: string) => ordinary
+  ? { tool: 'file.read', input: { source: 'history', sourceId } }
+  : { tool: 'context.read', input: { sourceId } }
+
+export function projectCurrentToolResult(tool: ProgrammaticJournalEntry, records: readonly ProgrammaticJournalEntry[], sourceId: string, ordinary = false, familyOfTool?: FamilyOfTool): ToolResult | undefined {
   if (!tool.result) return tool.result
-  const observation = isViewObservationTool(tool.call.name) || isHtmlActionTool(tool.call.name)
+  const read = ordinary ? 'file.read source=history' : 'context.read'
+  const observation = observationTools.includes(tool.call.name)
   const precision = (tool.call.input as { detail?: string } | null)?.detail
   const result = tool.call.name === 'view.check' ? viewCheckModelResult(tool.result, true) : tool.result
   if (observation && precision !== 'high' && precision !== 'low' && precision !== 'full'
@@ -184,7 +190,7 @@ export function projectCurrentToolResult(tool: ProgrammaticJournalEntry, records
       const action = data.actionReceipt
       const afterAction = action?.application === 'applied' && action.observation === 'complete' && action.goal === 'unverified'
         ? '动作已应用，回执包含动作后的观察。仅缺证据或状态变化时再观察。' : ''
-      const sourceNotice = !data.image ? '未截图。context.read 读完整状态。' : 'context.read 读完整观察，imageIndexes 取原图。'
+      const sourceNotice = !data.image ? '未截图。' + read + ' 读完整状态。' : read + ' 读完整观察，imageIndexes 取原图。'
       const compact = { ...result, data: { ...overview, fullObservationSource: { sourceId,
         notice: afterAction + '省略的 currentUrl 和帧 URL 同 identity.url。元素默认 label=text、role 为空、editable=false。操作用最新句柄。' + sourceNotice } } }
       // Never attach a partial table's JSON paths to the original object rows.
@@ -194,10 +200,10 @@ export function projectCurrentToolResult(tool: ProgrammaticJournalEntry, records
   let projected = modelToolResult(tool.call.name, tool.call.name === 'programmatic.execute'
     ? projectProgrammaticModelResult(tool, records)! : tool.call.name === 'project.apply'
       ? projectContentApplyNavigation(tool.result, sourceId) : tool.call.name === 'tools.load'
-        ? projectToolCatalogResult(tool, records, sourceId)! : agentFileReceipt(tool.call.name, result), { sourceId })
+        ? projectToolCatalogResult(tool, records, sourceId, familyOfTool)! : agentFileReceipt(tool.call.name, result), { sourceId })
   if (tool.call.name === 'compute.run' && projected.kind === 'read' && typeof (tool.call.input as { code?: unknown }).code === 'string') {
     projected = { ...projected, data: { ...projected.data as object,
-      codeRead: { tool: 'context.read', input: { sourceId: sourceId + '#/input/code' } } } }
+      codeRead: historyRead(ordinary, sourceId + '#/input/code') } }
   }
   if (observation && projected.kind === 'read' && projected.data && typeof projected.data === 'object') {
     const data = projected.data as HtmlPage
@@ -206,15 +212,15 @@ export function projectCurrentToolResult(tool: ProgrammaticJournalEntry, records
       ? '动作已应用，回执包含动作后的观察。请用本次结构与可用画面判断实际目标；只有缺少具体证据或状态随后变化时才补观察。' : ''
     const stateOnly = !data.image && (data.detail === 'state' || tool.call.name === 'html.observe')
     projected = { ...projected, data: { ...data, fullObservationSource: { sourceId,
-      notice: stateOnly ? '仅观察文字和控件，未截图。context.read 可回读完整状态。看画布或布局用 '
+      notice: stateOnly ? '仅观察文字和控件，未截图。' + read + ' 可回读完整状态。看画布或布局用 '
         + (isViewObservationTool(tool.call.name) ? 'view.observe' : 'html.observe') + ' 的默认截图。'
-        : actionNotice + '按来源用 context.read 回读同次完整观察；imageIndexes 显式取回同次原图。历史图和句柄不代表当前活动页。' } } }
+        : actionNotice + '按来源用 ' + read + ' 回读同次完整观察；imageIndexes 显式取回同次原图。历史图和句柄不代表当前活动页。' } } }
   }
   return projected
 }
 
 /** A source-backed working value. The caller supplies a trusted original source. */
-export function projectModelDeliveryValue(value: unknown, sourceId: string, maxBytes = MODEL_DELIVERY_BYTES, maxTextChars?: number): unknown {
+export function projectModelDeliveryValue(value: unknown, sourceId: string, maxBytes = MODEL_DELIVERY_BYTES, maxTextChars?: number, ordinary = false): unknown {
   const characterLimit = maxTextChars === undefined ? Infinity : Math.max(1024, maxTextChars)
   if (modelJsonFits(value, maxBytes) && (maxTextChars === undefined || (JSON.stringify(value)?.length ?? 0) <= characterLimit)) return value
   const position = contextSourceIndex(sourceId)
@@ -237,7 +243,7 @@ export function projectModelDeliveryValue(value: unknown, sourceId: string, maxB
     }
     return { ...(preview && typeof preview === 'object' && !Array.isArray(preview) ? preview : { excerpt: preview }),
       modelDelivery: { ...delivery, complete: false, sourceId,
-        read: { tool: 'context.read', input: { sourceId } },
+        read: historyRead(ordinary, sourceId),
         notice: '仅交付有界片段。省略处有 read 时用其续读，原消息按 sourceId 回读。未展示不表示全部成功或已经读取。' } }
   }
   let bytes = Math.max(1024, maxBytes - 700), projected = make(bytes)
@@ -258,14 +264,14 @@ export function projectModelDeliveryValue(value: unknown, sourceId: string, maxB
  * cannot be silently shortened into a different instruction.
  */
 export function projectFinalDeliveryContext(runId: string, messages: readonly ModelChatMessage[], maxBytes = MODEL_DELIVERY_BYTES,
-  hostMessageIndexes: ReadonlySet<number> = new Set(), maxTextChars?: number): ModelChatMessage[] {
+  hostMessageIndexes: ReadonlySet<number> = new Set(), maxTextChars?: number, ordinary = false): ModelChatMessage[] {
   return messages.map((message, index) => {
     if (message.role !== 'tool' && !(hostMessageIndexes.has(index) && ['user', 'assistant'].includes(message.role)
       && !message.tool_calls && !message.nativeResponses && !message.nativeAnthropic) || typeof message.content !== 'string'
       || modelJsonFits(message.content, maxBytes) && (maxTextChars === undefined || message.content.length <= Math.max(1024, maxTextChars))) return message
     let value: unknown = message.content
     try { value = JSON.parse(message.content) } catch { /* Plain text has the same source/range access. */ }
-    const content = JSON.stringify(projectModelDeliveryValue(value, contextMessageId(runId, index), maxBytes, maxTextChars))
+    const content = JSON.stringify(projectModelDeliveryValue(value, contextMessageId(runId, index), maxBytes, maxTextChars, ordinary))
     return { ...message, content }
   })
 }
@@ -274,9 +280,9 @@ export function projectFinalDeliveryContext(runId: string, messages: readonly Mo
 // history retains the previous opaque spelling; recognize it here without
 // renaming calls or making old/approximate aliases executable.
 const receiptWireNames = new Map(['project.read', 'project.apply', 'project.save', 'file.open', 'file.read', 'file.write', 'file.patch', 'file.save', 'document.export', 'task.delivery', 'task.note', 'programmatic.execute',
-  'view.observe', 'view.navigate', 'view.click', 'view.input', 'view.check',
+  'view.navigate', ...observationTools,
   'job.status', 'job.wait', 'job.cancel', 'delegate.agent', 'delegate.resume', 'delegate.readonly', 'delegate.start', 'local.run',
-  ...htmlActionToolCatalog.map(tool => tool.name)].flatMap(name => [
+].flatMap(name => [
   [modelToolWireName(name), name],
   [`tool_${createHash('sha256').update(name).digest('hex').slice(0, 48)}`, name],
 ]))
@@ -366,40 +372,15 @@ export function initialHistorySources(record: Pick<ExecutionRunRecord, 'runId' |
   })
   return sources
 }
-/**
- * Keep disclosure positions in run coordinates. Only append exact extensions of
- * the authorized catalog. Changed descriptions, narrower schemas or lost grants
- * start a fresh layout. No historical definition is ever used to make a call.
- */
-export class ToolDisclosureHistory {
-  private definitions?: string[]
-  private additions: NonNullable<ModelRequest['toolAdditions']> = []
-  update(tools: readonly ModelToolDefinition[], messageCount: number) {
-    const next = tools.map(tool => JSON.stringify(tool))
-    const previous = this.definitions
-    if (!previous || previous.some((definition, i) => definition !== next[i])
-      || this.additions.some(item => item.beforeMessage > messageCount)) this.additions = []
-    else if (next.length > previous.length && this.additions.at(-1)?.beforeMessage !== messageCount)
-      this.additions = [...this.additions, { beforeMessage: messageCount, firstTool: previous.length }]
-    this.definitions = next
-  }
-  // Summaries replace the head only. Tools disclosed before the retained
-  // suffix become top-level tools, without guessing an offset in the summary.
-  project(tailStart: number, messageOffset: number) {
-    return this.additions.filter(item => item.beforeMessage >= tailStart)
-      .map(({ beforeMessage, firstTool }) => ({ beforeMessage: beforeMessage + messageOffset, firstTool }))
-  }
-}
-
 /** The text-only working view: image payloads stay host-retained; the model sees a reference note. */
-export function projectImagesForTextModel(messages: readonly ModelChatMessage[]): ModelChatMessage[] {
+export function projectImagesForTextModel(messages: readonly ModelChatMessage[], ordinary = false): ModelChatMessage[] {
   return messages.map(message => {
     if (!Array.isArray(message.content) || !message.content.some(imagePart)) return message
     let imageIndex = -1
     const content = message.content.map(part => {
       if (!imagePart(part)) return part
       imageIndex++
-      return { type: 'text' as const, text: `图片由宿主保留；本连接不接收图片。需要时用 context.read 配合 imageIndexes=[${imageIndex}] 或独立视觉观察取回。` }
+      return { type: 'text' as const, text: `图片由宿主保留；本连接不接收图片。需要时用 ${ordinary ? 'file.read source=history' : 'context.read'} 配合 imageIndexes=[${imageIndex}] 或独立视觉观察取回。` }
     })
     return { ...message, content }
   })
@@ -432,7 +413,7 @@ function requestedSourcePage(runId: string, content: string, journal: readonly P
 /** A disposable model working view. Original messages and native tool pairing remain owned by RunStore. */
 export function projectExecutionContext(runId: string, messages: readonly ModelChatMessage[], initialCount: number, mode: 'full' | 'bounded' = 'full', textLimit?: number, historicalMessageIndexes: ReadonlySet<number> = new Set(), hostMessageIndexes: ReadonlySet<number> = new Set(), metadata?: ContextProjectionMetadata,
   journal: readonly ProgrammaticJournalEntry[] = [],
-  ordinary?: { tools: readonly { name: string }[]; delivered?: ReadonlyMap<string, string> },
+  ordinary?: { delivered?: ReadonlyMap<string, string> },
   documents: readonly ObservationDocument[] = []) {
   // History is evidence, not authority. Ordinary turns keep the representation
   // that first reached the model. Only an explicit pressure pass may retire it.
@@ -475,7 +456,8 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
     if (message.role === 'tool' && typeof message.tool_call_id === 'string' && callNames.has(message.tool_call_id))
       messageTools.set(index, callNames.get(message.tool_call_id)!)
   })
-  const workingMessages = reducing ? retireSupersededObservationMessages(runId, messages, protectedStart, documents) : messages
+  const read = ordinary ? 'file.read source=history' : 'context.read'
+  const workingMessages = reducing ? retireSupersededObservationMessages(runId, messages, protectedStart, documents, read) : messages
   const sourceExcerpts = new Map<number, ModelChatMessage>()
   const latestNoteIndex = [...messageTools].findLast(([, name]) => name === 'task.note')?.[0]
   let imagesArchived = 0, encodedImageBytesRemoved = 0, toolBytesRemoved = 0
@@ -491,7 +473,7 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
       try {
         const wrapper = JSON.parse(message.content), continuity = wrapper?.continuity
         const source = typeof wrapper?.sourceId === 'string' ? contextSourceIndex(wrapper.sourceId) : null
-        if (ordinary && source && wrapper.notice?.startsWith('历史索引') && ordinary.tools.some(t => t.name === 'context.read')) {
+        if (ordinary && source && wrapper.notice?.startsWith('历史索引')) {
           const delivered = message.role === 'assistant' && ordinary.delivered?.get(wrapper.sourceId)
           const { workingNote, completedOperations, contentSummary } = continuity ?? {}
           // An initial note just mirrors the user's instruction. Preserve real
@@ -504,8 +486,8 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
               sourceRunId: source.runId, workingNote: note, operationSources: completedOperations,
               summaryThroughMessage: continuity.summaryThroughMessage,
             } : undefined,
-            notice: '历史索引，原消息可用 context.read 按 sourceId 回读。'
-              + (wrapper.attachmentCount && ordinary.tools.some(t => t.name === 'material.list') ? '原附件来源可用 material.list 查看。' : '') })
+            notice: '历史索引，原消息可用 file.read 按 source=history 和 sourceId 回读。'
+              + (wrapper.attachmentCount ? '原附件来源可用 file.list 按 source=material 查看。' : '') })
           toolBytesRemoved += Math.max(0, (metadata ? metadata.contentBytes(message) : Buffer.byteLength(message.content)) - Buffer.byteLength(content))
           return { ...message, content }
         }
@@ -523,7 +505,7 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
     }
     if (index < initialCount && !historicalMessageIndexes.has(index) && !(Array.isArray(message.content) && message.content.some(imagePart))) return message
     if (!reducing) return message
-    if (message.role === 'tool' && messageTools.get(index) === 'task.note' && index !== latestNoteIndex && index < protectedStart) {
+    if (!ordinary && message.role === 'tool' && messageTools.get(index) === 'task.note' && index !== latestNoteIndex && index < protectedStart) {
       const content = JSON.stringify({ archivedContext: contextMessageId(runId, index),
         notice: '旧工作笔记回执已归档；当前笔记见最新 task.note 回执或宿主当前工作记录，原笔记可用 context.read 回读。' })
       toolBytesRemoved += Math.max(0, (metadata ? metadata.contentBytes(message) : Buffer.byteLength(String(message.content ?? ''))) - Buffer.byteLength(content))
@@ -537,7 +519,7 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
         imageIndex++
         if (retained.has(`${index}:${partIndex}`)) return part
         imagesArchived++; encodedImageBytesRemoved += metadata ? metadata.imageBytes(part) : Buffer.byteLength(part.image_url.url, 'utf8')
-        return { type: 'text', text: `旧画面已存档；需要比较时用 context.read 的 sourceId=${sourceId}, imageIndexes=[${imageIndex}] 取回。无需为完成流程重复读取旧图；当前页面请重新观察。` }
+        return { type: 'text', text: `旧画面已存档；需要比较时用 ${read} 的 sourceId=${sourceId}, imageIndexes=[${imageIndex}] 取回。无需为完成流程重复读取旧图；当前页面请重新观察。` }
       })
       return { ...message, content }
     }
@@ -553,7 +535,7 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
       const content = JSON.stringify({ archivedContext: sourceId, receipt, characters: message.content.length,
         excerpt: message.content.slice(0, excerptLimit), tail: { offset: Math.max(excerptLimit, message.content.length - tailLimit),
           text: message.content.slice(Math.max(excerptLimit, message.content.length - tailLimit)) },
-        notice: '工作上下文片段，非完整结果；context.read 可按原位置重读。' })
+        notice: '工作上下文片段，非完整结果；' + read + ' 可按原位置重读。' })
       toolBytesRemoved += (metadata ? metadata.contentBytes(message) : Buffer.byteLength(message.content, 'utf8')) - Buffer.byteLength(content, 'utf8')
       return { ...message, content }
     }
@@ -562,7 +544,7 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
       // in function.arguments teaches the model to submit that wrapper as a new
       // business call. Archive prose/results only; originals remain Run-owned.
       const content = typeof message.content === 'string' && message.content.length > archiveThreshold
-        ? `历史过程文本（${message.content.length}字符）已保留于 ${sourceId}；context.read 可重读，当前以正式回执和目标为准。` : message.content
+        ? `历史过程文本（${message.content.length}字符）已保留于 ${sourceId}；${read} 可重读，当前以正式回执和目标为准。` : message.content
       if (typeof message.content === 'string' && typeof content === 'string') toolBytesRemoved += (metadata ? metadata.contentBytes(message) : Buffer.byteLength(message.content)) - Buffer.byteLength(content)
       return { ...message, content }
     }
@@ -602,7 +584,7 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
     const archived: ModelChatMessage = { role: 'assistant', content: JSON.stringify({ archivedContext: sourceId,
       ...(typeof content === 'string' && content ? { text: content } : {}),
       calls: calls.map(call => ({ id: call.id, resultSourceId: contextMessageId(runId, outputs.get(call.id)!), name: call.function.name })),
-      notice: '完整旧回合已归档；这些是历史调用记录，不是待执行调用。原生记录由 Run 保留；实际输入、正文与源码可用 context.read 按来源回读；当前以近轮回执、正式目标和人工调整为准。' }) }
+      notice: '完整旧回合已归档；这些是历史调用记录，不是待执行调用。原生记录由 Run 保留；实际输入、正文与源码可用 ' + read + ' 按来源回读；当前以近轮回执、正式目标和人工调整为准。' }) }
     let beforeBytes = Buffer.byteLength(JSON.stringify(projected[index]))
     projected[index] = archived
     archiveIndexes.add(index)
@@ -610,7 +592,7 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
       beforeBytes += Buffer.byteLength(JSON.stringify(projected[outputIndex]))
       const output = projected[outputIndex]!
       projected[outputIndex] = { role: 'assistant', content: JSON.stringify({ archivedContext: contextMessageId(runId, outputIndex),
-        callId: id, receipt: output.content, notice: '已归档回合的实际工具回执，不是新授权；完整原文可用 context.read 回读。' }) }
+        callId: id, receipt: output.content, notice: '已归档回合的实际工具回执，不是新授权；完整原文可用 ' + read + ' 回读。' }) }
       archiveIndexes.add(outputIndex)
     }
     const afterBytes = Buffer.byteLength(JSON.stringify(archived))
@@ -618,7 +600,7 @@ export function projectExecutionContext(runId: string, messages: readonly ModelC
     toolBytesRemoved += beforeBytes - afterBytes
   }
   const bounded = projectFinalDeliveryContext(runId, projected, MODEL_DELIVERY_BYTES, archiveIndexes,
-    Number.isSafeInteger(textLimit) && textLimit! > 0 ? textLimit : undefined)
+    Number.isSafeInteger(textLimit) && textLimit! > 0 ? textLimit : undefined, !!ordinary)
   // Final delivery preserves positions and unchanged identities. JSON array
   // punctuation cancels, so count only messages actually changed by that step.
   toolBytesRemoved += Math.max(0, projected.length === bounded.length ? projected.reduce((sum, message, index) =>

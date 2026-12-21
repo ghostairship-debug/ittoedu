@@ -1,5 +1,6 @@
 {
-  "description": "向已观察页面或容器插入专业元素或独立choice/reveal/sort/variable互动，不新建页面或额外标题。target用句柄或project.list/read页面path。choice:{options:[{text,correct:true?}],prompt?,feedback?}只表达一次答案，非评分用graded:false；其余互动用同名业务字段，细节见schema。table/chart用短业务数据，软件生成身份、默认样式和无坐标放置，空间不足明确诊断。多对象共同排版可用project.apply的HTML/CSS测量装配，guoling-native沿用text/table/chart/choice业务输入；必须原生的标题用nativeType:text，inputs:{text,appearance?:{fontSize,bold,color}}并生成独立可编辑对象。ACK products返回可续改target。显式尺寸/位置保持；index/after/at择一，Flow at为正文光标，destination=document正文、paper浮层。appearance用实际专业样式字段，互动通过Source/style调整。click可同次绑定正式规则；沿ACK接续，无需整页遍历。",
+  "catalog": "extension",
+  "description": "向已观察页面或容器插入专业元素或独立choice/reveal/sort/variable互动，不新建页面或额外标题。target用句柄或file.list source=project/read页面path。choice:{options:[{text,correct:true?}],prompt?,feedback?}只表达一次答案，非评分用graded:false；其余互动用同名业务字段，细节见schema。table/chart用短业务数据，软件生成身份、默认样式和无坐标放置，空间不足明确诊断。多对象共同排版可用project.apply的HTML/CSS测量装配，guoling-native沿用text/table/chart/choice业务输入；必须原生的标题用nativeType:text，inputs:{text,appearance?:{fontSize,bold,color}}并生成独立可编辑对象。ACK products返回可续改target。显式尺寸/位置保持；index/after/at择一，Flow at为正文光标，destination=document正文、paper浮层。appearance用实际专业样式字段，互动通过Source/style调整。click可同次绑定正式规则；沿ACK接续，无需整页遍历。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
@@ -1137,7 +1138,7 @@
       }
     ]
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "manual": {
     "group": "edit",
     "label": "插入专业元素",

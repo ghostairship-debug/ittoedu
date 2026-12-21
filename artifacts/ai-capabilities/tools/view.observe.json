@@ -1,194 +1,23 @@
 {
-  "description": "在隔离预览试运行已授权的课件或 HTML，观察真实画面、结构和元素 handle，使用 view.click 点击或 view.input 输入。核对文字、数字和控件用 detail=state，保留真实状态和句柄，跳过截图。看布局或画布用默认截图。课件用 project.list 的页面/对象 path 与可选 project，或 target。整工程从正式入口播放，页面从作者设置的初始状态播放，已绑定状态或基底的 target 精确观察该状态。HTML 用已打开文件 target/path，已通过 file.open 固定唯一 HTML 后可省略目标。HTML 支持 query/offset/limit/cursor，cursor 续同次观察。课件截图可用 clip:{x,y,width,height}（viewport CSS 像素），结构仍为全 viewport，元素保留原坐标。可用 viewport:{width,height} 设置预览尺寸，同版本后续省略沿用，尺寸变更须新捕获并使用新句柄。回执 source/identity/coverage 说明版本与范围。同版本隔离会话保留运行状态，源码变化后重建。观察和输入不改作者工程或用户现场。purpose 默认 required，可选诊断用 diagnostic，不可用时明确未验证。",
+  "catalog": "core",
+  "description": "观察实际画面和状态，high 取全部元素，state 查状态，errors 读已记录的网页错误。",
   "inputSchema": {
-    "$defs": {
-      "__schema0": {
-        "additionalProperties": false,
-        "properties": {
-          "clip": {
-            "$ref": "#/$defs/__schema9"
-          },
-          "cursor": {
-            "$ref": "#/$defs/__schema8"
-          },
-          "detail": {
-            "$ref": "#/$defs/__schema1"
-          },
-          "limit": {
-            "$ref": "#/$defs/__schema7"
-          },
-          "offset": {
-            "$ref": "#/$defs/__schema6"
-          },
-          "purpose": {
-            "$ref": "#/$defs/__schema10"
-          },
-          "query": {
-            "$ref": "#/$defs/__schema5"
-          },
-          "target": {
-            "maxLength": 200,
-            "minLength": 1,
-            "type": "string"
-          },
-          "viewport": {
-            "$ref": "#/$defs/__schema2"
-          }
-        },
-        "required": [
-          "target"
-        ],
-        "type": "object"
-      },
-      "__schema1": {
-        "enum": [
-          "auto",
-          "low",
-          "high",
-          "state"
-        ],
-        "type": "string"
-      },
-      "__schema10": {
-        "enum": [
-          "required",
-          "diagnostic"
-        ],
-        "type": "string"
-      },
-      "__schema11": {
-        "additionalProperties": false,
-        "properties": {
-          "clip": {
-            "$ref": "#/$defs/__schema9"
-          },
-          "cursor": {
-            "$ref": "#/$defs/__schema8"
-          },
-          "detail": {
-            "$ref": "#/$defs/__schema1"
-          },
-          "limit": {
-            "$ref": "#/$defs/__schema7"
-          },
-          "offset": {
-            "$ref": "#/$defs/__schema6"
-          },
-          "path": {
-            "maxLength": 500,
-            "minLength": 1,
-            "type": "string"
-          },
-          "project": {
-            "maxLength": 1000,
-            "minLength": 1,
-            "type": "string"
-          },
-          "purpose": {
-            "$ref": "#/$defs/__schema10"
-          },
-          "query": {
-            "$ref": "#/$defs/__schema5"
-          },
-          "viewport": {
-            "$ref": "#/$defs/__schema2"
-          }
-        },
-        "required": [
-          "path"
-        ],
-        "type": "object"
-      },
-      "__schema12": {
-        "additionalProperties": false,
-        "properties": {
-          "clip": {
-            "$ref": "#/$defs/__schema9"
-          },
-          "cursor": {
-            "$ref": "#/$defs/__schema8"
-          },
-          "detail": {
-            "$ref": "#/$defs/__schema1"
-          },
-          "limit": {
-            "$ref": "#/$defs/__schema7"
-          },
-          "offset": {
-            "$ref": "#/$defs/__schema6"
-          },
-          "purpose": {
-            "$ref": "#/$defs/__schema10"
-          },
-          "query": {
-            "$ref": "#/$defs/__schema5"
-          },
-          "viewport": {
-            "$ref": "#/$defs/__schema2"
-          }
-        },
-        "type": "object"
-      },
-      "__schema2": {
-        "additionalProperties": false,
-        "description": "观察视口总面积不能超过 4194304 CSS 像素",
-        "properties": {
-          "height": {
-            "$ref": "#/$defs/__schema4"
-          },
-          "width": {
-            "$ref": "#/$defs/__schema3"
-          }
-        },
-        "required": [
-          "width",
-          "height"
-        ],
-        "type": "object"
-      },
-      "__schema3": {
-        "maximum": 4096,
-        "minimum": 240,
-        "type": "integer"
-      },
-      "__schema4": {
-        "maximum": 4096,
-        "minimum": 200,
-        "type": "integer"
-      },
-      "__schema5": {
-        "type": "string"
-      },
-      "__schema6": {
-        "maximum": 9007199254740991,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "__schema7": {
-        "exclusiveMinimum": 0,
-        "maximum": 9007199254740991,
-        "type": "integer"
-      },
-      "__schema8": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "__schema9": {
+    "additionalProperties": false,
+    "properties": {
+      "clip": {
         "additionalProperties": false,
         "properties": {
           "height": {
-            "exclusiveMinimum": 0,
-            "type": "number"
+            "type": "integer"
           },
           "width": {
-            "exclusiveMinimum": 0,
-            "type": "number"
+            "type": "integer"
           },
           "x": {
-            "type": "number"
+            "type": "integer"
           },
           "y": {
-            "type": "number"
+            "type": "integer"
           }
         },
         "required": [
@@ -198,36 +27,65 @@
           "height"
         ],
         "type": "object"
+      },
+      "cursor": {
+        "type": "string"
+      },
+      "detail": {
+        "enum": [
+          "auto",
+          "low",
+          "high",
+          "state",
+          "errors"
+        ],
+        "type": "string"
+      },
+      "limit": {
+        "type": "integer"
+      },
+      "offset": {
+        "type": "integer"
+      },
+      "path": {
+        "type": "string"
+      },
+      "project": {
+        "type": "string"
+      },
+      "purpose": {
+        "enum": [
+          "required",
+          "diagnostic"
+        ],
+        "type": "string"
+      },
+      "query": {
+        "type": "string"
+      },
+      "target": {
+        "type": "string"
+      },
+      "viewport": {
+        "additionalProperties": false,
+        "properties": {
+          "height": {
+            "type": "integer"
+          },
+          "width": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "width",
+          "height"
+        ],
+        "type": "object"
       }
     },
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "anyOf": [
-      {
-        "$ref": "#/$defs/__schema0"
-      },
-      {
-        "$ref": "#/$defs/__schema11"
-      },
-      {
-        "$ref": "#/$defs/__schema12"
-      }
-    ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
-  "manual": {
-    "group": "read",
-    "label": "查看页面",
-    "targetKinds": [
-      "course-surface",
-      "course-instance",
-      "course-location",
-      "course-owner",
-      "course-state",
-      "course-object",
-      "document"
-    ]
-  },
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "name": "view.observe",
   "version": 1
 }

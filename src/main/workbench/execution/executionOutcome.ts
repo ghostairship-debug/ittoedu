@@ -12,16 +12,28 @@ import { agentFileMutationNames } from '../../../core/tools/AgentFileTools'
 import { resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
 import { workflowArtifactSource } from './workflowArtifacts'
 import path from 'node:path'
-import { toolRegistration } from '../../../core/tools/ToolCatalog'
-import { committedFact, contentApplyFact, currentExport, currentSave, exportFact, knownApplication, operationFact, saveFact, savedSelection, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
+import { ordinaryToolCapability, ordinaryToolEffect, ordinaryToolRoute } from '../../../core/tools/ordinaryTools'
+import { isNativeAgentMessage } from '../../../core/tools/NativeTaskDelivery'
+import { committedFact, contentApplyFact, currentExport, currentSave, exportFact, jobViewReceipt, knownApplication, operationFact, saveFact, savedSelection, serviceToolOutcome, toolFailed } from '../../../core/tools/modelToolResult'
 
 export const committed = (result?: ToolResult): result is Extract<ToolResult, { kind: 'document-operation' }> =>
   result?.kind === 'document-operation' && (result.result.status === 'applied' || result.result.status === 'unchanged')
 
-export const fileCreated = (name: string, result?: ToolResult): boolean => (name === 'file.create'
+export const fileCreated = (name: string, result?: ToolResult): boolean => (name === 'file.create' || name === 'file.write'
   || name === 'course.importPptx' && serviceToolOutcome(name, result)?.status === 'saved') && result?.kind === 'read'
   && !!result.data && typeof result.data === 'object'
   && (result.data as { operation?: { status?: unknown } }).operation?.status === 'success'
+
+/** Only a physical open can bind a path to a live document. */
+export function fileOpened(tool: ExecutionToolRecord): boolean {
+  if (tool.result?.kind !== 'read' || !tool.result.data || typeof tool.result.data !== 'object') return false
+  const data = tool.result.data as { documentId?: unknown; path?: unknown; kind?: unknown }
+  if (typeof data.documentId !== 'string' || !data.documentId || typeof data.path !== 'string') return false
+  if (tool.call.name === 'file.open') return true
+  return tool.call.name === 'file.read' && ordinaryToolRoute(tool.call.name, tool.call.input) === 'file'
+    && (data.kind === 'course-v10' || (tool.call.input as { detail?: unknown } | null)?.detail === 'object'
+      && (data.kind === 'markdown' || data.kind === 'text'))
+}
 
 /** Durable host receipts identify a run's documents, including one created after an empty start. */
 export function trustedRunDocumentIds(record: ExecutionRunRecord): string[] {
@@ -30,9 +42,9 @@ export function trustedRunDocumentIds(record: ExecutionRunRecord): string[] {
     if (tool.state !== 'returned') continue
     const receipt = committedFact(tool.call.name, tool.result)
     if (receipt) { ids.add(receipt.documentId); continue }
-    if (tool.call.name !== 'file.open' && !fileCreated(tool.call.name, tool.result)) continue
     const data = tool.result?.kind === 'read' && tool.result.data && typeof tool.result.data === 'object'
-      ? tool.result.data as { documentId?: unknown; path?: unknown } : null
+      ? tool.result.data as { documentId?: unknown; path?: unknown; kind?: unknown } : null
+    if (!fileOpened(tool) && !fileCreated(tool.call.name, tool.result)) continue
     if (typeof data?.documentId === 'string' && data.documentId && typeof data.path === 'string') ids.add(data.documentId)
   }
   return [...ids]
@@ -158,13 +170,19 @@ export function currentContentRepaired(tool: SettledExecutionTool): boolean {
 }
 
 type PendingJob = { kind: 'image' | 'compute' | 'delegation'; id: string; requiresArtifactRead?: boolean }
+export const delegationJobProducer = ({ call }: Pick<ExecutionToolRecord, 'call'>) =>
+  ordinaryToolEffect(call.name, call.input) === 'delegation-job'
+  || (call.name === 'delegate.agent' ? !isNativeAgentMessage(call.input)
+    : ['delegate.resume', 'delegate.readonly', 'delegate.start', 'delegate.acp', 'workflow.interaction-review'].includes(call.name))
+const artifactSave = ({ call }: ExecutionToolRecord) => call.name === 'artifact.save'
+  || call.name === 'file.save' && !!call.input && typeof call.input === 'object' && 'source' in call.input
 const pendingJob = (tool: ExecutionToolRecord): PendingJob | null => {
   if (serviceToolOutcome(tool.call.name, tool.result)?.status !== 'pending' || tool.result?.kind !== 'read') return null
   const data = tool.result.data as { job?: unknown; jobId?: unknown; kind?: unknown }
-  if (['job.status', 'job.wait', 'job.cancel'].includes(tool.call.name)
+  if (jobViewReceipt(tool.call.name, data)
     && ['image', 'compute', 'delegation'].includes(String(data.kind)) && typeof (data.job ?? data.jobId) === 'string')
     return { kind: data.kind as PendingJob['kind'], id: (data.job ?? data.jobId) as string, requiresArtifactRead: false }
-  const delegation = toolRegistration(tool.call.name)?.effect === 'delegation-job' || tool.call.name === 'workflow.interaction-review'
+  const delegation = delegationJobProducer(tool)
   // A status read is also a dated observation of this same job. Its pending
   // result must settle from later owner receipts, rather than remain current forever.
   return (tool.call.name === 'image.generate' || tool.call.name === 'image.edit' || tool.call.name === 'image.status'
@@ -226,8 +244,9 @@ function studioCandidateSealed(record: ExecutionRunRecord, launch: ExecutionTool
 function formalDocumentJobReceipt(tool: ExecutionToolRecord, pending: PendingJob): boolean {
   if (pending.kind !== 'delegation' || tool.state !== 'returned' || tool.result?.kind !== 'read') return false
   const data = tool.result.data as { job?: unknown; jobId?: unknown; kind?: unknown; status?: unknown; terminal?: unknown;
-    snapshot?: unknown; documentDelivery?: unknown } | null
-  const documentJobView = ['job.wait', 'job.status'].includes(tool.call.name) && data?.kind === 'delegation'
+    snapshot?: unknown; documentDelivery?: unknown; detail?: unknown } | null
+  const documentJobView = jobViewReceipt(tool.call.name, data) && data?.kind === 'delegation'
+    && data.detail !== 'diagnostic'
   const documentDelegate = ['delegate.agent', 'delegate.resume'].includes(tool.call.name)
     && (data?.kind === undefined || data.kind === 'delegation')
   if ((documentJobView || documentDelegate)
@@ -287,14 +306,15 @@ const terminalJobReceipt = (tool: ExecutionToolRecord, pending: PendingJob, reco
   if (formalWorkflowReviewReceipt(tool, pending, record)) return true
   if (toolFailed(tool.call.name, tool.result)) return false
   const data = tool.result.data as { job?: unknown; jobId?: unknown; kind?: unknown; status?: unknown; terminal?: unknown;
-    sourceKind?: unknown; sourceId?: unknown; verifiedBytes?: unknown } | null
-  if (tool.call.name === 'artifact.save') return data?.status === 'written' && data.sourceKind === pending.kind
+    sourceKind?: unknown; sourceId?: unknown; verifiedBytes?: unknown; detail?: unknown } | null
+  if (artifactSave(tool)) return data?.status === 'written' && data.sourceKind === pending.kind
     && typeof data.sourceId === 'string' && data.sourceId.startsWith(`${pending.id}@`)
-  if (pending.kind === 'delegation' && pending.requiresArtifactRead !== false) return tool.call.name === 'delegate.read' && data?.job === pending.id
+  if (pending.kind === 'delegation' && pending.requiresArtifactRead !== false) return (tool.call.name === 'delegate.read'
+    || tool.call.name === 'file.read' && (tool.call.input as { source?: unknown } | null)?.source === 'artifact') && data?.job === pending.id
     && data.status === 'read' && data.verifiedBytes === true
   if (!data || (data.job ?? data.jobId) !== pending.id) return false
   if (tool.call.name === 'image.status') return pending.kind === 'image' && data.status === 'ready'
-  if (tool.call.name !== 'job.wait' && tool.call.name !== 'job.status') return false
+  if (!jobViewReceipt(tool.call.name, data) || data.detail === 'diagnostic') return false
   return data.kind === pending.kind && data.terminal === true
     && data.status === 'ready'
 }
@@ -343,14 +363,16 @@ function stable(value: unknown): unknown {
 }
 function sameObservedTarget(failed: ExecutionToolRecord, later: ExecutionToolRecord): boolean {
   if (!(isViewObservationTool(failed.call.name) ? isViewObservationTool(later.call.name)
-    : failed.call.name === 'html.observe' && later.call.name === 'html.observe')
+    : failed.call.name === 'html.observe' && (later.call.name === 'html.observe' || later.call.name === 'view.observe'))
     || later.state !== 'returned' || failedTool(later) || later.result?.kind !== 'read') return false
   const receipt = (tool: ExecutionToolRecord) => tool.result?.kind === 'read' && tool.result.data && typeof tool.result.data === 'object'
-    ? tool.result.data as { identity?: { documentId?: unknown; locationId?: unknown; stateId?: unknown }; image?: { resourceId?: unknown } } : null
+    ? tool.result.data as { identity?: { documentId?: unknown; locationId?: unknown; stateId?: unknown; epoch?: unknown; revision?: unknown }; image?: { resourceId?: unknown } } : null
   const before = receipt(failed), after = receipt(later)
   if (typeof after?.identity?.documentId !== 'string' || typeof after.image?.resourceId !== 'string') return false
   if (typeof before?.identity?.documentId === 'string') return before.identity.documentId === after.identity.documentId
     && before.identity.locationId === after.identity.locationId
+    && (failed.call.name !== 'html.observe' || later.call.name !== 'view.observe'
+      || before.identity.epoch === after.identity.epoch && before.identity.revision === after.identity.revision)
     && (before.identity.stateId ?? null) === (after.identity.stateId ?? null)
   return !!failed.effectTargets?.length && !!later.effectTargets?.length
     && JSON.stringify(stable(failed.effectTargets)) === JSON.stringify(stable(later.effectTargets))
@@ -475,9 +497,27 @@ export function newFileDeliveryFacts(record: ExecutionRunRecord): NewFileDeliver
 const unconfirmedSave = (fact: NewFileDeliveryFact) => fact.revision !== null
   && (fact.savedRevision === null || fact.savedRevision < fact.revision)
 
+const imageProducer = (name: string) => ['image.generate', 'image.edit', 'image.fetch'].includes(name)
+
+/** Historic and workflow receipts can survive changes to the live model catalog. */
+function requestedOutput(tool: ExecutionToolRecord) {
+  if (tool.notInvokedReason || tool.call.name === 'programmatic.execute') return false
+  const { name, input } = tool.call
+  if (name === 'delegate.agent' && isNativeAgentMessage(input)) return false
+  const capability = ordinaryToolCapability(name)
+  if (capability) return capability !== 'read' && ordinaryToolEffect(name, input) !== 'job-cancel'
+  if (imageProducer(name) || fileMutations.has(name) || artifactSave(tool)) return true
+  if (delegationJobProducer(tool)) return name !== 'delegate.readonly' && name !== 'workflow.interaction-review'
+  if (name === 'surface.remix.inspect' || name === 'course.recipes' || name === 'office.inspect'
+    || name === 'asset.search' || name === 'media.discover') return false
+  return tool.result?.kind === 'document-operation' || !!tool.writeScopes?.length
+    || /^(?:office|asset|media|course|object|surface|interaction|presentation|teacher|text)\./.test(name)
+    || ['batch', 'html.update', 'project.apply', 'mcp.invoke'].includes(name)
+}
+
 function hasConfirmedOutput(record:ExecutionRunRecord):boolean {
   return record.tools.some(tool=>persistedToolWork(tool.call.name,tool.result)
-    ||toolRegistration(tool.call.name)?.capability==='resource'&&delivered(tool))
+    ||imageProducer(tool.call.name)&&delivered(tool))
     ||record.tools.some((tool,index)=>{
       const pending=pendingJob(tool)
       return !!pending&&(formalDocumentJobReceipt(tool,pending)||studioCandidateSealed(record,tool,pending)
@@ -548,7 +588,7 @@ function deliveryCompletionIssues(record:ExecutionRunRecord):ExecutionCompletion
   // version. This is an output obligation, independently of intermediate calls.
   const publications=new Map<string,{tool:ExecutionToolRecord;status:string;path:string}>()
   for(const tool of record.tools){
-    if(toolRegistration(tool.call.name)?.effect!=='artifact-delivery'||tool.result?.kind!=='read')continue
+    if(!artifactSave(tool)||tool.result?.kind!=='read')continue
     const data=tool.result.data as {sourceKind?:unknown;sourceId?:unknown;path?:unknown;version?:unknown;status?:unknown}|null
     if(!data||![data.sourceKind,data.sourceId,data.path,data.version,data.status].every(value=>typeof value==='string'))continue
     const identity=JSON.stringify([data.sourceKind,data.sourceId,pathKey(data.path as string),data.version])
@@ -560,7 +600,7 @@ function deliveryCompletionIssues(record:ExecutionRunRecord):ExecutionCompletion
   for(const publication of publications.values())if(publication.status!=='written')
     issues.push({name:publication.tool.call.name,status:'unverified',callId:publication.tool.callId,receiptCallId:publication.tool.callId,
       requestId:publication.tool.requestId,message:publication.path+' 的指定来源版本尚未确认实际写入'})
-  const saveRequests=record.tools.filter(tool=>['file.save','project.save'].includes(tool.call.name)&&!currentSave(saveFact(tool.call.name,tool.result))&&!savedSelection(tool)
+  const saveRequests=record.tools.filter(tool=>['file.save','project.save'].includes(tool.call.name)&&!artifactSave(tool)&&!currentSave(saveFact(tool.call.name,tool.result))&&!savedSelection(tool)
     ||['task.delivery','task.finish'].includes(tool.call.name)&&deliveryInput(tool)!==null&&!deliveryInput(tool)?.format)
   const saves=record.tools.flatMap(tool=>{
     const fact=saveFact(tool.call.name,tool.result)
@@ -741,9 +781,9 @@ export function terminalModelFailure(record: ExecutionRunRecord) {
 function completionJobObservation(tool: ExecutionToolRecord, pending: NonNullable<ReturnType<typeof pendingJob>>) {
   if (tool.state !== 'returned' || tool.result?.kind !== 'read') return null
   const data = tool.result.data as { job?: unknown; jobId?: unknown; kind?: unknown; status?: unknown; terminal?: unknown;
-    failure?: { outcome?: unknown }; snapshot?: { reason?: unknown; failure?: { outcome?: unknown; message?: unknown } } } | null
+    detail?: unknown; failure?: { outcome?: unknown }; snapshot?: { reason?: unknown; failure?: { outcome?: unknown; message?: unknown } } } | null
   if (!data || (data.job ?? data.jobId) !== pending.id) return null
-  return (tool.call.name === 'job.wait' || tool.call.name === 'job.status' || tool.call.name === 'job.cancel') && data.kind === pending.kind
+  return jobViewReceipt(tool.call.name, data) && data.detail !== 'diagnostic' && data.kind === pending.kind
     || tool.call.name === 'image.status' && pending.kind === 'image' ? data : null
 }
 const knownJobFailure = (tool: ExecutionToolRecord, data: NonNullable<ReturnType<typeof completionJobObservation>>) =>
@@ -762,7 +802,7 @@ function nativeDeclarationCompletionIssues(record: ExecutionRunRecord): Executio
       item.level === 'error' && item.code === 'html-native-declaration-unfulfilled') : []
     if (!rejected.length) return []
     const files = [...new Set(rejected.flatMap(item => item.file ? [item.file] : []))]
-    return [{ name: 'project.apply', status: 'unverified', code: 'html-native-declaration-unfulfilled',
+    return [{ name: tool.call.name, status: 'unverified', code: 'html-native-declaration-unfulfilled',
       callId: tool.callId, requestId: tool.requestId, receiptCallId: tool.callId,
       message: `必要原生声明未兑现${files.length ? `（${files.join('、')}）` : ''}；当前生产尝试未完成，其他提交或保存不能证明该声明已被替代。原拒绝已保留；修正完整输入后可明确开始新的生产尝试，未自动重跑。` }]
   })
@@ -793,7 +833,12 @@ export function executionCompletionIssues(record: ExecutionRunRecord): Execution
         if (data.status === 'unknown' || data.failure?.outcome === 'unknown' || data.snapshot?.failure?.outcome === 'unknown') {
           status = 'unknown'; message = '原作业结果未知；请查询原作业，不要重新提交'
         } else if (data.terminal === true && data.status === 'ready') {
-          status = 'unverified'; message = '原作业已完成，成果可读取；尚未回读所需结果'
+          const application = pending.kind === 'image' && serviceToolOutcome(later.call.name, later.result)
+          if (application && (application.status === 'failed' || application.status === 'unknown')) {
+            status = application.status; message = application.message
+          } else {
+            status = 'unverified'; message = '原作业已完成，成果可读取；尚未回读所需结果'
+          }
         } else if (knownJobFailure(later, data)) {
           status = 'failed'
           // Reading the same ended failure again is not a new failure that
@@ -820,13 +865,7 @@ export function executionCompletionIssues(record: ExecutionRunRecord): Execution
     currentJobs.add(key)
     return true
   })
-  const attemptedOutput=record.tools.some(tool=>!tool.notInvokedReason
-    &&tool.call.name!=='programmatic.execute'
-    &&['write','save'].includes(toolRegistration(tool.call.name)?.capability??''))
-  const attemptedResource=record.tools.some(tool=>!tool.notInvokedReason
-    &&tool.call.name!=='programmatic.execute'
-    &&toolRegistration(tool.call.name)?.capability==='resource')
-  if((attemptedOutput||attemptedResource)&&!hasConfirmedOutput(record))
+  if(record.tools.some(requestedOutput)&&!hasConfirmedOutput(record))
     issues.push({name:'交付',status:'unverified',message:'尚未取得正式内容应用、文件创建、保存或写出的成果回执；中间诊断已保留'})
   for (const fact of newFileDeliveryFacts(record).filter(unconfirmedSave)) {
     const receipt = record.tools.slice().reverse().find(tool => {
@@ -922,7 +961,7 @@ export function runEndSummary(record: ExecutionRunRecord): string | undefined {
     }))
   const scaffolds = fileFacts.filter(fact => fact.revision === null && isNativeProjectFilename(fact.label) && !importedDocuments.has(fact.documentId))
   if (scaffolds.length) parts.push(`仅有创建回执、未见课件内容提交：${scaffolds.map(fact => fact.label).join('、')}`)
-  const savedArtifacts = record.tools.filter(tool => tool.call.name === 'artifact.save'
+  const savedArtifacts = record.tools.filter(tool => artifactSave(tool)
     && serviceToolOutcome(tool.call.name, tool.result)?.status === 'written').length
   if (savedArtifacts) parts.push(`已保存 ${savedArtifacts} 项作业成果`)
   const savedOffice = new Set(record.tools.filter(tool => tool.call.name.startsWith('office.')

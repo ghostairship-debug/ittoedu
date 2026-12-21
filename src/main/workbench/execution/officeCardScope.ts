@@ -2,7 +2,7 @@ import path from 'node:path'
 import { docxCardReplacementSchema, docxCardTextRange, officeContentSchemas, xlsxCardMatrixSchema, xlsxCardRectangle } from '../../../core/tools/OfficeContentTools'
 import type { OfficeCardTarget } from '../../../shared/workbench/fileContext'
 import type { ModelToolCall } from '../../../shared/workbench/tools'
-import { toolRegistration } from '../../../core/tools/ToolCatalog'
+import { isOrdinaryTool, ordinaryToolCapability, ordinaryToolEffect } from '../../../core/tools/ordinaryTools'
 import { xlsxRangeTransferBounds } from '../../../shared/workbench/xlsxRangeTransfer'
 import { cellName } from '../../../shared/workbench/xlsxCoordinates'
 import { xlsxSelectionContains, xlsxSelectionCovers, xlsxSelectionRectangles } from '../../../shared/workbench/xlsxSelection'
@@ -11,11 +11,12 @@ import { xlsxSelectionContains, xlsxSelectionCovers, xlsxSelectionRectangles } f
 export function officeCardAuxiliaryAllowed(name: string): boolean {
   // Native Python/local programs run with current-user OS rights. Frozen inputs
   // are not a filesystem sandbox, so these cannot enforce a strict selection.
-  if (['office.inspect', 'office.edit', 'office.deepEdit', 'office.acceptCandidate',
-    'tools.load', 'context.read', 'task.note', 'ask_user', 'task.setMode', 'workflow'].includes(name)) return true
-  const registration = toolRegistration(name)
-  return registration?.capability === 'read' && (!registration.effect || typeof registration.effect === 'string'
-    && ['job-cancel', 'delegation-job'].includes(registration.effect))
+  if (isOrdinaryTool(name)) return ordinaryToolCapability(name) === 'read' && ordinaryToolEffect(name) === null
+  // Only these Office writers are bound to the original selection below.
+  return ['office.inspect', 'office.edit', 'office.deepEdit', 'office.acceptCandidate',
+    'tools.load', 'context.read', 'task.note', 'task.setMode', 'workflow',
+    'file.versions', 'read', 'inspect', 'listChildren', 'course.recipes', 'surface.remix.inspect', 'html.navigate',
+    'asset.search', 'media.discover', 'image.search', 'image.preview', 'web.open', 'web.search', 'delegate.readonly'].includes(name)
 }
 
 export function validateOfficeCardPath(target: OfficeCardTarget, filename: string) {

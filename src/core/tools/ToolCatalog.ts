@@ -1,18 +1,14 @@
-import { hostToolCatalog, type HostToolCoordinator } from './HostToolServices'
-import { officeContentSchemas, officeContentTools } from './OfficeContentTools'
-import { materialToolRegistrations } from './MaterialTools'
-import { hostArtifactSaveRegistration } from './HostArtifactTools'
+import { hostToolCatalog, officeToolRegistrations } from './HostExtensions'
+import { textReplaceInputSchema } from './TextReplaceInput'
+import { isOrdinaryTool, ordinaryToolEffectNames } from './ordinaryTools'
+export { officeToolRegistration, officeToolRegistrations } from './HostExtensions'
 import { htmlActionToolRegistrations } from './HtmlActionTools'
 import { pptxImportRegistration } from './CourseImportTools'
-import { workbenchServiceToolCatalog, workbenchServiceSchemas } from './WorkbenchServiceTools'
-import { agentFileRegistrations, namedFile, sourceDraft, fileReadDescription, isAgentFileTool } from './AgentFileTools'
+import { workbenchServiceToolCatalog } from './WorkbenchServiceTools'
+import { agentFileRegistrations } from './AgentFileExtensions'
+import { isAgentFileTool } from './AgentFileTools'
 import { programmaticToolRegistrations } from './ProgrammaticTools'
-import { taskNoteInputSchema } from './TaskNoteTools'
-import { skillReadTool, skillListTool } from './SkillTools'
-import { projectFileRegistrations, projectFileToolSchemas } from './ProjectFileTools'
-import { documentDeliveryTools } from './DocumentDeliveryTools'
-import { viewObserveTool } from './ViewObserveTools'
-import { viewActionToolRegistrations, viewCheckRegistration } from './ViewActionTools'
+import { projectFileRegistrations } from './ProjectFileTools'
 import { nativeContentInputSchemaByType } from '../../shared/contracts/native-v1/schema'
 import { z } from 'zod'
 import type { ModelToolCall, ToolDefinition, ToolResult } from '../../shared/workbench/tools'
@@ -22,7 +18,7 @@ import { coursePresentationInputSchema } from './coursePresentationEdits'
 import { componentComposeDescription, componentComposeInputSchema } from './ComponentComposeTool'
 import { componentFrameSchema } from '../../shared/contracts/component-platform/schema'
 import { htmlPropertyPatchSchema } from '../../shared/html/sourceEditCommands'
-import { handleToolTarget, hasRunDocument, hasRunWrite, hasRunDelivery, projectToolTarget, registeredEffectNames,
+import { handleToolTarget, hasRunDocument, hasRunWrite, projectToolTarget, registeredEffectNames,
   toolRegistrationFor, type ResolvedToolTarget, type RunToolScope, type ToolFamily, type ToolSupportContext, type ToolTargetResolver } from './ToolRegistration'
 export { toolFamilies } from './ToolRegistration'
 export type { RunToolScope, ToolFamily } from './ToolRegistration'
@@ -39,16 +35,6 @@ export interface CanonicalToolHandlers {
   mutate(call: ModelToolCall): Promise<ToolResult>
 }
 const registerCanonical = toolRegistrationFor<CanonicalToolHandlers>()
-const registerOffice = toolRegistrationFor<{ runId: string; operationId: string; host: HostToolCoordinator }>()
-export const officeToolRegistrations = officeContentTools.map(tool => registerOffice({ name: tool.name,
-  description: tool.description, inputSchema: officeContentSchemas[tool.name],
-  manual: { label: tool.name, group: tool.name === 'office.inspect' ? 'read' : 'edit', targetKinds: [] },
-}, { capability: tool.name === 'office.inspect' ? 'read' : 'write', effect: tool.name === 'office.inspect' ? null : 'office-write',
-  family: 'office', supports: context => context.office !== false && context.workbenchServices !== false
-    && (tool.name === 'office.inspect' || context.fileAccess !== 'read'), targets: () => [],
-  handler: (context, input) => context.host.executeOffice(context.runId, context.operationId, tool.name, input),
-}))
-export function officeToolRegistration(name: string) { return officeToolRegistrations.find(tool => tool.name === name) }
 export const canonicalMutationTools = [
   registerCanonical({ name: 'html.update', description: '修改独立 HTML 拾取的元素。只传要改的行内样式 style、属性 attributes 或直接文字 text，软件负责合并、转义及保留子元素。style 用 CSS 属性名和值，attributes 可用字段见 editableAttributes，null 移除单项。仅当选区给出 text 时可用 text。需要重写结构时，read 读取完整选中源码后用 text.replace。',
     inputSchema: z.object({ target: target.optional().describe('省略时修改当前卡片选中的元素。'),
@@ -58,7 +44,7 @@ export const canonicalMutationTools = [
     targets: (input, resolver) => input.target ? handleToolTarget({ target: input.target }, resolver) : undefined,
     handler: (context, input) => context.mutate({ name: 'html.update', input }) }),
   registerCanonical({ name: 'text.replace', description: '替换已授权文字字段或精确范围；保留范围外文字及富文本格式。Project V11 使用宿主捕获的组件文字字段句柄，展示状态仍固定在原目标。对象样式使用 object.update；纯文本文档保持纯文本。',
-    inputSchema: z.object({ target: target.optional().describe('省略时使用本次文字卡由宿主固定的默认目标；其它任务必须提供。'), content: z.string(), finish: z.boolean().optional(), dependsOn: contentDependenciesSchema, format: z.enum(['text', 'html']).optional().describe('原生富文本省略时，普通正文沿用选区文字格式，HTML 标记或实体按 HTML 替换；text 将内容视为纯文字并沿用选区格式，html 按内容所带格式替换。') }).strict(), manual: { label: '替换正文', group: 'edit', targetKinds: ['markdown-range', 'html-author-field', 'course-instance', 'text-selection'] } },
+    inputSchema: textReplaceInputSchema, manual: { label: '替换正文', group: 'edit', targetKinds: ['markdown-range', 'html-author-field', 'course-instance', 'text-selection'] } },
   { capability: 'write', effect: 'document-edit', supports: context => hasRunWrite(context, ['markdown-range', 'html-author-field', 'course-instance', 'text-selection']), targets: (input, resolver) => input.target ? handleToolTarget({ target: input.target }, resolver) : undefined,
     handler: (context, input) => context.mutate({ name: 'text.replace', input }) }),
   registerCanonical({ name: 'text.format', description: '对已观察且获授权的 Markdown 或课件原生正文范围设置加粗、斜体、字号、字体、颜色等真实文字格式，保留原文、范围外格式和对象位置。style 只应用提供字段。纯文本文件没有格式；普通 HTML 源文件的范围格式当前不支持，不扩大为父元素样式。',
@@ -66,7 +52,7 @@ export const canonicalMutationTools = [
   { capability: 'write', effect: 'document-edit', supports: context => hasRunWrite(context, ['markdown-range', 'text-selection'], 'markdown')
       || hasRunWrite(context, ['course-instance', 'text-selection'], 'course-v10'), targets: handleToolTarget,
     handler: (context, input) => context.mutate({ name: 'text.format', input }) }),
-  registerCanonical({ name: 'object.update', description: '修改获授权整对象的公开属性。使用 target 句柄，或使用 project.list/read 返回的对象 path；project 可选。复制 A 的颜色或阴影到 B 时优先 properties.appearanceFrom:{target:已观察来源整对象只读句柄,fields:["color","shadows"]}，软件确定性读取指定字段，此例保留正文、字号和位置。properties.appearance 直接修改专业外观，显式字段覆盖来源同名字段；文字阴影 shadows 是对象数组，每项 x/y/blur/color。不需要猜 data.appearance，不补省略项默认值。data/style 保留高级局部路径，数组和正文仍使用该字段完整值。implementation 是实例源码覆盖或 null 恢复默认，不能充当专业类型转换；frame 可局部调位置尺寸。文字范围格式使用 text.format，不能扩大为整对象。',
+  registerCanonical({ name: 'object.update', description: '修改获授权整对象的公开属性。使用 target 句柄，或使用 file.list source=project/read 返回的对象 path；project 可选。复制 A 的颜色或阴影到 B 时优先 properties.appearanceFrom:{target:已观察来源整对象只读句柄,fields:["color","shadows"]}，软件确定性读取指定字段，此例保留正文、字号和位置。properties.appearance 直接修改专业外观，显式字段覆盖来源同名字段；文字阴影 shadows 是对象数组，每项 x/y/blur/color。不需要猜 data.appearance，不补省略项默认值。data/style 保留高级局部路径，数组和正文仍使用该字段完整值。implementation 是实例源码覆盖或 null 恢复默认，不能充当专业类型转换；frame 可局部调位置尺寸。文字范围格式使用 text.format，不能扩大为整对象。',
     inputSchema: objectUpdateInputSchema, manual: { label: '修改属性', group: 'edit', targetKinds: ['course-instance'] } },
   { capability: 'write', effect: 'document-edit', exposure: 'direct', family: 'layout', supports: context => hasRunWrite(context, ['course-instance'], 'course-v10'),
     targets: (input, resolver) => 'target' in input ? handleToolTarget(input, resolver) : projectToolTarget(input, resolver),
@@ -75,7 +61,7 @@ export const canonicalMutationTools = [
     inputSchema: mediaApplyInputSchema, manual: { label: '替换媒体', group: 'edit', targetKinds: ['course-instance'] } },
   { capability: 'write', effect: 'document-edit', exposure: 'direct', family: 'media', supports: context => hasRunWrite(context, ['course-instance'], 'course-v10'), targets: handleToolTarget,
     handler: (context, input) => context.mutate({ name: 'media.apply', input }) }),
-  registerCanonical({ name: 'media.insert', description: '把来源返回的 source 或已授权文件路径插入已授权页面，支持图片、音频和视频；target 为页面句柄，或用 project.list/read 返回的页面 path（project 可选）。软件读取字节、登记资源并分配组件身份。frame 可省略，由宿主按媒体尺寸放置；一次正式事务可撤销。',
+  registerCanonical({ name: 'media.insert', description: '把来源返回的 source 或已授权文件路径插入已授权页面，支持图片、音频和视频；target 为页面句柄，或用 file.list source=project/read 返回的页面 path（project 可选）。软件读取字节、登记资源并分配组件身份。frame 可省略，由宿主按媒体尺寸放置；一次正式事务可撤销。',
     inputSchema: z.union([
       z.object({ target, source: z.string().min(1), fit: imageFitSchema.optional(), frame: componentFrameSchema.optional() }).strict(),
       z.object({ target, resource: z.string().min(1), fit: imageFitSchema.optional(), frame: componentFrameSchema.optional() }).strict(),
@@ -143,7 +129,7 @@ export const canonicalMutationTools = [
     inputSchema: surfaceRemixInputSchema, manual: { label: '参考页面改写', group: 'edit', targetKinds: ['course-surface'] } },
   { capability: 'write', effect: 'document-edit', family: 'content', supports: context => hasRunWrite(context, ['document'], 'course-v10'), targets: handleToolTarget,
     handler: (context, input) => context.mutate({ name: 'surface.remix', input }) }),
-  registerCanonical({ name: 'object.insert', description: '向已观察页面或容器插入专业元素或独立choice/reveal/sort/variable互动，不新建页面或额外标题。target用句柄或project.list/read页面path。choice:{options:[{text,correct:true?}],prompt?,feedback?}只表达一次答案，非评分用graded:false；其余互动用同名业务字段，细节见schema。table/chart用短业务数据，软件生成身份、默认样式和无坐标放置，空间不足明确诊断。多对象共同排版可用project.apply的HTML/CSS测量装配，guoling-native沿用text/table/chart/choice业务输入；必须原生的标题用nativeType:text，inputs:{text,appearance?:{fontSize,bold,color}}并生成独立可编辑对象。ACK products返回可续改target。显式尺寸/位置保持；index/after/at择一，Flow at为正文光标，destination=document正文、paper浮层。appearance用实际专业样式字段，互动通过Source/style调整。click可同次绑定正式规则；沿ACK接续，无需整页遍历。',
+  registerCanonical({ name: 'object.insert', description: '向已观察页面或容器插入专业元素或独立choice/reveal/sort/variable互动，不新建页面或额外标题。target用句柄或file.list source=project/read页面path。choice:{options:[{text,correct:true?}],prompt?,feedback?}只表达一次答案，非评分用graded:false；其余互动用同名业务字段，细节见schema。table/chart用短业务数据，软件生成身份、默认样式和无坐标放置，空间不足明确诊断。多对象共同排版可用project.apply的HTML/CSS测量装配，guoling-native沿用text/table/chart/choice业务输入；必须原生的标题用nativeType:text，inputs:{text,appearance?:{fontSize,bold,color}}并生成独立可编辑对象。ACK products返回可续改target。显式尺寸/位置保持；index/after/at择一，Flow at为正文光标，destination=document正文、paper浮层。appearance用实际专业样式字段，互动通过Source/style调整。click可同次绑定正式规则；沿ACK接续，无需整页遍历。',
     inputSchema: objectInsertInputSchema, manual: { label: '插入专业元素', group: 'edit', targetKinds: ['course-surface', 'course-instance'] } },
   { capability: 'write', effect: 'document-edit', exposure: 'direct', family: 'content', supports: context => hasRunWrite(context, ['course-surface', 'course-instance'], 'course-v10'),
     targets: (input, resolver) => 'target' in input ? handleToolTarget(input, resolver) ?? projectToolTarget({ path: input.target }, resolver) : projectToolTarget(input, resolver),
@@ -201,8 +187,6 @@ function batchSchema(operation: z.ZodType<MutationCall>) {
   })
 }
 export const batchInputSchema = batchSchema(batchMutationCallSchema)
-const batchDescription = '同一文档多项普通编辑可用 batch；可给公共 target、dependsOn。项级target/path优先，targets数组不继承标量；公共依赖与支持dependsOn的项级依赖取并集，空数组不清除公共依赖。展开后每项仍按原工具合同、权限和观察事实规划，规划失败全部不提交；一次提交与撤销。目标沿本任务ACK续用，不逐对象重新遍历。单项正文直接调用 text.replace 可逐步显示生成内容。'
-const batchEndDescription = '跨文档须分别调用。'
 
 /** A run projects its batch from the same canonical mutation parsers. */
 export function batchInputSchemaFor(mutationNames: readonly string[]): z.ZodType {
@@ -215,6 +199,7 @@ export function mutationNamesIn(names: readonly string[]): string[] {
   return mutationSchemas.map(schema => schema.shape.name.value).filter(name => names.includes(name))
 }
 export function toolEffectNames(call: ModelToolCall): string[] {
+  if (isOrdinaryTool(call.name)) return ordinaryToolEffectNames(call)
   if (call.name !== 'batch') return registeredEffectNames(toolRegistrations, call)
   const parsed = batchInputSchema.safeParse(call.input)
   if (!parsed.success) return registeredEffectNames(toolRegistrations, { name: 'text.replace', input: {} })
@@ -265,7 +250,7 @@ const glxCatalogNames = new Set(['course.createFromHtml'])
 // Host-bound pages start with their current project paths, semantic edits and
 // preview. Specialized native parameters remain discoverable by exact name;
 // they are not repeated in every independent page worker's first request.
-const glxPageInitialTools = new Set(['project.list', 'project.read', 'project.apply', 'object.compose', 'asset.search', 'asset.use'])
+const glxPageInitialTools = new Set(['project.apply', 'object.compose', 'asset.search', 'asset.use'])
 /** Classification of registered capabilities, never of a user's words or of permission. */
 export function toolCapabilityProfile(name: string): TaskCapabilityProfile {
   const registration = toolRegistration(name)
@@ -288,10 +273,9 @@ export function initialHostToolVisible(name: string, profile: InitialToolProfile
   return capability === 'general' || capability === profile
 }
 export function visibleRunToolNames(allowed: readonly string[], loadedFamilies: ReadonlySet<ToolFamily>, profile: InitialToolProfile = 'general', loadedNames: ReadonlySet<string> = new Set()): string[] {
-  const core = new Set(['read', 'inspect', 'listChildren', 'text.replace', 'text.format', 'html.update', 'batch', 'file.save', 'object.compose',
-    ...(profile === 'content-edit' ? ['project.read', 'project.apply'] : [])])
-  const direct = allowed.filter(name => {
-    if (name === 'batch') return false
+  const core = new Set(['read', 'inspect', 'listChildren', 'text.replace', 'text.format', 'html.update', 'object.compose',
+    ...(profile === 'content-edit' ? ['project.apply'] : [])])
+  return allowed.filter(name => {
     const registration = toolRegistration(name)
     const exposure = registration && 'exposure' in registration ? registration.exposure : undefined
     if (!registration) return false
@@ -301,12 +285,10 @@ export function visibleRunToolNames(allowed: readonly string[], loadedFamilies: 
     if (capabilityProfile === 'glx' && profile === 'glx-page') return glxPageInitialTools.has(name)
     if (capabilityProfile === 'glx') return profile === 'glx'
       ? exposure === 'direct' || !registration.family && exposure !== 'deferred' : isFocusedToolProfile(profile) && core.has(name)
-    if (isFocusedToolProfile(profile)) return core.has(name) || name === 'delegate.agent' || name === 'delegate.read' || name === 'job.wait'
+    if (isFocusedToolProfile(profile)) return core.has(name) || name === 'delegate.agent'
     if (registration.family === 'jobs' || registration.family === 'external') return true
     return core.has(name) || !registration.family && exposure !== 'deferred' || exposure === 'direct'
   })
-  const canBatch = allowed.includes('batch') && mutationNamesIn(direct).length > 0
-  return allowed.filter(name => direct.includes(name) || name === 'batch' && canBatch)
 }
 const page = { target, state: z.string().min(1).nullable().optional().describe('页面或对象的展示状态名称或身份；null读取母版。返回句柄固定此状态，不改变编辑器选择。'), cursor: z.string().min(1).optional(), limit: z.number().int().min(1).optional() }
 const readableKinds: ToolDefinition['manual']['targetKinds'] = ['document', 'markdown-range', 'html-author-field', 'course-instance', 'text-selection', 'course-surface', 'course-asset']
@@ -315,11 +297,6 @@ export interface GatewayToolHandlers {
   readTarget(name: 'read' | 'inspect' | 'listChildren', input: { target: string; detail?: 'semantic' | 'object'; state?: string | null; cursor?: string; limit?: number }): Promise<ToolResult>
   readRecipes(): Promise<ToolResult>
   inspectRemix(input: { target: string; scope?: 'course' }): Promise<ToolResult>
-  readSkill(input: unknown): Promise<ToolResult>
-  listSkills(input: unknown): Promise<ToolResult>
-  observe(input: unknown): Promise<ToolResult>
-  deliverDocument(name: 'file.save' | 'document.export', input: unknown): Promise<ToolResult>
-  batch(operations: BatchMutationCall[]): Promise<ToolResult>
 }
 const registerGateway = toolRegistrationFor<GatewayToolHandlers>()
 export const gatewayToolRegistrations = [
@@ -338,25 +315,11 @@ export const gatewayToolRegistrations = [
   registerGateway({ name: 'listChildren', description: '分页列出文档、表面或组件的直接子项，并取得短句柄；写权限仍按冻结目标逐项判定。', inputSchema: z.object(page).strict(), manual: { label: '列出子项', group: 'read', targetKinds: ['document', 'course-surface', 'course-instance'] } },
     { capability: 'read', effect: null, supports: context => hasRunDocument(context), targets: handleToolTarget,
       handler: (context, input) => context.readTarget('listChildren', input) }),
-  registerGateway(skillReadTool(), { capability: 'read', effect: null, supports: context => context.skills !== false,
-    targets: () => [], handler: (context, input) => context.readSkill(input) }),
-  registerGateway(skillListTool, { capability: 'read', effect: null, supports: context => context.skills !== false,
-    targets: () => [], handler: (context, input) => context.listSkills(input) }),
-  registerGateway(viewObserveTool, { capability: 'read', effect: null, supports: context => context.observations !== false || context.htmlActions !== false,
-    targets: (input, resolver) => 'target' in input ? handleToolTarget(input, resolver) : 'path' in input ? projectToolTarget(input, resolver) : [], handler: (context, input) => context.observe(input) }),
-  ...documentDeliveryTools.map(tool => registerGateway(tool, {
-    capability: 'save', effect: tool.name === 'file.save' ? 'document-save' : 'document-export', exposure: 'direct', family: tool.name === 'document.export' ? 'build' : null,
-    supports: context => context.deliveries !== false && hasRunDelivery(context, tool.name === 'document.export' ? 'course-v10' : undefined),
-    targets: handleToolTarget, handler: (context, input) => context.deliverDocument(tool.name, input),
-  })),
-  registerGateway({ name: 'batch', description: batchDescription + batchEndDescription, inputSchema: batchInputSchema, manual: { label: '批量修改', group: 'edit', targetKinds: ['markdown-range', 'html-author-field', 'course-instance', 'text-selection'] } },
-    { capability: 'write', effect: 'document-edit', supports: context => canonicalMutationTools.some(tool => tool.supports(context)),
-      targets: (input, resolver) => toolEffectTargets({ name: 'batch', input }, resolver), handler: (context, input) => context.batch(input.operations) }),
 ] as const
 export function gatewayToolRegistration(name: string) { return gatewayToolRegistrations.find(tool => tool.name === name) }
 /** One item owns each current tool's parser, support, effects, targets and actual owner handler. */
 export const toolCatalog = [...hostToolCatalog, ...workbenchServiceToolCatalog, ...projectFileRegistrations, ...gatewayToolRegistrations, ...canonicalMutationTools,
-  ...officeToolRegistrations, ...materialToolRegistrations, ...htmlActionToolRegistrations, ...viewActionToolRegistrations, viewCheckRegistration, hostArtifactSaveRegistration, pptxImportRegistration]
+  ...officeToolRegistrations, ...htmlActionToolRegistrations, pptxImportRegistration]
 export const toolRegistrations = [...toolCatalog, ...agentFileRegistrations, ...programmaticToolRegistrations]
 export function toolRegistration(name: string) { return toolRegistrations.find(tool => tool.name === name) }
 /** Model and MCP schemas are projected from the actual canonical parsers. */
@@ -394,7 +357,7 @@ function compactSchemaUnions(schema: Record<string, any>): void {
     }
   }
 }
-function describeInput(inputSchema: z.ZodType): Record<string, unknown> {
+export function describeInput(inputSchema: z.ZodType): Record<string, unknown> {
   const schema = z.toJSONSchema(inputSchema, { io: 'input', reused: 'ref' })
   compactSchemaUnions(schema)
   const variants = schema.oneOf ?? schema.anyOf
@@ -409,84 +372,12 @@ function describeInput(inputSchema: z.ZodType): Record<string, unknown> {
     && variants.every(isObject)) schema.type = 'object'
   return schema
 }
-export function describeTools(names?: readonly string[], options?: { batchMutationNames: readonly string[]; compactBatch?: boolean }): ToolDefinition[] {
-  return toolCatalog.filter(tool => !names || names.includes(tool.name)).map(tool => ({
-    name: tool.name, description: tool.name === 'batch' ? batchDescription + '条目的 name 使用下列规范工具名，input 使用该工具定义的实际参数；执行时每项仍经规范解析器校验。' + batchEndDescription : tool.description,
-    schema: tool.name === 'batch' ? {
-      type: 'object', properties: { target: { type: 'string', description: '仅补充未提供target/path的标量目标项。' },
-        dependsOn: { type: 'array', items: { type: 'string' }, description: '与支持依赖的项级dependsOn去重取并集。' }, operations: { type: 'array', minItems: 1, items: {
-        type: 'object', properties: {
-          name: { type: 'string', enum: options?.batchMutationNames ?? mutationNamesIn(toolCatalog.map(tool => tool.name)) },
-          input: { type: 'object', additionalProperties: true, description: '对应 name 的规范工具输入。' },
-        }, required: ['name', 'input'], additionalProperties: false,
-      } } }, required: ['operations'], additionalProperties: false,
-    } : describeInput(tool.inputSchema),
-    manual: structuredClone(tool.manual),
-  }))
+function definition(tool: typeof toolRegistrations[number]): ToolDefinition {
+  return { name: tool.name, description: tool.description, schema: describeInput(tool.inputSchema), manual: structuredClone(tool.manual) }
 }
-
-const generalToolDescriptions: Readonly<Record<string, string>> = {
-  'workflow': '复杂任务用action=start,plan:{shared?,materials?,tasks:[{name,task,after?,materials?,output?}]}；简单任务直接完成。name/after为业务任务名，materials点名必要已授权来源，output.path为交付相对文件，可声明JSON requiredKeys。软件生成图、来源冻结、依赖交接、等待、格式检查与保存，不手填内部身份或结果路径。task说明完整局部业务要求；共享约定用shared。status看真实回执；revise带plan/revision/reason调整未开始任务。失败检查可用revise/revision/reason和repairs:[{task:原业务名,check:{name,input}}]修正，软件只替代原回执已证明无副作用的失败检查，生成新身份并保留旧失败。已执行历史保留，写入与未知副作用不重放。高级图和旧预设可用describe detail=graph按需展开。工具披露不增加权限，运行结束、保存和成果合格分别判断。',
-  'text.replace': '替换已授权文字字段或精确范围，保留范围外文字与已有富文本格式。使用宿主返回的可写 target；仅本任务明确提供默认文字目标时可省略。content 只填写要写入的正文，纯文本保持纯文本。',
-  'text.format': '对已观察且获授权的文字范围设置明确提供的字符格式，保留原文和范围外格式。纯文本文件没有富文本格式；目标是否支持以及可写范围由原文档服务核验。',
-  'batch': '把多项已加载的文档修改作为同一逻辑操作提交。operations[].name 使用当前公开的规范工具名，input 使用该工具的真实参数；每项仍由原解析器与文档权限校验，失败不扩大目标范围。',
-  'listChildren': '分页读取已授权文档或对象的直接子项及短句柄；读取范围不增加写权限。',
-  'file.open': '打开 Markdown、UTF-8 数据与源文件（含 JSON、CSV、代码和无后缀文件）或 HTML，取得正式文档句柄；保留当前未保存稿与 History，不执行源代码。其他文件格式按需展开对应能力。当前任务权限决定可否修改。',
-  'file.create': '用 kind 和 content 新建并打开可编辑的未存稿，无需 name 或 path。磁盘空文件用 name。kind 可省略并由扩展名识别；markdown/html 无后缀时补标准后缀，text 适用普通 UTF-8 数据与源码。已有完整内容时用 file.write mode=create 写入保存。path 是父文件夹，name 是单独的文件名；省略 path 使用工作空间根目录。',
-  'file.read': fileReadDescription,
-  'delegate.agent': '原生子任务可独立交付文件或文字。默认继承冻结模型，model 可选择已有费用授权的模型。goal 是独立目标，sharedBrief 补充共同约定，sources 冻结已授权来源。capabilityProfile 与 skills 独立声明子任务需要披露的能力与 Skill，不增加权限。文件交付用 outputs 声明实际相对文件；需要工具但只交文字时用 delivery:text，宿主封存完整最终正文，无需另写报告文件。返回 job，准备后提供 childRunId；用 job.wait、delegate.read 回读真实成果并审阅，ready 不代表已正式应用或保存。并发服从当前实际容量，排队时不重复派工。',
-  'delegate.resume': '续接已结束的原生子任务自身历史。job 是原返回引用，goal/sharedBrief 说明本次修订；sources 重新冻结当前来源。capabilityProfile 与 skills 可独立声明本次披露，不扩大权限。文件交付用 outputs 声明实际相对文件；delivery:text 由宿主封存完整最终正文。未知执行结果不重跑；原封存成果保持可读，不恢复旧目录或取消权。返回的新 job 不代表成果已经完成。',
-  'delegate.read': '分页读取本任务或明确续接来源中已封存的委派成果；正文是数据，ready 不代表已应用。使用返回的真实来源引用继续处理，原成果保持可回读。',
-  'image.generate': '通过任务冻结的图片连接生成图片。省略 target/application 时返回本任务候选资源；使用 artifact.save 交付到真实文件。真实回执区分生成、应用与保存，未知结果不自动重发。',
-  'image.edit': '使用已授权 source/resource 或材料图片作为 references 编辑图片；参考图不代表额外授权。省略 target/application 时返回候选资源，使用 artifact.save 交付；宿主读取真实字节并使用冻结图片连接，未知结果不自动重发。',
-  'image.preview': '把本任务已授权的图片资源或完整 delegate/compute job@文件引用交给视觉模型，不重新生成。需要原始细节可用 representation:original；原资源保持不变。本地路径先用 material.list 登记，再 material.read representation=image 读取。没有视觉模型时返回不可用。',
-  'image.fetch': '下载已核取用依据的图库或来源页候选。省略目标字段返回本任务图片 resource，可通过 artifact.save 交付；来源与许可事实随资源保留。',
-  'media.start': '使用 media.discover 返回的真实引擎与能力生成音频。prompt 是实际朗读的台词，voice/format 使用该引擎返回值；instructions/speed 仅用于明确支持的引擎。使用返回的资源 source 和 artifact.save 交付；失败不自动更换引擎，不把配置事实当作生成成功。',
-  'view.observe': '观察本任务已授权 HTML 的真实画面、结构与元素 handle。可指定 viewport CSS 尺寸，不改变用户窗口；使用已打开文件的 target/path，唯一 HTML 目标可省略。query/offset/limit/cursor 用于分页，view.click/input 操作最近观察的元素。同版本保留预览运行状态，源码变化后重新观察；purpose=required 表示用户要求的检查，不可用时明确未验证。',
-  'tools.load': '按 names 展开具体工具或按 families 展开相关工具族；空调用先发现当前已连接的可用能力。已有工具直接使用。披露不限制合法调用，也不新增文档、文件、执行或模型权限；未知名称逐项诊断，有效项仍展开。',
-  'task.note': '更新本次任务的简短工作笔记：已作取舍、必需待办、可选跟进、待确认问题与风险。remaining 只记录完成当前要求仍必需的事项，followUps 记录可选工作。用户明确续作先前目标时，continuationRunId 使用宿主已提供的历史 runId 或完整 sourceId；宿主承接目标和笔记，不增加权限或重放操作。笔记不是实际完成或保存的证明；只更新当前运行检查点，不改变用户原话、权限、文件与真实回执。',
+export function describeTools(names?: readonly string[]): ToolDefinition[] {
+  return toolCatalog.filter(tool => !names || names.includes(tool.name)).map(definition)
 }
-
-// Keep complete single-file variants with their real constraints. The optional
-// intent distinguishes ordinary edits from e.g. page creation and program.set.
-const focusedProjectApply = z.union(projectFileToolSchemas['project.apply'].options.filter(({ shape }) =>
-  'edits' in shape || 'content' in shape && shape.intent.isOptional()))
-
-/** Project the same canonical parser for the current task; dispatch accepts the original schema. */
-export function projectTaskToolDefinition<T extends { name: string; description: string; schema?: Record<string, unknown>; inputSchema?: Record<string, unknown> }>(
-  tool: T, profile: TaskCapabilityProfile = 'general', explicitlyLoaded = false, initialProfile?: InitialToolProfile): T {
-  if (explicitlyLoaded) return tool
-  if (initialProfile === 'content-edit' && tool.name === 'project.apply') {
-    const schema = describeInput(focusedProjectApply)
-    return { ...tool, description: '修改 project.read 已读的单个工程路径，进入可撤销草稿。局改用 path 和 edits:[{old,new}]，old 须唯一，样式改动用 intent:"style"。整份内容用 content，采用已有来源用 from。批量、页面与其他操作用 tools.load({names:["project.apply"]}) 展开完整定义。',
-      ...('schema' in tool ? { schema } : { inputSchema: schema }) }
-  }
-  if (profile === 'glx') return tool
-  let schema: Record<string, unknown> | undefined
-  if (tool.name === 'workflow') {
-    schema = structuredClone(tool.inputSchema ?? tool.schema ?? {})
-    if (Array.isArray(schema.anyOf)) schema.anyOf = schema.anyOf.filter((variant: any) => variant.properties?.preset?.const !== 'creation')
-  }
-  if (tool.name === 'delegate.agent') schema = describeInput(z.union([
-    workbenchServiceSchemas['delegate.agent'].options[0].omit({ target: true }),
-    workbenchServiceSchemas['delegate.agent'].options[1].omit({ target: true }),
-  ]))
-  if (tool.name === 'delegate.resume') schema = describeInput(z.union([
-    workbenchServiceSchemas['delegate.resume'].options[0].omit({ target: true }),
-    workbenchServiceSchemas['delegate.resume'].options[1].omit({ target: true }),
-  ]))
-  if (tool.name === 'file.create') schema = describeInput(z.union([sourceDraft, namedFile.extend({ kind: z.enum(['markdown', 'text', 'html']).optional() })]))
-  if (tool.name === 'task.note') {
-    schema = describeInput(taskNoteInputSchema.omit({ experienceFlow: true }))
-    const properties = schema.properties as Record<string, any>
-    properties.remaining.description = '达到用户当前要求仍必需的未完成事项；已完成时可更新为空数组。'
-    properties.followUps.description = '当前要求之外的可选跟进，不阻止本次完成，也不作为完成证明。'
-  }
-  if (tool.name === 'tools.load') {
-    schema = structuredClone(tool.inputSchema ?? tool.schema ?? {})
-    const properties = schema.properties as Record<string, any> | undefined
-    if (properties?.families?.items) properties.families.items = { type: 'string', description: '空 tools.load 返回的工具族名称。' }
-  }
-  return { ...tool, description: generalToolDescriptions[tool.name] ?? tool.description,
-    ...(schema ? 'schema' in tool ? { schema } : { inputSchema: schema } : {}) }
+export function describeExtensionTools(): ToolDefinition[] {
+  return toolRegistrations.map(definition)
 }

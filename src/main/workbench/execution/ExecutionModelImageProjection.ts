@@ -26,7 +26,7 @@ const isImage = (part: unknown): part is ImagePart => !!part && typeof part === 
 
 /** A disposable model-window projection of already authorized, host-retained
  * image bytes. It owns no originals, filesystem grants or persistent resources.
- * Keeping the journal intact is what makes context.read restore exact originals
+ * Keeping the journal intact is what makes file.read restore exact originals
  * after a stop/restart, when a live observation resource may no longer exist. */
 export class ExecutionModelImageProjection {
   private readonly cache = new WeakMap<object, { url: string; edge: number; value: Promise<ProjectedImage | null>;
@@ -73,7 +73,7 @@ export class ExecutionModelImageProjection {
       for (const part of message.content) {
         input.signal?.throwIfAborted()
         // high is the existing full-detail request. image.preview original and
-        // context.read explicitly select it; do not shrink a requested detail.
+        // historical file.read explicitly select it; do not shrink a requested detail.
         if (!isImage(part) || part.image_url.detail === 'high') { content.push(part as ModelJsonObject); continue }
         // A low-detail preview is for the overall layout. Preserve the original
         // viewport and handles, and keep the full-resolution read address.
@@ -110,13 +110,13 @@ export class ExecutionModelImageProjection {
         const projected = await cached.value
         input.signal?.throwIfAborted()
         if (!projected) { content.push(part as ModelJsonObject); continue }
-        const originalRead = position && { sourceId: position.sourceId, imageIndexes: [position.imageIndex] }
+        const originalRead = position && { source: 'history', sourceId: position.sourceId, imageIndexes: [position.imageIndex] }
         const { width, height, mimeType, byteLength } = projected.facts
         const note = projected.cssOverview && originalRead
-          ? '模型观察图的表示信息' + JSON.stringify({ width, height, mimeType, byteLength, originalRead, notice: '按 CSS 视口缩放并有损压缩，细节用 context.read 取原图。' })
+          ? '模型观察图的表示信息' + JSON.stringify({ width, height, mimeType, byteLength, originalRead, notice: '按 CSS 视口缩放并有损压缩。用 file.read 传 originalRead 中的参数取原图。' })
           : '模型观察图的表示信息（上一回执仍描述原图；不改变捕获身份、元素句柄或权限）：'
             + JSON.stringify({ ...projected.facts, originalRead,
-              notice: (mimeType === 'image/webp' ? '布局预览使用有损压缩。' : '') + '需要小字或图示细节时显式回读原图；以下图片对应本表示的尺寸、类型和字节长度。' })
+              notice: (mimeType === 'image/webp' ? '布局预览使用有损压缩。' : '') + (originalRead ? '需要细节时用 file.read 传 originalRead 中的参数取原图。' : '') })
         const represented: ModelJsonObject[] = [{ type: 'text', text: note },
           { ...projected.image, image_url: { ...projected.image.image_url,
             ...(part.image_url.detail ? { detail: part.image_url.detail } : {}) } } as unknown as ModelJsonObject]

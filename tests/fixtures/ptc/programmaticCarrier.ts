@@ -5,8 +5,10 @@ import { writeFileSync } from 'node:fs'
 import { DocumentRegistry } from '../../../src/core/documents/DocumentRegistry'
 import { MarkdownDriver } from '../../../src/core/drivers/MarkdownDriver'
 import { DocumentToolGateway } from '../../../src/core/tools/DocumentToolGateway'
+import { ordinaryTools } from '../../../src/core/tools/ordinaryTools'
 import { ProgrammaticToolRunner, readProgrammaticResult } from '../../../src/main/workbench/execution/ProgrammaticToolRunner'
 import { ChromiumProgrammaticRuntime } from '../../../src/main/workbench/execution/ProgrammaticToolRuntime'
+import type { ModelJsonObject } from '../../../src/shared/workbench/modelProvider'
 import type { ProgrammaticJournalEntry } from '../../../src/shared/workbench/programmatic'
 import type { ToolResult } from '../../../src/shared/workbench/tools'
 
@@ -21,7 +23,9 @@ async function verify() {
   await gateway.beginRun({ runId, actor: 'agent', documents: sessions.map(session => ({ documentId: session.documentId, writable: [{ kind: 'document' }] })) })
   const handles = await Promise.all(sessions.map(session => gateway.issueTarget(runId, session.documentId, { kind: 'document' })))
   const editHandles = await Promise.all(sessions.map((session, index) => gateway.issueTarget(runId, session.documentId, { kind: 'markdown-range', from: 0, to: sources[index].length })))
-  const definitions = (await gateway.describeRun(runId)).map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.schema }))
+  const definitions = (await gateway.describeRun(runId)).filter(tool => ['read', 'text.replace'].includes(tool.name))
+    .map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.schema as ModelJsonObject }))
+  definitions.push(ordinaryTools.find(tool => tool.name === 'file.patch')!)
   const runner = new ProgrammaticToolRunner(new ChromiumProgrammaticRuntime({ preloadPath: process.argv[2] }))
   const records: ProgrammaticJournalEntry[] = []
   let simultaneous = 0, peak = 0
@@ -37,30 +41,28 @@ async function verify() {
     return parent.result
   }
   const readDefinition = definitions.find(definition => definition.name === 'read')!
-  const hiddenDefinition = definitions.find(definition => definition.name === 'text.replace')!
-  let catalog = [readDefinition]
-  const descriptions: Array<readonly string[] | undefined> = []
-  const discovery = await runner.execute({ runId, callId: 'dynamic-catalog', definitions: catalog,
+  let reachedHost = false
+  const discovery = await runner.execute({ runId, callId: 'granted-tools', definitions: [readDefinition],
     code: `
       const initial = await tools.describe();
       const selected = await tools.describe(['text.replace']);
+      initial[0].name = 'file.write';
       const refreshed = await tools.describe();
       const empty = await tools.describe([]);
       let invalid = false; try { await tools.describe('read'); } catch { invalid = true; }
-      return {initial:initial.map(tool=>tool.name), selected:selected.map(tool=>tool.name),
+      const denied = [];
+      for (const name of ['tools.load','tools.call','text.replace','file.write']) {
+        try { await tools.call(name, {names:['text.replace']}); } catch { denied.push(name); }
+      }
+      return {denied, selected:selected.map(tool=>tool.name),
         refreshed:refreshed.map(tool=>tool.name), empty, invalid};
     `,
-    describe: async (names, signal) => {
-      signal.throwIfAborted(); descriptions.push(names)
-      if (names?.includes('text.replace')) catalog = [readDefinition, hiddenDefinition]
-      return names === undefined ? catalog : catalog.filter(definition => names.includes(definition.name))
-    },
-    executeTool: async () => { throw new Error('Description must not execute application tools') },
+    executeTool: async () => { reachedHost = true; throw new Error('An ungranted action reached the host') },
   })
   assert.equal(discovery.kind, 'read', JSON.stringify(discovery))
-  assert.deepEqual((discovery as any).data.value, { initial: ['read'], selected: ['text.replace'],
-    refreshed: ['read', 'text.replace'], empty: [], invalid: true })
-  assert.deepEqual(descriptions, [undefined, ['text.replace'], undefined, []])
+  assert.deepEqual((discovery as any).data.value, { denied: ['tools.load', 'tools.call', 'text.replace', 'file.write'],
+    selected: [], refreshed: ['read'], empty: [], invalid: true })
+  assert.equal(reachedHost, false)
   const aggregate = await execute('aggregate', `
     const signatures = await tools.describe(['read']);
     const rows = await Promise.all(${JSON.stringify(handles)}.map(target => tools.call('read', {target})));
@@ -105,16 +107,13 @@ async function verify() {
   assert.equal(records.some(record => record.callId === 'dependency-failed:ptc:2'), false)
 
   const before = sessions.map(session => session.read().undoDepth)
-  await execute('batch-rejected', `await tools.call('batch',{operations:[
-    {name:'text.replace',input:{target:${JSON.stringify(editHandles[0])},content:'wrong A'}},
-    {name:'text.replace',input:{target:${JSON.stringify(editHandles[1])},content:'wrong B'}}]}); return null;`)
+  const rejected = await execute('patch-rejected', `await tools.call('file.patch',{target:${JSON.stringify(handles[2])},
+    edits:[{oldText:'gamma',newText:'wrong A'}, {oldText:'missing range',newText:'wrong B'}]}); return null;`)
+  assert.equal(rejected.kind, 'error')
   assert.deepEqual(sessions.map(session => session.read().undoDepth), before)
-  const left = await gateway.issueTarget(runId, sessions[2].documentId, { kind: 'markdown-range', from: 0, to: 5 })
-  const right = await gateway.issueTarget(runId, sessions[2].documentId, { kind: 'markdown-range', from: 6, to: 8 })
-  const batched = await execute('batch-valid', `await tools.call('batch',{operations:[
-    {name:'text.replace',input:{target:${JSON.stringify(left)},content:'delta'}},
-    {name:'text.replace',input:{target:${JSON.stringify(right)},content:'40'}}]}); return {batched:true};`)
-  assert.equal(batched.kind, 'read')
+  const batched = await execute('patch-valid', `await tools.call('file.patch',{target:${JSON.stringify(handles[2])},
+    edits:[{oldText:'gamma',newText:'delta'}, {oldText:'30',newText:'40'}]}); return {batched:true};`)
+  assert.equal(batched.kind, 'read', JSON.stringify(batched))
   assert.equal(sessions[2].read().undoDepth, 1)
 
   const isolation = await execute('isolation', `let blocked=false;try{await fetch('https://ptc-network.invalid/')}catch{blocked=true}return {process:typeof process, require:typeof require, blocked};`)

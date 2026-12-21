@@ -1,165 +1,104 @@
 {
-  "description": "在获授权的预览中顺序检查关键路径。课件用 target/path 指定起点，按 view.observe 进入作者指定的初始状态或句柄绑定的状态。每步 action=click/input，target={label,role?} 精确匹配当前元素。沿用最新 handle 时仅首步可用，外层省略目标和尺寸。expect 优先用实际 locationId/stateId 核对跳转，也可匹配单个观察元素的 text 或控件标签及值。点击请选择能区分操作前后的预期结果。已明确的必要路径用 purpose=required，补充探查用 diagnostic。返回每步动作事实、匹配结果与最后可用画面。外层 detail=state 全程只查状态，不截图。目标歧义、失败或明确期望尚无证据时停止。冻结检查使用给定 scope path，导航离开原范围后在下一已授权范围另起检查。",
+  "catalog": "core",
+  "description": "在预览中按句柄或名称点击、输入，可逐步核查结果。",
   "inputSchema": {
-    "$defs": {
-      "__schema0": {
-        "additionalProperties": false,
-        "properties": {
-          "detail": {
-            "$ref": "#/$defs/__schema1"
-          },
-          "purpose": {
-            "$ref": "#/$defs/__schema5"
-          },
-          "steps": {
-            "$ref": "#/$defs/__schema6"
-          },
-          "target": {
-            "$ref": "#/$defs/__schema9"
-          },
-          "viewport": {
-            "$ref": "#/$defs/__schema2"
-          }
-        },
-        "required": [
-          "steps",
-          "target"
+    "additionalProperties": false,
+    "properties": {
+      "detail": {
+        "enum": [
+          "state"
         ],
-        "type": "object"
-      },
-      "__schema1": {
-        "const": "state",
         "type": "string"
       },
-      "__schema10": {
-        "maxLength": 300,
-        "minLength": 1,
+      "path": {
         "type": "string"
       },
-      "__schema11": {
-        "maxLength": 80,
-        "minLength": 1,
+      "project": {
         "type": "string"
       },
-      "__schema12": {
-        "anyOf": [
-          {
-            "additionalProperties": false,
-            "properties": {
-              "text": {
-                "$ref": "#/$defs/__schema10"
-              }
-            },
-            "required": [
-              "text"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "label": {
-                "$ref": "#/$defs/__schema10"
-              },
-              "role": {
-                "$ref": "#/$defs/__schema11"
-              },
-              "value": {
-                "maxLength": 8192,
-                "type": "string"
-              }
-            },
-            "required": [
-              "label"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "locationId": {
-                "$ref": "#/$defs/__schema10"
-              },
-              "stateId": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/__schema10"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "locationId"
-            ],
-            "type": "object"
-          }
-        ]
-      },
-      "__schema13": {
-        "additionalProperties": false,
-        "properties": {
-          "detail": {
-            "$ref": "#/$defs/__schema1"
-          },
-          "path": {
-            "maxLength": 500,
-            "minLength": 1,
-            "type": "string"
-          },
-          "project": {
-            "maxLength": 1000,
-            "minLength": 1,
-            "type": "string"
-          },
-          "purpose": {
-            "$ref": "#/$defs/__schema5"
-          },
-          "steps": {
-            "$ref": "#/$defs/__schema6"
-          },
-          "viewport": {
-            "$ref": "#/$defs/__schema2"
-          }
-        },
-        "required": [
-          "steps",
-          "path"
+      "purpose": {
+        "enum": [
+          "required",
+          "diagnostic"
         ],
-        "type": "object"
+        "type": "string"
       },
-      "__schema14": {
-        "additionalProperties": false,
-        "properties": {
-          "detail": {
-            "$ref": "#/$defs/__schema1"
+      "steps": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "enum": [
+                "click",
+                "input"
+              ],
+              "type": "string"
+            },
+            "expect": {
+              "additionalProperties": false,
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "locationId": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                },
+                "stateId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "text": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "target": {
+              "additionalProperties": false,
+              "properties": {
+                "handle": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "value": {
+              "type": "string"
+            }
           },
-          "purpose": {
-            "$ref": "#/$defs/__schema5"
-          },
-          "steps": {
-            "$ref": "#/$defs/__schema6"
-          },
-          "viewport": {
-            "$ref": "#/$defs/__schema2"
-          }
+          "required": [
+            "action",
+            "target"
+          ],
+          "type": "object"
         },
-        "required": [
-          "steps"
-        ],
-        "type": "object"
+        "type": "array"
       },
-      "__schema2": {
+      "target": {
+        "type": "string"
+      },
+      "viewport": {
         "additionalProperties": false,
-        "description": "观察视口总面积不能超过 4194304 CSS 像素",
         "properties": {
           "height": {
-            "$ref": "#/$defs/__schema4"
+            "type": "integer"
           },
           "width": {
-            "$ref": "#/$defs/__schema3"
+            "type": "integer"
           }
         },
         "required": [
@@ -167,141 +106,14 @@
           "height"
         ],
         "type": "object"
-      },
-      "__schema3": {
-        "maximum": 4096,
-        "minimum": 240,
-        "type": "integer"
-      },
-      "__schema4": {
-        "maximum": 4096,
-        "minimum": 200,
-        "type": "integer"
-      },
-      "__schema5": {
-        "enum": [
-          "required",
-          "diagnostic"
-        ],
-        "type": "string"
-      },
-      "__schema6": {
-        "items": {
-          "$ref": "#/$defs/__schema7"
-        },
-        "maxItems": 12,
-        "minItems": 1,
-        "type": "array"
-      },
-      "__schema7": {
-        "oneOf": [
-          {
-            "additionalProperties": false,
-            "properties": {
-              "action": {
-                "const": "click",
-                "type": "string"
-              },
-              "expect": {
-                "$ref": "#/$defs/__schema12"
-              },
-              "target": {
-                "$ref": "#/$defs/__schema8"
-              }
-            },
-            "required": [
-              "action",
-              "target"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "action": {
-                "const": "input",
-                "type": "string"
-              },
-              "expect": {
-                "$ref": "#/$defs/__schema12"
-              },
-              "target": {
-                "$ref": "#/$defs/__schema8"
-              },
-              "value": {
-                "maxLength": 8192,
-                "type": "string"
-              }
-            },
-            "required": [
-              "action",
-              "target",
-              "value"
-            ],
-            "type": "object"
-          }
-        ]
-      },
-      "__schema8": {
-        "anyOf": [
-          {
-            "additionalProperties": false,
-            "properties": {
-              "handle": {
-                "$ref": "#/$defs/__schema9"
-              }
-            },
-            "required": [
-              "handle"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "label": {
-                "$ref": "#/$defs/__schema10"
-              },
-              "role": {
-                "$ref": "#/$defs/__schema11"
-              }
-            },
-            "required": [
-              "label"
-            ],
-            "type": "object"
-          }
-        ]
-      },
-      "__schema9": {
-        "maxLength": 256,
-        "minLength": 1,
-        "type": "string"
       }
     },
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "anyOf": [
-      {
-        "$ref": "#/$defs/__schema0"
-      },
-      {
-        "$ref": "#/$defs/__schema13"
-      },
-      {
-        "$ref": "#/$defs/__schema14"
-      }
+    "required": [
+      "steps"
     ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
-  "manual": {
-    "group": "edit",
-    "label": "检查交互路径",
-    "targetKinds": [
-      "document",
-      "course-surface"
-    ]
-  },
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "name": "view.check",
   "version": 1
 }

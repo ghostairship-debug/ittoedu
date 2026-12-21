@@ -234,14 +234,14 @@ it('continues extracting the same original from an attached derived snapshot and
   let calls = 0, originalId = '', unrelatedId = ''
   const provider: ModelProvider = { async *stream(request) {
     calls++
-    if (calls === 1) yield complete(request, [{ id: 'second-page', name: 'material.extract', input: {
-      attachmentId: originalId, pages: { from: 2, to: 2 },
+    if (calls === 1) yield complete(request, [{ id: 'second-page', name: 'file.list', input: { source: 'material',
+      sourceId: originalId, pages: { from: 2, to: 2 },
     } }])
     else if (calls === 2) {
       const result = JSON.parse(String(request.messages.find(message => message.tool_call_id === 'second-page')!.content))
       expect(result).toMatchObject({ kind: 'read', data: { derivedFrom: originalId } })
-      yield complete(request, [{ id: 'read-second', name: 'material.read', input: { attachmentId: result.data.attachmentId, representationId: 'extracted-1' } },
-        { id: 'ungranted-source', name: 'material.extract', input: { attachmentId: unrelatedId, pages: { from: 1, to: 1 } } }])
+      yield complete(request, [{ id: 'read-second', name: 'file.read', input: { source: 'material', sourceId: result.data.sourceId, representationId: 'extracted-1' } },
+        { id: 'ungranted-source', name: 'file.list', input: { source: 'material', sourceId: unrelatedId, pages: { from: 1, to: 1 } } }])
     } else yield complete(request)
   } }
   const f = await fixture(provider)

@@ -39,7 +39,7 @@ export const inlineProgramSchema = z.object({
 }).strict().refine(hasOneManuscript, '请提交 html 或 from 之一。')
   .refine(value => !value.workbook || !Array.isArray(value.html), '工作簿联动需提交一个完整 HTML 程序或入口文件。')
 export const existingDeliverySchema = z.object({
-  target: fileSaveInputSchema.shape.target,
+  target: fileSaveInputSchema.shape.target.unwrap(),
   saveAs: z.union([z.literal(true), relativePath.regex(/\.glx$/i)]).optional()
     .describe('要求保留旧工程并另存时设 true，或指定 .glx 相对路径。'),
   offline: z.union([z.literal(true), relativePath.regex(/\.html$/i)]).optional()
@@ -75,8 +75,8 @@ export const workflowPlanSchema = z.object({
         create: relativePath.describe('新讲演的工作区相对文件名，如 展览.glx。软件在呈现稿就绪后创建工程、绑定首个空白页。'),
         assetBase: text.optional(), save: z.literal(true),
       }).strict(), z.object({
-        project: fileSaveInputSchema.shape.target,
-        firstPage: text.describe('file.create 回执中首个空白页的正式结构 path。'),
+        project: fileSaveInputSchema.shape.target.unwrap(),
+        firstPage: text.describe('新建工程首个空白页的正式结构 path，可用 file.list 传 source=project 获取。'),
         assetBase: text.optional(), save: z.boolean().optional(),
       }).strict()]).optional().describe('按稿装配原生 Slides。授权新建和保存时只需 create 和 save:true，已有空白稿沿用 project 和 firstPage。'),
     }).strict().optional(),
@@ -301,7 +301,7 @@ export function workflowProductFormat(product: WorkflowProductContract): Workflo
 /** A plan's named publication receives the same declared product. Other
  * graphs may still consume a worker directly and validate it before handoff. */
 export function plannedWorkflowProduct(definition: WorkflowDefinition, node: WorkflowNode): WorkflowProductContract | undefined {
-  if (node.kind !== 'tool' || node.call.name !== 'artifact.save' || node.when || node.needs?.length !== 1) return undefined
+  if (node.kind !== 'tool' || !['file.save', 'artifact.save'].includes(node.call.name) || node.when || node.needs?.length !== 1) return undefined
   const producer = definition.nodes.find(value => value.id === node.needs![0])
   if (producer?.kind !== 'worker' || !producer.product || node.id !== `${producer.id}:save`) return undefined
   const input = node.call.input as { source?: { $artifact?: { node?: string; name?: string } }; destination?: string } | null

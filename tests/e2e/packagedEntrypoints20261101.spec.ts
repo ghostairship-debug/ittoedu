@@ -165,15 +165,13 @@ test('isolated current directory package opens files, previews PPTX, reads its r
       const { createRequire } = process.getBuiltinModule('node:module')
       const requireProduct = createRequire(`${app.getAppPath()}/package.json`)
       const host = requireProduct('./dist-electron/main/workbench/documentHost.js').documentHost()
-      // File tools are owned by AgentFileService, not DocumentToolGateway.
-      // Use the same registration and installed read-only roots as ExecutionEngine.
-      const registration = requireProduct('./dist-electron/core/tools/AgentFileTools.js').agentFileRegistration('file.read')
+      const { ordinaryToolRoute } = requireProduct('./dist-electron/core/tools/ordinaryTools.js')
+      const read = { path: input.path, limit: 64000 }
+      if (ordinaryToolRoute('file.read', read) !== 'file') throw new Error('安装包未接通文件读取')
       try {
-        return await registration.handler({ execute: async (name: string, raw: unknown) => {
-          const result = await host.agentFiles.execute({ runId: input.runId,
-            workspaceRoot: input.workspace, permission: 'read-only' }, name, raw, `${input.runId}:read-reference`)
-          return { kind: 'read', data: result.data }
-        } }, { path: input.path, limit: 64000 })
+        const result = await host.agentFiles.execute({ runId: input.runId,
+          workspaceRoot: input.workspace, permission: 'read-only' }, 'file.read', read, `${input.runId}:read-reference`)
+        return { kind: 'read', data: result.data }
       } finally { host.agentFiles.releaseRun(input.runId) }
     }, { runId: `packaged-smoke-reference-${randomUUID()}`, workspace, path: referencePath })
     writeFileSync(join(directory, 'reference-receipt.json'), JSON.stringify(referenceReceipt, null, 2) + '\n')
@@ -181,7 +179,7 @@ test('isolated current directory package opens files, previews PPTX, reads its r
       text: referenceText, dirty: false, truncated: false } })
     expect(readFileSync(referencePath)).toEqual(referenceBytes)
     evidence.reference = { path: referencePath, sha256: sha(referenceBytes), formalReadMatched: true,
-      owner: 'file.read registration / AgentFileService / installed read-only roots',
+      owner: 'file.read / AgentFileService / installed read-only roots',
       unchanged: true, receipt: join(directory, 'reference-receipt.json') }
 
     evidence.phase = 'built-in-ai-ui-with-zero-submissions'

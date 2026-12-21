@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bindOfficeCardEdit, expandOfficeCardMatrix, expandOfficeCardReplacement, officeCardProposal, validateOfficeCardPath } from '../../src/main/workbench/execution/officeCardScope'
+import { bindOfficeCardEdit, expandOfficeCardMatrix, expandOfficeCardReplacement, officeCardAuxiliaryAllowed, officeCardProposal, validateOfficeCardPath } from '../../src/main/workbench/execution/officeCardScope'
 import { officeCardMutationSchema, officeContentSchemas } from '../../src/core/tools/OfficeContentTools'
 import type { OfficeCardTarget } from '../../src/shared/workbench/fileContext'
 
@@ -11,6 +11,15 @@ const bind = (selection: NonNullable<OfficeCardTarget['selection']>) => ({
 })
 
 describe('Office AI card write scope', () => {
+  it('allows reference reads and selection-bound edits without admitting other writers or preview actions', () => {
+    for (const name of ['file.read', 'file.grep', 'view.observe', 'office.inspect', 'office.edit', 'office.deepEdit',
+      'office.acceptCandidate', 'web.open', 'delegate.readonly', 'ask_user'])
+      expect(officeCardAuxiliaryAllowed(name), name).toBe(true)
+    for (const name of ['file.write', 'file.patch', 'file.save', 'document.export', 'office.save', 'office.create',
+      'text.replace', 'programmatic.execute', 'local.run', 'compute.run', 'view.check', 'unregistered'])
+      expect(officeCardAuxiliaryAllowed(name), name).toBe(false)
+  })
+
   it('offers rectangular data only for a single Excel selection and resolves native values in row order', () => {
     const target = bind({ format: 'xlsx', sheet: 'Data', range: '$Z$8:$AB$9' })
     const multi = bind({ format: 'xlsx', sheet: 'Data', ranges: ['Z8:AB8', 'Z9:AB9'] })

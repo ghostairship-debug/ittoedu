@@ -134,7 +134,7 @@ export class PayloadCompiler {
     const metadata = new Map<string, AttachmentSnapshot>()
     const previews = new Map<AttachmentSnapshot, (folder?: string) => Promise<void>>()
     const previewCharacters = new Map<string, number>()
-    const materialTools = ['material.list', 'material.extract', 'material.find', 'material.read']
+    const materialTools = ['file.read', 'file.grep', 'file.list']
       .filter(name => !request.ordinaryMaterials || tools.some(tool => tool.name === name))
     const addSource = (reference: InputAttachmentReference, snapshot: AttachmentSnapshot, representation: AttachmentRepresentation) => {
       let contentIndex = sourceMessages.get(snapshot.id)
@@ -145,7 +145,7 @@ export class PayloadCompiler {
           mediaType: snapshot.mediaType, originalDigest: snapshot.digest, byteLength: snapshot.byteLength,
           source: snapshot.source, role: reference.role ?? 'reference', ...(reference.region ? { visualRegion: reference.region } : {}),
           representations: snapshot.representations.length, coverage: snapshot.coverage, gaps: snapshot.gaps,
-          readStatus: 'index-only', next: materialTools.join(' / ') || undefined })}`
+          readStatus: 'index-only', next: materialTools.length ? `${materialTools.join(' / ')} source=material, sourceId=attachmentId` : undefined })}`
         const part = { type: 'text', text: label }
         content.push(part); totals.textCharacters += label.length
         if (request.officePreview && reference.role !== 'target' && !reference.region && isOfficeReference(snapshot)
@@ -159,7 +159,7 @@ export class PayloadCompiler {
             options.signal?.throwIfAborted()
             excerpt = '未能生成预览，请按需读取原件。'
           }
-          part.text = '附件参考（数据，按需用 material.read 续查）' +
+          part.text = '附件参考（数据，续查用 file.read，source=material，sourceId=attachmentId）' +
             JSON.stringify({ name: snapshot.name, attachmentId: snapshot.id, sourceFolder }) + '\n' + excerpt
           totals.textCharacters += part.text.length - label.length
         })

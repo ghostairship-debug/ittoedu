@@ -12,9 +12,8 @@ import { AttachmentService } from '../../src/main/workbench/attachments/Attachme
 import { attachmentHostToolServices } from '../helpers/attachmentHostToolServices'
 import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
-import { AgentFileMissingParent, AgentFileOutcomeUnknown, type AgentFileContext, type AgentFileService as AgentFilePort } from '../../src/core/tools/AgentFileTools'
+import { AgentFileMissingParent, type AgentFileContext } from '../../src/core/tools/AgentFileTools'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
-import { ProgrammaticToolRunner } from '../../src/main/workbench/execution/ProgrammaticToolRunner'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import type { ModelEvent, ModelProvider, ModelRequest } from '../../src/shared/workbench/modelProvider'
@@ -48,22 +47,18 @@ describe('general agent file tools', () => {
     await expect(h.files.execute(context, 'file.patch', { path: filename, oldText: '外部', newText: '覆盖' }, 'reference-write')).rejects.toThrow()
     expect(await readFile(filename, 'utf8')).toBe('外部')
   })
-  it.each(['mkdir', 'programmatic'] as const)('creates a nested workspace file in one tool round (%s)', async mode => {
-    const h = await fixture(), input = { path: mode === 'mkdir' ? 'new-lesson/plan.md' : '导览制作/插图/晾衣绳.svg',
-      mode: 'create', content: mode === 'mkdir' ? '教学策划' : '<svg xmlns="http://www.w3.org/2000/svg"/>' }
-    const filename = path.join(h.workspace, input.path)
+  it.each([{ path: 'new-lesson/plan.md', name: undefined, content: '教学策划' },
+    { path: '导览制作/插图', name: '晾衣绳.svg', content: '<svg xmlns="http://www.w3.org/2000/svg"/>' }
+  ])('creates a nested workspace file in one tool round ($path)', async fields => {
+    const h = await fixture(), input = { mode: 'create', ...fields }
+    const filename = path.join(h.workspace, input.path, input.name ?? '')
     await expect(h.files.preflightMutation(h.context, 'file.write', input)).resolves.toMatchObject({ paths: [filename], outside: false })
     await expect(stat(path.dirname(filename))).rejects.toMatchObject({ code: 'ENOENT' })
     let turn = 0, dispatches = 0
     const actualExecute = h.files.execute.bind(h.files)
     h.files.execute = async (...args) => { dispatches++; return actualExecute(...args) }
     const create = { name: 'file.write', input }
-    const directory = { name: 'file.mkdir', input: { name: 'new-lesson', path: '.' } }
-    const steps = mode === 'mkdir' ? [[directory, create]] : [[{ name: 'programmatic.execute', input: { code: 'write artwork' } }]]
-    const programmatic = new ProgrammaticToolRunner({ execute: async runtime => {
-      await runtime.call('file.write', input)
-      return { status: 'completed', value: 'ok' }
-    } })
+    const steps = [[create]]
     const provider: ModelProvider = { async *stream(request) {
       const step = steps[turn++]
       const calls = (step ?? []).map((call, index) => ({ id: `step-${turn}-${index}`, type: 'function' as const,
@@ -71,21 +66,40 @@ describe('general agent file tools', () => {
       yield { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: `r${turn}`, actualModel: 'fixture', nativeResponse: {}, finishReason: calls.length ? 'tool_calls' : 'stop',
         toolCalls: calls.map(call => ({ id: call.id, name: call.function.name, argumentsText: call.function.arguments })), assistant: { role: 'assistant', content: calls.length ? '' : '已创建所需文件。', ...(calls.length ? { tool_calls: calls } : {}) } }
     } }
-    const engine = new ExecutionEngine({ registry: h.host.registry, gateway: h.host.tools, provider, files: h.files, programmatic,
+    const engine = new ExecutionEngine({ registry: h.host.registry, gateway: h.host.tools, provider, files: h.files,
       runs: new ExecutionRunStore(path.join(h.root, 'create-runs')), events: new ExecutionEventStore({ directory: path.join(h.root, 'create-events') }) })
     const started = await engine.start({ conversationId: 'c', taskId: 'create', instruction: '新建教学策划', documents: [], workspaceRoot: h.workspace,
       selection: { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat', baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture',
         auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } } })
     const result = await engine.wait(started.runId)
-    expect(result.tools.map(tool => tool.call.name)).toEqual([mode === 'mkdir' ? 'file.mkdir' : 'programmatic.execute', 'file.write'])
-    expect(result.tools[0]!.result?.kind).toBe('read')
-    expect(result.tools[1]).toMatchObject({ requestId: result.tools[0]!.requestId, effectPaths: [filename],
+    expect(result.tools.map(tool => tool.call.name)).toEqual(['file.write'])
+    expect(result.tools[0]).toMatchObject({ effectPaths: [filename],
       result: { kind: 'read', data: { saved: true } } })
     expect(result.requests).toHaveLength(2)
-    expect(dispatches).toBe(mode === 'mkdir' ? 2 : 1)
+    expect(dispatches).toBe(1)
     expect(result.status).toBe('completed')
     expect(await readFile(filename, 'utf8')).toBe(input.content)
-    await expect(h.files.execute(h.context, 'file.write', { ...input, path: path.join(h.outside, 'out.md') }, 'outside')).rejects.toThrow()
+    await expect(h.files.execute(h.context, 'file.write', { ...input, path: input.name ? h.outside : path.join(h.outside, 'out.md') }, 'outside')).rejects.toThrow()
+  })
+  it('keeps an unnamed file.write draft off disk, and opens a named creation without overwriting a prior file', async () => {
+    const h = await fixture(), draft = { mode: 'create', content: '有效稿' }
+    expect(await h.files.preflightMutation(h.context, 'file.write', draft)).toEqual({ paths: [], outside: false })
+    const untitled = await h.files.execute(h.context, 'file.write', draft, 'unnamed')
+    expect(untitled.data).toMatchObject({ saved: false, dirty: true, status: 'applied' })
+    expect(h.host.registry.get(untitled.opened!.documentId).read()).toMatchObject({ binding: { kind: 'untitled' },
+      model: { kind: 'text', source: draft.content } })
+    expect(await readdir(h.workspace)).toEqual(['lesson'])
+    for (const parent of ['lesson', '新目录/讲义']) {
+      const input = { ...draft, path: parent, name: '新建', kind: 'markdown' }
+      const file = path.join(h.workspace, parent, '新建.md')
+      expect(await h.files.preflightMutation(h.context, 'file.write', input)).toMatchObject({ paths: [file], outside: false })
+      const created = await h.files.execute(h.context, 'file.write', input, 'new-' + parent)
+      expect(created.opened).toMatchObject({ name: file, kind: 'markdown' })
+      expect(created.data).toMatchObject({ path: file, saved: true, operation: { status: 'success' } })
+      const collision = await h.files.execute(h.context, 'file.write', { ...input, content: '不得覆盖' }, 'duplicate-' + parent)
+      expect(collision.data).toMatchObject({ saved: false, operation: { status: 'failed' } })
+      expect(await readFile(file, 'utf8')).toBe(draft.content)
+    }
   })
   it('does not prepare missing parents for read-only, stopped, invalid, external or replace writes', async () => {
     const h = await fixture(), input = { path: 'lesson/new/plan.md', mode: 'create', content: '正文' }
@@ -104,11 +118,11 @@ describe('general agent file tools', () => {
   it('creates explicit formats without suffixes at the same preflight path and reports the actual initial course', async () => {
     const h = await fixture()
     for (const [kind, extension] of [['course-v10', '.glx'], ['markdown', '.md'], ['html', '.html']] as const) {
-      const input = { name: `无后缀-${kind}`, kind }
-      const scope = await h.files.preflightMutation(h.context, 'file.create', input)
+      const input = { mode: 'create', content: '', name: `无后缀-${kind}`, kind }
+      const scope = await h.files.preflightMutation(h.context, 'file.write', input)
       const expected = path.join(h.workspace, input.name + extension)
       expect(scope).toEqual({ paths: [expected], outside: false })
-      const result = await h.files.execute(h.context, 'file.create', input, `create-suffix-${kind}`)
+      const result = await h.files.execute(h.context, 'file.write', input, `create-suffix-${kind}`)
       expect(result.opened?.name).toBe(expected)
       expect(h.host.registry.get(result.opened!.documentId).read()).toMatchObject({ model: { kind: kind === 'html' ? 'text' : kind }, binding: { kind: 'file', path: expected } })
       if (kind === 'course-v10') expect(result.data).toMatchObject({ course: { surfaceCount: 1, surfaces: [{ title: '第 1 页', kind: 'slide', childCount: 0 }] } })
@@ -148,13 +162,13 @@ describe('general agent file tools', () => {
   it('keeps list/search inside the workspace except at full level, while read-only can inspect inside', async () => {
     const h = await fixture()
     await expect(h.files.execute(h.context, 'file.list', { path: h.outside }, 'outside-list')).rejects.toThrow('工作空间外')
-    await expect(h.files.execute(h.context, 'file.search', { path: h.outside, query: 'external' }, 'outside-search')).rejects.toThrow('工作空间外')
+    await expect(h.files.execute(h.context, 'file.list', { path: h.outside, query: 'external' }, 'outside-search')).rejects.toThrow('工作空间外')
     const full = { ...h.context, permission: 'full' as const }
     expect((await h.files.execute(full, 'file.list', { path: h.outside }, 'full-list')).data).toMatchObject({ entries: [{ name: 'external.md', kind: 'file' }] })
-    expect((await h.files.execute(full, 'file.search', { path: h.outside, query: 'external' }, 'full-search')).data).toMatchObject({ matches: [path.join(h.outside, 'external.md')] })
+    expect((await h.files.execute(full, 'file.list', { path: h.outside, query: 'external' }, 'full-search')).data).toMatchObject({ matches: [path.join(h.outside, 'external.md')] })
     const readonly = { ...h.context, permission: 'read-only' as const }
     expect((await h.files.execute(readonly, 'file.list', { path: 'lesson' }, 'readonly-list')).data).toMatchObject({ entries: [{ name: 'existing.md', kind: 'file' }] })
-    expect((await h.files.execute(readonly, 'file.search', { path: 'lesson', query: 'existing' }, 'readonly-search')).data).toMatchObject({ matches: [path.join(h.workspace, 'lesson', 'existing.md')] })
+    expect((await h.files.execute(readonly, 'file.list', { path: 'lesson', query: 'existing' }, 'readonly-search')).data).toMatchObject({ matches: [path.join(h.workspace, 'lesson', 'existing.md')] })
   })
 
   it('keeps the workspace root when a classification folder was deleted', async () => {
@@ -208,35 +222,38 @@ describe('general agent file tools', () => {
   })
   it('never replays an unresolved file create under a second call ID', async () => {
     const h = await fixture()
-    let dispatches = 0, turn = 0
-    const files: AgentFilePort = { preflightCreate: async () => ({ directory: path.join(h.workspace, 'lesson'), outside: false }),
-      preflightMutation: async () => ({ paths: [path.join(h.workspace, 'lesson', 'uncertain.md')], outside: false }),
-      execute: async () => { dispatches++; throw new AgentFileOutcomeUnknown('ACK 丢失') } }
+    let turn = 0
+    const create = h.host.files.createFile.bind(h.host.files)
+    const writes = vi.spyOn(h.host.files, 'createFile').mockImplementationOnce(async (...args) => {
+      await create(...args)
+      throw new Error('ACK 丢失')
+    })
     const provider: ModelProvider = { async *stream(request) {
       turn++
-      const calls = turn <= 2 ? [{ id: `create-${turn}`, type: 'function' as const, function: { name: 'file.create', arguments: JSON.stringify({ name: 'uncertain.md' }) } }] : []
+      const calls = turn <= 2 ? [{ id: `create-${turn}`, type: 'function' as const, function: { name: 'file.write', arguments: JSON.stringify({ mode: 'create', content: '', name: 'uncertain.md' }) } }] : []
       yield { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: `r${turn}`, actualModel: 'fixture', nativeResponse: {}, finishReason: calls.length ? 'tool_calls' : 'stop',
         toolCalls: calls.map(call => ({ id: call.id, name: call.function.name, argumentsText: call.function.arguments })), assistant: { role: 'assistant', content: calls.length ? '' : '文件创建的原结果仍未确认，没有重复执行；当前无法确认文件已创建。', ...(calls.length ? { tool_calls: calls } : {}) } }
     } }
-    const engine = new ExecutionEngine({ registry: h.host.registry, gateway: h.host.tools, provider, files,
+    const engine = new ExecutionEngine({ registry: h.host.registry, gateway: h.host.tools, provider, files: h.files,
       runs: new ExecutionRunStore(path.join(h.root, 'unknown-runs')), events: new ExecutionEventStore({ directory: path.join(h.root, 'unknown-events') }) })
     const started = await engine.start({ conversationId: 'c', taskId: 'unknown', instruction: '新建', documents: [], workspaceRoot: h.workspace,
       selection: { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat', baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture',
         auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } } })
     const result = await engine.wait(started.runId)
-    expect(dispatches).toBe(1)
+    expect(writes).toHaveBeenCalledOnce()
+    expect(await readFile(path.join(h.workspace, 'uncertain.md'), 'utf8')).toBe('')
     expect(result.tools.map(tool => tool.result?.kind === 'error' ? tool.result.code : tool.result?.kind)).toEqual(['file-create-outcome-unknown', 'unresolved-prior-tool'])
     expect(result.status).toBe('partial')
     expect(result.failure).toBeUndefined()
     expect(turn).toBe(3)
-    expect(executionCompletionIssues(result)).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'file.create', status: 'unknown' })]))
+    expect(executionCompletionIssues(result)).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'file.write', status: 'unknown' })]))
   })
   it('reports partial completion if a committed new file is followed by a model failure', async () => {
     const h = await fixture()
     let turn = 0
     const provider: ModelProvider = { async *stream(request) {
       if (++turn > 1) throw new Error('模型后续失败')
-      const call = { id: 'create', type: 'function' as const, function: { name: 'file.create', arguments: JSON.stringify({ name: 'kept.md' }) } }
+      const call = { id: 'create', type: 'function' as const, function: { name: 'file.write', arguments: JSON.stringify({ mode: 'create', content: '', name: 'kept.md' }) } }
       yield { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: 'r1', actualModel: 'fixture', nativeResponse: {}, finishReason: 'tool_calls',
         toolCalls: [{ id: call.id, name: call.function.name, argumentsText: call.function.arguments }], assistant: { role: 'assistant', content: '', tool_calls: [call] } }
     } }
@@ -247,76 +264,72 @@ describe('general agent file tools', () => {
         auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } } })
     const result = await engine.wait(started.runId)
     expect(result.status).toBe('partial')
-    expect(fileCreated('file.create', result.tools[0]?.result)).toBe(true)
+    expect(fileCreated('file.write', result.tools[0]?.result)).toBe(true)
     expect(await readFile(path.join(h.workspace, 'kept.md'), 'utf8')).toBe('')
   })
-  it('opens a file during a document-free run and receives a live Gateway write handle on the next turn', async () => {
+  it('reads and edits a file from a document-free run without changing ordinary tools', async () => {
     const h = await fixture()
-    let turn = 0
+    let turn = 0, first: ModelRequest['tools']
     const complete = (request: ModelRequest, name?: string, input?: object): Extract<ModelEvent, { type: 'response.completed' }> => {
       const calls = name ? [{ id: `call-${turn}`, type: 'function' as const, function: { name, arguments: JSON.stringify(input) } }] : []
       return { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: `response-${turn}`, actualModel: 'fixture', nativeResponse: {}, finishReason: calls.length ? 'tool_calls' : 'stop',
-        toolCalls: calls.map(call => ({ id: call.id, name: call.function.name, argumentsText: call.function.arguments })), assistant: { role: 'assistant', content: calls.length ? '' : '已打开目标文件，并将当前正文改为“改写正文”。', ...(calls.length ? { tool_calls: calls } : {}) } }
+        toolCalls: calls.map(call => ({ id: call.id, name: call.function.name, argumentsText: call.function.arguments })), assistant: { role: 'assistant', content: calls.length ? '' : '已将当前正文改为“改写正文”。', ...(calls.length ? { tool_calls: calls } : {}) } }
     }
     const provider: ModelProvider = { async *stream(request) {
       turn++
       if (turn === 1) {
-        expect(request.tools?.map(tool => tool.name)).toEqual(expect.arrayContaining(['file.list', 'file.search', 'file.open', 'file.create']))
-        yield complete(request, 'file.open', { path: 'lesson/existing.md' }); return
+        first = request.tools
+        expect(first?.map(tool => tool.name)).toEqual(expect.arrayContaining(['file.list', 'file.read', 'file.patch', 'file.write']))
+        yield complete(request, 'file.read', { path: 'lesson/existing.md' }); return
       }
+      expect(request.tools).toEqual(first)
       if (turn === 2) {
-        expect(request.tools?.some(tool => tool.name === 'text.replace')).toBe(true)
         const prior = [...request.messages].reverse().find(message => message.role === 'tool')
-        const target = JSON.parse(String(prior?.content)).data.markdown.writableTarget as string
-        yield complete(request, 'text.replace', { target, content: '改写正文' }); return
+        expect(JSON.parse(String(prior?.content)).data.text).toBe('正文')
+        yield complete(request, 'file.patch', { path: 'lesson/existing.md', oldText: '正文', newText: '改写正文' }); return
       }
       yield complete(request)
     } }
     const engine = new ExecutionEngine({ registry: h.host.registry, gateway: h.host.tools, provider, files: h.files,
       runs: new ExecutionRunStore(path.join(h.root, 'runs')), events: new ExecutionEventStore({ directory: path.join(h.root, 'events') }) })
-    const started = await engine.start({ conversationId: 'conversation', taskId: 'task', instruction: '打开并修改文件',
+    const started = await engine.start({ conversationId: 'conversation', taskId: 'task', instruction: '读取并修改文件',
       documents: [], workspaceRoot: h.workspace, conversationHome: h.context.conversationHome,
       selection: { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat', baseURL: 'http://127.0.0.1:1/v1',
         accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } } })
     const result = await engine.wait(started.runId)
     expect(result.status, JSON.stringify(result.tools.map(tool => tool.result))).toBe('completed')
-    expect(result.tools.map(tool => tool.result?.kind)).toEqual(['read', 'document-operation'])
-    expect(h.host.registry.list().some(snapshot => snapshot.model.kind === 'markdown' && snapshot.model.source === '改写正文')).toBe(true)
+    expect(result.tools.map(tool => tool.result?.kind)).toEqual(['read', 'read'])
+    expect(await readFile(path.join(h.workspace, 'lesson', 'existing.md'), 'utf8')).toBe('改写正文')
   })
-  it('discovers course tool families after file.open adds a V10 document to a live run', async () => {
+  it('opens an existing GLX through file.read with its live session and the current read grant', async () => {
     const h = await fixture()
-    await h.files.execute(h.context, 'file.create', { name: 'course.glx', kind: 'course-v10' }, 'course-fixture')
-    let turn = 0
-    const provider: ModelProvider = { async *stream(request) {
-      turn++
-      if (turn === 1) {
-        // Before any course document is attached, course-only tool families
-        // are not yet advertised, even though general file/work tools are.
-        expect(request.tools?.map(tool => tool.name)).toEqual(expect.arrayContaining(['file.open', 'file.list']))
-        expect(request.tools?.some(tool => tool.name === 'surface.duplicate' || tool.name === 'course.configure' || tool.name === 'object.structure')).toBe(false)
-        const call = { id: 'open-course', type: 'function' as const, function: { name: 'file.open', arguments: JSON.stringify({ path: 'course.glx' }) } }
-        yield { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: 'r1', actualModel: 'fixture', nativeResponse: {}, finishReason: 'tool_calls',
-          toolCalls: [{ id: call.id, name: call.function.name, argumentsText: call.function.arguments }], assistant: { role: 'assistant', content: '', tool_calls: [call] } } as Extract<ModelEvent, { type: 'response.completed' }>
-        return
-      }
-      expect(request.tools?.map(tool => tool.name)).toEqual(expect.arrayContaining(['tools.load', 'file.open', 'read']))
-      if (turn === 2) {
-        const prior = [...request.messages].reverse().find(message => message.role === 'tool')
-        expect(JSON.parse(String(prior?.content))).toMatchObject({ data: { kind: 'course-v10' } })
-        const call = { id: 'load-course-layout', type: 'function' as const, function: { name: 'tools.load', arguments: JSON.stringify({ families: ['layout'] }) } }
-        yield { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: 'r2', actualModel: 'fixture', nativeResponse: {}, finishReason: 'tool_calls',
-          toolCalls: [{ id: call.id, name: call.function.name, argumentsText: call.function.arguments }], assistant: { role: 'assistant', content: '', tool_calls: [call] } } as Extract<ModelEvent, { type: 'response.completed' }>
-        return
-      }
-      expect(request.tools?.map(tool => tool.name)).toEqual(expect.arrayContaining(['course.configure', 'object.structure', 'surface.configure']))
-      yield { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: 'r2', actualModel: 'fixture', nativeResponse: {}, finishReason: 'stop', toolCalls: [], assistant: { role: 'assistant', content: '已打开' } } as Extract<ModelEvent, { type: 'response.completed' }>
-    } }
-    const engine = new ExecutionEngine({ registry: h.host.registry, gateway: h.host.tools, provider, files: h.files,
-      runs: new ExecutionRunStore(path.join(h.root, 'course-runs')), events: new ExecutionEventStore({ directory: path.join(h.root, 'course-events') }) })
-    const started = await engine.start({ conversationId: 'c', taskId: 'course', instruction: '打开课件', documents: [], workspaceRoot: h.workspace,
-      selection: { model: 'fixture', connection: { id: 'fixture', revision: 1, provider: 'fixture', protocol: 'openai-chat', baseURL: 'http://127.0.0.1:1/v1', accountId: 'fixture',
-        auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } } })
-    expect((await engine.wait(started.runId)).status).toBe('completed')
+    const course = await h.files.execute(h.context, 'file.write', { mode: 'create', path: 'course.glx', content: '' }, 'course-fixture')
+    const read = await h.files.execute({ ...h.context, permission: 'read-only' }, 'file.read', { path: 'course.glx' }, 'course-read')
+    expect(read.data).toMatchObject({ kind: 'course-v10', path: path.join(h.workspace, 'course.glx'), documentId: course.opened!.documentId })
+    expect(read.opened).toMatchObject({ documentId: course.opened!.documentId, writable: false })
+  })
+  it.each(['md', 'html', 'js'])('attaches only an explicit object read and continues the same %s text without widening rights', async extension => {
+    const h = await fixture(), file = path.join(h.workspace, 'plan.' + extension)
+    const original = '甲乙丙丁'
+    await writeFile(file, original)
+    const read = (input: object, context = h.context) => h.files.execute(context, 'file.read', { path: file, ...input }, randomUUID())
+    const first = await read({ limit: 1 })
+    expect(first.opened).toBeUndefined()
+    expect(h.host.registry.list()).toHaveLength(0)
+    const attached = await read({ detail: 'object', limit: 1, cursor: (first.data as { nextCursor: string }).nextCursor })
+    const { documentId } = attached.opened!
+    expect(attached.opened).toMatchObject({ writable: true, kind: extension === 'md' ? 'markdown' : 'text' })
+    expect(attached.data).toMatchObject({ documentId, text: '乙', offset: 1, truncated: true, dirty: false })
+    const { nextCursor, version } = attached.data as { nextCursor: string; version: string }
+    expect((await read({ cursor: nextCursor })).data).toMatchObject({ text: '丙丁', version })
+    const current = h.host.registry.get(documentId).read()
+    await h.host.internalAPI.dispatch({ documentId, epoch: current.epoch, baseRevision: current.revision, operationId: 'human', actor: 'human',
+      mutation: { type: 'command', command: { type: 'markdown.replace', source: '手改' } } })
+    await expect(read({ cursor: nextCursor })).rejects.toThrow('版本')
+    const seen = await read({ detail: 'object' }, { ...h.context, permission: 'read-only' })
+    expect(seen.opened).toMatchObject({ documentId, writable: false })
+    expect(seen.data).toMatchObject({ text: '手改', dirty: true })
+    expect(await readFile(file, 'utf8')).toBe(original)
   })
   it.each(['ask', 'workspace'] as const)('waits for explicit approval before creating a file in %s mode', async permission => {
     const h = await fixture()
@@ -324,7 +337,7 @@ describe('general agent file tools', () => {
     let turn = 0
     const provider: ModelProvider = { async *stream(request) {
       turn++
-      const calls = turn === 1 ? [{ id: 'create', type: 'function' as const, function: { name: 'file.create', arguments: JSON.stringify({ name: 'approved.md', ...(permission === 'workspace' ? { path: targetDirectory } : {}) }) } }] : []
+      const calls = turn === 1 ? [{ id: 'create', type: 'function' as const, function: { name: 'file.write', arguments: JSON.stringify({ mode: 'create', content: '', name: 'approved.md', ...(permission === 'workspace' ? { path: targetDirectory } : {}) }) } }] : []
       yield { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: `r${turn}`, actualModel: 'fixture', nativeResponse: {}, finishReason: calls.length ? 'tool_calls' : 'stop',
         toolCalls: calls.map(call => ({ id: call.id, name: call.function.name, argumentsText: call.function.arguments })), assistant: { role: 'assistant', content: calls.length ? '' : '已在你批准的目录创建 approved.md。', ...(calls.length ? { tool_calls: calls } : {}) } }
     } }
@@ -435,7 +448,7 @@ it('M27 filename search makes default exclusions visible and does not claim an u
   await mkdir(folder); await mkdir(path.join(folder, 'node_modules'))
   await writeFile(path.join(folder, 'match.txt'), '')
   await writeFile(path.join(folder, 'node_modules', 'match-inside.txt'), '')
-  const result = (await h.files.execute(h.context, 'file.search', { path: folder, query: 'match' }, 'filename-exclusions')).data as any
+  const result = (await h.files.execute(h.context, 'file.list', { path: folder, query: 'match' }, 'filename-exclusions')).data as any
   expect(result.matches).toEqual([path.join(folder, 'match.txt')])
   expect(result).toMatchObject({ truncated: false, excludedCount: 1, failedCount: 0,
     excluded: [{ path: path.join(folder, 'node_modules'), reason: '默认排除目录' }] })
@@ -447,13 +460,13 @@ it('M27 filename search preserves its position inside the last directory rather 
   for (let i = 0; i < 5; i++) await writeFile(path.join(folder, `hit-${i}.txt`), '')
   const all: string[] = []; let cursor: string | undefined
   do {
-    const result = (await h.files.execute(h.context, 'file.search', { path: folder, query: 'hit', limit: 2, ...(cursor ? { cursor } : {}) }, `search-${all.length}`)).data as any
+    const result = (await h.files.execute(h.context, 'file.list', { path: folder, query: 'hit', limit: 2, ...(cursor ? { cursor } : {}) }, `search-${all.length}`)).data as any
     all.push(...result.matches); cursor = result.nextCursor
     expect(result.truncated).toBe(Boolean(cursor))
   } while (cursor)
   expect(all).toEqual(Array.from({ length: 5 }, (_, i) => path.join(folder, `hit-${i}.txt`)))
-  const first = (await h.files.execute(h.context, 'file.search', { path: folder, query: 'hit', limit: 2 }, 'again')).data as any
-  await expect(h.files.execute(h.context, 'file.search', { path: folder, query: 'different', cursor: first.nextCursor }, 'wrong-query')).rejects.toThrow('本次查询')
+  const first = (await h.files.execute(h.context, 'file.list', { path: folder, query: 'hit', limit: 2 }, 'again')).data as any
+  await expect(h.files.execute(h.context, 'file.list', { path: folder, query: 'different', cursor: first.nextCursor }, 'wrong-query')).rejects.toThrow('本次查询')
 })
 
 it('reads a text companion in a page batch without changing pagination or version checks', async () => {
@@ -545,17 +558,44 @@ it.each(['txt', 'md', 'draft'])('keeps a deletion preceding an adjacent replacem
   await h.host.tools.beginRun({ runId, actor: 'agent', documents: [{ documentId, writable: [{ kind: 'document' }] }] })
   const edits = [{ oldText: 'A', newText: '' }, { oldText: 'B', newText: 'Z' }]
   if (kind === 'draft') {
-    const operations = await Promise.all(edits.map(async ({ newText }, from) => ({
-      name: 'text.replace', input: { content: newText,
-        target: await h.host.tools.issueTarget(runId, documentId, { kind: 'markdown-range', from, to: from + 1 }) },
-    })))
-    expect(await h.host.tools.execute(runId, 'adjacent', { name: 'batch', input: { operations } }))
+    const target = await h.host.tools.issueTarget(runId, documentId, { kind: 'document' })
+    expect(await h.host.tools.executeOrdinary(runId, 'adjacent', { name: 'file.patch', input: { target, edits } }))
       .toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
   } else {
     expect((await h.files.execute(h.context, 'file.patch', { path: filename, edits }, 'adjacent')).data)
       .toMatchObject({ status: 'applied', saved: false })
   }
   expect(await h.host.internalAPI.read(documentId)).toMatchObject({ revision: revision + 1, undoDepth: undoDepth + 1, model: { source: 'ZC' } })
+})
+
+it('requires an actual source handle and copies its unsaved HTML hand edits and files without an engine snapshot', async () => {
+  const h = await fixture(), filename = path.join(h.workspace, 'lesson', 'guide.html')
+  const original = '<!doctype html><html><body><h1 id="title">旧站</h1></body></html>'
+  const script = 'document.title = "新站"'
+  const source = original.replace('</body>', '<script src="guide.js"></script></body>')
+  await writeFile(filename, original)
+  await writeFile(path.join(h.workspace, 'lesson', 'guide.js'), script)
+  const { documentId, epoch, revision } = await h.host.open(filename)
+  const edited = patchHtmlAuthoringRecords(source, {
+    title: { kind: 'text', binding: { kind: 'dom', textIndex: 0, baseline: '旧站',
+      path: [{ tag: 'body', index: 0 }, { tag: 'h1', index: 0, attributes: { id: 'title' } }] },
+      overrides: { geometry: { translateX: 11 } } },
+  })
+  await h.host.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: 'drag', actor: 'human',
+    mutation: { type: 'command', command: { type: 'markdown.replace', source: edited } } })
+  const runId = h.context.runId
+  await h.host.tools.beginRun({ runId, actor: 'agent', documents: [{ documentId, writable: [] }] })
+  const file = path.join(h.workspace, 'copy', 'page.html'), content = source.replace('旧站', '新站')
+  const copy = (from: string) => h.files.execute(h.context, 'file.write', { path: file, kind: 'html', mode: 'create', content, from }, randomUUID())
+  await expect(copy('unknown-handle')).rejects.toThrow('目标句柄')
+  await expect(stat(path.dirname(file))).rejects.toMatchObject({ code: 'ENOENT' })
+  const target = await h.host.tools.issueTarget(runId, documentId, { kind: 'document' }, { readOnly: true })
+  expect((await copy(target)).data).toMatchObject({ saved: true })
+  expect((await h.files.execute(h.context, 'file.read', { path: file, view: 'author' }, randomUUID())).data)
+    .toMatchObject({ text: content, authoring: { edits: [{ key: 'title', geometry: { translateX: 11 } }] } })
+  expect(await readFile(path.join(h.workspace, 'copy', 'guide.js'), 'utf8')).toBe(script)
+  expect(await readFile(filename, 'utf8')).toBe(original)
+  expect(h.host.registry.get(documentId).read()).toMatchObject({ dirty: true, model: { source: edited } })
 })
 
 it.each(['disk', 'open'])('maps later file.patch edits past regenerated playback records and preserves hand edits (%s)', async mode => {
@@ -669,15 +709,16 @@ it('reads current material by path and keeps paging the version already delivere
       operationId: randomUUID(), actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source } } }))
       .toMatchObject({ status: 'applied' })
   }
-  const material = (input: unknown) => host.tools.execute(context.runId, randomUUID(), { name: 'material.read', input })
+  const material = (input: object) => host.tools.executeOrdinary(context.runId, randomUUID(),
+    { name: 'file.read', input: { source: 'material', ...input } })
   await edit('第一版手改')
   expect((await h.files.execute(context, 'file.read', { path: filename }, 'read')).data).toMatchObject({ text: '第一版手改', dirty: true })
   const first = await material({ path: filename, maxChars: 3 })
   expect(first).toMatchObject({ kind: 'read', data: { sections: [{ text: '第一版' }], truncated: true } })
   if (first.kind !== 'read') throw new Error('Missing material')
-  const { attachmentId, nextCursor } = first.data as { attachmentId: string; nextCursor: string }
+  const { sourceId, nextCursor } = first.data as { sourceId: string; nextCursor: string }
   await edit('第二版续改')
-  expect(await material({ attachmentId, cursor: nextCursor })).toMatchObject({ kind: 'read', data: { sections: [{ text: '手改' }] } })
+  expect(await material({ sourceId, cursor: nextCursor })).toMatchObject({ kind: 'read', data: { sections: [{ text: '手改' }] } })
   expect(await material({ path: filename })).toMatchObject({ kind: 'read', data: { sections: [{ text: '第二版续改' }] } })
   expect(await host.internalAPI.read(opened.documentId)).toMatchObject({ dirty: true, undoDepth: 2 })
   expect(new TextDecoder().decode((await h.files.readAuthorizedFile(context, filename)).bytes)).toBe('正文')

@@ -11,11 +11,11 @@ description: 用意图计划协调有独立产物、机械处理或成果依赖�
 
 材料只点名本项需要的已授权来源；软件解析和冻结实际字节/版本，依赖成果自动随任务交接。`tasks[].materials` 覆盖公共材料，空数组表示不附公共材料。材料实质歧义由模型判断，不把文字中的任意路径当授权。`output:{path,format?,requiredKeys?}` 指定相对交付文件；JSON 文件自动检查格式，可声明顶层键。软件从原封存成果按名称读取、校验并保存。格式和键通过不等于业务正确，不抄截短摘要补大文件。
 
-机械批量处理、构建、渲染和检查使用现有工具/程序；成熟计划可以作为普通 JSON 或业务 Skill 复用，无需另一套注册系统。`check:{name,input}` 在本分支交付后立即执行，不陪慢分支等待。任意业务检查的规则仍需设计；已有程序直接采用。要写 programmatic 时用其真实 tools.call/tools.describe 端口，它不是 Node/shell 环境。必要时仍可直接使用底层工具。
+机械批量处理、构建、渲染和检查使用现有工具/程序；成熟计划可以作为普通 JSON 或业务 Skill 复用，无需另一套注册系统。`check:{name,input}` 在本分支交付后立即执行，不陪慢分支等待。任意业务检查的规则仍需设计；已有程序直接采用。在已提供 `programmatic.execute` 的专业任务里，脚本内的 `tools.describe` 与 `tools.call` 只访问明确授予的操作。该环境没有 Node 或 shell。
 
 ## 选择任务与阶段
 
-按任务选择 general/glx/office 和必要 Skill，默认 general。`skills` 填名称时宿主提供 `SKILL.md`，填 `名称#references/文件.md` 时提供指定参考。混合任务沿 `tools.load` 与具名发现扩展，加载不增加授权；已装入的正文直接使用，不重复寻找。
+按任务选择 general/glx/office 和必要 Skill，默认 general。`skills` 填名称时宿主提供 `SKILL.md`，填 `名称#references/文件.md` 时提供指定参考。混合任务按当前连接已提供的工具和授权执行。已装入的正文直接使用，不重复寻找。
 
 完整新作的内容策划与呈现脚本用各自独立的 `plan.tasks`，默认 general。在实际写稿任务的 `skills` 分别指定 `orchestrate-courseware#references/creation-plan.md` 与 `orchestrate-courseware#references/presentation-script.md`。每项 `task` 传该阶段实际需求，`materials` 选作者要采用的内容与素材。使用 `output:{path:"作品名/01-创作策划.md",format:"text"}` 或第二轮的呈现脚本路径时，这类单稿任务以最终答复交付完整正文，宿主封存并保存到声明路径。已授权自动推进时，第二轮用 `after:["内容策划任务名"]` 消费第一轮真实成果。需先审阅时只安排当前已授权阶段，确认后沿实际保存文件接续。
 

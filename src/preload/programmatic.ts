@@ -10,8 +10,7 @@ interface ToolReply { callId: number; ok: boolean; resultJSON?: string; error?: 
 // One job and one tool bridge only; no generic IPC or host API enters the page.
 let started = false
 contextBridge.exposeInMainWorld('programmaticRuntimeAPI', {
-  run(execute: (input: RuntimeInput, bridge: { call(name: string, inputJSON: string): Promise<string>;
-    describe(namesJSON?: string): Promise<string> }) => Promise<RuntimeReply>): void {
+  run(execute: (input: RuntimeInput, bridge: { call(name: string, inputJSON: string): Promise<string> }) => Promise<RuntimeReply>): void {
     if (started) throw new Error('Programmatic runtime already started')
     started = true
     let sequence = 0
@@ -31,13 +30,6 @@ contextBridge.exposeInMainWorld('programmaticRuntimeAPI', {
             return new Promise<string>((resolve, reject) => {
               pending.set(callId, { resolve, reject })
               ipcRenderer.send('programmatic:call', { callId, name, inputJSON })
-            })
-          },
-          describe(namesJSON) {
-            const callId = ++sequence
-            return new Promise<string>((resolve, reject) => {
-              pending.set(callId, { resolve, reject })
-              ipcRenderer.send('programmatic:describe', { callId, namesJSON })
             })
           },
         })

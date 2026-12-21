@@ -1336,7 +1336,9 @@ describe('collaboration safe-boundary scheduling', () => {
       return { status: 'completed', value: 'one original script' }
     } }) })
     cleanup.push(async () => { release.resolve() })
-    const execute = vi.spyOn(h.gateway, 'execute'), started = await h.engine.start(h.input)
+    const execute = vi.spyOn(h.gateway, 'execute')
+    const started = await h.engine.start({ ...h.input, capabilityProfile: 'general' }, undefined, undefined,
+      { delegatedBy: { runId: h.senderRunId, jobId: 'programmatic-worker' } })
     await entered.promise
     expect((await h.engine.read(started.runId))?.tools.find(tool => tool.call.name === 'read')?.state).toBe('returned')
     if (action === 'message') await h.engine.message(started.runId, 'child-boundary-notice', { senderRunId: h.senderRunId, text: '独立素材已准备好' })
@@ -1429,7 +1431,7 @@ describe('collaboration safe-boundary scheduling', () => {
 describe('PTC model value handoff', () => {
   it('publishes a large value source through the real Engine and reads it in the current run and same-task continuation', async () => {
     const body = '0123456789abcdef'.repeat(65536)
-    let phase = 0, turns = 0, source: { runId: string; callId: string; path: string[] } | undefined
+    let phase = 0, turns = 0, source: { source: string; sourceId: string; keys: string[] } | undefined
     const provider: ModelProvider = { async *stream(request) {
       turns++
       if (phase === 0 && turns === 1) {
@@ -1441,24 +1443,26 @@ describe('PTC model value handoff', () => {
         source = receipt.data.valueRead.input
       }
       if (phase === 1 && turns === 1 || phase === 0 && turns === 2) {
-        yield complete(request, [{ id: 'exact-value-page', name: 'programmatic.read', argumentsText: JSON.stringify({ ...source,
-          path: [...source!.path, 'body'], offset: 101, limit: 73 }) }]); return
+        yield complete(request, [{ id: 'exact-value-page', name: 'file.read', argumentsText: JSON.stringify({ ...source,
+          keys: [...source!.keys, 'body'], offset: 101, limit: 73 }) }]); return
       }
       const receipt = JSON.parse(String(request.messages.filter(message => message.role === 'tool').at(-1)?.content))
-      expect(receipt).toMatchObject({ kind: 'read', data: { runId: source!.runId, callId: source!.callId,
+      expect(receipt).toMatchObject({ kind: 'read', data: {
         value: body.slice(101, 174), offset: 101, total: body.length, nextOffset: 174 } })
+      expect(`run:${receipt.data.runId}:tool:${encodeURIComponent(receipt.data.callId)}`).toBe(source!.sourceId)
       yield complete(request)
     } }
     const h = await fixture(provider, false, { programmatic: new ProgrammaticToolRunner({ execute: async () => ({ status: 'completed', value: { body } }) }) })
     h.input.selection = { ...selection, contextWindow: 128000 }; h.input.workspaceRoot = h.directory
-    const first = await h.engine.start(h.input), original = await h.engine.wait(first.runId)
+    const first = await h.engine.start(h.input, undefined, undefined, { delegatedBy: { runId: 'value-owner', jobId: 'value-worker' } })
+    const original = await h.engine.wait(first.runId)
     expect(original.failure).toBeUndefined(); expect(turns).toBe(3)
     expect((original.tools[0]!.result as any).data.value.body).toBe(body)
     phase = 1; turns = 0
     const next = await h.engine.resume(first.runId, { ...h.input, taskId: 'exact-old-value' }), continued = await h.engine.wait(next.runId)
     expect(continued.failure).toBeUndefined(); expect(turns).toBe(2)
     expect(continued.taskContinuedFrom).toBe(first.runId)
-    expect(continued.tools.map(tool => tool.call.name)).toEqual(['programmatic.read'])
+    expect(continued.tools.map(tool => tool.call.name)).toEqual(['file.read'])
     expect(h.session.read().revision).toBe(0)
   })
 
@@ -1483,8 +1487,9 @@ describe('PTC model value handoff', () => {
             operationId: applied.result.data.receipt.operationId, diagnostics: applied.result.data.diagnostics,
           } })
         }
-        yield complete(request, [{ id: 'read-original-value', name: 'programmatic.read', argumentsText: JSON.stringify({ runId: archived.runId,
-          callId: parent.callId, path: ['data', 'value', 'data', 'operations', 0, 'data', 'input', 'source', 'html'], offset: 211, limit: 61 }) }]); return
+        yield complete(request, [{ id: 'read-original-value', name: 'file.read', argumentsText: JSON.stringify({ source: 'history',
+          sourceId: `run:${archived.runId}:tool:${encodeURIComponent(parent.callId)}`,
+          keys: ['data', 'value', 'data', 'operations', 0, 'data', 'input', 'source', 'html'], offset: 211, limit: 61 }) }]); return
       }
       const read = request.messages.filter(message => message.role === 'tool' && message.tool_call_id === 'read-original-value').at(-1)
       expect(JSON.parse(String(read?.content))).toMatchObject({ kind: 'read', data: { value: body.slice(211, 272), offset: 211, total: body.length } })
@@ -1523,7 +1528,7 @@ describe('PTC model value handoff', () => {
     const ended = await h.engine.wait(continued.runId)
     expect(ended.taskContinuedFrom).toBe(archived.runId)
     expect(ended.failure?.message ?? '').not.toContain('超过模型可用窗口')
-    expect(ended.tools.map(tool => tool.call.name), JSON.stringify({ status: ended.status, failure: ended.failure, turns, preparedBytes, preparedTokens })).toEqual(['programmatic.read'])
+    expect(ended.tools.map(tool => tool.call.name), JSON.stringify({ status: ended.status, failure: ended.failure, turns, preparedBytes, preparedTokens })).toEqual(['file.read'])
     expect(execute.mock.calls.some(call => call[2].name === 'project.apply' || call[2].name === 'view.click')).toBe(false)
     expect(JSON.stringify(parent.result).length).toBeGreaterThan(8000)
     if (frozen) console.info('PTC_FROZEN_CONTINUATION', JSON.stringify({ sourceRunId: archived.runId, sameTask: ended.taskContinuedFrom === archived.runId,

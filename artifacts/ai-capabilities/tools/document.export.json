@@ -1,29 +1,10 @@
 {
-  "description": "用文档 target 导出当前稿，默认 html-offline。独立 HTML 只支持此格式，软件把引用的本地图片等依赖打包成单文件网页，保留原稿。GLX 还支持 html-online、web-package、pptx、pdf 或 Flow 讲义 docx。PPTX/PDF/DOCX 是静态格式。相对 destination 使用任务工作空间根目录。返回 generated 或 written 的真实状态。同任务同文档的既有导出未被修改时可原位更新，新一轮修改也可通过明确 destination 更新当前仍打开文档的原导出，软件核实文件归属与版本。其他同名文件或已外改文件不覆盖。",
+  "catalog": "core",
+  "description": "从当前工程导出成品，自动装配依赖。",
   "inputSchema": {
-    "$defs": {
-      "__schema0": {
-        "items": {
-          "$ref": "#/$defs/__schema1"
-        },
-        "minItems": 1,
-        "type": "array"
-      },
-      "__schema1": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "__schema2": {
-        "minLength": 1,
-        "type": "string"
-      }
-    },
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
       "destination": {
-        "maxLength": 1024,
-        "minLength": 1,
         "type": "string"
       },
       "format": {
@@ -49,8 +30,10 @@
             "type": "string"
           },
           "pageIds": {
-            "$ref": "#/$defs/__schema0",
-            "description": "静态格式页面选择与顺序：surfaceId 或 Spatial 的 surfaceId:frameId；省略时按作品顺序输出。"
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "pageSize": {
             "enum": [
@@ -61,31 +44,18 @@
             "type": "string"
           },
           "programId": {
-            "$ref": "#/$defs/__schema2",
-            "description": "网页交付可指定可独立运行的网页程序或工作簿联动程序实例，只导出其读者视图。"
+            "type": "string"
           }
         },
         "type": "object"
       },
       "target": {
-        "maxLength": 200,
-        "minLength": 1,
         "type": "string"
       }
     },
-    "required": [
-      "target"
-    ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
-  "manual": {
-    "group": "edit",
-    "label": "导出文档",
-    "targetKinds": [
-      "document"
-    ]
-  },
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "name": "document.export",
   "version": 1
 }

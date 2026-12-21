@@ -54,7 +54,8 @@ it.each(['read', 'file.read'])('keeps the explicitly requested %s page from its 
   expect(messages.slice(0, 2)).toEqual(original)
 })
 
-it('projects catalog discovery as a source-backed delta while retaining current outcomes and full original receipts', () => {
+it('projects catalog discovery as a source-backed delta while retaining current outcomes and full original receipts', async () => {
+  const { familyOfTool } = await import('../../src/core/tools/ToolCatalog')
   const available = [
     { family: 'layout', description: '布局合同与真实工具。'.repeat(80), count: 12 },
     { family: 'jobs', description: '独立协作及实际作业状态。'.repeat(80), count: 8 },
@@ -68,7 +69,8 @@ it('projects catalog discovery as a source-backed delta while retaining current 
       unavailable: [{ name: 'delegate.agent', code: 'service-unavailable' }],
       available: [{ ...available[0]!, description: '更新后的实际布局合同', count: 13 }] } } }
   const records = [first, repeat, changed], originals = structuredClone(records)
-  const project = (tool: typeof records[number]) => projectCurrentToolResult(tool, records, `run:r:tool:${tool.callId}`)!
+  const project = (tool: typeof records[number]) => projectCurrentToolResult(tool, records,
+    `run:r:tool:${tool.callId}`, false, familyOfTool)!
   expect(project(first)).toMatchObject({ kind: 'read', data: { ...first.result.data, available: [available[0]],
     catalogSource: { sourceId: 'run:r:tool:first', read: { tool: 'context.read', input: { sourceId: 'run:r:tool:first' } } } } })
   expect(project(repeat)).toMatchObject({ kind: 'read', data: { ...repeat.result.data, available: [],

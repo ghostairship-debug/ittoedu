@@ -15,4 +15,4 @@ description: 果铃工作台的共享操作指南；在需要理解当前编辑�
 - 看画面、检查互动：[运行与观察](references/observation.md)。
 - 能力或 Skill 入口不明确：[发现与可用性](references/discovery.md)。
 
-内置工具读取本指南用 `skills.read {skill:"workbench-usage",path:"references/所需文件.md"}`。已安装用户/工作区指南用 `skills.list` 返回的完整名称（如 `user/workbench-usage`）；各文件路径相对该指南根。文件环境按链接读取。无需经其他方法的目录或跨根 `../` 路径读取，也无需预加载全部参考。
+内置工具读取本指南用 `file.read {source:"skill",sourceId:"workbench-usage",path:"references/所需文件.md"}`。已安装用户/工作区指南用 `file.list {source:"skill"}` 返回的完整名称（如 `user/workbench-usage`）；各文件路径相对该指南根。文件环境按链接读取。无需经其他方法的目录或跨根 `../` 路径读取，也无需预加载全部参考。

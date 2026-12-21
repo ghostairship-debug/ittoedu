@@ -59,20 +59,21 @@ async function fixture(readOnly = false, startsNamed = false) {
   })
   const service = new ViewObservationService({ snapshot: async id => registry.get(id).drain(), images,
     captureIsolated: async () => { throw new Error('interactive path must own capture') }, observeInteractive })
+  const applied = { dispatch: 'dispatched', application: 'applied', goal: 'achieved', observation: 'complete' } as const
   const click = vi.fn(async (input: Parameters<NonNullable<ObservationServicePort['click']>>[0]) => {
     expect(input.handle).toBe(`button-${generation}`)
     runtimeValue = String(Number(runtimeValue) + 1)
     if (startsNamed) {
       const result = await capture(input.runId, { ...identity!, stateId: 'started' })
       identity = result.identity
-      return { ...result, actionReceipt: { dispatch: 'dispatched', application: 'applied', goal: 'achieved', observation: 'complete' } as const }
+      return { ...result, actionReceipt: applied }
     }
-    return capture(input.runId, identity!)
+    return { ...await capture(input.runId, identity!), actionReceipt: applied }
   })
   const input = vi.fn(async (input: Parameters<NonNullable<ObservationServicePort['input']>>[0]) => {
     expect(input.handle).toBe(`input-${generation}`)
     runtimeValue = input.value
-    return capture(input.runId, identity!)
+    return { ...await capture(input.runId, identity!), actionReceipt: applied }
   })
   const readResource = vi.fn((input: Parameters<ObservationServicePort['readResource']>[0]) => service.readResource(input))
   const stopRun = vi.fn(async (runId: string) => { identity = null; await service.stopRun(runId) })
@@ -82,9 +83,11 @@ async function fixture(readOnly = false, startsNamed = false) {
   await gateway.beginRun({ runId: 'run', actor: 'agent', documents: [{ documentId: session.documentId,
     writable: readOnly ? [] : [{ kind: 'document' }] }], ...(readOnly ? { fileAccess: { permission: 'read-only' as const } } : {}) })
   const target = await gateway.issueTarget('run', session.documentId, { kind: 'course-surface', surfaceId: componentSurfaces(project)[0].id })
-  const execute = (name: string, input: unknown) => gateway.execute('run', crypto.randomUUID(), { name, input })
+  const execute = (name: string, input: unknown) => gateway.executeOrdinary('run', crypto.randomUUID(), { name, input })
   const observe = () => execute('view.observe', { target })
-  return { registry, session, gateway, target, execute, observe, click, input, readResource, stopRun, observeInteractive,
+  const check = (handle: string, value?: string) => execute('view.check',
+    { steps: [value === undefined ? { action: 'click', target: { handle } } : { action: 'input', target: { handle }, value }] })
+  return { registry, session, gateway, target, execute, observe, check, click, input, readResource, stopRun, observeInteractive,
     runtimeValue: () => runtimeValue, setIdentity: (next: ObservationResult['identity']) => { identity = next } }
 }
 
@@ -93,6 +96,8 @@ function observation(result: ToolResult): ObservationResult {
   if (result.kind !== 'read') throw new Error(JSON.stringify(result))
   return result.data as ObservationResult
 }
+
+const stepFailure = (code: string) => ({ kind: 'read', data: { check: { steps: [{ index: 0, result: { kind: 'error', code } }] } } })
 
 describe('published view actions through the public document gateway', () => {
   it('opens the named author entry for a course and checks its entry button, preserving an explicitly selected state', async () => {
@@ -116,25 +121,26 @@ describe('published view actions through the public document gateway', () => {
 
   it('advertises actions, observes the canonical page, forwards each PNG, and leaves the author model unchanged', async () => {
     const f = await fixture()
-    const catalog = await f.gateway.describeRun('run')
-    expect(catalog.map(tool => tool.name)).toEqual(expect.arrayContaining(['view.observe', 'view.click', 'view.input']))
-    expect(catalog.find(tool => tool.name === 'view.input')?.schema).toMatchObject({ type: 'object',
-      required: ['handle', 'value'], additionalProperties: false })
+    const names = f.gateway.ordinaryTools().map(tool => tool.name)
+    expect(names).toEqual(expect.arrayContaining(['view.observe', 'view.check']))
+    expect(names.filter(name => /^(html|view)\.(click|input)$/.test(name))).toEqual([])
+    expect(await f.execute('view.click', { handle: 'retired' })).toMatchObject({ kind: 'error' })
     const before = structuredClone(f.session.read())
     const seen = observation(await f.observe())
     expect(seen.identity).toMatchObject({ documentId: before.documentId, epoch: before.epoch,
       revision: before.revision, locationId: f.observeInteractive.mock.calls[0][0].identity.locationId,
       viewGeneration: 'worker-generation' })
-    const clicked = await f.execute('view.click', { handle: seen.elements![0].handle })
+    const clicked = await f.check(seen.elements![0].handle)
     const afterClick = observation(clicked)
     expect(afterClick.structure).toEqual(['运行值：1'])
-    const entered = await f.execute('view.input', { handle: afterClick.elements![1].handle, value: '35' })
+    const entered = await f.check(afterClick.elements![1].handle, '35')
     expect(observation(entered).elements![1].value).toBe('35')
     expect(f.runtimeValue()).toBe('35')
     expect(f.click).toHaveBeenCalledTimes(1)
     expect(f.input).toHaveBeenCalledTimes(1)
     expect(f.click.mock.calls[0][0]).toMatchObject({ runId: 'run', operationId: expect.any(String) })
-    for (const [name, result] of [['view.click', clicked], ['view.input', entered]] as const) {
+    for (const result of [clicked, entered]) {
+      const name = 'view.check'
       const data = observation(result)
       expect(result).toMatchObject({ images: [{ source: 'observation', resourceId: data.image.resourceId, mimeType: 'image/png' }] })
       const prepared = await f.gateway.prepareResultImages('run', result)
@@ -157,8 +163,8 @@ describe('published view actions through the public document gateway', () => {
 
   it('refuses actions before an observation without invoking the runtime', async () => {
     const f = await fixture()
-    expect(await f.execute('view.click', { handle: 'guessed-button' })).toMatchObject({ kind: 'error', code: 'observation-required' })
-    expect(await f.execute('view.input', { handle: 'guessed-input', value: '35' })).toMatchObject({ kind: 'error', code: 'observation-required' })
+    expect(await f.check('guessed-button')).toMatchObject(stepFailure('observation-required'))
+    expect(await f.check('guessed-input', '35')).toMatchObject(stepFailure('observation-required'))
     expect(f.click).not.toHaveBeenCalled()
     expect(f.input).not.toHaveBeenCalled()
   })
@@ -170,7 +176,7 @@ describe('published view actions through the public document gateway', () => {
       actor: 'human', operationId: crypto.randomUUID(), mutation: { type: 'command', command: captureComponentOperation(snapshot.model.project,
         [{ type: 'data.set', instanceId: 'body', path: ['content'], value: { inlines: [{ type: 'text', text: '人工改字' }] } }]) } }))
       .toMatchObject({ status: 'applied' })
-    expect(await f.execute('view.click', { handle: seen.elements![0].handle })).toMatchObject({ kind: 'error', code: 'observation-stale' })
+    expect(await f.check(seen.elements![0].handle)).toMatchObject(stepFailure('observation-stale'))
     expect(f.click).not.toHaveBeenCalled()
   })
 
@@ -178,14 +184,14 @@ describe('published view actions through the public document gateway', () => {
     const f = await fixture(), seen = observation(await f.observe())
     const other = await f.registry.create({ kind: 'course-v10', project: createBlankCourseProjectV10(), resources: { assets: {}, components: {} } }, 'other.h5lesson')
     f.setIdentity({ ...seen.identity, documentId: other.documentId, epoch: other.read().epoch })
-    expect(await f.execute('view.click', { handle: seen.elements![0].handle })).toMatchObject({ kind: 'error', code: 'not-authorized' })
+    expect(await f.check(seen.elements![0].handle)).toMatchObject(stepFailure('not-authorized'))
     expect(f.click).not.toHaveBeenCalled()
   })
 
   it('allows observation but refuses both runtime actions in a readonly task', async () => {
     const f = await fixture(true), seen = observation(await f.observe())
-    expect(await f.execute('view.click', { handle: seen.elements![0].handle })).toMatchObject({ kind: 'error', code: 'not-authorized' })
-    expect(await f.execute('view.input', { handle: seen.elements![1].handle, value: '35' })).toMatchObject({ kind: 'error', code: 'not-authorized' })
+    expect(await f.check(seen.elements![0].handle)).toMatchObject(stepFailure('not-authorized'))
+    expect(await f.check(seen.elements![1].handle, '35')).toMatchObject(stepFailure('not-authorized'))
     expect(f.click).not.toHaveBeenCalled()
     expect(f.input).not.toHaveBeenCalled()
   })
@@ -204,7 +210,7 @@ describe('published view actions through the public document gateway', () => {
     const f = await fixture(), seen = observation(await f.observe())
     await f.gateway.stop('run')
     expect(f.stopRun).toHaveBeenCalledOnce()
-    expect(await f.execute('view.click', { handle: seen.elements![0].handle })).toMatchObject({ kind: 'error', code: 'run-stopped' })
+    expect(await f.check(seen.elements![0].handle)).toMatchObject({ kind: 'error', code: 'run-stopped' })
     expect(f.click).not.toHaveBeenCalled()
   })
 })
@@ -227,6 +233,16 @@ it('keeps a required action image failure unfinished and never settles an unknow
   const unknown = tool('view.click', { kind: 'error', code: 'html-action-outcome-unknown', message: '运行结果未知，不应重放' }, 2)
   expect(hasUnresolvedToolFailure(run(unknown, tool('view.observe', pixels('one'), 3)))).toBe(true)
   expect(executionExitDecision(run(unknown, tool('view.observe', pixels('one'), 3)))).toMatchObject({ status: 'continue' })
+})
+
+it('settles a legacy HTML image failure through view.observe only with the matching preview version and pixels', () => {
+  const identity = { documentId: 'html', epoch: 'a', revision: 2 }
+  const frame = (revision: number): ToolResult => ({ kind: 'read', data: { identity: { ...identity, revision }, image: { resourceId: 'png' } } })
+  const failed = { ...tool('html.observe', frame(2), 0), observationFailure: { message: 'PNG unavailable' } }
+  const errors = tool('view.observe', { kind: 'read', data: { identity, errors: [] } }, 1)
+  expect(hasUnresolvedToolFailure(run(failed, errors))).toBe(true)
+  expect(hasUnresolvedToolFailure(run(failed, tool('view.observe', frame(3), 1)))).toBe(true)
+  expect(hasUnresolvedToolFailure(run(failed, tool('view.observe', frame(2), 1)))).toBe(false)
 })
 
 it('does not call known current runtime failures complete, and requires same-target runtime recovery facts', () => {

@@ -1,6 +1,13 @@
 {
+  "catalog": "extension",
   "description": "仅将选定的本地历史版本文件打包为 ZIP。commit 和 paths 取自 file.versions，仅收录用户要交付的完整文件，destination 用工作空间相对路径。保留当前文件，不对外发送。",
   "inputSchema": {
+    "$defs": {
+      "__schema0": {
+        "minLength": 1,
+        "type": "string"
+      }
+    },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
@@ -9,14 +16,12 @@
         "type": "string"
       },
       "destination": {
-        "minLength": 1,
-        "pattern": "\\.zip$",
-        "type": "string"
+        "$ref": "#/$defs/__schema0",
+        "pattern": "\\.zip$"
       },
       "paths": {
         "items": {
-          "minLength": 1,
-          "type": "string"
+          "$ref": "#/$defs/__schema0"
         },
         "minItems": 1,
         "type": "array"
@@ -29,7 +34,12 @@
     ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
+  "manual": {
+    "group": "edit",
+    "label": "file.archive",
+    "targetKinds": []
+  },
   "name": "file.archive",
   "version": 1
 }

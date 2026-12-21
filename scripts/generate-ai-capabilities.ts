@@ -4,12 +4,10 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stripTypeScriptTypes } from 'node:module'
 import { z } from 'zod'
-import { describeTools } from '../src/core/tools/ToolCatalog'
-import { agentFileTools } from '../src/core/tools/AgentFileTools'
-import { programmaticTools } from '../src/core/tools/ProgrammaticTools'
-import { workflowTool } from '../src/core/tools/WorkflowTools'
-import { skillReadTool } from '../src/core/tools/SkillTools'
+import { ordinaryTools, ordinaryToolRoute } from '../src/core/tools/ordinaryTools'
+import { describeExtensionTools } from '../src/core/tools/ToolCatalog'
 import { createCourseFromHtmlInputSchema, createCourseFromHtmlTool } from '../src/core/tools/HtmlImportTools'
+import { workflowTool } from '../src/core/tools/WorkflowTools'
 import { builtinComponentSourceKeys } from '../src/core/components/source/builtinSources'
 import { courseAgentBundledSkills } from '../src/shared/courseAgentSkills'
 import { courseAgentCapabilityDiskIndex, courseAgentCapabilityQueryHelp, type CourseAgentCapabilityData, type CourseAgentCapabilityEntry } from '../src/shared/courseAgentCapabilities'
@@ -120,28 +118,28 @@ export async function generateAiCapabilityArtifacts(
   const surfaces = componentSurfaceSchema.shape.kind.options
   const allScopes = [...surfaces.flatMap(surface => ['surface', 'global', 'instance'].map(owner => `${surface}:${owner}`)), 'program:global', 'program:instance']
   const carriers = ['component']
-  const scopeNote = '静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。'
+  const scopeNote = '普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。'
 
-  // Refresh the description from the same SOURCE manifest being emitted now.
-  // The runtime catalog normally reads the previously generated bundled manifest.
-  const currentSkillReader = skillReadTool(skills.manifest.skills)
-  const registeredTools = [
-    ...describeTools().map(tool => ({ name: tool.name,
-      description: tool.name === currentSkillReader.name ? currentSkillReader.description : tool.description,
-      inputSchema: tool.schema, manual: tool.manual })),
-    ...agentFileTools,
-    ...programmaticTools,
-    workflowTool,
-    // ExecutionEngine exposes this host composite directly from its canonical
-    // definition rather than the document-scoped ToolCatalog.
+  // Only the offline reference joins both sources. Questions stay in the built-in conversation.
+  const serviceNamespaces = new Set(['web', 'image', 'delegate', 'programmatic', 'mcp', 'workflow'])
+  const extensions = [
+    ...describeExtensionTools().map(({ name, description, schema, manual }) => ({
+      name, description, inputSchema: schema, manual,
+    })),
+    // These composites are supplied directly by the host.
     { ...createCourseFromHtmlTool, inputSchema: z.toJSONSchema(createCourseFromHtmlInputSchema) },
+    workflowTool,
   ]
-  for (const tool of registeredTools) {
-    const location = `tools/${tool.name}.json`
-    resources.set(location, readableResourceJson({ version: 1, ...tool, invocation: scopeNote }))
-    entries.push({ id: tool.name, kind: 'tool', label: tool.name, path: location,
-      scopes: allScopes, carriers, summary: tool.description })
-  }
+  const tools = [
+    ...ordinaryTools.filter(tool => ordinaryToolRoute(tool.name) !== 'question')
+      .map(tool => ({ ...tool, catalog: 'core' })),
+    ...extensions.map(tool => ({ ...tool, catalog: serviceNamespaces.has(tool.name.split('.')[0]) ? 'service' : 'extension' })),
+  ].sort((a, b) => a.name.localeCompare(b.name, 'en')).map(tool => {
+    const reference = { id: tool.name, path: `tools/${tool.name}.json`, catalog: tool.catalog }
+    resources.set(reference.path, readableResourceJson({ version: 1, ...tool, invocation: scopeNote }))
+    entries.push({ ...reference, kind: 'tool', label: tool.name, scopes: allScopes, carriers, summary: tool.description })
+    return reference
+  })
 
   const schemaResources = [
     { id: 'course-project-v11', path: 'schemas/course-project-v11.json', schema: courseProjectV10Schema,
@@ -211,7 +209,7 @@ export async function generateAiCapabilityArtifacts(
   const discovery = { version: 1, semanticVersion, query: 'query.mjs', data: 'discovery-data.json',
     usage: courseAgentCapabilityQueryHelp, scope: scopeNote,
     groups: { tools: 'query --kind tool', components: 'query --id component-catalog', skills: 'query --kind skill', references: 'query --kind reference' },
-    tools: entries.filter(entry => entry.kind === 'tool').map(entry => ({ id: entry.id, path: entry.path })),
+    tools,
     protocols: entries.filter(entry => entry.kind === 'protocol').map(entry => ({ id: entry.id, path: entry.path })),
     cache: 'Reuse only with the same semanticVersion and the same query scope; source/material/observation versions are separate.',
   }

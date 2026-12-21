@@ -1,67 +1,64 @@
 {
-  "description": "直接写入完整普通 UTF-8 内容（含 Markdown、HTML 和代码）。mode=create 新建并保存文件，工作空间内自动补齐父目录，已有文件不覆盖，无需先 file.create。mode=replace 覆盖文件当前内容，无需先 file.read；如携带 expectedVersion 则校验版本一致后再写入，不一致时报版本冲突。替换已打开文件只提交文档事务，不自动保存。以返回的 saved 确认落盘。",
+  "catalog": "core",
+  "description": "整稿写入。create 仅新建，省略 path 和 name 建未命名稿；replace 替换当前稿。from 可指定副本来源。",
   "inputSchema": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "oneOf": [
-      {
-        "additionalProperties": false,
-        "properties": {
-          "content": {
-            "type": "string"
-          },
-          "from": {
-            "description": "从当前网页另建副本时填文档 target，继承人改和引用。",
-            "minLength": 1,
-            "type": "string"
-          },
-          "mode": {
-            "const": "create",
-            "type": "string"
-          },
-          "path": {
-            "maxLength": 32767,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "mode",
-          "path",
-          "content"
-        ],
-        "type": "object"
+    "additionalProperties": false,
+    "properties": {
+      "content": {
+        "type": "string"
       },
-      {
-        "additionalProperties": false,
-        "properties": {
-          "content": {
-            "type": "string"
-          },
-          "expectedVersion": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "mode": {
-            "const": "replace",
-            "type": "string"
-          },
-          "path": {
-            "maxLength": 32767,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "mode",
-          "path",
-          "content"
+      "expectedVersion": {
+        "type": "string"
+      },
+      "from": {
+        "type": "string"
+      },
+      "kind": {
+        "enum": [
+          "html",
+          "markdown",
+          "text",
+          "course-v10"
         ],
-        "type": "object"
+        "type": "string"
+      },
+      "mode": {
+        "enum": [
+          "create",
+          "replace"
+        ],
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "path": {
+        "type": "string"
+      },
+      "prepareParent": {
+        "type": "boolean"
+      },
+      "project": {
+        "type": "string"
+      },
+      "source": {
+        "enum": [
+          "project",
+          "workspace"
+        ],
+        "type": "string"
+      },
+      "target": {
+        "type": "string"
       }
+    },
+    "required": [
+      "mode",
+      "content"
     ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "name": "file.write",
   "version": 1
 }

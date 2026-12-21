@@ -188,7 +188,7 @@ it('grants complete readback only to the actual executing PTC child in the real 
     const gateway = new DocumentToolGateway(registry, [driver], randomUUID)
     const runs = new ExecutionRunStore(path.join(directory, 'runs')), events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
     const body = '原始大值😀\n'.repeat(20_000)
-    let turns = 0, source: { runId: string; callId: string; path: (string | number)[] } | undefined
+    let turns = 0, source: { source: string; sourceId: string; keys: (string | number)[] } | undefined
     const complete = (request: ModelRequest, id?: string, name?: string, input?: unknown): Extract<ModelEvent, { type: 'response.completed' }> => {
       const calls = id ? [{ id, name: name!, argumentsText: JSON.stringify(input) }] : []
       return { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: `response-${turns}`,
@@ -208,7 +208,7 @@ it('grants complete readback only to the actual executing PTC child in the real 
       if (turns === 3) {
         expect(receipt).toMatchObject({ kind: 'read', data: { value: { length: body.length, tail: body.slice(-31) } } })
         // A model-visible read of the same exact source has no internal bypass.
-        yield complete(request, 'direct-read', 'programmatic.read', source); return
+        yield complete(request, 'direct-read', 'file.read', source); return
       }
       expect(receipt).toMatchObject({ kind: 'read', data: { complete: false, total: body.length } })
       expect(receipt.data.value).toBe(body.slice(0, receipt.data.nextOffset))
@@ -217,20 +217,21 @@ it('grants complete readback only to the actual executing PTC child in the real 
     } }
     const programmatic = new ProgrammaticToolRunner({ execute: async input => {
       if (input.code === 'seed full value') return { status: 'completed', value: body }
-      const result = await input.call('programmatic.read', source!)
+      const result = await input.call('file.read', source!)
       expect(result).toMatchObject({ kind: 'read', data: { value: body } })
       return { status: 'completed', value: { length: (result as any).data.value.length, tail: (result as any).data.value.slice(-31) } }
     } })
     const engine = new ExecutionEngine({ registry, gateway, runs, events, provider, programmatic })
     const started = await engine.start({ conversationId: 'a2-conversation', taskId: 'a2-task', instruction: '读取已有值，不做修改',
-      selection: { ...selection('openai-chat'), contextWindow: 128_000 }, documents: [], workspaceRoot: directory })
+      selection: { ...selection('openai-chat'), contextWindow: 128_000 }, documents: [], workspaceRoot: directory },
+      undefined, undefined, { delegatedBy: { runId: 'value-owner', jobId: 'value-worker' } })
     const final = await engine.wait(started.runId)
     expect(final.failure).toBeUndefined()
     expect(final.status).toBe('completed')
     expect(final.requests.at(-1)).toMatchObject({ state: 'completed', finishReason: 'stop' })
     expect(final.tools.every(tool => tool.state === 'returned' && tool.result?.kind === 'read')).toBe(true)
     expect(turns).toBe(4)
-    const child = final.tools.find(tool => tool.origin === 'host' && tool.call.name === 'programmatic.read')
+    const child = final.tools.find(tool => tool.origin === 'host' && tool.call.name === 'file.read')
     expect(child?.result).toMatchObject({ kind: 'read', data: { value: body } })
     expect(final.tools.filter(tool => tool.call.name === 'programmatic.execute')).toHaveLength(2)
   } finally { await fs.rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }) }

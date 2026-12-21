@@ -1,4 +1,5 @@
 import { artifactDeliverySource } from '../../src/core/tools/HostArtifactTools'
+import { ordinaryJobCall } from '../../src/core/tools/ordinaryJobs'
 // @vitest-environment node
 import { expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
@@ -6,7 +7,7 @@ import path from 'node:path'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { ReadonlyTaskRunner } from '../../src/main/workbench/delegation/ReadonlyTaskRunner'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
-import type { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
+import { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 import type { ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { HostToolCoordinator } from '../../src/core/tools/HostToolServices'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
@@ -21,7 +22,8 @@ vi.mock('electron', () => ({ app: { getPath: () => electronDirectory.value, getA
   safeStorage: { isEncryptionAvailable: () => false, isAsyncEncryptionAvailable: async () => false }, clipboard: {}, screen: {}, webContents: {} }))
 
 async function fixture() {
-  const base = path.resolve('output/ni07-jobs')
+  // Windows permits process temp writes. Keep the copy outside TEMP so the owner can probe its boundary.
+  const base = path.join(process.env.AI_SCRATCH ?? 'output', 'ni07-jobs')
   await fs.mkdir(base, { recursive: true })
   const root = await fs.mkdtemp(path.join(base, 'run-'))
   const workspaceRoot = path.join(root, 'workspace')
@@ -29,6 +31,25 @@ async function fixture() {
   return { root, workspaceRoot, directory: path.join(root, 'jobs'), copyRootBase: path.join(root, 'copies') }
 }
 const identity = (name: string) => ({ runId: 'parent', jobId: `delegate-${name}`, taskId: name })
+
+async function localHost(paths: Awaited<ReturnType<typeof fixture>>, service: DelegationJobService) {
+  const images = new ImageGenerationService({ directory: path.join(paths.root, 'images'),
+    provider: { generate: async () => { throw new Error('No image model in this fixture') } } })
+  const jobs = new HostJobService({ delegation: service, images })
+  const registry = new DocumentRegistry({ drivers: [], createId: () => 'unused', bindingKey: binding => binding.path,
+    persistence: { async append() { throw new Error('No document writer') }, async save() { throw new Error('No document writer') } } })
+  const deliveries = new HostArtifactDeliveryService({ journalDirectory: path.join(paths.root, 'delivery'), withFileOperation: work => work() })
+  const host = new HostToolCoordinator({ jobs, delegation: { availability: () => ({ ready: false, reason: 'legacy CLI remains blocked' }),
+    startManaged: input => service.startManaged(input), startLocal: input => service.startLocal(input), readArtifact: (...args) => service.readArtifact(...args),
+    cancel: (...args) => service.cancel(...args), cancelRun: run => service.cancelRun(run) }, artifacts: {
+      lookup: (run, operation) => deliveries.lookup(operation, run), save: ({ grant, operationId, source: artifactSource, bytes, assertActive }) =>
+        deliveries.deliver({ runId: grant.runId, operationId, workspaceRoot: paths.workspaceRoot, permission: 'workspace',
+          destination: artifactSource.destination, ...artifactDeliverySource(artifactSource), bytes, assertActive }),
+    } }, registry, { resolveImage: async () => { throw new Error('No document access') }, active() { throw new Error('No document access') },
+    ownsDocument: () => false, provideImage: async () => { throw new Error('No document access') }, readImage: async () => { throw new Error('No document access') } })
+  await host.beginRun({ runId: 'parent', actor: 'agent', documents: [], fileAccess: { permission: 'workspace', workspaceRoot: paths.workspaceRoot } })
+  return { host, jobs }
+}
 
 it('production task input freezes the opened current draft and its document version before the real local JSON task', async () => {
   const paths = await fixture()
@@ -101,7 +122,6 @@ it('production task input freezes the opened current draft and its document vers
 
 it('runs an installed native JSON task with stdin and frozen input, then reads and saves its actual result without replay', async () => {
   const paths = await fixture(), service = new DelegationJobService(paths)
-  const jobs = new HostJobService({ delegation: service, images: {} as ImageGenerationService })
   const source = new TextEncoder().encode('[2,3,5]')
   const intent: LocalToolRunIntent = { command: process.execPath, cwd: 'data', sources: ['numbers.json'], outputs: ['summary.json'],
     stdin: '{"multiplier":4}', args: ['-e', 'const fs=require("fs"); const input=JSON.parse(fs.readFileSync("numbers.json","utf8")); let text="";process.stdin.on("data",x=>text+=x);process.stdin.on("end",()=>{const p=JSON.parse(text);const value={count:input.length,total:input.reduce((a,b)=>a+b,0)*p.multiplier};fs.writeFileSync("summary.json",JSON.stringify(value),{flag:"wx"});process.stdout.write("validated-json count="+value.count);});'] }
@@ -111,16 +131,18 @@ it('runs an installed native JSON task with stdin and frozen input, then reads a
     await expect(service.status('parent', request.jobId)).rejects.toMatchObject({ code: 'unknown-job' })
     return
   }
+  const { host, jobs } = await localHost(paths, service)
   const preview = await service.prepareLocal({ ...request, sources: [{ source: 'numbers.json', name: 'numbers.json', mimeType: 'application/json', version: 'source-v1', bytes: source }] })
   expect(preview).toMatchObject({ executable: await fs.realpath(process.execPath), stdinByteLength: 16,
     sources: [{ source: 'numbers.json', name: 'numbers.json', version: 'source-v1', byteLength: 7 }] })
   source.fill(0)
-  await expect(service.startLocal(request)).rejects.toThrow('明确批准')
+  const start = (input: LocalToolRunIntent) => ordinaryJobCall(host, 'parent', 'json', 'request', { name: 'local.run', input })
+  await expect(start(intent)).rejects.toMatchObject({ code: 'command-not-approved' })
   service.authorizeLocal(request)
-  await expect(service.startLocal({ ...request, intent: { ...intent, args: ['-e', 'process.exit(0)'] } })).rejects.toThrow('明确批准')
+  await expect(start({ ...intent, args: ['-e', 'process.exit(0)'] })).rejects.toMatchObject({ code: 'command-not-approved' })
   // Catalog parsing can reorder object keys; execution must still bind to the same approved intent.
-  await service.startLocal({ ...request, intent: { args: intent.args, command: intent.command, cwd: intent.cwd,
-    stdin: intent.stdin, sources: intent.sources, outputs: intent.outputs } })
+  await start({ args: intent.args, command: intent.command, cwd: intent.cwd,
+    stdin: intent.stdin, sources: intent.sources, outputs: intent.outputs })
   const result = await jobs.wait({ runId: 'parent', kind: 'delegation', jobId: request.jobId, milliseconds: 10_000 })
   expect(result).toMatchObject({ status: 'ready', terminal: true, snapshot: { executionKind: 'local', exitCode: 0 } })
   expect(result.snapshot).not.toHaveProperty('configuredModel')
@@ -130,23 +152,12 @@ it('runs an installed native JSON task with stdin and frozen input, then reads a
   expect(logs.entries.some(entry => entry.message.includes('validated-json count=3'))).toBe(true)
   expect((await service.startLocal(request)).status).toBe('ready')
   expect((await jobs.logs({ runId: 'parent', kind: 'delegation', jobId: request.jobId })).entries).toEqual(logs.entries)
-  const registry = new DocumentRegistry({ drivers: [], createId: () => 'unused', bindingKey: binding => binding.path,
-    persistence: { async append() { throw new Error('No document writer') }, async save() { throw new Error('No document writer') } } })
-  const deliveries = new HostArtifactDeliveryService({ journalDirectory: path.join(paths.root, 'delivery'), withFileOperation: work => work() })
-  const host = new HostToolCoordinator({ jobs, delegation: { availability: () => ({ ready: false, reason: 'legacy CLI remains blocked' }),
-    startManaged: input => service.startManaged(input), readArtifact: (...args) => service.readArtifact(...args),
-    cancel: (...args) => service.cancel(...args), cancelRun: run => service.cancelRun(run) }, artifacts: {
-      lookup: (run, operation) => deliveries.lookup(operation, run), save: ({ grant, operationId, source: artifactSource, bytes, assertActive }) =>
-        deliveries.deliver({ runId: grant.runId, operationId, workspaceRoot: paths.workspaceRoot, permission: 'workspace',
-          destination: artifactSource.destination, ...artifactDeliverySource(artifactSource), bytes, assertActive }),
-    } }, registry, { resolveImage: async () => { throw new Error('No document access') }, active() { throw new Error('No document access') },
-    ownsDocument: () => false, provideImage: async () => { throw new Error('No document access') }, readImage: async () => { throw new Error('No document access') } })
-  await host.beginRun({ runId: 'parent', actor: 'agent', documents: [], fileAccess: { permission: 'workspace', workspaceRoot: paths.workspaceRoot } })
   const viewed = await host.jobStatus('parent', { kind: 'delegation', jobId: request.jobId })
   if (viewed.kind !== 'read') throw new Error('missing result')
-  const view = viewed.data as { snapshot: { artifacts: { source: string; read: { job: string; name: string; version: string } }[] } }
-  expect(await host.readDelegation('parent', view.snapshot.artifacts[0]!.read)).toMatchObject({ kind: 'read', data: { text: '{"count":3,"total":40}' } })
-  expect(await host.saveArtifact('parent', 'save', 'request', { source: view.snapshot.artifacts[0]!.source, destination: 'summary.json' }))
+  const view = viewed.data as { snapshot: { artifacts: { source: string; read: { source: string; sourceId: string; version: string } }[] } }
+  expect(await ordinaryJobCall(host, 'parent', 'read', 'request', { name: 'file.read', input: view.snapshot.artifacts[0]!.read }))
+    .toMatchObject({ kind: 'read', data: { text: '{"count":3,"total":40}', verifiedBytes: true } })
+  expect(await ordinaryJobCall(host, 'parent', 'save', 'request', { name: 'file.save', input: { source: view.snapshot.artifacts[0]!.source, destination: 'summary.json' } }))
     .toMatchObject({ kind: 'read', data: { status: 'written', sourceKind: 'delegation' } })
   expect(JSON.parse(await fs.readFile(path.join(paths.workspaceRoot, 'summary.json'), 'utf8'))).toEqual({ count: 3, total: 40 })
   expect(await host.lookup('parent', 'json', 'request', 'local.run')).toMatchObject({ kind: 'read', data: {
@@ -171,11 +182,17 @@ it('reports actual stderr and nonzero exit, cancels a running process tree, and 
     args: ['-e', 'const fs=require("fs");fs.writeFileSync("started.txt","once",{flag:"wx"});process.stdout.write("ready-to-cancel");setInterval(()=>fs.appendFileSync("ticks.txt","tick"),30)'] } }
   await service.prepareLocal({ ...cancelled, sources: [] }); service.authorizeLocal(cancelled); await service.startLocal(cancelled)
   await expect.poll(async () => (await service.logs('parent', cancelled.jobId)).entries.some(entry => entry.message.includes('ready-to-cancel')), { timeout: 10_000 }).toBe(true)
-  const stopped = await service.cancel('parent', cancelled.jobId)
-  expect(stopped).toMatchObject({ status: 'cancelled', stopped: true, terminal: true, artifacts: [] })
+  const { host } = await localHost(paths, service)
+  const stopped = await ordinaryJobCall(host, 'parent', 'stop', 'request', {
+    name: 'local.run', input: { job: cancelled.jobId, cancel: true } })
+  expect(stopped).toMatchObject({ kind: 'read', data: { jobId: cancelled.jobId, status: 'cancelled', terminal: true,
+    snapshot: { stopped: true, artifacts: [] } } })
   expect(await service.startLocal(cancelled)).toMatchObject({ status: 'cancelled', stopped: true })
   const restarted = new DelegationJobService(paths)
   expect(await restarted.status('parent', cancelled.jobId)).toMatchObject({ status: 'cancelled', stopped: true })
+  const recovered = await localHost(paths, restarted)
+  expect(await ordinaryJobCall(recovered.host, 'parent', 'list', 'request', { name: 'file.list', input: { source: 'jobs' } }))
+    .toMatchObject({ kind: 'read', data: { entries: [{ job: cancelled.jobId, status: 'cancelled' }, { job: failed.jobId, status: 'failed' }] } })
   await service.cancelRun('parent')
   await expect(service.prepareLocal({ ...identity('late'), intent: { command: process.execPath }, sources: [] })).rejects.toThrow('父任务已停止')
 }, 30_000)

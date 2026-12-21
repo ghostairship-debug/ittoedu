@@ -130,7 +130,7 @@ export function executionTimelineEntries(projection: ExecutionProjection, messag
 export function isExecutionDelegationItem(item: Pick<ExecutionItem, 'type' | 'source' | 'data'>): boolean {
   return item.type === 'tool' && item.source === 'builtin' && (Boolean(item.data.delegationChild)
     || item.data.toolName === 'delegate.agent' || item.data.toolName === 'delegate.resume' || item.data.toolName === 'delegate.readonly'
-    || item.data.toolName === 'workflow.interaction-review')
+    || item.data.toolName === 'delegate.acp' || item.data.toolName === 'workflow.interaction-review')
 }
 
 /** A built-in draft has a commit. Opening an Agent's file only observes an existing write. */

@@ -125,10 +125,11 @@ function ChildDetail({ api, identity, delegation, view, pendingSubmissions, draf
   const current = view ?? detail?.view
   const terminal = current?.terminal || current?.stopped
   const readOnly = current?.executionKind === 'readonly'
+  const stopOnly = readOnly || current?.executionKind === 'acp'
   const resumeFrom = terminal && !current?.childRunId ? current?.resumedFrom : undefined
   const canResume = !!(api.delegationResume && (current?.childRunId || resumeFrom))
   const perform = async (action: 'stop' | 'message' | 'resume') => {
-    if (busy || (action !== 'stop' && readOnly) || (action === 'resume' && !canResume)) return
+    if (busy || (action !== 'stop' && stopOnly) || (action === 'resume' && !canResume)) return
     const text = draft.trim()
     if (action !== 'stop' && !text) return
     onBusy(true); setError(''); setNotice('')
@@ -177,17 +178,17 @@ function ChildDetail({ api, identity, delegation, view, pendingSubmissions, draf
     {error && <p role="alert">{readableExecutionData(error)} <button type="button" onClick={() => refreshRef.current()}>重读详情</button></p>}
     {detail?.run?.steering?.length ? <details className="execution-delegation__messages"><summary>补充与协作消息（{detail.run.steering.length}）</summary>
       {detail.run.steering.map(message => <article key={message.submissionId}><strong>{message.senderRunId ? '协作消息' : '你的补充'}</strong><p>{readableExecutionData(message.text)}</p></article>)}</details> : null}
-    {detail && !readOnly && <div className="execution-assistant__history execution-delegation__timeline"><ExecutionTimeline projection={detail.projection} readBlob={readBlob} delegation={delegation} /></div>}
+    {detail && !stopOnly && <div className="execution-assistant__history execution-delegation__timeline"><ExecutionTimeline projection={detail.projection} readBlob={readBlob} delegation={delegation} /></div>}
     {(!current.published?.length || current.documentDelivery || current.artifacts.length > 0) && <section aria-label="子任务成果" className="execution-delegation__candidates"><strong>{readOnly ? '分析报告' : '成果'}</strong>
       {current.documentDelivery && <p role="status">{current.documentDelivery.status === 'committed' ? '正式文档已提交' : '正式文档内容未变化'}</p>}
       {current.artifacts.length > 0 && <ul>{current.artifacts.map(artifact => <li key={artifact.name}>{artifact.name} <small>{artifact.byteLength} 字节</small>
-        {api.delegationArtifact && <button type="button" disabled={artifactBusy} onClick={() => void readArtifact(artifact.name)}>{readOnly ? '查看报告' : '查看候选'}：{artifact.name}</button>}</li>)}</ul>}
+        {current.executionKind !== 'acp' && api.delegationArtifact && <button type="button" disabled={artifactBusy} onClick={() => void readArtifact(artifact.name)}>{readOnly ? '查看报告' : '查看候选'}：{artifact.name}</button>}</li>)}</ul>}
       {!current.documentDelivery && !current.published?.length && !current.artifacts.length && <p>{terminal ? '本轮没有可交付的文件。' : '成果生成后会显示在这里。'}</p>}
       {artifact && <section aria-label={readOnly ? '报告内容' : '候选内容'}><header><strong>{artifact.name}</strong><button type="button" onClick={() => setArtifact(null)}>{readOnly ? '关闭报告' : '关闭候选'}</button></header>
         {artifact.text === null ? <p>这份文件不支持文本预览。</p> : <pre>{artifact.text}</pre>}</section>}
     </section>}
-    {readOnly ? <>
-      {!terminal && api.delegationStop && <button type="button" disabled={busy} onClick={() => void perform('stop')}>停止这项分析</button>}
+    {stopOnly ? <>
+      {!terminal && api.delegationStop && <button type="button" disabled={busy} onClick={() => void perform('stop')}>{readOnly ? '停止这项分析' : '停止这个子任务'}</button>}
       {notice && <p role="status">{notice}</p>}
     </> : <form className="execution-delegation__composer" onSubmit={event => { event.preventDefault(); void perform(terminal ? 'resume' : 'message') }}>
       <label>{terminal ? '续接要求' : '补充消息'}<textarea aria-label={terminal ? '子任务续接要求' : '给子任务补充消息'} rows={2} disabled={busy} value={draft} onChange={event => { onDraft(event.target.value); setNotice('') }} /></label>
@@ -204,6 +205,7 @@ function legacyJob(output?: string): string | undefined {
   if (!output) return
   try {
     const result = JSON.parse(output)
+    if (result?.data?.status === 'accepted' && result.data.submissionId) return
     const job = result?.data?.job ?? result?.data?.jobId
     if (result?.kind === 'read' && typeof job === 'string' && job) return job
   } catch { /* The generic tool result remains available. */ }

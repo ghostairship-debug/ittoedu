@@ -4,20 +4,20 @@
 
 实际画面、互动、提交和保存分别报告。观察失败、超时或未返回图片时说明诊断与缺少的证据，源文或成功应用不能当作看过画面。不重复同因调用，不为简单改字机械检查整课。
 
-`view.observe` 按回执的 `source`、`identity`、`coverage` 说明实际载体和范围。当前课件路径在同一任务、文档版本内保留隔离 Published 播放器；回执 `elements` 给可操作的短 `handle`。用 `view.input {handle,value}` 调滑块或输入，再用 `view.click {handle}` 点击返回的控件，动作回执包含新状态、句柄和截图。每次沿最近回执取句柄；观察另一页沿同一会话正常导航，保留该版本的真实实验记录。源码修改后重新观察会重建会话，不能把旧句柄或旧状态当新版本。未知动作结果先观察查证，不重复猜测点击。
+`view.observe` 按回执的 `source`、`identity`、`coverage` 说明实际载体和范围。当前课件路径在同一任务、文档版本内保留隔离 Published 播放器；回执 `elements` 给可操作的短 `handle`。用 `view.check` 的 `steps` 提交单步或连续操作。调滑块或输入用 `{action:"input",target:{handle},value}`，点击用 `{action:"click",target:{handle}}`。按回执核对新状态和画面。每次沿最近回执取句柄；观察另一页沿同一会话正常导航，保留该版本的真实实验记录。源码修改后重新观察会重建会话，不能把旧句柄或旧状态当新版本。未知动作结果先观察查证，不重复猜测点击。
 
 整工程观察从作者选定的正式入口播放。页面路径使用该页的初始状态，已绑定命名状态或基底的句柄使用其确切状态。核对回执 `identity.stateId` 可辨认实际画面所处的状态。
 
 已知关键路径可用一次 `view.check`。外层 `target` 或 `path` 指定起点，每步用 `action` 选择 click 或 input，`target:{label,role?}` 匹配当时唯一的可见元素。核对跳转时，优先在 `expect` 给出目标 `locationId` 与具体 `stateId`，也可核对动作后的文本或控件值。选择能区分操作前后的预期结果，并复用回执中的最后画面。缺少期望证据、控件歧义或动作失败时，回执会指出停在哪一步。冻结检查导航离开原范围后，在下一已授权范围另起检查。
 
-原生转场后的下一步由宿主在当前目标可接受鼠标输入时命中。未验证的就绪诊断只记录证据缺少的步骤；确认是稳定画面上的真实遮挡或结果错误才局部返修。分支需要验用时核对结局本身。比较两个结局时，用同次 `fullObservationSource` 的 `sourceId`，将各步骤的 `imageResourceId` 与 `context.read` 返回的图片索引对应，一次读取所需 `imageIndexes`。仅在所需落点确无捕获时补一次定向观察。隔离播放器证据覆盖测试过的操作与反馈；现场双击、输入草稿与正式提交使用真实编辑入口，导出性能查看实际导出文件。只验任务需要的核心动作。
+原生转场后的下一步由宿主在当前目标可接受鼠标输入时命中。未验证的就绪诊断只记录证据缺少的步骤；确认是稳定画面上的真实遮挡或结果错误才局部返修。分支需要验用时核对结局本身。比较两个结局时，用同次 `fullObservationSource` 的 `sourceId`，将各步骤的 `imageResourceId` 与 `file.read {source:"history",sourceId}` 返回的图片索引对应，一次读取所需 `imageIndexes`。仅在所需落点确无捕获时补一次定向观察。隔离播放器证据覆盖测试过的操作与反馈；现场双击、输入草稿与正式提交使用真实编辑入口，导出性能查看实际导出文件。只验任务需要的核心动作。
 
 素材独立预览只能说明它在该预览中的逻辑与绘制；正式页中的尺寸、滚动、控制台遮挡和变化后的反馈，需要在正式工程或其实际导出消费者中观察。已有 HTML 观察动作可以检查实际导出页面，不必读回全量 HTML，也不要修改导出 HTML 后再重导覆盖工程。只有初始图或独立素材自检时，如实说明尚未观察的嵌入互动状态，不宣称整体通过；按当前受影响范围选择必要检查，不为每次编辑额外导出。
 
-需要窄屏或指定尺寸检查时，沿同一 view.observe/html.observe 增加 viewport:{width,height}（CSS 像素）；宿主只改变本任务的隔离预览，同版本保留实验状态，后续省略沿用。尺寸变更须重新观察，不与 cursor 续页同传，旧句柄不能继续点击；回执中的实际 viewport 才是检查范围。无需为改变观察尺寸另起计算或探测未开放浏览器 API。
+需要窄屏或指定尺寸检查时，沿同一 `view.observe` 增加 `viewport:{width,height}`（CSS 像素）；宿主只改变本任务的隔离预览，同版本保留实验状态，后续省略沿用。尺寸变更须重新观察，不与 cursor 续页同传，旧句柄不能继续点击；回执中的实际 viewport 才是检查范围。无需为改变观察尺寸另起计算或探测未开放浏览器 API。
 
 需要局部反馈或细节时，可给`view.observe`添加`clip:{x,y,width,height}`，坐标使用原观察viewport的CSS像素。回执coverage明确viewport、clip和scale，`originalImage`保留完整原图读取引用；控件rect和handle继续使用原viewport坐标，不按裁图再次减偏移。可见文字及有效控件由实际DOM提供，style/script和无独有内容的重复祖先不占普通概览。新generation或修订取代旧观察后，旧结构转为历史来源引用；原图和完整回执仍可回读，旧图片不授予当前操作句柄。
 
-HTML观察用`html.observe {query?,offset?,limit?,cursor?,detail?}`：默认给概览，`detail:"full"`读取所需完整详情；query过滤可见内容及控件。续页使用回执cursor，沿用同一capture/generation和筛选，不重拍或换句柄；过期时按错误中的原query刷新入口新捕获。课件/HTML的`fullObservationSource`供`context.read`回读完整历史；显式imageIndexes读取历史图片，普通文本不包含内部像素编码。Stop清理临时操作会话，历史来源仍不能作为当前点击凭据。
+观察 HTML 用 `view.observe`，默认给概览，`detail:"high"` 读取完整详情，`query` 过滤可见内容及控件。用 `detail:"errors"` 看已记录的网页错误。续页使用回执cursor，沿用同一capture/generation和筛选，不重拍或换句柄；过期时按错误中的原query刷新入口新捕获。课件/HTML的`fullObservationSource`供 `file.read` 传 `source:"history"` 和 `sourceId` 回读完整历史；显式imageIndexes读取历史图片，普通文本不包含内部像素编码。Stop清理临时操作会话，历史来源仍不能作为当前点击凭据。
 
 组件程序使用当前宿主提供的运行接口和生命周期。Provider Secret、原始 Electron Main、任意 OS 命令和未开放宿主 API 不属于组件权限；外来代码不继承文件或登录权限。

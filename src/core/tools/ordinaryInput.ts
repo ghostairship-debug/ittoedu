@@ -1,0 +1,67 @@
+import { z } from 'zod'
+import { agentFileSchemas } from './AgentFileTools'
+import { documentExportInputSchema, fileSaveInputSchema } from './DocumentDeliveryTools'
+import { hostArtifactSaveSchema } from './HostArtifactTools'
+import { viewCheckInputSchema } from './ViewActionTools'
+import { viewObserveInputSchema } from '../../shared/workbench/viewObservation'
+import { computeRunSchema, localRunSchema, jobCancelSchema } from './ordinaryJobs'
+import { parseOrdinaryProjectInput } from './ordinaryProject'
+import { filePatchEdit, filePatchEdits } from './textPatchMatch'
+import { webReadSchemas } from './WebReadInput'
+import { isOrdinaryTool } from './ordinaryTools'
+
+const imageDraft = z.strictObject({ mode: z.literal('create'), kind: z.literal('image'), prompt: z.string().min(1),
+  references: z.array(z.string().min(1)).min(1).optional() })
+
+/** An explicit service intent is journaled as the actual external action before
+ * admission. No file path, content or local write permission can trigger it. */
+export function ordinaryExternalCall(name: string, input: unknown) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return
+  if ('source' in input && input.source === 'web') {
+    const { source, ...request } = input
+    if (name === 'file.grep') return { name: 'web.search', input: webReadSchemas['web.search'].parse(request) } as const
+    if (name === 'file.read') return { name: 'web.open', input: webReadSchemas['web.open'].parse(request) } as const
+    throw new Error('网页来源只支持搜索和读取')
+  }
+  if (name === 'file.write' && 'kind' in input && input.kind === 'image') {
+    const { prompt, references } = imageDraft.parse(input)
+    return references ? { name: 'image.edit', input: { prompt, references } } as const
+      : { name: 'image.generate', input: { prompt } } as const
+  }
+}
+export type OrdinaryExternalCall = NonNullable<ReturnType<typeof ordinaryExternalCall>>
+
+const target = z.string().min(1)
+const identity = { target, expectedVersion: z.string().min(1).optional() }
+export const targetPatch = z.union([filePatchEdit.extend(identity), filePatchEdits.extend(identity)])
+export const targetWrite = z.strictObject({ ...identity, mode: z.literal('replace'), content: z.string() })
+export const targetRead = z.strictObject({ target, cursor: z.string().min(1).optional(), limit: z.number().int().positive().optional(),
+  detail: z.enum(['semantic', 'object']).optional(), view: z.enum(['author', 'raw']).optional() })
+
+/** Validate before approval with the same parsers used by the executing owners.
+ * History, attached sources and questions are resolved in their owning scope. */
+export function parseOrdinaryInput(name: string, input: unknown) {
+  if (!isOrdinaryTool(name)) throw new Error('此连接未提供该工具')
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('工具参数应为对象')
+  if (ordinaryExternalCall(name, input)) return input
+  switch (name) {
+    case 'compute.run': case 'local.run':
+      if ('cancel' in input || 'job' in input) return jobCancelSchema.parse(input)
+      return (name === 'compute.run' ? computeRunSchema : localRunSchema).parse(input)
+    case 'file.save': return ('source' in input ? hostArtifactSaveSchema : fileSaveInputSchema).parse(input)
+    case 'document.export': return documentExportInputSchema.parse(input)
+    case 'view.check': return viewCheckInputSchema.parse(input)
+    case 'view.observe': return viewObserveInputSchema.parse(input)
+    case 'ask_user': return input
+    default:
+      if ('project' in input || 'source' in input && input.source === 'project') return parseOrdinaryProjectInput(name, input)
+      if ('target' in input) {
+        if (name === 'file.patch') return targetPatch.parse(input)
+        if (name === 'file.write') return targetWrite.parse(input)
+        if (name === 'file.read') return targetRead.parse(input)
+        throw new Error('该操作需要文件路径或来源')
+      }
+      if (name !== 'file.write' && name !== 'file.patch' && 'source' in input && input.source !== 'workspace') return input
+      return agentFileSchemas[name].parse(input)
+  }
+}

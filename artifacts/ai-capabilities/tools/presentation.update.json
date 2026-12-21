@@ -1,4 +1,5 @@
 {
+  "catalog": "extension",
   "description": "修改已授权演示页的命名状态：add、rename、duplicate、delete、set-initial、set-thumbnail、clear-overrides、clear-object-overrides、background。target为整页面句柄。add/duplicate 的回执 states[] 给出 operationIndex、surfaceId、stateId、title、整页 pageTarget 与命名状态 target。管理状态沿用 pageTarget，向该状态插入对象用 target，编写动作引用 stateId。初始/缩略图可用null恢复母版。background可局部改颜色/图片，inherit恢复指定背景字段；objects只清指定对象覆盖。一次事务可撤销。",
   "inputSchema": {
     "$defs": {
@@ -209,7 +210,7 @@
     ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "manual": {
     "group": "edit",
     "label": "修改演示状态",

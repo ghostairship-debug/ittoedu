@@ -1,5 +1,6 @@
 {
-  "description": "使用 discover 返回的可用引擎生成音频文件。AI 对普通朗读优先选本机 engine:local；剧情、角色或情绪需要且所配置 API 支持时选 engine:remote，并按能力传 instructions/speed。省略 engine 仅选本机；prompt 只填台词，voice/format 取自对应引擎。返回 job.status 为 ready 时音频已生成，无需调用 job.status/wait；job.jobId 是媒体回执，不是通用作业引用。直接把 job.resources[].source 原样交给 media.insert/apply 或 artifact.save，不当作 compute 输入路径。失败不自动换引擎；所需表现能力不可用时如实说明，不把普通朗读当成已交付角色表演。",
+  "catalog": "extension",
+  "description": "使用 discover 返回的可用引擎生成音频文件。AI 对普通朗读优先选本机 engine:local；剧情、角色或情绪需要且所配置 API 支持时选 engine:remote，并按能力传 instructions/speed。省略 engine 仅选本机；prompt 只填台词，voice/format 取自对应引擎。返回 job.status 为 ready 时音频已生成，无需再等作业；job.jobId 是媒体回执，不是通用作业引用。直接把 job.resources[].source 原样交给 media.insert/apply 或 file.save，不当作 compute 输入路径。失败不自动换引擎；所需表现能力不可用时如实说明，不把普通朗读当成已交付角色表演。",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
@@ -69,7 +70,7 @@
     ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "manual": {
     "group": "edit",
     "label": "media.start",

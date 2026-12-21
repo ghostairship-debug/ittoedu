@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { VisualAnalysisService } from '../../src/main/workbench/execution/VisualAnalysisService'
@@ -93,6 +92,43 @@ it('reads live text and controls without capturing pixels until a visual observa
   expect(f.counts()).toMatchObject({ observes: 2, captures: 1 })
 })
 
+it('reads late HTML errors without replacing the current image, cursor or check handle', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'html-errors-'))
+  const host = new DocumentHostService(join(root, 'documents'))
+  const document = await host.registry.open({ kind: 'file', path: join(root, 'index.html'), version: null, bindingVersion: 0 },
+    async () => ({ kind: 'text', source: '<button>Needle 0</button>', resources: { assets: {}, components: {} } }))
+  const before = document.read(), f = fixture(3, 0, before)
+  let report!: Parameters<HtmlActionFramePort['onDiagnostic']>[2]
+  f.frames.onDiagnostic = (_context, _frame, receive) => { report = receive; return () => {} }
+  host.tools.configureHostServices({ htmlActions: {
+    execute: (run, doc, action) => f.service.executeDocumentAction(run, doc, action),
+    readResource: (run, resourceId) => f.service.readResource(run, resourceId),
+  } })
+  await host.tools.beginRun({ runId: 'run', actor: 'agent', documents: [{ documentId: before.documentId, writable: [] }] })
+  onTestFinished(async () => { await host.tools.stop('run'); await rm(root, { recursive: true, force: true }) })
+  const observe = (id: string, input: object) => host.tools.executeOrdinary('run', id, { name: 'view.observe', input })
+  const first = await observe('first', { limit: 1 })
+  expect(first).toMatchObject({ kind: 'read', data: { errors: [], generation: 1 } })
+  if (first.kind !== 'read') throw new Error('Expected preview')
+  const { image, elements, elementsPage } = first.data as HtmlActionObservation
+  const issue = { level: 'error' as const, message: 'Failed after first paint', source: 'index.html', line: 3 }
+  report(issue)
+  expect(await observe('errors', { detail: 'errors' })).toMatchObject({ kind: 'read', data: { errors: [issue] } })
+  expect(await observe('next', { cursor: elementsPage!.nextCursor })).toMatchObject({
+    kind: 'read', data: { image, generation: 1, elementsPage: { offset: 1 } },
+  })
+  expect(f.counts()).toEqual({ observes: 1, captures: 1, actions: 0 })
+  const result = await host.tools.executeOrdinary('run', 'check', { name: 'view.check', input: { detail: 'state', steps: [
+    { action: 'click', target: { handle: elements[0]!.handle } },
+    { action: 'input', target: { label: 'Root item 2' }, value: '42' },
+  ] } })
+  expect(result).toMatchObject({ kind: 'read', data: { generation: 3, errors: [issue], check: { observationStep: 1,
+    steps: [0, 1].map(index => ({ index, result: { data: { actionReceipt: { application: 'applied', observation: 'complete' } } } })) } } })
+  expect(f.counts()).toEqual({ observes: 3, captures: 1, actions: 2 })
+  expect((await host.tools.prepareResultImages('run', first))[0]?.bytes).toEqual(png)
+  expect(document.read()).toEqual(before)
+})
+
 it.each(['main', 'auxiliary'] as const)('delivers one HTML image per capture across cursor pages on the %s vision path', async mode => {
   const root = await mkdtemp(join(tmpdir(), 'html-paging-'))
   const host = new DocumentHostService(join(root, 'documents'))
@@ -128,9 +164,9 @@ it.each(['main', 'auxiliary'] as const)('delivers one HTML image per capture acr
       const data = previous && JSON.parse(String(previous.content)).data
       if (turn === 1) call = { name: 'view.observe', input: { detail: 'state', limit: 1 } }
       if (turn === 3 || turn === 6) call = { name: 'view.observe', input: { detail: 'high', limit: 1 } }
-      if ([2, 4, 5].includes(turn)) call = { name: turn === 5 ? 'html.observe' : 'view.observe', input: { cursor: data?.elementsPage?.nextCursor } }
+      if ([2, 4, 5].includes(turn)) call = { name: 'view.observe', input: { cursor: data?.elementsPage?.nextCursor } }
       if (turn === 6) pageSource = data?.fullObservationSource?.sourceId
-      if (turn === 7 && mode === 'main') call = { name: 'context.read', input: { sourceId: pageSource, imageIndexes: [0] } }
+      if (turn === 7 && mode === 'main') call = { name: 'file.read', input: { source: 'history', sourceId: pageSource, imageIndexes: [0] } }
     }
     const toolCalls = call ? [{ id: 'page-' + turn, name: call.name, argumentsText: JSON.stringify(call.input) }] : []
     yield { type: 'response.completed', sequence: 1, requestId: request.requestId, responseId: request.requestId,
@@ -138,6 +174,7 @@ it.each(['main', 'auxiliary'] as const)('delivers one HTML image per capture acr
         ...(call && { tool_calls: toolCalls.map(t => ({ type: 'function' as const, id: t.id, function: { name: t.name, arguments: t.argumentsText } })) }) } }
   } }
   const visionSelection = selection('vision', 'supported')
+  const { ExecutionEngine } = await import('../../src/main/workbench/execution/ExecutionEngine')
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider,
     runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
     visualAnalysis: new VisualAnalysisService({ provider, frozenSelection: () => visionSelection,
@@ -184,7 +221,7 @@ it('keeps each frame reachable in the first overview and pages the same complete
   expect(f.counts()).toEqual({ observes: 1, captures: 1, actions: 0 })
   await f.service.input('run', { operationId: 'last-control', handle: next.elements.at(-1)!.handle, value: 'new answer' })
   expect(f.counts()).toEqual({ observes: 2, captures: 2, actions: 1 })
-  await expect(f.service.observe('run', { cursor })).rejects.toMatchObject({ code: 'html-observation-cursor-expired', refresh: { tool: 'html.observe', input: { query: '' } } })
+  await expect(f.service.observe('run', { cursor })).rejects.toMatchObject({ code: 'html-observation-cursor-expired', refresh: { tool: 'view.observe', input: { query: '' } } })
 })
 
 it('filters all searchable element fields and structure, and binds continuation to its original filter', async () => {

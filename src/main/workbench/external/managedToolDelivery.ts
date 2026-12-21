@@ -5,6 +5,9 @@ import { htmlObservationOverview } from '../execution/ExecutionContextProjection
 import { prepareModelImage } from '../execution/ExecutionModelImageProjection'
 import type { HtmlActionObservation } from '../observation/HtmlActionService'
 
+export const managedOperationRead = (ticket: string, keys?: readonly (string | number)[]) =>
+  ({ tool: 'file.read', input: { source: 'operation', ticket, ...(keys && { keys }) } })
+
 /** Only managed ACP consumers use local defaults. Public MCP and complete
  * observations keep their original shape. Never reinterpret authored JSON. */
 export function managedHtmlOverview(name: string, result: ToolResult) {
@@ -23,7 +26,7 @@ export function managedObservationText(result: ToolResult, page: Partial<HtmlAct
   if (!overview || result.kind !== 'read') return result
   const fallback = 'check' in page ? { ...result, data: page } : result
   const defaults = '省略的 currentUrl 与帧 URL 同 identity.url。元素默认 label=text、role 为空、editable=false。操作请用最新句柄。'
-  const data = { ...overview, defaults, ...(ticket && { originalRead: { tool: 'operation.read', input: { ticket, path: ['data'] } } }) }
+  const data = { ...overview, defaults, ...(ticket && { originalRead: managedOperationRead(ticket, ['data']) }) }
   const compact = { ...result, data }
   // Only full, addressable pages can switch layout. On overflow let the
   // existing budget expose omission paths into the original receipt.
@@ -41,7 +44,7 @@ export async function managedObservationPreview(page: Partial<HtmlActionObservat
   if (!projected?.cssOverview) return
   const { width, height, mimeType, byteLength } = projected.facts
   const modelImage = { width, height, mimeType, byteLength,
-    originalRead: { tool: 'operation.read', input: { ticket, path: ['images', 0] } },
+    originalRead: managedOperationRead(ticket, ['images', 0]),
     notice: '当前图按 CSS 视口缩放并有损压缩。细节按 originalRead 取同次原图，句柄仍以最新观察为准。' }
   if (receipt && (receipt.kind !== 'read' || 'modelDelivery' in receipt)) return
   const data = receipt ? receipt.data as object : page

@@ -1,4 +1,5 @@
 {
+  "catalog": "extension",
   "description": "应用 course.recipes 实际返回的可深改预置。选择反馈、分步揭示、拖拽分类/匹配/排序、continuous-variable-v1连续变量可用placement=current-page插入已观察基础演示/空间页：独立题干和完整可编辑互动Source，保留旧对象、页面及布局；可给x/y/width/height组合区域。省略placement仍在原页后新建配方页。static-background-v1/dynamic-background-v1保持添加单份全局底层，不新建页，省略placement，用slots.scope选择current/include/exclude/all范围。软件装配组件、依赖和身份，一次撤销；局部插入需页面写授权，新增共享状态、新页及全局背景仍需整课授权。",
   "inputSchema": {
     "$defs": {
@@ -80,7 +81,7 @@
     ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "manual": {
     "group": "edit",
     "label": "应用互动预置",

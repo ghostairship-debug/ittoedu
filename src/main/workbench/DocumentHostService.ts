@@ -129,12 +129,13 @@ export class DocumentHostService {
       onClosed: () => { if (this.registry.size === 0) this.compilation.clear() } })
     this.compilation = new InMemoryComponentCompilation(createEsbuildComponentCompiler())
     const currentSource = (filename: string) => this.currentSource(filename)
-    const resolveRunFilePath: NonNullable<DocumentToolGatewayOptions['resolveFilePath']> = (from, fileAccess, runId) => {
+    const runFiles = (fileAccess: Parameters<NonNullable<DocumentToolGatewayOptions['resolveFilePath']>>[1], runId: string) => {
       if (!fileAccess?.workspaceRoot) throw new Error('读取文件需要本任务的工作空间范围')
-      return this.agentFiles.resolveReadPath({ runId, workspaceRoot: fileAccess.workspaceRoot, permission: fileAccess.permission ?? 'workspace',
-        assemblyRoot: fileAccess.assemblyRoot, readOnlyRoots: fileAccess.assemblyReadRoots,
-        boundPaths: Object.values(fileAccess.boundPaths ?? {}) }, from)
+      return { ...fileAccess, runId, workspaceRoot: fileAccess.workspaceRoot, readOnlyRoots: [...fileAccess.assemblyReadRoots ?? [], ...fileAccess.protectedInputs ?? []],
+        boundPaths: Object.values(fileAccess.boundPaths ?? {}) }
     }
+    const resolveRunFilePath: NonNullable<DocumentToolGatewayOptions['resolveFilePath']> = (from, fileAccess, runId) =>
+      this.agentFiles.resolveReadPath(runFiles(fileAccess, runId), from)
     this.tools = new DocumentToolGateway(this.registry, this.drivers, randomUUID, { prepareImage: prepareImageResource, prepareMedia: prepareMediaResource,
       embeddedWorkbook, embeddedOffice,
       embeddedProgram: async request => (await import('./htmlImport/embeddedProgramFiles.js')).prepareEmbeddedProgramFiles(request),
@@ -153,6 +154,11 @@ export class DocumentHostService {
         return this.designRenderer(bytes)
       },
       resolveFilePath: resolveRunFilePath,
+      openHtmlPreview: async (filename, fileAccess, runId, operationId) => {
+        const result = await this.agentFiles.execute(runFiles(fileAccess, runId), 'file.open', { path: filename }, operationId)
+        if (!result.opened) throw new Error('未取得该文件的预览目标')
+        return result.opened
+      },
       readRunTextFile: async (from, fileAccess, runId) => {
         const filename = await resolveRunFilePath(from, fileAccess, runId)
         return await currentSource(filename) ?? (await readUtf8File(filename)).text

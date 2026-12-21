@@ -100,8 +100,8 @@ export interface AcpStructuredHandoff {
     unfinishedRunCount: number;
     pendingOperationCount: number;
     eventCursor?: number;
-    instructions: { tool: 'handoff.read'; input: { section: 'instructions'; offset: number } };
-    work: { tool: 'handoff.read'; input: { section: 'work'; offset: number } };
+    instructions: { tool: 'file.read'; input: { source: 'handoff'; section: 'instructions'; offset: number } };
+    work: { tool: 'file.read'; input: { source: 'handoff'; section: 'work'; offset: number } };
   };
 }
 

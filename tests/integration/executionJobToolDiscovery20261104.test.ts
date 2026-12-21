@@ -21,7 +21,7 @@ import type { ExecutionStart } from '../../src/shared/workbench/execution'
 import type { ModelEvent, ModelProvider, ModelRequest } from '../../src/shared/workbench/modelProvider'
 import type { ToolResult } from '../../src/shared/workbench/tools'
 
-const continuationTools = ['job.status', 'job.wait', 'job.cancel']
+const retiredControls = ['job.status', 'job.wait', 'job.logs', 'job.cancel', 'delegate.read', 'tools.load', 'context.read']
 const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => { vi.restoreAllMocks(); for (const action of cleanup.splice(0).reverse()) await action() })
 const selection: ExecutionStart['selection'] = { model: 'controlled', connection: { id: 'controlled', revision: 1,
@@ -100,157 +100,70 @@ it('reads the exact submitted script from its receipt without scanning message p
     const last = lastReceipt(request)
     if (turn === 2 && last.kind === 'read') {
       const input = (last.data as { codeRead?: { input?: object } }).codeRead?.input
-      if (input) { yield reply(request, 'context.read', { ...input, maxChars: code.length }); return }
+      if (input) { yield reply(request, 'file.read', { ...input, maxChars: code.length }); return }
     }
     yield reply(request)
   } }
   const h = await fixture(provider)
   const started = await h.engine.start(h.input)
   const ended = await h.engine.wait(started.runId)
-  expect(ended.tools.filter(t => t.origin !== 'host').map(t => t.call.name)).toEqual(['compute.run', 'context.read'])
-  expect(ended.tools.find(t => t.call.name === 'context.read')?.result).toMatchObject({ kind: 'read', data: { text: code, truncated: false } })
+  expect(ended.tools.filter(t => t.origin !== 'host').map(t => t.call.name)).toEqual(['compute.run', 'file.read'])
+  const historical = ended.tools.find(t => t.origin !== 'host' && t.call.name === 'file.read'
+    && (t.call.input as { source?: unknown })?.source === 'history')
+  expect(historical?.result).toMatchObject({ kind: 'read', data: { text: code, truncated: false } })
   expect(h.computeStart).toHaveBeenCalledOnce()
 })
 
-it.each(['compute.run', 'delegate.start'] as const)('discloses owned job controls after a named %s receipt is durable', async producer => {
-  let turn = 0, job = '', acknowledgedBeforeDisclosure = false
-  let initial: string[] = []
+it('keeps the connected tools fixed while the submitted job and its logs remain readable', async () => {
+  let turn = 0, job = ''
+  let opening: ModelRequest['tools']
   const provider: ModelProvider = { async *stream(request) {
-    const names = namesIn(request)
     if (++turn === 1) {
-      // A general run already offers its connected job controls. The
-      // producer receipt determines which job can actually be managed.
-      initial = names
-      expect(initial).toEqual(expect.arrayContaining(continuationTools))
-      yield reply(request, 'tools.load', { names: producer === 'compute.run' ? [producer] : [producer, 'delegate.read'] }); return
+      opening = structuredClone(request.tools)
+      expect(namesIn(request)).toEqual(expect.arrayContaining(['compute.run', 'file.list', 'file.read']))
+      expect(namesIn(request).filter(name => retiredControls.includes(name))).toEqual([])
+      yield reply(request, 'compute.run', { code: 'print(42)', outputNames: [] }); return
     }
+    expect(request.tools).toEqual(opening)
     if (turn === 2) {
-      expect(names).toContain(producer)
-      expect(names).toEqual(expect.arrayContaining(continuationTools))
-      yield reply(request, producer, producer === 'compute.run' ? { code: 'print(42)', outputNames: [] }
-        : { goal: 'Produce an answer', materials: [], expectedArtifacts: ['answer.txt'] }); return
-    }
-    if (turn === 3) {
-      expect(acknowledgedBeforeDisclosure).toBe(true)
-      expect(names).toEqual(expect.arrayContaining(continuationTools))
-      for (const name of ['job.logs', 'delegate.agent', 'local.run']) expect(names.includes(name)).toBe(initial.includes(name))
       job = jobIn(request)
-      yield reply(request, 'job.wait', { job, milliseconds: 1000 }); return
+      yield reply(request, 'file.read', { source: 'jobs', job, waitMs: 1000 }); return
     }
-    if (turn === 4) {
-      expect(lastReceipt(request)).toMatchObject({ kind: 'read', data: { status: 'ready', terminal: true } })
-      if (producer === 'delegate.start') { yield reply(request, 'delegate.read', { job, name: 'answer.txt' }); return }
-    }
-    if (turn === 5) expect(lastReceipt(request)).toMatchObject({ kind: 'read', data: { verifiedBytes: true, text: 'owned result' } })
-    yield reply(request)
-  } }
-  const h = await fixture(provider), load = h.gateway.loadToolFamilies.bind(h.gateway)
-  const loadSpy = vi.spyOn(h.gateway, 'loadToolFamilies').mockImplementation(async (runId, families, names = []) => {
-    if (names.includes('job.wait')) {
-      const persisted = await h.runs.read(runId)
-      expect(persisted?.tools.find(tool => tool.call.name === producer)).toMatchObject({ state: 'returned', receiptTime: expect.any(Number),
-        result: { kind: 'read', data: { job: expect.stringMatching(/^(compute|delegate)-/) } } })
-      acknowledgedBeforeDisclosure = true
-    }
-    return load(runId, families, names)
-  })
-  const started = await h.engine.start(h.input), ended = await h.engine.wait(started.runId)
-  expect(ended.status, JSON.stringify(ended.failure)).toBe('completed')
-  expect(ended.tools.map(tool => tool.call.name)).toEqual(['tools.load', producer, 'job.wait', ...(producer === 'delegate.start' ? ['delegate.read'] : [])])
-  expect(ended.requests).toHaveLength(producer === 'compute.run' ? 4 : 5)
-  expect(loadSpy).toHaveBeenCalledWith(started.runId, [], continuationTools)
-  expect(producer === 'compute.run' ? h.computeStart : h.delegatedRun).toHaveBeenCalledOnce()
-})
-
-it.each(['ordinary-read', 'forged-job', 'foreign-run'] as const)('does not discover controls for %s data', async scenario => {
-  let turn = 0
-  const producer = scenario === 'ordinary-read' ? 'delegate.models' : 'compute.run'
-  const provider: ModelProvider = { async *stream(request) {
-    if (++turn === 1) { yield reply(request, 'tools.load', { names: [producer] }); return }
-    if (turn === 2) { yield reply(request, producer, producer === 'compute.run' ? { code: 'print(42)', outputNames: [] } : {}); return }
-    expect(namesIn(request)).toEqual(expect.arrayContaining(continuationTools))
-    yield reply(request)
-  } }
-  const h = await fixture(provider), execute = h.gateway.execute.bind(h.gateway)
-  const loadSpy = vi.spyOn(h.gateway, 'loadToolFamilies')
-  if (scenario !== 'ordinary-read') vi.spyOn(h.gateway, 'execute').mockImplementation(async (runId, callId, call) => {
-    const result = await execute(runId, callId, call)
-    if (call.name !== 'compute.run' || result.kind !== 'read') return result
-    // Fault injection at the receipt boundary. The real owner's receipt remains
-    // bound to the original invocation and must reject this replacement data.
-    return { kind: 'read', data: { ...result.data as object, status: 'ready',
-      ...(scenario === 'forged-job' ? { job: `compute-${'0'.repeat(64)}` } : { runId: 'foreign-run' }) } }
-  })
-  const started = await h.engine.start(h.input), ended = await h.engine.wait(started.runId)
-  expect(ended.tools.map(tool => tool.call.name)).toEqual(['tools.load', producer])
-  expect(loadSpy.mock.calls.some(([, , names]) => names?.includes('job.wait'))).toBe(false)
-})
-
-it('keeps the producer receipt and allows explicit tools.load after automatic disclosure fails', async () => {
-  let turn = 0, job = '', attempted = 0, acknowledged: ToolResult | undefined
-  const provider: ModelProvider = { async *stream(request) {
-    if (++turn === 1) { yield reply(request, 'tools.load', { names: ['compute.run'] }); return }
-    if (turn === 2) { yield reply(request, 'compute.run', { code: 'print(42)', outputNames: [] }); return }
     if (turn === 3) {
-      expect(attempted).toBe(1)
-      expect(namesIn(request)).toContain('job.wait')
-      job = jobIn(request)
-      yield reply(request, 'tools.load', { names: ['job.wait'] }); return
+      expect(lastReceipt(request)).toMatchObject({ kind: 'read', data: { status: 'ready', terminal: true,
+        output: { entries: [{ stream: 'stdout', message: '42' }] } } })
+      yield reply(request, 'file.read', { source: 'jobs', job, after: 0 }); return
     }
-    if (turn === 4) {
-      expect(namesIn(request)).toContain('job.wait')
-      yield reply(request, 'job.wait', { job, milliseconds: 1000 }); return
-    }
-    expect(lastReceipt(request)).toMatchObject({ kind: 'read', data: { status: 'ready', terminal: true } })
-    yield reply(request)
-  } }
-  const h = await fixture(provider), load = h.gateway.loadToolFamilies.bind(h.gateway)
-  vi.spyOn(h.gateway, 'loadToolFamilies').mockImplementation(async (runId, families, names = []) => {
-    if (names.length === 3 && names.includes('job.wait')) {
-      attempted++
-      acknowledged = (await h.runs.read(runId))?.tools.find(tool => tool.call.name === 'compute.run')?.result
-      expect(acknowledged).toMatchObject({ kind: 'read', data: { job: expect.stringMatching(/^compute-/) } })
-      throw new Error('injected discovery failure')
-    }
-    return load(runId, families, names)
-  })
-  const started = await h.engine.start(h.input), ended = await h.engine.wait(started.runId)
-  expect(ended.status, JSON.stringify(ended.failure)).toBe('completed')
-  expect(ended.tools.map(tool => tool.call.name)).toEqual(['tools.load', 'compute.run', 'tools.load', 'job.wait'])
-  expect(ended.tools.find(tool => tool.call.name === 'compute.run')?.result).toEqual(acknowledged)
-  expect(h.computeStart).toHaveBeenCalledOnce()
-})
-
-it('preserves current-run ownership checks for all automatically disclosed controls', async () => {
-  const foreign = 'compute-foreign-owner'
-  let turn = 0, own = ''
-  const provider: ModelProvider = { async *stream(request) {
-    if (++turn === 1) { yield reply(request, 'tools.load', { names: ['compute.run'] }); return }
-    if (turn === 2) { yield reply(request, 'compute.run', { code: 'print(42)', outputNames: [] }); return }
-    if (turn === 3) {
-      own = jobIn(request)
-      expect(namesIn(request)).toEqual(expect.arrayContaining(continuationTools))
-      yield reply(request, 'job.status', { job: foreign }); return
-    }
-    if (turn >= 4 && turn <= 6) expect(lastReceipt(request)).toMatchObject({ kind: 'error', code: 'job-not-authorized' })
-    if (turn === 4) { yield reply(request, 'job.wait', { job: foreign, milliseconds: 0 }); return }
-    if (turn === 5) { yield reply(request, 'job.cancel', { job: foreign }); return }
-    if (turn === 6) { yield reply(request, 'job.wait', { job: own, milliseconds: 1000 }); return }
-    expect(lastReceipt(request)).toMatchObject({ kind: 'read', data: { status: 'ready', terminal: true } })
+    expect(lastReceipt(request)).toMatchObject({ kind: 'read', data: { entries: [{ stream: 'stdout', message: '42' }] } })
     yield reply(request)
   } }
   const h = await fixture(provider)
+  const started = await h.engine.start(h.input), ended = await h.engine.wait(started.runId)
+  expect(ended.status, JSON.stringify(ended.failure)).toBe('completed')
+  expect(ended.tools.filter(tool => tool.origin !== 'host').map(tool => tool.call.name)).toEqual(['compute.run', 'file.read', 'file.read'])
+  expect(h.computeStart).toHaveBeenCalledOnce()
+})
+
+it('enforces the original job owner when reading, waiting or cancelling through the fixed tools', async () => {
+  const foreign = 'compute-foreign-owner'
+  const h = await fixture({ async *stream(request) { yield reply(request) } })
   await h.compute.start({ runId: 'foreign-run', jobId: foreign, language: 'python', code: 'print(1)', outputNames: [] })
   expect(await h.compute.wait('foreign-run', foreign, 1000)).toMatchObject({ status: 'ready', stopped: false })
-  const started = await h.engine.start(h.input), ended = await h.engine.wait(started.runId)
-  const foreignCalls = ended.tools.filter(tool => (tool.call.input as { job?: string })?.job === foreign)
-  expect(foreignCalls.map(tool => tool.call.name)).toEqual(continuationTools)
-  for (const tool of foreignCalls) expect(tool.result, JSON.stringify(ended.failure))
-    .toMatchObject({ kind: 'error', code: 'job-not-authorized' })
-  expect(ended.tools.find(tool => tool.call.name === 'job.wait' && (tool.call.input as { job?: string }).job === own)?.result)
-    .toMatchObject({ kind: 'read', data: { status: 'ready', terminal: true } })
-  expect(await h.compute.status('foreign-run', foreign)).toMatchObject({ status: 'ready', stopped: false })
-  expect(h.computeStart).toHaveBeenCalledTimes(2)
+  await h.gateway.beginRun({ runId: 'reader', actor: 'agent', documents: [],
+    fileAccess: { workspaceRoot: h.input.workspaceRoot!, permission: 'workspace' } })
+  try {
+    expect(await h.gateway.execute('reader', 'list', { name: 'file.list', input: { source: 'jobs' } }))
+      .toMatchObject({ kind: 'read', data: { entries: [] } })
+    for (const [index, call] of [
+      { name: 'file.read', input: { source: 'jobs', job: foreign } },
+      { name: 'file.read', input: { source: 'jobs', job: foreign, waitMs: 0 } },
+      { name: 'file.read', input: { source: 'jobs', job: foreign, after: 0 } },
+      { name: 'compute.run', input: { job: foreign, cancel: true } },
+    ].entries()) expect(await h.gateway.execute('reader', 'inspect-' + index, call))
+      .toMatchObject({ kind: 'error', code: 'job-not-authorized' })
+    expect(await h.compute.status('foreign-run', foreign)).toMatchObject({ status: 'ready', stopped: false })
+    expect(h.computeStart).toHaveBeenCalledOnce()
+  } finally { await h.gateway.stop('reader') }
 })
 
 function deferred<T>() {
@@ -286,7 +199,7 @@ it.each(['compute.run', 'delegate.start'] as const)('looks up the same %s after 
     if (created.kind !== 'read') throw new Error('Expected a producer job')
     const job = (created.data as { job: string }).job
     await entered.promise
-    expect(await h.gateway.execute('owned', 'bounded-wait', { name: 'job.wait', input: { job, milliseconds: 0 } }))
+    expect(await h.gateway.execute('owned', 'bounded-wait', { name: 'file.read', input: { source: 'jobs', job, waitMs: 0 } }))
       .toMatchObject({ kind: 'read', data: { jobId: job, terminal: false } })
     expect(await h.gateway.lookup('owned', 'producer', call)).toMatchObject({ kind: 'read', data: { job, runId: 'owned', stopped: false } })
     await h.gateway.stop('owned')

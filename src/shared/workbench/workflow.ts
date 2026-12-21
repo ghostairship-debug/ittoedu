@@ -33,7 +33,7 @@ export interface WorkflowDefinition { schemaVersion: 1 | 2; name: string; nodes:
 /** Both the plan and the canvas publish the exact named artifact of this worker. */
 export function workflowSaveNode(id: string, label: string, product: WorkflowProductContract): WorkflowNode {
   return { id: id + ':save', label: label + ' · 保存', kind: 'tool', needs: [id],
-    call: { name: 'artifact.save', input: { source: { $artifact: { node: id, name: product.file } }, destination: product.file } } }
+    call: { name: 'file.save', input: { source: { $artifact: { node: id, name: product.file } }, destination: product.file } } }
 }
 
 export interface WorkflowNodeState {

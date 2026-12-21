@@ -58,7 +58,7 @@ export interface NativeTaskTargetReceipt {
 export const delegationPublishedFileSchema = z.object({ name: z.string(), path: z.string(), operationId: z.string() }).strict()
 export const executionDelegationChildViewSchema = z.object({
   parentRunId: z.string(), jobId: z.string(), childRunId: z.string().optional(), goal: z.string(),
-  executionKind: z.literal('readonly').optional(),
+  executionKind: z.enum(['readonly', 'acp']).optional(),
   status: z.string(), terminal: z.boolean(), stopped: z.boolean(), updatedAt: z.string().optional(),
   target: z.object({ project: z.string().optional(), path: z.string(), paths: z.array(z.string()).optional(),
     region: componentFrameSchema.optional() }).strict().optional(),

@@ -265,7 +265,7 @@ export class AcpExecutionController {
   private async handoff(): Promise<AcpStructuredHandoff> {
     const handoff = await this.handoffFacts.project();
     return { ...handoff, unsettledOperations: [...handoff.unsettledOperations,
-      ...this.unsettled.map(value => `${value}（旧连接传输提示；使用 handoff.read 核对持久事实，旧 ticket 不可跨连接重放）`)] };
+      ...this.unsettled.map(value => `${value}（旧连接传输提示，须核对持久事实，旧 ticket 不可跨连接重放）`)] };
   }
 
   private async recordSegment(segment: AcpSessionSegment): Promise<void> {

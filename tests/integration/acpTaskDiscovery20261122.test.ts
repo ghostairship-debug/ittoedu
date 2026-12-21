@@ -17,8 +17,8 @@ import type { ExecutionPermissionMode } from '../../src/shared/workbench/executi
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import sharp from 'sharp'
 import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
-import { modelToolResult } from '../../src/core/tools/modelToolResult'
 import { AgentFileOutcomeUnknown } from '../../src/core/tools/AgentFileTools'
+import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
 import type { HostToolServices } from '../../src/core/tools/HostToolServices'
 
 const cleanups: Array<() => Promise<void>> = []
@@ -53,16 +53,22 @@ async function fixture(permission: ExecutionPermissionMode = 'workspace',
   cleanups.push(async () => { await service.close(); await host.settleSaveObservations() })
   await service.start()
   const connect = async () => {
-    const { sessionId } = await service.initialize({ name: 'frozen-client', version: '1' })
+    const { sessionId, instructions } = await service.initialize({ name: 'frozen-client', version: '1' })
+    const notifications: string[] = []
     const invoke = async (name: string, input: Record<string, unknown> = {}, ticket?: string, delivered = true) =>
-      await service.request(sessionId, call(name, input, ticket, delivered)) as Reply
-    const list = async () => ListToolsResultSchema.parse(await service.request(sessionId, { ...call(''), method: 'tools/list' })).tools
-    return { sessionId, invoke, list }
+      await service.request(sessionId, { ...call(name, input, ticket, delivered), notify: method => notifications.push(method) }) as Reply
+    const list = async () => {
+      const reply = await service.request(sessionId, { ...call(''), method: 'tools/list' })
+      // Measure the published definitions before SDK validation can strip any wire fields.
+      const catalog = ListToolsResultSchema.parse(reply)
+      return (reply as typeof catalog).tools
+    }
+    return { sessionId, instructions, notifications, invoke, list }
   }
   return { directory, workspace, host, service, state, events, approvals, connect }
 }
 
-it('omits desktop delegation without an Engine parent and explains direct calls before asking for permission', async () => {
+it('rejects hidden tools and the old bridge before approval, including when a delegate service is installed', async () => {
   const unused = vi.fn(async () => { throw new Error('unexpected dispatch') })
   const f = await fixture('ask', undefined, 'codex', { supportsTaskDelegation: false, delegation: {
     availability: () => ({ ready: true, reason: '' }), startNative: unused, startAcp: unused,
@@ -70,181 +76,162 @@ it('omits desktop delegation without an Engine parent and explains direct calls 
   } })
   const client = await f.connect()
   await f.service.prepareManagedTask({ documents: [] })
-  const names = ['delegate.agent', 'delegate.acp', 'delegate.start', 'delegate.resume', 'delegate.readonly']
-  const hints = (await client.invoke('tools.load')).structuredContent.result.data.available
-  const jobs = hints.find((item: { family: string }) => item.family === 'jobs')
-  const loaded = (await client.invoke('tools.load', { families: ['jobs'], names })).structuredContent.result.data
   const listed = (await client.list()).map(tool => tool.name)
-  expect(listed).toContain('delegate.read')
-  expect(jobs.count).toBe(loaded.tools.length)
-  for (const name of names) {
-    expect(jobs.description).not.toContain(name)
+  const input = { mode: 'create', path: 'hidden.txt', content: 'forbidden' }
+  const execute = vi.spyOn(f.host.agentFiles, 'execute')
+  for (const [name, args] of [
+    ['tools.load', { names: ['file.write'] }],
+    ['tools.call', { name: 'file.write', input }],
+    ['file.open', { path: 'hidden.txt' }],
+    ['file.create', { name: 'hidden.txt', kind: 'text' }],
+    ['delegate.agent', { goal: '核对', delivery: 'text' }],
+    ['delegate.acp', { executor: { kind: 'acp', agentId: 'codex' }, goal: '核对', delivery: 'text' }],
+    ['ask_user', {}],
+  ] as const) {
     expect(listed).not.toContain(name)
-    expect(loaded.unavailable).toContainEqual({ name, code: 'service-unavailable', message: expect.stringContaining('内置父任务') })
+    const rejected = await client.invoke(name, args)
+    expect(rejected.isError, name).toBe(true)
+    expect(rejected.structuredContent.result).toMatchObject({ kind: 'error', code: 'unknown-tool' })
   }
-  const direct = await client.invoke('delegate.agent', { goal: '核对', delivery: 'text' })
-  const bridged = await client.invoke('tools.call', { name: 'delegate.acp', input: { executor: { kind: 'acp', agentId: 'codex' }, goal: '核对', delivery: 'text' } })
-  for (const reply of [direct, bridged])
-    expect(reply.structuredContent.result).toMatchObject({ kind: 'error', code: 'service-unavailable', message: expect.stringContaining('内置父任务') })
   expect(f.approvals).toEqual([])
   expect(unused).not.toHaveBeenCalled()
+  expect(execute).not.toHaveBeenCalled()
+  await expect(fs.stat(path.join(f.workspace, 'hidden.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
-it('prepares the real run before initialize and a frozen catalog can use new names and expanded same-name schemas', async () => {
+it('prepares the actual run and selected skill before initialize without adding professional tools', async () => {
   const f = await fixture(), begin = vi.spyOn(f.host.tools, 'beginRun')
   const prepared = await f.service.prepareManagedTask({ documents: [], capabilityProfile: 'glx',
     skills: ['orchestrate-courseware#references/creation-plan.md'] })
   expect(begin).toHaveBeenCalledTimes(1)
   expect(prepared.taskSkills).toMatchObject([{ skill: 'orchestrate-courseware', path: 'references/creation-plan.md', result: { kind: 'read' } }])
-  expect(prepared.capabilityContext).toContain('general')
   const client = await f.connect()
   expect(begin).toHaveBeenCalledTimes(1) // Initialize attaches to the already-prepared owner.
-  const frozen = new Map((await client.list()).map(tool => [tool.name, tool]))
-  const validator = new AjvJsonSchemaValidator()
-  const valid = (name: string, input: Record<string, unknown>) => {
-    const tool = frozen.get(name)
-    return !!tool && validator.getValidator(tool.inputSchema)(input).valid
-  }
-  const frozenCall = async (name: string, input: Record<string, unknown> = {}) => {
-    expect(valid(name, input), `Frozen schema rejected ${name}`).toBe(true)
-    return client.invoke(name, input)
-  }
-  expect(frozen.has('project.read')).toBe(false)
-  expect(frozen.has('course.createFromHtml')).toBe(false)
-  expect(frozen.get('tools.call')?.annotations?.readOnlyHint).not.toBe(true)
+  const frozen = await client.list()
+  const names = frozen.map(tool => tool.name)
+  for (const name of ['project.read', 'project.apply', 'course.createFromHtml', 'skills.read', 'file.create'])
+    expect(names).not.toContain(name)
   const create = { name: 'new-lesson.glx', kind: 'course-v10' }
-  expect(valid('file.create', create)).toBe(false)
-  const empty = await frozenCall('tools.load')
-  expect(empty.structuredContent.result.data).toMatchObject({ loaded: [], available: expect.any(Array) })
-  const loaded = await frozenCall('tools.load', { names: ['file.create', 'unknown.capability'] })
-  expect(loaded.isError).toBe(false)
-  const discovered = loaded.structuredContent.result.data.tools as any[]
-  const file = discovered.find(tool => tool.name === 'file.create')
-  // The published object schema retains the named-file and draft variants.
-  const expanded = validator.getValidator(file.inputSchema)
-  expect(expanded(create).valid).toBe(true)
-  expect(expanded({ ...create, kind: 'unknown' }).valid).toBe(false)
-  expect(file.invocation).toEqual({ name: 'tools.call', arguments: { name: 'file.create', input: {} } })
-  expect(loaded.structuredContent.result.data.unavailable).toMatchObject([{ name: 'unknown.capability', code: 'unknown-tool' }])
-  expect(valid('file.create', create)).toBe(false) // No tools/list refresh or notification is consumed.
-  const created = await frozenCall('tools.call', { name: 'file.create', input: create })
-  expect(created.isError, JSON.stringify(created.structuredContent.result)).toBe(false)
-  const project = await frozenCall('tools.load', { names: ['project.read'] })
-  const projectTool = project.structuredContent.result.data.tools[0]
-  expect(projectTool.name).toBe('project.read')
-  const read = await frozenCall('tools.call', { name: projectTool.name, input: { project: created.structuredContent.result.data.target, path: 'project.json' } })
-  expect(read.isError, JSON.stringify(read.structuredContent.result)).toBe(false)
-  expect((await frozenCall('tools.call', { name: 'tools.call', input: { name: 'file.create', input: create } })).structuredContent.result.code).toBe('invalid-tool-call')
+  expect((await client.invoke('file.create', create)).isError).toBe(true)
+  await expect(fs.stat(path.join(f.workspace, create.name))).rejects.toMatchObject({ code: 'ENOENT' })
+  await f.service.suspendManaged()
+  await f.service.prepareManagedTask({ documents: [] })
+  expect(await client.list()).toEqual(frozen)
+  expect(client.notifications).not.toContain('notifications/tools/list_changed')
 })
 
-it('discovers ordinary file names and definitions from an idle frozen catalog without guessing or refreshing it', async () => {
-  const f = await fixture(), client = await f.connect()
-  const frozen = new Map((await client.list()).map(tool => [tool.name, tool]))
-  expect([...frozen.keys()].some(name => name.startsWith('file.'))).toBe(false)
+it('uses the same bounded MCP definitions from idle through direct calls, suspension and a read-only turn', async () => {
+  const f = await fixture()
+  const businessCatalog = vi.spyOn(f.host.tools, 'describeRun')
+  const client = await f.connect()
+  const frozen = await client.list(), wire = JSON.stringify(frozen)
+  const allowed = ['file.list', 'file.read', 'file.grep', 'file.write', 'file.patch', 'file.save',
+    'document.export', 'view.observe', 'view.check', 'compute.run', 'local.run']
+  const names = frozen.map(tool => tool.name)
+  expect(names.length).toBeLessThanOrEqual(11)
+  expect(new Set(names).size).toBe(names.length)
+  expect(names.filter(name => !allowed.includes(name))).toEqual([])
+  expect(names).toEqual(expect.arrayContaining(['file.list', 'file.read', 'file.grep', 'file.write', 'file.patch']))
+  expect(frozen).toEqual(ordinaryTools.filter(tool => names.includes(tool.name)))
+  expect(Buffer.byteLength(wire, 'utf8')).toBeLessThanOrEqual(15_000)
+  expect(client.instructions).not.toMatch(/tools\.(load|call)/)
   const validator = new AjvJsonSchemaValidator()
-  const frozenCall = async (name: string, input: Record<string, unknown> = {}) => {
-    expect(frozen.has(name)).toBe(true)
-    expect(validator.getValidator(frozen.get(name)!.inputSchema)(input).valid).toBe(true)
+  const validators = new Map(frozen.map(tool => {
+    expect(tool.inputSchema).toMatchObject({ type: 'object', properties: expect.any(Object) })
+    return [tool.name, validator.getValidator(tool.inputSchema)] as const
+  }))
+  const direct = async (name: string, input: Record<string, unknown>) => {
+    expect(validators.get(name)?.(input).valid, name).toBe(true)
     return client.invoke(name, input)
   }
-  await f.service.prepareManagedTask({ documents: [] })
-  const discovered = (await frozenCall('tools.load')).structuredContent.result.data
-  expect(discovered.loaded).toEqual([])
-  const hints = discovered.tools as Array<{ name: string; description: string; inputSchema?: unknown }>
-  const readHint = hints.find(tool => tool.name === 'file.read')!, createHint = hints.find(tool => tool.name === 'file.create')!
-  expect(readHint.description).toBeTruthy()
-  expect(createHint.description).toBeTruthy()
-  expect(hints.every(tool => !tool.inputSchema)).toBe(true)
-  const definitions = (await frozenCall('tools.load', { names: [readHint.name, createHint.name] })).structuredContent.result.data.tools as any[]
-  expect(definitions.every(tool => tool.inputSchema.type === 'object')).toBe(true)
-  await fs.writeFile(path.join(f.workspace, 'source.txt'), 'Discovered without a refreshed catalog')
-  const read = await frozenCall('tools.call', { name: definitions.find(tool => tool.name === readHint.name)!.name, input: { path: 'source.txt' } })
-  expect(read.isError).toBe(false)
-  expect(JSON.stringify(read.structuredContent.result)).toContain('Discovered without a refreshed catalog')
-  const created = await frozenCall('tools.call', { name: definitions.find(tool => tool.name === createHint.name)!.name, input: { name: 'ordinary.txt', kind: 'text' } })
-  expect(created.isError, JSON.stringify(created.structuredContent.result)).toBe(false)
-  expect(created.structuredContent.result.data.target).toEqual(expect.any(String))
-})
-
-it('refreshes just requested definitions and resets disclosure with each native task', async () => {
-  const f = await fixture(), client = await f.connect()
   const prepared = await f.service.prepareManagedTask({ documents: [] })
   expect(prepared.capabilityContext).toBe('')
-  expect((await client.list()).map(tool => tool.name)).toEqual(['tools.load', 'tools.call'])
-  const hints = (await client.invoke('tools.load')).structuredContent.result.data.tools as { name: string }[]
-  const state = hints.find(tool => tool.name === 'workbench.state')!
-  await client.invoke('tools.load', { names: [state.name] })
-  const visible = await client.list()
-  expect(visible.map(tool => tool.name).sort()).toEqual(['tools.call', 'tools.load', state.name])
-  expect((await client.invoke(state.name)).isError).toBe(false)
+  const source = { path: 'ordinary.txt' }, create = { ...source, mode: 'create', content: 'Morning' }
+  expect((await direct('file.write', create)).isError).toBe(false)
+  expect((await direct('file.write', { ...create, content: 'must not overwrite' })).isError).toBe(true)
+  expect((await direct('file.read', source)).structuredContent.result.data.text).toBe('Morning')
+  expect((await direct('file.patch', { ...source, oldText: 'Morning', newText: 'Evening' })).isError).toBe(false)
+  expect(await fs.readFile(path.join(f.workspace, source.path), 'utf8')).toBe('Evening')
+  expect(JSON.stringify(await client.list())).toBe(wire)
   await f.service.suspendManaged()
-  await expect(client.invoke(state.name)).rejects.toThrow('没有活动任务')
+  await expect(direct('file.read', source)).rejects.toThrow('没有活动任务')
+  expect(JSON.stringify(await client.list())).toBe(wire)
+  f.state.permission = 'read-only'
   await f.service.prepareManagedTask({ documents: [] })
-  expect((await client.list()).map(tool => tool.name)).toEqual(['tools.load', 'tools.call'])
+  expect((await direct('file.write', { ...create, mode: 'replace' })).isError).toBe(true)
+  expect((await direct('file.read', source)).structuredContent.result.data.text).toBe('Evening')
+  expect(JSON.stringify(await client.list())).toBe(wire)
+  expect(client.notifications).not.toContain('notifications/tools/list_changed')
+  expect(businessCatalog).not.toHaveBeenCalled()
 })
 
-it('shares canonical tickets, digests, receipts and unknown outcomes across direct and bridged retries', async () => {
+it('returns original receipts for native retries and never repeats a write with an unknown outcome', async () => {
   const f = await fixture()
   await f.service.prepareManagedTask({ documents: [] })
   const client = await f.connect(), execute = vi.spyOn(f.host.agentFiles, 'execute')
   const firstInput = { mode: 'create', path: 'direct.txt', content: 'one write' }
   const first = await client.invoke('file.write', firstInput, 'direct-first', false)
   await f.service.settleManaged()
-  const bridgedReplay = await client.invoke('tools.call', { name: 'file.write', input: firstInput }, 'direct-first')
+  const replay = await client.invoke('file.write', firstInput, 'direct-first')
   expect(first.isError).toBe(false)
-  expect(bridgedReplay.structuredContent).toMatchObject({ ticket: first.structuredContent.ticket, replayed: true, result: first.structuredContent.result })
+  expect(replay.structuredContent).toMatchObject({ ticket: first.structuredContent.ticket, replayed: true, result: first.structuredContent.result })
+  expect((await client.invoke('file.write', { ...firstInput, content: 'different' }, 'direct-first')).structuredContent.result.code).toBe('operation-payload-mismatch')
   expect(execute).toHaveBeenCalledTimes(1)
-  const secondInput = { mode: 'create', path: 'bridge.txt', content: 'second write' }
-  const second = await client.invoke('tools.call', { name: 'file.write', input: secondInput }, 'bridge-first', false)
-  await f.service.settleManaged()
-  expect((await client.invoke('file.write', secondInput, 'bridge-first')).structuredContent).toMatchObject({ ticket: second.structuredContent.ticket, replayed: true, result: second.structuredContent.result })
-  expect((await client.invoke('file.write', { ...secondInput, content: 'different' }, 'bridge-first')).structuredContent.result.code).toBe('operation-payload-mismatch')
-  expect(execute).toHaveBeenCalledTimes(2)
   execute.mockRejectedValueOnce(new AgentFileOutcomeUnknown('The original write outcome is unknown'))
   const unknownInput = { mode: 'create', path: 'unknown.txt', content: 'do not rerun' }
-  const unknown = await client.invoke('tools.call', { name: 'file.write', input: unknownInput }, 'unknown-operation')
+  const unknown = await client.invoke('file.write', unknownInput, 'unknown-operation')
   expect(unknown.isError).toBe(true)
   const recovered = await client.invoke('file.write', unknownInput, 'unknown-operation')
   expect(recovered.structuredContent).toMatchObject({ replayed: true, result: unknown.structuredContent.result })
-  expect(execute).toHaveBeenCalledTimes(3)
-  expect(f.service.managedOperations().map(operation => operation.tool)).toEqual(['file.write', 'file.write', 'file.write'])
+  expect(execute).toHaveBeenCalledTimes(2)
+  expect(f.service.managedOperations().map(operation => operation.tool)).toEqual(['file.write', 'file.write'])
   expect(f.events.some(event => (event.data as { toolName?: string }).toolName === 'tools.call')).toBe(false)
   expect(await fs.readFile(path.join(f.workspace, 'direct.txt'), 'utf8')).toBe('one write')
-  expect(await fs.readFile(path.join(f.workspace, 'bridge.txt'), 'utf8')).toBe('second write')
+  await expect(fs.stat(path.join(f.workspace, 'unknown.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
-it.each(['workspace', 'read-only'] as const)('freezes accepted documents and their exact %s grants independently of the foreground', async permission => {
-  const f = await fixture(permission)
-  const intended = await f.host.internalAPI.create({ kind: 'markdown', source: 'Selected text', resources: { assets: {}, components: {} } }, 'selected.md')
+it.each(['workspace', 'read-only'] as const)('keeps the %s selection across a foreground switch, including undo and unsaved edits', async permission => {
+  const f = await fixture(permission), filename = path.join(f.workspace, 'selected.md')
+  const source = 'Morning and Morning', current = source + ' by hand'
+  await fs.writeFile(filename, source)
+  const { documentId, epoch, revision } = await f.host.open(filename)
+  expect(await f.host.internalAPI.dispatch({ documentId, epoch, actor: 'human', operationId: 'signature',
+    baseRevision: revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: current } } })).toMatchObject({ status: 'applied' })
   const project = createBlankCourseProjectV10('Unrelated')
   const other = await f.host.internalAPI.create({ kind: 'course-v10', project, resources: { assets: {}, components: {} } }, 'other.glx')
   await f.host.internalAPI.save(other.documentId, path.join(f.workspace, 'other.glx'))
   const begin = vi.spyOn(f.host.tools, 'beginRun')
-  const range = { kind: 'markdown-range' as const, from: 0, to: 8 }
-  await f.service.prepareManagedTask({ documents: [{ documentId: intended.documentId, writable: [range], selection: [range] }] })
-  const grant = begin.mock.calls[0]![0]
-  expect(grant.documents).toEqual([{ documentId: intended.documentId, writable: permission === 'read-only' ? [] : [range], selection: [range] }])
+  const selected = { from: source.lastIndexOf('Morning'), to: source.length }
+  const range = { kind: 'markdown-range' as const, ...selected }
+  const reference = { documentId, epoch, revision: revision + 1, writable: [range], selection: [range] }
+  await f.service.prepareManagedTask({ documents: [reference] })
+  expect(begin.mock.calls[0]![0].documents).toEqual([{ ...reference, writable: permission === 'read-only' ? [] : [range] }])
   f.state.ui = { workspaceId: 'space', activeDocumentId: other.documentId,
     selection: { documentId: other.documentId, targets: [{ kind: 'course-surface', surfaceId: project.rootIds[0]! }] } }
   const client = await f.connect()
-  const state = (await client.invoke('workbench.state')).structuredContent.result.data
-  expect(state.documents.map((document: { documentId: string }) => document.documentId)).toContain(intended.documentId)
-  // Current workspace files remain readable, while the unsaved original task
-  // reference and its grant survive the foreground change.
-  expect(state.activeDocument).toMatchObject({ documentId: other.documentId })
-  expect(state.selection.targets).toMatchObject([{ kind: 'course-surface' }])
-  expect(f.host.tools.runCapabilitySelection(grant.runId).capabilityProfile).toBe('general')
-  expect((await client.list()).find(tool => tool.name === 'course.createFromHtml')).toBeUndefined()
-  const target = await f.host.tools.issueTarget(grant.runId, intended.documentId, { kind: 'document' })
-  expect((await client.invoke('tools.call', { name: 'text.replace', input: { target, content: 'Must not replace the whole document' } })).isError).toBe(true)
-  expect((await f.host.internalAPI.read(intended.documentId)).model).toMatchObject({ source: 'Selected text' })
+  const pathInput = { path: 'selected.md' }
+  expect((await client.invoke('file.read', pathInput)).structuredContent.result.data.text).toBe(current)
+  expect((await client.invoke('file.write', { ...pathInput, mode: 'replace', content: 'not allowed' })).isError).toBe(true)
+  const patch = (position: typeof selected) => client.invoke('file.patch', { ...pathInput, oldText: 'Morning', newText: 'Evening', range: position })
+  expect((await patch({ from: 0, to: 7 })).isError).toBe(true)
+  const changed = await patch(selected)
+  expect(changed.isError, JSON.stringify(changed.structuredContent)).toBe(permission === 'read-only')
+  if (permission === 'workspace') {
+    const after = await f.host.internalAPI.read(documentId)
+    expect(after).toMatchObject({ dirty: true, model: { source: 'Morning and Evening by hand' } })
+    expect(await f.host.internalAPI.dispatch({ documentId, epoch, actor: 'human', operationId: 'undo',
+      baseRevision: after.revision, mutation: { type: 'undo' } })).toMatchObject({ status: 'applied' })
+  }
+  expect(await f.host.internalAPI.read(documentId)).toMatchObject({ dirty: true, model: { source: current } })
+  expect(await fs.readFile(filename, 'utf8')).toBe(source)
+  expect((await f.host.internalAPI.read(other.documentId)).dirty).toBe(false)
 })
 
-it('keeps one original confirmation for bridged outside writes and cancels preparation before a late run can be used', async () => {
+it('keeps one original confirmation for outside writes and cancels preparation before a late run can be used', async () => {
   const f = await fixture()
   await f.service.prepareManagedTask({ documents: [] })
   const client = await f.connect(), outside = path.join(f.directory, 'outside.txt')
-  const denied = await client.invoke('tools.call', { name: 'file.write', input: { mode: 'create', path: outside, content: 'outside' } })
+  const denied = await client.invoke('file.write', { mode: 'create', path: outside, content: 'outside' })
   expect(denied.structuredContent.result.code).toBe('approval-denied')
   expect(f.approvals).toHaveLength(1)
   expect(f.approvals[0]).toMatchObject({ label: '写入文件', reason: 'outside-workspace' })
@@ -261,7 +248,7 @@ it('keeps one original confirmation for bridged outside writes and cancels prepa
   await rejected
   await f.service.settleManaged()
   await expect(f.host.tools.describeRun(begin.mock.calls[0]![0].runId)).rejects.toThrow(/停止/)
-  await expect(client.invoke('tools.call', { name: 'file.write', input: { mode: 'create', path: 'late.txt', content: 'forbidden' } })).rejects.toThrow('没有活动任务')
+  await expect(client.invoke('file.write', { mode: 'create', path: 'late.txt', content: 'forbidden' })).rejects.toThrow('没有活动任务')
   await expect(fs.stat(path.join(f.workspace, 'late.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
@@ -285,7 +272,7 @@ it('revokes a late initializing client before publishing its new run', async () 
   expect((await f.service.status()).sessions).toHaveLength(1)
 })
 
-it('gives managed ACP the author index, consistent source offsets and hand edits, with original cursors and raw reads intact', async () => {
+it('locates the current author source precisely while keeping hand edits, continuation cursors and raw reads', async () => {
   const f = await fixture(), name = 'coast.html', filename = path.join(f.workspace, name)
   const source = '<!doctype html><html><body>\n<a id="label">Rural Harbour</a>\n'
     + '<script>/*' + 'In a distant harbour. '.repeat(1500) + '*/\nfunction depart(){return "4 pm"}</script>\n</body></html>'
@@ -295,25 +282,26 @@ it('gives managed ACP the author index, consistent source offsets and hand edits
     overrides: { text: 'Green Quay', style: { color: 'red' }, geometry: { translateX: 11 } } },
   })
   await fs.writeFile(filename, disk)
-  await f.service.prepareManagedTask({ documents: [] })
+  const { documentId, epoch, revision } = await f.host.open(filename)
+  await f.service.prepareManagedTask({ documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
   const client = await f.connect()
-  const call = (tool: string, input: Record<string, unknown> = {}) => client.invoke('tools.call', { name: tool, input: { path: name, ...input } })
-  const open = await call('file.open')
-  expect(open.isError).toBe(false)
-  const { result } = open.structuredContent
-  const read = (await call('file.read', { limit: 100 })).structuredContent.result.data
+  const call = (tool: string, input: Record<string, unknown> = {}) => client.invoke(tool, { path: name, ...input })
+  const first = await call('file.read', { limit: 100 })
+  expect(first.isError).toBe(false)
+  const read = first.structuredContent.result.data
+  expect(JSON.parse(first.content[0].text!)).toEqual(first.structuredContent.result)
   expect(read).toMatchObject({ text: source.slice(0, 100), offset: 0, view: 'author', truncated: true,
     authoring: { edits: [{ key: 'label', text: 'Green Quay' }] } })
   expect((await call('file.grep', { query: 'Rural Harbour' })).structuredContent.result.data.matches).toHaveLength(1)
   expect((await call('file.grep', { query: 'Green Quay' })).structuredContent.result.data).toMatchObject({
     matches: [], handEdits: [{ key: 'label', text: 'Green Quay' }] })
-  expect(result.data.target).toBeTruthy()
-  expect(result.data.text.authoring.edits).toMatchObject([{ key: 'label', text: 'Green Quay' }])
-  expect(result.data.authorIndex).toContain('depart@' + source.indexOf('function depart'))
-  expect(JSON.parse(open.content[0].text!)).toEqual(result)
-  const page = await client.invoke('read', { target: result.data.target, cursor: result.data.text.nextCursor, limit: 1 })
-  expect(page.structuredContent.result.data.text).toBe(source.slice(result.data.text.content.length, result.data.text.content.length + 100))
-  const offset = Number(result.data.authorIndex.match(/depart@(\d+)/)[1])
+  expect(read.nextCursor).toEqual(expect.any(String))
+  const page = await call('file.read', { cursor: read.nextCursor, limit: 100 })
+  expect(page.structuredContent.result.data).toMatchObject({ offset: 100, version: read.version, text: source.slice(100, 200) })
+  const lookup = await call('file.grep', { query: 'function depart' })
+  const [hit] = lookup.structuredContent.result.data.matches
+  expect(hit).toMatchObject({ version: read.version, view: 'author', offset: source.indexOf('function depart') })
+  const { offset } = hit
   const segment = (await call('file.read', { offset, limit: 31 })).structuredContent.result.data
   expect(segment).toMatchObject({ view: 'author', version: read.version, text: source.slice(offset, offset + 31) })
   const rawOffset = disk.lastIndexOf('function depart')
@@ -322,9 +310,7 @@ it('gives managed ACP the author index, consistent source offsets and hand edits
   expect((await call('file.patch', { oldText: '4 pm', newText: '5 pm' })).structuredContent.result.data.status).toBe('applied')
   expect((await call('file.read', { offset, limit: 31 })).structuredContent.result.data.text).toContain('5 pm')
   expect(await fs.readFile(filename, 'utf8')).toBe(disk)
-  const { authorIndex: _index, version: _version, ...facts } = result.data
-  const original = modelToolResult('file.open', { kind: 'read', data: { ...facts, text: { ...facts.text, content: source.slice(0, 4000) } } })
-  expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(Buffer.byteLength(JSON.stringify(original)))
+  expect(Buffer.byteLength(first.content[0].text! + lookup.content[0].text!)).toBeLessThan(Buffer.byteLength(source.slice(0, 4000)))
 })
 
 it.each([undefined, 'codex'] as const)('delivers a CSS-sized managed overview and original pixels to %s', async agentId => {
@@ -347,13 +333,14 @@ it.each([undefined, 'codex'] as const)('delivers a CSS-sized managed overview an
     },
     async readResource() { return { bytes, mimeType: 'image/png' } },
   }, agentId)
-  await fs.writeFile(path.join(f.workspace, name), '<!doctype html><title>Coast</title>')
   await f.service.prepareManagedTask({ documents: [] })
   const client = await f.connect()
-  const open = await client.invoke('file.open', { path: name })
-  const { target, text } = open.structuredContent.result.data
-  expect(text.content).toContain('<title>Coast</title>')
-  const observe = (input = {}) => client.invoke('tools.call', { name: 'view.observe', input: { target, ...input } })
+  const frozenTools = await client.list()
+  expect(frozenTools.map(tool => tool.name)).toEqual(expect.arrayContaining(['view.observe', 'view.check', 'file.read']))
+  const created = await client.invoke('file.write', { path: name, mode: 'create', content: '<!doctype html><title>Coast</title>' })
+  expect(created.isError).toBe(false)
+  expect(captures).toBe(0)
+  const observe = (input = {}) => client.invoke('view.observe', { path: name, ...input })
   const reply = await observe()
   const wireResult = (response: Reply) => {
     if (agentId !== 'codex') return response.structuredContent.result
@@ -367,7 +354,9 @@ it.each([undefined, 'codex'] as const)('delivers a CSS-sized managed overview an
   expect(await sharp(Buffer.from(frame.data!, 'base64')).metadata()).toMatchObject(viewport)
   if (!agentId) expect(JSON.parse(reply.content[0].text!)).toEqual(result)
   expect(result.data).toMatchObject({ diagnostics: ['possible overlap'], generation: 1, image: { resourceId: 'frame-1' },
-    modelImage: { ...viewport, mimeType: 'image/webp', originalRead: { tool: 'operation.read' } } })
+    modelImage: { ...viewport, mimeType: 'image/webp', originalRead: {
+      tool: 'file.read', input: { source: 'operation', ticket: expect.any(String), keys: ['images', 0] },
+    } } })
   expect(result.data.elements.at(-1)).toEqual(['1-19', 'button', 'Depart 19', 1.25, 760, 120, 32])
   const { tool, input } = result.data.modelImage.originalRead
   const original = await client.invoke(tool, input)
@@ -380,7 +369,7 @@ it.each([undefined, 'codex'] as const)('delivers a CSS-sized managed overview an
   expect(state.content.some(c => c.type === 'image')).toBe(false)
   expect(state.structuredContent.result.data.generation).toBe(3)
   const reread = state.structuredContent.result.data.originalRead
-  expect(reread).toMatchObject({ tool: 'operation.read', input: { ticket: state.structuredContent.ticket, path: ['data'] } })
+  expect(reread).toMatchObject({ tool: 'file.read', input: { source: 'operation', ticket: state.structuredContent.ticket, keys: ['data'] } })
   const low = await observe({ detail: 'low' })
   expect(low.content.find(c => c.type === 'image')?.mimeType).toBe('image/png')
   const frozen = await client.invoke(reread.tool, reread.input)
@@ -398,4 +387,6 @@ it.each([undefined, 'codex'] as const)('delivers a CSS-sized managed overview an
   const expiredState = await client.invoke(reread.tool, reread.input)
   expect(expiredState.structuredContent.result).toMatchObject({ kind: 'error', code: 'unknown-operation' })
   expect(captures).toBe(4)
+  expect(await client.list()).toEqual(frozenTools)
+  expect(client.notifications).not.toContain('notifications/tools/list_changed')
 })

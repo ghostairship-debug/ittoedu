@@ -1,4 +1,5 @@
 {
+  "catalog": "extension",
   "description": "把已就绪的完整 DOCX/XLSX/PPTX 成果接回本任务读取的原件。给出原件 path 和成果 source 即可。按生成时的原稿合并，保留异处手改。已打开的原件只更新当前稿。可用 content.changes 进一步限定部件范围。",
   "inputSchema": {
     "$defs": {
@@ -127,7 +128,7 @@
     ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "manual": {
     "group": "edit",
     "label": "office.acceptCandidate",

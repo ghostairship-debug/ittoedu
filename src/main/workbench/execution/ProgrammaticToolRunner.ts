@@ -12,10 +12,9 @@ export interface ProgrammaticToolExecution {
   runId: string
   callId: string
   code: string
+  /** Exact operations granted by the invoking extension. An empty list allows computation only. */
   definitions: readonly ModelToolDefinition[]
   signal?: AbortSignal
-  /** Read the current task catalog; its lifetime ends with this script, not the parent run. */
-  describe?(names: readonly string[] | undefined, signal: AbortSignal): Promise<readonly ModelToolDefinition[]>
   /** Must be Engine.executeHost, preserving its preflight, grants and receipts. */
   executeTool(callId: string, call: ModelToolCall): Promise<ToolResult>
 }
@@ -49,22 +48,22 @@ export class ProgrammaticToolRunner {
   constructor(private readonly runtime?: ProgrammaticRuntime) {}
 
   async execute(input: ProgrammaticToolExecution): Promise<ToolResult> {
+    const definitions = input.definitions.filter(tool => !['programmatic.execute', 'programmatic.read', 'tools.load', 'tools.call'].includes(tool.name))
+    const granted = new Set(definitions.map(tool => tool.name))
     const runtime = this.runtime ?? new (await import('./ProgrammaticToolRuntime.js')).ChromiumProgrammaticRuntime()
     const children: ProgrammaticChildReceipt[] = [], failures: ProgrammaticFailure[] = []
     const attempts: { receipt: ProgrammaticChildReceipt; independent: boolean; invoked: boolean; settled: boolean }[] = []
     const reads = new Set<Promise<unknown>>()
     const controller = new AbortController()
     const readController = new AbortController()
-    const disclosureController = new AbortController()
     let cancellationReason: string | undefined
-    const stop = () => { controller.abort(input.signal?.reason); readController.abort(input.signal?.reason); disclosureController.abort(input.signal?.reason) }
+    const stop = () => { controller.abort(input.signal?.reason); readController.abort(input.signal?.reason) }
     input.signal?.addEventListener('abort', stop, { once: true })
     if (input.signal?.aborted) stop()
     let barrier: Promise<unknown> = Promise.resolve(), sequence = 0, accepting = true, starting = true, reporting = true
     const call = (name: string, parameters: unknown): Promise<ToolResult> => {
       if (!accepting || controller.signal.aborted) return Promise.reject(new Error(cancellationReason ?? '运行已停止，后续子调用未开始'))
-      if (name === 'programmatic.execute')
-        return Promise.reject(new Error('代码编排不能递归启动自身；请直接使用当前变量'))
+      if (!granted.has(name)) return Promise.reject(new Error(`当前代码编排未获授权调用 ${name}`))
       const callId = `${input.callId}:ptc:${++sequence}`
       const receipt: ProgrammaticChildReceipt = { callId, name, status: 'unknown', read: { runId: input.runId, callId } }
       children.push(receipt)
@@ -121,22 +120,11 @@ export class ProgrammaticToolRunner {
         () => { attempt.settled = true; reads.delete(operation) })
       return operation
     }
-    const describe = async (names?: readonly string[]) => {
-      const assertOpen = () => {
-        if (!accepting || disclosureController.signal.aborted) throw new Error('代码编排已结束，工具目录未继续披露')
-      }
-      assertOpen()
-      const definitions = input.describe ? await input.describe(names, disclosureController.signal)
-        : names === undefined ? input.definitions : input.definitions.filter(definition => names.includes(definition.name))
-      assertOpen()
-      return definitions
-    }
     let outcome: Awaited<ReturnType<ProgrammaticRuntime['execute']>>
-    try { outcome = await runtime.execute({ code: input.code, definitions: input.definitions, signal: controller.signal, call, describe }) }
+    try { outcome = await runtime.execute({ code: input.code, definitions, signal: controller.signal, call }) }
     catch (error) { outcome = { status: input.signal?.aborted ? 'cancelled' : 'failed', error: error instanceof Error ? error.message : String(error) } }
     accepting = false
     starting = false
-    disclosureController.abort('代码编排已结束，工具目录查询已关闭')
     // A script may return without awaiting calls. Pure reads can retire locally;
     // started writes remain unknown here and settle in the original Engine
     // journal. The parent cannot replay or roll back those operations.
@@ -168,15 +156,24 @@ export class ProgrammaticToolRunner {
   }
 }
 
+function historyRead(runId: string, callId: string, keys: (string | number)[] = [], offset?: number) {
+  return { tool: 'file.read', input: { source: 'history', sourceId: `run:${runId}:tool:${encodeURIComponent(callId)}`, keys,
+    ...(offset !== undefined ? { offset } : {}) } }
+}
+
 /** A model working view only. Script values and exact journal records keep their original data. */
 export function projectProgrammaticModelResult(parent: ProgrammaticJournalEntry, records: readonly ProgrammaticJournalEntry[]): ToolResult | undefined {
   const result = parent.result
   if (parent.call.name !== 'programmatic.execute' || !result || result.kind !== 'read' && result.kind !== 'error'
-    || !result.data || typeof result.data !== 'object' || modelJsonBytes(result) <= MODEL_DELIVERY_BYTES) return result
+    || !result.data || typeof result.data !== 'object') return result
   const data = result.data as ProgrammaticReceipt
   if (!data.read || data.read.callId !== parent.callId || !Array.isArray(data.children)) return result
+  const runId = data.read.runId
+  const delivered = data.children.map(child => ({ ...child, read: historyRead(runId, child.callId) }))
+  const small = delivered.length ? { ...result, data: { ...data, children: delivered } } : result
+  if (modelJsonBytes(small) <= MODEL_DELIVERY_BYTES) return small
   const journal = new Map(records.map(record => [record.callId, record]))
-  const children = data.children.map(child => {
+  const children = delivered.map(child => {
     const entry = journal.get(child.callId)
     // Interpret only actual child tools, never tool-shaped JSON authored by a script.
     if (!entry?.result || entry.call.name !== child.name || !child.callId.startsWith(`${parent.callId}:ptc:`)
@@ -191,13 +188,13 @@ export function projectProgrammaticModelResult(parent: ProgrammaticJournalEntry,
     valueInfo: { type: value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value, serializedBytes: modelJsonBytes(value),
       ...(typeof value === 'string' || Array.isArray(value) ? { length: value.length } : {}),
       ...(keys ? { keys: keys.slice(0, 32), keyCount: keys.length } : {}) },
-    valueRead: { tool: 'programmatic.read', input: { ...data.read, path: ['data', 'value'] },
-      notice: '完整返回值保留在原运行回执；按 path 选择字段，字符串、数组或对象键可用 offset/limit 分页。已完成子调用不要重放。' },
+    valueRead: { ...historyRead(runId, parent.callId, ['data', 'value']),
+      notice: '按 keys 选择完整回执中的字段，字符串、数组或对象键可用 offset/limit 分页。已完成子调用不要重放。' },
   } : {}) }
   const page = boundedModelValue(projected, { path: ['data'], maxBytes: MODEL_DELIVERY_BYTES - 1000 })
   const { value: preview, ...delivery } = page
   return { ...result, data: { ...(preview as object), ...(!page.complete ? { modelDelivery: { ...delivery,
-    read: { tool: 'programmatic.read', input: { ...data.read, path: ['data'] } },
+    read: historyRead(runId, parent.callId, ['data']),
     notice: '仅交付有界工作视图；children/failures 的未展示项保留在原回执，按精确路径或范围回读。' } } : {}) } }
 }
 
@@ -220,14 +217,19 @@ export function readProgrammaticResult(input: ProgrammaticReadInput, records: re
   }
   if ((request.offset !== undefined || request.limit !== undefined) && (value === null || typeof value !== 'string' && typeof value !== 'object'))
     return { kind: 'error', code: 'programmatic-result-range', message: 'offset/limit 仅适用于字符串、数组或对象键' }
-  if (typeof value === 'string' && request.offset && /[\uD800-\uDBFF]/.test(value[request.offset - 1] ?? '') && /[\uDC00-\uDFFF]/.test(value[request.offset] ?? ''))
-    return { kind: 'error', code: 'programmatic-result-range', message: 'offset 切断了一个字符，请使用回执给出的 nextOffset' }
   if (options.internal && request.offset === undefined && request.limit === undefined)
     return { kind: 'read', data: { ...reference, path, value } }
-  const page = boundedModelValue(value, { path, offset: request.offset, limit: request.limit,
-    ...(options.internal ? { maxBytes: Number.MAX_SAFE_INTEGER } : {}) })
+  const offset = request.offset ?? 0
+  let limit = request.limit
+  if (typeof value === 'string') {
+    const splitsPair = (at: number) => /[\uD800-\uDBFF]/.test(value[at - 1] ?? '') && /[\uDC00-\uDFFF]/.test(value[at] ?? '')
+    if (splitsPair(offset)) return { kind: 'error', code: 'programmatic-result-range', message: 'offset 切断了一个字符，请使用回执给出的 nextOffset' }
+    if (limit && splitsPair(offset + limit)) limit = limit === 1 ? 2 : limit - 1
+  }
+  const page = boundedModelValue(value, { path, offset, limit,
+    maxBytes: options.internal ? Number.MAX_SAFE_INTEGER : MODEL_DELIVERY_BYTES - 1000 })
   return { kind: 'read', data: { ...reference, ...page, ...(!page.complete || page.omitted?.length ? {
-    read: { tool: 'programmatic.read', input: { ...reference, path } },
-    notice: '这是原回执的有界片段；omitted 中的 path 与 nextOffset 精确指向未展示部分，完整原值仍保留。',
+    ...(request.runId ? { read: historyRead(request.runId, request.callId, path, page.nextOffset) } : {}),
+    notice: '原回执未展示的部分可用 omitted 中的 path 作为 keys、nextOffset 作为 offset 续读。',
   } : {}) } }
 }

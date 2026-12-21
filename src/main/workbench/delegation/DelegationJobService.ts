@@ -120,7 +120,7 @@ type Stored = Omit<DelegationJobSnapshot, 'outputNames'> & { version: 1; taskId?
   frozenModuleBindings?: { entries: FrozenTaskSourceBindings[]; digest: string };
   pendingNativeMessages?: Array<NativeDelegationMessage & { submissionId: string }> }
 type NativeScope = { rootRunId: string; limit: number }
-type JobHead = Pick<Stored, 'jobId' | 'runId' | 'childRunId' | 'nativeTreeRoot' | 'role' | 'status'> & { signature?: string }
+type JobHead = Pick<Stored, 'jobId' | 'runId' | 'childRunId' | 'nativeTreeRoot' | 'role' | 'status' | 'createdAt'> & { signature?: string }
 type Active = { runId: string; kind: NonNullable<DelegationJobSnapshot['executionKind']>; controller: AbortController; work: Promise<void>;
   snapshotMetrics?: SnapshotCaptureMetrics;
   frozenSnapshotFiles?: FrozenSnapshotFiles;
@@ -212,7 +212,6 @@ export class DelegationJobService {
   }
   private indexChild(job: Stored, publish: boolean): void {
     const native = job.executionKind === 'native'
-    if (!native && (!publish || job.executionKind !== 'readonly' || !this.childListeners.size)) return
     const { jobId, runId, childRunId, nativeTreeRoot, role, status } = job
     const previous = this.jobHeads.get(jobId)
     if (!publish && previous) return // A committed write in this process wins over startup enumeration.
@@ -225,10 +224,11 @@ export class DelegationJobService {
       if (nativeTreeRoot) add(this.nativeByRoot, nativeTreeRoot)
     }
     if (native && childRunId) this.nativeByChild.set(childRunId, jobId)
-    const signature = publish && this.childListeners.size ? JSON.stringify([status, childRunId, job.stopped, job.reason,
+    const visible = native || job.executionKind === 'readonly' || job.executionKind === 'acp'
+    const signature = publish && visible && this.childListeners.size ? JSON.stringify([status, childRunId, job.stopped, job.reason,
       job.resumedFrom, job.artifacts, job.documentDelivery]) : undefined
-    this.jobHeads.set(jobId, { jobId, runId, childRunId, nativeTreeRoot, role, status, signature })
-    if (publish && signature !== previous?.signature && this.childListeners.size) {
+    this.jobHeads.set(jobId, { jobId, runId, childRunId, nativeTreeRoot, role, status, createdAt: job.createdAt, signature })
+    if (signature && signature !== previous?.signature) {
       const view = this.expose(job)
       for (const listener of this.childListeners) {
         try { listener(view) } catch { /* A display subscriber does not own this committed Job. */ }
@@ -1011,6 +1011,11 @@ export class DelegationJobService {
       peers.push({ job: stored.jobId, ...(stored.role ? { role: stored.role } : {}), status: stored.status })
     }
     return peers.sort((a, b) => a.job.localeCompare(b.job))
+  }
+
+  async listJobs(runIds: ReadonlySet<string>) {
+    await this.prepareNativeIndex()
+    return [...this.jobHeads.values()].filter(job => runIds.has(job.runId))
   }
 
   async listNative(runIds: readonly string[]): Promise<DelegationJobSnapshot[]> {

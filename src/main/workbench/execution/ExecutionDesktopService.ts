@@ -572,10 +572,11 @@ export class ExecutionDesktopService {
     const context = job.targetContext !== null && typeof job.targetContext === 'object'
       ? job.targetContext as { frame?: unknown; regionStatus?: unknown } : undefined
     const frame = context?.regionStatus === 'current-object' ? componentFrameSchema.safeParse(context.frame) : undefined
-    const readOnly = job.executionKind === 'readonly'
+    const executionKind = job.executionKind === 'readonly' || job.executionKind === 'acp' ? job.executionKind : undefined
     return { parentRunId: job.runId, jobId: job.jobId, ...(job.childRunId ? { childRunId: job.childRunId } : {}),
-      ...(readOnly ? { executionKind: 'readonly' as const } : {}),
-      goal: job.goal ?? (readOnly ? '只读分析' : '原生子任务'), status: job.status, terminal: job.terminal, stopped: job.stopped, updatedAt: job.updatedAt,
+      ...(executionKind ? { executionKind } : {}),
+      goal: job.goal ?? (executionKind === 'readonly' ? '只读分析' : executionKind === 'acp' ? 'ACP 子任务' : '原生子任务'),
+      status: job.status, terminal: job.terminal, stopped: job.stopped, updatedAt: job.updatedAt,
       ...(target ? { target } : {}), ...(frame?.success ? { frame: frame.data } : {}),
       ...(job.delivery ? { delivery: job.delivery } : {}), ...(job.resumedFrom ? { resumedFrom: job.resumedFrom } : {}),
       ...(job.documentDelivery ? { documentDelivery: { documentId: job.documentDelivery.documentId, status: job.documentDelivery.status } } : {}),
@@ -583,7 +584,7 @@ export class ExecutionDesktopService {
       artifacts: job.artifacts.map(({ name, byteLength }) => ({ name, byteLength })) }
   }
   /** Walking host-owned lineage grants inspection/control of this tree, never document authority. */
-  private async delegationSource(input: ExecutionDelegationChildIdentity, nativeOnly = false) {
+  private async delegationSource(input: ExecutionDelegationChildIdentity & { type: string }) {
     const conversation = await this.required(input.workspaceId, input.conversationId)
     const visited = new Set<string>()
     let parentId = input.parentRunId
@@ -597,9 +598,11 @@ export class ExecutionDesktopService {
     const parent = await this.engine.read(input.parentRunId)
     if (!parent) throw refused('父任务记录不存在')
     const owner = await this.delegationOwner(), job = await owner.status(input.parentRunId, input.jobId)
-    if (job.executionKind !== 'native' && (nativeOnly || job.executionKind !== 'readonly'))
+    const nativeOnly = input.type === 'delegation-message' || input.type === 'delegation-resume'
+    const acpControl = job.executionKind === 'acp' && (input.type === 'delegation-child' || input.type === 'delegation-stop')
+    if (job.executionKind !== 'native' && !acpControl && (nativeOnly || job.executionKind !== 'readonly'))
       throw refused(nativeOnly ? '该作业不支持补充消息或续接' : '该作业不是可查看的子任务')
-    const child = job.childRunId ? await this.engine.read(job.childRunId) : null
+    const child = !acpControl && job.childRunId ? await this.engine.read(job.childRunId) : null
     if (child && (child.delegatedBy?.runId !== input.parentRunId || child.delegatedBy.jobId !== input.jobId))
       throw refused('子任务运行关系与作业回执不一致')
     return { owner, job, child, parent }
@@ -1511,7 +1514,9 @@ export class ExecutionDesktopService {
           if (documentId && this.options.documents.registry.has(documentId)) return { documentId, missing: [] }
           // Only a creation of this exact source owns the open action.
           for (const tool of run.tools) {
-            if (tool.call.name !== 'file.create' || (tool.call.input as { content?: string } | null)?.content !== input.source) continue
+            const creation = tool.call.input as { mode?: string; content?: string } | null
+            if (tool.call.name !== 'file.create' && !(tool.call.name === 'file.write' && creation?.mode === 'create')) continue
+            if (creation?.content !== input.source) continue
             const event = await this.events.findEvent(input.conversationId, run.runId + ':' + HTML_DRAFT_COMMIT_ITEM_ID + ':' + tool.callId)
             const id = event?.data.documentId
             if (id && this.options.documents.registry.has(id)) return { documentId: id, missing: [] }
@@ -1653,11 +1658,11 @@ export class ExecutionDesktopService {
           return this.delegationView(await owner.cancel(input.parentRunId, input.jobId))
         }
         case 'delegation-message': {
-          const { owner } = await this.delegationSource(input, true)
+          const { owner } = await this.delegationSource(input)
           return this.delegationView(await owner.messageFromUser(input.parentRunId, input.jobId, input.submissionId, input.text))
         }
         case 'delegation-resume': {
-          const { owner, parent, job } = await this.delegationSource(input, true)
+          const { owner, parent, job } = await this.delegationSource(input)
           const permission = recordedPermissionMode(parent.input.permission)
           if (permission !== 'workspace' && permission !== 'full') throw refused('原任务未授权独立候选写入')
           const formalPage = job.delivery === 'document'

@@ -15,7 +15,9 @@ import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas, name
 import { scopedArtifactParent } from './HostArtifactDeliveryService'
 import { officeContentSchemas, type OfficeContentToolName } from '../../../core/tools/OfficeContentTools'
 import type { FileArtifactBinding } from '../../../shared/workbench/mediaFiles'
-import type { ExecutionFileContext } from '../../../shared/workbench/fileContext'
+import type { ExecutionFileContext, ExecutionFileReference } from '../../../shared/workbench/fileContext'
+import { xlsxSelectionRectangles } from '../../../shared/workbench/xlsxSelection'
+import { cellName } from '../../../shared/workbench/xlsxCoordinates'
 import type { OfficeContentInspection, OfficeFormat } from '../../../shared/workbench/officeFiles'
 import { chartFacts } from '../office/officeChartFacts'
 import { sketch } from '../../../shared/workbench/pptxCreation'
@@ -28,6 +30,8 @@ import type { FieldObservation } from './officeFieldTools'
 import { bindOfficeCardEdit } from './officeCardScope'
 import { officeDraftSession } from '../office/OfficeDrafts'
 import { isSourceDocumentModel, sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
+import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
+import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import type { DocumentHostService } from '../DocumentHostService'
 import { createBlankCourseProjectV10 } from '../../../core/course/createCourseProjectV10'
@@ -40,7 +44,7 @@ export function startDirectory(context: Pick<AgentFileContext, 'workspaceRoot' |
 }
 
 function createKind(name: string, requested?: 'markdown' | 'text' | 'html' | 'course-v10'): 'markdown' | 'text' | 'html' | 'course-v10' {
-  const detected = /\.html$/i.test(name) ? 'html' : sourceFileKind(name)
+  const detected = /\.html?$/i.test(name) ? 'html' : sourceFileKind(name)
   const kind = requested ?? detected
   if (kind === 'course-v9') throw new Error('此入口只创建 Project V10，旧格式原件不转换')
   if (kind !== detected && !(kind === 'text' && sourceFileKind(name) === 'text')) throw new Error(`文件名与${kind}格式不符`)
@@ -59,6 +63,22 @@ function officeFormat(filename: string): OfficeFormat {
   const format = path.extname(filename).slice(1).toLowerCase()
   if (format !== 'docx' && format !== 'xlsx' && format !== 'pptx') throw new Error('Office 内容操作只支持 .docx、.xlsx 和 .pptx 原格式文件')
   return format
+}
+
+type CapturedOfficeTarget = { session?: string; references: ExecutionFileReference[] }
+/** Use only an unambiguous native object. A multi-area focus stays intact on the original file. */
+function officeReadObject(format: OfficeFormat, reference?: ExecutionFileReference) {
+  const focus = reference?.focus
+  if (!focus) return
+  if (format === 'xlsx' && reference.scope === 'range' && focus.sheet && (focus.range || focus.ranges)) {
+    const areas = xlsxSelectionRectangles(focus), area = areas[0]!
+    if (areas.length === 1 && area.first.row === area.last.row && area.first.column === area.last.column)
+      return { format, target: { sheet: focus.sheet, cell: cellName(area.first) } }
+  }
+  if (format === 'docx' && reference.scope === 'paragraph' && focus.paragraph !== undefined)
+    return { format, target: { kind: 'paragraph', paragraph: focus.paragraph } }
+  if (format === 'pptx' && reference.scope === 'object' && focus.page !== undefined && focus.shapeIds?.length === 1)
+    return { format, target: { slide: focus.page, shapeId: focus.shapeIds[0] } }
 }
 
 /** Stable code from the existing read-authority owner; messages remain diagnostic only. */
@@ -104,7 +124,7 @@ export class AgentFileService implements AgentFilePort {
     observed: Map<string, FieldObservation>
     linkSources?: Map<string, string>
   }>>()
-  private readonly capturedOfficeDrafts = new Map<string, Map<string, string>>()
+  private readonly capturedOfficeDrafts = new Map<string, Map<string, CapturedOfficeTarget>>()
   private readonly officeCards = new Map<string, NonNullable<ExecutionFileContext['officeCard']>>()
   /** Only the tuple from an explicit comparison is retained, never a second disk model. */
   private readonly fileObservations = new Map<string, Map<string, { documentId: string; epoch: string; baseRevision: number; bindingVersion: number; version: string | null }>>()
@@ -128,7 +148,7 @@ export class AgentFileService implements AgentFilePort {
   hasOfficeDraftReference(filename: string): boolean {
     const key = this.officeKey(path.normalize(filename))
     return [...this.officeCards.values()].some(card => this.officeKey(path.normalize(card.path)) === key)
-      || [...this.capturedOfficeDrafts.values()].some(targets => targets.has(key))
+      || [...this.capturedOfficeDrafts.values()].some(targets => targets.get(key)?.session)
       || [...this.officeInputs.values()].some(jobs => [...jobs.values()].some(inputs =>
         inputs.some(({ binding }) => this.officeKey(binding.path) === key && officeDraftSession(binding.fileVersion))))
       || [...this.officeBindings.values()].some(bindings => officeDraftSession(bindings.get(key)?.latest.fileVersion))
@@ -136,10 +156,14 @@ export class AgentFileService implements AgentFilePort {
   captureOfficeDraftTargets(runId: string, fileContext: ExecutionFileContext | undefined): void {
     if (!fileContext) return
     if (fileContext.officeCard) this.officeCards.set(runId, structuredClone(fileContext.officeCard))
-    const targets = new Map<string, string>()
+    const targets = new Map<string, CapturedOfficeTarget>()
     for (const target of fileContext.references) {
       const session = officeDraftSession(target.fileVersion), key = this.officeKey(path.normalize(target.path))
-      if (session && !targets.has(key)) targets.set(key, session)
+      if (!session && !/\.(?:docx|xlsx|pptx)$/i.test(target.path)) continue
+      const captured: CapturedOfficeTarget = targets.get(key) ?? { references: [], session }
+      captured.session ??= session
+      captured.references.push(structuredClone(target))
+      targets.set(key, captured)
     }
     if (targets.size) this.capturedOfficeDrafts.set(runId, targets)
   }
@@ -166,7 +190,7 @@ export class AgentFileService implements AgentFilePort {
   }
   private capturedOfficeSession(runId: string, filename: string): string | undefined {
     const key = this.officeKey(filename)
-    return this.capturedOfficeDrafts.get(runId)?.get(key)
+    return this.capturedOfficeDrafts.get(runId)?.get(key)?.session
       ?? officeDraftSession(this.officeBindings.get(runId)?.get(key)?.latest.fileVersion)
   }
   private async bindOfficeForRun(runId: string, service: OfficeFileService, filename: string): Promise<FileArtifactBinding> {
@@ -239,6 +263,16 @@ export class AgentFileService implements AgentFilePort {
       bindingVersion: binding.bindingVersion })
     return { ...page.model.resources, assets: Object.fromEntries(closure.siblingFiles) }
   }
+  private async prepareHtmlCopy(context: AgentFileContext, from: string, content: string): Promise<AgentFileContext> {
+    const target = await this.host.tools.resolveWholeDocumentHandle(context.runId, from, 'read')
+    const page = this.host.registry.get(target.documentId).read()
+    if (page.epoch !== target.epoch || page.revision !== target.revision
+      || (page.binding.kind === 'file' ? page.binding.bindingVersion : null) !== target.bindingVersion)
+      throw new Error('网页副本来源版本已改变，请重新读取当前稿。')
+    if (page.model.kind !== 'text' || !isHtmlDocument(page)) throw new Error('网页副本需要原网页的整稿 target。')
+    const draftResources = await this.pageResources(context, page) ?? page.model.resources
+    return { ...context, draftResources, htmlCopy: reconcileHtmlRewrite(page.model.source, content) }
+  }
   async pageSource(context: AgentFileContext, requested: string, edit = false) {
     const filename = await this.filename(context, requested, edit ? 'write' : 'read')
     if (!isInsideRoot(context.workspaceRoot, filename) || path.relative(requested, filename))
@@ -289,12 +323,19 @@ export class AgentFileService implements AgentFilePort {
     } else if (name === 'file.write') {
       const input = agentFileSchemas[name].parse(raw)
       if (input.mode === 'create') {
-        validateWorkspaceEntryName(path.basename(input.path))
-        const wanted = path.resolve(context.workspaceRoot, input.path)
-        try { paths = [path.join((await this.directory(context, path.dirname(wanted), true)).directory, path.basename(input.path))] }
+        if (!input.name && !input.path) {
+          sourceDraft.parse(input)
+          return { paths: [], outside: false }
+        }
+        const target = creationInput({ name: input.name ?? path.basename(input.path!), kind: input.kind,
+          path: input.name ? input.path : path.dirname(input.path!) })
+        if (createKind(target.name, target.kind) === 'course-v10' && input.content !== '')
+          throw new Error('新建果铃工程请传空正文，不能把普通源文写入工程归档')
+        const wanted = path.resolve(context.workspaceRoot, target.path ?? '.', target.name)
+        try { paths = [path.join((await this.directory(context, path.dirname(wanted), true)).directory, target.name)] }
         catch (error) {
           if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error
-          if (!isInsideRoot(context.workspaceRoot, wanted))
+          if (input.prepareParent === false || !isInsideRoot(context.workspaceRoot, wanted))
             throw new AgentFileMissingParent(error instanceof Error ? error.message : String(error), wanted)
           const directory = await scopedArtifactParent(context.workspaceRoot, path.dirname(wanted))
           paths = [path.join(directory, path.basename(wanted))]
@@ -374,6 +415,11 @@ export class AgentFileService implements AgentFilePort {
   }
   private openedFile(context: AgentFileContext, filename: string, snapshot: DocumentSnapshot): NonNullable<AgentFileOutcome['opened']> {
     return { documentId: snapshot.documentId, kind: snapshot.model.kind, name: filename, writable: this.mayWrite(context, filename) }
+  }
+  private async openFile(context: AgentFileContext, filename: string): Promise<AgentFileOutcome> {
+    const snapshot = await this.host.open(filename)
+    return { data: { path: filename, documentId: snapshot.documentId, kind: snapshot.model.kind },
+      opened: this.openedFile(context, filename, snapshot) }
   }
   async observeFile(context: AgentFileContext, raw: unknown): Promise<AgentFileOutcome> {
     const input = agentFileSchemas['file.observe'].parse(raw)
@@ -778,22 +824,22 @@ export class AgentFileService implements AgentFilePort {
   }
   private async executeWithinScope(context: AgentFileContext, name: AgentFileToolName, raw: unknown, operationId: string): Promise<AgentFileOutcome> {
     context = { ...context, operationCall: { name, input: structuredClone(raw) } }
-    if (name === 'file.write' || name === 'file.patch') this.host.tools.captureHostOperation(context.runId, operationId, context.operationCall!)
+    // The engine may have prepared the content of a new, untitled draft
+    // after admitting the original call. Only disk requests retain the raw identity here.
+    if (name === 'file.patch' || name === 'file.write' && !sourceDraft.safeParse(raw).success)
+      this.host.tools.captureHostOperation(context.runId, operationId, context.operationCall!)
     if (!context.workspaceRoot || !path.isAbsolute(context.workspaceRoot)) throw new Error('任务缺少已冻结的工作空间位置')
     if (name === 'file.list') {
       const input = agentFileSchemas[name].parse(raw), { directory, fallback } = await this.directory(context, input.path)
-      return { data: { path: directory, ...await this.pages.list(context.runId, directory, input.limit ?? 50, input.cursor), homeMissingFallback: fallback } }
-    }
-    if (name === 'file.search') {
-      const input = agentFileSchemas[name].parse(raw), { directory, fallback } = await this.directory(context, input.path)
-      return { data: { path: directory, ...await this.pages.search(context.runId, directory, input.query, input.limit ?? 50,
-        async wanted => (await this.directory(context, wanted)).directory, input.cursor), homeMissingFallback: fallback } }
+      const page = input.query === undefined
+        ? await this.pages.list(context.runId, directory, input.limit ?? 50, input.cursor)
+        : await this.pages.search(context.runId, directory, input.query, input.limit ?? 50,
+          async wanted => (await this.directory(context, wanted)).directory, input.cursor)
+      return { data: { path: directory, ...page, homeMissingFallback: fallback } }
     }
     if (name === 'file.open') {
       const input = agentFileSchemas[name].parse(raw), filename = await this.filename(context, input.path)
-      const snapshot = await this.host.open(filename)
-      return { data: { path: filename, documentId: snapshot.documentId, kind: snapshot.model.kind },
-        opened: this.openedFile(context, filename, snapshot) }
+      return this.openFile(context, filename)
     }
     if (name === 'file.observe') return this.observeFile(context, raw)
     if (name === 'file.versions' || name === 'file.archive') {
@@ -837,8 +883,23 @@ export class AgentFileService implements AgentFilePort {
     }
     if (name === 'file.reconcile') return this.reconcileFile(context, raw)
     if (name === 'file.read') {
-      const input = agentFileSchemas[name].parse(raw), filename = await this.filename(context, input.path)
-      return this.text.read(context, filename, input.limit, input.cursor, operationId, input.view, input.offset)
+      const input = agentFileSchemas[name].parse(raw)
+      if (/\.(?:docx|xlsx|pptx)$/i.test(input.path)) {
+        const filename = await this.filename(context, input.path, 'read', false, true)
+        const references = this.capturedOfficeDrafts.get(context.runId)?.get(this.officeKey(filename))?.references ?? []
+        const pins = references.filter(reference => reference.pinned)
+        const selected = pins.length ? pins : references
+        const reference = selected.length === 1 ? selected[0] : undefined
+        const object = officeReadObject(officeFormat(filename), reference)
+        const result = await this.executeOffice(context, 'office.inspect', { path: filename, object, preview: false }, operationId)
+        return { data: { ...result.data as object, ...(reference?.focus && { focus: reference.focus }),
+          ...(selected.length > 1 && { references: selected }), writable: false } }
+      }
+      const filename = await this.filename(context, input.path)
+      if (isNativeProjectFilename(filename)) return this.openFile(context, filename)
+      const document = input.detail === 'object' ? await this.openFile(context, filename) : undefined
+      const page = await this.text.read(context, filename, input.limit, input.cursor, operationId, input.view, input.offset)
+      return document ? { ...document, data: { ...document.data as object, ...page.data as object } } : page
     }
     if (name === 'file.grep') {
       const input = agentFileSchemas[name].parse(raw)
@@ -857,8 +918,22 @@ export class AgentFileService implements AgentFilePort {
       const input = agentFileSchemas[name].parse(raw)
       const scope = await this.preflightMutation(context, name, input)
       await this.requireMutationScope(context, scope.paths)
+      const filename = scope.paths[0]
+      if (input.mode === 'create' && input.from) {
+        if (filename ? !/\.html?$/i.test(filename) : input.kind !== 'html') throw new Error('from 仅用于新建网页副本。')
+        // The built-in caller already merges the submitted snapshot into the named copy or draft.
+        if (!(filename ? context.htmlCopy : context.draftResources))
+          context = await this.prepareHtmlCopy(context, input.from, input.content)
+      }
+      if (!filename) {
+        const draft = sourceDraft.parse(input)
+        return this.createDraft(context, context.htmlCopy ? { ...draft, content: context.htmlCopy.source } : draft, operationId)
+      }
+      if (input.mode === 'create' && isNativeProjectFilename(filename))
+        return this.createBlankFile(context, { name: path.basename(filename), path: path.dirname(filename),
+          kind: 'course-v10', prepareParent: scope.prepareParent }, operationId)
       if (input.mode === 'create' && context.draftResources) {
-        const directory = path.dirname(scope.paths[0]!)
+        const directory = path.dirname(filename)
         let resources = context.draftResources
         if (!input.from && context.htmlCopyFrom) {
           // Independent pages keep their own local files. Fill only missing
@@ -878,8 +953,11 @@ export class AgentFileService implements AgentFilePort {
         await this.requireMutationScope(context, Object.keys(resources.assets).map(name => path.resolve(directory, name)))
         context = { ...context, draftResources: resources }
       }
-      return this.text.write(context, scope.paths[0]!, input.content, input.mode,
+      const result = await this.text.write(context, filename, input.content, input.mode,
         input.mode === 'replace' ? input.expectedVersion : undefined, operationId, scope.prepareParent)
+      if (input.mode === 'create' && input.name && (result.data as { saved?: boolean }).saved)
+        return this.openCreatedFile(context, filename, { ...result.data as object, homeMissingFallback: false })
+      return result
     }
     if (name === 'file.patch') {
       const input = agentFileSchemas[name].parse(raw)
@@ -898,16 +976,20 @@ export class AgentFileService implements AgentFilePort {
       return this.organize(context, name, raw, operationId, scope.paths, sourceCount)
     }
     const draft = sourceDraft.safeParse(raw)
-    if (draft.success) {
-      if (context.permission === 'read-only') throw new Error('只读任务不能创建草稿')
-      const snapshot = await this.host.createSourceDraft(draft.data.kind, draft.data.content,
-        context.draftResources ?? { assets: {}, components: {} }, context.runId, operationId, () => context.assertActive?.())
-      const { documentId, model, binding } = snapshot
-      const documentResult = this.host.registry.get(documentId).lookupOperation(operationId)!
-      const name = binding.kind === 'untitled' ? binding.suggestedName : path.basename(binding.path)
-      return { data: { documentId, name, operationId, saved: false, dirty: true, status: documentResult.status, documentResult },
-        opened: { documentId, kind: model.kind, name, writable: true } }
-    }
+    if (draft.success) return this.createDraft(context, draft.data, operationId)
+    return this.createBlankFile(context, raw, operationId)
+  }
+  private async createDraft(context: AgentFileContext, draft: ReturnType<typeof sourceDraft.parse>, operationId: string): Promise<AgentFileOutcome> {
+    if (context.permission === 'read-only') throw new Error('只读任务不能创建草稿')
+    const snapshot = await this.host.createSourceDraft(draft.kind, draft.content,
+      context.draftResources ?? { assets: {}, components: {} }, context.runId, operationId, () => context.assertActive?.())
+    const { documentId, model, binding } = snapshot
+    const documentResult = this.host.registry.get(documentId).lookupOperation(operationId)!
+    const name = binding.kind === 'untitled' ? binding.suggestedName : path.basename(binding.path)
+    return { data: { documentId, name, operationId, saved: false, dirty: true, status: documentResult.status, documentResult },
+      opened: { documentId, kind: model.kind, name, writable: true } }
+  }
+  private async createBlankFile(context: AgentFileContext, raw: unknown, operationId: string): Promise<AgentFileOutcome> {
     const input = creationInput(raw)
     const kind = createKind(input.name, input.kind)
     const bytes = kind === 'course-v10' ? (() => {
@@ -950,7 +1032,7 @@ export class AgentFileService implements AgentFilePort {
       ? { ...context, approvedOutsidePaths: [...(context.approvedOutsidePaths ?? []), target] } : context, [target])
     const root = await this.host.files.registerRoot(directory)
     context.assertActive?.()
-    const receipt = await this.host.files.createFile({ operationId, workspaceId: root.workspaceId, targetDirectoryId: root.rootEntryId,
+    const receipt = await this.host.files.createFile({ operationId, workspaceId: root.workspaceId, targetDirectoryId: root.rootEntryId, exclusive: true,
       name: input.name, format: kind === 'course-v10' ? 'course-v10' : kind === 'markdown' && /\.md$/i.test(input.name) ? 'markdown' : 'file', bytes,
       ...(creation ? { creationReceipt: { runId: context.runId, requestDigest: creation.requestDigest,
         details: { issues: creation.issues, homeMissingFallback: fallback } } } : {}) }, context.assertActive)
@@ -959,17 +1041,16 @@ export class AgentFileService implements AgentFilePort {
     if (!created?.targetPath) return { data: { operation: receipt, homeMissingFallback: fallback } }
     // A cold replay carries no live entry handle and must not reopen a later version of the file.
     if (creation && !created.entryId) return (await this.lookupPreparedCourse(context.runId, operationId, creation.requestDigest))!
-    const snapshot = await this.host.open(created.targetPath).catch(() => null)
-    if (!snapshot) return { data: { operation: receipt, path: created.targetPath, homeMissingFallback: fallback,
-      openError: '文件已创建，但暂时无法打开；请检查目录后用 file.open 重试' } }
+    return this.openCreatedFile(context, created.targetPath, { operation: receipt, path: created.targetPath, saved: true, homeMissingFallback: fallback })
+  }
+  private async openCreatedFile(context: AgentFileContext, filename: string, data: object): Promise<AgentFileOutcome> {
+    const snapshot = await this.host.open(filename).catch(() => null)
+    if (!snapshot) return { data: { ...data, openError: '文件已创建，但暂时无法打开，请检查目录后重试' } }
     const course = snapshot.model.kind === 'course-v10' ? { surfaceCount: componentSurfaces(snapshot.model.project).length,
       surfaces: componentSurfaces(snapshot.model.project).map(surface => ({ title: surface.title, kind: surface.kind, childCount: surface.childIds.length })),
-      note: '这些页面已在新建工程内；用 project.list/read 接续其实际内容，已有空白页可以命名和填入框架。作品导航随内容设计；宿主控制台只提供缺失时的兜底，不代替作者使用路径。' } : undefined
-    return { data: { operation: receipt, path: created.targetPath, homeMissingFallback: fallback, documentId: snapshot.documentId,
-      ...(course ? { course } : {}) }, opened: {
-      documentId: snapshot.documentId, kind: snapshot.model.kind, name: created.targetPath,
-      writable: this.mayWrite(context, created.targetPath),
-    } }
+      note: '这些页面已在新建工程内，已有空白页可以命名和填入框架。' } : undefined
+    return { data: { ...data, documentId: snapshot.documentId, ...(course ? { course } : {}) },
+      opened: this.openedFile(context, filename, snapshot) }
   }
   private async rootFor(context: AgentFileContext, paths: string[]) {
     const workspace = await fs.realpath(context.workspaceRoot)

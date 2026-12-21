@@ -12,10 +12,9 @@ import { lessonAuthoringMaterialSelectionSchema, type LessonAuthoringMaterialSel
 import type { LessonMaterialTarget } from '../../../shared/materialExtraction'
 import { MATERIAL_EXTRACTION_LIMITS } from '../../../shared/materialExtraction'
 import { prepareImageResource } from '../admittedImageResource'
+import { literalTextMatches } from '../../../core/tools/literalTextSearch'
 
 import { materialListSchema, materialReadSchema, materialFindSchema, materialExtractSchema, materialSchemas, type MaterialToolName } from '../../../core/tools/MaterialTools'
-export { materialListSchema, materialReadSchema, materialFindSchema, materialExtractSchema, materialSchemas, materialTools } from '../../../core/tools/MaterialTools'
-export type { MaterialToolName } from '../../../core/tools/MaterialTools'
 
 /** Freeze the teacher's actual selected fragments through the existing lesson reader.
  * The caller owns the task/file grant; this helper never produces writable targets.
@@ -131,7 +130,7 @@ export async function readRunMaterial(service: AttachmentService, ids: Set<strin
   signal?: AbortSignal) {
   signal?.throwIfAborted()
   let input = raw
-  if (name === 'material.list' || name === 'material.read') {
+  if (name !== 'material.extract') {
     const { path: source, ...rest } = materialSchemas[name].parse(raw)
     if (source) {
       const file = await readFile(source)
@@ -153,7 +152,14 @@ export async function readRunMaterial(service: AttachmentService, ids: Set<strin
  */
 export async function dispatchMaterialTool(service: AttachmentService, ids: ReadonlySet<string>, name: MaterialToolName, input: unknown, signal?: AbortSignal) {
   signal?.throwIfAborted()
-  if (name === 'material.list') return { data: await listMaterials(service, ids, input) }
+  if (name === 'material.list') {
+    const { pages, representation, ...index } = materialListSchema.parse(input)
+    if (!pages && !representation) return { data: await listMaterials(service, ids, index) }
+    const extracted = await extractMaterial(service, ids, { attachmentId: index.attachmentId, pages,
+      images: representation === 'image' ? 'all' : 'auto' }, signal)
+    const data = await listMaterials(service, new Set([...ids, extracted.derivedId]), { ...index, attachmentId: extracted.derivedId })
+    return { data, admittedSourceIds: [extracted.derivedId] }
+  }
   if (name === 'material.find') return findPreparedMaterial(service, ids, input, signal)
   if (name === 'material.extract') {
     const extracted = await extractMaterial(service, ids, input, signal)
@@ -225,7 +231,12 @@ export async function listMaterials(service: AttachmentService, ids: ReadonlySet
       truncated: end < source.representations.length,
       ...(end < source.representations.length ? { nextOffset: end } : {}), observation: 'index-only' }
   }
-  const all = [...ids], end = Math.min(all.length, input.offset + input.limit)
+  const query = input.query?.toLowerCase()
+  const all = query ? (await Promise.all([...ids].map(async id => {
+    const source = await service.readSnapshot(id).catch(() => null)
+    return source?.name.toLowerCase().includes(query) ? id : undefined
+  }))).filter((id): id is string => !!id) : [...ids]
+  const end = Math.min(all.length, input.offset + input.limit)
   if (input.offset > all.length) throw new Error('材料目录偏移超出范围')
   const sources = await Promise.all(all.slice(input.offset, end).map(async id => {
     try { const source = await service.readSnapshot(id); return { attachmentId: id, derivedFrom: source.derivedFrom, name: source.name, source: source.source, originalDigest: source.digest,
@@ -263,7 +274,8 @@ export async function readMaterial(service: AttachmentService, ids: ReadonlySet<
 }
 
 const findCursorSchema = z.object({ attachmentId: z.uuid(), digest: z.string().regex(/^[a-f0-9]{64}$/),
-  query: z.string().min(1), representationIndex: z.number().int().nonnegative(), textOffset: z.number().int().nonnegative() }).strict()
+  query: materialFindSchema.shape.query, representationIndex: z.number().int().nonnegative(), textOffset: z.number().int().nonnegative(),
+  pending: z.array(z.number().int().min(-1)).optional() }).strict()
 type FindCursor = z.infer<typeof findCursorSchema>
 const encodeCursor = (cursor: FindCursor) => Buffer.from(JSON.stringify(cursor)).toString('base64url')
 const decodeCursor = (cursor: string): FindCursor => {
@@ -276,49 +288,49 @@ export async function findMaterial(service: AttachmentService, ids: ReadonlySet<
   const input = materialFindSchema.parse(raw)
   allowed(ids, input.attachmentId)
   const snapshot = await service.readSnapshot(input.attachmentId)
-  const cursor = input.cursor ? decodeCursor(input.cursor) : { attachmentId: snapshot.id, digest: snapshot.digest,
+  const cursor: FindCursor = input.cursor ? decodeCursor(input.cursor) : { attachmentId: snapshot.id, digest: snapshot.digest,
     query: input.query, representationIndex: 0, textOffset: 0 }
-  if (cursor.attachmentId !== snapshot.id || cursor.digest !== snapshot.digest || cursor.query !== input.query
+  if (cursor.attachmentId !== snapshot.id || cursor.digest !== snapshot.digest || JSON.stringify(cursor.query) !== JSON.stringify(input.query)
     || cursor.representationIndex > snapshot.representations.length) throw new Error('材料检索游标不属于当前来源、版本或查询')
   const hits: { representationId: string; representationDigest: string; locator: unknown; location: ReturnType<typeof location>;
-    from: number; to: number; excerpt: string }[] = []
+    from: number; to: number; excerpt: string; query?: string }[] = []
   const failures: { representationId: string; reason: string }[] = []
   const unreadable: { representationId: string; kind: string }[] = []
-  let index = cursor.representationIndex, textOffset = cursor.textOffset, examined = 0
+  let index = cursor.representationIndex, textOffset = cursor.textOffset, pending = cursor.pending, examined = 0
   while (index < snapshot.representations.length && examined < 40 && hits.length < input.limit) {
     const representation = snapshot.representations[index]!
     examined++
-    if (representation.kind !== 'text') { unreadable.push({ representationId: representation.id, kind: representation.kind }); index++; textOffset = 0; continue }
+    if (representation.kind !== 'text') { unreadable.push({ representationId: representation.id, kind: representation.kind }); index++; textOffset = 0; pending = undefined; continue }
     try {
       const { bytes } = await service.readRepresentation(snapshot.id, representation.id)
       const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
       if (text.length !== representation.characters || textOffset > text.length) throw new Error('表示长度或游标范围与快照不一致')
-      while (hits.length < input.limit) {
-        const from = text.indexOf(input.query, textOffset)
-        if (from < 0) break
-        const to = from + input.query.length
+      const terms = Array.isArray(input.query) ? input.query : [input.query]
+      if (pending && (pending.length !== terms.length || pending.some((at, i) => at >= 0 && (at < textOffset || !text.startsWith(terms[i]!, at)))))
+        throw new Error('材料检索游标位置与当前表示不一致')
+      const found = literalTextMatches(text, input.query, { offset: textOffset, pending, limit: input.limit - hits.length })
+      for (const { offset: from, matchLength, query } of found.matches) {
         hits.push({ representationId: representation.id, representationDigest: representation.blobRef.digest,
-          locator: representation.provenance.locator, location: location(snapshot, representation), from, to,
-          excerpt: text.slice(Math.max(0, from - 60), Math.min(text.length, to + 60)) })
-        textOffset = to
+          locator: representation.provenance.locator, location: location(snapshot, representation), from, to: from + matchLength,
+          ...(query && { query }), excerpt: text.slice(Math.max(0, from - 60), from + matchLength + 60) })
       }
-      if (hits.length >= input.limit && textOffset < text.length && text.indexOf(input.query, textOffset) >= 0) break
+      if (found.truncated) { textOffset = found.offset; pending = found.pending; break }
     } catch (error) { failures.push({ representationId: representation.id, reason: error instanceof Error ? error.message : String(error) }) }
-    index++; textOffset = 0
+    index++; textOffset = 0; pending = undefined
   }
   const truncated = index < snapshot.representations.length
   return { attachmentId: snapshot.id, name: snapshot.name, source: snapshot.source, originalDigest: snapshot.digest, query: input.query,
     hits, searchedRepresentations: examined, totalRepresentations: snapshot.representations.length,
     unreadable, failures, coverage: snapshot.coverage, gaps: snapshot.gaps.slice(0, 20), gapCount: snapshot.gaps.length, truncated,
     ...(truncated ? { nextCursor: encodeCursor({ attachmentId: snapshot.id, digest: snapshot.digest, query: input.query,
-      representationIndex: index, textOffset }) } : {}),
+      representationIndex: index, textOffset, pending }) } : {}),
     searchComplete: !truncated && !failures.length && snapshot.representations.every(item => item.kind === 'text')
       && !snapshot.gaps.length && (snapshot.coverage?.complete ?? true),
     observation: 'literal-search-over-extracted-text' }
 }
 
 const preparedCursorSchema = z.object({ sourceId: z.uuid(), originalDigest: z.string().regex(/^[a-f0-9]{64}$/),
-  snapshotId: z.uuid(), action: z.enum(['read', 'find']), query: z.string().optional(),
+  snapshotId: z.uuid(), action: z.enum(['read', 'find']), query: materialFindSchema.shape.query.optional(),
   pages: z.object({ from: z.number().int().positive(), to: z.number().int().positive() }).optional(),
   representation: z.enum(['auto', 'text', 'image']).optional(), index: z.number().int().nonnegative().optional(),
   offset: z.number().int().nonnegative().optional(), inner: z.string().optional(), nextPage: z.number().int().positive().optional(),
@@ -457,7 +469,7 @@ async function readPreparedMaterial(service: AttachmentService, ids: ReadonlySet
 
 async function findPreparedMaterial(service: AttachmentService, ids: ReadonlySet<string>, raw: unknown, signal?: AbortSignal) {
   const input = materialFindSchema.parse(raw), cursor = checkedPreparedCursor(input, 'find')
-  if (cursor && cursor.query !== input.query) throw new Error('材料游标不属于当前来源、版本或查询')
+  if (cursor && JSON.stringify(cursor.query) !== JSON.stringify(input.query)) throw new Error('材料游标不属于当前来源、版本或查询')
   // Explicit representation callers can still use the original immutable-search cursor.
   if (input.cursor && !cursor) return { data: await findMaterial(service, ids, input) }
   input.pages ??= cursor?.pages

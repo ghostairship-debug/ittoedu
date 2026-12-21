@@ -1,4 +1,5 @@
 {
+  "catalog": "extension",
   "description": "围绕已选原生对象创作，一次撤销。本体和新增原生项各用 appearance 和 style 指定专业外观和 CSS。add 在同一自由容器创建独立可编辑对象，移动锚点时跟随。behind/front 贴框并按 padding 外扩，其他方向按 gap 排开；上下默认同宽。kind=art 用 html 提供自绘 HTML/SVG 装饰，不覆盖本体。点击锚点时 reveal=true 的项出现，reveal=\"until-click\" 的项退场，可同位替换。正文另用 text.replace，可与此操作同批。",
   "inputSchema": {
     "$defs": {
@@ -374,7 +375,7 @@
     ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "manual": {
     "group": "edit",
     "label": "围绕对象编辑",

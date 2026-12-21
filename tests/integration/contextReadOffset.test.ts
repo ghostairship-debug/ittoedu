@@ -44,7 +44,8 @@ it('continues the delivered file text at its own offset while a live cursor stil
       accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' },
       capabilities: { tools: 'supported', stream: 'supported', vision: 'unsupported', reasoning: 'unknown' } } } })
   const run = await engine.wait(started.runId)
-  expect(run.tools.map(tool => tool.call.name)).toEqual(['file.read', 'context.read', 'file.read'])
+  expect(run.tools.map(tool => tool.call.name)).toEqual(['file.read', 'file.read', 'file.read'])
+  expect(run.tools[1]!.call.input).toMatchObject({ source: 'history' })
   expect(cursor).toBeTruthy()
   const first = run.tools[0]!.result, rest = run.tools[1]!.result
   expect(first).toMatchObject({ kind: 'read', data: { view: 'author', nextCursor: cursor } })
@@ -54,11 +55,22 @@ it('continues the delivered file text at its own offset while a live cursor stil
   expect(preview + (rest as { data: { text: string } }).data.text).toBe(full)
   expect(run.tools[2]!.result).toMatchObject({ kind: 'error', message: expect.stringContaining('版本已改变') })
 
-  const squeezed = projectFinalDeliveryContext(run.runId, run.messages, undefined, new Set(), 1024)
-  const again = JSON.parse(String(squeezed.find(message => message.role === 'tool')!.content))
+  // A very small window may have room only for the path and the whole-message read.
+  const index = run.messages.findIndex(message => message.role === 'tool')
+  const message = run.messages[index]!
+  const tiny = projectFinalDeliveryContext(run.runId, run.messages, undefined, new Set(), 1024, true)
+  const { read } = JSON.parse(String(tiny[index]!.content)).modelDelivery
+  expect(read).toEqual({ tool: 'file.read', input: { source: 'history', sourceId: `run:${run.runId}:${index}` } })
+  const saved = readContextMessage(message, contextReadSchema.parse(read.input))
+  expect(JSON.parse(saved.data.text).data.text).toBe(preview)
+
+  // Force a second cut while retaining a text excerpt, independent of the scratch path length.
+  const squeezed = projectFinalDeliveryContext(run.runId, run.messages, Buffer.byteLength(String(message.content)) - 1, new Set(), undefined, true)
+  const again = JSON.parse(String(squeezed[index]!.content))
+  expect(again.data.text.length).toBeGreaterThan(0)
   expect(again.data.text.length).toBeLessThan(preview.length)
   expect(again.modelDelivery.omitted).toContainEqual(expect.objectContaining({
-    path: ['data', 'text'], total: full.length, read: { tool: 'context.read', input: {
+    path: ['data', 'text'], total: full.length, read: { tool: 'file.read', input: { source: 'history',
       sourceId: (rest as { data: { sourceId: string } }).data.sourceId, offset: again.data.text.length } },
   }))
 })
@@ -66,7 +78,7 @@ it('continues the delivered file text at its own offset while a live cursor stil
 it('uses the advertised source on every page of an escaped string and keeps whole-message offsets intact', () => {
   const key = '栏目/序~号%', text = '中文"引号"😀\n\\'.repeat(2000)
   const message = { role: 'tool' as const, tool_call_id: 'test', content: JSON.stringify({ data: [{ [key]: text }] }) }
-  const receipt = JSON.parse(String(projectFinalDeliveryContext('archived', [message])[0]!.content))
+  const receipt = JSON.parse(String(projectFinalDeliveryContext('archived', [message], undefined, undefined, undefined, true)[0]!.content))
   const { input } = receipt.modelDelivery.omitted[0].read
   let joined = receipt.data[0][key], next = input
   do {

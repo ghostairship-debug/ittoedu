@@ -20,7 +20,8 @@ describe('M28/M29 shared service catalog and gateway', () => {
     const gateway = gatewayWith({
       web: { async search() { return { status: 'not-configured', reason: '无搜索连接' } },
         async open() { return { status: 'opened', text: '真实正文', source: { url: 'https://example.com/' }, offset: 0, truncated: false } } },
-      mcp: { async discover() { return { status: 'available', tools: [{ name: 'mcp.browser.browser_snapshot' }] } },
+      mcp: { async discover() { throw new Error('Unexpected tool discovery during resource access') },
+        listResources() { return [{ resourceId, mimeType: 'image/png', byteLength: bytes.length }] },
         async invoke() { return { status: 'returned', content: [{ type: 'binary', resourceId, mimeType: 'image/png', byteLength: bytes.length }] } },
         readResource(_runId, requested) { if (requested !== resourceId) throw new Error('wrong resource'); return { mimeType: 'image/png', bytes } },
         async lookup() { return null } },
@@ -31,7 +32,9 @@ describe('M28/M29 shared service catalog and gateway', () => {
       fileAccess: { permission: 'workspace', workspaceRoot: 'D:/fixture' } })
     await gateway.loadToolFamilies('agent-run', ['jobs', 'media', 'external'])
     const names = (await gateway.describeRun('agent-run')).map(tool => tool.name)
-    expect(names).toEqual(expect.arrayContaining(['web.open', 'mcp.discover', 'mcp.invoke', 'mcp.resource', 'media.start']))
+    expect(names).toEqual(expect.arrayContaining(['web.open', 'mcp.invoke', 'media.start']))
+    expect(names).not.toContain('mcp.discover')
+    expect(names).not.toContain('mcp.resource')
     expect(names).not.toContain('compute.run') // No compute backend is configured.
     expect(names).not.toContain('job.status') // No job owner is configured.
     expect(await gateway.execute('agent-run', 'open', { name: 'web.open', input: { url: 'https://example.com/' } }))
@@ -40,7 +43,9 @@ describe('M28/M29 shared service catalog and gateway', () => {
       .toMatchObject({ kind: 'read', data: { status: 'not-configured' } })
     expect(await gateway.execute('agent-run', 'screen', { name: 'mcp.invoke', input: { name: 'mcp.browser.browser_snapshot', arguments: {} } }))
       .toMatchObject({ kind: 'read', data: { status: 'returned' } })
-    expect(await gateway.execute('agent-run', 'resource', { name: 'mcp.resource', input: { resourceId } }))
+    expect(await gateway.executeOrdinary('agent-run', 'resources', { name: 'file.list', input: { source: 'mcp' } }))
+      .toMatchObject({ kind: 'read', data: { entries: [{ sourceId: resourceId }] } })
+    expect(await gateway.executeOrdinary('agent-run', 'resource', { name: 'file.read', input: { source: 'mcp', sourceId: resourceId } }))
       .toMatchObject({ kind: 'read', data: { resourceId, mimeType: 'image/png', byteLength: bytes.length } })
     expect((await gateway.readMcpResource('agent-run', resourceId)).bytes).toEqual(bytes)
     expect(await gateway.execute('agent-run', 'media', { name: 'media.start', input: { kind: 'speech', prompt: '读出这段文字' } }))

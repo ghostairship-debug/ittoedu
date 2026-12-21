@@ -7,7 +7,7 @@ const contextReadInput = z.object({ sourceId: z.string().min(1), offset: z.numbe
 // Resolve and authorize the enclosing archive exactly as before. Apply a
 // returned JSON Pointer only to the public message obtained from that source.
 type ContextRead = z.infer<typeof contextReadInput> & { field?: { sourceId: string; path: string[] } }
-export const contextReadSchema = contextReadInput.transform((input): ContextRead => {
+export const contextReadSchema = contextReadInput.extend({ source: z.literal('history').optional() }).transform(({ source: _source, ...input }): ContextRead => {
   const at = input.sourceId.startsWith('run:') ? input.sourceId.indexOf('#/') : -1
   if (at < 0) return input
   const path = input.sourceId.slice(at + 2).split('/').map(key => decodeURIComponent(key).replaceAll('~1', '/').replaceAll('~0', '~'))

@@ -22,7 +22,7 @@ it('preserves real foreign and string observation rejections through the Gateway
   const original = session.read()
   const observe = async (error: unknown) => {
     rejection = error
-    return gateway.execute('observe', `observe-${++sequence}`, { name: 'html.observe', input: { purpose: 'required' } })
+    return gateway.execute('observe', `observe-${++sequence}`, { name: 'view.observe', input: { purpose: 'required' } })
   }
   try {
     const foreign = runInNewContext("Object.assign(new Error('HTML 运行内容尚未就绪'), { code: 'html-readiness-failed' })") as unknown

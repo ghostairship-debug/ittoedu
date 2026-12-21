@@ -1,7 +1,4 @@
 import { z } from 'zod'
-import type { ModelJsonObject, ModelToolDefinition } from '../../shared/workbench/modelProvider'
-import type { ToolResult } from '../../shared/workbench/tools'
-import { toolRegistrationFor } from './ToolRegistration'
 import { parseGeneratedImageReference } from '../../shared/workbench/images'
 
 const id = z.string().min(1)
@@ -39,25 +36,3 @@ export function resolveArtifactSource(input: Required<HostArtifactSaveInput>): H
   if (/^r[^@\s]+$/.test(input.source)) return { kind: 'image-resource', resource: input.source, destination: input.destination }
   throw new Error('成果来源无效；请使用创建、状态或等待返回的 source')
 }
-export const hostArtifactSaveTool: ModelToolDefinition = {
-  name: 'artifact.save',
-  description: '把创建、状态或等待返回的 source，或 image.fetch 返回的 resource 原样传入，保存当前任务已获授权且 ready 的图片、生成媒体或计算/委派成果为新文件。计算/委派文件省略 destination 时，软件放入本运行内部装配目录并保留同作业相对目录关系，返回实际 path 可供 file.read/write 或 from 采用；同组成果可直接 from 时无需先落盘。用户要交付的文件显式填 destination，相对路径仍从工作空间根解析；图片/媒体需明确目的地。语音使用 media.start 返回的 job.resources[].source。不拼接身份或选择 kind；目标已存在时拒绝覆盖。ready、内部装配、已交付分别判断。',
-  inputSchema: z.toJSONSchema(hostArtifactSaveSchema) as ModelJsonObject,
-}
-/** Both agent entry points use the same source and file owners. */
-export interface HostArtifactToolContext {
-  runId: string
-  operationId: string
-  requestDigest: string
-  host: { saveArtifact(runId: string, operationId: string, requestDigest: string, input: HostArtifactSaveInput): Promise<ToolResult> }
-}
-const registerArtifact = toolRegistrationFor<HostArtifactToolContext>()
-export const hostArtifactSaveRegistration = registerArtifact({ name: 'artifact.save',
-  description: hostArtifactSaveTool.description, inputSchema: hostArtifactSaveSchema,
-  manual: { label: '保存成果文件', group: 'edit', targetKinds: [] },
-}, {
-  capability: 'save', effect: 'artifact-delivery', family: 'jobs',
-  supports: context => context.fileAccess !== 'read' && context.workbenchServices !== false && (!('artifacts' in context) || context.artifacts !== false),
-  targets: () => [],
-  handler: (context, input) => context.host.saveArtifact(context.runId, context.operationId, context.requestDigest, input),
-})

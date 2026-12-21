@@ -1,3 +1,5 @@
+import { readJobArtifactPage } from './ordinaryJobs'
+import { isNativeAgentMessage } from './NativeTaskDelivery'
 import { z } from 'zod'
 import { shortJobOutput } from './shortJobOutput'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
@@ -19,7 +21,7 @@ import { executeSkillRead, executeSkillList } from './SkillTools'
 import { documentDeliveryReceiptResult, executeDocumentDeliveryTool, executeTaskFinishDelivery, type DocumentDeliveryToolContext, type TaskFinishDeliveryContext } from './DocumentDeliveryTools'
 import { executeViewObserveTool, type ViewObserveToolContext } from './ViewObserveTools'
 import type { DocumentDeliveryServicePort, ObservationServicePort } from '../../shared/workbench/toolPorts'
-import { handleToolTarget, hasRunWrite, toolRegistrationFor, type ToolSupportContext } from './ToolRegistration'
+import { type ToolSupportContext } from './ToolRegistration'
 import { officeContentSchemas, type OfficeContentToolName } from './OfficeContentTools'
 import { computeArtifactSource, delegationArtifactSource, resolveArtifactSource, resolveJobArtifactSource, type HostArtifactSaveInput, type HostArtifactResolvedSource } from './HostArtifactTools'
 import { artifactGroupInput } from './artifactGroup'
@@ -88,6 +90,7 @@ export interface HostToolServices {
   }
   /** Thin routes to the existing durable owners; this is not a second job store. */
   jobs?: {
+    list?(runIds: readonly string[]): Promise<readonly (HostJobRef & { status: string })[]>
     status(ref: HostJobRef): Promise<HostJobView>
     wait(ref: HostJobRef & { milliseconds: number; signal?: AbortSignal }): Promise<HostJobView>
     logs(ref: HostJobRef & { after?: number; limit?: number }): Promise<unknown>
@@ -136,6 +139,7 @@ export interface HostToolServices {
     open(input: { runId: string; url?: string; sourceId?: string; version?: string; offset?: number; limit?: number; signal?: AbortSignal }): Promise<unknown>
   }
   mcp?: {
+    listResources?(runId: string): readonly { resourceId: string; name?: string; mimeType: string; byteLength: number }[]
     discover(runId: string, signal?: AbortSignal): Promise<unknown>
     invoke(input: { runId: string; operationId: string; name: string; arguments: Record<string, unknown>; snapshotId?: string; signal?: AbortSignal }): Promise<unknown>
     readResource(runId: string, resourceId: string): Promise<{ mimeType: string; bytes: Uint8Array }> | { mimeType: string; bytes: Uint8Array }
@@ -211,28 +215,7 @@ const schema = {
   'image.status': z.object({ job: handle }).strict(),
 } as const
 export type HostToolName = keyof typeof schema
-const descriptions: Record<HostToolName, string> = {
-  'image.generate': '通过任务开始时冻结的 GPT OAuth 或已显式启用的 OpenAI Images API 连接生成图片。target 只绑定获授权文档，不代表应用；省略返回工作空间候选。用户明确生成并插入或替换时，传 application:{mode:insert|replace,target:已观察句柄}，软件冻结目标，生成后一次正式应用并返回独立 generation/application/save 结果；人工同目标变更或停止不覆盖，图片保留，无需再生成。候选可用 project.apply from 或 media.apply，也可将 htmlSource 用作局部 HTML 图片/CSS URL。当前请求 PNG、auto/low/medium/high 画质。',
-  'image.edit': '编辑图片，或用一张/多张真实参考图创作下一幅。references 原样传已授权的 source/resource、材料或工程整张图片句柄；参考与 target 独立。省略 application 返回候选；用户明确编辑并插入/替换时传 application:{mode:insert|replace,target:已观察句柄}，软件冻结目标并正式应用，保全同期人工修改与晚到候选。宿主读取原字节并使用冻结图片连接，不承诺绝对一致，未知结果不自动重发。',
-  'image.status': '读取已有图片任务的兼容入口；新流程使用 job.status/job.wait。ready 返回可应用的图片资源引用，不返回 base64 或临时 URL。',
-}
-interface HostImageToolHandler {
-  run(name: HostToolName, input: z.infer<(typeof schema)[HostToolName]>): Promise<ToolResult>
-}
-const registerImage = toolRegistrationFor<HostImageToolHandler>()
-export const hostToolCatalog = (Object.keys(schema) as HostToolName[]).map(name => registerImage({ name, description: descriptions[name], inputSchema: schema[name],
-  manual: { label: name, group: name === 'image.status' ? 'read' : 'edit', targetKinds: ['document', 'course-surface', 'course-instance'] },
-}, {
-  capability: name === 'image.status' ? 'read' : 'resource', effect: name === 'image.status' ? null : 'image-generation', family: 'media',
-  ...(name === 'image.status' ? {} : { exposure: 'direct' as const }),
-  supports: context => context.images !== false
-    && (name === 'image.status' || context.imageRoles?.[name === 'image.generate' ? 'generate' : 'edit'].status !== 'unavailable')
-    && (context.standaloneImage === true || hasRunWrite(context, ['course-instance'], 'course-v10')),
-  targets: (input, resolver) => 'application' in input && input.application ? handleToolTarget({ target: input.application.target }, resolver)
-    : 'target' in input && input.target ? handleToolTarget({ target: input.target }, resolver) : [],
-  handler: (context, input) => context.run(name, input),
-}))
-export function hostToolRegistration(name: string) { return hostToolCatalog.find(tool => tool.name === name) }
+export { schema as hostImageSchemas }
 export const isHostToolName = (name: string): name is HostToolName => Object.hasOwn(schema, name)
 const hostTaskTargetContextSchema = z.object({
   path: z.string().min(1), documentId: z.string().min(1), epoch: z.string().min(1),
@@ -330,6 +313,16 @@ export class HostToolCoordinator {
     const run = this.serviceRun(runId)
     if (!run.grant.fileAccess) throw new Error('当前任务没有冻结的宿主服务授权')
     return run
+  }
+  async listJobs(runId: string) {
+    const run = this.builtInRun(runId)
+    const jobs = await this.services.jobs?.list?.([runId, ...run.continuationReads])
+    this.builtInRun(runId)
+    return jobs ?? []
+  }
+  listMcpResources(runId: string) {
+    this.builtInRun(runId)
+    return this.services.mcp?.listResources?.(runId) ?? []
   }
   private writableRun(runId: string) {
     const run = this.builtInRun(runId)
@@ -469,6 +462,7 @@ export class HostToolCoordinator {
     this.writableRun(runId)
     return { source: input.source, destination }
   }
+  canMessageDelegate() { return !!this.services.delegation?.message }
   supportContext(): ToolSupportContext {
     return { pptxImport: !!this.services.pptxImport, htmlActions: !!this.services.htmlActions, office: !!this.services.office, materials: !!this.services.materials, artifacts: !!this.services.artifacts,
       images: !!this.services.images, skills: !!this.services.skills, deliveries: !!this.services.deliveries,
@@ -726,7 +720,7 @@ export class HostToolCoordinator {
     let output: unknown
     const after = (waited.snapshot as ComputeJobSnapshot).programOutputAfter ?? 0
     try { output = shortJobOutput(await this.services.jobs.logs({ ...owner, after, limit: 33 }), input.jobId, after) }
-    catch { output = { complete: false, unavailable: true, source: { tool: 'job.logs', input: { job: input.jobId, after: 0 } } } }
+    catch { output = { complete: false, unavailable: true, source: { tool: 'file.read', input: { source: 'jobs', job: input.jobId, after: 0 } } } }
     this.builtInRun(runId)
     return { kind: 'read', data: { ...data, output } }
   }
@@ -749,7 +743,7 @@ export class HostToolCoordinator {
   }
   private delegationArtifacts(snapshot: HostDelegationSnapshot) {
     return snapshot.artifacts.map(artifact => ({ ...artifact, source: delegationArtifactSource(snapshot.jobId, artifact.name),
-      read: { job: snapshot.jobId, name: artifact.name, version: artifact.digest } }))
+      read: { source: 'artifact', sourceId: delegationArtifactSource(snapshot.jobId, artifact.name), version: artifact.digest } }))
   }
   private imageSources(snapshot: ImageJobSnapshot) {
     return snapshot.resources.map(resource => ({ ...resource, source: this.standaloneReference(snapshot.jobId, resource.resourceId),
@@ -797,7 +791,7 @@ export class HostToolCoordinator {
       const asset = (path: string) => {
         const item = Object.values(course.assets).find(value => value.path === path)
         const bytes = item && resources.assets[item.id]
-        if (!item || !bytes) throw new Error(`工程内找不到素材 ${path}，请用 project.list 查看当前路径。`)
+        if (!item || !bytes) throw new Error(`工程内找不到素材 ${path}，请用 file.list source=project 查看当前路径。`)
         return { name: item.filename || path.split('/').at(-1)!, bytes }
       }
       if (script) {
@@ -1194,22 +1188,7 @@ export class HostToolCoordinator {
   async readDelegation(runId: string, input: DelegationReadInput): Promise<ToolResult> {
     this.builtInRun(runId)
     if (!this.services.delegation) return this.serviceUnavailable('有限委派服务尚未配置')
-    const { artifact, bytes, candidateComplete, childRunId } = await this.readDelegationArtifact(runId, input.job, input.name)
-    if (input.version && input.version !== artifact.digest) throw new Error('委派成果版本已变化')
-    let content: string
-    try { content = new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
-    catch { return { kind: 'read', data: { status: 'binary', job: input.job, artifact } } }
-    if (content.includes('\0')) return { kind: 'read', data: { status: 'binary', job: input.job, artifact } }
-    const offset = input.offset ?? 0, limit = input.limit ?? 20_000
-    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 20_000)
-      throw new Error('委派成果分页无效')
-    if (offset > content.length) throw new Error('委派成果读取位置超过末尾')
-    const text = content.slice(offset, offset + limit)
-    return { kind: 'read', data: { status: 'read', job: input.job, name: artifact.name,
-      version: artifact.digest, byteLength: artifact.byteLength, verifiedBytes: true, offset, text,
-      ...(candidateComplete !== undefined ? { candidateComplete } : {}), ...(childRunId ? { childRunId } : {}),
-      ...(offset + limit < content.length ? { nextOffset: offset + limit } : {}),
-      source: delegationArtifactSource(input.job, artifact.name), trust: 'delegated-candidate-untrusted' } }
+    return readJobArtifactPage(input, await this.readDelegationArtifact(runId, input.job, input.name))
   }
   /** Byte port for the file owner. A model never receives the generated bytes. */
   async readStandaloneImage(runId: string, jobId: string, resourceId: string): Promise<HostImageInput> {
@@ -1601,18 +1580,17 @@ export class HostToolCoordinator {
   }
   invoke(runId: string, operationId: string, requestDigest: string, name: HostToolName, raw: unknown): Promise<ToolResult> {
     this.serviceRun(runId)
-    const registration = hostToolRegistration(name)!
-    if (!registration.supports(this.supportContext())) return Promise.resolve({ kind: 'error', code: 'service-unavailable', message: '宿主未配置该正式服务' })
-    const invoke = () => registration.handler({ run: (toolName, input) => this.execute(runId, operationId, requestDigest, toolName, input) }, raw)
-    if (registration.capability === 'read') return invoke()
+    if (name === 'image.status') return this.execute(runId, operationId, requestDigest, name, schema[name].parse(raw))
+    if (!this.services.images) return Promise.resolve(this.serviceUnavailable('宿主未配置图片服务'))
     const existing = this.results.get(operationId)
     if (existing) return existing.promise.then(result => structuredClone(result))
-    const promise = invoke()
+    const promise = this.execute(runId, operationId, requestDigest, name, schema[name].parse(raw))
     this.rememberResult(runId, operationId, name, promise)
     return promise.then(result => structuredClone(result))
   }
   /** Recovery queries only; no registration of edit authority or reconstruction of a task. */
-  async lookup(runId: string, operationId: string, requestDigest: string, name: string): Promise<ToolResult | null> {
+  async lookup(runId: string, operationId: string, requestDigest: string, name: string, raw?: unknown): Promise<ToolResult | null> {
+    if (name === 'delegate.agent' && isNativeAgentMessage(raw)) return null
     if ((name === 'compute.run' || name === 'delegate.start' || name === 'local.run' || name === 'delegate.readonly'
       || name === 'delegate.agent' || name === 'delegate.acp' || name === 'workflow.snapshot' || name === 'workflow.interaction-review' || name === 'delegate.resume') && this.services.jobs) {
       if (!operationId || operationId.length > 512) throw new Error('任务操作身份无效')

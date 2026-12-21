@@ -1,8 +1,8 @@
 import type { PageSource } from '../../../shared/html/pageSources'
 import type { ExecutionRunRecord, ExecutionStart } from '../../../shared/workbench/execution'
-import type { ModelChatMessage, ModelRequest, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
+import type { ModelChatMessage, ModelToolDefinition } from '../../../shared/workbench/modelProvider'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
-import { usesResponsesToolAdditions } from '../../../shared/workbench/modelRouting'
+import { usesResponsesHistory } from '../../../shared/workbench/modelRouting'
 import { contextMessageId } from './ExecutionContextProjection'
 
 /** A disposable view of a completed request, scoped to its author, endpoint
@@ -12,15 +12,14 @@ export interface ResponsesTurn {
   page?: { path: string; source: string; rewriteSource?: string; files?: PageSource[] }
   messages: ModelChatMessage[]
   history: Map<ModelChatMessage, string>
-  tools: ModelToolDefinition[]
-  additions: NonNullable<ModelRequest['toolAdditions']>
+  definitions: string
   guidance: string
 }
 
 export function responsesTurnScope(input: ExecutionStart) {
   const { selection, inputContext } = input
   const choice = selection.parameters?.tool_choice
-  if (!usesResponsesToolAdditions(selection) || choice !== undefined && choice !== 'auto'
+  if (!usesResponsesHistory(selection) || choice !== undefined && choice !== 'auto'
     || !inputContext || !input.workspaceRoot || input.boundReadPaths?.some(file => !isInsideRoot(input.workspaceRoot!, file)) || input.contentOutput
     || inputContext.context.some(item => item.provenance.kind !== 'history')
     || inputContext.attachments.some(item => item.delivery === 'source' || item.representationId === 'original-file')
@@ -43,7 +42,6 @@ export function previousResponsesTurn(turn: ResponsesTurn | undefined, scope: st
 
 export function rememberResponsesTurn(scope: string, record: ExecutionRunRecord, context: {
   messages: ModelChatMessage[]; history?: ReadonlyMap<ModelChatMessage, string>; liveStart?: number
-  toolAdditions?: ModelRequest['toolAdditions']
 }, tools: ModelToolDefinition[], assistant: ModelChatMessage) {
   const user = record.initialUserMessageIndex
   const final = record.requests.at(-1)?.assistantMessageIndex
@@ -64,27 +62,14 @@ export function rememberResponsesTurn(scope: string, record: ExecutionRunRecord,
   if (current === undefined || messages[current]?.role !== 'user' || history.has(messages[current]!)) return
   history.set(messages[current]!, contextMessageId(record.runId, user))
   history.set(assistant, contextMessageId(record.runId, final))
-  return { scope, history, messages, tools: [...tools], additions: context.toolAdditions ?? [],
+  return { scope, history, messages, definitions: JSON.stringify(tools),
     guidance: String(record.messages[0]!.content) } satisfies ResponsesTurn
 }
 
-/** Keep only definitions supplied by this run, ordered by first disclosure. */
-export function disclosedOrder(previous: ModelToolDefinition[], live: ModelToolDefinition[]) {
-  const remaining = new Map(live.map(tool => [tool.name, tool]))
-  const ordered: ModelToolDefinition[] = []
-  for (const { name } of previous) {
-    const current = remaining.get(name)
-    if (current) ordered.push(current)
-    remaining.delete(name)
-  }
-  return ordered.concat([...remaining.values()])
-}
-
-/** New declarations follow the completed assistant item. Revoke or redefine
- * any tool and the caller will use its normal independently compiled request. */
+/** A connection change invalidates the prefix. A prefix can never supply tools. */
 export function extendResponsesTurn(turn: ResponsesTurn, messages: ModelChatMessage[],
-  tools: ModelToolDefinition[], additions: ModelRequest['toolAdditions'], pageUpdate?: ModelChatMessage) {
-  if (turn.tools.some((tool, i) => JSON.stringify(tool) !== JSON.stringify(tools[i]))) return
+  tools: ModelToolDefinition[], pageUpdate?: ModelChatMessage) {
+  if (turn.definitions !== JSON.stringify(tools)) return
   const guidance = messages[0]?.content, document = messages[1]
   if (typeof guidance !== 'string' || messages[0]?.role !== 'system' || !document
     || (document.role !== 'user' && document.role !== 'system') || messages.slice(2).some(message => message.role === 'system')) return
@@ -99,10 +84,5 @@ export function extendResponsesTurn(turn: ResponsesTurn, messages: ModelChatMess
     { role: 'developer', content: current.join('\n') },
     ...(document.role === 'user' ? [pageUpdate ?? document] : []),
     ...messages.slice(historyEnd)]
-  const offset = next.length - messages.length
-  const updates = [...turn.additions]
-  if ((additions?.[0]?.firstTool ?? tools.length) > turn.tools.length)
-    updates.push({ firstTool: turn.tools.length, beforeMessage: liveStart })
-  for (const addition of additions ?? []) updates.push({ ...addition, beforeMessage: addition.beforeMessage + offset })
-  return { messages: next, additions: updates, liveStart, history: turn.history }
+  return { messages: next, liveStart, history: turn.history }
 }

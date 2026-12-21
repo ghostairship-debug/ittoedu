@@ -15,6 +15,7 @@ import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEng
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
+import type { ToolResult } from '../../src/shared/workbench/tools'
 import { modelToolResult } from '../../src/core/tools/modelToolResult'
 
 const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'))
@@ -193,12 +194,12 @@ it('checks a sequence with fresh handles and returns the same receipt without re
     } })
     await host.tools.beginRun({ runId, actor: 'agent', documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }] })
     const target = await host.tools.issueTarget(runId, session.documentId, { kind: 'course-surface', surfaceId: 'first' })
-    expect((await host.tools.describeRun(runId)).map(tool => tool.name)).toContain('view.check')
+    expect(host.tools.ordinaryTools().map(tool => tool.name)).toContain('view.check')
     const call = { name: 'view.check', input: { target, steps: [
       { action: 'click', target: { label: 'Increment', role: 'button' }, expect: { text: 'Count advanced' } },
       { action: 'input', target: { label: 'Answer' }, value: 'correct', expect: { label: 'Answer', value: 'correct' } },
     ] } }
-    const result = await host.tools.execute(runId, 'check-path', call)
+    const result = await host.tools.executeOrdinary(runId, 'check-path', call)
     const identity = host.tools.operationIdentity(runId, 'check-path')
     expect(result).toMatchObject({ kind: 'read', data: {
       structure: ['clicks:1;value:correct;slider:0'],
@@ -208,7 +209,7 @@ it('checks a sequence with fresh handles and returns the same receipt without re
         { index: 1, result: { data: { actionReceipt: { operationId: `${identity}:step:2` } } }, expectation: { status: 'matched' } },
       ] },
     }, images: [expect.objectContaining({ source: 'observation' })] })
-    expect(await host.tools.execute(runId, 'check-path', call)).toEqual(result)
+    expect(await host.tools.executeOrdinary(runId, 'check-path', call)).toEqual(result)
     expect(await host.tools.lookup(runId, 'check-path', call)).toEqual(result)
     expect(f.clicks()).toBe(1)
     const projected = modelToolResult('view.check', result)
@@ -218,21 +219,21 @@ it('checks a sequence with fresh handles and returns the same receipt without re
     expect(JSON.stringify(projected)).not.toContain('"result":')
 
     f.failNextAction()
-    const unknown = await host.tools.execute(runId, 'lost-ack', call)
+    const unknown = await host.tools.executeOrdinary(runId, 'lost-ack', call)
     expect(unknown).toMatchObject({ kind: 'read', data: {
       actionReceipt: { application: 'unknown' }, check: { status: 'unverified', steps: [
         { index: 0, result: { kind: 'error', code: 'view-action-outcome-unknown' } },
       ] },
     } })
     expect(unknown.kind === 'read' && unknown.images).toBeUndefined()
-    expect(await host.tools.execute(runId, 'lost-ack', call)).toEqual(unknown)
+    expect(await host.tools.executeOrdinary(runId, 'lost-ack', call)).toEqual(unknown)
     expect(f.clicks()).toBe(2)
-    const alreadyVisible = await host.tools.execute(runId, 'already-visible', call)
+    const alreadyVisible = await host.tools.executeOrdinary(runId, 'already-visible', call)
     expect(alreadyVisible).toMatchObject({ kind: 'read', data: { check: { status: 'unverified', observationStep: 0,
       steps: [{ index: 0, expectation: { status: 'unverified', reason: 'already-matched' } }],
     } } })
     expect(f.clicks()).toBe(3)
-    const substring = await host.tools.execute(runId, 'substring', { ...call, input: { target, steps: [
+    const substring = await host.tools.executeOrdinary(runId, 'substring', { ...call, input: { target, steps: [
       { action: 'click', target: { label: 'Increment', role: 'button' }, expect: { text: 'advanced' } },
     ] } })
     expect(substring).toMatchObject({ kind: 'read', data: { check: { status: 'unverified',
@@ -255,6 +256,9 @@ function complete(request: ModelRequest, name?: string, input?: unknown): Extrac
     assistant: { role: 'assistant', content: name ? '' : '已核对当前值并结束验证', ...(name ? { tool_calls: calls.map(call => ({
       id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
 }
+
+const clickStep = (handle: string) => ({ steps: [{ action: 'click', target: { handle } }] })
+const inputStep = (handle: string, value: string) => ({ steps: [{ action: 'input', target: { handle }, value }] })
 
 it('keeps the captured GLX frame in place and adds no pixels during state-only actions', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'view-state-')), f = fixture()
@@ -281,8 +285,8 @@ it('keeps the captured GLX frame in place and adds no pixels during state-only a
       const [{ target }] = JSON.parse(String(request.messages[1]!.content).split('：')[1]!)
       switch (requests.length) {
         case 1: yield complete(request, 'view.observe', { target }); break
-        case 2: yield complete(request, 'view.click', { handle: latest(request).elements[0].handle, detail: 'state' }); break
-        case 3: yield complete(request, 'view.input', { handle: latest(request).elements[1].handle, value: 'kept', detail: 'state' }); break
+        case 2: yield complete(request, 'view.check', { ...clickStep(latest(request).elements[0].handle), detail: 'state' }); break
+        case 3: yield complete(request, 'view.check', { ...inputStep(latest(request).elements[1].handle, 'kept'), detail: 'state' }); break
         case 4: yield complete(request, 'view.observe', { target, detail: 'state' }); break
         case 5: yield complete(request, 'view.check', { target, detail: 'state', steps: [
           { action: 'input', target: { label: 'Power' }, value: '7', expect: { label: 'Power', value: '7' } },
@@ -351,13 +355,13 @@ it.each(['measured-mismatch', 'unknown', 'unknown-replay'] as const)('uses the f
         case 2:
           if (outcome === 'measured-mismatch') f.mismatchNextInput()
           else f.failNextAction()
-          yield complete(request, 'view.input', { handle: seen().data.elements[2]!.handle, value: '40' }); break
+          yield complete(request, 'view.check', inputStep(seen().data.elements[2]!.handle, '40')); break
         case 3: yield complete(request, 'view.observe', { target: refs[0]!.target }); break
         case 4:
           // Re-observation creates a new random handle for the same control.
           // A new call ID plus that handle must not resend the unknown input.
-          if (outcome === 'unknown-replay') yield complete(request, 'view.input', { handle: seen().data.elements[2]!.handle, value: '40' })
-          else yield complete(request, 'view.click', { handle: seen().data.elements[0]!.handle })
+          if (outcome === 'unknown-replay') yield complete(request, 'view.check', inputStep(seen().data.elements[2]!.handle, '40'))
+          else yield complete(request, 'view.check', clickStep(seen().data.elements[0]!.handle))
           break
         default: yield complete(request)
       }
@@ -367,7 +371,8 @@ it.each(['measured-mismatch', 'unknown', 'unknown-replay'] as const)('uses the f
     const started = await engine.start({ conversationId: 'conversation', taskId: 'task', instruction: '输入40；重新观察实际值，再记录当前设置', selection,
       documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }] })
     const final = await engine.wait(started.runId)
-    expect(final.tools[1]!.result).toMatchObject({ kind: 'error', code: outcome === 'measured-mismatch' ? 'view-input-value-mismatch' : 'view-action-outcome-unknown' })
+    expect(final.tools[1]!.result).toMatchObject({ kind: 'read', data: { check: { steps: [{ index: 0,
+      result: { kind: 'error', code: outcome === 'measured-mismatch' ? 'view-input-value-mismatch' : 'view-action-outcome-unknown' } }] } } })
     expect(final.tools[2]!.result).toMatchObject({ kind: 'read' })
     expect(f.inputs()).toBe(1)
     expect(f.clicks()).toBe(outcome === 'measured-mismatch' ? 1 : 0)
@@ -415,7 +420,7 @@ it('blocks a legacy unknown preview input without effectTargets after a cold Eng
       if (++originalRound === 1) yield complete(request, 'view.observe', { target: target(request) })
       else if (originalRound === 2) {
         originalHandle = handle(request); f.failNextAction()
-        yield complete(request, 'view.input', { handle: originalHandle, value: '40' })
+        yield complete(request, 'view.check', inputStep(originalHandle, '40'))
       } else yield complete(request)
     } }
     const runs = new ExecutionRunStore(runDirectory)
@@ -425,14 +430,17 @@ it('blocks a legacy unknown preview input without effectTargets after a cold Eng
       documents: [{ documentId: session.documentId, writable: [{ kind: 'document' }] }] })
     const original = await engine.wait(started.runId)
     expect(original.status).toBe('partial')
-    const originalInput = original.tools.find(tool => tool.call.name === 'view.input')!
-    expect(originalInput.result).toMatchObject({ kind: 'error', code: 'view-action-outcome-unknown' })
+    const originalInput = original.tools.find(tool => tool.call.name === 'view.check')!
+    const originalFailure = (originalInput.result as { data: { check: { steps: { result: ToolResult }[] } } }).data.check.steps[0]!.result
+    expect(originalFailure).toMatchObject({ kind: 'error', code: 'view-action-outcome-unknown' })
     expect(f.inputs()).toBe(1)
     await engine.shutdown()
     f.service.stopRun(original.runId)
     // Only this disposable fixture changes format: older persisted receipts
     // lacked stable preview scope. Preserve the exact original outcome and IDs.
     const legacy = structuredClone(original), legacyInput = legacy.tools.find(tool => tool.callId === originalInput.callId)!
+    legacyInput.call = { name: 'view.input', input: { handle: originalHandle, value: '40' } }
+    legacyInput.result = originalFailure
     delete legacyInput.effectTargets
     await runs.save(legacy)
     const coldRuns = new ExecutionRunStore(runDirectory)
@@ -441,7 +449,7 @@ it('blocks a legacy unknown preview input without effectTargets after a cold Eng
       if (++continuedRound === 1) yield complete(request, 'view.observe', { target: target(request) })
       else if (continuedRound === 2) {
         continuedHandle = handle(request)
-        yield complete(request, 'view.input', { handle: continuedHandle, value: '40' })
+        yield complete(request, 'view.check', inputStep(continuedHandle, '40'))
       } else yield complete(request)
     } }
     coldEngine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider: continuedProvider,
@@ -456,7 +464,7 @@ it('blocks a legacy unknown preview input without effectTargets after a cold Eng
     expect(f.clicks()).toBe(0)
     expect(final.status).toBe('partial')
     const retained = (await coldRuns.read(original.runId))!.tools.find(tool => tool.callId === originalInput.callId)!
-    expect(retained.result).toEqual(originalInput.result)
+    expect(retained.result).toEqual(originalFailure)
     expect(retained.effectTargets).toBeUndefined()
   } finally {
     await coldEngine?.shutdown(); await engine?.shutdown(); f.service.dispose()

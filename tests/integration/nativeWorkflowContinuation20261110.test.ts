@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { delegationArtifactSource } from '../../src/core/tools/HostArtifactTools'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
@@ -146,7 +147,7 @@ it('allows a normal delegate after schema2 completion and preserves isolated inp
       }
       const current = await h.engine.read(rootRunId)
       originalJob ||= current!.workflow!.nodes.local.jobId!
-      const results = current!.tools.filter(tool => tool.state === 'returned' && ['delegate.agent', 'delegate.resume'].includes(tool.call.name))
+      const results = current!.tools.filter(tool => tool.state === 'returned' && tool.call.name === 'delegate.agent')
       const latestJob = () => {
         const result = results.at(-1)?.result
         if (result?.kind !== 'read' || typeof (result.data as { job?: unknown } | null)?.job !== 'string')
@@ -155,12 +156,15 @@ it('allows a normal delegate after schema2 completion and preserves isolated inp
       }
       const phase = parentTurns++
       if (phase === 0) yield complete(request, [{ name: 'delegate.agent', input: { goal: 'ORDINARY_AFTER_GRAPH', delivery: 'text' } }])
-      else if (phase === 1) yield complete(request, [{ name: 'job.wait', input: { job: latestJob(), milliseconds: 30_000 } }])
-      else if (phase === 2) yield complete(request, [{ name: 'delegate.read', input: { job: latestJob(), name: 'report.md' } }])
-      else if (phase === 3) yield complete(request, [{ name: 'delegate.resume', input: { job: originalJob, goal: 'MODEL_LOCAL_CONTINUATION',
+      else if (phase === 1 || phase === 4) {
+        const job = latestJob()
+        if (phase === 4) modelResumeJob = job
+        yield complete(request, [{ name: 'file.read', input: { source: 'jobs', job, waitMs: 30_000 } }])
+      }
+      else if (phase === 2 || phase === 5) yield complete(request, [{ name: 'file.read', input: {
+        source: 'artifact', sourceId: delegationArtifactSource(latestJob(), 'report.md') } }])
+      else if (phase === 3) yield complete(request, [{ name: 'delegate.agent', input: { job: originalJob, goal: 'MODEL_LOCAL_CONTINUATION',
         delivery: 'text', capabilityProfile: 'office', skills: ['resumed-skill'] } }])
-      else if (phase === 4) { modelResumeJob = latestJob(); yield complete(request, [{ name: 'job.wait', input: { job: modelResumeJob, milliseconds: 30_000 } }]) }
-      else if (phase === 5) yield complete(request, [{ name: 'delegate.read', input: { job: modelResumeJob, name: 'report.md' } }])
       else yield complete(request, [], 'All original and continued jobs are complete')
     } catch (error) { providerErrors.push(error); throw error }
   } }

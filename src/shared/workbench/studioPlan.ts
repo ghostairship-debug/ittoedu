@@ -91,7 +91,7 @@ export function compileStudioPlan(value: StudioPlan): WorkflowDefinition {
       return { ...common, kind: 'tool', call: { name: 'web.open', input: { url: url.href } } }
     }
     if (node.kind === 'search' || node.kind === 'files') return {
-      ...common, kind: 'tool', call: { name: node.kind === 'search' ? 'web.search' : 'file.search', input: { query: task } },
+      ...common, kind: 'tool', call: { name: node.kind === 'search' ? 'web.search' : 'file.list', input: { query: task } },
     }
     // Only direct image edges select the first result. The canvas carries no resource handles.
     const references = node.needs.filter(id => images.has(id))

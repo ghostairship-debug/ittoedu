@@ -1,27 +1,130 @@
 {
-  "description": "读取工作空间 UTF-8 当前稿，含未保存修改。正文在 data.text，整份可给 limit=64000。HTML 的 view 可用 author 读创作源码与手改，raw 读完整原文。nextCursor 传给 cursor 续页。工程内虚拟路径用 project.read。",
+  "catalog": "core",
+  "description": "读当前稿及未存手改。detail=object 接管文本文件并取得 target。按返回的 cursor 或 offset 续读。可取原件、历史原图。source=jobs 配 job 查进度，after=0 起取日志。source=artifact 配 sourceId 取成果。",
   "inputSchema": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
+      "after": {
+        "type": "integer"
+      },
       "cursor": {
-        "minLength": 1,
         "type": "string"
       },
+      "detail": {
+        "type": "string"
+      },
+      "field": {
+        "type": "string"
+      },
+      "full": {
+        "type": "boolean"
+      },
+      "imageIndexes": {
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      },
+      "itemId": {
+        "type": "string"
+      },
+      "job": {
+        "type": "string"
+      },
+      "keys": {
+        "items": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "type": "array"
+      },
       "limit": {
-        "maximum": 9007199254740991,
-        "minimum": 1,
         "type": "integer"
+      },
+      "maxChars": {
+        "type": "integer"
+      },
+      "messageId": {
+        "type": "string"
       },
       "offset": {
-        "description": "从 0 开始的 UTF-16 偏移，可用 file.grep 同一视图的 offset，与 cursor 互斥。",
-        "maximum": 9007199254740991,
-        "minimum": 0,
         "type": "integer"
       },
+      "pages": {
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "type": "integer"
+          },
+          "to": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
       "path": {
-        "maxLength": 32767,
-        "minLength": 1,
+        "type": "string"
+      },
+      "project": {
+        "type": "string"
+      },
+      "query": {
+        "type": "string"
+      },
+      "refresh": {
+        "type": "boolean"
+      },
+      "representation": {
+        "type": "string"
+      },
+      "representationId": {
+        "type": "string"
+      },
+      "runId": {
+        "type": "string"
+      },
+      "section": {
+        "enum": [
+          "instructions",
+          "work",
+          "item"
+        ],
+        "type": "string"
+      },
+      "source": {
+        "enum": [
+          "workspace",
+          "project",
+          "material",
+          "skill",
+          "mcp",
+          "history",
+          "handoff",
+          "operation",
+          "jobs",
+          "artifact"
+        ],
+        "type": "string"
+      },
+      "sourceId": {
+        "type": "string"
+      },
+      "target": {
+        "type": "string"
+      },
+      "textOffset": {
+        "type": "integer"
+      },
+      "ticket": {
+        "type": "string"
+      },
+      "version": {
         "type": "string"
       },
       "view": {
@@ -30,14 +133,14 @@
           "raw"
         ],
         "type": "string"
+      },
+      "waitMs": {
+        "type": "integer"
       }
     },
-    "required": [
-      "path"
-    ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "name": "file.read",
   "version": 1
 }

@@ -159,7 +159,7 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
             assessments: [{ check: 'content', verdict: 'pass', issues: [] }] }))
           return
         }
-        expect(request.tools!.map(tool => tool.name).sort()).toEqual(['context.read', 'view.check', 'view.click', 'view.input', 'view.observe'])
+        expect(request.tools!.map(tool => tool.name).sort()).toEqual(['context.read', 'view.check', 'view.observe'])
         const turn = (turns.get(fact.candidateId) ?? 0) + 1; turns.set(fact.candidateId, turn)
         if (interaction === 'cancel') { void engine.stop(parentRunId); yield completed(request, [], '取消后不提交判断。'); return }
         if (interaction === 'vision-budget') {
@@ -181,7 +181,7 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
           if (interaction === 'forbidden') { yield completed(request, [{ name: 'file.write', input: { path: filename, content: 'FORBIDDEN' } }]); return }
           const raw = request.messages.filter(message => message.role === 'tool').at(-1)!
           const data = JSON.parse(String(raw.content)).data
-          yield completed(request, [{ name: 'view.click', input: { handle: data.elements[0].handle } }]); return
+          yield completed(request, [{ name: 'view.check', input: { steps: [{ action: 'click', target: { handle: data.elements[0].handle } }] } }]); return
         }
         const failedRender = interaction === 'runtime-repair' ? request.messages.filter(message => message.role === 'tool')
           .map(message => JSON.parse(String(message.content)).data)
@@ -226,7 +226,7 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
           if (resuming) { yield completed(request, [{ name: 'workflow', input: { action: 'resume' } }]); return }
           if (nativePageProjectionTargets) {
             const listed = await host.tools.execute(parentRunId, 'fixture-observe-initial-page-identities', {
-              name: 'project.list', input: { project: refs(request)[0]!.target },
+              name: 'file.list', input: { source: 'project', project: refs(request)[0]!.target },
             })
             expect(listed.kind).toBe('read')
           }
@@ -315,7 +315,7 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
         const objectPath = paths[0]!.replace(/\.json$/, '') + '/01-文字.data.json'
         if (turn === 1) {
           observed.push('repair:first-page')
-          yield completed(request, [{ name: 'project.read', input: { path: objectPath, full: true } }])
+          yield completed(request, [{ name: 'file.read', input: { source: 'project', path: objectPath, full: true } }])
         } else if (turn === 2) yield completed(request, [{ name: 'object.update', input: { path: objectPath, properties: { frame: { width: 720 } } } }])
         else {
           expect(turn).toBe(3)
@@ -451,7 +451,7 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
     async run() {
       const record = await engine.start({ conversationId: 'parent', taskId: 'parent-task', instruction: '完成三页普通初版。',
         selection: parentSelection, ...(interaction === 'vision-budget' ? { visionSelection } : {}),
-        workspaceRoot, permission: 'full', nativeConcurrencyLimit: 2, capabilityProfile: 'glx',
+        workspaceRoot, permission: 'full', nativeConcurrencyLimit: 2, capabilityProfile: 'glx', orchestration: 'workflow',
         documents: [{ documentId: opened.documentId, writable: [{ kind: 'document' }] }],
         inputContext: { id: 'parent-input', capturedAt: Date.now(), instruction: '完成三页普通初版。',
           context: [{ message: { role: 'user', content: 'PARENT_PRIVATE_HISTORY' }, provenance: { kind: 'runtime', id: 'private-parent' } }],
@@ -459,7 +459,7 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
         async record => { parentRunId = record.runId })
       const ended = await engine.wait(record.runId)
       if (interaction) {
-        const reportDirectory = 'output/workflow-efficiency-20261110/interaction-engine-runs'
+        const reportDirectory = process.env.AI_SCRATCH ?? 'output/workflow-efficiency-20261110/interaction-engine-runs'
         await mkdir(reportDirectory, { recursive: true })
         await writeFile(path.join(reportDirectory, interaction + '-' + record.runId + '.json'),
           JSON.stringify({ ended, children: (await runs.list()).filter(record => record.frozenReview) }, null, 2))
@@ -476,7 +476,7 @@ async function fixture(review = false, loseSnapshotAcknowledgement = false, muta
       const started = await cold.resume(previous.runId, { ...previous.input, taskId: 'resume-original-candidate' },
         async record => { parentRunId = record.runId })
       const ended = await cold.wait(started.runId)
-      if (interaction) await writeFile(path.join('output/workflow-efficiency-20261110/interaction-engine-runs',
+      if (interaction) await writeFile(path.join(process.env.AI_SCRATCH ?? 'output/workflow-efficiency-20261110/interaction-engine-runs',
         interaction + '-resumed-' + started.runId + '.json'), JSON.stringify({ ended,
           children: (await runs.list()).filter(record => record.frozenReview) }, null, 2))
       if (errors.length) throw errors[0]
@@ -735,7 +735,7 @@ it('consumes a known frozen runtime defect through one scoped repair and a new i
   const repairs = children.filter(record => record.delegatedBy && !record.frozenReview && record.tools.some(tool => tool.call.name === 'object.update'))
   expect(repairs).toHaveLength(1)
   expect(repairs[0]!.input.documents[0]!.writable).toHaveLength(1)
-  expect(repairs[0]!.tools.map(tool => tool.call.name)).toEqual(['project.read', 'object.update'])
+  expect(repairs[0]!.tools.map(tool => tool.call.name)).toEqual(['file.read', 'object.update'])
   expect(repairs[0]!.tools[1]!.result).toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
   expect(h.observed.filter(value => value === 'repair:first-page')).toHaveLength(1)
   expect(h.previewCalls).toHaveLength(3) // First two scopes, then only the repaired scope.
@@ -767,10 +767,11 @@ it.each(['budget', 'vision-budget', 'unknown', 'forbidden'] as const)('keeps an 
       expect(h.checks).toBe(1)
     }
   } else if (mode === 'unknown') {
-    expect(child.tools.filter(tool => tool.call.name === 'view.click')).toHaveLength(1)
-    expect(child.tools.find(tool => tool.call.name === 'view.click')?.result).toMatchObject({ kind: 'error',
-      code: 'html-action-outcome-unknown', data: { frozenCandidate: { candidateId: child.frozenReview!.candidateId },
-        actionReceipt: { application: 'unknown' } } })
+    const checks = child.tools.filter(tool => tool.call.name === 'view.check')
+    expect(checks).toHaveLength(1)
+    expect(checks[0]!.result).toMatchObject({ kind: 'read', data: { actionReceipt: { application: 'unknown' },
+      check: { steps: [{ index: 0, result: { kind: 'error', code: 'html-action-outcome-unknown',
+        data: { frozenCandidate: { candidateId: child.frozenReview!.candidateId }, actionReceipt: { application: 'unknown' } } } }] } } })
   } else {
     expect(child.tools.find(tool => tool.call.name === 'file.write')?.result).toMatchObject({ kind: 'error', code: 'frozen-review-tool-not-authorized' })
     expect((await new CourseV10Driver().load(await readFile(h.filename))).kind).toBe('course-v10')
@@ -852,7 +853,7 @@ it('settles bounded creation stop before a parent provider can continue writing 
   const writer = timing.filter(mark => mark.runId === ended.runId && mark.stage.startsWith('writer.settlement.'))
   const undo = await h.session.execute({ documentId: beforeUndo.documentId, epoch: beforeUndo.epoch,
     baseRevision: beforeUndo.revision, operationId: 'human-takeover-after-bounded-creation-stop', actor: 'human', mutation: { type: 'undo' } })
-  const directory = 'output/creation-remediation-20261111/creation-stop-lifecycle'
+  const directory = process.env.AI_SCRATCH ?? 'output/creation-remediation-20261111/creation-stop-lifecycle'
   await mkdir(directory, { recursive: true })
   const evidence = path.join(directory, 'engine-' + Date.now() + '-' + ended.runId + '.json')
   await writeFile(evidence, JSON.stringify({ ended, children, parentTurns: h.parentTurns,

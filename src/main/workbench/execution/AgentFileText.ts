@@ -6,7 +6,8 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { readUtf8File } from '../readUtf8File'
 import type { DocumentHostService } from '../DocumentHostService'
-import type { AgentFileContext, AgentFileOutcome } from '../../../core/tools/AgentFileTools'
+import { AgentFileOutcomeUnknown, type AgentFileContext, type AgentFileOutcome } from '../../../core/tools/AgentFileTools'
+import { WorkspaceFilesError } from '../WorkspaceFiles'
 import { htmlAuthorRead, htmlAuthorReadHint } from '../../../core/tools/htmlAuthorRead'
 import { TextDriver } from '../../../core/drivers/TextDriver'
 import { isSourceDocumentModel, sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
@@ -127,7 +128,7 @@ export class AgentFileText {
         version: current.version, dirty: false, truncated, ...(nextCursor ? { nextCursor } : {}) } }
     }
     const current = opened ? liveSource(opened) : await this.source(filename)
-    if (position && position.version !== current.version) throw new Error('文件分页已失效或版本已改变，请从首页重新读取')
+    if (position && !await this.matchesVersion(filename, current, position.version)) throw new Error('文件分页已失效或版本已改变，请从首页重新读取')
     const author = view === 'author' ? htmlAuthorRead(current.source) : undefined
     const text = author?.source ?? current.source
     const end = pageEnd(text, offset, limit)
@@ -165,9 +166,14 @@ export class AgentFileText {
       const root = await this.host.files.registerRoot(directory)
       if (!samePath(root.resolvedPath, directory)) throw new Error('目标文件夹已改变，请重新确认')
       context.assertActive?.()
-      const receipt = await this.host.files.createFile({ operationId, workspaceId: root.workspaceId,
-        ...((copy || context.htmlCopyFrom) && { htmlResources: context.draftResources, exclusive: true }),
+      const receipt = await this.host.files.createFile({ operationId, workspaceId: root.workspaceId, exclusive: true,
+        ...((copy || context.htmlCopyFrom) && { htmlResources: context.draftResources }),
         targetDirectoryId: root.rootEntryId, name: path.basename(filename), format: 'file', bytes: Buffer.from(content, 'utf8') }, context.assertActive)
+        .catch(error => {
+          // Known refusals retain their normal receipt. A lost acknowledgement cannot authorize a second create.
+          if (error instanceof WorkspaceFilesError && error.code !== 'tool-outcome-unknown') throw error
+          throw new AgentFileOutcomeUnknown(error instanceof Error ? error.message : String(error))
+        })
       const created = receipt.items.find(item => item.status === 'success')
       return { data: { path: filename, operation: receipt, saved: !!created,
         ...(copy?.notice ? { advisories: [{ code: 'authoring-preserved', message: copy.notice }] } : {}),

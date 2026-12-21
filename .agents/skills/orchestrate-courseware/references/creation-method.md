@@ -20,7 +20,7 @@
 
 ## 素材和参考
 
-需要参考时，内置工作台用 `skills.read {skill:"orchestrate-courseware",path:"references/creative-reference.md"}` 取得随附参考的实际入口，再读取所需条目；仓库环境可用 `creative-reference/README.md`。参考可以提供内容观察、艺术方向、组合方式或局部实现，没有合适条目即可直接原创，不预读全库。
+需要参考时，内置工作台用 `file.read {source:"skill",sourceId:"orchestrate-courseware",path:"references/creative-reference.md"}` 取得随附参考的实际入口，再读取所需条目；仓库环境可用 `creative-reference/README.md`。参考可以提供内容观察、艺术方向、组合方式或局部实现，没有合适条目即可直接原创，不预读全库。
 
 选择参考时看清具体片段解决了什么问题、依赖什么条件、哪些决定可以改变。可直接复用适合当前作品的高质量局部，也可跨题材理解其关系；不必连同整作结构与外观一起采用。[表达范例](web-composition-examples.md)用于理解机制、反馈和构图，不是必套模板。
 

@@ -521,7 +521,7 @@ export function creationReviewGoal(candidate: CreationCandidate, review: Creatio
   const observes = interactive || candidate.storage === 'document' && checks.includes('visual')
   const priorBlockers = priorIssues.filter(issue => issue.severity === 'blocking' && candidate.scopes.some(scope => scope.path === issue.scope))
   return (interactive
-    ? '只检查这个冻结候选。在独立预览中按实际设计使用 view.check 顺序检查已知动作和结果，必要时用 view.observe、view.click、view.input 取得证据。动作后的画面和状态直接用于判断。不读取父历史、不编辑、不委派、不自行返修。\n'
+    ? '只检查这个冻结候选。在独立预览中按实际设计使用 view.check 检查单步或连续动作和结果，必要时用 view.observe 取得证据。动作后的画面和状态直接用于判断。不读取父历史、不编辑、不委派、不自行返修。\n'
     : observes ? '只检查这个正式候选，在独立预览使用 view.observe 取得声明的视觉证据；不扩大为交互检查，不读取父历史、不编辑、不委派、不自行返修。只报告阻断缺陷与必要建议；风格偏好不算阻断。\n'
     : '只判断这个冻结候选，不读取父历史，不编辑、不委派、不重复截图或开启返修循环。只报告阻断缺陷与必要建议；风格偏好不算阻断。\n')
     + JSON.stringify({ candidateId: candidate.id, ...(context ? { context } : {}), criteria: review.criteria, checks,

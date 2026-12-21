@@ -78,12 +78,12 @@ async function fixture(projectable = false) {
   const list = async () => {
     const files: Entry[] = []; let offset = 0
     for (;;) {
-      const listing = data<Listing>(await call('project.list', { offset, limit: 1000 })); files.push(...listing.files)
+      const listing = data<Listing>(await call('file.list', { source: 'project', offset, limit: 1000 })); files.push(...listing.files)
       if (listing.nextOffset === undefined) return files
       offset = listing.nextOffset
     }
   }
-  const read = async (path: string) => data<Entry>(await call('project.read', { path, full: true }))
+  const read = async (path: string) => data<Entry>(await call('file.read', { source: 'project', path, full: true }))
   const human = async (edits: ComponentEdit[]) => {
     const current = snapshot()
     expect(await session.execute({ documentId: current.documentId, epoch: current.epoch, baseRevision: current.revision,

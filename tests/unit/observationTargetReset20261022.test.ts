@@ -10,7 +10,7 @@ vi.mock('../../src/player/componentPlatform/publishedPlayer', () => ({
   mountPublishedCourseV3: observed.mounts.mockImplementation(async (_payload, _root, options) => {
     const location = options.initialSurfaceId
     observed.order.push(`mount:${location}`)
-    return { navigation: { read: () => ({ locationId: location }), currentStateId: () => options.initialStateId },
+    return { navigation: { read: () => ({ locationId: location, interactive: false }), readControls: () => ({ actions: [] }), currentStateId: () => options.initialStateId },
       runtime: { runtimeDiagnostics: () => [] },
       dispose: async () => { observed.order.push(`dispose:${location}`) } }
   }),
@@ -50,22 +50,25 @@ it('reports current mounted author-navigation gaps and clears them after real bi
     runtime: { runtimeDiagnostics: () => [], readPresenterCommands: () => [] }, waitForCaptureReady: async () => {}, dispose: async () => {},
   }))
   const before = await renderObservationSnapshot({ published, locationId: 'first', interactive: true })
-  expect(before.diagnostics).toEqual([expect.stringContaining('正式作者导航覆盖')])
-  expect(before.diagnostics[0]).toContain('宿主当前会补的入口：next、directory')
+  expect(before.navigation?.hostFallback.supplements).toEqual(['next', 'directory'])
+  expect(before.diagnostics[0]).toContain('宿主补充入口：next、directory')
   expect(before.diagnostics[0]).toContain('不是作品必备按钮清单')
   expect(before.diagnostics[0]).toContain('window.courseNavigationReady.then(nav =>')
   expect(before.diagnostics[0]).toContain('nav.bindControl(element, action)')
   expect(before.diagnostics[0]).toContain('context.teacherController.bindControl(element, action)')
-  expect(before.diagnostics[0]).toContain('skills.read({skill:"orchestrate-courseware",path:"references/teacher-controller.md"})')
+  expect(before.diagnostics[0]).toContain('file.read({source:"skill",sourceId:"orchestrate-courseware",path:"references/teacher-controller.md"})')
   const read = Reflect.get(window, '__COURSEWARE_OBSERVATION_READ__') as () => Promise<ObservationWorkerResult>
   // A visible conditional/disabled control still registers its legitimate action.
   actions = [{ type: 'scene.next' }]
-  expect((await read()).diagnostics).toEqual([])
+  const bound = await read()
+  expect(bound.navigation?.formalBindings).toEqual(actions)
+  expect(bound.navigation?.hostFallback.supplements).toEqual([])
+  expect(bound.diagnostics).toEqual([])
   actions = []
   locationId = 'second'
   const second = await read()
   expect(second.locationId).toBe('second')
-  expect(second.diagnostics).toEqual([expect.stringContaining('宿主当前会补的入口：previous、directory')])
+  expect(second.diagnostics).toEqual([expect.stringContaining('宿主补充入口：previous、directory')])
   actions = [{ type: 'scene.previous' }]
   expect((await read()).diagnostics).toEqual([])
   actions = []

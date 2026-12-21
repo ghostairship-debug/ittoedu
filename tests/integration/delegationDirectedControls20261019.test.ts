@@ -3,17 +3,20 @@ import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
+import { DelegationJobService, type DelegationJobSnapshot } from '../../src/main/workbench/delegation/DelegationJobService'
 import { NativeTaskRunner, type NativeExecutionEnginePort } from '../../src/main/workbench/delegation/NativeTaskRunner'
 import type { ExecutionRunRecord, ExecutionStart } from '../../src/shared/workbench/execution'
 import { modelToolResult, serviceToolOutcome } from '../../src/core/tools/modelToolResult'
 import { HostToolCoordinator } from '../../src/core/tools/HostToolServices'
+import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
+import { workbenchServiceRegistration } from '../../src/core/tools/WorkbenchServiceTools'
+import { delegationJobProducer, executionCompletionIssues, runningExecutionJobs } from '../../src/main/workbench/execution/executionOutcome'
 import { HostJobService } from '../../src/main/workbench/jobs/HostJobService'
 import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import type { ImageGenerationService } from '../../src/main/workbench/images/ImageGenerationService'
 import { delegationArtifactSource } from '../../src/core/tools/HostArtifactTools'
 import type { DelegationTarget } from '../../src/shared/workbench/toolPorts'
-import { workbenchServiceSchemas } from '../../src/core/tools/WorkbenchServiceTools'
+import { ordinaryJobCall } from '../../src/core/tools/ordinaryJobs'
 
 const cleanups: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
@@ -68,6 +71,125 @@ async function fixture() {
   return { root, service, records, releases, start, message, steer, resume }
 }
 
+it('publishes the ACP job on its own operation and stops only the matching worker', async () => {
+  const root = await fs.mkdtemp(path.join(tmpdir(), 'delegation-acp-stop-'))
+  const signals = new Map<string, AbortSignal>(), cards: DelegationJobSnapshot[] = []
+  const service = new DelegationJobService({
+    directory: path.join(root, 'jobs'), copyRootBase: path.join(root, 'copies'), maxConcurrentNativePerRun: 2,
+    acpRunner: {
+      availability: async () => ({ ready: true, reason: 'fixture' }),
+      run: async (request, options) => {
+        const signal = options.signal!
+        signals.set(request.jobId, signal)
+        if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+        return { taskId: request.taskId, status: 'cancelled', reason: 'controlled stop', artifacts: [], externalChangesPossible: false }
+      },
+    },
+  })
+  const unsubscribe = service.subscribeChildren(job => cards.push(job))
+  cleanups.push(() => fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
+  cleanups.push(async () => { unsubscribe(); await service.cancelRun('parent') })
+  const [{ ExecutionDesktopService }, { ExecutionSettingsStore }, { DocumentHostService }] = await Promise.all([
+    import('../../src/main/workbench/execution/ExecutionDesktopService'),
+    import('../../src/main/workbench/providers/ExecutionSettingsStore'),
+    import('../../src/main/workbench/DocumentHostService'),
+  ])
+  const documents = new DocumentHostService(path.join(root, 'documents'))
+  const settings = new ExecutionSettingsStore({ directory: path.join(root, 'settings'), encryption: {
+    isEncryptionAvailable: () => true, encryptString: text => Buffer.from(text), decryptString: bytes => bytes.toString(),
+  } })
+  const desktop = new ExecutionDesktopService({ directory: path.join(root, 'desktop'), documents, settings,
+    delegation: service, authorizeWorkspaceRoot: async resolvedPath => ({ resolvedPath }), fetch: async () => { throw new Error('No network') } })
+  cleanups.push(async () => { await desktop.shutdown(); await desktop.events.flushMaintenance() })
+  const { workspace: { workspaceId } } = await desktop.operate({ type: 'workspace', root }) as { workspace: { workspaceId: string } }
+  const conversation = await desktop.conversations.createConversation({ workspaceId })
+  const { conversationId } = conversation
+  await desktop.conversations.updateConversation({ workspaceId, conversationId, expectedRevision: conversation.revision,
+    patch: { runIndex: { ...conversation.runIndex, builtinRunIds: ['parent'] } } })
+  const parent = record('parent', input(conversationId))
+  parent.status = 'completed'
+  parent.tools = ['delegate-one', 'delegate-two'].map(callId => ({ requestId: 'request', callId, providerCallId: callId,
+    call: { name: 'delegate.acp', input: {} }, state: 'returned', result: { kind: 'read', data: { job: callId } } }))
+  await desktop.runs.save(parent)
+  for (const jobId of ['delegate-one', 'delegate-two']) {
+    await service.startAcp({ runId: 'parent', jobId, taskId: documents.tools.operationIdentity('parent', jobId), permission: 'workspace',
+      intent: { goal: jobId, executor: { kind: 'acp', agentId: 'codex' }, outputs: ['result.txt'] } })
+  }
+  await vi.waitFor(() => expect(signals.size).toBe(2))
+  expect(cards.findLast(card => card.jobId === 'delegate-one')).toMatchObject({
+    originOperationId: documents.tools.operationIdentity('parent', 'delegate-one'), executionKind: 'acp', status: 'running', terminal: false })
+  const identity = { workspaceId, conversationId, parentRunId: 'parent', jobId: 'delegate-one' }
+  expect(await desktop.operate({ ...identity, type: 'delegation-child' })).toMatchObject({ view: { executionKind: 'acp', status: 'running' }, run: null })
+  const unrelated = await desktop.conversations.createConversation({ workspaceId })
+  await expect(desktop.operate({ ...identity, type: 'delegation-stop', conversationId: unrelated.conversationId })).rejects.toThrow()
+  for (const type of ['delegation-message', 'delegation-resume'])
+    await expect(desktop.operate({ ...identity, type, submissionId: crypto.randomUUID(), text: 'blocked' })).rejects.toThrow()
+  await expect(service.cancel('other', 'delegate-one')).rejects.toMatchObject({ code: 'job-not-authorized' })
+  expect(signals.get('delegate-one')?.aborted).toBe(false)
+  expect(await desktop.operate({ ...identity, type: 'delegation-stop' })).toMatchObject({ executionKind: 'acp', status: 'cancelled' })
+  expect(signals.get('delegate-one')?.aborted).toBe(true)
+  expect(cards.findLast(card => card.jobId === 'delegate-one')).toMatchObject({ status: 'cancelled', stopped: true, terminal: true })
+  await vi.waitFor(async () => {
+    const timeline = await desktop.events.snapshot(conversationId)
+    expect(timeline.items.find(item => item.itemId === identity.jobId)?.data.delegationChild)
+      .toMatchObject({ executionKind: 'acp', status: 'cancelled', terminal: true })
+  })
+  expect(signals.get('delegate-two')?.aborted).toBe(false)
+  expect(await service.status('parent', 'delegate-two')).toMatchObject({ status: 'running', stopped: false })
+  expect(await service.listNative(['parent'])).toEqual([])
+  const receipts = parent.tools.map(tool => ({ ...tool, result: { kind: 'read' as const,
+    data: { ...cards.findLast(card => card.jobId === tool.callId)!, job: tool.callId } } }))
+  expect(receipts.map(tool => serviceToolOutcome(tool.call.name, tool.result)?.status)).toEqual(['failed', 'pending'])
+  expect(runningExecutionJobs({ ...parent, tools: receipts })).toEqual([
+    { kind: 'delegation', job: 'delegate-two', callId: 'delegate-two' }])
+})
+
+it('lets only a participating read-only child reply through the existing native agent without granting a new task', async () => {
+  const h = await fixture(), first = await h.start('first'), second = await h.start('second')
+  const registry = new DocumentRegistry({ drivers: [], createId: () => 'unused', bindingKey: binding => binding.path,
+    persistence: { async append() { throw new Error('No writes') }, async save() { throw new Error('No writes') } } })
+  const startNative = vi.fn(h.service.startNative.bind(h.service))
+  const resumeNative = vi.fn(h.service.resumeNative.bind(h.service))
+  const gateway = new DocumentToolGateway(registry, [], () => 'unused', { services: { delegation: {
+    availability: () => ({ ready: true, reason: 'fixture' }), startManaged: input => h.service.startManaged(input),
+    startNative, resumeNative, message: h.service.message.bind(h.service), readArtifact: h.service.readArtifact.bind(h.service),
+    cancel: h.service.cancel.bind(h.service), cancelRun: h.service.cancelRun.bind(h.service),
+  } } })
+  const grant = { actor: 'agent' as const, documents: [], fileAccess: { permission: 'read-only' as const, workspaceRoot: h.root } }
+  const delegatedBy = { runId: 'parent', jobId: 'first' }
+  await gateway.beginRun({ ...grant, runId: 'parent', fileAccess: { ...grant.fileAccess, permission: 'workspace' } })
+  await gateway.beginRun({ ...grant, runId: first, delegatedBy })
+  await gateway.beginRun({ ...grant, runId: 'unrelated' })
+  await gateway.beginRun({ ...grant, runId: 'review', delegatedBy, frozenReview: {
+    candidateId: 'fixture', sourceJob: 'first', scopes: [{ path: 'lesson', version: 'one', locationId: 'slide', snapshot: {} as never }] } })
+  const call = { name: 'delegate.agent', input: { job: 'first', text: '需要核实日期' } }
+  const agent = workbenchServiceRegistration(call.name)!
+  expect(typeof agent.effect === 'function' && agent.effect(call.input)).toBe('delegation-message')
+  expect(delegationJobProducer({ call })).toBe(false)
+  const permitted = (await gateway.describeRun(first)).find(tool => tool.name === call.name)
+  expect(permitted?.schema).toMatchObject({ properties: { job: {}, text: {} }, additionalProperties: false })
+  expect(permitted?.schema.properties).not.toHaveProperty('goal')
+  const accepted = await gateway.execute(first, 'question', call)
+  expect(modelToolResult(call.name, accepted)).toMatchObject({ kind: 'read', data: {
+    status: 'accepted', senderRunId: first, targetRunId: 'parent', job: 'first' } })
+  const run = record(first)
+  run.tools.push({ state: 'returned', call, callId: 'question', providerCallId: 'question', requestId: 'request', result: accepted })
+  expect(executionCompletionIssues(run)).toEqual([])
+  expect(await gateway.execute(first, 'sibling', { ...call, input: { ...call.input, job: 'second' } }))
+    .toMatchObject({ kind: 'read', data: { targetRunId: second } })
+  expect(await gateway.execute('parent', 'feedback', call)).toMatchObject({ kind: 'read', data: { targetRunId: first } })
+  for (const runId of ['unrelated', 'review']) {
+    expect((await gateway.describeRun(runId)).some(tool => tool.name === call.name)).toBe(false)
+    expect(await gateway.execute(runId, 'forbidden', call)).toMatchObject({ kind: 'error' })
+  }
+  const task = { goal: '不得启动', delivery: 'text' }
+  for (const [index, input] of [task, { ...task, job: 'first' }, { ...task, ...call.input }].entries())
+    expect(await gateway.execute(first, 'forbidden-' + index, { name: call.name, input })).toMatchObject({ kind: 'error' })
+  expect(h.message).toHaveBeenCalledTimes(3)
+  expect(startNative).not.toHaveBeenCalled()
+  expect(resumeNative).not.toHaveBeenCalled()
+})
+
 it('delivers a sibling message only to its named job in the same host-owned tree and preserves sender identity', async () => {
   const h = await fixture(), first = await h.start('first'), second = await h.start('second')
   const before = structuredClone(h.records.get(second)!.input)
@@ -119,7 +241,7 @@ it('projects normal job receipts without normalized or raw usage while retaining
     expect(result).toMatchObject({ kind: 'read', data: { requestDigest: 'identity', status: 'ready', artifacts: ledger.artifacts } })
     expect(JSON.stringify(result)).not.toMatch(/usage|inputTokens|private|counters/)
   }
-  for (const name of ['job.status', 'job.wait', 'job.cancel']) {
+  for (const name of ['file.read', 'local.run', 'job.status', 'job.wait', 'job.cancel']) {
     const result = modelToolResult(name, { kind: 'read', data: { kind: 'delegation', jobId: 'job', status: 'ready', terminal: true,
       snapshot: ledger, usage: ledger.usage } })
     expect(JSON.stringify(result)).not.toMatch(/usage|inputTokens|private|counters/)
@@ -129,7 +251,7 @@ it('projects normal job receipts without normalized or raw usage while retaining
 })
 
 it('uses the same job outcome semantics for waiting, definite failure, stopped and unknown owner receipts', () => {
-  for (const name of ['job.status', 'job.wait', 'job.cancel']) {
+  for (const name of ['file.read', 'local.run', 'job.status', 'job.wait', 'job.cancel']) {
     const outcome = (status: string, extra = {}) => serviceToolOutcome(name, { kind: 'read', data: {
       kind: 'delegation', jobId: 'child', status, terminal: !['running', 'preparing'].includes(status),
       snapshot: { reason: 'native exit 2', ...extra } } })
@@ -174,22 +296,23 @@ it('reads each job owner diagnostic only through the explicit canonical status d
   registry, { resolveImage: async () => { throw new Error('No image access') }, active() {}, ownsDocument: () => false,
     provideImage: async () => { throw new Error('No image access') }, readImage: async () => { throw new Error('No image access') } })
   await host.beginRun({ runId: 'parent', actor: 'agent', documents: [], fileAccess: { permission: 'read-only', workspaceRoot: tmpdir() } })
-  for (const kind of ['image', 'compute', 'delegation'] as const) {
-    const normal = await host.jobStatus('parent', { kind, jobId: `${kind}-one` })
-    expect(JSON.stringify(modelToolResult('job.status', normal))).not.toMatch(/usage|inputTokens|original-request/)
-    const input = workbenchServiceSchemas['job.status'].parse({ job: `${kind}-one`, detail: 'diagnostic' })
-    const diagnostic = await host.jobStatus('parent', { kind, jobId: input.job, detail: input.detail })
-    expect(modelToolResult('job.status', diagnostic)).toMatchObject({ kind: 'read', data: { detail: 'diagnostic', snapshot: { usage: ledger } } })
+  const read = (runId: string, job: string, detail?: 'diagnostic') =>
+    ordinaryJobCall(host, runId, 'read', 'digest', { name: 'file.read', input: { source: 'jobs', job, detail } })
+  for (const job of ['image-one', 'compute-one', 'delegate-one']) {
+    const normal = await read('parent', job)
+    expect(JSON.stringify(modelToolResult('file.read', normal))).not.toMatch(/usage|inputTokens|original-request/)
+    const diagnostic = await read('parent', job, 'diagnostic')
+    expect(modelToolResult('file.read', diagnostic)).toMatchObject({ kind: 'read', data: { detail: 'diagnostic', snapshot: { usage: ledger } } })
     expect(JSON.stringify(modelToolResult('job.wait', diagnostic))).not.toContain('original-request')
   }
   status = 'failed'
   await host.beginRun({ runId: 'continuation', actor: 'agent', documents: [], fileAccess: { permission: 'read-only', workspaceRoot: tmpdir() } })
   host.authorizeContinuationReads('continuation', ['parent'])
-  await expect(host.jobStatus('continuation', { kind: 'delegation', jobId: 'delegation-one' })).rejects.toThrow('原作业不是可读取')
-  const failedDiagnostic = await host.jobStatus('continuation', { kind: 'delegation', jobId: 'delegation-one', detail: 'diagnostic' })
+  await expect(read('continuation', 'delegate-one')).rejects.toThrow('原作业不是可读取')
+  const failedDiagnostic = await read('continuation', 'delegate-one', 'diagnostic')
   expect(failedDiagnostic).toMatchObject({ kind: 'read', data: { snapshot: { status: 'failed', usage: ledger } } })
-  expect(serviceToolOutcome('job.status', failedDiagnostic)).toBeNull()
-  await expect(host.jobCancel('continuation', { kind: 'delegation', jobId: 'delegation-one' })).rejects.toThrow()
+  expect(serviceToolOutcome('file.read', failedDiagnostic)).toBeNull()
+  await expect(host.jobCancel('continuation', { kind: 'delegation', jobId: 'delegate-one' })).rejects.toThrow()
 })
 
 it('passes frozen identity to the current target owner across parent runs instead of replaying an old scope or page alias', async () => {
@@ -223,7 +346,11 @@ it('passes frozen identity to the current target owner across parent runs instea
   h.records.set('continued-parent', record('continued-parent'))
   await host.beginRun({ runId: 'continued-parent', actor: 'agent', documents: [], fileAccess: { permission: 'workspace', workspaceRoot: h.root } })
   host.authorizeContinuationReads('continued-parent', ['parent'])
-  const result = await host.resumeNativeDelegate('continued-parent', 'resume-local', { job: 'regional', goal: 'Repair the control', outputs: ['result.html'] })
+  const agent = workbenchServiceRegistration('delegate.agent')!
+  const resume = { job: 'regional', goal: 'Repair the control', outputs: ['result.html'] }
+  expect(typeof agent.effect === 'function' && agent.effect(resume)).toBe('delegation-job')
+  const result = await agent.handler({ host, runId: 'continued-parent', operationId: 'resume-local',
+    fetchImage: vi.fn(), useAsset: vi.fn(), saveAsset: vi.fn(), importAsset: vi.fn(), deleteAsset: vi.fn(), updateAsset: vi.fn() }, resume)
   const nextJob = (result.kind === 'read' ? result.data as { job: string } : null)!.job
   await vi.waitFor(async () => expect((await h.service.status('continued-parent', nextJob)).childRunId).toBeTruthy())
   expect(targetContext).toHaveBeenCalledExactlyOnceWith('continued-parent', undefined, frozen)

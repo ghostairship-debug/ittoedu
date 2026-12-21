@@ -316,8 +316,8 @@ export class AcpAgentHost {
         const handoff = this.handoff && acpHandoffContent(this.handoff);
         const content = [...(handoff ? [handoff] : []),
           ...(prepared?.capabilityContext ? [{ type: 'text', text: prepared.capabilityContext }] : []),
-          ...(prepared?.pageTarget ? [{ type: 'text', text: '当前网页已打开，本轮文档 target=' + JSON.stringify(prepared.pageTarget)
-            + '。旧句柄不可复用，无需另行打开取柄。缺定义按需 tools.load，tools.call 调用，保存用 file.save。' }] : []),
+          ...(prepared?.pageTarget ? [{ type: 'text', text: '当前文档本轮 target=' + JSON.stringify(prepared.pageTarget) }] : []),
+          ...(prepared?.documentTargets ? [{ type: 'text', text: '本轮文档 target（按 documentId）' + JSON.stringify(prepared.documentTargets) }] : []),
           ...(prepared?.taskSkills ?? []).map(entry => ({ type: 'text', text: formatTaskSkillContext(entry).content })),
           { type: 'text', text }];
         const result = await session.prompt(content);

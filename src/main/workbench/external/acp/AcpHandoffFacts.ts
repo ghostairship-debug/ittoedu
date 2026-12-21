@@ -5,11 +5,12 @@ import type { ExecutionBlobRef, ExecutionItem, ExecutionProjection } from '../..
 import { emptyAcpHandoff } from './AcpHandoff';
 
 const offset = z.number().int().nonnegative().optional();
+const source = z.literal('handoff').optional();
 export const acpHandoffReadSchema = z.discriminatedUnion('section', [
-  z.object({ section: z.literal('instructions'), offset, limit: z.number().int().min(1).max(40).optional(),
+  z.object({ source, section: z.literal('instructions'), offset, limit: z.number().int().min(1).max(40).optional(),
     messageId: z.string().min(1).optional(), textOffset: offset }).strict(),
-  z.object({ section: z.literal('work'), offset, limit: z.number().int().min(1).max(40).optional() }).strict(),
-  z.object({ section: z.literal('item'), runId: z.string().min(1), itemId: z.string().min(1),
+  z.object({ source, section: z.literal('work'), offset, limit: z.number().int().min(1).max(40).optional() }).strict(),
+  z.object({ source, section: z.literal('item'), runId: z.string().min(1), itemId: z.string().min(1),
     field: z.enum(['input', 'output', 'diff', 'error', 'text', 'decision', 'facts']).optional(), offset,
     limit: z.number().int().min(1).max(6000).optional() }).strict(),
 ]);
@@ -23,8 +24,10 @@ export interface AcpHandoffFactsOptions {
 }
 
 const preview = (text: string, size: number) => text.length > size ? text.slice(0, size) + '…（原文可回读）' : text;
+const handoffRead = <T extends AcpHandoffReadInput>(input: T) =>
+  ({ tool: 'file.read' as const, input: { source: 'handoff' as const, ...input } });
 const itemRead = (item: Pick<ExecutionItem, 'runId' | 'itemId'>, field: Extract<AcpHandoffReadInput, { section: 'item' }>['field'] = 'output') =>
-  ({ tool: 'handoff.read' as const, input: { section: 'item' as const, runId: item.runId, itemId: item.itemId, field } });
+  handoffRead({ section: 'item', runId: item.runId, itemId: item.itemId, field });
 const workItem = (item: ExecutionItem) => item.itemId !== 'native-session'
   && (['tool', 'edit', 'document.commit', 'document.save', 'run.state', 'run.end'].includes(item.type)
     || item.type === 'image' && item.source === 'external-mcp' && item.data.resourceIds?.some(id => id.startsWith('workspace-image:')));
@@ -99,8 +102,8 @@ export class AcpHandoffFacts {
         confirmedDecisionCount: decisions.length, includedDecisions: confirmedDecisions.length,
         unfinishedRunCount: outstanding.length, pendingOperationCount: pending.length,
         ...(execution ? { eventCursor: execution.cursor } : {}),
-        instructions: { tool: 'handoff.read', input: { section: 'instructions', offset: instructions.length } },
-        work: { tool: 'handoff.read', input: { section: 'work', offset: 0 } } },
+        instructions: handoffRead({ section: 'instructions', offset: instructions.length }),
+        work: handoffRead({ section: 'work', offset: 0 }) },
     };
   }
 
@@ -117,7 +120,7 @@ export class AcpHandoffFacts {
         const text = message.text.slice(start, start + 6000), next = start + text.length;
         return { conversationId: conversation.conversationId, messageId: message.messageId, createdAt: message.createdAt,
           text, offset: start, totalCharacters: message.text.length, hasMore: next < message.text.length,
-          ...(next < message.text.length ? { next: { tool: 'handoff.read', input: { section: 'instructions', messageId: message.messageId, textOffset: next } } } : {}) };
+          ...(next < message.text.length ? { next: handoffRead({ section: 'instructions', messageId: message.messageId, textOffset: next }) } : {}) };
       }
       const start = input.offset ?? 0, limit = input.limit ?? 20;
       if (start > messages.length) throw new Error('用户指令游标越界');
@@ -125,8 +128,8 @@ export class AcpHandoffFacts {
       return { conversationId: conversation.conversationId, total: messages.length, offset: start, hasMore: next < messages.length,
         instructions: selected.map(message => ({ messageId: message.messageId, createdAt: message.createdAt,
           text: preview(message.text, 600), truncated: message.text.length > 600,
-          read: { tool: 'handoff.read', input: { section: 'instructions', messageId: message.messageId } } })),
-        ...(next < messages.length ? { next: { tool: 'handoff.read', input: { section: 'instructions', offset: next } } } : {}) };
+          read: handoffRead({ section: 'instructions', messageId: message.messageId }) })),
+        ...(next < messages.length ? { next: handoffRead({ section: 'instructions', offset: next }) } : {}) };
     }
     if (!execution) throw new Error('当前宿主未提供持久执行记录，不能把旧票据当作可恢复结果');
     if (input.section === 'work') {
@@ -136,7 +139,7 @@ export class AcpHandoffFacts {
       return { conversationId: conversation.conversationId, eventCursor: execution.cursor, total: items.length,
         offset: start, hasMore: next < items.length, items: selected.map(workSummary),
         note: '只读持久执行事实；完成状态不等于保存或目标达成。原连接票据不授予重放权限。',
-        ...(next < items.length ? { next: { tool: 'handoff.read', input: { section: 'work', offset: next } } } : {}) };
+        ...(next < items.length ? { next: handoffRead({ section: 'work', offset: next }) } : {}) };
     }
     const item = items.find(candidate => candidate.runId === input.runId && candidate.itemId === input.itemId);
     if (!item) throw new Error('执行项不属于当前会话或不是可交接的公开事实');
@@ -157,7 +160,7 @@ export class AcpHandoffFacts {
     const value = text.slice(start, start + limit), next = start + value.length;
     return { conversationId: conversation.conversationId, ...workSummary(item), field, text: value,
       offset: start, totalCharacters: text.length, hasMore: next < text.length,
-      ...(next < text.length ? { next: { tool: 'handoff.read', input: { section: 'item', runId: item.runId, itemId: item.itemId, field, offset: next, limit } } } : {}) };
+      ...(next < text.length ? { next: handoffRead({ section: 'item', runId: item.runId, itemId: item.itemId, field, offset: next, limit }) } : {}) };
   }
 
   private async blob(ref: ExecutionBlobRef): Promise<string> {

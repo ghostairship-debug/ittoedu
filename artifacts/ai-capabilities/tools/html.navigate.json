@@ -1,5 +1,6 @@
 {
-  "description": "将当前 HTML 预览翻到指定页码（从 0 开始），随后返回该页真实状态和截图；只在本任务绑定的页面内操作。",
+  "catalog": "extension",
+  "description": "将当前 HTML 预览翻到指定页码（从 0 开始），随后返回该页真实状态和截图。只在本任务绑定的页面内操作。",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
@@ -15,10 +16,10 @@
     ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "manual": {
     "group": "read",
-    "label": "html.navigate",
+    "label": "HTML 翻页",
     "targetKinds": [
       "document"
     ]

@@ -1,4 +1,5 @@
 {
+  "catalog": "extension",
   "description": "批量修改文字或项目颜色。模板副本已有定稿 Markdown 对照表时，用副本文档 target，request 填 {kind:\"fields\",scope:\"course\",table:{from,columns:{page,original,replacement}}}，列名使用原表名称。回执 templateRows 给出匹配行数及问题行。手填时用 surface.remix.inspect(scope=course) 返回的 target，request 中以 replacements 提供字段引用与新文字。普通查找替换及颜色在 course 范围可用文档或页面 target；page 改本页，surface 包含全局层，course 与 surface 需要整课授权。",
   "inputSchema": {
     "$defs": {
@@ -178,7 +179,7 @@
     ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "manual": {
     "group": "edit",
     "label": "批量内容与颜色",

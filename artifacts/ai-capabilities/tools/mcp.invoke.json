@@ -1,4 +1,5 @@
 {
+  "catalog": "service",
   "description": "调用当前任务发现且获授权的外部 MCP 工具；外部写操作需宿主逐项核准，未知结果不自动重发。",
   "inputSchema": {
     "$defs": {
@@ -30,7 +31,7 @@
     ],
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "manual": {
     "group": "edit",
     "label": "mcp.invoke",

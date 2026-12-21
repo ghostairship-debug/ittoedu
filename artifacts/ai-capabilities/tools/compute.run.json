@@ -1,90 +1,55 @@
 {
-  "description": "以当前用户权限运行 Python。传 code 或 script（工作区 .py 路径）。可用 file.write 写工作区 tools/，tools.load 查找。传 project 或非空 projectSources 时 script 改取工程内 tools/*.py，可用 project.apply 保存。执行前先了解脚本用途。dependencies 如 [\"openpyxl>=3.1\"]，或脚本头 PEP 723 普通 dependencies 数组，隔离安装所列库。[] 不备额外库，省略默认提供 NumPy、pandas、Matplotlib。sources（任务输入）、projectSources（工程素材、entry.html 或 .content.html 当前网页、.program/ 原稿）按当前稿冻结至 os.environ[\"GUOLING_INPUT_DIR\"]，inputArgs:true 按序传入 sys.argv[1:]，源稿随附资源保留相对路径，不占额外参数。当前网页与原稿同名时分目录，以实参路径为准。当前目录即 GUOLING_OUTPUT_DIR。ready 成果的 source 可直接传给 project.apply 的 from，或用 artifact.save 另存。",
+  "catalog": "core",
+  "description": "在受管环境运行 Python 代码或脚本，或以 job 和 cancel 停止原作业。",
   "inputSchema": {
-    "$defs": {
-      "__schema0": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "__schema1": {
-        "$ref": "#/$defs/__schema2"
-      },
-      "__schema2": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "__schema3": {
-        "items": {
-          "$ref": "#/$defs/__schema2"
-        },
-        "type": "array"
-      },
-      "__schema4": {
-        "$ref": "#/$defs/__schema2",
-        "description": "本任务整件可编辑工程的 target 句柄。"
-      },
-      "__schema5": {
-        "$ref": "#/$defs/__schema6",
-        "description": "非空时默认使用本任务当前可整件编辑的工程。当前网页用 entry.html 或 .content.html 路径，原稿文件用 .program/ 下的路径，也可传工程素材路径。"
-      },
-      "__schema6": {
-        "items": {
-          "$ref": "#/$defs/__schema2"
-        },
-        "type": "array"
-      },
-      "__schema7": {
-        "items": {
-          "$ref": "#/$defs/__schema2"
-        },
-        "type": "array"
-      },
-      "__schema8": {
-        "type": "boolean"
-      },
-      "__schema9": {
-        "items": {
-          "$ref": "#/$defs/__schema2"
-        },
-        "type": "array"
-      }
-    },
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
+      "cancel": {
+        "type": "boolean"
+      },
       "code": {
-        "$ref": "#/$defs/__schema0"
+        "type": "string"
       },
       "dependencies": {
-        "$ref": "#/$defs/__schema3"
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
       },
       "inputArgs": {
-        "$ref": "#/$defs/__schema8"
+        "type": "boolean"
+      },
+      "job": {
+        "type": "string"
       },
       "outputNames": {
-        "$ref": "#/$defs/__schema9"
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
       },
       "project": {
-        "$ref": "#/$defs/__schema4"
+        "type": "string"
       },
       "projectSources": {
-        "$ref": "#/$defs/__schema5"
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
       },
       "script": {
-        "$ref": "#/$defs/__schema1"
+        "type": "string"
       },
       "sources": {
-        "$ref": "#/$defs/__schema7"
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
       }
     },
     "type": "object"
   },
-  "invocation": "静态目录只说明已登记接口；当前运行是否可调用、文档范围、写权限、短句柄和服务配置，以宿主本轮发现与实际回执为准。",
-  "manual": {
-    "group": "edit",
-    "label": "compute.run",
-    "targetKinds": []
-  },
+  "invocation": "普通连接启动时确定核心工具。专业扩展与专项服务由对应入口提供。文档范围和权限以执行时的授权为准。",
   "name": "compute.run",
   "version": 1
 }

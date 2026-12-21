@@ -4,14 +4,19 @@ import { isNativeProjectFilename, nativeProjectStem } from '../../shared/nativeP
 import { isProgramTextField } from '../../shared/workbench/execution'
 import { createProjectDefinitionDiscoveryEntries, type ComponentDiscoveryEntry } from '../../shared/componentDiscovery'
 import { mapAcknowledgedComponentRange, mapAcknowledgedRange, type ComponentTextSplice, type SourceSplice } from './ToolReadCoverage'
-import { HostToolCoordinator, hostTaskTargetContexts, hostToolRegistration, imageInput, isHostToolName, type HostToolServices } from './HostToolServices'
-import { workbenchServiceRegistration, workbenchServiceSchemas } from './WorkbenchServiceTools'
-import { materialToolRegistration } from './MaterialTools'
-import { hostArtifactSaveRegistration, hostArtifactSaveSchema } from './HostArtifactTools'
-import { htmlActionToolRegistration } from './HtmlActionTools'
-import { executeViewCheck, viewActionToolRegistration, viewCheckRegistration, type ViewActionToolName } from './ViewActionTools'
-import { pptxImportRegistration } from './CourseImportTools'
-import { officeToolRegistration } from './ToolCatalog'
+import { HostToolCoordinator, hostTaskTargetContexts, hostImageSchemas, type imageInput, isHostToolName, type HostToolServices } from './HostToolServices'
+import { nativeTaskDelivery, nativeAgentMessage } from './NativeTaskDelivery'
+import { hostArtifactSaveSchema } from './HostArtifactTools'
+import { executeViewCheck, viewCheckInputSchema, type ViewActionToolName } from './ViewActionTools'
+import { htmlObservationAction } from './ViewObserveTools'
+import { connectedOrdinaryTools, isOrdinaryTool, ordinaryToolEffect } from './ordinaryTools'
+import { targetPatch, targetWrite, targetRead, type OrdinaryExternalCall } from './ordinaryInput'
+import { textReplaceInputSchema } from './TextReplaceInput'
+import { jobRef, ordinaryJobCall } from './ordinaryJobs'
+import { isOrdinarySource, readOrdinarySource } from './ordinarySources'
+import { executeOrdinaryProject, parseOrdinaryProjectInput } from './ordinaryProject'
+import { applyTextPatches, matchTextPatches } from './textPatchMatch'
+import type { ToolTargetResolver } from './ToolRegistration'
 import type { HostImageInput, PrepareImageResourcePort } from './imageResource'
 import type { EmbeddedOfficeSnapshot } from '../../shared/workbench/embeddedOffice'
 import type { OfficeAgentEditContent, OfficeEditContent } from '../../shared/workbench/officeFiles'
@@ -29,15 +34,14 @@ import type { LocalToolRunIntent, LocalToolRunPreview } from '../../shared/workb
 import type { DocumentSaveExpectedDocument } from '../../shared/workbench/documentSave'
 import { DocumentRegistry } from '../documents/DocumentRegistry'
 import { documentDigest } from '../documents/documentDigest'
-import { batchInputSchema, batchInputSchemaFor, canonicalToolRegistration, describeToolFamily, describeTools, familyOfTool, gatewayToolRegistration, mutationCallSchema, mutationNamesIn, selectRunToolNames, toolCatalog, toolEffectTargets, toolFamilies, toolRegistration, visibleRunToolNames, type BatchMutationCall, type InitialToolProfile, type RunToolScope, type ToolFamily } from './ToolCatalog'
-import { viewObserveInputSchema, observationEntryState, observationViewportSchema, observationSnapshotMatches } from '../../shared/workbench/viewObservation'
+import type { BatchMutationCall, InitialToolProfile, RunToolScope, ToolFamily } from './ToolCatalog'
+import { viewObserveInputSchema, observationEntryState, observationSnapshotMatches } from '../../shared/workbench/viewObservation'
 import { childTargets, containsTarget, courseAuthorFieldReadPaths, replaceCourseAuthorField, courseInstanceContext, courseInstanceScopeId, instanceWithinScope, courseInstanceTextTarget, mapMarkdownRange, readTarget, readSemanticTarget, targetFootprint, replaceCourseInstanceText, readCourseInstanceText, sliceCourseInstanceText, isCourseInstanceRange, readEditableTargetContent, editableReplacementFormat, recoverEditableTargetAfterReplacement, prepareHtmlAuthorFieldEdit, mapHtmlAuthorFieldTarget, planTextSelectionReplacement, mapExternalCourseTextTarget } from './ToolTargets'
-import { composeAdditions } from './ComponentComposeTool'
 import { courseInstancePropertyEdits, courseInstanceConversionEdits, courseInstanceDataAppearancePlan, courseFrameAdvisory, readCourseInstanceAppearance } from './courseInstanceEdits'
 import { courseAuthorImageBinding, formatCourseInstanceText } from './ToolTargets'
 import { formatMarkdownSource } from './textFormatting'
 import { courseSettingsEdits, surfaceSettingsEdits } from '../course/courseSemanticEdits'
-import { courseConfigureInputSchema, objectUpdatePropertiesInputSchema } from './toolSchemas'
+import type { courseConfigureInputSchema, objectUpdatePropertiesInputSchema } from './toolSchemas'
 import { duplicateSurfaceEdits } from '../course/courseSurfaceStructure'
 import { RECIPE_CATALOG, planCourseRecipeEdits } from '../course/courseRecipeEdits'
 import { inspectCourseRemixSlots, inspectCourseTemplateFields, planCourseTemplateFieldEdits, planCourseStyleRemixEdits, planCourseProductivityEdits, type CourseTemplateField } from '../course/courseProductivityEdits'
@@ -75,10 +79,8 @@ import { professionalAuthoringExample } from '../course/professionalElementDefau
 import { documentTextContentSchema, documentTextLength, plainDocumentText } from '../../shared/document/content'
 import { flowInsertionSelection } from './ToolTargets'
 import { documentReplacementEdits } from '../../shared/document/textInteraction'
-import { projectFileRegistration } from './ProjectFileTools'
-import { skillReadInputSchema, skillReadTool } from './SkillTools'
-import { familyCapabilityProfile, projectTaskToolDefinition, toolCapabilityProfile } from './ToolCatalog'
-import { coursewarePlanningStage, profileSkillNames, selectedTaskSkill, skillCapabilityProfile, taskCapabilitySelectionSchema, taskSkillVisible, type TaskCapabilitySelection } from '../../shared/workbench/taskCapabilities'
+import { skillReadInputSchema } from './SkillTools'
+import { coursewarePlanningStage, profileSkillNames, selectedTaskSkill, skillCapabilityProfile, taskCapabilitySelectionSchema, type TaskCapabilitySelection } from '../../shared/workbench/taskCapabilities'
 import { ComponentProjectFileCoordinator, componentProjectSettings, componentProjectFileSchemas, componentProjectFiles, prepareComponentProjectFileSource, componentProjectSurfaceId, componentFileContentSource, canonicalComponentFileEdits, type ComponentProjectSnapshot, type ComponentProjectFileInput, type ComponentProjectFile, type ComponentProjectFileScope } from '../projectFiles/componentPlatform'
 import type { ContentApplyRequest, ContentApplyResult, ContentApplySource, ContentApplyIntent, ContentApplyDiagnostic, ContentApplyPlan, ContentApplyPlanOptions } from '../contentApply/planning/types'
 import { readHtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
@@ -116,6 +118,7 @@ interface Run {
   loadedNames: Set<string>
   /** Ephemeral catalog generation; no document authority or persisted task state. */
   catalogRevision?: number
+  extensionProfiles?: Set<NonNullable<TaskCapabilitySelection['capabilityProfile']>>
   initialToolProfile?: InitialToolProfile
   taskCapabilities?: TaskCapabilitySelection
   loadedSkills?: Set<string>
@@ -128,7 +131,8 @@ interface Run {
   contentTarget?: string
   contentReads: Map<string, { epoch: string; expected: Map<string, ComponentExpectation>; pending?: ComponentExpectation[];
     ranges?:Map<string,{target:Extract<ToolTarget,{kind:'course-instance'}>;footprint:string;conflicted?:boolean;historyConflict?:boolean}>;pendingRanges?:string[] }>
-  advertised?: { definitions: ToolDefinition[]; names: Set<string>; allowed: Set<string>; discoverable: string[]; batchSchema?: z.ZodType;
+  documentEdits?: Set<string>
+  advertised?: { messageOnly?: boolean; definitions: ToolDefinition[]; names: Set<string>; allowed: Set<string>; discoverable: string[];
     availableFamilies: { family: ToolFamily; description: string; count: number }[] }
   epochs: Map<string, string>
   documentLeases: Map<string, string>
@@ -177,15 +181,6 @@ export function documentSnapshotFacts(snapshot: DocumentSnapshot) {
   return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, dirty: snapshot.dirty,
     kind: snapshot.model.kind, ...(snapshot.binding.kind === 'file' ? { path: snapshot.binding.path } : { suggestedName: snapshot.binding.suggestedName }) }
 }
-// Isolated manuscript tasks consume materials and deliver text. Job management
-// and connected-service catalogs remain available via exact name or family.
-function deferredPlanningTool(name: string): boolean {
-  const family = familyOfTool(name)
-  if (family === 'jobs') return !['delegate.message', 'job.wait'].includes(name)
-  if (family === 'external') return !['web.search', 'web.open'].includes(name)
-  return false
-}
-
 function sourceField(target: ToolTarget): boolean { return target.kind === 'text-selection' ? target.fragments.every(fragment => sourceField(fragment.target)) : target.kind === 'markdown-range' || target.kind === 'html-author-field' && Boolean(target.source) }
 function componentRange(target: ToolTarget): boolean { return target.kind === 'course-instance' && Boolean(target.authorField) || isCourseInstanceRange(target) || target.kind === 'text-selection' && target.fragments.some(fragment => isCourseInstanceRange(fragment.target)) }
 function mapSourceTarget(before: string, after: string, target: ToolTarget): ToolTarget {
@@ -238,6 +233,7 @@ export interface DocumentToolGatewayOptions { prepareImage?: PrepareImageResourc
   renderDesign?: import('../course/embeddedDesignFields').DesignRenderer
   /** Main's existing read path owner canonicalizes a physical path; virtual project paths stay in their owner. */
   resolveFilePath?(from: string, fileAccess: ToolRunGrant['fileAccess'], runId: string): Promise<string>
+  openHtmlPreview?(filename: string, fileAccess: ToolRunGrant['fileAccess'], runId: string, operationId: string): Promise<{ documentId: string; writable: boolean }>
   readRunTextFile?(from: string, fileAccess: ToolRunGrant['fileAccess'], runId: string): Promise<string>
   prepareSpatialViewport?(documentId: string, surfaceId: string): Promise<SpatialViewportCapture>
   measureExistingLayout?(request:ExistingLayoutRequest):Promise<readonly ExistingLayoutMeasurement[]>
@@ -767,11 +763,26 @@ export class DocumentToolGateway implements ToolGateway {
       current: !run.stopped && current.epoch === snapshot.epoch && current.revision === snapshot.revision, results }
   }
 
-  private supports(name: string): boolean {
-    return toolRegistration(name)?.supports({ ...this.hostTools.supportContext(),
-      componentContent: !!this.options.componentContent }) ?? false
+  ordinaryTools(options?: { external?: boolean }) {
+    const support = this.hostTools.supportContext()
+    return connectedOrdinaryTools(options?.external ? support : {}).filter(({ name }) => {
+      switch (name) {
+        case 'ask_user': return false
+        case 'file.save': return support.deliveries || support.artifacts
+        case 'document.export': return support.deliveries
+        case 'compute.run': return support.compute
+        case 'local.run': return support.localTools && support.delegation
+        case 'view.check': return support.viewActions || support.htmlActions
+        case 'view.observe': return support.observations || support.htmlActions
+        default: return true
+      }
+    })
   }
-  async describe(names?: readonly string[]) { return describeTools(names).filter(tool => this.supports(tool.name)) }
+  async describe(names?: readonly string[]) {
+    const { describeTools, toolRegistration } = await import('./ToolCatalog.js')
+    const support = { ...this.hostTools.supportContext(), componentContent: !!this.options.componentContent }
+    return describeTools(names).filter(tool => toolRegistration(tool.name)?.supports(support))
+  }
 
   setInitialToolProfile(runId: string, profile: InitialToolProfile, selection?: TaskCapabilitySelection): void {
     const run = this.run(runId)
@@ -830,7 +841,7 @@ export class DocumentToolGateway implements ToolGateway {
         if (production) {
           // The production entry uses these project operations. Other content
           // schemas stay with their registered tools until an author needs them.
-          for (const name of ['project.list', 'project.read', 'project.apply']) run.loadedNames.add(name)
+          run.loadedNames.add('project.apply')
         } else if (parsed.data.skill !== 'orchestrate-courseware' && skillCapabilityProfile(parsed.data.skill) === 'glx'
           && !(parsed.data.skill === 'edit-content' && (run.initialToolProfile === 'text' || run.initialToolProfile === 'content-edit')))
           run.loadedFamilies.add('content')
@@ -854,8 +865,9 @@ export class DocumentToolGateway implements ToolGateway {
       ?? (run.initialToolProfile === 'glx-page' ? 'glx'
         : run.initialToolProfile === 'glx' || run.initialToolProfile === 'office' ? run.initialToolProfile
         : run.toolScopes.some(scope => scope.kind === 'course-v10') ? 'glx' : 'general')
-    const profiles = new Set([initialProfile, ...[...run.loadedFamilies].map(familyCapabilityProfile)])
-    for (const name of run.loadedNames) profiles.add(toolCapabilityProfile(name))
+    const profiles = new Set([initialProfile, ...run.extensionProfiles ?? []])
+    if (run.loadedFamilies.has('office')) profiles.add('office')
+    if (run.loadedFamilies.has('content') || run.loadedNames.has('project.apply')) profiles.add('glx')
     const skills = new Set([...run.taskCapabilities?.skills ?? [], ...run.loadedSkills ?? []])
     for (const profile of profiles) for (const name of profileSkillNames(profile))
       for (const identity of [name, `user/${name}`, `workspace/${name}`]) skills.add(identity)
@@ -863,7 +875,7 @@ export class DocumentToolGateway implements ToolGateway {
     return { capabilityProfile, skills: [...skills] }
   }
 
-  /** Built-in model catalog is fixed from the frozen document kinds and grants, never from current focus. */
+  /** Explicit professional sessions only. Ordinary connections never consult this projection. */
   async describeRun(runId: string): Promise<readonly ToolDefinition[]> {
     const run = this.run(runId)
     // Per-round recomputation drains every granted document; cached advertised stays valid until
@@ -876,6 +888,7 @@ export class DocumentToolGateway implements ToolGateway {
       const advertised = await this.buildRunCatalog(runId, candidate)
       if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
       if (revision !== (run.catalogRevision ?? 0)) continue
+      run.extensionProfiles = candidate.extensionProfiles
       run.toolScopes = candidate.toolScopes
       run.advertised = advertised
       return structuredClone(advertised.definitions)
@@ -885,23 +898,22 @@ export class DocumentToolGateway implements ToolGateway {
   /** Prepare disclosure off the live run, so cancellation cannot publish half a catalog. */
   private async buildRunCatalog(runId: string, run: Run): Promise<NonNullable<Run['advertised']>> {
     if (run.grant.frozenReview) {
-      const support = this.hostTools.supportContext()
-      const names = ['view.check', 'view.click', 'view.input', 'view.observe'].filter(name =>
-        toolCatalog.find(tool => tool.name === name)?.supports(support))
-      return { definitions: describeTools(names).map(tool => tool.name === 'view.observe' ? { ...tool,
-        description: '观察此冻结候选的真实画面与可操作元素。使用任务给定的 scope path，只有一个范围时可省略。viewport 或 clip 可用于定向观察，不切换用户的活动页面。detail=state 只查状态和控件，不截图。',
-        schema: z.toJSONSchema(z.object({ path: z.string().min(1).optional(), viewport: observationViewportSchema.optional(), detail: z.literal('state').optional(),
-          clip: z.object({ x: z.number().finite(), y: z.number().finite(), width: z.number().finite().positive(), height: z.number().finite().positive() }).strict().optional() }).strict()),
-      } : tool), names: new Set(names), allowed: new Set(names), discoverable: names, availableFamilies: [] }
+      const definitions = this.ordinaryTools().filter(tool => tool.name.startsWith('view.')).map(tool => ({
+        name: tool.name, description: tool.description, schema: tool.inputSchema,
+        manual: { label: tool.name, group: 'read' as const, targetKinds: [] },
+      }))
+      const names = definitions.map(tool => tool.name)
+      return { definitions, names: new Set(names), allowed: new Set(names), discoverable: names, availableFamilies: [] }
     }
+    const { describeTools, describeInput, describeToolFamily, familyOfTool, selectRunToolNames, toolCatalog, toolFamilies, visibleRunToolNames,
+      toolCapabilityProfile, familyCapabilityProfile } = await import('./ToolCatalog.js')
+    run.extensionProfiles = new Set([...[...run.loadedFamilies].map(familyCapabilityProfile), ...[...run.loadedNames].map(toolCapabilityProfile)])
     const scopes: RunToolScope[] = []
-    let htmlExport = false
     for (const doc of run.grant.documents) {
       const snapshot = await this.registry.get(doc.documentId).drain()
       this.authorizeDocument(run, snapshot)
       const scope = this.runScope(snapshot.model, run.authorizedTargets.get(doc.documentId) ?? [])
       scopes.push(scope)
-      if (scope.wholeDocumentWritable && isHtmlDocument(snapshot)) htmlExport = true
     }
     const standaloneImage = run.grant.actor === 'agent' && !!run.grant.fileAccess?.workspaceRoot
       && run.grant.fileAccess.permission !== 'read-only'
@@ -918,36 +930,29 @@ export class DocumentToolGateway implements ToolGateway {
     // Explicit discovery and execution use the registered, connected catalog; the
     // target/service owners still enforce the frozen grants at actual dispatch.
     const allowed = toolCatalog.filter(tool => tool.supports(support)).map(tool => tool.name)
+    const messageOnly = run.grant.actor === 'agent' && !!run.grant.delegatedBy && this.hostTools.canMessageDelegate() && !allowed.includes('delegate.agent')
+    if (messageOnly) allowed.push('delegate.agent')
     run.toolScopes = scopes
     const profile = run.initialToolProfile ?? (scopes.some(scope => scope.kind === 'course-v10') ? 'glx' : 'general')
     const planning = !!run.taskCapabilities && !!coursewarePlanningStage(run.taskCapabilities)
     const discoverable = selectRunToolNames(scopes, { standaloneImage, projectFiles }, support)
-    const initial = new Set(visibleRunToolNames(discoverable,
-      new Set(), profile).filter(name => !planning || !deferredPlanningTool(name)))
-    // The general catalog hides GLX build tools. An open HTML document has
-    // its own offline export through the same document writer.
-    if (htmlExport && !planning && run.grant.fileAccess?.permission !== 'read-only') initial.add('document.export')
-    const names = visibleRunToolNames(allowed, run.loadedFamilies, profile,
-      initial.has('document.export') ? new Set([...run.loadedNames, 'document.export']) : run.loadedNames)
+    const initial = new Set(visibleRunToolNames(discoverable, new Set(), profile).filter(name =>
+      !planning || !['jobs', 'external'].includes(familyOfTool(name) ?? '') || name === 'web.search' || name === 'web.open'))
+    const names = visibleRunToolNames(allowed, run.loadedFamilies, profile, run.loadedNames)
       .filter(name => initial.has(name) || run.loadedNames.has(name)
         || !!familyOfTool(name) && run.loadedFamilies.has(familyOfTool(name)!))
-      .filter(name => name !== 'image.status' || !support.jobs || run.loadedNames.has(name))
-    // A page directory advertises names without copying their parameter trees.
-    // Keep this small enum stable when a named definition is loaded later;
-    // actual batch parsing/target authority still use the canonical owners.
-    const batchMutationNames = mutationNamesIn(profile === 'glx-page' ? allowed : names)
-    const taskCapabilities = this.capabilitySelection(run)
-    const skillCatalog = names.includes('skills.read') ? (await this.hostTools.skillCatalog(runId, taskCapabilities))
-      .filter(entry => taskSkillVisible(entry, taskCapabilities)) : []
+    if (messageOnly && !names.includes('delegate.agent')) names.push('delegate.agent')
+    const definitions = describeTools(names)
+    if (messageOnly) {
+      const agent = definitions.find(tool => tool.name === 'delegate.agent')!
+      agent.schema = describeInput(nativeAgentMessage)
+      agent.description = '仅向当前协作会话的父任务或同伴发消息，传 job 和 text。'
+    }
     return {
-      definitions: describeTools(names, { batchMutationNames }).map(tool => tool.name === 'skills.read'
-        ? { ...tool, description: skillReadTool(skillCatalog).description }
-        : projectTaskToolDefinition(tool, taskCapabilities.capabilityProfile, run.loadedNames.has(tool.name)
-          || !!familyOfTool(tool.name) && run.loadedFamilies.has(familyOfTool(tool.name)!), profile)), names: new Set(names), allowed: new Set(allowed),
+      definitions, messageOnly, names: new Set(names), allowed: new Set(allowed),
       discoverable,
       availableFamilies: toolFamilies.map(family => ({ family, description: describeToolFamily(family, allowed, scopes) + this.toolFamilyConfiguration(runId, family),
         count: allowed.filter(name => familyOfTool(name) === family).length })).filter(item => item.count > 0),
-      ...(names.includes('batch') ? { batchSchema: batchInputSchemaFor(batchMutationNames) } : {}),
     }
   }
 
@@ -973,11 +978,12 @@ export class DocumentToolGateway implements ToolGateway {
       const role = images[operation]
       return `${operation === 'generate' ? '生成' : '编辑'}：${role.status === 'configured' ? '已配置' : `不可用（${role.reason}）`}`
     }).join('；')
-    return ` 本任务启动时冻结的图片角色：${roles}。已配置不代表供应商真实执行成功；image.status 仅查作业。`
+    return ` 本任务启动时冻结的图片角色：${roles}。已配置不代表供应商真实执行成功；file.read source=jobs 可查作业。`
   }
 
   /** Mixed families must not leak undisclosed domain tools into the initial system context. */
   async initialToolFamilies(runId: string): Promise<readonly { family: ToolFamily; description: string; count: number }[]> {
+    const { describeToolFamily, toolCapabilityProfile, familyOfTool, toolFamilies } = await import('./ToolCatalog.js')
     const run = this.run(runId)
     if (!run.advertised) await this.describeRun(runId)
     const names = run.initialToolProfile === 'glx-page'
@@ -1035,6 +1041,7 @@ export class DocumentToolGateway implements ToolGateway {
       if (revision !== (run.catalogRevision ?? 0)) continue
       run.loadedFamilies = candidate.loadedFamilies
       run.loadedNames = candidate.loadedNames
+      run.extensionProfiles = candidate.extensionProfiles
       run.toolScopes = candidate.toolScopes
       this.catalogChanged(runId, advertised)
       return available
@@ -1148,6 +1155,9 @@ export class DocumentToolGateway implements ToolGateway {
         readTarget(snapshot.model, binding.target)
         run.contentTarget = this.capturePrepared(run, snapshot, binding.target, true)
       } else if (grant.delegatedDocument) {
+        // A delegated page grant is independent of the model's visible catalog.
+        const { toolCatalog } = await import('./ToolCatalog.js')
+        run.documentEdits = new Set(toolCatalog.filter(tool => tool.effect === 'document-edit').map(tool => tool.name))
         const snapshot = this.registry.get(grant.delegatedDocument.documentId).read()
         run.contentTarget = this.capturePrepared(run, snapshot, grant.delegatedDocument.target, true)
       }
@@ -1276,7 +1286,7 @@ export class DocumentToolGateway implements ToolGateway {
       rangeFootprints: new Map(), componentSubtrees: new Map(), documentLeases: new Map(), stopped: true, history: new Map(), watches: new Map(), contentReads: new Map() })
   }
 
-  /** The selection brief and an explicit project.read share the same observation owner. */
+  /** The selection brief and an explicit project file read share the same observation owner. */
   observeProgramFiles(runId: string, snapshot: DocumentSnapshot, paths: readonly string[]): void {
     const run = this.run(runId)
     if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
@@ -1483,6 +1493,11 @@ export class DocumentToolGateway implements ToolGateway {
   async effectTargets(runId: string, call: ModelToolCall): Promise<Array<{ documentId: string; target: ToolTarget; epoch?: string }> | undefined> {
     // Preview input is an effect in an isolated runtime, never a formal writer lease.
     if (this.run(runId).grant.frozenReview) return undefined
+    if (call.name === 'web.search' || call.name === 'web.open') return []
+    if (call.name === 'image.generate' || call.name === 'image.edit') {
+      const image = call.input as { application?: unknown; target?: unknown } | null
+      if (!image?.application && !image?.target) return []
+    }
     const checkTarget = call.name === 'view.check' && call.input && typeof call.input === 'object'
       && ('target' in call.input || 'path' in call.input)
     if (!checkTarget && ['view.check', 'view.click', 'view.input', 'html.click', 'html.input'].includes(call.name)) {
@@ -1495,23 +1510,14 @@ export class DocumentToolGateway implements ToolGateway {
       if (identity) return [{ documentId: identity.documentId, epoch: identity.epoch,
         target: { kind: 'course-surface', surfaceId: identity.locationId } }]
     }
-    if (call.name === 'task.delivery') {
+    if (call.name === 'task.delivery' || call.name === 'document.export' || ordinaryToolEffect(call.name, call.input) === 'document-save') {
       try {
         const input = call.input as { target?: string }
         const target = await this.currentDeliveryDocument(runId, input.target)
         return [{ documentId: target.documentId, epoch: target.epoch, target: { kind: 'document' } }]
       } catch { return undefined }
     }
-    if (call.name === 'batch' || canonicalToolRegistration(call.name)) {
-      try {
-        const mutations = call.name === 'batch'
-          ? (toolCatalog.find(tool => tool.name === 'batch')!.inputSchema.parse(call.input) as { operations: BatchMutationCall[] }).operations
-          : [mutationCallSchema.parse(call)]
-        const handles = await this.captureMutationHandles(runId, mutations, call.input)
-        return [...handles, ...this.additionalMutationHandles(runId, mutations)].map(handle => ({ documentId: handle.documentId, epoch: handle.epoch, target: structuredClone(handle.target) }))
-      } catch { return undefined }
-    }
-    return toolEffectTargets(call, {
+    const resolver: ToolTargetResolver = {
       resolveHandle: id => {
         try {
           const handle = this.handle(runId, id)
@@ -1525,7 +1531,25 @@ export class DocumentToolGateway implements ToolGateway {
         return { documentId: snapshot.documentId, epoch: snapshot.epoch, target: file.binding?.kind === 'project-settings'
           ? { kind: 'document' } : this.componentAssetPlacement(snapshot, file).target }
       },
-    })
+    }
+    if (isOrdinaryTool(call.name)) {
+      const input = call.input as { target?: string; path?: string; project?: string; source?: string } | null
+      const resolved = input?.target ? resolver.resolveHandle(input.target)
+        : input?.path && (input.project || input.source === 'project' || checkTarget)
+          ? await Promise.resolve(resolver.resolveProject(input.project, input.path)).catch(() => undefined) : undefined
+      return resolved ? [resolved] : undefined
+    }
+    const { canonicalToolRegistration, mutationCallSchema, batchInputSchema, toolEffectTargets } = await import('./ToolCatalog.js')
+    if (call.name === 'batch' || canonicalToolRegistration(call.name)) {
+      try {
+        const mutations = call.name === 'batch'
+          ? batchInputSchema.parse(call.input).operations
+          : [mutationCallSchema.parse(call)]
+        const handles = await this.captureMutationHandles(runId, mutations, call.input)
+        return [...handles, ...this.additionalMutationHandles(runId, mutations)].map(handle => ({ documentId: handle.documentId, epoch: handle.epoch, target: structuredClone(handle.target) }))
+      } catch { return undefined }
+    }
+    return toolEffectTargets(call, resolver)
   }
 
   /** Host-only: documents named by any of these strings when they are handles issued to this run. */
@@ -1563,9 +1587,12 @@ export class DocumentToolGateway implements ToolGateway {
         }
         return paths?.length ? [{ documentId: snapshot.documentId, epoch: snapshot.epoch, paths }] : undefined
       }
+      if (isOrdinaryTool(call.name) || call.name === 'web.search' || call.name === 'web.open'
+        || call.name === 'image.generate' || call.name === 'image.edit') return undefined
+      const { canonicalToolRegistration, mutationCallSchema, batchInputSchema } = await import('./ToolCatalog.js')
       if (call.name !== 'batch' && !canonicalToolRegistration(call.name)) return undefined
       const mutations = call.name === 'batch'
-        ? (toolCatalog.find(tool => tool.name === 'batch')!.inputSchema.parse(call.input) as { operations: BatchMutationCall[] }).operations
+        ? batchInputSchema.parse(call.input).operations
         : [mutationCallSchema.parse(call)]
       const handles = capturedTargets ? await Promise.all(capturedTargets.map(async captured => {
         const run = this.run(runId), snapshot = await this.registry.get(captured.documentId).drain()
@@ -1663,9 +1690,11 @@ export class DocumentToolGateway implements ToolGateway {
         && ('target' in call.input || 'path' in call.input)
       const preview = call.name === 'view.click' || call.name === 'view.input' || call.name === 'view.check'
       if (!preview) {
-        const registration = toolRegistration(call.name)
-        const effect = typeof registration?.effect === 'function' ? registration.effect(call.input) : registration?.effect
-        if (registration?.capability === 'save' || effect !== 'document-edit') return false
+        if (!effects?.length) return false
+        if (call.name === 'file.patch' || call.name === 'file.write') {
+          const input = call.input as { target?: string; project?: string; source?: string } | null
+          if (!input?.target && !input?.project && input?.source !== 'project') return false
+        } else if (call.name !== 'batch' && !run.documentEdits?.has(call.name)) return false
       }
       this.operationLease(runId, operationId, delegated.documentId)
       const snapshot = this.registry.get(delegated.documentId).read()
@@ -2542,7 +2571,7 @@ export class DocumentToolGateway implements ToolGateway {
     if (hostTaskTargets !== undefined) {
       if (expectedDocument !== undefined || call.name !== 'delegate.agent')
         throw new ToolError('invalid-host-task-targets', '宿主页面身份只可用于正式页面委派，不能与保存版本约束混用')
-      const intent = workbenchServiceSchemas['delegate.agent'].parse(call.input)
+      const intent = nativeTaskDelivery.parse(call.input)
       if (intent.delivery !== 'document') throw new ToolError('invalid-host-task-targets', '宿主页面身份只可用于正式页面委派')
       hostTaskTargetContexts(intent.target, hostTaskTargets)
       return documentDigest({ call, hostTaskTargets })
@@ -2552,7 +2581,7 @@ export class DocumentToolGateway implements ToolGateway {
     const assembly = call.name === 'project.apply' && (input?.intent === 'program.set' || Array.isArray(input?.operations)
       || input?.intent === 'surface.add' && Array.isArray(input.pages)
         && input.pages.every(page => page?.kind === 'slide' && typeof page.content === 'string' && page.from === undefined))
-    if ((!assembly && !['file.save', 'document.export', 'batch', 'text.replace'].includes(call.name)) || !expectedDocument || !expectedDocument.documentId || !expectedDocument.epoch
+    if ((!assembly && !['file.save', 'document.export', 'file.write', 'file.patch', 'batch', 'text.replace'].includes(call.name)) || !expectedDocument || !expectedDocument.documentId || !expectedDocument.epoch
       || !Number.isSafeInteger(expectedDocument.revision) || expectedDocument.revision < 0)
       throw new ToolError('invalid-save-expectation', '宿主保存版本约束无效')
     return documentDigest({ call, hostExpectedDocument: expectedDocument })
@@ -2577,10 +2606,12 @@ export class DocumentToolGateway implements ToolGateway {
         if (prior) return { kind: 'read', data: prior }
       }
       if (input.name === 'file.save' || input.name === 'document.export' || input.name === 'project.save') {
-        const imported = await this.hostTools.lookup(runId, operationId, digest, input.name === 'project.save' ? 'file.save' : input.name)
+        const imported = await this.hostTools.lookup(runId, operationId, digest, input.name === 'project.save' ? 'file.save'
+          : input.name === 'file.save' && ordinaryToolEffect(input.name, input.input) === 'artifact-save' ? 'artifact.save' : input.name)
         if (imported) return publicWriteToolResult(input.name, imported)
+        if (ordinaryToolEffect(input.name, input.input) === 'artifact-save') return null
       }
-      const found = this.findReceipt(runId, operationId, digest) ?? await this.hostTools.lookup(runId, operationId, digest, input.name)
+      const found = this.findReceipt(runId, operationId, digest) ?? await this.hostTools.lookup(runId, operationId, digest, input.name, input.input)
       return found && publicWriteToolResult(input.name, found)
     } catch (error) { return this.error(error) }
   }
@@ -2590,7 +2621,7 @@ export class DocumentToolGateway implements ToolGateway {
     binding: NonNullable<ToolRunGrant['contentOutput']>, currentDocumentId = binding.documentId,
     capturedTarget?: { documentId: string; target: ToolTarget }): Promise<ToolRunGrant['contentOutput'] | null> {
     if (call.name !== 'text.replace') return null
-    const parsed = canonicalToolRegistration('text.replace')!.inputSchema.safeParse(call.input)
+    const parsed = textReplaceInputSchema.safeParse(call.input)
     if (!parsed.success || !('content' in parsed.data)) return null
     const input = parsed.data as { target?: string; content: string; format?: 'text' | 'html' }
     if (input.target) {
@@ -2623,6 +2654,32 @@ export class DocumentToolGateway implements ToolGateway {
     return null
   }
 
+  /** Workflow cancellation uses its recorded child job and the owning run's authority. */
+  cancelWorkflowJob(runId: string, callId: string, job: string): Promise<ToolResult> {
+    return this.executeCall(runId, callId, { name: 'job.cancel', input: { job } },
+      () => this.hostTools.jobCancel(runId, jobRef(job)))
+  }
+
+  /** The built-in caller journals and authorizes a service action before invoking it. */
+  executeOrdinaryExternal(runId: string, callId: string, call: OrdinaryExternalCall,
+    source?: { url: string; version?: string }): Promise<ToolResult> {
+    return this.executeCall(runId, callId, call, async (operationId, digest) => {
+      const run = this.run(runId)
+      if (run.stopped || run.grant.frozenReview || run.grant.actor !== 'agent')
+        throw new ToolError('not-authorized', '当前任务不允许请求外部服务')
+      if (call.name === 'web.search') return this.hostTools.webSearch(runId, call.input)
+      if (call.name === 'web.open') return this.hostTools.webOpen(runId, { ...call.input, ...source })
+      return this.hostTools.invoke(runId, operationId, digest, call.name, call.input)
+    })
+  }
+
+  executeOrdinary(runId: string, callId: string, input: ModelToolCall, expectedDocument?: DocumentSaveExpectedDocument,
+    hostTaskTargets?: readonly unknown[]): Promise<ToolResult> {
+    if (!isOrdinaryTool(input.name) || input.name === 'ask_user' || hostTaskTargets !== undefined)
+      return Promise.resolve({ kind: 'error', code: 'unsupported-tool', message: '该操作不属于当前连接的通用服务' })
+    return this.execute(runId, callId, input, expectedDocument)
+  }
+
   execute(runId: string, callId: string, input: ModelToolCall, expectedDocument?: DocumentSaveExpectedDocument,
     hostTaskTargets?: readonly unknown[]): Promise<ToolResult> {
     return this.executeCall(runId, callId, input, undefined, expectedDocument === undefined ? undefined : structuredClone(expectedDocument),
@@ -2633,16 +2690,17 @@ export class DocumentToolGateway implements ToolGateway {
    * its product on the same bytes it saves. The public tool has no such flag. */
   executeWorkflowArtifactSave(runId: string, callId: string, input: ModelToolCall,
     product: import('../../shared/workbench/workflow').WorkflowProductContract): Promise<ToolResult> {
-    if (input.name !== 'artifact.save') throw new ToolError('invalid-operation', '成果合同只能用于正式发布')
+    if (input.name !== 'artifact.save' && ordinaryToolEffect(input.name, input.input) !== 'artifact-save')
+      throw new ToolError('invalid-operation', '成果合同只能用于正式发布')
     return this.executeCall(runId, callId, input, (operationId, requestDigest, call) =>
-      this.invoke(runId, operationId, requestDigest, call, input, undefined, undefined, product))
+      this.invoke(runId, operationId, requestDigest, { name: 'file.save', input: call.input }, input, undefined, undefined, product))
   }
 
   /** Resolve a historical web location after admitting the original model call identity. */
   executeWebOpen(runId: string, callId: string, input: ModelToolCall, source: { url: string; version?: string }): Promise<ToolResult> {
-    return this.executeCall(runId, callId, input, (operationId, requestDigest, call) =>
+    return this.executeCall(runId, callId, input, async (operationId, requestDigest, call) =>
       this.invoke(runId, operationId, requestDigest, { ...call,
-        input: { ...workbenchServiceSchemas['web.open'].parse(call.input), ...source } }, call))
+        input: { ...(await import('./WorkbenchServiceTools.js')).workbenchServiceSchemas['web.open'].parse(call.input), ...source } }, call))
   }
 
   /** File paths are authorized by Main; opened source uses this same admission, planner, CAS and Session writer. */
@@ -2722,7 +2780,8 @@ export class DocumentToolGateway implements ToolGateway {
     return { name: 'text.replace', input: { target: targetHandle, content, ...(format === 'html' ? { format } : {}) } }
   }
 
-  private parseAllowedBatch(run: Run, input: unknown): BatchMutationCall[] {
+  private async parseAllowedBatch(run: Run, input: unknown): Promise<BatchMutationCall[]> {
+    const { batchInputSchema } = await import('./ToolCatalog.js')
     const { operations } = batchInputSchema.parse(input)
     for (const operation of operations) if (!run.advertised?.allowed.has(operation.name))
       throw new ToolError('not-authorized', '批量操作包含本任务未获授权的修改')
@@ -2734,8 +2793,7 @@ export class DocumentToolGateway implements ToolGateway {
     try {
       const run = this.run(runId)
       if (!run.advertised) await this.describeRun(runId)
-      if (!run.advertised!.allowed.has('batch')) throw new ToolError('not-authorized', '当前任务没有批量修改权限')
-      const mutations = this.parseAllowedBatch(run, input)
+      const mutations = await this.parseAllowedBatch(run, input)
       const observed = await this.captureMutationHandles(runId, mutations, input)
       const additional = this.additionalMutationHandles(runId, mutations)
       const handles = [...observed, ...additional]
@@ -3077,7 +3135,8 @@ export class DocumentToolGateway implements ToolGateway {
       this.captureOperationLeases(runId, operationId)
       const previousDigest = this.callDigests.get(key)?.digest
       if (previousDigest && previousDigest !== digest) return Promise.resolve({ kind: 'error', code: 'operation-payload-mismatch', message: '同一调用编号不能提交不同内容' })
-      if (!this.run(runId).stopped) this.callDigests.set(key, { runId, digest, retain: toolRegistration(input.name)?.effect !== null })
+      if (!this.run(runId).stopped) this.callDigests.set(key, { runId, digest,
+        retain: !isOrdinaryTool(input.name) || ordinaryToolEffect(input.name, input.input) !== null })
       const pending = this.pending.get(key)
       if (pending) return pending.digest === digest ? pending.result : Promise.resolve({ kind: 'error', code: 'operation-payload-mismatch', message: '同一调用编号不能提交不同内容' })
       const result = (perform ? perform(operationId, digest, call) : this.invoke(runId, operationId, digest, call, input, expectedDocument, hostTaskTargets))
@@ -3122,7 +3181,7 @@ export class DocumentToolGateway implements ToolGateway {
     if (!pages.length || !pages.every((page): page is Extract<ToolTarget, { kind: 'course-surface' }> => page.kind === 'course-surface'))
       throw new ToolError('invalid-target', '创作工作流至少需要一个已存在的正式页面目标')
     if (new Set(pages.map(page => page.surfaceId)).size !== pages.length)
-      throw new ToolError('invalid-target', '同一个正式页面使用了多个路径。请从 project.list 中为每个页面只选一个结构路径。')
+      throw new ToolError('invalid-target', '同一个正式页面使用了多个路径。请从 file.list source=project 中为每个页面只选一个结构路径。')
     this.nativeDocumentGrant(run, snapshot, pages[0]!, pages)
     return { documentId: snapshot.documentId, epoch: snapshot.epoch, target }
   }
@@ -3327,71 +3386,105 @@ export class DocumentToolGateway implements ToolGateway {
       : target.kind === 'course-surface' ? { kind: 'surface', surfaceId: target.surfaceId, ...state } : { kind: 'document' }
   }
 
-  /** Image bytes for assets/: this task's image result, a standalone image job result, or a workspace file. */
-  private async invoke(runId: string, operationId: string, requestDigest: string, call: ModelToolCall, originalCall = call,
-    expectedDocument?: DocumentSaveExpectedDocument, hostTaskTargets?: readonly unknown[],
-    product?: import('../../shared/workbench/workflow').WorkflowProductContract): Promise<ToolResult> {
+  /** Apply to the identified Session. Read handles never confer write authority. */
+  private async editOrdinaryTarget(runId: string, operationId: string, digest: string, call: ModelToolCall,
+    expectedDocument?: DocumentSaveExpectedDocument): Promise<ToolResult> {
+    const input = (call.name === 'file.patch' ? targetPatch : targetWrite).parse(call.input)
+    const handle = this.handle(runId, input.target)
+    const patch = !('content' in input)
+    const { snapshot, target } = await this.resolveEditSnapshot(runId, input.target, !patch || handle.target.kind !== 'document')
+    this.assertExpectedMutationDocument(snapshot, expectedDocument)
+    if (input.expectedVersion && input.expectedVersion !== sourceDocumentVersion(snapshot))
+      throw new ToolError('target-conflict', '文档版本已改变，请读取当前稿')
+    if (target.kind === 'document' && isSourceDocumentModel(snapshot.model)) {
+      const source = snapshot.model.source
+      let basis = source
+      if (patch && handle.revision !== snapshot.revision) {
+        const prior = this.registry.get(snapshot.documentId).readRevision(handle.revision)
+        if (!prior || prior.epoch !== snapshot.epoch || !isSourceDocumentModel(prior.model))
+          throw new ToolError('target-conflict', '原稿已不可用，请重新读取')
+        basis = prior.model.source
+      }
+      const edits = patch ? matchTextPatches(source, input, isHtmlDocument(snapshot), basis)
+        : [{ from: 0, to: source.length, text: input.content }]
+      const handles = edits.map(({ from, to }) => {
+        const range = { kind: 'markdown-range' as const, from, to }
+        if (handle.readOnly || !this.canWrite(this.run(runId), snapshot, range)) throw new ToolError('not-authorized', '修改超出本次授权范围')
+        return this.capturedHandle(runId, snapshot, range, true)
+      })
+      return this.applyCanonicalMutations(runId, operationId, digest,
+        edits.map(({ text }) => ({ name: 'text.replace', input: { target: input.target, content: text } })), call.input,
+        { handles, replaceFile: !patch }, input.expectedVersion ? snapshot : expectedDocument)
+    }
+    const view = readEditableTargetContent(snapshot.model, target)
+    const content = patch ? applyTextPatches(view.text, matchTextPatches(view.text, input, false)) : input.content
+    const format = editableReplacementFormat(content, view.format)
+    return this.applyCanonicalMutations(runId, operationId, digest,
+      [{ name: 'text.replace', input: { target: input.target, content, ...(format === 'html' && { format }) } }],
+      call.input, undefined, input.expectedVersion ? snapshot : expectedDocument)
+  }
+
+  private async invokeOrdinary(runId: string, operationId: string, requestDigest: string, call: ModelToolCall,
+    expectedDocument?: DocumentSaveExpectedDocument, product?: import('../../shared/workbench/workflow').WorkflowProductContract): Promise<ToolResult> {
     const run = this.run(runId)
-    // Durable replay precedes target validation: a successful call has already changed that target.
-    const receipt = this.findReceipt(runId, operationId, requestDigest)
-    if (receipt) return receipt
-    if (call.name === 'view.check' || call.name === 'course.importPptx' || call.name === 'asset.save' || call.name === 'asset.import' || call.name === 'asset.delete' || call.name === 'artifact.save' || call.name.startsWith('office.')) {
-      const imported = await this.hostTools.lookup(runId, operationId, requestDigest, call.name)
-      if (imported) return imported
+    const args = z.record(z.string(), z.unknown()).parse(call.input)
+    if (run.grant.frozenReview && call.name !== 'view.observe' && call.name !== 'view.check')
+      throw new ToolError('not-authorized', '此任务只可观察冻结候选')
+    if (call.name === 'file.save' && 'source' in args) {
+      const prior = await this.hostTools.lookup(runId, operationId, requestDigest, 'artifact.save')
+      if (prior) return prior
+      return this.hostTools.saveArtifact(runId, operationId, requestDigest, hostArtifactSaveSchema.parse(args), product)
     }
-    if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
-    if (!run.advertised) await this.describeRun(runId)
-    const advertised = run.advertised!
-    const definition = toolCatalog.find(tool => tool.name === call.name)
-    if (!definition) throw new ToolError('unsupported-tool', `未注册工具 ${call.name}；请使用工具目录中的名称`)
-    if (!advertised.allowed.has(call.name)) throw new ToolError('service-unavailable', `工具 ${call.name} 的宿主服务未接通或当前文件授权不支持此服务`)
-    if (call.name === 'batch') this.parseAllowedBatch(run, call.input)
-    if (!advertised.names.has(call.name)) {
-      run.loadedNames.add(call.name)
-      this.catalogChanged(runId)
+    if (call.name === 'file.save' || call.name === 'document.export')
+      return this.hostTools.deliverDocument({ runId, operationId, requestDigest, expectedDocument,
+        resolveHandle: handle => this.currentDeliveryDocument(runId, handle) }, call.name, args)
+    if (call.name === 'compute.run' || call.name === 'local.run'
+      || (call.name === 'file.list' || call.name === 'file.read') && (args.source === 'jobs' || args.source === 'artifact')) {
+      const result = await ordinaryJobCall(this.hostTools, runId, operationId, requestDigest, call)
+      const job = typeof args.job === 'string' ? args.job : undefined
+      if (call.name === 'file.read' && args.after === undefined && args.detail !== 'diagnostic' && job && this.imageApplications.get(job)?.runId === runId
+        && result.kind === 'read' && result.data && typeof result.data === 'object') {
+        const image = publicWriteToolResult('image.status', await this.invokeImageTool(runId, operationId + ':image-status', requestDigest,
+          { name: 'image.status', input: { job } }))
+        if (image.kind === 'read' && image.data && typeof image.data === 'object') {
+          const { generation, application, save } = image.data as Record<string, unknown>
+          const data = result.data as Record<string, unknown>
+          return { ...result, data: { ...data, snapshot: { ...(data.snapshot as object), generation, application, save } } }
+        }
+      }
+      return result
     }
-    if (call.name === 'course.importPptx') return pptxImportRegistration.handler({ import: async input => {
-      const result = await this.hostTools.importPptx(runId, operationId, requestDigest, input)
-      if (result.kind !== 'read' || !result.data || typeof result.data !== 'object') return result
-      const data = result.data as Record<string, unknown>
-      if (data.status !== 'saved' || typeof data.documentId !== 'string' || run.stopped) return result
-      try {
-        const opened = await this.completeOpenedDocument(runId, { documentId: data.documentId, writable: true })
-        return { ...result, data: { ...data, ...opened } }
-      } catch { return { ...result, data: { ...data, openError: '课件已保存，任务未取得新目标；可按返回路径重新打开' } } }
-    } }, call.input)
-    if (call.name === 'view.check') return viewCheckRegistration.handler({ check: input =>
-      this.hostTools.runViewCheck(runId, operationId, () => executeViewCheck(input,
+    if ((call.name === 'file.list' || call.name === 'file.read' || call.name === 'file.grep') && isOrdinarySource(args))
+      return readOrdinarySource(this.hostTools, runId, call.name, args, this.runCapabilitySelection(runId))
+    if (call.name.startsWith('file.') && (args.source === 'project' || 'project' in args)) {
+      const parsed = parseOrdinaryProjectInput(call.name, args)
+      const current = call.name === 'file.write' || call.name === 'file.patch'
+        ? await this.componentProjectDocument(runId, parsed.project, 'write', true) : undefined
+      if (current && expectedDocument) this.assertExpectedMutationDocument(current, expectedDocument)
+      return executeOrdinaryProject(this.componentProjectFiles, runId, operationId, requestDigest, call, current)
+    }
+    if (call.name === 'file.read' && 'target' in args) {
+      const input = targetRead.parse(args)
+      return this.read(runId, 'read', input.view === 'raw' ? { ...input, detail: 'object' } : input)
+    }
+    if (call.name === 'file.patch' || call.name === 'file.write')
+      return this.editOrdinaryTarget(runId, operationId, requestDigest, call, expectedDocument)
+    if (call.name === 'view.check') {
+      const input = viewCheckInputSchema.parse(args)
+      return this.hostTools.runViewCheck(runId, operationId, () => executeViewCheck(input,
         target => this.invoke(runId, `${operationId}:observe`, requestDigest, { name: 'view.observe', input: target })
           .catch(error => this.error(error)),
         (index, name, step) => this.invokeViewAction(runId, `${operationId}:step:${index + 1}`, name, step, operationId)
           .catch(error => this.error(error)),
         () => run.currentObservationCarrier === 'html' || run.stopped ? null : this.hostTools.viewActionIdentity(runId)))
-    }, call.input)
-    const viewAction = viewActionToolRegistration(call.name)
-    if (viewAction) return viewAction.handler({ execute: (name, input) => this.invokeViewAction(runId, operationId, name, input) }, call.input)
-    const htmlAction = htmlActionToolRegistration(call.name)
-    if (htmlAction) return htmlAction.handler({ execute: async (name, input) => {
-      const snapshots = await Promise.all(run.grant.documents.map(document => this.registry.get(document.documentId).drain()))
-      const candidates = snapshots.filter(isHtmlDocument)
-      const snapshot = candidates.find(value => value.documentId === run.currentHtmlDocumentId)
-        ?? candidates.find(value => value.documentId === run.grant.contentOutput?.documentId) ?? (candidates.length === 1 ? candidates[0] : undefined)
-      if (!snapshot) throw new ToolError('html-target-required', '请先通过 file.open 明确本任务要观察的 HTML 文件')
-      this.authorizeDocument(run, snapshot)
-      const result = await this.hostTools.executeHtmlAction(runId, snapshot, { name, input, operationId })
-      if (result.kind === 'read' && name !== 'html.errors') {
-        run.currentHtmlDocumentId = snapshot.documentId
-        run.currentObservationCarrier = 'html'
-      }
-      return result
-    } }, call.input)
+    }
     if (call.name === 'view.observe') {
       const input = viewObserveInputSchema.parse(call.input)
       if (run.grant.frozenReview) {
         const frozen = run.grant.frozenReview
         if ('target' in input || 'project' in input && input.project !== undefined)
           throw new ToolError('invalid-frozen-review-target', '冻结检查使用给定的 scope path，不接受正式文档句柄或其他工程')
-        if (input.cursor || input.query || input.offset !== undefined || input.limit !== undefined)
+        if (input.detail === 'errors' || input.cursor || input.query || input.offset !== undefined || input.limit !== undefined)
           throw new ToolError('invalid-frozen-review-observation', '冻结检查请按给定 scope path 观察完整候选；可用 viewport 或 clip 定向观察')
         const scope = 'path' in input ? frozen.scopes.find(scope => scope.path === input.path)
           : frozen.scopes.length === 1 ? frozen.scopes[0] : undefined
@@ -3414,8 +3507,17 @@ export class DocumentToolGateway implements ToolGateway {
           let wanted = input.path
           const matches = () => html.filter(document => document.binding.kind === 'file' && normalized(document.binding.path) === normalized(wanted))
           let candidates = matches()
-          if (!candidates.length && html.length && this.options.resolveFilePath) {
-            try { wanted = await this.options.resolveFilePath(input.path, run.grant.fileAccess, runId); candidates = matches() }
+          if (!candidates.length && this.options.resolveFilePath && (html.length || /\.html?$/i.test(input.path))) {
+            try {
+              wanted = await this.options.resolveFilePath(input.path, run.grant.fileAccess, runId)
+              candidates = matches()
+              if (!candidates.length && /\.html?$/i.test(wanted) && this.options.openHtmlPreview) {
+                const opened = await this.options.openHtmlPreview(wanted, run.grant.fileAccess, runId, operationId)
+                await this.attachRunDocument(runId, opened.documentId, opened.writable, 'initialize')
+                await this.options.prepareInput?.(opened.documentId)
+                candidates.push(await this.registry.get(opened.documentId).drain())
+              }
+            }
             catch (error) {
               // An absent disk path can still be a valid virtual project entry.
               if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'ENOENT') throw error
@@ -3428,28 +3530,117 @@ export class DocumentToolGateway implements ToolGateway {
       }
       if (snapshot && isHtmlDocument(snapshot)) {
         this.authorizeDocument(run, snapshot)
-        const { query, offset, limit, cursor, purpose, detail, clip, viewport } = input
-        if (clip) throw new ToolError('unsupported-clip', 'HTML 观察当前不接受 clip；省略 clip 获取实际 viewport 画面')
-        const result = await this.hostTools.executeHtmlAction(runId, snapshot, { name: 'html.observe', operationId,
-          input: { query, offset, limit, cursor, purpose, viewport,
-            // A cursor already carries the detail of its capture.
-            ...(detail && { detail: detail === 'state' ? 'state' : detail === 'high' ? 'full' : 'overview' }) } })
-        if (result.kind === 'read') {
+        if (input.clip) throw new ToolError('unsupported-clip', 'HTML 观察当前不接受 clip，请省略 clip 获取实际 viewport 画面')
+        const action = htmlObservationAction(input)
+        const result = await this.hostTools.executeHtmlAction(runId, snapshot, { ...action, operationId })
+        if (result.kind === 'read' && action.name !== 'html.errors') {
           run.currentHtmlDocumentId = snapshot.documentId
           run.currentObservationCarrier = 'html'
         }
         return result
       }
       if (!('target' in input) && !('path' in input))
-        throw new ToolError('observation-target-required', '请提供页面 target/path，或先 file.open 明确要观察的 HTML 文件')
+        throw new ToolError('observation-target-required', '请提供要观察的页面 target 或 path')
+      if (input.detail === 'errors') throw new ToolError('invalid-target', 'errors 只适用于网页预览')
+      const result = await this.hostTools.observePage({ runId, operationId,
+        resolveFileTarget: async (selector, path) => {
+          const snapshot = await this.componentProjectDocument(runId, selector, 'read')
+          const project = snapshot.model.project
+          let locationId = componentProjectSurfaceId(project, path)
+          if (!locationId) {
+            const target = componentProjectFiles(project, snapshot.model.resources).find(file => file.path === path)?.target
+            if (!target) return null
+            locationId = target.kind === 'instance' ? courseInstanceScopeId(project, target.instanceId)
+              : target.container.kind === 'surface' ? target.container.surfaceId
+                : target.container.kind === 'instance' ? courseInstanceScopeId(project, target.container.instanceId)
+                  : project.entry?.rootInstanceId ?? project.rootIds[0]
+          }
+          if (!locationId) return null
+          const selected = selector && this.handles.has(selector) ? this.resolve(this.handle(runId, selector), snapshot, false) : undefined
+          const selectedState = (selected?.kind === 'course-surface' || selected?.kind === 'course-instance') && selected.surfaceId === locationId
+            ? selected.stateId : undefined
+          const stateId = observationEntryState(project, locationId, selectedState)
+          return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
+            projectId: project.id, locationId, stateId }
+        },
+        resolveTarget: async handle => {
+          const observed = await this.resolveObservationTarget(runId, handle)
+          const snapshot = await this.registry.get(observed.documentId).drain()
+          if (snapshot.revision !== observed.revision) return null
+          if (snapshot.model.kind === 'course-v10') {
+            const project = snapshot.model.project, target = observed.target
+            const locationId = target.kind === 'document' ? project.entry?.rootInstanceId ?? project.rootIds[0]
+              : target.kind === 'course-surface' || target.kind === 'course-instance' ? target.surfaceId : undefined
+            const surface = componentContainers(project).find(value => value.id === locationId)
+            if (!locationId || !project.instances[locationId]) return null
+            const selectedState = target.kind === 'course-instance' || target.kind === 'course-surface' ? target.stateId : undefined
+            const stateId = observationEntryState(project, locationId, selectedState)
+            if (stateId && !surface?.presentation?.states.some(state => state.id === stateId)) return null
+            return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
+              projectId: project.id, locationId, stateId }
+          }
+          return null
+        } }, input)
+      if (result.kind === 'read') run.currentObservationCarrier = 'course'
+      return result
     }
+    throw new ToolError('unsupported-tool', '请使用已授权的文件路径、当前目标或来源')
+  }
+
+  private async invoke(runId: string, operationId: string, requestDigest: string, call: ModelToolCall, originalCall = call,
+    expectedDocument?: DocumentSaveExpectedDocument, hostTaskTargets?: readonly unknown[],
+    product?: import('../../shared/workbench/workflow').WorkflowProductContract): Promise<ToolResult> {
+    const run = this.run(runId)
+    // Durable replay precedes target validation: a successful call has already changed that target.
+    const receipt = this.findReceipt(runId, operationId, requestDigest)
+    if (receipt) return receipt
+    if (call.name === 'view.check' || call.name === 'course.importPptx' || call.name === 'asset.save' || call.name === 'asset.import' || call.name === 'asset.delete' || call.name === 'artifact.save' || call.name.startsWith('office.')) {
+      const imported = await this.hostTools.lookup(runId, operationId, requestDigest, call.name)
+      if (imported) return imported
+    }
+    if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
+    if (isOrdinaryTool(call.name)) return this.invokeOrdinary(runId, operationId, requestDigest, call, expectedDocument, product)
+    const { toolCatalog, gatewayToolRegistration, mutationCallSchema, officeToolRegistration } = await import('./ToolCatalog.js')
+    const { workbenchServiceRegistration } = await import('./WorkbenchServiceTools.js')
+    const { projectFileRegistration } = await import('./ProjectFileTools.js')
+    if (!run.advertised) await this.describeRun(runId)
+    if (call.name === 'batch') return this.dispatchCanonicalMutations(runId, operationId, requestDigest,
+      await this.parseAllowedBatch(run, call.input), originalCall.input, expectedDocument)
+    const advertised = run.advertised!
+    const definition = toolCatalog.find(tool => tool.name === call.name)
+    if (!definition) throw new ToolError('unsupported-tool', `未注册工具 ${call.name}；请使用工具目录中的名称`)
+    if (!advertised.allowed.has(call.name)) throw new ToolError('service-unavailable', `工具 ${call.name} 的宿主服务未接通或当前文件授权不支持此服务`)
+    if (!advertised.names.has(call.name)) {
+      run.loadedNames.add(call.name)
+      this.catalogChanged(runId)
+    }
+    if (call.name === 'course.importPptx') return (await import('./CourseImportTools.js')).pptxImportRegistration.handler({ import: async input => {
+      const result = await this.hostTools.importPptx(runId, operationId, requestDigest, input)
+      if (result.kind !== 'read' || !result.data || typeof result.data !== 'object') return result
+      const data = result.data as Record<string, unknown>
+      if (data.status !== 'saved' || typeof data.documentId !== 'string' || run.stopped) return result
+      try {
+        const opened = await this.completeOpenedDocument(runId, { documentId: data.documentId, writable: true })
+        return { ...result, data: { ...data, ...opened } }
+      } catch { return { ...result, data: { ...data, openError: '课件已保存，任务未取得新目标；可按返回路径重新打开' } } }
+    } }, call.input)
+    const htmlAction = (await import('./HtmlActionTools.js')).htmlActionToolRegistration(call.name)
+    if (htmlAction) return htmlAction.handler({ execute: async (name, input) => {
+      const snapshots = await Promise.all(run.grant.documents.map(document => this.registry.get(document.documentId).drain()))
+      const candidates = snapshots.filter(isHtmlDocument)
+      const snapshot = candidates.find(value => value.documentId === run.currentHtmlDocumentId)
+        ?? candidates.find(value => value.documentId === run.grant.contentOutput?.documentId) ?? (candidates.length === 1 ? candidates[0] : undefined)
+      if (!snapshot) throw new ToolError('html-target-required', '请先通过 view.observe 明确本任务要观察的 HTML 文件')
+      this.authorizeDocument(run, snapshot)
+      const result = await this.hostTools.executeHtmlAction(runId, snapshot, { name, input, operationId })
+      if (result.kind === 'read') {
+        run.currentHtmlDocumentId = snapshot.documentId
+        run.currentObservationCarrier = 'html'
+      }
+      return result
+    } }, call.input)
     const office = officeToolRegistration(call.name)
     if (office) return office.handler({ runId, operationId, host: this.hostTools }, call.input)
-    const material = materialToolRegistration(call.name)
-    if (material) return material.handler({ runId, operationId, host: this.hostTools }, call.input)
-    if (call.name === 'artifact.save') return product
-      ? this.hostTools.saveArtifact(runId, operationId, requestDigest, hostArtifactSaveSchema.parse(call.input), product)
-      : hostArtifactSaveRegistration.handler({ runId, operationId, requestDigest, host: this.hostTools }, call.input)
     const projectTool = projectFileRegistration(call.name)
     if (projectTool) return projectTool.handler({ projectFiles: async (name, input) => {
       if (name === 'project.apply') {
@@ -3469,8 +3660,10 @@ export class DocumentToolGateway implements ToolGateway {
       return this.componentProjectFiles.execute(runId, operationId, requestDigest, name, input)
     } }, call.input)
     // This metadata is admitted only by Main and never added to the public tool schema.
+    if (call.name === 'delegate.agent' && advertised.messageOnly)
+      return this.hostTools.messageNativeDelegate(runId, operationId, nativeAgentMessage.parse(call.input))
     if (call.name === 'delegate.agent' && hostTaskTargets !== undefined)
-      return this.hostTools.runNativeDelegate(runId, operationId, workbenchServiceSchemas['delegate.agent'].parse(call.input), hostTaskTargets)
+      return this.hostTools.runNativeDelegate(runId, operationId, nativeTaskDelivery.parse(call.input), hostTaskTargets)
     const service = workbenchServiceRegistration(call.name)
     if (service) {
       const result = await service.handler({
@@ -3482,17 +3675,6 @@ export class DocumentToolGateway implements ToolGateway {
       deleteAsset: input => this.hostTools.changeLibrary(runId, operationId, { kind: 'delete', ...input }),
       updateAsset: input => this.updateLibraryComponent(runId, operationId, requestDigest, input),
       }, call.input)
-      const job = (call.input as { job?: string } | null)?.job
-      if ((call.name === 'job.status' || call.name === 'job.wait') && job && this.imageApplications.has(job)
-        && result.kind === 'read' && result.data && typeof result.data === 'object') {
-        const image = await this.invokeImageTool(runId, operationId + ':image-status', requestDigest,
-          { name: 'image.status', input: { job } })
-        if (image.kind === 'read' && image.data && typeof image.data === 'object') {
-          const { generation, application, save } = image.data as Record<string, unknown>
-          const data = result.data as Record<string, unknown>
-          return { ...result, data: { ...data, snapshot: { ...(data.snapshot as object), generation, application, save } } }
-        }
-      }
       return result
     }
     const gateway = gatewayToolRegistration(call.name)
@@ -3527,55 +3709,6 @@ export class DocumentToolGateway implements ToolGateway {
           slots: preview.slots.map(slot => ({ id: slot.id, label: slot.label, original: slot.original, capacity: slot.capacity,
             ...(slot.property !== '正文' ? { property: slot.property } : {}) })), issues: preview.issues } }
       },
-      readSkill: input => this.readSkill(runId, input),
-      listSkills: input => this.hostTools.listSkills(runId, input, this.runCapabilitySelection(runId)),
-      observe: async input => {
-        const result = await this.hostTools.observePage({ runId, operationId,
-      resolveFileTarget: async (selector, path) => {
-        const snapshot = await this.componentProjectDocument(runId, selector, 'read')
-        const project = snapshot.model.project
-        let locationId = componentProjectSurfaceId(project, path)
-        if (!locationId) {
-          const target = componentProjectFiles(project, snapshot.model.resources).find(file => file.path === path)?.target
-          if (!target) return null
-          locationId = target.kind === 'instance' ? courseInstanceScopeId(project, target.instanceId)
-            : target.container.kind === 'surface' ? target.container.surfaceId
-              : target.container.kind === 'instance' ? courseInstanceScopeId(project, target.container.instanceId)
-                : project.entry?.rootInstanceId ?? project.rootIds[0]
-        }
-        if (!locationId) return null
-        const selected = selector && this.handles.has(selector) ? this.resolve(this.handle(runId, selector), snapshot, false) : undefined
-        const selectedState = (selected?.kind === 'course-surface' || selected?.kind === 'course-instance') && selected.surfaceId === locationId
-          ? selected.stateId : undefined
-        const stateId = observationEntryState(project, locationId, selectedState)
-        return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
-          projectId: project.id, locationId, stateId }
-      },
-      resolveTarget: async handle => {
-        const observed = await this.resolveObservationTarget(runId, handle)
-        const snapshot = await this.registry.get(observed.documentId).drain()
-        if (snapshot.revision !== observed.revision) return null
-        if (snapshot.model.kind === 'course-v10') {
-          const project = snapshot.model.project, target = observed.target
-          const locationId = target.kind === 'document' ? project.entry?.rootInstanceId ?? project.rootIds[0]
-            : target.kind === 'course-surface' || target.kind === 'course-instance' ? target.surfaceId : undefined
-          const surface = componentContainers(project).find(value => value.id === locationId)
-          if (!locationId || !project.instances[locationId]) return null
-          const selectedState = target.kind === 'course-instance' || target.kind === 'course-surface' ? target.stateId : undefined
-          const stateId = observationEntryState(project, locationId, selectedState)
-          if (stateId && !surface?.presentation?.states.some(state => state.id === stateId)) return null
-          return { documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision,
-            projectId: project.id, locationId, stateId }
-        }
-        return null
-        } }, input)
-        if (result.kind === 'read') run.currentObservationCarrier = 'course'
-        return result
-      },
-      deliverDocument: (name, input) => this.hostTools.deliverDocument({ runId, operationId, requestDigest,
-        ...(expectedDocument ? { expectedDocument } : {}),
-        resolveHandle: handle => this.currentDeliveryDocument(runId, handle) }, name, input),
-      batch: mutations => this.dispatchCanonicalMutations(runId, operationId, requestDigest, mutations, originalCall.input, expectedDocument),
     }, call.input)
     if (isHostToolName(call.name)) return this.invokeImageTool(runId, operationId, requestDigest, call)
     return this.dispatchCanonicalMutations(runId, operationId, requestDigest, [mutationCallSchema.parse(call)], originalCall.input, expectedDocument)
@@ -3583,7 +3716,7 @@ export class DocumentToolGateway implements ToolGateway {
 
   /** Compose one existing image job with one existing canonical application. */
   private async invokeImageTool(runId: string, operationId: string, requestDigest: string, call: ModelToolCall): Promise<ToolResult> {
-    const parsed = hostToolRegistration(call.name)!.inputSchema.parse(call.input) as z.output<typeof imageInput> & { job?: string }
+    const parsed = hostImageSchemas[call.name as keyof typeof hostImageSchemas].parse(call.input) as z.output<typeof imageInput> & { job?: string }
     const jobId = call.name === 'image.status' ? parsed.job! : `image-${operationId}`
     if (parsed.application && !this.imageApplications.has(jobId)) {
       const original = this.handle(runId, parsed.application.target)
@@ -3654,6 +3787,7 @@ export class DocumentToolGateway implements ToolGateway {
   /** Each registered handler admits its parsed mutation; the batch shares one Session receipt. */
   private async dispatchCanonicalMutations(runId: string, operationId: string, requestDigest: string,
     mutations: BatchMutationCall[], captureInput: unknown, expectedDocument?: DocumentSaveExpectedDocument): Promise<ToolResult> {
+    const { canonicalToolRegistration, mutationCallSchema } = await import('./ToolCatalog.js')
     let resolve!: (result: ToolResult) => void
     let reject!: (error: unknown) => void
     const committed = new Promise<ToolResult>((done, failed) => { resolve = done; reject = failed })
@@ -4362,6 +4496,7 @@ export class DocumentToolGateway implements ToolGateway {
           if (properties.ignoredGeometry.length) frameFeedback.set(i, properties.ignoredGeometry)
           if (add?.length) {
             const project = courseInstanceContext(model, target).project
+            const { composeAdditions } = await import('./ComponentComposeTool.js')
             const plan = composeAdditions(project, target, add)
             // Reuse the inspector's CSS / frame policy for new siblings, in the same transaction.
             for (const [index, item] of add.entries()) {
@@ -4876,7 +5011,7 @@ export class DocumentToolGateway implements ToolGateway {
       const refreshed = this.refreshReadHandle(handle, snapshot, target)
       const refreshedHandle = this.handle(runId, refreshed)
       const advertised = this.run(runId).advertised
-      const candidates = advertised?.definitions ?? toolCatalog.filter(tool => this.supports(tool.name))
+      const candidates = advertised?.definitions ?? await this.describe()
       const writable = refreshedHandle.writable
       return { kind: 'read', data: { target: refreshed, kind: target.kind, writable,
         tools: candidates.filter(tool => (tool.manual.targetKinds as readonly string[]).includes(target.kind) &&
@@ -4919,7 +5054,7 @@ export class DocumentToolGateway implements ToolGateway {
       const listing = this.componentProjectFiles.listScope(runId, snapshot as ComponentProjectSnapshot, scope, undefined, undefined, project)
       data = { ...data as Record<string, unknown>, authoring: { project, revision: listing.revision,
         files: target.kind === 'spatial-graph' ? listing.files.filter(file => file.type !== 'reference') : listing.files,
-        ...(listing.nextOffset !== undefined ? { next: { tool: 'project.list', input: { project, offset: listing.nextOffset } } } : {}) } }
+        ...(listing.nextOffset !== undefined ? { next: { tool: 'file.list', input: { source: 'project', project, offset: listing.nextOffset } } } : {}) } }
     }
     if(method==='read'){
       if(handle.recoveryTarget)this.run(runId).contentReads.get(snapshot.documentId)?.ranges?.delete(documentDigest(handle.target))
