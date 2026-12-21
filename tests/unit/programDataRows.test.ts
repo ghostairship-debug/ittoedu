@@ -4,6 +4,33 @@ import { planProgramScriptMerge } from '../../src/shared/html/programScriptMerge
 import { mergedDocumentSource } from '../../src/shared/document/sourceMerge'
 import { canvasRowInput } from '../../src/renderer/course/programCanvasRows'
 
+it('edits the selected literal of a named sequence without moving it or its other readers', () => {
+  const base = 'const waits=[8, /* afternoon */ 8]; const rates=[2,3]; show(waits[index], rates[index])'
+  const [list] = inspectProgramDataRows(base, undefined, 'module')
+  expect(list?.name).toBe('waits')
+  expect(list.rows.map(row => row.title)).toEqual(['8', '8'])
+  const edit = { kind: 'field' as const, group: list.key, id: list.rows[1].id, key: list.rows[1].fields[0].key, value: 9 }
+  const local = applyProgramDataEdit(base, edit, 'module')!
+  expect(local).toBe(base.replace('*/ 8', '*/ 9'))
+  expect(applyProgramDataEdit(base, { ...edit, value: '9' }, 'module')).toBeUndefined()
+  expect(applyProgramDataEdit(base, { kind: 'order', group: list.key, ids: list.rows.map(row => row.id).reverse() }, 'module')).toBeUndefined()
+  const next = base.replace('rates=[2,3]', 'rates=[2,5]')
+  expect(mergedDocumentSource(planProgramScriptMerge(base, local, next))).toBe(next.replace('*/ 8', '*/ 9'))
+  expect(planProgramScriptMerge(base, local, base.replace('*/ 8', '*/ 7')).conflicts).toHaveLength(1)
+})
+
+it('keeps source values distinct from computed items and retains workbook bindings in a sequence', () => {
+  const html = '<script>const headings=["A","B"];const turns=[-4,7];const derived=[item(),5];const sparse=[,2];const cache=[0,0];cache[i]=n</script>'
+  const lists = inspectProgramDataRows(html)
+  expect(lists.map(list => list.name)).toEqual(['headings', 'turns'])
+  const [row] = lists[1].rows
+  const link = { kind: 'cell' as const, group: lists[1].key, id: row.id, key: row.fields[0].key, value: -4 }
+  const reading = { sheet: 'Data', cell: 'C3' }
+  const bound = applyProgramDataEdit(html, { ...link, reading })!
+  expect(inspectProgramDataRows(bound)[1].rows[0].fields[0].reading).toEqual(reading)
+  expect(applyProgramDataEdit(bound, link)).toBe(html)
+})
+
 it('edits named records and follows their keys through reorder, even with identical fields', () => {
   const base = 'const ratios={left:{value:12}, right:{value:12}}'
   const [list] = inspectProgramDataRows(base, undefined, 'module')

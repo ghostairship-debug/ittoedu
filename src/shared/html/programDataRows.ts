@@ -149,10 +149,11 @@ function checkOrder(binding: string, ast: Syntax) {
 
 /** A const binding alone does not make an object immutable. Follow only
  * literal declarations whose uses are reads or object spreads. */
-function spreadSources(ast: Syntax) {
-  const sources = new Map<string, Extract<AnyNode, { type: 'ObjectExpression' }>>()
+function literalSources(ast: Syntax) {
+  const sources = new Map<string, Extract<AnyNode, { type: 'ObjectExpression' | 'ArrayExpression' }>>()
   for (const node of ast.nodes) {
-    if (node.type !== 'VariableDeclarator' || node.init?.type !== 'ObjectExpression' || ast.script(node).attribute) continue
+    if (node.type !== 'VariableDeclarator' || ast.script(node).attribute ||
+      node.init?.type !== 'ObjectExpression' && node.init?.type !== 'ArrayExpression') continue
     const declaration = ast.parent(node), id = ast.ref(node.id)
     if (id && declaration?.type === 'VariableDeclaration' && declaration.kind === 'const') sources.set(id, node.init)
   }
@@ -291,7 +292,7 @@ function dataEntries(node: AnyNode) {
 }
 
 export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge = false) {
-  const sources = spreadSources(ast)
+  const sources = literalSources(ast)
   const canvas = canvasLists(ast)
   const groups: { model: ProgramDataRows; nodes: AnyNode[]; values: Map<string, Span>[]; offset: number; binding: string
     untrackedReads: boolean }[] = []
@@ -305,6 +306,10 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge
     const wrapped = forMerge && parent?.type === 'CallExpression' && parent.arguments.length === 1 && parent.arguments[0] === node
     const list = owner(wrapped ? parent : node, ast)
     if (!list || list.name === pageName) continue
+    // A literal sequence has slots in this revision, not durable row keys.
+    // Leave cross-revision edits to the ordinary source merge.
+    const sequence = !named && items[0]?.type !== 'ObjectExpression'
+    if (sequence && (forMerge || sources.get(list.binding) !== node)) continue
     const rows: ProgramDataRows['rows'] = [], nodes: AnyNode[] = [], values: Map<string, Span>[] = []
     // An immediate map can redefine a lookup field on its result.
     const paired = canvas && (list.binding === canvas.drawing || list.binding === canvas.hit)
@@ -314,19 +319,31 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge
     for (const item of items) {
       const name = item?.type === 'Property' ? property(item.key, item.computed) : undefined
       const row = item?.type === 'Property' ? item.value : item
-      if (row?.type !== 'ObjectExpression') break
+      if (!row) break
       const editable = new Map<string, Field>(), entries = new Map<string, Span>()
       const add = (key: string, value: Scalar, node: AnyNode, source?: string, reading?: ProgramCell) => {
         const offset = ast.script(node).offset
         editable.set(key, { key, value, ...(source && { source }), ...(reading && { reading }) })
         entries.set(key, { start: offset + node.start, end: offset + node.end })
       }
+      if (sequence) {
+        const linked = cellRead(row, ast)
+        const value = linked?.value ?? scalar(row)
+        if (value === undefined) break
+        const reading = linked?.reading
+        add('值', value, row, reading && reading.sheet + '!' + reading.cell, reading)
+        rows.push({ id: '@' + ast.key(row), title: String(value), fields: [...editable.values()] })
+        nodes.push(row)
+        values.push(entries)
+        continue
+      }
+      if (row.type !== 'ObjectExpression') break
       // JavaScript applies properties left to right. An unknown spread can
       // mask earlier values, never later explicit overrides.
       for (const item of row.properties) {
         if (item.type === 'SpreadElement') {
           const object = sources.get(ast.ref(item.argument) ?? '')
-          if (!object) { unresolved = true; editable.clear(); continue }
+          if (object?.type !== 'ObjectExpression') { unresolved = true; editable.clear(); continue }
           const keys = new Set<string>()
           const pure = object.properties.every(p => {
             if (p.type !== 'Property' || p.computed || p.kind !== 'init' || scalar(p.value) === undefined) return false
@@ -381,6 +398,7 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge
     }
     for (const row of rows) if (repeated.has(row.title) && !row.id.startsWith('@')) row.title += ' · ' + row.id
     const orderIssue = named ? '按属性名定位，修改可用的字段。'
+      : sequence ? '按原位置修改初值，其他条目不移位。'
       : list.orderIssue || (unresolved ? '有些字段由程序生成。请在源码中核对顺序。' : checkOrder(list.binding, ast))
     const model = { name: list.name, key: ast.key(node), rows, orderIssue,
       ...(ast.bindingAt(node, 'window') !== undefined && { localWindow: true }) }
