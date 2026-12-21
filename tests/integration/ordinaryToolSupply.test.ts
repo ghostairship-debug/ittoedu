@@ -665,7 +665,7 @@ function linkedRegistrationDraft(documents: DocumentHostService) {
   }, undefined, () => true)
 }
 
-it.each(['plain', 'attachment', 'history'])('keeps the submitted linked script in a new HTML draft apart from later edits (%s)', async mode => {
+it.each(['plain', 'attachment', 'history', 'added'])('keeps the submitted linked script in a new HTML draft apart from later edits (%s)', async mode => {
   const sourcePage = linkedRegistration.replace('</h1>', '</h1><img src="ticket.svg">')
   const copy = sourcePage.replace('开放日', '家庭版')
   let editAgain: () => Promise<void>
@@ -681,8 +681,9 @@ it.each(['plain', 'attachment', 'history'])('keeps the submitted linked script i
   const picture = join(workspace.rootPath, 'ticket.svg')
   const originalSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><circle cx="6" cy="6" r="6" fill="blue"/></svg>'
   await writeFile(picture, originalSvg)
-  await writeFile(original, sourcePage)
-  const { documentId, epoch, revision } = await documents.internalAPI.open(original)
+  await writeFile(original, mode === 'added' ? page : sourcePage)
+  const entryPage = await documents.internalAPI.open(original)
+  const { documentId, epoch } = entryPage
   const script = await documents.internalAPI.open(linked), svg = await documents.internalAPI.open(picture)
   const atSend = registrationScript.replace('已报名', '已登记'), later = atSend.replace('已登记', '登记完成')
   const edit = async (source: string, target = script) => {
@@ -691,11 +692,13 @@ it.each(['plain', 'attachment', 'history'])('keeps the submitted linked script i
       operationId: randomUUID(), actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source } } }))
       .toMatchObject({ status: 'applied' })
   }
+  if (mode === 'added') await edit(sourcePage, entryPage)
+  const { revision, undoDepth } = await documents.internalAPI.read(documentId)
   await edit(atSend)
   await edit(originalSvg.replace('blue', 'red'), svg)
   editAgain = () => edit(later)
   const attachments: InputAttachmentReference[] = []
-  if (mode !== 'plain') {
+  if (mode === 'history' || mode === 'attachment') {
     documents.tools.configureHostServices(attachmentHostToolServices(service.attachments, documents))
     const note = await service.attachments.receiveBytes({ name: '排期.txt', bytes: Buffer.from(scheduleText), source: { kind: 'file' } })
     attachments.push({ attachmentId: note.id, representationId: 'original-text', delivery: 'source', role: 'reference' })
@@ -722,11 +725,32 @@ it.each(['plain', 'attachment', 'history'])('keeps the submitted linked script i
   expect(reopened.model).toMatchObject({ source: copy })
   expect(new TextDecoder().decode(reopened.model.resources.assets['registration.js'])).toBe(atSend)
   expect(await documents.internalAPI.read(script.documentId)).toMatchObject({ model: { source: later }, dirty: true, undoDepth: 2 })
-  expect(await documents.internalAPI.read(documentId)).toMatchObject({ revision, undoDepth: 0, model: { source: sourcePage } })
+  expect(await documents.internalAPI.read(documentId)).toMatchObject({ revision, undoDepth, model: { source: sourcePage } })
   expect(await readFile(linked, 'utf8')).toBe(registrationScript)
   expect(await documents.internalAPI.read(svg.documentId)).toMatchObject({ dirty: true, undoDepth: 1 })
   expect(await readFile(picture, 'utf8')).toContain('fill="blue"')
   expect(await readFile(join(destination, 'ticket.svg'), 'utf8')).toContain('fill="red"')
+})
+
+it.each(['outside', 'reply'])('does not acquire a neighbour from the entry alone or a new reply path (%s)', async mode => {
+  const { documents, root, workspace, send, bodies } = await desktop((body, i) =>
+    i ? '草稿已建。' : draftCall(linkedRegistration, frozenPage(body).target))
+  const dir = mode === 'outside' ? root : workspace.rootPath
+  const original = join(dir, '通知.html')
+  await writeFile(original, page)
+  await writeFile(join(dir, 'registration.js'), registrationScript)
+  const { documentId, epoch, revision } = await documents.internalAPI.open(original)
+  const source = mode === 'outside' ? linkedRegistration : page.replace('开放日', '家庭场')
+  await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+    mutation: { type: 'command', command: { type: 'markdown.replace', source } } })
+  const current = await documents.internalAPI.read(documentId)
+  const result = await send('另做一份通知。', {
+    documents: [{ documentId, epoch, revision: current.revision, pinned: true, writable: [] }],
+  }, 'partial')
+  expect(result.remainingGoal?.join('')).toContain('registration.js')
+  expect(bodies[0].messages.some(message => String(message.content).includes(registrationScript))).toBe(false)
+  expect(documents.registry.list().find(s => s.binding.kind === 'untitled')?.model.resources.assets).toEqual({})
+  expect(await documents.internalAPI.read(documentId)).toMatchObject({ dirty: true, undoDepth: 1, model: { source } })
 })
 
 it('preserves the writable pinned original when the model creates a separate family draft', async () => {

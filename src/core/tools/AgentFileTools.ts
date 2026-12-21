@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { documentRelativePathSchema } from '../../shared/document/resources'
 import type { ConversationHome } from '../../shared/workbench/conversations'
 import type { ExecutionPermissionMode } from '../../shared/workbench/executionPermission'
-import type { DocumentKind, DocumentResources } from '../../shared/workbench/document'
+import type { DocumentKind, DocumentResources, DocumentSnapshot } from '../../shared/workbench/document'
 import type { ModelJsonObject } from '../../shared/workbench/modelProvider'
 import type { OfficeContentToolName } from './OfficeContentTools'
 import type { ToolResult } from '../../shared/workbench/tools'
@@ -134,6 +134,8 @@ export interface AgentFileOutcome {
   opened?: { documentId: string; kind: DocumentKind; name: string; writable: boolean }
 }
 export interface AgentFileService {
+  /** Capture local dependencies of the submitted page, before a separate draft can be written. */
+  pageResources?(context: AgentFileContext, page: DocumentSnapshot): Promise<DocumentResources | undefined>
   /** Resolve a page member through its current text owner, without publishing it. */
   pageSource?(context: AgentFileContext, filename: string, edit?: boolean): Promise<{ source: string; version: string }>
   releaseRun?(runId: string): void

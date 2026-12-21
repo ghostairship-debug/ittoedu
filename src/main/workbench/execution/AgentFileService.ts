@@ -224,6 +224,18 @@ export class AgentFileService implements AgentFilePort {
     context.assertActive?.()
     return filename
   }
+  async pageResources(context: AgentFileContext, page: DocumentSnapshot) {
+    const { binding, documentId, epoch, revision } = page
+    if (binding.kind !== 'file') return
+    // Binding an outside entry does not grant access to its neighbours.
+    const base = path.dirname(binding.path)
+    if (!isInsideRoot(context.workspaceRoot, base)) return
+    const actual = await fs.realpath(base).catch(() => undefined)
+    if (!actual || path.relative(base, actual)) return
+    const { closure } = await this.host.captureHtmlExport({ type: 'html-document', documentId, epoch, revision,
+      bindingVersion: binding.bindingVersion })
+    return { ...page.model.resources, assets: Object.fromEntries(closure.siblingFiles) }
+  }
   async pageSource(context: AgentFileContext, requested: string, edit = false) {
     const filename = await this.filename(context, requested, edit ? 'write' : 'read')
     if (!isInsideRoot(context.workspaceRoot, filename) || path.relative(requested, filename))

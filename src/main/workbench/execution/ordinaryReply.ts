@@ -174,28 +174,26 @@ export async function ordinaryPage(input: ExecutionStart, snapshot: DocumentSnap
 /** Keep the sources of an explicit copy independent of how much fits inline. */
 export async function htmlSourceInputs(input: ExecutionStart, snapshot: DocumentSnapshot, runId: string, source: string,
   { files: service, registry }: PageReader) {
-  const resources = snapshot.model.resources
-  const { complete, files } = pageSources(source, resources)
-  if (snapshot.binding.kind === 'untitled') return { resources, files: complete ? files : undefined }
-  if (!input.workspaceRoot || !service?.pageSource) return { resources, files: !files.length && complete ? files : undefined }
-  const base = path.dirname(snapshot.binding.path)
-  // Only the code graph goes in the prompt. Other referenced files may also
-  // have their own open text editor. Never decode all of a page's media.
-  const sources = new Map<string, string | undefined>(files.map(file => [file.path, file.text]))
-  for (const name of Object.keys(resources.assets)) {
-    if (sources.has(name)) continue
-    const kind = registry.findOpenFile(path.resolve(base, name))?.readIdentity().kind
-    if (kind === 'text' || kind === 'markdown') sources.set(name, undefined)
+  const held = snapshot.model.resources
+  if (snapshot.binding.kind === 'untitled' || !input.workspaceRoot || !service?.pageSource) {
+    const { complete, files } = pageSources(source, held)
+    return { resources: held, files: complete && (snapshot.binding.kind === 'untitled' || !files.length) ? files : undefined }
   }
-  if (!sources.size) return { resources, files: complete ? files : undefined }
+  const base = path.dirname(snapshot.binding.path)
+  const context = { runId, workspaceRoot: input.workspaceRoot, permission: recordedPermissionMode(input.permission) }
+  // The entry or an open dependency can now refer to files absent at open.
+  // Freeze its actual export set, never the paths in the eventual reply.
+  const open = Object.keys(held.assets).some(name => registry.findOpenFile(path.resolve(base, name)))
+  const resources = (snapshot.dirty || open ? await service.pageResources?.(context, snapshot) : undefined) ?? held
+  const { complete, files } = pageSources(source, resources)
+  if (!files.length) return { resources, files: complete ? files : undefined }
   const assets = { ...resources.assets }
   const current = new Set<string>()
-  for (const [name, text] of sources) {
+  for (const { path: name, text } of files) {
     try {
-      const held = await service.pageSource({ runId, workspaceRoot: input.workspaceRoot,
-        permission: recordedPermissionMode(input.permission) }, path.resolve(base, name))
+      const member = await service.pageSource(context, path.resolve(base, name))
       current.add(name)
-      if (held.source !== text) assets[name] = new TextEncoder().encode(held.source)
+      if (member.source !== text) assets[name] = new TextEncoder().encode(member.source)
     } catch { continue }
   }
   const updated = { ...resources, assets }
