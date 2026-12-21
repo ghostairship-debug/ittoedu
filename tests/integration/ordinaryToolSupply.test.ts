@@ -1205,13 +1205,39 @@ it.each(['file', 'untitled'].flatMap(binding => ['unrelated', 'keep', 'apply'].m
   }
 })
 
-it('returns the actual unplaced human edit with a new draft without retrying or altering its source', async () => {
+function movedHeading() {
   const marked = page.replace('<h1>', '<h1 id="intro" data-cw-author-key="heading">')
-  const moved = patchHtmlAuthoringRecords(marked, {
+  return patchHtmlAuthoringRecords(marked, {
     heading: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 },
       { tag: 'h1', index: 0, attributes: { 'data-cw-author-key': 'heading' } }], textIndex: 0, baseline: '开放日' },
       overrides: { geometry: { translateX: 51 } } },
   })
+}
+
+it('undoes a replacement and its immediate hand-edit repair together', async () => {
+  const path = 'notice.html'
+  const moved = movedHeading()
+  const h = await desktop((body, i) => {
+    if (!i) return { name: 'file.open', input: { path } }
+    if (i === 1) return { name: 'file.write', input: { path, mode: 'replace', content: page.replace('9 席', '4 席') } }
+    if (i === 2) {
+      const result = JSON.parse(String(body.messages.filter(m => m.role === 'tool').at(-1)!.content))
+      expect(result.data.advisories).toMatchObject([{ message: expect.stringMatching(/#intro.*位移/) }])
+      return { name: 'file.patch', input: { path, oldText: '<h1>', newText: '<h1 id="intro">' } }
+    }
+    return '已更新。'
+  })
+  await writeFile(join(h.workspace.rootPath, path), moved)
+  await h.send('把通知里的名额改为四席，保留标题位置。')
+  const [current] = h.documents.registry.list()
+  expect(current).toMatchObject({ revision: 2, undoDepth: 1, model: { source: expect.stringContaining('<h1 id="intro">') } })
+  await h.documents.internalAPI.dispatch({ documentId: current.documentId, epoch: current.epoch, baseRevision: current.revision,
+    operationId: randomUUID(), actor: 'human', mutation: { type: 'undo' } })
+  expect(h.documents.registry.list()).toMatchObject([{ undoDepth: 0, model: { source: moved } }])
+})
+
+it('returns the actual unplaced human edit with a new draft without retrying or altering its source', async () => {
+  const moved = movedHeading()
   const copy = page.replace('9 席', '4 席')
   const { documents, send, bodies } = await desktop((body, i) =>
     i === 0 ? draftCall(copy, frozenPage(body).target) : '新稿已创建，标题位移尚未定位。')

@@ -379,9 +379,42 @@ it('retains the missing title record without applying it to either lookalike', a
   const content = page('<h1>旧标题</h1><h1>旧标题</h1>')
   await host.agentFiles.execute(context, 'file.write', { path, mode: 'replace', content }, randomUUID())
   const saved = await readFile(path, 'utf8')
-  expect(readHtmlAuthoringRecords(saved).heading).toEqual(readHtmlAuthoringRecords(authored).heading)
+  const heading = readHtmlAuthoringRecords(authored).heading
+  heading.binding.path[1]!.attributes!.id = 'title'
+  expect(readHtmlAuthoringRecords(saved).heading).toEqual(heading)
   const plain = { text: '旧标题', color: '', translate: '' }
   expect(headings(saved)).toEqual([plain, plain])
+})
+
+it('restores a missing hand edit when the author returns the original HTML id in a later patch', async () => {
+  const { host, path, context } = await fixture(authored)
+  const { documentId } = await host.open(path)
+  const session = host.registry.get(documentId)
+  await host.tools.beginRun({ runId: context.runId, actor: 'agent', documents: [{ documentId, writable: [{ kind: 'document' }] }] })
+  const content = page('<h1>旧标题</h1><h1>旧标题</h1>')
+  const first = await host.agentFiles.execute(context, 'file.write', { path, mode: 'replace', content }, randomUUID())
+  expect(first.data).toMatchObject({ advisories: [{ message: expect.stringMatching(/#title.*位移.*无法定位/) }] })
+  const plain = { text: '旧标题', color: '', translate: '' }
+  expect(headings(sourceOf(session.read()))).toEqual([plain, plain])
+  await host.agentFiles.execute(context, 'file.patch', { path, oldText: '</h1><h1>', newText: '</h1><h1 id="title">' }, randomUUID())
+  expect(headings(sourceOf(session.read()))).toEqual([plain,
+    { text: '老师的标题', color: 'teal', translate: expect.stringMatching(/42px.*8px/) }])
+  expect(await readFile(path, 'utf8')).toBe(authored)
+})
+
+it('does not reactivate an unplaced edit on a reused or ambiguous id even after a later patch', () => {
+  const missing = reconcileHtmlRewrite(authored, page('<h1>旧标题</h1>')).source
+  for (const body of [
+    '<main id="other"><h1 id="title">旧标题</h1></main>',
+    '<h1 id="title" data-id="other">旧标题</h1>',
+    '<h1 id="title" data-cw-author-key="other">旧标题</h1>',
+    '<h1 id="title">旧标题</h1><span id="title"></span>',
+    '<h1 id="title">不同标题</h1>',
+  ]) {
+    const other = reconcileHtmlRewrite(missing, page(body)).source
+    const later = reconcileHtmlRewrite(other, page(body + '<p>另加说明</p>')).source
+    expect(headings(later), body).toEqual([{ text: body.includes('不同标题') ? '不同标题' : '旧标题', color: '', translate: '' }])
+  }
 })
 
 it('keeps a prior drag additive when an author adds a base translation with file.patch', async () => {

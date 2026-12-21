@@ -7009,11 +7009,13 @@ export class ExecutionEngine {
 
             // A preceding call can move a literal to a different element. Check
             // the frozen target just before dispatch, then use the normal writer.
-            // A reply may split one edit across several source ranges. Use the
-            // host call id before an untitled patch becomes text.replace.
-            if (tool.call.name === 'file.patch') patchGroup ??= tool.callId
-            else patchGroup = undefined
+            // A replacement starts a new edit. Adjacent patches can finish
+            // that edit, just as they can finish an earlier patch.
             const input = tool.call.input
+            if (tool.call.name === 'file.patch') patchGroup ??= tool.callId
+            else if (tool.call.name === 'file.write' && input && typeof input === 'object' && 'mode' in input
+              && input.mode === 'replace') patchGroup = tool.callId
+            else patchGroup = undefined
             if (active.htmlCatalog && tool.call.name === 'file.patch' && input && typeof input === 'object') {
               try {
                 const file = this.concurrentHtmlPatch(active, input)

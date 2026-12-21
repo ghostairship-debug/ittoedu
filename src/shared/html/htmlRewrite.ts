@@ -81,6 +81,13 @@ function mergeOverrides(record: ComponentAuthorRecord, value: string, explicit: 
   return overrides
 }
 
+function fieldAddress(path: ComponentAuthorRecord['binding']['path']) {
+  return path.map(({ tag, attributes }) => {
+    const { 'data-cw-author-key': _, ...identity } = attributes ?? {}
+    return { tag, identity }
+  })
+}
+
 /** A source replacement edits the page. Preserve its separate, software-owned edits
  * in that same transaction, even when the incoming page contains no editor code. */
 export function reconcileHtmlRewrite(before: string, next: string, edit?: SourceEdit) {
@@ -103,8 +110,22 @@ export function reconcileHtmlRewrite(before: string, next: string, edit?: Source
   const conflicts: string[] = []
   for (const [key, record] of prior) {
     const attrs = record.binding.path.at(-1)?.attributes
-    const old = attrs?.['data-cw-author-key'] || attrs?.id ? from.locateRewritten(record, key, attrs.id) : undefined
+    const anchored = attrs?.['data-cw-author-key']
+    // An id retained alongside a missing anchor is not a live binding.
+    const old = anchored || attrs?.id ? from.locateRewritten(record, key, anchored ? undefined : attrs?.id) : undefined
     if (!old || old.value !== record.binding.baseline) {
+      // A later source edit may restore the HTML id named in our notice.
+      // Only reconnect the original field. In particular, the same text at
+      // another address or in a different scene does not own the hand edit.
+      if (!old && attrs?.id && anchored && !ids.has(attrs.id)) {
+        const restored = to.locateRewritten(record, key, attrs.id)
+        if (restored && restored.value === record.binding.baseline
+          && equalComponentValue(restored.scope, record.scope ?? {})
+          && equalComponentValue(fieldAddress(record.binding.path), fieldAddress(restored.path))) {
+          records[key] = { ...record, binding: { ...record.binding, path: restored.path } }
+          continue
+        }
+      }
       if (!edit || edit === 'replace-file' || edit.from === 0 && edit.to === before.length) continue
       const priorText = atTextRevision(record, record.binding.textRevision?.baseline)
       const value = patchedLiteral(previous.source, incoming.source, priorText)
@@ -120,6 +141,11 @@ export function reconcileHtmlRewrite(before: string, next: string, edit?: Source
       const { geometry, text, src } = record.overrides
       const field = geometry?.translateX !== undefined || geometry?.translateY !== undefined ? '位移'
         : geometry ? '布局' : text !== undefined ? '文字' : src !== undefined ? '换图' : '手改'
+      // Static dragging stores only the software anchor. Remember the verified
+      // source address too while both identities are missing from the new page.
+      if (!current && id && ids.get(id) === 1 && anchored) {
+        records[key] = { ...record, binding: { ...record.binding, path: old.path } }
+      }
       unplaced.push((id ? '#' + id : key) + ' 的' + field)
       continue
     }
