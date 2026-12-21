@@ -2326,6 +2326,38 @@ it('locates a large bound author page without echoing a successful patch or miss
   expect(await readFile(file, 'utf8')).toBe(original)
 })
 
+it.each(['file.write', 'file.patch'])('shows the hand edit merged during a large page update (%s)', async name => {
+  const path = '节目单.html'
+  const middle = '<!-- 其他节目的演出安排 -->\n'.repeat(900)
+  const base = '<html><body><p>上午场</p>\n' + middle + '<footer>东门</footer></body></html>'
+  const mine = base.replace('东门', '南门手改')
+  const h = await desktop(async (_, i) => {
+    if (i) return '调整完成。'
+    const [{ documentId, epoch, revision }] = h.documents.registry.list()
+    await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(),
+      actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source: mine } } })
+    return name === 'file.write'
+      ? { name, input: { path, mode: 'replace', content: base.replace('上午场', '下午场') } }
+      : { name, input: { path, oldText: '上午场', newText: '下午场' } }
+  })
+  const file = join(h.workspace.rootPath, path)
+  await writeFile(file, base)
+  const { documentId, epoch, revision } = await h.documents.open(file)
+  await h.send('把上午场改成下午场。', {
+    documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
+  })
+  expect(h.documents.registry.get(documentId).read()).toMatchObject({
+    dirty: true, undoDepth: 2, model: { source: mine.replace('上午场', '下午场') },
+  })
+  const last = String(h.bodies.at(-1)!.messages.at(-1)!.content)
+  const [fact] = JSON.parse(last.slice(last.indexOf('{'))).currentDocuments
+  expect(fact.revision).toBe(revision + 2)
+  expect(fact.currentSource).toContain('南门手改')
+  expect(fact.currentSource.length).toBeLessThan(4096)
+  expect(JSON.stringify(h.bodies[0].messages)).not.toContain('南门手改')
+  expect(await readFile(file, 'utf8')).toBe(base)
+})
+
 it.each(['reorder', 'conflict', 'separate'])('receives a pending HTML rewrite over an unsaved value (%s)', async mode => {
   const path = '座位.html'
   const separate = mode === 'separate'

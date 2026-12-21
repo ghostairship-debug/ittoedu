@@ -514,11 +514,9 @@ function rewriteBasis(active: ActiveRun, requestId: string, filename: string, do
 
 // The call already contains both texts. Omit a second copy only when the
 // live revision is exactly that patch against the last published revision.
-function knownPageChange(active: ActiveRun, session: ReturnType<DocumentRegistry['get']>, current: ReturnType<typeof documentSnapshotFacts>) {
+function knownPageChange(active: ActiveRun, session: ReturnType<DocumentRegistry['get']>, current: ReturnType<typeof documentSnapshotFacts>,
+  previous: ReturnType<typeof documentSnapshotFacts>) {
   if (active.submittedPage?.documentId !== current.documentId) return false
-  const prior = active.currentDocumentFacts?.get(current.documentId)
-  if (!prior) return false
-  const previous: ReturnType<typeof documentSnapshotFacts> = JSON.parse(prior)
   if (!('path' in previous && 'path' in current) || previous.epoch !== current.epoch || previous.path !== current.path) return false
   if (previous.revision === current.revision) return {}
   const start = session.readRevision(previous.revision)?.model, end = session.readRevision(current.revision)?.model
@@ -551,7 +549,7 @@ const SELECTION_PREVIEW_CHARS = 4000
 /** Author offsets only. Never use an excerpt to grant an edit or advance a
  * merge base. Actual reads of this revision can already cover the change. */
 function revisedPageSource(session: ReturnType<DocumentRegistry['get']>, current: Pick<DocumentSnapshot, 'epoch' | 'revision'>,
-  messages: readonly ModelChatMessage[]) {
+  record: ExecutionRunRecord, previous?: ReturnType<typeof documentSnapshotFacts>) {
   const snapshot = session.readRevision(current.revision)
   if (!snapshot || snapshot.epoch !== current.epoch || !isSourceDocumentModel(snapshot.model)) return
   const html = isHtmlDocument(snapshot)
@@ -560,7 +558,16 @@ function revisedPageSource(session: ReturnType<DocumentRegistry['get']>, current
   let from = 0, to = source.length
   if (to > SELECTION_PREVIEW_CHARS) {
     const prior = session.readRevision(current.revision - 1)?.model
-    const change = prior && isSourceDocumentModel(prior) && documentSourceReplacement(html ? htmlAuthorRead(prior.source).source : prior.source, source)
+    let basis = prior && isSourceDocumentModel(prior) ? prior.source : undefined
+    // A hand edit can land between sending a request and applying its reply.
+    // Compare against the author's own edits so the excerpt shows what they
+    // haven't seen, even if their last edit is far away from the hand edit.
+    if (previous?.epoch === current.epoch && previous.revision < current.revision - 1) {
+      try {
+        basis = authorSourceAfterEdits(session, record.runId, previous.revision, current.revision).source ?? basis
+      } catch { /* When history is unavailable, keep the latest revision delta. */ }
+    }
+    const change = basis !== undefined && documentSourceReplacement(html ? htmlAuthorRead(basis).source : basis, source)
     if (!change) return edits || undefined
     const line = change.from && source.lastIndexOf('\n', change.from - 1) + 1
     const end = source.indexOf('\n', change.from + change.text.length)
@@ -571,7 +578,7 @@ function revisedPageSource(session: ReturnType<DocumentRegistry['get']>, current
   if (/[\uD800-\uDBFF]/.test(source[to - 1] ?? '')) to--
   const text = source.slice(from, to)
   const version = sourceDocumentVersion(snapshot)
-  for (const message of messages) {
+  for (const message of record.messages) {
     if (message.role !== 'tool' || typeof message.content !== 'string' || !message.content.includes(version)) continue
     try {
       const data = JSON.parse(message.content)?.data
@@ -4756,7 +4763,9 @@ export class ExecutionEngine {
       // alongside its live version, without replacing that read or edit basis.
       if ((doc.kind !== 'text' && doc.kind !== 'markdown') || !(active.htmlCatalog || active.workspaceInput)) return doc
       const session = this.options.registry.get(doc.documentId)
-      const known = active.htmlCatalog === 'file' && knownPageChange(active, session, doc)
+      const prior = active.currentDocumentFacts?.get(doc.documentId)
+      const previous: ReturnType<typeof documentSnapshotFacts> | undefined = prior && JSON.parse(prior)
+      const known = active.htmlCatalog === 'file' && previous && knownPageChange(active, session, doc, previous)
       if (known) return { documentId: doc.documentId, revision: doc.revision, dirty: doc.dirty, target: doc.target, ...known }
       const page = active.submittedPage
       const revised = page?.documentId === doc.documentId ? page.revision !== doc.revision
@@ -4772,7 +4781,7 @@ export class ExecutionEngine {
               : typeof data.text === 'string' && data.offset === 0 && data.truncated === false)
         })
       if (!revised) return doc
-      const currentSource = revisedPageSource(session, doc, record.messages)
+      const currentSource = revisedPageSource(session, doc, record, previous)
       return { ...doc, currentSource }
     })
     const removedDocuments = [...active.currentDocumentFacts?.keys() ?? []].filter(id => !currentDocuments.some(document => document.documentId === id))
