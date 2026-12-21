@@ -131,6 +131,7 @@
       },
       "__schema2": {
         "additionalProperties": false,
+        "description": "观察视口总面积不能超过 4194304 CSS 像素",
         "properties": {
           "height": {
             "$ref": "#/$defs/__schema4"

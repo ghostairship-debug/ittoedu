@@ -1,5 +1,5 @@
 {
-  "description": "按字面量搜索文件或目录内的 UTF-8 正文，返回行、列、上下文及实际扫描/排除/失败范围；截断时用 cursor 续读。",
+  "description": "在文件或目录按字面量搜索 UTF-8 正文。HTML 视图同 file.read，author 下手改另列 handEdits，range 是供 file.patch 使用的原文范围。可用 raw 查完整原文。截断用 cursor 续读。",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
@@ -21,6 +21,13 @@
       },
       "query": {
         "minLength": 1,
+        "type": "string"
+      },
+      "view": {
+        "enum": [
+          "author",
+          "raw"
+        ],
         "type": "string"
       }
     },

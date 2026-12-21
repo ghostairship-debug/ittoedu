@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "d8e93454a2bba3b3b479b78fa424390732ef4a591f24bbd13e2d33ca08b6f7a5",
+  "semanticVersion": "c35e2e439909dee147ea09ec813b97fd725a957bd1cc723660c9bf1647e2ef49",
   "entries": [
     {
       "id": "artifact.save",
@@ -330,7 +330,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "从已有 HTML 文件创建可编辑作品并保存。只提供源文件路径和可选作品名、目标文件夹；软件负责新建、保真导入、保存及恢复，不需已有课件或内部句柄。"
+      "summary": "从已有 HTML 文件创建可编辑的果铃工程（.glx）并保存。只提供源文件路径和可选作品名、目标文件夹；软件负责新建、保真导入、保存及恢复，不需已有课件或内部句柄。"
     },
     {
       "id": "course.importPptx",
@@ -721,7 +721,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "新建并打开正式文档。kind 可省略，按扩展名自动识别；显式 kind=markdown/html/course-v10 且 name 无后缀时，软件补对应标准后缀。kind=text 适用任意 UTF-8 数据/源文件（.json/.csv/.svg/.xml/.yaml/代码/无后缀），.md、.glx 和二进制扩展名不可用此 kind。已有完整内容用 file.write mode=create 写入保存。path 指定父文件夹，name 只填写单独的文件名称；path 省略时放在工作空间根目录。新课件回执 course.surfaces[] 给出已建页面的 surfaceId、正式 path 和可直接使用的整页 target。"
+      "summary": "新建可编辑草稿用 kind 和 content，不传 name 或 path，不落盘。新建磁盘空文件传 name。kind 可省略，按扩展名自动识别；显式 kind=markdown/html/course-v10 且 name 无后缀时，软件补对应标准后缀。kind=text 适用任意 UTF-8 数据/源文件（.json/.csv/.svg/.xml/.yaml/代码/无后缀），.md、.glx 和二进制扩展名不可用此 kind。已有完整内容用 file.write mode=create 写入保存。path 指定父文件夹，name 只填写单独的文件名称；path 省略时放在工作空间根目录。新课件回执 course.surfaces[] 给出已建页面的 surfaceId、正式 path 和可直接使用的整页 target。"
     },
     {
       "id": "file.grep",
@@ -744,7 +744,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "按字面量搜索文件或目录内的 UTF-8 正文，返回行、列、上下文及实际扫描/排除/失败范围；截断时用 cursor 续读。"
+      "summary": "在文件或目录按字面量搜索 UTF-8 正文。HTML 视图同 file.read，author 下手改另列 handEdits，range 是供 file.patch 使用的原文范围。可用 raw 查完整原文。截断用 cursor 续读。"
     },
     {
       "id": "file.list",
@@ -1986,7 +1986,7 @@
       "carriers": [
         "component"
       ],
-      "summary": "接受本任务已就绪的完整 DOCX/XLSX/PPTX 候选。先 office.inspect 读取原件版本及将修改的原生部件；用 compute.run 等既有工具在冻结输入副本上生成候选，原样传回 source。content.changes 声明目标部件、原部件版本和可选 XML 子树，未声明结构必须保全。软件校验实际差异、关系和选区，合并无关人工草稿，对最终 Excel 重算，并进入共同 History；打开的文件保持未保存。不要另行覆盖原件。冲突或无法证明保全时拒绝。路径声明错误且回执确认未修改时，按当前XML纠正声明后可重试同一ready候选；不得扩大目标范围或把拒绝回执报告为修改成功。"
+      "summary": "把已就绪的完整 DOCX/XLSX/PPTX 成果接回本任务读取的原件。给出原件 path 和成果 source 即可。按生成时的原稿合并，保留异处手改。已打开的原件只更新当前稿。可用 content.changes 进一步限定部件范围。"
     },
     {
       "id": "office.create",

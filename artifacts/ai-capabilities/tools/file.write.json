@@ -9,6 +9,11 @@
           "content": {
             "type": "string"
           },
+          "from": {
+            "description": "从当前网页另建副本时填文档 target，继承人改和引用。",
+            "minLength": 1,
+            "type": "string"
+          },
           "mode": {
             "const": "create",
             "type": "string"

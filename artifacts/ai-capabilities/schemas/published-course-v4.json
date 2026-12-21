@@ -1068,12 +1068,28 @@
                 "items": {
                   "additionalProperties": false,
                   "properties": {
+                    "customTitle": {
+                      "const": true,
+                      "type": "boolean"
+                    },
                     "id": {
                       "minLength": 1,
                       "type": "string"
                     },
+                    "instanceId": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "kind": {
+                      "const": "camera",
+                      "type": "string"
+                    },
                     "title": {
                       "type": "string"
+                    },
+                    "unresolved": {
+                      "const": true,
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -1407,6 +1423,21 @@
                           "minimum": 0,
                           "type": "integer"
                         },
+                        "textRevision": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "baseline": {
+                              "type": "string"
+                            },
+                            "text": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "baseline"
+                          ],
+                          "type": "object"
+                        },
                         "textSlot": {
                           "additionalProperties": false,
                           "properties": {
@@ -1495,10 +1526,27 @@
                             "alt": {
                               "type": "string"
                             },
+                            "free": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "x": {
+                                  "type": "number"
+                                },
+                                "y": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "x",
+                                "y"
+                              ],
+                              "type": "object"
+                            },
                             "side": {
                               "enum": [
                                 "left",
-                                "right"
+                                "right",
+                                "both"
                               ],
                               "type": "string"
                             },
@@ -1544,6 +1592,24 @@
                       "propertyNames": {
                         "type": "string"
                       },
+                      "type": "object"
+                    },
+                    "workbookReading": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "cell": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "sheet": {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "sheet",
+                        "cell"
+                      ],
                       "type": "object"
                     }
                   },
@@ -1684,6 +1750,21 @@
                           "minimum": 0,
                           "type": "integer"
                         },
+                        "textRevision": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "baseline": {
+                              "type": "string"
+                            },
+                            "text": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "baseline"
+                          ],
+                          "type": "object"
+                        },
                         "textSlot": {
                           "additionalProperties": false,
                           "properties": {
@@ -1772,10 +1853,27 @@
                             "alt": {
                               "type": "string"
                             },
+                            "free": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "x": {
+                                  "type": "number"
+                                },
+                                "y": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "x",
+                                "y"
+                              ],
+                              "type": "object"
+                            },
                             "side": {
                               "enum": [
                                 "left",
-                                "right"
+                                "right",
+                                "both"
                               ],
                               "type": "string"
                             },
@@ -1821,6 +1919,24 @@
                       "propertyNames": {
                         "type": "string"
                       },
+                      "type": "object"
+                    },
+                    "workbookReading": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "cell": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "sheet": {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "sheet",
+                        "cell"
+                      ],
                       "type": "object"
                     }
                   },
@@ -1879,6 +1995,17 @@
                         "minLength": 1,
                         "type": "string"
                       },
+                      "calculatedAt": {
+                        "additionalProperties": {
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$",
+                          "type": "string"
+                        },
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
                       "input": {
                         "minLength": 1,
                         "type": "string"
@@ -1902,6 +2029,17 @@
                                 "assetId": {
                                   "minLength": 1,
                                   "type": "string"
+                                },
+                                "calculatedAt": {
+                                  "additionalProperties": {
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$",
+                                    "type": "string"
+                                  },
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "type": "object"
                                 },
                                 "input": {
                                   "minLength": 1,
@@ -1956,6 +2094,17 @@
                                 "assetId": {
                                   "minLength": 1,
                                   "type": "string"
+                                },
+                                "calculatedAt": {
+                                  "additionalProperties": {
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$",
+                                    "type": "string"
+                                  },
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "type": "object"
                                 },
                                 "read": {
                                   "items": {
@@ -2039,6 +2188,17 @@
                         "minLength": 1,
                         "type": "string"
                       },
+                      "calculatedAt": {
+                        "additionalProperties": {
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$",
+                          "type": "string"
+                        },
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
                       "others": {
                         "items": {
                           "anyOf": [
@@ -2058,6 +2218,17 @@
                                 "assetId": {
                                   "minLength": 1,
                                   "type": "string"
+                                },
+                                "calculatedAt": {
+                                  "additionalProperties": {
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$",
+                                    "type": "string"
+                                  },
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "type": "object"
                                 },
                                 "input": {
                                   "minLength": 1,
@@ -2112,6 +2283,17 @@
                                 "assetId": {
                                   "minLength": 1,
                                   "type": "string"
+                                },
+                                "calculatedAt": {
+                                  "additionalProperties": {
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$",
+                                    "type": "string"
+                                  },
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "type": "object"
                                 },
                                 "read": {
                                   "items": {
@@ -2598,12 +2780,28 @@
                                     "items": {
                                       "additionalProperties": false,
                                       "properties": {
+                                        "customTitle": {
+                                          "const": true,
+                                          "type": "boolean"
+                                        },
                                         "id": {
                                           "minLength": 1,
                                           "type": "string"
                                         },
+                                        "instanceId": {
+                                          "minLength": 1,
+                                          "type": "string"
+                                        },
+                                        "kind": {
+                                          "const": "camera",
+                                          "type": "string"
+                                        },
                                         "title": {
                                           "type": "string"
+                                        },
+                                        "unresolved": {
+                                          "const": true,
+                                          "type": "boolean"
                                         }
                                       },
                                       "required": [
@@ -2937,6 +3135,21 @@
                                               "minimum": 0,
                                               "type": "integer"
                                             },
+                                            "textRevision": {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "baseline": {
+                                                  "type": "string"
+                                                },
+                                                "text": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "baseline"
+                                              ],
+                                              "type": "object"
+                                            },
                                             "textSlot": {
                                               "additionalProperties": false,
                                               "properties": {
@@ -3025,10 +3238,27 @@
                                                 "alt": {
                                                   "type": "string"
                                                 },
+                                                "free": {
+                                                  "additionalProperties": false,
+                                                  "properties": {
+                                                    "x": {
+                                                      "type": "number"
+                                                    },
+                                                    "y": {
+                                                      "type": "number"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "x",
+                                                    "y"
+                                                  ],
+                                                  "type": "object"
+                                                },
                                                 "side": {
                                                   "enum": [
                                                     "left",
-                                                    "right"
+                                                    "right",
+                                                    "both"
                                                   ],
                                                   "type": "string"
                                                 },
@@ -3074,6 +3304,24 @@
                                           "propertyNames": {
                                             "type": "string"
                                           },
+                                          "type": "object"
+                                        },
+                                        "workbookReading": {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "cell": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            "sheet": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "sheet",
+                                            "cell"
+                                          ],
                                           "type": "object"
                                         }
                                       },
@@ -3214,6 +3462,21 @@
                                               "minimum": 0,
                                               "type": "integer"
                                             },
+                                            "textRevision": {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "baseline": {
+                                                  "type": "string"
+                                                },
+                                                "text": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "baseline"
+                                              ],
+                                              "type": "object"
+                                            },
                                             "textSlot": {
                                               "additionalProperties": false,
                                               "properties": {
@@ -3302,10 +3565,27 @@
                                                 "alt": {
                                                   "type": "string"
                                                 },
+                                                "free": {
+                                                  "additionalProperties": false,
+                                                  "properties": {
+                                                    "x": {
+                                                      "type": "number"
+                                                    },
+                                                    "y": {
+                                                      "type": "number"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "x",
+                                                    "y"
+                                                  ],
+                                                  "type": "object"
+                                                },
                                                 "side": {
                                                   "enum": [
                                                     "left",
-                                                    "right"
+                                                    "right",
+                                                    "both"
                                                   ],
                                                   "type": "string"
                                                 },
@@ -3351,6 +3631,24 @@
                                           "propertyNames": {
                                             "type": "string"
                                           },
+                                          "type": "object"
+                                        },
+                                        "workbookReading": {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "cell": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            "sheet": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "sheet",
+                                            "cell"
+                                          ],
                                           "type": "object"
                                         }
                                       },
@@ -3409,6 +3707,17 @@
                                             "minLength": 1,
                                             "type": "string"
                                           },
+                                          "calculatedAt": {
+                                            "additionalProperties": {
+                                              "format": "date-time",
+                                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$",
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
+                                          },
                                           "input": {
                                             "minLength": 1,
                                             "type": "string"
@@ -3432,6 +3741,17 @@
                                                     "assetId": {
                                                       "minLength": 1,
                                                       "type": "string"
+                                                    },
+                                                    "calculatedAt": {
+                                                      "additionalProperties": {
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$",
+                                                        "type": "string"
+                                                      },
+                                                      "propertyNames": {
+                                                        "type": "string"
+                                                      },
+                                                      "type": "object"
                                                     },
                                                     "input": {
                                                       "minLength": 1,
@@ -3486,6 +3806,17 @@
                                                     "assetId": {
                                                       "minLength": 1,
                                                       "type": "string"
+                                                    },
+                                                    "calculatedAt": {
+                                                      "additionalProperties": {
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$",
+                                                        "type": "string"
+                                                      },
+                                                      "propertyNames": {
+                                                        "type": "string"
+                                                      },
+                                                      "type": "object"
                                                     },
                                                     "read": {
                                                       "items": {
@@ -3569,6 +3900,17 @@
                                             "minLength": 1,
                                             "type": "string"
                                           },
+                                          "calculatedAt": {
+                                            "additionalProperties": {
+                                              "format": "date-time",
+                                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$",
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
+                                          },
                                           "others": {
                                             "items": {
                                               "anyOf": [
@@ -3588,6 +3930,17 @@
                                                     "assetId": {
                                                       "minLength": 1,
                                                       "type": "string"
+                                                    },
+                                                    "calculatedAt": {
+                                                      "additionalProperties": {
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$",
+                                                        "type": "string"
+                                                      },
+                                                      "propertyNames": {
+                                                        "type": "string"
+                                                      },
+                                                      "type": "object"
                                                     },
                                                     "input": {
                                                       "minLength": 1,
@@ -3642,6 +3995,17 @@
                                                     "assetId": {
                                                       "minLength": 1,
                                                       "type": "string"
+                                                    },
+                                                    "calculatedAt": {
+                                                      "additionalProperties": {
+                                                        "format": "date-time",
+                                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$",
+                                                        "type": "string"
+                                                      },
+                                                      "propertyNames": {
+                                                        "type": "string"
+                                                      },
+                                                      "type": "object"
                                                     },
                                                     "read": {
                                                       "items": {
