@@ -42,13 +42,9 @@ function recordRead(ast: Syntax, ref: AnyNode, record: AnyNode, key: string) {
   return { name: ref.name, key, node, value, record }
 }
 
-// Use the same cursor and literals as page reordering. Project direct text
-// writes only. No program creation, event dispatch or call to the renderer.
-export function routeTextBindings(html: string, module?: string) {
-  const { inputs, labels } = scripts(module ?? html, module === undefined ? 'html' : 'module')
-  if (!inputs.length) return
-  const ast = syntax(inputs)
-  const plan = analyzeRouteSyntax(ast, labels)
+// Use the same document nodes for text writes and source edits. Keep the
+// expression with its destination, including a second writer to the same place.
+function documentWrites(html: string, ast: Syntax) {
   const constants = new Map<string, AnyNode>()
   for (const node of ast.nodes) {
     if (node.type !== 'VariableDeclarator' || !node.init) continue
@@ -58,7 +54,7 @@ export function routeTextBindings(html: string, module?: string) {
   const resolve = (node: AnyNode) => constants.get(ast.ref(node) ?? '') ?? node
   // Resolve both DOM APIs against the same nodes in document order. A second
   // writer using e.g. strong#total and one using the id share a destination.
-  type Target = { part: AuthorScenePart; elementPath: number[] }
+  type Target = { part: AuthorScenePart; elementPath: number[]; leaf: boolean }
   const document = parse(html, { treeAdapter: adapter })
   function query(selector: string) {
     try { return selectOne<DOM['node'], Element>(selector, document) }
@@ -75,12 +71,10 @@ export function routeTextBindings(html: string, module?: string) {
     node.children.forEach((child, i) => {
       if (adapter.isElementNode(child)) visit(child, [...path, i], [...elementPath, index++])
     })
-    if (!index) targets.set(node, { part: { tag, id, path }, elementPath })
+    targets.set(node, { part: { tag, id, path }, elementPath, leaf: !index })
   }
   visit(body, [], [])
-  const writes = new Map<AuthorScenePart, { key: string; elementPath: number[] }>()
-  const records = new Map<AuthorScenePart, NonNullable<ReturnType<typeof recordRead>>>()
-  const destinations = new Map<AuthorScenePart, number[]>()
+  const assignments: Array<{ node: AnyNode; target: Target; prop: string }> = []
   for (const node of ast.nodes) {
     const left = node.type === 'AssignmentExpression' ? node.left : node.type === 'CallExpression' ? node.callee : undefined
     if (left?.type !== 'MemberExpression') continue
@@ -93,7 +87,54 @@ export function routeTextBindings(html: string, module?: string) {
     const arg = string(lookup.arguments[0]), fn = property(method, computed)
     const element = arg && (fn === 'getElementById' ? ids.get(arg) : fn === 'querySelector' ? query(arg) : undefined)
     const target = element && targets.get(element)
-    if (!target || !/^(?:h[1-6]|p|output|span|strong|div|main|small)$/.test(target.part.tag)) continue
+    if (target) assignments.push({ node, target, prop })
+  }
+  return { resolve, assignments }
+}
+
+/** A complete literal written directly or via a constant has a checkable
+ * destination. A spare value or a competing writer cannot prove a revision. */
+export function literalDestination(html: string, ast: Syntax, literal: AnyNode) {
+  const parent = ast.parent(literal)
+  if (parent?.type === 'ConditionalExpression' || parent?.type === 'LogicalExpression') return null
+  const factory = parent?.type === 'ArrowFunctionExpression' ? parent
+    : parent?.type === 'ReturnStatement' ? ast.enclosing(parent) : undefined
+  // A call names the function, not the branch that produced this row.
+  if (parent?.type === 'ReturnStatement' && ast.nodes.some(node => node !== parent
+    && node.type === 'ReturnStatement' && ast.enclosing(node) === factory)) return null
+  const owner = factory ? ast.parent(factory) : parent
+  if (owner?.type !== 'VariableDeclarator' && owner?.type !== 'AssignmentExpression'
+    && factory?.type !== 'FunctionDeclaration') return
+  const dom = documentWrites(html, ast)
+  if (!dom) return null
+  const use = dom.assignments.find(({ node, prop }) => {
+    if (node.type !== 'AssignmentExpression' || node.operator !== '=' || prop !== 'innerHTML') return false
+    const value = dom.resolve(node.right)
+    if (!factory) return value === literal
+    if (value.type !== 'CallExpression') return false
+    const callee = dom.resolve(value.callee)
+    return callee === factory || factory.type === 'FunctionDeclaration' && callee.type === 'Identifier'
+      && ast.bindingAt(callee, callee.name) === factory.id
+  })
+  if (!use || dom.assignments.some(other => other.target === use.target && other !== use)) return null
+  return { ...use.target, complete: string(literal) !== undefined }
+}
+
+// Use the same cursor and literals as page reordering. Project direct text
+// writes only. No program creation, event dispatch or call to the renderer.
+export function routeTextBindings(html: string, module?: string) {
+  const { inputs, labels } = scripts(module ?? html, module === undefined ? 'html' : 'module')
+  if (!inputs.length) return
+  const ast = syntax(inputs)
+  const plan = analyzeRouteSyntax(ast, labels)
+  const dom = documentWrites(html, ast)
+  if (!dom) return
+  const { resolve, assignments } = dom
+  const writes = new Map<AuthorScenePart, { key: string; elementPath: number[] }>()
+  const records = new Map<AuthorScenePart, NonNullable<ReturnType<typeof recordRead>>>()
+  const destinations = new Map<AuthorScenePart, number[]>()
+  for (const { node, target, prop } of assignments) {
+    if (!target.leaf || !/^(?:h[1-6]|p|output|span|strong|div|main|small)$/.test(target.part.tag)) continue
     // A computed or conditional second write can replace an earlier direct
     // value, even when its result happens to equal a different row's text.
     if (destinations.has(target.part)) { writes.delete(target.part); records.delete(target.part); continue }

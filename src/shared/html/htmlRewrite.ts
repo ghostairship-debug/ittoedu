@@ -2,6 +2,7 @@ import { equalComponentValue } from '../componentValue'
 import { mergedDocumentSource, planDocumentSourceMerge } from '../document/sourceMerge'
 import { analyzeHtmlAuthoringRecords, atTextRevision, HTML_AUTHORING_DATA_ID, HTML_AUTHORING_CONSUMER_ID, patchHtmlAuthoringRecords } from './htmlAuthoringRecords'
 import { createHtmlSourceLocator, matchesLiteralText } from './htmlSourceLocator'
+import { literalDestination } from './programTextBindings'
 import { scripts, syntax } from './programRouteSyntax'
 import type { ComponentAuthorRecord } from '../contracts/component-platform/runtime'
 import { scanHtmlSource, type HtmlSpan } from './htmlSourceScanner'
@@ -47,11 +48,12 @@ function patchedLiteral(before: string, next: string, record: ComponentAuthorRec
       const offset = script.offset + part.start + (quote ? 1 : 0)
       const limit = script.offset + part.end - (quote ? 1 : 0)
       if (offset > start || limit < to) continue
-      const literal = ast.parent(part)
-      if (literal && ast.parent(literal)?.type === 'TaggedTemplateExpression') return false
+      const literal = quote ? part : ast.parent(part)
+      if (!literal || ast.parent(literal)?.type === 'TaggedTemplateExpression') return false
       const content = source.slice(offset, limit)
       if (content !== (quote ? part.value : part.type === 'TemplateElement' && part.value.cooked)) return false
-      return matchesLiteralText(content, start - offset, text, record)
+      const target = literalDestination(source, ast, literal)
+      return target !== null && matchesLiteralText(content, start - offset, text, record, target)
     }
     return false
   }

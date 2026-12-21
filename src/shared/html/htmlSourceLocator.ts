@@ -204,7 +204,8 @@ const controlIdentity = (tag: string, name: string, value: string) => Boolean(va
 /** A script literal may contain only the inner part of a rendered field.
  * Prove the text span and its enclosing markup, with the same attribute
  * checks as the live record. Never infer a source from caption order. */
-export function matchesLiteralText(source: string, start: number, text: string, record: ComponentAuthorRecord) {
+export function matchesLiteralText(source: string, start: number, text: string, record: ComponentAuthorRecord,
+  destination?: { complete: boolean; part: { tag: string; id: string }; elementPath: number[] }) {
   const parsed = prepareSource(source), root = parsed.tree()
   if (!root) return false
   let node: RenderedElement | null | undefined = sourceElements(root).find(item => {
@@ -213,6 +214,7 @@ export function matchesLiteralText(source: string, start: number, text: string, 
     return element.endTag && element.content.start === start && element.content.end === start + text.length
       && decodeHtmlEntities(source.slice(start, element.content.end)) === text
   })
+  if (!node) return false
   let identified = false, i = record.binding.path.length
   while (node && node.sourceIndex !== null) {
     const step = record.binding.path[--i]
@@ -220,10 +222,20 @@ export function matchesLiteralText(source: string, start: number, text: string, 
     const attributes = pathAttributes(node.name, node.attributes)
     if (Object.keys(node.attributes).some(name => dataIdentity.test(name))
       || Object.keys(attributes).some(name => name !== 'class' && attributes[name] !== step.attributes?.[name])) return false
+    if (destination?.complete && node.parent?.children.indexOf(node) !== step.index) return false
     if (Object.keys(step.attributes ?? {}).length) identified = true
     node = node.parent
   }
-  return identified
+  if (!destination) return identified
+  // A template segment can follow other emitted children. Require the
+  // existing field identity when the segment cannot establish its index.
+  if (!destination.complete && !identified) return false
+  const path = record.binding.path, body = path.findIndex(step => step.tag === 'body')
+  const { part, elementPath } = destination
+  const owner = path[i - 1]
+  if (body < 0 || i !== body + 1 + elementPath.length || owner?.tag !== part.tag
+    || owner.attributes?.id && owner.attributes.id !== part.id) return false
+  return elementPath.every((index, k) => path[body + k + 1]!.index === index)
 }
 
 /** A group label alone does not identify a repeated child in that group. */

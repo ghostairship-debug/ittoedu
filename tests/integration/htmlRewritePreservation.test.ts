@@ -9,10 +9,10 @@ import { reconcileHtmlRewrite } from '../../src/shared/html/htmlRewrite'
 import { createDomAuthoring } from '../../src/components/web/authoringDom'
 import { mapAcknowledgedRange, type SourceSplice } from '../../src/core/tools/ToolReadCoverage'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { HTML_AUTHORING_CONSUMER_ID, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { analyzeHtmlAuthoringRecords, HTML_AUTHORING_CONSUMER_ID, patchHtmlAuthoringRecords, readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import type { DocumentOperation, DocumentSnapshot } from '../../src/shared/workbench/document'
 
-const { JSDOM } = require('jsdom') as { JSDOM: new (html: string) => { window: { document: Document; close(): void } } }
+const { JSDOM } = require('jsdom') as { JSDOM: new (html: string, options?: { runScripts: 'dangerously' }) => { window: { document: Document; change?(): void; close(): void } } }
 const roots: string[] = []
 afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 })
@@ -122,6 +122,76 @@ it('never moves a human edit to the other row when a matching unused template ch
   try {
     expect(Array.from(root.querySelectorAll('strong'), node => node.textContent)).toEqual(['Morning / South', 'Afternoon / East'])
   } finally { consumer.dispose(); dom.window.close() }
+})
+
+function switchable(replacement: string, withClass: boolean) {
+  const field = '<p' + (withClass ? ' class="show"' : '') + '>Morning / East</p>'
+  const source = page('<main></main><div></div><script>' + replacement.replace('FIELD', field) + '</script>')
+  const before = patchHtmlAuthoringRecords(source, {
+    show: { kind: 'text', binding: { kind: 'dom', baseline: caption, textIndex: 0, path: [
+      { tag: 'body', index: 1 }, { tag: 'main', index: 0 },
+      { tag: 'p', index: 0, ...(withClass && { attributes: { class: 'show' } }) },
+    ] }, overrides: { text: 'Morning / South' } },
+  })
+  const from = before.indexOf(caption)
+  const after = reconcileHtmlRewrite(before, before.replace(caption, 'Evening / East'), { from, to: from + caption.length })
+  const records = readHtmlAuthoringRecords(after.source)
+  // Run only this test's own page. Mount one authoring consumer, then let
+  // the program replace the row at the same address before resolving again.
+  const dom = new JSDOM(analyzeHtmlAuthoringRecords(after.source).source, { runScripts: 'dangerously' })
+  const root = dom.window.document
+  const author = createDomAuthoring(root.documentElement, { records: () => records })
+  try {
+    const initial = root.querySelector('main p')!.textContent
+    dom.window.change?.()
+    author.refresh()
+    return { initial, switched: root.querySelector('main p')!.textContent, record: records.show }
+  } finally { author.dispose(); dom.window.close() }
+}
+
+it.each([
+  "const spare='FIELD';",
+  "const spare=()=>'FIELD';",
+  "const spare=()=>'FIELD'; document.querySelector('div').innerHTML=spare();",
+  "document.querySelector('div').innerHTML='FIELD';",
+  "const spare='FIELD'; document.querySelector('div').innerHTML=spare;",
+])('does not give a different scene the override from an unused or unrelated template (%s)', writer => {
+  const result = switchable(writer + `const row=t=>'<p class="show">'+t+' / East</p>'
+    document.querySelector('main').innerHTML=row('Morn'+'ing')
+    function change(){document.querySelector('main').innerHTML=row('Evening')}`, true)
+  expect(result.initial).toBe('Morning / South')
+  expect(result.switched).toBe('Evening / East')
+  expect(result.record.binding.textRevision).toBeUndefined()
+})
+
+it.each([false, true])('does not give a different scene the override from an unused return (class %s)', style => {
+  const result = switchable(`function card(t) {
+    if (t === 'promo') return 'FIELD'
+    return '<p${style ? ' class="show"' : ''}>'+t+' / East</p>'
+  }
+  function show(t){ document.querySelector('main').innerHTML=card(t) }
+  show('Morning')
+  function change(){show('Evening')}`, style)
+  expect(result.initial).toBe('Morning / South')
+  expect(result.switched).toBe('Evening / East')
+})
+
+it('does not give a different scene the override from the other conditional result', () => {
+  const result = switchable(`function show(t){
+    document.querySelector('main').innerHTML=t === 'promo' ? 'FIELD' : '<p class="show">'+t+' / East</p>'
+  }
+  show('Morning')
+  function change(){show('Evening')}`, true)
+  expect(result.initial).toBe('Morning / South')
+  expect(result.switched).toBe('Evening / East')
+})
+
+it.each([
+  "document.querySelector('main').innerHTML='FIELD'",
+  "const offer='FIELD'; const target=document.querySelector('main');target.innerHTML=offer",
+])('follows a direct program write to the observed anonymous label (%s)', code => {
+  const result = switchable(code, false)
+  expect(result.switched).toBe('Evening / South')
 })
 
 it('reports competing edits and retires a matching override without losing style', () => {
