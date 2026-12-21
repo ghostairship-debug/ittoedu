@@ -87,7 +87,8 @@ describe('ordinary HTML files from a native turn', () => {
   const page = '<!doctype html><html><body><h1>窗外的雨</h1><button onclick="this.textContent=1">开始</button></body></html>';
   async function files() {
     const f = fixture(), root = await mkdtemp(path.join(os.tmpdir(), 'acp-page-'));
-    onTestFinished(async () => { await f.controller.dispose(); await rm(root, { recursive: true, force: true }); });
+    // A journal binding index can be renamed during cleanup on Windows.
+    onTestFinished(async () => { await f.controller.dispose(); await rm(root, { recursive: true, force: true, maxRetries: 3 }); });
     const cwd = path.join(root, 'workspace'), documents = new DocumentHostService(path.join(root, 'journals'));
     await mkdir(cwd);
     f.options.cwd = cwd; f.options.htmlDocuments = documents; f.input.permission = 'workspace';
@@ -432,6 +433,34 @@ describe('ACP submission acceptance', () => {
     f.native.resolve({ stopReason: 'end_turn' }); await f.controller.dispose();
   });
 
+  it('keeps the composer busy until the previous reply is durable, including confirmation and live updates', async () => {
+    const f = fixture(), flush = deferred<void>(), flushing = deferred<void>();
+    const phases: string[] = [];
+    f.options.onSnapshot = snapshot => phases.push(snapshot.phase);
+    f.options.flush = async () => { flushing.resolve(); await flush.promise; };
+    await f.controller.send(f.input);
+    f.native.resolve({ stopReason: 'end_turn' });
+    await flushing.promise;
+    try {
+      assert.equal(f.state.phase, 'ready');
+      f.controller.host['options'].onEvent?.({ type: 'state', snapshot: f.controller.host.snapshot });
+      f.draft('Second');
+      const confirm = await f.controller.operate({ action: 'confirm', workspaceId: f.input.workspaceId,
+        conversationId: f.input.conversationId, submissionId: f.input.submissionId });
+      const duplicate = await f.controller.send(f.input);
+      await assert.rejects(f.controller.send({ ...f.input, text: 'Second', expectedRevision: f.read().revision,
+        submissionId: 'submission-2' }), /上一条任务仍在处理中/);
+      assert.equal(f.read().inputDraft, 'Second');
+      assert.deepEqual([phases.at(-1), confirm.snapshot.phase, duplicate.snapshot.phase], ['prompting', 'prompting', 'prompting']);
+    } finally { flush.resolve(); await f.controller['settlingTurn']; }
+    assert.equal(phases.at(-1), 'ready');
+    await f.controller.send({ ...f.input, text: 'Second', expectedRevision: f.read().revision, submissionId: 'submission-2' });
+    await f.controller['settlingTurn'];
+    assert.deepEqual(f.read().messages.filter(message => message.role === 'user').map(message => message.text), ['Work', 'Second']);
+    assert.equal(f.prompt.mock.calls.length, 2);
+    await f.controller.dispose();
+  });
+
   it('reads durable acceptance after a cold controller starts with the built-in default', async () => {
     const f = fixture(); await f.controller.send(f.input);
     f.native.resolve({ stopReason: 'end_turn' }); await f.controller.dispose();
@@ -512,6 +541,27 @@ describe('ACP submission acceptance', () => {
       assert.equal(result.conversation.inputDraft, fail ? 'Work' : '');
       f.native.resolve({ stopReason: 'end_turn' }); await f.controller.dispose();
     }
+  });
+
+  it('returns the settled phase when reselecting a busy Agent overlaps the final history read', async () => {
+    const f = fixture(), reading = deferred<void>(), resume = deferred<void>();
+    await f.controller.send(f.input);
+    assert.equal(f.state.phase, 'prompting');
+    vi.spyOn(f.controller.host, 'retainSelection').mockImplementation(id => id === f.state.selectedAgentId);
+    vi.spyOn(f.options, 'read').mockImplementationOnce(async () => {
+      reading.resolve(); await resume.promise;
+      return structuredClone(f.read());
+    });
+    const result = f.controller.operate({ action: 'select', workspaceId: f.input.workspaceId,
+      conversationId: f.input.conversationId, agentId: 'codex' });
+    await reading.promise;
+    f.native.resolve({ stopReason: 'end_turn' });
+    await f.controller['settlingTurn'];
+    resume.resolve();
+    assert.equal((await result).snapshot.phase, 'ready');
+    assert.equal(f.prompt.mock.calls.length, 1);
+    assert.equal(vi.mocked(f.controller.host.selectAgent).mock.calls.length, 0);
+    await f.controller.dispose();
   });
 
   it('preserves the draft when the selected Agent changes during document preparation', async () => {

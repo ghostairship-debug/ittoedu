@@ -635,12 +635,11 @@ export class ElementCardController {
   async stop(key: string, pauseFollowing = false): Promise<void> {
     const api = this.ports.execution(), card = this.cards.get(key)
     if (!api || !card) return
+    const runId = card.entries.find(entry => entry.state === 'running' && entry.runId)?.runId
     if (pauseFollowing && card.conversation) {
-      await api.pauseQueue({ workspaceId: card.conversation.workspaceId, conversationId: card.conversation.conversationId, reason: 'user' })
-      this.cancelPreparing(card)
+      await api.pauseQueue({ workspaceId: card.conversation.workspaceId, conversationId: card.conversation.conversationId, reason: 'user', onlyIfPending: true })
     }
-    const running = card.entries.find(entry => entry.state === 'running' && entry.runId)
-    if (running?.runId) { await api.stop(running.runId); this.refresh(key); return }
+    if (runId) { await api.stop(runId); this.refresh(key); return }
     if (pauseFollowing) { this.refresh(key); return }
     if (card.sends.size) { this.cancelPreparing(card); return }
     const queued = card.entries.find(entry => entry.state === 'queued')

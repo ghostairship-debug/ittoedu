@@ -942,6 +942,55 @@ it('retains control while a submitted text-card request awaits ACK and closes it
 })
 
 
+it('keeps the original card stop target when the queued turn starts before pause returns', async () => {
+  const f = executionFixture(), cards = new ElementCardController({ execution: () => f.execution, settings: () => settings() })
+  cards.setWorkspace('workspace')
+  const key = cards.ensure({ documentId: 'doc', target: target('a'), label: '标题' })
+  await cards.send(key, 'first', capture('a'))
+  f.control.next = 'queued'; await cards.send(key, 'second', capture('a'))
+  f.api.pauseQueue.mockImplementationOnce(async () => {
+    f.finish('c1', 'run-1', { state: 'none', fields: [] })
+    Object.assign(f.submissions[1]!, { state: 'accepted', runId: 'run-2' })
+    cards.retryRefresh(key)
+    await waitFor(() => expect(cards.view(key)!.entries.map(entry => entry.state)).toEqual(['completed', 'running']))
+  })
+  await cards.stop(key, true)
+  expect(f.api.pauseQueue).toHaveBeenCalledWith(expect.objectContaining({ onlyIfPending: true }))
+  expect(f.api.stop).toHaveBeenCalledWith('run-1')
+  cards.forgetDocument('doc')
+})
+
+it('preserves a later card send awaiting ACK when stop-and-pause returns', async () => {
+  const f = executionFixture(), cards = new ElementCardController({ execution: () => f.execution, settings: () => settings() })
+  cards.setWorkspace('workspace')
+  const key = cards.ensure({ documentId: 'doc', target: target('a'), label: '标题' })
+  await cards.send(key, 'first', capture('a'))
+  f.control.next = 'queued'; await cards.send(key, 'second', capture('a'))
+  let releasePause!: () => void, releaseAck!: () => void
+  const pauseReply = new Promise<void>(resolve => { releasePause = resolve })
+  const sendReply = new Promise<void>(resolve => { releaseAck = resolve })
+  const pause = f.api.pauseQueue.getMockImplementation()!, send = f.api.send.getMockImplementation()!
+  f.api.pauseQueue.mockImplementationOnce(async () => { await pause(); await pauseReply })
+  const stopping = cards.stop(key, true)
+  await waitFor(() => expect(f.submissions[1]!.queuePausedReason).toBe('user'))
+  // The element card still accepts input while the pause acknowledgement is in flight.
+  f.api.send.mockImplementationOnce(async input => {
+    const result = await send(input)
+    f.submissions[2]!.queuePausedReason = result.submission.queuePausedReason = 'user'
+    await sendReply
+    return result
+  })
+  const later = cards.send(key, 'third', capture('a'))
+  await waitFor(() => expect(f.submissions).toHaveLength(3))
+  releasePause(); await stopping
+  releaseAck(); await later
+  expect(f.api.stop).toHaveBeenCalledTimes(1)
+  expect(f.api.stop).toHaveBeenCalledWith('run-1')
+  expect(f.api.deleteSubmission).not.toHaveBeenCalled()
+  expect(f.submissions.slice(1).map(item => item.state)).toEqual(['queued', 'queued'])
+  cards.forgetDocument('doc')
+})
+
 it('pauses the accepted queue before stopping the card run and preserves a newer draft', async () => {
   const f = executionFixture(), cards = new ElementCardController({ execution: () => f.execution, settings: () => settings() })
   cards.setWorkspace('workspace')

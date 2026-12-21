@@ -52,6 +52,37 @@ async function waitUntil(read: () => Promise<boolean>) {
 }
 
 describe('durable execution submissions', () => {
+  it('does not pause a new message when stop-and-pause arrives after the waiting turn started', async () => {
+    let finishFirst!: () => void, finishNext!: () => void, calls = 0
+    const firstResponse = new Promise<void>(resolve => { finishFirst = resolve })
+    const nextResponse = new Promise<void>(resolve => { finishNext = resolve })
+    const { service, conversation, identity, send } = await fixture(async () => {
+      if (++calls === 1) await firstResponse
+      else if (calls === 2) await nextResponse
+      return completed(calls)
+    })
+    try {
+      const first = await send(conversation.revision, '第一条')
+      const next = await send(first.conversation.revision, '已排队')
+      expect(next.submission.state).toBe('queued')
+      const pause = { type: 'pause-queue', ...identity, reason: 'user', onlyIfPending: true }
+      finishFirst()
+      await service.engine.wait(first.run!.runId)
+      await service.operate({ type: 'conversation', ...identity }) // Wait for the serialized handoff.
+      const started = await service.submissions.read(next.submission.submissionId)
+      expect(started?.state).toBe('accepted')
+      await service.operate(pause)
+      await service.operate({ type: 'stop', runId: first.run!.runId })
+      finishNext()
+      expect((await service.engine.wait(started!.runId!)).status).toBe('completed')
+      const current = await service.operate({ type: 'conversation', ...identity }) as ConversationRecord
+      const last = await send(current.revision, '完成后新发')
+      expect(last.submission.state).toBe('accepted')
+      await service.engine.wait(last.run!.runId)
+      expect(calls).toBe(3)
+    } finally { finishFirst(); finishNext(); await service.shutdown() }
+  })
+
   it('starts the next message after a completed turn and selecting builtin with an empty queue', async () => {
     const fetch = vi.fn(async () => completed(1))
     const { service, conversation, identity, send } = await fixture(fetch)
@@ -204,7 +235,7 @@ describe('durable execution submissions', () => {
       }) as ExecutionSendResult
       expect(direct.submission.state).toBe('queued')
       expect((await service.submissions.read(direct.submission.submissionId))!.continuation).toBeUndefined()
-      await service.operate({ type: 'pause-queue', ...identity, reason: 'user' })
+      await service.operate({ type: 'pause-queue', ...identity, reason: 'user', onlyIfPending: true })
       release()
       await service.engine.wait(first.run!.runId)
       const launched = await service.operate({ type: 'run-queued', ...identity, submissionId: next.submission.submissionId }) as ExecutionSendResult

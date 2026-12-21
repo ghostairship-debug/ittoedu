@@ -1585,6 +1585,8 @@ export class ExecutionDesktopService {
         })
         case 'pause-queue': return await this.serial(input.conversationId, async () => {
           await this.required(input.workspaceId, input.conversationId)
+          // Stop-and-pause can arrive after the last waiting turn has started. Explicit pre-pauses still apply.
+          if (input.onlyIfPending && !this.submissions.hasPendingInput(input.conversationId)) return
           await this.submissions.pause(input.conversationId)
         })
         case 'resume-queue': return await this.serial(input.conversationId, async () => {

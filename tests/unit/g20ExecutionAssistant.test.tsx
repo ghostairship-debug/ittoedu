@@ -624,6 +624,26 @@ it.each(['send', 'submissions'] as const)('does not restore a queued card from a
   expect(api.send).toHaveBeenCalledOnce()
 })
 
+it('keeps the next run visible when stop-and-pause finishes after the queue advanced', async () => {
+  const original = conversation('a', '停止并暂停')
+  original.runIndex.builtinRunIds.push('run')
+  const { api, emit } = executionFixture([original])
+  const first = run('a'), queued = queuedSubmission('waiting'), pause = deferred<void>()
+  const next = { ...run('a'), runId: 'next', createdAt: 2 }
+  vi.mocked(api.run).mockImplementation(async id => id === 'next' ? next : first)
+  vi.mocked(api.submissions).mockResolvedValue([queued])
+  vi.mocked(api.pauseQueue).mockReturnValueOnce(pause.promise)
+  vi.mocked(api.stop).mockResolvedValueOnce({ ...first, status: 'completed' })
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  fireEvent.click(await screen.findByRole('button', { name: '停止并暂停后续' }))
+  expect(api.pauseQueue).toHaveBeenCalledWith(expect.objectContaining({ onlyIfPending: true }))
+  vi.mocked(api.submissions).mockResolvedValue([{ ...queued, state: 'accepted', runId: next.runId }])
+  await act(async () => emit({ ...streamEvent(1, ''), taskId: queued.submissionId, runId: next.runId, type: 'run.state', data: { status: 'running' } }))
+  await act(async () => pause.resolve())
+  expect(api.stop).toHaveBeenCalledWith(first.runId)
+  expect(screen.queryByRole('button', { name: '停止当前' })).toBeEnabled()
+})
+
 it('keeps a paused built-in queue identifiable without letting an ACP conversation run it', async () => {
   const { api, state } = executionFixture([conversation('a', '外接会话', '新要求')])
   api.acp = vi.fn(async () => ({ snapshot: nativeSnapshot(), conversation: structuredClone(state.get('a')!) }))
@@ -2071,6 +2091,35 @@ it('ACP native permission menu configures the native mode while preserving Guoli
   expect(localStorage.getItem('guoling.execution.permission.v1:workspace')).toBe('ask')
   expect(settingsAPI.saveProfile).not.toHaveBeenCalled()
   expect(api.send).not.toHaveBeenCalled()
+})
+
+it('ACP lets the next draft send after a final state arrives before the send acknowledgement', async () => {
+  const { api, state } = executionFixture([conversation('a', '原生接续', '修改标题')])
+  const ack = deferred<void>()
+  let publish!: Parameters<NonNullable<ExecutionDesktopAPI['subscribeAcp']>>[0]
+  const identity = { workspaceId: 'workspace', conversationId: 'a' }
+  api.subscribeAcp = listener => { publish = listener; return () => {} }
+  api.acp = vi.fn(async () => ({ snapshot: nativeSnapshot(), conversation: structuredClone(state.get('a')!) }))
+  api.sendAcp = vi.fn(async input => {
+    const record = state.get('a')!
+    const accepted = { ...record, inputDraft: '', revision: record.revision + 1, messages: [...record.messages,
+      { messageId: input.submissionId, role: 'user' as const, text: input.text, createdAt: 3, attachmentIds: [] }] }
+    state.set('a', accepted)
+    const snapshot = { ...nativeSnapshot(), phase: 'prompting' as const }
+    publish({ ...identity, snapshot })
+    await ack.promise
+    return { snapshot, conversation: accepted }
+  })
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  const send = () => screen.getByRole('button', { name: '发送' })
+  await waitFor(() => expect(send()).toBeEnabled())
+  fireEvent.click(send())
+  await waitFor(() => expect(api.sendAcp).toHaveBeenCalledOnce())
+  await act(async () => { publish({ ...identity, snapshot: nativeSnapshot() }) })
+  await act(async () => { ack.resolve() })
+  fireEvent.change(screen.getByRole('textbox', { name: '给果铃AI发消息' }), { target: { value: '继续改正文' } })
+  expect(send()).toBeEnabled()
+  expect(api.sendAcp).toHaveBeenCalledOnce()
 })
 
 it('ACP confirms a lost ACK by its original identity while preserving a newer human draft and avoiding blur replay', async () => {

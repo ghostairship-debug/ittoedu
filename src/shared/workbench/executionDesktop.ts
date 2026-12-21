@@ -136,7 +136,7 @@ export const executionDesktopRequestSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('submissions'), ...identity }).strict(),
   z.object({ type: z.literal('run-queued'), ...identity, submissionId: z.uuid() }).strict(),
   z.object({ type: z.literal('delete-submission'), ...identity, submissionId: z.uuid() }).strict(),
-  z.object({ type: z.literal('pause-queue'), ...identity, reason: z.literal('user').optional() }).strict(),
+  z.object({ type: z.literal('pause-queue'), ...identity, reason: z.literal('user').optional(), onlyIfPending: z.boolean().optional() }).strict(),
   z.object({ type: z.literal('resume-queue'), ...identity }).strict(),
   z.object({ type: z.literal('run'), runId: id }).strict(),
   z.object({ type: z.literal('delegation-child'), ...identity, parentRunId: id, jobId: id }).strict(),
@@ -283,7 +283,7 @@ export interface ExecutionDesktopAPI {
   submissions(input: { workspaceId: string; conversationId: string }): Promise<ExecutionSubmissionRecord[]>
   runQueued?(input: { workspaceId: string; conversationId: string; submissionId: string }): Promise<ExecutionSendResult>
   deleteSubmission(input: { workspaceId: string; conversationId: string; submissionId: string }): Promise<ExecutionSubmissionRecord>
-  pauseQueue(input: { workspaceId: string; conversationId: string; reason?: 'user' }): Promise<void>
+  pauseQueue(input: { workspaceId: string; conversationId: string; reason?: 'user'; onlyIfPending?: boolean }): Promise<void>
   resumeQueue(input: { workspaceId: string; conversationId: string }): Promise<void>
   run(runId: string): Promise<ExecutionRunRecord | null>
   delegationChild?(input: import('./delegation').ExecutionDelegationChildIdentity): Promise<import('./delegation').ExecutionDelegationChildDetail>

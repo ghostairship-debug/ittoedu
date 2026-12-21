@@ -74,6 +74,11 @@ export class AcpExecutionController {
     });
   }
 
+  // The native peer can already be idle while the product is still receiving files or saving the reply.
+  private desktopSnapshot(snapshot = this.host.snapshot): AcpHostSnapshot {
+    return this.turn && snapshot.phase === 'ready' ? { ...snapshot, phase: 'prompting' } : snapshot;
+  }
+
   async operate(input: AcpDesktopRequest): Promise<AcpDesktopResult> {
     if (this.disposed) throw new Error('ACP 会话已关闭');
     switch (input.action) {
@@ -84,7 +89,12 @@ export class AcpExecutionController {
       }
       case 'status': if (!this.host.snapshot.agents.length) await this.host.discover(); break;
       case 'discover': await this.host.discover(); break;
-      case 'select': ++this.authorityGeneration; await this.host.selectAgent(input.agentId, { fresh: input.fresh }); await this.settlingTurn; break;
+      case 'select':
+        if (!input.fresh && this.host.retainSelection(input.agentId)) break;
+        ++this.authorityGeneration;
+        await this.host.selectAgent(input.agentId, { fresh: input.fresh });
+        await this.settlingTurn;
+        break;
       case 'install':
         if (this.accepting || this.turn) throw new Error('请等待当前任务处理结束后安装 Agent');
         ++this.authorityGeneration; await this.host.installAgent(input.agentId); await this.settlingTurn; break;
@@ -97,7 +107,9 @@ export class AcpExecutionController {
       case 'cancel': ++this.authorityGeneration; await this.host.cancel(); await this.settlingTurn; break;
       case 'confirm': await this.submissions.get(input.submissionId)?.result.catch(() => undefined); break;
     }
-    return { snapshot: this.host.snapshot, conversation: await this.options.read() };
+    // A turn can finish and publish its ready state while the conversation is read.
+    const conversation = await this.options.read();
+    return { snapshot: this.desktopSnapshot(), conversation };
   }
 
   send(input: AcpSendInput): Promise<AcpDesktopResult> {
@@ -118,7 +130,7 @@ export class AcpExecutionController {
     const previous = current.messages.find(message => message.messageId === input.submissionId);
     if (previous) {
       if (previous.role !== 'user' || previous.text !== input.text) throw new Error('相同提交身份已绑定不同消息');
-      return { snapshot: this.host.snapshot, conversation: current };
+      return { snapshot: this.desktopSnapshot(), conversation: current };
     }
     const snapshot = this.host.snapshot;
     if (this.disposed || snapshot.phase !== 'ready' || this.turn || this.accepting) throw new Error('所选 Agent 尚未就绪或上一条任务仍在处理中');
@@ -149,7 +161,7 @@ export class AcpExecutionController {
         messages: [...current.messages, { messageId: input.submissionId, role: 'user', text: input.text, createdAt: turn.startedAt, attachmentIds: [], runId: turn.runId }],
         runIndex: { ...current.runIndex, externalRunIds: [...current.runIndex.externalRunIds, turn.runId] } };
     });
-    if (!accepted) return { snapshot: this.host.snapshot, conversation };
+    if (!accepted) return { snapshot: this.desktopSnapshot(), conversation };
     this.permission = input.permission; this.turn = turn;
     if (!this.currentAuthority(authority)) return this.stopAcceptedBeforePrompt(turn);
     try { await this.emit(turn, 'state', 'run.state', { status: 'running', label: '原生 Agent 处理中', phase: 'waiting-response' }); }
@@ -196,11 +208,11 @@ export class AcpExecutionController {
       try { await this.options.flush(); }
       finally {
         if (this.turn === turn) this.turn = undefined;
-        this.options.onSnapshot(this.host.snapshot);
+        this.options.onSnapshot(this.desktopSnapshot());
       }
     });
     void this.settlingTurn.catch(() => undefined); // Durable owner reports event-storage failures; never replay a native task.
-    return { snapshot: this.host.snapshot, conversation };
+    return { snapshot: this.desktopSnapshot(), conversation };
   }
 
   async dispose(): Promise<void> {
@@ -225,11 +237,12 @@ export class AcpExecutionController {
         await this.emit(turn, 'end', 'run.end', { status: 'stopped', phase: 'ended',
           label: '消息已接收，但在发送前 Agent 已停止或切换；未交给原生 Agent' });
         await this.options.flush();
-      } finally { if (this.turn === turn) this.turn = undefined; this.options.onSnapshot(this.host.snapshot); }
+      } finally { if (this.turn === turn) this.turn = undefined; this.options.onSnapshot(this.desktopSnapshot()); }
     })();
     this.settlingTurn = settled;
     await settled;
-    return { snapshot: this.host.snapshot, conversation: await this.options.read() };
+    const conversation = await this.options.read();
+    return { snapshot: this.desktopSnapshot(), conversation };
   }
 
   private async handoff(): Promise<AcpStructuredHandoff> {
@@ -246,7 +259,7 @@ export class AcpExecutionController {
   }
 
   private onEvent(event: AcpHostEvent): void {
-    if (event.type === 'state' && event.snapshot) { this.options.onSnapshot(event.snapshot); return; }
+    if (event.type === 'state' && event.snapshot) { this.options.onSnapshot(this.desktopSnapshot(event.snapshot)); return; }
     const turn = this.turn, update = event.update;
     if (!turn || !update || event.replay) return;
     const message = acpPublicMessage(turn.messages, update);

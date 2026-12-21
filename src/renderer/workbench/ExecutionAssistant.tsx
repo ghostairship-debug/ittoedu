@@ -182,6 +182,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [conversations, setConversations] = useState<ConversationRecord[]>([])
   const [active, setActive] = useState<ConversationRecord | null>(null)
   const [acpState, setAcpState] = useState<AcpHostSnapshot | null>(null)
+  // The subscription may already have delivered the end of a turn while IPC was returning its acknowledgement.
+  const applyAcpReplyState = (snapshot: AcpHostSnapshot) =>
+    setAcpState(current => current === acpState ? snapshot : current)
   const acpExternal = Boolean(acpState && acpState.selectedAgentId !== 'builtin')
   const nativeMode = acpExternal && acpState ? findAcpConfigurationControl(acpState, 'mode') : undefined
   const nativePermissionMode = acpState?.selectedAgentId === 'codex' || acpState?.selectedAgentId === 'claude'
@@ -541,7 +544,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         setDraft(latest.inputDraft); draftRef.current = latest.inputDraft
       }
     }).catch(() => undefined) }
-    void api.acp({ action: 'status', ...identity }).then(result => { if (live) setAcpState(result.snapshot) })
+    void api.acp({ action: 'status', ...identity }).then(result => { if (live) setAcpState(current => current ?? result.snapshot) })
       .catch(failure => { if (live) setError(failure instanceof Error ? failure.message : 'Agent 状态暂不可读取') })
     const unsubscribe = api.subscribeAcp?.(event => {
       if (!live || event.workspaceId !== identity.workspaceId || event.conversationId !== identity.conversationId) return
@@ -567,8 +570,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     }
     const result = await api.acp({ ...request, workspaceId: current.workspaceId, conversationId: current.conversationId } as AcpDesktopRequest)
     if (activeRef.current?.conversationId === current.conversationId) {
-      setAcpState(result.snapshot); setConversations(value => updateConversation(value, result.conversation))
-      if (activeRef.current.revision <= result.conversation.revision) { setActive(result.conversation); activeRef.current = result.conversation }
+      applyAcpReplyState(result.snapshot)
+      if (activeRef.current.revision <= result.conversation.revision) {
+        setConversations(value => updateConversation(value, result.conversation))
+        setActive(result.conversation); activeRef.current = result.conversation
+      }
       setPopup(null)
     }
     return result
@@ -1315,7 +1321,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const accepted = result.conversation.messages.find(message => message.messageId === pending.submissionId)
     if (accepted && (accepted.role !== 'user' || accepted.text !== pending.text)) throw new Error('原提交身份与会话记录不符，请保留输入并查看原记录。')
     if (activeRef.current?.conversationId === pending.conversationId) {
-      setAcpState(result.snapshot)
+      applyAcpReplyState(result.snapshot)
       if (activeRef.current.revision <= result.conversation.revision) {
         setConversations(value => updateConversation(value, result.conversation))
         setActive(result.conversation); activeRef.current = result.conversation
@@ -1794,8 +1800,9 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     if (!api || !run || !['queued', 'running', 'stopping'].includes(run.status)) return
     setBusy(true); setError('')
     try {
-      if (pauseFollowing && active) await api.pauseQueue({ workspaceId, conversationId: active.conversationId, reason: 'user' })
-      setRun(await api.stop(run.runId))
+      if (pauseFollowing && active) await api.pauseQueue({ workspaceId, conversationId: active.conversationId, reason: 'user', onlyIfPending: true })
+      const stopped = await api.stop(run.runId)
+      setRun(current => current?.runId === run.runId ? stopped : current)
     }
     catch { setError('停止请求没有到达执行器，请重试。') }
     finally { setBusy(false) }

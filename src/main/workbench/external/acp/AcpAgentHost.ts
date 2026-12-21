@@ -150,13 +150,20 @@ export class AcpAgentHost {
     return this.connect(agentId, input);
   }
 
+  /** Re-selecting a live owner must not interrupt its work or replace its session. */
+  retainSelection(agentId: AcpAgentId): boolean {
+    if (this.transition || agentId !== this.state.selectedAgentId) return false;
+    const active = agentId === 'builtin' ? this.state.phase === 'idle'
+      : this.state.phase === 'prompting' || (this.state.phase === 'ready' && this.session?.snapshot.phase === 'ready');
+    if (!active) return false;
+    if (this.state.setup) { this.state.setup = undefined; this.publish(); }
+    return true;
+  }
+
   private async connect(agentId: AcpAgentId, input: { fresh?: boolean; install?: boolean }): Promise<AcpHostSnapshot> {
     if (!['builtin', 'codex', 'claude', 'opencode'].includes(agentId)) throw new Error('未知 Agent');
     if (this.transition) throw new Error('正在切换 Agent，请等待当前操作结束');
-    if (!input.fresh && agentId === this.state.selectedAgentId && this.state.phase === 'ready' && this.session?.snapshot.phase === 'ready') {
-      if (this.state.setup) { this.state.setup = undefined; this.publish(); }
-      return this.snapshot;
-    }
+    if (!input.fresh && this.retainSelection(agentId)) return this.snapshot;
     const generation = ++this.generation;
     const controller = this.setupController = new AbortController();
     const { signal } = controller;
