@@ -4,7 +4,7 @@
 
 ## 开工读取
 
-- 主 Agent 读[核心原则与授权边界](DEVELOPMENT.md)和[接手现场](docs/development-plan/CURRENT_STATUS.md#接手现场)开头，直接做用户指定的事。AI-native 长程主线从[当前用户动作与恢复条件](docs/development-plan/NEXT_EXECUTION.md#active-frontier)进入。已掌握且未变的内容不重读。
+- 主 Agent 读[核心原则与授权边界](DEVELOPMENT.md)和[接手现场](docs/development-plan/CURRENT_STATUS.md#接手现场)开头，直接做用户指定的事。当前冻结架构与唯一执行蓝图见[GLX v2 可执行方案](docs/development-plan/GLX_V2_EXECUTABLE_PLAN.md)，AI-native 长程主线从[当前用户动作与恢复条件](docs/development-plan/NEXT_EXECUTION.md#active-frontier)进入。已掌握且未变的内容不重读。
 - 跨会话接手核[任务板](docs/development-plan/TASK_BOARD.md)和实际写域。子 Agent 接收目标、写域、必要证据和直接源码。共享文件由一个集成者写入。
 - 涉及数据、保存、布局、Runtime、权限或执行生命周期，查[架构合同](docs/development-plan/ARCHITECTURE_CONTRACT.md)对应条目与实际消费者。协调、验证与长命令见[操作参考](docs/development-plan/WORKING_PROTOCOL.md)。中断恢复用 `reconcile`，接续和收口用 `goal-audit`，未知副作用不重放。
 - 开发任务验收后，主 Agent 用 `node scripts/execution-checkpoint.mjs task <patch.json>` 登记 `verified`、证据及逐文件清单，按[提交规则](docs/development-plan/WORKING_PROTOCOL.md#task-git)自动提交推送并核对回执。用户要求暂不提交时用 `gitFiles: []`。
