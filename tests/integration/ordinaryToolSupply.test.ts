@@ -1749,6 +1749,24 @@ it.each(['one', 'several', 'external', 'between'])('continues a written disk pat
   expect(h.bodies).toHaveLength(replies.length + 1)
 })
 
+it.each(['full', 'partial'])('bounds changed text to a live file first acquired by file.read (%s)', async mode => {
+  const path = '场次.csv', original = '场次,时间\n二场,16:00\n三场,17:30'
+  const read = mode === 'full' ? readFileCall(path) : { name: 'file.read', input: { path, limit: original.indexOf('三场') } }
+  const h = await desktop((_, i) => i === 0 ? read : i === 1
+    ? { name: 'file.patch', input: { path, oldText: '二场,16:00', newText: '二场,16:10' } } : '二场延后十分钟。')
+  const file = join(h.workspace.rootPath, path)
+  await writeFile(file, original)
+  await h.documents.internalAPI.open(file)
+  await h.send('把场次.csv 的二场改到 16:10。')
+  const messages = h.bodies[2].messages, update = String(messages.at(-1)!.content)
+  expect(messages.slice(0, h.bodies[1].messages.length)).toEqual(h.bodies[1].messages)
+  const current = JSON.parse(update.slice(update.indexOf('{'))).currentDocuments[0]
+  expect(current).toMatchObject({ revision: 1, dirty: true })
+  if (mode === 'full') expect(current.currentSource).toContain(original.replace('16:00', '16:10'))
+  else expect(JSON.stringify(messages)).not.toContain('三场,17:30')
+  expect(await readFile(file, 'utf8')).toBe(original)
+})
+
 it.each(['different field', 'competing new occurrence', 'same field', 'read again', 'read disk', 'successive'])(
   'keeps an opened patch on its original field across a human edit (%s)', async scenario => {
     const path = '分场.txt'

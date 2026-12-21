@@ -4647,11 +4647,15 @@ export class ExecutionEngine {
       const page = active.submittedPage
       const revised = page?.documentId === doc.documentId ? page.revision !== doc.revision
         : record.tools.some(tool => {
-          if (tool.call.name !== 'file.open' || tool.result?.kind !== 'read') return false
-          const data = tool.result.data as { documentId?: string; text?: unknown; markdown?: unknown; version?: string } | null
-          const revision = Number(data?.version?.split(':').at(-1))
-          return data?.documentId === doc.documentId && (data.text || data.markdown)
-            && revision < doc.revision && data.version === sourceDocumentVersion(doc, revision)
+          if (tool.result?.kind !== 'read' || (tool.call.name !== 'file.open' && tool.call.name !== 'file.read')) return false
+          const data = tool.result.data as { version?: string; text?: unknown; markdown?: unknown; offset?: number; truncated?: boolean } | null
+          if (!data?.version) return false
+          // A read of an already open file carries the document and epoch in
+          // its version. Partial reads don't introduce the rest of the file.
+          const revision = Number(data.version.split(':').at(-1))
+          return revision < doc.revision && data.version === sourceDocumentVersion(doc, revision)
+            && (tool.call.name === 'file.open' ? data.text || data.markdown
+              : typeof data.text === 'string' && data.offset === 0 && data.truncated === false)
         })
       if (!revised) return doc
       const currentSource = revisedPageSource(this.options.registry.get(doc.documentId), doc, record.messages)
