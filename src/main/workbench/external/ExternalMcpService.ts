@@ -495,7 +495,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
       '用 file.* 按路径在空间内打开、新建、读写文件与文档；打开后用返回的 target 句柄调用读取和编辑工具。tools.load({}) 发现可用能力，按 names 或 families 取得所需定义；固定工具表或旧参数的客户端可用 tools.call({name,input}) 调用规范工具。已有工具直接使用。',
       this.options.managedConversation
         ? '指定 Skill 随任务提供，缺失或需查方法时用 skills.read。普通创作可直接使用现有工具。采用图片时复用原图，可通过回复图片块或工作空间内的图片文件链接交回，无需再次生成。'
-        : '创作可编辑作品时，用 skills.read 读取 orchestrate-courseware 的入口并按阶段选读。任务已指定 Skill 时，读取指定正文。',
+        : '任务指定 Skill 或需要查阅方法时，可在授权范围内用 skills.list 查看目录，用 skills.read 读取所需内容。',
       'workspace.list / workspace.switch 查看和切换空间；workbench.state 只读查看用户当前打开的文档与选中内容。',
       '操作票据由果铃自动编号，不需要填写 ticket。同一授权范围内，未送达修改可原样重发取回回执。切空间/调权后重试原操作须带原 ticket 与 _meta[guoling/operation]=operationScope；普通新调用在新范围执行。operation.recent 可核对最近事实。',
       ...(this.options.managedConversation?.readHandoff ? ['跨Agent或重启后的旧指令与执行事实用 handoff.read 回读；operation.read 的旧连接票据不能当作跨连接回执。先核对当前版本，不重放未知操作。'] : []),

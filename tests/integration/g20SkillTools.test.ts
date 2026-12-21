@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 import { skillReadInputSchema, skillReadTool } from '../../src/core/tools/SkillTools'
@@ -138,9 +138,14 @@ describe('M24-T01 bundled Skill through real execution and MCP', () => {
     if (referenceRead.status !== 'read') throw new Error('Expected bundled reference')
     const root = await mkdtemp(path.join(tmpdir(), 'g20-skill-mcp-'))
     cleanups.push(() => rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
+    const read = vi.spyOn(h.skills, 'read')
     const mcp = await residentMcpFixture({ host: h.host, directory: root, workspaceRoot: root, appendEvent: event => h.events.append(event) })
     cleanups.push(() => mcp.close())
     const client = await mcp.connect('skill-reader')
+    const instructions = client.getInstructions()
+    expect(instructions).not.toContain(skill.name)
+    expect(instructions).toContain('tools.load')
+    expect(instructions).toContain('skills.read')
     const tools = (await client.listTools()).tools
     const listed = tools.find(tool => tool.name === 'skills.read')!
     const canonical = (await h.host.tools.describe()).find(tool => tool.name === 'skills.read')!
@@ -148,6 +153,9 @@ describe('M24-T01 bundled Skill through real execution and MCP', () => {
     expect(listed.description).not.toContain('orchestrate-courseware')
     expect(listed.inputSchema).toEqual(canonical.schema)
     expect(canonical.schema).toEqual(z.toJSONSchema(skillReadInputSchema, { io: 'input' }))
+    const catalog = await callTool(client, 'skills.list')
+    expect(catalog.structuredContent.result).toMatchObject({ kind: 'read', data: { entries: expect.any(Array) } })
+    expect(read).not.toHaveBeenCalled()
     const reply = await callTool(client, 'skills.read', { skill: skill.name, path: referencePath })
     expect(reply.structuredContent.result).toMatchObject({ kind: 'read', data: { status: 'read', skill: skill.name,
       path: referencePath, version: referenceRead.version, content: files[reference] } })
