@@ -33,7 +33,9 @@ import { planTableLinkInsertion } from '../../../core/course/insertTableLink'
 import { setTableTrial } from '../../../core/course/tableTrial'
 import { useCourseTableSources } from '../XlsxCourseTables'
 import { bindWorkbookProgram, extractEmbeddedWorkbook, readEmbeddedWorkbook, setWorkbookView } from '../embeddedWorkbook'
-import { commitEmbeddedEdits, editOfficeField, extractEmbeddedOffice, inspectFieldWord, inspectFieldWorkbook, readEmbeddedOffice, setOfficeView } from '../embeddedOffice'
+import { commitEmbeddedEdits, editOfficeField, extractEmbeddedOffice, fieldWorkbook, inspectFieldWord, inspectFieldWorkbook, readEmbeddedOffice, setOfficeView } from '../embeddedOffice'
+import { canBindWebText, planWebTextField } from '../../../core/course/webWorkbookFields'
+import { equalComponentValue } from '../../../shared/componentValue'
 import { designJumpPages } from '../../../core/course/embeddedDesign'
 import { editDesignField, extractEmbeddedDesign, readEmbeddedDesign, setDesignLayerJump } from '../embeddedDesign'
 import { isContentProgramImplementation } from '../../../shared/contentProgramImplementation'
@@ -347,6 +349,11 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
       return submit([{ type: 'data.set', instanceId, path: typeof value === 'string' ? ['html'] : ['lessonPages', 'followCards'], value }], target)
     }),
   } : undefined
+  const fieldBooks = () => ({
+    books: Object.values(read.project?.assets ?? {}).flatMap(asset => asset.workbookVersion
+      ? [{ assetId: asset.id, name: asset.filename ?? '工作簿.xlsx' }] : []),
+    workbook: (assetId: string) => inspectFieldWorkbook(liveTarget(), assetId),
+  })
   if (read.selectedField) {
     const selected = read.selectedField
     const instance = read.project?.instances[selected.instanceId]
@@ -358,7 +365,24 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
       ? programScriptEntries(instance.data as WebData) : []
     const { documentId, project } = read
     const directory = !instance?.authoring?.programLink && instance?.authoring?.programOriginal
+    const record = authorKey ? instance?.authoring?.records?.[authorKey] : undefined
+    const caption = record?.overrides.text ?? binding?.baseline
     return { kind: 'author-field', draftBindingKey: key, fieldKind: graphic ? 'graphic' : selected.field.kind, trialFigure, lessonPath,
+      cellField: documentId && instance && project && lessonHtml && !hasEmbeddedDocumentView(instance) && !graphic
+        && !read.activeStateId && authorKey && caption && (record?.workbookField || canBindWebText(selected.field, record)) ? {
+        ...fieldBooks(), text: caption, link: record?.workbookField,
+        async apply(change, version) {
+          const target = liveTarget(), id = instance.id
+          const current = target.project.instances[id]
+          const spot = readRuntimeAuthorSpots(documentId, id).find(s => selectionMatchesSpot(selected, s))
+          if (!spot || spot.initialValue !== caption || programHtml(current) !== lessonHtml ||
+            !equalComponentValue(current?.authoring?.records?.[authorKey], record)) throw new Error(STALE)
+          const edits = await planWebTextField(target, spot, change, fieldWorkbook, version)
+          const reads = [['instances', id, 'data'], ['instances', id, 'authoring', 'records']]
+          if (change.type === 'bind') reads.push(['assets', change.assetId])
+          await commitEmbeddedEdits(kernel, target, edits, reads)
+        },
+      } : undefined,
       fill: graphic === 'SVG' && documentId && !disabledReason ? {
         documentId, selection: selected, onStale: () => report(STALE),
         change: color => commit(() => {
@@ -754,10 +778,8 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
   const sourcePanel = source && selected && read.documentId && read.epoch
     ? sources?.workbooks.panel(read.documentId, read.epoch, source, selected.id, liveTarget) : undefined
   const sourcesForFields = read.project && (office || design) ? {
-    books: Object.values(read.project.assets).flatMap(asset => asset.workbookVersion
-      ? [{ assetId: asset.id, name: asset.filename ?? '工作簿.xlsx' }] : []),
+    ...fieldBooks(),
     links: source && source.officeCells || {},
-    workbook: (assetId: string) => inspectFieldWorkbook(liveTarget(), assetId),
   } : undefined
   const selectedContext: SlideNativePropertiesContext | null = node && selected ? {
     kind: 'slide-native', draftBindingKey: key, view: node, target: { layerItemId: selected.id }, trialFigure, lessonPath,

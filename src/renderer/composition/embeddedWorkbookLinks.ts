@@ -313,7 +313,8 @@ export function useEmbeddedWorkbookLinks() {
             workbookChanges: source.workbookChanges, workbookMoves: source.workbookMoves }
           // A program can read several workbooks. Its instance alone cannot
           // identify the original whose external source just changed.
-          if (format === 'xlsx') applied = await changeWorkbookLink(kernel, target, { assetId: id }, input, applicable, historyGroup)
+          if (format === 'xlsx') applied = await changeWorkbookLink(kernel, target, { assetId: id }, input, applicable, historyGroup,
+            message => { report = message })
           else {
             const instance = Object.values(target.project.instances).find(item => format === 'image'
               ? imageSourceAssetId(target.project, item) === id : embeddedSourceIds(item.authoring).includes(id))

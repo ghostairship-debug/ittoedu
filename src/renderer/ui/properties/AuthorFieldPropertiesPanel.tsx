@@ -6,6 +6,7 @@ import { equalComponentValue } from '../../../shared/componentValue'
 import { programValueLocations } from '../../../shared/html/programDataContext'
 import type { matchingWorkbookCells, workbookCellContext } from '../../course/programCellReadings'
 import { ProgramWorkbookCells } from './ProgramWorkbookCells'
+import { EmbeddedDesignFields, type WebCellFieldContext } from './EmbeddedDesignFields'
 import { writeProgramValue } from '../../../shared/html/programDataRows'
 import { TrialFigureProperties, type TrialFigureContext } from './TrialFigureProperties'
 import { BufferedInput, PropertyDraftBoundary, PropertyDraftFieldBoundary } from './PropertyControls'
@@ -21,6 +22,7 @@ export interface AuthorFieldPropertiesContext {
   readonly label: string
   readonly ownerName: string
   readonly disabledReason: string | null
+  readonly cellField?: WebCellFieldContext
   readonly trialFigure?: TrialFigureContext
   readonly lessonPath?: LessonPathContext
   readonly program?: { html: string; field: ComponentAuthorField; modules?: { path: string; text: string }[]
@@ -165,6 +167,8 @@ export function AuthorFieldPropertiesPanel({ context }: { context: AuthorFieldPr
         : <button type="button" className="secondary-button" disabled={Boolean(context.disabledReason)} onClick={context.commands.edit}>
         {context.fieldKind === 'image' ? '替换这张图片' : '在作品中编辑文字'}
       </button>}
+      {context.cellField && <EmbeddedDesignFields key={context.draftBindingKey} context={context.cellField}
+        disabled={Boolean(context.disabledReason)} />}
       {!context.readout && context.fieldKind !== 'graphic' && <p className="property-hint">当前操作只影响这处内容。调整整体布局或删除整个组件，请先选择整体。</p>}
       {context.program && <PropertyDraftBoundary bindingKey={context.draftBindingKey} onStale={context.program.onStale}>
         <ProgramValues key={JSON.stringify([context.draftBindingKey, context.program.field.binding?.baseline])} program={context.program} />

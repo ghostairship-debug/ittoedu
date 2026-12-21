@@ -96,7 +96,12 @@ export function embeddedSourceId(authoring: ComponentInstance['authoring']) {
 
 export function embeddedSourceIds(authoring: ComponentInstance['authoring']): string[] {
   const primary = embeddedSourceId(authoring)
-  return primary ? [primary, ...authoring?.workbookProgram?.others?.map(link => link.assetId) ?? []] : []
+  const ids = primary ? [primary, ...authoring?.workbookProgram?.others?.map(link => link.assetId) ?? []] : []
+  for (const record of Object.values(authoring?.records ?? {})) {
+    const id = record.workbookField?.assetId
+    if (id && !ids.includes(id)) ids.push(id)
+  }
+  return ids
 }
 
 export type WorkbookProgramSelection =

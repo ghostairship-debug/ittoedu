@@ -235,10 +235,15 @@ function unavailableWorkbookHtml(values: Readings & { error: string }) {
  * to a running document or a delivery copy. No archive paths or Office bytes. */
 export function projectWorkbookRuntime(instance: ComponentInstance): ComponentInstance {
   const readings = workbookReadings(instance.authoring)
-  if (!readings && !instance.authoring?.workbook && !instance.authoring?.officeView &&
+  const fields = Object.entries(instance.authoring?.records ?? {}).filter(([, record]) => record.workbookField)
+  if (!fields.length && !readings && !instance.authoring?.workbook && !instance.authoring?.officeView &&
     !instance.authoring?.designView && !instance.authoring?.programLink && !instance.authoring?.programView && !instance.authoring?.programOriginal) return instance
   const { workbook: _view, workbookProgram: _program, workbookSnapshot: _snapshot, officeView: _office, designView: _design,
     programLink: _source, programView: _programView, programOriginal: _folder, ...authoring } = instance.authoring!
+  if (fields.length) {
+    authoring.records = { ...authoring.records }
+    for (const [key, { workbookField: _field, ...record }] of fields) authoring.records[key] = record
+  }
   const result = { ...instance, authoring }
   const data = instance.data
   if (!readings || !data || typeof data !== 'object' || Array.isArray(data) || typeof data.html !== 'string') return result

@@ -22,6 +22,7 @@ import { adoptSource, insertedSourceLink, planSourceLink, requireUsedOriginal, u
   type EmbeddedSourceAddress, type SourceLinkInput, type SourceRevision } from './embeddedSourceLink'
 import { planWorkbookFields, type OfficeProjection } from './embeddedOfficeFields'
 import { planDesignWorkbookFields } from './embeddedDesignFields'
+import { refreshWebTextFields, webWorkbookFields } from './webWorkbookFields'
 export { SourceLinkConflict as WorkbookLinkConflict } from './embeddedSourceLink'
 
 type Model = { project: CourseProjectV10; resources: DocumentResources }
@@ -338,7 +339,7 @@ type Source = ReturnType<typeof embeddedSource>
 /** The caller resolves the selected file or Git version in the active workspace.
  * Nothing in an opened GLX can grant itself disk access or write to its source. */
 export async function planWorkbookLink(model: Model, address: EmbeddedSourceAddress, input: WorkbookLinkInput, run: WorkbookRunner,
-  host?: OfficeProjection): Promise<ComponentEdit[]> {
+  host?: OfficeProjection, report?: (message: string) => void): Promise<ComponentEdit[]> {
   const source = embeddedSource(model, address), asset = model.project.assets[source.id]
   const change = planSourceLink(asset, source.bytes, input)
   if ('edits' in change) return change.edits
@@ -359,7 +360,8 @@ export async function planWorkbookLink(model: Model, address: EmbeddedSourceAddr
       structure = input.workbookChanges?.[previous.version]
   }
   if (structure === null) throw new Error('来源工作簿的结构修改记录不完整，无法定位原引用。已保留当前稿，请核对工作表和单元格。')
-  const { edits } = await planWorkbookRevision(model, source, run, { ...change, structure, workbookMoves: input.workbookMoves }, host)
+  const { edits, notices } = await planWorkbookRevision(model, source, run, { ...change, structure, workbookMoves: input.workbookMoves }, host)
+  if (notices?.length) report?.(notices.join(' '))
   return edits
 }
 
@@ -393,6 +395,7 @@ async function planWorkbookRevision(model: Model, source: Source, run: WorkbookR
     content, expectedVersion: change.version, selection: first })
   const { snapshot } = result, bytes = snapshot.bytes
   const used = usedOriginalIds(model.project)
+  const webFields = webWorkbookFields(instances, source.id)
   if ('link' in change && !structure?.length && asset.workbookVersion !== snapshot.binding.fileVersion) {
     const readings = new Map<string, Set<string>>()
     function record(sheet: string, cell: string) {
@@ -410,6 +413,7 @@ async function planWorkbookRevision(model: Model, source: Source, run: WorkbookR
         record(sheet, cell)
       }
     }
+    for (const { field } of webFields) record(field.sheet, field.cell)
     for (const item of Object.values(model.project.assets)) if (used.has(item.id))
       for (const ref of Object.values(item.officeCells ?? {}))
         if (ref.assetId === source.id && 'sheet' in ref) record(ref.sheet, ref.cell)
@@ -479,9 +483,10 @@ async function planWorkbookRevision(model: Model, source: Source, run: WorkbookR
     planWorkbookFields(readers, source.id, snapshot, references, host),
     planDesignWorkbookFields(readers, source.id, snapshot, references, host?.renderDesign),
   ])
-  edits.push(...office.edits, ...designs.edits)
-  const notices = [...office.notices, ...designs.notices]
+  const web = refreshWebTextFields(model.project, webFields, snapshot, references)
+  edits.push(...office.edits, ...designs.edits, ...web.edits)
+  const notices = [...office.notices, ...designs.notices, ...web.notices]
   if (notices.length) snapshot.diagnostics = [...snapshot.diagnostics ?? [],
     ...notices.map(message => ({ code: 'office-field-local', message }))]
-  return { edits, snapshot }
+  return { edits, snapshot, notices }
 }

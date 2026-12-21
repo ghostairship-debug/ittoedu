@@ -81,7 +81,7 @@ export function authorSpotGeometryEdits(project: CourseProjectV10, spot: Compone
   return authorSpotPresentationEdits(project, spot, { geometry }, originalProject)
 }
 
-function authorSpotPresentationEdits(project: CourseProjectV10, spot: ComponentAuthorSpot,
+export function authorSpotPresentationEdits(project: CourseProjectV10, spot: ComponentAuthorSpot,
   patch: ComponentAuthorRecord['overrides'], originalProject: CourseProjectV10 = project): ComponentEdit[] {
   // A static precise source address can receive software identity in the same transaction as its first geometry.
   // Dynamic same-looking items still need their real semantic binding; a DOM index is not persistent identity.

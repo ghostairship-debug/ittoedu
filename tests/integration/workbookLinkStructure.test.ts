@@ -1,5 +1,10 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
+import { authoringAssetIds, rebindAuthoringAssets } from '../../src/core/components/library/references'
+import { planWebTextField } from '../../src/core/course/webWorkbookFields'
+import type { ComponentAuthorSpot } from '../../src/shared/contracts/component-platform/runtime'
+import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { projectWorkbookRuntime } from '../../src/shared/workbench/workbookRuntime'
 import { WEB_DEFINITION } from '../../src/components/web/data'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { embeddedOfficeSource, planOfficeInsertion, type OfficeRenderer } from '../../src/core/course/embeddedOffice'
@@ -209,4 +214,52 @@ it('keeps the linked version on a newly ambiguous record unless this exact revis
   expect(capacity(model)).toBe(19)
   await expect(refresh(changed.bytes, review.version)).rejects.toThrow(WorkspaceViewConflict)
   expect(capacity(apply(await refresh(back.bytes, review.version)))).toBe(16)
+})
+
+it('keeps a chosen caption separate from the program, the source HTML and a second identical value', async () => {
+  const { sheet, driver, model, instanceId, assetId, version, office } = await linkedNotice()
+  const name = 'caption', baseline = '乙班实报 25 人'
+  const html = '<p id="current">' + baseline + '</p><p>上期实报 25 人</p>'
+  model.project.instances[name] = { id: name, definitionId: WEB_DEFINITION.id, data: { html } }
+  model.project.instances[model.project.rootIds[0]].childIds!.push(name)
+  const spot: ComponentAuthorSpot = { kind: 'text', instanceId: name, id: 'current', authorKey: 'current', mountGeneration: 1,
+    localBounds: { width: 300, height: 40, transform: [1, 0, 0, 1, 0, 0] }, bindingStatus: 'bound', initialValue: baseline,
+    binding: { kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0, attributes: { id: 'current' } }],
+      baseline, textIndex: 0 } }
+  const bind = { type: 'bind' as const, start: 5, text: '25', assetId, sheet, cell: 'C3' }
+  await expect(planWebTextField(model, spot, bind, run, 'old')).rejects.toThrow('工作簿已改变')
+  const apply = (base: Course, edits: ComponentEdit[]) => driver.apply(base, captureComponentOperation(base.project, edits)) as Course
+  const bound = apply(model, await planWebTextField(model, spot, bind, run, version))
+  const { bytes } = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx',
+    sheets: [{ name: sheet, rows: [['班级', '实报', '计划'], ['甲', 21, 28], ['乙', 27, 32]] }] })
+  const refresh = async (base: Course, report?: (message: string) => void) => {
+    const input = { action: 'refresh' as const, bytes, version: resourceContentSha256(bytes) }
+    const review = await planWorkbookLink(base, instanceId, input, run, office).catch((error: unknown) => error)
+    if (!(review instanceof WorkspaceViewConflict)) throw new Error('应先说明实报列的位置变化')
+    return planWorkbookLink(base, instanceId, { ...input, confirmView: review.version }, run, office, report)
+  }
+  const cold = driver.load(driver.serialize(apply(bound, await refresh(bound)))) as Course
+  const caption = cold.project.instances[name], authoring = caption.authoring!
+  expect(caption.data).toEqual({ html })
+  expect(authoring.workbookProgram).toBeUndefined()
+  expect(authoring.records!.current).toMatchObject({ overrides: { text: '乙班实报 27 人' }, workbookField: { sheet, cell: 'B3' } })
+  expect(authoringAssetIds(authoring)).toEqual([assetId])
+  const copy = rebindAuthoringAssets(authoring, { assets: new Map([[assetId, 'copy']]), instances: new Map(),
+    definitions: new Map(), components: new Map(), surfaces: new Map() })
+  expect(authoringAssetIds(copy)).toEqual(['copy'])
+  expect(projectWorkbookRuntime(caption).authoring?.records?.current.workbookField).toBeUndefined()
+  expect(patchHtmlAuthoringRecords(html, authoring.records!)).not.toContain(assetId)
+  expect(authoring.records!.current.workbookField?.assetId).toBe(assetId)
+  const detached = apply(cold, await planWebTextField(cold, { ...spot, initialValue: '乙班实报 27 人' }, { type: 'unlink' }, run))
+  const local = detached.project.instances[name].authoring!
+  expect(authoringAssetIds(local)).toEqual([])
+  expect(local.records!.current.overrides.text).toBe('乙班实报 27 人')
+
+  const text = '乙班实报 31 人，计划 25 人'
+  const manual = apply(bound, [{ type: 'authoring.set', instanceId: name, path: ['records', 'current', 'overrides', 'text'], value: text }])
+  const messages: string[] = []
+  const latest = apply(manual, await refresh(manual, message => messages.push(message))).project.instances
+  expect(messages.join()).toMatch(/B3.*已手改/)
+  expect(latest.caption.authoring?.records?.current).toMatchObject({ workbookField: { cell: 'B3' }, overrides: { text } })
+  expect(latest.reader.authoring?.workbookProgram?.read).toEqual(['B3'])
 })

@@ -1,7 +1,7 @@
 import type { ComponentAsset, ComponentDefinition, ComponentImplementation, ComponentInstance, CourseProjectV10, JsonValue } from '../../../shared/contracts/component-platform/project'
 import type { DocumentResources } from '../../../shared/workbench/document'
 import { liveSourceOwners, parseSourceSyntax, type SourceSyntaxNode } from '../compilation/liveSourceReferences'
-import { componentContainers, componentDefinitionBuiltinKey, componentIsLocked, programWorkbooks, workbookProgramLinks } from '../../../shared/contracts/component-platform/project'
+import { componentContainers, componentDefinitionBuiltinKey, componentIsLocked, embeddedSourceIds, programWorkbooks, workbookProgramLinks } from '../../../shared/contracts/component-platform/project'
 import { componentInteractionDataSchema, remapComponentInteractionData } from '../../../shared/componentInteractionData'
 import type { LibraryIdentityMap } from './types'
 import { isWebDocumentDeclaration } from '../source/sourceDocumentDeclaration'
@@ -186,10 +186,7 @@ function isWebInstance(instance: ComponentInstance, definition: ComponentDefinit
 /** Author records keep tokens; only the author's declared binding values are identities. */
 export function authoringAssetIds(authoring: ComponentInstance['authoring']): string[] {
   const ids = Object.values(authoring?.resourceBindings ?? {})
-  if (authoring?.workbook) ids.push(authoring.workbook.assetId)
-  for (const link of programWorkbooks(authoring)) ids.push(link.assetId)
-  if (authoring?.officeView) ids.push(authoring.officeView.assetId)
-  if (authoring?.designView) ids.push(authoring.designView.assetId)
+  ids.push(...embeddedSourceIds(authoring))
   if (authoring?.programView) ids.push(authoring.programView.assetId)
   if (authoring?.programOriginal) for (const file of authoring.programOriginal.files) ids.push(file.assetId)
   return ids
@@ -208,6 +205,9 @@ export function rebindAuthoringAssets(authoring: ComponentInstance['authoring'],
   if (authoring.resourceBindings) result.resourceBindings = Object.fromEntries(Object.entries(authoring.resourceBindings)
     .map(([token, id]) => [token, identities.assets.get(id) ?? id]))
   const rebind = <T extends { assetId: string }>(link: T) => ({ ...link, assetId: identities.assets.get(link.assetId) ?? link.assetId })
+  if (authoring.records && Object.values(authoring.records).some(record => record.workbookField))
+    result.records = Object.fromEntries(Object.entries(authoring.records).map(([key, record]) =>
+      [key, record.workbookField ? { ...record, workbookField: rebind(record.workbookField) } : record]))
   if (authoring.workbook) result.workbook = rebind(authoring.workbook)
   if (authoring.workbookProgram) result.workbookProgram = workbookProgramLinks(programWorkbooks(authoring).map(rebind))
   if (authoring.officeView) result.officeView = rebind(authoring.officeView)

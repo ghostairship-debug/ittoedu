@@ -2,36 +2,20 @@ import type { ComponentEdit } from '../../shared/contracts/component-platform/op
 import { excelReferences, type ComponentAsset, type OfficeCellReference } from '../../shared/contracts/component-platform/project'
 import { resourceContentSha256Async } from '../../shared/resourceContent'
 import { designArchiveLimit, designArchiveTooLarge } from '../../shared/workbench/designArchive'
-import { shiftEmbeddedWorkbookRef, type EmbeddedWorkbookResult } from '../../shared/workbench/embeddedWorkbook'
-import { readCell } from '../../shared/workbench/officeCellValue'
+import type { EmbeddedWorkbookResult } from '../../shared/workbench/embeddedWorkbook'
 import type { WorkbookReferenceChange } from '../../shared/workbench/embeddedWorkbook'
 import { designArchive, embeddedDesignSource, planDesignRevision, type DesignModel } from './embeddedDesign'
-import { readFieldWorkbook } from './embeddedOfficeFields'
+import { bindWorkbookText, refreshWorkbookText, workbookTextSpan as designFieldSpan, type WorkbookTextSelection } from './workbookText'
+export { designFieldSpan }
 import type { WorkbookRunner } from './embeddedWorkbook'
 
 export type DesignRenderer = (bytes: Uint8Array) => Promise<string>
 export type DesignFieldChange =
-  | { type: 'bind'; layerId: string; start: number; text: string; assetId: string; sheet: string; cell: string }
+  | (WorkbookTextSelection & { layerId: string })
   | { type: 'unlink'; layerId: string }
 
 type Archive = ReturnType<typeof designArchive>
 type Fields = Record<string, OfficeCellReference>
-
-// Keep the span anchored from one end of the layer. Never search for a
-// matching value elsewhere, or treat an extended number as the old value.
-export function designFieldSpan(currentText: string, reference: OfficeCellReference) {
-  const text = reference.text
-  if (!text) return
-  const { prefix, lastValue, suffix } = text
-  if (currentText === prefix + lastValue + suffix) return text
-  if (!lastValue) return
-  const left = prefix.length, right = currentText.length - suffix.length - lastValue.length
-  const fromLeft = suffix && currentText.startsWith(prefix + lastValue + suffix[0])
-  const fromRight = prefix && currentText.endsWith(prefix.slice(-1) + lastValue + suffix)
-  if (!fromLeft && !fromRight || fromLeft && fromRight && left !== right) return
-  const start = fromLeft ? left : right
-  return { prefix: currentText.slice(0, start), lastValue, suffix: currentText.slice(start + lastValue.length) }
-}
 
 export function designFieldConflict(currentText: string, reference: OfficeCellReference) {
   return !designFieldSpan(currentText, reference)
@@ -63,15 +47,10 @@ export async function planDesignField(model: DesignModel, instanceId: string, ch
   const layer = archive.board.layers.find(item => item.id === layerId)
   if (layer?.type !== 'text') throw new Error('找不到所选文字图层。')
   if (layer.locked) throw new Error('请先解锁文字图层，再关联单元格。')
-  const { start, text, assetId, sheet } = change
-  if (!Number.isInteger(start) || start < 0 || !text || !layer.text.startsWith(text, start))
-    throw new Error('图层文字与选区不一致，请重新选择。')
-  const workbook = await readFieldWorkbook(model, assetId, runWorkbook, workbookVersion)
-  const ref = { assetId, sheet, cell: change.cell.trim().toUpperCase() }
-  const lastValue = readCell(workbook.inspection.sheets, ref)
-  const prefix = layer.text.slice(0, start), suffix = layer.text.slice(start + text.length)
-  const next = { ...cells, [layerId]: { ...ref, text: { prefix, suffix, lastValue } } }
-  if (lastValue === text) return writeFields(model, asset, next)
+  const ref = await bindWorkbookText(model, layer.text, change, runWorkbook, workbookVersion)
+  const { prefix, lastValue, suffix } = ref.text
+  const next = { ...cells, [layerId]: ref }
+  if (lastValue === change.text) return writeFields(model, asset, next)
   layer.text = prefix + lastValue + suffix
   return writeFields(model, asset, next, archive, renderDesign)
 }
@@ -93,18 +72,8 @@ export async function planDesignWorkbookFields(model: DesignModel, workbookId: s
       if (ref.assetId !== workbookId) continue
       const layer = layers.get(id)
       if (layer?.type !== 'text') { delete cells[id]; continue }
-      if (content) {
-        const location = shiftEmbeddedWorkbookRef({ sheet: ref.sheet, range: ref.cell }, content)
-        if (!location) throw new Error('「' + name + '」正在使用 ' + ref.sheet + '!' + ref.cell + '。请先更换来源或断开该字段。')
-        cells[id] = { ...ref, sheet: location.sheet, cell: location.range }
-      }
-      let value: string
-      try { value = readCell(workbook.inspection.sheets, cells[id]) }
-      catch (error) {
-        throw new Error(name + ' · ' + cells[id].sheet + '!' + cells[id].cell + ' · ' +
-          (error instanceof Error ? error.message : String(error)))
-      }
-      const span = designFieldSpan(layer.text, ref)
+      const { ref: shifted, span, value } = refreshWorkbookText(name, ref, layer.text, workbook, content)
+      cells[id] = shifted
       if (!span) {
         notices.push(name + ' · 「' + layer.name + '」已手改，保留了原文。')
         continue

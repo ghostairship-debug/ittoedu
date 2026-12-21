@@ -17,7 +17,10 @@ const finite = z.number().finite()
 export const jsonValueSchema: z.ZodType<JsonValue> = ownJsonValueSchema
 const authorBindingStepSchema = z.object({ tag: z.string().min(1), index: z.number().int().nonnegative(),
   attributes: ownRecordSchema(z.string(), z.string()).optional() }).strict()
+const workbookCellReference = z.strictObject({ assetId: id, sheet: id, cell: id,
+  text: z.strictObject({ prefix: z.string(), suffix: z.string(), lastValue: z.string() }).optional() })
 export const componentAuthorRecordSchema = z.object({ kind: z.enum(['text', 'image']),
+  workbookField: workbookCellReference.optional(),
   workbookReading: z.object({ sheet: id, cell: id }).strict().optional(),
   scope: ownRecordSchema(z.string(), z.string()).optional(),
   binding: z.object({ kind: z.literal('dom'), path: z.array(authorBindingStepSchema), textIndex: z.number().int().nonnegative().optional(),
@@ -179,8 +182,7 @@ export const componentAssetSchema = z.object({ id, path: id, mimeType: z.string(
   workbookMoves: z.array(workbookStructureSchema).optional(),
   officeVersion: id.optional(),
   officeCells: ownRecordSchema(id, z.union([
-    z.strictObject({ assetId: id, sheet: id, cell: id,
-      text: z.strictObject({ prefix: z.string(), suffix: z.string(), lastValue: z.string() }).optional() }),
+    workbookCellReference,
     z.strictObject({ assetId: id, target: wordTargetSchema }),
   ])).optional(),
   designVersion: id.optional(),

@@ -62,9 +62,9 @@ export async function mergeWorkbookCopy(kernel: EditorStoreKernel, target: Captu
 }
 
 export async function changeWorkbookLink(kernel: EditorStoreKernel, target: CapturedCourseTarget, address: EmbeddedSourceAddress,
-  input: WorkbookLinkInput, applicable: () => boolean, historyGroup?: string) {
+  input: WorkbookLinkInput, applicable: () => boolean, historyGroup?: string, report?: (message: string) => void) {
   const id = typeof address === 'string' ? embeddedSource(target, address).id : address.assetId
-  const edits = await planWorkbookLink(target, address, input, run, linkedSources)
+  const edits = await planWorkbookLink(target, address, input, run, linkedSources, report)
   if (!applicable()) throw new Error('工作簿或来源已切换，当前稿已保留。')
   if (!edits.length) return false
   // The link belongs to the shared asset, independently of the displayed slide state.

@@ -73,6 +73,8 @@ function sourcesFromData(value: ReturnType<typeof JSON.parse>): HtmlFrameSources
 // another program. Recheck its source when importing or preparing playback.
 function currentRecords(records: HtmlAuthoringRecords, source: () => string) {
   for (const record of Object.values(records)) {
+    // A standalone page keeps the displayed text, never a live GLX asset reference.
+    delete record.workbookField
     const { binding } = record
     if (!binding.textVersion) continue
     const field = binding.textRevision && boundTextOrigin(source(), record, binding.textRevision.baseline)

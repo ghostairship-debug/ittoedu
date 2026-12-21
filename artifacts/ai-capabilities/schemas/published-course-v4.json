@@ -1636,6 +1636,49 @@
                       },
                       "type": "object"
                     },
+                    "workbookField": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "assetId": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "cell": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "sheet": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "text": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "lastValue": {
+                              "type": "string"
+                            },
+                            "prefix": {
+                              "type": "string"
+                            },
+                            "suffix": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "prefix",
+                            "suffix",
+                            "lastValue"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "assetId",
+                        "sheet",
+                        "cell"
+                      ],
+                      "type": "object"
+                    },
                     "workbookReading": {
                       "additionalProperties": false,
                       "properties": {
@@ -1969,6 +2012,49 @@
                       "propertyNames": {
                         "type": "string"
                       },
+                      "type": "object"
+                    },
+                    "workbookField": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "assetId": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "cell": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "sheet": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "text": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "lastValue": {
+                              "type": "string"
+                            },
+                            "prefix": {
+                              "type": "string"
+                            },
+                            "suffix": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "prefix",
+                            "suffix",
+                            "lastValue"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "assetId",
+                        "sheet",
+                        "cell"
+                      ],
                       "type": "object"
                     },
                     "workbookReading": {
@@ -3364,6 +3450,49 @@
                                           },
                                           "type": "object"
                                         },
+                                        "workbookField": {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "assetId": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            "cell": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            "sheet": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            "text": {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "lastValue": {
+                                                  "type": "string"
+                                                },
+                                                "prefix": {
+                                                  "type": "string"
+                                                },
+                                                "suffix": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "prefix",
+                                                "suffix",
+                                                "lastValue"
+                                              ],
+                                              "type": "object"
+                                            }
+                                          },
+                                          "required": [
+                                            "assetId",
+                                            "sheet",
+                                            "cell"
+                                          ],
+                                          "type": "object"
+                                        },
                                         "workbookReading": {
                                           "additionalProperties": false,
                                           "properties": {
@@ -3697,6 +3826,49 @@
                                           "propertyNames": {
                                             "type": "string"
                                           },
+                                          "type": "object"
+                                        },
+                                        "workbookField": {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "assetId": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            "cell": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            "sheet": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
+                                            "text": {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "lastValue": {
+                                                  "type": "string"
+                                                },
+                                                "prefix": {
+                                                  "type": "string"
+                                                },
+                                                "suffix": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "prefix",
+                                                "suffix",
+                                                "lastValue"
+                                              ],
+                                              "type": "object"
+                                            }
+                                          },
+                                          "required": [
+                                            "assetId",
+                                            "sheet",
+                                            "cell"
+                                          ],
                                           "type": "object"
                                         },
                                         "workbookReading": {

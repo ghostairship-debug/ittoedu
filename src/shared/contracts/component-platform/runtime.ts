@@ -1,5 +1,5 @@
 import type { AffineTransform, ComponentFrame } from './frame'
-import type { ComponentInstance, ComponentTarget, JsonValue } from './project'
+import type { ComponentInstance, ComponentTarget, JsonValue, OfficeCellReference } from './project'
 import type { TeacherControllerPort } from './teacherController'
 import type { ComponentMotionPort } from './motion'
 import type { InteractionAction, InteractionTrigger } from '../../interactionTypes'
@@ -143,6 +143,8 @@ export interface ComponentAuthorGeometry {
   width?: number; height?: number; rotation?: number
 }
 export interface ComponentAuthorRecord {
+  /** Explicitly selected text in this record, updated with the embedded workbook. */
+  workbookField?: OfficeCellReference
   /** Published program address, observed by varying one reading. Never a write target. */
   workbookReading?: { sheet: string; cell: string }
   kind: 'text' | 'image'
