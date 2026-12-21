@@ -73,10 +73,10 @@ Windows worktree 的共享依赖若为 junction/symlink，清理只移除本轮�
 
 `EXECUTION_CHECKPOINT.json` 记录本轮任务、实际修改、验证、进程、日志与下一动作；它不拥有产品数据，也不代替 Git/文件/真实验收。主 Agent 集成任务状态，后台命令由 `scripts/execution-checkpoint.mjs` 自动登记、每 10 秒落盘、结束记录退出码。写入使用排他锁、同步临时文件和原子替换；上一份保留在 `output/execution-checkpoints/previous.json`。
 
-- 新批次首次用 `node scripts/execution-checkpoint.mjs init <batch-id>`，已有状态不覆盖。恢复先 `reconcile`，再 `status`；存活不代表有进展，未知结果不能直接重跑。
+- 新批次首次用 `node scripts/execution-checkpoint.mjs init <batch-id>`，已有状态不覆盖。恢复直接看 `reconcile` 返回的任务、关联判据、最近测试和未结进程。进行中和受阻的任务排在前面。单独只读查询用 `status`。进程存活不能证明工作有进展。
 - 接续/收口用 `goal-audit` 核对目标与证据。已完成目标的 `output/**/win-unpacked/` 解包产物缺失时列入审计诊断，原回执及其复审继续校验。目标更新用 `goals <patch.json>`，提交的证据须能核验实物。阶段/产品收口用 `closeout stage|product`，未完条件及后续去向须保留，CURRENT/NEXT 只同步该差额。
 - 工作单元开始/完成/受阻时调用 `task <patch.json>`；patch 包含 `id`、`status`（pending/in_progress/verified/blocked）、`modifiedFiles`、`changes`、`nextAction`、必要的 `blockers`；verified 必须附 `evidence`。只在重要里程碑同步状态页和执行方案。
 - 测试、构建及可独立执行的确定性操作用 `run <spec.json>`。例如 `{"taskId":"T1-check","label":"定向回归","command":["node","node_modules/vitest/vitest.mjs","run","tests/unit/example.test.ts"],"timeoutMs":null,"nextAction":"核对行为结果"}`。本轮使用 `timeoutMs: null`，持续记录心跳并等进程实际退出。保留明确指定数字时限的旧命令语义。命令使用真实程序和参数数组，不经隐式 shell。Windows npm 可通过 `node` 执行 npm CLI。启动即返回后台 supervisor PID、日志和结果文件，命令不依赖当前工具连接持续存活。
-- 单次命令成功只登记 passed，不自动把产品任务标为合格；失败自动受阻并保留日志。已有未结算进程会拒绝同任务重启。子进程丢失时保留 unknown/orphaned，先核对实际副作用；脚本从不自动重放。
-- 对没有独立 result、且 supervisor 与子进程均已退出的孤儿任务，完成副作用核查后可用 `resolve-run <resolution.json>`（`jobId`、`note`、`evidence`）结算。它单独保存核查依据，保留 unknown 结果并把任务置为 blocked，不冒充命令成功；新动作须以核查后的真实状态开始。
+- 命令成功、失败或超时只记结果和日志。用 `task` 登记验收和确实受阻的任务。实际恢复工作时先把原任务改回 `in_progress`，再按结果签收对应判据。命令不覆盖任务的 `nextAction`。进行中的任务未填返回点且最近命令成功时，摘要可显示该命令给出的提示。
+- 进程未结算时拒绝同任务重启、验收和收口。监督进程丢失且无结果时标为 `orphaned`，副作用未查清前不得重放。确认监督进程和子进程都已退出、核清副作用后，用 `resolve-run <resolution.json>`（`jobId`、`note`、`evidence`）单独保存依据。结算后进程记录为 `resolved`，原命令结果仍为 `unknown`。脚本从不自动重放。
 - 检查点损坏时保留损坏文件后显式 `restore-previous`，随后重新核对 Git、当前进程和日志，不能把回退后的旧记录当作最新事实。此机制减少中断损失，不承诺主模型或聊天断线后还能继续作新判断。

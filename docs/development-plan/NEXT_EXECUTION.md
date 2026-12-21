@@ -5,15 +5,15 @@
 <a id="active-frontier"></a>
 ## 现在先做什么
 
-**回到同稿创作、接手和再交。** 主窗口亲自负责这条路径。用户 12 月 21 日批准本轮纠偏。沿用[普通创作入口](ai-native/02-authoring.md#a1)、[来源与写入权限](../../DEVELOPMENT.md#source-identity)和[独立验收](AI_NATIVE_RECURSIVE_GOAL.md#course-review)。内置 Agent 与 ACP 的现行专项由原负责人在独立分支按原授权继续，主线不改其任务、写域和实发安排。
+**当前没有需要主线继续开发的已知任务。** 保留未完承诺，按[停止条件](AI_NATIVE_RECURSIVE_GOAL.md#stop)结束主动续轮。有新证据时，先由相应负责人核定。出现值得修复的实际失败或已获准的产品变更时，[主开发](AI_NATIVE_RECURSIVE_GOAL.md#rounds)从受影响动作接回，修后立即回原稿。
 
-1. **G24.A2、P1、M3 和 J03 回到作者与接手者。** 从[现有作者证据](../../output/ai-native-ultra/author-current/复核.md)、[独核](../../output/ai-native-ultra/author-current/既有作者证据独核.md)及[交接](../../output/ai-native-ultra/author-current/取材与手改/本轮交接.md)判定还缺哪一段。分别核正常创作首轮实际获得的建议和能力、决定前可用且作者实际采用的相关材料及未存手改、同一作品遇阻后原作者自主找源或整理并由他人断模再改。可直接改就按实记直接编辑。不得造障碍、另起辅助轮、强迫工具或把脚本代演记成作者行为。第 166 版整件证据在原范围保留。局部修复、作者协助和 J03 联合结论各按实际范围签收。
-2. **G24.M3 来源与写入的局部结果保留。** [三项行为回执](../../output/ai-native-ultra/source-identity-1221/source-identity.json)及[同稿接手记录](../../output/ai-native-ultra/source-identity-1221/同稿接手.md)区分有据自动接回和缺证保留。仅发生相关回归时从 `node scripts/check-html-source-identity.mjs` 与原稿受影响动作返回，核同源能改、异源不串、未证可恢复。不得按脚本写法扩充分支。局部证据不代签作者协助。
-3. **其余未决项各有恢复条件。** G09、G14 共用 Windows 真实中文候选提交与 PPT 编辑、撤销、保存冷开的可用现场，合成事件不代签，不抢用户前台。G02、G16 待确有协作价值的重任务和同质独作对照，按首次合格、交齐、返工和接手总投入核算。G27.V3、V4、joint 及 J06 只补能改变质量、成本或迁移结论的独立证据，保留未报、首败、尾部、人工和裸 API 缺口。不得为补栏付费、强制协作或重复统计不改变结论的旧稿。
+- **G24 仅余 M3。** [A2、P1 已独立核定](../../output/ai-native-ultra/author-current/A2与P1独立核定-1221.md)。R5 的 49 包各随原说明带一次建议，首包有八项能力。《雾海救援》首写用到两条勘误。《纸鹭》从未存第 5 版续改到第 7 版另交，保住取相文字和位移，原稿单步撤销错价的首败保留。三案不拼作一次作者协助。能直接改就按直编记录。只有原作者自然遇阻后自主找源或整理，才由独验在同稿断模复改、撤销、保存冷开与再交。见[分项标准](ai-native/08-acceptance.md#author-evidence)。J03 第 166 版保留原范围。
+- **手改来源与检索已局部修复。** 保留[三项行为回执](../../output/ai-native-ultra/source-identity-1221/source-identity.json)和[同稿接手](../../output/ai-native-ultra/source-identity-1221/同稿接手.md)。旧稿搜地点或 18 日整句曾[漏掉未接回手改](../../output/execution-checkpoints/1797848163123-d24ab02a/command.log)，[复验](../../output/execution-checkpoints/1797848220747-642fc5ac/command.log)两次都能取回并辨认恢复状态，无可写源码范围。合入专项分页变更时保留此行为。仅在相关实现变化或实际回归时核对受影响动作。
+- **G09、G14**　有真实 Windows 中文候选输入现场时，同稿核 PPT 编辑、撤销和保存冷开。合成事件不代签，不抢用户前台。
+- **G02、G16**　重任务确有协作价值且有同质独作对照时，核首次合格、交齐、返工和接手总投入。不强制协作。
+- **G27.V3、V4、joint 与 J06**　仅补会改变质量、成本或迁移判断的独立证据。保留未报、首败、尾部、人工及裸 API 缺口。不为补栏付费或重复统计旧稿。
 
-**执行与停止。** 开工明确哪条未决判据会因结果而改变，或给出受支持动作的真实回归及返回点。按[任务约束](AI_NATIVE_RECURSIVE_GOAL.md#rounds)登记。优先处理会丢稿、改错、不能运行或不能交付的实际错误。修好就回到父动作。缺必要材料、现场或授权时记明缺什么、谁能解除、恢复后首个动作，转其他可判定项。若均受阻就报告未完成并暂停扩展，不能拿相邻样稿、局部通过数或重复回放维持活动。
-
-**实发边界。** [三方首创和两轮续改](../../output/ai-native-ultra/astra-three-edit-1221/README.md)已结。独立外部对照继续允许，按[授权与范围](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)由独验核对具体委托。开发和监督不发产品模型请求。接手不重开已结、未知、暂停或专项离线组，不碰封存题。外部 LangGraph 研发停派。
+**实发与分工。** [上一组三路对照](../../output/ai-native-ultra/astra-three-edit-1221/README.md)与 [Luna Fast 首创及两轮续改](../../output/ai-native-ultra/luna-fast-three-1221/README.md)均已结。独立外部对照继续允许，由独验按[授权范围](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)核具体委托。开发与监督不实发、不碰封存题，不重开已结、未知、暂停或专项离线组。内置与 ACP 由原负责人按原授权在独立分支继续，主线不动其任务、写域和实发安排。
 
 ## 需要从产品中退出的设计
 

@@ -122,14 +122,34 @@ function task(state, id) {
 }
 
 function summary(state) {
+  const runs = Object.values(state.runs)
+  const latest = new Map(runs.map(run => [run.taskId, run]))
+  const order = { in_progress: 0, blocked: 1, pending: 2, verified: 3 }
+  const tasks = Object.values(state.tasks).sort((a, b) => order[a.status] - order[b.status])
   return {
     batchId: state.batchId, lastSavedAt: state.lastSavedAt,
-    tasks: Object.values(state.tasks).map(({ id, status, nextAction, blockers }) => ({ id, status, nextAction, blockers })),
-    processes: Object.values(state.runs).filter(r => ['starting', 'running', 'orphaned'].includes(r.status)),
+    tasks: tasks.map(({ id, status, goalRefs, criterionRef, nextAction, blockers, tests }) => {
+      const run = latest.get(id)
+      const unknownRun = ['orphaned', 'resolved'].includes(run?.status)
+        ? { jobId: run.jobId, status: run.status, commandOutcome: 'unknown', log: run.log, resolutionFile: run.resolutionFile }
+        : undefined
+      const hint = status === 'in_progress' && run?.status === 'passed' ? run.nextAction : ''
+      return { id, status, goalRefs, criterionRef, nextAction: nextAction || hint || '', blockers,
+        lastTest: status === 'verified' ? undefined : tests?.at(-1), unknownRun }
+    }),
+    processes: runs.filter(r => ['starting', 'running', 'orphaned'].includes(r.status)),
     lastSuccessfulOperation: state.lastSuccessfulOperation,
     checkpoint: relative(stateFile),
     ...goalSummary(state),
   }
+}
+
+// Live completion and recovery record command evidence. Task decisions stay with task patches.
+function recordResult(state, run, result) {
+  Object.assign(run, result)
+  const item = task(state, run.taskId)
+  item.tests = [...item.tests.filter(t => t.jobId !== run.jobId), result]
+  item.updatedAt = now()
 }
 
 async function supervise(specFile) {
@@ -142,15 +162,12 @@ async function supervise(specFile) {
     if (terminal) return
     terminal = true; clearInterval(heartbeat); clearTimeout(timeout)
     const result = { jobId: spec.jobId, taskId: spec.taskId, label: spec.label, status: timedOut ? 'timed_out' : error ? 'failed' : exitCode === 0 ? 'passed' : 'failed', exitCode, signal, error: error ? String(error.message ?? error) : undefined, finishedAt: now(), log: spec.log }
+    if (result.status === 'passed' && spec.nextAction) result.nextAction = spec.nextAction
     atomicJson(statusFile, result)
     await updateWithWorkspace(state => {
       const run = state.runs[spec.jobId]
-      Object.assign(run, result, { lastHeartbeatAt: now() })
-      const item = task(state, spec.taskId)
-      item.tests = [...item.tests.filter(t => t.jobId !== spec.jobId), result]
-      item.updatedAt = now()
-      item.nextAction = result.status === 'passed' ? (spec.nextAction ?? 'Review command evidence, then verify the task or continue its next unit.') : `Inspect ${spec.log}; reconcile effects before a retry.`
-      if (result.status !== 'passed') item.status = 'blocked'
+      recordResult(state, run, result)
+      run.lastHeartbeatAt = now()
       if (result.status === 'passed') state.lastSuccessfulOperation = result
       return state
     })
@@ -199,8 +216,8 @@ async function run(inputFile) {
     const item = task(state, spec.taskId)
     checkTaskFocus(state, root, { ...item, status: 'in_progress' })
     if (Object.values(state.runs).some(r => r.taskId === spec.taskId && ['starting', 'running', 'orphaned'].includes(r.status))) throw new Error(`Task ${spec.taskId} already has an unresolved process; reconcile it first.`)
-    item.status = 'in_progress'; item.updatedAt = now()
-    item.nextAction = `Observe ${spec.statusFile}; do not replay this command before resolving its outcome.`
+    if (item.status !== 'blocked') item.status = 'in_progress'
+    item.updatedAt = now()
     state.runs[jobId] = { jobId, taskId: spec.taskId, label: spec.label, status: 'starting', requestedAt: now(), specFile: relative(specFile), log: spec.log, statusFile: spec.statusFile }
     return state
   })
@@ -224,16 +241,13 @@ function requireStopped(run) {
   }
 }
 
-function applyResolution(state, run, resolution) {
+function applyResolution(run, resolution) {
   if (resolution.jobId !== run.jobId || resolution.taskId !== run.taskId || resolution.commandOutcome !== 'unknown') {
     throw new Error('Resolution identity or outcome mismatch.')
   }
   requireStopped(run)
   // Keep original exit/error fields and tests. Human acknowledgement is not a command result.
   Object.assign(run, { status: 'resolved', resolution, resolutionFile: relative(resolutionPath(run)) })
-  const item = task(state, run.taskId)
-  item.status = 'blocked'; item.updatedAt = now()
-  item.nextAction = `Review ${run.resolutionFile} and its evidence; command outcome remains unknown. Explicitly choose the next action; nothing was replayed.`
 }
 
 async function resolveRun(inputFile) {
@@ -255,7 +269,7 @@ async function resolveRun(inputFile) {
     }
     // Independent receipt survives a failed checkpoint write; never overwrite result.json.
     atomicJson(resolutionPath(run), resolution)
-    applyResolution(state, run, resolution)
+    applyResolution(run, resolution)
     return state
   })
 }
@@ -268,19 +282,12 @@ async function reconcile() {
       if (fs.existsSync(resultPath)) {
         const result = json(resultPath)
         if (result.jobId !== run.jobId) throw new Error('Result identity mismatch.')
-        Object.assign(run, result)
-        const item = task(state, run.taskId)
-        item.tests = [...item.tests.filter(t => t.jobId !== run.jobId), result]
-        item.nextAction = `Review recovered result ${run.statusFile}; verify effects before continuing.`
-        if (result.status !== 'passed') item.status = 'blocked'
+        recordResult(state, run, result)
       } else if (fs.existsSync(resolutionPath(run))) {
-        applyResolution(state, run, json(resolutionPath(run)))
+        applyResolution(run, json(resolutionPath(run)))
       } else if (!run.supervisorPid || !alive(run.supervisorPid)) {
         // A surviving child is not evidence that the parent is still progressing.
         run.status = 'orphaned'; run.childAlive = !!run.childPid && alive(run.childPid)
-        const item = task(state, run.taskId)
-        item.status = 'blocked'
-        item.nextAction = `Inspect recorded process ${run.childPid ?? 'unknown'} and ${run.log}; outcome unknown, never auto-replay.`
       }
     }
     return state

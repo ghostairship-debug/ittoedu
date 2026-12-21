@@ -117,21 +117,35 @@ test('checkpoint failure before spawn prevents the command and keeps prior state
 
 test('explicitly unbounded work keeps the supervisor and records the actual child exit', async () => {
   const f = fixture()
+  f.invoke('task', f.write('later.json', { id: 'later', status: 'pending' }))
   const command = [process.execPath, '-e', 'setTimeout(() => console.log("completed"), 350)']
-  const job = f.invoke('run', f.write('open.json', { taskId: 'open', command, timeoutMs: null }))
+  const job = f.invoke('run', f.write('open.json', { taskId: 'open', command, timeoutMs: null, nextAction: 'Inspect output.' }))
   const run = await awaitRun(f, job.jobId)
   assert.equal(run.status, 'passed')
   assert.match(fs.readFileSync(path.join(f.root, run.log), 'utf8'), /completed/)
   assert.equal(f.state().tasks.open.status, 'in_progress')
+  const [current, later] = f.invoke('status').tasks
+  assert.equal(current.id, 'open')
+  assert.equal(later.id, 'later')
+  assert.equal(current.nextAction, 'Inspect output.')
+  assert.equal(f.state().tasks.open.nextAction, '', 'command hint stays separate from the task')
 })
 
-test('nonzero exit and bounded timeout are persisted as failures', async () => {
+test('nonzero exit and timeout leave work in progress and preserve the return point', async () => {
   const f = fixture()
+  f.invoke('task', f.write('work.json', { id: 'failure', status: 'in_progress', goalRefs: ['G'], criterionRef: 'G.edit', nextAction: 'Check the edit.' }))
   const failure = f.invoke('run', f.write('fail.json', { taskId: 'failure', command: [process.execPath, '-e', "console.error('expected failure');process.exit(7)"], timeoutMs: 10000 }))
   assert.equal((await awaitRun(f, failure.jobId)).exitCode, 7)
-  assert.equal(f.state().tasks.failure.status, 'blocked')
+  const [work] = f.invoke('reconcile').tasks
+  assert.equal(work.status, 'in_progress')
+  assert.equal(work.nextAction, 'Check the edit.')
+  assert.equal(work.criterionRef, 'G.edit')
+  assert.deepEqual(work.goalRefs, ['G'])
+  assert.equal(work.lastTest.status, 'failed')
+  assert.equal(work.lastTest.log, failure.log)
   const timeout = f.invoke('run', f.write('timeout.json', { taskId: 'timeout', command: [process.execPath, '-e', 'setInterval(()=>{},1000)'], timeoutMs: 400 }))
   assert.equal((await awaitRun(f, timeout.jobId)).status, 'timed_out')
+  assert.equal(f.state().tasks.timeout.status, 'in_progress')
 })
 
 test('parallel writers keep both task updates and all checkpoints parse', async () => {
@@ -146,15 +160,17 @@ test('parallel writers keep both task updates and all checkpoints parse', async 
   assert.doesNotThrow(() => JSON.parse(fs.readFileSync(path.join(f.root, 'output/execution-checkpoints/previous.json'), 'utf8')))
 })
 
-test('lost supervisor is blocked with unknown outcome and cannot be blindly rerun', () => {
+test('lost supervisor prevents replay without changing the task or return point', () => {
   const f = fixture()
   const state = f.state()
-  state.tasks.orphan = { id: 'orphan', status: 'in_progress', tests: [], blockers: [] }
+  state.tasks.orphan = { id: 'orphan', status: 'in_progress', tests: [], blockers: [], nextAction: 'Check the edit.' }
   state.runs.lost = { jobId: 'lost', taskId: 'orphan', status: 'running', statusFile: 'missing-result.json', log: 'old.log' }
   fs.writeFileSync(f.file, JSON.stringify(state))
-  f.invoke('reconcile')
+  const [work] = f.invoke('reconcile').tasks
   assert.equal(f.state().runs.lost.status, 'orphaned')
-  assert.match(f.state().tasks.orphan.nextAction, /never auto-replay/)
+  assert.equal(work.unknownRun.commandOutcome, 'unknown')
+  assert.equal(work.unknownRun.status, 'orphaned')
+  assert.deepEqual(f.state().tasks.orphan, state.tasks.orphan)
   const spec = f.write('retry.json', { taskId: 'orphan', command: [process.execPath, '-e', 'process.exit(0)'], timeoutMs: 1000 })
   const replay = spawnSync(process.execPath, [script, '--root', f.root, 'run', spec], { encoding: 'utf8', windowsHide: true })
   assert.notEqual(replay.status, 0)
@@ -164,7 +180,7 @@ test('lost supervisor is blocked with unknown outcome and cannot be blindly reru
 test('explicit resolution survives checkpoint recovery without replay or claiming success', async () => {
   const f = fixture()
   const state = f.state()
-  state.tasks.orphan = { id: 'orphan', status: 'blocked', tests: [], blockers: [] }
+  state.tasks.orphan = { id: 'orphan', status: 'in_progress', tests: [], blockers: [], nextAction: 'Confirm the source.' }
   state.runs.lost = { jobId: 'lost', taskId: 'orphan', status: 'orphaned', exitCode: null, statusFile: 'output/execution-checkpoints/lost/result.json', log: 'old.log' }
   fs.writeFileSync(f.file, JSON.stringify(state))
   const evidence = f.write('inspection.json', { processesStopped: true, effectsReviewed: true })
@@ -175,22 +191,30 @@ test('explicit resolution survives checkpoint recovery without replay or claimin
   assert.equal(resolved.runs.lost.resolution.commandOutcome, 'unknown')
   assert.equal(resolved.runs.lost.resolution.originalStatus, 'orphaned')
   assert.deepEqual(resolved.runs.lost.resolution.evidence, [evidence])
-  assert.equal(resolved.tasks.orphan.status, 'blocked')
+  assert.deepEqual(resolved.tasks.orphan, state.tasks.orphan)
   assert.deepEqual(resolved.tasks.orphan.tests, [])
   assert.equal(resolved.lastSuccessfulOperation, null)
   assert.equal(fs.existsSync(path.join(f.root, state.runs.lost.statusFile)), false, 'manual resolution must not fabricate a command result')
   // Model a lost checkpoint write after the independent resolution receipt was saved.
   fs.writeFileSync(f.file, JSON.stringify(state))
-  f.invoke('reconcile'); f.invoke('reconcile')
+  f.invoke('reconcile')
+  const [work] = f.invoke('reconcile').tasks
   resolved = f.state()
   assert.equal(resolved.runs.lost.status, 'resolved')
-  assert.equal(resolved.tasks.orphan.status, 'blocked')
+  assert.equal(work.unknownRun.commandOutcome, 'unknown')
+  assert.equal(work.unknownRun.resolutionFile, resolved.runs.lost.resolutionFile)
+  assert.deepEqual(resolved.tasks.orphan, state.tasks.orphan)
   assert.equal(resolved.lastSuccessfulOperation, null)
   assert.equal(fs.existsSync(path.join(f.root, 'effects.txt')), false)
-  const retry = f.invoke('run', f.write('explicit-retry.json', { taskId: 'orphan', command: [process.execPath, '-e', "require('fs').appendFileSync('effects.txt','explicit\\n')"], timeoutMs: 10000 }))
+  f.invoke('task', f.write('blocked.json', { id: 'orphan', status: 'blocked', blockers: ['Source unavailable'] }))
+  const retry = f.invoke('run', f.write('explicit-retry.json', { taskId: 'orphan', command: [process.execPath, '-e', "require('fs').appendFileSync('effects.txt','explicit\\n')"], timeoutMs: 10000, nextAction: 'Command hint.' }))
   assert.equal((await awaitRun(f, retry.jobId)).status, 'passed')
   assert.equal(fs.readFileSync(path.join(f.root, 'effects.txt'), 'utf8'), 'explicit\n')
-  assert.equal(f.state().tasks.orphan.status, 'in_progress', 'explicit retry success still requires task acceptance')
+  const [blocked] = f.invoke('status').tasks
+  assert.equal(blocked.status, 'blocked')
+  assert.equal(blocked.nextAction, 'Confirm the source.')
+  assert.deepEqual(blocked.blockers, ['Source unavailable'])
+  assert.equal(blocked.unknownRun, undefined)
 })
 
 test('resolution requires evidence and refuses a live supervisor or child', () => {
@@ -220,7 +244,7 @@ test('resolution requires evidence and refuses a live supervisor or child', () =
 test('existing terminal command evidence is reconciled and never replaced by manual resolution', () => {
   const f = fixture()
   const state = f.state()
-  state.tasks.known = { id: 'known', status: 'in_progress', tests: [], blockers: [] }
+  state.tasks.known = { id: 'known', status: 'in_progress', tests: [], blockers: [], nextAction: 'Check the edit.' }
   state.runs.known = { jobId: 'known', taskId: 'known', status: 'orphaned', statusFile: 'known-result.json', log: 'known.log' }
   fs.writeFileSync(f.file, JSON.stringify(state))
   f.write('known-result.json', { jobId: 'known', taskId: 'known', status: 'failed', exitCode: 7, log: 'known.log' })
@@ -231,7 +255,10 @@ test('existing terminal command evidence is reconciled and never replaced by man
   assert.notEqual(rejected.status, 0)
   assert.match(rejected.stderr, /command result exists/)
   assert.equal(fs.readFileSync(path.join(f.root, 'known-result.json'), 'utf8'), before)
-  f.invoke('reconcile')
+  const [work] = f.invoke('reconcile').tasks
+  assert.equal(work.status, 'in_progress')
+  assert.equal(work.nextAction, 'Check the edit.')
+  assert.equal(work.lastTest.exitCode, 7)
   assert.equal(f.state().runs.known.status, 'failed')
   assert.equal(f.state().runs.known.exitCode, 7)
 })
