@@ -13,6 +13,12 @@
         "minimum": 1,
         "type": "integer"
       },
+      "offset": {
+        "description": "从 0 开始的 UTF-16 偏移，可用 file.grep 同一视图的 offset，与 cursor 互斥。",
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "type": "integer"
+      },
       "path": {
         "maxLength": 32767,
         "minLength": 1,
