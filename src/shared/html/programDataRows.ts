@@ -293,13 +293,18 @@ function dataEntries(node: AnyNode) {
   return node.properties
 }
 
-// A nested collection has its own row identities. A coordinate vector can
-// stay beside a caption without taking the entire record out of its table.
-function nestedCollection(node: AnyNode) {
+type LiteralList = Extract<AnyNode, { type: 'ArrayExpression' }>
+function literalSequence(node: AnyNode, ast: Syntax): node is LiteralList {
+  return node.type === 'ArrayExpression' && node.elements.every(value =>
+    value && (scalar(value) !== undefined || cellRead(value, ast)))
+}
+
+// Nested records have their own identities. A literal vector stays with its row.
+function nestedCollection(node: AnyNode, ast: Syntax) {
   if (node.type === 'ArrayExpression') return node.elements.some(child => child?.type === 'ObjectExpression')
   return node.type === 'ObjectExpression' && node.properties.some(field => field.type === 'Property' &&
     (field.value.type === 'ObjectExpression' || field.value.type === 'ArrayExpression'
-      && field.value.elements.some(value => !value || scalar(value) === undefined)))
+      && !literalSequence(field.value, ast)))
 }
 
 export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge = false) {
@@ -314,7 +319,7 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge
     const entries = dataEntries(node)
     if (!entries?.length || ast.script(node).attribute) continue
     const items = node.type === 'ObjectExpression' ? node.properties.filter(item =>
-      item.type === 'Property' && !nestedCollection(item.value)) : entries
+      item.type === 'Property' && !nestedCollection(item.value, ast)) : entries
     if (!items.length) continue
     const named = node.type === 'ObjectExpression'
     // A named call can wrap the actual array. Match its input for source
@@ -334,12 +339,12 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge
     const paired = canvas && (list.binding === canvas.drawing || list.binding === canvas.hit)
     const reads = !named && !wrapped && !list.external && (forMerge || paired) && parent?.type !== 'MemberExpression'
       ? lookupKeys(ast, list.binding, canvas?.readers) : undefined
-    let unresolved = false
+    let unresolved = false, positional = sequence
     for (const item of items) {
       const name = item?.type === 'Property' ? property(item.key, item.computed) : undefined
       const row = item?.type === 'Property' ? item.value : item
       if (!row) break
-      const editable = new Map<string, Field>(), entries = new Map<string, Span>()
+      const editable = new Map<string, Field & { sequence?: LiteralList }>(), entries = new Map<string, Span>()
       const add = (key: string, value: Scalar, node: AnyNode, source?: string, reading?: ProgramCell) => {
         const offset = ast.script(node).offset
         editable.set(key, { key, value, ...(source && { source }), ...(reading && { reading }) })
@@ -389,8 +394,26 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge
         const read = cellRead(item.value, ast)
         if (!key) { unresolved = true; editable.clear() }
         else if (read && key !== '__proto__') add(key, read.value, item.value, read.reading.sheet + '!' + read.reading.cell, read.reading)
-        else if (value === undefined || item.kind !== 'init' || key === '__proto__') { unresolved = true; editable.delete(key) }
+        else if (literalSequence(item.value, ast) && item.kind === 'init'
+          && key !== '__proto__' && !candidateKey(key)) {
+          positional = true
+          // Only the complete literal has an identity across revisions.
+          if (forMerge) add(key, ast.source(item.value), item.value)
+          else editable.set(key, { key, value: '', sequence: item.value })
+        } else if (value === undefined || item.kind !== 'init' || key === '__proto__') { unresolved = true; editable.delete(key) }
         else add(key, value, item.value)
+      }
+      // Expand slots after resolving overrides and spreads. An actual field
+      // named e.g. "days[0]" must never be redirected to a different value.
+      for (const [key, field] of editable) {
+        if (!field.sequence) continue
+        editable.delete(key)
+        field.sequence.elements.forEach((element, index) => {
+          const slot = key + '[' + index + ']'
+          if (!element || editable.has(slot)) return
+          const linked = cellRead(element, ast), reading = linked?.reading
+          add(slot, linked?.value ?? scalar(element)!, element, reading && reading.sheet + '!' + reading.cell, reading)
+        })
       }
       const fields = [...editable.values()]
       if (name && item) {
@@ -422,7 +445,7 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge
     }
     for (const row of rows) if (repeated.has(row.title) && !row.id.startsWith('@')) row.title += ' · ' + row.id
     const orderIssue = named ? '按属性名定位，修改可用的字段。'
-      : sequence ? '按原位置修改初值，其他条目不移位。'
+      : positional ? '按原位置修改初值，其他条目不移位。'
       : list.orderIssue || (unresolved ? '有些字段由程序生成。请在源码中核对顺序。' : checkOrder(list.binding, ast))
     const model = { name: list.name, key: ast.key(node), rows, orderIssue,
       ...(ast.bindingAt(node, 'window') !== undefined && { localWindow: true }) }

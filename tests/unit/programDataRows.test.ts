@@ -95,6 +95,33 @@ it('keeps independent dictionary edits and reordered nested records in the same 
   expect(inspectProgramDataRows(base, undefined, 'module').map(x => x.name)).toEqual(['board', 'board.pins'])
 })
 
+it('edits one element in a record list without using its index as a cross-revision key', () => {
+  const base = 'const groups=[{id:"a", title:"North", days:["Sat","Sun"]},{id:"b",days:["Sat","Sun"]}]'
+  const [list] = inspectProgramDataRows(base, undefined, 'module')
+  expect(list.orderIssue).toContain('按原位置')
+  const edit = { kind: 'field' as const, group: list.key, id: list.rows[0].id, key: 'days[0]', value: 'Fri' }
+  const local = base.replace('"Sat"', '"Fri"')
+  expect(applyProgramDataEdit(base, edit, 'module')).toBe(local)
+  const changed = base.replace('North', 'Main hall')
+  const plan = planProgramScriptMerge(base, local, changed)
+  expect(plan.conflicts).toEqual([])
+  expect(mergedDocumentSource(plan)).toBe(local.replace('North', 'Main hall'))
+  expect(planProgramScriptMerge(base, local, base.replace('"Sat","Sun"', '"Sun","Sat"')).conflicts).toHaveLength(1)
+})
+
+it('honours overrides and exact field names when linking an array element', () => {
+  const source = 'const sites={a:{fees:[2,3], "fees[0]":6}, b:{fees:[4,5], ...other, name:"B"}}'
+  const [list] = inspectProgramDataRows(source, undefined, 'module')
+  const [a,b] = list.rows
+  expect(a.fields.map(f => [f.key, f.value])).toEqual([['fees[0]', 6], ['fees[1]', 3]])
+  expect(b.fields.map(f => f.key)).toEqual(['name'])
+  const edit = { kind: 'cell' as const, group: list.key, id: a.id, key: 'fees[1]', value: 3 }
+  const reading = { sheet: 'Week', cell: 'C4' }
+  const linked = applyProgramDataEdit(source, { ...edit, reading }, 'module')!
+  expect(inspectProgramDataRows(linked, undefined, 'module')[0].rows[0].fields[1].reading).toEqual(reading)
+  expect(applyProgramDataEdit(linked, edit, 'module')).toBe(source)
+})
+
 it('keeps literal dictionary values editable across enumeration and worksheet binding', () => {
   const base = 'const levels={start:4,exit:6};Object.keys(levels).forEach(k=>paint(levels[k]))'
   const [list] = inspectProgramDataRows(base, undefined, 'module')
