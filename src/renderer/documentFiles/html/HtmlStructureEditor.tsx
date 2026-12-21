@@ -227,6 +227,10 @@ export function HtmlStructureEditor({ committed, lease, analysis, pendingDraft =
         {selected.kind === 'element' && selected.address && <>
           {styleForm(false)}
           <fieldset disabled={!editable}><legend>HTML 属性</legend>
+            {Object.keys(selected.attributes).length > 0 && <div className="html-structure-editor__actions" role="group" aria-label="已有属性">
+              {Object.keys(selected.attributes).map(name => <button type="button" key={name} aria-pressed={attribute === name}
+                style={{ maxWidth: '100%', overflowWrap: 'anywhere' }} onClick={() => setAttribute(name)}>{name}</button>)}
+            </div>}
             <label>属性名<input aria-label="HTML 属性名" value={attribute} onChange={event => setAttribute(event.target.value)} /></label>
             <label>属性值<input aria-label="HTML 属性值" value={attributeValue} onChange={event => setAttributeValue(event.target.value)} /></label>
             <div className="html-structure-editor__actions">

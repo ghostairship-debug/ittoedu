@@ -174,12 +174,13 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   const [modeIssue, setModeIssue] = useState<string | null>(null)
   const [editMode, setEditMode] = useState(false)
   const [contentEditing, setContentEditing] = useState(false)
-  // Locating a source caret or a short range can highlight a much larger
-  // text node. Only the full field is eligible for a whole-field rewrite.
-  const sourceSelection = selected?.resolved.status === 'editable' && target?.revision === selected.resolved.locator.revision
-    && target.source?.kind === 'text' ? target.source : undefined
+  // A caption can frame a selected element or a partial source range.
+  // Neither gives the caption a whole-field rewrite target.
+  const sourceSelection = selected?.report.kind === 'text' && selected.resolved.status === 'editable'
+    && target?.revision === selected.resolved.locator.revision ? target.source : undefined
   const span = selected?.resolved.status === 'editable' ? selected.resolved.locator.valueSpan : undefined
-  const locatingPartialText = sourceSelection && (sourceSelection.from !== span?.start || sourceSelection.to !== span?.end)
+  const locatingPartialText = sourceSelection && (sourceSelection.kind !== 'text'
+    || sourceSelection.from !== span?.start || sourceSelection.to !== span?.end)
   const textSelection = inspectedText ?? (editMode && !contentEditing && !locatingPartialText ? selected : null)
   useLayoutEffect(() => {
     if (!active) return
@@ -448,11 +449,12 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         if (!synchronizingTarget.current) {
           if (target) {
             const value = htmlTargetFromPreview(target, target.resolved.status === 'editable' ? target.resolved.locator.revision : currentRevision.current)
-            // Locating a source caret or range highlights its entire text node.
-            // Only an explicit hit in the preview should expand that range.
+            // A frame report locates the existing source selection. Only a
+            // new canvas hit can select the caption instead of its parent.
             const prior = currentTarget.current
-            const locatingSource = !target.intent && prior?.revision === value.revision && prior.source?.kind === 'text'
-              && value.source?.kind === 'text' && value.source.from <= prior.source.from && value.source.to >= prior.source.to
+            const locatingSource = !target.intent && prior?.revision === value.revision && target.report.kind === 'text'
+              && (prior.source?.kind === 'element' || prior.source?.kind === 'text' && value.source?.kind === 'text'
+                && value.source.from <= prior.source.from && value.source.to >= prior.source.to)
             if (!locatingSource) {
               locatedTarget.current = targetStamp(value, lease.loadId)
               targetPublisher.current?.(value)

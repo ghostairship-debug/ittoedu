@@ -59,7 +59,13 @@ async function pane(commitDuringStyleResolve = false, source = '<html><body><p i
   await receive({ event: 'edit-mode-ready', requestId: mode().requestId, enabled: false })
   fireEvent.click(view.getByRole('button', { name: '编辑' }))
   await receive({ event: 'edit-mode-ready', requestId: mode().requestId, enabled: true })
-  return { view, session, requests, posted, receive, updateCommitted() { view.rerender(createElement(HtmlPreviewPane, { ...props, committed: session.read() })) },
+  return { view, session, requests, posted, receive,
+    locateElement(from: number, to: number) {
+      const onTargetChange = vi.fn()
+      view.rerender(createElement(HtmlPreviewPane, { ...props, target: { revision: 0, source: { kind: 'element', from, to } }, onTargetChange }))
+      return onTargetChange
+    },
+    updateCommitted() { view.rerender(createElement(HtmlPreviewPane, { ...props, committed: session.read() })) },
     async reload() {
       expect(props.onReloadRequest).toHaveBeenCalledTimes(1)
       lease = { ...lease, leaseId: 'next-lease', loadId: 'next-load', revision: session.read().revision }
@@ -69,6 +75,27 @@ async function pane(commitDuringStyleResolve = false, source = '<html><body><p i
     },
     restore() { view.unmount(); Reflect.set(window, 'desktopAPI', previous) } }
 }
+
+it('retains a structure element while its caption locates the frame until the next canvas hit', async () => {
+  const source = '<html><body><button data-mode="day">Hello</button></body></html>'
+  const test = await pane(false, source)
+  const caption = { ...report, domPath: [...report.domPath.slice(0, 2), { name: 'button', index: 0 }],
+    authoring: { ...report.authoring, record: { ...report.authoring.record, binding: { ...report.authoring.record.binding,
+      path: [{ tag: 'body', index: 1 }, { tag: 'button', index: 0, attributes: { 'data-mode': 'day' } }] } } } }
+  try {
+    const publish = test.locateElement(source.indexOf('<button'), source.indexOf('</body>'))
+    expect(test.posted).toHaveBeenCalledWith(expect.objectContaining({ type: 'html-preview.select-source', kind: null }), '*')
+    await test.receive({ event: 'targets', targets: [caption] })
+    await test.receive({ event: 'targets', intent: 'observe', targets: [caption] })
+    expect(test.view.getByLabelText('HTML 对象选框')).toBeTruthy()
+    expect(publish).not.toHaveBeenCalled()
+    expect(workbenchSelection.getManual('doc')).toBeNull()
+    await test.receive({ event: 'targets', intent: 'select', targets: [caption] })
+    expect(publish).toHaveBeenCalledWith(expect.objectContaining({ source: expect.objectContaining({ kind: 'text' }) }))
+    await test.receive({ event: 'targets', intent: 'edit', targets: [caption] })
+    expect(test.view.getByRole('textbox', { name: '编辑此处文字' })).toBeTruthy()
+  } finally { test.restore() }
+})
 
 it.each(['restore', 'new click', 'ambiguous'])('reconciles the live generated field after an external source edit (%s)', async scenario => {
   const source = '<button data-gate="east"></button><button data-gate="west"></button><script>const east = 20</script>'
