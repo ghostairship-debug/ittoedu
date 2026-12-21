@@ -705,6 +705,31 @@ it('takes stylesheet and imported modules from the selected originals when an an
   expect(await readFile(join(workspace.rootPath, 'rate.js'), 'utf8')).toBe('export const price = 987')
 })
 
+it('keeps linked on-demand scripts and styles in the draft without collecting unreferenced attachments', async () => {
+  const html = '<!doctype html><html><head><link rel="stylesheet" href="theme.css"></head>'
+    + '<body><output></output><script type="module" src="app.js"></script></body></html>'
+  const files = {
+    'app.js': 'import {price} from "./rate.js";document.querySelector("output").textContent=price*2',
+    'rate.js': 'export const price = 18',
+    'theme.css': 'output{color:teal}',
+  }
+  const replies: Parameters<typeof respond>[0][] = []
+  const { send, service, documents, workspace, requests } = await fixture(replies)
+  configureTextMaterials(documents, service)
+  const attachments = await Promise.all(Object.entries({ ...files, 'unused.js': 'throw Error()' }).map(async ([name, text]) => {
+    const snapshot = await service.attachments.receiveBytes({ name, bytes: Buffer.from(text), source: { kind: 'file' } })
+    return { attachmentId: snapshot.id, representationId: 'original-text', delivery: 'source' as const, role: 'reference' as const }
+  }))
+  await writeFile(join(workspace.rootPath, 'rate.js'), 'export const price = 987')
+  replies.push({ name: 'material.read', input: { attachmentId: attachments[0]!.attachmentId } }, createDraft(html), '已建稿。')
+  await send('用附件里的双人票价脚本和样式做页面。', { attachments })
+  expect(JSON.stringify(requests[0].messages)).not.toContain('price*2')
+  expect(JSON.stringify(requests[1].messages.at(-1))).toContain('price*2')
+  const [draft] = documents.registry.list()
+  const assets = Object.entries(draft.model.resources.assets).map(([path, bytes]) => [path, new TextDecoder().decode(bytes)])
+  expect(Object.fromEntries(assets)).toEqual(files)
+})
+
 it.each([{ prices: [18] }, { prices: [18, 24] }])('uses new attachments before the old page for a new draft ($prices)', async ({ prices }) => {
   const old = '<!doctype html><html><body><h1>同城寄件</h1><output></output><script src="rate.js"></script></body></html>'
   const page = '<!doctype html><html><head><title>渡船</title></head><body><h1>往返船票</h1>'

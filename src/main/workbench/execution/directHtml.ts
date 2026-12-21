@@ -73,13 +73,12 @@ async function selectedAssets(attachments: InputContext['attachments'], material
     const name = win32.basename(snapshot.name)
     const rep = directHtmlRepresentation(snapshot, reference)
     if (names) {
-      // Resolve actual dependencies against the submitted originals. Keep
-      // text out of the image directory and never expand an extracted range
-      // to its entire file. Reading still happens only on a real reference.
+      // Delivery controls the model's first packet. A linked dependency
+      // uses the same original whether its text was inline or paged.
       const selected = reference.role === 'reference' && !reference.region && !snapshot.derivedFrom
         && snapshot.representations.find(item => item.id === reference.representationId)
       const held = selected && (selected.kind === 'image' && selected.id === 'original-image'
-        || selected.kind === 'text' && selected.id === 'original-text' && reference.delivery !== 'source')
+        || selected.kind === 'text' && selected.id === 'original-text')
       const previous = names.get(name)
       if (previous === undefined) names.set(name, rep || held ? reference : null)
       else if (previous?.attachmentId !== snapshot.id) names.set(name, null)
