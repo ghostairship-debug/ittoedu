@@ -89,6 +89,7 @@ type Command = Init | Scroll | HtmlAnimationCommand | HtmlPointProbeRequest | Pa
 interface RuntimeNodeTracking {
   markupOf: ReturnType<typeof inlineMarkupWrites>['lookup']
   sourceOrder: ReturnType<typeof observeHtmlSourceOrder>
+  sourceClasses: WeakMap<Node, string>
   isRuntimeNode(node: Node): boolean
   readByPage(node: Node): boolean
   previewRead<T>(work: () => T): T
@@ -103,7 +104,8 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
   const marked = new WeakSet<Node>()
   const pageReads = new WeakSet<Node>()
   const inserted = new Set<Element>()
-  const finishOrder = observeHtmlSourceOrder(doc)
+  const sourceClasses = new WeakMap<Node, string>()
+  const finishOrder = observeHtmlSourceOrder(doc, sourceClasses)
   let capturing = true
   let readingPreview = false
   const markup = inlineMarkupWrites(doc)
@@ -222,7 +224,7 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
     method(win.Document.prototype, 'writeln', () => { documentWritten = true })
   }
   return {
-    markupOf: markup.lookup,
+    markupOf: markup.lookup, sourceClasses,
     sourceOrder() {
       capturing = false
       const order = finishOrder()
@@ -256,13 +258,14 @@ function trackScriptMutations(doc: Document): RuntimeNodeTracking {
 
 type SourceChildren = (parent: Element | Document) => Element[] | HTMLCollection
 
-function pathFor(element: Element, children: SourceChildren): HtmlPreviewTargetReport['domPath'] {
+function pathFor(element: Element, children: SourceChildren, classes: WeakMap<Node, string>): HtmlPreviewTargetReport['domPath'] {
   const path: HtmlPreviewTargetReport['domPath'] = []
   for (let current: Element | null = element; current; current = current.parentElement) {
     const parent: Element | Document = current.parentElement ?? current.ownerDocument
     const original = Array.prototype.indexOf.call(children(parent), current) as number
     const index = original >= 0 ? original : Array.prototype.indexOf.call(parent.children, current) as number
-    path.unshift({ name: current.localName, index })
+    const originalClass = classes.get(current)
+    path.unshift({ name: current.localName, index, ...(originalClass !== undefined && { originalClass }) })
   }
   return path
 }
@@ -376,6 +379,9 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     claimText: (node, text) => authorWindow.__cwPageTextOverrides?.setLocalText(node, text),
     onDocumentsChanged: () => queueMicrotask(() => { if (!disposed) { syncDocuments(); scheduleDiscovery() } }),
   })
+  // Mutation delivery can run between the canonical records and the patch
+  // receipt. Its own reads do not mean the page cached an old value.
+  authoring.setObservationScope?.(tracking.withoutTracking)
   authorWindow.__cwHtmlAuthoringConsumer = authoring
   const handles = new WeakMap<Node, string>()
   const nodes = new Map<string, Node>()
@@ -432,7 +438,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       return { handle: handleOf(first), kind: 'text', rawText: run.text, attributeName: null,
         ...(observation && { bindingStatus: observation.bindingStatus,
           authoring: { authorKey: observation.authorKey, record: observation.record } }),
-        domPath: pathFor(element, sourceChildren), sectionOrder: sectionOrder(element, sourceChildren),
+        domPath: pathFor(element, sourceChildren, tracking.sourceClasses), sectionOrder: sectionOrder(element, sourceChildren),
         scriptCreated: run.fragments.some(fragment => tracking.isRuntimeNode(fragment)),
         rect: { x, y, width, height }, textStyle: authoring.textStyle(node) }
     }
@@ -455,7 +461,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     return { handle: handleOf(node), kind: isText(node) ? 'text' : 'image',
       ...(jsxCall && { jsxCall }),
-      domPath: pathFor(element, sourceChildren), sectionOrder: sectionOrder(element, sourceChildren),
+      domPath: pathFor(element, sourceChildren, tracking.sourceClasses), sectionOrder: sectionOrder(element, sourceChildren),
       rawText: isText(node) ? node.data : isImage(node) ? node.getAttribute('src') ?? '' : '',
       attributeName: isImage(node) ? 'src' : null,
       ...(isImage(node) && paragraphFloat(node) && { paragraphFloat: true as const }),
@@ -701,6 +707,10 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     send({ event: 'inspection-lost' })
   }
   const observer = new MutationObserver(records => {
+    // Keep the first value, even after several page switches. A script can
+    // add a class to an existing section without creating a different page.
+    for (const record of records) if (record.attributeName === 'class' && !tracking.sourceClasses.has(record.target))
+      tracking.sourceClasses.set(record.target, record.oldValue ?? '')
     // A removed sibling can leave another identical label at its old index.
     for (const record of records) if (record.type === 'childList' && (record.removedNodes.length || record.nextSibling)
       && [...record.removedNodes, ...record.addedNodes].some(node => node.nodeType === Node.ELEMENT_NODE)) changedSiblings.add(record.target)

@@ -116,6 +116,7 @@ interface DomAuthorOptions {
   originalText?(node: Text): string | undefined
   claimText?(node: Text, text: string | null): void
   onChange?(): void
+  observeRefresh?(refresh: () => void): void
   /** Early HTML bootstrap may retain closed roots without changing their mode. */
   shadowRoot?(host: Element): ShadowRoot | null | undefined
   report?(authorKey: string, status: 'bound' | 'unmounted' | 'unresolved'): void
@@ -1162,7 +1163,11 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     queued = true
     queueMicrotask(() => {
       queued = false
-      if (!disposed && observationActive && dirty) { dirty = false; refresh(); options.onChange?.() }
+      if (disposed || !observationActive || !dirty) return
+      dirty = false
+      if (options.observeRefresh) options.observeRefresh(refresh)
+      else refresh()
+      options.onChange?.()
     })
   }
   const updateActive = () => {

@@ -48,6 +48,33 @@ it.each(['class="a"', 'class="b"'])('keeps the original node address after a sta
   } finally { dom.dispose(); main.remove() }
 })
 
+it('uses the original section class for a live hit, without relocating a persisted record by its current class', () => {
+  const source = '<main><section class="paper"><p>同名</p></section><section class="slide"><p>同名</p></section></main>'
+  document.body.innerHTML = source
+  const section = document.querySelectorAll('section')[1]!
+  const before = new WeakMap<Node, string>()
+  const finish = observeHtmlSourceOrder(document.documentElement, before)
+  section.classList.add('in-view')
+  section.classList.add('raised')
+  finish()
+  const dom = createDomAuthoring(document.documentElement, { records: () => ({}) })
+  try {
+    const { authorKey, record } = dom.describe(section.firstElementChild!.firstChild!)!
+    const path = [{ name: 'html', index: 0 }, { name: 'body', index: 1 }, { name: 'main', index: 0 },
+      { name: 'section', index: 1, originalClass: before.get(section) }, { name: 'p', index: 0 }]
+    expect(before.get(section)).toBe('slide')
+    const report = { ...textReport(path, '同名', 1), authoring: { authorKey, record } }
+    const locator = createHtmlSourceLocator(source)
+    expect(locator.locateTarget(report, identity)).toMatchObject({ status: 'editable',
+      locator: { valueSpan: { start: source.lastIndexOf('同名') } } })
+    expect(locator.locateTarget({ ...report, rawText: '别处' }, identity).status).toBe('not-editable')
+    expect(locator.locateTarget({ ...report, sectionOrder: 0 }, identity).status).toBe('not-editable')
+    expect(locator.locateAuthorRecord(record, authorKey)).toBeNull()
+    path[3]!.index = 0
+    expect(locator.locateTarget({ ...report, sectionOrder: 0 }, identity).status).toBe('not-editable')
+  } finally { dom.dispose(); document.body.replaceChildren() }
+})
+
 it('resolves a batch against one parsed source while retaining exact repeated-text identity', () => {
   const source = '<html><body><p>same</p><p>same</p></body></html>'
   const path = [{ name: 'html', index: 0 }, { name: 'body', index: 1 }, { name: 'p', index: 0 }]

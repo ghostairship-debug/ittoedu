@@ -6,6 +6,7 @@ type Authoring = ReturnType<typeof createDomAuthoring>
 type Options = Parameters<typeof createDomAuthoring>[1] & { onDocumentsChanged?(): void }
 export interface NestedDomAuthoring extends Authoring {
   documents(): Document[]
+  setObservationScope(scope: (refresh: () => void) => void): void
   rect(node: Node): { x: number; y: number; width: number; height: number }
   /** One synchronous observation batch. Never retain viewport facts across an await or later layout. */
   withReadScope<Value>(read: () => Value): Value
@@ -48,6 +49,9 @@ export function createNestedDomAuthoring(root: HTMLElement, factory: typeof crea
       parts.unshift(`${node.localName}:${[...node.parentElement.children].indexOf(node)}`)
     return parts.join('/')
   }
+  // A saved page can mount before its preview host connects. The same scope
+  // must cover existing adapters and any frame that is attached later.
+  let observe = options.observeRefresh ?? ((refresh: () => void) => refresh())
   const changed = () => {
     dirty = true
     if (queued || disposed || !observationActive) return
@@ -77,6 +81,7 @@ export function createNestedDomAuthoring(root: HTMLElement, factory: typeof crea
           || absolute(value, entryDocument.baseURI) === absolute(live, document.baseURI),
       } : {}),
       onChange: changed,
+      observeRefresh: refresh => observe(refresh),
     })
     adapter.setActive(observationActive)
     return { document, root: localRoot, frame, scope, adapter }
@@ -182,6 +187,7 @@ export function createNestedDomAuthoring(root: HTMLElement, factory: typeof crea
   sync()
   return {
     setActive,
+    setObservationScope(scope) { observe = scope },
     withReadScope,
     targets(scope?: Node) {
       sync()

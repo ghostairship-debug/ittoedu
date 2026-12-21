@@ -140,7 +140,7 @@ function locateTarget(source: string, report: HtmlPreviewTargetReport, identity:
       const candidates = sourceElements(tree).filter(matches)
       if (candidates.length !== 1) return rejection(report.handle, 'not-unique')
       target = candidates[0]!
-    } else if (!matches && !matchesBindingPath(target, record)) return rejection(report.handle, 'not-unique')
+    } else if (!matches && !matchesBindingPath(target, record, report.domPath)) return rejection(report.handle, 'not-unique')
   }
   if (!target || target.sourceIndex === null) return rejection(report.handle, 'not-unique')
   const selected = target.sourceIndex
@@ -225,11 +225,16 @@ function matchesAttributes(node: RenderedElement, attributes: Record<string, str
     : node.attributes[name] === value)
 }
 
-function matchesBindingPath(node: RenderedElement | null, record: ComponentAuthorRecord) {
+function matchesBindingPath(node: RenderedElement | null, record: ComponentAuthorRecord, sourcePath?: HtmlPreviewTargetReport['domPath']) {
   const path = record.binding.path
   for (let i = path.length - 1; i >= 0; i--) {
     const step = path[i]!
-    if (!node || node.name !== step.tag.toLowerCase() || !matchesAttributes(node, step.attributes)) return false
+    if (!node || node.name !== step.tag.toLowerCase()) return false
+    // Only a live hit can attest to the class before script changes. Never
+    // use it to relocate a persisted record or choose a different sibling.
+    const before = sourcePath?.at(i - path.length)?.originalClass
+    if (before !== undefined && before !== (node.attributes.class ?? '')) return false
+    if (!matchesAttributes(node, before === undefined ? step.attributes : { ...step.attributes, class: before })) return false
     node = node.parent
   }
   return true

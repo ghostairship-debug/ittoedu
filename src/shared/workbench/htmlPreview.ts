@@ -132,7 +132,7 @@ export const htmlPreviewTargetReportSchema = z.object({
   handle: targetHandle,
   kind: htmlPreviewTargetKindSchema,
   /** Source context the page observed, used to disambiguate identical text. */
-  domPath: z.array(z.object({ name: z.string(), index: z.number().int().nonnegative() }).strict()),
+  domPath: z.array(z.object({ name: z.string(), index: z.number().int().nonnegative(), originalClass: z.string().optional() }).strict()),
   sectionOrder: z.number().int().nonnegative().nullable(),
   /** Raw (entity-encoded) source text or attribute value the page displayed. */
   rawText: text,

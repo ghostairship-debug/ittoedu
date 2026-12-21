@@ -296,6 +296,32 @@ it('patches an unselected source leaf in place and never follows an identical sh
   expect(post).toHaveBeenCalledWith(expect.objectContaining({ event: 'html-preview.patch-result', ok: false }), '*')
 })
 
+it('keeps a projected text edit in place after the authoring observer refreshed, but respects page reads', async () => {
+  document.body.innerHTML = '<p>原来</p>'
+  const text = document.querySelector('p')!.firstChild as Text
+  const read = Object.getOwnPropertyDescriptor(Node.prototype, 'nodeValue')!.get!
+  const adapter = createDomAuthoring(document.documentElement, { records: () => ({}) })
+  const { authorKey, record } = adapter.describe(text)!
+  adapter.dispose()
+  const post = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {})
+  onTestFinished(mountHtmlPreviewAgent(document))
+  const command = (data: object) => window.dispatchEvent(new MessageEvent('message', { source: window.parent, data }))
+  command({ type: 'html-preview.init', leaseId: 'lease', loadId: 'load' })
+  const records = { [authorKey]: { ...record, overrides: { text: '临时' } } }
+  command({ type: 'html-preview.authoring-records', loadId: 'load', records })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(read.call(text)).toBe('临时')
+  const patch = { type: 'html-preview.patch', loadId: 'load', kind: 'text', expected: '原来', value: '临时',
+    domPath: [{ name: 'html', index: 0 }, { name: 'body', index: 1 }, { name: 'p', index: 0 }], attributes: {}, authoringRecords: records }
+  command(patch)
+  const mismatch = expect.objectContaining({ event: 'html-preview.patch-result', ok: false })
+  expect(post).not.toHaveBeenCalledWith(mismatch, '*')
+  // The same value, now actually consumed by the page.
+  expect(text.nodeValue).toBe('临时')
+  command(patch)
+  expect(post).toHaveBeenCalledWith(mismatch, '*')
+})
+
 it.each(['load', 'first frame', 'click'])('reloads when a page cached the old text for a calculation at %s', async phase => {
   const source = '<p>15</p><button>Pair</button>'
   document.body.innerHTML = source

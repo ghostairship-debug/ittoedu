@@ -3,11 +3,15 @@ import type { ComponentAuthorBinding } from '../contracts/component-platform/run
 /** Capture the siblings before their first removal or insertion in the middle.
  * Parser appends need no copy. The observer starts before the author's scripts
  * and stops at the first editable scan. Keep self-contained for the sandbox. */
-export function observeHtmlSourceOrder(root: Node) {
+export function observeHtmlSourceOrder(root: Node, classes?: WeakMap<Node, string>) {
   const order = new WeakMap<Node, Node[]>()
   const collect = (records: MutationRecord[]) => {
     const changes = new Map<Node, MutationRecord[]>()
     for (const record of records) {
+      if (record.type === 'attributes') {
+        if (classes && !classes.has(record.target)) classes.set(record.target, record.oldValue ?? '')
+        continue
+      }
       if (order.has(record.target)) continue
       const batch = changes.get(record.target)
       if (batch) batch.push(record)
@@ -23,7 +27,8 @@ export function observeHtmlSourceOrder(root: Node) {
     }
   }
   const observer = new MutationObserver(collect)
-  observer.observe(root, { childList: true, subtree: true })
+  observer.observe(root, { childList: true, subtree: true,
+    ...(classes && { attributeFilter: ['class'], attributeOldValue: true }) })
   return () => {
     collect(observer.takeRecords())
     observer.disconnect()
