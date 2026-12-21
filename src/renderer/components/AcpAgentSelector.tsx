@@ -1,8 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { FitRow } from '../ui/FitRow';
+import { ApprovalSurface } from '../lessonWorkspace/view/WorkbenchSurface';
 import { ArrowLeftRight, Check, ChevronDown, Download, LoaderCircle } from 'lucide-react';
-import type { AcpAgentId, AcpConfigurationControl, AcpHostSnapshot } from '../../shared/workbench/acp';
+import { acpModeControl, type AcpAgentId, type AcpConfigurationControl, type AcpHostSnapshot } from '../../shared/workbench/acp';
 import './AcpAgentSelector.css';
 
 export interface AcpAgentSelectorProps {
@@ -171,9 +171,9 @@ export type AcpConfigurationKind = 'model' | 'effort' | 'mode';
 
 /** Match native identities only; labels never manufacture a model, effort, or permission choice. */
 export function findAcpConfigurationControl(snapshot: AcpHostSnapshot, kind: AcpConfigurationKind): AcpConfigurationControl | undefined {
+  if (kind === 'mode') return acpModeControl(snapshot);
   return snapshot.configuration.find(option => kind === 'model' ? option.category === 'model' || /^(model|model_id)$/.test(option.id)
-    : kind === 'effort' ? option.category === 'thought_level' || option.category === 'reasoning_effort' || /^(effort|thought_level|reasoning_effort)$/.test(option.id)
-      : option.category === 'mode' || /^(mode|session_mode)$/.test(option.id));
+    : option.category === 'thought_level' || option.category === 'reasoning_effort' || /^(effort|thought_level|reasoning_effort)$/.test(option.id));
 }
 
 export interface AcpConfigurationPickerProps {
@@ -229,6 +229,8 @@ export function AcpPermissionRequests({ snapshot, onPermission }: AcpPermissionR
   const inFlight = useRef(false);
   const [error, setError] = useState<string>();
   if (!snapshot.pendingPermissions.length) return null;
+  const agentName = snapshot.selectedAgentId === 'builtin' ? '外部 Agent'
+    : snapshot.agents.find(agent => agent.id === snapshot.selectedAgentId)?.name ?? agentNames[snapshot.selectedAgentId];
   const decide = async (id: string, optionId: string) => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -237,13 +239,17 @@ export function AcpPermissionRequests({ snapshot, onPermission }: AcpPermissionR
     catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { inFlight.current = false; setBusyId(undefined); }
   };
-  return <div className="acp-permission-requests" aria-label="Agent 权限请求">
+  return <ApprovalSurface><div className="acp-permission-requests" aria-label="Agent 权限请求">
+    <strong role="status">{agentName} 正在等待你批准</strong>
     {snapshot.pendingPermissions.map(permission => <section key={permission.id} className="acp-permission-request" role="group" aria-label={permission.title}>
-      <strong>{permission.title}</strong>
-      {permission.paths?.map(path => <code key={path}>{path}</code>)}
-      <FitRow className="acp-permission-request__actions">{permission.options.map(option => <button key={option.optionId} type="button" className="secondary-button" disabled={Boolean(busyId)}
-        onClick={() => { void decide(permission.id, option.optionId); }}>{option.name}</button>)}</FitRow>
+      <div className="acp-permission-request__details">
+        <strong>{permission.title}</strong>
+        {permission.activity && <code>{permission.activity}</code>}
+        {permission.paths?.map(path => <code key={path}>{path}</code>)}
+      </div>
+      <div className="acp-permission-request__actions">{permission.options.map(option => <button key={option.optionId} type="button" className="secondary-button" disabled={Boolean(busyId)}
+        onClick={() => { void decide(permission.id, option.optionId); }}>{option.name}{option.kind === 'allow_once' && ' · 仅本次'}</button>)}</div>
     </section>)}
     {error && <p role="alert" className="acp-menu__error">{error}</p>}
-  </div>;
+  </div></ApprovalSurface>;
 }

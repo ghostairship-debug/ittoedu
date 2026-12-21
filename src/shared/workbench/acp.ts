@@ -58,6 +58,7 @@ export interface AcpAuthenticationMethod { id: string; name: string; description
 export interface AcpPermissionPrompt {
   id: string;
   title: string;
+  activity?: string;
   kind?: string;
   paths?: string[];
   options: Array<{ optionId: string; name: string; kind: string }>;
@@ -128,6 +129,17 @@ export interface AcpHostSnapshot {
   error?: string;
   /** Native processes can access disk outside the workbench domain gateway. */
   nativeDiskAccess: boolean;
+}
+
+export function acpModeControl(snapshot: AcpHostSnapshot) {
+  return snapshot.configuration.find(option => option.category === 'mode' || option.id === 'mode' || option.id === 'session_mode');
+}
+
+/** A restrictive native mode also constrains the document bridge. No native
+ * option, display name or approval can expand the user's grant to Guoling. */
+export function acpReadOnly(snapshot: AcpHostSnapshot) {
+  const mode = acpModeControl(snapshot)?.currentValue;
+  return mode === 'read-only' || (snapshot.selectedAgentId === 'claude' && mode === 'plan');
 }
 
 export interface AcpHostEvent {

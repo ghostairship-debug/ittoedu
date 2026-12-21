@@ -1,4 +1,5 @@
 import { createContext, useContext, type ReactNode, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import type { StudioSection } from '../../workbench/studio/WorkflowStudio'
 
 /** View placement only. Tabs, conversations and Studio each retain their own state. */
@@ -35,3 +36,10 @@ export interface WorkbenchSurface {
 }
 export const WorkbenchSurfaceContext = createContext<WorkbenchSurface | null>(null)
 export function useWorkbenchSurface() { return useContext(WorkbenchSurfaceContext) }
+
+// Only move the visible controls. The original card still owns its in-flight decision.
+export const ApprovalHostContext = createContext<HTMLElement | null>(null)
+export function ApprovalSurface({ children }: { children: ReactNode }) {
+  const host = useContext(ApprovalHostContext)
+  return host ? createPortal(children, host) : children
+}

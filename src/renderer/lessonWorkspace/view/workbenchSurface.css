@@ -69,6 +69,15 @@
 .workspace-region--assistant[data-dock=bottom][data-expanded=false] .lesson-workspace-chat {
   height: 100%; border-radius: inherit;
 }
+.workspace-approvals:empty { display: none; }
+.workspace-approvals {
+  position: absolute; grid-column: 3 / 4; grid-row: 1; z-index: 19;
+  inset: auto 10px calc(var(--assistant-clearance) + 10px);
+  width: min(740px, 100% - 20px); margin-inline: auto; max-height: calc(100% - var(--assistant-clearance) - 20px);
+  overflow: auto; border-radius: 10px; background: var(--panel-bg); box-shadow: var(--shadow-md);
+  color: var(--text-primary); font-size: 13px; line-height: 1.5;
+}
+.workspace-approvals > :is(.execution-approval, .acp-permission-requests) { margin: 0; max-height: min(54vh, 380px); }
 .workspace-grid > .workspace-region--resources { background: var(--surface-muted); }
 .workspace-grid > .workspace-region--assistant[data-dock=right] .execution-assistant { border: 0; }
 .lesson-workspace-shell .lesson-file-tab:not([hidden]) { padding: 0; }

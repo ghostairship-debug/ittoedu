@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { ConversationPatch, ConversationRecord } from '../../../../shared/workbench/conversations';
 import { HTML_DRAFT_COMMIT_ITEM_ID, type ExecutionBlobRef, type ExecutionEventInput, type ExecutionProjection } from '../../../../shared/workbench/executionEvents';
 import type { AcpDesktopRequest, AcpDesktopResult, AcpSendInput } from '../../../../shared/workbench/acpDesktop';
-import type { AcpHandoffReadInput, AcpHostEvent, AcpHostSnapshot, AcpSessionSegment, AcpStructuredHandoff } from '../../../../shared/workbench/acp';
+import { acpReadOnly, type AcpHandoffReadInput, type AcpHostEvent, type AcpHostSnapshot, type AcpSessionSegment, type AcpStructuredHandoff } from '../../../../shared/workbench/acp';
 import type { ExecutionPermissionMode } from '../../../../shared/workbench/executionPermission';
 import { AcpAgentHost, acpPublicMessage, acpTurnOutcome, type AcpDomainBinding } from './AcpAgentHost';
 import { AcpHandoffFacts } from './AcpHandoffFacts';
@@ -145,7 +145,9 @@ export class AcpExecutionController {
   }
 
   private async accept(input: AcpSendInput, authority: SubmissionAuthority): Promise<AcpDesktopResult> {
-    const documents = await this.options.prepareDocuments?.(input) ?? input.documents;
+    if (acpReadOnly(this.host.snapshot)) input = { ...input, permission: 'read-only' };
+    const prepared = await this.options.prepareDocuments?.(input) ?? input.documents;
+    const documents = input.permission === 'read-only' ? prepared.map(document => ({ ...document, writable: [] })) : prepared;
     this.assertUnacceptedAuthority(authority);
     const page = documents.length === 1 ? boundPage(this.options.htmlDocuments, this.options.cwd, documents[0].documentId) : undefined;
     const previousPage = this.lastPage?.generation === authority.generation ? this.lastPage : undefined;

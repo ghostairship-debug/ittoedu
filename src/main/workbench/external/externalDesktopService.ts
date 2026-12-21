@@ -24,14 +24,17 @@ let headless = false
 
 export function configureHeadlessExternalMcp(): void { headless = true }
 
-async function confirmExternalChange(request: ExternalApproval): Promise<boolean> {
+async function confirmExternalChange(request: ExternalApproval, nativeWorker = false): Promise<boolean> {
   if (headless) throw new Error('后台宿主无法显示交互授权；请使用已授权工作空间内路径，或连接图形宿主完成批准。')
-  const options: MessageBoxOptions = { type: 'question', title: request.local ? '外部 AI 请求运行本地命令' : '外部 AI 请求修改', message: `外部 AI · ${request.clientName} 请求「${request.label}」`,
-    detail: [request.local ? '本地命令需要批准以下已准备的实际程序和输入；工作空间文件权限不包含运行命令的授权。'
-      : request.reason === 'ask' ? '此外部会话的权限为「修改前询问」。' : '修改目标位于当前工作空间之外。',
+  const options: MessageBoxOptions = { type: 'question',
+    title: nativeWorker ? '原生 Agent 子任务请求授权' : request.local ? '果铃请求运行本地命令' : '果铃请求代办修改',
+    message: nativeWorker ? `${request.clientName} 请求「${request.label}」` : `${request.clientName} 请求果铃执行「${request.label}」`,
+    detail: [nativeWorker ? '只批准原生子任务的本次操作。'
+      : request.local ? '请确认本次要运行的程序和输入。工作空间文件权限不包括本地命令。'
+      : request.reason === 'ask' ? '你要求果铃在修改前询问。' : '修改目标位于当前工作空间之外。',
       ...(request.local ? [JSON.stringify(request.local, null, 2)] : []),
       ...(request.paths?.length ? ['涉及：', ...request.paths] : [])].join('\n'),
-    buttons: ['允许', '拒绝'], defaultId: 1, cancelId: 1, noLink: true }
+    buttons: ['允许一次', '拒绝'], defaultId: 1, cancelId: 1, noLink: true }
   const window = mainWindow?.()
   // A window hidden in the tray cannot parent a modal; the prompt then appears on its own.
   const result = window && !window.isDestroyed() && window.isVisible() ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options)
@@ -49,7 +52,7 @@ export function externalMcpService(): Promise<ExternalMcpService> {
       uiState: () => uiState?.() ?? Promise.resolve(null),
       appendEvent: input => execution.appendExternalEvent(input),
       recordingState: () => execution.events.getPendingState(),
-      confirm: confirmExternalChange })
+      confirm: confirmExternalChange, supportsTaskDelegation: false })
     execution.setExternalRevoker(async input => service.releaseConversation(input))
     return service
   })().catch(cause => { singleton = undefined; throw cause })
@@ -140,7 +143,7 @@ export async function createAcpDomainBinding(input: {
     conversations: execution.conversations, registry: documents.registry, gateway: documents.tools, files: documents.agentFiles,
     workspaceRoot: async root => (await operateWorkspaceFiles({ type: 'root', directory: root })).resolvedPath,
     uiState: () => uiState?.() ?? Promise.resolve(null), appendEvent: event => execution.appendExternalEvent(event),
-    recordingState: () => execution.events.getPendingState(), confirm: confirmExternalChange, transportToken: token,
+    recordingState: () => execution.events.getPendingState(), confirm: confirmExternalChange, transportToken: token, supportsTaskDelegation: false,
     managedConversation: { agentId: input.agentId, workspaceId: input.workspaceId, conversationId: input.conversationId, linkRun: input.linkRun, readHandoff: input.readHandoff,
       ...(input.worker ? { worker: { ...input.worker, cwd } } : {}) },
   });
@@ -205,7 +208,8 @@ export async function createAcpWorkerDomainBinding(request: AcpDelegationRequest
       if (!active || signal.aborted || options.signal?.aborted) return false
       return confirmExternalChange({ clientName: `${request.executor.agentId} / ${request.jobId}`,
         label: typeof permission.toolCall.title === 'string' ? permission.toolCall.title : '原生 ACP 操作', reason: 'ask',
-        paths: [JSON.stringify({ kind: permission.toolCall.kind, locations: permission.toolCall.locations, input: permission.toolCall.rawInput })] })
+        paths: [...(permission.activity ? [permission.activity] : []),
+          JSON.stringify({ kind: permission.toolCall.kind, locations: permission.toolCall.locations, input: permission.toolCall.rawInput })] }, true)
     } })
   return { ...binding,
     activate: async task => {

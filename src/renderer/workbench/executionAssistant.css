@@ -144,7 +144,10 @@
 .execution-question__confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .execution-question__confirm small { color: var(--text-secondary); font-size: 12px; }
 .execution-question__error { margin: 0; color: var(--danger); font-size: 12px; }
-.execution-approval__preview { margin: 0; max-height: 160px; overflow: auto; padding: 6px 8px; border-radius: 7px; background: var(--panel-bg); border: 1px solid var(--border); font: inherit; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.execution-approval { display: flex; flex-direction: column; }
+.execution-approval > :not(.execution-approval__details) { flex: none; }
+.execution-approval__details { min-height: 42px; overflow: auto; user-select: text; }
+.execution-approval__preview { margin: 4px 0 0; padding: 6px 8px; border-radius: 7px; background: var(--panel-bg); border: 1px solid var(--border); font: inherit; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .execution-approval__actions { grid-template-columns: repeat(auto-fill, minmax(min(100%, 110px), 1fr)); }
 
 /* Keep attachment events on their existing owner. Only its active input shares
@@ -347,6 +350,7 @@
   .execution-assistant__composer:focus-within { border-color: var(--accent-edge); }
   .execution-assistant__input-row > textarea { min-height: 44px; max-height: 86px; padding-inline: 0; }
   .execution-question { min-height: min(90px, 30%); max-height: 42%; margin-block: 4px; }
+  .execution-approval { max-height: calc(100% - 106px); }
   .execution-assistant__main:has(.execution-question, .acp-permission-requests) .execution-assistant__history { padding-block: 0; }
   .execution-assistant__references, .attachment-composer__references { max-height: 70px; }
 }
@@ -465,7 +469,9 @@
 .execution-assistant__effort-menu, .execution-assistant__model-menu[data-unconfigured=true] { height: auto; }
 .execution-assistant__model-menu[data-unconfigured=true] .execution-assistant__model-list { flex: none; min-height: 0; }
 .execution-assistant__native-mode { display: grid; gap: 2px; padding-bottom: 5px; border-bottom: 1px solid var(--border); }
-.execution-assistant__native-mode > strong, .execution-assistant__tool-permission-label { margin: 4px 8px; color: var(--text-secondary); font-size: 12px; font-weight: 500; }
+.execution-assistant__native-mode > strong, .execution-assistant__bridge-access { margin: 4px 8px; color: var(--text-secondary); font-size: 12px; font-weight: 500; }
+.execution-assistant__bridge-access summary { padding-block: 5px; cursor: pointer; }
+.execution-assistant__bridge-access select { width: 100%; padding: 5px; color: var(--text-primary); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; font: inherit; }
 .execution-assistant__native-mode > button { display: grid; gap: 1px; padding: 6px 8px; border: 0; border-radius: 7px; color: inherit; background: transparent; text-align: left; cursor: pointer; font-size: 12px; }
 .execution-assistant__native-mode > button > small { color: var(--text-secondary); font-size: 12px; }
 .execution-assistant__native-mode > button[aria-checked="true"], .execution-assistant__native-mode > button:hover:not(:disabled) { background: var(--surface-muted); }

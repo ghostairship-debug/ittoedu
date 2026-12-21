@@ -26,7 +26,8 @@ export function acpWorkerPermissionPolicy(options: {
 }) {
   return async (request: AcpPermissionRequest, signal: AbortSignal): Promise<string | undefined> => {
     if (signal.aborted) return undefined
-    const allow = request.options.find(value => value.kind === 'allow_once') ?? request.options.find(value => value.kind === 'allow_always')
+    // Neither the worker's task grant nor its confirmation authorizes a persistent Agent rule.
+    const allow = request.options.find(value => value.kind === 'allow_once')
     if (!allow) return undefined
     if (options.permission === 'full') return allow.optionId
     const locations = Array.isArray(request.toolCall.locations) ? request.toolCall.locations : []

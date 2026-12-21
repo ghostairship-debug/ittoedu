@@ -98,6 +98,31 @@ describe('ACP product host', () => {
     assert.deepEqual(await measure({ inputTokens: 18, cachedReadTokens: 6 }), { inputTokens: 18, cachedInputTokens: 6 });
   });
 
+  it('attributes an MCP question only to the matching live tool call without carrying document bodies', async () => {
+    const { host, agent } = fixture();
+    await host.selectAgent('codex');
+    const pending = host.prompt('Check the current file'); await tick();
+    const sessionId = 'native-1';
+    for (const toolCallId of ['one','two']) agent.emit({ method: 'session/update', params: { sessionId, update: {
+      sessionUpdate: 'tool_call', status: 'pending', toolCallId,
+      rawInput: { server: 'guoling', tool: 'tools.call', arguments: { name: 'file.patch',
+        input: { path: toolCallId + '.html', newText: 'body not for the label' } } } } } });
+    const ask = (id: number, toolCallId: string) => agent.emit({ jsonrpc: '2.0', id, method: 'session/request_permission',
+      params: { sessionId, toolCall: { title: 'Run MCP tool?', toolCallId, kind: 'execute' },
+        options: [{ optionId: 'no', kind: 'reject_once' }] } });
+    ask(401, 'one'); await tick();
+    const [first] = host.snapshot.pendingPermissions;
+    assert.equal(first.activity, 'guoling · tools.call · file.patch · one.html');
+    host.respondPermission(first.id, 'no'); await tick();
+    agent.finish(); await pending;
+    const next = host.prompt('Next turn'); await tick();
+    ask(402, 'one'); await tick();
+    const [second] = host.snapshot.pendingPermissions;
+    assert.equal(second.activity, undefined);
+    host.respondPermission(second.id, 'no'); await tick();
+    agent.finish(); await next; await host.dispose();
+  });
+
   it('carries the exact paths from each permission without copying targets or decisions across calls', async () => {
     const { host, agent } = fixture();
     await host.selectAgent('codex');

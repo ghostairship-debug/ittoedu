@@ -5,7 +5,7 @@ import { serializeTsv } from '../documentFiles/office/xlsxGridModel'
 import { captureFileContext, refreshFileContextVersions, fileFocusReference, fileReferenceIdentity, fileReferenceLabel, fileReferenceLocation, fileScopeOptions, type FileReferenceChoice } from './composerFileReferences'
 import type { ExecutionFileReference } from '../../shared/workbench/fileContext'
 import { AcpAgentSelector, AcpConfigurationPicker, AcpPermissionRequests, AcpSetupNotice, findAcpConfigurationControl } from '../components/AcpAgentSelector'
-import type { AcpHostSnapshot } from '../../shared/workbench/acp'
+import { acpReadOnly, type AcpHostSnapshot } from '../../shared/workbench/acp'
 import type { AcpDesktopRequest, AcpDesktopResult } from '../../shared/workbench/acpDesktop'
 import { selectionReference, workbenchSelection, type ContextualEditRequest } from './SelectionContextController'
 import { elementCards } from './elementCards/elementCardController'
@@ -155,6 +155,16 @@ function readPermission(workspaceId: string): ExecutionPermissionMode {
     return (executionPermissionModes as readonly string[]).includes(value ?? '') ? value as ExecutionPermissionMode : DEFAULT_PERMISSION_MODE
   } catch { return DEFAULT_PERMISSION_MODE }
 }
+// Before permissions were separated, the only preference governed both
+// built-in tasks and Guoling's MCP tools. Migrate restrictions, never a
+// blanket grant to run commands on behalf of a different Agent.
+const bridgeKey = (workspaceId: string, agent: string) => `guoling.acp.tools.v1:${agent}:${workspaceId}`
+function readBridgeGrant(key: string, workspaceId: string): ExecutionPermissionMode {
+  try {
+    const stored = window.localStorage.getItem(key) ?? window.localStorage.getItem(bridgeKey(workspaceId, 'legacy'))
+    return executionPermissionModes.find(mode => mode === stored) ?? 'workspace'
+  } catch { return 'read-only' }
+}
 /** Owner 2026-09-24: the level decides writes at send time. A selection is also a writable target, so a local
  * edit can go straight to the selected words; an inline "edit here" keeps exactly its selection. Main re-checks. */
 export function documentsForPermission(documents: readonly ExecutionDocumentReference[], permission: ExecutionPermissionMode): ExecutionDocumentReference[] {
@@ -235,6 +245,11 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const removedFileAutomatic = useRef(new Set<string>())
   const [attachments, setAttachments] = useState<InputAttachmentReference[]>([])
   const [permission, setPermissionState] = useState<ExecutionPermissionMode>(DEFAULT_PERMISSION_MODE)
+  const externalId = acpExternal ? acpState?.selectedAgentId : undefined
+  const [access, setAccess] = useState<{ key: string; grant: ExecutionPermissionMode }>()
+  const bridge = externalId && workspaceId ? bridgeKey(workspaceId, externalId) : undefined
+  const nativeReadOnly = !!acpState && acpReadOnly(acpState)
+  const toolGrant = nativeReadOnly || !access || access.key !== bridge ? 'read-only' : access.grant
   const [contextFrozen, setContextFrozen] = useState(false)
   const [projection, setProjection] = useState<ExecutionProjection>(() => emptyExecutionProjection(''))
   const [timelinePage, setTimelinePage] = useState<ExecutionTimelineEntryPage | null>(null)
@@ -270,7 +285,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const [reviewCheckpoint, setReviewCheckpoint] = useState<UserCheckpointIndex | null>(null)
   const [checkpointBusy, setCheckpointBusy] = useState(false)
   const [forkAdvisory, setForkAdvisory] = useState<{ conversationId: string; remaining: string[] } | null>(null)
-  type Popup = 'references' | 'plus' | 'images' | 'trial' | 'config' | 'permission' | 'native' | 'model' | 'effort' | 'dock' | 'sessions'
+  type Popup = 'references' | 'plus' | 'images' | 'trial' | 'config' | 'permission' | 'model' | 'effort' | 'dock' | 'sessions'
   const [popup, setPopup] = useState<Popup | null>(null)
   const modelMenuOpen = popup === 'model', effortMenuOpen = popup === 'effort'
   const plusOpen = popup === 'plus', permissionOpen = popup === 'permission', configOpen = popup === 'config'
@@ -963,11 +978,28 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     } catch (reason) { setError(reason instanceof Error ? reason.message : '无法从检查点新建会话') }
     finally { setBusy(false) }
   }
-  useEffect(() => { if (workspaceId) setPermissionState(readPermission(workspaceId)) }, [workspaceId])
+  useEffect(() => {
+    if (!workspaceId) return
+    const previous = readPermission(workspaceId)
+    setPermissionState(previous)
+    try {
+      const key = bridgeKey(workspaceId, 'legacy')
+      if (window.localStorage.getItem(key) === null)
+        window.localStorage.setItem(key, previous === 'full' ? 'workspace' : previous)
+    } catch { /* A session without storage cannot inherit unrestricted access. */ }
+  }, [workspaceId])
+  useEffect(() => { if (bridge) setAccess({ key: bridge, grant: readBridgeGrant(bridge, workspaceId) }) }, [bridge, workspaceId])
   // Element AI cards (M15) belong to this space and use the permission level shown here.
   useEffect(() => { elementCards.setWorkspace(workspaceId || null); return () => elementCards.setWorkspace(null) }, [workspaceId])
   useEffect(() => { elementCards.setPermission(permission) }, [permission])
   const choosePermission = (value: ExecutionPermissionMode) => {
+    if (bridge) {
+      if (nativeReadOnly) return
+      setAccess({ key: bridge, grant: value })
+      try { window.localStorage.setItem(bridge, value) } catch { /* The active Agent keeps the choice. */ }
+      closePopup()
+      return
+    }
     setPermissionState(value); closePopup()
     try { if (workspaceId) window.localStorage.setItem(permissionKey(workspaceId), value) } catch { /* This session keeps the choice. */ }
   }
@@ -1366,7 +1398,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       rememberPendingAcp(pending)
       draftDestination.current = { taskId: pending.submissionId, navigation: captureNavigationIdentity?.() }
       const result = await api.sendAcp({ ...pending, expectedRevision: persisted.revision,
-        documents: documentsForPermission(references, permission), permission, fileContext: refreshFileContextVersions(fileCapture, officeFocus.capture()) })
+        documents: documentsForPermission(references, toolGrant), permission: toolGrant, fileContext: refreshFileContextVersions(fileCapture, officeFocus.capture()) })
       applyAcpAcknowledgement(pending, result)
     } catch (failure) { setError(failure instanceof Error ? failure.message : '原生 Agent 消息未确认，请核对原提交；当前输入保留。') }
     finally { submittingRef.current = false; setBusy(false) }
@@ -1996,7 +2028,8 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     : thinkingBudget?.type === 'disabled' ? '关闭' : resolvedReasoning?.kind === 'fixed' ? '固定开启'
     : effortOptions.find(choice => choice.effort === selectedEffort)?.label ?? (selectedEffort ? effortLabels[selectedEffort] : '默认')
   const nativeLabel = nativePermissionMode ? '原生权限' : 'Agent 工作模式'
-  const showNativeSummary = !panelControls && nativeModeLabel
+  const nativeName = acpState?.agents.find(item => item.id === externalId)?.name ?? 'Agent'
+  const nativeSummary = nativeModeLabel ?? ('由 ' + nativeName + ' 管理')
   const controls = <>
     {panelControls && (agentSwitch || <div className="execution-assistant__agent-switch"><Bot size={16}/>助手<span>果铃 AI</span></div>)}
     {acpExternal && acpState && <div className="execution-assistant__native-controls" ref={nativeModelRef}>
@@ -2075,32 +2108,43 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           </div>}
         </div>, document.body)}
       </div>}
-    {panelControls && nativeModeLabel && <button type="button" aria-label={nativeLabel + '：' + nativeModeLabel} aria-haspopup="menu"
-      onClick={event => togglePopup('native', event.currentTarget)}><Bot size={16}/>{nativeLabel}<span>{nativeModeLabel}</span><ChevronRight size={14}/></button>}
     <div className="execution-assistant__permission">
       <button type="button" ref={permissionButton} className="execution-assistant__permission-button"
-        aria-label={showNativeSummary ? nativeLabel + '：' + nativeModeLabel : (acpExternal ? '果铃工具' : '') + '权限：' + permissionLabels[permission]}
+        aria-label={acpExternal ? nativeLabel + '：' + nativeSummary : '权限：' + permissionLabels[permission]}
         aria-haspopup="menu" aria-expanded={permissionOpen}
-        title={showNativeSummary ? nativeMode!.name + '：' + nativeModeLabel : permissionLabels[permission] + '：' + permissionDescriptions[permission]}
+        title={acpExternal ? nativeName + ' · ' + nativeSummary : permissionLabels[permission] + '：' + permissionDescriptions[permission]}
         onClick={event => togglePopup('permission', event.currentTarget)}>
-        {panelControls ? <><Shield size={16}/>{acpExternal ? '果铃工具权限' : '工具权限'}<span>{permissionShortLabels[permission]}</span><ChevronRight size={14}/></>
-          : nativeModeLabel ? <><span>{nativeModeLabel}</span><ChevronDown size={11} /></> : <><span aria-hidden="true">{permission === 'read-only' ? '👁' : permission === 'ask' ? '✋' : '✓'}</span>{permissionShortLabels[permission]}</>}
+        {panelControls ? <><Shield size={16}/>{acpExternal ? nativeLabel : '工具权限'}<span>{acpExternal ? nativeSummary : permissionShortLabels[permission]}</span><ChevronRight size={14}/></>
+          : acpExternal ? <><span>{nativeSummary}</span><ChevronDown size={11} /></> : <><span aria-hidden="true">{permission === 'read-only' ? '👁' : permission === 'ask' ? '✋' : '✓'}</span>{permissionShortLabels[permission]}</>}
       </button>
-      {(permissionOpen || popup === 'native') && createPortal(<div ref={popupRef} className="execution-assistant__popup execution-assistant__popup--permission"
-        role="menu" aria-label={permissionOpen ? '权限模式' : nativeLabel} style={popupPosition}>
-        {nativeMode && (!panelControls || popup === 'native') && <div className="execution-assistant__native-mode" role="group" aria-label={nativePermissionMode ? '原生权限模式' : 'Agent 工作模式'}>
-          <strong>{nativePermissionMode ? '原生权限' : '工作模式'}</strong>
+      {permissionOpen && createPortal(<div ref={popupRef} className="execution-assistant__popup execution-assistant__popup--permission"
+        role="menu" aria-label="权限模式" style={popupPosition}>
+        {nativeMode && <div className="execution-assistant__native-mode" role="group" aria-label={nativePermissionMode ? '原生权限模式' : 'Agent 工作模式'}>
+          <strong>{nativeName} · {nativeLabel}</strong>
           {(nativeMode.type === 'select' ? nativeMode.options : [{ value: true, name: '开启', description: '' }, { value: false, name: '关闭', description: '' }]).map(option =>
             <button type="button" key={String(option.value)} role="menuitemradio" aria-checked={nativeMode.currentValue === option.value}
               disabled={busy || acpState?.phase !== 'ready'} title={option.description} onClick={() => { void chooseNativeMode(option.value) }}>
               <span>{option.name}</span>{option.description && <small>{option.description}</small>}
             </button>)}
         </div>}
-        {permissionOpen && <>
-          {acpExternal && <strong className="execution-assistant__tool-permission-label">果铃工具访问</strong>}
+        {acpExternal ? <>
+          {!nativeMode && <p>{nativeName} 自行管理原生权限，当前连接没有提供模式切换。</p>}
+          {nativeReadOnly ? <p>当前模式下，果铃也只提供读取。</p>
+            : <details className="execution-assistant__bridge-access" key={bridge}>
+              <summary>果铃代办范围 · {permissionShortLabels[toolGrant]}</summary>
+              <p>仅限 {nativeName} 调用果铃工具时使用。{permissionDescriptions[toolGrant]}。</p>
+              <select aria-label="允许果铃代办的操作" value={toolGrant} disabled={!bridge || busy || acpState?.phase !== 'ready'}
+                onChange={event => choosePermission(event.target.value as ExecutionPermissionMode)}>
+                <option value="read-only">只读取</option>
+                <option value="ask">修改前询问</option>
+                <option value="workspace">修改工作空间内的文件</option>
+                <option value="full">读写任意文件并运行本地命令</option>
+              </select>
+            </details>}
+        </> : <>
           {executionPermissionModes.map(mode => <button type="button" role="menuitemradio" aria-checked={mode === permission} key={mode} onClick={() => choosePermission(mode)}>
             <span>{permissionLabels[mode]}</span><small>{permissionDescriptions[mode]}</small></button>)}
-          <p>{acpExternal ? '工具访问仅控制果铃工具，原生 Agent 按自己的权限运行。' : '只影响之后发送的任务；正在运行的任务保持发送时的权限。'}</p>
+          <p>只影响之后发送的任务。正在运行的任务保持发送时的权限。</p>
         </>}
       </div>, document.body)}
     </div>

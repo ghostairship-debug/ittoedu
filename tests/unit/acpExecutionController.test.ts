@@ -69,6 +69,27 @@ function fixture() {
 
 afterEach(() => vi.restoreAllMocks());
 
+it.each([
+  ['codex', 'read-only', 'full', 'read-only'],
+  ['claude', 'plan', 'workspace', 'read-only'],
+  ['codex', 'agent', 'ask', 'ask'],
+  ['opencode', 'build', 'read-only', 'read-only'],
+] as const)('limits the document grant for %s %s without treating a native label as authorization', async (agent, mode, grant, expected) => {
+  const f = fixture();
+  f.state.selectedAgentId = agent;
+  f.state.configuration = [{ id: 'mode', name: 'Mode', type: 'select', currentValue: mode,
+    options: [{ value: mode, name: 'Full access' }] }];
+  f.input.permission = grant;
+  f.input.documents = [{ documentId: 'doc', epoch: 'epoch', revision: 2, writable: [{ kind: 'document' }] }];
+  await f.controller.send(f.input);
+  assert.equal(f.controller['permission'], expected);
+  const writable = expected === 'read-only' ? [] : [{ kind: 'document' }];
+  assert.deepEqual(f.prompt.mock.calls[0]![1]?.documents?.[0].writable, writable);
+  assert.deepEqual(JSON.parse(f.prompt.mock.calls[0]![0].split('\n').at(-1)!)[0].writable, writable);
+  f.native.resolve({ stopReason: 'end_turn' });
+  await f.controller['settlingTurn'];
+});
+
 it('passes a current page click to ACP without making it writable or moving it across revisions', async () => {
   const f = fixture();
   const canvasPoint = { surfaceId: 'scene', stateId: null, epoch: 'epoch', revision: 2, x: 14, y: 39 };

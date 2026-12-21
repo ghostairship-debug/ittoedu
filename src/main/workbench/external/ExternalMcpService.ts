@@ -9,7 +9,7 @@ import { agentFileReceipt, applicationEventFacts, committedFact, contentApplyFac
 import { AgentFileMissingParent, agentFileMutationNames, agentFileTools, isAgentFileTool, type AgentFileContext, type AgentFileMutationName,
   type AgentFileOutcome, type AgentFileToolName } from '../../../core/tools/AgentFileTools'
 import { createCourseFromHtmlInputSchema, createCourseFromHtmlTool } from '../../../core/tools/HtmlImportTools'
-import { familyOfTool, initialHostToolVisible, projectTaskToolDefinition, toolRegistration, type InitialToolProfile } from '../../../core/tools/ToolCatalog'
+import { describeToolFamily, familyOfTool, initialHostToolVisible, projectTaskToolDefinition, toolRegistration, type InitialToolProfile } from '../../../core/tools/ToolCatalog'
 import { workbenchServiceSchemas } from '../../../core/tools/WorkbenchServiceTools'
 import { isInsideRoot, permissionLabels, type ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
 import type { ExecutionEventInput } from '../../../shared/workbench/executionEvents'
@@ -59,6 +59,8 @@ export interface ExternalMcpServiceOptions {
   appendEvent(event: ExecutionEventInput): Promise<unknown>
   /** Host confirmation for a modification the session's frozen permission asks about. */
   confirm(request: ExternalApproval): Promise<boolean>
+  /** A desktop MCP run has a Gateway grant but no ExecutionEngine parent. Other hosts may supply their own workers. */
+  supportsTaskDelegation?: boolean
   /** Same non-authoritative record queue shown by the GUI and normal quit. */
   recordingState?(): ExecutionEventPendingState
   now?: () => number
@@ -137,6 +139,8 @@ interface Session {
 }
 
 const STOPPED = '此外部会话已被用户在果铃中停止，后续调用不会执行。如需继续，请在客户端重新连接（重新初始化 MCP 会话）。'
+const parentTaskTools = new Set(['delegate.agent', 'delegate.acp', 'delegate.resume', 'delegate.start', 'delegate.readonly'])
+const PARENT_TASK_REQUIRED = '当前外部连接没有果铃内置父任务，无法发起或续接果铃子任务。可由当前 Agent 直接处理，或在果铃内置助手中发起委派。'
 const serviceSchemas = {
   'workspace.list': z.object({}).strict(),
   'workspace.switch': z.object({ workspaceId: z.string().min(1) }).strict(),
@@ -604,12 +608,22 @@ export class ExternalMcpService implements ResidentMcpHandler {
     return result
   }
 
+  private missingParent(name: string): boolean {
+    return this.options.supportsTaskDelegation === false && parentTaskTools.has(name)
+  }
+  /** The family description also lists tool names, including deferred tools. */
+  private async externalFamilies(runId: string, available: Awaited<ReturnType<DocumentToolGateway['availableToolFamilies']>>) {
+    if (this.options.supportsTaskDelegation !== false || !available.some(item => item.family === 'jobs')) return available
+    const jobs = (await this.options.gateway.discoverRunToolNames(runId)).filter(name => familyOfTool(name) === 'jobs' && !this.missingParent(name))
+    return available.flatMap(item => item.family !== 'jobs' ? [item] : jobs.length
+      ? [{ ...item, description: describeToolFamily('jobs', jobs), count: jobs.length }] : [])
+  }
   /** Disclosure follows the same run/profile as Engine. A fixed MCP map keeps the
    * small discovery/call envelope, rather than every connected domain schema. */
   private async catalog(scope: CallScope, mode: 'active' | 'idle' | 'discovery' = 'active'): Promise<HostTool[]> {
     const services = serviceTools.filter(tool => tool.name !== 'handoff.read' || this.options.managedConversation?.readHandoff)
     if (mode === 'idle') return [projectTaskToolDefinition(loadToolDefinition), toolCallDefinition, ...services]
-    const domain = await this.options.gateway.describeRun(scope.runId)
+    const domain = (await this.options.gateway.describeRun(scope.runId)).filter(tool => !this.missingParent(tool.name))
     const selection = this.options.gateway.runCapabilitySelection(scope.runId)
     const hostLoaded = (name: string) => scope.loadedHostNames.has(name)
       || !!familyOfTool(name) && scope.loadedHostFamilies.has(familyOfTool(name)!)
@@ -679,6 +693,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
       await this.retryDelivery(prior, call.delivery)
       return this.reply(session, await prior.result!, prior.ticket, true, prior.tool, prior.runId, prior, precision)
     }
+    if (this.missingParent(name)) return this.reply(session, failure('service-unavailable', PARENT_TASK_REQUIRED))
     const tool = await this.resolveTool(scope, name)
     this.assertActive(session, scope.runId)
     if (!tool) {
@@ -898,7 +913,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
       if (tool.kind === 'load') {
         const request = loadToolsSchema.parse(input), families = request.families ?? []
         if (!families.length && !request.names?.length) {
-          const available = await this.options.gateway.availableToolFamilies(runId)
+          const available = await this.externalFamilies(runId, await this.options.gateway.availableToolFamilies(runId))
           // Fixed clients may have initialized while idle, before even general
           // file tools were disclosed. Discover actual ungrouped names here;
           // their schemas remain an explicit names request, not another catalog.
@@ -908,7 +923,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
           this.assertActive(session, runId)
           return { kind: 'read', data: { loaded: [], available, tools } }
         }
-        const available = await this.options.gateway.loadToolFamilies(runId, families, request.names)
+        const available = await this.externalFamilies(runId, await this.options.gateway.loadToolFamilies(runId, families, request.names))
         this.assertActive(session, runId)
         for (const family of families) session.loadedHostFamilies.add(family)
         for (const name of request.names ?? []) session.loadedHostNames.add(name)
@@ -916,7 +931,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
         this.assertActive(session, runId)
         const unavailable = (request.names ?? []).filter(name => !tools.some(item => item.name === name))
           .map(name => ({ name, code: toolRegistration(name) ? 'service-unavailable' : 'unknown-tool',
-            message: toolRegistration(name) ? '当前宿主服务未接通；有效工具已展开' : '未注册此工具名；有效工具已展开' }))
+            message: this.missingParent(name) ? PARENT_TASK_REQUIRED : toolRegistration(name) ? '当前宿主服务未接通；有效工具已展开' : '未注册此工具名；有效工具已展开' }))
         session.listChanged = true
         return { kind: 'read', data: { loaded: families.filter(family => tools.some(item => familyOfTool(item.name) === family)),
           tools: tools.filter(item => request.names?.includes(item.name) || !!familyOfTool(item.name) && families.includes(familyOfTool(item.name)!))

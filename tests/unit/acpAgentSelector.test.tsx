@@ -2,6 +2,8 @@ import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
 import { act, fireEvent, render, cleanup, within } from '@testing-library/react';
 import { AcpAgentSelector, AcpConfigurationPicker, AcpPermissionRequests, findAcpConfigurationControl } from '../../src/renderer/components/AcpAgentSelector';
+import { WorkspaceGrid } from '../../src/renderer/lessonWorkspace/view/WorkspaceGrid';
+import { DEFAULT_PREFS, useWorkbenchLayoutPrefs } from '../../src/renderer/lessonWorkspace/view/useWorkbenchLayoutPrefs';
 import type { AcpHostSnapshot } from '../../src/shared/workbench/acp';
 
 function snapshot(): AcpHostSnapshot {
@@ -135,15 +137,32 @@ describe('ACP Agent selector', () => {
     } finally { cleanup(); }
   });
 
-  it('shows native permission requests without opening an Agent menu and waits for a choice', async () => {
+  it('shows native permission requests even with chat hidden and waits for the original native choice', async () => {
     const state = nativeSnapshot();
-    state.pendingPermissions = [{ id: 'request-1', title: 'Write a local file', paths: ['原件/甲.html', '副本/甲.html'], options: [{ optionId: 'allow-1', name: 'Allow once', kind: 'allow_once' }, { optionId: 'deny-1', name: 'Reject', kind: 'reject_once' }] }];
+    state.pendingPermissions = [{ id: 'request-1', title: 'Run MCP tool?', paths: ['原件/甲.html', '副本/甲.html'], options: [
+      { optionId: 'allow-1', name: 'Allow', kind: 'allow_once' },
+      { optionId: 'session', name: 'Allow for this session', kind: 'allow_always' },
+      { optionId: 'deny-1', name: 'Reject', kind: 'reject_once' },
+    ] }];
     const permissions: string[] = [];
-    const view = render(<><AcpAgentSelector snapshot={state} onSelect={noOp} onInstall={noOp} /><AcpPermissionRequests snapshot={state}
-      onPermission={async (id, choice) => { permissions.push(`${id}:${choice}`); }} /></>);
+    state.pendingPermissions[0]!.activity = 'guoling · tools.call · file.patch · 原件/甲.html';
+    function Harness() {
+      const layout = useWorkbenchLayoutPrefs();
+      return <WorkspaceGrid layout={{ ...layout, prefs: { ...DEFAULT_PREFS, chatClosed: true } }} mobilePane="workbench"
+        selectPane={() => {}} content={null} resources={null} assistant={<>
+          <AcpAgentSelector snapshot={state} onSelect={noOp} onInstall={noOp} />
+          <AcpPermissionRequests snapshot={state} onPermission={async (id, choice) => { permissions.push(`${id}:${choice}`); }} />
+        </>} />;
+    }
+    const view = render(<Harness />);
     try {
       assert.equal(view.queryByRole('menu'), null);
-      assert.ok(view.getByRole('group', { name: 'Write a local file' }));
+      assert.equal(view.queryByRole('button', { name: '选择 Agent' }), null);
+      assert.ok(view.getByText('Codex 正在等待你批准'));
+      assert.ok(view.getByRole('group', { name: 'Run MCP tool?' }));
+      assert.ok(view.getByRole('button', { name: 'Allow · 仅本次' }));
+      assert.ok(view.getByRole('button', { name: 'Allow for this session' }));
+      assert.ok(view.getByText('guoling · tools.call · file.patch · 原件/甲.html'));
       assert.ok(view.getByText('原件/甲.html'));
       assert.ok(view.getByText('副本/甲.html'));
       assert.deepEqual(permissions, []);

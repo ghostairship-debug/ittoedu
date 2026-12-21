@@ -27,7 +27,20 @@ export interface AcpConfigOption extends JsonObject {
 export interface AcpPermissionRequest {
   sessionId: string;
   toolCall: JsonObject;
+  /** For display only. Neither a native option nor a grant to MCP. */
+  activity?: string;
   options: Array<{ optionId: string; kind: string; name?: string }>;
+}
+
+// Codex can send the MCP request separately from its permission prompt.
+// Retain only what identifies the operation, never file bodies, stdin or credentials.
+function mcpActivity(value: unknown) {
+  const { server, tool, arguments: args } = object(value);
+  if (typeof server !== 'string' || typeof tool !== 'string') return;
+  const bridge = tool === 'tools.call' && typeof object(args).name === 'string';
+  const { path: target } = object(bridge ? object(args).input : args);
+  return [server, tool, bridge && object(args).name, typeof target === 'string' && target]
+    .filter(Boolean).join(' · ').slice(0, 1000);
 }
 
 export interface AcpSessionOptions {
@@ -53,6 +66,7 @@ interface Pending {
   timer?: ReturnType<typeof setTimeout>;
 }
 interface Turn {
+  toolActivity?: Map<string, string>;
   requestId?: number;
   cancelled: boolean;
   failure?: Error;
@@ -497,6 +511,13 @@ export class AcpAgentSession {
             ...(kind === 'tool_call_content_chunk' ? { content: [update.content] } : {}) };
         }
       }
+      if (live && !this.replay && (kind === 'tool_call' || kind === 'tool_call_update') && typeof update.toolCallId === 'string') {
+        const activity = mcpActivity(update.rawInput);
+        if (update.sessionUpdate === 'tool_call' || update.status === 'completed' || update.status === 'failed')
+          turn.toolActivity?.delete(update.toolCallId);
+        if (activity && update.status !== 'completed' && update.status !== 'failed')
+          (turn.toolActivity ??= new Map()).set(update.toolCallId, activity);
+      }
       if (update.sessionUpdate === 'config_option_update') {
         this.config = this.readConfig(update.configOptions);
         if (this.turn && live && this.expected) {
@@ -546,11 +567,16 @@ export class AcpAgentSession {
     this.refreshPromptTimer();
     let picked: string | undefined;
     const subject = object(params.subject);
-    const toolCall = this.protocolVersion === 2 ? {
+    const toolCall: JsonObject = this.protocolVersion === 2 ? {
       title: params.title, description: params.description,
       ...(subject.type === 'command' ? { kind: 'execute', rawInput: subject } : object(subject.toolCall)),
     } : object(params.toolCall);
-    try { picked = await this.options.permissionPolicy?.({ sessionId: this.sessionId!, toolCall, options }, permission.abort.signal); }
+    const description = toolCall.description ?? object(object(params._meta).permission_prompt).description ?? object(toolCall.rawInput).description;
+    const activity = mcpActivity(toolCall.rawInput)
+      ?? (typeof toolCall.toolCallId === 'string' ? turn.toolActivity?.get(toolCall.toolCallId) : undefined)
+      ?? (subject.type === 'command' && typeof subject.command === 'string' ? subject.command : undefined)
+      ?? (typeof description === 'string' ? description : undefined);
+    try { picked = await this.options.permissionPolicy?.({ sessionId: this.sessionId!, toolCall, options, ...(activity && { activity }) }, permission.abort.signal); }
     catch { /* A failed or dismissed policy never grants permission. */ }
     if (this.permissions.get(permission.id) !== permission) return;
     const chosen = options.find(option => option.optionId === picked) ?? options.find(option => option.kind === 'reject_once');

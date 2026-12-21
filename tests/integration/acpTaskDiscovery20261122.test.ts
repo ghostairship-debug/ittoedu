@@ -19,6 +19,7 @@ import sharp from 'sharp'
 import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { modelToolResult } from '../../src/core/tools/modelToolResult'
 import { AgentFileOutcomeUnknown } from '../../src/core/tools/AgentFileTools'
+import type { HostToolServices } from '../../src/core/tools/HostToolServices'
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => { vi.restoreAllMocks(); for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
@@ -29,18 +30,20 @@ const call = (name: string, input: Record<string, unknown> = {}, ticket?: string
 const deferred = () => { let resolve!: () => void; const promise = new Promise<void>(yes => { resolve = yes }); return { promise, resolve } }
 
 async function fixture(permission: ExecutionPermissionMode = 'workspace',
-  htmlActions?: import('../../src/core/tools/HostToolServices').HostToolServices['htmlActions'], agentId?: 'codex') {
+  htmlActions?: HostToolServices['htmlActions'], agentId?: 'codex',
+  jobs?: { delegation: HostToolServices['delegation']; supportsTaskDelegation: boolean }) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'acp-task-discovery-')), workspace = path.join(directory, 'workspace')
   cleanups.push(async () => { await fs.rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }) })
   await fs.mkdir(workspace)
   const host = new DocumentHostService(path.join(directory, 'documents'))
-  host.tools.configureHostServices({ htmlActions, skills: new BundledSkillService(bundledSkills) })
+  host.tools.configureHostServices({ htmlActions, delegation: jobs?.delegation, skills: new BundledSkillService(bundledSkills) })
   const conversations = new ConversationStore({ directory: path.join(directory, 'conversations') })
   await conversations.registerWorkspace({ workspaceId: 'space', rootPath: await fs.realpath(workspace), managed: false, authorization: 'user-selected' })
   const conversation = await conversations.createConversation({ workspaceId: 'space', conversationId: 'managed' })
   const state = { ui: { workspaceId: 'space' } as ExternalUiState, permission, allow: false }
   const events: ExecutionEventInput[] = [], approvals: ExternalApproval[] = []
   const service = new ExternalMcpService({
+    supportsTaskDelegation: jobs?.supportsTaskDelegation,
     settings: { read: async () => ({ enabled: true, port: 0, permission: state.permission, closeAction: 'ask' }), update: async () => { throw new Error('No settings write') } },
     conversations, registry: host.registry, gateway: host.tools, files: host.agentFiles,
     workspaceRoot: value => fs.realpath(value), uiState: async () => state.ui,
@@ -58,6 +61,34 @@ async function fixture(permission: ExecutionPermissionMode = 'workspace',
   }
   return { directory, workspace, host, service, state, events, approvals, connect }
 }
+
+it('omits desktop delegation without an Engine parent and explains direct calls before asking for permission', async () => {
+  const unused = vi.fn(async () => { throw new Error('unexpected dispatch') })
+  const f = await fixture('ask', undefined, 'codex', { supportsTaskDelegation: false, delegation: {
+    availability: () => ({ ready: true, reason: '' }), startNative: unused, startAcp: unused,
+    startManaged: unused, readArtifact: unused, cancel: unused, cancelRun: async () => {},
+  } })
+  const client = await f.connect()
+  await f.service.prepareManagedTask({ documents: [] })
+  const names = ['delegate.agent', 'delegate.acp', 'delegate.start', 'delegate.resume', 'delegate.readonly']
+  const hints = (await client.invoke('tools.load')).structuredContent.result.data.available
+  const jobs = hints.find((item: { family: string }) => item.family === 'jobs')
+  const loaded = (await client.invoke('tools.load', { families: ['jobs'], names })).structuredContent.result.data
+  const listed = (await client.list()).map(tool => tool.name)
+  expect(listed).toContain('delegate.read')
+  expect(jobs.count).toBe(loaded.tools.length)
+  for (const name of names) {
+    expect(jobs.description).not.toContain(name)
+    expect(listed).not.toContain(name)
+    expect(loaded.unavailable).toContainEqual({ name, code: 'service-unavailable', message: expect.stringContaining('内置父任务') })
+  }
+  const direct = await client.invoke('delegate.agent', { goal: '核对', delivery: 'text' })
+  const bridged = await client.invoke('tools.call', { name: 'delegate.acp', input: { executor: { kind: 'acp', agentId: 'codex' }, goal: '核对', delivery: 'text' } })
+  for (const reply of [direct, bridged])
+    expect(reply.structuredContent.result).toMatchObject({ kind: 'error', code: 'service-unavailable', message: expect.stringContaining('内置父任务') })
+  expect(f.approvals).toEqual([])
+  expect(unused).not.toHaveBeenCalled()
+})
 
 it('prepares the real run before initialize and a frozen catalog can use new names and expanded same-name schemas', async () => {
   const f = await fixture(), begin = vi.spyOn(f.host.tools, 'beginRun')

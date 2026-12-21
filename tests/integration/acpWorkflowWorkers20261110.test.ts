@@ -167,3 +167,23 @@ it('retains full native authority, rejects known workspace escapes and never gra
   controller.abort()
   expect(await full(request, controller.signal)).toBeUndefined()
 })
+
+it('never turns a worker grant or a single confirmation into a persistent ACP decision', async () => {
+  const controller = new AbortController(), confirm = vi.fn(async () => true)
+  const workspace = acpWorkerPermissionPolicy({ permission: 'workspace', cwd: process.cwd(), confirm })
+  const full = acpWorkerPermissionPolicy({ permission: 'full', cwd: process.cwd(), confirm })
+  const request = { sessionId: 'worker', toolCall: { kind: 'execute' },
+    options: [{ optionId: 'remember', kind: 'allow_always' }, { optionId: 'deny', kind: 'reject_once' }] }
+  expect(await full(request, controller.signal)).toBeUndefined()
+  expect(await workspace(request, controller.signal)).toBeUndefined()
+  expect(confirm).not.toHaveBeenCalled()
+
+  request.options.push({ optionId: 'this-call', kind: 'allow_once' })
+  expect(await full(request, controller.signal)).toBe('this-call')
+  expect(confirm).not.toHaveBeenCalled()
+  expect(await workspace(request, controller.signal)).toBe('this-call')
+  confirm.mockResolvedValueOnce(false)
+  expect(await workspace(request, controller.signal)).toBeUndefined()
+  confirm.mockImplementationOnce(async () => { controller.abort(); return true })
+  expect(await workspace(request, controller.signal)).toBeUndefined()
+})

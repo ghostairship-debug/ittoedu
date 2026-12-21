@@ -40,10 +40,11 @@
 .acp-menu button[aria-checked=true] { color: var(--green-deep); background: var(--accent-soft); }
 .acp-configuration-menu small { color: var(--text-secondary); }
 .acp-permission-requests { flex: none; max-height: min(32vh, 240px); overflow-y: auto; overscroll-behavior: contain; margin: 6px 10px; scrollbar-width: thin; }
+.acp-permission-requests > strong { display: block; padding: 6px 10px; color: var(--accent); }
 .acp-permission-request { padding: 9px 10px; border: 1px solid var(--border-strong); border-radius: 8px; color: var(--text-primary); background: var(--panel-bg); font-size: 13px; }
 .acp-permission-request + .acp-permission-request { margin-top: 6px; }
-.acp-permission-request > strong { display: block; overflow-wrap: anywhere; font-weight: 550; }
-.acp-permission-request > code { display: block; margin-top: 4px; overflow-wrap: anywhere; white-space: pre-wrap; }
-.acp-permission-request > div { margin-top: 7px; }
-.acp-permission-request__actions { gap: 6px; }
-.acp-permission-request button { padding: 4px 8px; min-height: 30px; font-size: 13px; }
+.acp-permission-request__details { max-height: min(15vh, 120px); overflow: auto; overflow-wrap: anywhere; user-select: text; }
+.acp-permission-request__details > strong { display: block; font-weight: 550; }
+.acp-permission-request__details > code { display: block; margin-top: 4px; white-space: pre-wrap; }
+.acp-permission-request__actions { margin-top: 7px; display: flex; flex-wrap: wrap; gap: 6px; }
+.acp-permission-request button { padding: 4px 8px; min-height: 30px; font-size: 13px; white-space: normal; overflow-wrap: anywhere; }

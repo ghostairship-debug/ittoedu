@@ -4116,7 +4116,8 @@ export class ExecutionEngine {
     const { record } = active, label = toolLabel(tool.call.name)
     const touched = this.options.gateway.documentsOfHandles(record.runId, stringsIn(tool.call.input))
     const documents = fileTargets?.length ? fileTargets.slice(0, 20) : (touched.length ? touched : [...active.documentNames.keys()]).map(id => active.documentNames.get(id) ?? '已引用文档').slice(0, 20)
-    const view: ApprovalView = { summary: label, documents, reason, ...(local ? { kind: 'local-command' as const } : {}), preview: await this.approvalPreview(active, tool, local) }
+    const summary = local ? ('运行本地命令 ' + baseName(local.executable)).slice(0, 500) : label
+    const view: ApprovalView = { summary, documents, reason, ...(local ? { kind: 'local-command' as const } : {}), preview: await this.approvalPreview(active, tool, local) }
     return this.waitForApproval(active, tool.callId, tool.call.name, view,
       !this.browserWrite(tool) && tool.call.name !== 'local.run', local ? {
         input: JSON.stringify(workbenchServiceSchemas['local.run'].parse(tool.call.input)),
@@ -4133,8 +4134,10 @@ export class ExecutionEngine {
     active.approval = { callId, settle }
     if (active.stopped) settle('stopped')
     else if (record.steering?.some(value => !value.senderRunId && value.messageIndex === undefined)) settle('steering')
-    await this.event(record, 'run-state', 'run.state', { status: 'waiting', phase: 'user', label: '等待你批准修改' })
-    await this.event(record, callId, 'tool', { toolName, label, status: 'approval', approval: view, ...details }, 'append')
+    const waiting = allowAll ? '等待你批准修改' : '等待你批准' + label
+    await this.event(record, 'run-state', 'run.state', { status: 'waiting', phase: 'user', label: waiting })
+    await this.event(record, callId, 'tool', { toolName, label, status: 'approval',
+      approval: allowAll ? view : { ...view, singleUse: true }, ...details }, 'append')
     const decision = await pending
     active.approval = undefined
     if (decision === 'allow-all' && allowAll) active.approveAll = true
@@ -5378,7 +5381,8 @@ export class ExecutionEngine {
         else if (batchPreflight) tool.result = batchPreflight
         else if (preflightError) tool.result = { kind: 'error', code: artifactPreflightFailure ? 'artifact-not-published'
           : tool.call.name === 'local.run' ? 'local-tool-preparation-failed' : 'file-tool-failed', message: preflightError }
-        else if (decision === 'deny') tool.result = { kind: 'error', code: 'user-denied', message: '你拒绝了这次修改，文件没有改变' }
+        else if (decision === 'deny') tool.result = { kind: 'error', code: 'user-denied',
+          message: local ? '你拒绝了这次本地命令，未执行。' : browserWrite ? '你拒绝了这次浏览器操作，未执行。' : '你拒绝了这次修改，文件没有改变' }
         else if (decision === 'stopped' || active.stopped) tool.result = { kind: 'error', code: 'run-stopped', message: '运行已停止' }
         else if (browserApprovalError) tool.result = { kind: 'error', code: 'browser-approval-failed', message: browserApprovalError }
         else {

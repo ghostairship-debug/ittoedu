@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { WorkbenchSplitter } from './WorkbenchSplitter'
 import { resolveWorkbenchWidths, type WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
-import { useWorkbenchSurface } from './WorkbenchSurface'
+import { ApprovalHostContext, useWorkbenchSurface } from './WorkbenchSurface'
 
 function ConversationHandle({ expanded, onHeight }: {
   expanded: boolean; onHeight(value: number): void
@@ -57,6 +57,7 @@ export function WorkspaceGrid({ layout, mobilePane, inspectors, resources, conte
  const host = useRef<HTMLDivElement>(null)
  const { availableWidth: width, setAvailableWidth } = layout
  const [height, setHeight] = useState<number>()
+ const [approvalHost, setApprovalHost] = useState<HTMLDivElement | null>(null)
  useEffect(() => {
    const element = host.current
    if (!element || typeof ResizeObserver === 'undefined') return
@@ -108,7 +109,8 @@ export function WorkspaceGrid({ layout, mobilePane, inspectors, resources, conte
        }
      }}>
      {bottom && <ConversationHandle expanded={expanded} onHeight={setHeight}/>}
-     {assistant}
+     <ApprovalHostContext.Provider value={visible && expanded ? null : approvalHost}>{assistant}</ApprovalHostContext.Provider>
    </div>
+   <div className="workspace-approvals" ref={setApprovalHost} />
  </div>
 }

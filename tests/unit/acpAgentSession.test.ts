@@ -114,6 +114,28 @@ describe('AcpAgentSession lifecycle', () => {
     }
   });
 
+  it('retains MCP targets across v2 status upserts for an otherwise opaque native approval', async () => {
+    const transport = preview(), activities: Array<string | undefined> = [];
+    const session = await ready(transport, { permissionPolicy: request => { activities.push(request.activity); return 'once'; } });
+    const running = session.prompt(content);
+    transport.update(user);
+    transport.reply(transport.promptId(), { messageId: 'u' });
+    transport.update(started);
+    const call = { sessionUpdate: 'tool_call', toolCallId: 'exec-1', kind: 'execute', status: 'pending' };
+    transport.update({ ...call, rawInput: { server: 'guoling', tool: 'file.read', arguments: { path: '草稿.html' } } });
+    transport.update(call);
+    transport.update({ ...started, state: 'requires_action' });
+    transport.emit({ jsonrpc: '2.0', method: 'session/request_permission', id: 204, params: {
+      sessionId: 'session-1', title: 'Run MCP tool?', subject: { type: 'tool_call', toolCall: { toolCallId: 'exec-1', kind: 'execute' } },
+      options: [{ optionId: 'once', name: 'Allow', kind: 'allow_once' }] } });
+    await tick();
+    assert.deepEqual(activities, ['guoling · file.read · 草稿.html']);
+    assert.deepEqual(transport.sent.find(message => message.id === 204)?.result, { outcome: { outcome: 'selected', optionId: 'once' } });
+    transport.update(ended);
+    await running;
+    await session.close();
+  });
+
   it('keeps v2 permission and streaming alive after insertion, waits for matching foreground idle and ignores late writes', async () => {
     const transport = preview(), updates: Record<string, unknown>[] = [], approvals: unknown[] = [];
     const session = await ready(transport, { onSessionUpdate: event => updates.push(event.update),

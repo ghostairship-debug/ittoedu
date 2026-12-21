@@ -446,6 +446,7 @@ export class AcpAgentHost {
       if (typeof path === 'string' && path.trim()) paths.add(path);
     }
     const prompt: AcpPermissionPrompt = { id, title: typeof request.toolCall.title === 'string' ? request.toolCall.title : 'Agent 请求执行操作',
+      ...(request.activity && { activity: request.activity }),
       kind: typeof request.toolCall.kind === 'string' ? request.toolCall.kind : undefined,
       ...(paths.size ? { paths: [...paths] } : {}),
       options: request.options.map(option => ({ ...option, name: option.name ?? option.kind })) };
