@@ -60802,12 +60802,13 @@
         },
         {
           "id": "parallel",
-          "text": "在适合的真实重任务核查并行净收益；不适合当前样本须说明并保留适用条件，不以协议接通代验。",
+          "text": "在适合的真实重任务核查并行净收益；不适合当前样本须说明并保留适用条件，不以协议接通代验。 须有适合并行的实际重任务和同等质量独作对照，按首次合格及全程投入判断。",
           "status": "pending",
           "required": true,
           "requires": [
             "metrics",
-            "review"
+            "review",
+            "real-model"
           ],
           "reviewRequired": true,
           "target": [
@@ -60954,7 +60955,7 @@
         "taskIds": [
           "LAYOUT-ADOPTION-20261108"
         ],
-        "action": "从独立备份按登记指纹恢复五份历史候选，或在新授权的同条件验收中单独建立现版证据。保留原始结论的时间边界，不用新稿替代历史原件。"
+        "action": "待真实重任务与可比独作交件再核协作净收益，已有独作不代签。保留原失败和未知请求。 见 NEXT_EXECUTION.md#active-frontier。"
       },
       "notes": [
         "初始化依据为2026-11-02主审覆盖核查；历史已验范围保留，新增实现尚未验收。",
@@ -60969,14 +60970,24 @@
         "2026-12-15 清理历史目录时遗漏了以绝对路径登记的 5 份 11 月 8 日 GLX 测试件。first-qualified 和 parallel 改为 pending。原始路径、指纹、回执与验收判据保留，未对当前版本重测。"
       ],
       "authorizationRef": "果铃工作台-目标偏移审计与开发纠偏方案-2026-11-02.md#五、重新收敛的下一阶段开发任务、优先级与验收条件",
-      "contractHash": "1abe6e6b5e2e4bc1296ea6bb11bd6aefa3b43c02bec777daa63b53c2e0264413",
+      "contractHash": "0e9fa8f5161225df0bca4480e1c961c4d824f11b5a22810c28f16b78942f681a",
       "sourceEvidenceReview": {
         "path": "output/ai-creation-20261105/goal-subject-revalidation-audit.json",
         "sha256": "189d77eb08520bd48229821ebab90f034afe4579a721912c3874ca5b44e513d7",
         "previousGoalStatus": "achieved",
         "historicalCheckpoint": "output/ai-creation-20261105/checkpoint-before-source-evidence-refresh.json",
         "changedSourceIsNotProofOfFunctionalRegression": true
-      }
+      },
+      "contractChanges": [
+        {
+          "at": "2026-12-21T09:04:37.928Z",
+          "before": "1abe6e6b5e2e4bc1296ea6bb11bd6aefa3b43c02bec777daa63b53c2e0264413",
+          "kind": "scope",
+          "reason": "2026-12-21 用户批准以未决用户结果选题，区分来源定位、写回和真实交件，强化判据并保留既有承诺。",
+          "decisionRef": "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#owner-architecture",
+          "reviewRef": "docs/development-plan/NEXT_EXECUTION.md#active-frontier"
+        }
+      ]
     },
     "G03": {
       "id": "G03",
@@ -63046,7 +63057,7 @@
       "source": "果铃工作台-目标偏移审计与开发纠偏方案-2026-11-02.md#G09",
       "promise": "PPT人机对象级共编：同一原件常见对象可选择人工编辑及AI续改，共用History并保存冷开。",
       "kind": "capability",
-      "status": "achieved",
+      "status": "partial",
       "criteria": [
         {
           "id": "coedit",
@@ -63224,16 +63235,17 @@
         },
         {
           "id": "professional-canvas",
-          "text": "工作台PPT页面栏/增删复制排序、直接文字编辑与对象移动缩放旋转组合、人工→AI→人工、统一撤销保存冷开及非目标复杂结构保全。",
+          "text": "工作台PPT页面栏/增删复制排序、直接文字编辑与对象移动缩放旋转组合、人工→AI→人工、统一撤销保存冷开及非目标复杂结构保全。 Windows 中文输入须核真实候选提交，不能用合成事件代签。",
           "requires": [
             "ui",
             "human-edit",
             "history",
             "save-cold",
             "preservation",
-            "real-model"
+            "real-model",
+            "windows-ime"
           ],
-          "status": "verified",
+          "status": "pending",
           "required": true,
           "reviewRequired": true,
           "target": [
@@ -63319,14 +63331,18 @@
           }
         }
       ],
-      "continuation": null,
+      "continuation": {
+        "disposition": "blocked",
+        "reason": "待可用的 Windows 原生中文候选提交现场。原有实证在原范围保留。",
+        "action": "待可用的真实 Windows 中文候选输入现场，共用 G14 接手、历史与保存冷开证据。合成回放不代签。 见 NEXT_EXECUTION.md#active-frontier。"
+      },
       "notes": [
         "初始化依据为2026-11-02主审覆盖核查；历史已验范围保留，新增实现尚未验收。",
         "按ppt-acceptance-0615.json逐条件核验；各旧包与当前0540冷开身份分开，复杂动画/全文件兼容/听感不外推。",
         "2026-11-08 当前源码Word/PPT原生中文输入已实证：Word a3阶段passed；PPT a4真实输入/单History/保存，零模型posterior保留同一b747…条目实际UndoSave/RedoSave/newPID冷开通过。根因是SDK替换节点导致React组合结束通知遗漏，97原生capture修复；a3/a4 failed原状态及旧ae808安装包失败不改写。"
       ],
       "authorizationRef": "果铃工作台-目标偏移审计与开发纠偏方案-2026-11-02.md#五、重新收敛的下一阶段开发任务、优先级与验收条件",
-      "contractHash": "1673dfb0840df60bf679ec681145295082218fa8f7a952ec36e65aac16125ddf",
+      "contractHash": "3284f2ecf834df9ce709bbee80f077264d455810ef5f29d2ebf734805745a680",
       "contractChanges": [
         {
           "at": "2026-11-02T20:42:22.981Z",
@@ -63335,6 +63351,14 @@
           "reason": "用户2026-11-03明确要求新增专业画布/跨格式引用与真实WordExcel共编必要条件；不删除历史已验条件",
           "reviewRef": "docs/archive/20261025-20261118-workbench-reports/果铃工作台-多格式人机共编技术路线研究与开发方案-2026-11-03.md",
           "decisionRef": "docs/archive/20261025-20261118-workbench-reports/果铃工作台-多格式人机共编技术路线研究与开发方案-2026-11-03.md#1.-决策摘要"
+        },
+        {
+          "at": "2026-12-21T09:04:37.928Z",
+          "before": "1673dfb0840df60bf679ec681145295082218fa8f7a952ec36e65aac16125ddf",
+          "kind": "scope",
+          "reason": "2026-12-21 用户批准以未决用户结果选题，区分来源定位、写回和真实交件，强化判据并保留既有承诺。",
+          "decisionRef": "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#owner-architecture",
+          "reviewRef": "docs/development-plan/NEXT_EXECUTION.md#active-frontier"
         }
       ],
       "acceptanceReview": {
@@ -67861,8 +67885,12 @@
       "source": "docs/development-plan/NEXT_EXECUTION.md#当前批次office-接完整",
       "promise": "Office 居 GLX 之后，提供高保真播放或预览、AI 全能力改写及人工常用编辑，结果可保存、冷开及原生回存。",
       "kind": "capability",
-      "status": "achieved",
-      "continuation": null,
+      "status": "partial",
+      "continuation": {
+        "disposition": "blocked",
+        "reason": "待可用的 Windows 原生中文候选提交现场。原有实证在原范围保留。",
+        "action": "待 G09 同一真实输入现场，核对原件与常见编辑、撤销和冷开。 见 NEXT_EXECUTION.md#active-frontier。"
+      },
       "criteria": [
         {
           "id": "ppt-fidelity",
@@ -68128,12 +68156,14 @@
         },
         {
           "id": "ppt-human",
-          "text": "人工完成页面管理、直接文字及常用对象编辑，沿 G09 恢复条件验证原生中文 IME。",
+          "text": "人工完成页面管理、直接文字及常用对象编辑，沿 G09 恢复条件验证原生中文 IME。 与 G09 共用真实候选提交、撤销、保存、冷开证据。",
           "requires": [
             "ui",
-            "human-edit"
+            "human-edit",
+            "windows-ime",
+            "save-cold"
           ],
-          "status": "verified",
+          "status": "pending",
           "reference": "G09.coedit、G09.professional-canvas",
           "remaining": [],
           "historicalTargets": [
@@ -69338,7 +69368,7 @@
         }
       ],
       "authorizationRef": "用户 2026-11-04 产品定位原话：\n果铃工作台已升级为通用办公agent，虽然主打的是果铃工程本身的创作能力作为首要卖点，但仍需要完整的office能力，以及未来的任务管理、视频编辑、图片编辑、邮件管理等诸多能力，从核心能力来说，应该说glx首位，仅次于glx的就是office，不追求全量复制重型office引擎但需要保证高保真播放及AI全能力改写。\n后续我会接着内容创作质量和效率的专项工作，最近需要先把office接完整。\n\n同日确认：首批 PPT、Word 沿用 G08、G11 的代表样本判法，Excel 看数字格式、合并、列宽、图表呈现及公式结果。Word 人工编辑覆盖正文格式、拆合段、富文本粘贴和表格输入，Excel 覆盖值与公式、范围粘贴、列宽和工作表操作。填充、丰富格式、行列及合并编辑列为后续扩展。随后确认通用深改样本与原件保全判据。\n\n本轮用户明确扩大G14：三个真正可用的轻量专业编辑器同时建立日常人工编辑与AI深改；Word为核心主线之一；Excel填充、格式、行列及合并纳入本轮。见主方案“本轮用户范围校准”。",
-      "contractHash": "8e1a018e149a741a92c14a9669b2d53a4345fc617fc8a623ef77def12b6f9c2c",
+      "contractHash": "56524108096ae75cb503477d9548d306e05fd0e8e3a2d3d179afd88ecf76601d",
       "contractChanges": [
         {
           "at": "2026-11-03T18:04:19.727Z",
@@ -69363,6 +69393,14 @@
           "reason": "按已授权G14条件补充独立真实收据review并登记已完成范围；保留原promise/text/requires/断言，增加reviewRequired，不降低任何条件。原生IME与Word跨引擎版式仍pending。",
           "reviewRef": "output/office-complete-20261104/finalization/g14-receipt-review.json",
           "decisionRef": "docs/development-plan/EXECUTION_CHECKPOINT.json#G14.authorizationRef"
+        },
+        {
+          "at": "2026-12-21T09:04:37.928Z",
+          "before": "8e1a018e149a741a92c14a9669b2d53a4345fc617fc8a623ef77def12b6f9c2c",
+          "kind": "scope",
+          "reason": "2026-12-21 用户批准以未决用户结果选题，区分来源定位、写回和真实交件，强化判据并保留既有承诺。",
+          "decisionRef": "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#owner-architecture",
+          "reviewRef": "docs/development-plan/NEXT_EXECUTION.md#active-frontier"
         }
       ],
       "acceptanceBoundary": "Current installed-Word16 DOCX and actual native IME samples now qualified by independent review; other original Office evidence reused within its tested scope. No all-DOCX, no-Word machine, all-device, SmartArt-without-sample or final-package-runtime extrapolation.",
@@ -69655,12 +69693,13 @@
         },
         {
           "id": "qualified-cost",
-          "text": "以真实首次合格成果作比较，核算模型请求、工具、缓存和未缓存输入、输出、费用、协作启动与交齐、返工、恢复和人工接手。按可比质量与投入判断适用任务的协作净收益。保留原失败及未知用量，不把未合格耗时作首次合格。",
+          "text": "以真实首次合格成果作比较，核算模型请求、工具、缓存和未缓存输入、输出、费用、协作启动与交齐、返工、恢复和人工接手。按可比质量与投入判断适用任务的协作净收益。保留原失败及未知用量，不把未合格耗时作首次合格。 复用真实可比任务，未合格、首败和费用未知分别列出。",
           "status": "pending",
           "required": true,
           "requires": [
             "real-model",
-            "metrics"
+            "metrics",
+            "review"
           ]
         }
       ],
@@ -69669,11 +69708,11 @@
         "taskIds": [
           "WORKFLOW-ACCEPTANCE-EVIDENCE-20261109"
         ],
-        "action": "适合的复杂多成果新委托按现行选档独验，从作者入口核交班、首次合格和协作净收益。保留原失败与长稿 P90 缺口。撤销指定 Luna 的旧实验前提，不重发电台、旧题或未知请求。"
+        "action": "待同质真实任务核首次合格、交齐、返工及接手全程，保留旧失败与长稿尾部缺口。 见 NEXT_EXECUTION.md#active-frontier。"
       },
       "notes": "2026-11-10重评保留原promise/criteria，不改变G16验收条件；成熟LangGraph原型、产品观察器窄修及两次受控Luna对照是支持性增量，不代表G16已完成。 2026-11-10正式集成：whole-result-reliability按原r10真实Luna首创及独立实际路径/视觉/保存冷开核验登记；qualified-cost仍pending，保留预编排条件性时间收益、较高未缓存输入、自适应失败和GLX无精确T1边界。见output/workflow-integration-20261110/RESULT.md。 2026-11-10接续纠偏：原whole-result-reliability核验把通用控制台当成作者路径，现恢复pending；原审查和证据不删改，纠偏见output/workflow-intent-20261110/RESULT.md。 2026-11-10本轮结算：70621847完成意图编译、来源/成果交接、一个creation原型、隔离/权限窄修及失败检查显式替代；零模型主树80+78项、类型与构建通过。有限4个Luna root全部原样结算；新GLX第21步和视觉失败，T1 null，G16两条件继续pending，不以本轮开发任务verified代替产品效果完成。完整证据见output/workflow-intent-20261110/RESULT.md。 2026-11-10本轮接续：本地HEAD287629fa完成上下文/ACP/Workflow独立检查和生成写锁整改；最终139项集成、类型及真实Electron零模型验证通过。有限真实共80requests/79usage，24页原保存解锁375.201秒但质量失败、T1 null；whole-result-reliability、qualified-cost及长期20–30页P90≤600秒仍未达成，保留原promise/criteria/targets/evidence，不以开发task verified代替产品效果。证据见output/workflow-efficiency-20261110/RESULT.md。 历史记录及原始依据保留于 output/workflow-20261109/RESULT.md 等。2026-12-20 用户批准改验适档复杂交接，取代以上旧选模、实验名额及启动条件。旧候选和电台首败仅留证，不重发。两项仍待验，长稿 P90 承诺保留。",
       "authorizationRef": "本轮用户请求：果铃工作台：通用 Workflow 基础设施建设、自适应编排与真实产品集成（2026-11-09）；范围及原始结果见 output/workflow-20261109/RESULT.md",
-      "contractHash": "e62df6982d162b9b4178ccdce3e0a956a7d54829e2208bc37876a1ae356f5f57",
+      "contractHash": "6687b75d7d81947cfb032a53c2cf9df3875584319006ba56547be88cb7c4d915",
       "contractChanges": [
         {
           "at": "2026-12-20T04:02:12.050Z",
@@ -69682,6 +69721,14 @@
           "reason": "2026-12-20 用户批准架构收敛方案并要求同步 Goal 与判据。标准源码与专业原件优先，默认轻量建议、通用映射、按需作者辅助、断模共编、原生轻交付，按首次合格与再编辑成本验收。G16 取消强制 Luna 高难独作，保留质量与协作成本。只改待验范围，不签收。",
           "reviewRef": "docs/development-plan/ai-native/08-acceptance.md#v3",
           "decisionRef": "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#owner-architecture"
+        },
+        {
+          "at": "2026-12-21T09:04:37.928Z",
+          "before": "e62df6982d162b9b4178ccdce3e0a956a7d54829e2208bc37876a1ae356f5f57",
+          "kind": "scope",
+          "reason": "2026-12-21 用户批准以未决用户结果选题，区分来源定位、写回和真实交件，强化判据并保留既有承诺。",
+          "decisionRef": "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#owner-architecture",
+          "reviewRef": "docs/development-plan/NEXT_EXECUTION.md#active-frontier"
         }
       ]
     },
@@ -73815,19 +73862,22 @@
       "criteria": [
         {
           "id": "A2",
-          "text": "保留完整创作环境。默认随已有说明给一次可忽略的轻量建议。明确编辑困难可在授权创作中随正常回执给出事实，作者自选是否整理源稿。不按话术分类、强制协议、技术栈或额外轮次。 保留本包及第 11 章相应承诺。",
+          "text": "保留完整创作环境。默认随已有说明给一次可忽略的轻量建议。明确编辑困难可在授权创作中随正常回执给出事实，作者自选是否整理源稿。不按话术分类、强制协议、技术栈或额外轮次。 保留本包及第 11 章相应承诺。 验正常委托时作者实际收到的轻量建议和工作能力，不要求采纳。",
           "status": "pending",
           "requires": [
-            "operation"
+            "operation",
+            "real-model"
           ],
           "reviewRequired": true
         },
         {
           "id": "P1",
-          "text": "让有价值的材料赶在创作决定之前到达，覆盖原章对应包全部承诺与第11章对应取舍",
+          "text": "让有价值的材料赶在创作决定之前到达，覆盖原章对应包全部承诺与第11章对应取舍 实证材料在相关决定前可达、作者自主采用与保留未存手改的同稿交件，三者分开核实。",
           "status": "pending",
           "requires": [
-            "operation"
+            "operation",
+            "real-model",
+            "human-edit"
           ],
           "reviewRequired": true
         },
@@ -73860,12 +73910,23 @@
         },
         {
           "id": "M3",
-          "text": "专业编辑沿实际来源作用于绘制、数据和程序行为，保留原作及已有可编辑范围。通用映射和作者辅助分别核实，协助后无需模型仍能从画面修改并维持状态与热区。 保留本包及第 11 章相应承诺。",
+          "text": "专业编辑沿实际来源作用于绘制、数据和程序行为，保留原作及已有可编辑范围。通用映射和作者辅助分别核实，协助后无需模型仍能从画面修改并维持状态与热区。 保留本包及第 11 章相应承诺。 定位不能授权写回。核同源自动接回、异源不串改、未证手改可恢复。直接可改按实记录。遇阻由原作者自主找源或整理，同稿断模再改、撤销、保存冷开与再交，未发生的辅助不代签。",
           "status": "pending",
           "requires": [
-            "operation"
+            "operation",
+            "source-identity",
+            "real-model",
+            "human-edit",
+            "save-cold"
           ],
-          "reviewRequired": true
+          "reviewRequired": true,
+          "assertions": [
+            {
+              "kind": "source-identity",
+              "pointer": "/sourceIdentityPassed",
+              "equals": true
+            }
+          ]
         },
         {
           "id": "E1",
@@ -73891,10 +73952,10 @@
         "taskIds": [
           "AI-NATIVE-J03"
         ],
-        "action": "在下一件有需要的创作检验轻量指导与按需辅助，核专业原件、工作簿、程序状态及直编。仅对已出现的实际缺口深入。"
+        "action": "先消除同址异源手改误移，回同稿核 A2、P1、M3。保留已有联合结果的实际范围，未发生的作者辅助不补演。 见 NEXT_EXECUTION.md#active-frontier。"
       },
       "authorizationRef": "2026-12-18 用户 /goal 01a28937-23a4-7a63-93ea-50c52c4b1ce0，启动整合 Phlowork 后全部28个工作包、六处联合验收及原始产品目标；本次授权必要的现有付费验证，Astra 仅 GPT-6.3、正式对照统一 High、Luna 仅轻量。",
-      "contractHash": "0f9e094a89d93d1911edede449fa3554aefa31c23391f83c756b760d01d32721",
+      "contractHash": "33d08c80dd492f4622a1a04f548f92fe1583874f04f22dd5016638d67d718f92",
       "contractChanges": [
         {
           "at": "2026-12-20T04:02:12.051Z",
@@ -73903,6 +73964,14 @@
           "reason": "2026-12-20 用户批准架构收敛方案并要求同步 Goal 与判据。标准源码与专业原件优先，默认轻量建议、通用映射、按需作者辅助、断模共编、原生轻交付，按首次合格与再编辑成本验收。G16 取消强制 Luna 高难独作，保留质量与协作成本。只改待验范围，不签收。",
           "reviewRef": "docs/development-plan/ai-native/08-acceptance.md#v2",
           "decisionRef": "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#owner-architecture"
+        },
+        {
+          "at": "2026-12-21T09:04:37.930Z",
+          "before": "0f9e094a89d93d1911edede449fa3554aefa31c23391f83c756b760d01d32721",
+          "kind": "scope",
+          "reason": "2026-12-21 用户批准以未决用户结果选题，区分来源定位、写回和真实交件，强化判据并保留既有承诺。",
+          "decisionRef": "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#owner-architecture",
+          "reviewRef": "docs/development-plan/NEXT_EXECUTION.md#active-frontier"
         }
       ]
     },
@@ -74061,28 +74130,35 @@
       "criteria": [
         {
           "id": "V3",
-          "text": "按首次合格、实际交齐、接手及再交付核算全程与长稿。分列等待、人工、辅助整理、文件与依赖开销、缓存输入、未缓存输入、输出和费用，保留失败、缺报与尾部表现。 保留本包及第 11 章相应承诺。",
+          "text": "按首次合格、实际交齐、接手及再交付核算全程与长稿。分列等待、人工、辅助整理、文件与依赖开销、缓存输入、未缓存输入、输出和费用，保留失败、缺报与尾部表现。 保留本包及第 11 章相应承诺。 保留真实用量缺报、失败和首次可操作与首次合格的差别。",
           "status": "pending",
           "requires": [
-            "operation"
+            "operation",
+            "real-model",
+            "metrics"
           ],
           "reviewRequired": true
         },
         {
           "id": "V4",
-          "text": "按真实原任务与外部独立对照评价首创质量、用户直接修改、保留手改的续作、持续生产和独立交付。无新增价值的可选做法退出，样本不足保留未证。 保留本包及第 11 章相应承诺。",
+          "text": "按真实原任务与外部独立对照评价首创质量、用户直接修改、保留手改的续作、持续生产和独立交付。无新增价值的可选做法退出，样本不足保留未证。 保留本包及第 11 章相应承诺。 须有独立对照的实际作品、接手和再交证据。",
           "status": "pending",
           "requires": [
-            "operation"
+            "operation",
+            "real-model",
+            "external-comparison"
           ],
           "reviewRequired": true
         },
         {
           "id": "joint",
-          "text": "同等预算与合格线核算首次及两次改编和迁移，独立裸 API 与通用 Agent 实测。以实际交齐与接手为准，分列质量、时间、用量费用、人工补救、体积及维护成本。保留失败，不能以回放或一次内部胜出代签。",
+          "text": "同等预算与合格线核算首次及两次改编和迁移，独立裸 API 与通用 Agent 实测。以实际交齐与接手为准，分列质量、时间、用量费用、人工补救、体积及维护成本。保留失败，不能以回放或一次内部胜出代签。 缺项保持未证，独立通用 Agent 与裸 API 分开核算，授权不足不发。",
           "status": "pending",
           "requires": [
-            "joint-operation"
+            "joint-operation",
+            "real-model",
+            "external-comparison",
+            "metrics"
           ],
           "reviewRequired": true
         }
@@ -74092,10 +74168,10 @@
         "taskIds": [
           "AI-NATIVE-J06"
         ],
-        "action": "延续可比的独立外部实测，保留两组首败与接手差额。按交齐、首次合格和维护成本核 V3/V4，已结与未知请求不重发。"
+        "action": "仅在新证据能改变判断时核 V3、V4 及联合对照。保留首败、未报、人工取件和迁移缺口，不重开已结或未知实发。 见 NEXT_EXECUTION.md#active-frontier。"
       },
       "authorizationRef": "2026-12-18 用户 /goal 01a28937-23a4-7a63-93ea-50c52c4b1ce0，启动整合 Phlowork 后全部28个工作包、六处联合验收及原始产品目标；本次授权必要的现有付费验证，Astra 仅 GPT-6.3、正式对照统一 High、Luna 仅轻量。",
-      "contractHash": "ace3711364ba502b3f7a29d3cde853f76c8b37c30d38ddb5768371c4a7b297af",
+      "contractHash": "f6af8a87f3c0ce0b4250672badfeabc0e050d7691ab4204c183efc8c60a3a7d3",
       "contractChanges": [
         {
           "at": "2026-12-20T04:02:12.051Z",
@@ -74104,6 +74180,14 @@
           "reason": "2026-12-20 用户批准架构收敛方案并要求同步 Goal 与判据。标准源码与专业原件优先，默认轻量建议、通用映射、按需作者辅助、断模共编、原生轻交付，按首次合格与再编辑成本验收。G16 取消强制 Luna 高难独作，保留质量与协作成本。只改待验范围，不签收。",
           "reviewRef": "docs/development-plan/ai-native/08-acceptance.md#v2",
           "decisionRef": "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#owner-architecture"
+        },
+        {
+          "at": "2026-12-21T09:04:37.930Z",
+          "before": "ace3711364ba502b3f7a29d3cde853f76c8b37c30d38ddb5768371c4a7b297af",
+          "kind": "scope",
+          "reason": "2026-12-21 用户批准以未决用户结果选题，区分来源定位、写回和真实交件，强化判据并保留既有承诺。",
+          "decisionRef": "docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md#owner-architecture",
+          "reviewRef": "docs/development-plan/NEXT_EXECUTION.md#active-frontier"
         }
       ]
     }
