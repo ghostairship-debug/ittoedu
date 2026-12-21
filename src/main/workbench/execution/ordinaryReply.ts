@@ -4,13 +4,14 @@ import { recordedPermissionMode } from '../../../shared/workbench/executionPermi
 import { toolRegistration } from '../../../core/tools/ToolCatalog'
 import { serviceToolOutcome } from '../../../core/tools/modelToolResult'
 import { authorPageRange, htmlAuthorRead } from '../../../core/tools/htmlAuthorRead'
-import { containsTarget, htmlProgramTextOrigin, readTarget } from '../../../core/tools/ToolTargets'
+import { containsTarget, htmlProgramTextOrigin, readHtmlAuthorField, readTarget, replaceCourseAuthorField } from '../../../core/tools/ToolTargets'
 import type { ToolTarget } from '../../../shared/workbench/tools'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import { pageSources, referencedSources, type PageSource } from '../../../shared/html/pageSources'
 import { createHtmlSourceLocator } from '../../../shared/html/htmlSourceLocator'
 import { programTextOrigin } from '../../../core/course/programTextSource'
+import { writesTextOverride } from '../../../core/components/authoring/componentAuthorEdits'
 import { webAuthorChanges } from '../../../core/course/webAuthorContent'
 import { projectEntryDirectory } from '../../../core/projectFiles/componentPlatform'
 import { programAuthorFiles } from './programSelectionContext'
@@ -48,6 +49,8 @@ export function programSelection(selection: readonly ToolTarget[] = []) {
       || !target.fieldScope && !target.dataPath && target.from === undefined && target.to === undefined))
 }
 
+const displayTextEffect = '替换此处仅覆盖画面文字，不改程序数据。'
+
 /** The selected program is a page with its own source tree. The private
  * project paths stay with the host and never need to appear in the answer. */
 function programPage(snapshot: DocumentSnapshot, selection: readonly ToolTarget[] = []) {
@@ -71,8 +74,17 @@ function programPage(snapshot: DocumentSnapshot, selection: readonly ToolTarget[
       ? locator.locateAuthorRecord({ kind: field.kind, binding, scope, overrides }, authorKey) : undefined
     const resolved = field.kind === 'text' && !field.sourceRegion ? programTextOrigin(instance, field) : undefined
     const origin = resolved && (resolved.file.path ? byName.get(resolved.file.path)?.text : source) !== resolved.file.text ? null : resolved
+    const value = overrides.text ?? field.initialValue
+    let textEffect: string | undefined
+    if (field.kind === 'text' && !field.sourceRegion && !resolved && typeof value === 'string') {
+      // As in the canvas, plan the current value without committing it.
+      // A generated caption can also belong to an editable chart field.
+      try {
+        if (writesTextOverride(field, replaceCourseAuthorField(snapshot.model, target, value))) textEffect = displayTextEffect
+      } catch { /* No proven edit for this selection. */ }
+    }
     return [{ target, material: {
-      value: overrides.text ?? field.initialValue, element: hit ? source.slice(hit.elementSpan.start, hit.elementSpan.end) : binding?.path.at(-1)?.tag,
+      value, textEffect, element: hit ? source.slice(hit.elementSpan.start, hit.elementSpan.end) : binding?.path.at(-1)?.tag,
       ...(origin && { source: captionSource(origin, name) }),
       range: hit?.valueSpan ? { from: hit.valueSpan.start, to: hit.valueSpan.end } : undefined,
     } }]
@@ -112,9 +124,16 @@ function htmlMaterial(snapshot: DocumentSnapshot, view: ReturnType<typeof htmlAu
       const range = authorPageRange(view, item)
       return { ...range, value: source.slice(range.from, range.to) }
     }
-    const caption = htmlProgramTextOrigin(source, files, item)
-    return { value: readTarget(snapshot.model, item), ...(caption && { source: captionSource(caption, pageName(snapshot)) }),
-      ...(item.kind === 'html-author-field' && { path: item.record.binding.path, textIndex: item.record.binding.textIndex }) }
+    if (item.kind !== 'html-author-field') return { value: readTarget(snapshot.model, item) }
+    // Use the same effective record and lookup as text.replace. An absent
+    // writer permits a display override, an ambiguous writer does not.
+    const { value, record } = readHtmlAuthorField(snapshot.model, item)
+    const caption = htmlProgramTextOrigin(source, files, { ...item, record })
+    const textEffect = item.field === 'text' && !item.source && !caption
+      ? caption === null ? '无法唯一定位这处动态文字的程序数据。' : displayTextEffect
+      : undefined
+    return { value, path: record.binding.path, textIndex: record.binding.textIndex, textEffect,
+      ...(caption && { source: captionSource(caption, pageName(snapshot)) }) }
   })
   const material = ['当前网页 ' + JSON.stringify(pageName(snapshot)),
     ...(picked.length ? ['选区 ' + JSON.stringify(picked)] : []),

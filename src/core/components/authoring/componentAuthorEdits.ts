@@ -26,6 +26,13 @@ function scanAuthorHtml(data: JsonValue | undefined, source: string): HtmlSource
   return scan
 }
 
+/** The first override can create the whole record. A source edit may also update its binding. */
+export function writesTextOverride(spot: ComponentAuthorField, edits: ComponentEdit[]): boolean {
+  if (spot.kind !== 'text' || !spot.authorKey) return false
+  const path = ['records', spot.authorKey, 'overrides', 'text']
+  return edits.some(edit => edit.type === 'authoring.set' && edit.path.every((key, index) => key === path[index])
+    && typeof authorSpotValue(edit.value, path.slice(edit.path.length)) === 'string')
+}
 function usesRecordOwner(project: CourseProjectV10, spot: ComponentAuthorField & { instanceId: string }): boolean {
   if (!spot.authorKey || !spot.binding) return false
   const path = spot.dataPath

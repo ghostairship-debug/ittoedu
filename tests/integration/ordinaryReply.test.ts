@@ -544,6 +544,55 @@ it.each([
   expect(documents.registry.get(documentId).read()).toMatchObject({ dirty: true, undoDepth: 1, model: { source: source.replace('a:20', 'a:19') } })
 })
 
+it.each(['display', 'data', 'ambiguous'] as const)('shows what replacing the picked number changes before the edit (%s)', async mode => {
+  const write = 'document.getElementById("count").textContent='
+  const source = '<body><output id="count"></output><script>const config={n:12};'
+    + (mode === 'display' ? 'const output=id=>document.getElementById(id);output("count").textContent=' : write)
+    + 'config.n;' + (mode === 'ambiguous' ? write + '12;' : '') + '</script></body>'
+  const { send, requests, workspace, documents } = await fixture(mode === 'ambiguous' ? ['先保留。'] : [
+    { name: 'text.replace', input: { content: '15', finish: true } }])
+  const path = join(workspace.rootPath, 'count.html')
+  await writeFile(path, source)
+  const { documentId, epoch, revision } = await documents.open(path)
+  const target: HtmlAuthorFieldTarget = { kind: 'html-author-field', field: 'text', authorKey: 'count',
+    record: { kind: 'text', overrides: {}, binding: { kind: 'dom', baseline: '12', textIndex: 0,
+      path: [{ tag: 'body', index: 1 }, { tag: 'output', index: 0, attributes: { id: 'count' } }] } } }
+  await send('这里换成 15。', {
+    documents: splitComposerReferences([{ documentId, epoch, revision, writable: [{ kind: 'document' }], selection: [target] }]),
+  })
+  const material = requests[0].messages.map(m => m.content).join('\n')
+  expect(material.includes('仅覆盖画面文字')).toBe(mode === 'display')
+  expect(material.includes('无法唯一定位')).toBe(mode === 'ambiguous')
+  expect(material.includes('"field":"n"')).toBe(mode === 'data')
+  const current = documents.registry.get(documentId).read()
+  expect(current.undoDepth).toBe(mode === 'ambiguous' ? 0 : 1)
+  if (current.model.kind !== 'text') throw Error()
+  expect(current.model.source).toContain(mode === 'data' ? 'config={n:15}' : 'config={n:12}')
+  if (mode === 'display') expect(current.model.source).toContain('"text":"15"')
+  expect(await readFile(path, 'utf8')).toBe(source)
+})
+
+it('reports a generated GLX caption as display-only when replacement writes an override', async () => {
+  await loadBuiltinComponentSource('guoling.html-program')
+  const project = createBlankProgramProject(), id = project.rootIds[0]!
+  const html = '<body><output></output><script>const n=12;document.querySelector("output").textContent=n*2</script></body>'
+  project.instances[id]!.data = { html }
+  const { send, documents, requests } = await fixture([{ name: 'text.replace', input: { content: '30', finish: true } }])
+  const { documentId, epoch, revision } = await documents.internalAPI.create({ kind: 'course-v10', project,
+    resources: { assets: {}, components: {} } }, '清单.glx')
+  const selected = { kind: 'course-instance' as const, surfaceId: id, instanceId: id, authorField: {
+    kind: 'text' as const, authorKey: 'total', initialValue: '24',
+    binding: { kind: 'dom' as const, baseline: '24', textIndex: 0,
+      path: [{ tag: 'body', index: 1 }, { tag: 'output', index: 0 }] },
+  } }
+  await send('把显示的文字改成 30。', { documents: [{ documentId, epoch, revision,
+    writable: [{ kind: 'document' }], selection: [selected] }] })
+  expect(documents.registry.get(documentId).read()).toMatchObject({ undoDepth: 1, model: { project: { instances: {
+    [id]: { data: { html }, authoring: { records: { total: { overrides: { text: '30' } } } } },
+  } } } })
+  expect(requests[0].messages.map(m => m.content).join('\n')).toContain('仅覆盖画面文字')
+})
+
 it('sends the selected track with its current script and applies only its duration change through a file patch', async () => {
   const oldText = 'alto: {title:"导览",duration:45}'
   const newText = oldText.replace('45', '35')

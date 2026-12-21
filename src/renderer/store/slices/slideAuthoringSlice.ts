@@ -13,7 +13,7 @@ import type { EditorStoreKernel } from '../editorStoreKernel'
 import { createSlideOwnedCommands } from './slideOwnedCommands'
 import { componentIsLocked } from '../../composition/crossSurfaceCommands'
 import { insertComponentDefinitionAtTarget } from '../../components/insertComponentPackages'
-import { authorSpotEdits, authorSpotValue, dataWithSpotEdit } from '../../componentPlatform/surfaces/slide/authorSpots'
+import { authorSpotEdits, authorSpotValue, dataWithSpotEdit, writesTextOverride } from '../../componentPlatform/surfaces/slide/authorSpots'
 import { notifyCourseDrafts, registerCourseDraftProvider, type AdvancedDraftRecovery } from '../../authoring/courseDraftLifecycle'
 import { equalComponentValue } from '../../../shared/componentValue'
 import { resolveComponentPresentation } from '../../../shared/contracts/component-platform'
@@ -51,13 +51,6 @@ export interface SlideContentEdit {
   recoveryBlocked?: string
   /** Current local completion failure; raw input remains owned here. */
   commitError?: string
-}
-/** The first override can create the whole record. A source edit may also update its binding. */
-function writesTextOverride(spot: ComponentAuthorSpot, edits: ComponentEdit[]): boolean {
-  if (spot.kind !== 'text' || !spot.authorKey) return false
-  const path = ['records', spot.authorKey, 'overrides', 'text']
-  return edits.some(edit => edit.type === 'authoring.set' && edit.path.every((key, index) => key === path[index])
-    && typeof authorSpotValue(edit.value, path.slice(edit.path.length)) === 'string')
 }
 function editsProgramText(spot: ComponentAuthorSpot, edits: ComponentEdit[]) {
   return !!spot.binding && !spot.sourceRegion && edits.some(op =>
