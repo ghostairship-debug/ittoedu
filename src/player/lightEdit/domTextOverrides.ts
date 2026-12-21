@@ -2,7 +2,7 @@ import {
   lightEditOverrideKey,
   normalizeLightEditText,
   type LightEditTextOverride,
-} from '../../shared/contracts/runtime/lightEdit'
+} from '../../shared/contracts/runtime/lightEditText'
 import { managedHtmlDocuments, watchManagedHtmlDocuments } from './htmlDocumentRoots'
 
 

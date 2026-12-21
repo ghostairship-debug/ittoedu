@@ -3,6 +3,9 @@ import { parse, type DefaultTreeAdapterTypes } from 'parse5'
 import { parse as parseJavaScript, tokenizer } from 'acorn'
 import { webDataSchema } from './data'
 import type { WebData } from './data'
+import { webResourceReferenceMarker } from './resourceMarker'
+
+export { webResourceReferenceMarker }
 
 /** Resource projection changes only JS literal contents, never regex or comments. */
 export function resolveWebJavaScriptResources(source: string, resolve: (reference: string) => string | undefined, module = false, onEdit?: (edit: { start: number; end: number; value: string }) => void): string {
@@ -264,18 +267,6 @@ export function collectWebNetworkResourceFacts(data: Pick<WebData, 'html' | 'css
   if (typeof data.css === 'string') css(data.css, 'css')
   for (const source of Object.values(data.modules ?? {})) if (typeof source === 'string') javascript(source, true, 'modules')
   return facts
-}
-
-/** Internal projection metadata: asset identity survives equal-content URLs. */
-export function webResourceReferenceMarker(templates: Record<string, string>, bindings: Readonly<Record<string, string>>, resolve: (id: string) => string | undefined): string | undefined {
-  const assets: Record<string, string> = {}, values: Record<string, string> = {}
-  for (const [name, template] of Object.entries(templates)) {
-    const tokens = template.match(/cw-resource:[a-zA-Z0-9_.-]+/g) ?? []
-    if (!tokens.some(token => bindings[token])) continue
-    for (const token of tokens) if (bindings[token]) assets[token] = bindings[token]
-    values[name] = template.replace(/cw-resource:[a-zA-Z0-9_.-]+/g, token => resolve(bindings[token]) ?? token)
-  }
-  return Object.keys(values).length ? JSON.stringify({ templates: Object.fromEntries(Object.keys(values).map(name => [name, templates[name]])), assets, values }) : undefined
 }
 
 /** Refresh only software-projected resource fields which author code has not changed. */

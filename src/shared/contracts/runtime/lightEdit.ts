@@ -1,24 +1,13 @@
 import { z } from 'zod'
+import { lightEditOverrideKey, normalizeLightEditText, type LightEditTextOverride } from './lightEditText'
+
+export { lightEditOverrideKey, normalizeLightEditText, type LightEditTextOverride }
 
 /**
  * M15 light editing of text and images that a Runtime or Component renders on its own.
  * The host recognises visible text at run time and stores edits as rules; Runtime and
  * Component source code is never rewritten and never has to register anything.
  */
-/** Visible text as the host compares it: whitespace runs collapse to one space, ends trimmed. */
-export function normalizeLightEditText(text: string): string {
-  return text.replace(/\s+/g, ' ').trim()
-}
-
-export interface LightEditTextOverride {
-  /** Rendered text before the edit, in `normalizeLightEditText` form. */
-  original: string
-  /** Host-computed signature of where the text appears; absent means every occurrence. */
-  region?: string
-  /** Text shown instead of `original`. */
-  text: string
-}
-
 export const lightEditTextOverrideSchema = z.object({
   original: z.string().min(1)
     .refine((value) => normalizeLightEditText(value) === value, '原文必须是去除多余空白后的可见文字'),
@@ -37,11 +26,6 @@ export const lightEditTextOverridesSchema = z.array(lightEditTextOverrideSchema)
       seen.add(key)
     })
   })
-
-/** Identity of a rule: one replacement per original text and region. */
-export function lightEditOverrideKey(override: Pick<LightEditTextOverride, 'original' | 'region'>): string {
-  return JSON.stringify([override.original, override.region ?? null])
-}
 
 /** Component images are replaced per manifest asset key with a managed project asset. */
 export const lightEditAssetOverridesSchema = z.record(
