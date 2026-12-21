@@ -69,23 +69,31 @@ export function syntax(inputs: Script[]) {
   type Scope = Map<string, AnyNode | null>
   const global: Scope = new Map()
   const scopes = new Map<AnyNode, Scope>()
+  function add(scope: Scope, id: AnyNode) {
+    if (id.type === 'Identifier') scope.set(id.name, scope.has(id.name) ? null : id)
+    else if (id.type === 'AssignmentPattern') add(scope, id.left)
+    else if (id.type === 'RestElement') add(scope, id.argument)
+    else if (id.type === 'ArrayPattern') {
+      for (const item of id.elements) if (item) add(scope, item)
+    } else if (id.type === 'ObjectPattern') {
+      for (const item of id.properties) add(scope, item.type === 'Property' ? item.value : item.argument)
+    }
+  }
   function walk(script: Script, node: AnyNode, parent?: AnyNode, frame = global) {
     if (parent) parents.set(node, parent)
     scripts.set(node, script)
     nodes.push(node)
-    const add = (scope: Scope, id: AnyNode) => {
-      if (id.type === 'Identifier') scope.set(id.name, scope.has(id.name) ? null : id)
+    if (node.type === 'VariableDeclarator') add(frame, node.id)
+    if (node.type === 'ImportDeclaration') for (const item of node.specifiers) add(frame, item.local)
+    if ((node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration') && node.id) add(frame, node.id)
+    if (node.type === 'CatchClause' && node.param) {
+      frame = new Map()
+      add(frame, node.param)
     }
-    if (node.type === 'VariableDeclarator') {
-      if (node.id.type === 'ArrayPattern') {
-        for (const id of node.id.elements) if (id) add(frame, id)
-      } else add(frame, node.id)
-    }
-    if (node.type === 'FunctionDeclaration' && node.id) add(frame, node.id)
     if (isFunction(node) || node.type === 'BlockStatement' || node.type === 'ForStatement' || node.type === 'ForOfStatement'
       || node.type === 'Program' && (script.module || script.attribute)) frame = new Map()
     if (isFunction(node)) {
-      for (const param of node.params) add(frame, param.type === 'AssignmentPattern' ? param.left : param)
+      for (const param of node.params) add(frame, param)
       if (node.type === 'FunctionExpression' && node.id) add(frame, node.id)
     }
     scopes.set(node, frame)

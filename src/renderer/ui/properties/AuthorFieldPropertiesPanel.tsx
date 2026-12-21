@@ -6,7 +6,7 @@ import { equalComponentValue } from '../../../shared/componentValue'
 import { programValueLocations } from '../../../shared/html/programDataContext'
 import type { matchingWorkbookCells, workbookCellContext } from '../../course/programCellReadings'
 import { ProgramWorkbookCells } from './ProgramWorkbookCells'
-import { EmbeddedDesignFields, type WebCellFieldContext } from './EmbeddedDesignFields'
+import { EmbeddedDesignFields, type ProgramCellFieldContext, type WebCellFieldContext } from './EmbeddedDesignFields'
 import { writeProgramValue } from '../../../shared/html/programDataRows'
 import { TrialFigureProperties, type TrialFigureContext } from './TrialFigureProperties'
 import { BufferedInput, PropertyDraftBoundary, PropertyDraftFieldBoundary } from './PropertyControls'
@@ -26,6 +26,7 @@ export interface AuthorFieldPropertiesContext {
   readonly trialFigure?: TrialFigureContext
   readonly lessonPath?: LessonPathContext
   readonly program?: { html: string; field: ComponentAuthorField; modules?: { path: string; text: string }[]
+    cell?(location: ReturnType<typeof programValueLocations>[number], path: string): ProgramCellFieldContext
     original?: { version: string; contains(path: string): boolean; find(): ReturnType<typeof programJsxValues>
       change(file: { path: string; text: string }, source: string): Promise<void> }
     workbook?: { documentId: string; selection: Extract<CourseInteractionSelection, { kind: 'author-field' }>
@@ -104,10 +105,13 @@ function ProgramValues({ program }: { program: Program }) {
       <code style={{ display: 'block', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
         {location.before}<mark>{location.file.text.slice(location.start, location.end)}</mark>{location.after}
       </code>
+      {location.uses?.map(use => <small key={use} style={{ display: 'block', overflowWrap: 'anywhere' }}>引用片段　<code>{use}</code></small>)}
       <BufferedInput label={location.label} value={location.value}
         type={typeof location.value === 'number' ? 'number' : 'text'} preserveWhitespace={typeof location.value === 'string'}
         onCommit={next => program.change(writeProgramValue(location.file.text, location,
           typeof location.value === 'number' ? Number(next) : next), location.file.path || undefined)} />
+      {program.cell && location.canReadCell &&
+        <EmbeddedDesignFields context={program.cell(location, location.file.path)} />}
     </PropertyDraftFieldBoundary>)}
   </>
 }

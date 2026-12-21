@@ -12,11 +12,14 @@ import { bindWorkbookText, refreshWorkbookText, type WorkbookTextSelection } fro
 type Model = { project: CourseProjectV10; resources: DocumentResources }
 type TextChange = WorkbookTextSelection | { type: 'unlink' }
 
-export function canBindWebText(spot: ComponentAuthorField, record?: ComponentAuthorRecord) {
-  const binding = record?.binding ?? spot.binding
-  return spot.kind === 'text' && !!binding && !record?.workbookReading && !binding.textSlot &&
-    !binding.textOrigin && !binding.textRevision && !binding.context &&
-    Object.keys(spot.scope ?? {}).every(k => k.startsWith('dom:'))
+export function canBindWebText(spot: ComponentAuthorField, instance: ComponentInstance) {
+  const key = spot.authorKey
+  if (!key || spot.kind !== 'text') return false
+  const record = instance.authoring?.records?.[key], binding = record?.binding ?? spot.binding
+  if (!binding || record?.workbookReading || binding.textSlot || binding.textOrigin || binding.textRevision ||
+    binding.context || Object.keys(spot.scope ?? {}).some(k => !k.startsWith('dom:'))) return false
+  const address = record ?? { kind: 'text', binding, overrides: {}, scope: spot.scope } as const
+  return !!textSource(instance)?.locateAuthorRecord(address, key)?.valueSpan
 }
 
 function textSource(instance: ComponentInstance) {
@@ -44,10 +47,7 @@ export async function planWebTextField(model: Model, spot: ComponentAuthorSpot, 
     const { workbookField, ...local } = record
     return [replaceRecord(instanceId, key, local)]
   }
-  if (record?.workbookField || !canBindWebText(spot, record))
-    throw new Error('请选取网页中独立的静态文字。')
-  const address = record ?? { kind: 'text', binding, overrides: {}, scope: spot.scope } as const
-  if (!textSource(instance)?.locateAuthorRecord(address, key)?.valueSpan
+  if (record?.workbookField || !canBindWebText(spot, instance)
     || (record?.overrides.text ?? binding.baseline) !== initialValue)
     throw new Error('未能核对所选文字的来源，已保留原稿。')
   const field = await bindWorkbookText(model, initialValue, change, run, version)

@@ -48,6 +48,10 @@ function pack([first, ...additional]: SheetReadings[]): string {
 
 const sheetNames = (sheet: Sheet) => sheet.originalName ? [sheet.name, sheet.originalName] : [sheet.name]
 
+export function workbookHasSheet(values: string, name: string) {
+  return unpack(JSON.parse(values)).some(sheet => sheetNames(sheet).includes(name))
+}
+
 function remainingSheets(snapshot: string | undefined, names: Set<string>) {
   return snapshot ? unpack(JSON.parse(snapshot)).filter(sheet => !sheetNames(sheet).some(name => names.has(name))) : []
 }

@@ -6,6 +6,7 @@ import type { ComponentEdit } from '../../shared/contracts/component-platform/op
 import { hasEmbeddedDocumentView, programWorkbooks, workbookProgramLinks, type ComponentAsset, type ComponentInstance, type CourseProjectV10,
   type WorkbookProgram, type WorkbookProgramSelection, type WorkbookView } from '../../shared/contracts/component-platform/project'
 import type { DocumentResources } from '../../shared/workbench/document'
+import { readCellEntry } from '../../shared/workbench/officeCellValue'
 import { shiftEmbeddedWorkbookRef, shiftEmbeddedWorkbookSelection, type WorkbookReferenceChange, type EmbeddedWorkbookRequest, type EmbeddedWorkbookResult } from '../../shared/workbench/embeddedWorkbook'
 import type { OfficeEditContent } from '../../shared/workbench/officeFiles'
 import { sameWorkbookMoves, structuralWorkbookEdits, workbookMovesBetween,
@@ -15,7 +16,7 @@ import { xlsxTrialInputs, xlsxTrialOutputs, type XlsxTrialSelection } from '../.
 import { cellName, position } from '../../shared/workbench/xlsxCoordinates'
 import { parseXlsxSelectionRange } from '../../shared/workbench/xlsxSelection'
 import { freezeWorkbookReadings, normalizeWorkbookAddress, remainingWorkbookSnapshot, splitWorkbookAddress, workbookAddress,
-  workbookReadings } from '../../shared/workbench/workbookRuntime'
+  workbookHasSheet, workbookReadings } from '../../shared/workbench/workbookRuntime'
 import { courseInsertionFrame, hasExplicitCourseInsertionPosition, placeCourseInsertionFrames } from './courseInsertionGeometry'
 import { courseAuthorData, definitionInsertionEdits, resolveCourseInsertionPlacement, type CourseInsertionOptions } from './courseElementInsertion'
 import { adoptSource, insertedSourceLink, planSourceLink, requireUsedOriginal, usedOriginalIds,
@@ -252,8 +253,36 @@ export async function planWorkbookBinding(model: Model, address: EmbeddedSourceA
 
 /** A program can be the only consumer. Keep the editable XLSX and its
  * selected readings together without putting a grid on the reader page. */
-export async function planProgramWorkbook(model: Model, source: { assetId: string } | { name: string; bytes: Uint8Array; workspaceLink?: WorkbookInsertOptions['workspaceLink'] },
-  programId: string, selection: WorkbookProgramSelection, read: string[], run: WorkbookRunner, append = false): Promise<ComponentEdit[]> {
+type ProgramSource = { assetId: string } | { name: string; bytes: Uint8Array; workspaceLink?: WorkbookInsertOptions['workspaceLink'] }
+export async function planProgramWorkbook(model: Model, source: ProgramSource, programId: string,
+  selection: WorkbookProgramSelection, read: string[], run: WorkbookRunner, append = false): Promise<ComponentEdit[]> {
+  return (await prepareProgramWorkbook(model, source, programId, selection, read, run, append)).edits
+}
+
+/** Add exactly the requested cell without replacing other published readings
+ * or a trial. The source expression addresses the same alias as the player. */
+export async function planProgramCell(model: Model, programId: string, cell: { assetId: string; sheet: string; cell: string },
+  version: string, run: WorkbookRunner) {
+  const { assetId, sheet } = cell
+  const authoring = model.project.instances[programId]?.authoring
+  if (authoring?.workbookSnapshot && workbookHasSheet(authoring.workbookSnapshot, sheet))
+    throw new Error('网页正在使用「' + sheet + '」的读数快照。单格关联会替换这张表的旧读数，请在“向网页提供 Excel 数据”中核对并重新关联。')
+  const old = programWorkbooks(authoring).find(item => item.assetId === assetId)
+  const ref = workbookAddress(sheet, cell.cell, old?.sheet ?? sheet)
+  const { edits, link, snapshot } = await prepareProgramWorkbook(model, { assetId }, programId, old ?? { sheet },
+    [...old?.read ?? [], ref], run, true)
+  if (snapshot.binding.fileVersion !== version) throw new Error('工作簿已改变，请重新选取单元格。')
+  const tab = visibleSheet(snapshot, sheet)
+  const entry = tab.cells.find(item => item.cell === cell.cell)
+  readCellEntry(tab, entry)
+  const value = entry?.value
+  if (typeof value !== 'number' && typeof value !== 'string') throw new Error('请选择有数字或文字的单元格。')
+  const reading = splitWorkbookAddress(link.aliases?.[ref] ?? ref, link.sheetAlias ?? link.sheet)
+  return { edits, reading, value }
+}
+
+async function prepareProgramWorkbook(model: Model, source: ProgramSource, programId: string,
+  selection: WorkbookProgramSelection, read: string[], run: WorkbookRunner, append: boolean) {
   const program = model.project.instances[programId]
   if (!program || hasEmbeddedDocumentView(program) || !hasWebContentData(program.data)) throw new Error('请选择要联动的 HTML 程序。')
   const current = programWorkbooks(program.authoring)
@@ -279,7 +308,7 @@ export async function planProgramWorkbook(model: Model, source: { assetId: strin
     const workbookSnapshot = previous || append ? remainingWorkbookSnapshot(old, link.values) : undefined
     edits.push({ type: 'authoring.set', instanceId: programId, path: [], value: courseAuthorData({ ...rest, workbookProgram, workbookSnapshot }) })
   } else edits.push(programEdit(programId, links))
-  return edits
+  return { edits, link, snapshot: result.snapshot }
 }
 
 /** Freeze only what the program could already read. Its HTML and source folder stay editable. */

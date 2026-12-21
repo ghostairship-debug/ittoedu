@@ -9,7 +9,7 @@ import { WEB_DEFINITION } from '../../src/components/web/data'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { embeddedOfficeSource, planOfficeInsertion, type OfficeRenderer } from '../../src/core/course/embeddedOffice'
 import { planOfficeField } from '../../src/core/course/embeddedOfficeFields'
-import { embeddedSource, planWorkbookBinding, planWorkbookInsertion, planWorkbookLink } from '../../src/core/course/embeddedWorkbook'
+import { embeddedSource, planProgramCell, planWorkbookBinding, planWorkbookInsertion, planWorkbookLink, planWorkbookUnbinding } from '../../src/core/course/embeddedWorkbook'
 import { WorkspaceViewConflict } from '../../src/core/course/embeddedSourceLink'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
@@ -85,6 +85,10 @@ it('keeps the linked notice and web reading until the author chooses the moved h
   const moved = read(model, await refresh(swapped, review.version))
   const cold = driver.load(driver.serialize(moved)) as Course
   check(cold, 'B3', 25)
+  const current = { sheet, cell: 'B3', assetId }
+  const fromMoved = await planProgramCell(cold, 'reader', current, resourceContentSha256(swapped), run)
+  expect(fromMoved.reading).toEqual({ sheet, cell: 'C3' })
+  expect(fromMoved.value).toBe(25)
   check(read(cold, await refresh(later, undefined, cold)), 'B3', 26)
 })
 
@@ -262,4 +266,18 @@ it('keeps a chosen caption separate from the program, the source HTML and a seco
   expect(messages.join()).toMatch(/B3.*已手改/)
   expect(latest.caption.authoring?.records?.current).toMatchObject({ workbookField: { cell: 'B3' }, overrides: { text } })
   expect(latest.reader.authoring?.workbookProgram?.read).toEqual(['B3'])
+})
+
+it('adds one reading without replacing other live cells or a frozen sheet with the same name', async () => {
+  const { sheet, driver, model, assetId, version } = await linkedNotice()
+  const cell = { sheet, cell: 'B3', assetId }
+  const apply = (edits: ComponentEdit[]) => driver.apply(model, captureComponentOperation(model.project, edits)) as Course
+  await expect(planProgramCell(model, 'reader', cell, 'stale', run)).rejects.toThrow('工作簿已改变')
+  const extra = await planProgramCell(model, 'reader', cell, version, run)
+  const live = apply(extra.edits).project.instances.reader.authoring!.workbookProgram!
+  expect(live.read).toEqual(['C3', 'B3'])
+  expect(JSON.parse(live.values).cells).toEqual({ C3: 25, B3: 32 })
+  const frozen = apply(planWorkbookUnbinding(model, { assetId }, 'reader'))
+  expect(JSON.parse(frozen.project.instances.reader.authoring!.workbookSnapshot!).cells).toEqual({ C3: 25 })
+  await expect(planProgramCell(frozen, 'reader', cell, version, run)).rejects.toThrow(/快照/)
 })

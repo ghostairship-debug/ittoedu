@@ -3,7 +3,7 @@ import type { ComponentAuthorField } from '../contracts/component-platform/runti
 import type { PageTextScanInput } from '../runtimeText/scanPageText'
 import type { ToolTarget } from '../workbench/tools'
 import { scanHtmlSource } from './htmlSourceScanner'
-import { number, string } from './programRouteSyntax'
+import { number, scripts, string, syntax } from './programRouteSyntax'
 
 interface SourceBlock { file: PageTextScanInput; text: string; start: number; css: boolean }
 interface DataExcerpt { file: PageTextScanInput; offset: number; text: string; place: string; status: string }
@@ -173,21 +173,58 @@ export function programRecordExcerpts(html: string, field: FieldAddress) {
 /** Keep each same-value location separate. A person must inspect the surrounding
  * record and pick the literal to change. Never bind by caption or by row order. */
 export function programValueLocations(html: string, field: ComponentAuthorField, scriptPath?: string) {
+  const caption = field.binding?.baseline.trim()
+  if (!caption || field.kind !== 'text' || field.scope?.['document:path'] || field.scope?.['html:frame']) return []
   const candidates = scriptPath
     ? findProgramData([{ file: { path: scriptPath, text: html, kind: 'js' }, text: html, start: 0, css: false }], [field])?.rows[0] ?? []
     : inlineCandidates(html, field)
-  return candidates.flatMap(({ node, block, caption, hit }) => {
+  const ast = syntax(scripts(html, scriptPath ? 'module' : 'html').inputs.filter(s => !s.attribute))
+  const objects = candidates.flatMap(({ node, block, caption, hit }) => {
     if (node.type !== 'ObjectExpression') return []
     return node.properties.flatMap(p => {
       if (p.type !== 'Property' || p.kind !== 'init') return []
       const key = fieldName(p.key, p.computed), value = literal(p.value)
       if (!key || !caption || typeof value !== 'number' && typeof value !== 'string' || String(value) !== caption) return []
       const start = block.start + p.value.start, end = block.start + p.value.end
-      return [{ start, end, value, label: hit.place + '.' + key,
+      return [{ start, end, value, label: hit.place + '.' + key, uses: undefined,
         before: html.slice(Math.max(block.start + node.start, start - 120), start),
         after: html.slice(end, Math.min(block.start + node.end, end + 100)) }]
     })
   })
+  // A standalone initializer can be the actual input of a calculation. Keep
+  // equal values distinct, including names in different lexical scopes.
+  const refs = new Map<AnyNode, string[]>()
+  const declarations = ast.nodes.flatMap(node => {
+    if (node.type !== 'VariableDeclarator' || node.id.type !== 'Identifier' || !node.init) return []
+    const value = literal(node.init)
+    if (value == null || String(value) !== caption) return []
+    const { offset } = ast.script(node)
+    const start = offset + node.init.start, end = offset + node.init.end
+    const owner = ast.enclosing(node)
+    const name = owner && 'id' in owner && owner.id?.type === 'Identifier' ? owner.id.name : ''
+    const label = name ? name + ' · ' + node.id.name : node.id.name
+    const uses: string[] = []
+    refs.set(node.id, uses)
+    return [{ start, end, value, label, before: html.slice(offset + node.start, start), after: '', uses }]
+  })
+  const readable = new Map<number, number>()
+  for (const node of ast.nodes) {
+    if (node.type === 'Identifier' && refs.size) {
+      const id = ast.bindingAt(node, node.name), uses = id && id !== node && refs.get(id)
+      if (!uses || uses.length >= 2) continue
+      let parent = ast.parent(node)
+      if (!parent || parent.type === 'MemberExpression' && parent.property === node && !parent.computed ||
+        parent.type === 'Property' && parent.key === node && !parent.computed) continue
+      while (parent && !parent.type.endsWith('Statement') && !parent.type.endsWith('Declaration')) parent = ast.parent(parent)
+      if (!parent) continue
+      const snippet = ast.script(node).code.slice(Math.max(node.start - 58, parent.start), Math.min(node.end + 52, parent.end))
+      if (!uses.includes(snippet)) uses.push(snippet)
+    } else if (String(literal(node)) === caption && ast.bindingAt(node, 'window') === undefined) {
+      const { offset } = ast.script(node)
+      readable.set(offset + node.start, offset + node.end)
+    }
+  }
+  return [...objects, ...declarations].map(item => ({ ...item, canReadCell: readable.get(item.start) === item.end }))
 }
 
 /** Return source evidence only. A matching value is never a binding or a row identity. */

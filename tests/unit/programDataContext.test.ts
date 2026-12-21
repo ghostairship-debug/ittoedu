@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
 import { programDataContext, programValueLocations } from '../../src/shared/html/programDataContext'
-import { writeProgramValue } from '../../src/shared/html/programDataRows'
+import { writeProgramCell, writeProgramValue } from '../../src/shared/html/programDataRows'
 import type { ToolTarget } from '../../src/shared/workbench/tools'
 
 function textTarget(baseline: string, scope: Record<string, string> = {}): Extract<ToolTarget, { kind: 'course-instance' }> {
@@ -101,4 +101,25 @@ it('keeps the record evidence small and usable for an unkeyed value after an unr
   expect(hit?.text).toContain('date:`06:50`, score:44')
   expect(hit?.text.length).toBeLessThan(500)
   expect(hit?.status).toContain('节选')
+})
+
+it('shows the actual declaration uses and keeps equal choices separate across functions', () => {
+  const html = '<script>function live(){const n=30;return n>=32} function old(){const n=30;return n}</script>'
+  const values = programValueLocations(html, textTarget('30').authorField!)
+  expect(values.map(item => item.label)).toEqual(['live · n', 'old · n'])
+  expect(values[0].uses).toEqual(['return n>=32'])
+  expect(values[1].uses).toEqual(['return n'])
+  expect(values[0].canReadCell).toBe(true)
+  const result = writeProgramCell(html, values[0], { sheet: '报名', cell: 'B3' }, 33)
+  expect(result).toContain('const n=window.workbook ? window.workbook.sheet("报名").cell("B3") : 33;return n>=32')
+  expect(result).toContain('function old(){const n=30;return n}')
+})
+
+it('only offers workbook expressions where the page can see the global window', () => {
+  const field = textTarget('30').authorField!
+  const code = 'function withRange({window}){const n=30;return n} const item={prior:30}'
+  expect(programValueLocations(code, field, 'main.js').map(item => [item.label, item.canReadCell]))
+    .toEqual([['item.prior', true], ['withRange · n', false]])
+  expect(programValueLocations('import window from "./week.js"; const n=30', field, 'main.js')[0].canReadCell).toBe(false)
+  expect(programValueLocations('try {} catch(window) {const n=30}', field, 'main.js')[0].canReadCell).toBe(false)
 })

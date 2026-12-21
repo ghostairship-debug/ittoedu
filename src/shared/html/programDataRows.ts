@@ -486,6 +486,12 @@ export function writeProgramValue(source: string, { start, end, subtract }: Span
   return source.slice(0, start) + encoded + source.slice(end)
 }
 
+export function writeProgramCell(html: string, span: Span, reading: ProgramCell, value: Scalar) {
+  const quote = (value: Scalar) => JSON.stringify(value).replace(/</g, '\\u003c')
+  const call = 'window.workbook.sheet(' + quote(reading.sheet) + ').cell(' + quote(reading.cell) + ')'
+  return html.slice(0, span.start) + 'window.workbook ? ' + call + ' : ' + quote(value) + html.slice(span.end)
+}
+
 export function applyProgramDataEdit(html: string, edit: ProgramDataEdit, kind: 'html' | 'module' = 'html'): string | undefined {
   const groups = inspect(html, undefined, kind)
   const group = groups.find(group => group.model.key === edit.group)
@@ -498,9 +504,7 @@ export function applyProgramDataEdit(html: string, edit: ProgramDataEdit, kind: 
       const span = values[index]?.get(edit.key)
       if (!span || !field || field.source && !field.reading || model.drawing || model.localWindow || typeof field.value !== typeof edit.value) return
       if (!edit.reading) return field.reading ? writeProgramValue(html, span, edit.value) : undefined
-      const quote = (value: Scalar) => JSON.stringify(value).replace(/</g, '\\u003c')
-      const call = 'window.workbook.sheet(' + quote(edit.reading.sheet) + ').cell(' + quote(edit.reading.cell) + ')'
-      return html.slice(0, span.start) + 'window.workbook ? ' + call + ' : ' + quote(edit.value) + html.slice(span.end)
+      return writeProgramCell(html, span, edit.reading, edit.value)
     }
     const changes: (Span & { value: Scalar })[] = []
     const relative = edit.kind === 'move' && 'dx' in edit

@@ -34,6 +34,8 @@ import { setTableTrial } from '../../../core/course/tableTrial'
 import { useCourseTableSources } from '../XlsxCourseTables'
 import { bindWorkbookProgram, extractEmbeddedWorkbook, readEmbeddedWorkbook, setWorkbookView } from '../embeddedWorkbook'
 import { commitEmbeddedEdits, editOfficeField, extractEmbeddedOffice, fieldWorkbook, inspectFieldWord, inspectFieldWorkbook, readEmbeddedOffice, setOfficeView } from '../embeddedOffice'
+import { planProgramCell } from '../../../core/course/embeddedWorkbook'
+import { writeProgramCell } from '../../../shared/html/programDataRows'
 import { canBindWebText, planWebTextField } from '../../../core/course/webWorkbookFields'
 import { equalComponentValue } from '../../../shared/componentValue'
 import { designJumpPages } from '../../../core/course/embeddedDesign'
@@ -124,6 +126,8 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
   const scaleOwner = read.selectedField ? read.project?.instances[read.selectedField.instanceId] : read.selectedInstance
   const scaleHtml = scaleOwner?.authoring?.workbookProgram && !fieldPath && !figure && !dataSource ? programHtml(scaleOwner) : undefined
   const scale = useMemo(() => scaleHtml ? workbookScale(scaleHtml) : undefined, [scaleHtml])
+  const staticCaption = useMemo(() => read.selectedField && scaleOwner && !hasEmbeddedDocumentView(scaleOwner)
+    && canBindWebText(read.selectedField.field, scaleOwner), [read.selectedField, scaleOwner])
   const textSession = useRef<TextPropertySession | null>(null)
   const cellSession = useRef<{ key: string; cellId: string; baseline: string; baselineContent: ReturnType<typeof tableCellContent>;
     group: string; composing: boolean; sharedDraft: boolean; pending?: { text: string; ack: Promise<void> } } | null>(null)
@@ -369,7 +373,7 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
     const caption = record?.overrides.text ?? binding?.baseline
     return { kind: 'author-field', draftBindingKey: key, fieldKind: graphic ? 'graphic' : selected.field.kind, trialFigure, lessonPath,
       cellField: documentId && instance && project && lessonHtml && !hasEmbeddedDocumentView(instance) && !graphic
-        && !read.activeStateId && authorKey && caption && (record?.workbookField || canBindWebText(selected.field, record)) ? {
+        && !read.activeStateId && authorKey && caption && (record?.workbookField || staticCaption) ? {
         ...fieldBooks(), text: caption, link: record?.workbookField,
         async apply(change, version) {
           const target = liveTarget(), id = instance.id
@@ -395,6 +399,22 @@ export function usePropertiesAuthoringBinding({ onReplaceImage }: { readonly onR
       program: !disabledReason && !graphic && lessonHtml && selected.field.kind === 'text' && binding?.baseline.trim()
         && !selected.field.scope?.['document:path'] && !selected.field.scope?.['html:frame'] ? {
         html: lessonHtml, modules, field: { ...selected.field, binding }, onStale: () => report(STALE),
+        cell: instance && !read.activeStateId && !instance.authoring?.programLink && !hasEmbeddedDocumentView(instance)
+          ? (location, path) => ({
+            ...fieldBooks(), program: { label: location.label, value: location.value },
+            async apply(cell, version) {
+              const target = liveTarget(), id = instance.id, current = target.project.instances[id]
+              const source = path ? modules.find(file => file.path === path)?.text : lessonHtml
+              if (!source || !location.canReadCell || !current || current.authoring?.programLink || target.activeStateId ||
+                componentIsLocked(target.project, id) || programHtml(current) !== lessonHtml ||
+                path && (current.data as WebData).modules?.[path] !== source) throw new Error(STALE)
+              const { edits, value, reading } = await planProgramCell(target, id, cell, version, fieldWorkbook)
+              if (typeof value !== typeof location.value) throw new Error('请选取与源码值类型一致的单元格。')
+              edits.push({ type: 'data.set', instanceId: id, path: path ? ['modules', path] : ['html'],
+                value: writeProgramCell(source, location, reading, value) })
+              await commitEmbeddedEdits(kernel, target, edits, [['instances', id, 'data'], ['instances', id, 'authoring'], ['assets', cell.assetId]])
+            },
+          }) : undefined,
         original: directory && instance && documentId && !read.activeStateId && window.desktopAPI?.embeddedProgram ? {
           version: directory.version,
           contains: path => directory.files.some(f => f.path === path),

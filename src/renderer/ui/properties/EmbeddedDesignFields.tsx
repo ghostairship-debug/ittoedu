@@ -4,7 +4,7 @@ import { Link2, RefreshCw, Unlink2, X } from 'lucide-react'
 import { designFieldSpan, type DesignFieldChange } from '../../../core/course/embeddedDesignFields'
 import type { WorkbookTextSelection } from '../../../core/course/workbookText'
 import type { OfficeCellReference } from '../../../shared/contracts/component-platform/project'
-import { readCell } from '../../../shared/workbench/officeCellValue'
+import { readCellEntry } from '../../../shared/workbench/officeCellValue'
 import type { OfficeDocumentSnapshot } from '../../../shared/workbench/officeDocument'
 import type { Worksheet } from '../../../shared/workbench/xlsxProductivity'
 import type { EmbeddedDesignSnapshot } from '../../composition/embeddedDesign'
@@ -31,7 +31,14 @@ export interface WebCellFieldContext {
   apply(change: WebCellFieldChange, workbookVersion?: string): Promise<void>
 }
 
-type FieldContext = EmbeddedDesignFieldsContext | WebCellFieldContext
+export interface ProgramCellFieldContext {
+  books: WebCellFieldContext['books']
+  workbook: WebCellFieldContext['workbook']
+  program: { label: string; value: number | string }
+  apply(change: { assetId: string; sheet: string; cell: string }, workbookVersion: string): Promise<void>
+}
+
+type FieldContext = EmbeddedDesignFieldsContext | WebCellFieldContext | ProgramCellFieldContext
 
 const message = (reason: unknown) => reason instanceof Error ? reason.message : String(reason)
 
@@ -39,21 +46,23 @@ export function EmbeddedDesignFields({ context, disabled }: { context: FieldCont
   const [open, show] = useState(false)
   const count = 'links' in context ? Object.keys(context.links).length : 0
   const link = 'text' in context && context.link
+  const program = 'program' in context && context.program
   return <>
-    <button type="button" className="secondary-button" aria-label="关联内嵌 Excel" aria-haspopup="dialog"
+    <button type="button" className="secondary-button" aria-label={program ? '用 Excel 设置 ' + program.label : '关联内嵌 Excel'} aria-haspopup="dialog"
       disabled={disabled} onClick={() => show(true)}>
-      <Link2 size={14} /> 关联内嵌 Excel{count > 0 && ' · ' + count}
+      <Link2 size={14} /> {program ? '用 Excel 设置' : '关联内嵌 Excel'}{count > 0 && ' · ' + count}
     </button>
     {link && <p className="property-hint" style={{ overflowWrap: 'anywhere' }}>已关联 · {link.sheet}!{link.cell}</p>}
-    {open && createPortal(<TextFieldDialog current={context} close={() => show(false)} />, document.body)}
+    {open && createPortal(<CellFieldDialog current={context} close={() => show(false)} />, document.body)}
   </>
 }
 
-function TextFieldDialog({ current, close }: { current: FieldContext; close(): void }) {
-  // The selected substring and its commit callback belong to the same page snapshot.
-  const [captured, capture] = useState(() => 'text' in current ? current : undefined)
+function CellFieldDialog({ current, close }: { current: FieldContext; close(): void }) {
+  // Keep the selected text or program value and its commit callback on the same page snapshot.
+  const [captured, capture] = useState(() => 'inspect' in current ? undefined : current)
   const context = captured ?? current
   const web = 'text' in context
+  const program = 'program' in context
   const latest = useRef(context)
   latest.current = context
   const { books } = context
@@ -74,19 +83,24 @@ function TextFieldDialog({ current, close }: { current: FieldContext; close(): v
     .reverse() ?? [], [design])
   const layer = layers.find(item => item.id === selected) ?? layers.find(item => !item.locked) ?? layers[0]
   const text = web ? context.text : layer?.text
-  const ref = web ? context.link : layer && context.links[layer.id]
+  const ref = web ? context.link : !program && layer ? context.links[layer.id] : undefined
   const old = ref && text !== undefined ? designFieldSpan(text, ref) : undefined
   const modified = !old && (!web || !!ref?.text)
   const origin = books.find(item => item.assetId === ref?.assetId)
-  const selecting = !!((web || layer && !layer.locked) && !ref && books.length)
+  const selecting = !!((web || program || layer && !layer.locked) && !ref && books.length)
   const sheets = book?.id === bookId ? book.sheets : undefined
   const sheet = sheets?.find(item => item.name === sheetName) ?? sheets?.[0]
   const choices = useMemo(() => sheet ? worksheetChoices(sheet) : [], [sheet])
   const preview = useMemo(() => {
     if (!sheet || !cell) return
-    try { return { value: readCell([sheet], { sheet: sheet.name, cell }) } }
-    catch (reason) { return { error: message(reason) } }
-  }, [sheet, cell])
+    try {
+      const entry = sheet.cells.find(item => item.cell === cell)
+      const display = readCellEntry(sheet, entry)
+      if (program && entry?.value == null) return { error: '单元格没有可用的原始值。' }
+      return { value: program ? String(entry?.value) : display }
+    } catch (reason) { return { error: message(reason) } }
+  }, [sheet, cell, program])
+  const source = sheet && preview?.value ? { assetId: bookId, sheet: sheet.name, cell } : undefined
 
   useEffect(() => {
     let active = true
@@ -110,14 +124,19 @@ function TextFieldDialog({ current, close }: { current: FieldContext; close(): v
   }, [selecting, bookId, revision])
   async function apply() {
     if (busy || layer?.locked && !ref) return
-    const change: WebCellFieldChange | undefined = ref ? { type: 'unlink' }
-      : selection?.text && sheet && preview?.value ? { type: 'bind', ...selection,
-          assetId: bookId, sheet: sheet.name, cell } : undefined
-    if (!change) return
     wait(true)
     report('')
     notify('')
     try {
+      if (program) {
+        if (!source || !book) return
+        await context.apply(source, book.version)
+        close()
+        return
+      }
+      const change: WebCellFieldChange | undefined = ref ? { type: 'unlink' }
+        : selection?.text && source ? { type: 'bind', ...selection, ...source } : undefined
+      if (!change) return
       const workbookVersion = ref ? undefined : book?.version
       if (web) {
         await context.apply(change, workbookVersion)
@@ -131,20 +150,24 @@ function TextFieldDialog({ current, close }: { current: FieldContext; close(): v
     } catch (reason) { report(message(reason)) }
     finally { wait(false) }
   }
-  return <dialog className="office-field-dialog" aria-label="关联内嵌 Excel"
+  return <dialog className="office-field-dialog" aria-label={program ? '用 Excel 设置程序值' : '关联内嵌 Excel'}
     ref={node => { if (node && !node.open) node.showModal() }} onKeyDown={e => e.stopPropagation()}
     onCancel={e => { e.preventDefault(); if (!busy && !workbook) close() }}>
-    <header><Link2 size={18} /><strong>{web ? '网页' : '图层'}文字关联内嵌 Excel</strong>
+    <header><Link2 size={18} /><strong>{program ? '用 Excel 设置程序值' : (web ? '网页' : '图层') + '文字关联内嵌 Excel'}</strong>
       <button type="button" aria-label="重新读取" disabled={busy} onClick={() => {
-        if ('text' in current) capture(current)
+        if (!('inspect' in current)) capture(current)
         report(''); notify(''); reload(n => n + 1)
       }}>
         <RefreshCw size={15} /></button>
       <button type="button" aria-label="关闭关联" style={{ marginLeft: 0 }} disabled={busy} onClick={close}><X size={16} /></button>
     </header>
     <fieldset disabled={busy}>
-      {text === undefined ? !design ? !error && <p role="status">正在读取图层…</p> : <p>请先在设计画板中添加或显示文字图层。</p> : <>
-        {web ? <p>只关联此处显示的文字，不改变网页程序的计算。</p> : layer && <label>文字图层
+      {!program && text === undefined ? !design ? !error && <p role="status">正在读取图层…</p> : <p>请先在设计画板中添加或显示文字图层。</p> : <>
+        {program ? <>
+          <p><strong>{context.program.label}</strong>　原值 <mark>{context.program.value}</mark></p>
+          <p>关联后，网页可读取所选单元格的原始值。所有使用这处源码值的计算和显示都会随之变化。</p>
+          <p>数值相同也可能来自不同位置，请核对选中的源码和单元格。</p>
+        </> : web ? <p>只关联此处显示的文字，不改变网页程序的计算。</p> : layer && <label>文字图层
           <select value={layer.id} onChange={e => { select(e.target.value); mark(undefined); report(''); notify('') }}>
             {layers.map(item => <option key={item.id} value={item.id}>
               {item.name} · {item.text.slice(0, 32)}{context.links[item.id] && '（已关联）'}{item.locked && '（已锁定）'}
@@ -165,12 +188,14 @@ function TextFieldDialog({ current, close }: { current: FieldContext; close(): v
           {modified && <p role="alert">{web ? '网页' : '图层'}文字已手改，保留了当前内容。可断开后重新选取文字。</p>}
           <p>{!web && '每个文字层可关联一处。'}断开会保留当前文字。</p>
         </> : !books.length ? <p>请从「元素」插入 Excel 工作簿后再关联。</p> : selecting && <>
-          <p>只拖选要跟随单元格变化的部分。例如在「满 70% 成行」中选中 70%。</p>
-          <textarea key={layer?.id ?? revision} readOnly rows={2} aria-label="选取关联文字" value={text} onSelect={e => {
-            const { value, selectionStart: start, selectionEnd: end } = e.currentTarget
-            mark({ start, text: value.slice(start, end) })
-            notify('')
-          }} />
+          {!program && <>
+            <p>只拖选要跟随单元格变化的部分。例如在「满 70% 成行」中选中 70%。</p>
+            <textarea key={layer?.id ?? revision} readOnly rows={2} aria-label="选取关联文字" value={text} onSelect={e => {
+              const { value, selectionStart: start, selectionEnd: end } = e.currentTarget
+              mark({ start, text: value.slice(start, end) })
+              notify('')
+            }} />
+          </>}
           <label>内嵌工作簿
             <select value={bookId} onChange={e => { choose(e.target.value); setSheet(''); setCell(''); report('') }}>
               <option value="">请选择内嵌工作簿</option>
@@ -189,7 +214,9 @@ function TextFieldDialog({ current, close }: { current: FieldContext; close(): v
               <option key={item.cell} value={item.cell}>{item.value}</option>)}</datalist>
           </div>
           {sheet && <WorkbookCellPicker sheet={sheet.name} cells={choices} value={cell} onPick={setCell} />}
-          {preview?.error ? <p>{preview.error}</p> : selection?.text && preview?.value ?
+          {preview?.error ? <p>{preview.error}</p> : program ?
+            <p>{source ? <>{source.sheet}!{cell} 原始值 <mark>{preview?.value}</mark></> : '请选择要开放给网页的单元格。'}</p>
+            : text !== undefined && selection?.text && preview?.value ?
             <div aria-label="更新后" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>更新后　{text.slice(0, selection.start)}
               <mark>{preview.value}</mark>{text.slice(selection.start + selection.text.length)}</div>
             : <p>{selection?.text ? <>已选中 <mark>{selection.text}</mark>，请指定单元格。</> : '请在上方拖选文字。'}</p>}
@@ -199,8 +226,8 @@ function TextFieldDialog({ current, close }: { current: FieldContext; close(): v
     {error ? <p role="alert">{error}</p> : design && status && <p role="status">{status}</p>}
     <footer>
       <button type="button" disabled={busy} onClick={close}>关闭</button>
-      {(ref || selecting) && <button type="button" disabled={busy || !ref && !(selection?.text && preview?.value)}
-        onClick={() => void apply()}>{ref ? <><Unlink2 size={13} />断开</> : '关联所选文字'}</button>}
+      {(ref || selecting) && <button type="button" disabled={busy || !ref && !(source && (program || selection?.text))}
+        onClick={() => void apply()}>{ref ? <><Unlink2 size={13} />断开</> : program ? '关联程序值' : '关联所选文字'}</button>}
     </footer>
     {workbook && <OfficeSession target={workbook} close={() => {
       setWorkbook(undefined)
