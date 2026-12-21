@@ -54,6 +54,7 @@ export const builtinComponentSourceKeys: readonly string[] = Object.freeze(Objec
 // These embedded Web modules predate optional authoring schema fields.
 // Their handlers are unchanged. Do not extend this to arbitrary user modules.
 const previousWebModules = new Set([
+  'f481ea08443e435c7d08d4ea155bf7ee2e3011819257e3163a00aa40ea6cfc89', // e70e24d22, before inline images and row permutations
   'ba10312f650700d6490ae3ddd055ed92694c442392eeb2087751c9e0242b6813', // ec8784941, before jsxLiteral
   'e7b4d7b33c61febaf514d6927a2c769aaa7cddcda1bba3dcc339c7b62d4ae5d3',
   '96042ef0c9a1e6067e05572735be472ea3e307b1c5980bd14a541f17984590af',

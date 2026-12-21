@@ -89,12 +89,13 @@ export function extractHtmlAuthoringRecords(source: string): HtmlAuthoringAnalys
   return { authoringRecords: analysis.authoringRecords, frameSources: analysis.frameSources, source: analysis.source }
 }
 
-// Top-level text edits use the same DOM adapter for rebinding and redraw.
+// Top-level text and images with ordinary URLs use the same playback adapter.
 // Frame documents, closed roots and resource resolution need the early bridge.
-function pageTextOnly(records: HtmlAuthoringRecords, sources: HtmlFrameSources) {
+function pageRecordsOnly(records: HtmlAuthoringRecords, sources: HtmlFrameSources) {
   const items = Object.values(records)
   return !Object.keys(sources).length && items.length > 0 && items.every(({ kind, binding, overrides, scope }) =>
-    kind === 'text' && !overrides.inlineImage && !overrides.src && !scope?.['html:frame'] && !scope?.['html:sources']
+    (kind === 'text' || kind === 'image' && !binding.baseline.startsWith('cw-resource:'))
+    && !overrides.inlineImage && !overrides.src && !scope?.['html:frame'] && !scope?.['html:sources']
     && !binding.path.some(step => step.tag === '#shadow-root')
     && !binding.context?.some(item => item.path.some(step => step.tag === '#shadow-root')))
 }
@@ -206,7 +207,7 @@ export function refreshHtmlAuthoringConsumer(source: string, tokens?: () => read
   const records = recordsFromData(data)
   // Reconsider legacy offsets and newly added stylesheet dependencies at
   // export. Reuse the save path so stale runtimes are replaced as a unit.
-  if (!options?.editing && (consumer.name === 'style' || pageTextOnly(records, sourcesFromData(data)) || Object.values(records).some(record =>
+  if (!options?.editing && (consumer.name === 'style' || pageRecordsOnly(records, sourcesFromData(data)) || Object.values(records).some(record =>
     record.overrides.geometry && record.binding.path.at(-1)?.attributes?.['data-cw-author-key'])))
     return patchHtmlAuthoringRecords(source, records, { tokens })
   const { start, end } = consumer.content
@@ -246,7 +247,7 @@ export function patchHtmlAuthoringRecords(source: string, records: HtmlAuthoring
   const cleanTokens = regions.length ? () => cleanScan ??= scanHtmlSource(clean).tokens : tokens
   const data = `<script id="${HTML_AUTHORING_DATA_ID}" type="application/json">${json}</script>`
   const translation = !Object.keys(sources).length && translationLayer(clean, records, cleanTokens)
-  if (translation || pageTextOnly(records, sources)) {
+  if (translation || pageRecordsOnly(records, sources)) {
     const at = cleanTokens().findLast(t => t.kind === 'end-tag' && t.name === 'body')?.span.start ?? clean.length
     const layer = data + (translation || `<script id="${HTML_AUTHORING_CONSUMER_ID}">${paragraphLayoutSource(cleanTokens(), authoringConsumerSource('page'))}</script>`)
     changes?.push({ from: at, to: at, inserted: layer.length })

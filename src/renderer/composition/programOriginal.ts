@@ -164,11 +164,11 @@ export async function programFilesWithCanvas(target: ProgramTarget, id: string, 
     const located = location && original && equalComponentValue(location.path, original.path) &&
       equalComponentValue(original.scope, record.scope ?? {}) ? original : undefined
     if (record.kind === 'image') {
-      // A script-created image has no static <img> slot to patch. Its DOM
-      // still reads the original relative src from the extracted directory.
-      // Match that value so the portable record can reapply a move or swap.
-      const relative = relativeImages.path(binding.baseline)
-      if (!located && relative === null) {
+      // A directory still uses the original path. In a compiled document
+      // the DOM and its edit record both use the inlined image URL.
+      const path = relativeImages.path(binding.baseline)
+      const relative = compile ? undefined : path
+      if (!located && path === null) {
         notices.push('动态图片「' + key + '」有多份相同内容的源文件，无法确认原路径。源码包保留修改记录，请在浏览器核对图片位置与替换结果。')
         binding.imageSource = { unresolved: true }
       } else if (!located && relative) {

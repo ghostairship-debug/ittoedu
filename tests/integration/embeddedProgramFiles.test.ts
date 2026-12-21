@@ -278,6 +278,8 @@ it('does not guess a dynamic image path from two identical assets', async () => 
   const offline = await reexport(source, { '../图/地图.svg': svg('red'), '../图/备用.svg': svg('red') })
   expect(offline.warnings.join('')).toContain('「map」')
   expect(offline.poses).toEqual([['', ''], ['', '']])
+  const page = await standaloneProgramHtml(model, 'card', async () => { throw new Error('No modules') })
+  expect(readHtmlAuthoringRecords(page.html).map.binding.imageSource?.unresolved).toBe(true)
 })
 
 it('keeps the scoped pose of a cloned image through source and offline export without following a replacement', async () => {
@@ -324,7 +326,17 @@ it('reconnects a moved script-created image to its editable relative file in the
       overrides: { geometry: { translateY: -8 } } },
   }
   const source = strFromU8(unzipSync((await packProgramWithCanvas(model, 'card')).bytes)[entry])
+  expect(source).not.toContain('id="cw-html-frame-bootstrap"')
+  expect(source).not.toContain('cw-author-input-')
   expect(readHtmlAuthoringRecords(source).map).toMatchObject({ binding: { baseline: '../图/地图.svg' }, overrides: { geometry: { translateY: -8 } } })
+  const page = await standaloneProgramHtml(model, 'card', async () => { throw new Error('No modules') })
+  const inline = readHtmlAuthoringRecords(page.html).map.binding.baseline
+  expect(inline).toMatch(/^data:image\/svg\+xml/)
+  const { window } = new JSDOM(page.html, { runScripts: 'dangerously' })
+  try {
+    expect(window.document.images[0].getAttribute('src')).toBe(inline)
+    expect(window.document.images[0].style.translate).toBe('calc(0px + 0px) calc(0px + -8px)')
+  } finally { window.close() }
   expect(card(model).authoring!.records!.map.binding.baseline).toBe(image)
 })
 
