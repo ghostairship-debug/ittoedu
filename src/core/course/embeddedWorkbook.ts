@@ -1,4 +1,4 @@
-import { confirmWorkbookRows, workbookRowCandidates } from './workbookRowIdentity'
+import { confirmWorkbookReadings, workbookReadingCandidates } from './workbookRowIdentity'
 import { nanoid } from 'nanoid'
 import { WEB_DEFINITION } from '../../components/web/data'
 import { hasWebContentData } from '../../components/web/sourcePreparation'
@@ -413,14 +413,14 @@ async function planWorkbookRevision(model: Model, source: Source, run: WorkbookR
     for (const item of Object.values(model.project.assets)) if (used.has(item.id))
       for (const ref of Object.values(item.officeCells ?? {}))
         if (ref.assetId === source.id && 'sheet' in ref) record(ref.sheet, ref.cell)
-    const candidates = workbookRowCandidates(snapshot.inspection.sheets, readings)
+    const candidates = workbookReadingCandidates(snapshot.inspection.sheets, readings)
     if (candidates.size) {
       const previous = await run(source)
-      structure = confirmWorkbookRows(previous.snapshot.inspection.sheets, candidates,
+      structure = confirmWorkbookReadings(previous.snapshot.inspection.sheets, candidates,
         [source.id, previous.snapshot.binding.fileVersion, change.link.path, snapshot.binding.fileVersion], change.confirmView)
     }
   } else if (content && result.rowMoves?.length) structure = result.rowMoves
-  if (structure?.some(edit => edit.type === 'rowPermutation') && references?.edits !== structure) {
+  if (structure?.length && references?.edits !== structure) {
     references = { format: 'xlsx', edits: structure }
     programs = collectPrograms()
   }

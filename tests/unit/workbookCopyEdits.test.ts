@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs'
 import { expect, it } from 'vitest'
-import { confirmWorkbookRows, workbookCopyEdits, workbookRowCandidates } from '../../src/core/course/workbookRowIdentity'
+import { confirmWorkbookReadings, workbookCopyEdits, workbookReadingCandidates } from '../../src/core/course/workbookRowIdentity'
 import { projectEmbeddedWorkbook } from '../../src/main/workbench/office/embeddedWorkbookProjection'
 import type { Worksheet } from '../../src/shared/workbench/xlsxProductivity'
 
@@ -32,13 +32,13 @@ it('still offers the existing refresh choice when a formula mirrors the first ro
   for (const [sheet] of [before, after]) {
     sheet.cells.push({ cell: 'A4', value: sheet.cells.find(c => c.cell === 'A2')!.value, formula: 'A2' })
   }
-  const candidates = workbookRowCandidates(after, new Map([['仓库', new Set(['B2'])]]))
-  expect(() => confirmWorkbookRows(before, candidates, ['sent', 'back'])).toThrow('跟随名称')
+  const candidates = workbookReadingCandidates(after, new Map([['仓库', new Set(['B2'])]]))
+  expect(() => confirmWorkbookReadings(before, candidates, ['sent', 'back'])).toThrow('跟随名称')
 })
 
 it('does not treat repeated category labels, unrelated rows or a fixed parameter as broken identities', () => {
-  const refresh = (before: Worksheet[], after: Worksheet[], ...refs: string[]) => confirmWorkbookRows(before,
-    workbookRowCandidates(after, new Map([['仓库', new Set(refs)]])), ['sent', 'back'])
+  const refresh = (before: Worksheet[], after: Worksheet[], ...refs: string[]) => confirmWorkbookReadings(before,
+    workbookReadingCandidates(after, new Map([['仓库', new Set(refs)]])), ['sent', 'back'])
   const repeated = book({ A3: '中区', B3: 20 })
   expect(refresh(book({ A3: '中区' }), repeated, 'B3')).toEqual([])
   expect(refresh(book({}), repeated, 'A2', 'A3')).toEqual([])
@@ -53,6 +53,18 @@ it('does not treat repeated category labels, unrelated rows or a fixed parameter
   expect(() => refresh(book({}), shifted, 'B3')).toThrow(/北区.*B3.*换行/)
   expect(() => refresh(book({}), shifted, 'B2')).toThrow(/中区.*B2.*换行/)
   expect(refresh(book({ E2: 4 }), book({ A2: '北区', A3: '新区域', E2: 5 }), 'E2')).toEqual([])
+})
+
+it('asks only about a used heading and never infers a destination from matching cell values', () => {
+  const refresh = (after: Worksheet[], ref: string) => confirmWorkbookReadings(book({}),
+    workbookReadingCandidates(after, new Map([['仓库', new Set([ref])]])), ['sent', 'back'])
+  const swapped = book({ B1: '重量', C1: '件数' })
+  expect(refresh(swapped, 'D2')).toEqual([])
+  expect(() => refresh(swapped, 'B2')).toThrow(/B2.*件数.*C2.*重量/)
+  expect(() => refresh(book({ B1: '重量' }), 'C3')).toThrow(/C3.*重名/)
+  expect(() => refresh(book({ B1: '重量', C1: '新标题' }), 'C3')).toThrow(/C3.*无法完整对应/)
+  expect(() => refresh(book({ B1: '重量', C1: '件数', A2: '北区', A3: '中区' }), 'B2'))
+    .toThrow(/B2.*件数.*C3.*重量/)
 })
 
 it('counts calculated duplicate labels and headings without using formulas as identifiers', () => {

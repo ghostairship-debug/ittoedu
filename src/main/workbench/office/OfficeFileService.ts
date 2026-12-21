@@ -112,7 +112,7 @@ function sheetOrigins(changes: ArtifactHistorySnapshot['sheetChanges'] = []) {
         current.delete(edit.sheet)
         current.set(edit.name, { ...origin, name: edit.name })
       } else if (edit.type === 'sheetDelete') current.delete(edit.sheet)
-      else if (edit.type !== 'rowPermutation') {
+      else if (edit.type !== 'rowPermutation' && edit.type !== 'columnPermutation') {
         const { sheet, ...shift } = xlsxAxisChange(edit)
         const origin = current.get(sheet) ?? { name: sheet, original: sheet }
         origin.shifts ??= []

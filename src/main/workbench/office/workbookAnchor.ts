@@ -11,7 +11,7 @@ function prefixes(moves: readonly WorkbookStructureEdit[]) {
   const digest = createHash('sha256'), keys: string[] = []
   return (length: number) => {
     while (keys.length < length) {
-      digest.update(JSON.stringify(moves[keys.length], ['type', 'sheet', 'name', 'index', 'count', 'rows', 'fixed']))
+      digest.update(JSON.stringify(moves[keys.length], ['type', 'sheet', 'name', 'index', 'count', 'rows', 'fixed', 'columns']))
       keys.push(digest.copy().digest('hex'))
     }
     return keys[length - 1]

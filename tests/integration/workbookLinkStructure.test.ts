@@ -22,7 +22,7 @@ type Course = Extract<DocumentModel, { kind: 'course-v10' }>
 const renderOffice: OfficeRenderer = async ({ inspection }) => inspection.format === 'docx' ? inspection.paragraphs[0].text : ''
 const unused = async () => { throw new Error('unexpected document access') }
 
-it('moves GLX readers once across saved workbook edits, even when the old sheet name and cell are reused', async () => {
+async function linkedNotice() {
   const path = '报名.xlsx', sheet = '报名', driver = new CourseV10Driver()
   const [initial, word] = await Promise.all([
     applyOfficeContent(undefined, { operation: 'create', format: 'xlsx',
@@ -49,6 +49,42 @@ it('moves GLX readers once across saved workbook edits, even when the old sheet 
   apply(await planOfficeField(model, doc.instanceId, { type: 'bind', assetId, sheet, cell: 'C3',
     paragraphId: notice.fieldInfo!.paragraphs[0].id, start: 3, text: '25' }, notice.binding.fileVersion, version, run, office))
 
+  return { path, sheet, driver, initial, version, model, instanceId, assetId, wordId, doc, office }
+}
+
+it('keeps the linked notice and web reading until the author chooses the moved heading or the original address', async () => {
+  const { sheet, driver, model, instanceId, assetId, wordId, doc, office } = await linkedNotice()
+  const book = async (value: number) => (await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx',
+    sheets: [{ name: sheet, rows: [['班级', '实报', '计划'], ['甲', 21, 28], ['乙', value, 32]] }] })).bytes
+  const refresh = (bytes: Uint8Array, confirmView?: string, base = model) => planWorkbookLink(base, instanceId,
+    { action: 'refresh', bytes, version: resourceContentSha256(bytes), confirmView }, run, office)
+  const read = (base: Course, edits: ComponentEdit[]) => driver.apply(base, captureComponentOperation(base.project, edits)) as Course
+  const check = (base: Course, cell: string, value: number) => {
+    const { assets, instances } = base.project
+    expect(Object.values(assets[wordId].officeCells!)).toEqual([{ assetId, sheet, cell }])
+    expect(instances[doc.instanceId].data).toMatchObject({ html: '乙班 ' + value + ' 人' })
+    const reader = instances.reader.authoring!.workbookProgram!
+    expect(reader.read).toEqual([cell])
+    expect(JSON.parse(reader.values).cells).toEqual({ C3: value })
+    expect(instances[instanceId].authoring?.workbook?.range).toBe('A3:C3')
+  }
+  const swapped = await book(25), later = await book(26)
+  const review = await refresh(swapped).catch((error: unknown) => error)
+  if (!(review instanceof WorkspaceViewConflict)) throw new Error('换列后未指出受影响的引用')
+  expect(review.message).toMatch(/C3.*实报.*B3.*计划/)
+  check(model, 'C3', 25)
+  await expect(refresh(later, review.version)).rejects.toThrow(WorkspaceViewConflict)
+  const fixed = read(model, await refresh(swapped, 'address:' + review.version))
+  check(fixed, 'C3', 32)
+  expect(fixed.project.assets[assetId].workbookMoves).toBeUndefined()
+  const moved = read(model, await refresh(swapped, review.version))
+  const cold = driver.load(driver.serialize(moved)) as Course
+  check(cold, 'B3', 25)
+  check(read(cold, await refresh(later, undefined, cold)), 'B3', 26)
+})
+
+it('moves GLX readers once across saved workbook edits, even when the old sheet name and cell are reused', async () => {
+  const { path, sheet, driver, initial, version, model, instanceId, assetId, wordId, doc, office } = await linkedNotice()
   const structure: WorkbookStructureCommand[] = [
     { type: 'insertRows', sheet, index: 2, count: 1 }, { type: 'sheetRename', sheet, name: '本期' }, { type: 'sheetAdd', name: sheet },
   ]

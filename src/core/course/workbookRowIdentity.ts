@@ -1,25 +1,68 @@
 import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
-import type { RowPermutation } from '../../shared/workbench/workbookStructure'
+import type { ColumnPermutation, RowPermutation } from '../../shared/workbench/workbookStructure'
 import { WorkspaceViewConflict } from './embeddedSourceLink'
 
-// A file saved outside the workbench has no operation log. A permutation of
-// unique row labels is a proposal for the author, not a change to the file.
+// External saves carry no history. Compare exact authored labels on each
+// axis, and offer a move only after the author sees which readings it changes.
+function axis<T>() {
+  const labels = new Map<string, T | null>(), names = new Map<T, string>()
+  function add(at: T, name: string) {
+    labels.set(name, labels.has(name) ? null : at)
+    names.set(at, name)
+  }
+  return { labels, names, add }
+}
+
 function index(sheet: Worksheet) {
-  const labels = new Map<string, number>(), columns = new Map<string, Map<number, unknown>>()
-  const names = new Map<number, string>()
+  const rows = axis<number>(), headers = axis<string>()
+  const columns = new Map<string, Map<number, unknown>>()
   for (const cell of sheet.cells) {
     const address = /^([A-Z]+)(\d+)$/.exec(cell.cell)
     if (!address) continue
     const col = address[1], row = Number(address[2])
-    if (col === 'A' && typeof cell.value === 'string' && cell.value.trim() && !cell.formula) {
-      labels.set(cell.value, labels.has(cell.value) ? 0 : row)
-      names.set(row, cell.value)
+    if (typeof cell.value === 'string' && cell.value.trim() && !cell.formula) {
+      if (col === 'A') rows.add(row, cell.value)
+      if (row === 1) headers.add(col, cell.value)
     }
     let values = columns.get(col)
     if (!values) columns.set(col, values = new Map())
     values.set(row, cell.value)
   }
-  return { labels, columns, names }
+  return { rows, headers, columns }
+}
+
+function compareAxis<T extends number | string>(a: ReturnType<typeof axis<T>>, b: ReturnType<typeof axis<T>>) {
+  const destinations = new Map<T, T>()
+  const merged = new Map<string, T[]>()
+  for (const [at, name] of b.names) if (b.labels.get(name) === null) {
+    const group = merged.get(name) ?? []
+    group.push(at)
+    merged.set(name, group)
+  }
+  for (const [label, from] of a.labels) {
+    if (!from) continue
+    const to = b.labels.get(label)
+    if (!to || from === to) continue
+    destinations.set(from, to)
+  }
+  // A unique label has one source and one destination. Remove open chains
+  // before proposing the remaining cycles. Both the moved label and the
+  // record displaced at the end of a chain can have active readers.
+  const open = new Map<T, T[]>()
+  const arrivals = new Set(destinations.values())
+  for (const start of destinations.keys()) {
+    if (arrivals.has(start)) continue
+    const chain = [start]
+    let at = start
+    while (destinations.has(at)) {
+      const next = destinations.get(at)!
+      destinations.delete(at)
+      chain.push(next)
+      at = next
+    }
+    for (const item of chain) open.set(item, chain)
+  }
+  return { destinations, open, merged }
 }
 
 type Cell = Worksheet['cells'][number]
@@ -97,63 +140,34 @@ export function workbookCopyEdits(sent: Worksheet[], returned: Worksheet[], curr
 }
 
 // Index the incoming sheets first, before opening and recalculating the old file.
-export function workbookRowCandidates(after: Worksheet[], readings: Map<string, Set<string>>) {
+export function workbookReadingCandidates(after: Worksheet[], readings: Map<string, Set<string>>) {
   const candidates = new Map<string, ReturnType<typeof index> & { refs: Set<string> }>()
   for (const sheet of after) {
     const refs = readings.get(sheet.name)
     if (!refs) continue
     const next = index(sheet)
-    if (next.names.size) candidates.set(sheet.name, { ...next, refs })
+    if (next.rows.names.size || next.headers.names.size) candidates.set(sheet.name, { ...next, refs })
   }
   return candidates
 }
 
-export function confirmWorkbookRows(before: Worksheet[], candidates: ReturnType<typeof workbookRowCandidates>,
-  versions: string[], confirmation?: string): RowPermutation[] {
-  const edits: RowPermutation[] = [], summary: string[] = [], conflicts: string[] = []
+export function confirmWorkbookReadings(before: Worksheet[], candidates: ReturnType<typeof workbookReadingCandidates>,
+  versions: string[], confirmation?: string): (RowPermutation | ColumnPermutation)[] {
+  const edits: (RowPermutation | ColumnPermutation)[] = [], summary: string[] = [], conflicts: string[] = []
   for (const sheet of before) {
     const b = candidates.get(sheet.name)
     if (!b) continue
     const a = index(sheet)
-    const destinations = new Map<number, number>()
-    const merged = new Map<string, number[]>()
-    for (const [row, name] of b.names) if (b.labels.get(name) === 0) {
-      const group = merged.get(name) ?? []
-      group.push(row)
-      merged.set(name, group)
-    }
-    for (const [label, from] of a.labels) {
-      if (!from) continue
-      const to = b.labels.get(label)
-      if (!to || from === to) continue
-      destinations.set(from, to)
-    }
-    // A unique label has one source and one destination. Remove open chains
-    // before proposing the remaining cycles. Both the moved label and the
-    // record displaced at the end of a chain can have active readers.
-    const open = new Map<number, number[]>()
-    const arrivals = new Set(destinations.values())
-    for (const start of destinations.keys()) {
-      if (arrivals.has(start)) continue
-      const chain = [start]
-      let row = start
-      while (destinations.has(row)) {
-        const next = destinations.get(row)!
-        destinations.delete(row)
-        chain.push(next)
-        row = next
-      }
-      for (const item of chain) open.set(item, chain)
-    }
+    const { destinations, open, merged } = compareAxis(a.rows, b.rows)
     // Losing a previously unique label matters even if its numbers have not
     // changed yet: accepting it would erase the basis for the next refresh.
     const affected = new Map<number, string[]>()
     for (const ref of b.refs) {
       const match = /^([A-Z]+)(\d+)$/.exec(ref)
       if (!match || match[1] === 'A') continue
-      const col = match[1], row = Number(match[2]), prior = a.names.get(row)
-      if (!prior || a.labels.get(prior) !== row) continue
-      const rows = open.get(row) ?? merged.get(prior) ?? merged.get(b.names.get(row) ?? '')
+      const col = match[1], row = Number(match[2]), prior = a.rows.names.get(row)
+      if (!prior || a.rows.labels.get(prior) !== row) continue
+      const rows = open.get(row) ?? merged.get(prior) ?? merged.get(b.rows.names.get(row) ?? '')
       if (!rows) continue
       const old = a.columns.get(col), current = b.columns.get(col)
       if (!rows.some(other => other !== row && (old?.get(other) != null || current?.get(other) != null))) continue
@@ -162,34 +176,56 @@ export function confirmWorkbookRows(before: Worksheet[], candidates: ReturnType<
       affected.set(row, refs)
     }
     for (const [row, refs] of affected) {
-      const prior = a.names.get(row)!
+      const prior = a.rows.names.get(row)!
       conflicts.push(sheet.name + ' · 原「' + prior + '」的 ' + refs.join('、') +
-        (open.has(row) ? '，换行后无法完整对应' : '，来源表中「' + (merged.has(prior) ? prior : b.names.get(row)) + '」重名'))
+        (open.has(row) ? '，换行后无法完整对应' : '，来源表中「' + (merged.has(prior) ? prior : b.rows.names.get(row)) + '」重名'))
     }
-    if (!destinations.size) continue
     const moves = [...destinations]
-    const labels = moves.slice(0, 4).map(([from, to]) => a.names.get(from) + ' ' + from + '→' + to)
-    // Only a standalone parameter outside the repeated records can stay
-    // put. Unchanged values in a populated column say nothing about identity.
+    // Keep independent parameters outside a repeated set of records in place.
     const fixed: string[] = []
-    for (const [col, old] of a.columns) {
-      const current = b.columns.get(col)
-      const occupied = moves.filter(([row]) => old.get(row) != null || current?.get(row) != null)
-      if (occupied.length === 1) {
-        const row = occupied[0][0]
-        if (old.get(row) != null && current?.get(row) != null) fixed.push(col)
+    if (moves.length) {
+      for (const [col, old] of a.columns) {
+        const current = b.columns.get(col)
+        const occupied = moves.filter(([row]) => old.get(row) != null || current?.get(row) != null)
+        if (occupied.length === 1) {
+          const row = occupied[0][0]
+          if (old.get(row) != null && current?.get(row) != null) fixed.push(col)
+        }
+      }
+      edits.push({ type: 'rowPermutation', sheet: sheet.name, rows: moves, fixed })
+      const labels = moves.slice(0, 4).map(([from, to]) => a.rows.names.get(from) + ' ' + from + '→' + to)
+      summary.push(sheet.name + ' · ' + labels.join('，') + (moves.length > labels.length ? ' 等 ' + moves.length + ' 行' : '') +
+        (fixed.length ? '。保持原地址的列为 ' + fixed.join('、') : ''))
+    }
+
+    const columns = compareAxis(a.headers, b.headers)
+    const changed: string[] = []
+    for (const ref of b.refs) {
+      const match = /^([A-Z]+)(\d+)$/.exec(ref)
+      if (!match) continue
+      const col = match[1], row = Number(match[2])
+      const prior = a.headers.names.get(col), here = b.headers.names.get(col)
+      if (!prior || a.headers.labels.get(prior) !== col) continue
+      const to = columns.destinations.get(col)
+      if (to) {
+        const newRow = fixed.includes(col) ? row : destinations.get(row) ?? row
+        changed.push(ref + ' 的「' + prior + '」现位于 ' + to + newRow + '，' + ref + ' 变为「' + here + '」')
+      } else if (columns.open.has(col) || columns.merged.has(prior) || here && columns.merged.has(here)) {
+        conflicts.push(sheet.name + ' · ' + ref + ' 原为「' + prior + '」，列标题重名或换列后无法完整对应')
       }
     }
-    edits.push({ type: 'rowPermutation', sheet: sheet.name, rows: moves, fixed })
-    summary.push(sheet.name + ' · ' + labels.join('，') + (moves.length > labels.length ? ' 等 ' + moves.length + ' 行' : '') +
-      (fixed.length ? '。保持原地址的列为 ' + fixed.join('、') : ''))
+    if (changed.length) {
+      edits.push({ type: 'columnPermutation', sheet: sheet.name, columns: [...columns.destinations] })
+      summary.push(sheet.name + ' · ' + changed.slice(0, 4).join('、') + (changed.length > 4 ? ' 等 ' + changed.length + ' 处' : ''))
+    }
   }
   if (!edits.length && !conflicts.length) return []
+  // Preserve the existing workbook review protocol for both axes.
   const token = 'rows:' + JSON.stringify(versions)
   if (confirmation === 'address:' + token) return []
-  if (conflicts.length) throw new WorkspaceViewConflict('来源表 A 列有重名或换行，无法按名称更新以下读数。已保留当前稿。' +
+  if (conflicts.length) throw new WorkspaceViewConflict('来源表有重名或位置无法对应，已保留当前稿。' +
     '若按原地址更新，所有单格引用将读取对应位置的新值。\n' + conflicts.join('\n'), 'address:' + token)
   if (confirmation === token) return edits
-  throw new WorkspaceViewConflict('来源表 A 列的名称换了行。请选择让单格引用跟随名称，或仍按原地址读取。整片区域显示来源顺序。\n' +
-    summary.join('\n'), token)
+  throw new WorkspaceViewConflict(summary.join('\n') +
+    '\n请选择让单格引用跟随名称，或仍按原地址读取。整片区域显示来源顺序。', token)
 }

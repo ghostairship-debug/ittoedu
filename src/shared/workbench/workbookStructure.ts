@@ -2,7 +2,8 @@ import type { OfficeEditContent } from './officeFiles'
 import type { SheetEdit } from './xlsxProductivity'
 
 export type RowPermutation = import('zod').infer<typeof import('./workbookStructureSchema').rowPermutationSchema>
-export type WorkbookStructureEdit = RowPermutation | WorkbookStructureCommand
+export type ColumnPermutation = import('zod').infer<typeof import('./workbookStructureSchema').columnPermutationSchema>
+export type WorkbookStructureEdit = RowPermutation | ColumnPermutation | WorkbookStructureCommand
 export type WorkbookStructureCommand = Extract<SheetEdit, {
   type: 'sheetAdd' | 'sheetDelete' | 'sheetRename' | 'insertRows' | 'deleteRows' | 'insertColumns' | 'deleteColumns'
 }>
@@ -27,6 +28,7 @@ export function reverseWorkbookEdits(edits: readonly WorkbookStructureEdit[]): W
   return [...edits].reverse().map((edit): WorkbookStructureEdit => {
     switch (edit.type) {
       case 'rowPermutation': return { ...edit, rows: edit.rows.map(([a, b]) => [b, a]) }
+      case 'columnPermutation': return { ...edit, columns: edit.columns.map(([a, b]) => [b, a]) }
       case 'sheetAdd': return { type: 'sheetDelete', sheet: edit.name }
       case 'sheetDelete': return { type: 'sheetAdd', name: edit.sheet }
       case 'sheetRename': return { type: 'sheetRename', sheet: edit.name, name: edit.sheet }
@@ -37,6 +39,8 @@ export function reverseWorkbookEdits(edits: readonly WorkbookStructureEdit[]): W
 }
 
 function sameEdit(a: WorkbookStructureEdit, b: WorkbookStructureEdit) {
+  if (a.type === 'columnPermutation' && b.type === 'columnPermutation')
+    return a.sheet === b.sheet && JSON.stringify(a.columns) === JSON.stringify(b.columns)
   if (a.type === 'rowPermutation' && b.type === 'rowPermutation')
     return a.sheet === b.sheet && JSON.stringify([a.rows, a.fixed]) === JSON.stringify([b.rows, b.fixed])
   return a.type === b.type && (!('sheet' in a) || 'sheet' in b && a.sheet === b.sheet)

@@ -45,11 +45,15 @@ export function shiftEmbeddedWorkbookRef(source: Source, content: WorkbookRefere
     if (edit.type === 'sheetRename') sheet = edit.name
     if (edit.type === 'sheetDelete') return
     if (!range) continue
-    if (edit.type === 'rowPermutation') {
+    if (edit.type === 'rowPermutation' || edit.type === 'columnPermutation') {
       // Rectangular views keep displaying the sorted table. Only individual
       // readings, including the input and output aliases, follow records.
       const cell = /^([A-Z]+)([0-9]+)$/.exec(range)
-      if (cell && !edit.fixed.includes(cell[1])) {
+      if (!cell) continue
+      if (edit.type === 'columnPermutation') {
+        const column = edit.columns.find(([from]) => from === cell[1])
+        if (column) range = column[1] + cell[2]
+      } else if (!edit.fixed.includes(cell[1])) {
         const row = edit.rows.find(([from]) => from === Number(cell[2]))
         if (row) range = cell[1] + row[1]
       }
