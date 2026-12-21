@@ -4,12 +4,13 @@ import { authoringAssetIds, rebindAuthoringAssets } from '../../src/core/compone
 import { planWebTextField } from '../../src/core/course/webWorkbookFields'
 import type { ComponentAuthorSpot } from '../../src/shared/contracts/component-platform/runtime'
 import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
-import { projectWorkbookRuntime } from '../../src/shared/workbench/workbookRuntime'
+import { standaloneProgramHtml } from '../../src/renderer/composition/programOriginal'
+import { projectWorkbookRuntime, workbookReadings } from '../../src/shared/workbench/workbookRuntime'
 import { WEB_DEFINITION } from '../../src/components/web/data'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { embeddedOfficeSource, planOfficeInsertion, type OfficeRenderer } from '../../src/core/course/embeddedOffice'
 import { planOfficeField } from '../../src/core/course/embeddedOfficeFields'
-import { embeddedSource, planProgramCell, planWorkbookBinding, planWorkbookInsertion, planWorkbookLink, planWorkbookUnbinding } from '../../src/core/course/embeddedWorkbook'
+import { embeddedSource, planEmbeddedWorkbookEdit, planProgramCell, planWorkbookBinding, planWorkbookInsertion, planWorkbookLink, planWorkbookUnbinding } from '../../src/core/course/embeddedWorkbook'
 import { WorkspaceViewConflict } from '../../src/core/course/embeddedSourceLink'
 import { DocumentSession } from '../../src/core/documents/DocumentSession'
 import { CourseV10Driver } from '../../src/core/drivers/CourseV10Driver'
@@ -205,6 +206,8 @@ it('keeps the linked version on a newly ambiguous record unless this exact revis
   model.project.instances[page].childIds!.push('reader')
   model = apply(await planWorkbookBinding(model, view.instanceId, 'reader', { sheet }, ['B1'], run))
   const capacity = (draft: Course) => JSON.parse(draft.project.instances.reader.authoring!.workbookProgram!.values).cells.B1
+  const oneLeft = await book([['西门', 16]])
+  await expect(refresh(oneLeft.bytes)).rejects.toThrow(/东门.*B1.*换行/)
   const renameOnly = await book([['西门', 19], ['西门', 16]])
   await expect(refresh(renameOnly.bytes)).rejects.toThrow(/东门.*B1.*重名/)
   model = driver.load(driver.serialize(model)) as Course
@@ -280,4 +283,38 @@ it('adds one reading without replacing other live cells or a frozen sheet with t
   const frozen = apply(planWorkbookUnbinding(model, { assetId }, 'reader'))
   expect(JSON.parse(frozen.project.instances.reader.authoring!.workbookSnapshot!).cells).toEqual({ C3: 25 })
   await expect(planProgramCell(frozen, 'reader', cell, version, run)).rejects.toThrow(/快照/)
+})
+
+it('saves a partially filled batch, distinguishes a linked number from a nullable API read, and resumes at zero', async () => {
+  const { model, driver, sheet, doc, instanceId, assetId, office } = await linkedNotice()
+  const apply = (base: Course, edits: ComponentEdit[]) => driver.apply(base, captureComponentOperation(base.project, edits)) as Course
+  const update = (base: Course, value: number | null) => planEmbeddedWorkbookEdit(base, instanceId,
+    { format: 'xlsx', edits: [{ sheet, cell: 'C2', value: 22 }, { sheet, cell: 'C3', value }] }, run, undefined, office)
+  const initial = await update(model, null)
+  const raw = apply(model, initial.edits).project.instances.reader
+  expect(JSON.parse(workbookReadings(raw.authoring)!)).toEqual({ name: sheet, cells: { C3: null } })
+  const html = '<script>const count = window.workbook ? window.workbook.sheet("报名").cell("$c$3") : 25; show(32-count)</script>'
+  model.project.instances.reader.data = { html }
+  const blank = await update(model, null)
+  expect(blank.snapshot.inspection.sheets[0].cells.find(item => item.cell === 'C2')?.value).toBe(22)
+  expect(blank.notices).toContainEqual(expect.stringMatching(/报名!C3.*待填/))
+  const cold = driver.load(driver.serialize(apply(model, blank.edits))) as Course
+  expect(cold.project.instances[doc.instanceId].data).toEqual({ html: '乙班 待填 人' })
+  const page = cold.project.instances.reader
+  expect(page.data).toEqual({ html })
+  expect(JSON.parse(page.authoring!.workbookProgram!.values)).toMatchObject({ pending: { C3: 25 } })
+  expect(projectWorkbookRuntime(page).data).toMatchObject({ html: expect.stringContaining('数字待填') })
+  const manual = { ...page, data: { html: '<script>show(window.workbook.sheet("报名").cell("C3") ?? "待核")</script>' } }
+  const revised = projectWorkbookRuntime(manual).data
+  expect(revised).toMatchObject({ html: expect.stringContaining('?? "待核"') })
+  expect(JSON.stringify(revised)).not.toContain('pending')
+  const single = await standaloneProgramHtml(cold, 'reader')
+  expect(single.html).toContain('数字待填')
+  expect(single.html).not.toContain('show(32-count)')
+  await expect(planProgramCell(cold, 'reader', { sheet, cell: 'C3', assetId },
+    cold.project.assets[assetId].workbookVersion!, run)).rejects.toThrow('有内容')
+  const filled = apply(cold, (await update(cold, 0)).edits)
+  expect(filled.project.instances[doc.instanceId].data).toEqual({ html: '乙班 0 人' })
+  expect(JSON.parse(filled.project.instances.reader.authoring!.workbookProgram!.values)).toEqual({ name: sheet, cells: { C3: 0 } })
+  expect((await standaloneProgramHtml(filled, 'reader')).html).toContain('show(32-count)')
 })

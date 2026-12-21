@@ -7,7 +7,7 @@ import type { ComponentInstance, CourseProjectV10 } from '../../../shared/contra
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { position } from '../../../shared/workbench/xlsxCoordinates'
 import type { OfficeDocumentSnapshot } from '../../../shared/workbench/officeDocument'
-import { editEmbeddedWorkbook, extractEmbeddedWorkbook, readEmbeddedWorkbook } from '../../composition/embeddedWorkbook'
+import { editEmbeddedWorkbook, extractEmbeddedWorkbook, readEmbeddedWorkbook, workbookFieldNotice } from '../../composition/embeddedWorkbook'
 import type { EmbeddedOfficeOwner } from '../../composition/embeddedOffice'
 import type { OfficeEditorHandle } from '../../documentFiles/office/officeEditorHandle'
 import type { XlsxFileEditor } from '../../documentFiles/office/XlsxFileEditor'
@@ -49,7 +49,7 @@ function currentWorkbook(project: CourseProjectV10 | null, { instanceId, owner: 
     : !!project.assets[assetId]?.workbookVersion && usedOriginalIds(project).has(assetId)
 }
 
-export function EmbeddedWorkbookEditor({ target, close }: { target: WorkbookTarget; close(): void }) {
+export function EmbeddedWorkbookEditor({ target, close }: { target: WorkbookTarget; close(notice?: string): void }) {
   const { instanceId, host, sheet, cell, owner } = target
   const { assetId } = owner
   const address = instanceId ?? { assetId }
@@ -66,6 +66,7 @@ export function EmbeddedWorkbookEditor({ target, close }: { target: WorkbookTarg
   const [error, setError] = useState('')
   const editor = useRef<OfficeEditorHandle>(null)
   const finishOnLoad = useRef(false)
+  const lastEdit = useRef<{ version: string; notice?: string } | undefined>(undefined)
   const active = course && course.documentId === owner.documentId && course.epoch === owner.epoch && currentWorkbook(project, target)
   const requireCurrentView = () => {
     const current = kernel.readView()
@@ -78,7 +79,11 @@ export function EmbeddedWorkbookEditor({ target, close }: { target: WorkbookTarg
       finishOnLoad.current = true
       return
     }
-    if (!editor.current || await editor.current.flush()) close()
+    if (editor.current && !await editor.current.flush()) return
+    // flush may have just applied the change that closes this editor. The
+    // sheet's own diagnostics disappear with it. Don't repeat an undone edit.
+    const last = lastEdit.current
+    close(last && last.version === kernel.readView().project?.assets[assetId]?.workbookVersion ? last.notice : undefined)
   }
   // A click away can arrive before the source. Let the same cell draft and
   // its normal validation/commit path settle before closing the panel.
@@ -141,6 +146,7 @@ export function EmbeddedWorkbookEditor({ target, close }: { target: WorkbookTarg
           setApplying(true)
           try {
             const result = await editEmbeddedWorkbook(kernel, address, binding, content)
+            lastEdit.current = { version: result.binding.fileVersion, notice: workbookFieldNotice(result) }
             setLoaded({ ...loaded, snapshot: result })
             return result
           } finally { setApplying(false) }

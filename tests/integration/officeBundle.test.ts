@@ -126,3 +126,18 @@ it('retains current wording but drops stale, missing, hand-edited and old worksp
   expect(output.fieldInfo?.paragraphs.map(p => p.text)).toEqual(['合计 17 人','缺失 12 人','旧稿 22 人','家长 20 人'])
   expect(inspectOfficeFields(target.resources.assets.doc).fields[0].source.path).toBe('旧稿/报名.xlsx')
 })
+
+it('keeps a temporarily empty Excel cell in the linked copy without adopting stale text', async () => {
+  const { target, add } = project()
+  const book = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx',
+    sheets: [{ name: '报名', rows: [['班级', '人数'], ['乙']] }] })
+  add('book', '报名.xlsx', book.bytes)
+  for (const text of ['待填', '31']) {
+    const word = await applyOfficeContent(undefined, { operation: 'create', format: 'docx',
+      blocks: [{ type: 'paragraph', text: '人数 ' + text }] })
+    add('notice', '通知.docx', await mark(word.bytes, 'count', text), { count: { assetId: 'book', sheet: '报名', cell: 'B2' } })
+    const bundle = await prepareOfficeBundle(target, ['notice'])
+    expect(bundle.files.map(file => file.id)).toEqual(text === '待填' ? ['book', 'notice'] : ['notice'])
+    expect(bundle.warnings.length).toBe(text === '待填' ? 0 : 1)
+  }
+})

@@ -50,7 +50,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [inventory, setInventory] = useState<Inventory>()
-  const [reload, setReload] = useState(0)
+  const [reload, setReload] = useState<{ notice?: string; documentId?: string; epoch?: string }>({})
   const [issue, setIssue] = useState('')
   const [pending, setPending] = useState('')
   const [notice, setNotice] = useState('')
@@ -76,7 +76,8 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
   }, [])
   useEffect(() => {
     let active = true
-    setInventory(undefined); setIssue(''); setNotice('')
+    setInventory(undefined); setIssue('')
+    setNotice(reload.documentId === documentId && reload.epoch === epoch ? reload.notice ?? '' : '')
     void useEditorStore.getState().flushAllCourseDocuments([documentId])
       .then(() => inspect(documentId, epoch))
       .then(data => { if (active) setInventory(data) })
@@ -523,7 +524,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
       <Files size={18} aria-hidden="true" /><h2>{offsetTarget ? '位置调整' : '工程原件与关联'}</h2>
       {!offsetTarget && !!linkedDocuments.length && <button type="button" disabled={!!pending || stale} onClick={openBundle}>
         <FileArchive size={16} aria-hidden="true" />取出联动 Office 文件</button>}
-      <button type="button" title="刷新原件列表" aria-label="刷新原件列表" disabled={!!pending} onClick={() => setReload(value => value + 1)}><RotateCw size={16} /></button>
+      <button type="button" title="刷新原件列表" aria-label="刷新原件列表" disabled={!!pending} onClick={() => setReload({})}><RotateCw size={16} /></button>
       <button type="button" aria-label="关闭工程原件" disabled={!!pending} onClick={close}><X size={17} /></button>
     </header>
     {!offsetTarget && <p>这里按当前稿显示引用关系。展开原件可管理来源或定位使用处。</p>}
@@ -539,7 +540,7 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
     </div>}
     {inventory && !offsetTarget && <CourseStoryboardOriginals originals={matchingStoryboards}
       capture={capture} directory={directory}
-      disabled={!!pending || stale} onChange={() => setReload(value => value + 1)} />}
+      disabled={!!pending || stale} onChange={() => setReload({})} />}
     {inventory && offsetTarget ? <div className="workspace-links__actions">
       {offsetControls(offsetTarget.instanceId, project?.instances[offsetTarget.instanceId]?.name || '当前程序', offsetTarget.recordKey)
         ?? <p>这处内容已没有手动位移。</p>}
@@ -556,9 +557,9 @@ export function CourseOriginalsDialog({ documentId, epoch, inspect, place, close
         : !issue && <span>{offsetTarget ? '关闭窗口可保留现有位移。' : '重新放置使用同一份原件。取出的文件可单独编辑。'}</span>}
     </footer>
     {programFiles && <ProgramFilesDialog {...programFiles} apply={editProgramFiles} close={() => setProgramFiles(undefined)} />}
-    {office && <OfficeSession target={office} close={() => {
+    {office && <OfficeSession target={office} close={notice => {
       setOffice(undefined)
-      if (inventory?.revision !== useEditorStore.getState().courseView.snapshot?.revision) setReload(value => value + 1)
+      if (inventory?.revision !== useEditorStore.getState().courseView.snapshot?.revision) setReload({ notice, documentId, epoch })
     }} />}
     {bundle && <OfficeBundleDialog start={bundle} changed={stale} close={path => {
       setBundle(undefined)

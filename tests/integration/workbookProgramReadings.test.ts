@@ -242,11 +242,19 @@ it('refreshes readings and trials from one snapshot, freezes both on unlink and 
   const { model, page, view } = await example(true)
   let current = apply(model, await planWorkbookBinding(model, view, 'reader', { sheet }, ['B1'], run))
   current = apply(current, await planWorkbookBinding(current, view, 'slider', { sheet, input: 'C1', range: 'D1' }, [], run))
-  let calls = 0
+  const incoming = await workbook('西门', true)
+  const previous = current.resources.assets[current.project.instances[view].authoring!.workbook!.assetId]
+  const reads: string[] = []
   current = apply(current, await planWorkbookLink(current, view, {
-    action: 'link', mode: 'live', path: '活动.xlsx', bytes: await workbook('西门', true),
-  }, request => { calls++; return run(request) }))
-  expect(calls).toBe(1)
+    action: 'link', mode: 'live', path: '活动.xlsx', bytes: incoming,
+  }, request => {
+    // The old sheet is needed to check for moved labels. Only the new
+    // calculation supplies both the ordinary reading and the trial.
+    reads.push(request.bytes === incoming && request.selection ? 'incoming + trial'
+      : request.bytes === previous && !request.selection ? 'prior labels' : 'unexpected')
+    return run(request)
+  }))
+  expect(reads).toEqual(['incoming + trial', 'prior labels'])
   const linked = current.project.instances.reader.authoring!.workbookProgram!
   expect(JSON.parse(linked.values)).toEqual({ name: sheet, cells: { B1: '西门' } })
   for (const id of ['reader', 'slider']) current = apply(current, planWorkbookUnbinding(current, view, id))

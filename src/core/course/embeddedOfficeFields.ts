@@ -3,7 +3,7 @@ import type { CourseProjectV10, OfficeCellReference, OfficeWordReference } from 
 import type { DocumentResources } from '../../shared/workbench/document'
 import type { EmbeddedOfficeFieldEdit } from '../../shared/workbench/embeddedOffice'
 import { shiftEmbeddedWorkbookRef, type EmbeddedWorkbookResult } from '../../shared/workbench/embeddedWorkbook'
-import { rangeReadings, readCell } from '../../shared/workbench/officeCellValue'
+import { rangeReadings, readCell, readLinkedCell } from '../../shared/workbench/officeCellValue'
 import type { OfficeTableTarget } from '../../shared/workbench/officeFields'
 import { wordSources } from '../../shared/workbench/wordSources'
 import type { WorkbookReferenceChange } from '../../shared/workbench/embeddedWorkbook'
@@ -108,7 +108,7 @@ export async function planOfficeField(model: Model, address: EmbeddedSourceAddre
  * A document may be displayed in many places. Update its source only once. */
 export async function planWorkbookFields(model: Model, workbookId: string, workbook: EmbeddedWorkbookResult['snapshot'],
   content: WorkbookReferenceChange | undefined, host?: OfficeProjection) {
-  const readings: OfficeReadings = new Map()
+  const readings: OfficeReadings = new Map(), notices: string[] = []
   for (const asset of Object.values(model.project.assets)) {
     if (!asset.officeVersion || !asset.officeCells || !Object.values(asset.officeCells).some(cell => cell.assetId === workbookId)) continue
     const name = asset.filename ?? asset.path
@@ -122,7 +122,7 @@ export async function planWorkbookFields(model: Model, workbookId: string, workb
         cell = { assetId: workbookId, sheet: location.sheet, cell: location.range }
         cells[id] = cell
       }
-      try { values[id] = readCell(workbook.inspection.sheets, cell) }
+      try { values[id] = readLinkedCell(workbook.inspection.sheets, cell, notices) }
       catch (error) {
         throw new Error(name + ' · ' + cell.sheet + '!' + cell.cell + ' · ' +
           (error instanceof Error ? error.message : String(error)))
@@ -130,5 +130,6 @@ export async function planWorkbookFields(model: Model, workbookId: string, workb
     }
     readings.set(asset.id, { cells, values })
   }
-  return planOfficeReadings(model, readings, host?.embeddedOffice, host?.renderOffice)
+  const result = await planOfficeReadings(model, readings, host?.embeddedOffice, host?.renderOffice)
+  return { edits: result.edits, notices: [...result.notices, ...notices] }
 }

@@ -47,6 +47,10 @@ export async function editEmbeddedWorkbook(kernel: EditorStoreKernel, instanceId
   return snapshot
 }
 
+export function workbookFieldNotice(snapshot: Awaited<ReturnType<typeof editEmbeddedWorkbook>>) {
+  return snapshot.diagnostics?.filter(item => item.code === 'office-field-local').map(item => item.message).join(' ')
+}
+
 export async function mergeWorkbookCopy(kernel: EditorStoreKernel, target: CapturedCourseTarget, assetId: string,
   sent: Uint8Array, incoming: Uint8Array) {
   const address = { assetId }, source = embeddedSource(target, address)
@@ -57,6 +61,7 @@ export async function mergeWorkbookCopy(kernel: EditorStoreKernel, target: Captu
     const result = await planEmbeddedWorkbookEdit(target, address, { format: 'xlsx', edits: plan.edits },
       run, target.project.assets[assetId].workbookVersion, linkedSources)
     await commitEmbeddedEdits(kernel, { ...target, activeStateId: null }, result.edits, [['assets', assetId]])
+    if (result.notices) plan.notices.push(...result.notices)
   }
   return { count: plan.edits.length, notices: plan.notices }
 }

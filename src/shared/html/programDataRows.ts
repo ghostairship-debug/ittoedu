@@ -43,6 +43,18 @@ function cellRead(node: AnyNode, ast: Syntax) {
   if (sheet && cell && value !== undefined) return { reading: { sheet, cell }, value }
 }
 
+/** Only a linked number needs a value. A page using the raw cell API can
+ * intentionally read null, for example to count empty rows. */
+export function linkedProgramNumbers(html: string, modules: { text: string }[]) {
+  const ast = syntax([...scripts(html).inputs, ...modules.flatMap(({ text }) => scripts(text, 'module').inputs)])
+  const numbers: ProgramCell[] = []
+  for (const node of ast.nodes) {
+    const field = cellRead(node, ast)
+    if (typeof field?.value === 'number') numbers.push(field.reading)
+  }
+  return numbers
+}
+
 /** Follow the actual declaration, including a nested configuration property
  * or an immediate map. Keep the calculation outside the editable literals. */
 function declaration(cursor: AnyNode, ast: Syntax) {

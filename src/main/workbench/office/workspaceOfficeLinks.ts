@@ -8,7 +8,7 @@ import { isWordSource, officeSourceLabel, officeWorkbookKey, type OfficeExcelCel
 import type { WorkspaceOfficeSource } from '../../../shared/workbench/workspaceLinks'
 import type { WorkspaceOfficeLinksRequest, WorkspaceOfficeLinksResponse } from '../../../shared/workbench/workspaceOfficeLinks'
 import { wordSources } from '../../../shared/workbench/wordSources'
-import { displayCell, readCell, rangeReadings } from '../../../shared/workbench/officeCellValue'
+import { displayCell, readCell, readLinkedCell, rangeReadings } from '../../../shared/workbench/officeCellValue'
 import type { WorkspaceFiles } from '../WorkspaceFiles'
 import { readWorkspaceSource } from '../workspaceLinks'
 import { operateWorkspaceVersions, restoredWorkspaceBoundary } from '../workspaceVersions'
@@ -47,9 +47,9 @@ async function readWordSources(bytes: Uint8Array, signal?: AbortSignal) {
 async function sourceReader(file: { bytes: Uint8Array; path: string }, signal?: AbortSignal) {
   const word = /\.docx$/i.test(file.path) ? await readWordSources(file.bytes, signal) : undefined
   const sheets = word ? undefined : await sourceSheets(file, signal)
-  return (source: OfficeFieldSource) => {
+  return (source: OfficeFieldSource, cell = readCell) => {
     if (isWordSource(source) && word) return word.value(source.target)
-    if (!isWordSource(source) && sheets) return readCell(sheets, source)
+    if (!isWordSource(source) && sheets) return cell(sheets, source)
     throw new Error('关联文件类型已变化，请重新选择来源。')
   }
 }
@@ -296,7 +296,7 @@ export async function operateWorkspaceOfficeLinks(files: WorkspaceFiles, input: 
             if (point.sheet !== source.sheet || point.range !== source.cell)
               current = { ...source, sheet: point.sheet, cell: point.range }
           }
-          const next = value(current)
+          const next = value(current, readLinkedCell)
           if (checkOnly(id)) {
             if (current !== source || next !== lastValue) {
               review.push(id)

@@ -197,8 +197,16 @@ function programValues(link: WorkbookProgram, result: EmbeddedWorkbookResult, pr
         (last == null ? '（暂无有效结果）' : '（上次结果 ' + last + '，' + at + '）'))
       continue
     }
-    target[original.cell] = entry?.value ?? null
-    if (entry?.formula) mark(key, before !== entry.value)
+    // A blank is a real API value. History belongs to the author, never to
+    // the calculation. The current page decides whether it needs a number.
+    const last = before ?? prior?.pending?.[key]
+    const value = entry?.value ?? null
+    if ((value == null || value === '') && typeof last === 'number') {
+      pending[key] = last
+      mark(key, false)
+    }
+    target[original.cell] = value
+    if (entry?.formula || typeof value === 'number') mark(key, before !== value)
   }
   const readings = { name: link.sheet, originalName: link.sheetAlias, cells,
     ...(additional.size && { additional: [...additional.values()] }) }
@@ -233,7 +241,8 @@ function programValues(link: WorkbookProgram, result: EmbeddedWorkbookResult, pr
         ' 上次试算按原表地址显示，' + link.input + ' = ' + original + ' 时，' + last.join('、') + '。历史结果不代表当前判断。')
     }
   }
-  return { values: JSON.stringify({ ...readings, ...trial, ...(notices.length && { pending, error: notices.join('。') }) }),
+  return { values: JSON.stringify({ ...readings, ...trial, ...(Object.keys(pending).length && { pending }),
+    ...(notices.length && { error: notices.join('。') }) }),
     calculatedAt: Object.keys(calculatedAt).length ? calculatedAt : undefined }
 }
 
@@ -514,7 +523,7 @@ async function planWorkbookRevision(model: Model, source: Source, run: WorkbookR
   ])
   const web = refreshWebTextFields(model.project, webFields, snapshot, references)
   edits.push(...office.edits, ...designs.edits, ...web.edits)
-  const notices = [...office.notices, ...designs.notices, ...web.notices]
+  const notices = [...new Set([...office.notices, ...designs.notices, ...web.notices])]
   if (notices.length) snapshot.diagnostics = [...snapshot.diagnostics ?? [],
     ...notices.map(message => ({ code: 'office-field-local', message }))]
   return { edits, snapshot, notices }

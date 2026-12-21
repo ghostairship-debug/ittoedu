@@ -3,7 +3,7 @@ import { embeddedOfficeAsset } from '../../core/course/embeddedOffice'
 import type { ComponentAsset, EmbeddedWorkbookOrigin, OfficeInternalReference } from '../../shared/contracts/component-platform/project'
 import type { DocumentModel } from '../../shared/workbench/document'
 import type { EmbeddedOfficeFieldEdit, EmbeddedOfficeSnapshot } from '../../shared/workbench/embeddedOffice'
-import { readCell } from '../../shared/workbench/officeCellValue'
+import { readLinkedCell } from '../../shared/workbench/officeCellValue'
 import { isWordSource, officeSourceLabel, officeWorkbookKey, type OfficeExcelCell, type OfficeField,
   type OfficeFieldSource, type OfficeWordSource } from '../../shared/workbench/officeFields'
 import type { PortableOfficeGroup, PortableOfficeSummary } from '../../shared/workbench/portableOffice'
@@ -63,7 +63,7 @@ async function originFor(model: Course, docs: Map<string, EmbeddedOfficeSnapshot
     const { sheet, cell } = resolveCell(source)
     const ref = { sheet, cell }
     const moved = sheet !== source.sheet || cell !== source.cell
-    return { ref, value: readCell(snapshot.inspection.sheets, ref),
+    return { ref, value: readLinkedCell(snapshot.inspection.sheets, ref),
       label: officeSourceLabel(source) + (moved ? ' → ' + sheet + '!' + cell : '') }
   } }
 }

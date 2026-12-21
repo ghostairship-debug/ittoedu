@@ -253,8 +253,14 @@ it('links a saved Excel calculation to Word and PPT drafts without a GLX, preser
       slides: [{ shapes: expect.arrayContaining([expect.objectContaining({ text: '当前达成率75%' })]) }],
     })
 
+    const empty = await applyOfficeContent(undefined, { operation: 'create', format: 'xlsx',
+      sheets: [{ name: source.sheet, rows: [[16, 20]] }] })
+    await fs.writeFile(sourceFile, empty.bytes)
+    const waiting = await run(redo.binding, { ...refresh, observed: update.observed, fieldIds: [field.id] })
+    expect(waiting.inspection.fields[0]).toMatchObject({ value: '待填', source })
+    await expect(run(waiting.binding, { action: 'relink', id: field.id, source })).rejects.toThrow('有内容')
     await workbook(16)
-    const latest = await run(redo.binding, { ...refresh, observed: update.observed, fieldIds: [field.id] })
+    const latest = await run(waiting.binding, { ...refresh, observed: waiting.observed, fieldIds: [field.id] })
     expect(latest.inspection.fields[0].value).toBe('80%')
     await fs.rename(sourceFile, path.join(root, '移走的表格.xlsx'))
     const missing = await run(latest.binding, { action: 'refresh' })

@@ -3,7 +3,7 @@ import { embeddedOfficeAsset } from '../../core/course/embeddedOffice'
 import { readFieldWorkbook } from '../../core/course/embeddedOfficeFields'
 import type { OfficeInternalReference } from '../../shared/contracts/component-platform/project'
 import type { EmbeddedOfficeFieldEdit } from '../../shared/workbench/embeddedOffice'
-import { readCell } from '../../shared/workbench/officeCellValue'
+import { readLinkedCell } from '../../shared/workbench/officeCellValue'
 import type { OfficeFieldSource } from '../../shared/workbench/officeFields'
 import { wordSources } from '../../shared/workbench/wordSources'
 import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
@@ -65,7 +65,7 @@ export async function prepareOfficeBundle(target: Target, selected: string[]) {
     } else {
       if (!assets[id]?.workbookVersion) throw new Error('缺少对应的内嵌 Excel 工作簿。')
       dependency = await prepare(id)
-      value = readCell(dependency.sheets!, ref)
+      value = readLinkedCell(dependency.sheets!, ref)
       source = { path: dependency.file.name, sheet: ref.sheet, cell: ref.cell, mode: 'live' }
     }
     if (text !== value) throw new Error('来源读数与当前文字不一致。')

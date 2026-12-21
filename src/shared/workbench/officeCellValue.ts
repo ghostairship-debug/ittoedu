@@ -3,10 +3,14 @@ import type { OfficeRangeReading } from './officeFields'
 import { parseXlsxSelectionRange } from './xlsxSelection'
 import type { Worksheet } from './xlsxProductivity'
 
+function visiblePoint(sheet: Worksheet, cell: string) {
+  const point = position(cell)
+  if (point && !sheet.hiddenRows?.includes(point.row)
+    && !sheet.hiddenColumns?.some(col => col.min <= point.column && point.column <= col.max)) return point
+}
+
 export function displayCell(sheet: Worksheet, entry: Worksheet['cells'][number]) {
-  const point = position(entry.cell)
-  if (!point || sheet.hiddenRows?.includes(point.row)
-    || sheet.hiddenColumns?.some(col => col.min <= point.column && point.column <= col.max)) return
+  if (!visiblePoint(sheet, entry.cell)) return
   const value = entry.display ?? String(entry.value ?? '')
   return value || undefined
 }
@@ -19,10 +23,31 @@ export function readCellEntry(sheet: Worksheet, entry: Worksheet['cells'][number
   return value
 }
 
-export function readCell(sheets: readonly Worksheet[], source: { sheet: string; cell: string }) {
+type Cell = { sheet: string; cell: string }
+
+function locateCell(sheets: readonly Worksheet[], source: Cell) {
   const sheet = sheets.find(item => !item.state && item.name === source.sheet)
   if (!sheet) throw new Error('工作表不存在或已隐藏。')
-  return readCellEntry(sheet, sheet.cells.find(item => item.cell === source.cell))
+  return { sheet, entry: sheet.cells.find(item => item.cell === source.cell) }
+}
+
+export function readCell(sheets: readonly Worksheet[], source: Cell) {
+  const { sheet, entry } = locateCell(sheets, source)
+  return readCellEntry(sheet, entry)
+}
+
+// An existing field needs visible text even while its input is empty. Keep
+// the field in place so a later fill updates the same span, including in Word.
+export function readLinkedCell(sheets: readonly Worksheet[], source: Cell, notices?: string[]) {
+  const { sheet, entry } = locateCell(sheets, source)
+  if (entry?.formula === undefined && (entry?.value == null || entry.value === '') && !entry?.display) {
+    const point = visiblePoint(sheet, source.cell)
+    if (point && !parsedMergedRanges(sheet.mergedRanges).some(area => rangeContains(area, point))) {
+      notices?.push(source.sheet + '!' + source.cell + ' 暂空，关联读数显示“待填”。')
+      return '待填'
+    }
+  }
+  return readCellEntry(sheet, entry)
 }
 
 /** Keep the original offsets even when a source cell cannot be linked. */

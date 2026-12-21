@@ -1,22 +1,10 @@
 import type { ComponentAuthorField, ComponentInstance } from '../../shared/contracts/component-platform'
-import { webModuleCompilationInput } from '../../components/web/moduleGraph'
+import { programScriptEntries } from '../../components/web/moduleGraph'
 import type { WebData } from '../../components/web/data'
 import { programTextLookup, replaceProgramText } from '../../shared/html/programTextBindings'
 export { replaceProgramText }
 
-/** Only the top-level scripts the player actually starts. Files for another
- * document and unused package members must not compete for a canvas hit. */
-export function programScriptEntries(data: WebData) {
-  if (!data.modules) return []
-  let graph
-  try { graph = webModuleCompilationInput(data) } catch { return [] }
-  if (!graph) return []
-  const paths = new Set(Object.entries(graph.entries).filter(([key]) => !key.includes(':')).map(([, path]) => path))
-  return [...paths].flatMap(path => {
-    const text = data.modules?.[path]
-    return typeof text === 'string' ? [{ path, text }] : []
-  })
-}
+export { programScriptEntries }
 
 // A hit test, an editability probe and the actual write can share the
 // immutable component data. Never carry a record address to a new revision.

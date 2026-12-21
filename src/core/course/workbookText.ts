@@ -1,6 +1,6 @@
 import type { OfficeCellReference } from '../../shared/contracts/component-platform/project'
 import { shiftEmbeddedWorkbookRef, type EmbeddedWorkbookResult, type WorkbookReferenceChange } from '../../shared/workbench/embeddedWorkbook'
-import { readCell } from '../../shared/workbench/officeCellValue'
+import { readCell, readLinkedCell } from '../../shared/workbench/officeCellValue'
 import { readFieldWorkbook } from './embeddedOfficeFields'
 import type { WorkbookRunner } from './embeddedWorkbook'
 
@@ -42,7 +42,7 @@ export async function bindWorkbookText(model: Parameters<typeof readFieldWorkboo
 }
 
 export function refreshWorkbookText(name: string, reference: OfficeCellReference, caption: string,
-  workbook: EmbeddedWorkbookResult['snapshot'], content?: WorkbookReferenceChange) {
+  workbook: EmbeddedWorkbookResult['snapshot'], content: WorkbookReferenceChange | undefined, notices: string[]) {
   let ref = reference
   if (content) {
     const location = shiftEmbeddedWorkbookRef({ sheet: ref.sheet, range: ref.cell }, content)
@@ -51,7 +51,7 @@ export function refreshWorkbookText(name: string, reference: OfficeCellReference
       ref = { ...ref, sheet: location.sheet, cell: location.range }
   }
   let value: string
-  try { value = readCell(workbook.inspection.sheets, ref) }
+  try { value = readLinkedCell(workbook.inspection.sheets, ref, notices) }
   catch (error) {
     throw new Error(name + ' · ' + ref.sheet + '!' + ref.cell + ' · ' + (error instanceof Error ? error.message : String(error)))
   }

@@ -7,7 +7,7 @@ import { splitWorkbookAddress, workbookProjectionPath, workbookReadings } from '
 import { useEditorStore } from '../store/editorStore'
 import { workbookDataOrigin } from './programCopyHistory'
 import { WorkbookDataCopy } from './WorkbookDataCopy'
-import { editEmbeddedWorkbook } from '../composition/embeddedWorkbook'
+import { editEmbeddedWorkbook, workbookFieldNotice } from '../composition/embeddedWorkbook'
 import { embeddedEditorBlockReason } from '../ui/workspaces/EmbeddedOfficeEditor'
 import type { FileArtifactBinding } from '../../shared/workbench/mediaFiles'
 import { commitEmbeddedEdits } from '../composition/embeddedOffice'
@@ -118,7 +118,8 @@ export function ProgramWorkbookSettings({ instance, project, disabled, capture, 
               const snapshot = await editEmbeddedWorkbook(kernel, { assetId }, book.file, { format: 'xlsx',
                 edits: changes.map(({ sheet, cell, value }) => ({ sheet, cell, value })) })
               setBook({ ...book, sheets: snapshot.inspection.sheets.filter(sheet => !sheet.state), file: snapshot.binding })
-              await onApplied('已更新「' + book.name + '」中的 ' + changes.length + ' 个原表值，可撤销。外部文件保持原样。')
+              await onApplied('已更新「' + book.name + '」中的 ' + changes.length + ' 个原表值，可撤销。外部文件保持原样。' +
+                (workbookFieldNotice(snapshot) ?? ''))
             } finally { pending('') }
           }} />}
         {!assetId && <p>将嵌入「{book.name}」的副本，外部文件保持原样。</p>}

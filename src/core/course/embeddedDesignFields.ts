@@ -72,7 +72,7 @@ export async function planDesignWorkbookFields(model: DesignModel, workbookId: s
       if (ref.assetId !== workbookId) continue
       const layer = layers.get(id)
       if (layer?.type !== 'text') { delete cells[id]; continue }
-      const { ref: shifted, span, value } = refreshWorkbookText(name, ref, layer.text, workbook, content)
+      const { ref: shifted, span, value } = refreshWorkbookText(name, ref, layer.text, workbook, content, notices)
       cells[id] = shifted
       if (!span) {
         notices.push(name + ' · 「' + layer.name + '」已手改，保留了原文。')

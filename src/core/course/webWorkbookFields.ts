@@ -70,7 +70,7 @@ export function refreshWebTextFields(project: CourseProjectV10, fields: ReturnTy
   for (const { instance, key, record, field } of fields) {
     const name = instance.name ?? '网页'
     const text = record.overrides.text
-    const { ref, span, value } = refreshWorkbookText(name, field, text ?? '', workbook, content)
+    const { ref, span, value } = refreshWorkbookText(name, field, text ?? '', workbook, content, notices)
     let next = ref, overrides = record.overrides
     if (!sources.has(instance)) sources.set(instance, textSource(instance))
     const reason = !span || text === undefined ? '已手改' : componentIsLocked(project, instance.id) ? '已锁定'

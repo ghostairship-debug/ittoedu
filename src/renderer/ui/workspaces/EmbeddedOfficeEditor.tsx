@@ -90,11 +90,14 @@ export function useEmbeddedOfficeEditor(hostFor: (id: string) => HTMLElement | n
     }
     open(instance, undefined, { sheet, cell })
   }, [reveal, open, hostFor])
-  const close = () => setTarget(current => current === target ? null : current)
+  const close = (message?: string) => {
+    setTarget(current => current === target ? null : current)
+    if (message) useEditorStore.getState().setStatus(message)
+  }
   return { open, editor: target?.context === context && <OfficeSession key={target.instanceId} target={target} close={close} /> }
 }
 
-export function OfficeSession({ target, close }: { target: Target | OriginalOfficeTarget; close(): void }) {
+export function OfficeSession({ target, close }: { target: Target | OriginalOfficeTarget; close(notice?: string): void }) {
   const enterEditor = useCourseTableSources()?.workbooks.enterEditor
   const [workbook, setWorkbook] = useState<OriginalWorkbookTarget>()
   useLayoutEffect(() => {

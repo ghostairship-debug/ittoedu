@@ -576,3 +576,17 @@ export async function projectWebModuleGraph(instance: ComponentInstance,
   if (result.status !== 'ready' || !result.artifact.modules) return instance
   return { ...instance, data: { ...data, moduleGraph: { modules: result.artifact.modules, entries: prepared.entries } } as unknown as JsonObject }
 }
+
+/** Only the top-level scripts the player actually starts. Files for another
+ * document and unused package members must not compete for a canvas hit. */
+export function programScriptEntries(data: WebData) {
+  if (!data.modules) return []
+  let graph
+  try { graph = webModuleCompilationInput(data) } catch { return [] }
+  if (!graph) return []
+  const paths = new Set(Object.entries(graph.entries).filter(([key]) => !key.includes(':')).map(([, path]) => path))
+  return [...paths].flatMap(path => {
+    const text = data.modules?.[path]
+    return typeof text === 'string' ? [{ path, text }] : []
+  })
+}

@@ -1,4 +1,7 @@
 import { programWorkbooks, type ComponentInstance } from '../contracts/component-platform/project'
+import { programScriptEntries } from '../../components/web/moduleGraph'
+import { hasWebContentData } from '../../components/web/sourcePreparation'
+import { linkedProgramNumbers } from '../html/programDataRows'
 import { scanHtmlSource } from '../html/htmlSourceScanner'
 import { property, scripts, string, syntax } from '../html/programRouteSyntax'
 
@@ -63,7 +66,14 @@ export function remainingWorkbookSnapshot(snapshot: string | undefined, values: 
   return kept.length ? pack(kept) : undefined
 }
 
+function withoutHistory(values: string) {
+  if (!values.includes('"pending":')) return values
+  const { pending, ...current } = JSON.parse(values)
+  return pending && !current.error ? JSON.stringify(current) : values
+}
+
 export function freezeWorkbookReadings(snapshot: string | undefined, values: string): string {
+  values = withoutHistory(values)
   if (!snapshot) return values
   const sheets = unpack(JSON.parse(values))
   return pack([...sheets, ...remainingSheets(snapshot, new Set(sheets.flatMap(sheetNames)))])
@@ -74,10 +84,10 @@ export function freezeWorkbookReadings(snapshot: string | undefined, values: str
 export function workbookReadings(authoring: ComponentInstance['authoring']): string | undefined {
   const snapshot = authoring?.workbookSnapshot
   if (!authoring?.workbookProgram) return snapshot
-  if (!authoring.workbookProgram.others?.length && !snapshot) return authoring.workbookProgram.values
+  if (!authoring.workbookProgram.others?.length && !snapshot) return withoutHistory(authoring.workbookProgram.values)
   const names = new Set<string>(), sheets: SheetReadings[] = []
   for (const link of programWorkbooks(authoring)) {
-    const values = JSON.parse(link.values)
+    const values = JSON.parse(withoutHistory(link.values))
     if (values.error) return link.values
     const group = unpack(values)
     for (const name of new Set(group.flatMap(sheetNames))) {
@@ -87,6 +97,39 @@ export function workbookReadings(authoring: ComponentInstance['authoring']): str
     sheets.push(...group)
   }
   return pack([...sheets, ...remainingSheets(snapshot, names)])
+}
+
+/** Re-evaluate against today's program. A hand edit can replace the linked
+ * number with code that handles null, without another workbook edit. */
+export function programWorkbookReadings(instance: ComponentInstance) {
+  const { data, authoring } = instance
+  const readings = workbookReadings(authoring)
+  if (!readings || !hasWebContentData(data)) return readings
+  const values = JSON.parse(readings)
+  if (values.error) return readings
+  const sheets = unpack(values)
+  const blank = (value: unknown) => value === null || value === ''
+  if (!sheets.some(sheet => Object.values(sheet.cells).some(blank))) return readings
+  const issues = new Set<string>()
+  for (const { sheet, cell } of linkedProgramNumbers(data.html, programScriptEntries(data))) {
+    const source = sheets.find(item => item.originalName === sheet) ?? sheets.find(item => item.name === sheet)
+    const key = cell.toUpperCase().replaceAll('$', '')
+    if (!source || !blank(source.cells[key])) continue
+    const name = source.originalName ?? source.name
+    let message = workbookAddress(name, key) + ' 数字待填'
+    for (const link of programWorkbooks(authoring)) {
+      const ref = workbookAddress(name, key, link.sheetAlias ?? link.sheet)
+      const address = link.read.find(item => (link.aliases?.[item] ?? item) === ref)
+      if (!address) continue
+      const current = splitWorkbookAddress(address, link.sheet)
+      const last = JSON.parse(link.values).pending?.[ref], at = link.calculatedAt?.[ref]
+      message = workbookAddress(current.sheet, current.cell) + ' 数字待填'
+      if (last != null) message += '（上次读数 ' + last + '，' + (at ? '上次更新 ' + at : '上次时间未记录') + '）'
+      break
+    }
+    issues.add(message)
+  }
+  return issues.size ? JSON.stringify({ ...values, error: [...issues].join('。') }) : readings
 }
 
 /** Executed in the Web document itself. It receives only the declared, visible outputs. */
@@ -216,8 +259,13 @@ function injectReadings(source: string, values: Readings, portable = false, data
   return html.slice(0, at) + script + html.slice(at)
 }
 
-export function portableWorkbookHtml(html: string, readings: string, dataFile = false) {
+export function portableWorkbookHtml(html: string, readings: string, dataFile = false, standalone = false) {
   const values = JSON.parse(readings)
+  // A standalone page would otherwise run its original fallback and report
+  // a result computed from a different batch. Editable folders retain source.
+  if (values.error && standalone) return { html: '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+    unavailableWorkbookHtml(values),
+    notice: '当前网页仅显示待更新提示和可用读数，原程序保留在工程中。' + values.error }
   if (values.error) return { html: withoutSnapshot(html), notice: '工作表联动需要修复，已保留源码，无法带出当前读数。' + values.error }
   return { html: injectReadings(html, values, true, dataFile),
     notice: '源码附带当前已开放读数和试算结果的快照，不含工作簿原件。继续联动原表请使用 GLX。' }
@@ -228,17 +276,18 @@ export function portableWorkbookHtml(html: string, readings: string, dataFile = 
  * visible while this particular program needs repair. */
 function unavailableWorkbookHtml(values: Readings & { error: string }) {
   const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-  const alert = '<p role="alert">工作表联动需要修复。' + escape(String(values.error)) + '</p>'
+  const alert = '<p role="alert">工作表读数待更新。' + escape(String(values.error)) + '</p>'
   if (!values.cells) return alert
   const readings = unpack(values).flatMap(sheet => Object.entries(sheet.cells)
-    .map(([cell, value]) => escape(workbookAddress(sheet.originalName ?? sheet.name, cell)) + '　' + escape(String(value ?? '空白'))))
+    .filter(([, value]) => value != null && value !== '')
+    .map(([cell, value]) => escape(workbookAddress(sheet.originalName ?? sheet.name, cell)) + '　' + escape(String(value))))
   return alert + (readings.length ? '<p>网页当前可用读数</p><p>' + readings.join('<br>') + '</p>' : '')
 }
 
 /** Retain the original program as written. Inject the same data only on the way
  * to a running document or a delivery copy. No archive paths or Office bytes. */
 export function projectWorkbookRuntime(instance: ComponentInstance): ComponentInstance {
-  const readings = workbookReadings(instance.authoring)
+  const readings = programWorkbookReadings(instance)
   const fields = Object.entries(instance.authoring?.records ?? {}).filter(([, record]) => record.workbookField)
   if (!fields.length && !readings && !instance.authoring?.workbook && !instance.authoring?.officeView &&
     !instance.authoring?.designView && !instance.authoring?.programLink && !instance.authoring?.programView && !instance.authoring?.programOriginal) return instance
