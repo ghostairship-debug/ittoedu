@@ -2326,11 +2326,17 @@ it('locates a large bound author page without echoing a successful patch or miss
   expect(await readFile(file, 'utf8')).toBe(original)
 })
 
-it.each(['reorder', 'conflict'])('receives a pending HTML rewrite over an unsaved keyed value (%s)', async mode => {
+it.each(['reorder', 'conflict', 'separate'])('receives a pending HTML rewrite over an unsaved value (%s)', async mode => {
   const path = '座位.html'
-  const base = '<html><body><script>const labels={east:"后排",west:"后排"};document.body.prepend(labels.east)</script></body></html>'
-  const remote = base.replace('east:"后排",west:"后排"', 'west:"后排",east:"' + (mode === 'reorder' ? '后排' : '前排') + '"')
-  const mine = base.replace('east:"后排"', 'east:"过道"')
+  const separate = mode === 'separate'
+  const base = separate
+    ? '<html><body><script>const seats=[{area:"东",labels:["后排"]},{area:"西",labels:["后排"]}]</script></body></html>'
+    : '<html><body><script>const labels={east:"后排",west:"后排"};document.body.prepend(labels.east)</script></body></html>'
+  const remote = separate ? base.replace('西",labels:["后排"', '西",labels:["前排"')
+    : base.replace('east:"后排",west:"后排"', 'west:"后排",east:"' + (mode === 'reorder' ? '后排' : '前排') + '"')
+  const handEdit = (source: string) => separate ? source.replace('东",labels:["后排"', '东",labels:["过道"')
+    : source.replace('east:"后排"', 'east:"过道"')
+  const mine = handEdit(base)
   const h = await desktop(async (_, i) => {
     if (i) return '收到。'
     const [{ documentId, epoch, revision }] = h.documents.registry.list()
@@ -2343,11 +2349,11 @@ it.each(['reorder', 'conflict'])('receives a pending HTML rewrite over an unsave
   const { documentId, epoch, revision } = await h.documents.open(file)
   const result = await h.send('请调整布局，保留刚才改的座位标注。', {
     documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
-  }, mode === 'reorder' ? 'completed' : 'partial')
+  }, mode === 'conflict' ? 'partial' : 'completed')
   const session = h.documents.registry.get(documentId)
-  if (mode === 'reorder') {
+  if (mode !== 'conflict') {
     const changed = session.read()
-    expect(changed).toMatchObject({ dirty: true, undoDepth: 2, model: { source: remote.replace('east:"后排"', 'east:"过道"') } })
+    expect(changed).toMatchObject({ dirty: true, undoDepth: 2, model: { source: handEdit(remote) } })
     await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: changed.revision, operationId: randomUUID(),
       actor: 'human', mutation: { type: 'undo' } })
   } else expect(result.tools[0].result).toMatchObject({ kind: 'error', message: expect.stringContaining('同处') })

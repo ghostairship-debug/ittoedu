@@ -12,6 +12,27 @@ const revise = (text: string) => text.replace(/\[(\{[^}]+\}),(\{[^}]+\})\]/g, '[
 const local = move(base), remote = revise(base), expected = revise(local)
 
 describe('returning a program copy', () => {
+  it('combines edits to distinct unchanged source records without requiring IDs', () => {
+    const a = '{title:"Slot", dates:["May","June"]}', b = '{title:"Slot", dates:["May","July"]}'
+    const source = (x: string, y: string) => 'const events=[' + x + ', /* gap */ ' + y + ']'
+    const early = a.replace('June', 'April'), late = b.replace('July', 'September')
+    const plan = planProgramScriptMerge(source(a, b), source(early, b), source(a, late).replace('gap', 'break'))
+    expect(plan.conflicts).toEqual([])
+    expect(mergedDocumentSource(plan)).toBe(source(early, late).replace('gap', 'break'))
+    expect(planProgramScriptMerge(source(a, a), source(early, a), source(a, late)).conflicts).toHaveLength(1)
+    expect(planProgramScriptMerge(source(a, b), source(early, b), source(a.replace('Slot', 'Other'), b)).conflicts).toHaveLength(1)
+  })
+
+  it('keeps an unkeyed reorder together when choosing the incoming list', () => {
+    const list = (...values: string[]) => 'const places=[' + values.map(v => '{label:"' + v + '"}').join(',') + ']'
+    const mine = list('B', 'A', 'C'), incoming = list('A', 'B2', 'C2')
+    const plan = planProgramScriptMerge(list('A', 'B', 'C'), mine, incoming)
+    expect(plan.conflicts).toHaveLength(1)
+    expect(mergedDocumentSource(plan)).toBe(mine)
+    plan.conflicts[0].resolution = plan.conflicts[0].remote
+    expect(mergedDocumentSource(plan)).toBe(incoming)
+  })
+
   it('merges independent edits around unchanged local dictionaries in different scopes', () => {
     const shared = 'function draw(){const options={ink:"red"}} function show(){const options={ink:"blue"}}'
     const before = 'const start=1;' + shared + 'const end=8;'

@@ -32,11 +32,30 @@ function competingRows(base: Group, local: Group, remote: Group) {
 
 // If a run of records cannot be matched, keep independent records on either
 // side out of that choice. Never split a reordered block on array positions.
-function sections(competing: Set<string>, ...groups: Group[]) {
-  const lists = groups.map(group => group.model.rows.map(row => row.id))
+function sections(competing: Set<string>, ...versions: [Group, string][]) {
+  const lists = versions.map(([group]) => group.model.rows.map(row => row.id))
   const count = lists[0].length
   const whole = [[0]]
-  if (lists.some(ids => ids.length !== count || ids.some(id => id.startsWith('@')) || new Set(ids).size !== count)) return whole
+  if (lists.some(ids => ids.length !== count)) return whole
+  if (lists.every(ids => ids.every(id => id.startsWith('@')))) {
+    // Without a durable key we can still merge disjoint edits to whole
+    // records. Never infer a move from a matching title, value or position.
+    const positions = new Map<string, number>()
+    const parts: number[][] = []
+    for (let i = 0; i < count; i++) {
+      const records = versions.map(([{ nodes, offset }, source]) =>
+        source.slice(offset + nodes[i].start, offset + nodes[i].end))
+      const [original, mine, incoming] = records
+      if (original !== mine && original !== incoming && mine !== incoming) return whole
+      for (const text of records) {
+        if (positions.has(text) && positions.get(text) !== i) return whole
+        positions.set(text, i)
+      }
+      parts.push([i, i + 1])
+    }
+    return parts
+  }
+  if (lists.some(ids => ids.some(id => id.startsWith('@')) || new Set(ids).size !== count)) return whole
   const same = (i: number) => !competing.has(lists[0][i]) && lists.every(ids => ids[i] === lists[0][i])
   let first = 0, end = count
   while (first < count && same(first)) first++
@@ -178,7 +197,7 @@ export function planProgramScriptMerge(base: string, local: string, remote: stri
     if (!right.length && rows(base, group, 0).text === rows(local, left[0], 0).text) continue
     if (right.length !== 1) return conflict(base, local, remote)
     const competing = competingRows(group, left[0], right[0])
-    for (const [first, end] of sections(competing, group, left[0], right[0])) {
+    for (const [first, end] of sections(competing, [group, base], [left[0], local], [right[0], remote])) {
       const original = rows(base, group, first, end)
       const a = rows(local, left[0], first, end), c = rows(remote, right[0], first, end)
       if (a.start < l || c.start < r) return conflict(base, local, remote)
