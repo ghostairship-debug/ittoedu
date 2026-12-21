@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { loadBuiltinComponentSource } from '../../src/core/components/source/builtinSources'
+import { createBlankProgramProject } from '../../src/core/course/createCourseProjectV10'
 import { committedFact } from '../../src/core/tools/modelToolResult'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
@@ -232,13 +234,49 @@ it('uses the exact available directory in discovery and shows other file actions
   expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { queries: expect.arrayContaining(['file']) } })
   const directory = JSON.parse(String(bodies[2].messages.filter(m => m.role === 'tool').at(-1)?.content))
   const actions = directory.data.tools.map((t: { name: string }) => t.name)
-  expect(actions).toContain('file.copy')
-  expect(actions).toContain('file.grep')
+  expect(actions).toEqual(expect.arrayContaining(['file.copy', 'file.grep', 'file.reconcile', 'file.search', 'file.versions']))
+  expect(names(bodies[2])).not.toContain(wire('file.reconcile'))
   for (const name of actions) expect(name).toMatch(/^file\./)
   const shown = names(bodies[1])
   expect(actions.filter((name: string) => shown.includes(wire(name)))).toEqual([])
   expect(run.tools[2].result).toMatchObject({ kind: 'read', data: { tools: [{ name: 'file.write' }] } })
   expect(documents.registry.list()).toHaveLength(0)
+})
+
+it('resolves only wire names already supplied to this ordinary conversation', async () => {
+  const shown = wire('file.write'), hidden = wire('file.grep')
+  const replies: Reply[] = [
+    { name: 'tools.load', input: { names: [shown, hidden] } },
+    { name: 'tools.load', input: { names: ['file.grep'] } }, '已查到。'
+  ]
+  const { send, bodies } = await desktop((_, i) => replies[i] ?? '结束。')
+  await send('可以在工作区写文件和检索正文吗？')
+  expect(names(bodies[0])).toContain(shown)
+  expect(names(bodies[0])).not.toContain(hidden)
+  const result = JSON.parse(String(bodies[1].messages.filter(m => m.role === 'tool').at(-1)?.content))
+  expect(result.data.tools).toContainEqual(expect.objectContaining({ name: 'file.write' }))
+  expect(result.data.unavailable).toContainEqual(expect.objectContaining({ name: hidden }))
+  expect(names(bodies[1])).not.toContain(hidden)
+  expect(names(bodies[2])).toContain(hidden)
+})
+
+it('omits workflow from the read-only GLX directory and still expands project reads', async () => {
+  await loadBuiltinComponentSource('guoling.html-program')
+  const project = createBlankProgramProject()
+  project.instances[project.rootIds[0]!]!.data = { html: page }
+  const replies: Reply[] = [
+    { name: 'tools.load', input: {} },
+    { name: 'tools.load', input: { names: ['workflow', 'project.list'] } }, '已查到。'
+  ]
+  const { send, documents, bodies } = await desktop((_, i) => replies[i] ?? '结束。')
+  const { documentId, epoch, revision } = await documents.internalAPI.create({ kind: 'course-v10', project,
+    resources: { assets: {}, components: {} } }, '开放日.glx')
+  await send('只读查看这个工程有哪些操作。', { permission: 'read-only', documents: [{ documentId, epoch, revision, writable: [] }] })
+  const directory = JSON.parse(String(bodies[1].messages.filter(m => m.role === 'tool').at(-1)?.content))
+  expect(directory.data.queries).toContain('project')
+  expect(directory.data.queries).not.toContain('workflow')
+  expect(names(bodies[2])).not.toContain(wire('workflow'))
+  expect(names(bodies[2])).toContain(wire('project.list'))
 })
 
 it('keeps an ordinary task ordinary after loading native project tools', async () => {

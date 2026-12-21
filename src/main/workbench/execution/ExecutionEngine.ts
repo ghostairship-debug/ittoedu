@@ -389,6 +389,14 @@ function withNamedDiscovery(tools: ModelToolDefinition[], hint = '') {
     description: '用 query 按用途查找，关键词可用空格分隔。唯一匹配直接展开参数，多项用 names 选择。空调用看可查范围。' + hint })
 }
 
+function disclosedToolName(name: string, current: readonly ModelToolDefinition[]) {
+  if (current.some(tool => tool.name === name)) return name
+  // A provider alias identifies only an operation already disclosed in this run.
+  const matches = current.filter(tool => modelToolWireName(tool.name) === name)
+  if (matches.length > 1) throw new Error('工具别名不唯一；请使用实际工具名称')
+  return matches[0]?.name ?? name
+}
+
 function searchOperations(candidates: Map<string, string>, query: string, visible: readonly ModelToolDefinition[]) {
   // English operation names and file extensions need no space beside Chinese text.
   const terms = [...new Set(query.toLowerCase().split(/\s+|(?<=\w)(?=\p{Script=Han})|(?<=\p{Script=Han})(?=\w)/u))]
@@ -398,15 +406,13 @@ function searchOperations(candidates: Map<string, string>, query: string, visibl
     const id = name.toLowerCase()
     return id.includes('.') && (terms.includes(id) || terms.includes(id.replaceAll('.', '_')))
   })
-  if (named.length) return named.slice(0, 5).map(name => ({ name }))
+  if (named.length) return named.map(name => ({ name }))
   // An exact entry from the directory names a group. Do not let a
   // substring in another operation's description crowd out its members.
+  const shown = new Set(visible.map(tool => tool.name))
   const group = [...candidates].filter(([name]) => name.split('.')[0].toLowerCase() === query.toLowerCase())
-  if (group.length) {
-    const shown = new Set(visible.map(tool => tool.name))
-    group.sort(([a], [b]) => Number(shown.has(a)) - Number(shown.has(b)))
-  }
-  const matches = (group.length ? group : [...candidates]).flatMap(([name, description]) => {
+  const remaining = group.filter(([name]) => !shown.has(name))
+  const matches = (remaining.length ? remaining : group.length ? group : [...candidates]).flatMap(([name, description]) => {
     const action = toolLabel(name)
     const manual = toolRegistration(name)?.manual?.label
     const label = action === '执行操作' ? manual ?? '' : action
@@ -417,6 +423,7 @@ function searchOperations(candidates: Map<string, string>, query: string, visibl
     const match = { name, ...(!label || label === name ? {} : { label }) }
     return [{ match, hits, score: terms.filter(term => title.includes(term)).length }]
   }).sort((a, b) => b.hits - a.hits || b.score - a.score)
+  if (group.length) return matches.map(({ match }) => match)
   // Keep exact searches narrow. If no operation covers the whole query,
   // return the strongest partial matches instead of repeating the directory.
   const full = matches[0]?.hits === terms.length
@@ -684,6 +691,15 @@ function htmlEditingTools(tools: ModelToolDefinition[], binding: 'draft' | 'file
 
 // Keep editing an existing web work small across reads, edits and delivery.
 // Explicit discovery always restores the full definition.
+function editingProgramCatalog(active: ActiveRun) {
+  // A completed delivery does not turn an ordinary program edit into a
+  // general workflow. Keep the small catalog when inspecting its result.
+  return active.programCatalog && !active.record.steering?.length
+    && (!active.record.workflow || active.record.workflow.status === 'completed'
+      && active.record.tools.some(t => t.call.name === 'workflow' && existingDeliveryStart.safeParse(t.call.input).success))
+    && [...active.documentNames].every(([id, name]) => id === active.record.input.documents[0]?.documentId || /\.html?$/i.test(name))
+}
+
 const programActions = new Set(['project.read', 'project.apply', 'file.read', 'file.list', 'workflow', LOAD_TOOLS])
 // The ordinary program paths support the same local edit and source adoption
 // arguments as files. Don't disclose slide insertion geometry for each variant.
@@ -2313,19 +2329,13 @@ export class ExecutionEngine {
     const editingField = active.fieldCatalog && !active.record.steering?.length && !active.record.workflow
       && (active.namedDiscovery || !active.loadedHostNames?.size && !active.loadedHostFamilies?.size
         && active.record.tools.every(tool => fieldActions.has(tool.call.name) && tool.call.name !== LOAD_TOOLS))
-    // A completed delivery does not turn an ordinary program edit into a
-    // general workflow. Keep the small catalog when inspecting its result.
-    const editingProgram = active.programCatalog && !active.record.steering?.length
-      && (!active.record.workflow || active.record.workflow.status === 'completed'
-        && active.record.tools.some(t => t.call.name === 'workflow' && existingDeliveryStart.safeParse(t.call.input).success))
-      && [...active.documentNames].every(([id, name]) => id === active.record.input.documents[0]?.documentId || /\.html?$/i.test(name))
     const imageHint = openingImageHint(this.options.gateway.runImageRoles?.(active.record.runId))
     const projected = discovering ? workspaceOpeningTools(catalog, imageHint, active)
       : active.officeCatalog && !active.record.workflow && !active.record.steering?.length
         ? officeReferenceTools(catalog, active)
       : active.htmlCatalog && !active.record.workflow && !active.record.steering?.length && active.documentNames.size === 1
         ? htmlEditingTools(catalog, active.htmlCatalog, active)
-      : editingProgram ? programEditingTools(catalog, active.record.input.documents[0]?.selection ?? [],
+      : editingProgramCatalog(active) ? programEditingTools(catalog, active.record.input.documents[0]?.selection ?? [],
         active.tools.some(tool => tool.name === 'compute.run'), active)
       : editingField ? fieldEditingTools(catalog, active) : catalog
     const available = active.contentOutput && !active.record.input.contentOutput ? selectedTextTools(projected) : projected
@@ -2348,7 +2358,8 @@ export class ExecutionEngine {
     }
     assertActive()
     const requested = active.namedDiscovery ? [] : input.families ?? []
-    let names = input.names ?? []
+    let names = input.names?.map(name => disclosedToolName(name, active.tools)) ?? []
+    const readOnlyProgram = active.permission === 'read-only' && editingProgramCatalog(active)
     let scripts: { workspaceScripts?: string[]; scriptNotice?: string } = {}
     const { runId, input: { workspaceRoot } } = active.record
     if (active.namedDiscovery && !names.length) {
@@ -2363,7 +2374,8 @@ export class ExecutionEngine {
         operations.set(tool.name, tool.description)
       if (this.options.files && workspaceRoot && active.permission !== 'read-only')
         operations.set(createCourseFromHtmlTool.name, createCourseFromHtmlTool.description)
-      const matches = query ? searchOperations(operations, query, active.tools) : []
+      if (readOnlyProgram) operations.delete(workflowTool.name)
+      const matches = query ? searchOperations(operations, disclosedToolName(query, active.tools), active.tools) : []
       if (!matches.length) return { loaded: [], tools: [],
         queries: [...new Set([...operations.keys()].map(name => name.split('.')[0]))],
         hint: (query ? '未匹配。' : '') + '可用 query 查这些名称或具体用途。' }
@@ -2402,8 +2414,10 @@ export class ExecutionEngine {
     await this.refreshTools(active, signal)
     assertActive()
     const unavailable = names.filter(name => !active.tools.some(item => item.name === name))
-      .map(name => ({ name, code: toolRegistration(name) ? 'service-unavailable' : 'unknown-tool',
-        message: toolRegistration(name) ? '当前宿主服务未接通；有效工具已展开' : '未注册此工具名；有效工具已展开' }))
+      .map(name => readOnlyProgram && name === workflowTool.name
+        ? { name, code: 'service-unavailable', message: '只读工程不提供交付工作流' }
+        : { name, code: toolRegistration(name) ? 'service-unavailable' : 'unknown-tool',
+          message: toolRegistration(name) ? '当前宿主服务未接通；有效工具已展开' : '未注册此工具名；有效工具已展开' })
     return { ...(!active.namedDiscovery && { loaded: requested.filter(family => active.tools.some(item => familyOfTool(item.name) === family)) }), ...scripts,
       ...(names.length || input.names ? { tools: active.tools.filter(item => names.includes(item.name)).map(({ name }) => ({ name })), unavailable } : {}),
       ...(!active.namedDiscovery && { available }) }
@@ -5321,13 +5335,7 @@ export class ExecutionEngine {
                   const current = await currentDefinitions()
                   assertActive()
                   if (names === undefined) return current
-                  const selected = new Set(names.map(name => {
-                    if (current.some(definition => definition.name === name)) return name
-                    // The provider's exact spelling maps only this task's already disclosed tools.
-                    const matches = current.filter(definition => modelToolWireName(definition.name) === name)
-                    if (matches.length > 1) throw new Error('工具别名不唯一；请使用实际工具名称')
-                    return matches[0]?.name ?? name
-                  }))
+                  const selected = new Set(names.map(name => disclosedToolName(name, current)))
                   const missing = [...selected].filter(name => !current.some(definition => definition.name === name))
                   if (!missing.length) return current.filter(definition => selected.has(definition.name))
                   await this.loadTaskTools(active, { names: missing }, signal)
