@@ -748,10 +748,20 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       pausedMedia.clear(); pausedAnimations.clear()
     }
   }
+  let pointerTarget: { handle: string; pointerId: number; document: Document } | undefined
+  // A control may still be returning from its pressed state when the edit
+  // receipt arrives. Measure the selected object again at its resting position.
+  const onTransformEnd = (event: TransitionEvent) => {
+    if (!visible || !editMode || !selected || pointerTarget || event.pseudoElement
+      || !['transform', 'translate', 'rotate', 'scale'].includes(event.propertyName)) return
+    const node = nodes.get(selected)
+    if (node && isNode(event.target) && event.target.contains(node)) observeSelection()
+  }
   const onActivity = () => { if (!visible) pauseControlledActivity() }
   doc.addEventListener('play', onActivity, true)
   doc.addEventListener('animationstart', onActivity, true)
   doc.addEventListener('transitionrun', onActivity, true)
+  doc.addEventListener('transitionend', onTransformEnd, true)
   type PointerLocation = Pick<MouseEvent, 'target' | 'clientX' | 'clientY'>
   const pickTarget = (event: PointerLocation): PreviewNode | null => {
     const document = isNode(event.target) ? event.target.ownerDocument ?? doc : doc
@@ -864,7 +874,6 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     }
     return current
   }
-  let pointerTarget: { handle: string; pointerId: number; document: Document } | undefined
   const gesture: NonNullable<PreviewInputOwner['options']['gesture']> = (point, event, phase) => {
     if (phase === 'start') {
       const target = selected ? nodes.get(selected) : undefined
@@ -969,6 +978,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     document.removeEventListener('play', onActivity, true)
     document.removeEventListener('animationstart', onActivity, true)
     document.removeEventListener('transitionrun', onActivity, true)
+    document.removeEventListener('transitionend', onTransformEnd, true)
     try {
       entry.view?.removeEventListener('resize', onViewportChange)
       const child = entry.view as (Window & { __cwHtmlPreviewInputOwner?: PreviewInputOwner['options'] }) | null
@@ -1006,6 +1016,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       document.addEventListener('play', onActivity, true)
       document.addEventListener('animationstart', onActivity, true)
       document.addEventListener('transitionrun', onActivity, true)
+      document.addEventListener('transitionend', onTransformEnd, true)
       view?.addEventListener('resize', onViewportChange)
     }
     for (const [handle, node] of nodes) if (!node.isConnected || !current.has(node.ownerDocument!)) {
@@ -1400,6 +1411,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     doc.removeEventListener('play', onActivity, true)
     doc.removeEventListener('animationstart', onActivity, true)
     doc.removeEventListener('transitionrun', onActivity, true)
+    doc.removeEventListener('transitionend', onTransformEnd, true)
     pausedMedia.clear(); pausedAnimations.clear()
     for (const [document, value] of cursorSheets) document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => sheet !== value.sheet)
     cursorSheets.clear()
