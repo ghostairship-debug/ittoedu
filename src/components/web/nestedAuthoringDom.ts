@@ -243,7 +243,7 @@ export function createNestedDomAuthoring(root: HTMLElement, factory: typeof crea
     suppressText(target?: string | Node) { sync(); for (const entry of entries.values()) entry.adapter.suppressText(typeof target === 'string' || target?.ownerDocument === entry.document ? target : undefined) },
     rect,
     scan() { sync(); return withReadScope(() => [...entries.values()].flatMap(entry => toEntry(entry.document) ? entry.adapter.scan().map(value => observation(value)!) : [])) },
-    previewGeometry(authorKey, value) { sync(); for (const entry of entries.values()) entry.adapter.previewGeometry(authorKey, value) },
+    previewGeometry(authorKey, value, moves) { sync(); for (const entry of entries.values()) entry.adapter.previewGeometry(authorKey, value, moves) },
     paintedElementAt(x, y) { sync(); return entries.get(entryDocument)?.adapter.paintedElementAt(x, y) },
     hit(x, y) {
       return withReadScope(() => {

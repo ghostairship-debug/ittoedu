@@ -10,7 +10,7 @@ import { paragraphTextRun } from '../../shared/html/htmlInlineImageStyle'
 import type { z } from 'zod'
 import type { HtmlAnimationCommand, HtmlPreviewStylePatch, HtmlPointProbeRequest, PlacedImagePatch } from '../../shared/workbench/htmlPreview'
 import { createElementPreview, inlineMarkupWrites, probeHtmlElements } from './probeHtmlElements'
-import { authoringMutationRoots, createDomAuthoring } from '../../components/web/authoringDom'
+import { authoringMutationRoots, createDomAuthoring, type PreviewTranslations } from '../../components/web/authoringDom'
 import { createNestedDomAuthoring } from '../../components/web/nestedAuthoringDom'
 import { installHtmlFrameAuthoring } from '../../shared/html/htmlFrameAuthoring'
 import type { ComponentAuthorRecord, ComponentAuthorGeometry } from '../../shared/contracts/component-platform/runtime'
@@ -549,20 +549,18 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       cardReports()
       if (!editMode || !visible) return []
       const documents = authoring.documents()
-      return [...new Set([...confirmed, ...(selected ? [selected] : [])])].flatMap(handle => {
+      return [...confirmed].flatMap(handle => {
+        if (handle === selected) return [] // The host draws the selection and its handles.
         const node = nodes.get(handle)
         if (!node?.isConnected || !documents.includes(node.ownerDocument!)) return []
         const element = visibilityElement.get(node)
-        if (intersection && handle !== selected && (!element || !intersecting.has(element))) return []
+        if (intersection && (!element || !intersecting.has(element))) return []
         const rect = (isText(node) && paragraphTextRun(node)?.range.getBoundingClientRect()) || authoring.rect(node)
         if (!rect.width || !rect.height || rect.x + rect.width <= 0 || rect.y + rect.height <= 0
           || rect.x >= win.innerWidth || rect.y >= win.innerHeight) return []
         if (!authoring.painted(node)) return []
-        const editable = confirmed.has(handle)
-        if (!editable && handle !== selected) return []
-        if (handle === selected) return [] // The host owns the one selected frame and its handles.
-        return [{ handle, rect, editable, active: handle === hovered,
-          state: handle === selected ? 'selected' : handle === hovered ? 'hovered' : 'editable' }]
+        return [{ handle, rect, active: handle === hovered,
+          state: handle === hovered ? 'hovered' : 'editable' }]
       })
     })
     tracking.withoutTracking(() => {
@@ -576,16 +574,16 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       // Marker writes follow all author geometry reads in this batch.
       if (!markers.isConnected) doc.documentElement.appendChild(markers)
       const shown = new Set<string>()
-      for (const { handle, rect, editable, active, state } of measurements) {
+      for (const { handle, rect, active, state } of measurements) {
         shown.add(handle)
         let mark = markerByHandle.get(handle)
         if (!mark) { mark = doc.createElement('div'); markerByHandle.set(handle, mark); markerContent!.appendChild(mark) }
         mark.dataset.htmlPreviewEditTarget = handle
         mark.dataset.state = state
-        mark.dataset.editable = String(editable)
+        mark.dataset.editable = 'true'
         const label = state === 'hovered' ? isText(nodes.get(handle)) ? '文字 · 点此编辑' : '图形 · 点此选中' : ''
         if (mark.textContent !== label) mark.textContent = label
-        const style = `position:fixed;box-sizing:border-box;pointer-events:none;left:${rect.x - 2}px;top:${rect.y - 2}px;width:${rect.width + 4}px;height:${rect.height + 4}px;border:1px ${editable && !active ? 'dashed' : 'solid'} ${editable ? active ? '#2563eb' : 'rgba(37,99,235,.22)' : '#b45309'};background:transparent;color:#174b8b;font:11px/1.3 sans-serif;text-shadow:0 0 3px white,0 0 3px white;`
+        const style = `position:fixed;box-sizing:border-box;pointer-events:none;left:${rect.x - 2}px;top:${rect.y - 2}px;width:${rect.width + 4}px;height:${rect.height + 4}px;border:1px ${active ? 'solid' : 'dashed'} ${active ? '#2563eb' : 'rgba(37,99,235,.22)'};background:transparent;color:#174b8b;font:11px/1.3 sans-serif;text-shadow:0 0 3px white,0 0 3px white;`
         if (mark.getAttribute('style') !== style) mark.setAttribute('style', style)
       }
       for (const [handle, mark] of markerByHandle) if (!shown.has(handle)) { mark.remove(); markerByHandle.delete(handle) }
@@ -669,7 +667,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       send({ event: 'edit-targets', scanId, targets: message.targets })
     }
   })
-  const mutationRoots = authoringMutationRoots
+  const previewMoves: PreviewTranslations = new WeakMap()
+  const mutationRoots = (records: MutationRecord[]) => authoringMutationRoots(records, previewMoves)
   const pruneDisconnected = () => {
     // A node stays isConnected inside an old Document after frame navigation.
     // Retire only registered realms whose live parent chain no longer reaches
@@ -1215,7 +1214,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (message.type === 'html-preview.authoring-preview') {
       if (typeof message.authorKey !== 'string' || message.geometry !== null && !previewGeometrySchema.safeParse(message.geometry).success) return
       if (elementPreview.preview(message.authorKey, message.geometry)) return
-      tracking.withoutTracking(() => authoring.previewGeometry(message.authorKey, message.geometry))
+      tracking.withoutTracking(() => authoring.previewGeometry(message.authorKey, message.geometry, previewMoves))
       frameBridge.previewGeometry(message.authorKey, message.geometry)
       drawMarkers()
       return

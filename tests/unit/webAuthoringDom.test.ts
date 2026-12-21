@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { flushSync } from 'react-dom'
-import { createDomAuthoring, domAuthoringFactorySource } from '@/components/web/authoringDom'
+import { createDomAuthoring, domAuthoringFactorySource, type PreviewTranslations } from '@/components/web/authoringDom'
 import type { ComponentAuthorRecord } from '@/shared/contracts/component-platform/runtime'
 
 const cleanups: Array<() => void> = []
@@ -15,6 +15,27 @@ function showImages(root: HTMLElement) {
 }
 
 describe('persistent local DOM authoring', () => {
+  it('does not rediscover a preview translation but still sees a program style change in the same turn', async () => {
+    const root = document.createElement('div'); document.body.append(root); root.innerHTML = '<p>Original</p>'
+    const target = root.querySelector('p')!, moves: PreviewTranslations = new WeakMap()
+    let changes = 0
+    const consumer = createDomAuthoring(root, { records: () => ({}), onChange: () => changes++ })
+    cleanups.push(() => consumer.dispose())
+    const selected = consumer.scan()[0]!
+    consumer.previewGeometry(selected.authorKey, { translateX: 12 }, moves)
+    await flush()
+    expect(target.style.translate).toContain('12px')
+    expect(changes).toBe(0)
+    consumer.previewGeometry(selected.authorKey, { translateX: 20 }, moves)
+    target.style.color = 'green'
+    await flush()
+    expect(changes).toBe(1)
+    consumer.previewGeometry(selected.authorKey, null, moves)
+    await flush()
+    expect(target.style.translate).toBe('')
+    expect(target.style.color).toBe('green')
+    expect(changes).toBe(2)
+  })
   it('previews only the selected mount and clears to the latest canonical geometry and content', () => {
     const root = document.createElement('div'); document.body.append(root); root.innerHTML = '<p id="target">Original</p>'
     let records: Record<string, ComponentAuthorRecord> = {}

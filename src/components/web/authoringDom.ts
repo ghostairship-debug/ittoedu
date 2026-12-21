@@ -5,12 +5,14 @@ import { htmlAuthorClasses } from '../../shared/html/htmlAuthorClasses'
 import { htmlImageLayout, htmlImageLayoutSource, htmlInlineImageStyle, type HtmlParagraphLayout } from '../../shared/html/htmlInlineImageStyle'
 import { svgShapeKeys } from '../../shared/html/inlineGraphic'
 
+export type PreviewTranslations = WeakMap<Node, { before: string | null; after: string | null }>
+
 /** Author-content invalidation shared by the adapter and the HTML observer.
  * A synchronous paint read can temporarily override inline pointer-events;
  * a restored attribute has no authored change for either consumer to rescan.
  * Self contained for the embedded HTML adapter. Observe attributeOldValue.
  */
-export function authoringMutationRoots(records: readonly MutationRecord[]): Node[] {
+export function authoringMutationRoots(records: readonly MutationRecord[], moves?: PreviewTranslations): Node[] {
   const attributes = new Map<Node, Map<string, string | null>>()
   const key = (record: MutationRecord) => `${record.attributeNamespace ?? ''}\0${record.attributeName}`
   for (const record of records) if (record.type === 'attributes') {
@@ -29,8 +31,12 @@ export function authoringMutationRoots(records: readonly MutationRecord[]): Node
   return records.filter(record => {
     if (hint(record.target)) return false
     if (record.type === 'childList') return [...record.addedNodes, ...record.removedNodes].some(node => !hint(node))
-    if (record.type === 'attributes') return (record.target as Element).getAttributeNS(record.attributeNamespace, record.attributeName!)
-      !== attributes.get(record.target)!.get(key(record))
+    if (record.type === 'attributes') {
+      const before = attributes.get(record.target)!.get(key(record))
+      const after = (record.target as Element).getAttributeNS(record.attributeNamespace, record.attributeName!)
+      const move = record.attributeName === 'style' && !record.attributeNamespace && moves?.get(record.target)
+      return before !== after && !(move && move.before === before && move.after === after)
+    }
     return true
   }).map(record => record.target)
 }
@@ -988,7 +994,17 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
       const computed = previous && current === previous.applied ? previous.computed : win.getComputedStyle(element).getPropertyValue(name)
       const declaration = doc.createElement('span').style
       declaration.setProperty(name, value)
-      if (current !== declaration.getPropertyValue(name)) element.style.setProperty(name, value)
+      if (current !== declaration.getPropertyValue(name)) {
+        const moves = name === 'translate' && input.moves
+        const before = moves ? element.getAttribute('style') : null
+        element.style.setProperty(name, value)
+        if (moves) {
+          // Only this preview translation is already accounted for. A source
+          // change before or after it must still invalidate the live target.
+          moves.set(element, { before, after: element.getAttribute('style') })
+          queueMicrotask(() => moves.delete(element))
+        }
+      }
       properties.set(name, { original, priority, computed, applied: element.style.getPropertyValue(name) })
     }
     if (geometry) {
@@ -1046,7 +1062,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
     }
     for (const [name, value] of Object.entries(styles)) applyStyle(name, value)
   }
-  const input: { repaint?(): void } = {}
+  const input: { repaint?(): void; moves?: PreviewTranslations } = {}
   const refresh = () => withLookup(() => {
     if (disposed || refreshing) return
     refreshing = true
@@ -1166,7 +1182,7 @@ function mountDomRecords(root: HTMLElement, options: DomAuthorOptions,
   const observer = new win.MutationObserver(changes => {
     // Opaque-frame hints are regular DOM children. Their redraw is software
     // chrome, not an authored change that should trigger scan -> redraw again.
-    if (mutationRoots(changes).length) enqueue()
+    if (mutationRoots(changes, input.moves).length) enqueue()
   })
   const observedRoots = new Set<HTMLElement | ShadowRoot>()
   function syncObservedRoots(): void {
@@ -1762,7 +1778,7 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
     },
     geometry,
     suppressText,
-    previewGeometry(authorKey: string, value: ComponentAuthorGeometry | null) {
+    previewGeometry(authorKey: string, value: ComponentAuthorGeometry | null, moves?: PreviewTranslations) {
       if (session.disposed) return
       if (value === null) {
         previews.delete(previewOwners.get(authorKey) ?? authorKey)
@@ -1778,7 +1794,9 @@ export function createDomAuthoring(root: HTMLElement, options: DomAuthorOptions,
         if (value.textBlock) previewOwners.set(authorKey, key)
         previews.set(key, { node: observation.node, record: observation.record, geometry: value })
       }
+      input.moves = value ? moves : undefined
       refresh()
+      if (input.moves) queueMicrotask(() => { input.moves = undefined })
     },
     textStyle,
     scan(): DomAuthorObservation[] { refresh(); const rules: PathRules = new Map(); return withLookup(() => targets().filter(node => visible(node)).flatMap(node => {
