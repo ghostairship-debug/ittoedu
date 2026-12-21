@@ -1,6 +1,6 @@
 import path from 'node:path'
 import type { AgentFileContext } from '../../../core/tools/AgentFileTools'
-import { isSourceDocumentModel, type DocumentSnapshot } from '../../../shared/workbench/document'
+import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { DocumentHostService } from '../DocumentHostService'
 import { portableHtmlWarnings, preparePortableHtml } from '../htmlImport/preparePortableHtml'
 import { captureHtmlClosure } from '../htmlImport/readHtmlClosure'
@@ -23,10 +23,7 @@ export async function buildHtmlDocumentDelivery(host: DocumentHostService, snaps
     : { filename: 'index.html', text: model.source, closure: await captureHtmlClosure({ html: model.source, portableData: true,
       readRelative: async relative => {
         if (!access || !base) return
-        const filename = await host.agentFiles.authorizeTaskInput(access, path.resolve(base, relative))
-        const current = await host.readOpenedSource(filename)
-        return current && isSourceDocumentModel(current.model) ? new TextEncoder().encode(current.model.source)
-          : (await host.agentFiles.readAuthorizedFile(access, filename)).bytes
+        return (await host.agentFiles.readCurrentMaterial(access, path.resolve(base, relative))).bytes
       } }) }
   const warnings = portableHtmlWarnings(captured.closure)
   return { bytes: await preparePortableHtml(captured, host.compilation, warnings), warnings }

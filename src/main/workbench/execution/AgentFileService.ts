@@ -24,7 +24,7 @@ import { rememberOfficeTargets, resolveOfficeEdit, resolveOfficeObjectEdit, type
 import type { FieldObservation } from './officeFieldTools'
 import { bindOfficeCardEdit } from './officeCardScope'
 import { officeDraftSession } from '../office/OfficeDrafts'
-import { isSourceDocumentModel, type DocumentSnapshot } from '../../../shared/workbench/document'
+import { isSourceDocumentModel, sourceDocumentVersion, type DocumentSnapshot } from '../../../shared/workbench/document'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import type { DocumentHostService } from '../DocumentHostService'
 import { createBlankCourseProjectV10 } from '../../../core/course/createCourseProjectV10'
@@ -474,6 +474,18 @@ export class AgentFileService implements AgentFilePort {
       if (before.identity !== after.identity) throw new Error('目录来源在冻结期间改变；请重新读取后重试')
       active()
     } }
+  }
+  /** A path chosen as material follows the same live source as file.read.
+   * Explicit disk inputs and already delivered attachments keep their own versions. */
+  async readCurrentMaterial(context: AgentFileContext, raw: string) {
+    const filename = await this.authorizeTaskInput(context, raw)
+    const opened = await this.host.readOpenedSource(filename)
+    context.assertActive?.()
+    if (opened && isSourceDocumentModel(opened.model)) {
+      return { path: filename, name: path.basename(filename), version: sourceDocumentVersion(opened),
+        bytes: new TextEncoder().encode(opened.model.source) }
+    }
+    return this.readAuthorizedFile(context, filename)
   }
   async readAuthorizedFile(context: AgentFileContext, raw: string, jobId?: string): Promise<{ path: string; name: string; version: string; bytes: Uint8Array }> {
     context.assertActive?.()

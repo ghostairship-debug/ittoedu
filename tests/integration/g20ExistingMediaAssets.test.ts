@@ -54,7 +54,7 @@ async function harness() {
   host.tools.configureHostServices({ mediaFiles: { read: async (runId, source) => {
     const access = host.tools.runFileAccess(runId)
     if (!access?.workspaceRoot) throw new Error('Missing workspace file grant')
-    return mediaFileInput(await host.agentFiles.readAuthorizedFile({ runId, workspaceRoot: access.workspaceRoot, permission: access.permission }, source))
+    return mediaFileInput(await host.agentFiles.readCurrentMaterial({ runId, workspaceRoot: access.workspaceRoot, permission: access.permission }, source))
   } } })
   await host.tools.beginRun({ runId: 'r', actor: 'agent', documents: [{ documentId: opened.documentId, writable: [{ kind: 'document' }] }], fileAccess: { permission: 'workspace', workspaceRoot: root } })
   const issue = (target: ToolTarget, readOnly = false) => host.tools.issueTarget('r', opened.documentId, target, { readOnly })
@@ -82,6 +82,23 @@ it('reuses existing image/video/audio assets through component duplication acros
   }
   expect(await f.reopen()).toEqual(after)
   await f.undo(); expect(f.current()).toEqual({ ...before.model, project: { ...f.model.project, revision: f.session.read().revision } })
+})
+
+it('applies current material from a hand-edited SVG without saving the source', async () => {
+  const f = await harness(), opened = await f.host.open(f.sources.image)
+  const source = new TextDecoder().decode(f.replacement.image).replace('blue', 'red')
+  expect(await f.host.internalAPI.dispatch({ documentId: opened.documentId, epoch: opened.epoch, baseRevision: opened.revision,
+    operationId: 'edit-svg', actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source } } }))
+    .toMatchObject({ status: 'applied' })
+  applied(await f.invoke('apply-svg', 'media.apply', { target: await f.object('slide-image', f.slideId), source: f.sources.image }))
+  const reopened = await f.reopen()
+  if (reopened.kind !== 'course-v10') throw new Error('Missing course')
+  const { assetId } = reopened.project.instances['slide-image'].data as { assetId: string }
+  expect(new TextDecoder().decode(reopened.resources.assets[assetId])).toContain('fill="red"')
+  expect(await fs.readFile(f.sources.image, 'utf8')).toContain('fill="blue"')
+  expect(await f.host.internalAPI.read(opened.documentId)).toMatchObject({ dirty: true, undoDepth: 1 })
+  await f.undo()
+  expect(f.current().project.instances['slide-image']).toEqual(f.model.project.instances['slide-image'])
 })
 
 it('replaces admitted media and a background with original bytes while retaining authored fields, one History, save/reopen and Undo', async () => {

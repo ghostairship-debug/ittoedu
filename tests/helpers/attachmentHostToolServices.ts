@@ -28,7 +28,7 @@ export function attachmentHostToolServices(attachments: AttachmentService, host:
         return readRunMaterial(attachments, sources(runId), runId, name, raw, source => {
           const access = grants.get(runId)?.fileAccess
           if (!access?.workspaceRoot) throw Object.assign(new Error('Task has no workspace file grant'), { code: 'not-authorized' })
-          return host.agentFiles.readAuthorizedFile({ runId, workspaceRoot: access.workspaceRoot,
+          return host.agentFiles.readCurrentMaterial({ runId, workspaceRoot: access.workspaceRoot,
             permission: access.permission, conversationHome: access.conversationHome,
             conversationHomeRoot: access.conversationHomeRoot, boundPaths: Object.values(access.boundPaths ?? {}) }, source)
         }, controllers.get(runId)?.signal)

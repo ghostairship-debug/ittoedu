@@ -489,7 +489,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
           approvedTargetPath: approvedPaths?.find(value => path.resolve(value) === destination), assertActive: access.assertActive! })
       },
     },
-    mediaFiles: { read: async (runId, source) => mediaFileInput(await host.agentFiles.readAuthorizedFile(fileContext(runId), source)) },
+    mediaFiles: { read: async (runId, source) => mediaFileInput(await host.agentFiles.readCurrentMaterial(fileContext(runId), source)) },
     taskInputs: { freeze: async (runId, sources, options = {}) => freezeTaskInputs(sources, {
       assertActive: () => fileContext(runId).assertActive?.(),
       isMaterial: source => materialIds.get(runId)?.has(source) === true,
@@ -534,7 +534,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
         if (!ids) throw new Error('材料读取任务已停止')
         const attachments = (await attachmentsDesktopService()).attachments
         return readRunMaterial(attachments, ids, runId, name, raw,
-          source => host.agentFiles.readAuthorizedFile(fileContext(runId), source), deliverySignals.get(runId)?.signal)
+          source => host.agentFiles.readCurrentMaterial(fileContext(runId), source), deliverySignals.get(runId)?.signal)
       },
       readResource: async ({ runId, resourceId }) => {
         const ids = materialIds.get(runId)

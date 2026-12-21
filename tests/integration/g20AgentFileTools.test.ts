@@ -8,6 +8,8 @@ import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseP
 import { createCourseProjectV10Archive, openCourseProjectV10Archive } from '../../src/core/drivers/codecs/courseProjectV10Archive'
 import type { WorkspaceFilesDependencies } from '../../src/main/workbench/WorkspaceFiles'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
+import { attachmentHostToolServices } from '../helpers/attachmentHostToolServices'
 import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
 import { AgentFileMissingParent, AgentFileOutcomeUnknown, type AgentFileContext, type AgentFileService as AgentFilePort } from '../../src/core/tools/AgentFileTools'
@@ -562,6 +564,36 @@ it('validates the live write scope when a closed file read precedes opening', as
   expect((await h.files.execute(h.context, 'file.patch', { ...input, oldText: '正', newText: '本' }, 'inside-selection')).data)
     .toMatchObject({ status: 'applied', saved: false })
   expect(await h.host.internalAPI.read(snapshot.documentId)).toMatchObject({ model: { source: '本文' }, undoDepth: 1 })
+})
+
+it('reads current material by path and keeps paging the version already delivered after a second hand edit', async () => {
+  const h = await fixture(), filename = path.join(h.workspace, 'lesson', 'existing.md')
+  const { host } = h, opened = await host.open(filename)
+  host.tools.configureHostServices(attachmentHostToolServices(new AttachmentService({ directory: path.join(h.root, 'materials') }), host))
+  const context = { ...h.context, permission: 'read-only' as const }
+  await host.tools.beginRun({ runId: context.runId, actor: 'agent', documents: [],
+    fileAccess: { permission: context.permission, workspaceRoot: h.workspace } })
+  const edit = async (source: string) => {
+    const snapshot = await host.internalAPI.read(opened.documentId)
+    expect(await host.internalAPI.dispatch({ documentId: opened.documentId, epoch: opened.epoch, baseRevision: snapshot.revision,
+      operationId: randomUUID(), actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source } } }))
+      .toMatchObject({ status: 'applied' })
+  }
+  const material = (input: unknown) => host.tools.execute(context.runId, randomUUID(), { name: 'material.read', input })
+  await edit('第一版手改')
+  expect((await h.files.execute(context, 'file.read', { path: filename }, 'read')).data).toMatchObject({ text: '第一版手改', dirty: true })
+  const first = await material({ path: filename, maxChars: 3 })
+  expect(first).toMatchObject({ kind: 'read', data: { sections: [{ text: '第一版' }], truncated: true } })
+  if (first.kind !== 'read') throw new Error('Missing material')
+  const { attachmentId, nextCursor } = first.data as { attachmentId: string; nextCursor: string }
+  await edit('第二版续改')
+  expect(await material({ attachmentId, cursor: nextCursor })).toMatchObject({ kind: 'read', data: { sections: [{ text: '手改' }] } })
+  expect(await material({ path: filename })).toMatchObject({ kind: 'read', data: { sections: [{ text: '第二版续改' }] } })
+  expect(await host.internalAPI.read(opened.documentId)).toMatchObject({ dirty: true, undoDepth: 2 })
+  expect(new TextDecoder().decode((await h.files.readAuthorizedFile(context, filename)).bytes)).toBe('正文')
+  const external = path.join(h.outside, 'external.md')
+  await host.open(external)
+  expect(await material({ path: external })).toMatchObject({ kind: 'error', code: 'file-not-authorized' })
 })
 
 it('M27 an opened dirty file stays under DocumentSession and selected targets do not widen', async () => {
