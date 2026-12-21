@@ -160,12 +160,19 @@ export function planProgramScriptMerge(base: string, local: string, remote: stri
   // Keep ordinary source merging on both sides of each matched declaration.
   let b = 0, l = 0, r = 0
   for (const group of groups) {
-    const matches = (item: Group) => item.model.name === group.model.name
+    const matches = (item: Group) => item.model.name === group.model.name && item.after === group.after
     const left = mine.filter(matches), right = theirs.filter(matches)
     if (group.nodes[0].start + group.offset < b) continue
     // Identical declarations in different scopes cannot prove which copy
     // changed. A surviving sibling must never stand in for the edited one.
-    if (left.length !== 1 || groups.filter(matches).length !== 1) return conflict(base, local, remote)
+    const siblings = groups.filter(matches)
+    if (left.length !== 1 || siblings.length !== 1) {
+      // Nothing to replay inside these same-named declarations. Leave the
+      // surrounding edits to the ordinary merge, without pairing any rows.
+      if (left.length === siblings.length && siblings.every((entry, i) =>
+        rows(base, entry, 0).text === rows(local, left[i], 0).text)) continue
+      return conflict(base, local, remote)
+    }
     // A remote rewrite can turn a data table into ordinary code. With no
     // local edits to its rows, leave it to the surrounding source merge.
     if (!right.length && rows(base, group, 0).text === rows(local, left[0], 0).text) continue

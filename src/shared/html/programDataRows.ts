@@ -165,6 +165,11 @@ function literalSources(ast: Syntax) {
     if (use?.type === 'VariableDeclarator' && use.id === node ||
       use?.type === 'Property' && !use.computed && use.key === node && !use.shorthand ||
       use?.type === 'SpreadElement' && ast.parent(use)?.type === 'ObjectExpression') continue
+    if (use?.type === 'CallExpression' && use.arguments[0] === node && use.callee.type === 'MemberExpression') {
+      const { object, property: method, computed } = use.callee
+      if (object.type === 'Identifier' && object.name === 'Object' && !ast.bindingAt(object, object.name)
+        && ['keys', 'values', 'entries'].includes(property(method, computed) ?? '')) continue
+    }
     if (use?.type === 'MemberExpression') {
       if (use.property === node && !use.computed) continue
       const operation = ast.parent(use)
@@ -280,25 +285,37 @@ function dataEntries(node: AnyNode) {
   if (node.type !== 'ObjectExpression') return
   const names = new Set<string>()
   for (const item of node.properties) {
-    if (item.type !== 'Property' || item.kind !== 'init' || item.value.type !== 'ObjectExpression') return
+    if (item.type !== 'Property' || item.kind !== 'init') return
     const name = property(item.key, item.computed)
     if (!name || name === '__proto__' || names.has(name)) return
     names.add(name)
-    // Leave nested lists to their own declarations.
-    if (item.value.properties.some(field => field.type === 'Property' &&
-      (field.value.type === 'ArrayExpression' || field.value.type === 'ObjectExpression'))) return
   }
   return node.properties
+}
+
+// A nested collection has its own row identities. A coordinate vector can
+// stay beside a caption without taking the entire record out of its table.
+function nestedCollection(node: AnyNode) {
+  if (node.type === 'ArrayExpression') return node.elements.some(child => child?.type === 'ObjectExpression')
+  return node.type === 'ObjectExpression' && node.properties.some(field => field.type === 'Property' &&
+    (field.value.type === 'ObjectExpression' || field.value.type === 'ArrayExpression'
+      && field.value.elements.some(value => !value || scalar(value) === undefined)))
 }
 
 export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge = false) {
   const sources = literalSources(ast)
   const canvas = canvasLists(ast)
   const groups: { model: ProgramDataRows; nodes: AnyNode[]; values: Map<string, Span>[]; offset: number; binding: string
-    untrackedReads: boolean }[] = []
+    untrackedReads: boolean; after?: string }[] = []
+  const covered = new Set<AnyNode>()
+  const shared = new Set<string>()
   for (const node of ast.nodes) {
-    const items = dataEntries(node)
-    if (!items?.length || ast.script(node).attribute) continue
+    if (covered.has(node)) continue
+    const entries = dataEntries(node)
+    if (!entries?.length || ast.script(node).attribute) continue
+    const items = node.type === 'ObjectExpression' ? node.properties.filter(item =>
+      item.type === 'Property' && !nestedCollection(item.value)) : entries
+    if (!items.length) continue
     const named = node.type === 'ObjectExpression'
     // A named call can wrap the actual array. Match its input for source
     // merging only. The result of the call need not expose the same records.
@@ -309,7 +326,9 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge
     // A literal sequence has slots in this revision, not durable row keys.
     // Leave cross-revision edits to the ordinary source merge.
     const sequence = !named && items[0]?.type !== 'ObjectExpression'
-    if (sequence && (forMerge || sources.get(list.binding) !== node)) continue
+    if (sequence && forMerge) continue
+    const dictionary = named && items.some(item => item?.type === 'Property' && item.value.type !== 'ObjectExpression')
+    if (!forMerge && (sequence || dictionary) && sources.get(list.binding) !== node) continue
     const rows: ProgramDataRows['rows'] = [], nodes: AnyNode[] = [], values: Map<string, Span>[] = []
     // An immediate map can redefine a lookup field on its result.
     const paired = canvas && (list.binding === canvas.drawing || list.binding === canvas.hit)
@@ -326,14 +345,18 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge
         editable.set(key, { key, value, ...(source && { source }), ...(reading && { reading }) })
         entries.set(key, { start: offset + node.start, end: offset + node.end })
       }
-      if (sequence) {
+      if (sequence || name && row.type !== 'ObjectExpression') {
         const linked = cellRead(row, ast)
         const value = linked?.value ?? scalar(row)
-        if (value === undefined) break
+        // A computed property has its own key but no editable literal. A
+        // positional list cannot skip an item without shifting later items.
+        if (value === undefined && !name) break
         const reading = linked?.reading
-        add('值', value, row, reading && reading.sheet + '!' + reading.cell, reading)
-        rows.push({ id: '@' + ast.key(row), title: String(value), fields: [...editable.values()] })
-        nodes.push(row)
+        if (value !== undefined) add('值', value, row, reading && reading.sheet + '!' + reading.cell, reading)
+        // Keep the property's spelling and its value together when the author changes key order.
+        rows.push({ id: name ? JSON.stringify(['entry', name]) : '@' + ast.key(row),
+          title: name ?? String(value), fields: [...editable.values()] })
+        nodes.push(item ?? row)
         values.push(entries)
         continue
       }
@@ -353,6 +376,7 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge
             return true
           })
           if (!pure) unresolved = true
+          else shared.add(ast.ref(item.argument)!)
           for (const p of object.properties) {
             const key = p.type === 'Property' && property(p.key, p.computed)
             if (!key || p.type !== 'Property') editable.clear()
@@ -402,11 +426,29 @@ export function programDataDeclarations(ast: Syntax, pageName?: string, forMerge
       : list.orderIssue || (unresolved ? '有些字段由程序生成。请在源码中核对顺序。' : checkOrder(list.binding, ast))
     const model = { name: list.name, key: ast.key(node), rows, orderIssue,
       ...(ast.bindingAt(node, 'window') !== undefined && { localWindow: true }) }
-    groups.push({ model, nodes, values, offset: ast.script(node).offset, binding: list.binding,
-      untrackedReads: forMerge && !named && !reads?.complete })
+    if (named) for (const item of nodes) if (item.type === 'Property') covered.add(item.value)
+    const group = { model, nodes, values, offset: ast.script(node).offset, binding: list.binding,
+      untrackedReads: forMerge && !named && !reads?.complete }
+    if (!forMerge || entries.length === items.length) {
+      groups.push(group)
+      continue
+    }
+    // The panel shows the siblings together. Only merge contiguous spans,
+    // leaving the intervening list to its own keys and lookup rules.
+    let start = 0, end = 0, after = ''
+    for (const entry of [...entries, null]) {
+      if (entry && entry === nodes[end]) { end++; continue }
+      if (start < end) groups.push({ ...group, after, nodes: nodes.slice(start, end), values: values.slice(start, end),
+        model: { ...model, rows: rows.slice(start, end) } })
+      start = end
+      if (entry?.type === 'Property') after = property(entry.key, entry.computed)!
+    }
   }
-  if (canvas) suggestClickAreas(ast, groups, canvas)
-  return groups
+  if (forMerge) groups.sort((a, b) => a.offset + a.nodes[0].start - (b.offset + b.nodes[0].start))
+  // A spread already exposes the common values at their shared source.
+  const visible = forMerge || !shared.size ? groups : groups.filter(group => !shared.has(group.binding))
+  if (canvas) suggestClickAreas(ast, visible, canvas)
+  return visible
 }
 
 export function inspectProgramDataRows(html: string, pageName?: string, kind: 'html' | 'module' = 'html'): ProgramDataRows[] {

@@ -12,6 +12,15 @@ const revise = (text: string) => text.replace(/\[(\{[^}]+\}),(\{[^}]+\})\]/g, '[
 const local = move(base), remote = revise(base), expected = revise(local)
 
 describe('returning a program copy', () => {
+  it('merges independent edits around unchanged local dictionaries in different scopes', () => {
+    const shared = 'function draw(){const options={ink:"red"}} function show(){const options={ink:"blue"}}'
+    const before = 'const start=1;' + shared + 'const end=8;'
+    const mine = before.replace('start=1', 'start=4'), incoming = before.replace('end=8', 'end=9')
+    const result = planProgramScriptMerge(before, mine, incoming)
+    expect(result.conflicts).toEqual([])
+    expect(mergedDocumentSource(result)).toBe('const start=4;' + shared + 'const end=9;')
+  })
+
   it('keeps an independent array edit when another declaration gains a nested list', () => {
     const prior = 'const settings={a:{v:1},b:{v:2}};'
     const next = 'const settings={a:{v:1},b:{v:2,options:[{id:"x",amount:5}]}};'

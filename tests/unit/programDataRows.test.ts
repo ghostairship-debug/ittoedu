@@ -50,6 +50,66 @@ it('edits named records and follows their keys through reorder, even with identi
   }
 })
 
+it.each([
+  ['scalar', '"Gate"', '值'],
+  ['record with coordinates', '{label:"Gate",position:[11,20]}', 'label'],
+])('keeps a changed property on its own key when the author reorders a %s dictionary', (_, entry, key) => {
+  const base = 'const places={left:' + entry + ', right:' + entry + '};show(places[k])'
+  const mine = base.replace('"Gate"', '"Hall"')
+  const reordered = base.replace('left:', 'right:').replace(', right:', ', left:')
+  const combined = planProgramScriptMerge(base, mine, reordered)
+  expect(combined.conflicts).toEqual([])
+  expect(mergedDocumentSource(combined)).toBe(reordered.replace('left:' + entry, 'left:' + entry.replace('"Gate"', '"Hall"')))
+  const lists = inspectProgramDataRows(base, undefined, 'module')
+  expect(lists).toHaveLength(1)
+  const list = lists[0]
+  expect(list.rows.map(row => row.title)).toEqual(['left', 'right'])
+  const edit = { kind: 'field' as const, group: list.key, id: list.rows[0].id, key, value: 'Hall' }
+  expect(applyProgramDataEdit(base, edit, 'module')).toBe(mine)
+  expect(applyProgramDataEdit(reordered, edit, 'module')).toBe(mergedDocumentSource(combined))
+  expect(planProgramScriptMerge(base, mine, reordered.replace('left:' + entry,
+    'left:' + entry.replace('"Gate"', '"Park"'))).conflicts).toHaveLength(1)
+  expect(planProgramScriptMerge(base, mine, reordered.replace('left:', 'annex:')).conflicts.length).toBeGreaterThan(0)
+  expect(applyProgramDataEdit(base, { kind: 'order', group: list.key, ids: list.rows.map(row => row.id).reverse() }, 'module')).toBeUndefined()
+})
+
+it.each(['other()', '[1,2]', '{note:"extra"}', '[{id:"p",x:1}]', '{a:{id:"p",x:1}}'])('keeps independent dictionary edits next to %s', extra => {
+  const base = 'const options={other:' + extra + ', west:"same", east:"same"};paint(options[id])'
+  const list = inspectProgramDataRows(base, undefined, 'module').find(group => group.name === 'options')!
+  const incoming = base.replace('west:"same", east:"same"', 'east:"same", west:"same"')
+  const mine = base.replace('west:"same"', 'west:"hall"')
+  const result = planProgramScriptMerge(base, mine, incoming)
+  expect(result.conflicts).toEqual([])
+  expect(mergedDocumentSource(result)).toBe(incoming.replace('west:"same"', 'west:"hall"'))
+  const west = list.rows.find(row => row.title === 'west')!
+  expect(applyProgramDataEdit(base, { kind: 'field', group: list.key, id: west.id, key: '值', value: 'hall' }, 'module')).toBe(mine)
+})
+
+it('keeps independent dictionary edits and reordered nested records in the same source', () => {
+  const base = 'const board={width:10,pins:[{id:"a",x:2},{id:"b",x:2}],left:"A",right:"A"}'
+  const mine = base.replace('width:10', 'width:9').replace('x:2', 'x:7').replace('left:"A"', 'left:"B"')
+  const incoming = 'const board={width:10,pins:[{id:"b",x:2},{id:"a",x:2}],right:"A",left:"A"}'
+  const result = planProgramScriptMerge(base, mine, incoming)
+  expect(result.conflicts).toEqual([])
+  expect(mergedDocumentSource(result)).toBe('const board={width:9,pins:[{id:"b",x:2},{id:"a",x:7}],right:"A",left:"B"}')
+  expect(inspectProgramDataRows(base, undefined, 'module').map(x => x.name)).toEqual(['board', 'board.pins'])
+})
+
+it('keeps literal dictionary values editable across enumeration and worksheet binding', () => {
+  const base = 'const levels={start:4,exit:6};Object.keys(levels).forEach(k=>paint(levels[k]))'
+  const [list] = inspectProgramDataRows(base, undefined, 'module')
+  expect(list?.name).toBe('levels')
+  const link = { kind: 'cell' as const, group: list.key, id: list.rows[1].id, key: '值', value: 6 }
+  const reading = { sheet: 'Visitors', cell: 'B2' }
+  const bound = applyProgramDataEdit(base, { ...link, reading }, 'module')!
+  expect(inspectProgramDataRows(bound, undefined, 'module')[0].rows[1].fields[0].reading).toEqual(reading)
+  expect(applyProgramDataEdit(bound, link, 'module')).toBe(base)
+  for (const key of ['start', '[unknown]', '__proto__']) {
+    expect(inspectProgramDataRows(base.replace('exit', key), undefined, 'module')).toEqual([])
+  }
+  expect(inspectProgramDataRows(base + ';levels[k]=1', undefined, 'module')).toEqual([])
+})
+
 it('keeps independent properties editable beside a calculation or a linked cell', () => {
   const base = 'const options={west:{count:2}, east:{count:3}}'
   const [list] = inspectProgramDataRows(base, undefined, 'module')

@@ -2326,6 +2326,35 @@ it('locates a large bound author page without echoing a successful patch or miss
   expect(await readFile(file, 'utf8')).toBe(original)
 })
 
+it.each(['reorder', 'conflict'])('receives a pending HTML rewrite over an unsaved keyed value (%s)', async mode => {
+  const path = '座位.html'
+  const base = '<html><body><script>const labels={east:"后排",west:"后排"};document.body.prepend(labels.east)</script></body></html>'
+  const remote = base.replace('east:"后排",west:"后排"', 'west:"后排",east:"' + (mode === 'reorder' ? '后排' : '前排') + '"')
+  const mine = base.replace('east:"后排"', 'east:"过道"')
+  const h = await desktop(async (_, i) => {
+    if (i) return '收到。'
+    const [{ documentId, epoch, revision }] = h.documents.registry.list()
+    await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(),
+      actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source: mine } } })
+    return { name: 'file.write', input: { path, mode: 'replace', content: remote } }
+  })
+  const file = join(h.workspace.rootPath, path)
+  await writeFile(file, base)
+  const { documentId, epoch, revision } = await h.documents.open(file)
+  const result = await h.send('请调整布局，保留刚才改的座位标注。', {
+    documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
+  }, mode === 'reorder' ? 'completed' : 'partial')
+  const session = h.documents.registry.get(documentId)
+  if (mode === 'reorder') {
+    const changed = session.read()
+    expect(changed).toMatchObject({ dirty: true, undoDepth: 2, model: { source: remote.replace('east:"后排"', 'east:"过道"') } })
+    await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: changed.revision, operationId: randomUUID(),
+      actor: 'human', mutation: { type: 'undo' } })
+  } else expect(result.tools[0].result).toMatchObject({ kind: 'error', message: expect.stringContaining('同处') })
+  expect(session.read()).toMatchObject({ dirty: true, undoDepth: 1, model: { source: mine } })
+  expect(await readFile(file, 'utf8')).toBe(base)
+})
+
 it.each(['disk excerpt', 'opened bounded', 'disk whole'])('uses the source actually sent before replacing an externally edited file (%s)', async mode => {
   const path = '名单.md', title = '# 周六报名', signature = '署名：周云'
   const original = title + '\n' + '场'.repeat(7998 - title.length - signature.length - 2) + '\n' + signature
