@@ -14,7 +14,7 @@ import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkil
 import { serializeModelPayload } from '../../src/main/workbench/providers/ModelProviderRouter'
 import type { ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 
-it('delivers the presentation handoff and approval boundaries to real main requests with and without a preloaded creation skill', async () => {
+it('keeps the presentation handoff with the requested skill and leaves ordinary requests free of production stages', async () => {
   const projectRoot = path.resolve(__dirname, '../..')
   // Generate in memory: the integration owner publishes the shared bundles separately.
   const generated = await generateBundledSkillArtifacts(projectRoot)
@@ -57,10 +57,11 @@ it('delivers the presentation handoff and approval boundaries to real main reque
         content: await readFile(path.join(projectRoot, '.agents/skills/orchestrate-courseware', resource), 'utf8'), truncated: false } })
     }
     release(); await engine.wait(run.runId)
-    const instructions = [ordinary, ordinary + '可以自动推进到制作和保存。', ordinary + '请先让我审阅内容策划。']
+    const instructions = [ordinary, ordinary + '可以自动推进到制作和保存。', ordinary + '请先让我审阅内容策划。', '只查一下制作参考。']
     for (const [index, instruction] of instructions.slice(1).entries()) {
       const next = await engine.start({ conversationId: `creation-${index}`, taskId: `creation-${index}`, instruction,
-        selection, documents: [], workspaceRoot: directory, permission: 'workspace' })
+        selection, documents: [], workspaceRoot: directory, permission: 'workspace', ...(index === 1 && { capabilityProfile: 'glx' as const }),
+        ...(index === 2 && { skills: ['orchestrate-courseware#references/production.md'] }) })
       await engine.wait(next.runId)
     }
     expect(requests).toHaveLength(instructions.length)
@@ -68,6 +69,14 @@ it('delivers the presentation handoff and approval boundaries to real main reque
       expect(request.messages.some(message => message.role === 'user'
         && JSON.stringify(message.content).includes(instructions[index]!))).toBe(true)
       const system = request.messages.filter(message => message.role === 'system').map(message => message.content).join('\n')
+      if (index > 0) {
+        expect(JSON.stringify(request.tools)).not.toContain('默认审阅策划')
+        expect(system).not.toMatch(/默认审阅策划|orchestrate-courseware|output\.slides|每幕用一个 html/)
+        const selected = request.messages.filter(m => String(m.content).startsWith('本任务明确指定的 Skill（'))
+        expect(selected).toHaveLength(index === 3 ? 1 : 0)
+        if (index === 3) expect(String(selected[0].content)).toContain('references/production.md')
+        continue
+      }
       expect(system).toMatch(/默认审阅策划.{0,35}自动推进授权.{0,35}ask_user/)
       expect(system).toMatch(/内容策划.{0,12}呈现脚本.{0,12}正式制作/)
       const handoff = request.messages.find(message => message.role === 'system' && String(message.content).includes('output.slides'))

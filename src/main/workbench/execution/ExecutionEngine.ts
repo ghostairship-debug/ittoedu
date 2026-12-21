@@ -131,10 +131,6 @@ const NATIVE_CREATION_GUIDANCE = '可运行且可继续编辑的互动作品默�
   + '原生分页讲演在呈现作者的 task 说明创作目标，每幕用一个 html 围栏自由构图，上屏正文和互动各写一次，讲者说明在围栏外，共用 CSS 只写一次。素材在 materials 中列出，交接已核实的画面事实。呈现作者随稿收到图片缩略图，主任务按需另读原图。'
   + '明确授权制作和保存时，讲演用 output.slides:{create:"作品名.glx",save:true}，assetBase 指向素材目录。稿件保存后软件装配并保存工程。连续程序可用 output:{path:"index.html",program:{create:"作品名.glx",save:true}}，按相对路径引用材料。软件装配保存，按实际回执区分保存与运行验证。'
 const DELIVERY_GUIDANCE = '达到当前要求后及时交付，不默认扩大验证或反复精修。复用已有证据，按需要验证变化、排查具体问题并修复核心错误。用户明确要求终稿、导出或完整验用时，完成其要求再交付。未完成项如实说明。'
-const GLX_EXPERIENCE_GUIDANCE = '按当前稿和委托自由创作。需要时再查专业接口和创作参考，软件负责工程装配、版本与保存。'
-  + '正式制作读取 orchestrate-courseware#references/production.md，承接内容策划、呈现脚本、设计理由和必要共用决定。主任务负责整体体验，制作单元可发展未被规定的局部表现。'
-  + '同一场景内可独立进入、回看和编辑的分支优先用原生命名状态。需要联动时，Runtime 读取正式状态并处理连续运动与输入。'
-  + 'draft 与 final 表示检查投入，不降低本次内容、视觉和交互目标。按真实画面与动作处理已暴露的主要问题，复用有效证据，达到当前要求并确认保存后交付。'
 const FOCUSED_EDIT_GUIDANCE = '局部编辑直接使用所选目标和已有工具。需要更多文件操作或专业能力时，tools.load({}) 查目录，按 names 或 families 展开。复杂任务可按名加载 workflow。'
 
 interface EditProjectionPort {
@@ -295,7 +291,6 @@ interface ActiveRun {
   previousRequest?: { requestId: string; serialized: string }
   workflowController?: AbortController
   workflowCancellation?: Promise<void>
-  glxGuidanceDisclosed?: boolean
 }
 const argumentDraftSourceId = (runId: string, requestId: string, index: number) => `run:${runId}:draft:${encodeURIComponent(requestId)}:${index}`
 function argumentDraftSource(sourceId: string) {
@@ -3360,20 +3355,21 @@ export class ExecutionEngine {
       const inheritedWorkflow = continuation?.sameTask ? verifiedLineage?.at(-1)?.workflow : undefined
       const loadedHostNames = isFocusedToolProfile(toolProfile) && (frozen.orchestration === 'workflow' || frozen.workflow || inheritedWorkflow)
         ? new Set([workflowTool.name]) : undefined
-      const focusedEdit = isFocusedToolProfile(toolProfile) && !loadedHostNames && !taskSkills.some(entry => entry.skill === 'orchestrate-courseware')
+      // A project profile (including one expanded by tools.load) only
+      // describes available capabilities. A method must be selected as such.
+      const coursewareMethod = taskSkills.some(entry => entry.skill === 'orchestrate-courseware' && !entry.path && entry.result.kind === 'read')
+      const focusedEdit = isFocusedToolProfile(toolProfile) && !loadedHostNames && !coursewareMethod
       if (frozen.workflow && frozen.orchestration === 'workflow')
         stableSystem.push({ role: 'system', content: '画布工作图已绑定。依据节点保存回执交付已写入的文件，不重复生成或另存。明确标注仅作候选的文件留在内部。其余成果依照原任务授权核对并交付，指出尚未保存或无法验证的项目。不要重新启动同一张图。' })
       else if (frozen.orchestration === 'workflow' && !options?.delegatedBy && !options?.frozenReview)
         stableSystem.push({ role: 'system', content: '用户通过 /workflow 明确要求本次任务使用现有 Workflow。请按实际目标建立并执行工作图；仅口头描述、普通工具调用或插入提示文字不能履行该意图。可用单个工具节点，不强制阶段、worker 数、GLX、模型或终稿检查；沿本 run 的 workflow/start、队列和 Job 执行，不另开根任务。无法执行时如实保留未完成。' })
       if (focusedEdit) stableSystem.push({ role: 'system', content: FOCUSED_EDIT_GUIDANCE })
-      else if (!planningStage && !frozen.contentOutput && !options?.delegatedBy && !frozen.fileContext?.officeCard
+      else if (coursewareMethod && !planningStage && !frozen.contentOutput && !options?.delegatedBy && !frozen.fileContext?.officeCard
         && frozen.workspaceRoot && this.options.files && permission !== 'read-only')
         stableSystem.push({ role: 'system', content: NATIVE_CREATION_GUIDANCE })
       stableSystem.push({ role: 'system', content: DELIVERY_GUIDANCE
         + '遵从用户最新要求、已给授权和明确审阅点。不要询问用户选择自动或逐步模式，不逐项确认。长任务可用 task.note 记录决定和来源，remaining 只留必要事项，可选精修、额外验用和未要求的导出写入 followUps，不因此继续执行。笔记不代替回执，也不阻止正常结束。' })
       if (history.length) stableSystem.push({ role: 'system', content: '明确续作时可用 task.note 的 continuationRunId 指向本会话历史 runId，承接原目标与笔记。新任务不继承旧待办。' })
-      if (!focusedEdit && !planningStage && frozen.capabilityProfile === 'glx' && !frozen.contentOutput && !options?.delegatedBy) stableSystem.push({ role: 'system', content:
-        GLX_EXPERIENCE_GUIDANCE })
       if (!textOnly && !officeCatalog && !frozen.contentOutput && !options?.frozenReview && !frozen.studioProposal) stableSystem.push({ role: 'system', content: '本次冻结授权内可用能力族与结果用途（不是新增权限，缺少具体工具时按需展开）：\n'
         + JSON.stringify(await this.options.gateway.initialToolFamilies(runId)) })
       // The question tool belongs to this loop, not to the shared document catalog that external MCP also sees.
@@ -3562,7 +3558,6 @@ export class ExecutionEngine {
       preparationSignal.throwIfAborted()
       if (this.closing) throw new Error('应用正在关闭；已保留准备记录，未发送模型请求')
       const active: ActiveRun = { record, affinityConversationId, contextScale: 1, forceCompaction: false, contextMessages: [], contextImageSources: new Map(),
-        glxGuidanceDisclosed: focusedEdit || programCatalog || stableSystem.some(message => message.content === GLX_EXPERIENCE_GUIDANCE),
         textOnly, workspaceInput, deliveredReplies, openingCatalog, htmlCatalog, copySource, submittedPage, htmlTarget: htmlCatalog ? reference?.target : undefined, fieldCatalog, officeCatalog, programCatalog, priorProgramJob, namedDiscovery, programEdit, programSelector, programRoutes, currentDocumentFacts: initialDocumentFacts,
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, assemblyReadRoots, readOnlyRoots,
         controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, loadedHostNames,
@@ -4561,15 +4556,6 @@ export class ExecutionEngine {
     if (active.textOnly || record.input.directOutput) {
       // Do not add workspace metadata or ask a second model to summarize a single draft.
       return this.preparePayload(record.input.selection, record.messages, tools, { key: `conversation:${active.affinityConversationId}:main` })
-    }
-    // refreshTools can run inside a batch before its tool replies. Append host
-    // context only here, after the entire native call/output group is closed.
-    if (!active.glxGuidanceDisclosed && !active.contentOutput && !record.delegatedBy
-      && !coursewarePlanningStage(record.input)
-      && this.options.gateway.runCapabilitySelection(record.runId).capabilityProfile === 'glx') {
-      ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
-      record.messages.push({ role: 'user', content: '宿主能力说明（不改变授权）\n' + GLX_EXPERIENCE_GUIDANCE })
-      active.glxGuidanceDisclosed = true
     }
     const workflowFacts = workflowContextData(record, await this.workflowSources(record))
     const workflowMessage: ModelChatMessage | undefined = workflowFacts ? { role: 'user', content:

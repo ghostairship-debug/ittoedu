@@ -241,6 +241,21 @@ it('uses the exact available directory in discovery and shows other file actions
   expect(documents.registry.list()).toHaveLength(0)
 })
 
+it('keeps an ordinary task ordinary after loading native project tools', async () => {
+  const requested = ['project.apply', 'project.list', 'project.read', 'html.observe', 'html.click', 'html.errors']
+  const replies: Reply[] = [{ name: 'tools.load', input: { names: requested } }, draftCall(), '已建草稿。']
+  const { send, bodies, documents } = await desktop((_, i) => replies[i] ?? '结束。')
+  const run = await send('做一张周末活动页，先留草稿。')
+  expect(names(bodies[1])).toEqual(expect.arrayContaining([wire('project.apply'), wire('file.create')]))
+  expect(run.tools.map(t => t.call.name)).toEqual(['tools.load', 'file.create'])
+  expect(documents.registry.list()).toMatchObject([{ dirty: true, model: { source: page } }])
+  for (const body of bodies) {
+    const material = JSON.stringify(body.messages)
+    expect(material.match(/常改的文字尽量保留为文字/g)).toHaveLength(1)
+    expect(material).not.toMatch(/orchestrate-courseware|references\/production\.md|默认审阅策划/)
+  }
+})
+
 it('finds the project conversion across mixed search terms without creating a file on discovery', async () => {
   const replies: Reply[] = [
     { name: 'tools.load', input: { query: 'HTML import project 新建 文件 offline' } },

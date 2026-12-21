@@ -172,12 +172,17 @@ it('keeps sibling page tool definitions equal while independent grants follow th
   const instructions = wires.map(wire => String(wire.instructions)), bytes = instructions.map(value => Buffer.from(value))
   let commonPrefixBytes = 0
   while (commonPrefixBytes < Math.min(bytes[0].length, bytes[1].length) && bytes[0][commonPrefixBytes] === bytes[1][commonPrefixBytes]) commonPrefixBytes++
-  const scopeMarker = instructions[0].indexOf('本次固定文档与权限'), commonMarker = instructions[0].indexOf('根据当前任务和用户最新原话持续完成已授权目标。')
-  expect(commonMarker).toBeGreaterThan(0)
-  expect(scopeMarker).toBeGreaterThan(commonMarker)
-  expect(children[0].messages[0].content).toBe(children[1].messages[0].content)
-  expect(commonPrefixBytes).toBeGreaterThan(Buffer.byteLength(String(children[0].messages[0].content)))
-  const phase = commonMarker < scopeMarker ? 'after' : 'before'
+  const shared = String(children[0].messages[0].content)
+  expect(shared.length).toBeGreaterThan(0)
+  expect(children[1].messages[0].content).toBe(shared)
+  for (const [index, text] of instructions.entries()) {
+    expect(text.startsWith(shared)).toBe(true)
+    expect(text.indexOf('本次固定文档与权限')).toBeGreaterThanOrEqual(shared.length)
+    expect(text).toContain(references[index][0].writable[0].target)
+    expect(text).not.toContain(references[1 - index][0].writable[0].target)
+  }
+  expect(commonPrefixBytes).toBeGreaterThan(Buffer.byteLength(shared))
+  const phase = 'after'
   const evidence = { phase, commonPrefixBytes, instructionsBytes: bytes.map(value => value.length),
     toolBytes: wires.map(wire => Buffer.byteLength(JSON.stringify(wire.tools))), toolsEqual: true,
     independentGrantHandles: true, parentHistoryCopied: false, instructions, liveProviderCalls: 0 }
