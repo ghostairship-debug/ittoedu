@@ -40,7 +40,7 @@
 | 为原生 Slides 复用页内分支、连续舞台和可回看的观察 | [三套互动 Slides 模板](../docs/creative-production/templates/interactive-slides/README.md) | 共享观测与证据研判、同刻取证与裁片回访、控制变量实验 | 提供可直接复制并编辑的轻量 GLX。按互动任务选用，替换题材、媒体和色彩。 |
 | 参考完整 Slides 怎样用连续镜头组织内容和跨页转场 | [三部原生 Slides 作品](../docs/creative-production/README.md#正式-slides-作品) | 观察对象与档案对位、窗缘与快门和纸封、玻璃闸与实验印样 | 仓库成品和实测记录。适合学习转场、构图和叙事节奏。 |
 | 让独立 HTML 作品的操作改变下一段内容，并把自己的结果带到结尾 | [独立 HTML 作品](../docs/creative-production/README.md#独立-html-作品) | 连续潜航与观测手记、同秒多视角取证、同一装置内的变量实验 | 按互动和题材取用状态、镜头和反馈设计。每部附可编辑源程序及实际播放入口。 |
-| 按讲者节奏呈现档案对照或科学证据 | [两套讲演模板](../docs/creative-production/templates/presentations/README.md) | 三段版式、原生可编辑的照片和文字、前后段导航 | 适用于现场讲演、课堂讲解与线性展映。 |
+| 按讲者节奏呈现档案对照或科学证据 | 仅仓库提供[两套讲演模板](../docs/creative-production/templates/presentations/README.md) | 三段版式、原生可编辑的照片和文字、前后段导航 | 适用于现场讲演、课堂讲解与线性展映。 |
 | 常规图文、分栏、对齐或保留内容重新构图 | 当前工具目录的 `object.insert`、`media.insert`、`object.layout` | 可编辑原生内容与已有布局操作 | 已有目标直接使用；具体支持范围和参数以本轮工具定义及回执为准，无需先找整作模板。 |
 | 章节定位、演示前后步或内容中的跨页跳转 | 当前导航能力、`teacher.ensure`、`interaction.update` | 宿主已有导航状态与动作 | 复用已有控制台与正式目标；按实际设计增加导航，不另写一套页面状态。 |
 | 局部状态变化、共享变量或镜头聚焦与返回 | 当前状态/镜头能力；需要示例时用 `asset.search` 查询“状态切换”或“镜头导航” | 已有状态、镜头与可编辑示例的关系 | 先按本作状态归属选择；示例适用才采用，不复制其整页视觉或对象身份。需要定义时按当前目录精准展开。 |
@@ -49,8 +49,8 @@
 | 连续滚动或数值变化时，背景色保持连续且能反向变化 | [连续阶段背景](../docs/creative-production/works/coffee-journey/runtime-first-system-20261025/assets/continuous-background/README.md) | 零主题素材的 API5 组件，或其中的 `runtime-core.js` 插值与事件绘制函数 | 正式检索、跨工程插入、参数及源码依赖迁移、滑杆联动和离线运行已验。它只绘制背景，不负责正文对比、章节或布局；静态图文和硬切场景可以不用。 |
 | 找到已验证的背景、连续变量配方及其操作前提 | [现有资产短索引](../docs/creative-production/works/coffee-journey/runtime-first-system-20261025/ASSET_INDEX.md) | 沿现有资产库查找和采用可靠实现 | 复用现有身份、版本和资源服务。配方的默认排版是采用验证，不是新作艺术方向。 |
 | 用原生正文串联各自独立的科学实验 | [听见形状的方法](../docs/creative-production/works/sound-shapes/README.md) | 预测—操作—解释、图形语义边界、原生正文与局部程序分工 | 按状态关联决定程序边界，完整声学内容按题材需要参考。 |
-| 让持续空间连接直接观测、原生正文与真实档案 | [深蓝之下 Runtime-first 重制](../docs/creative-production/works/blue-descent/remake/README.md) | 同一水体的光照、物质路径、可操作区域与原生覆盖。保留各档案独立身份和许可 | 20 幕 r81 的编辑、实际播放及三幕性能对照见[交付记录](../output/runtime-first-blue-descent-20261120/RESULT.md)。 |
-| 把真实档案、条件比较与原生正文组成科学特稿 | [深蓝之下 r121](../docs/creative-production/works/blue-descent/README.md) | 单一条件的可操作比较、能量与物质分流、影像证据边界、唯一全局导航与局部动态图解 | 历史功能样本。20 幕的工程核验保留，整体视觉、运动和直接操作低于重制目标。假想路线与实地航次分别标注，局部方法按问题取用。 |
+| 让持续空间连接直接观测、原生正文与真实档案 | 仅仓库提供[深蓝之下 Runtime-first 重制](../docs/creative-production/works/blue-descent/remake/README.md) | 同一水体的光照、物质路径、可操作区域与原生覆盖。保留各档案独立身份和许可 | 20 幕 r81 的编辑、实际播放及三幕性能对照见仓库[交付记录](../output/runtime-first-blue-descent-20261120/RESULT.md)。 |
+| 把真实档案、条件比较与原生正文组成科学特稿 | 仅仓库提供[深蓝之下 r121](../docs/creative-production/works/blue-descent/README.md) | 单一条件的可操作比较、能量与物质分流、影像证据边界、唯一全局导航与局部动态图解 | 历史功能样本。20 幕的工程核验保留，整体视觉、运动和直接操作低于重制目标。假想路线与实地航次分别标注，局部方法按问题取用。 |
 | 观察持续主体、章节导航和局部实验怎样共同推进 | [咖啡的设计与实现](../docs/creative-production/works/coffee-journey/design/v08-runtime-first/final-20261025/README.md) | 设计关系、必要连续状态和可编辑结构 | 章节、素材与场景源码服务原题材；研究或改造使用副本，不据此固定新作结构。 |
 | 在同一位置比较恰好两条同轴数列，并解释当前差值 | [同轴双曲线读数器](../docs/creative-production/works/sound-shapes/assets/paired-trace/README.md) | 线性插值、同轴读数、差值及自然宽度绘制 | 特定机制，已有温度题材迁移证据；仅在本需求吻合时读取。没有声明 `asset.use.inputs`，采用后修改 `.modules/scenario.js`；不承担拟合、预测、累计计算或任意图表。 |
 | 理解完整 HTML 正式采用与后续局改的得失 | [城市夜线的采用与交付记录](../docs/development-plan/20261026-product-execution/RESULT.md) | 识别源内容问题、采用损耗与返工，选择完整程序或独立页面的现有入口 | 原始 H/G0 与返工 G1 分开记账；保存成功不等于作品合格，修后结果不代表首次生成成功。 |

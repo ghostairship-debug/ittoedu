@@ -41,6 +41,15 @@ extraResources:
       - creative-reference/samples/drawings/*/*.md
       - creative-reference/samples/drawings/*/*.svg
       - creative-reference/samples/drawings/*/*.png
+      # Direct links in samples/native-composition.md, including both editable versions.
+      - docs/creative-production/quality/round4/evidence/transfer/play.html
+      - docs/creative-production/quality/round4/evidence/transfer/original.glx
+      - docs/creative-production/quality/round4/evidence/transfer/changed.glx
+      - docs/creative-production/quality/round4/evidence/transfer/source/final.cjs
+      - docs/creative-production/quality/round4/evidence/transfer/page.png
+      - docs/creative-production/quality/round4/evidence/wheat/after.png
+      - docs/creative-production/quality/round4/evidence/exchange/after.png
+      - docs/creative-production/quality/round4/README.md
       - docs/creative-production/quality/evidence/bridge/纸桥实验室.glx
       - docs/creative-production/quality/evidence/bridge/04.jpg
       - docs/creative-production/quality/evidence/word/M.docx

@@ -10,7 +10,7 @@ import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkil
 import type { OfficeContentInspection } from '../../src/shared/workbench/officeFiles'
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 
-it('follows the installed guide, opens the editable copies and runs its Office examples', async () => {
+it('follows the staged reference library, opens the editable copies and runs its Office examples', async () => {
   const root = await fs.mkdtemp(path.join(process.env.GUOLING_TEST_WORKSPACE_PARENT ?? tmpdir(), 'editable-guides-'))
   try {
     const workspaceRoot = path.join(root, 'work'), library = path.join(root, 'reference-library')
@@ -24,7 +24,7 @@ it('follows the installed guide, opens the editable copies and runs its Office e
     const index = path.join(location.referenceRoot, 'creative-reference', 'README.md')
     expect(guide.content).toContain(index.replaceAll('\\', '/'))
     const host = () => new DocumentHostService(path.join(root, 'journal'), {}, { readOnlyFileRoots: location.readOnlyRoots })
-    const files = host().agentFiles
+    const documents = host(), files = documents.agentFiles
     const context = { runId: 'samples', permission: 'workspace' as const, workspaceRoot }
     // Stage only files reached from the guide, with no access to repository siblings.
     async function stage(file: string) {
@@ -40,7 +40,9 @@ it('follows the installed guide, opens the editable copies and runs its Office e
     }
     const links = (owner: string, text: string) => [...text.matchAll(/\]\(([^)#]+)\)/g)].map(match => path.resolve(path.dirname(owner), match[1]!))
     const guides = links(index, await read(index)).filter(file => path.basename(path.dirname(file)) === 'samples')
-    expect(guides.map(file => path.basename(file)).sort()).toEqual(['docx.md', 'glx.md', 'pptx.md', 'xlsx.md'])
+    expect(guides.map(file => path.basename(file))).toEqual(expect.arrayContaining([
+      'docx.md', 'glx.md', 'native-composition.md', 'pptx.md', 'xlsx.md',
+    ]))
     for (const guide of guides) {
       const text = await read(guide)
       if (guide.endsWith('pptx.md')) {
@@ -81,19 +83,28 @@ it('follows the installed guide, opens the editable copies and runs its Office e
             expect(slide.shapes.some(s => s.fill === 'BE4428' || s.stroke === 'BE4428')).toBe(true)
         }
       }
-      const assets = [...new Set(links(guide, text))].filter(file => file.includes(path.join('quality', 'evidence')))
+      // Follow the guide's links even when a work lives in a later round of examples.
+      const assets = [...new Set(links(guide, text))].filter(file => file.includes(path.join('creative-production', 'quality')))
       await Promise.all(assets.map(stage))
       const examples = assets.filter(file => /\.(glx|docx|pptx|xlsx)$/.test(file))
       expect(examples.length).toBeGreaterThan(0)
+      const composition = path.basename(guide) === 'native-composition.md'
+      if (composition) expect(examples.map(file => path.basename(file))).toEqual(expect.arrayContaining(['original.glx', 'changed.glx']))
       for (const source of examples) {
         const name = '副本-' + path.basename(source), copy = path.join(workspaceRoot, name)
         const copied = await files.execute(context, 'file.copy', { sources: [source], destination: '.', name }, 'copy-' + name)
         expect(copied.data).toMatchObject({ operation: { status: 'success' } })
         if (source.endsWith('.glx')) {
-          const opened = await files.execute(context, 'file.open', { path: copy }, 'open')
+          const opened = await files.execute(context, 'file.open', { path: copy }, 'open-' + name)
           expect(opened.opened).toMatchObject({ kind: 'course-v10', writable: true })
-          const view = await files.execute(context, 'file.observe', { path: copy }, 'observe')
-          expect(view.data).toMatchObject({ current: { surfaces: 3, title: '纸桥实验室' } })
+          const view = await files.execute(context, 'file.observe', { path: copy }, 'observe-' + name)
+          if (composition) {
+            expect(view.data).toMatchObject({ current: { surfaces: 1, title: '自然馆' } })
+            const { model } = await documents.open(copy)
+            if (model.kind !== 'course-v10') throw new Error(model.kind)
+            const text = path.basename(source) === 'original.glx' ? '灯熄以后' : '灯熄之后'
+            expect(model.project.instances.title?.data).toMatchObject({ content: { inlines: [{ type: 'text', text }] } })
+          } else expect(view.data).toMatchObject({ current: { surfaces: 3, title: '纸桥实验室' } })
           continue
         }
         const initial = await files.executeOffice(context, 'office.inspect', { path: copy }, 'inspect-' + name)
