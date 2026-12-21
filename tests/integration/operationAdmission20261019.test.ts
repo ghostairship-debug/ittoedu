@@ -8,6 +8,7 @@ import { AgentFileService } from '../../src/main/workbench/execution/AgentFileSe
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { selectionReference, captureSelection } from '../../src/renderer/workbench/SelectionContextController'
 import { FileGrepPages } from '../../src/main/workbench/execution/FileGrepPages'
+import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 const roots: string[] = []
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 30 }) })
 async function fixture() {
@@ -62,6 +63,26 @@ it('binds outside source approval to the original operation lease, and admits a 
   await expect(files.execute(context, 'file.patch', { ...input, newText: '不同载荷' }, operationId)).rejects.toThrow('同一调用编号')
   await host.tools.stopRunDocument('external', snapshot.documentId)
   expect(await host.tools.lookup('external', 'after-reopen', { name: 'file.patch', input })).toMatchObject({ kind: 'document-operation', result: { operationId, status: 'applied' } })
+})
+it('finds a detached caption by shared and revision-only text without offering a source range', async () => {
+  const { files, workspace } = await fixture()
+  const context = { runId: 'recover', workspaceRoot: workspace, permission: 'read-only' as const }
+  const filename = path.join(workspace, '放映.html')
+  const text = '17 日南门大堂', detachedText = '18 日南门大堂'
+  await writeFile(filename, patchHtmlAuthoringRecords('<html><body><p>18 日梧桐小厅</p></body></html>', {
+    label: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag: 'p', index: 0 }],
+      baseline: '17 日梧桐小厅', textRevision: { baseline: '18 日梧桐小厅', text: detachedText } }, overrides: { text } },
+  }))
+  for (const query of ['南门大堂', detachedText]) {
+    const { data } = await files.execute(context, 'file.grep', { path: filename, query, view: 'author', limit: 1 }, query)
+    expect(data).toMatchObject({ matches: [], truncated: false, handEdits: [
+      { key: 'label', text, detachedText, textEffect: expect.stringContaining('未接回') },
+    ] })
+    const { handEdits } = data as { handEdits: unknown[] }
+    expect(handEdits[0]).not.toHaveProperty('range')
+    expect(handEdits[0]).not.toHaveProperty('offset')
+    expect(handEdits[0]).not.toHaveProperty('textRevision.text')
+  }
 })
 it('returns the actual far-right multiline match with explicit UTF-16 offsets and a version', async () => {
   const source = '头😀' + '前'.repeat(500) + '命中\n下一行' + '后'.repeat(400)

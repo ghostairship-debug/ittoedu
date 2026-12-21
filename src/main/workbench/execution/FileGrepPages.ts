@@ -47,7 +47,10 @@ export class FileGrepPages {
     const matches: Array<ReturnType<typeof literalTextMatches>['matches'][number] & {
       path: string; version: string; view?: View; range?: { from: number; to: number }
     }> = []
-    const handEdits: Array<{ path: string; version: string; key: string; text?: string; alt?: string; textRevision?: { baseline: string; text?: string } }> = []
+    const handEdits: Array<{
+      path: string; version: string; key: string; text?: string; alt?: string
+      textRevision?: { baseline: string; text?: string }; detachedText?: string; textEffect?: string
+    }> = []
     const remaining = () => input.limit - matches.length - handEdits.length
     const excluded: Array<{ path: string; reason: string }> = [], failed: Array<{ path: string; reason: string }> = []
     // A resumed page must not silently join a different directory snapshot.
@@ -86,10 +89,12 @@ export class FileGrepPages {
         // Display overrides are searchable, but are not writable offsets into the author's code.
         const edits = file.author?.authoring?.edits ?? []
         for (let i = position.edit ?? 0; i < edits.length && remaining(); i++) {
-          const { key, text, inlineImage, textRevision } = edits[i]!
+          const { key, text, inlineImage, textRevision, detachedText } = edits[i]!
           const alt = inlineImage?.alt
-          if (text?.includes(input.query) || textRevision?.text?.includes(input.query) || alt?.includes(input.query))
-            handEdits.push({ path: position.filename, version: file.version, key, text, alt, textRevision })
+          if (text?.includes(input.query) || textRevision?.text?.includes(input.query)
+            || detachedText?.includes(input.query) || alt?.includes(input.query))
+            handEdits.push({ path: position.filename, version: file.version, key, text, alt, textRevision,
+              ...(detachedText !== undefined && { detachedText, textEffect: '手改未接回，保留供恢复。' }) })
           position.edit = i + 1
         }
         if (position.edit && position.edit < edits.length) break
