@@ -1,6 +1,7 @@
 import type { DefaultTreeAdapterTypes } from 'parse5'
 import type { HtmlSourceAddress } from './sourceEditCommands'
 import { parseHtmlSourceDocument } from './htmlSourceParser'
+import { analyzeHtmlAuthoringRecords, HTML_AUTHORING_DATA_ID, isHtmlJsonType } from './htmlAuthoringRecords'
 
 export interface HtmlSourceNode {
   key: string
@@ -68,6 +69,7 @@ export function styleRules(css: string, offset = 0, context: string[] = []): (Ht
 export function inspectHtmlSource(source: string): HtmlSourceStructure {
   const document = parseHtmlSourceDocument(source)
   const rules: HtmlSourceStyleRule[] = [], data: HtmlSourceData[] = []
+  let managed: ReturnType<typeof analyzeHtmlAuthoringRecords> | undefined
   let implicit = 0
   const visit = (node: DefaultTreeAdapterTypes.ChildNode): HtmlSourceNode | null => {
     if (node.nodeName === '#text') {
@@ -86,7 +88,9 @@ export function inspectHtmlSource(source: string): HtmlSourceStructure {
     const contentSpan = location?.startTag && location.endTag
       ? { from: location.startTag.endOffset, to: location.endTag.startOffset } : undefined
     const isScript = node.tagName === 'script'
-    const isData = isScript && /^(?:application\/(?:ld\+)?json)$/i.test((attributes.type ?? '').trim())
+    // Both the data panel and the write command use these original source spans.
+    const isData = isScript && isHtmlJsonType(attributes.type) && (attributes.id !== HTML_AUTHORING_DATA_ID ||
+      !(managed ??= analyzeHtmlAuthoringRecords(source)).omitted.some(span => span.start === address?.from))
     const isSource = isScript || node.tagName === 'style'
     if (contentSpan && node.tagName === 'style') {
       rules.push(...styleRules(source.slice(contentSpan.from, contentSpan.to), contentSpan.from))

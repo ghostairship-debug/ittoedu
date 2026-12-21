@@ -9,7 +9,8 @@ import { HtmlSourceEditService } from '../../src/main/workbench/htmlPreview/Html
 import type { HtmlPreviewEditContext } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
 import type { HtmlSourceEditCommand } from '../../src/shared/html/sourceEditCommands'
 import { inspectHtmlSource, flattenHtmlSourceNodes } from '../../src/shared/html/htmlSourceStructure'
-import { applyHtmlSourceEdit } from '../../src/shared/html/htmlSourceEdits'
+import { applyHtmlSourceEdit, prepareHtmlSourceEdit } from '../../src/shared/html/htmlSourceEdits'
+import { analyzeHtmlAuthoringRecords, HTML_AUTHORING_DATA_ID, patchHtmlAuthoringRecords, type HtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
 
 const roots: string[] = []
 afterEach(async () => { for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true, maxRetries: 3 }) })
@@ -79,6 +80,39 @@ it('edits ordinary two-column HTML through its document writer and retains scope
   dom.window.document.querySelector<HTMLButtonElement>('#next-day')!.click()
   expect(dom.window.document.querySelector('#days')?.textContent).toBe('1')
   dom.window.close()
+})
+
+it('keeps hand edits in source but out of the program data list and its whole-JSON write path', () => {
+  const records: HtmlAuthoringRecords = { title: { kind: 'text', binding: { kind: 'dom', path: [{ tag: 'body', index: 1 }, { tag: 'h1', index: 0 }],
+    textIndex: 0, baseline: 'Original' }, overrides: { text: 'Human title' } } }
+  const page = patchHtmlAuthoringRecords('<h1>Original</h1>', records)
+  const source = page + '<script id="prices" type="application/json">{"price":3}</script>'
+  const { roots, data } = inspectHtmlSource(source)
+  const metadata = flattenHtmlSourceNodes(roots).find(node => node.attributes.id === HTML_AUTHORING_DATA_ID)!
+  expect(metadata.sourceOnly).toBe(true)
+  expect(data.map(entry => entry.name)).toEqual(['prices'])
+  expect(prepareHtmlSourceEdit(source, { type: 'data', target: { kind: 'data', ...metadata.contentSpan! },
+    path: [], value: { version: 1, records: {} } })).toMatchObject({ ok: false, reason: 'not-editable' })
+  expect(source.slice(data[0]!.address.from, data[0]!.address.to)).toBe('{"price":3}')
+  const edit = prepareHtmlSourceEdit(source, { type: 'data', target: data[0]!.address, path: [], value: { price: 8 } })
+  if (!edit.ok) throw new Error(edit.message)
+  expect(inspectHtmlSource(edit.source).data[0]!.value).toEqual({ price: 8 })
+  expect(analyzeHtmlAuthoringRecords(edit.source).authoringRecords).toEqual(records)
+})
+
+it('preserves a standalone business script with the same id and keeps damaged author data under source control', () => {
+  const source = `<script type="application/json" id="${HTML_AUTHORING_DATA_ID}">{"price":3}</script>`
+  const analysis = analyzeHtmlAuthoringRecords(source)
+  expect(analysis.source).toBe(source)
+  expect(analysis.authoringRecords).toEqual({})
+  const data = inspectHtmlSource(source).data[0]!
+  const edit = prepareHtmlSourceEdit(source, { type: 'data', target: data.address, path: [], value: { price: 8 } })
+  expect(edit.ok && analyzeHtmlAuthoringRecords(edit.source).source).toBe(source.replace('"price":3', '"price":8'))
+  expect(() => patchHtmlAuthoringRecords(source, {})).toThrow('作者数据区格式不完整')
+  for (const damaged of [source + '<style id="cw-html-authoring-consumer"></style>', source.replace('"price":3', '"version":1,"records":null')]) {
+    expect(inspectHtmlSource(damaged).data).toEqual([])
+    expect(() => analyzeHtmlAuthoringRecords(damaged).authoringRecords).toThrow('作者数据区格式不完整')
+  }
 })
 
 it('changes only real attribute/text spans and keeps an unknown program under source ownership', () => {

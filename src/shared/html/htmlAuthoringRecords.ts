@@ -4,7 +4,7 @@ import { domAuthoringFactorySource } from '../../components/web/authoringDom'
 import { createNestedDomAuthoring } from '../../components/web/nestedAuthoringDom'
 import { createAuthoringFrameGeometry } from '../../components/web/authoringFrame'
 import { decorateHtmlFrameAuthoring, htmlFrameAuthoringBootstrapSource, type HtmlFrameSources } from './htmlFrameAuthoring'
-import { indexHtmlElements, scanHtmlSource, type HtmlSourceToken } from './htmlSourceScanner'
+import { indexHtmlElements, parseHtmlStartTag, scanHtmlSource, type HtmlSourceToken } from './htmlSourceScanner'
 import { createHtmlSourceLocator } from './htmlSourceLocator'
 import { htmlImageLayoutSource } from './htmlInlineImageStyle'
 
@@ -25,6 +25,21 @@ function authoringData(source: string, allRegions = softwareRegions(source)) {
   if (regions.length !== 1) throw new Error('HTML 作者数据区重复，请在源码中保留一份。')
   const region = regions[0]!
   return JSON.parse(source.slice(region.content.start, region.content.end))
+}
+
+export const isHtmlJsonType = (type?: string) => /^application\/(?:ld\+)?json$/i.test((type ?? '').trim())
+
+// An imported page can already use our id for unrelated JSON. Keep it in the
+// page. Writers still check the occupied id before installing a new wrapper.
+function standaloneProgramData(source: string, regions: ReturnType<typeof softwareRegions>) {
+  const region = regions[0]
+  if (regions.length !== 1 || region?.id !== HTML_AUTHORING_DATA_ID) return false
+  const type = parseHtmlStartTag(source, region.startTag.start)?.attributes.find(attr => attr.name === 'type')
+  if (!isHtmlJsonType(type?.decodedValue)) return false
+  try {
+    const value = authoringData(source, regions)
+    return !value || typeof value !== 'object' || !('records' in value || 'sources' in value)
+  } catch { return false } // Keep the existing diagnostic for damaged records.
 }
 
 function recordsFromData(value: ReturnType<typeof JSON.parse>): HtmlAuthoringRecords {
@@ -52,7 +67,8 @@ export interface HtmlAuthoringAnalysis {
 /** A caller-owned pure analysis; no global cache or document/runtime state. */
 export function analyzeHtmlAuthoringRecords(source: string, tokens?: () => readonly HtmlSourceToken[]):
   HtmlAuthoringAnalysis & { readonly offsetStyle: boolean; readonly omitted: readonly { start: number; end: number }[] } {
-  const regions = softwareRegions(source, tokens)
+  const installed = softwareRegions(source, tokens)
+  const regions = standaloneProgramData(source, installed) ? [] : installed
   let parsed = false, value: ReturnType<typeof JSON.parse>, clean: string | undefined
   let records: HtmlAuthoringRecords | undefined, sources: HtmlFrameSources | undefined
   const data = () => { if (!parsed) { value = authoringData(source, regions); parsed = true }; return value }
