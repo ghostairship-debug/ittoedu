@@ -362,7 +362,7 @@ function checkedPreparedCursor(input: { attachmentId: string; cursor?: string; p
   if (!input.cursor?.startsWith('prepared:')) return undefined
   const cursor = decodePreparedCursor(input.cursor)
   if (cursor.sourceId !== input.attachmentId || cursor.action !== action
-    || JSON.stringify(cursor.pages) !== JSON.stringify(input.pages)) throw new Error('材料游标不属于当前来源或读取范围')
+    || input.pages && !samePages(cursor.pages, input.pages)) throw new Error('材料游标不属于当前来源或读取范围')
   return cursor
 }
 
@@ -389,7 +389,10 @@ async function readPreparedMaterial(service: AttachmentService, ids: ReadonlySet
   }
   const cursor = checkedPreparedCursor(input, 'read')
   if (input.cursor && !cursor) throw new Error('普通材料续读请使用回执 nextCursor')
-  if (cursor && cursor.representation !== input.representation) throw new Error('材料续读表示偏好已改变，请重新读取')
+  // Resolve defaults after the cursor so an omitted preference is not an explicit switch to auto.
+  input.pages ??= cursor?.pages
+  input.representation ??= cursor?.representation ?? 'auto'
+  if (cursor && (cursor.representation ?? 'auto') !== input.representation) throw new Error('材料续读表示偏好已改变，请重新读取')
   const { source, snapshot } = await preparedSnapshot(service, ids, input.attachmentId,
     { pages: input.pages, images: input.representation === 'image' ? 'all' : 'auto', requireImages: input.representation === 'image',
       ...(cursor?.nextPage ? { fromPage: cursor.nextPage } : cursor ? { snapshotId: cursor.snapshotId } : {}) }, signal)
@@ -439,6 +442,7 @@ async function findPreparedMaterial(service: AttachmentService, ids: ReadonlySet
   if (cursor && cursor.query !== input.query) throw new Error('材料游标不属于当前来源、版本或查询')
   // Explicit representation callers can still use the original immutable-search cursor.
   if (input.cursor && !cursor) return { data: await findMaterial(service, ids, input) }
+  input.pages ??= cursor?.pages
   const { source, snapshot } = await preparedSnapshot(service, ids, input.attachmentId,
     { pages: input.pages, ...(cursor?.nextPage ? { fromPage: cursor.nextPage } : cursor ? { snapshotId: cursor.snapshotId } : {}) }, signal)
   if (cursor && cursor.originalDigest !== source.digest) throw new Error('材料原件版本已改变，请重新检索')

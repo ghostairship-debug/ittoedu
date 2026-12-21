@@ -1,10 +1,11 @@
 // @vitest-environment node
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { AttachmentService } from '../../src/main/workbench/attachments/AttachmentService'
-import { dispatchMaterialTool } from '../../src/main/workbench/execution/MaterialReadTools'
+import { materialToolRegistration } from '../../src/core/tools/MaterialTools'
+import { dispatchMaterialTool, readRunMaterial } from '../../src/main/workbench/execution/MaterialReadTools'
 import { r19LessonMaterials } from '../fixtures/r19LessonMaterials'
 
 const roots: string[] = []
@@ -24,8 +25,48 @@ async function fixture() {
   } } })
   const pdf = r19LessonMaterials().find(item => item.format === 'pdf')!
   const source = await service.receiveBytes({ name: pdf.name, bytes: pdf.bytes, source: { kind: 'paste' } })
-  return { service, source, batches, ids: new Set([source.id]) }
+  const ids = new Set([source.id])
+  const call = async (name: 'material.read' | 'material.find', input: unknown) => {
+    const result = await materialToolRegistration(name)!.handler({ runId: 'test', operationId: 'read',
+      host: { readMaterial: (runId, tool, raw) => readRunMaterial(service, ids, runId, tool, raw,
+        async () => { throw new Error('Unexpected file access') }) } }, input)
+    if (result.kind !== 'read') throw new Error('Expected material read')
+    return result.data as { attachmentId: string; nextCursor?: string; sections: { text: string }[] }
+  }
+  return { service, source, batches, ids, call }
 }
+
+it('continues the selected representation through the registered tool without restating it', async () => {
+  const h = await fixture()
+  const first = await h.call('material.read', { attachmentId: h.source.id, representation: 'text', maxChars: 3 })
+  expect(first).toMatchObject({ sections: [{ text: 'pag' }], truncated: true })
+  const resume = { attachmentId: first.attachmentId, cursor: first.nextCursor }
+  const second = await h.call('material.read', resume)
+  expect(second.sections[0]).toMatchObject({ text: 'e 1', offset: 3 })
+  await expect(h.call('material.read', { ...resume, cursor: second.nextCursor, representation: 'auto' })).rejects.toThrow('表示偏好已改变')
+  await expect(h.call('material.read', { ...resume, representation: 'image' })).rejects.toThrow('表示偏好已改变')
+  const otherId = [...h.ids].find(id => id !== first.attachmentId)
+  await expect(h.call('material.read', { ...resume, attachmentId: otherId })).rejects.toThrow('当前来源或读取范围')
+  vi.spyOn(h.service, 'readSnapshot').mockResolvedValueOnce({ ...h.source, digest: '0'.repeat(64) })
+  await expect(h.call('material.read', resume)).rejects.toThrow('原件版本')
+  h.ids.delete(first.attachmentId)
+  await expect(h.call('material.read', resume)).rejects.toThrow('当前显式输入')
+})
+
+it('keeps the requested page range across extraction batches for both reading and searching', async () => {
+  const h = await fixture(), pages = { from: 28, to: 60 }
+  const start = { attachmentId: h.source.id, pages }
+  const first = await h.call('material.read', start)
+  const resume = { attachmentId: first.attachmentId, cursor: first.nextCursor }
+  await expect(h.call('material.read', { ...resume, pages: { from: 28, to: 70 } })).rejects.toThrow('读取范围')
+  expect(await h.call('material.read', resume)).toMatchObject({ sections: [{ text: 'page 60 target' }], truncated: false,
+    unreadPages: [{ from: 1, to: 27 }, { from: 61, to: 70 }] })
+  const query = 'target'
+  const scan = await h.call('material.find', { ...start, query })
+  expect(await h.call('material.find', { attachmentId: scan.attachmentId, query, cursor: scan.nextCursor }))
+    .toMatchObject({ hits: [{ location: { page: 60 } }], truncated: false, searchComplete: false })
+  expect(h.batches).toEqual([{ from: 28, to: 59 }, { from: 60, to: 60 }])
+})
 
 it('prepares bounded reads directly from the original source and continues past the first batch without moving derived IDs', async () => {
   const h = await fixture()

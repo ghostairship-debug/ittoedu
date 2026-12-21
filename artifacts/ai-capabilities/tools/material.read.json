@@ -32,7 +32,6 @@
         "type": "object"
       },
       "__schema3": {
-        "default": "auto",
         "enum": [
           "auto",
           "text",

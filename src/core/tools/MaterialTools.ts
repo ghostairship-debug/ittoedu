@@ -9,7 +9,7 @@ export const materialListSchema = z.object({ attachmentId: z.uuid().optional(), 
   offset: z.number().int().nonnegative().default(0), limit: z.number().int().min(1).max(100).default(30) }).strict()
   .refine(input => !input.path || !input.attachmentId, '材料路径与 attachmentId 不能同时指定')
 export const materialReadSchema = z.object({ ...identity, representationId: z.string().min(1).optional(),
-  pages: pages.optional(), representation: z.enum(['auto', 'text', 'image']).default('auto'), cursor: z.string().min(1).optional(),
+  pages: pages.optional(), representation: z.enum(['auto', 'text', 'image']).optional(), cursor: z.string().min(1).optional(),
   offset: z.number().int().nonnegative().default(0), maxChars: z.number().int().min(1).default(6000) }).strict()
 const materialReadRequest = materialReadSchema.partial({ attachmentId: true })
   .extend({ path: z.string().min(1).optional().describe('首次读取可直接给已授权工作区文件路径，无需先列目录。') })
