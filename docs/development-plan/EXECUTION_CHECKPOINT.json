@@ -17908,6 +17908,43 @@
       "id": "OWNER-GOVERNANCE-CHECKPOINT-1221",
       "status": "verified",
       "archiveRef": 10714
+    },
+    "SUPERVISION-SUBTRACTION-1221": {
+      "id": "SUPERVISION-SUBTRACTION-1221",
+      "status": "verified",
+      "archiveRef": 10715
+    },
+    "AI-NATIVE-STATIC-CORE-1221": {
+      "id": "AI-NATIVE-STATIC-CORE-1221",
+      "status": "verified",
+      "goalRefs": [
+        "G22"
+      ],
+      "criterionRef": "G22.A1",
+      "archiveRef": 10727
+    },
+    "AI-NATIVE-COMPACT-1221": {
+      "id": "AI-NATIVE-COMPACT-1221",
+      "status": "verified",
+      "goalRefs": [
+        "G22"
+      ],
+      "criterionRef": "G22.A1",
+      "archiveRef": 10738
+    },
+    "AI-NATIVE-PERMISSIONS-1221": {
+      "id": "AI-NATIVE-PERMISSIONS-1221",
+      "status": "verified",
+      "goalRefs": [
+        "G07"
+      ],
+      "criterionRef": "G07.real-handoff",
+      "archiveRef": 10746
+    },
+    "SUPERVISION-OFFLINE-REDUCTION-1221": {
+      "id": "SUPERVISION-OFFLINE-REDUCTION-1221",
+      "status": "verified",
+      "archiveRef": 10747
     }
   },
   "runs": {
@@ -36560,43 +36597,183 @@
       "taskId": "OWNER-GOVERNANCE-CHECKPOINT-1221",
       "status": "passed",
       "archiveRef": 10713
+    },
+    "1797859642185-8d8ddd35": {
+      "taskId": "AI-NATIVE-STATIC-CORE-1221",
+      "status": "passed",
+      "archiveRef": 10716
+    },
+    "1797859877990-7860244d": {
+      "taskId": "AI-NATIVE-STATIC-CORE-1221",
+      "status": "passed",
+      "archiveRef": 10717
+    },
+    "1797860473063-3dc12142": {
+      "taskId": "AI-NATIVE-STATIC-CORE-1221",
+      "status": "passed",
+      "archiveRef": 10718
+    },
+    "1797860602449-7163351e": {
+      "taskId": "AI-NATIVE-STATIC-CORE-1221",
+      "status": "passed",
+      "archiveRef": 10719
+    },
+    "1797860699679-aabd9317": {
+      "taskId": "AI-NATIVE-STATIC-CORE-1221",
+      "status": "failed",
+      "archiveRef": 10720
+    },
+    "1797860913834-c862fada": {
+      "taskId": "AI-NATIVE-STATIC-CORE-1221",
+      "status": "passed",
+      "archiveRef": 10721
+    },
+    "1797860958858-e417b88c": {
+      "taskId": "AI-NATIVE-STATIC-CORE-1221",
+      "status": "passed",
+      "archiveRef": 10722
+    },
+    "1797861003714-ffb50c64": {
+      "taskId": "AI-NATIVE-STATIC-CORE-1221",
+      "status": "failed",
+      "archiveRef": 10723
+    },
+    "1797861117066-3e78ae01": {
+      "taskId": "AI-NATIVE-STATIC-CORE-1221",
+      "status": "passed",
+      "archiveRef": 10724
+    },
+    "1797861178837-7d7fae3e": {
+      "taskId": "AI-NATIVE-STATIC-CORE-1221",
+      "status": "passed",
+      "archiveRef": 10725
+    },
+    "1797861206825-a19e0797": {
+      "taskId": "AI-NATIVE-STATIC-CORE-1221",
+      "status": "passed",
+      "archiveRef": 10726
+    },
+    "1797861595627-f9185da7": {
+      "taskId": "AI-NATIVE-COMPACT-1221",
+      "status": "passed",
+      "archiveRef": 10728
+    },
+    "1797861796242-f27cc0ee": {
+      "taskId": "AI-NATIVE-COMPACT-1221",
+      "status": "passed",
+      "archiveRef": 10729
+    },
+    "1797862024025-48c48fe1": {
+      "taskId": "AI-NATIVE-COMPACT-1221",
+      "status": "passed",
+      "archiveRef": 10730
+    },
+    "1797862182145-c549b7b1": {
+      "taskId": "AI-NATIVE-COMPACT-1221",
+      "status": "passed",
+      "archiveRef": 10731
+    },
+    "1797862257907-7a8fcab3": {
+      "taskId": "AI-NATIVE-COMPACT-1221",
+      "status": "passed",
+      "archiveRef": 10732
+    },
+    "1797862449925-54893187": {
+      "taskId": "AI-NATIVE-COMPACT-1221",
+      "status": "passed",
+      "archiveRef": 10733
+    },
+    "1797862506058-95c65dcf": {
+      "taskId": "AI-NATIVE-COMPACT-1221",
+      "status": "passed",
+      "archiveRef": 10734
+    },
+    "1797862625482-04fab973": {
+      "taskId": "AI-NATIVE-COMPACT-1221",
+      "status": "failed",
+      "archiveRef": 10735
+    },
+    "1797862694232-08622fa3": {
+      "taskId": "AI-NATIVE-COMPACT-1221",
+      "status": "passed",
+      "archiveRef": 10736
+    },
+    "1797862729711-0489fe21": {
+      "taskId": "AI-NATIVE-COMPACT-1221",
+      "status": "passed",
+      "archiveRef": 10737
+    },
+    "1797863272614-4b137c40": {
+      "taskId": "AI-NATIVE-PERMISSIONS-1221",
+      "status": "passed",
+      "archiveRef": 10739
+    },
+    "1797863350300-1dc28119": {
+      "taskId": "AI-NATIVE-PERMISSIONS-1221",
+      "status": "passed",
+      "archiveRef": 10740
+    },
+    "1797863391664-90167e02": {
+      "taskId": "AI-NATIVE-PERMISSIONS-1221",
+      "status": "passed",
+      "archiveRef": 10741
+    },
+    "1797863477639-64901e45": {
+      "taskId": "AI-NATIVE-PERMISSIONS-1221",
+      "status": "passed",
+      "archiveRef": 10742
+    },
+    "1797863528534-9fcd2326": {
+      "taskId": "AI-NATIVE-PERMISSIONS-1221",
+      "status": "failed",
+      "archiveRef": 10743
+    },
+    "1797863561109-a8478334": {
+      "taskId": "AI-NATIVE-PERMISSIONS-1221",
+      "status": "passed",
+      "archiveRef": 10744
+    },
+    "1797863577587-73428396": {
+      "taskId": "AI-NATIVE-PERMISSIONS-1221",
+      "status": "passed",
+      "archiveRef": 10745
     }
   },
   "lastSuccessfulOperation": {
-    "taskId": "OWNER-GOVERNANCE-CHECKPOINT-1221",
+    "taskId": "SUPERVISION-OFFLINE-REDUCTION-1221",
     "status": "verified",
-    "at": "2026-12-21T13:10:05.344Z",
+    "at": "2026-12-21T14:37:23.199Z",
     "evidence": [
-      "output/execution-checkpoints/1797858555097-e3d3082e/command.log",
-      "output/execution-checkpoints/1797858555097-e3d3082e/result.json",
-      "output/ai-native-ultra/subtraction-1221/checkpoint-step1/migration.json",
+      "output/ai-native-ultra/subtraction-1221/source-footprint.json",
+      "output/ai-native-ultra/subtraction-1221/static-core/directory.json",
+      "output/ai-native-ultra/subtraction-1221/wire-web-img.json",
+      "output/ai-native-ultra/subtraction-1221/host-after.json",
+      "output/ai-native-ultra/subtraction-1221/obs-after.json",
+      "output/ai-native-ultra/subtraction-1221/mcp-after.json",
+      "output/ai-native-ultra/subtraction-1221/mcp-structured.json",
+      "output/ai-native-ultra/subtraction-1221/managed/receipt-step5.json",
+      "output/ai-native-ultra/subtraction-1221/permissions/README.md",
+      "output/ai-native-ultra/subtraction-1221/audit.json",
       "output/ai-native-ultra/subtraction-1221/checkpoint-step1/copy-recovery.json",
-      "output/ai-native-ultra/subtraction-1221/checkpoint-step1/tests.log",
-      "output/ai-native-ultra/subtraction-1221/checkpoint-step1/registration.json"
+      "output/ai-native-ultra/subtraction-1221/langgraph/README.md"
     ]
   },
   "workspace": {
-    "checkedAt": "2026-12-21T13:10:05.213Z",
-    "head": "3509b4313b96704198720dfb0551a6b277e3847f",
+    "checkedAt": "2026-12-21T14:37:22.995Z",
+    "head": "07aa913a8663a2a853e0c5c187b4a87b9bca2619",
     "status": [
       " M docs/development-plan/AI_NATIVE_RECURSIVE_GOAL.md",
       " M docs/development-plan/CURRENT_STATUS.md",
+      " M docs/development-plan/EXECUTION_CHECKPOINT.archive.jsonl",
       " M docs/development-plan/EXECUTION_CHECKPOINT.json",
       " M docs/development-plan/NEXT_EXECUTION.md",
-      " M scripts/execution-checkpoint.mjs",
-      " M scripts/execution-goals.mjs",
-      " M scripts/tests/execution-checkpoint.test.mjs",
-      " M scripts/tests/execution-goals.test.mjs",
-      " M scripts/tests/execution-task-git.test.mjs",
       " M src/shared/generated/componentBuiltinSources/document-block.ts",
       " M src/shared/generated/componentBuiltinSources/input.ts",
       " M src/shared/generated/componentBuiltinSources/table.ts",
-      "?? docs/creative-production/works/light-boundary/production/票房联动/",
-      "?? docs/development-plan/EXECUTION_CHECKPOINT.archive.jsonl",
-      "?? scripts/execution-archive.mjs"
+      "?? docs/creative-production/works/light-boundary/production/票房联动/"
     ]
   },
-  "lastSavedAt": "2026-12-21T13:10:05.344Z",
+  "lastSavedAt": "2026-12-21T14:37:23.199Z",
   "goals": {
     "G01": {
       "id": "G01",
@@ -49797,7 +49974,7 @@
   "archive": "archive/integrated-20261215:docs/development-plan/EXECUTION_CHECKPOINT.json",
   "cold": {
     "file": "EXECUTION_CHECKPOINT.archive.jsonl",
-    "rows": 10715,
-    "sha256": "5345ce231bcd4a985543d431ac8c30f01e0a84db395b0ae942f554b74ac595af"
+    "rows": 10748,
+    "sha256": "b873d42cefb6b14d38686bccc8362fabefe8d120b1ecd497d64bcc8d500ccb7e"
   }
 }

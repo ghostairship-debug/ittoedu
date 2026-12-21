@@ -7,7 +7,7 @@
 **12 月 21 日开发组织。** 唯一的干净 Codex Ultra 主窗口在 `D:\果铃工作台` 直接开发、集成、实测与交付。按需使用原生子智能体，独验和[独立监督](#course-review)异步回交。研发侧做确定性自测、已有回答回放和修复，产品模型实发仅限独验按[授权范围](#model-scope)执行。外部 LangGraph 研发停派，保留历史实证、未合候选和产品内工作流。
 
 <a id="owner-architecture"></a>
-**现行 Goal · 2026-12-21 用户批准架构减法，限前五步，交表后等用户决定新题。** 按[最高纲领](../../DEVELOPMENT.md#source-identity)、[产品目标](ai-native/README.md#product-outcomes)和[当前顺序](NEXT_EXECUTION.md#active-frontier)继续。保留原有承诺、旧稿、首败和原范围有效证据。普通正文自动改稿、逐例逆向、单看工具数、对象数或保存成功的要求已退出。
+**现行 Goal · 2026-12-21 架构减法前五步已完成，等待用户决定是否进行第六步新题。** [当前停点](NEXT_EXECUTION.md#active-frontier)不改变[最高纲领](../../DEVELOPMENT.md#source-identity)和[产品目标](ai-native/README.md#product-outcomes)。保留原有承诺、旧稿、首败和原范围有效证据。普通正文自动改稿、逐例逆向、单看工具数、对象数或保存成功的要求已退出。
 
 主窗口亲自贯通普通创作、交件、映射、断模直编、保留未存手改的续作、撤销、重开与独立交付。默认[一次轻量建议](ai-native/02-authoring.md#guidance)，有实际困难时由获准作者[自主处理](ai-native/04-mapping.md#assistance)。沿用已核的轻量交付，不重做固定体积专项。
 

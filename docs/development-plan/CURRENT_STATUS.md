@@ -4,9 +4,11 @@
 
 ## 接手现场
 
-**当前只做用户批准的架构减法与离线核对。** [次序和写域](NEXT_EXECUTION.md#active-frontier)。O2、HTML 解析器及其他局部细化暂停。完成第五步后先向用户报实数，等待第六步新授权。主线、内置与受管 ACP 在各自写域协同，专项不得自行实发。
+**架构减法前五步已完成，开发停在第六步用户决策前。** [离线对照与限制](../../output/ai-native-ultra/subtraction-1221/README.md) · [原定顺序](NEXT_EXECUTION.md#active-frontier)。未发新题，O2、HTML 解析器和其他局部细化继续暂停。此前 E3 窄屏脚本因多页定位不唯一中止，仍未验。
 
-当前起点为主线 `3509b4313` 与专项 `c9d647fdc`。原检查点的未提交现场已经单独备份到本机 `output/ai-native-ultra/subtraction-1221/`，原始热文件严禁提交。历史授权、首败、未完成请求、恢复身份和实证保留。此前交接与工作记录可用 `git show 2fad38d0f:docs/development-plan/CURRENT_STATUS.md` 回查。
+主线 `3509b4313` → `07aa913a8`，已合入内置与受管 ACP 专项。工具制品 112 → 79，普通连接最多 12 项，含供应商包装最大 10,659 B。同源十笔观察正文 105,239 → 31,800 B，六个操作目标均可见。执行器 7,372 → 6,891 行，工具、执行、外接、供应商四目录合计净增 340 行。跨轮图片折叠可能缩短缓存前缀。新版实际非缓存输入、原生会话授权命中、耗时及作品质量均待实测。
+
+检查点热文件小于 2 MiB，配套冷档同目录保留。原 47.55 MiB 未提交现场已在本机 `output/ai-native-ultra/subtraction-1221/` 单独保全，未进 Git。原任务、运行和目标逐项展开核对无差异。此前交接与工作记录可用 `git show 2fad38d0f:docs/development-plan/CURRENT_STATUS.md` 回查。
 
 ## 已结请求不重发
 
