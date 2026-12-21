@@ -299,6 +299,18 @@ export function HtmlElementInspector({ frame, initial, view = { left: 0, top: 0,
     }
   }}>
     <div className="html-inspector__picker" tabIndex={0} ref={el => { if (el && !hits.length) el.focus({ preventScroll: true }) }}
+      onWheel={event => {
+        const iframe = frame.current
+        if (!iframe || drag.current || pendingProperties || event.buttons || event.ctrlKey || event.metaKey || event.altKey) return
+        const box = iframe.getBoundingClientRect()
+        const x = (event.clientX - box.left) / view.scale, y = (event.clientY - box.top) / view.scale
+        if (x < 0 || y < 0 || x >= iframe.clientWidth || y >= iframe.clientHeight) return
+        const unit = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? iframe.clientHeight : 1 / view.scale
+        const horizontal = event.shiftKey && !event.deltaX
+        iframe.contentWindow?.postMessage({ type: 'html-preview.scroll', loadId: props.lease.loadId, x, y,
+          dx: (horizontal ? event.deltaY : event.deltaX) * unit, dy: horizontal ? 0 : event.deltaY * unit }, '*')
+        event.stopPropagation()
+      }}
       data-dragging={moving ? '' : undefined}
       onPointerDown={event => {
         if (event.button !== 0 || !event.isPrimary || drag.current) return

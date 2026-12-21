@@ -83,7 +83,8 @@ type SelectAuthor = { type: 'html-preview.select-author'; loadId: string; author
 type SelectSource = { type: 'html-preview.select-source'; loadId: string; domPath: HtmlPreviewTargetReport['domPath']; kind: 'text' | 'image' | null; expectedText?: string }
 type PlaceImage = { type: 'html-preview.place-image'; loadId: string; patch: PlacedImagePatch }
 type DevelopmentStyles = { type: 'html-preview.styles'; loadId: string; styles: { id: string; css: string }[]; inline?: HtmlPreviewStylePatch[] }
-type Command = Init | HtmlAnimationCommand | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | DevelopmentStyles
+type Scroll = { type: 'html-preview.scroll'; loadId: string; x: number; y: number; dx: number; dy: number }
+type Command = Init | Scroll | HtmlAnimationCommand | HtmlPointProbeRequest | Patch | PlaceImage | Navigate | Restore | EditMode | Visibility | ConfirmTargets | RefreshTargets | Selection | AuthoringRecords | AuthoringPreview | CardTargets | SelectAuthor | SelectSource | DevelopmentStyles
 
 interface RuntimeNodeTracking {
   markupOf: ReturnType<typeof inlineMarkupWrites>['lookup']
@@ -1094,6 +1095,24 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
     if (message.type === 'html-preview.animation') {
       const value = visible || message.action === 'resume' ? elementPreview.control(message) : undefined
       event.ports[0]?.postMessage(value)
+      return
+    }
+    if (message.type === 'html-preview.scroll' && visible) {
+      const { x, y, dx, dy } = message
+      if (![x, y, dx, dy].every(Number.isFinite)) return
+      // The picker owns pointer hits. Scroll the paper under it without
+      // synthesizing a click or dispatching untrusted input to the page.
+      for (let el = doc.elementFromPoint(x, y); el && el !== doc.scrollingElement; el = el.parentElement) {
+        const style = win.getComputedStyle(el)
+        const horizontal = dx && el.scrollWidth > el.clientWidth && /auto|scroll/.test(style.overflowX)
+        const vertical = dy && el.scrollHeight > el.clientHeight && /auto|scroll/.test(style.overflowY)
+        if (!horizontal && !vertical) continue
+        const { scrollTop, scrollLeft } = el
+        el.scrollBy({ left: horizontal ? dx : 0, top: vertical ? dy : 0, behavior: 'instant' })
+        if (el.scrollTop !== scrollTop || el.scrollLeft !== scrollLeft
+          || vertical && style.overscrollBehaviorY !== 'auto' || horizontal && style.overscrollBehaviorX !== 'auto') return
+      }
+      win.scrollBy({ left: dx, top: dy, behavior: 'instant' })
       return
     }
     if (message.type === 'html-preview.styles') {
