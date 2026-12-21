@@ -109,8 +109,8 @@ export interface AgentFileContext {
   approvedOutsideDirectory?: string
   /** Explicit, run-frozen outside read grants. These never authorize writes. */
   readOnlyRoots?: readonly string[]
-  /** Frozen HTML for an independent copy. Never part of the model's call. */
-  htmlCopySource?: string
+  /** Prepared copy of the submitted page. Keep the model's original operation intact. */
+  htmlCopy?: { source: string; notice?: string }
   draftResources?: DocumentResources
   /** Last source the author saw or supplied, before any concurrent edits were merged. */
   sourceBasis?: (documentId: string, epoch: string, filename: string) =>

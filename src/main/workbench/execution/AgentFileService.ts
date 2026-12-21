@@ -3,6 +3,9 @@ import { isNativeProjectFilename, nativeProjectFilename, nativeProjectStem } fro
 import { FileBrowsePages } from './FileBrowsePages'
 import { FileGrepPages } from './FileGrepPages'
 import { AgentFileText } from './AgentFileText'
+import { captureHtmlClosure } from '../htmlImport/readHtmlClosure'
+import { analyzeHtmlResources } from '../htmlImport/htmlResourceAnalysis'
+import { resourcePath, sourceResourceFiles } from '../documentSourceResources'
 import { resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
 import { sourceFileKind } from '../../../shared/workbench/sourceFileKind'
 import path from 'node:path'
@@ -854,6 +857,27 @@ export class AgentFileService implements AgentFilePort {
       const input = agentFileSchemas[name].parse(raw)
       const scope = await this.preflightMutation(context, name, input)
       await this.requireMutationScope(context, scope.paths)
+      if (input.mode === 'create' && context.draftResources) {
+        const directory = path.dirname(scope.paths[0]!)
+        let resources = context.draftResources
+        if (!input.from && context.htmlCopyFrom) {
+          // Independent pages keep their own local files. Fill only missing
+          // references shared with the page submitted at the start of this turn.
+          const shared = sourceResourceFiles(resources)
+          const closure = await captureHtmlClosure({ html: input.content, portableData: true, extractResources: analyzeHtmlResources,
+            readRelative: async relative => {
+              if (!shared.has(relative)) return
+              if (!scope.prepareParent) {
+                const local = await resourcePath(directory, relative, { rejectSymlinks: true })
+                if (!await fs.lstat(local).then(() => false, error => error.code === 'ENOENT')) return
+              }
+              return shared.get(relative)
+            } })
+          resources = { assets: Object.fromEntries(closure.siblingFiles), components: {} }
+        }
+        await this.requireMutationScope(context, Object.keys(resources.assets).map(name => path.resolve(directory, name)))
+        context = { ...context, draftResources: resources }
+      }
       return this.text.write(context, scope.paths[0]!, input.content, input.mode,
         input.mode === 'replace' ? input.expectedVersion : undefined, operationId, scope.prepareParent)
     }

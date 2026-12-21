@@ -35,7 +35,7 @@ import { openingImageHint } from '../images/openingImageHint'
 import { isSourceDocumentModel, sourceDocumentVersion, type DocumentEvent, type DocumentOperationResult, type DocumentResources, type DocumentSnapshot } from '../../../shared/workbench/document'
 import type { EditEvent } from '../../../shared/workbench/editSession'
 import { ToolError } from '../../../core/tools/ToolError'
-import { collectPageFiles, directHtmlFileGuide, directHtmlFiles, prepareDirectHtml, linkedWebPages, prepareWebManuscript, webManuscript, pageImageReader } from './directHtml'
+import { collectPageFiles, missingDiskReferences, directHtmlFileGuide, directHtmlFiles, prepareDirectHtml, linkedWebPages, prepareWebManuscript, webManuscript, pageImageReader } from './directHtml'
 import { directOutputIssue, executionAdvancementMode as effectiveAdvancementMode, type ExecutionDocumentBinding, type ExecutionRunRecord, type ExecutionStart, type ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { HTML_DRAFT_COMMIT_ITEM_ID, type ExecutionEvent, type ExecutionEventInput } from '../../../shared/workbench/executionEvents'
 import type { ModelChatMessage, ModelEvent, ModelJsonObject, ModelProvider, ModelRequest, ModelToolDefinition, PreparedModelRequest, ModelStreamOptions } from '../../../shared/workbench/modelProvider'
@@ -5480,14 +5480,16 @@ export class ExecutionEngine {
                 const draft = name === 'file.create' ? sourceDraft.safeParse(input).data : undefined
                 if (draft?.from && (draft.from !== active.htmlTarget || !active.copySource || draft.kind !== 'html'))
                   throw new Error('未找到当前网页副本的来源，请核对文档目标。')
-                const page = draft?.kind === 'html'
-                  ? await this.collectReplyPage(record.input, draft.content, true, undefined, draft.from ? active.copySource?.resources : undefined) : undefined
-                const copy = draft?.from && page ? reconcileHtmlRewrite(active.copySource!.source, page.source) : undefined
+                // A direct save of the same copy must use the same submitted files as a new draft.
+                const manuscript = draft?.kind === 'html' ? draft : create?.from ? create : undefined
+                const page = manuscript && await this.collectReplyPage(record.input, manuscript.content, true, undefined,
+                  manuscript.from ? active.copySource?.resources : undefined)
+                const copy = manuscript?.from && page ? reconcileHtmlRewrite(active.copySource!.source, page.source) : undefined
                 const outcome = await this.options.files!.execute({ runId: record.runId, workspaceRoot: record.input.workspaceRoot!,
-                  ...(page && { draftResources: page.resources }),
+                  draftResources: page?.resources ?? (htmlFile && htmlCopyFrom ? active.copySource?.resources : undefined),
                   sourceBasis: (documentId, epoch, filename) => rewriteBasis(active, tool.requestId, documentId, epoch, filename),
                   assemblyRoot: active.assemblyRoot, readOnlyRoots,
-                  htmlCopyFrom, ...(create?.from && { htmlCopySource: active.copySource?.source }),
+                  htmlCopyFrom, ...(create && copy && { htmlCopy: copy }),
                   preferHtmlAuthorSource: active.htmlCatalog === 'file' || !!record.input.fileContext?.references.length
                     || (active.workspaceInput ? 'opened' : false),
                   conversationHomeRoot: record.input.conversationHomeRoot, conversationHome: record.input.conversationHome,
@@ -5529,7 +5531,12 @@ export class ExecutionEngine {
                     ...(opened.kind === 'markdown' ? { markdown: opened.source } : opened.kind === 'text' ? { text: opened.source } : {}),
                     ...(continuedImages && (continuedImages.ready.length || continuedImages.unavailable.length)
                       ? { continuedImages } : {}) } }
-                } else tool.result = { kind: 'read', data: outcome.data }
+                } else {
+                  const data = outcome.data as { saved?: boolean; path?: string }
+                  const missing = create && page?.missing.length && data.saved && data.path
+                    ? await missingDiskReferences(record.input.workspaceRoot, data.path, page.missing) : []
+                  tool.result = { kind: 'read', data: missing.length ? { ...data, missing } : outcome.data }
+                }
                 return tool.result!
               } }, tool.call.input)
               if (tool.result && filePreflight?.paths.length && ['file.create', 'file.write', 'file.patch'].includes(tool.call.name))
@@ -6847,8 +6854,15 @@ export class ExecutionEngine {
           active.steeringClosed = true
           if (await this.applySteering(active)) { active.steeringClosed = false; continue }
           if (active.stopped) break
-          const missing = record.tools.flatMap(tool => tool.call.name === 'file.create' && tool.result?.kind === 'read'
-            ? (tool.result.data as { missing?: string[] } | undefined)?.missing ?? [] : [])
+          const missing: string[] = []
+          for (const tool of record.tools) {
+            if (tool.result?.kind !== 'read' || !['file.create', 'file.write'].includes(tool.call.name)) continue
+            const data = tool.result.data as { path?: string; missing?: string[] } | undefined
+            if (!data?.missing?.length) continue
+            const absent = tool.call.name === 'file.write' && data.path
+              ? await missingDiskReferences(record.input.workspaceRoot, data.path, data.missing) : data.missing
+            missing.push(...absent)
+          }
           const partial = missing.length || decision.remaining.length || record.workflow && workflowUnfinished(record.workflow).length
           const note = await this.goalNote(record)
           if (partial && note?.remaining.length) record.remainingGoal = [...note.remaining]

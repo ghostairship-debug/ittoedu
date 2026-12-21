@@ -906,6 +906,99 @@ it.each([
   expect(documents.registry.get(script.documentId).read().dirty).toBe(true)
 })
 
+it.each(['file', 'untitled', 'outside', 'subsequent'])('delivers the submitted page resources in a direct disk copy (%s)', async mode => {
+  const external = mode === 'outside' || mode === 'subsequent'
+  const source = external ? page : linkedRegistration
+  const copy = linkedRegistration.replace('开放日', '家庭场')
+  let later: () => Promise<void>
+  const { documents, workspace, root, bodies, send } = await desktop(async (body, i) => {
+    if (!i) return { name: 'tools.load', input: { names: ['file.write'] } }
+    if (i === 1) {
+      await later()
+      return { name: 'file.write', input: { mode: 'create', path: '交付/家庭场.html', content: copy, from: frozenPage(body).target } }
+    }
+    if (i === 2 && mode === 'subsequent')
+      return { name: 'file.write', input: { mode: 'create', path: '交付/registration.js', content: submitted } }
+    return '已另存。'
+  })
+  const dir = external ? root : workspace.rootPath, html = join(dir, '活动.html'), script = join(dir, 'registration.js')
+  await writeFile(script, registrationScript)
+  await writeFile(html, source)
+  const entry = mode === 'untitled' ? await linkedRegistrationDraft(documents) : await documents.internalAPI.open(html)
+  const { documentId, epoch, revision } = entry
+  const submitted = registrationScript.replace('已报名', '已登记')
+  if (mode === 'file') {
+    const js = await documents.internalAPI.open(script)
+    const edit = async (source: string) => {
+      const current = await documents.internalAPI.read(js.documentId)
+      expect(await documents.internalAPI.dispatch({ documentId: js.documentId, epoch: js.epoch, baseRevision: current.revision,
+        operationId: randomUUID(), actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source } } }))
+        .toMatchObject({ status: 'applied' })
+    }
+    await edit(submitted)
+    later = () => edit(registrationScript.replace('已报名', '等待审核'))
+  } else later = async () => {}
+  const run = await send('以这份通知另做家庭场，保存到交付文件夹。', {
+    documents: [{ documentId, epoch, revision, pinned: true, writable: [] }],
+  }, mode === 'outside' ? 'partial' : 'completed')
+  const destination = join(workspace.rootPath, '交付')
+  expect(run.tools.at(-1)?.result).toMatchObject({ kind: 'read', data: { saved: true } })
+  expect(await readFile(join(destination, '家庭场.html'), 'utf8')).toBe(copy)
+  expect(await readFile(script, 'utf8')).toBe(registrationScript)
+  expect(await documents.internalAPI.read(documentId)).toMatchObject({ revision, model: { source } })
+  if (external) {
+    expect(run.tools[1].result).toMatchObject({ kind: 'read', data: { saved: true, missing: ['registration.js'] } })
+    if (mode === 'outside') {
+      expect(run.remainingGoal?.join('')).toContain('registration.js')
+      expect(await readdir(destination)).toEqual(['家庭场.html'])
+    } else expect(await readFile(join(destination, 'registration.js'), 'utf8')).toBe(submitted)
+    return
+  }
+  const expected = mode === 'file' ? submitted : registrationScript
+  expect(bodies[0].messages.some(message => String(message.content).includes(expected))).toBe(true)
+  expect(await readFile(join(destination, 'registration.js'), 'utf8')).toBe(expected)
+  if (mode === 'file') expect(documents.registry.findOpenFile(script)?.read()).toMatchObject({
+    dirty: true, undoDepth: 2, model: { source: registrationScript.replace('已报名', '等待审核') },
+  })
+})
+
+it('checks write permission on the actual copy members before publishing the entry', async () => {
+  const { documents, workspace } = await desktop(() => { throw new Error('Unexpected request') })
+  const root = workspace.rootPath, protectedDir = join(root, 'scripts')
+  await mkdir(protectedDir)
+  const content = linkedRegistration.replace('registration.js', 'scripts/registration.js')
+  await expect(documents.agentFiles.execute({
+    runId: randomUUID(), workspaceRoot: root, permission: 'workspace', readOnlyRoots: [protectedDir],
+    htmlCopy: { source: content }, draftResources: { components: {}, assets: {
+      'scripts/registration.js': new TextEncoder().encode(registrationScript),
+    } },
+  }, 'file.write', { mode: 'create', path: '家庭场.html', from: 'pinned', content }, randomUUID()))
+    .rejects.toMatchObject({ code: 'file-not-authorized' })
+  expect(await readdir(root)).toEqual(['scripts'])
+  expect(await readdir(protectedDir)).toEqual([])
+})
+
+it('keeps existing different scripts intact when an explicit copy would use the wrong file', async () => {
+  const { documents, workspace, send } = await desktop((body, i) => {
+    if (!i) return { name: 'tools.load', input: { names: ['file.write'] } }
+    if (i === 1) return { name: 'file.write', input: { mode: 'create', path: '家庭场.html',
+      content: linkedRegistration, from: frozenPage(body).target } }
+    return '同名文件冲突。'
+  })
+  const { documentId, epoch, revision } = await linkedRegistrationDraft(documents)
+  const other = join(workspace.rootPath, 'registration.js')
+  await writeFile(other, 'document.title="本地活动"')
+  const run = await send('另交家庭场。', {
+    documents: [{ documentId, epoch, revision, pinned: true, writable: [] }],
+  }, 'partial')
+  expect(run.tools.at(-1)?.result).toMatchObject({ kind: 'read', data: {
+    saved: false, operation: { status: 'failed', items: [{ error: { code: 'resource-conflict' } }] },
+  } })
+  expect(await readdir(workspace.rootPath)).toEqual(['registration.js'])
+  expect(await readFile(other, 'utf8')).toBe('document.title="本地活动"')
+  expect(documents.registry.get(documentId).read()).toMatchObject({ revision, model: { source: linkedRegistration } })
+})
+
 it.each([true, false])('resolves a new page locally before considering shared dependencies (local=%s)', async local => {
   const scriptTag = '<script src="step.js"></script>'
   const target = page.replace('</body>', scriptTag + '</body>')

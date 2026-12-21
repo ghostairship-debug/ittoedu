@@ -136,8 +136,7 @@ export class AgentFileText {
   async write(context: AgentFileContext, filename: string, content: string, mode: 'create' | 'replace', expectedVersion: string | undefined,
     operationId: string, prepareParent = false): Promise<AgentFileOutcome> {
     if (context.permission === 'read-only') throw new Error('只读任务不能写入文件')
-    const copy = mode === 'create' && context.htmlCopySource && /\.html?$/i.test(filename)
-      ? reconcileHtmlRewrite(context.htmlCopySource, content) : undefined
+    const copy = mode === 'create' ? context.htmlCopy : undefined
     if (copy) content = copy.source
     this.assertText(filename, content)
     if (mode === 'create') {
@@ -147,7 +146,7 @@ export class AgentFileText {
       if (!samePath(root.resolvedPath, directory)) throw new Error('目标文件夹已改变，请重新确认')
       context.assertActive?.()
       const receipt = await this.host.files.createFile({ operationId, workspaceId: root.workspaceId,
-        ...(context.htmlCopyFrom && { htmlCopyFrom: { path: context.htmlCopyFrom, inherit: !!copy }, exclusive: true }),
+        ...((copy || context.htmlCopyFrom) && { htmlResources: context.draftResources, exclusive: true }),
         targetDirectoryId: root.rootEntryId, name: path.basename(filename), format: 'file', bytes: Buffer.from(content, 'utf8') }, context.assertActive)
       const created = receipt.items.find(item => item.status === 'success')
       return { data: { path: filename, operation: receipt, saved: !!created,

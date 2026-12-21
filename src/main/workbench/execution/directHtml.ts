@@ -1,4 +1,7 @@
-import { posix, win32 } from 'node:path'
+import { promises as fs } from 'node:fs'
+import { dirname, posix, win32 } from 'node:path'
+import { isInsideRoot } from '../../../shared/workbench/executionPermission'
+import { resourcePath } from '../documentSourceResources'
 import { availableProgramNames } from '../delivery/programNames'
 import { z } from 'zod'
 import { decodeHtmlEntities, scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
@@ -14,6 +17,21 @@ import type { AttachmentService } from '../attachments/AttachmentService'
 import { analyzeHtmlResources } from '../htmlImport/htmlResourceAnalysis'
 import { captureHtmlClosure } from '../htmlImport/readHtmlClosure'
 import { replyCodeBlocks } from '../../../shared/html/htmlReplyCandidates'
+
+/** Only a separate disk copy can also be completed by files already at its
+ * destination or written there later. Never consult the source directory. */
+export async function missingDiskReferences(root: ExecutionStart['workspaceRoot'], entry: string, names: string[]) {
+  if (!root || !isInsideRoot(root, entry)) return names
+  const absent: string[] = []
+  for (const name of names) {
+    try {
+      const file = await resourcePath(dirname(entry), name, { rejectSymlinks: true })
+      if ((await fs.stat(file)).isFile()) continue
+    } catch { /* Missing or inaccessible references stay unresolved. */ }
+    absent.push(name)
+  }
+  return absent
+}
 
 /** The opening tool accepts the manuscript. Only the host needs to understand
  * the storage extension, workflow steps and save receipt. */
