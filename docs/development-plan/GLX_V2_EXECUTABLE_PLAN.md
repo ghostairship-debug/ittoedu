@@ -223,11 +223,11 @@
 
 利用现有代码、既有真实作品与确定性原型，用最低成本验证整套架构能否立住：
 
-- [ ] **0A-1 · 重复数据列表单项修改与重排**：修改 `items.map` 渲染列表中单项文案/样式，重新排序后仍准确命中原对象，不串改兄弟项。
-- [ ] **0A-2 · 拖动交互元素热区同步**：拖动真实交互元素后，经重绘与状态切换，**实点验证新位置可点击、旧位置失效、位置不回跳**；验证无法证明变换链时的诚实降级提示。
-- [ ] **0A-3 · 人机交叉修改合并**：用户未保存位移与文字修改，在 AI（先用已有真实修改结果做确定性离线验证）重构父层结构后仍完整保留，且人/AI 修改可分别撤销。
-- [ ] **0A-4 · 零回放脚本保存冷开**：在不写入任何新持久回放脚本前提下，验证真实源码修改（含 22 页外部原稿第 84 行 JS 模板字符串全链路映射实测）、保存、换环境冷开后反复断模直编。
-- [ ] **0A-5 · `project.edit` 最小事务原型双测（基于《深蓝之下》，仅内存/沙箱事务，不提前做重容器和 UI）**：
+- [x] **0A-1 · 重复数据列表单项修改与重排**：修改 `items.map` 渲染列表中单项文案/样式，重新排序后仍准确命中原对象，不串改兄弟项。（实证：`src/shared/html/v2/listItemBinding.ts`、`tests/integration/stage0a/0a1ListItemReorder.test.ts` **34/34 passed**，干净上下文终审 PASS WITH NOTES）
+- [x] **0A-2 · 拖动交互元素热区同步**：拖动真实交互元素后，经重绘与状态切换，**实点验证新位置可点击、旧位置失效、位置不回跳**；验证无法证明变换链时的诚实降级提示。（实证：`src/shared/html/v2/dragHitSync.ts`、`tests/integration/stage0a/0a2DragHitSync.test.ts` **42/42 passed**，含 6 条真实 Headless Chrome 实点与 `+10px` 命中转移测试，干净上下文终审 PASS WITH NOTES）
+- [x] **0A-3 · 人机交叉修改合并**：用户未保存位移与文字修改，在 AI（先用已有真实修改结果做确定性离线验证）重构父层结构后仍完整保留，且人/AI 修改可分别撤销。（实证：`src/shared/html/v2/coeditThreeWayMerge.ts`、`tests/integration/stage0a/0a3CoeditMergeUndo.test.ts` **91/91 passed**，含 CSS `all` 双向冲突、空自定义属性与 round-trip 守卫）
+- [x] **0A-4 · 零回放脚本保存冷开**：在不写入任何新持久回放脚本前提下，验证真实源码修改（含 22 页外部原稿第 84 行 JS 模板字符串全链路映射实测）、保存、换环境冷开后反复断模直编。（实证：`src/shared/html/v2/templateStringSourceMap.ts`、`tests/integration/stage0a/0a4ZeroReplayColdReopen.test.ts` **16/16 passed**，22 页原稿 A→B→C→D 零回放膨胀，干净上下文终审 PASS WITH NOTES）
+- [x] **0A-5 · `project.edit` 最小事务原型双测（基于《深蓝之下》，仅内存/沙箱事务，不提前做重容器和 UI）**：（实证：`src/core/v2/projectEditPrototype.ts`、`tests/integration/stage0a/0a5ProjectEditDual.test.ts` **17/17 passed**，Schema 7,619 bytes，干净上下文终审 PASS）
   - 组一（已有独立原件）：完整执行调序（第 8 页→第 5 页）、共享引用到第 12 页（含空间重叠提示与布局调整）、新增聚焦镜头、错误整批回滚、幂等重试、一次撤销、冷开；
   - 组二（自由普通 HTML 原稿，零预设标记与区块 ID）：按需提取局部压力实验为独立标准模块，并在一次原子事务中建立双页共享引用，原页与新页均正常运行且可一次撤销。
 
