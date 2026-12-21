@@ -29,7 +29,7 @@ import type { InputAttachmentReference } from '../../src/shared/workbench/attach
 import { attachmentHostToolServices } from '../helpers/attachmentHostToolServices'
 import { htmlReplyCandidates } from '../../src/shared/html/htmlReplyCandidates'
 
-type Body = { messages: { role: string; content: unknown }[]; tools?: { function: { name: string; parameters: object } }[] }
+type Body = { messages: { role: string; content: unknown }[]; tools?: { function: { name: string; parameters: object; description: string } }[] }
 type Call = { name: string; input: object }
 type Reply = string | Call | Call[]
 const names = (body: Body) => body.tools?.map(tool => tool.function.name) ?? []
@@ -223,6 +223,27 @@ it.each([false, true])('patches the current untitled web page from the human rev
   expect(JSON.stringify(bodies[2].messages)).not.toMatch(/currentDocuments|material\.list|task\.note|<h1>开放日<\/h1>/)
   expect(bodies[2].messages.some(message => String(message.content).includes(human))).toBe(true)
   expect(documents.registry.list()).toMatchObject([{ documentId, dirty: true, model: { source: updated }, undoDepth: current.undoDepth + 1 }])
+})
+
+it('reports the frozen model and capacity when native delegation is first discovered', async () => {
+  const replies: Reply[] = [{ name: 'tools.load', input: { names: ['delegate.agent'] } }, '只查看了配置。']
+  const h = await desktop((_, i) => replies[i] ?? '结束。')
+  const owner = new DelegationJobService({ directory: join(h.root, 'tasks'), copyRootBase: join(h.root, 'delegated') })
+  h.documents.tools.configureHostServices({ delegation: {
+    availability: () => ({ ready: true, reason: 'fixture' }),
+    startManaged: input => owner.startManaged(input), startNative: input => owner.startNative(input),
+    readArtifact: (...args) => owner.readArtifact(...args), cancel: (...args) => owner.cancel(...args),
+    cancelRun: runId => owner.cancelRun(runId),
+  } })
+  const run = await h.send('看一下现在的协作条件，不要派出任务。')
+  expect(run.tools.map(t => t.call.name)).toEqual(['tools.load'])
+  expect(names(h.bodies[0])).not.toContain(wire('delegate.agent'))
+  expect(run.input.nativeConcurrencyLimit).toBeGreaterThan(0)
+  const details = h.bodies[1].tools!.find(t => t.function.name === wire('delegate.agent'))!.function.description
+  expect(details).toContain('"maxConcurrentNative":' + run.input.nativeConcurrencyLimit)
+  expect(details).toContain('"inheritedModel":"' + run.input.selection.model + '"')
+  expect(details).not.toMatch(/优先尽早用|单步或强依赖修改直接完成/)
+  expect(h.documents.registry.list()).toHaveLength(0)
 })
 
 it('uses the exact available directory in discovery and shows other file actions before repeated ones', async () => {

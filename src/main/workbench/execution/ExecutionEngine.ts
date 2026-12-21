@@ -1241,7 +1241,7 @@ export class ExecutionEngine {
   private async workflowToolNames(active: ActiveRun): Promise<Set<string>> {
     return new Set([
       ...await this.options.gateway.describe(),
-      ...await this.runTools(active.record.runId, active.permission, active.record.input.workspaceRoot),
+      ...await this.runTools(active.record.runId, active.permission, active.record.input),
     ].map(tool => tool.name))
   }
 
@@ -2370,8 +2370,9 @@ export class ExecutionEngine {
     return this.options.files && workspaceRoot
       ? agentFileTools.filter(tool => permission !== 'read-only' || !fileMutationNames.has(tool.name)) : []
   }
-  private async runTools(runId: string, permission: ExecutionPermissionMode, workspaceRoot?: string | null,
+  private async runTools(runId: string, permission: ExecutionPermissionMode, input: ExecutionStart,
     profile: InitialToolProfile = 'general', loadedHostFamilies?: ReadonlySet<string>, loadedHostNames?: ReadonlySet<string>, officeCard?: OfficeCardTarget): Promise<ModelToolDefinition[]> {
+    const { workspaceRoot } = input
     const definitions = [...await this.options.gateway.describeRun(runId)]
     if (this.options.gateway.isFrozenReviewRun?.(runId)) return [
       ...definitions.filter(tool => frozenReviewToolNames.has(tool.name)).map(tool => ({ name: tool.name,
@@ -2398,14 +2399,22 @@ export class ExecutionEngine {
       structuredClone(loadToolsDefinition),
       structuredClone(contextReadTool), structuredClone(taskNoteTool), structuredClone(userQuestionToolDefinition), structuredClone(taskModeTool)]
       .filter(tool => !officeCard?.restrictToSelection || officeCardAuxiliaryAllowed(tool.name))
-      .map(tool => projectTaskToolDefinition(tool, selection.capabilityProfile, hostLoaded(tool.name)))
+      .map(tool => {
+        const definition = projectTaskToolDefinition(tool, selection.capabilityProfile, hostLoaded(tool.name))
+        if (tool.name !== 'delegate.agent') return definition
+        // Keep the frozen facts with the capability, including late discovery
+        // and script descriptions. The limit is shared, not a free-slot count.
+        const config = { inheritedModel: input.selection.model, maxConcurrentNative: input.nativeConcurrencyLimit ?? null }
+        return { ...definition, description: definition.description
+          + ' 本次默认模型与全树共享的并发上限（根任务不占名额，空值表示未知）' + JSON.stringify(config) }
+      })
       .sort((a, b) => a.name.localeCompare(b.name))
   }
   private async refreshTools(active: ActiveRun, signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted()
     if (active.textOnly || active.record.input.studioProposal || active.record.input.directOutput) return
     if (active.openingCatalog && !active.record.tools.length && !active.record.steering?.length) return
-    const catalog = await this.runTools(active.record.runId, active.permission, active.record.input.workspaceRoot,
+    const catalog = await this.runTools(active.record.runId, active.permission, active.record.input,
       active.toolProfile, active.loadedHostFamilies, active.loadedHostNames, active.record.input.fileContext?.officeCard)
     const discovering = active.openingCatalog && !active.record.steering?.length
       && (!active.record.workflow || active.record.workflow.status === 'completed' && openingProgram(active.record))
@@ -2459,7 +2468,7 @@ export class ExecutionEngine {
       assertActive()
       const query = input.query?.trim()
       const operations = new Map(candidates.map(name => [name, toolRegistration(name)?.description ?? '']))
-      const host = await this.runTools(runId, active.permission, workspaceRoot,
+      const host = await this.runTools(runId, active.permission, active.record.input,
         active.toolProfile, active.loadedHostFamilies, active.loadedHostNames)
       assertActive()
       for (const tool of [...host, workflowTool, ...this.workspaceFileTools(active.permission, workspaceRoot)])
@@ -2490,7 +2499,7 @@ export class ExecutionEngine {
       // by canonical name without changing this run's advertised definitions.
       const profile = active.toolProfile
       const tools = active.htmlCatalog
-        ? (await this.runTools(runId, active.permission, workspaceRoot, profile, active.loadedHostFamilies, active.loadedHostNames))
+        ? (await this.runTools(runId, active.permission, active.record.input, profile, active.loadedHostFamilies, active.loadedHostNames))
           .filter(tool => !familyOfTool(tool.name) && !active.tools.some(shown => shown.name === tool.name)).map(({ name }) => ({ name }))
         : isFocusedToolProfile(profile) || !!workspaceRoot
         ? [workflowTool, ...this.workspaceFileTools(active.permission, active.record.input.workspaceRoot)]
@@ -3505,7 +3514,7 @@ export class ExecutionEngine {
         && !direct && !options?.delegatedBy && !options?.frozenReview && !continuation && !frozen.skills?.length
         && !frozen.fileContext?.references?.length && !frozen.webAuthorization && !frozen.materials
         && !frozen.context?.length)
-      let tools = textOnly || frozen.studioProposal || direct ? [] : await this.runTools(runId, permission, frozen.workspaceRoot, toolProfile, undefined, loadedHostNames, frozen.fileContext?.officeCard)
+      let tools = textOnly || frozen.studioProposal || direct ? [] : await this.runTools(runId, permission, frozen, toolProfile, undefined, loadedHostNames, frozen.fileContext?.officeCard)
       const reference = references.length === 1 ? references[0] : undefined
       const pageIndex = htmlCatalog === 'file' && pageAtSend?.binding.kind === 'file' && workspaceInput
         && frozen.workspaceRoot && isInsideRoot(frozen.workspaceRoot, pageAtSend.binding.path)
@@ -3588,10 +3597,6 @@ export class ExecutionEngine {
         && (openingCatalog || htmlCatalog || fieldCatalog || programCatalog))
       if (editSelection) tools = selectedTextTools(tools)
       if (namedDiscovery) tools = withNamedDiscovery(tools, openingCatalog && !workspaceInput ? imageHint : '')
-      if (tools.some(tool => tool.name === 'delegate.agent')) stableSystem.push({ role: 'system', content:
-        '原生子任务已接通；默认继承父任务冻结模型，容量由整棵协作树共享，根父任务不占子槽。配置事实（不代表调用成功）：'
-        + JSON.stringify({ inheritedModel: frozen.selection.model, maxConcurrentNative: frozen.nativeConcurrencyLimit ?? null,
-          ...(frozen.nativeConcurrencyLimit === undefined ? { capacity: '本次未提供冻结容量，实际作业回执为准' } : {}) }) })
       // Keep shared host instructions before document/handle facts. The first two
       // message slots retain their provenance contract; no parent context is copied.
       if (options?.frozenReview || frozen.studioProposal || direct) stableSystem.length = 0
@@ -5460,7 +5465,7 @@ export class ExecutionEngine {
             } else if (tool.call.name === 'programmatic.execute') {
               const input = programmaticExecuteInputSchema.parse(tool.call.input)
               const steeringAtStart = userSteeringCount(record)
-              const currentDefinitions = async () => active.namedDiscovery ? [...active.tools] : this.runTools(record.runId, active.permission, record.input.workspaceRoot,
+              const currentDefinitions = async () => active.namedDiscovery ? [...active.tools] : this.runTools(record.runId, active.permission, record.input,
                 active.toolProfile, active.loadedHostFamilies, active.loadedHostNames, record.input.fileContext?.officeCard)
               const definitions = await currentDefinitions()
               tool.result = await this.programmatic.execute({ runId: record.runId, callId: tool.callId,

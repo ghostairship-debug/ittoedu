@@ -94,8 +94,9 @@ it('uses the same Engine for a complete tool loop, source reading, revision, sea
   let childTurns = 0, job = '', parentRunId = '', childRunId = ''
   const provider: ModelProvider = { async *stream(request) {
     expect(request.selection).toEqual(selection)
-    expect(request.tools?.some(tool => tool.name === 'delegate.agent')).toBe(true)
-    expect(body(request)).toContain('"maxConcurrentNative":2')
+    const delegate = request.tools?.find(tool => tool.name === 'delegate.agent')
+    expect(delegate?.description).toContain('"maxConcurrentNative":2')
+    expect(delegate?.description).toContain('"inheritedModel":"' + selection.model + '"')
     if (childRequest(request)) {
       expect(body(request)).not.toContain('PRIVATE_PARENT_HISTORY_MUST_NOT_BE_FORKED')
       const parentJob = /"replyToParentJob":"([^"]+)"/.exec(body(request))?.[1]
