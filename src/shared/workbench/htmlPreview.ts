@@ -252,6 +252,8 @@ export interface HtmlPreviewLease {
   localModels?: HtmlDevelopmentStatus['localModels']
   /** Versions selected from the local resource closure for this load, including open drafts. */
   localScripts?: Array<{ name: string; path: string; version: string }>
+  /** Text data fetched by this page. Only the session identity travels with the lease. */
+  localData?: Array<{ name: string; path: string; opened?: { documentId: string; epoch: string; revision: number; dirty: boolean } }>
   /** Existing source sessions actually used by this load, keyed by the local script name. */
   openScripts?: Array<{ name: string; documentId: string; epoch: string; revision: number; source: string;
     dirty: boolean; undoDepth: number; redoDepth: number }>

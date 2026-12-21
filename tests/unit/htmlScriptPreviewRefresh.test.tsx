@@ -63,3 +63,40 @@ it.each(['script', 'entry'])('reloads once for a reconciled open script and its 
   if (first === 'script') await act(async () => updateEntry())
   expect(loads).toEqual([original, merged])
 })
+
+it('refreshes a hidden page when its data changes, ignoring a different file with the same name', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const driver = new TextDriver()
+  const source = '<script>fetch("./data/plan.json")</script>'
+  const entry = await DocumentSession.create({ documentId: 'page', epoch: 'epoch',
+    model: driver.load(new TextEncoder().encode(source)), saved: true,
+    binding: { kind: 'file', path: '/site/index.html', version: 'old', bindingVersion: 1 } },
+  driver, { async append() {}, async save(input) { return input.binding as Extract<typeof input.binding, { kind: 'file' }> } })
+  const props = { committed: entry.read(), tabId: 'tab', source, onDraft() {}, onUndo() {}, onRedo() {} }
+  const path = '/site/data/plan.json'
+  let count = 0
+  const workspaceFiles = async ({ type }: { type: string }) => {
+    if (type !== 'html-preview.open') return { released: true }
+    const loadId = 'load-' + ++count
+    return { leaseId: loadId, loadId, documentId: 'page', epoch: 'epoch', revision: 0, bindingVersion: 1,
+      url: 'courseware-preview://' + loadId + '.app/index.html', localData: [{ name: 'data/plan.json', path }] }
+  }
+  const handlers = new Set<(event: object) => void>()
+  vi.stubGlobal('desktopAPI', { workspaceFiles, documents: { readAuthoringDrafts: async () => null,
+    subscribe: (listener: (event: object) => void) => { handlers.add(listener); return () => handlers.delete(listener) } } })
+  const view = render(<HtmlDocumentEditor {...props} />)
+  const frame = await view.findByTitle('HTML 预览')
+  const changed = (filename: string, saving = false) => act(async () => {
+    for (const call of [...handlers]) call({ type: 'updated', head: { documentId: filename, epoch: 'data',
+      revision: 1, dirty: true, saving, binding: { kind: 'file', path: filename, version: 'old' } } })
+  })
+  await changed('/site/plan.json')
+  expect(count).toBe(1)
+  view.rerender(<HtmlDocumentEditor {...props} active={false} />)
+  // A second edit can land while the prior revision is still saving.
+  await changed(path, true)
+  expect(count).toBe(1)
+  view.rerender(<HtmlDocumentEditor {...props} />)
+  await waitFor(() => expect(frame).toHaveAttribute('src', 'courseware-preview://load-2.app/index.html'))
+  expect(count).toBe(2)
+})

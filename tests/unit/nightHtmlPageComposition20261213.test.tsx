@@ -15,9 +15,10 @@ const snapshot: DocumentSnapshot = { documentId: 'doc', epoch: 'epoch', revision
 async function preview() {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const edits: HtmlPreviewRequest[] = []
+  const listeners = new Set<(event: object) => void>()
   const workspaceFiles = async (request: HtmlPreviewRequest) => {
     if (request.type === 'html-preview.open') return { leaseId: 'lease', documentId: 'doc', epoch: 'epoch', revision: 1,
-      bindingVersion: 1, loadId: 'load', url: 'about:blank' }
+      bindingVersion: 1, loadId: 'load', url: 'about:blank', localData: [{ name: 'time.csv', path: '/time.csv' }] }
     if (request.type === 'html-preview.resolve-target') return { revision: 1, targets: request.targets.map(({ handle, rawText }) => {
       const start = source.indexOf(rawText)
       return { handle, status: 'editable', locator: { documentId: 'doc', epoch: 'epoch', revision: 1, bindingVersion: 1,
@@ -27,7 +28,10 @@ async function preview() {
     if (request.type === 'html-preview.edit') { edits.push(request); return { status: 'rejected', reason: 'stale-revision' } }
     return { released: true }
   }
-  const documents = { readAuthoringDrafts: vi.fn(async () => null), writeAuthoringDrafts: vi.fn(async () => {}) }
+  const documents = { subscribe: (listener: (event: object) => void) => {
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  }, readAuthoringDrafts: vi.fn(async () => null), writeAuthoringDrafts: vi.fn(async () => {}) }
   vi.stubGlobal('desktopAPI', { workspaceFiles, documents })
   const ref = createRef<HtmlDocumentEditorHandle>()
   const ui = render(<HtmlDocumentEditor ref={ref} tabId="tab" committed={snapshot} source={source}
@@ -59,7 +63,7 @@ async function preview() {
   await edit(0)
   const input = screen.getByRole('textbox', { name: '编辑此处文字' })
   const nextPage = () => receive({ event: 'page', pageIndex: 1, perPageScroll: 0 })
-  return { ref, input, edit, edits, nextPage, pane: ui.container.querySelector('.html-preview-pane')!, documents }
+  return { ref, input, edit, edits, listeners, nextPage, pane: ui.container.querySelector('.html-preview-pane')!, documents }
 }
 
 it('keeps a late IME completion on its original HTML page and prepares the final Chinese text for save', async () => {
@@ -91,4 +95,19 @@ it('retires a non-composing editor immediately while retaining its draft on the 
   expect(input.isConnected).toBe(false)
   expect(ref.current!.flush()).toMatchObject({ ready: true, source: source.replace('原稿', '普通稿') })
   expect(edits).toEqual([])
+})
+
+it('keeps Chinese input until composition ends when the page data changes', async () => {
+  const { input, ref, listeners } = await preview()
+  fireEvent.compositionStart(input)
+  input.textContent = 'wan'; fireEvent.input(input)
+  await act(async () => {
+    for (const notify of [...listeners]) notify({ type: 'updated', head: { documentId: 't', epoch: 'data',
+      binding: { kind: 'file', path: '/time.csv', version: 'old' }, dirty: true, revision: 2 } })
+  })
+  expect(input.isConnected).toBe(true)
+  input.textContent = '晚'; fireEvent.compositionEnd(input, { data: '晚' })
+  await act(async () => {
+    expect(await ref.current!.prepare()).toMatchObject({ ready: true, source: source.replace('原稿', '晚') })
+  })
 })

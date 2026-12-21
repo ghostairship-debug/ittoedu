@@ -122,3 +122,22 @@ it('uses the current nested stylesheet and module on initial load and drops draf
   expect(policy.allowsRequest(remote)).toBe(false)
   expect(await (await get('parts/theme.css')).text()).toBe('body{color:red}')
 })
+
+it('tracks only referenced local data and reads its current open revision on refresh', async () => {
+  const { file, open, edit, host } = await fixture()
+  await fs.mkdir(file('data'))
+  await fs.writeFile(file('index.html'), '<script>fetch("./data/times.csv")</script>')
+  const original = 'stop,departure\nPark,09:30'
+  await fs.writeFile(file('data/times.csv'), original)
+  await fs.writeFile(file('times.csv'), original)
+  const before = await open()
+  const path = await fs.realpath(file('data/times.csv'))
+  expect(before.lease.localData).toEqual([{ name: 'data/times.csv', path }])
+  const source = await edit('data/times.csv', text => text.replace('09:30', '12:15'))
+  const { documentId, epoch, revision } = await host.open(path)
+  const after = await open()
+  expect(after.lease.localData).toEqual([{ name: 'data/times.csv', path, opened: { documentId, epoch, revision, dirty: true } }])
+  expect(after.lease.localScripts).toBeUndefined()
+  expect(await (await after.get('data/times.csv')).text()).toBe(source)
+  expect(await fs.readFile(path, 'utf8')).toBe(original)
+})

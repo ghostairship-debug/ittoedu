@@ -368,6 +368,12 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     }
     const resourceSources = await collectResources(snapshot.model.source, snapshot)
     const localFiles = development?.status.running ? undefined : await readLocalFiles?.()
+    const localData = localFiles?.localData?.map(item => {
+      const opened = openedDocuments.get(item.path)
+      if (!opened || !openedSources.has(item.path)) return item
+      const { documentId, epoch, revision, dirty } = opened
+      return { ...item, opened: { documentId, epoch, revision, dirty } }
+    })
     const openScripts = localFiles?.localScripts?.flatMap(({ name, path }) => {
       const opened = openedDocuments.get(path)
       if (!openedSources.has(path) || opened?.model.kind !== 'text') return []
@@ -397,6 +403,7 @@ export class HtmlPreviewService implements HtmlPreviewHost {
       revision: draft ? draft.public.revision : snapshot.revision, bindingVersion: htmlPreviewBindingVersion(binding),
       loadId: draft ? draft.public.loadId : randomUUID(), url: draft ? draft.public.url : htmlPreviewFileUrl(token, entryName),
       ...localFiles,
+      ...(localData && { localData }),
       ...(openScripts?.length && { openScripts }),
       ...(development && { development: development.status }),
     }

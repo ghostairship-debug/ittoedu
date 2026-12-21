@@ -188,7 +188,8 @@ export function createHtmlPreviewResourceCollector(
     if (!retained) return {}
     const { root, collection } = retained
     const references = collection.localReferences ?? collection.dependencies.keys()
-    const names = Array.from(references).filter(name => /\.(?:glb|m?js)$/i.test(name))
+    const data = /\.(?:csv|json|txt)$/i
+    const names = Array.from(references).filter(name => /\.(?:glb|m?js)$/i.test(name) || data.test(name))
     const files = await Promise.all(names.map(name => resolveHtmlPreviewResource(root, name)))
     const localModels = files.flatMap((file, i) => file && /\.glb$/i.test(names[i]) && /\.glb$/i.test(file)
       ? [{ name: names[i], path: file }] : [])
@@ -196,7 +197,10 @@ export function createHtmlPreviewResourceCollector(
       const name = names[i], version = collection.dependencies.get(name)
       return file && /\.m?js$/i.test(name) && version && version !== 'missing' ? [{ name, path: file, version }] : []
     })
-    return { ...(localModels.length && { localModels }), ...(localScripts.length && { localScripts }) }
+    const localData = files.flatMap((file, i) => file && data.test(names[i]) && collection.dependencies.has(names[i])
+      ? [{ name: names[i], path: file }] : [])
+    return { ...(localModels.length && { localModels }), ...(localScripts.length && { localScripts }),
+      ...(localData.length && { localData }) }
   }
   return Object.assign(collect, { localFiles })
 }

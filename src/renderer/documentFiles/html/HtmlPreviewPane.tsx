@@ -135,23 +135,46 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   // A saved script does not invalidate the live entry. Keep its state even while
   // this tab is hidden, and distinguish save completion from edits/access changes.
   const [scriptChanges, setScriptChanges] = useState<Array<{ loadId: string; name: string }>>([])
-  const scriptOwners = useRef(new Map<string, string>())
+  const dependencyOwners = useRef(new Map<string, string>())
   useEffect(() => {
-    const { localScripts, loadId } = lease
-    const owners = scriptOwners.current = new Map(lease.openScripts?.map(script => [script.name, script.documentId]))
-    if (!localScripts?.length || lease.development?.running) return
+    const { localScripts, localData, loadId } = lease
+    const owners = dependencyOwners.current = new Map(lease.openScripts?.map(script => [script.name, script.documentId]))
+    if ((!localScripts?.length && !localData?.length) || lease.development?.running) return
+    const drafts = new Set<string>()
+    for (const { name, opened } of localData ?? []) if (opened) {
+      owners.set(name, opened.documentId)
+      if (opened.dirty) drafts.add(opened.documentId)
+    }
     const saving = new Set<string>()
     return (documents ?? window.desktopAPI?.documents)?.subscribe(event => {
       if (event.type === 'closed') {
+        if (drafts.delete(event.documentId)) setStale(true)
         saving.delete(event.documentId)
         for (const [name, id] of owners) if (id === event.documentId) owners.delete(name)
         return
       }
       const head = event.type === 'changed' ? event.snapshot : event.head
-      if (head.saving) { saving.add(head.documentId); return }
       const { binding } = head
+      const data = localData?.find(item => binding.kind === 'file' && sameWorkspacePath(item.path, binding.path))
+      if (data) {
+        owners.set(data.name, head.documentId)
+        if (!head.dirty) drafts.delete(head.documentId)
+        // Even while an earlier revision is saving, the preview and export
+        // should read the new draft when this page is next shown.
+        if (event.type !== 'state' && (data.opened?.documentId !== head.documentId
+          || data.opened.epoch !== head.epoch || data.opened.revision < head.revision)) setStale(true)
+        return
+      }
+      // Save As moves the session, not the reference in the page.
+      const moved = localData?.find(item => item.opened?.documentId === head.documentId && item.opened.epoch === head.epoch)
+      if (moved) {
+        owners.delete(moved.name)
+        drafts.delete(head.documentId)
+        setStale(true)
+      }
+      if (head.saving) { saving.add(head.documentId); return }
       if (binding.kind !== 'file' || !binding.version) return
-      const script = localScripts.find(item => sameWorkspacePath(item.path, binding.path))
+      const script = localScripts?.find(item => sameWorkspacePath(item.path, binding.path))
       if (!script) return
       owners.set(script.name, head.documentId)
       // Disk reconciliation has no dispatch operationId. Its accepted revision
@@ -168,7 +191,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         return binding.version === script.version ? others : [...others, { loadId, name: script.name }]
       })
     })
-  }, [documents, lease.loadId, lease.localScripts, lease.openScripts, lease.development?.running])
+  }, [documents, lease.loadId, lease.localScripts, lease.localData, lease.openScripts, lease.development?.running])
   const [frameReady, setFrameReady] = useState(false)
   const [modePending, setModePending] = useState(false)
   const [modeIssue, setModeIssue] = useState<string | null>(null)
@@ -555,9 +578,9 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     if (assets !== previousAssets && (Object.keys(assets).length !== Object.keys(previousAssets).length
       || Object.entries(assets).some(([name, bytes]) => {
         const before = previousAssets[name]
-        // An open script's own event drives the reload in either arrival
+        // An open dependency's own event drives the reload in either arrival
         // order. A disk-only update must not restart that live draft again.
-        if (before && committed.undoHead?.actor === 'external' && scriptOwners.current.has(name)) return false
+        if (before && committed.undoHead?.actor === 'external' && dependencyOwners.current.has(name)) return false
         return before !== bytes && (before?.length !== bytes.length || bytes.some((value, i) => value !== before[i]))
       }))) {
       fieldAfterLoad.current = locatingPartialText ? undefined : instance?.fieldForReload()
@@ -674,7 +697,9 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       if (node && path) instance.selectSource(path, ['img', 'svg', 'canvas'].includes(node.name) ? 'image' : node.kind === 'text' ? 'text' : null, node.value)
     } else if (target.authorKey) instance.selectAuthor(target.authorKey)
   }, [active, frameReady, target, analysis, committed.revision, lease.loadId])
-  useEffect(() => { if (active && stale) refreshPreservingView() }, [active, stale, lease.url])
+  useEffect(() => {
+    if (active && stale && !inlineComposing && !contentEditing) refreshPreservingView()
+  }, [active, stale, inlineComposing, contentEditing, lease.url])
 
   const selectedOverrides = selected?.report.authoring && analysis.authoring.authoringRecords[selected.report.authoring.authorKey]?.overrides
   const dynamic = selected?.report.kind === 'text' && selected.resolved.status === 'editable' && !!selected.resolved.locator.authoring
@@ -908,7 +933,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       {entryUpdate === 'styles' ? '入口样式已修改。点“更新样式”可保留当前交互。'
         : '入口已修改，预览仍在运行上一版。点“刷新当前稿”载入新版本，页面输入和选择会重置。'}
     </p>}
-    {stale && <div role="status" className="html-preview-pane__notice">
+    {stale && !inlineComposing && !contentEditing && <div role="status" className="html-preview-pane__notice">
       源码已从其他编辑入口变化。<button type="button" onClick={refreshPreservingView}>刷新预览</button>
     </div>}
     {scriptChanges.length > 0 && <div role="status" className="html-preview-pane__notice">
