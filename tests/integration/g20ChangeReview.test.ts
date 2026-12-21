@@ -169,7 +169,7 @@ it('streams a large UTF-8 range and preserves complete before bytes for real rol
   const capture = await review.store.read('review-run', tool.callId)
   expect(capture?.before.kind === 'file' && capture.before.blob?.byteLength).toBe(Buffer.byteLength(before))
   expect(JSON.stringify(capture).length).toBeLessThan(10_000)
-  const changed = await text.patch(context, filename, version(before), 'impossible-unique-marker', '', undefined, 'invalid').catch(() => null)
+  const changed = await text.patch(context, filename, { expectedVersion: version(before), oldText: 'impossible-unique-marker', newText: '' }, 'invalid').catch(() => null)
   expect(changed).toBeNull()
   await text.write(context, filename, after, 'replace', version(before), 'large-edit')
   await review.completeFileMutation({ runId: 'review-run', callId: tool.callId, result: tool.result! })

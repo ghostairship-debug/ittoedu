@@ -4,7 +4,6 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
-import { AgentFileText } from '../../src/main/workbench/execution/AgentFileText'
 
 const temporaryRoots: string[] = []
 afterEach(async () => {
@@ -31,7 +30,7 @@ async function fixture(source: string, humanSource: string) {
     expect(result.status).toBe('applied')
     return attach(...args)
   })
-  return { filename, host, session, context, files: new AgentFileText(host),
+  return { filename, host, session, context, files: host.agentFiles,
     version: `document:${observed.documentId}:${observed.epoch}:${observed.revision}` }
 }
 
@@ -39,8 +38,8 @@ describe('file commit preserves the originally observed document', () => {
   it.each(['write', 'patch'] as const)('rejects overlapping %s after a human edit between version check and attach', async mode => {
     const f = await fixture('before', 'HUMAN!')
     const operation = mode === 'write'
-      ? f.files.write(f.context, f.filename, 'AI draft', 'replace', f.version, 'ai-write')
-      : f.files.patch(f.context, f.filename, f.version, 'before', 'AI draft', undefined, 'ai-patch')
+      ? f.files.execute(f.context, 'file.write', { path: f.filename, content: 'AI draft', mode: 'replace', expectedVersion: f.version }, 'ai-write')
+      : f.files.execute(f.context, 'file.patch', { path: f.filename, expectedVersion: f.version, oldText: 'before', newText: 'AI draft' }, 'ai-patch')
     await expect(operation).rejects.toThrow(/改变|失效|冲突|修改/)
     expect(f.session.read()).toMatchObject({ revision: 1, model: { source: 'HUMAN!' } })
     await f.host.tools.stop(f.context.runId)
@@ -48,9 +47,18 @@ describe('file commit preserves the originally observed document', () => {
 
   it('maps a nonoverlapping patch without overwriting the human suffix', async () => {
     const f = await fixture('before tail', 'before HUMAN!')
-    const result = await f.files.patch(f.context, f.filename, f.version, 'before', 'AI', undefined, 'ai-patch')
+    const result = await f.files.execute(f.context, 'file.patch', { path: f.filename, oldText: 'before', newText: 'AI' }, 'ai-patch')
     expect(result.data).toMatchObject({ status: 'applied', beforeVersion: f.version })
     expect(f.session.read()).toMatchObject({ revision: 2, model: { source: 'AI HUMAN!' } })
+    await f.host.tools.stop(f.context.runId)
+  })
+
+  it('does not rebase an explicitly pinned multi-edit over a newer revision', async () => {
+    const f = await fixture('before next tail', 'before next HUMAN!')
+    await expect(f.files.execute(f.context, 'file.patch', { path: f.filename, expectedVersion: f.version, edits: [
+      { oldText: 'before', newText: 'AI' }, { oldText: 'next', newText: 'new' },
+    ] }, 'ai-patch')).rejects.toThrow(/改变|失效|冲突|修改|变化/)
+    expect(f.session.read()).toMatchObject({ revision: 1, model: { source: 'before next HUMAN!' } })
     await f.host.tools.stop(f.context.runId)
   })
 })

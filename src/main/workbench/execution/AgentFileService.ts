@@ -885,7 +885,7 @@ export class AgentFileService implements AgentFilePort {
       const input = agentFileSchemas[name].parse(raw)
       const scope = await this.preflightMutation(context, name, input)
       await this.requireMutationScope(context, scope.paths)
-      return this.text.patch(context, scope.paths[0]!, input.expectedVersion, input.oldText, input.newText, input.range, operationId)
+      return this.text.patch(context, scope.paths[0]!, input, operationId)
     }
     if (name === 'file.mkdir' || name === 'file.copy' || name === 'file.move' || name === 'file.rename' || name === 'file.trash') {
       const scope = await this.preflightMutation(context, name, raw)

@@ -256,7 +256,7 @@ function complete(request: ModelRequest, name?: string, input?: unknown): Extrac
       id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.argumentsText } })) } : {}) } }
 }
 
-it('keeps GLX state-only actions on the running preview without sending current or superseded pixels', async () => {
+it('keeps the captured GLX frame in place and adds no pixels during state-only actions', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'view-state-')), f = fixture()
   const host = new DocumentHostService(path.join(directory, 'documents'))
   const requests: ModelRequest[] = []
@@ -299,21 +299,27 @@ it('keeps GLX state-only actions on the running preview without sending current 
     expect(final.status).toBe('completed')
     expect(requests).toHaveLength(7)
     const first = latest(requests[1]!)
-    expect(JSON.stringify(requests[1]!.messages)).toContain('data:image/png;base64')
+    const frames = (request: ModelRequest) => request.messages.flatMap((message, index) => Array.isArray(message.content)
+      ? message.content.flatMap(part => part && typeof part === 'object' && !Array.isArray(part) && part.type === 'image_url'
+        ? [{ index, part }] : []) : [])
+    const initial = frames(requests[1]!)
+    expect(initial).toHaveLength(1)
+    expect(JSON.stringify(initial)).toContain('data:image/png;base64')
     for (const request of requests.slice(2, 6)) {
       const state = latest(request)
       expect(state).toMatchObject({ identity: first.identity, detail: 'state', fullObservationSource: { notice: expect.stringContaining('未截图') } })
       expect(state.elements[0].handle).not.toBe(first.elements[0].handle)
       expect(state.image).toBeUndefined()
       expect(state.quickFacts).toBeUndefined()
-      expect(JSON.stringify(request.messages)).not.toContain('data:image/png;base64')
+      expect(frames(request)).toEqual(initial)
     }
     expect(latest(requests[2]!)).toMatchObject({ actionReceipt: { application: 'applied', observation: 'complete' },
       generation: 2, structure: ['clicks:1;value:;slider:0'] })
     expect(latest(requests[4]!).structure).toEqual(['clicks:1;value:kept;slider:0'])
     expect(latest(requests[5]!).check.status).toBe('passed')
     expect(latest(requests[6]!)).toMatchObject({ generation: 7, structure: ['clicks:1;value:kept;slider:7'] })
-    expect(JSON.stringify(requests[6]!.messages)).toContain('data:image/png;base64')
+    expect(frames(requests[6]!)).toHaveLength(2)
+    expect(frames(requests[6]!)[0]).toEqual(initial[0])
     expect([captures, f.mounts(), f.clicks()]).toEqual([2, 1, 1])
   } finally {
     await engine?.shutdown(); f.service.dispose()

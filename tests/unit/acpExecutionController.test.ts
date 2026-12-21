@@ -101,6 +101,46 @@ describe('ordinary HTML files from a native turn', () => {
     return { ...f, cwd, documents, emit, end };
   }
 
+  it('locates the bound current page and reports manual changes across native turns without resending the source', async () => {
+    const f = await files(), file = path.join(f.cwd, 'events.html');
+    const original = '<!doctype html><title>北馆日程</title>\n<script>/*' + 'distant_code '.repeat(3900)
+      + '*/</script>\n<h1>北馆日程</h1><button>开场</button>';
+    await f.controller.send(f.input);
+    await writeFile(file, original);
+    f.emit({ sessionUpdate: 'tool_call', toolCallId: 'create', kind: 'edit', status: 'completed', locations: [{ path: file }] });
+    const [receipt] = await f.end('已交件。');
+    const documentId = htmlDraftDocumentId(receipt)!;
+    const { epoch, revision } = await f.documents.internalAPI.read(documentId);
+    const edited = original.replaceAll('北馆日程', '东馆沙龙');
+    const change = await f.documents.internalAPI.dispatch({ actor: 'human', operationId: crypto.randomUUID(), documentId, epoch,
+      baseRevision: revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: edited } } });
+    assert.equal(change.status, 'applied');
+    const from = edited.indexOf('开场'), selection = [{ kind: 'markdown-range' as const, from, to: from + 2 }];
+    const documents = [{ documentId, epoch, revision: revision + 1, selection, writable: [{ kind: 'document' as const }] }];
+    const send = async (id: string, permission: AcpSendInput['permission']) => {
+      f.draft('更新排期');
+      await f.controller.send({ ...f.input, text: f.read().inputDraft, submissionId: id, expectedRevision: f.read().revision,
+        permission, documents, fileContext: { openFiles: [{ path: file, documentId, epoch, revision: revision + 1, active: true, format: 'html' }], references: [] } });
+      await f.controller['settlingTurn'];
+      return f.prompt.mock.calls.at(-1)![0];
+    };
+    const first = await send('second', 'workspace');
+    assert.match(first, /events.html/);
+    assert.match(first, /"dirty":true/);
+    assert.match(first, /"value":"开场"/);
+    assert.equal(first.match(/东馆沙龙/g)?.length, 2);
+    assert.doesNotMatch(first, /北馆日程|调用领域工具前重新读取/);
+    assert.ok(Buffer.byteLength(first) < 2300);
+    const second = await send('third', 'read-only');
+    assert.match(second, /与上轮结束稿相同/);
+    assert.match(second, /"writable":\[\]/);
+    assert.doesNotMatch(second, /东馆沙龙/);
+    await f.controller.operate({ action: 'select', workspaceId: f.input.workspaceId, conversationId: f.input.conversationId, agentId: 'codex', fresh: true });
+    const fresh = await send('fourth', 'workspace');
+    assert.doesNotMatch(fresh, /上轮结束/);
+    assert.equal(await readFile(file, 'utf8'), original);
+  });
+
   it('uses the real edit path once and preserves a human edit made before a duplicate pasted reply', async () => {
     const f = await files(), entry = path.join(f.cwd, '新页面.html');
     await writeFile(path.join(f.cwd, 'existing.html'), page);

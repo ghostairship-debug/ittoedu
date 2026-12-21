@@ -404,11 +404,11 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
     if (observationIssues.length < 8 && text && clippedTextOwners.has(element))
       observationIssues.push({ kind: 'clipped-text', target: (label || text).slice(0, 120) })
     const width = rect.right - rect.left, height = rect.bottom - rect.top
-    if (observationIssues.length < 8 && label && isControl(element) && box.width > 0 && box.height > 0) {
+    if (label && isControl(element) && box.width > 0 && box.height > 0) {
       if (element.matches('button, a[href], input, select, textarea, summary, [role="button"], [role="link"]') || isNativeClickTarget(element))
         controls.set(element, { label: label.slice(0, 120), x: rect.left + width / 2, y: rect.top + height / 2 })
       const visibleFraction = width * height / (box.width * box.height)
-      if (visibleFraction < 0.8) observationIssues.push({ kind: 'clipped-control', target: label.slice(0, 120),
+      if (observationIssues.length < 8 && visibleFraction < 0.8) observationIssues.push({ kind: 'clipped-control', target: label.slice(0, 120),
         visibleFraction: Math.round(100 * visibleFraction) / 100 })
     }
     matchedElements += 1
@@ -419,15 +419,18 @@ export function htmlActionPageOperation(input: HtmlPageOperation): HtmlPageState
   }
   // Report only the observed hit, not a guess about intent or whether
   // another part of a control is clickable. Never actuate it to check.
+  // A list of clipped captions must not hide a real hit on a different control.
+  const hitIssues: PreviewObservationIssue[] = []
   for (const [element, { label, x, y }] of controls) {
-    if (observationIssues.length >= 8 || !document.elementFromPoint) break
+    if (hitIssues.length >= 8 || !document.elementFromPoint) break
     let other: Element | undefined
     for (let node = hitAt(x, y); node; node = parentOf(node)) {
       if (node === element) { other = undefined; break }
       if (!other && controls.has(node)) other = node
     }
-    if (other) observationIssues.push({ kind: 'control-center-hit-other', target: label, hitTarget: controls.get(other)!.label })
+    if (other) hitIssues.push({ kind: 'control-center-hit-other', target: label, hitTarget: controls.get(other)!.label })
   }
+  observationIssues.unshift(...hitIssues)
   const diagnostics: string[] = []
   if (document.readyState !== 'complete') diagnostics.push(`页面仍在加载：${document.readyState}`)
   for (const image of Array.from(document.images).slice(0, 24)) {

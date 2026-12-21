@@ -9,6 +9,7 @@ import { AcpAgentHost, acpPublicMessage, acpTurnOutcome, type AcpDomainBinding }
 import { AcpHandoffFacts } from './AcpHandoffFacts';
 import { acpImageResult, type AcpImageResult } from './AcpImageResult';
 import { AcpHtmlEntry, type HtmlDocuments } from './AcpHtmlEntry';
+import { acpPagePrompt, boundPage, type AcpPageEnd } from './AcpPageContext';
 
 type Identity = { workspaceId: string; conversationId: string };
 interface Turn { runId: string; taskId: string; messages: Map<string, string>; startedAt: number; generation: number; images: Promise<void>[]; html?: AcpHtmlEntry }
@@ -34,7 +35,7 @@ export interface AcpExecutionControllerOptions extends Identity {
   onSnapshot(snapshot: AcpHostSnapshot): void;
   openDocumentation(url: string): Promise<void>;
   artifactFacts(): AcpStructuredHandoff['artifacts'];
-  createBinding(input: { segmentId: string; handoff: AcpStructuredHandoff; permission(): ExecutionPermissionMode;
+  createBinding(input: { agentId: import('../../../../shared/workbench/acp').AcpAgentId; segmentId: string; handoff: AcpStructuredHandoff; permission(): ExecutionPermissionMode;
     readHandoff(input: AcpHandoffReadInput): Promise<unknown>;
     pending(operations: string[]): void; linkRun(input: { runId: string; portId: string }): Promise<string> }): Promise<AcpDomainBinding>;
 }
@@ -43,6 +44,7 @@ export interface AcpExecutionControllerOptions extends Identity {
 export class AcpExecutionController {
   readonly host: AcpAgentHost;
   private turn?: Turn;
+  private lastPage?: AcpPageEnd;
   private accepting = false;
   private authorityGeneration = 0;
   private submissions = new Map<string, { text: string; result: Promise<AcpDesktopResult> }>();
@@ -56,7 +58,7 @@ export class AcpExecutionController {
     this.handoffFacts = new AcpHandoffFacts({ read: options.read, artifacts: options.artifactFacts,
       execution: options.readExecution, blob: options.readExecutionBlob });
     this.host = new AcpAgentHost({ cwd: options.cwd, runtimeDirectory: options.runtimeDirectory, beforeSwitch: async () => { await this.settlingTurn; await options.stopBuiltin(); },
-      createBinding: async ({ segmentId }) => options.createBinding({ segmentId, handoff: await this.handoff(),
+      createBinding: async ({ agentId, segmentId }) => options.createBinding({ agentId, segmentId, handoff: await this.handoff(),
         readHandoff: input => this.handoffFacts.read(input),
         permission: () => this.permission, pending: operations => { this.unsettled = operations; },
         linkRun: async ({ runId, portId }) => {
@@ -145,6 +147,9 @@ export class AcpExecutionController {
   private async accept(input: AcpSendInput, authority: SubmissionAuthority): Promise<AcpDesktopResult> {
     const documents = await this.options.prepareDocuments?.(input) ?? input.documents;
     this.assertUnacceptedAuthority(authority);
+    const page = documents.length === 1 ? boundPage(this.options.htmlDocuments, this.options.cwd, documents[0].documentId) : undefined;
+    const previousPage = this.lastPage?.generation === authority.generation ? this.lastPage : undefined;
+    const currentPage = acpPagePrompt({ ...input, documents }, page, previousPage);
     let accepted = false;
     const turn: Turn = { runId: randomUUID(), taskId: input.submissionId, messages: new Map(), startedAt: Date.now(),
       generation: authority.generation, images: [] };
@@ -162,24 +167,27 @@ export class AcpExecutionController {
         runIndex: { ...current.runIndex, externalRunIds: [...current.runIndex.externalRunIds, turn.runId] } };
     });
     if (!accepted) return { snapshot: this.desktopSnapshot(), conversation };
-    this.permission = input.permission; this.turn = turn;
+    this.permission = input.permission; this.turn = turn; this.lastPage = undefined;
     if (!this.currentAuthority(authority)) return this.stopAcceptedBeforePrompt(turn);
     try { await this.emit(turn, 'state', 'run.state', { status: 'running', label: '原生 Agent 处理中', phase: 'waiting-response' }); }
     catch (error) { if (this.turn === turn) this.turn = undefined; throw error; }
     const htmlDocuments = input.permission !== 'read-only' ? this.options.htmlDocuments : undefined;
     if (htmlDocuments) turn.html = await AcpHtmlEntry.begin(this.options.cwd, !documents.length && !input.fileContext?.references.length);
     if (!this.currentAuthority(authority)) { turn.html?.close(); return this.stopAcceptedBeforePrompt(turn); }
-    const documentPrompt = documents.length ? input.text + '\n\n果铃文档引用（当前版本与范围，调用领域工具前重新读取）：\n'
+    const documentPrompt = currentPage ? input.text + '\n\n' + currentPage.text
+      : documents.length ? input.text + '\n\n果铃文档引用（当前版本与范围，调用领域工具前重新读取）：\n'
       + JSON.stringify(documents.map(({ documentId, epoch, revision, writable, selection, canvasPoint }) => ({
         documentId, epoch, revision, writable, selection,
         canvasPoint: canvasPoint && canvasPoint.epoch === epoch && canvasPoint.revision === revision
           && selection?.some(scope => scope.kind === 'course-surface' && scope.surfaceId === canvasPoint.surfaceId) ? canvasPoint : undefined,
       }))) : input.text;
-    const fileContext = formatExecutionFileContext(input.fileContext);
+    const fileContext = currentPage?.duplicate ? '' : formatExecutionFileContext(input.fileContext);
     const prompt = documentPrompt + (fileContext ? '\n\n' + fileContext : '');
     const stopObservingSaves = htmlDocuments && turn.html?.excludeWorkbenchSaves(htmlDocuments);
     const segment = this.host.snapshot.segment;
     this.settlingTurn = acpTurnOutcome(this.host.prompt(prompt, { taskId: turn.taskId, documents, fileContext: input.fileContext,
+      ...(currentPage && page && previousPage?.path === page.path && previousPage.source !== page.source
+        ? { pageBeforeChanges: previousPage.source } : {}),
       capabilityProfile: input.capabilityProfile, skills: input.skills })).then(async result => {
       const active = () => this.turn === turn && this.authorityGeneration === turn.generation;
       if (result.status === 'cancelled' && active()) ++this.authorityGeneration;
@@ -190,9 +198,15 @@ export class AcpExecutionController {
         const text = [...turn.messages.values()].join('');
         if (text) await this.options.update(current => !active() || current.messages.some(message => message.messageId === `${turn.taskId}:reply`) ? null : ({
           messages: [...current.messages, { messageId: `${turn.taskId}:reply`, role: 'assistant', text, createdAt: Date.now(), attachmentIds: [], runId: turn.runId }] }));
+        let entry = currentPage && documents[0].documentId;
         if (active() && turn.html && htmlDocuments) {
           const receipt = await turn.html.receive(htmlDocuments, turn.runId, active);
           if (receipt && active()) await this.emit(turn, HTML_DRAFT_COMMIT_ITEM_ID, 'edit', receipt);
+          if (receipt?.status === 'ready' && receipt.documentId) entry = receipt.documentId;
+        }
+        if (active() && entry) {
+          const end = boundPage(this.options.htmlDocuments, this.options.cwd, entry);
+          if (end) this.lastPage = { generation: turn.generation, path: end.path, source: end.source };
         }
       }
       const status = result.status === 'cancelled' || result.status === 'completed' && !active() ? 'stopped' : result.status;
@@ -217,6 +231,7 @@ export class AcpExecutionController {
 
   async dispose(): Promise<void> {
     this.disposed = true; ++this.authorityGeneration;
+    this.lastPage = undefined;
     await this.host.dispose();
     await this.settlingTurn;
   }

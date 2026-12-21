@@ -60,6 +60,13 @@ interface WorkingObservation {
 
 export type ObservationDocument = Pick<ObservationResult['identity'], 'documentId' | 'epoch' | 'revision'>
 
+// The bounded history pass compares feedback without control handles or geometry.
+function feedbackElements(data: Record<string, unknown>): unknown[] {
+  if (!Array.isArray(data.elements)) return []
+  if (!Array.isArray(data.elementColumns)) return data.elements
+  return data.elements.map(row => Array.isArray(row) ? { tag: row[1], text: row[2], ...row[7] } : row)
+}
+
 /** Retire only host observations with a confirmed successor. Preserve the
  * original journal, feedback, action receipts and unconsumed pixels. */
 export function retireSupersededObservationMessages(runId: string, messages: readonly ModelChatMessage[],
@@ -135,7 +142,7 @@ export function retireSupersededObservationMessages(runId: string, messages: rea
       const retiredRevision = index < protectedStart && (observation === successor ? outdated
         : observation.identity.documentId === successor.identity.documentId && (observation.identity.epoch !== successor.identity.epoch
           || observation.identity.revision !== successor.identity.revision))
-      const { elements, structure, elementsPage: _page, ...facts } = observation.data
+      const { elements: _elements, elementColumns: _columns, structure, elementsPage: _page, ...facts } = observation.data
       // The action, warnings and unique feedback still matter. Repeating the
       // same preview lease, frame coverage and live instructions on every
       // spent click obscures them. Keep original sources available for replay.
@@ -153,8 +160,8 @@ export function retireSupersededObservationMessages(runId: string, messages: rea
         && observation.identity.locationId === successor.identity.locationId
         && observation.data.pageIndex === successor.data.pageIndex
       const textKey = (value: unknown) => record(value) ? JSON.stringify([value.tag, value.role, value.label, value.text, value.value]) : ''
-      const currentElements = new Set((Array.isArray(successor.data.elements) ? successor.data.elements : []).map(textKey))
-      const historicalElements = !retiredRevision && Array.isArray(elements) ? elements.flatMap(element => {
+      const currentElements = new Set(feedbackElements(successor.data).map(textKey))
+      const historicalElements = !retiredRevision ? feedbackElements(observation.data).flatMap(element => {
         if (!record(element) || samePage && currentElements.has(textKey(element))) return []
         const { tag, role, label, text, value } = element
         return [{ tag, role, label, text, ...(value === undefined ? {} : { value }) }]

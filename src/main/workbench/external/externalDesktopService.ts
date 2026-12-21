@@ -118,6 +118,7 @@ export async function bindHeadlessMcpWorkspace(directory: string): Promise<strin
 
 /** A selected ACP Agent gets an ephemeral private endpoint backed by the same domain implementation. */
 export async function createAcpDomainBinding(input: {
+  agentId?: import('../../../shared/workbench/acp').AcpAgentId;
   workspaceId: string; conversationId: string; segmentId: string; handoff: AcpStructuredHandoff;
   worker?: { cwd: string; taskId: string; parentRunId: string; jobId: string; capabilities?: import('../../../shared/workbench/taskCapabilities').TaskCapabilitySelection };
   readHandoff?(input: AcpHandoffReadInput): Promise<unknown>;
@@ -140,7 +141,7 @@ export async function createAcpDomainBinding(input: {
     workspaceRoot: async root => (await operateWorkspaceFiles({ type: 'root', directory: root })).resolvedPath,
     uiState: () => uiState?.() ?? Promise.resolve(null), appendEvent: event => execution.appendExternalEvent(event),
     recordingState: () => execution.events.getPendingState(), confirm: confirmExternalChange, transportToken: token,
-    managedConversation: { workspaceId: input.workspaceId, conversationId: input.conversationId, linkRun: input.linkRun, readHandoff: input.readHandoff,
+    managedConversation: { agentId: input.agentId, workspaceId: input.workspaceId, conversationId: input.conversationId, linkRun: input.linkRun, readHandoff: input.readHandoff,
       ...(input.worker ? { worker: { ...input.worker, cwd } } : {}) },
   });
   const status = await service.start();

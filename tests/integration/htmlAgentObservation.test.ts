@@ -1,0 +1,121 @@
+// @vitest-environment node
+import { chromium } from 'playwright'
+import { expect, it } from 'vitest'
+import { modelToolResult } from '../../src/core/tools/modelToolResult'
+import { executeViewCheck } from '../../src/core/tools/ViewActionTools'
+import { projectCurrentToolResult } from '../../src/main/workbench/execution/ExecutionContextProjection'
+import { retireSupersededObservationMessages } from '../../src/main/workbench/execution/observationModelInput'
+import { managedHtmlOverview, managedObservationText } from '../../src/main/workbench/external/managedToolDelivery'
+import { HtmlActionService } from '../../src/main/workbench/observation/HtmlActionService'
+import { htmlActionScript, type HtmlPageState } from '../../src/main/workbench/observation/HtmlActionPageScript'
+import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
+import type { ModelChatMessage } from '../../src/shared/workbench/modelProvider'
+
+const doc = { documentId: 'page', epoch: 'edition', revision: 1 }
+const lease = { ...doc, bindingVersion: 1, loadId: 'load', leaseId: 'lease', url: 'about:blank' }
+const sourceId = 'run:r:tool:observe'
+const builtin = (data: object, detail = 'state') => projectCurrentToolResult({
+  callId: 'observe', call: { name: 'view.observe', input: { detail } }, result: { kind: 'read', data },
+}, [], sourceId)
+
+it('reports a real wrong center hit in a state-only observation even after many clipped buttons', async () => {
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH })
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    await page.setContent(`<style>button{width:120px;height:40px}
+      aside{width:26px;overflow:hidden} #front{position:absolute;left:25px;top:365px}</style>
+      <aside>${'<button>Clipped</button>'.repeat(9)}</aside>
+      <button id="back">Back</button><button id="front">Next</button>
+      <script>document.onclick = e => document.title = e.target.id</script>`)
+    const context = { lease, tabId: 'tab', webContentsId: 1, bindingPath: 'index.html' }
+    const service = new HtmlActionService({ images: new ObservationImageStore(),
+      preview: { automationContext: async () => context, automationContextForDocument: async () => context },
+      frames: { frameToken: async () => 'frame',
+        observe: async () => await page.evaluate(htmlActionScript({ type: 'observe' })) as HtmlPageState,
+        capture: async () => { throw new Error('unexpected screenshot') },
+        act: async () => { throw new Error('observation must not click') },
+        navigate: async () => {}, onDiagnostic: () => () => {} } })
+    try {
+      const state = await service.executeDocumentAction('r', doc, { name: 'html.observe', input: { detail: 'state' } })
+      const projected = JSON.parse(JSON.stringify(builtin(state))).data
+      expect(projected.image).toBeUndefined()
+      expect(projected.observationIssues).toContainEqual({ kind: 'control-center-hit-other', target: 'Back', hitTarget: 'Next' })
+      expect(await page.title()).toBe('')
+      const back = await page.locator('#back').boundingBox()
+      await page.mouse.click(back!.x + back!.width / 2, back!.y + back!.height / 2)
+      expect(await page.title()).toBe('front')
+    } finally { service.dispose() }
+  } finally { await browser.close() }
+})
+
+function state(generation = 1) {
+  const rect = { x: 1.25, y: 12.8125, width: 52.98, height: 18 }
+  const elements = Array.from({ length: 120 }, (_, i) => ({
+    handle: `e-${generation}-${i}`, tag: 'button', role: '', editable: false, label: '同名选项第一个场次详细信息', text: '同名选项第一个场次详细信息',
+    rect: { ...rect, y: rect.y + i * 20 },
+    ...(i === 119 && { tag: 'input', label: '作者', role: 'textbox', editable: true, text: '', value: '编辑' + generation }),
+  }))
+  return { elements, generation, identity: { ...lease, runId: 'r' }, currentUrl: lease.url, source: 'isolated-html-preview',
+    structure: ['同名选项', '独立反馈', '同名选项'], diagnostics: ['未截屏'], detail: 'state',
+    elementsPage: { query: '', offset: 0, limit: 120, total: 130, nextCursor: 'continue', generation } }
+}
+
+it('packs complete current rows before clipping and keeps raw addresses, reading order and feedback on retirement', () => {
+  const first = state(), raw = { kind: 'read' as const, data: { ...first, fullObservation: first } }
+  const name = 'view.observe', page = managedHtmlOverview(name, raw)!
+  const ordinary = modelToolResult(name, raw)
+  expect(ordinary).toHaveProperty('modelDelivery')
+  const acp = modelToolResult(name, managedObservationText(raw, page, 'ticket'))
+  const projected = builtin(raw.data)
+  for (const receipt of [acp, projected]) {
+    expect(receipt).not.toHaveProperty('modelDelivery')
+    const data = JSON.parse(JSON.stringify(receipt)).data
+    expect(data).not.toHaveProperty('fullObservation')
+    expect(data).toMatchObject({ structure: first.structure, elementsPage: first.elementsPage })
+    expect(data.elements.map(([handle, tag, text, x, y, width, height, attr]: any[]) => ({
+      handle, tag, text, role: '', editable: false, label: text, rect: { x, y, width, height }, ...attr,
+    }))).toEqual(first.elements)
+  }
+  expect(acp).toMatchObject({ data: { originalRead: { tool: 'operation.read', input: { ticket: 'ticket' } } } })
+  expect(projected).toMatchObject({ data: { fullObservationSource: { sourceId } } })
+  expect(managedHtmlOverview('operation.read', raw)).toBeUndefined()
+  const huge = { ...first, structure: ['x'.repeat(30000)] }
+  expect(builtin(huge)).toMatchObject({ modelDelivery: { source: { sourceId } } })
+  expect(builtin(huge)).not.toHaveProperty('data.elementColumns')
+  expect(builtin(first, 'high')).toHaveProperty('modelDelivery')
+  expect(builtin(first, 'full')).toHaveProperty('modelDelivery')
+  const messages = [first, state(2)].flatMap((item, index): ModelChatMessage[] => [
+    { role: 'assistant', content: null, tool_calls: [{ id: String(index), type: 'function', function: { name, arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: String(index), content: JSON.stringify(builtin(item)) },
+  ])
+  const retired = retireSupersededObservationMessages('r', messages)
+  expect(JSON.parse(String(retired[1]!.content)).data).toMatchObject({ historicalElements: [{ label: '作者', value: '编辑1' }] })
+  expect(retired[1]!.content).not.toContain(first.elements[0]!.handle)
+  expect(retired[3]).toEqual(messages[3])
+})
+
+it('delivers only the current HTML controls after a check, retaining intermediate issues and the failed expectation', async () => {
+  const name = 'view.check', target = { label: '作者' }
+  const input = { detail: 'state' as const, steps: ['编辑1', '预期值'].map(value => ({
+    action: 'input' as const, target, value, expect: { ...target, value },
+  })) }
+  const issue = { kind: 'control-center-hit-other', target: '上一条', hitTarget: '下一条' }
+  const raw = await executeViewCheck(input, async () => ({ kind: 'read', data: state(0) }), async (index, _tool, { handle }) => {
+    expect(handle).toBe(`e-${index}-119`)
+    return { kind: 'read', data: { ...state(index + 1),
+      actionReceipt: { dispatch: 'dispatched', application: 'applied', observation: 'complete', goal: 'achieved' },
+      ...(index === 0 && { observationIssues: [issue] }) } }
+  }, () => null)
+  const built = projectCurrentToolResult({ callId: 'check', call: { name, input }, result: raw }, [], sourceId)
+  const acp = modelToolResult(name, managedObservationText(raw, managedHtmlOverview(name, raw)!, 'ticket'))
+  for (const result of [built, acp]) {
+    const data = JSON.parse(JSON.stringify(result)).data
+    expect(data.check).toMatchObject({ status: 'failed', observationStep: 1, steps: [
+      { expectation: { status: 'matched' }, observationIssues: [issue] },
+      { expectation: { status: 'mismatch', actual: '编辑2' }, actionReceipt: { application: 'applied' } },
+    ] })
+    expect(JSON.stringify(data.check)).not.toContain('elements')
+    expect(data.elements.at(-1)[0]).toBe('e-2-119')
+  }
+  expect(raw).toHaveProperty('data.check.steps.0.result.data.elements')
+})

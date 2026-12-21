@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { ModelAssistantMessage, ModelConnectionSnapshot, ModelEvent, ModelFailure, ModelJsonObject, ModelProvider, ModelRequest, ModelUsage, PreparedModelRequest, ModelPreparationOptions, ModelTransportDiagnostic, ModelProviderTiming, ModelStreamOptions } from '../../../shared/workbench/modelProvider'
 import { modelAcceptsImages } from '../../../shared/workbench/modelProvider'
-import { effectiveModelProtocol, usesResponsesInputPrefix } from '../../../shared/workbench/modelRouting'
+import { effectiveModelProtocol, usesResponsesInputPrefix, usesResponsesToolAdditions } from '../../../shared/workbench/modelRouting'
 import { normalizeModelOutputParameters } from '../../../shared/workbench/modelOutputParameters'
 import { modelToolWireName, waitForModelOperation } from './OpenAIChatProvider'
 import { serverSentEvents } from './serverSentEvents'
@@ -76,7 +76,7 @@ function prepare(request: Payload, protocol: ResponsesProtocol) {
   if (request.nativeSearch) tools.push({ type: 'web_search', search_context_size: request.nativeSearch.contextSize ?? 'low', external_web_access: true })
   const inputPrefix = usesResponsesInputPrefix(request.selection)
   const automatic = wireParameters.tool_choice === undefined || wireParameters.tool_choice === 'auto'
-  const additions = inputPrefix && !request.nativeSearch && automatic ? request.toolAdditions ?? [] : []
+  const additions = usesResponsesToolAdditions(request.selection) && !request.nativeSearch && automatic ? request.toolAdditions ?? [] : []
   // Partition the SAME catalog used for decoding. Only genuinely new tools move
   // into the input, after all preceding call outputs, never between native items.
   const updates = new Map<number, ModelJsonObject>()

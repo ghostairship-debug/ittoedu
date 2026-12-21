@@ -1,5 +1,5 @@
 {
-  "description": "在文件或目录按字面量搜索 UTF-8 正文。HTML 视图同 file.read，author 下手改另列 handEdits，range 是供 file.patch 使用的原文范围。可用 raw 查完整原文。截断用 cursor 续读。",
+  "description": "在文件或目录按字面量搜索 UTF-8 正文。query 可给字符串数组，一次定位多个词，命中按源码位置排列。HTML 视图同 file.read，author 下手改另列 handEdits，range 供 file.patch 定位原文。截断用相同 query 和返回的 nextCursor 传入 cursor 续读。",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
@@ -20,8 +20,20 @@
         "type": "string"
       },
       "query": {
-        "minLength": 1,
-        "type": "string"
+        "anyOf": [
+          {
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        ]
       },
       "view": {
         "enum": [

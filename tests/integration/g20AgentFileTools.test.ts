@@ -499,6 +499,96 @@ it('M27 file read, versioned replace and unique patch preserve UTF-8 BOM, emoji 
     .resolves.toMatchObject({ data: { operation: { status: 'failed' } } })
 })
 
+it('plans file.patch edits on one disk version and leaves no partial output after a late mismatch or overlap', async () => {
+  const h = await fixture(), filename = path.join(h.workspace, 'edits.js')
+  const source = '\ufeffa😀\r\nb\r\nkeep\r\nkeep'
+  await writeFile(filename, source)
+  const { version } = (await h.files.execute(h.context, 'file.read', { path: filename }, 'start')).data as { version: string }
+  const patch = (edits: object[]) => h.files.execute(h.context, 'file.patch', { path: filename, expectedVersion: version, edits }, randomUUID())
+  const first = { oldText: 'a😀\nb', newText: 'longer\nkeep' }
+  await expect(patch([first, { oldText: 'longer', newText: 'bad' }])).rejects.toThrow('第 2 处')
+  await expect(patch([first, { oldText: '😀', newText: 'bad' }])).rejects.toThrow('重叠')
+  await expect(patch([first, { oldText: 'keep', newText: 'bad' }])).rejects.toThrow('匹配多处')
+  expect(await readFile(filename, 'utf8')).toBe(source)
+  const from = source.lastIndexOf('keep')
+  const result = await patch([first, { oldText: 'keep', newText: 'end', range: { from, to: from + 4 } }])
+  expect(result.data).toMatchObject({ status: 'written', saved: true, beforeVersion: version })
+  await expect(patch([{ oldText: 'end', newText: 'oops' }])).rejects.toThrow('版本已改变')
+  expect(await readFile(filename, 'utf8')).toBe('\ufefflonger\r\nkeep\r\nkeep\r\nend')
+})
+
+it('checks each file.patch range before committing disjoint selections in a single undoable operation', async () => {
+  const h = await fixture(), filename = path.join(h.workspace, 'parts.md'), source = '红-中-蓝'
+  await writeFile(filename, source)
+  const { documentId, epoch } = await h.host.open(filename)
+  await h.host.tools.beginRun({ runId: h.context.runId, actor: 'agent', documents: [{ documentId, writable: [
+    { kind: 'markdown-range', from: 0, to: 1 }, { kind: 'markdown-range', from: 4, to: 5 },
+  ] }] })
+  const patch = (oldText: string) => h.files.execute(h.context, 'file.patch', { path: filename, edits: [
+    { oldText: '红', newText: '蓝灯' }, { oldText, newText: '红' },
+  ] }, randomUUID())
+  await expect(patch('中')).rejects.toThrow('可写范围')
+  expect(await h.host.internalAPI.read(documentId)).toMatchObject({ revision: 0, undoDepth: 0, model: { source } })
+  expect((await patch('蓝')).data).toMatchObject({ status: 'applied', saved: false, dirty: true })
+  expect(await h.host.internalAPI.read(documentId)).toMatchObject({ revision: 1, undoDepth: 1, model: { source: '蓝灯-中-红' } })
+  await h.host.internalAPI.dispatch({ documentId, epoch, baseRevision: 1, operationId: 'undo-both', actor: 'human', mutation: { type: 'undo' } })
+  expect(await h.host.internalAPI.read(documentId)).toMatchObject({ undoDepth: 0, model: { source } })
+  expect(await readFile(filename, 'utf8')).toBe(source)
+})
+
+it.each(['txt', 'md', 'draft'])('keeps a deletion preceding an adjacent replacement in one transaction (%s)', async kind => {
+  const h = await fixture(), { runId } = h.context, filename = path.join(h.workspace, 'adjacent.' + kind)
+  if (kind !== 'draft') await writeFile(filename, 'ABC')
+  const { documentId, revision, undoDepth } = kind === 'draft'
+    ? await h.host.internalAPI.create({ kind: 'text', source: 'ABC', resources: { assets: {}, components: {} } }, '未命名.html')
+    : await h.host.open(filename)
+  await h.host.tools.beginRun({ runId, actor: 'agent', documents: [{ documentId, writable: [{ kind: 'document' }] }] })
+  const edits = [{ oldText: 'A', newText: '' }, { oldText: 'B', newText: 'Z' }]
+  if (kind === 'draft') {
+    const operations = await Promise.all(edits.map(async ({ newText }, from) => ({
+      name: 'text.replace', input: { content: newText,
+        target: await h.host.tools.issueTarget(runId, documentId, { kind: 'markdown-range', from, to: from + 1 }) },
+    })))
+    expect(await h.host.tools.execute(runId, 'adjacent', { name: 'batch', input: { operations } }))
+      .toMatchObject({ kind: 'document-operation', result: { status: 'applied' } })
+  } else {
+    expect((await h.files.execute(h.context, 'file.patch', { path: filename, edits }, 'adjacent')).data)
+      .toMatchObject({ status: 'applied', saved: false })
+  }
+  expect(await h.host.internalAPI.read(documentId)).toMatchObject({ revision: revision + 1, undoDepth: undoDepth + 1, model: { source: 'ZC' } })
+})
+
+it.each(['disk', 'open'])('maps later file.patch edits past regenerated playback records and preserves hand edits (%s)', async mode => {
+  const h = await fixture(), filename = path.join(h.workspace, 'guide.html')
+  const source = '<!doctype html><html><body><h1 id="title">旧站</h1><p>署名</p></body></html>'
+  const disk = patchHtmlAuthoringRecords(source, {
+    title: { kind: 'text', binding: { kind: 'dom', textIndex: 0, baseline: '旧站',
+      path: [{ tag: 'body', index: 0 }, { tag: 'h1', index: 0, attributes: { id: 'title' } }] },
+      overrides: { geometry: { translateX: 11 } } },
+  })
+  await writeFile(filename, disk)
+  const opened = mode === 'open' ? await h.host.open(filename) : undefined
+  if (opened) {
+    await h.host.tools.beginRun({ runId: h.context.runId, actor: 'agent', documents: [{ documentId: opened.documentId, writable: [{ kind: 'document' }] }] })
+    await h.host.internalAPI.dispatch({ documentId: opened.documentId, epoch: opened.epoch, baseRevision: opened.revision,
+      operationId: 'signature', actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source: disk.replace('署名', '张老师') } } })
+    h.context.sourceBasis = () => opened.revision
+  }
+  const first = { oldText: '旧站', newText: '新站直播' }
+  if (opened) await expect(h.files.execute(h.context, 'file.patch', { path: filename, edits: [first,
+    { oldText: '署名', newText: '覆盖' }] }, randomUUID())).rejects.toThrow('第 2 处')
+  const result = await h.files.execute(h.context, 'file.patch', { path: filename, edits: [first,
+    { oldText: '</body>', newText: '<footer>补充</footer></body>' }] }, randomUUID())
+  expect(result.data).toMatchObject({ saved: !opened, dirty: !!opened })
+  const expected = source.replace('旧站', '新站直播').replace('署名', opened ? '张老师' : '署名').replace('</body>', '<footer>补充</footer></body>')
+  expect((await h.files.execute(h.context, 'file.read', { path: filename, view: 'author' }, randomUUID())).data)
+    .toMatchObject({ text: expected, authoring: { edits: [{ key: 'title', geometry: { translateX: 11 } }] } })
+  if (opened) {
+    expect(await h.host.internalAPI.read(opened.documentId)).toMatchObject({ revision: 2, undoDepth: 2 })
+    expect(await readFile(filename, 'utf8')).toBe(disk)
+  }
+})
+
 it('saves two HTML owners with the acknowledged current version of their shared unopened module', async () => {
   const h = await fixture(), module = path.join(h.workspace, 'lesson', 'shared.js')
   const html = '<script type="module" src="./shared.js"></script>'
@@ -782,6 +872,9 @@ it('M27 grep resumes inside a file and across folders, with explicit exclusions'
   expect(matches).toHaveLength(12)
   expect(new Set(matches).size).toBe(12)
   expect(excluded).toBeGreaterThan(0)
+  const exact = (await h.files.execute(h.context, 'file.grep', { path: folder, query: 'needle', limit: 12 }, 'grep-folder-end')).data as any
+  expect(exact).toMatchObject({ scannedFiles: 12, truncated: false })
+  expect(exact.nextCursor).toBeUndefined()
   const first = (await h.files.execute(h.context, 'file.grep', { path: folder, query: 'needle', limit: 1 }, 'grep-stale-first')).data as any
   await writeFile(path.join(folder, 'new.txt'), 'needle')
   await expect(h.files.execute(h.context, 'file.grep', { path: folder, query: 'needle', limit: 1,
@@ -807,7 +900,10 @@ it('searches the same open HTML revision as file.read, distinguishes hand edits 
   const opened = await read()
   expect(opened.text).toBe(source)
   expect((await grep('addEventListener')).matches).toMatchObject([{ view: 'author', offset: source.indexOf('addEventListener'), version: opened.version }])
-  expect((await grep('Rural Harbour')).matches).toHaveLength(1)
+  const only = await grep('Rural Harbour', { limit: 1 })
+  expect(only.matches).toHaveLength(1)
+  expect(only).toMatchObject({ scannedFiles: 1, truncated: false })
+  expect(only.nextCursor).toBeUndefined()
   expect(await grep('Green Quay')).toMatchObject({ matches: [], handEdits: [{ key: 'label', text: 'Green Quay' }] })
   const raw = await grep('Rural Harbour', { view: 'raw', limit: 1 })
   expect((await grep('Rural Harbour', { cursor: raw.nextCursor })).matches).toMatchObject([{ view: 'raw', offset: disk.lastIndexOf('Rural Harbour') }])
@@ -817,7 +913,9 @@ it('searches the same open HTML revision as file.read, distinguishes hand edits 
   const current = await read()
   const first = await grep('Rural Harbour', { limit: 1 })
   await expect(grep('Rural Harbour', { cursor: first.nextCursor, view: 'raw' })).rejects.toThrow('游标')
-  const [last] = (await grep('Rural Harbour', { cursor: first.nextCursor })).matches
+  const tail = await grep('Rural Harbour', { limit: 1, cursor: first.nextCursor })
+  expect(tail).toMatchObject({ scannedFiles: 1, truncated: false })
+  const [last] = tail.matches
   expect(last).toMatchObject({ offset: current.text.lastIndexOf('Rural Harbour'), version: current.version,
     range: { from: live.lastIndexOf('Rural Harbour'), to: live.lastIndexOf('Rural Harbour') + 'Rural Harbour'.length } })
   expect(last.range.from).toBeGreaterThan(last.offset)
@@ -841,6 +939,25 @@ it('searches the same open HTML revision as file.read, distinguishes hand edits 
     operationId: 'undo', mutation: { type: 'undo' } })).toMatchObject({ status: 'applied' })
   expect(await read()).toMatchObject({ dirty: true, text: current.text, authoring: current.authoring })
   expect(await readFile(filename, 'utf8')).toBe(disk)
+})
+
+it('pages from the final source match into matching hand edits without an empty last page', async () => {
+  const h = await fixture(), filename = path.join(h.workspace, 'lesson', 'captions.html')
+  const labels = ['oak', 'spruce', 'birch']
+  const source = '<html><body>' + labels.map(text => '<p>' + text + '</p>').join('') + '</body></html>'
+  await writeFile(filename, patchHtmlAuthoringRecords(source, Object.fromEntries(labels.map((baseline, index) => [baseline, {
+    kind: 'text', binding: { kind: 'dom', textIndex: 0, baseline, path: [{ tag: 'body', index: 0 }, { tag: 'p', index }] },
+    overrides: { text: ['oak grove', 'oak tree', 'cedar'][index] },
+  }]))))
+  const grep = async (cursor?: string) => (await h.files.execute(h.context, 'file.grep',
+    { path: filename, query: 'oak', view: 'author', limit: 1, cursor }, randomUUID())).data as any
+  const first = await grep()
+  expect(first).toMatchObject({ truncated: true, matches: [{ offset: source.indexOf('oak') }] })
+  const second = await grep(first.nextCursor)
+  expect(second).toMatchObject({ truncated: true, matches: [], handEdits: [{ key: 'oak' }] })
+  const last = await grep(second.nextCursor)
+  expect(last).toMatchObject({ truncated: false, matches: [], handEdits: [{ key: 'spruce' }], scannedFiles: 1 })
+  expect(last.nextCursor).toBeUndefined()
 })
 
 it('M27 grep cursor keeps exact line positions inside one long file', async () => {

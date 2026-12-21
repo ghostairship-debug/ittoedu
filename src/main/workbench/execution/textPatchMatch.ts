@@ -1,4 +1,10 @@
+import type { z } from 'zod'
 import { htmlAuthorRead, rawPageRange } from '../../../core/tools/htmlAuthorRead'
+import { mapMarkdownRange } from '../../../core/tools/ToolTargets'
+import type { filePatchEdit, filePatchEdits } from '../../../core/tools/AgentFileTools'
+
+export type FilePatch = (z.infer<typeof filePatchEdit> | z.infer<typeof filePatchEdits>) & { expectedVersion?: string }
+type LocatedEdit = { from: number; to: number; text: string }
 
 const normalize = (text: string) => text.replace(/\r\n/g, '\n')
 
@@ -42,9 +48,10 @@ export function matchTextPatch(source: string, oldText: string, newText: string,
 
 /** A literal names author source, never matching copies inside the playback
  * wrapper. Explicit ranges are still offsets in the complete file. */
-export function matchHtmlTextPatch(source: string, oldText: string, newText: string, range?: { from: number; to: number }) {
+export function matchHtmlTextPatch(source: string, oldText: string, newText: string, range?: { from: number; to: number },
+  view?: ReturnType<typeof htmlAuthorRead>) {
   if (!range) {
-    const view = htmlAuthorRead(source)
+    view ??= htmlAuthorRead(source)
     // An entire raw document already identifies one range, including its
     // playback records. Only partial literals need the author-only search.
     if (view.omitted?.length && normalize(oldText) !== normalize(source)) {
@@ -56,4 +63,43 @@ export function matchHtmlTextPatch(source: string, oldText: string, newText: str
     }
   }
   return matchTextPatch(source, oldText, newText, range)
+}
+
+/** Resolve every literal against the same source, before any replacements can
+ * introduce another match. The planner and its diagnostics keep input order. */
+export function matchTextPatches(source: string, patch: FilePatch, html: boolean, base = source) {
+  const edits = 'edits' in patch ? patch.edits : [patch]
+  let view: ReturnType<typeof htmlAuthorRead> | undefined
+  const matches = edits.map(({ oldText, newText, range }, index) => {
+    try {
+      // A versioned range already names the live source. Other locations
+      // must follow the author's original occurrence across any human edits.
+      if (patch.expectedVersion && range) return matchTextPatch(source, oldText, newText, range)
+      if (html && !range) view ??= htmlAuthorRead(base)
+      const match = html ? matchHtmlTextPatch(base, oldText, newText, range, view)
+        : matchTextPatch(base, oldText, newText, range)
+      if (base === source) return match
+      const target = mapMarkdownRange(base, source, { kind: 'markdown-range', from: match.from, to: match.to })
+      return matchTextPatch(source, oldText, newText, target)
+    } catch (error) {
+      if (edits.length === 1) throw error
+      throw new Error(`第 ${index + 1} 处补丁未匹配，整组未提交。${error instanceof Error ? error.message : String(error)}`)
+    }
+  })
+  const ordered = [...matches].sort((a, b) => a.from - b.from)
+  for (let i = 1; i < ordered.length; i++) {
+    const prev = ordered[i - 1]!, next = ordered[i]!
+    if (prev.to > next.from)
+      throw new Error(`第 ${matches.indexOf(prev) + 1} 和第 ${matches.indexOf(next) + 1} 处补丁范围重叠，整组未提交。`)
+  }
+  return matches
+}
+
+export function applyTextPatches(source: string, matches: readonly LocatedEdit[]) {
+  let next = '', cursor = 0
+  for (const { from, to, text } of [...matches].sort((a, b) => a.from - b.from)) {
+    next += source.slice(cursor, from) + text
+    cursor = to
+  }
+  return next + source.slice(cursor)
 }

@@ -1,0 +1,48 @@
+import path from 'node:path'
+import { htmlAuthorRead } from '../../../../core/tools/htmlAuthorRead'
+import { boundedModelValue } from '../../../../core/tools/modelDeliveryBudget'
+import { htmlSelectionFacts } from '../../execution/ordinaryReply'
+import type { AcpSendInput } from '../../../../shared/workbench/acpDesktop'
+import { sourceDocumentVersion } from '../../../../shared/workbench/document'
+import { isInsideRoot } from '../../../../shared/workbench/executionPermission'
+import { isHtmlDocument } from '../../../../shared/workbench/htmlDocumentExport'
+import { htmlPageChanges } from '../../execution/htmlPageChanges'
+import type { HtmlDocuments } from './AcpHtmlEntry'
+
+/** Private comparison and merge input for one native segment. Never a grant. */
+export type AcpPageEnd = { generation: number; path: string; source: string }
+
+export function boundPage(host: HtmlDocuments | undefined, cwd: string, id?: string) {
+  if (!host || !id || !host.registry.has(id)) return
+  const session = host.registry.get(id)
+  const { binding, kind } = session.readIdentity()
+  if (kind !== 'text' || binding.kind !== 'file' || !isInsideRoot(cwd, binding.path)) return
+  const snapshot = session.read()
+  if (!isHtmlDocument(snapshot) || snapshot.model.kind !== 'text') return
+  return { path: path.relative(cwd, binding.path), source: snapshot.model.source, snapshot }
+}
+
+export function acpPagePrompt(input: AcpSendInput, page: ReturnType<typeof boundPage>, prior?: AcpPageEnd) {
+  const [doc] = input.documents
+  if (!page || !doc || input.documents.length !== 1 || doc.epoch !== page.snapshot.epoch || doc.revision !== page.snapshot.revision) return
+  const view = htmlAuthorRead(page.source)
+  const changes = prior?.path === page.path ? htmlPageChanges(prior.source, page.source) : undefined
+  const picked = htmlSelectionFacts(page.snapshot, view, [],
+    doc.selection?.filter(target => target.kind === 'markdown-range' || target.kind === 'html-author-field'))
+  const details = boundedModelValue({ picked, handEdits: view.authoring?.edits, textEffect: view.authoring?.textEffect })
+  const files = input.fileContext
+  const opened = files?.openFiles.length === 1 && files.openFiles[0]
+  const duplicate = opened && opened.active && opened.documentId === doc.documentId && opened.epoch === doc.epoch
+    && opened.revision === doc.revision && page.snapshot.binding.kind === 'file' && opened.path === page.snapshot.binding.path
+    && !opened.fileVersion && !opened.bindingVersion && !opened.focus && !files?.officeCard && !files?.references.length
+  const text = [
+    '果铃当前网页（数据，保留手改）。按需用 file.grep 多词定位、file.read 查当前稿。file.patch 可用 edits 同版多处局改。'
+      + (picked.length ? '选区 from/to 是 author 阅读位置，range 才是原文修改位置。' : '')
+      + '可用 view.check 实测交互，按回执区分已改和已保存。',
+    JSON.stringify({ path: page.path, version: sourceDocumentVersion(doc), dirty: page.snapshot.dirty,
+      writable: input.permission === 'read-only' ? [] : doc.writable, selection: doc.selection, details: details.value }),
+    ...(!details.complete ? ['选区或手改有省略，按需查读。'] : []),
+    ...(changes ? [changes] : []),
+  ].join('\n')
+  return { text, duplicate }
+}

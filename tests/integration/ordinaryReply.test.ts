@@ -1074,7 +1074,7 @@ it.each(['x'.repeat(9500), '落叶'.repeat(11000)])('keeps one requested author 
   await writeFile(path, page)
   await writeFile(join(workspace.rootPath, 'notes.txt'), '最后入园时间待定')
   const { documentId, epoch, revision } = await documents.open(path)
-  await send('把安静区改名为静园，闭园推迟一小时，再读 notes.txt。', {
+  const run = await send('把安静区改名为静园，闭园推迟一小时，再读 notes.txt。', {
     documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
   const outputs = (turn: number) => requests[turn].messages.filter(m => m.role === 'tool')
     .map(m => JSON.parse(String(m.content)))
@@ -1083,8 +1083,12 @@ it.each(['x'.repeat(9500), '落叶'.repeat(11000)])('keeps one requested author 
   expect(outputs(2)[0]).toEqual(base)
   const [original, title, rule] = outputs(3)
   expect(original).toEqual(base)
-  expect(title.data.beforeVersion).toBe(base.data.version)
-  expect(rule.data.beforeVersion).toBe(title.data.afterVersion)
+  // The durable journal proves the full chain. The next model request
+  // receives the new version once, without repeating its predecessor.
+  expect(run.tools[1].result).toMatchObject({ data: { beforeVersion: base.data.version, afterVersion: title.data.afterVersion } })
+  expect(run.tools[2].result).toMatchObject({ data: { beforeVersion: title.data.afterVersion, afterVersion: rule.data.afterVersion } })
+  expect(title.data).not.toHaveProperty('beforeVersion')
+  expect(rule.data).not.toHaveProperty('operationId')
   const session = documents.registry.get(documentId)
   const changed = page.replace('安静区', '静园').replace('closingHour = 20', 'closingHour = 21')
   expect(session.read()).toMatchObject({ undoDepth: 1, model: { source: changed } })

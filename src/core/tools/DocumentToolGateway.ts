@@ -1227,7 +1227,8 @@ export class DocumentToolGateway implements ToolGateway {
 
   /** A successful file/open producer supplies facts; all consumers continue the same captured target here. */
   async completeOpenedDocument(runId: string, opened: { documentId: string; writable: boolean },
-    options: { selection?: 'select' | 'initialize' | 'preserve'; sourcePreviewChars?: number; includeCourseSurfaces?: boolean } = {}) {
+    options: { selection?: 'select' | 'initialize' | 'preserve'; sourcePreviewChars?: number; includeCourseSurfaces?: boolean; authoredDiskVersion?: string
+      htmlPreview?: (source: string, limit: number) => { chars: number; authorIndex: string } | undefined } = {}) {
     const writable = await this.attachRunDocument(runId, opened.documentId, opened.writable,
       options.selection === 'preserve' ? undefined : options.selection ?? 'select')
     await this.options.prepareInput?.(opened.documentId)
@@ -1235,9 +1236,15 @@ export class DocumentToolGateway implements ToolGateway {
     if (run.stopped) throw new ToolError('run-stopped', '任务已停止')
     this.authorizeDocument(run, snapshot)
     const target = this.capture(runId, snapshot, { kind: 'document' }, writable)
+    // Compare at the same revision that supplies the target, after preparation
+    // and drain. Keep the read cursor and hand edits even on an exact match.
+    const authored = options.authoredDiskVersion && snapshot.binding.kind === 'file' && !snapshot.dirty
+      && options.authoredDiskVersion === 'sha256:' + snapshot.binding.version && isHtmlDocument(snapshot)
     const preview = isSourceDocumentModel(snapshot.model)
-      ? this.previewSnapshot(runId, snapshot, { kind: 'document' }, options.sourcePreviewChars ?? 4000) : null
+      ? this.previewSnapshot(runId, snapshot, { kind: 'document' }, authored ? 0 : options.sourcePreviewChars ?? 4000,
+        authored ? undefined : options.htmlPreview) : null
     const source = preview ? { content: preview.text, truncated: preview.truncated,
+      ...(authored && { unchangedSinceWrite: true }),
       ...(preview.authoring ? { authoring: preview.authoring } : isHtmlDocument(snapshot) && htmlAuthorReadHint(preview.text)),
       ...(preview.nextCursor ? { nextCursor: preview.nextCursor } : {}),
       ...(writable ? { writableTarget: this.capture(runId, snapshot,
@@ -1245,6 +1252,7 @@ export class DocumentToolGateway implements ToolGateway {
     const surfaces = options.includeCourseSurfaces && snapshot.model.kind === 'course-v10'
       ? this.componentProjectFiles.createdSurfaceReceipts(runId, snapshot as ComponentProjectSnapshot) : undefined
     return { documentId: snapshot.documentId, kind: snapshot.model.kind, revision: snapshot.revision, target, writable,
+      ...(preview?.authorIndex && { authorIndex: preview.authorIndex }),
       ...(source ? { source, version: sourceDocumentVersion(snapshot) } : {}), ...(surfaces ? { course: { surfaceCount: surfaces.length, surfaces,
         note: '已有页面的 path 可供 project.apply，target 可供原生页面和状态工具直接接续。' } } : {}) }
   }
@@ -1457,14 +1465,17 @@ export class DocumentToolGateway implements ToolGateway {
     return this.previewSnapshot(runId, snapshot, target, maxChars)
   }
 
-  private previewSnapshot(runId: string, snapshot: DocumentSnapshot, target: ToolTarget, maxChars: number) {
+  private previewSnapshot(runId: string, snapshot: DocumentSnapshot, target: ToolTarget, maxChars: number,
+    htmlPreview?: (source: string, limit: number) => { chars: number; authorIndex: string } | undefined) {
     const author = documentAuthorSource(snapshot, target)
+    const index = author && htmlPreview?.(author.source, maxChars)
+    if (index) maxChars = index.chars
     const current = author?.source ?? readSemanticTarget(snapshot.model, target)
     this.recordContentRead(runId, snapshot, target)
     const content = typeof current === 'string' ? current : JSON.stringify(current)
     const nextCursor = content.length > maxChars ? `c${this.createId()}` : undefined
     if (nextCursor) this.cursors.set(nextCursor, { ...this.readIdentity(runId, snapshot, target), method: 'read', digest: documentDigest(content), offset: maxChars })
-    return { kind: target.kind, text: content.slice(0, maxChars), total: content.length, truncated: !!nextCursor,
+    return { kind: target.kind, ...(index && { authorIndex: index.authorIndex }), text: content.slice(0, maxChars), total: content.length, truncated: !!nextCursor,
       ...(nextCursor && { nextCursor }), ...(author?.authoring && { authoring: author.authoring }) }
   }
 
@@ -2636,7 +2647,7 @@ export class DocumentToolGateway implements ToolGateway {
 
   /** File paths are authorized by Main; opened source uses this same admission, planner, CAS and Session writer. */
   commitOpenedSource(input: { runId: string; operationId: string; call: ModelToolCall; snapshot: DocumentSnapshot;
-    target: Extract<ToolTarget, { kind: 'markdown-range' }>; content: string; rebased?: boolean; approvedOutside: boolean;
+    edits: readonly { from: number; to: number; text: string }[]; rebased?: boolean; approvedOutside: boolean;
     assertActive?: () => void }): Promise<ToolResult> {
     return this.executeIdentifiedCall(input.runId, input.operationId, input.call, async (operationId, requestDigest) => {
       const known = this.findReceipt(input.runId, operationId, requestDigest)
@@ -2647,14 +2658,19 @@ export class DocumentToolGateway implements ToolGateway {
       await this.attachRunDocument(input.runId, input.snapshot.documentId, !input.approvedOutside)
       const document = run.grant.documents.find(value => value.documentId === input.snapshot.documentId)!
       // A one-operation outside-file approval cannot expand an explicit range restriction.
-      if (!this.canWrite(run, input.snapshot, input.target) && !(input.approvedOutside && !(run.authorizedTargets.get(document.documentId)?.length ?? 0)))
-        throw new ToolError('not-authorized', '目标不在本次任务的可写范围')
+      const outside = input.approvedOutside && !run.authorizedTargets.get(document.documentId)?.length
+      const handles = input.edits.map(({ from, to }, index) => {
+        const target = { kind: 'markdown-range' as const, from, to }
+        if (!outside && !this.canWrite(run, input.snapshot, target))
+          throw new ToolError('not-authorized', (input.edits.length > 1 ? `第 ${index + 1} 处` : '') + '目标不在本次任务的可写范围')
+        return this.capturedHandle(input.runId, input.snapshot, target, false)
+      })
       this.operationLease(input.runId, operationId, input.snapshot.documentId)
       input.assertActive?.()
-      const handle = this.capturedHandle(input.runId, input.snapshot, input.target, false)
       return this.applyCanonicalMutations(input.runId, operationId, requestDigest,
-        [{ name: 'text.replace', input: { target: 'host-source-operation', content: input.content } }], input.call.input,
-        { handle, assertActive: input.assertActive, replaceFile: !input.rebased && input.call.name === 'file.write' })
+        input.edits.map(({ text }) => ({ name: 'text.replace', input: { target: 'host-source-operation', content: text } })), input.call.input,
+        { handles, assertActive: input.assertActive, replaceFile: !input.rebased && input.call.name === 'file.write' },
+        input.call.input && typeof input.call.input === 'object' && 'expectedVersion' in input.call.input ? input.snapshot : undefined)
     })
   }
 
@@ -3711,7 +3727,7 @@ export class DocumentToolGateway implements ToolGateway {
   }
 
   private async applyCanonicalMutations(runId: string, operationId: string, requestDigest: string,
-    mutations: BatchMutationCall[], captureInput: unknown, sourceOperation?: { handle: Handle; assertActive?: () => void; replaceFile: boolean },
+    mutations: BatchMutationCall[], captureInput: unknown, sourceOperation?: { handles: Handle[]; assertActive?: () => void; replaceFile: boolean },
     expectedDocument?: DocumentSaveExpectedDocument): Promise<ToolResult> {
     const reflow=mutations.find(mutation=>mutation.name==='object.layout'&&mutation.input.intent.kind==='reflow')
     if(reflow?.name==='object.layout'&&reflow.input.intent.kind==='reflow'){
@@ -3719,7 +3735,7 @@ export class DocumentToolGateway implements ToolGateway {
       return this.applyExistingLayout(runId,operationId,requestDigest,reflow.input.targets,reflow.input.intent)
     }
     const run = this.run(runId)
-    const observedHandles = sourceOperation ? [sourceOperation.handle] : await this.captureMutationHandles(runId, mutations, captureInput)
+    const observedHandles = sourceOperation?.handles ?? await this.captureMutationHandles(runId, mutations, captureInput)
     if (observedHandles.some(handle => handle.documentId !== observedHandles[0].documentId)) throw new ToolError('cross-document-batch', '批量原子操作只能属于同一文档')
     const session = this.registry.get(observedHandles[0].documentId)
     const snapshot = await session.drain()
@@ -3807,7 +3823,8 @@ export class DocumentToolGateway implements ToolGateway {
       if (target.kind === 'course-instance' && target.authorField && mutation.name !== 'text.replace'
         && !(target.authorField.kind === 'image' && mutation.name === 'media.apply' && mutation.input.fit === undefined))
         throw new ToolError('invalid-target', '内部作者字段只授权该字段内容；整对象修改请重新选择整个对象')
-      if (sourceField(target) && isSourceDocumentModel(model) && isSourceDocumentModel(snapshot.model)) target = mapAcknowledgedSourceTarget(target, sourceSplices, snapshot.model.source, model.source)
+      if (sourceOperation && target.kind === 'markdown-range') target = mapAcknowledgedRange(target, sourceSplices, 'literal')
+      else if (sourceField(target) && isSourceDocumentModel(model) && isSourceDocumentModel(snapshot.model)) target = mapAcknowledgedSourceTarget(target, sourceSplices, snapshot.model.source, model.source)
       if (model.kind === 'markdown' && mutation.name === 'text.format' && (target.kind === 'markdown-range' || target.kind === 'text-selection')) {
         const ranges = target.kind === 'markdown-range' ? [target] : target.fragments.map(fragment => {
           if (fragment.target.kind !== 'markdown-range') throw new ToolError('invalid-target', 'Markdown 格式需要正文范围')

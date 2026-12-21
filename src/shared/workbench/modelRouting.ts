@@ -21,11 +21,20 @@ export function resolveModelProtocol(connection: ModelConnectionSnapshot, model:
 export const effectiveModelProtocol = (selection: Pick<ModelSelection, 'connection' | 'model' | 'apiProtocol' | 'capabilityModel'>): ModelApiProtocol =>
   selection.apiProtocol ?? resolveModelProtocol(selection.connection, selection.capabilityModel ?? selection.model)
 
-// These Responses models place top-level instructions after input. Don't infer
-// support for developer tool items from a proxy's advertised model name.
-export function usesResponsesInputPrefix(selection: ModelSelection): boolean {
+function nativeResponses(selection: ModelSelection) {
   const protocol = effectiveModelProtocol(selection)
-  return inputInstructionsModel.test((selection.capabilityModel ?? selection.model).toLowerCase())
-    && (protocol === 'chatgpt-responses' || protocol === 'openai-responses'
-      && selection.connection.baseURL.replace(/\/+$/, '') === 'https://api.openai.com/v1')
+  return protocol === 'chatgpt-responses' || protocol === 'openai-responses'
+    && selection.connection.baseURL.replace(/\/+$/, '') === 'https://api.openai.com/v1'
+}
+
+// Only the newer family places top-level instructions after input.
+export function usesResponsesInputPrefix(selection: ModelSelection): boolean {
+  return nativeResponses(selection) && inputInstructionsModel.test((selection.capabilityModel ?? selection.model).toLowerCase())
+}
+
+// Luna supports tool search but keeps its instructions at the front. Never
+// infer native tool item support from a proxy's advertised model name.
+export function usesResponsesToolAdditions(selection: ModelSelection): boolean {
+  const model = (selection.capabilityModel ?? selection.model).toLowerCase()
+  return nativeResponses(selection) && (inputInstructionsModel.test(model) || /^gpt-6-luna(?:-\d{4}-\d{2}-\d{2})?$/.test(model))
 }

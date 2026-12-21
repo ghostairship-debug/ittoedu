@@ -4,7 +4,7 @@ import type { ToolResult } from '../../shared/workbench/tools'
 import type { ExportReceipt, SaveReceipt } from '../../shared/workbench/toolPorts'
 import { agentFileMutationNames } from './AgentFileTools'
 import { publicOperationReceipt as projectReceipt, publicWriteToolResult } from './publicWriteReceipt'
-import { boundedToolResult } from './modelDeliveryBudget'
+import { boundedToolResult, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits } from './modelDeliveryBudget'
 import { officeModelResult } from './officeModelResult'
 import type { ContentApplyDiagnostic, ContentApplyRequest, ContentApplyResult, ContentApplySource, ContentObjectDraft } from '../contentApply/planning/types'
 import type { ComponentDefinition, ComponentEdit, ComponentImplementation } from '../../shared/contracts/component-platform'
@@ -148,25 +148,35 @@ function contentApplyFileNavigation(result: ToolResult): Record<string, unknown>
   return navigation
 }
 
-/** Model replies describe committed paths; normalized document values stay in the host receipt. */
-function legacyModelToolResult(toolName: string, result: ToolResult): ToolResult {
-  result = publicWriteToolResult(toolName, result)
-  // Pixel references are host-only transport input, not authored text or model capabilities.
-  if (result.kind === 'read' && result.images) {
-    const { images: _images, ...textResult } = result
-    result = textResult
-  }
-  if (result.kind === 'document-operation') return { ...result, result: projectReceipt(result.result) }
-  if (toolName === 'view.check' && result.kind === 'read' && record(result.data) && record(result.data.check)) {
+/** A batch owns one last usable observation. Retain intermediate action facts
+ * separately so a long path does not repeat every frame and its controls. */
+export function viewCheckModelResult(result: ToolResult, includeIssues = false): ToolResult {
+  if (result.kind === 'read' && record(result.data) && record(result.data.check)) {
     const { fullObservation: _full, check: original, ...data } = result.data
     const check = original as unknown as ViewCheckReceipt
     if (Array.isArray(check.steps) && check.steps.every(step => step?.result)) {
       const { initial, steps, ...facts } = check
+      // There is no intermediate frame when the initial observation failed.
+      if (includeIssues && !steps.length) return result
+      const problems = (frame: ToolResult | undefined, index: number) => {
+        if (!includeIssues || index === check.observationStep || frame?.kind !== 'read' || !record(frame.data)) return
+        const { errors, diagnostics, quickFacts, observationIssues } = frame.data
+        const issues: Record<string, unknown> = {}
+        if (record(quickFacts) && Array.isArray(quickFacts.issues) && quickFacts.issues.length) issues.quickFacts = quickFacts
+        if (Array.isArray(observationIssues) && observationIssues.length) issues.observationIssues = observationIssues
+        if (Array.isArray(errors) && errors.length) issues.errors = errors
+        const extra = Array.isArray(diagnostics) && diagnostics.filter(text => !Array.isArray(data.diagnostics) || !data.diagnostics.includes(text))
+        if (extra && extra.length) issues.diagnostics = extra
+        if (Object.keys(issues).length) return issues
+      }
+      const initialIssues = problems(initial, -1)
       return { ...result, data: { ...data, check: {
         ...facts,
+        ...(initialIssues && { initial: initialIssues }),
         ...(initial?.kind === 'error' ? { initial: { code: initial.code, message: initial.message } } : {}),
         steps: steps.map(({ result, ...step }) => ({
           ...step,
+          ...problems(result, step.index),
           ...(result.kind === 'error' ? { code: result.code, message: result.message } : {}),
           ...((result.kind === 'read' || result.kind === 'error') && record(result.data) ? {
             ...(result.data.actionReceipt ? { actionReceipt: result.data.actionReceipt } : {}),
@@ -176,6 +186,19 @@ function legacyModelToolResult(toolName: string, result: ToolResult): ToolResult
       } } }
     }
   }
+  return result
+}
+
+/** Model replies describe committed paths; normalized document values stay in the host receipt. */
+function legacyModelToolResult(toolName: string, result: ToolResult): ToolResult {
+  result = publicWriteToolResult(toolName, result)
+  // Pixel references are host-only transport input, not authored text or model capabilities.
+  if (result.kind === 'read' && result.images) {
+    const { images: _images, ...textResult } = result
+    result = textResult
+  }
+  if (result.kind === 'document-operation') return { ...result, result: projectReceipt(result.result) }
+  if (toolName === 'view.check') return viewCheckModelResult(result)
   if (/^(?:html|view)\.(?:observe|navigate|click|input)$/.test(toolName) && result.kind === 'read'
     && record(result.data) && Object.hasOwn(result.data, 'fullObservation')) {
     const { fullObservation: _full, ...data } = result.data
@@ -237,6 +260,57 @@ function compactResourceNotices(diagnostics: ContentApplyDiagnostic[]) {
     const what = item.code === 'dynamic-html-preserved' ? '动态生成的 HTML' : '动态资源引用'
     return [{ ...item, count, message: what + '已保留，静态分析无法确认全部资源，运行情况另验。' }]
   })
+}
+
+/** File search returns source-ordered hits. Share only coordinates from the
+ * same revision and view. The individual raw patch ranges stay on each hit. */
+function grepOverview(data: Record<string, unknown>) {
+  const { matches } = data
+  if (!Array.isArray(matches) || matches.length < 2 || !record(matches[0])) return
+  const { version, view, offsetUnit } = matches[0]
+  if (!matches.every(hit => record(hit) && hit.path === data.path && hit.version === version && hit.view === view
+    && hit.offsetUnit === offsetUnit && typeof hit.excerptOffset === 'number' && typeof hit.excerpt === 'string')) return
+  const excerpts: { offset: number; text: string }[] = []
+  const locations = matches.map(({ path, version, view, offsetUnit, excerptOffset, excerpt, ...location }) => {
+    const last = excerpts.at(-1)
+    const overlap = last ? last.offset + last.text.length - excerptOffset : -1
+    if (last && overlap >= 0) last.text += excerpt.slice(overlap)
+    else excerpts.push({ offset: excerptOffset, text: excerpt })
+    return location
+  })
+  return { ...data, version, view, offsetUnit, matches: locations, excerpts }
+}
+
+/** Compact only the copy for an agent. Keep the transaction, exact notices
+ * and public MCP contract intact for other consumers. */
+export function agentFileReceipt(name: string, result: ToolResult): ToolResult {
+  if (result.kind !== 'read' || !record(result.data)) return result
+  if (name === 'file.grep' && !('modelDelivery' in result)) {
+    const data = grepOverview(result.data)
+    const compact = data && { ...result, data }
+    // Omission pointers must always refer to the original tool record.
+    return compact && modelJsonFits(compact, MODEL_DELIVERY_BYTES) ? compact : result
+  }
+  if (name === 'file.patch') {
+    const { documentResult, ...facts } = result.data as Record<string, unknown> & { documentResult?: DocumentOperationResult }
+    // Only terminal, unambiguous successes. An operation in doubt still
+    // needs its full identity. The next edit needs just the resulting version.
+    if (facts.beforeVersion && facts.afterVersion && (documentResult?.status === 'applied'
+      && !documentResult.appliedChanges && facts.status === documentResult.status && facts.operationId === documentResult.operationId
+      || !documentResult && facts.status === 'written' && facts.saved === true)) {
+      const { operationId: _operation, beforeVersion: _base, ...current } = facts
+      return { ...result, data: current }
+    }
+  }
+  if (name !== 'file.save' || result.data.status !== 'saved') return result
+  const warnings = result.data.warnings
+  if (!Array.isArray(warnings) || !warnings.every(item => typeof item === 'string')) return result
+  const counts = new Map<string, number>()
+  for (const text of warnings) counts.set(text, (counts.get(text) ?? 0) + 1)
+  if (counts.size === warnings.length) return result
+  const summary = { warnings: [...counts.keys()], warningCounts: [...counts.values()] }
+  if (modelJsonBytes(summary) >= modelJsonBytes(warnings)) return result
+  return { ...result, data: { ...result.data, ...summary } }
 }
 
 /** Legacy journal projection and all current public consumers share one delivery ceiling. */

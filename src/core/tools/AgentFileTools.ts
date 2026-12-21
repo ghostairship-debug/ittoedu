@@ -15,6 +15,10 @@ const htmlView = z.enum(['author', 'raw']).optional()
 const version = z.string().min(1)
 const content = z.string()
 const paths = z.array(path).min(1)
+export const filePatchEdit = z.strictObject({ oldText: z.string().min(1), newText: content,
+  range: z.strictObject({ from: z.number().int().min(0), to: z.number().int().min(0) }).optional() })
+export const filePatchEdits = z.strictObject({ edits: z.array(filePatchEdit).min(1) })
+const patchFile = { path, expectedVersion: version.optional() }
 export const sourceDraft = z.strictObject({ kind: z.enum(['html', 'text', 'markdown']), content: content.min(1), from: z.string().min(1).optional().describe('从当前网页另建副本时填文档 target，继承人改和引用。') })
 export const namedFile = z.object({ path: path.optional(), name: z.string().min(1), kind: z.enum(['markdown', 'text', 'html', 'course-v10']).optional(),
     prepareParent: z.literal(true).optional().describe('在工作区内按需创建目标父目录。') }).strict()
@@ -30,13 +34,13 @@ export const agentFileSchemas = {
   'file.create': z.union([sourceDraft, namedFile]),
   'file.read': z.object({ path, cursor: z.string().min(1).optional(), limit: z.number().int().min(1).optional(), view: htmlView,
     offset: z.number().int().nonnegative().optional().describe('从 0 开始的 UTF-16 偏移，可用 file.grep 同一视图的 offset，与 cursor 互斥。') }).strict(),
-  'file.grep': z.object({ view: htmlView, path: path.optional(), query: z.string().min(1), cursor: z.string().uuid().optional(), limit: z.number().int().min(1).optional() }).strict(),
+  'file.grep': z.object({ view: htmlView, path: path.optional(), query: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
+    cursor: z.string().uuid().optional(), limit: z.number().int().min(1).optional() }).strict(),
   'file.write': z.discriminatedUnion('mode', [
     z.object({ mode: z.literal('create'), path, content, from: sourceDraft.shape.from }).strict(),
     z.object({ mode: z.literal('replace'), path, content, expectedVersion: version.optional() }).strict(),
   ]),
-  'file.patch': z.object({ path, expectedVersion: version.optional(), oldText: z.string().min(1), newText: content,
-    range: z.object({ from: z.number().int().min(0), to: z.number().int().min(0) }).strict().optional() }).strict(),
+  'file.patch': z.union([filePatchEdit.extend(patchFile), filePatchEdits.extend(patchFile)]),
   'file.mkdir': z.object({ path: path.optional(), name: z.string().min(1) }).strict(),
   'file.copy': z.object({ sources: paths, destination: path, name: z.string().min(1).optional(),
     sourceVersion: z.enum(['disk', 'current']).optional(), flushFirst: z.boolean().optional(), resourcePolicy: z.enum(['copy', 'cancel']).optional() }).strict(),
@@ -64,9 +68,9 @@ const fileDescriptors = (Object.keys(agentFileSchemas) as AgentFileToolName[]).m
     'file.read': fileReadDescription,
     'file.versions': '按工作空间相对路径查这份文件保存过的本地版本。按版本名称和实际日期核对，无法唯一确认请用户选择。路径用 / 分隔。',
     'file.archive': '仅将选定的本地历史版本文件打包为 ZIP。commit 和 paths 取自 file.versions，仅收录用户要交付的完整文件，destination 用工作空间相对路径。保留当前文件，不对外发送。',
-    'file.grep': '在文件或目录按字面量搜索 UTF-8 正文。HTML 视图同 file.read，author 下手改另列 handEdits，range 是供 file.patch 使用的原文范围。可用 raw 查完整原文。截断用 cursor 续读。',
+    'file.grep': '在文件或目录按字面量搜索 UTF-8 正文。query 可给字符串数组，一次定位多个词，命中按源码位置排列。HTML 视图同 file.read，author 下手改另列 handEdits，range 供 file.patch 定位原文。截断用相同 query 和返回的 nextCursor 传入 cursor 续读。',
     'file.write': '直接写入完整普通 UTF-8 内容（含 Markdown、HTML 和代码）。mode=create 新建并保存文件，工作空间内自动补齐父目录，已有文件不覆盖，无需先 file.create。mode=replace 覆盖文件当前内容，无需先 file.read；如携带 expectedVersion 则校验版本一致后再写入，不一致时报版本冲突。替换已打开文件只提交文档事务，不自动保存。以返回的 saved 确认落盘。',
-    'file.patch': '按唯一 oldText 或明确 range 局部修改 UTF-8 文件，expectedVersion 可省略；提供时仍校验版本。原文不存在、匹配不唯一或版本冲突时，先读当前内容修正，勿重复旧补丁。已打开文件只提交文档事务。',
+    'file.patch': '同一文件多处局改用 edits:[{oldText,newText,range?}]，各项匹配同一版原文、不可重叠，一次提交，失败全部不改。单处也可直接传 oldText 和 newText。oldText 须唯一或给出原文 range。可选 expectedVersion 校验版本。已打开文件不自动保存。',
     'file.mkdir': '在工作空间或已明确授权的位置新建文件夹，目标已存在时失败。path 指定父文件夹，name 只填写单独的文件夹名称；path 省略时放在工作空间根目录。',
     'file.copy': '把 sources 复制到已有文件夹 destination，保留原名，逐项返回结果，目标已存在时不覆盖。单个源可用 name 指定副本名称（含后缀，不含路径）。同目录改编可直接传 {"sources":["母稿.glx"],"destination":".","name":"改编稿.glx"}。sourceVersion=disk（默认）复制磁盘版本，未保存的源在 outcome 标记 copied=disk-version。sourceVersion=current 序列化当前已提交的编辑草稿，源文件保持未保存，不先保存源文件。flushFirst=true 等价 current。',
     'file.move': '把 sources 移动到 destination 文件夹，已打开文档的路径绑定由宿主协调；逐项返回结果。',

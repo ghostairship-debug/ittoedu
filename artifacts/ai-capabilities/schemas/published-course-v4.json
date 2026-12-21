@@ -1423,6 +1423,10 @@
                           "minimum": 0,
                           "type": "integer"
                         },
+                        "textOrigin": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
                         "textRevision": {
                           "additionalProperties": false,
                           "properties": {
@@ -1456,6 +1460,10 @@
                             "suffix"
                           ],
                           "type": "object"
+                        },
+                        "textVersion": {
+                          "minLength": 1,
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -1750,6 +1758,10 @@
                           "minimum": 0,
                           "type": "integer"
                         },
+                        "textOrigin": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
                         "textRevision": {
                           "additionalProperties": false,
                           "properties": {
@@ -1783,6 +1795,10 @@
                             "suffix"
                           ],
                           "type": "object"
+                        },
+                        "textVersion": {
+                          "minLength": 1,
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -3135,6 +3151,10 @@
                                               "minimum": 0,
                                               "type": "integer"
                                             },
+                                            "textOrigin": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
                                             "textRevision": {
                                               "additionalProperties": false,
                                               "properties": {
@@ -3168,6 +3188,10 @@
                                                 "suffix"
                                               ],
                                               "type": "object"
+                                            },
+                                            "textVersion": {
+                                              "minLength": 1,
+                                              "type": "string"
                                             }
                                           },
                                           "required": [
@@ -3462,6 +3486,10 @@
                                               "minimum": 0,
                                               "type": "integer"
                                             },
+                                            "textOrigin": {
+                                              "minLength": 1,
+                                              "type": "string"
+                                            },
                                             "textRevision": {
                                               "additionalProperties": false,
                                               "properties": {
@@ -3495,6 +3523,10 @@
                                                 "suffix"
                                               ],
                                               "type": "object"
+                                            },
+                                            "textVersion": {
+                                              "minLength": 1,
+                                              "type": "string"
                                             }
                                           },
                                           "required": [

@@ -1,50 +1,115 @@
 {
-  "description": "按唯一 oldText 或明确 range 局部修改 UTF-8 文件，expectedVersion 可省略；提供时仍校验版本。原文不存在、匹配不唯一或版本冲突时，先读当前内容修正，勿重复旧补丁。已打开文件只提交文档事务。",
+  "description": "同一文件多处局改用 edits:[{oldText,newText,range?}]，各项匹配同一版原文、不可重叠，一次提交，失败全部不改。单处也可直接传 oldText 和 newText。oldText 须唯一或给出原文 range。可选 expectedVersion 校验版本。已打开文件不自动保存。",
   "inputSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "additionalProperties": false,
-    "properties": {
-      "expectedVersion": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "newText": {
-        "type": "string"
-      },
-      "oldText": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "path": {
-        "maxLength": 32767,
-        "minLength": 1,
-        "type": "string"
-      },
-      "range": {
+    "anyOf": [
+      {
         "additionalProperties": false,
         "properties": {
-          "from": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
+          "expectedVersion": {
+            "minLength": 1,
+            "type": "string"
           },
-          "to": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
+          "newText": {
+            "type": "string"
+          },
+          "oldText": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 32767,
+            "minLength": 1,
+            "type": "string"
+          },
+          "range": {
+            "additionalProperties": false,
+            "properties": {
+              "from": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "to": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "type": "object"
           }
         },
         "required": [
-          "from",
-          "to"
+          "oldText",
+          "newText",
+          "path"
+        ],
+        "type": "object"
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "edits": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "newText": {
+                  "type": "string"
+                },
+                "oldText": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "range": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "from": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "to": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "from",
+                    "to"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "oldText",
+                "newText"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "expectedVersion": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 32767,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "edits",
+          "path"
         ],
         "type": "object"
       }
-    },
-    "required": [
-      "path",
-      "oldText",
-      "newText"
     ],
     "type": "object"
   },

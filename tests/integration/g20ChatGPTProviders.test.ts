@@ -31,15 +31,20 @@ function request(): ModelRequest { return { requestId: 'test', selection: { mode
   tools: [{ name: 'text.replace', description: 'replace', inputSchema: { type: 'object', properties: { text: { type: 'string' } } } }] } }
 async function collect(provider: ChatGPTResponsesProvider, input: ModelRequest, signal?: AbortSignal) { const events: ModelEvent[] = []; for await (const event of provider.stream(input, { signal })) events.push(event); return events }
 
-it.each(['chatgpt-responses', 'openai-responses'] as const)('preserves the rendered prefix and decodes later tools through %s', async protocol => {
+it.each([
+  ['chatgpt-responses', 'gpt-6.3-astra'], ['openai-responses', 'gpt-6.3-astra'],
+  ['chatgpt-responses', 'gpt-6-luna'], ['openai-responses', 'gpt-6-luna'],
+] as const)('preserves the rendered prefix and decodes later tools through %s on %s', async (protocol, model) => {
   const input = request()
-  input.selection.model = 'gpt-6.3-astra'
+  input.selection.model = model
+  const luna = model === 'gpt-6-luna'
   if (protocol === 'openai-responses') {
     input.selection.parameters = { tool_choice: 'auto' }
-    input.selection.connection.protocol = 'openai-chat' // public API defaults to chat, route the documented model
+    input.selection.connection.protocol = luna ? 'openai-responses' : 'openai-chat'
     input.selection.connection.baseURL = 'https://api.openai.com/v1'
     input.selection.connection.auth = { kind: 'api-key', credentialRef: 'own-ref' }
   }
+  if (luna) input.selection.parameters = { ...input.selection.parameters, service_tier: 'priority' }
   const tool = (name: string) => ({ name, description: name, inputSchema: { type: 'object', properties: {} } })
   const native: ModelJsonObject[] = [{ type: 'reasoning', encrypted_content: 'opaque' },
     { type: 'function_call', name: modelToolWireName('file.open'), call_id: 'opened', arguments: '{}' }]
@@ -60,8 +65,13 @@ it.each(['chatgpt-responses', 'openai-responses'] as const)('preserves the rende
     return provider.prepare({ ...input, toolAdditions: history.project(1, 0) }, { measurePayload: body => JSON.stringify(body).length })
   }
   const first = JSON.parse(prepare().serialized)
-  expect(first).not.toHaveProperty('instructions')
-  expect(first.input[0]).toEqual({ role: 'developer', content: [{ type: 'input_text', text: '固定指引' }] })
+  if (luna) {
+    expect(first).toMatchObject({ model, instructions: '固定指引', service_tier: 'priority' })
+    expect(first.input[0].role).toBe('user')
+  } else {
+    expect(first).not.toHaveProperty('instructions')
+    expect(first.input[0]).toEqual({ role: 'developer', content: [{ type: 'input_text', text: '固定指引' }] })
+  }
   input.messages = [...input.messages, { role: 'assistant', content: '', nativeResponses: { protocol, responseId: 'opened-id', output: native } },
     { role: 'tool', tool_call_id: 'opened', content: 'opened' }]
   const added = ['document.export', 'file.save', 'text.replace']
@@ -69,6 +79,7 @@ it.each(['chatgpt-responses', 'openai-responses'] as const)('preserves the rende
   const sent = prepare()
   expect(sent.tokens).toBe(sent.serialized.length)
   const after = JSON.parse(sent.serialized)
+  expect(after.instructions).toBe(first.instructions)
   expect(after.tools).toEqual(first.tools)
   expect(after.input).toEqual([...first.input, ...native, { type: 'function_call_output', call_id: 'opened', output: 'opened' },
     { type: 'additional_tools', role: 'developer', tools: added.map(name => expect.objectContaining({ name: modelToolWireName(name) })) }])

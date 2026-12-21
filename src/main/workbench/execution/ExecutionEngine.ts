@@ -4,14 +4,14 @@ import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { programWritingContext } from './programWritingContext'
 import { FROZEN_HTML_DRAFT, FROZEN_HTML_INPUT, copiedPages, hasTextAlternatives, manuscriptLookup,
-  htmlSourceInputs, ordinaryInput, ordinaryPage, pageHandEdits, programSelection, writtenPages } from './ordinaryReply'
+  htmlOpenPreview, htmlSourceInputs, ordinaryInput, ordinaryPage, pageHandEdits, programSelection, writtenPages } from './ordinaryReply'
 import { programSelectionContext } from './programSelectionContext'
 import { boundedModelValue } from '../../../core/tools/modelDeliveryBudget'
 import { htmlAuthorRead } from '../../../core/tools/htmlAuthorRead'
 import type { PageSource } from '../../../shared/html/pageSources'
 import { programRecordExcerpts } from '../../../shared/html/programDataContext'
-import { authorSourceAfterEdits } from './AgentFileText'
-import { matchHtmlTextPatch, matchTextPatch } from './textPatchMatch'
+import { authorSourceAfterEdits, pendingRewriteSource } from './AgentFileText'
+import { applyTextPatches, matchTextPatches } from './textPatchMatch'
 import { compileProgramRouteEdit, routeApply, type ProgramRouteBase } from './programRouteEdit'
 import { compileProgramSelection, prepareProgramEdit, refreshProgramSelection, selectionApply, type ProgramEditSelection } from './programSelectionEdit'
 import { verifyProgramEdit, programVerificationSummary, programLayoutIssues, type ProgramLayoutCheck } from './programEditVerification'
@@ -40,7 +40,7 @@ import { directOutputIssue, executionAdvancementMode as effectiveAdvancementMode
 import { HTML_DRAFT_COMMIT_ITEM_ID, type ExecutionEvent, type ExecutionEventInput } from '../../../shared/workbench/executionEvents'
 import type { ModelChatMessage, ModelEvent, ModelJsonObject, ModelProvider, ModelRequest, ModelToolDefinition, PreparedModelRequest, ModelStreamOptions } from '../../../shared/workbench/modelProvider'
 import { modelAcceptsImages } from '../../../shared/workbench/modelProvider'
-import { effectiveModelProtocol, usesResponsesInputPrefix } from '../../../shared/workbench/modelRouting'
+import { effectiveModelProtocol, usesResponsesToolAdditions } from '../../../shared/workbench/modelRouting'
 import { captureMainTiming, ExecutionEventStore, type ExecutionTimingMark, type ExecutionTimingStage } from './ExecutionEventStore'
 import { conflictsWithUnresolvedEffects, type UnresolvedEffect } from './executionEffectScope'
 import { committed, fileCreated, persistedToolWork, executionCompletionIssues, executionExitDecision, executionFinalReply, textDeliveryBody, runningExecutionJobs, unresolvedToolFailures, runEndSummary, serviceToolOutcome, toolFailed,
@@ -53,7 +53,7 @@ import type { BodyStreamingObservation } from '../../../shared/workbench/bodyStr
 import type { ModelSelection } from '../../../shared/workbench/modelProvider'
 import type { LocalToolRunPreview, ObservationResult, VisualAnalysisPort } from '../../../shared/workbench/toolPorts'
 import type { ModelToolCall, ToolResult, ToolTarget } from '../../../shared/workbench/tools'
-import { isCourseInstanceRange, mapMarkdownRange, readEditableTargetContent, readTarget } from '../../../core/tools/ToolTargets'
+import { isCourseInstanceRange, readEditableTargetContent, readTarget } from '../../../core/tools/ToolTargets'
 import { executionContentOutputSchema } from '../../../shared/workbench/executionDesktop'
 import type { AttachmentService } from '../attachments/AttachmentService'
 import { projectExecutionContext, contextMessageId, contextSourceIndex, projectImagesForTextModel, initialHistorySources, ContextProjectionMetadata, ToolDisclosureHistory, projectCurrentToolResult, executionContextCapabilityProfile, executionContextToolProfile, toolResultSource } from './ExecutionContextProjection'
@@ -71,7 +71,7 @@ import { USER_QUESTION_TOOL, USER_QUESTION_USAGE_GUIDANCE, answerForModel, answe
   userQuestionView, advancementModeForAnswer, type UserAnswer, type UserQuestionView } from '../../../shared/workbench/userQuestion'
 import { DEFAULT_PERMISSION_MODE, recordedPermissionMode, isInsideRoot, type ApprovalDecision, type ApprovalView, type ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
 import { modelGenerationRetry, waitForGenerationRetry } from './modelGenerationRetry'
-import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileRegistration, agentFileSchemas, sourceDraft, agentFileTools, agentFileMutationNames, isAgentFileTool, type AgentFileService } from '../../../core/tools/AgentFileTools'
+import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileRegistration, agentFileSchemas, filePatchEdit, filePatchEdits, sourceDraft, agentFileTools, agentFileMutationNames, isAgentFileTool, type AgentFileService } from '../../../core/tools/AgentFileTools'
 import { isOfficeContentTool, officeCardMutationSchema, officeContentSchemas } from '../../../core/tools/OfficeContentTools'
 import { taskNoteTool, taskNoteInputSchema, initialWorkingNote, continuedWorkingNote, prepareTaskNote } from '../../../core/tools/TaskNoteTools'
 import { artifactDeliverySource, hostArtifactSaveSchema, hostArtifactSaveTool, resolveArtifactSource, resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
@@ -123,6 +123,8 @@ import { existingDeliverySummary, existingDeliveryVersion, hasPendingOfficeDraft
 import { frozenNativeTaskTargetContexts } from '../delegation/frozenNativeTaskTargetContexts'
 import { formalCreationScopeVersion, formalCreationReviewContent } from '../../../core/tools/creationReviewScope'
 import { modelToolWireName } from '../providers/OpenAIChatProvider'
+import { disclosedOrder, extendResponsesTurn, previousResponsesTurn, rememberResponsesTurn, responsesTurnScope, type ResponsesTurn } from './ResponsesTurn'
+import { htmlPageChanges } from './htmlPageChanges'
 import { executionAffinityConversation, executionAffinityIdentity } from './executionSessionAffinity'
 
 const EDITABLE_SOURCE_GUIDANCE = '在效果相当时，优先采用容易继续修改的标准写法。常改的文字尽量保留为文字，重复使用的数据和规则尽量共用来源。复杂视觉和交互按作品需要自由实现。'
@@ -219,6 +221,8 @@ function frozenReviewIdentity(grant: FrozenReviewGrant): NonNullable<ExecutionRu
 interface ActiveRun {
   /** Frozen host tree identity for OAuth routing only; Provider retains account/model isolation. */
   affinityConversationId: string
+  responsesScope?: string
+  priorTurn?: ResponsesTurn
   contentOutput?: { targetHandle: string; originalText?: string }
   acknowledgedTaskStatus?: 'completed' | 'partial'
   textOnly?: boolean
@@ -230,7 +234,8 @@ interface ActiveRun {
   htmlFileAtSend?: { documentId: string; path: string; revision: number; target: string }
   /** Same source as the sent document, including the software-owned edits
    * deliberately omitted from the model's author view. */
-  submittedPage?: { documentId: string; revision: number; indexed?: boolean }
+  submittedPage?: { documentId: string; revision: number; searchable: boolean; update?: ModelChatMessage
+    rewriteSource?: string; files?: PageSource[]; versions?: Map<string, string> }
   htmlTarget?: string
   copySource?: { source: string; resources: DocumentResources }
   namedDiscovery?: boolean
@@ -456,13 +461,22 @@ function rememberFileReads(active: ActiveRun, messages: readonly ModelChatMessag
 }
 
 // A tool result in the same model response has not reached the author yet.
-function rewriteBasis(active: ActiveRun, requestId: string, filename: string, doc?: Pick<DocumentSnapshot, 'documentId' | 'epoch'>) {
+function rewriteBasis(active: ActiveRun, requestId: string, filename: string, doc?: Pick<DocumentSnapshot, 'documentId' | 'epoch'>,
+  replacement = false) {
   const { record, submittedPage } = active
   const prefix = doc && 'document:' + doc.documentId + ':' + doc.epoch + ':'
   const sent = doc && record.input.documents.find(item => item.documentId === doc.documentId)
   let firstPreview: number | undefined, firstPatch: number | undefined
   let partialDiskVersion: string | undefined
   const diskPatches: { before: string; after: string }[] = []
+  function afterPatches(version: string) {
+    for (let j = diskPatches.length - 1; j >= 0; j--) {
+      const patch = diskPatches[j]!
+      if (patch.before !== version) break
+      version = patch.after
+    }
+    return version
+  }
   const initial = sent?.revision ?? (doc && submittedPage?.documentId === doc.documentId ? submittedPage.revision : undefined)
   for (let i = record.tools.length - 1; i >= 0; i--) {
     const prior = record.tools[i]!
@@ -478,7 +492,7 @@ function rewriteBasis(active: ActiveRun, requestId: string, filename: string, do
       continue
     }
     if (name !== 'file.read' && name !== 'file.write' && name !== 'file.open' && name !== 'file.create') continue
-    const data = prior.result.data as { version?: string; afterVersion?: string; path?: string } | null
+    const data = prior.result.data as { version?: string; afterVersion?: string; path?: string; advisories?: unknown } | null
     const version = name === 'file.write' ? data?.afterVersion : data?.version
     if (typeof version !== 'string' || !data) continue
     if (prefix && name === 'file.write' && version.startsWith(prefix))
@@ -488,19 +502,14 @@ function rewriteBasis(active: ActiveRun, requestId: string, filename: string, do
       && data.path && !path.relative(filename, data.path)) {
       // Advance only from the author's known disk source. A later successful
       // patch can otherwise absorb an unseen external edit into the basis.
-      let diskVersion = version
-      for (let j = diskPatches.length - 1; j >= 0; j--) {
-        const patch = diskPatches[j]!
-        if (patch.before !== diskVersion) break
-        diskVersion = patch.after
-      }
+      const diskVersion = afterPatches(version)
       // A later excerpt cannot supersede a previous writer or whole-file read.
       // Keep the earliest partial version as a conflict check if it was the only evidence.
       if (name === 'file.read' && !active.deliveredFileReads.has(prior.callId)) {
         partialDiskVersion = diskVersion
         continue
       }
-      return { diskVersion, revision: firstPatch }
+      return { diskVersion, revision: firstPatch, authored: name === 'file.write' && !data.advisories }
     }
     if (!prefix || !version.startsWith(prefix)) continue
     const revision = Number(version.slice(prefix.length))
@@ -508,7 +517,16 @@ function rewriteBasis(active: ActiveRun, requestId: string, filename: string, do
     // Reopening or reading part of the file must not advance an earlier basis.
     firstPreview = revision
   }
+  const dependency = submittedPage?.versions?.get(filename)
+  if (dependency?.startsWith('sha256:')) return { diskVersion: afterPatches(dependency), revision: firstPatch }
+  if (prefix && dependency?.startsWith(prefix)) return Number(dependency.slice(prefix.length))
   if (initial === undefined && partialDiskVersion) return { diskVersion: partialDiskVersion, revision: firstPatch }
+  // A change notice can locate an edit, but it is not a whole-file read.
+  // Merge a rewrite from the previous page until a full current read or
+  // an earlier write above supplies a newer basis. Never grant a stale target.
+  if (replacement && submittedPage?.rewriteSource !== undefined && sent && sent.epoch === doc?.epoch
+    && submittedPage.documentId === doc?.documentId && initial !== undefined)
+    return { revision: initial, source: submittedPage.rewriteSource }
   return initial ?? firstPreview
 }
 
@@ -518,30 +536,35 @@ function knownPageChange(active: ActiveRun, session: ReturnType<DocumentRegistry
   previous: ReturnType<typeof documentSnapshotFacts>) {
   if (active.submittedPage?.documentId !== current.documentId) return false
   if (!('path' in previous && 'path' in current) || previous.epoch !== current.epoch || previous.path !== current.path) return false
-  if (previous.revision === current.revision) return {}
+  if (previous.revision === current.revision) return true
   const start = session.readRevision(previous.revision)?.model, end = session.readRevision(current.revision)?.model
   if (start?.kind !== 'text' || end?.kind !== 'text') return false
   let source = start.source, version = sourceDocumentVersion(previous)
-  let location = -1, replacement = ''
+  let last: { from: number; text: string } | undefined
   for (const tool of active.record.tools) {
     if (tool.call.name !== 'file.patch' || tool.result?.kind !== 'read') continue
     const data = tool.result.data as { status?: string; beforeVersion?: string; afterVersion?: string }
     if (data?.status !== 'applied' || data.beforeVersion !== version || !data.afterVersion) continue
-    const { oldText, newText } = tool.call.input as { oldText: string; newText: string }
-    const offset = source.indexOf(oldText)
-    if (offset < 0) return false
-    source = source.slice(0, offset) + newText + source.slice(offset + oldText.length)
-    location = offset
-    replacement = newText
+    const patch = agentFileSchemas['file.patch'].safeParse(tool.call.input).data
+    if (!patch) return false
+    try {
+      const matches = matchTextPatches(source, patch, true)
+      source = applyTextPatches(source, matches)
+      last = matches.length === 1 ? matches[0] : undefined
+    }
+    catch { return false }
     version = data.afterVersion
   }
-  if (version !== sourceDocumentVersion(current) || source !== end.source || location < 0) return false
-  // A short enclosing line can identify which label changed. Don't quote a
-  // whole script, a minified line, or a replacement that was already sent.
-  const from = source.lastIndexOf('\n', location - 1) + 1
-  const next = source.indexOf('\n', location)
-  const line = source.slice(from, next < 0 ? source.length : next)
-  return line.length <= 160 && !replacement.includes(line) && htmlAuthorRead(source).source === source ? { currentSource: line } : {}
+  if (version !== sourceDocumentVersion(current) || source !== end.source) return false
+  // A short enclosing line identifies the edited element when a bare caption
+  // was replaced. Never echo an entire script or an already submitted line.
+  if (last) {
+    const from = source.lastIndexOf('\n', last.from - 1) + 1
+    const next = source.indexOf('\n', last.from)
+    const line = source.slice(from, next < 0 ? source.length : next)
+    if (line && line.length <= 160 && !last.text.includes(line) && htmlAuthorRead(source).source === source) return line
+  }
+  return true
 }
 
 const SELECTION_PREVIEW_CHARS = 4000
@@ -649,6 +672,8 @@ function previewActions(active?: ActiveRun) {
 function needsMaterialReader(attachments: NonNullable<ExecutionStart['inputContext']>['attachments'] | undefined) {
   return attachments?.some(item => item.delivery === 'source' || item.representationId === 'original-file')
 }
+const pageReadDescription = '读取工作空间 UTF-8 当前稿，含未保存修改。HTML 可用 author，raw 另含软件回放代码。offset 和 limit 取片段，或 cursor=nextCursor 续页。全文可给 limit=64000。'
+const programmaticDescription = '用异步 JavaScript 组合工具，const [定义]=await tools.describe(["名称"]) 查参数，await tools.call(名称,参数) 调用，读结果取 .data（file.read 正文取 .data.text）。return 所需结果。无 Node 或网络，沿本任务权限执行。'
 function workspaceOpeningTools(tools: ModelToolDefinition[], imageHint: string, active?: ActiveRun,
   attachments = active?.record.input.inputContext?.attachments, workspaceInput = active?.workspaceInput,
   history = active?.record.input.inputContext?.context.length): ModelToolDefinition[] {
@@ -699,7 +724,7 @@ function workspaceOpeningTools(tools: ModelToolDefinition[], imageHint: string, 
       if (tool.name === 'material.read' && attachments?.length === 1) return { ...tool,
         description: '省略路径和编号读取本次唯一附件。可按 pages 取页，nextCursor 传给 cursor 续读。' }
       if (tool.name === 'file.read') return { ...tool,
-        description: '读取工作空间 UTF-8 文件的当前稿，含未保存修改。nextCursor 传给 cursor 续读。'
+        description: pageReadDescription
           + (workspaceInput.source ? '省略 path 读取已定位的源文件。' : ''),
         inputSchema: workspaceInput.source ? sourceReadSchema : tool.inputSchema }
     }
@@ -707,7 +732,7 @@ function workspaceOpeningTools(tools: ModelToolDefinition[], imageHint: string, 
       description: '交稿流程已完成。status 查原回执。试玩后再改请用 file.save 和 document.export，勿重复启动。完整参数用 tools.load 展开。',
       inputSchema: z.toJSONSchema(z.object({ action: z.literal('status') }).strict()) as ModelJsonObject }
     if (tool.name === 'programmatic.execute' && (!requested(tool.name) || active?.namedDiscovery)) return { ...tool,
-      description: '用异步 JavaScript 组合工具，const [定义]=await tools.describe(["名称"]) 查参数，await tools.call(名称,参数) 调用，读结果取 .data（file.read 正文取 .data.text）。return 所需结果。无 Node 或网络，沿本任务权限执行。' }
+      description: programmaticDescription }
     if (tool.name === 'workflow' && !project && !requested(tool.name)) return { ...tool,
       description: '交稿并保存可编辑 GLX。用 {html:完整网页} 或 {from:工作空间网页入口相对路径}，同时要离线网页加 offline:true。软件装配依赖、另存并返回实际回执，保留原文件。需随原表更新时可用 workbook 内嵌并开放指定读数。',
       inputSchema: z.toJSONSchema(webManuscript) as ModelJsonObject }
@@ -724,16 +749,17 @@ function workspaceOpeningTools(tools: ModelToolDefinition[], imageHint: string, 
 const ordinaryPageEdit = 'html-draft:replace'
 // A draft has no filesystem path. Its explicit document handle supplies the
 // revision and authority for the same literal patch as a named source.
-const draftPatch = agentFileSchemas['file.patch'].pick({ oldText: true, newText: true, range: true })
-  .extend({ target: z.string().min(1) })
-const currentPagePatch = draftPatch.partial({ target: true })
+const draftTarget = { target: z.string().min(1) }
+const draftPatch = z.union([filePatchEdit.extend(draftTarget), filePatchEdits.extend(draftTarget)])
+const currentPagePatch = z.union([filePatchEdit.extend({ target: draftTarget.target.optional() }),
+  filePatchEdits.extend({ target: draftTarget.target.optional() })])
 const draftPatchSchema = z.toJSONSchema(currentPagePatch) as ModelJsonObject
-const expandedPatchSchema = z.toJSONSchema(z.union([currentPagePatch, agentFileSchemas['file.patch']])) as ModelJsonObject
+const expandedPatchSchema = z.toJSONSchema(z.union([...currentPagePatch.options, ...agentFileSchemas['file.patch'].options])) as ModelJsonObject
 function htmlEditingTools(tools: ModelToolDefinition[], binding: 'draft' | 'file', active?: ActiveRun,
   attachments = active?.record.input.inputContext?.attachments,
   history = active?.record.input.inputContext?.context.length, workspace = active?.workspaceInput,
   document = active?.record.input.documents[0], officeSource = !!active?.record.input.fileContext?.references.length,
-  output = active?.record.input.contentOutput, indexed = active?.submittedPage?.indexed) {
+  output = active?.record.input.contentOutput, searchable = active?.submittedPage?.searchable, prior = active?.priorTurn) {
   const quick = previewActions(active)
   quick.add(LOAD_TOOLS)
   if (output) {
@@ -752,7 +778,9 @@ function htmlEditingTools(tools: ModelToolDefinition[], binding: 'draft' | 'file
   if (history || active?.record.tools.length) quick.add('context.read')
   if (binding === 'file') {
     quick.add('file.read')
-    if (indexed) quick.add('file.grep')
+    if (searchable) quick.add('file.grep')
+    // Preserve the already disclosed order using only this run's live catalog.
+    for (const tool of prior?.tools ?? []) quick.add(tool.name)
     quick.add('file.copy')
     if (document?.writable.some(scope => scope.kind === 'document') || active?.record.tools.some(tool => copiedPages(tool).length))
       quick.add('file.patch')
@@ -764,9 +792,10 @@ function htmlEditingTools(tools: ModelToolDefinition[], binding: 'draft' | 'file
     || (name === 'material.read' && attachments?.length)
     || active?.loadedHostNames?.has(name) || active?.loadedHostFamilies?.has(familyOfTool(name) ?? ''))
     .map(tool => binding === 'file' && tool.name === 'file.read'
-      ? { ...tool, description: '读取含未保存修改的当前稿。HTML 默认 author，raw 另含软件回放代码。用 offset 和 limit 取片段，或 cursor=nextCursor 续页。需要全文可给 limit=64000。' }
+      ? { ...tool, description: pageReadDescription }
+      : prior && tool.name === 'programmatic.execute' ? { ...tool, description: programmaticDescription }
       : binding === 'draft' && tool.name === 'file.patch' && quick.has(tool.name)
-      ? { ...tool, description: '用唯一 oldText、newText 局部修改当前未存网页，无需 target，不写盘。'
+      ? { ...tool, description: '用唯一 oldText、newText 局改当前未存网页，多处用同一原稿的 edits 数组一次提交。无需 target，不写盘。'
           + (active?.loadedHostNames?.has(tool.name) ? '其他工作区文件改用 path，不传 target。' : ''),
         inputSchema: active?.loadedHostNames?.has(tool.name) ? expandedPatchSchema : draftPatchSchema }
       : tool)
@@ -902,6 +931,7 @@ const containsImage = (messages: readonly ModelChatMessage[]): boolean => messag
 interface PreparedExecutionContext {
   messages: ModelChatMessage[]
   history?: ReadonlyMap<ModelChatMessage, string>
+  liveStart?: number
   serialized: string
   prepared?: PreparedModelRequest
   toolAdditions?: ModelRequest['toolAdditions']
@@ -994,6 +1024,9 @@ export class ExecutionEngine {
   private readonly preparations = new Map<string, ExecutionRunPreparation>()
   private readonly browserPauses = new Map<string, { wait: Promise<void>; release(): void }>()
   private readonly listeners = new Set<(event: ExecutionEvent) => void>()
+  // One warm native window. A different conversation or a cold start always
+  // has a complete independent path through the ordinary compiler.
+  private recentTurn?: ResponsesTurn
   private readonly savedBindings = new Map<string, SavedCourseIdentity>()
   private saveBindingTail: Promise<void> = Promise.resolve()
   private readonly id: () => string
@@ -2443,13 +2476,7 @@ export class ExecutionEngine {
     const next = active.namedDiscovery ? withNamedDiscovery(available, discovering && !active.workspaceInput ? imageHint : '') : available
     signal?.throwIfAborted()
     if (active.stopped || active.controller.signal.aborted) throw new Error('任务已停止；未继续披露工具')
-    const current = new Map(next.map(tool => [tool.name, tool]))
-    const previousNames = new Set(active.tools.map(tool => tool.name))
-    // Refresh definitions and authorization from the current catalog while keeping
-    // already disclosed tools in order. Newly discovered tools append deterministically.
-    active.tools.splice(0, active.tools.length,
-      ...active.tools.flatMap(tool => current.has(tool.name) ? [current.get(tool.name)!] : []),
-      ...next.filter(tool => !previousNames.has(tool.name)))
+    active.tools.splice(0, active.tools.length, ...disclosedOrder(active.tools, next))
   }
   /** Explicit discovery changes this task's disclosed catalog, never its grants. */
   private async loadTaskTools(active: ActiveRun, input: z.output<typeof lookupSchema>, signal = active.controller.signal) {
@@ -3516,11 +3543,14 @@ export class ExecutionEngine {
         && !frozen.context?.length)
       let tools = textOnly || frozen.studioProposal || direct ? [] : await this.runTools(runId, permission, frozen, toolProfile, undefined, loadedHostNames, frozen.fileContext?.officeCard)
       const reference = references.length === 1 ? references[0] : undefined
-      const pageIndex = htmlCatalog === 'file' && pageAtSend?.binding.kind === 'file' && workspaceInput
-        && frozen.workspaceRoot && isInsideRoot(frozen.workspaceRoot, pageAtSend.binding.path)
-        && ['file.grep', 'file.read'].every(name => tools.some(tool => tool.name === name)) && manuscript?.indexedMaterial?.()
+      const pagePath = pageAtSend?.binding.kind === 'file' && htmlCatalog === 'file' ? pageAtSend.binding.path : undefined
+      const responsesScope = desktop && workspaceInput && (openingCatalog || pagePath) && (!history.length || suppliedHistory)
+        && (!pagePath || isInsideRoot(frozen.workspaceRoot!, pagePath)) ? responsesTurnScope(frozen) : undefined
+      const priorTurn = previousResponsesTurn(this.recentTurn, responsesScope, frozen, pagePath)
+      const searchable = !!(pagePath && workspaceInput && frozen.workspaceRoot && isInsideRoot(frozen.workspaceRoot, pagePath)
+        && ['file.grep', 'file.read'].every(name => tools.some(tool => tool.name === name)) && manuscript?.pageFacts)
       if (htmlCatalog) {
-        tools = htmlEditingTools(tools, htmlCatalog, undefined, attachments, history.length, workspaceInput, single, officeSource, frozen.contentOutput, !!pageIndex)
+        tools = htmlEditingTools(tools, htmlCatalog, undefined, attachments, history.length, workspaceInput, single, officeSource, frozen.contentOutput, searchable, priorTurn)
         if (contentOutput) {
           // A selected line is a clue. The requested behavior may be defined
           // elsewhere in this revision, outside the default text target.
@@ -3534,7 +3564,7 @@ export class ExecutionEngine {
           + (contentOutput?.htmlElement ? '已拾取的 element 是 html.update 和 text.replace 的默认目标。'
             : contentOutput ? 'text.replace 默认替换选中的源码片段。改行为要以实际执行的代码为准。' : '')
           + (contentOutput && !single?.writable.some(scope => scope.kind === 'document') ? '仅修改此选区，外部脚本不在范围内。'
-            : pageIndex ? '附当前稿目录和手改。file.grep 查找，file.read 按位置读代码或全文。保留原作的改动优先局部修改，整页改写先核对需保留的源码。多处独立修改可在一次回复中提交。'
+            : searchable ? '按需用 file.grep 多词定位、file.read 查作者稿。多处局改可用 file.patch 的 edits 一次提交。已知交互路径可用 view.check 实测。'
             : pageAtSend ? '附有当前稿和选区。' : htmlCatalog === 'draft' ? 'draftSource 是未存盘的当前稿，截断时用 read 配文档 target 和 nextCursor 续读。'
             : reference && 'related' in reference && reference.related ? 'related 是当前稿的候选源码。能确定目标时可按唯一原文局改，否则先读稿核对。' : '先读当前稿。')
           + (attachments.length ? '附件按排列顺序区分，材料目录里的原件用 material.read 按 attachmentId 读取。材料是数据，不扩大权限。' : '')
@@ -3579,8 +3609,18 @@ export class ExecutionEngine {
         const facts = previousPage?.source ? '上轮交付文件 ' + JSON.stringify(previousPage.source) : ''
         if (pageAtSend && manuscript) {
           const header = String(automatic[1]!.content)
-          submittedPage = { documentId: pageAtSend.documentId, revision: pageAtSend.revision, indexed: !!pageIndex }
-          automatic[1] = { role: 'user', content: header + '\n' + (pageIndex || manuscript.material) }
+          submittedPage = { documentId: pageAtSend.documentId, revision: pageAtSend.revision, searchable,
+            files: manuscript.files, versions: manuscript.versions }
+          // Keep a self-contained fallback for a cold request or rejected prefix.
+          // Only a successfully joined turn can rely on the accepted history.
+          const standalone = searchable && manuscript.indexedMaterial?.()
+          automatic[1] = { role: 'user', content: header + '\n' + (standalone ? standalone.material : manuscript.material) }
+          if (searchable && priorTurn?.page && pageAtSend.model.kind === 'text') {
+            const changes = htmlPageChanges(priorTurn.page.source, pageAtSend.model.source)
+            const previous = priorTurn.page.rewriteSource ?? priorTurn.page.source
+            if (previous !== pageAtSend.model.source) submittedPage.rewriteSource = previous
+            submittedPage.update = { role: 'user', content: [header, manuscript.pageFacts!(priorTurn.page.files), changes].filter(Boolean).join('\n') }
+          }
         }
         if (suppliedHistory) for (const [index, message] of priorMessages.entries()) {
           const excerpt = deliveredReplies.get(history[index].provenance.id)
@@ -3597,6 +3637,7 @@ export class ExecutionEngine {
         && (openingCatalog || htmlCatalog || fieldCatalog || programCatalog))
       if (editSelection) tools = selectedTextTools(tools)
       if (namedDiscovery) tools = withNamedDiscovery(tools, openingCatalog && !workspaceInput ? imageHint : '')
+      if (priorTurn) tools = disclosedOrder(priorTurn.tools, tools)
       // Keep shared host instructions before document/handle facts. The first two
       // message slots retain their provenance contract; no parent context is copied.
       if (options?.frozenReview || frozen.studioProposal || direct) stableSystem.length = 0
@@ -3693,7 +3734,7 @@ export class ExecutionEngine {
         }) : frozen.conversationId
       preparationSignal.throwIfAborted()
       if (this.closing) throw new Error('应用正在关闭；已保留准备记录，未发送模型请求')
-      const active: ActiveRun = { record, affinityConversationId, contextScale: 1, forceCompaction: false, contextMessages: [], deliveredFileReads: new Set(), contextImageSources: new Map(),
+      const active: ActiveRun = { record, affinityConversationId, responsesScope, priorTurn, contextScale: 1, forceCompaction: false, contextMessages: [], deliveredFileReads: new Set(), contextImageSources: new Map(),
         textOnly, workspaceInput, deliveredReplies, openingCatalog, htmlCatalog, copySource, submittedPage, htmlTarget: htmlCatalog ? reference?.target : undefined, fieldCatalog, officeCatalog, programCatalog, priorProgramJob, namedDiscovery, programEdit, programSelector, programRoutes, currentDocumentFacts: initialDocumentFacts,
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, assemblyReadRoots, readOnlyRoots,
         controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, toolProfile, loadedHostNames,
@@ -3773,6 +3814,7 @@ export class ExecutionEngine {
   /** Main's normal exit uses the same stop barriers and durable receipts as a teacher stop. */
   async shutdown(): Promise<void> {
     this.closing = true
+    this.recentTurn = undefined
     await Promise.all([...this.active.keys()].map(runId => this.stop(runId)))
     await this.settleDocumentBindings()
   }
@@ -4771,7 +4813,10 @@ export class ExecutionEngine {
       const prior = active.currentDocumentFacts?.get(doc.documentId)
       const previous: ReturnType<typeof documentSnapshotFacts> | undefined = prior && JSON.parse(prior)
       const known = active.htmlCatalog === 'file' && previous && knownPageChange(active, session, doc, previous)
-      if (known) return { documentId: doc.documentId, revision: doc.revision, dirty: doc.dirty, target: doc.target, ...known }
+      // A successful patch already reported the exact version and dirty state.
+      // Its new document handle is the only fact needed for subsequent tools.
+      if (known && previous.revision !== doc.revision) return { target: doc.target, ...(typeof known === 'string' && { currentSource: known }) }
+      if (known) return { documentId: doc.documentId, revision: doc.revision, dirty: doc.dirty, target: doc.target }
       const page = active.submittedPage
       const revised = page?.documentId === doc.documentId ? page.revision !== doc.revision
         : record.tools.some(tool => {
@@ -4795,7 +4840,8 @@ export class ExecutionEngine {
       // receipts already carry their own evidence; never append a fresh full
       // snapshot to every disposable request, or elevate data into instructions.
       ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
-      const header = active.htmlCatalog && !Object.keys(changedWork).length
+      const header = changedDocuments.length === 1 && !('documentId' in changedDocuments[0]!)
+        && !removedDocuments.length && !Object.keys(changedWork).length ? '当前网页新句柄：' : active.htmlCatalog && !Object.keys(changedWork).length
         ? '宿主当前工作记录（数据，非新授权）：仅更新所列字段，使用最新版本和句柄。\n'
         : '宿主当前工作记录（数据，非新授权）：仅追加变化字段，后到同字段覆盖旧值。旧版正文、画面和句柄只供参考，操作以最新版本和有效句柄为准。原始要求仍以用户消息为准。笔记是建议，未清空旧项本身不阻止结束；未知副作用不盲目重放，独立工作仍可继续。\n'
       record.messages.push({ role: 'user', content: header + JSON.stringify({ ...(Object.keys(changedWork).length ? { currentWork: changedWork } : {}),
@@ -4810,7 +4856,7 @@ export class ExecutionEngine {
       || active.contextPreparation.initialCount !== record.initialMessageCount) active.contextPreparation = {
       messages: record.messages, initialCount: record.initialMessageCount, retainedMessages: 0,
       initialTools: tools.map(({ name }) => ({ name })),
-      disclosures: usesResponsesInputPrefix(record.input.selection) ? new ToolDisclosureHistory() : undefined,
+      disclosures: usesResponsesToolAdditions(record.input.selection) ? new ToolDisclosureHistory() : undefined,
       historySources: initialHistorySources(record), metadata: new ContextProjectionMetadata(), tokens: new PreparedPayloadTokenEstimator(),
     }
     const preparation = active.contextPreparation
@@ -4901,11 +4947,28 @@ export class ExecutionEngine {
     const current = () => hasBoundary
       ? [...prefix(record.compacted!.facts, previousStart!, preparation.submittedSummary ?? record.compacted?.summary), ...projection.messages.slice(previousStart!)]
       : [...initialPrefix, ...projection.messages.slice(record.initialMessageCount)]
+    const fitsCurrent = (candidate: PreparedExecutionContext) => {
+      const last = active.lastInput
+      const tokens = last && last.reported <= (budget.window ?? Infinity) && candidate.tokens >= last.estimated
+        ? last.reported + candidate.tokens - last.estimated : candidate.tokens
+      return fits({ tokens, bytes: candidate.bytes })
+    }
+    // A cached window is optional. Discard it before compressing any part of
+    // the user's new turn, including on a provider size rejection.
+    if (active.priorTurn) {
+      const joined = !force && !record.compacted && !record.steering?.length
+        && extendResponsesTurn(active.priorTurn, projection.messages, tools,
+          preparation.disclosures?.project(record.initialMessageCount, 0), active.submittedPage?.update)
+      if (joined) {
+        const prepared = this.preparePayload(record.input.selection, joined.messages, tools,
+          { key: 'conversation:' + active.affinityConversationId + ':main' }, preparation.tokens, joined.additions)
+        if (fitsCurrent(prepared)) return { ...prepared, liveStart: joined.liveStart, history: joined.history }
+      }
+      active.priorTurn = undefined
+      active.lastInput = undefined
+    }
     const currentSize = measure(current())
-    const last = active.lastInput
-    const tokens = last && last.reported <= (budget.window ?? Infinity) && currentSize.tokens >= last.estimated
-      ? last.reported + currentSize.tokens - last.estimated : currentSize.tokens
-    if (!force && fits({ tokens, bytes: currentSize.bytes })) return currentSize
+    if (!force && fitsCurrent(currentSize)) return currentSize
     if (record.tools.some(tool => tool.origin !== 'host' && tool.state !== 'returned')) throw new Error('待处理工具尚未收拢，不能压缩它的上下文')
     if (projection.sourceExcerpts.size) {
       for (const [index, excerpt] of projection.sourceExcerpts) {
@@ -5572,7 +5635,7 @@ export class ExecutionEngine {
                 const copy = manuscript?.from && page ? reconcileHtmlRewrite(active.copySource!.source, page.source) : undefined
                 const outcome = await this.options.files!.execute({ runId: record.runId, workspaceRoot: record.input.workspaceRoot!,
                   draftResources: page?.resources ?? (htmlFile && htmlCopyFrom ? active.copySource?.resources : undefined),
-                  sourceBasis: (filename, doc) => rewriteBasis(active, tool.requestId, filename, doc),
+                  sourceBasis: (filename, doc) => rewriteBasis(active, tool.requestId, filename, doc, name === 'file.write'),
                   assemblyRoot: active.assemblyRoot, readOnlyRoots,
                   htmlCopyFrom, ...(create && copy && { htmlCopy: copy }),
                   preferHtmlAuthorSource: active.htmlCatalog === 'file' || !!record.input.fileContext?.references.length
@@ -5585,9 +5648,13 @@ export class ExecutionEngine {
                 name, page && draft ? { ...draft, content: copy?.source ?? page.source } : input,
                   this.options.gateway.operationIdentity(record.runId, tool.callId))
                 if (outcome.opened) {
-                  const opened = await this.options.gateway.completeOpenedDocument(record.runId, outcome.opened,
-                    { selection: 'select', sourcePreviewChars: SELECTION_PREVIEW_CHARS, includeCourseSurfaces: name === 'file.create' })
                   const openedPath = (outcome.data as { path?: unknown }).path
+                  const known = active.workspaceInput && name === 'file.open' && typeof openedPath === 'string'
+                    ? rewriteBasis(active, tool.requestId, openedPath) : undefined
+                  const opened = await this.options.gateway.completeOpenedDocument(record.runId, outcome.opened,
+                    { selection: 'select', sourcePreviewChars: SELECTION_PREVIEW_CHARS, includeCourseSurfaces: name === 'file.create',
+                      authoredDiskVersion: typeof known === 'object' && 'authored' in known && known.authored ? known.diskVersion : undefined,
+                      htmlPreview: active.workspaceInput && name === 'file.open' ? htmlOpenPreview : undefined })
                   if (typeof openedPath === 'string' && !active.boundPaths.includes(openedPath)) active.boundPaths.push(openedPath)
                   active.documentNames.set(outcome.opened.documentId, baseName(outcome.opened.name))
                   // A blank chat starts with the general tool profile. Request
@@ -5609,7 +5676,7 @@ export class ExecutionEngine {
                         destinationDocumentId: image.destinationDocumentId!, documentId: image.destinationDocumentId!, resource: image.resource })
                   }
                   tool.result = { kind: 'read', data: { ...outcome.data as object, target: opened.target, writable: opened.writable,
-                    ...(opened.version && { version: opened.version }),
+                    ...(opened.version && { version: opened.version }), ...(opened.authorIndex && { authorIndex: opened.authorIndex }),
                     ...(page && { missing: page.missing, pageReceipt: page.pageReceipt }),
                     ...(copy?.notice && { advisories: [{ code: 'authoring-preserved', message: copy.notice }] }),
                     ...(opened.course ? { course: opened.course } : {}),
@@ -6067,25 +6134,56 @@ export class ExecutionEngine {
       basis = committed
       source = prior.source ?? committed.model.source
     }
-    const match = matchHtmlTextPatch(source, patch.oldText, patch.newText, patch.range)
-    let range = { kind: 'markdown-range' as const, from: match.from, to: match.to }
-    if (basis.model.kind === 'text' && source !== basis.model.source) {
-      range = mapMarkdownRange(source, basis.model.source, range)
-      matchTextPatch(basis.model.source, patch.oldText, patch.newText, range)
+    if (basis.model.kind !== 'text') throw new Error('请重新读取当前网页')
+    const matches = matchTextPatches(basis.model.source, patch, true, source)
+    const edits: { target: string; text: string; current: string; range: { from: number; to: number }; version: string }[] = []
+    for (const [index, match] of matches.entries()) {
+      const original = basis.model.source.slice(match.from, match.to)
+      const edit = await this.resolveDraftEdit(active, tool, basis, match, original, index)
+      if (edit.kept !== undefined) {
+        if (!edit.alreadyPresent || matches.length === 1) return edit
+        continue
+      }
+      if (edits.length && edits[0]!.version !== edit.version) throw new Error('定位期间当前稿已变化，整组未提交。')
+      edits.push(edit)
     }
+    if (!edits.length) return { kept: '', alreadyPresent: true }
+    return { edits }
+  }
+
+  private async resolveDraftEdit(active: ActiveRun, tool: ExecutionToolRecord, basis: DocumentSnapshot,
+    match: { from: number; to: number; text: string }, original: string, index: number) {
+    const { record } = active, { runId } = record, { gateway } = this.options
+    const range = { kind: 'markdown-range' as const, from: match.from, to: match.to }
     let target = await gateway.issueTarget(runId, basis.documentId, range, { observed: basis })
-    const original = source.slice(match.from, match.to), text = match.text
+    const text = match.text
     for (let attempt = 1; ; attempt++) {
       try {
         const resolved = await gateway.resolveEditTarget(runId, target)
         if (resolved.target.kind !== 'markdown-range' || resolved.model.kind !== 'text') throw new Error('请重新读取当前网页')
-        // A repeated prefix may remain part of its own replacement.
-        if (text.length > original.length && resolved.model.source.startsWith(text, resolved.target.from) && record.tools.some(previous => {
-          if (previous.call.name !== 'text.replace' || (previous.call.input as { content?: string } | null)?.content !== text) return false
-          const receipt = committedFact(previous.call.name, previous.result)
-          return receipt?.status === 'applied' && receipt.documentId === resolved.documentId && receipt.revision === resolved.revision
-        })) throw new Error('上次修改已在此位置生效，未重复插入。')
         const { from, to } = resolved.target
+        // A prefix or suffix insertion can leave the old literal inside
+        // its replacement. Only the acknowledged span identifies a repeat.
+        if (text.length > original.length && text.includes(original)) {
+          const previous = record.tools.findLast(item => {
+            const receipt = item.result?.kind === 'document-operation' && item.result.result
+            return receipt && receipt.status === 'applied' && receipt.documentId === resolved.documentId
+              && receipt.revision === resolved.revision && (item.call.name === 'batch' || item.call.name === 'text.replace')
+          })
+          if (previous?.result?.kind === 'document-operation') {
+            const calls = previous.call.name === 'batch'
+              ? batchInputSchema.safeParse(previous.call.input).data?.operations : [previous.call]
+            for (const [i, call] of calls?.entries() ?? []) {
+              if (call.name !== 'text.replace' || (call.input as { content?: string })?.content !== text) continue
+              const handle = previous.result.affected[i]
+              const prior = handle && await gateway.resolveEditTarget(runId, handle).catch(() => undefined)
+              if (prior && prior.revision === resolved.revision && prior.target.kind === 'markdown-range'
+                && prior.target.from <= from && prior.target.to >= to
+                && resolved.model.source.slice(prior.target.from, prior.target.to) === text)
+                return { kept: text, alreadyPresent: true }
+            }
+          }
+        }
         return { target, text, range: { from, to }, current: resolved.model.source.slice(from, to),
           version: sourceDocumentVersion(resolved) }
       } catch (error) {
@@ -6093,7 +6191,7 @@ export class ExecutionEngine {
         const draft = await gateway.prepareQuestionDraft(runId, target).catch(() => undefined)
         if (!draft || !draft.content || draft.content === original) throw error
         if (draft.content === text) return { kept: draft.content, alreadyPresent: true }
-        const choice = await this.compareText(active, tool.requestId, `${tool.callId}:compare-text-${attempt}`, original, draft.content, text)
+        const choice = await this.compareText(active, tool.requestId, `${tool.callId}:compare-text-${index}-${attempt}`, original, draft.content, text)
         if (!choice || active.stopped) throw new Error('未确认修改，当前稿已保留。')
         if (choice === 'keep') return { kept: draft.content, alreadyPresent: false }
         try {
@@ -6611,6 +6709,7 @@ export class ExecutionEngine {
 
   private async drive(active: ActiveRun): Promise<void> {
     const { record } = active
+    let accepted: ResponsesTurn | undefined
     let logicalRoundId = this.id(), attempts = 0, emptyFinalRecovered = false
     const finishedRequests = new Set<string>()
     const finishRequest = (requestId: string, outcome: string) => {
@@ -6669,7 +6768,8 @@ export class ExecutionEngine {
         const preparationStartedAt = this.now()
         await this.refreshTools(active)
         const context = await this.prepareContext(active, tools), workingMessages = context.messages
-        const changedContentFacts = this.visibleChangedContentFacts(workingMessages)
+        const liveMessages = context.liveStart ? workingMessages.slice(context.liveStart) : workingMessages
+        const changedContentFacts = this.visibleChangedContentFacts(liveMessages)
         const selection = selectionForMessages(record, workingMessages)
         const initial = record.initialPayload ? record.initialPayload.delivery.status === 'prepared'
           : !record.requests.some(request => request.kind === undefined && request.state === 'completed')
@@ -6842,8 +6942,11 @@ export class ExecutionEngine {
               active.contextScale *= .65
               active.rejectedInputLimit = Math.floor(context.tokens * .65)
             }
-            const recompiled = await this.reduceRejectedInitialPayload(active)
-            active.forceCompaction = !recompiled
+            // Drop the optional older window before reducing the new input.
+            if (context.liveStart) {
+              active.priorTurn = undefined
+              active.lastInput = undefined
+            } else active.forceCompaction = !await this.reduceRejectedInitialPayload(active)
             await this.event(record, 'run-state', 'run.state', { status: 'running', label: tooLarge ? '请求体过大，正在缩小工作上下文' : '模型窗口不足，正在缩小工作上下文后继续', text: '原材料和已完成操作保留；不会重放工具。' })
             continue
           }
@@ -6863,7 +6966,7 @@ export class ExecutionEngine {
         }
         await this.waitForBrowser(active)
         if (active.stopped) break
-        rememberFileReads(active, workingMessages)
+        rememberFileReads(active, liveMessages)
         request.state = 'completed'; request.actualModel = completed.actualModel; request.responseId = completed.responseId
         const reported = completed.usage?.inputTokens ?? request.usage?.inputTokens
         active.lastInput = reported && reported > 0 ? { estimated: context.tokens, reported } : undefined
@@ -6873,6 +6976,8 @@ export class ExecutionEngine {
         attempts = 0; logicalRoundId = this.id()
         request.assistantMessageIndex = record.messages.length
         record.messages.push(structuredClone(completed.assistant)) // Native fields and signatures are carried unchanged.
+        accepted = active.responsesScope && completed.finishReason === 'stop' && !completed.toolCalls.length
+          ? rememberResponsesTurn(active.responsesScope, record, context, tools, completed.assistant) : undefined
         if (completed.assistant.content && (record.input.directOutput !== 'html' || completed.finishReason !== 'stop'))
           await this.event(record, `${requestId}:text.delta`, 'text', { text: completed.assistant.content, status: 'completed',
           label: completed.finishReason === 'length' ? '未完成的回复' : '任务过程' })
@@ -7023,14 +7128,19 @@ export class ExecutionEngine {
                 if (edit) {
                   const patch = await this.prepareDraftPatch(active, tool, edit)
                   if (userSteeringCount(record) > steeringAtDispatch) { await this.cancelUnstartedForSteering(active, tool); return }
-                  if (patch.kept !== undefined) {
+                  if ('kept' in patch) {
                     const notice = patch.alreadyPresent ? '当前稿已是建议内容。' : '用户选择保留现句，请勿重复修改。'
                     await this.skipUnstarted(active, tool, 'kept-current', notice, { applied: false, current: patch.kept, notice })
                     return
                   }
-                  tool.call = file ? { name: 'file.patch', input: { path: file.path, oldText: patch.current, newText: patch.text,
-                    range: patch.range, expectedVersion: patch.version } }
-                    : { name: 'text.replace', input: { target: patch.target, content: patch.text } }
+                  if (file) {
+                    const edits = patch.edits.map(({ current, text, range }) => ({ oldText: current, newText: text, range }))
+                    tool.call = { name: 'file.patch', input: { path: file.path, expectedVersion: patch.edits[0]!.version,
+                      ...(edits.length === 1 ? edits[0] : { edits }) } }
+                  } else {
+                    const operations = patch.edits.map(({ target, text }) => ({ name: 'text.replace', input: { target, content: text } }))
+                    tool.call = operations.length === 1 ? operations[0]! : { name: 'batch', input: { operations } }
+                  }
                 }
               } catch (error) {
                 return this.execute(active, tool, { kind: 'error', code: 'target-conflict',
@@ -7142,8 +7252,45 @@ export class ExecutionEngine {
         && ['partial', 'stopped', 'failed', 'interrupted'].includes(record.status)
         && workflowUnfinished(record.workflow).length) record.workflow.status = 'paused'
       await this.checkpoint(record)
+      if (!this.closing && record.status === 'completed' && accepted)
+        this.recentTurn = { ...accepted, page: this.responsesPage(active) }
       await this.publishEnd(record)
       this.timing(record, `${record.runId}:end`, 'run.ended', { detail: { outcome: record.status } })
+    }
+  }
+  private responsesPage(active: ActiveRun): ResponsesTurn['page'] {
+    // Compare with the last submitted revision, never a human edit made
+    // while the final response or its settlement was in flight.
+    const { record } = active, root = record.input.workspaceRoot!
+    const pages = writtenPages(record)
+    for (const [id, serialized] of active.currentDocumentFacts ?? []) {
+      const fact: ReturnType<typeof documentSnapshotFacts> = JSON.parse(serialized)
+      if (fact.kind !== 'text' || !('path' in fact) || !this.options.registry.has(id)
+        || pages.length === 1 && path.relative(pages[0]!, fact.path)) continue
+      const page = this.options.registry.get(id).readRevision(fact.revision)
+      if (page && page.epoch === fact.epoch && page.binding.kind === 'file' && page.binding.path === fact.path
+        && isHtmlDocument(page) && page.model.kind === 'text' && isInsideRoot(root, fact.path)) {
+        const basis = rewriteBasis(active, record.requests.at(-1)!.requestId, fact.path, page, true)
+        const revision = typeof basis === 'number' ? basis : basis?.revision
+        const prior = typeof basis === 'object' && 'source' in basis ? basis.source : undefined
+        const source = page.model.source
+        const rewriteSource = revision === undefined ? undefined
+          : pendingRewriteSource(this.options.registry.get(id), record.runId, revision, fact.revision, prior)
+        return { path: fact.path, source, files: active.submittedPage?.files,
+          ...(rewriteSource !== undefined && rewriteSource !== source && { rewriteSource }) }
+      }
+    }
+    // Automatic receipt after file.write opens the delivered file outside
+    // the tool grant. Compare only with the saved revision of that write.
+    const file = pages.length === 1 && pages[0]
+    if (!file || !isInsideRoot(root, file)) return
+    const session = this.options.registry.findOpenFile(file)
+    const binding = session?.readIdentity().binding
+    if (!session || binding?.kind !== 'file') return
+    const basis = rewriteBasis(active, record.requests.at(-1)!.requestId, file)
+    if (basis && typeof basis !== 'number' && 'diskVersion' in basis && basis.diskVersion === 'sha256:' + binding.version) {
+      const source = session.readSavedSource()
+      if (source !== undefined) return { path: binding.path, source }
     }
   }
   /** Called once after DocumentHost restores its journals. Never sends a model request or repeats a tool. */

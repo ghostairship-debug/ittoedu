@@ -1,6 +1,6 @@
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
-import { mapMarkdownRange } from '../../../core/tools/ToolTargets'
-import { matchHtmlTextPatch, matchTextPatch } from './textPatchMatch'
+import { mapAcknowledgedRange, type SourceSplice } from '../../../core/tools/ToolReadCoverage'
+import { applyTextPatches, matchTextPatches, type FilePatch } from './textPatchMatch'
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -14,11 +14,13 @@ import { sourceFileKind } from '../../../shared/workbench/sourceFileKind'
 import { planProgramScriptMerge } from '../../../shared/html/programScriptMerge'
 import { mergedDocumentSource, planDocumentSourceMerge } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
+import { HTML_AUTHORING_DATA_ID } from '../../../shared/html/htmlAuthoringRecords'
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import { scopedArtifactParent } from './HostArtifactDeliveryService'
 
 type Page = { runId: string; filename: string; version: string; offset: number; time: number; view?: 'author' | 'raw' }
 type Source = { source: string; version: string; dirty: boolean; snapshot?: DocumentSnapshot }
+type Patches = ReturnType<typeof matchTextPatches>
 const hash = (bytes: Uint8Array) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`
 const samePath = (a: string, b: string) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
 const textDriver = new TextDriver()
@@ -64,6 +66,19 @@ export function authorSourceAfterEdits(session: DocumentSession, runId: string, 
     }
   }
   return { source: base, acknowledged }
+}
+
+/** A change notice advances the comparison snapshot, not a whole-file read.
+ * Carry only the difference still needed for a later three-way merge. */
+export function pendingRewriteSource(session: DocumentSession, runId: string, revision: number, through: number, base?: string) {
+  if (revision === through) return base
+  try {
+    return authorSourceAfterEdits(session, runId, revision, through, base).source
+  } catch {
+    // An overlapping edit cannot settle the earlier difference.
+    const previous = session.readRevision(revision)
+    return base ?? (previous?.model.kind === 'text' ? previous.model.source : undefined)
+  }
 }
 
 /** Ordinary UTF-8 source operations. Open document writes use their existing canonical session. */
@@ -212,31 +227,26 @@ export class AgentFileText {
     return disk.version === expected && disk.text === current.source
   }
 
-  async patch(context: AgentFileContext, filename: string, expectedVersion: string | undefined, oldText: string, newText: string,
-    range: { from: number; to: number } | undefined, operationId: string): Promise<AgentFileOutcome> {
+  async patch(context: AgentFileContext, filename: string, patch: FilePatch, operationId: string): Promise<AgentFileOutcome> {
     if (context.permission === 'read-only') throw new Error('只读任务不能修改文件')
     return this.host.fileCoordinator.withFileOperation(async () => {
       await this.host.assertFileAvailable(filename)
       const current = await this.source(filename)
+      const { expectedVersion } = patch
       if (expectedVersion !== undefined && !await this.matchesVersion(filename, current, expectedVersion)) throw new Error('文件版本已改变，请重新读取后修改')
       // A resolved edit already has the exact live version and range. An
       // unbound literal must be located before a human can move it elsewhere.
-      const base = !current.snapshot || expectedVersion && range ? undefined : this.authorSource(context, filename, current)
-      const match = /\.html?$/i.test(filename) ? matchHtmlTextPatch : matchTextPatch
-      let target = range
-      if (base !== undefined && base !== current.source) {
-        const { from, to } = match(base, oldText, newText, range)
-        target = mapMarkdownRange(base, current.source, { kind: 'markdown-range', from, to })
-      }
-      const { from, to, text } = match(current.source, oldText, newText, target)
-      const next = current.source.slice(0, from) + text + current.source.slice(to)
+      const resolved = expectedVersion && ('edits' in patch ? patch.edits.every(edit => edit.range) : patch.range)
+      const base = !current.snapshot || resolved ? undefined : this.authorSource(context, filename, current)
+      const edits = matchTextPatches(current.source, patch, /\.html?$/i.test(filename), base)
+      const next = applyTextPatches(current.source, edits)
       this.assertText(filename, next)
-      return this.commit(context, filename, current, next, operationId, { from, to, newText: text })
+      return this.commit(context, filename, current, next, operationId, edits)
     })
   }
 
   private async commit(context: AgentFileContext, filename: string, current: Source, next: string, operationId: string,
-    edit?: { from: number; to: number; newText: string }, rebased = false): Promise<AgentFileOutcome> {
+    edits?: Patches, rebased = false): Promise<AgentFileOutcome> {
     if (current.snapshot) {
       const snapshot = current.snapshot
       const approvedOutside = context.permission !== 'full' && !isInsideRoot(context.workspaceRoot, filename)
@@ -246,8 +256,8 @@ export class AgentFileText {
       if (!context.operationCall) throw new Error('源文件操作缺少宿主调用身份')
       context.assertActive?.()
       const receipt = await this.host.tools.commitOpenedSource({ runId: context.runId, operationId, call: context.operationCall,
-        snapshot, target: { kind: 'markdown-range', from: edit?.from ?? 0, to: edit?.to ?? current.source.length },
-        content: edit?.newText ?? next, rebased, approvedOutside, assertActive: context.assertActive })
+        snapshot, edits: edits ?? [{ from: 0, to: current.source.length, text: next }],
+        rebased, approvedOutside, assertActive: context.assertActive })
       if (receipt.kind === 'error') throw new Error(receipt.message)
       if (receipt.kind !== 'document-operation') throw new Error('正式文档事务未返回修改回执')
       const result = receipt.result
@@ -260,8 +270,27 @@ export class AgentFileText {
     }
     if (current.source === next) return { data: { path: filename, operationId, status: 'unchanged', beforeVersion: current.version,
       afterVersion: current.version, saved: true, dirty: false } }
-    const rewritten = /\.html?$/i.test(filename) ? reconcileHtmlRewrite(current.source, next, edit ?? 'replace-file') : undefined
-    const bytes = Buffer.from(rewritten?.source ?? next, 'utf8'), temporary = path.join(path.dirname(filename), `.${path.basename(filename)}.${randomUUID()}.tmp`)
+    const notices = new Set<string>()
+    if (/\.html?$/i.test(filename) && current.source.includes(HTML_AUTHORING_DATA_ID)) {
+      if (edits && edits.length > 1) {
+        // Mirror the open-document planner. Updating one field can move the
+        // software-owned playback records as well as the following literals.
+        const changes: SourceSplice[] = []
+        next = current.source
+        for (const edit of edits) {
+          const { from, to, text } = mapAcknowledgedRange(edit, changes, 'literal')
+          const rewritten = reconcileHtmlRewrite(next, next.slice(0, from) + text + next.slice(to), { from, to })
+          next = rewritten.source
+          changes.push({ from, to, inserted: text.length }, ...rewritten.changes)
+          if (rewritten.notice) notices.add(rewritten.notice)
+        }
+      } else {
+        const rewritten = reconcileHtmlRewrite(current.source, next, edits?.[0] ?? 'replace-file')
+        next = rewritten.source
+        if (rewritten.notice) notices.add(rewritten.notice)
+      }
+    }
+    const bytes = Buffer.from(next, 'utf8'), temporary = path.join(path.dirname(filename), `.${path.basename(filename)}.${randomUUID()}.tmp`)
     const originalStat = await fs.lstat(filename)
     if (!originalStat.isFile() || originalStat.isSymbolicLink()) throw new Error('目标不是普通文件')
     if (!samePath(await fs.realpath(path.dirname(filename)), path.dirname(filename)))
@@ -282,7 +311,7 @@ export class AgentFileText {
       this.host.fileCoordinator.acknowledgeSourceWrite(filename, current.version, hash(bytes))
     } finally { await fs.rm(temporary, { force: true }).catch(() => {}) }
     return { data: { path: filename, operationId, status: 'written', beforeVersion: current.version,
-      ...(rewritten?.notice ? { advisories: [{ code: 'authoring-preserved', message: rewritten.notice }] } : {}),
+      ...(notices.size ? { advisories: [...notices].map(message => ({ code: 'authoring-preserved', message })) } : {}),
       afterVersion: hash(bytes), saved: true, dirty: false } }
   }
 

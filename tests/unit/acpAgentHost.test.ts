@@ -150,6 +150,23 @@ describe('ACP product host', () => {
     }
   });
 
+  it('carries only the live prepared page handle on each native turn', async () => {
+    const targets = ['first-handle', 'fresh-handle', undefined];
+    const { host, agent } = fixture(new NativeAgent(), { activate: async () =>
+      ({ taskSkills: [], capabilityContext: '工具权限按当前文档', pageTarget: targets.shift() }) });
+    await host.selectAgent('codex');
+    for (const expected of ['first-handle', 'fresh-handle', undefined]) {
+      const pending = host.prompt('继续修改'); await tick();
+      const prompt = agent.sent.findLast(message => message.method === 'session/prompt')?.params?.prompt as Array<{ text: string }>;
+      assert.equal(prompt.at(-1)?.text, '继续修改');
+      assert.match(prompt[0]!.text, /工具权限/);
+      assert.deepEqual(JSON.stringify(prompt).match(/(first|fresh)-handle/g), expected ? [expected] : null);
+      agent.finish(); await pending;
+    }
+    assert.equal(agent.sent.filter(message => message.method === 'session/new').length, 1);
+    await host.dispose();
+  });
+
   it('delivers the prepared task methods before the first native prompt without a client discovery call', async () => {
     const ready = deferred();
     const task = { taskId: 'task-methods', documents: [], capabilityProfile: 'glx' as const,

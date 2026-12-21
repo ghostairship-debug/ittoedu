@@ -139,7 +139,7 @@ export class ExecutionModelImageProjection {
 /** Uses the app's existing lazy native decoder and derivative sizing rule.
  * Unclassified text/diagrams retain a lossless carrier; no photo classifier or
  * paid request is involved. Animated/vector originals keep their semantics. */
-async function prepareModelImage(bytes: Uint8Array, mimeType: string, signal?: AbortSignal, edge = 2048, overview = false,
+export async function prepareModelImage(bytes: Uint8Array, mimeType: string, signal?: AbortSignal, edge = 2048, overview = false,
   viewport?: ObservationViewport): Promise<ProjectedImage | null> {
   signal?.throwIfAborted()
   const traits = imageDerivativeTraits(bytes, mimeType)

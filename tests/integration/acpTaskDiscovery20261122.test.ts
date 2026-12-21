@@ -15,22 +15,26 @@ import type { ExternalUiState } from '../../src/shared/workbench/external'
 import type { ExecutionEventInput } from '../../src/shared/workbench/executionEvents'
 import type { ExecutionPermissionMode } from '../../src/shared/workbench/executionPermission'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import sharp from 'sharp'
+import { patchHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
+import { modelToolResult } from '../../src/core/tools/modelToolResult'
 import { AgentFileOutcomeUnknown } from '../../src/core/tools/AgentFileTools'
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => { vi.restoreAllMocks(); for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
-type Reply = { isError: boolean; structuredContent: { result: any; ticket?: string; replayed?: boolean; operationScope?: unknown } }
+type Reply = { content: { type: string; text?: string; data?: string; mimeType?: string }[]; isError: boolean; structuredContent: { result: any; ticket?: string; replayed?: boolean; operationScope?: unknown } }
 const call = (name: string, input: Record<string, unknown> = {}, ticket?: string, delivery = true): ResidentMcpCall => ({ requestId: 1,
   method: 'tools/call', params: { name, arguments: input, ...(ticket ? { _meta: { 'guoling/ticket': ticket } } : {}) },
   delivery: Promise.resolve(delivery), notify: () => undefined })
 const deferred = () => { let resolve!: () => void; const promise = new Promise<void>(yes => { resolve = yes }); return { promise, resolve } }
 
-async function fixture(permission: ExecutionPermissionMode = 'workspace') {
+async function fixture(permission: ExecutionPermissionMode = 'workspace',
+  htmlActions?: import('../../src/core/tools/HostToolServices').HostToolServices['htmlActions'], agentId?: 'codex') {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'acp-task-discovery-')), workspace = path.join(directory, 'workspace')
   cleanups.push(async () => { await fs.rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }) })
   await fs.mkdir(workspace)
   const host = new DocumentHostService(path.join(directory, 'documents'))
-  host.tools.configureHostServices({ skills: new BundledSkillService(bundledSkills) })
+  host.tools.configureHostServices({ htmlActions, skills: new BundledSkillService(bundledSkills) })
   const conversations = new ConversationStore({ directory: path.join(directory, 'conversations') })
   await conversations.registerWorkspace({ workspaceId: 'space', rootPath: await fs.realpath(workspace), managed: false, authorization: 'user-selected' })
   const conversation = await conversations.createConversation({ workspaceId: 'space', conversationId: 'managed' })
@@ -41,7 +45,7 @@ async function fixture(permission: ExecutionPermissionMode = 'workspace') {
     conversations, registry: host.registry, gateway: host.tools, files: host.agentFiles,
     workspaceRoot: value => fs.realpath(value), uiState: async () => state.ui,
     appendEvent: async event => { events.push(event) }, confirm: async approval => { approvals.push(approval); return state.allow },
-    managedConversation: { workspaceId: 'space', conversationId: conversation.conversationId, linkRun: async () => conversation.conversationId },
+    managedConversation: { agentId, workspaceId: 'space', conversationId: conversation.conversationId, linkRun: async () => conversation.conversationId },
   })
   cleanups.push(async () => { await service.close(); await host.settleSaveObservations() })
   await service.start()
@@ -85,7 +89,10 @@ it('prepares the real run before initialize and a frozen catalog can use new nam
   expect(loaded.isError).toBe(false)
   const discovered = loaded.structuredContent.result.data.tools as any[]
   const file = discovered.find(tool => tool.name === 'file.create')
-  expect(file.inputSchema.properties.kind.enum).toContain('course-v10')
+  // The published object schema retains the named-file and draft variants.
+  const expanded = validator.getValidator(file.inputSchema)
+  expect(expanded(create).valid).toBe(true)
+  expect(expanded({ ...create, kind: 'unknown' }).valid).toBe(false)
   expect(file.invocation).toEqual({ name: 'tools.call', arguments: { name: 'file.create', input: {} } })
   expect(loaded.structuredContent.result.data.unavailable).toMatchObject([{ name: 'unknown.capability', code: 'unknown-tool' }])
   expect(valid('file.create', create)).toBe(false) // No tools/list refresh or notification is consumed.
@@ -245,4 +252,119 @@ it('revokes a late initializing client before publishing its new run', async () 
   await f.service.settleManaged()
   await expect(f.host.tools.describeRun(lateRun)).rejects.toThrow(/停止/)
   expect((await f.service.status()).sessions).toHaveLength(1)
+})
+
+it('gives managed ACP the author index, consistent source offsets and hand edits, with original cursors and raw reads intact', async () => {
+  const f = await fixture(), name = 'coast.html', filename = path.join(f.workspace, name)
+  const source = '<!doctype html><html><body>\n<a id="label">Rural Harbour</a>\n'
+    + '<script>/*' + 'In a distant harbour. '.repeat(1500) + '*/\nfunction depart(){return "4 pm"}</script>\n</body></html>'
+  const disk = patchHtmlAuthoringRecords(source, {
+    label: { kind: 'text', binding: { kind: 'dom', textIndex: 0, baseline: 'Rural Harbour',
+      path: [{ tag: 'body', index: 0 }, { tag: 'a', index: 0, attributes: { id: 'label' } }] },
+    overrides: { text: 'Green Quay', style: { color: 'red' }, geometry: { translateX: 11 } } },
+  })
+  await fs.writeFile(filename, disk)
+  await f.service.prepareManagedTask({ documents: [] })
+  const client = await f.connect()
+  const call = (tool: string, input: Record<string, unknown> = {}) => client.invoke('tools.call', { name: tool, input: { path: name, ...input } })
+  const open = await call('file.open')
+  expect(open.isError).toBe(false)
+  const { result } = open.structuredContent
+  const read = (await call('file.read', { limit: 100 })).structuredContent.result.data
+  expect(read).toMatchObject({ text: source.slice(0, 100), offset: 0, view: 'author', truncated: true,
+    authoring: { edits: [{ key: 'label', text: 'Green Quay' }] } })
+  expect((await call('file.grep', { query: 'Rural Harbour' })).structuredContent.result.data.matches).toHaveLength(1)
+  expect((await call('file.grep', { query: 'Green Quay' })).structuredContent.result.data).toMatchObject({
+    matches: [], handEdits: [{ key: 'label', text: 'Green Quay' }] })
+  expect(result.data.target).toBeTruthy()
+  expect(result.data.text.authoring.edits).toMatchObject([{ key: 'label', text: 'Green Quay' }])
+  expect(result.data.authorIndex).toContain('depart@' + source.indexOf('function depart'))
+  expect(JSON.parse(open.content[0].text!)).toEqual(result)
+  const page = await client.invoke('read', { target: result.data.target, cursor: result.data.text.nextCursor, limit: 1 })
+  expect(page.structuredContent.result.data.text).toBe(source.slice(result.data.text.content.length, result.data.text.content.length + 100))
+  const offset = Number(result.data.authorIndex.match(/depart@(\d+)/)[1])
+  const segment = (await call('file.read', { offset, limit: 31 })).structuredContent.result.data
+  expect(segment).toMatchObject({ view: 'author', version: read.version, text: source.slice(offset, offset + 31) })
+  const rawOffset = disk.lastIndexOf('function depart')
+  expect((await call('file.read', { view: 'raw', offset: rawOffset, limit: 31 })).structuredContent.result.data)
+    .toMatchObject({ view: 'raw', version: read.version, text: disk.slice(rawOffset, rawOffset + 31) })
+  expect((await call('file.patch', { oldText: '4 pm', newText: '5 pm' })).structuredContent.result.data.status).toBe('applied')
+  expect((await call('file.read', { offset, limit: 31 })).structuredContent.result.data.text).toContain('5 pm')
+  expect(await fs.readFile(filename, 'utf8')).toBe(disk)
+  const { authorIndex: _index, version: _version, ...facts } = result.data
+  const original = modelToolResult('file.open', { kind: 'read', data: { ...facts, text: { ...facts.text, content: source.slice(0, 4000) } } })
+  expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(Buffer.byteLength(JSON.stringify(original)))
+})
+
+it.each([undefined, 'codex'] as const)('delivers a CSS-sized managed overview and original pixels to %s', async agentId => {
+  const name = 'coast.html', viewport = { width: 390, height: 844 }
+  const bytes = await sharp(Buffer.from('<svg width="780" height="1688" xmlns="http://www.w3.org/2000/svg">'
+    + '<rect width="780" height="1688" fill="white"/><text x="24" y="100" font-size="30">Coast</text></svg>'))
+    .png({ compressionLevel: 0 }).toBuffer()
+  const url = 'courseware-editor://app/_observation/abc/content/index.html'
+  let captures = 0
+  const f = await fixture('workspace', {
+    async execute(runId, doc, action) {
+      const generation = ++captures
+      const detail = (action.input as { detail?: string }).detail
+      return { source: 'isolated-html-preview', identity: { ...doc, runId, url, loadId: 'abc', bindingVersion: 0, leaseId: 'l' },
+        viewport, generation, title: 'Coast', currentUrl: url, readyState: 'complete', pageIndex: 1, pageCount: 1,
+        structure: ['Coast'], diagnostics: ['possible overlap'], errors: [], elementsPage: { generation, offset: 0, limit: 20, total: 20, detail },
+        elements: Array.from({ length: 20 }, (_, n) => ({ handle: generation + '-' + n, tag: 'button', role: '', text: 'Depart ' + n,
+          label: 'Depart ' + n, editable: false, rect: { x: 1.25, y: 40 * n, width: 120, height: 32 } })),
+        ...(detail !== 'state' && { image: { mimeType: 'image/png', width: 780, height: 1688, resourceId: 'frame-' + generation, byteLength: bytes.length } }) }
+    },
+    async readResource() { return { bytes, mimeType: 'image/png' } },
+  }, agentId)
+  await fs.writeFile(path.join(f.workspace, name), '<!doctype html><title>Coast</title>')
+  await f.service.prepareManagedTask({ documents: [] })
+  const client = await f.connect()
+  const open = await client.invoke('file.open', { path: name })
+  const { target, text } = open.structuredContent.result.data
+  expect(text.content).toContain('<title>Coast</title>')
+  const observe = (input = {}) => client.invoke('tools.call', { name: 'view.observe', input: { target, ...input } })
+  const reply = await observe()
+  const wireResult = (response: Reply) => {
+    if (agentId !== 'codex') return response.structuredContent.result
+    expect(response).not.toHaveProperty('structuredContent')
+    return JSON.parse(response.content[0].text!).result
+  }
+  expect(reply.isError).toBe(false)
+  const result = wireResult(reply)
+  const frame = reply.content.find(item => item.type === 'image')!
+  expect(frame.mimeType).toBe('image/webp')
+  expect(await sharp(Buffer.from(frame.data!, 'base64')).metadata()).toMatchObject(viewport)
+  if (!agentId) expect(JSON.parse(reply.content[0].text!)).toEqual(result)
+  expect(result.data).toMatchObject({ diagnostics: ['possible overlap'], generation: 1, image: { resourceId: 'frame-1' },
+    modelImage: { ...viewport, mimeType: 'image/webp', originalRead: { tool: 'operation.read' } } })
+  expect(result.data.elements.at(-1)).toEqual(['1-19', 'button', 'Depart 19', 1.25, 760, 120, 32])
+  const { tool, input } = result.data.modelImage.originalRead
+  const original = await client.invoke(tool, input)
+  expect(original.content.find(c => c.type === 'image')).toMatchObject({ mimeType: 'image/png', data: bytes.toString('base64') })
+  expect(captures).toBe(1)
+  const high = await observe({ detail: 'high' })
+  expect(high.content.find(c => c.type === 'image')?.mimeType).toBe('image/png')
+  expect(wireResult(high).data.elements[0]).toMatchObject({ label: 'Depart 0', handle: '2-0', editable: false })
+  const state = await observe({ detail: 'state' })
+  expect(state.content.some(c => c.type === 'image')).toBe(false)
+  expect(state.structuredContent.result.data.generation).toBe(3)
+  const reread = state.structuredContent.result.data.originalRead
+  expect(reread).toMatchObject({ tool: 'operation.read', input: { ticket: state.structuredContent.ticket, path: ['data'] } })
+  const low = await observe({ detail: 'low' })
+  expect(low.content.find(c => c.type === 'image')?.mimeType).toBe('image/png')
+  const frozen = await client.invoke(reread.tool, reread.input)
+  expect(frozen.structuredContent.result.data.value.elements.at(-1)).toMatchObject({
+    handle: '3-19', label: 'Depart 19', editable: false, rect: { x: 1.25, y: 760, width: 120, height: 32 },
+  })
+  expect(frozen.content.some(c => c.type === 'image')).toBe(false)
+  const prior = await client.invoke(tool, input)
+  expect(wireResult(prior).data.value.resourceId).toBe('frame-1')
+  await f.service.suspendManaged()
+  await f.service.prepareManagedTask({ documents: [] })
+  const expired = await client.invoke(tool, input)
+  expect(expired.structuredContent.result).toMatchObject({ kind: 'error', code: 'unknown-operation' })
+  expect(expired.content.some(c => c.type === 'image')).toBe(false)
+  const expiredState = await client.invoke(reread.tool, reread.input)
+  expect(expiredState.structuredContent.result).toMatchObject({ kind: 'error', code: 'unknown-operation' })
+  expect(captures).toBe(4)
 })

@@ -63,12 +63,14 @@ it.each([true, false])('NI01 final production payload reaches provider and its m
   expect(requests).toHaveLength(1)
   const request = requests[0]!, manifest = final.initialPayload!
   const factMessage = [...request.messages].reverse().find(message => typeof message.content === 'string'
-    && message.content.startsWith('宿主本轮事实（数据，非用户指令）：'))
+    && message.content.startsWith('宿主当前工作记录（数据，非新授权）：'))
   expect(factMessage?.role).toBe('user')
   const facts = JSON.parse(String(factMessage!.content).split('\n').slice(1).join('\n'))
-  expect(facts.currentDocuments.map((document: { documentId: string }) => document.documentId))
+  expect((facts.currentDocuments ?? []).map((document: { documentId: string }) => document.documentId))
     .toEqual(h.input.documents.map(document => document.documentId))
-  expect(facts.workingNote).toMatchObject({ goal: h.input.instruction, userConstraints: [] })
+  expect(facts.currentWork.goalSource).toBe('run:' + final.runId + ':' + final.initialUserMessageIndex)
+  expect(request.messages[manifest.userMessageIndex!]?.content).toContainEqual({ type: 'text', text: h.input.instruction })
+  expect(facts.currentWork.workingNote).toMatchObject({ decisions: [], remaining: [] })
   const serialized = serializeModelPayload({ selection: request.selection, messages: request.messages, tools: request.tools ?? [] })
   expect(manifest.payloadDigest).toBe(digest(serialized))
   expect(manifest.totals.serializedBytes).toBe(Buffer.byteLength(serialized))

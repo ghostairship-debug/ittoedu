@@ -73,10 +73,11 @@ async function desktop(reply: (body: Body, index: number) => Reply | Response | 
     isEncryptionAvailable: () => true, encryptString: text => Buffer.from(text), decryptString: data => data.toString(),
   } })
   const { connection } = await settings.saveConnection({ apiKey: 'fixture', connection: {
-    provider: apiModel ? 'openai' : 'fixture', protocol: 'openai-chat', baseURL: apiModel ? 'https://api.openai.com/v1' : 'https://fixture.invalid/v1', accountId: 'fixture',
+    provider: apiModel ? 'openai' : 'fixture', protocol: apiModel === 'gpt-6-luna' ? 'openai-responses' : 'openai-chat', baseURL: apiModel ? 'https://api.openai.com/v1' : 'https://fixture.invalid/v1', accountId: 'fixture',
     authKind: 'api-key', billing: { kind: 'unknown' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'supported', reasoning: 'unknown' },
   } })
-  await settings.saveProfile({ roles: { conversation: { connectionId: connection.id, model: apiModel ?? 'fixture' },
+  await settings.saveProfile({ roles: { conversation: { connectionId: connection.id, model: apiModel ?? 'fixture',
+    ...(apiModel === 'gpt-6-luna' && { parameters: { service_tier: 'priority' } }) },
     vision: null, imageGenerate: null, imageEdit: null } })
   const bodies: Body[] = []
   const sends: object[] = []
@@ -217,7 +218,8 @@ it.each([false, true])('patches the current untitled web page from the human rev
   expect(follow.messages.at(-1)?.content).toBe(updated)
   expect(bodies).toHaveLength(expanded ? 5 : 4)
   if (expanded) expect(parameters(bodies[3], 'file.patch')).toMatchObject({ anyOf: [
-    { required: ['oldText', 'newText'] }, { required: expect.arrayContaining(['path']) },
+    { required: ['oldText', 'newText'] }, { required: ['edits'] },
+    { required: expect.arrayContaining(['path', 'oldText', 'newText']) }, { required: expect.arrayContaining(['path', 'edits']) },
   ] })
   expect(names(bodies[2])).toContain(wire('file.patch'))
   expect(JSON.stringify(bodies[2].messages)).not.toMatch(/currentDocuments|material\.list|task\.note|<h1>开放日<\/h1>/)
@@ -1096,6 +1098,40 @@ it.each(['draft', 'file', 'open'])('appends the changed lines once, then deliver
   expect(JSON.parse(String(read.content)).data.text).toBe(source.replace('第二场', '第二场·加场'))
 })
 
+it('applies an untitled group once even when the old literals survive prefix and suffix insertions', async () => {
+  const source = '<html><body><h1>甲</h1><p>乙</p></body></html>'
+  const edits = [{ oldText: '甲', newText: '新甲' }, { oldText: '乙', newText: '乙！' }]
+  const { documents, send } = await desktop((_, i) => i < 2 ? { name: 'file.patch', input: { edits } } : '已更新。')
+  const session = await documents.registry.create({ kind: 'text', source, resources: { assets: {}, components: {} } }, '座次.html')
+  const { documentId, epoch, revision } = session.read()
+  const run = await send('更新标题和说明。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+  expect(session.read()).toMatchObject({ revision: revision + 1, undoDepth: 1,
+    model: { source: source.replace('甲', '新甲').replace('乙', '乙！') } })
+  expect(run.tools[0]).toMatchObject({ call: { name: 'batch' }, result: { result: { status: 'applied' } } })
+  expect(run.tools[1].result).toMatchObject({ kind: 'read', data: { applied: false } })
+})
+
+it('maps a named group across an unsaved human insertion before dispatch and undoes only the group', async () => {
+  const path = 'venue.html'
+  const source = '<html>\n<h1>南厅</h1>\n<p>八点</p>\n<footer>原署名</footer></html>'
+  const mine = source.replace('<h1>', '<aside>南厅</aside>\n<h1>').replace('原署名', '手改')
+  const h = await desktop(async (_, i) => {
+    if (i) return '已改。'
+    await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+      mutation: { type: 'command', command: { type: 'markdown.replace', source: mine } } })
+    return { name: 'file.patch', input: { path, edits: [{ oldText: '南厅', newText: '北厅' }, { oldText: '八点', newText: '九点' }] } }
+  })
+  const file = join(h.workspace.rootPath, path)
+  await writeFile(file, source)
+  const { documentId, epoch, revision } = await h.documents.open(file)
+  const session = h.documents.registry.get(documentId)
+  await h.send('调整标题中的场地和时间。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+  expect(session.read().model).toMatchObject({ source: mine.replace('<h1>南厅', '<h1>北厅').replace('八点', '九点') })
+  await session.execute({ documentId, epoch, baseRevision: session.read().revision, operationId: randomUUID(), actor: 'human', mutation: { type: 'undo' } })
+  expect(session.read().model).toMatchObject({ source: mine })
+  expect(await readFile(file, 'utf8')).toBe(source)
+})
+
 it('continues an untitled patch after a concurrent edit without moving to the new duplicate', async () => {
   const source = '<html><body><p id="note">待定</p><button id="main">入场</button></body></html>'
   const human = source.replace('待定', '入场')
@@ -1359,7 +1395,8 @@ it('keeps the draft target after discovery and does not insert the same prefix t
     documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
   })
   expect(JSON.stringify(parameters(bodies[1], 'file.patch'))).toContain('"target"')
-  expect(run.tools.at(-1)?.result).toMatchObject({ kind: 'error', code: 'target-conflict' })
+  expect(run.tools.at(-1)).toMatchObject({ notInvokedReason: 'kept-current',
+    result: { kind: 'read', data: { status: 'not-started', applied: false, current: '<h1 style="color:blue"' } } })
   expect(documents.registry.get(documentId).read()).toMatchObject({ revision: revision + 1, undoDepth: undoDepth + 1,
     model: { source: linkedRegistration.replace('<h1', '<h1 style="color:blue"') } })
 })
@@ -2124,7 +2161,7 @@ it.each(['partial', 'partial with version', 'same response', 'full'])(
   })
 
 type Wire = { input: { role?: string; type?: string; content?: { text?: string }[]; tools?: { name: string }[] }[]
-  tools: { name: string }[]; prompt_cache_key?: string }
+  tools: { name: string }[]; prompt_cache_key?: string; instructions?: string }
 
 function nativeReply(i: number, answer: string | Call[]) {
   const output = typeof answer === 'string'
@@ -2139,6 +2176,180 @@ function latestTarget(request: Wire) {
     .findLast(text => text?.includes('"currentDocuments"'))
   return facts && JSON.parse(facts.slice(facts.indexOf('{'))).currentDocuments[0]?.target
 }
+
+it('keeps an ordinary conversation prefix only within the same authority', async () => {
+  const packets: Wire[] = []
+  const h = await desktop((body, i) => {
+    packets.push(body as unknown as Wire)
+    return nativeReply(i, '讨论结果' + i)
+  }, 'gpt-6.3-astra')
+  await h.send('先讨论配色。')
+  await h.send('先讨论配色。')
+  expect(packets[1].input.slice(0, packets[0].input.length)).toEqual(packets[0].input)
+  expect(packets[1].input.some(item => item.role === 'developer' && JSON.stringify(item).includes('本次授权'))).toBe(true)
+  await h.send('仍然只讨论。', { permission: 'read-only' })
+  expect(packets[2].input.some(item => item.role === 'developer' && JSON.stringify(item).includes('本次授权'))).toBe(false)
+  expect(packets[2].tools.some(tool => tool.name === wire('file.write'))).toBe(false)
+})
+
+it('continues an automatically received file from the last disk patch without requiring file.open', async () => {
+  const path = 'voyage.html'
+  const source = '<!doctype html><title>地图</title>\n' + '<!--海域-->\n'.repeat(2800) + '<body>甲板</body>'
+  const packets: Wire[] = []
+  const h = await desktop((body, i) => {
+    packets.push(body as unknown as Wire)
+    if (i === 0) return nativeReply(i, [{ name: 'file.write', input: { path, mode: 'create', content: source } }])
+    if (i === 1) return nativeReply(i, [{ name: 'file.patch', input: { path, oldText: '甲板', newText: '左舷' } }])
+    return nativeReply(i, '完成。')
+  }, 'gpt-6.3-astra')
+  await h.send('制作海图。')
+  const { documentId, epoch, revision } = h.documents.registry.list()[0]
+  const changed = source.replace('甲板', '左舷').replace('地图', '宝岛')
+  expect(await h.documents.internalAPI.dispatch({ actor: 'human', operationId: randomUUID(), documentId, epoch,
+    baseRevision: revision, mutation: { type: 'command', command: { type: 'markdown.replace', source: changed } } })).toMatchObject({ status: 'applied' })
+  await h.send('查看更名后的内容。', { documents: [{ documentId, epoch, revision: revision + 1, writable: [{ kind: 'document' }] }] })
+  const before = packets[2], after = packets[3]
+  expect(after.tools).toEqual(before.tools)
+  expect(after.input.slice(0, before.input.length)).toEqual(before.input)
+  const fresh = JSON.stringify(after.input.slice(before.input.length))
+  expect(fresh).toContain('变动处的当前片段')
+  expect(fresh).toContain('宝岛')
+  expect(await readFile(join(h.workspace.rootPath, path), 'utf8')).toBe(source.replace('甲板', '左舷'))
+})
+
+it('carries only changed linked scripts into a warm request and rejects a subsequent disk race', async () => {
+  const script = 'step.js', source = page.replace('</body>', '<script src="step.js"></script></body>')
+  const packets: Wire[] = []
+  const h = await desktop(async (body, i) => {
+    packets.push(body as unknown as Wire)
+    if (i === 2) {
+      await writeFile(file, 'const seats = 21')
+      return nativeReply(i, [{ name: 'file.write', input: { path: script, mode: 'replace', content: 'const seats = 18' } }])
+    }
+    return nativeReply(i, '已查看。')
+  }, 'gpt-6-luna')
+  const file = join(h.workspace.rootPath, script), entry = join(h.workspace.rootPath, 'show.html')
+  await writeFile(file, 'const seats = 13')
+  await writeFile(entry, source)
+  const { documentId, epoch, revision } = await h.documents.internalAPI.open(entry)
+  const inspect = (status: 'completed' | 'partial') => h.send('请检查当前网页的名额。', { documents: [
+    { documentId, epoch, revision, writable: [{ kind: 'document' }] },
+  ] }, status)
+  await inspect('completed')
+  await inspect('completed')
+  await writeFile(file, 'const seats = 17')
+  const run = await inspect('partial')
+  expect(JSON.stringify(packets[0].input)).toContain('const seats = 13')
+  expect(packets[1].input.slice(0, packets[0].input.length)).toEqual(packets[0].input)
+  expect(JSON.stringify(packets[1].input.slice(packets[0].input.length))).not.toContain('const seats')
+  expect(JSON.stringify(packets[2].input.slice(packets[1].input.length))).toContain('const seats = 17')
+  expect(run.tools[0].result).toMatchObject({ kind: 'error', message: expect.stringContaining('已改变') })
+  expect(await readFile(file, 'utf8')).toBe('const seats = 21')
+})
+
+it.each(['immediate', 'after chat', 'after 413'])('keeps a small page out of a warm edit and merges a stale rewrite over the unsaved byline (%s)', async mode => {
+  const path = 'show.html', title = '<h1>Morning</h1>', next = '<h1>Evening</h1>'
+  const source = '<!doctype html>\n<body>\n' + title + '\n<!--' + 'do not resend '.repeat(mode === 'after 413' ? 1900 : 180) + '-->\n<p>Old</p>\n</body>'
+  const packets: Wire[] = []
+  const h = await desktop((body, i) => {
+    packets.push(body as unknown as Wire)
+    if (!i) return nativeReply(i, [{ name: 'file.write', input: { path, mode: 'create', content: source } }])
+    if (i === 2 && mode === 'after 413') return new Response(null, { status: 413 })
+    if (i === (mode === 'immediate' ? 2 : 3)) return nativeReply(i, [{ name: 'file.write', input: { path, mode: 'replace', content: source.replace(title, next) } }])
+    return nativeReply(i, '完成。')
+  }, 'gpt-6-luna')
+  enableDelivery(h)
+  await h.send('写一份展览网页。')
+  const { documentId, epoch, revision } = h.documents.registry.list()[0]
+  const human = source.replace('Old', 'By hand')
+  await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(),
+    actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source: human } } })
+  if (mode === 'after chat') await h.send('先说明一下早场。', { documents: [{ documentId, epoch, revision: revision + 1, writable: [{ kind: 'document' }] }] })
+  await h.send('改为晚场，保留署名。', { documents: [{ documentId, epoch, revision: revision + 1, writable: [{ kind: 'document' }] }] })
+  const fresh = JSON.stringify(packets[2].input.slice(packets[1].input.length))
+  expect(fresh).toContain('By hand')
+  expect(fresh).not.toMatch(/创作源码目录/)
+  if (mode !== 'after 413') expect(fresh).not.toContain('do not resend')
+  else expect(JSON.stringify(packets[3].input)).toContain('创作源码目录')
+  expect(h.documents.registry.get(documentId).read()).toMatchObject({ dirty: true, model: { source: human.replace(title, next) } })
+  expect(await readFile(join(h.workspace.rootPath, path), 'utf8')).toBe(source)
+})
+
+it.each(['gpt-6.3-astra', 'gpt-6-luna'])('reuses the accepted native prefix across creation and two page edits without inheriting write authority on %s', async model => {
+  let inFlightEdit: () => Promise<void>
+  const path = 'meeting.html', filenameLabel = '人工作者东坡'
+  const source = '<!doctype html><title>初稿</title><body><div id="place">南厅</div>\n<script>'
+    + '/* keep the artwork */\n'.repeat(1500) + 'function seats(){return 13}\n</script></body>'
+  const packets: Wire[] = []
+  const h = await desktop(async (body, i) => {
+    const request = body as unknown as Wire
+    packets.push(request)
+    if (i === 7) await inFlightEdit()
+    if (i === 11) return new Response(null, { status: 413 })
+    const call: Record<number, Call> = {
+      0: { name: 'file.write', input: { path, mode: 'create', content: source } },
+      1: { name: 'file.open', input: { path } },
+      2: { name: 'file.patch', input: { path, oldText: '南厅', newText: '北厅' } },
+      5: { name: 'file.patch', input: { path, oldText: 'return 13', newText: 'return 17' } },
+      8: { name: 'file.patch', input: { path, oldText: 'return 17', newText: 'return 21' } },
+    }
+    if ([3, 6, 9].includes(i)) return nativeReply(i, [{ name: 'file.save', input: { target: latestTarget(request) } }])
+    return nativeReply(i, call[i] ? [call[i]] : '已完成本轮。')
+  }, model)
+  enableDelivery(h)
+  const created = await h.send('建会议页，改用北厅。')
+  const { documentId, epoch } = h.documents.registry.list()[0]
+  const session = h.documents.registry.get(documentId)
+  const continueEditing = () => h.send('名额追加四人，保留署名并保存。', { documents: [
+    { documentId, epoch, revision: session.read().revision, writable: [{ kind: 'document' }] },
+  ] })
+  const after = source.replace('南厅', '北厅').replace('return 13', 'return 17').replace('初稿', filenameLabel)
+  inFlightEdit = async () => {
+    expect(await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: session.read().revision, operationId: randomUUID(),
+      actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source: after } } })).toMatchObject({ status: 'applied' })
+  }
+  const one = await continueEditing()
+  const two = await continueEditing()
+  expect(await readFile(join(h.workspace.rootPath, path), 'utf8')).toBe(after.replace('return 17', 'return 21'))
+  expect(packets).toHaveLength(11)
+  const opened = JSON.stringify(packets[2].input.slice(packets[1].input.length))
+  expect(opened).toContain('unchangedSinceWrite')
+  expect(opened).not.toContain('keep the artwork')
+  if (model === 'gpt-6-luna') {
+    expect(packets[0]).toMatchObject({ model, service_tier: 'priority', instructions: expect.any(String) })
+    expect(packets.every(packet => packet.instructions === packets[0].instructions)).toBe(true)
+  }
+  for (const [i, request] of packets.slice(1).entries()) {
+    expect(request.prompt_cache_key).toBe(packets[0].prompt_cache_key)
+    expect(request.tools.map(t => t.name), 'top-level tools ' + (i + 1)).toEqual(packets[0].tools.map(t => t.name))
+    expect(request.tools).toEqual(packets[0].tools)
+    expect(JSON.stringify(request.input.slice(0, packets[i].input.length)) === JSON.stringify(packets[i].input), 'prefix ' + (i + 1)).toBe(true)
+  }
+  const fresh = JSON.stringify(packets[8].input.slice(packets[7].input.length))
+  expect(fresh).toContain('变动处的当前片段')
+  expect(fresh).toContain(filenameLabel)
+  expect(two.initialPayload!.userMessageIndex).toBeGreaterThan(one.initialPayload!.userMessageIndex!)
+  expect(two.initialPayload!.automaticContext.some(message => message.provenance.kind === 'history'
+    && message.provenance.id.startsWith('run:' + created.runId + ':'))).toBe(true)
+  expect(two.tools.map(tool => tool.call.name)).toEqual(['file.patch', 'file.save'])
+  // A short excerpt near the new title can contain adjacent source. Neither
+  // prior tool calls nor the whole previous page should enter the new journal.
+  expect(two.messages.some(m => m.role === 'assistant' && JSON.stringify(m).includes('keep the artwork'))).toBe(false)
+  expect((JSON.stringify(two.messages).match(/keep the artwork/g) ?? []).length).toBeLessThan(15)
+  const fallback = await h.send('解释最新名额。', { documents: [
+    { documentId, epoch, revision: session.read().revision, writable: [{ kind: 'document' }] },
+  ] })
+  expect(packets[11].input.some(item => item.type === 'function_call')).toBe(true)
+  expect(packets[12].input.some(item => item.type === 'function_call')).toBe(false)
+  expect(JSON.stringify(packets[12].input)).toContain('seats@')
+  expect(JSON.stringify(packets[12].input)).toContain(filenameLabel)
+  expect(fallback.tools).toHaveLength(0)
+  await h.send('只看当前内容。', { permission: 'read-only', documents: [
+    { documentId, epoch, revision: session.read().revision, writable: [] },
+  ] })
+  expect(packets[13].tools.some(tool => tool.name === wire('file.patch'))).toBe(false)
+  expect(packets[13].input.some(item => item.type === 'function_call')).toBe(false)
+})
 
 it('preserves a saved human title through indexed Responses reads, two patches and a save', async () => {
   const path = 'garden.html'

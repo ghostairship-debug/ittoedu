@@ -1,12 +1,12 @@
 import path from 'node:path'
-import { boundedModelValue, MODEL_DELIVERY_BYTES, modelJsonFits } from '../../../core/tools/modelDeliveryBudget'
+import { boundedModelValue, MODEL_DELIVERY_BYTES, modelJsonBytes, modelJsonFits } from '../../../core/tools/modelDeliveryBudget'
 import { indexHtmlElements, scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { scripts, syntax } from '../../../shared/html/programRouteSyntax'
 import type { ExecutionRunRecord, ExecutionStart, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { recordedPermissionMode } from '../../../shared/workbench/executionPermission'
 import { toolRegistration } from '../../../core/tools/ToolCatalog'
 import { serviceToolOutcome } from '../../../core/tools/modelToolResult'
-import { authorPageRange, htmlAuthorRead } from '../../../core/tools/htmlAuthorRead'
+import { authorPageRange, htmlAuthorRead, rawPageRange } from '../../../core/tools/htmlAuthorRead'
 import { containsTarget, htmlProgramTextOrigin, readHtmlAuthorField, readTarget, replaceCourseAuthorField } from '../../../core/tools/ToolTargets'
 import type { ToolTarget } from '../../../shared/workbench/tools'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
@@ -113,7 +113,9 @@ type PageReader = { files?: AgentFileService; registry: Pick<DocumentRegistry, '
 type SubmittedPage = {
   snapshot: DocumentSnapshot
   material: string
-  indexedMaterial?: () => string | undefined
+  indexedMaterial?: () => { material: string } | undefined
+  pageFacts?: (previous?: PageSource[]) => string
+  versions?: Map<string, string>
   files: PageSource[]
   projectPaths?: string[]
 }
@@ -123,7 +125,7 @@ export function pageHandEdits({ authoring }: ReturnType<typeof htmlAuthorRead>) 
 }
 
 /** Navigation only. The live file reader owns the text and the edit basis. */
-export function authorPageIndex(source: string) {
+function authorPageIndex(source: string) {
   const locations: string[] = []
   const parts: string[] = []
   const { tokens } = scanHtmlSource(source)
@@ -148,14 +150,34 @@ export function authorPageIndex(source: string) {
     + JSON.stringify(index.value) + (index.complete ? '' : '（目录有省略，按需查读）')
 }
 
-/** Include the actual author source and edits, without inspector commands, handles or the editor runtime. */
-function htmlMaterial(snapshot: DocumentSnapshot, view: ReturnType<typeof htmlAuthorRead>,
-  files: PageSource[], selection: readonly ToolTarget[] = []): SubmittedPage {
+/** Keep the preview, hand edits and cursor on one frozen author view. */
+export function htmlOpenPreview(source: string, limit: number) {
+  if (source.length <= limit || modelJsonFits(source, MODEL_DELIVERY_BYTES)) return
+  const chars = source.slice(0, limit).indexOf('\n') + 1
+  const authorIndex = authorPageIndex(source) + '。file.grep 查找，file.read 按 offset 和 limit 读片段或全文。'
+  if (modelJsonBytes({ authorIndex }) < modelJsonBytes(source.slice(chars, limit))) return { chars, authorIndex }
+}
+
+export function htmlSelectionFacts(snapshot: DocumentSnapshot, view: ReturnType<typeof htmlAuthorRead>,
+  files: PageSource[], selection: readonly ToolTarget[] = []) {
   const { source } = view
-  const picked = selection.map(item => {
+  // As in file.grep, read positions refer to the author view. Only a contiguous
+  // span of the complete file can be supplied to file.patch as range.
+  type Span = { from: number; to: number }
+  const location = (raw: Span, { from, to } = authorPageRange(view, raw)) => ({
+    view: 'author', from, to,
+    range: to > from && to - from === raw.to - raw.from ? { from: raw.from, to: raw.to } : undefined,
+  })
+  let remaining = MODEL_DELIVERY_BYTES
+  const inline = (text: string) => {
+    if (!modelJsonFits(text, remaining)) return
+    remaining -= modelJsonBytes(text)
+    return text
+  }
+  return selection.map(item => {
     if (item.kind === 'markdown-range') {
-      const range = authorPageRange(view, item)
-      return { ...range, value: source.slice(range.from, range.to) }
+      const position = location(item)
+      return { ...position, value: inline(source.slice(position.from, position.to)) }
     }
     if (item.kind !== 'html-author-field') return { value: readTarget(snapshot.model, item) }
     // Use the same effective record and lookup as text.replace. An absent
@@ -165,18 +187,34 @@ function htmlMaterial(snapshot: DocumentSnapshot, view: ReturnType<typeof htmlAu
     const textEffect = item.field === 'text' && !item.source && !caption
       ? caption === null ? '无法唯一定位这处动态文字的程序数据。' : displayTextEffect
       : undefined
+    const position = item.source && record.overrides[item.field] === undefined ? location(item.source)
+      : caption && !caption.file.path && caption.range ? location(rawPageRange(view, caption.range), caption.range) : undefined
+    const origin = caption ? captionSource(caption, pageName(snapshot)) : position && { file: pageName(snapshot) }
+    const literal = caption && caption.range ? caption.file.text.slice(caption.range.from, caption.range.to)
+      : position?.range && source.slice(position.from, position.to)
     return { value, path: record.binding.path, textIndex: record.binding.textIndex, textEffect,
-      ...(caption && { source: captionSource(caption, pageName(snapshot)) }) }
+      ...(origin && { source: { ...origin, ...position, oldText: literal && literal !== value ? inline(literal) : undefined } }) }
   })
-  const render = (body: string) => ['当前网页 ' + JSON.stringify(pageName(snapshot)),
-    ...(picked.length ? ['选区 ' + JSON.stringify(picked)] : []),
-    pageHandEdits(view) + body,
-    ...files.map(file => JSON.stringify(file.path) + '\n' + file.text)].join('\n')
+}
+
+/** Include the actual author source and edits, without inspector commands, handles or the editor runtime. */
+function htmlMaterial(snapshot: DocumentSnapshot, view: ReturnType<typeof htmlAuthorRead>,
+  files: PageSource[], selection: readonly ToolTarget[] = []): SubmittedPage {
+  const { source } = view
+  const picked = htmlSelectionFacts(snapshot, view, files, selection)
+  const identity = ['当前网页 ' + JSON.stringify(pageName(snapshot)),
+    ...(picked.length ? ['选区 ' + JSON.stringify(picked)] : []), pageHandEdits(view)].filter(Boolean)
+  const render = (body: string, sources = files) => [...identity, body, ...sources.map(file => JSON.stringify(file.path) + '\n' + file.text)].filter(Boolean).join('\n')
   const material = render(source)
-  return { snapshot, material, files, indexedMaterial() {
+  return { snapshot, material, files, pageFacts(previous) {
+    const known = new Map(previous?.map(file => [file.path, file.text]))
+    const changed = files.filter(file => known.get(file.path) !== file.text)
+    return render(files.length || known.size ? '当前关联源码 ' + JSON.stringify(files.map(file => file.path)) : '', changed)
+  }, indexedMaterial() {
     if (modelJsonFits(source, MODEL_DELIVERY_BYTES)) return
     const index = authorPageIndex(source)
-    if (Buffer.byteLength(index) < Buffer.byteLength(source)) return render(index)
+    if (Buffer.byteLength(index) >= Buffer.byteLength(source)) return
+    return { material: render(index) }
   } }
 }
 
@@ -201,9 +239,9 @@ export async function ordinaryPage(input: ExecutionStart, snapshot: DocumentSnap
   if (!isHtmlDocument(snapshot) || snapshot.model.kind !== 'text'
     || page.selection?.some(item => item.kind !== 'html-author-field' && item.kind !== 'markdown-range')) return
   const view = htmlAuthorRead(snapshot.model.source)
-  const { resources, files } = await htmlSourceInputs(input, snapshot, runId, view.source, reader)
+  const { resources, files, versions } = await htmlSourceInputs(input, snapshot, runId, view.source, reader)
   if (!files) return
-  return htmlMaterial({ ...snapshot, model: { ...snapshot.model, resources } }, view, files, page.selection)
+  return { ...htmlMaterial({ ...snapshot, model: { ...snapshot.model, resources } }, view, files, page.selection), versions }
 }
 
 /** Keep the sources of an explicit copy independent of how much fits inline. */
@@ -223,17 +261,17 @@ export async function htmlSourceInputs(input: ExecutionStart, snapshot: Document
   const { complete, files } = pageSources(source, resources)
   if (!files.length) return { resources, files: complete ? files : undefined }
   const assets = { ...resources.assets }
-  const current = new Set<string>()
+  const versions = new Map<string, string>()
   for (const { path: name, text } of files) {
     try {
       const member = await service.pageSource(context, path.resolve(base, name))
-      current.add(name)
+      versions.set(path.resolve(base, name), member.version)
       if (member.source !== text) assets[name] = new TextEncoder().encode(member.source)
     } catch { continue }
   }
   const updated = { ...resources, assets }
   const graph = pageSources(source, updated)
-  return { resources: updated, files: graph.complete && graph.files.every(file => current.has(file.path)) ? graph.files : undefined }
+  return { resources: updated, versions, files: graph.complete && graph.files.every(file => versions.has(path.resolve(base, file.path))) ? graph.files : undefined }
 }
 
 /** Only durable effects can deliver a work. A message has no destination. */

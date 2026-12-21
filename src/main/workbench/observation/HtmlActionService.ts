@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { htmlActionToolSchemas, type HtmlActionToolName } from '../../../core/tools/HtmlActionTools'
 import type { ActionReceiptFacts, ObservationImageResource, ObservationResult, ObservationViewport, PreviewQuickFacts } from '../../../shared/workbench/toolPorts'
 import type { HtmlPreviewAutomationContext } from '../htmlPreview/HtmlPreviewService'
@@ -63,6 +63,7 @@ interface HtmlPageObservation {
   diagnostics: string[]
   errors: HtmlActionDiagnostic[]
   quickFacts?: PreviewQuickFacts
+  observationIssues?: HtmlPageState['observationIssues']
   elements: Array<Omit<HtmlPageElement, 'path' | 'fingerprint'> & { handle: string }>
   elementsPage?: { generation: number; query: string; offset: number; limit: number; total: number; nextCursor?: string; detail?: HtmlObservationInput['detail'] }
   observationScope?: HtmlPageState['observationScope']
@@ -436,7 +437,9 @@ export class HtmlActionService {
       state.observationScope?.frames.filter(frame => frame.status === 'observed').length ?? 0)
     const unchanged = previous?.pageIndex === state.pageIndex && previous.url === reportUrl(state.url) ? previous.handles : undefined
     const elements = ordered.map(element => {
-      const handle = unchanged?.get(controlKey(element)) ?? randomUUID()
+      // Opaque lookup keys stay scoped to the current preview. Page position
+      // cannot identify a node after a rerender, reload or new observation.
+      const handle = unchanged?.get(controlKey(element)) ?? randomBytes(9).toString('base64url')
       session.handles.set(handle, element)
       const { path: _path, fingerprint: _fingerprint, frameToken: _frameToken, frameProcessId: _frameProcessId, ...report } = element
       return { ...report, handle }
@@ -446,7 +449,8 @@ export class HtmlActionService {
       title: state.title, readyState: state.readyState, pageIndex: state.pageIndex, pageCount: state.pageCount,
       viewport: state.observationScope?.viewport ?? state.viewport,
       ...(storedImage ? { image: storedImage, quickFacts: previewQuickFacts({ readyState: state.readyState, issues: state.observationIssues,
-        runtimeDiagnostics: runtime?.runtimeDiagnostics, errors: session.errors }) } : { detail: 'state' as const }),
+        runtimeDiagnostics: runtime?.runtimeDiagnostics, errors: session.errors }) } : { detail: 'state' as const,
+        ...(state.observationIssues?.length && { observationIssues: state.observationIssues }) }),
       structure: state.structure, diagnostics: storedImage ? state.diagnostics : [...state.diagnostics,
         '仅观察页面文字与控件状态，未截屏。画布内容与视觉效果需用 ' + (session.kind === 'html' ? 'html.observe' : 'view.observe') + ' 的默认截图。'],
       errors: reportErrors(session.errors), elements, observationScope: state.observationScope && { ...state.observationScope,

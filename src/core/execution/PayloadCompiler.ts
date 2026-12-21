@@ -55,7 +55,10 @@ export class PayloadCompiler {
     const originalIndex = manifest.userMessageIndex ?? manifest.userText?.messageIndex ?? manifest.explicitAttachments[0]?.messageIndex
     const sourceIndex = input.sourceUserMessageIndex ?? originalIndex
     const originalUser = sourceIndex === undefined ? undefined : input.sourceMessages?.[sourceIndex]
-    const remapped = originalUser ? messages.findIndex(message => JSON.stringify(message) === JSON.stringify(originalUser)) : originalIndex
+    // The user may repeat the very same instruction. A reissued native history
+    // can contain an identical earlier message, which must keep its provenance.
+    const remapped = originalUser ? messages.findLastIndex((message, i) =>
+      !input.history?.has(input.messages[i]!) && JSON.stringify(message) === JSON.stringify(originalUser)) : originalIndex
     const userIndex = remapped !== undefined && remapped >= 0 ? remapped : originalIndex
     if (userIndex !== undefined && messages[userIndex]?.role !== 'user')
       throw new PayloadCompileError('input-mismatch', '最终请求丢失了原用户输入')
