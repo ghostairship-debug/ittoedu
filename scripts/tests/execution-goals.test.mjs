@@ -195,7 +195,7 @@ test('an unchanged older package at another path cannot prove the selected curre
   f.reject(/different acceptance target/, 'goals', f.write('old-package.json', { goals: [changed] }))
 })
 
-test('ordinary task progress is not blocked by unrelated historical evidence becoming stale', t => {
+test('ordinary task progress remains possible when the accepted Office artifact changed, but audit rejects the swap', t => {
   const f = fixture(t)
   f.ok('goals', f.write('accepted-preview.json', { goals: [{ ...f.ppt, criteria: [{ ...f.ppt.criteria[0], status: 'verified', evidence: [f.evidence('PPT.preview')] }, f.ppt.criteria[1]] }] }))
   f.write('artifact.pptx', 'updated for the next increment')
@@ -387,4 +387,61 @@ test('manual redelivery does not satisfy the first automatic delivery predicate'
     first: { qualified: false }, manual: { qualified: true } })
   f.reject(/result assertion failed: \/first\/qualified/, 'goals', f.seed([f.verify(first, path)]))
   assert.equal(f.state().goals.L1.criteria[2].status, 'pending')
+})
+
+test('historical code is version evidence, while fresh source claims and delivered scripts still need their actual bytes', t => {
+  const f = fixture(t)
+  fs.mkdirSync(path.join(f.root, 'src'))
+  fs.mkdirSync(path.join(f.root, 'output'), { recursive: true })
+  const code = { path: f.write('src/editor.ts', 'one'), sha256: hash('one') }
+  const artifact = { path: f.write('output/player.ts', 'original'), sha256: hash('original') }
+  const [preview, edit] = f.ppt.criteria
+  const proof = { ...f.evidence('PPT.preview'), subjects: [code, artifact] }
+  const accepted = { ...preview, status: 'verified', evidence: [proof], target: [code, artifact] }
+  const submit = item => f.write('accepted.json', { goals: [{ id: 'PPT', criteria: [item, edit] }] })
+  f.write(code.path, 'two')
+  f.reject(/tested subject changed/, 'goals', submit(accepted))
+  f.write(code.path, 'one')
+  f.ok('goals', submit(accepted))
+  f.write(code.path, 'two')
+  f.ok('goal-audit')
+  f.ok('goals', submit(accepted))
+  fs.unlinkSync(path.join(f.root, code.path))
+  f.ok('closeout', 'stage')
+  assert.deepEqual(f.ok('expand', 'PPT').criteria[0].evidence, [proof])
+  f.write(artifact.path, 'different')
+  f.reject(/tested subject changed/, 'goal-audit')
+})
+
+test('goal updates archive an old proof once and deduplicate ordered subjects by path and tested version', t => {
+  const f = fixture(t)
+  const [preview, edit] = f.ppt.criteria
+  const artifact = preview.target[0]
+  fs.mkdirSync(path.join(f.root, 'src'))
+  const source = { path: f.write('src/editor.ts', 'v1'), sha256: hash('v1') }
+  const proof = { ...f.evidence('PPT.preview'), subjects: [source, artifact, source] }
+  const next = { ...proof, subjects: [artifact, { ...source, sha256: hash('v2') }] }
+  function submit(evidence, history = {}) {
+    const current = { ...preview, status: 'verified', evidence: [evidence], ...history }
+    f.ok('goals', f.write('change.json', { goals: [{ id: 'PPT', criteria: [current, edit] }] }))
+  }
+  submit(proof)
+  f.write(source.path, 'v2')
+  submit(next)
+  const cold = f.state().cold
+  const hot = f.state().goals.PPT.criteria[0]
+  assert.equal(hot.historicalEvidence, undefined)
+  assert.equal(hot.historyRefs.length, 1)
+  assert.equal(Array.isArray(hot.evidence[0].subjects), false)
+  submit(next, { historicalEvidence: [proof, proof] })
+  submit(hot.evidence[0])
+  assert.deepEqual(f.state().cold, cold)
+  const current = f.ok('expand', 'PPT').criteria[0]
+  assert.deepEqual(current.historicalEvidence, [proof])
+  assert.deepEqual(current.evidence, [next])
+  const file = path.join(path.dirname(f.file), cold.file)
+  const lines = fs.readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  assert.equal(lines.filter(([type]) => type === 'subject').length, 3)
+  fs.writeFileSync(file, '[]\n')
+  f.reject(/archive missing or changed/, 'goal-audit')
 })

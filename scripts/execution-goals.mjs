@@ -11,11 +11,16 @@ const digest = value => crypto.createHash('sha256').update(value).digest('hex')
 const nonempty = value => typeof value === 'string' && value.trim().length > 0
 const fail = message => { throw new Error('Goal guard: ' + message) }
 
-function file(root, reference, unavailableHistoricalBuildFiles) {
+function resolveReference(root, reference) {
   if (!nonempty(reference)) fail('evidence/source path is required')
   const resolved = path.resolve(root, reference)
   const relative = path.relative(root, resolved)
   if (relative.startsWith('..' + path.sep) || relative === '..' || path.isAbsolute(relative)) fail('reference must be inside the workspace: ' + reference)
+  return { resolved, relative }
+}
+
+function file(root, reference, unavailableHistoricalBuildFiles) {
+  const { resolved, relative } = resolveReference(root, reference)
   if (!fs.existsSync(resolved)) {
     const [directory, ...parts] = relative.split(path.sep)
     if (unavailableHistoricalBuildFiles && directory === 'output' && parts.slice(0, -1).includes('win-unpacked')) {
@@ -59,7 +64,17 @@ function contract(goal) {
 }
 function contractHash(goal) { return digest(JSON.stringify(contract(goal))) }
 
-function checkEvidence(root, goal, criterion, evidence, unavailableHistoricalBuildFiles) {
+// A past source identity describes the implementation tested then. Product
+// files and test code can be moved or replaced. Deliverables, fixtures, output
+// scripts, human edits, receipts and reviews still name the actual evidence.
+function developmentSource(root, subject) {
+  const { relative } = resolveReference(root, subject.path)
+  const [dir, ...parts] = relative.split(path.sep)
+  return ['src', 'tests', 'scripts'].includes(dir) && !parts.includes('fixtures')
+    && /\.(?:[cm]?[jt]sx?|css)$/i.test(relative)
+}
+
+function checkEvidence(root, goal, criterion, evidence, historicalSource, unavailableHistoricalBuildFiles) {
   const name = goal.id + '.' + criterion.id
   if (!evidence || !Array.isArray(evidence.kinds) || !evidence.kinds.length
       || !Array.isArray(evidence.covers) || !evidence.covers.includes(name)) fail(name + ': evidence does not declare its acceptance scope')
@@ -68,6 +83,7 @@ function checkEvidence(root, goal, criterion, evidence, unavailableHistoricalBui
   if (!Array.isArray(evidence.subjects) || !evidence.subjects.length) fail(name + ': evidence must identify the tested source/build/artifact')
   for (const subject of evidence.subjects) {
     if (!/^[a-f0-9]{64}$/.test(subject.sha256 ?? '')) fail(name + ': tested subject changed: ' + subject.path)
+    if (historicalSource && developmentSource(root, subject)) continue
     const testedFile = file(root, subject.path, unavailableHistoricalBuildFiles)
     if (testedFile && digest(fs.readFileSync(testedFile)) !== subject.sha256) fail(name + ': tested subject changed: ' + subject.path)
   }
@@ -185,7 +201,8 @@ export function validateGoals(state, root, options = {}) {
             try {
               const historical = options.retained ? options.retained.has(c)
                 : goal.status === 'achieved' || goal.status === 'partial'
-              return checkEvidence(root, goal, c, e,
+              const historicalSource = options.auditHistory && (!options.reused || options.reused.has(c))
+              return checkEvidence(root, goal, c, e, historicalSource,
                 historical && !options.scoped?.has(ref) ? unavailableHistoricalBuildFiles : undefined)
             } catch (error) {
               if (!options.scoped) throw error
@@ -237,18 +254,19 @@ export function mergeGoals(state, input, root) {
   validateIntegrity(state)
   if (!Array.isArray(input.goals) || !input.goals.length) fail('goal update needs a nonempty goals array')
   state.goals ??= {}
-  const retained = new Set()
+  const retained = new Set(), reused = new Set()
   for (const patch of input.goals) {
     if (!nonempty(patch.id)) fail('goal id required')
     const old = state.goals[patch.id]
     const next = { ...old, ...patch }
     // Opening or closing a gap preserves unchanged, previously accepted
     // siblings. A new proof or resubmitting a completed goal remains strict.
-    if (old && (next.status === 'partial' || old.status === 'partial' && next.status === 'achieved')) {
+    if (old) {
       for (const criterion of next.criteria ?? []) {
         const previous = old.criteria.find(item => item.id === criterion.id)
-        if (previous?.status === 'verified' && JSON.stringify(previous) === JSON.stringify(criterion))
-          retained.add(criterion)
+        if (previous?.status !== 'verified' || JSON.stringify(previous) !== JSON.stringify(criterion)) continue
+        reused.add(criterion)
+        if (next.status === 'partial' || old.status === 'partial' && next.status === 'achieved') retained.add(criterion)
       }
     }
     if (old && (JSON.stringify(contract(old)) !== JSON.stringify(contract(next))
@@ -266,6 +284,6 @@ export function mergeGoals(state, input, root) {
     state.goals[next.id] = next
   }
   state.goalSetHash = digest(JSON.stringify(Object.keys(state.goals).sort()))
-  validateGoals(state, root, { only: input.goals.map(goal => goal.id), auditHistory: true, retained })
+  validateGoals(state, root, { only: input.goals.map(goal => goal.id), auditHistory: true, retained, reused })
   return state
 }

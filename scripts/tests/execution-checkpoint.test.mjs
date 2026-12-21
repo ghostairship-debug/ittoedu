@@ -51,7 +51,7 @@ async function awaitRun(f, jobId) {
   const deadline = Date.now() + 18000
   while (Date.now() < deadline) {
     const run = f.state().runs[jobId]
-    if (['passed', 'failed', 'timed_out'].includes(run?.status)) return run
+    if (['passed', 'failed', 'timed_out'].includes(run?.status)) return f.invoke('expand', jobId)
     await pause(80)
   }
   throw new Error(`Timed out reading persisted result: ${f.file}`)
@@ -260,7 +260,7 @@ test('existing terminal command evidence is reconciled and never replaced by man
   assert.equal(work.nextAction, 'Check the edit.')
   assert.equal(work.lastTest.exitCode, 7)
   assert.equal(f.state().runs.known.status, 'failed')
-  assert.equal(f.state().runs.known.exitCode, 7)
+  assert.equal(f.invoke('expand').runs.known.exitCode, 7)
 })
 
 test('explicit backup restoration recovers the previous state and retains the damaged copy', () => {
@@ -277,5 +277,62 @@ test('explicit backup restoration recovers the previous state and retains the da
   assert.deepEqual(restored.runs, previous.runs)
   assert.equal(restored.recovery.source, 'output/execution-checkpoints/previous.json')
   assert.equal(fs.readFileSync(path.join(f.root, restored.recovery.damaged), 'utf8'), '{broken')
+})
+
+test('migration round-trips closed work while failures, unknown operations and live commitments stay recoverable', () => {
+  const f = fixture()
+  const active = { id: 'open', status: 'blocked', blockers: ['Requires a decision'], nextAction: 'Keep both versions.',
+    tests: [{ jobId: 'bad', status: 'failed', exitCode: 7, error: 'conversion failed' }] }
+  const done = { id: 'done', status: 'verified', goalRefs: ['G'], criterionRef: 'G.edit', evidence: ['review.txt'], tests: [] }
+  const state = { ...f.state(), schemaVersion: 1, tasks: { done, open: active }, runs: {
+    bad: { jobId: 'bad', taskId: 'open', status: 'failed', exitCode: 7, error: 'conversion failed' },
+    past: { jobId: 'past', taskId: 'done', status: 'resolved', resolutionFile: 'resolved.json', resolution: { commandOutcome: 'unknown' } },
+    lost: { jobId: 'lost', taskId: 'open', status: 'orphaned', statusFile: 'lost/result.json', log: 'lost/log' },
+  }, lastSuccessfulOperation: { taskId: 'done', status: 'verified' }, archive: 'older:index.json' }
+  fs.writeFileSync(f.file, JSON.stringify(state))
+  f.invoke('migrate')
+  const hot = f.state()
+  assert.deepEqual(f.invoke('expand'), state)
+  assert.deepEqual(hot.tasks.open, active)
+  assert.deepEqual(hot.runs.lost, state.runs.lost)
+  assert.deepEqual(hot.runs.past, state.runs.past)
+  assert.equal(hot.tasks.done.evidence, undefined)
+  assert.deepEqual(f.invoke('expand', 'done'), done)
+  assert.deepEqual(f.invoke('expand', 'bad'), state.runs.bad)
+  const status = f.invoke('status')
+  assert.equal(status.processes[0].jobId, 'lost')
+  assert.equal(status.tasks[0].lastTest.error, 'conversion failed')
+  assert.equal(status.tasks[0].unknownRun.commandOutcome, 'unknown')
+  const denied = f.execute(process.env, 'run', f.write('retry.json', { taskId: 'open', command: [process.execPath, '-v'], timeoutMs: 3000 }))
+  assert.match(denied.stderr, /unresolved process/)
+  f.invoke('task', f.write('reopen.json', { id: 'done', status: 'in_progress' }))
+  assert.deepEqual(f.state().cold, hot.cold)
+  assert.deepEqual(f.state().tasks.done.evidence, done.evidence)
+  assert.deepEqual(f.state().tasks.done.goalRefs, done.goalRefs)
+  fs.writeFileSync(f.file, 'broken')
+  f.invoke('restore-previous')
+  const restored = f.invoke('expand')
+  assert.deepEqual(restored.tasks, state.tasks)
+  assert.deepEqual(restored.runs.past, state.runs.past)
+  assert.deepEqual(restored.runs.bad, state.runs.bad)
+  assert.equal(restored.runs.lost.status, 'orphaned')
+  assert.deepEqual(restored.lastSuccessfulOperation, state.lastSuccessfulOperation)
+})
+
+test('a previous hot snapshot owns its archive prefix even after another verification or a damaged cold file', () => {
+  const f = fixture()
+  const proof = f.write('proof.json', { actual: true })
+  const accept = id => f.invoke('task', f.write('verified.json', { id, status: 'verified', evidence: [proof] }))
+  accept('a')
+  const previous = f.state()
+  accept('b')
+  const file = path.join(path.dirname(f.file), previous.cold.file)
+  assert.ok(f.state().cold.rows > previous.cold.rows)
+  fs.writeFileSync(file, 'damaged archive')
+  f.invoke('restore-previous')
+  assert.deepEqual(f.invoke('expand', 'a').evidence, [proof])
+  assert.equal(f.state().tasks.b, undefined)
+  assert.equal(fs.readFileSync(path.join(f.root, f.state().recovery.damaged + '.archive.jsonl'), 'utf8'), 'damaged archive')
+  assert.equal(f.invoke('expand').lastSuccessfulOperation.taskId, 'a')
 })
 

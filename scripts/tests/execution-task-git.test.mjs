@@ -144,3 +144,22 @@ test('a rejected push fails the command but retains local commit and task verifi
   const state = JSON.parse(fs.readFileSync(path.join(f.root, 'docs/development-plan/EXECUTION_CHECKPOINT.json'), 'utf8'))
   assert.equal(state.tasks.rejected.status, 'verified')
 })
+
+test('an explicitly published checkpoint includes a self-contained hot file and matching archive', t => {
+  const f = fixture(t)
+  f.enable()
+  const files = ['docs/development-plan/EXECUTION_CHECKPOINT.json', 'docs/development-plan/EXECUTION_CHECKPOINT.archive.jsonl']
+  const patch = { id: 'handoff', modifiedFiles: files, gitFiles: files }
+  f.task(patch)
+  const commit = f.origin()
+  assert.deepEqual(f.git('diff', '--name-only', f.initial, commit).split('\n').sort(), [...files].sort())
+  const hot = JSON.parse(f.git('show', commit + ':' + files[0]))
+  assert.equal(hot.tasks.handoff.evidence, undefined)
+  const rows = f.git('show', commit + ':' + files[1]).split('\n')
+  assert.equal(rows.length, hot.cold.rows)
+  const [kind, saved] = JSON.parse(rows[hot.tasks.handoff.archiveRef])
+  assert.equal(kind, 'task')
+  assert.deepEqual(saved.evidence, ['evidence.txt'])
+  f.task(patch)
+  assert.equal(f.origin(), commit)
+})
