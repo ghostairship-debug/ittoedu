@@ -1027,6 +1027,7 @@ export default function App() {
     originals, setImagePastePoint,
     replaceImage: () => { void mediaImportRef.current.selectAndImportImage('replace') },
     replaceVideo: () => { void mediaImportRef.current.replaceSelectedVideo() },
+    replaceProgramMedia: source => { void mediaImportRef.current.replaceProgramMedia(source) },
     transformImage: operations => transformCourseImageAtTarget(courseKernel, courseKernel.captureTarget(), operations),
     slideLight,
   }), [courseKernel, slideLight, setImagePastePoint])

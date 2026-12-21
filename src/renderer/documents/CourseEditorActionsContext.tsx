@@ -1,6 +1,7 @@
 import { createContext, useContext, type RefObject } from 'react'
 import type { SlideLightEditingPort } from '../composition/selection/slideLightEditingPort'
 import type { ImageTransformOperation } from '../../shared/imageTransformContract'
+import type { ProgramMediaSource } from '../media/courseMediaSources'
 import type { GeometryPoint } from '../../core/components/geometry'
 
 export type ProgramOffsetTarget = { instanceId: string; recordKey: string }
@@ -14,6 +15,7 @@ export interface CourseEditorActions {
   replaceImage(): void
   /** Pick a video file and replace the selected video, keeping its frame. */
   replaceVideo?(): void
+  replaceProgramMedia?(source: ProgramMediaSource): void
   /** Apply deterministic pixel operations to the image captured when the user clicks. */
   transformImage?(operations: readonly ImageTransformOperation[]): Promise<void>
   slideLight?: SlideLightEditingPort

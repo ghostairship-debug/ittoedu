@@ -9,10 +9,13 @@ import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseP
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { CourseV10DocumentBridge } from '../../src/renderer/documents/CourseV10DocumentBridge'
 import { createEditorStoreKernel } from '../../src/renderer/store/editorStoreKernel'
+import { programMediaSources } from '../../src/renderer/media/courseMediaSources'
 import { replaceCourseImageAtTarget, replaceCourseMediaAtTarget, transformCourseImageAtTarget,
   type ImportedAssetBatchItem } from '../../src/renderer/media/commitCourseMediaAuthoring'
 import { IMAGE_DEFINITION, createImageData, imageDataSchema } from '../../src/components/image'
 import { AUDIO_DEFINITION, VIDEO_DEFINITION, createAudioData, createVideoData } from '../../src/components/media'
+import { HTML_PROGRAM_DEFINITION, WEB_DEFINITION } from '../../src/components/web/data'
+import { resolveWebResourceBindings } from '../../src/components/web/resources'
 import { decodeImageTransformPng, encodeImageTransformPng } from '../../src/shared/imageTransform'
 import type { ComponentDefinition, CourseProjectV10 } from '../../src/shared/contracts/component-platform/project'
 import type { DocumentHostAPI } from '../../src/shared/workbench/desktop'
@@ -141,4 +144,66 @@ it.each(['audio', 'video'] as const)('replaces customized professional %s using 
   expect(undone.resources.assets.replacement).toBeUndefined()
   expect(undone.resources.assets.original).toEqual(originalBytes)
   expect(undone.project.definitions[definition.id]).toEqual(definition)
+})
+
+it.each(['video', 'audio'] as const)('replaces only the captured program %s binding and undoes its resource in one edit', async kind => {
+  const project = createBlankCourseProjectV10('网页媒体换源'), surface = componentSurfaces(project)[0]
+  const definition = kind === 'video' ? HTML_PROGRAM_DEFINITION : WEB_DEFINITION
+  project.definitions[definition.id] = definition
+  const data = {
+    html: '<video poster="cw-resource:cover"><source src="cw-resource:clip#t=2,4"></video><audio src="cw-resource:voice"></audio>',
+    resourceBindings: { 'cw-resource:clip': 'movie', 'cw-resource:voice': 'speech', 'cw-resource:cover': 'poster', 'cw-resource:unused': 'movie' },
+  }
+  project.instances.program = { id: 'program', definitionId: definition.id, data, frame }
+  project.instances.neighbor = { ...project.instances.program, id: 'neighbor' }
+  testContainerInstance(project, surface.id).childIds = ['program', 'neighbor']
+  const resources: DocumentResources = { assets: {}, components: {} }
+  for (const item of [imported('movie', 'video', Uint8Array.of(1)), imported('speech', 'audio', Uint8Array.of(2)),
+    imported('poster', 'image', Uint8Array.of(3)), imported('other', kind, Uint8Array.of(7))]) {
+    project.assets[item.meta.id] = item.meta
+    resources.assets[item.meta.id] = item.bytes
+  }
+  const { bridge, documentId, kernel } = await setup(project, resources)
+  bridge.selectInstances(documentId, ['program'], surface.id)
+  const target = kernel.captureTarget()
+  const sources = programMediaSources(target.editingProject.instances.program, target.project.assets)
+  expect(sources).toHaveLength(2)
+  const source = sources.find(value => value.kind === kind)!
+  const reference = kind === 'video' ? 'cw-resource:clip' : 'cw-resource:voice'
+  expect(source).toMatchObject({ instanceId: 'program', reference, kind, assetId: kind === 'video' ? 'movie' : 'speech', label: expect.any(String) })
+  const wrong = imported('wrong', kind === 'video' ? 'audio' : 'video', Uint8Array.of(4))
+  await expect(replaceCourseMediaAtTarget(kernel, target, wrong, source)).rejects.toThrow()
+  bridge.selectInstances(documentId, ['neighbor'], surface.id)
+  const replacement = imported('replacement', kind, Uint8Array.of(5))
+  await expect(replaceCourseMediaAtTarget(kernel, kernel.captureTarget(), replacement, source)).rejects.toThrow()
+  await replaceCourseMediaAtTarget(kernel, target, replacement, source)
+  const replaced = bridge.captureTarget(documentId), program = replaced.project.instances.program
+  expect(program.data).toEqual(data)
+  expect(program.authoring?.resourceBindings).toEqual({ [reference]: 'replacement' })
+  expect(replaced.project.instances.neighbor).toEqual(project.instances.neighbor)
+  expect(replaced.resources.assets).toEqual({ ...resources.assets, replacement: replacement.bytes })
+  const projected = resolveWebResourceBindings(program, id => `blob:${id}`).data as { html: string }
+  expect(projected.html).toContain(kind === 'video' ? 'src="blob:replacement#t=2,4"' : 'src="blob:replacement"')
+  expect(projected.html).toContain('poster="blob:poster"')
+  expect(programMediaSources(program, replaced.project.assets).find(value => value.reference === reference))
+    .toMatchObject({ kind, assetId: 'replacement' })
+  bridge.selectInstances(documentId, ['program'], surface.id)
+  const stale = imported('stale', kind, Uint8Array.of(6))
+  await expect(replaceCourseMediaAtTarget(kernel, kernel.captureTarget(), stale, source)).rejects.toThrow()
+  expect(bridge.read().snapshot?.undoDepth).toBe(1)
+  await bridge.undo(documentId)
+  const undone = bridge.captureTarget(documentId)
+  expect(undone.project.instances.program).toEqual(project.instances.program)
+  expect(undone.project.assets).toEqual(project.assets)
+  expect(undone.resources.assets).toEqual(resources.assets)
+
+  // The file dialog was opened on the original source. A source edit made in
+  // the meantime must not be hidden by the old choice, even through an override.
+  await bridge.edit([{ type: 'data.set', instanceId: 'program', path: ['resourceBindings', reference], value: 'other' }], undefined, documentId)
+  await expect(replaceCourseMediaAtTarget(kernel, target, replacement, source)).rejects.toThrow()
+  const current = bridge.captureTarget(documentId)
+  expect(programMediaSources(current.editingProject.instances.program, current.project.assets)
+    .find(value => value.reference === reference)?.assetId).toBe('other')
+  expect(current.resources.assets.replacement).toBeUndefined()
+  expect(bridge.read().snapshot?.undoDepth).toBe(1)
 })

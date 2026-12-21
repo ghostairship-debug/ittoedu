@@ -238,6 +238,28 @@ it('restores the local image path after entry.html adds a node and revises the s
   expect(programMemberText(entry, raw(edited, entry))).toBe(source)
 })
 
+it('exports canvas media from a retained directory without changing the original clip or its other links', async () => {
+  const clip = '图/clip.mp4', video = '../图/clip.mp4'
+  const inline = 'data:audio/ogg;base64,' + Buffer.from('old audio').toString('base64')
+  const source = `<video controls poster="../图/地图.svg"><source src="${video}#t=2,4"></video>` +
+    `<video src="other.mp4"></video><audio src="${inline}"></audio><a href="${video}">原片</a><script src="vote.js"></script>`
+  const model = await sample(source, { [clip]: 'old clip', '活动/other.mp4': 'other' })
+  const movie = Buffer.from('new clip'), sound = Buffer.from('new audio')
+  const result = apply(model, { edits: [
+    { type: 'asset.add', asset: { id: 'movie', path: 'assets/new.mp4', mimeType: 'video/mp4' }, bytes: movie },
+    { type: 'asset.add', asset: { id: 'sound', path: 'assets/new.ogg', mimeType: 'audio/ogg' }, bytes: sound },
+    { type: 'authoring.set', instanceId: 'card', path: ['resourceBindings'], value: {
+      ['cw-resource:' + resourceContentSha256(raw(model, clip))]: 'movie',
+      ['cw-resource:' + resourceContentSha256(Buffer.from('old audio'))]: 'sound',
+    } },
+  ] })
+  const files = unzipSync((await packProgramWithCanvas(result, 'card')).bytes)
+  expect(strFromU8(files[entry])).toBe(source.replace(video + '#t=', 'data:video/mp4;base64,' + movie.toString('base64') + '#t=')
+    .replace(inline, 'data:audio/ogg;base64,' + sound.toString('base64')))
+  expect(strFromU8(files[clip])).toBe('old clip')
+  expect(strFromU8(unzipSync((await packProgramOriginal(result, 'card')).bytes)[entry])).toBe(source)
+})
+
 it('refuses to export an internal image reference without a corresponding file in the source folder', async () => {
   const model = await sample('<main><img src="../图/地图.svg"></main>')
   const data = card(model).data as WebData

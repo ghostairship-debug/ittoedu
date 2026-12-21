@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { programMediaSources } from '../media/courseMediaSources'
+import { useCourseEditorActions } from '../documents/CourseEditorActionsContext'
 import { BufferedInput, PropertyDraftFieldBoundary, usePropertyDraftBindingKey, usePropertyDraftFlush, type PropertyCommitFailure } from './properties/PropertyControls'
 import { isCourseComponentInputFailure, settleCourseComponentInput } from '../documents/CourseV10DocumentBridge'
 import { SlidersHorizontal } from 'lucide-react'
@@ -125,6 +127,21 @@ function PrimitiveArrayField({label,value,item,onChange}:{label:string;value:Jso
     <details><summary>JSON</summary><PropertyDraftFieldBoundary fieldKey={['json']}><StructuredField label={`${label} JSON`} value={value} onChange={onChange}/></PropertyDraftFieldBoundary></details>
   </div>
 }
+function ProgramMediaFields({ node, assets }: Pick<ComponentPropertiesEditorProps, 'node' | 'assets'>) {
+  const replace = useCourseEditorActions()?.replaceProgramMedia
+  const sources = useMemo(() => assets && replace ? programMediaSources(node, assets) : [], [node, assets, replace])
+  if (!sources.length || !replace) return null
+  return <>
+    {sources.map(source => <div className="property-row" key={source.reference}>
+      <span title={source.label}>{source.label}</span>
+      <button type="button" className="secondary-button" onClick={() => replace(source)}>
+        {source.kind === 'video' ? '替换视频' : '替换音频'}
+      </button>
+      <small className="component-property-description">当前程序内共用此来源的内容一起更新。播放控制仍由程序决定。</small>
+    </div>)}
+  </>
+}
+
 /** The original properties panel now edits the definition's formal author data. */
 export function ComponentPropertiesEditor({definition,node,assets={},onChange,onPreview,title,groups}:ComponentPropertiesEditorProps){
   const data=node.data
@@ -199,6 +216,8 @@ export function ComponentPropertiesEditor({definition,node,assets={},onChange,on
     return result
   }
   return <section className="component-properties-editor"><div className="section-heading"><SlidersHorizontal size={16}/><span>{title??`${componentDefinitionPresentation(definition).title}参数`}</span></div>
+  {['guoling.web', 'guoling.html-program'].includes(componentDefinitionPresentation(definition).builtinKey ?? '') &&
+    <ProgramMediaFields node={node} assets={assets} />}
   {Boolean(editor.pages?.length)&&<label className="property-row"><span>编辑预览页面</span><select aria-label="编辑预览页面" value={activePage?.id??''} onChange={event=>{const id=event.currentTarget.value;setPreviewPage(id);if(pagePath?.length)update(pagePath,id)}}>
     {editor.pages?.map(page=><option key={page.id} value={page.id}>{page.label}</option>)}
   </select></label>}

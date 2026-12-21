@@ -1,3 +1,4 @@
+import { mediaAssetKind, programMediaSources, type ProgramMediaSource } from './courseMediaSources'
 import { planCourseElementInsertion } from '../../core/course/courseElementInsertPlan'
 import { courseInsertionFrame as frame } from '../../core/course/courseInsertionGeometry'
 import { componentContainers, componentIsLocked } from '../../shared/contracts/component-platform/project'
@@ -108,13 +109,6 @@ export async function insertCourseElement(kernel: EditorStoreKernel, target: Cap
   return { instanceIds, documentId: target.documentId, surfaceId: target.surfaceId }
 }
 
-function mediaAssetKind(asset: ComponentAsset): AssetMeta['kind'] | null {
-  const mimeType = (asset.mimeType ?? 'application/octet-stream').toLowerCase()
-  const filename = asset.filename ?? asset.path.split(/[\\/]/).at(-1) ?? asset.id
-  const font = mimeType.startsWith('font/') || /^application\/(?:x-)?font/.test(mimeType)
-    || mimeType === 'application/vnd.ms-fontobject' || /\.(?:woff2?|ttf|otf|eot)$/i.test(filename)
-  return asset.kind ?? (mimeType.startsWith('image/') ? 'image' : mimeType.startsWith('video/') ? 'video' : mimeType.startsWith('audio/') ? 'audio' : font ? 'font' : null)
-}
 function assetEdits(target: CapturedCourseTarget, items: readonly ImportedAssetBatchItem[]): ComponentEdit[] {
   const additions = new Map<string, ImportedAssetBatchItem>()
   const metadata = (asset: ComponentAsset, bytes: Uint8Array, baseline: ComponentAsset) => ({
@@ -215,11 +209,29 @@ export async function transformCourseImageAtTarget(kernel: EditorStoreKernel, ta
   await kernel.editCaptured(kernel.capture([...assetEdits(target, [plan.resource]),
     { type: 'data.set', instanceId: instance.id, path: [], value: courseAuthorData(plan.data) }], target))
 }
-export async function replaceCourseMediaAtTarget(kernel: EditorStoreKernel, target: CapturedCourseTarget, item: ImportedAssetBatchItem): Promise<void> {
-  if (item.meta.kind === 'image') return replaceCourseImageAtTarget(kernel, target, item)
+export async function replaceCourseMediaAtTarget(kernel: EditorStoreKernel, target: CapturedCourseTarget, item: ImportedAssetBatchItem,
+  source?: ProgramMediaSource): Promise<void> {
+  if (!source && item.meta.kind === 'image') return replaceCourseImageAtTarget(kernel, target, item)
   const instance = target.instanceId ? target.editingProject.instances[target.instanceId] : undefined
   const definition = instance ? target.project.definitions[instance.definitionId] : undefined
   const key = componentDefinitionBuiltinKey(definition)
+  if (source) {
+    if (item.meta.kind !== source.kind) throw new Error('请选择同类型的原媒体进行替换')
+    if (!instance || (key !== 'guoling.web' && key !== 'guoling.html-program') || source.instanceId !== instance.id
+      || componentIsLocked(target.editingProject, instance.id)
+      || !programMediaSources(instance, target.project.assets).some(current => current.reference === source.reference
+        && current.assetId === source.assetId && current.kind === source.kind)) throw new Error('当前程序或媒体来源已变化，请重新选择。')
+    // The runtime and exporter already overlay these bindings on the authored
+    // resource table. Keep the original source, poster and other instances intact.
+    const edit: ComponentEdit = instance.authoring?.resourceBindings
+      ? { type: 'authoring.set', instanceId: instance.id, path: ['resourceBindings', source.reference], value: item.meta.id }
+      : { type: 'authoring.set', instanceId: instance.id, path: ['resourceBindings'], value: { [source.reference]: item.meta.id } }
+    const dataPath = ['instances', instance.id, 'data']
+    await kernel.editCaptured(kernel.capture([...assetEdits(target, [item]), edit], target, [
+      [...dataPath, 'html'], [...dataPath, 'resourceBindings', source.reference],
+    ]))
+    return
+  }
   if (!instance || key !== `guoling.${item.meta.kind}` || (item.meta.kind !== 'video' && item.meta.kind !== 'audio')) throw new Error('请选择同类型的原媒体进行替换')
   const data = item.meta.kind === 'audio' ? replaceAudioSource(audioDataSchema.parse(instance.data), item.meta.id)
     : replaceVideoSource(videoDataSchema.parse(instance.data), item.meta.id)

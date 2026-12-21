@@ -7,12 +7,13 @@ import { resolveWebJavaScriptResources, resolveWebResourceBindings } from '../..
 import { isLinkableProgram, resolveProgramOriginal } from '../../core/course/embeddedProgram'
 import { programCanvasEntry, programMemberWithBom } from '../../core/course/embeddedProgramFiles'
 import { domTextOverrideRealmSource } from '../../player/lightEdit/domTextOverrides'
+import { base64ToBytes } from '../../shared/base64'
 import { documentRelativePathSchema } from '../../shared/document/resources'
 import { equalComponentValue } from '../../shared/componentValue'
 import { authorImageSources } from '../../shared/html/authorImageSources'
 import { HTML_AUTHORING_DATA_ID, patchHtmlAuthoringRecords, type HtmlAuthoringRecords } from '../../shared/html/htmlAuthoringRecords'
 import { applyHtmlSourceEdit } from '../../shared/html/htmlSourceEdits'
-import { createHtmlSourceLocator } from '../../shared/html/htmlSourceLocator'
+import { createHtmlSourceLocator, escapeHtmlAttribute } from '../../shared/html/htmlSourceLocator'
 import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { encodePortableHtml } from '../../shared/html/sourceEncoding'
 import { applyPageDraftStyle } from '../../shared/html/pageDraftStyle'
@@ -23,6 +24,7 @@ import { programRelativePath } from '../../shared/workbench/embeddedProgramFiles
 import type { RegisteredWorkspaceRoot, WorkspaceFilesAPI } from '../../shared/workbench/workspaceFiles'
 import type { CapturedCourseTarget } from '../documents/CourseV10DocumentBridge'
 import { bytesToDataUrl } from '../export/base64'
+import { programMediaSources } from '../media/courseMediaSources'
 
 type ProgramTarget = Pick<CapturedCourseTarget, 'project' | 'resources'>
 
@@ -81,6 +83,41 @@ function unpackClassicScripts(html: string, files: Record<string, Uint8Array>) {
   return output + html.slice(cursor)
 }
 
+/** A retained directory still names the original files. Project a replacement
+ * into its media consumers only, leaving the files and other links intact. */
+async function projectCanvasMedia(html: string, instance: ProgramTarget['project']['instances'][string],
+  assets: ProgramTarget['project']['assets'], resourceUrl: (reference: string) => string) {
+  const folder = instance.authoring?.programOriginal, overrides = instance.authoring?.resourceBindings
+  if (!folder || !overrides) return html
+  const bindings = (instance.data as WebData).resourceBindings ?? {}
+  const changed = new Set<string>()
+  for (const { reference } of programMediaSources(instance, assets)) {
+    if (overrides[reference] && bindings[reference]) changed.add(reference)
+  }
+  if (!changed.size) return html
+  const versions = new Map(folder.files.map(file => [file.path, assets[file.assetId]?.programFileVersion]))
+  for (const tag of [...scanHtmlSource(html).tokens].reverse()) {
+    if (tag.kind !== 'start-tag' || !['video', 'audio', 'source'].includes(tag.name ?? '')) continue
+    const src = tag.attributes?.find(attribute => attribute.name === 'src')
+    if (!src?.valueSpan || !src.decodedValue) continue
+    const url = src.decodedValue.trim(), fragment = url.match(/#.*$/)?.[0] ?? ''
+    let version: string | undefined
+    const embedded = /^data:(?:audio|video)\/[^,]*;base64,([^#]+)/i.exec(url)
+    if (embedded) {
+      try { version = await resourceContentSha256Async(base64ToBytes(embedded[1])) }
+      catch { continue } // An undecodable source was never bound at import.
+    } else {
+      const path = localModulePath(url.split(/[?#]/, 1)[0], folder.entry, true)
+      if (path) version = versions.get(path)
+    }
+    const reference = 'cw-resource:' + version
+    if (!version || !changed.has(reference)) continue
+    const value = escapeHtmlAttribute(resourceUrl(reference) + fragment, src.quote || '"')
+    html = html.slice(0, src.valueSpan.start) + (src.quote ? value : '"' + value + '"') + html.slice(src.valueSpan.end)
+  }
+  return html
+}
+
 /** Export a derived directory. Keep the retained source and the GLX history
  * intact. Use ordinary HTML where there is an exact field, and the existing
  * portable HTML consumer where a change depends on layout or program state. */
@@ -121,7 +158,7 @@ export async function programFilesWithCanvas(target: ProgramTarget, id: string, 
   }
   // Programs created directly in a GLX have current author HTML but no
   // imported folder. Resolve only this instance's actual source references.
-  let html = canvas?.text ?? data.html
+  let html = canvas ? await projectCanvasMedia(canvas.text, instance, target.project.assets, resourceUrl) : data.html
   const scripts: Record<string, string> = Object.create(null)
   if (!original) {
     const projected = resolveWebResourceBindings(instance, assetUrl, message => notices.push(message), undefined, 'portable-source')

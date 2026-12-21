@@ -1,3 +1,4 @@
+import type { ProgramMediaSource } from '../media/courseMediaSources'
 import { useCallback, useRef, useState } from 'react'
 import type { AssetMeta } from '../../shared/contracts/media-v1/types'
 import type { SelectedFileBatch, SelectedImageResult, SelectedImageBatchFile, SelectedMediaResult, SelectedMediaBatchFile } from '../../shared/ipcTypes'
@@ -43,6 +44,7 @@ export interface MediaImportApi {
   selectAndImportVideo(mode: 'add' | 'library', position?: { x?: number; y?: number }): Promise<void>
   selectAndImportAudio(): Promise<void>
   replaceSelectedVideo(): Promise<void>
+  replaceProgramMedia(source: ProgramMediaSource): Promise<void>
   selectAndInsertFlowAudio(): Promise<void>
   importWorkspaceMedia(request: WorkspaceMediaDropRequest): Promise<{ ok: boolean; reason?: string; instanceIds?: string[] }>
   selectImageAsset(): Promise<ImportedImageAsset | null>
@@ -205,18 +207,21 @@ export function useMediaImport(ports: MediaImportPorts): MediaImportApi {
       return { ok: true, instanceIds: ids }
     } catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error) } }
   }, [])
-  const replaceSelectedVideo = useCallback(async () => {
+  const replaceSelectedMedia = useCallback(async (source?: ProgramMediaSource) => {
+    const kind = source?.kind ?? 'video'
+    const label = kind === 'video' ? '视频' : '音频'
     await current.current.runBusy(async () => {
       const owner = current.current, target = captureCourseInsertionTarget(owner.kernel)
-      const selected = await owner.selectVideo?.(); if (!selected) return
-      const item = namedAsset(await prepare(selected, 'video'))
-      await replaceCourseMediaAtTarget(owner.kernel, target, item)
-      owner.commitStatus('视频已替换，原播放参数、位置与其他对象保持')
-    }, '视频替换失败，原视频保留。')
-  }, [])
+      const item = await pickAsset(kind)
+      if (!item) return
+      await replaceCourseMediaAtTarget(owner.kernel, target, item, source)
+      owner.commitStatus(source ? '已更换当前程序引用的' + label : '视频已替换，原播放参数、位置与其他对象保持')
+    }, label + '替换失败，原素材保留。')
+  }, [pickAsset])
   return { selectAndImportImage,
     selectAndImportVideo: (mode, position) => batch('video', mode, position), selectAndImportAudio: () => batch('audio', 'library'),
-    replaceSelectedVideo, selectAndInsertFlowAudio: () => batch('audio', 'add'), importWorkspaceMedia,
+    replaceSelectedVideo: () => replaceSelectedMedia(), replaceProgramMedia: replaceSelectedMedia,
+    selectAndInsertFlowAudio: () => batch('audio', 'add'), importWorkspaceMedia,
     selectImageAsset: () => pickAsset('image'), selectVideoAsset: () => pickAsset('video'), selectAudioAsset: () => pickAsset('audio'),
     selectMediaAsset: pickAsset,
     selectTargetMedia, batchOperationSummary, clearBatchSummary: () => setBatchOperationSummary(null) }
