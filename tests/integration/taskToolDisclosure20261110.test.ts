@@ -61,6 +61,19 @@ it('derives the page catalog from explicit page grants and preserves focused, ge
   expect(executionContextToolProfile({ documents: [{ ...documents[0], selection: [{ kind: 'course-instance', surfaceId: 'a', instanceId: 'text' }] }] })).toBe('content-edit')
 })
 
+it('distinguishes the companion page of a selected instance from an explicit second state', () => {
+  const page = { kind: 'course-surface' as const, surfaceId: 'a' }
+  const instance = { kind: 'course-instance' as const, surfaceId: 'a', instanceId: 'item', stateId: 'detail' }
+  const profile = (parent: typeof page & { stateId?: string | null }) => executionContextToolProfile({
+    documents: [{ documentId: 'bound', writable: [{ kind: 'document' }, parent, instance], selection: [parent, instance] }],
+  })
+  expect(profile(page)).toBe('content-edit')
+  expect(profile({ ...page, stateId: 'detail' })).toBe('content-edit')
+  expect(profile({ ...page, stateId: null })).toBe('glx')
+  expect(profile({ ...page, stateId: 'question' })).toBe('glx')
+  expect(profile({ ...page, surfaceId: 'b' })).toBe('glx')
+})
+
 it('sends compact actual Engine/OAuth payloads, advertises deferred names and appends the canonical loaded tool without changing the existing prefix', async () => {
   const { directory, host, grant, session } = await fixture(), requests: ModelRequest[] = []
   const provider: ModelProvider = { async *stream(request) {

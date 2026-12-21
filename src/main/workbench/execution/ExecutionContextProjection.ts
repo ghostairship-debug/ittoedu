@@ -61,12 +61,12 @@ export function executionContextToolProfile(input: TaskCapabilityContext, docume
     if (focus !== 'general') return focus
   }
   // The canvas captures the active page together with its selected object.
-  // That page is context for the same focus, not a second editing target. Keep
-  // the captured selection and grants intact; only initial schema disclosure changes.
+  // A companion page can omit the state carried by the instance. An explicit
+  // state (including null for the base page) must still match.
   const objects = selection.filter((target): target is Extract<ToolTarget, { kind: 'course-instance' }> => target.kind === 'course-instance')
   const focus = objects.length === 1 ? objects[0] : undefined
   if (focus && selection.every(target => target === focus || target.kind === 'course-surface'
-    && target.surfaceId === focus.surfaceId && (target.stateId ?? null) === (focus.stateId ?? null)))
+    && target.surfaceId === focus.surfaceId && (target.stateId === undefined || target.stateId === (focus.stateId ?? null))))
     return targetContextToolProfile(focus)
   // A page grant is a deterministic host fact, not a keyword or an ambient tab.
   // Keep full-document, cross-document and object-focused work on their existing
