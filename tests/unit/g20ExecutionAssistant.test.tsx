@@ -9,7 +9,7 @@ import { WorkbenchSessionPortalProvider } from '../../src/renderer/workbench/Wor
 import { ExecutionTimeline } from '../../src/renderer/workbench/ExecutionTimeline'
 import type { ConversationRecord, WorkspaceRecord } from '../../src/shared/workbench/conversations'
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
-import type { ExecutionDesktopAPI } from '../../src/shared/workbench/executionDesktop'
+import type { ExecutionDesktopAPI, ExecutionSendResult, ExecutionSubmissionRecord } from '../../src/shared/workbench/executionDesktop'
 import { emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent } from '../../src/shared/workbench/executionEvents'
 import { ExecutionTimelineReadModel } from '../../src/shared/workbench/executionTimelineReadModel'
 import type { ExecutionTimelineEntryPage } from '../../src/shared/workbench/executionTimelineWindow'
@@ -593,11 +593,70 @@ it('keeps a visible reference name current after save-as without rebinding the f
   expect(screen.getByRole('button', { name: /移除引用 另存为.glx/ })).toBeInTheDocument()
 })
 
+const queuedSubmission = (submissionId: string): ExecutionSubmissionRecord => ({
+  submissionId, workspaceId: 'workspace', conversationId: 'a',
+  state: 'queued', mode: 'queue', text: '已接收的要求', documents: [], attachments: [], createdAt: 1, updatedAt: 1,
+  model: { provider: 'fixture', model: 'fixture', accountId: 'fixture', billing: 'unknown' },
+})
+
+it.each(['send', 'submissions'] as const)('does not restore a queued card from a late %s after the same submission started', async late => {
+  const original = conversation('a', '续作', '已接收的要求')
+  const { api, emit } = executionFixture([original])
+  const reply = deferred<ExecutionSendResult>(), list = deferred<ExecutionSubmissionRecord[]>()
+  vi.mocked(api.send).mockReturnValueOnce(reply.promise)
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce())
+  const queued = queuedSubmission(vi.mocked(api.send).mock.calls[0]![0].submissionId)
+  const accepted: ExecutionSubmissionRecord = { ...queued, state: 'accepted', runId: 'run' }
+  const conversationAfterSend = { ...original, revision: 2, inputDraft: '' }
+  vi.mocked(api.submissions).mockReturnValueOnce(late === 'send' ? Promise.resolve([accepted]) : list.promise)
+  await act(async () => emit({ ...streamEvent(1, ''), taskId: queued.submissionId, type: 'run.state', data: { status: 'running' } }))
+  if (late === 'send') {
+    expect(screen.queryByRole('article', { name: '待处理消息' })).toBeNull()
+    await act(async () => reply.resolve({ conversation: conversationAfterSend, submission: queued }))
+  } else {
+    await act(async () => reply.resolve({ conversation: conversationAfterSend, submission: accepted, run: run('a') }))
+    await act(async () => list.resolve([queued]))
+  }
+  expect(screen.queryByRole('article', { name: '待处理消息' })).toBeNull()
+  expect(api.send).toHaveBeenCalledOnce()
+})
+
+it('keeps a paused built-in queue identifiable without letting an ACP conversation run it', async () => {
+  const { api, state } = executionFixture([conversation('a', '外接会话', '新要求')])
+  api.acp = vi.fn(async () => ({ snapshot: nativeSnapshot(), conversation: structuredClone(state.get('a')!) }))
+  vi.mocked(api.submissions).mockResolvedValue([{ ...queuedSubmission('pending'), queuePausedReason: 'user' }])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled())
+  const card = await screen.findByRole('article', { name: '待处理消息' })
+  expect(card).toHaveTextContent('果铃内置')
+  expect(within(card).getByRole('button', { name: /立即执行/ })).toBeDisabled()
+  expect(within(card).getByRole('button', { name: '继续排队任务' })).toBeDisabled()
+})
+
+it('reveals the existing resume action when an Agent switch paused waiting work without run events', async () => {
+  const { api, state } = executionFixture([conversation('a', '切回内置', '新要求')])
+  const builtin = { ...nativeSnapshot(), selectedAgentId: 'builtin' as const, phase: 'idle' as const }
+  let publish!: Parameters<NonNullable<ExecutionDesktopAPI['subscribeAcp']>>[0]
+  api.subscribeAcp = listener => { publish = listener; return () => {} }
+  api.acp = vi.fn(async () => ({ snapshot: builtin, conversation: structuredClone(state.get('a')!) }))
+  const queued = queuedSubmission('pending')
+  vi.mocked(api.submissions).mockResolvedValue([queued])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={async () => []} prepareSend={async () => true} />)
+  await waitFor(() => expect(screen.getByRole('button', { name: /立即执行/ })).toBeEnabled())
+  const identity = { workspaceId: 'workspace', conversationId: 'a' }
+  await act(async () => publish({ ...identity, snapshot: nativeSnapshot() }))
+  vi.mocked(api.submissions).mockResolvedValue([{ ...queued, queuePausedReason: 'user' }])
+  await act(async () => publish({ ...identity, snapshot: builtin }))
+  expect(screen.getByRole('button', { name: '继续排队任务' })).toBeEnabled()
+  expect(api.resumeQueue).not.toHaveBeenCalled()
+})
+
 it('offers an explicit resume for a user-paused queue through the existing resume operation', async () => {
   const { api } = executionFixture([conversation('a', '暂停队列会话')])
-  vi.mocked(api.submissions).mockResolvedValue([{ submissionId: '11111111-1111-4111-8111-111111111111', workspaceId: 'workspace', conversationId: 'a',
-    state: 'queued', mode: 'queue', text: '已接收的要求', documents: [], attachments: [], createdAt: 1, updatedAt: 1,
-    queuePausedReason: 'user', model: { provider: 'fixture', model: 'fixture', accountId: 'fixture', billing: 'unknown' } }])
+  vi.mocked(api.submissions).mockResolvedValue([{ ...queuedSubmission('11111111-1111-4111-8111-111111111111'), queuePausedReason: 'user' }])
   render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)} captureDocuments={vi.fn(async () => [])} prepareSend={vi.fn(async () => true)} />)
   expect(await screen.findByText(/后续任务已暂停，消息和草稿仍保留。/)).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: '继续排队任务' }))

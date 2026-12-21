@@ -37,7 +37,7 @@ export function referencesOfficeDraft(input: Pick<ExecutionStart, 'fileContext'>
 /** Durable acceptance owner. A starting record without a matching run checkpoint is never replayed. */
 export class ExecutionSubmissionStore {
   private readonly unavailable = new Map<string, string>()
-  private readonly pendingInputs = new Map<string, Pick<ExecutionStart, 'documents' | 'fileContext'>>()
+  private readonly pendingInputs = new Map<string, Pick<ExecutionStart, 'conversationId' | 'documents' | 'fileContext'>>()
   private loaded = false
   get recoveryIssues(): string[] { return [...this.unavailable.values()] }
   private tail: Promise<unknown> = Promise.resolve()
@@ -49,10 +49,13 @@ export class ExecutionSubmissionStore {
   private pausesFile(): string { return path.join(this.directory, 'queue-pauses.json') }
   private rememberInput(record: StoredExecutionSubmission): void {
     if (record.state === 'queued' || record.state === 'starting')
-      this.pendingInputs.set(record.submissionId, { documents: record.start.documents, fileContext: record.start.fileContext })
+      this.pendingInputs.set(record.submissionId, { conversationId: record.conversationId, documents: record.start.documents, fileContext: record.start.fileContext })
     else this.pendingInputs.delete(record.submissionId)
   }
   /** Loaded with the existing startup recovery, then updated by durable queue writes. */
+  hasPendingInput(conversationId: string): boolean {
+    return [...this.pendingInputs.values()].some(input => input.conversationId === conversationId)
+  }
   referencesDocument(documentId: string): boolean {
     return !this.loaded || [...this.pendingInputs.values()].some(input => input.documents.some(document => document.documentId === documentId))
   }
@@ -201,8 +204,20 @@ export class ExecutionSubmissionStore {
   pause(conversationId: string): Promise<void> {
     return this.serial(async () => { const pauses = await this.readPauses(); pauses[conversationId] = 'user'; await this.writePauses(pauses) })
   }
+  private removePauses(matches: (conversationId: string) => boolean): Promise<void> {
+    return this.serial(async () => {
+      const pauses = await this.readPauses(), removed = Object.keys(pauses).filter(matches)
+      if (!removed.length) return
+      for (const id of removed) delete pauses[id]
+      await this.writePauses(pauses)
+    })
+  }
+  clearEmptyPauses(inFlight: ReadonlySet<string>): Promise<void> {
+    if (!this.loaded || this.unavailable.size) return Promise.resolve()
+    return this.removePauses(id => !inFlight.has(id) && !this.hasPendingInput(id))
+  }
   resume(conversationId: string): Promise<void> {
-    return this.serial(async () => { const pauses = await this.readPauses(); if (!(conversationId in pauses)) return; delete pauses[conversationId]; await this.writePauses(pauses) })
+    return this.removePauses(id => id === conversationId)
   }
   pausedReason(conversationId: string): Promise<'user' | undefined> {
     return this.serial(async () => (await this.readPauses())[conversationId])

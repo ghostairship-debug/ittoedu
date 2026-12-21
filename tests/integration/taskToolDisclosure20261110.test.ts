@@ -74,7 +74,7 @@ it('distinguishes the companion page of a selected instance from an explicit sec
   expect(profile({ ...page, surfaceId: 'b' })).toBe('glx')
 })
 
-it('sends compact actual Engine/OAuth payloads, advertises deferred names and appends the canonical loaded tool without changing the existing prefix', async () => {
+it.each(['fixture', 'gpt-6.3-astra'])('sends compact Engine/OAuth payloads and appends the canonical loaded tool for %s', async model => {
   const { directory, host, grant, session } = await fixture(), requests: ModelRequest[] = []
   const provider: ModelProvider = { async *stream(request) {
     const index = requests.length; requests.push(structuredClone(request))
@@ -96,7 +96,7 @@ it('sends compact actual Engine/OAuth payloads, advertises deferred names and ap
   const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider, files: host.agentFiles, diagnoseRequestPrefix: true,
     runs: new ExecutionRunStore(path.join(directory, 'runs')), events: new ExecutionEventStore({ directory: path.join(directory, 'events') }) })
   const input: ExecutionStart = { conversationId: 'page-worker', taskId: 'page-worker', instruction: '在已授权页面加入标题。',
-    selection, documents: [grant], permission: 'workspace', workspaceRoot: directory, capabilityProfile: 'glx',
+    selection: { ...selection, model }, documents: [grant], permission: 'workspace', workspaceRoot: directory, capabilityProfile: 'glx',
     skills: ['orchestrate-courseware#references/production.md'] }
   const started = await engine.start(input), run = await engine.wait(started.runId)
   expect(run.status, JSON.stringify(run.failure)).toBe('completed')
@@ -115,7 +115,19 @@ it('sends compact actual Engine/OAuth payloads, advertises deferred names and ap
   expect(requests[3].tools).toEqual(expanded)
   expect(requests[4].tools).toEqual(expanded)
   const wires = requests.map(request => JSON.parse(serializeChatGPTResponsesRequest(request)))
-  expect(wires[0].instructions.split(String(requests[0].messages[0].content)).length - 1).toBe(1)
+  if (model === 'gpt-6.3-astra') {
+    expect(wires[0]).not.toHaveProperty('instructions')
+    expect(wires[0].input[0]).toMatchObject({ role: 'developer', content: [{ type: 'input_text', text: requests[0].messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n') }] })
+    expect(wires[2].input.at(-1)).toMatchObject({ type: 'additional_tools', role: 'developer',
+      tools: [{ name: modelToolWireName('object.insert'), parameters: expanded.at(-1)!.inputSchema }] })
+    for (const [i, wire] of wires.slice(1).entries()) {
+      expect(wire.tools).toEqual(wires[0].tools)
+      expect(wire.input.slice(0, wires[i].input.length)).toEqual(wires[i].input)
+    }
+  } else {
+    expect(wires[0].instructions.split(String(requests[0].messages[0].content)).length - 1).toBe(1)
+    expect(wires[2].tools.at(-1).name).toBe(modelToolWireName('object.insert'))
+  }
   expect(wires[1].tools).toEqual(wires[0].tools)
   expect(wires[2].tools.slice(0, wires[0].tools.length)).toEqual(wires[0].tools)
   expect(wires.map(wire => wire.instructions)).toEqual(Array(5).fill(wires[0].instructions))

@@ -7,10 +7,10 @@ const proto = ExecutionDesktopService.prototype as any
 function queue(records: any[], runs: any[] = []) {
   const conversation = { workspaceId: 'w', conversationId: 'c', messages: [], runIndex: { builtinRunIds: [] } }
   const h = Object.assign(Object.create(proto), {
-    options: { documents: { registry: { list: () => [] } } }, queues: new Map(), recoveryIssues: new Map(),
-    runs: { list: async () => runs }, engine: { recover: vi.fn(async () => {}), read: async (id: string) => runs.find(run => run.runId === id) },
+    options: { documents: { registry: { list: () => [] } } }, queues: new Map(), acpControllers: new Map(), recoveryIssues: new Map(),
+    runs: { list: async () => runs, recoveryIssues: [] }, engine: { recover: vi.fn(async () => {}), read: async (id: string) => runs.find(run => run.runId === id) },
     conversations: { readConversation: async () => conversation },
-    submissions: { list: async () => records, pausedReason: async () => undefined,
+    submissions: { list: async () => records, pausedReason: async () => undefined, clearEmptyPauses: async () => {},
       update: async (id: string, patch: any) => Object.assign(records.find(record => record.submissionId === id), patch) },
     clearElementCards: async () => {}, collectAttachmentReleases: async () => {}, activeRun: async () => null,
     bindRun: vi.fn(async () => conversation), collectReply: vi.fn(async () => {}),
@@ -53,22 +53,23 @@ it('CA-053 consumes an accepted adjustment arriving during terminal body-stream 
   const evidence = new Promise<void>(resolve => { release = resolve }), observing = new Promise<void>(resolve => { entered = resolve })
   const selection = { model: 'fixture', connection: { id: 'c', revision: 1, provider: 'fixture', protocol: 'openai-chat', baseURL: 'https://example.org', accountId: 'a', auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' }, capabilities: { tools: 'unknown', stream: 'unknown', vision: 'unknown', reasoning: 'unknown' } } }
   const record = { runId: 'r', status: 'running', input: { conversationId: 'c', instruction: 'original', documents: [], selection }, initialMessageCount: 0, messages: [], requests: [], tools: [] } as any
-  const active = { record, tools: [], streams: new Map(), controller: new AbortController(), stopped: false, permission: 'workspace' } as any
+  const active = { record, tools: [], contextMessages: [], streams: new Map(), controller: new AbortController(), stopped: false, permission: 'workspace' } as any
   const h = Object.assign(Object.create(ExecutionEngine.prototype), {
     active: new Map([['r', active]]), displayBuffers: new Map(), browserPauses: new Map(), id: () => `id-${++ids}`, now: () => 1,
-    options: { runs: { read: async () => structuredClone(record) }, gateway: { stop: async () => {} }, serializePayload: () => '{}',
-      observeBodyStreaming: async () => { entered(); await evidence }, provider: { async *stream(request: any) { modelCalls++; yield { requestId: request.requestId, type: 'response.completed', responseId: 'response', assistant: { role: 'assistant', content: null }, finishReason: modelCalls === 1 ? 'length' : 'stop',
+    options: { registry: { list: () => [] }, runs: { read: async () => structuredClone(record) }, gateway: { stop: async () => {} }, serializePayload: () => '{}',
+      observeBodyStreaming: async () => { entered(); await evidence }, provider: { async *stream(request: any) { modelCalls++; yield { requestId: request.requestId, type: 'response.completed', responseId: 'response', assistant: { role: 'assistant', content: modelCalls === 1 ? null : '已按调整完成' }, finishReason: modelCalls === 1 ? 'length' : 'stop',
         toolCalls: modelCalls === 1 ? [{ id: 'edit', name: 'text.replace', argumentsText: '{"target":"fixture-target","content":"changed"}' }] : [] } } } },
     checkpoint: async () => {}, event: async () => {}, timing: () => {}, waitForBrowser: async () => {}, refreshTools: async () => {},
-    prepareContext: async () => [{ role: 'user', content: 'fixture' }], visibleChangedContentFacts: () => [],
+    prepareContext: async () => ({ messages: [{ role: 'user', content: 'fixture' }], serialized: '{}', bytes: 2, tokens: 1 }), visibleChangedContentFacts: () => [],
     execute: async (_active: any, tool: any) => { tool.state = 'returned'; tool.result = { kind: 'document-operation', affected: [], result: { status: 'applied', documentId: 'd', operationId: 'o', beforeRevision: 0, revision: 1, persistence: 'recoverable' } } },
     abortPreviews: () => {}, preserveArgumentDrafts: () => {}, waitForRunningJobs: async () => false,
     settlementRecord: async () => ({ ...record, tools: [] }), publishEnd: async () => {},
   }) as any
-  const driving = h.drive(active); await observing
+  const driving = h.drive(active)
+  await Promise.race([observing, driving.then(() => { throw new Error(JSON.stringify(record.failure ?? record.status)) })])
   await h.steer('r', 'adjustment', '按新要求继续')
   release(); await driving
   expect(record.steering[0]).toMatchObject({ submissionId: 'adjustment', messageIndex: expect.any(Number), appliedAt: 1 })
   expect(record.messages).toEqual(expect.arrayContaining([{ role: 'user', content: '按新要求继续' }]))
-  expect(modelCalls).toBe(2); expect(record.status).toBe('completed')
+  expect(modelCalls).toBe(2); expect(record.status, JSON.stringify(record.failure)).toBe('completed')
 })

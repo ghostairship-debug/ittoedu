@@ -7,6 +7,7 @@ import { ChatGPTResponsesProvider, OpenAIResponsesProvider, CHATGPT_RESPONSES_BA
 import { ChatGPTOAuthClient, type ChatGPTOAuthSecurePersistence, type OAuthSecureEntry } from '../../src/main/workbench/providers/ChatGPTOAuthClient'
 import { modelToolWireName, serializeModelRequest } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import type { ModelEvent, ModelRequest, ModelJsonObject } from '../../src/shared/workbench/modelProvider'
+import { ToolDisclosureHistory } from '../../src/main/workbench/execution/ExecutionContextProjection'
 import { modelContextBudget } from '../../src/core/execution/modelContextBudget'
 
 const servers: Server[] = []
@@ -29,6 +30,88 @@ function request(): ModelRequest { return { requestId: 'test', selection: { mode
 }, parameters: { reasoning: { effort: 'medium' } } }, messages: [{ role: 'user', content: '中文😀' }],
   tools: [{ name: 'text.replace', description: 'replace', inputSchema: { type: 'object', properties: { text: { type: 'string' } } } }] } }
 async function collect(provider: ChatGPTResponsesProvider, input: ModelRequest, signal?: AbortSignal) { const events: ModelEvent[] = []; for await (const event of provider.stream(input, { signal })) events.push(event); return events }
+
+it.each(['chatgpt-responses', 'openai-responses'] as const)('preserves the rendered prefix and decodes later tools through %s', async protocol => {
+  const input = request()
+  input.selection.model = 'gpt-6.3-astra'
+  if (protocol === 'openai-responses') {
+    input.selection.parameters = { tool_choice: 'auto' }
+    input.selection.connection.protocol = 'openai-chat' // public API defaults to chat, route the documented model
+    input.selection.connection.baseURL = 'https://api.openai.com/v1'
+    input.selection.connection.auth = { kind: 'api-key', credentialRef: 'own-ref' }
+  }
+  const tool = (name: string) => ({ name, description: name, inputSchema: { type: 'object', properties: {} } })
+  const native: ModelJsonObject[] = [{ type: 'reasoning', encrypted_content: 'opaque' },
+    { type: 'function_call', name: modelToolWireName('file.open'), call_id: 'opened', arguments: '{}' }]
+  input.messages = [{ role: 'system', content: '固定指引' }, ...input.messages]
+  input.tools = [tool('file.open')]
+  const history = new ToolDisclosureHistory()
+  const transport: typeof fetch = async (_, init) => {
+    expect(String(init?.body)).toBe(sent.serialized)
+    return new Response(frame({ type: 'response.completed', response: { id: 'done', status: 'completed', output: [
+      { type: 'function_call', name: modelToolWireName('file.save'), call_id: 'save', arguments: '{}' }] } }),
+    { headers: { 'Content-Type': 'text/event-stream' } })
+  }
+  const provider = protocol === 'chatgpt-responses'
+    ? new ChatGPTResponsesProvider({ fetch: transport, credentialResolver: async () => ({ accessToken: 'fixture', accountId: 'account' }) })
+    : new OpenAIResponsesProvider({ fetch: transport, credentialResolver: async () => 'fixture' })
+  const prepare = () => {
+    history.update(input.tools!, input.messages.length)
+    return provider.prepare({ ...input, toolAdditions: history.project(1, 0) }, { measurePayload: body => JSON.stringify(body).length })
+  }
+  const first = JSON.parse(prepare().serialized)
+  expect(first).not.toHaveProperty('instructions')
+  expect(first.input[0]).toEqual({ role: 'developer', content: [{ type: 'input_text', text: '固定指引' }] })
+  input.messages = [...input.messages, { role: 'assistant', content: '', nativeResponses: { protocol, responseId: 'opened-id', output: native } },
+    { role: 'tool', tool_call_id: 'opened', content: 'opened' }]
+  const added = ['document.export', 'file.save', 'text.replace']
+  input.tools = [...input.tools, ...added.map(tool)]
+  const sent = prepare()
+  expect(sent.tokens).toBe(sent.serialized.length)
+  const after = JSON.parse(sent.serialized)
+  expect(after.tools).toEqual(first.tools)
+  expect(after.input).toEqual([...first.input, ...native, { type: 'function_call_output', call_id: 'opened', output: 'opened' },
+    { type: 'additional_tools', role: 'developer', tools: added.map(name => expect.objectContaining({ name: modelToolWireName(name) })) }])
+  const events = []
+  for await (const event of sent.stream(input.requestId)) events.push(event)
+  expect(events.at(-1)).toMatchObject({ type: 'response.completed', toolCalls: [{ name: 'file.save' }] })
+  input.messages = [...input.messages, { role: 'user', content: '继续' }]
+  input.tools = [...input.tools, tool('material.list')]
+  const next = JSON.parse(prepare().serialized)
+  expect(next.input.slice(0, after.input.length)).toEqual(after.input)
+  expect(next.input.at(-1)).toMatchObject({ type: 'additional_tools', tools: [{ name: modelToolWireName('material.list') }] })
+  expect(history.project(5, -2)).toEqual([{ beforeMessage: 3, firstTool: 4 }])
+  const forced = JSON.parse(provider.prepare({ ...input, toolAdditions: history.project(1, 0),
+    selection: { ...input.selection, parameters: { tool_choice: { type: 'function', name: modelToolWireName('file.save') } } } }).serialized)
+  expect(forced.tools).toHaveLength(input.tools.length)
+  expect(forced.input).toEqual(next.input.filter((item: { type: string }) => item.type !== 'additional_tools'))
+  // A removed grant alone also invalidates its prior input item.
+  input.tools = input.tools.slice(0, -1)
+  const reduced = JSON.parse(prepare().serialized)
+  expect(reduced.tools.map((item: { name: string }) => item.name)).toEqual(input.tools.map(tool => modelToolWireName(tool.name)))
+  expect(reduced.input).toEqual(next.input.filter((item: { type: string }) => item.type !== 'additional_tools'))
+  // A changed schema or withdrawn grant may never be replayed to protect a cache hit.
+  input.tools = [input.tools[0]!, { ...input.tools[1]!, description: 'updated' }]
+  const changed = JSON.parse(prepare().serialized)
+  expect(changed.tools.map((item: { description: string }) => item.description)).toEqual(['file.open', 'updated'])
+  expect(changed.input).toEqual(next.input.filter((item: { type: string }) => item.type !== 'additional_tools'))
+})
+
+it('does not send native prefix extensions to a proxy or infer support for a future model variant', () => {
+  const input = request()
+  input.selection.model = 'gpt-6.3-astra'
+  input.selection.connection.protocol = 'openai-responses'
+  input.selection.connection.auth = { kind: 'api-key', credentialRef: 'fixture' }
+  input.toolAdditions = [{ beforeMessage: 1, firstTool: 0 }]
+  for (const [baseURL, model] of [['https://proxy.invalid/v1', 'gpt-6.3-astra'], ['https://api.openai.com/v1', 'gpt-6.3-astra-custom']]) {
+    input.selection.connection.baseURL = baseURL
+    input.selection.model = model
+    const body = JSON.parse(serializeOpenAIResponsesRequest(input))
+    expect(body.instructions).toBeTruthy()
+    expect(body.tools).toHaveLength(1)
+    expect(body.input).toHaveLength(1)
+  }
+})
 
 it.each((['chatgpt-responses', 'openai-responses'] as const).flatMap(protocol =>
   [0, 7, undefined].map(cacheWriteTokens => ({ protocol, cacheWriteTokens }))))(

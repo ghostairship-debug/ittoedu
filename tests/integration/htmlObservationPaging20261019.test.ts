@@ -1,6 +1,15 @@
 // @vitest-environment node
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, onTestFinished } from 'vitest'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
+import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
+import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
+import { VisualAnalysisService } from '../../src/main/workbench/execution/VisualAnalysisService'
+import type { ModelProvider, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import { HtmlActionService, type HtmlActionObservation, type PublishedActionPreviewPort } from '../../src/main/workbench/observation/HtmlActionService'
 import type { HtmlActionFramePort, PublishedActionAutomationContext } from '../../src/main/workbench/observation/HtmlActionDesktopPort'
 import type { HtmlPageElement } from '../../src/main/workbench/observation/HtmlActionPageScript'
@@ -12,10 +21,10 @@ const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC
 const opened: HtmlActionService[] = []
 afterEach(() => { for (const service of opened.splice(0)) service.dispose() })
 
-function fixture(rootCount = 260, childCount = 2) {
-  let revision = 1, observes = 0, captures = 0, actions = 0, frameToken = 'root', failAction = false
+function fixture(rootCount = 260, childCount = 2, doc = { documentId: 'doc', epoch: 'epoch', revision: 1 }) {
+  let revision = doc.revision, observes = 0, captures = 0, actions = 0, frameToken = 'root', failAction = false
   const context = (): HtmlPreviewAutomationContext => ({ webContentsId: 1, tabId: 'preview', bindingPath: 'D:\\lesson\\demo.html',
-    lease: { leaseId: `lease-${revision}`, loadId: `load-${revision}`, documentId: 'doc', epoch: 'epoch', revision,
+    lease: { leaseId: `lease-${revision}`, loadId: `load-${revision}`, documentId: doc.documentId, epoch: doc.epoch, revision,
       bindingVersion: 1, url: 'courseware-preview://preview.app/file/demo.html' } })
   const elements: HtmlPageElement[] = Array.from({ length: rootCount }, (_, index) => ({ path: [index], fingerprint: `root-${index}`,
     tag: index === rootCount - 1 ? 'input' : 'button', role: index === 17 ? 'RoleOnlyMarker' : '',
@@ -52,7 +61,7 @@ function fixture(rootCount = 260, childCount = 2) {
       return current
     },
     async automationContextForDocument(input) {
-      if (input.documentId !== 'doc' || input.epoch !== 'epoch' || input.revision !== revision) throw new Error('HTML 文档来源不匹配')
+      if (input.documentId !== doc.documentId || input.epoch !== doc.epoch || input.revision !== revision) throw new Error('HTML 文档来源不匹配')
       return context()
     },
   } })
@@ -82,6 +91,76 @@ it('reads live text and controls without capturing pixels until a visual observa
   const visual = await f.service.observe('run', { detail: 'overview' })
   expect(visual.image?.resourceId).toBeTruthy()
   expect(f.counts()).toMatchObject({ observes: 2, captures: 1 })
+})
+
+it.each(['main', 'auxiliary'] as const)('delivers one HTML image per capture across cursor pages on the %s vision path', async mode => {
+  const root = await mkdtemp(join(tmpdir(), 'html-paging-'))
+  const host = new DocumentHostService(join(root, 'documents'))
+  const document = await host.registry.open({ kind: 'file', path: join(root, 'index.html'), version: null, bindingVersion: 0 },
+    async () => ({ kind: 'text', source: '<button>One</button>', resources: { assets: {}, components: {} } }))
+  const f = fixture(3, 0, document.read())
+  let reads = 0, turn = 0, pageSource = ''
+  const imageDetails: string[][] = []
+  host.tools.configureHostServices({ htmlActions: {
+    execute: (run, doc, action) => f.service.executeDocumentAction(run, doc, action),
+    async readResource(run, id) {
+      reads++
+      if (mode === 'main' && reads === 1) throw new Error('First read unavailable')
+      if (turn > 6) throw new Error('Original resource released')
+      return f.service.readResource(run, id)
+    },
+  } })
+  const selection = (model: string, vision: 'supported' | 'unsupported'): ModelSelection => ({
+    model, connection: { id: model, revision: 1, provider: 'fixture', protocol: 'openai-chat', baseURL: 'https://fixture.invalid/v1',
+      accountId: 'fixture', auth: { kind: 'api-key', credentialRef: 'fixture' }, billing: { kind: 'unknown' },
+      capabilities: { tools: 'supported', stream: 'supported', reasoning: 'unknown', vision } },
+  })
+  const provider: ModelProvider = { async *stream(request) {
+    const auxiliary = request.selection.model === 'vision'
+    const details = request.messages.flatMap(message => Array.isArray(message.content)
+      ? message.content.flatMap(part => part && typeof part === 'object' && !Array.isArray(part) && part.type === 'image_url'
+        ? [(part.image_url as { detail: string }).detail] : []) : [])
+    let call: { name: string; input: object } | undefined
+    if (!auxiliary) {
+      turn++
+      imageDetails.push(details)
+      const previous = request.messages.findLast(message => message.role === 'tool')
+      const data = previous && JSON.parse(String(previous.content)).data
+      if (turn === 1) call = { name: 'view.observe', input: { detail: 'state', limit: 1 } }
+      if (turn === 3 || turn === 6) call = { name: 'view.observe', input: { detail: 'high', limit: 1 } }
+      if ([2, 4, 5].includes(turn)) call = { name: turn === 5 ? 'html.observe' : 'view.observe', input: { cursor: data?.elementsPage?.nextCursor } }
+      if (turn === 6) pageSource = data?.fullObservationSource?.sourceId
+      if (turn === 7 && mode === 'main') call = { name: 'context.read', input: { sourceId: pageSource, imageIndexes: [0] } }
+    }
+    const toolCalls = call ? [{ id: 'page-' + turn, name: call.name, argumentsText: JSON.stringify(call.input) }] : []
+    yield { type: 'response.completed', sequence: 1, requestId: request.requestId, responseId: request.requestId,
+      nativeResponse: {}, finishReason: call ? 'tool_calls' : 'stop', toolCalls, assistant: { role: 'assistant', content: call ? '' : '完成。',
+        ...(call && { tool_calls: toolCalls.map(t => ({ type: 'function' as const, id: t.id, function: { name: t.name, arguments: t.argumentsText } })) }) } }
+  } }
+  const visionSelection = selection('vision', 'supported')
+  const engine = new ExecutionEngine({ registry: host.registry, gateway: host.tools, provider,
+    runs: new ExecutionRunStore(join(root, 'runs')), events: new ExecutionEventStore({ directory: join(root, 'events') }),
+    visualAnalysis: new VisualAnalysisService({ provider, frozenSelection: () => visionSelection,
+      observation: { readResource: input => host.tools.readObservationResource(input.runId, input.resourceId) } }) })
+  onTestFinished(async () => { await engine.shutdown(); await rm(root, { recursive: true, force: true }) })
+  const start = await engine.start({ conversationId: 'c', taskId: 't', instruction: '检查页面控件', workspaceRoot: root,
+    documents: [{ documentId: document.documentId, writable: [] }], selection: selection('main', mode === 'main' ? 'supported' : 'unsupported'),
+    ...(mode === 'auxiliary' && { visionSelection }) })
+  const run = await engine.wait(start.runId)
+  expect(run.tools[1]?.result).toMatchObject({ kind: 'read', data: { detail: 'state', elementsPage: { offset: 1 } } })
+  expect(run.tools[3]?.result).toMatchObject({ kind: 'read', data: { elementsPage: { offset: 1 } } })
+  expect(run.tools[4]?.result).toMatchObject({ kind: 'read', data: { elements: [{ label: 'Root item 2', editable: true }] } })
+  expect(f.counts()).toMatchObject({ observes: 3, captures: 2 })
+  if (mode === 'main') {
+    expect(run.tools[2]?.observationFailure).toBeTruthy()
+    expect(reads).toBe(3)
+    expect(imageDetails).toEqual([[], [], [], [], ['high'], ['high'], ['high', 'high'], ['high', 'high', 'high']])
+    expect(run.tools[6]?.result).toMatchObject({ kind: 'read', data: { imagesPrepared: 1 } })
+  } else {
+    expect(reads).toBe(2)
+    expect(imageDetails.flat()).toEqual([])
+    expect(run.requests.filter(item => item.kind === 'visual-analysis' && item.state === 'completed')).toHaveLength(2)
+  }
 })
 
 it('keeps each frame reachable in the first overview and pages the same complete capture without replacing handles', async () => {

@@ -14,6 +14,7 @@ import { createTextComponentData, textComponentDataSchema } from '../../src/comp
 import { captureComponentOperation } from '../../src/core/drivers/courseV10Operations'
 import { plainDocumentText } from '../../src/shared/document/content'
 import { readEditableTargetContent } from '../../src/core/tools/ToolTargets'
+import { AgentFileOutcomeUnknown } from '../../src/core/tools/AgentFileTools'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
 import { executionCompletionIssues } from '../../src/main/workbench/execution/executionOutcome'
@@ -420,6 +421,8 @@ it.each([false, true])('NI01 startNext retains accepted selection baseline throu
   const original = { kind: 'markdown-range' as const, from: 7, to: 15 }
   await h.service.operate({ type: 'send', workspaceId: space.workspace.workspaceId, conversationId: current.conversationId,
     expectedRevision: latest.revision, submissionId: '43333333-3333-4333-8333-222222222222', text: review ? '只替换原选区，等我确认再改。' : '只替换原选区',
+    // Main freezes the explicit grant. Review wording alone does not change it.
+    ...(review && { permission: 'read-only' }),
     documents: [{ ...reference(h.document, [original]), selection: [original] }], mode: 'queue' }) as { submission: { start: ExecutionRunRecord['input'] } }
   const queued = await h.service.submissions.read('43333333-3333-4333-8333-222222222222')
   expect(queued!.start.documents[0]).toMatchObject({ epoch: h.document.epoch, revision: h.document.revision })
@@ -873,8 +876,58 @@ it('stops current work after durably pausing its queue, and starts nothing until
   await f.service.operate({ type: 'resume-queue', ...identity })
   await expect.poll(() => requests).toBe(2)
   const after = await f.service.operate({ type: 'submission', ...identity, submissionId: second.submission.submissionId }) as { runId: string }
-  await f.service.engine.wait(after.runId)
+  expect((await f.service.engine.wait(after.runId)).continuedFrom).toBe(first.run.runId)
   await waitForCompletedConversation(f.service, identity.workspaceId, identity.conversationId, after.runId)
+})
+
+it.each([false, true])('retains an unknown write across a paused queue and restart (writer itself queued: %s)', async queuedWriter => {
+  let release!: () => void, write = !queuedWriter, sequence = 0
+  const firstRequest = new Promise<void>(resolve => { release = resolve })
+  const fetchFixture = async () => {
+    if (++sequence === 1) await firstRequest
+    const tool = { index: 0, id: 'call-' + sequence, type: 'function', function: { name: modelToolWireName('file.write'),
+      arguments: JSON.stringify({ path: 'once.txt', mode: 'create', content: 'once' }) } }
+    const delta = { role: 'assistant', ...(write ? { tool_calls: [tool] } : { content: '保留回执。' }) }
+    const body = { id: 'reply-' + sequence, model: 'fixture-model', choices: [{ index: 0, delta, finish_reason: write ? 'tool_calls' : 'stop' }] }
+    write = false
+    return new Response('data: ' + JSON.stringify(body) + '\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } })
+  }
+  const f = await fixture(fetchFixture)
+  const execute = vi.spyOn(f.documents.agentFiles, 'execute').mockRejectedValueOnce(new AgentFileOutcomeUnknown('lost write acknowledgement'))
+  await configureConversation(f.settings, 'http://127.0.0.1:1/v1')
+  const { workspace: { workspaceId } } = await f.service.operate({ type: 'workspace', root: f.workspace }) as { workspace: { workspaceId: string } }
+  const { conversationId, revision } = await f.service.operate({ type: 'create-conversation', workspaceId }) as ConversationRecord
+  const send = (expectedRevision: number, text: string) => f.service.operate({ type: 'send', workspaceId, conversationId,
+    submissionId: crypto.randomUUID(), expectedRevision, text, documents: [] }) as Promise<ExecutionSendResult>
+  const first = await send(revision, queuedWriter ? '先说明' : '创建文件')
+  const writer = queuedWriter ? await send(first.conversation.revision, '创建文件') : first
+  const next = await send(writer.conversation.revision, '继续处理')
+  await f.service.operate({ type: 'pause-queue', workspaceId, conversationId, reason: 'user' })
+  release()
+  let prior = await f.service.engine.wait(first.run!.runId)
+  if (queuedWriter) {
+    write = true
+    const launched = await f.service.operate({ type: 'run-queued', workspaceId, conversationId,
+      submissionId: writer.submission.submissionId }) as ExecutionSendResult
+    prior = await f.service.engine.wait(launched.run!.runId)
+  }
+  await f.service.shutdown()
+  expect(prior.tools[0]?.effectPaths).toEqual([path.join(f.workspace, 'once.txt')])
+  expect(prior.tools[0]?.result).toMatchObject({ kind: 'error', code: 'file-create-outcome-unknown' })
+  expect(execute).toHaveBeenCalledOnce()
+  write = true
+  const restored = new ExecutionDesktopService({ directory: path.join(f.root, 'desktop'), documents: f.documents, settings: f.settings,
+    authorizeWorkspaceRoot: f.authorizeWorkspaceRoot, delegation: f.delegation, fetch: fetchFixture })
+  try {
+    const input = { workspaceId, conversationId, submissionId: next.submission.submissionId }
+    expect(await restored.operate({ type: 'submission', ...input })).toMatchObject({ state: 'queued', queuePausedReason: 'user' })
+    const started = await restored.operate({ type: 'run-queued', ...input }) as ExecutionSendResult
+    const final = await restored.engine.wait(started.run!.runId)
+    expect.soft(execute).toHaveBeenCalledOnce()
+    expect.soft(await fs.readdir(f.workspace)).not.toContain('once.txt')
+    expect.soft(final.continuedFrom).toBe(prior.runId)
+    expect(final.tools[0]?.result).toMatchObject({ kind: 'error', code: 'unresolved-prior-tool' })
+  } finally { await restored.shutdown() }
 })
 
 it('answers a conversation read made on seeing run.end with the record Main writes after the task ends', async () => {

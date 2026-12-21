@@ -103,7 +103,11 @@ it('keeps undisclosed file and programmatic definitions discoverable inside a na
   let turns = 0
   const provider: ModelProvider = { async *stream(request) {
     const tools = ++turns === 1 ? [{ id: 'ptc', name: 'programmatic.execute', argumentsText: '{"code":"inspect definitions"}' }] : []
-    if (turns === 1) expect(request.tools?.map(tool => tool.name)).not.toContain('file.read')
+    if (turns === 1) {
+      const visible = request.tools?.map(tool => tool.name)
+      expect(visible).toContain('file.read')
+      expect(visible).not.toContain('file.write')
+    }
     yield { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: 'fixture', actualModel: 'fixture', nativeResponse: {},
       finishReason: tools.length ? 'tool_calls' : 'stop', toolCalls: tools, assistant: { role: 'assistant', content: tools.length ? '' : 'Definitions checked',
         ...(tools.length ? { tool_calls: tools.map(tool => ({ id: tool.id, type: 'function', function: { name: tool.name, arguments: tool.argumentsText } })) } : {}) } } as ModelEvent
@@ -113,13 +117,17 @@ it('keeps undisclosed file and programmatic definitions discoverable inside a na
   const engine = new ExecutionEngine({ provider, registry: host.registry, gateway: host.tools, files: host.agentFiles,
     runs: new ExecutionRunStore(path.join(root, 'runs')), events: new ExecutionEventStore({ directory: path.join(root, 'events') }),
     programmatic: new ProgrammaticToolRunner({ async execute(input) {
-      expect(input.definitions.map(tool => tool.name)).toEqual(expect.arrayContaining(['file.read', 'file.write', 'programmatic.read', 'course.configure']))
+      expect(input.definitions.map(tool => tool.name)).not.toContain('file.write')
+      const selected = ['file.read', 'file.write', 'programmatic.read', 'course.configure']
+      const expanded = await input.describe!(selected)
+      expect(expanded.map(tool => tool.name).sort()).toEqual(selected.sort())
       expect(new Set(input.definitions.map(tool => tool.name)).size).toBe(input.definitions.length)
       return { status: 'completed', value: 'metadata' }
     } }) })
   const started = await engine.start({ conversationId: 'c', taskId: 't', instruction: 'Inspect tool definitions', selection, workspaceRoot: root,
     contentOutput: { kind: 'content', documentId: document.documentId, target: { kind: 'markdown-range', from: 0, to: 6 } },
     documents: [{ documentId: document.documentId, writable: [{ kind: 'markdown-range', from: 0, to: 6 }] }] })
-  expect((await engine.wait(started.runId)).tools[0]?.result).toMatchObject({ kind: 'read', data: { status: 'completed' } })
+  const final = await engine.wait(started.runId)
+  expect(final.tools[0]?.result, JSON.stringify(final.failure)).toMatchObject({ kind: 'read', data: { status: 'completed' } })
   await engine.shutdown()
 })

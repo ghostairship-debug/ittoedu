@@ -3415,7 +3415,9 @@ export class DocumentToolGateway implements ToolGateway {
         const { query, offset, limit, cursor, purpose, detail, clip, viewport } = input
         if (clip) throw new ToolError('unsupported-clip', 'HTML 观察当前不接受 clip；省略 clip 获取实际 viewport 画面')
         const result = await this.hostTools.executeHtmlAction(runId, snapshot, { name: 'html.observe', operationId,
-          input: { query, offset, limit, cursor, purpose, viewport, detail: detail === 'state' ? 'state' : detail === 'high' ? 'full' : 'overview' } })
+          input: { query, offset, limit, cursor, purpose, viewport,
+            // A cursor already carries the detail of its capture.
+            ...(detail && { detail: detail === 'state' ? 'state' : detail === 'high' ? 'full' : 'overview' }) } })
         if (result.kind === 'read') {
           run.currentHtmlDocumentId = snapshot.documentId
           run.currentObservationCarrier = 'html'

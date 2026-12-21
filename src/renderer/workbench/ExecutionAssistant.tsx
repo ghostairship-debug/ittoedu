@@ -289,6 +289,21 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const effortButtonRef = useRef<HTMLButtonElement>(null), nativeModelRef = useRef<HTMLDivElement>(null)
   const toolbarRef = useRef<HTMLDivElement>(null)
   const [submissions, setSubmissions] = useState<ExecutionSubmissionRecord[]>([])
+  const refreshQueue = useRef<(() => void) | null>(null)
+  const builtinSelected = !api?.acp || (acpState?.selectedAgentId === 'builtin' && acpState.phase === 'idle')
+  const mergeSubmissions = useCallback((updates: ExecutionSubmissionRecord | ExecutionSubmissionRecord[]) => {
+    setSubmissions(current => {
+      const byId = new Map(current.map(item => [item.submissionId, item]))
+      for (const item of Array.isArray(updates) ? updates : [updates]) {
+        // List reads and send acknowledgements can cross. A submission already bound
+        // to a run or cancelled cannot return to the queue under the same ID.
+        const previous = byId.get(item.submissionId)
+        if (previous?.state === 'accepted' || previous?.state === 'cancelled') continue
+        byId.set(item.submissionId, item)
+      }
+      return [...byId.values()]
+    })
+  }, [])
   const interrupted = run?.status === 'interrupted' && run.failure?.code === 'application-interrupted' && !run.requests.at(-1)?.failure
   const continuationNotice = interrupted ? '应用中断时任务尚未结束，已有结果会先核对。' : connectionFailure(run)
   const continuationSource = continuationNotice && run && active && run.input.conversationId === active.conversationId
@@ -619,16 +634,6 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   }, [modelMenuOpen, effortMenuOpen, settingsAPI])
 
   useEffect(() => {
-    const selected = active
-    if (!api || !selected) { setSubmissions([]); return }
-    let disposed = false
-    void api.submissions({ workspaceId: selected.workspaceId, conversationId: selected.conversationId })
-      .then(value => { if (!disposed) setSubmissions(value) })
-      .catch(() => { if (!disposed) setError('排队消息暂不可读取，已保留输入。') })
-    return () => { disposed = true }
-  }, [api, active?.conversationId])
-
-  useEffect(() => {
     setTaskBrowser(null)
     if (!api?.browserControl || !active || !run || run.status !== 'running') return
     const { runId } = run, conversationId = active.conversationId
@@ -875,7 +880,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     const refreshSubmissions = () => {
       const selected = activeRef.current, ticket = ++submissionsTicket
       if (selected) void api.submissions({ workspaceId: selected.workspaceId, conversationId }).then(value => {
-        if (!disposed && ticket === submissionsTicket) setSubmissions(value)
+        if (!disposed && ticket === submissionsTicket) mergeSubmissions(value)
       }).catch(() => { if (!disposed) setError('排队消息暂不可读取，已保留输入。') })
     }
     const unsubscribe = api.subscribe(event => {
@@ -893,14 +898,20 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       }
     })
     refreshTimeline.current = catchUp
+    refreshQueue.current = refreshSubmissions
+    refreshSubmissions()
     catchUp()
     const latestRunId = active.runIndex.builtinRunIds.at(-1)
     if (latestRunId) refreshRun(latestRunId)
     return () => {
-      disposed = true; unsubscribe(); refreshTimeline.current = null; timelineReaders.current = null
+      disposed = true; unsubscribe(); refreshTimeline.current = null; refreshQueue.current = null; timelineReaders.current = null
       void api.releaseTimeline?.(conversationId, consumerId).catch(() => undefined)
     }
-  }, [api, active?.conversationId, timelineConsumerId])
+  }, [api, active?.conversationId, timelineConsumerId, mergeSubmissions])
+  useEffect(() => {
+    // Switching Agent can pause waiting work even when no run was active to emit a state change.
+    if (builtinSelected && submissions.some(item => item.state === 'queued')) refreshQueue.current?.()
+  }, [builtinSelected])
   useEffect(() => {
     const context = JSON.stringify([active?.conversationId, active?.revision, userHistoryOffset])
     if (context === timelineContext.current) return
@@ -1281,17 +1292,13 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     finally { if (ticket === generation.current) setBusy(false) }
   }
 
-  const replaceSubmission = (next: ExecutionSubmissionRecord) => setSubmissions(value => {
-    const index = value.findIndex(item => item.submissionId === next.submissionId)
-    return index < 0 ? [...value, next] : value.map(item => item.submissionId === next.submissionId ? next : item)
-  })
   const revealSubmission = (submission: ExecutionSubmissionRecord) => {
     if (submission.state !== 'queued' && submission.state !== 'accepted') return
     setUserHistoryOffsets(value => ({ ...value, [submission.conversationId]: 0 }))
     setLatestRequest({ conversationId: submission.conversationId, submissionId: submission.submissionId })
   }
   const applySendResult = (result: Awaited<ReturnType<ExecutionDesktopAPI['send']>>) => {
-    replaceSubmission(result.submission)
+    mergeSubmissions(result.submission)
     setConversations(value => updateConversation(value, result.conversation)); setActive(result.conversation); activeRef.current = result.conversation
     setDraft(result.conversation.inputDraft); draftRef.current = result.conversation.inputDraft
     setAttachments(result.conversation.inputAttachments); attachmentsRef.current = result.conversation.inputAttachments
@@ -1500,7 +1507,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       }
       if (!retry) {
         const now = Date.now()
-        replaceSubmission({ submissionId: request.submissionId, workspaceId: request.workspaceId, conversationId: request.conversationId,
+        mergeSubmissions({ submissionId: request.submissionId, workspaceId: request.workspaceId, conversationId: request.conversationId,
           state: 'starting', mode, text: request.text, documents: request.documents, attachments: request.attachments ?? [],
           ...(request.studioPlan ? { studioPlan: request.studioPlan } : {}),
           ...(request.orchestration ? { orchestration: request.orchestration } : {}),
@@ -1540,7 +1547,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       let known: ExecutionSubmissionRecord | null = null, lookedUp = false
       if (request) try { known = await api.submission({ workspaceId: request.workspaceId, conversationId: request.conversationId, submissionId: request.submissionId }); lookedUp = true } catch { /* keep the exact local pending card */ }
       if (known) {
-        replaceSubmission(known)
+        mergeSubmissions(known)
         const latest = await api.conversation(known.workspaceId, known.conversationId).catch(() => null)
         if (latest) { setConversations(value => updateConversation(value, latest)); setActive(latest); activeRef.current = latest }
         if (known.state === 'accepted' || known.state === 'queued') {
@@ -1554,7 +1561,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         // Main records a submission before anything runs: holding no record after the send settled, it refused this one
         // and nothing ran. Only a send whose record cannot be read leaves the outcome unknown.
         const reason = failure instanceof Error ? failure.message : '消息没有发送。'
-        replaceSubmission({ submissionId: request.submissionId, workspaceId: request.workspaceId, conversationId: request.conversationId,
+        mergeSubmissions({ submissionId: request.submissionId, workspaceId: request.workspaceId, conversationId: request.conversationId,
           state: 'failed', mode: request.mode ?? 'queue', text: request.text, documents: request.documents, attachments: request.attachments ?? [],
           ...(request.permission ? { permission: request.permission } : {}),
           ...(request.studioPlan ? { studioPlan: request.studioPlan } : {}),
@@ -1702,7 +1709,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const removeQueued = async (submission: ExecutionSubmissionRecord) => {
     if (!api || busy) return
     setBusy(true); setError('')
-    try { replaceSubmission(await api.deleteSubmission({ workspaceId: submission.workspaceId, conversationId: submission.conversationId, submissionId: submission.submissionId })) }
+    try { mergeSubmissions(await api.deleteSubmission({ workspaceId: submission.workspaceId, conversationId: submission.conversationId, submissionId: submission.submissionId })) }
     catch (failure) { setError(failure instanceof Error ? failure.message : '排队消息未删除。') }
     finally { setBusy(false) }
   }
@@ -1743,7 +1750,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     try {
       if (!api.runQueued) throw new Error('当前执行服务需要更新，排队消息和输入均保留。')
       const result = await api.runQueued({ workspaceId: submission.workspaceId, conversationId: submission.conversationId, submissionId: submission.submissionId })
-      replaceSubmission(result.submission)
+      mergeSubmissions(result.submission)
       if (activeRef.current?.conversationId === submission.conversationId) {
         setActive(result.conversation); activeRef.current = result.conversation
         if (result.run) setRun(result.run)
@@ -1904,6 +1911,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         schedule={<StudioSchedule workspaceId={workspaceId} api={api} settingsAPI={settingsAPI} onCreated={refreshScheduledConversations}/>} />
     </Suspense>
   const displayDraft = useMemo(() => studioDraftReferences(draft), [draft])
+  const queueExecutionDisabled = busy || !builtinSelected
   const sendDisabled = !active || busy || Boolean(acpState && ['installing', 'switching', 'authenticating'].includes(acpState.phase))
     || Boolean(pendingAcp) || attachmentBusy || Boolean(api?.acp && !acpState) || acpExternal && acpState?.phase !== 'ready'
     || (!draft.trim() && attachments.length === 0)
@@ -2202,11 +2210,12 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
           <header><strong>{item.state === 'queued' ? `排队中${item.position ? ` · 第 ${item.position} 条` : ''}` : item.state === 'starting' ? '正在确认' : '未发送'}</strong>
             <small>{item.model.provider} · {item.model.model}</small></header>
           <p>{item.text || `附件 ${item.attachments.length} 个`}</p>
+          {acpExternal && item.state === 'queued' && <p className="execution-assistant__submission-note">切回果铃内置后可执行这条排队消息。</p>}
           {item.queuePausedReason === 'user' && <p className="execution-assistant__submission-note">后续任务已暂停，消息和草稿仍保留。
-            <button type="button" disabled={busy} onClick={() => { void api?.resumeQueue({ workspaceId: item.workspaceId, conversationId: item.conversationId }).catch(cause => setError(String(cause))) }}>继续排队任务</button></p>}
+            <button type="button" disabled={queueExecutionDisabled} onClick={() => { void api?.resumeQueue({ workspaceId: item.workspaceId, conversationId: item.conversationId }).catch(cause => setError(String(cause))) }}>继续排队任务</button></p>}
           {item.failure && <p className="execution-assistant__submission-note">{item.failure.message}</p>}
           <div className="execution-assistant__submission-actions">
-            {item.state === 'queued' && <button type="button" onClick={() => void runQueuedNow(item)} disabled={busy}>立即执行（先停止当前任务）</button>}
+            {item.state === 'queued' && <button type="button" onClick={() => void runQueuedNow(item)} disabled={queueExecutionDisabled}>立即执行（先停止当前任务）</button>}
             {item.state === 'queued' && <button type="button" onClick={() => void removeQueued(item)} disabled={busy}>删除排队消息</button>}
             {(item.state === 'starting' || item.failure?.code === 'ack-unconfirmed') && <button type="button" onClick={() => void submit(item.mode, { retry: item })} disabled={busy}>用同一提交确认</button>}
             {(item.state === 'failed' || item.state === 'starting' && item.failure) && <button type="button" onClick={() => restoreSubmission(item)} disabled={busy}>恢复到输入框</button>}

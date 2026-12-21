@@ -1,4 +1,4 @@
-import type { ModelChatMessage, ModelNativeToolCall } from '../../../shared/workbench/modelProvider'
+import type { ModelChatMessage, ModelNativeToolCall, ModelToolDefinition, ModelRequest } from '../../../shared/workbench/modelProvider'
 import type { ExecutionRunRecord, ExecutionStart } from '../../../shared/workbench/execution'
 import { createHash } from 'node:crypto'
 import type { ToolResult, ToolTarget } from '../../../shared/workbench/tools'
@@ -327,6 +327,31 @@ export function initialHistorySources(record: Pick<ExecutionRunRecord, 'runId' |
   })
   return sources
 }
+/**
+ * Keep disclosure positions in run coordinates. Only append exact extensions of
+ * the authorized catalog. Changed descriptions, narrower schemas or lost grants
+ * start a fresh layout. No historical definition is ever used to make a call.
+ */
+export class ToolDisclosureHistory {
+  private definitions?: string[]
+  private additions: NonNullable<ModelRequest['toolAdditions']> = []
+  update(tools: readonly ModelToolDefinition[], messageCount: number) {
+    const next = tools.map(tool => JSON.stringify(tool))
+    const previous = this.definitions
+    if (!previous || previous.some((definition, i) => definition !== next[i])
+      || this.additions.some(item => item.beforeMessage > messageCount)) this.additions = []
+    else if (next.length > previous.length && this.additions.at(-1)?.beforeMessage !== messageCount)
+      this.additions = [...this.additions, { beforeMessage: messageCount, firstTool: previous.length }]
+    this.definitions = next
+  }
+  // Summaries replace the head only. Tools disclosed before the retained
+  // suffix become top-level tools, without guessing an offset in the summary.
+  project(tailStart: number, messageOffset: number) {
+    return this.additions.filter(item => item.beforeMessage >= tailStart)
+      .map(({ beforeMessage, firstTool }) => ({ beforeMessage: beforeMessage + messageOffset, firstTool }))
+  }
+}
+
 /** The text-only working view: image payloads stay host-retained; the model sees a reference note. */
 export function projectImagesForTextModel(messages: readonly ModelChatMessage[]): ModelChatMessage[] {
   return messages.map(message => {

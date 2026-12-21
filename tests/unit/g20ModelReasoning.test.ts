@@ -44,6 +44,7 @@ describe('documented model reasoning through any connection', () => {
     expect(choices('openai/gpt-6-sol-2026-08-20')).toEqual(choices('gpt-6-sol', 'openai', 'chatgpt-responses'))
     expect(choices('gpt-6-astra')).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
     expect(choices('gpt-6.1-sol')).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    expect(choices('gpt-6.3-astra')).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
     expect(choices('gpt-5.6-terra')).toEqual(choices('gpt-5.6-sol'))
     expect(choices('gpt-5')).toEqual(['minimal', 'low', 'medium', 'high'])
     expect(choices('gpt-5.1')).toEqual(['none', 'low', 'medium', 'high'])

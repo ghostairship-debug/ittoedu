@@ -25,6 +25,7 @@ const deepEfforts: readonly DiscoveredReasoningEffort[] = ['low', 'medium', 'hig
 // https://developers.openai.com/api/docs/models/gpt-6-astra
 // https://developers.openai.com/api/docs/models/gpt-6.1-sol
 // https://developers.openai.com/api/docs/models/gpt-6.2-sol
+// https://developers.openai.com/api/docs/models/gpt-6.3-astra
 // https://developers.openai.com/api/docs/models/gpt-5.6-sol
 // https://developers.openai.com/api/docs/models/gpt-5.6-terra
 // https://developers.openai.com/api/docs/models/gpt-5.6-luna
@@ -40,6 +41,7 @@ const openAIEfforts: Readonly<Record<string, readonly DiscoveredReasoningEffort[
   'gpt-6.1-sol': deepEfforts,
   'gpt-6.2-sol': deepEfforts,
   'gpt-6.2-astra': deepEfforts,
+  'gpt-6.3-astra': deepEfforts,
   'gpt-5.6-sol': fullEfforts,
   'gpt-5.6-terra': fullEfforts,
   'gpt-5.6-luna': fullEfforts,
@@ -242,8 +244,7 @@ export function withModelThinkingBudget(parameters: ModelJsonObject, setting: Mo
   if (resolved.format !== 'anthropic-budget') throw new Error('unsupported-thinking-budget')
   if (setting?.type === 'enabled' && (!Number.isSafeInteger(setting.budgetTokens) || setting.budgetTokens < 1024))
     throw new Error('思考 token 数需为不小于 1024 的整数（Anthropic API 要求）。')
-  const next = withModelReasoning(parameters, undefined, resolved)
-  removeField(next, 'thinking', 'type'); removeField(next, 'thinking', 'budget_tokens')
+  const next = withoutManagedModelReasoning(parameters)
   if (setting) next.thinking = { ...object(next.thinking), type: setting.type,
     ...(setting.type === 'enabled' ? { budget_tokens: setting.budgetTokens } : {}) }
   return next
@@ -252,31 +253,23 @@ export function withModelThinkingBudget(parameters: ModelJsonObject, setting: Mo
 /** Change only the managed reasoning controls; keep all unrelated advanced parameters. */
 export function withModelReasoning(parameters: ModelJsonObject, effort: DiscoveredReasoningEffort | undefined,
   resolved: ResolvedModelReasoning): ModelJsonObject {
-  const next = withoutManagedModelReasoning(parameters)
-  if (resolved.format === 'unknown' && effort === undefined) return next
+  // A default effort has no authority over manual fields or the separate budget control.
+  if (effort === undefined && (resolved.format === 'unknown' || resolved.format === 'anthropic-budget')) return { ...parameters }
   if (effort !== undefined && !resolved.choices.some(choice => choice.effort === effort)) {
     throw new Error('invalid-reasoning-effort')
   }
-  delete next.reasoning_effort
-  removeField(next, 'reasoning', 'effort')
-  removeField(next, 'output_config', 'effort')
+  const next = withoutManagedModelReasoning(parameters)
   if (resolved.format === 'deepseek-thinking' || resolved.format === 'thinking-effort' || resolved.format === 'thinking-toggle') {
-    removeField(next, 'thinking', 'type')
     if (effort !== undefined) {
       next.thinking = { ...object(next.thinking), type: effort === 'none' ? 'disabled' : 'enabled' }
       if (effort !== 'none' && resolved.format !== 'thinking-toggle') next.reasoning_effort = effort
     }
   } else if (resolved.format === 'enable-thinking') {
-    delete next.enable_thinking
     if (effort !== undefined) next.enable_thinking = effort !== 'none'
   } else if (resolved.format === 'anthropic-effort') {
     if (resolved.thinkingMode === 'adaptive') {
-      removeField(next, 'thinking', 'type')
-      if (effort !== undefined) {
-        removeField(next, 'thinking', 'budget_tokens')
-        next.thinking = { ...object(next.thinking), type: effort === 'none' ? 'disabled' : 'adaptive' }
-      }
-    }
+      if (effort !== undefined) next.thinking = { ...object(next.thinking), type: effort === 'none' ? 'disabled' : 'adaptive' }
+    } else if (parameters.thinking !== undefined) next.thinking = parameters.thinking
     if (effort !== undefined && effort !== 'none') next.output_config = { ...object(next.output_config), effort }
   } else if (effort !== undefined) {
     if (resolved.format === 'reasoning-object') next.reasoning = { ...object(next.reasoning), effort }

@@ -38,9 +38,9 @@ import { ToolError } from '../../../core/tools/ToolError'
 import { collectPageFiles, directHtmlFileGuide, directHtmlFiles, prepareDirectHtml, linkedWebPages, prepareWebManuscript, webManuscript, pageImageReader } from './directHtml'
 import { directOutputIssue, executionAdvancementMode as effectiveAdvancementMode, type ExecutionDocumentBinding, type ExecutionRunRecord, type ExecutionStart, type ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { HTML_DRAFT_COMMIT_ITEM_ID, type ExecutionEvent, type ExecutionEventInput } from '../../../shared/workbench/executionEvents'
-import type { ModelChatMessage, ModelEvent, ModelJsonObject, ModelProvider, ModelToolDefinition, PreparedModelRequest, ModelStreamOptions } from '../../../shared/workbench/modelProvider'
+import type { ModelChatMessage, ModelEvent, ModelJsonObject, ModelProvider, ModelRequest, ModelToolDefinition, PreparedModelRequest, ModelStreamOptions } from '../../../shared/workbench/modelProvider'
 import { modelAcceptsImages } from '../../../shared/workbench/modelProvider'
-import { effectiveModelProtocol } from '../../../shared/workbench/modelRouting'
+import { effectiveModelProtocol, usesResponsesInputPrefix } from '../../../shared/workbench/modelRouting'
 import { captureMainTiming, ExecutionEventStore, type ExecutionTimingMark, type ExecutionTimingStage } from './ExecutionEventStore'
 import { conflictsWithUnresolvedEffects, type UnresolvedEffect } from './executionEffectScope'
 import { committed, fileCreated, persistedToolWork, executionCompletionIssues, executionExitDecision, executionFinalReply, textDeliveryBody, runningExecutionJobs, unresolvedToolFailures, runEndSummary, serviceToolOutcome, toolFailed,
@@ -56,7 +56,7 @@ import type { ModelToolCall, ToolResult, ToolTarget } from '../../../shared/work
 import { isCourseInstanceRange, mapMarkdownRange, readEditableTargetContent, readTarget } from '../../../core/tools/ToolTargets'
 import { executionContentOutputSchema } from '../../../shared/workbench/executionDesktop'
 import type { AttachmentService } from '../attachments/AttachmentService'
-import { projectExecutionContext, contextMessageId, contextSourceIndex, projectImagesForTextModel, initialHistorySources, ContextProjectionMetadata, projectCurrentToolResult, executionContextCapabilityProfile, executionContextToolProfile, toolResultSource } from './ExecutionContextProjection'
+import { projectExecutionContext, contextMessageId, contextSourceIndex, projectImagesForTextModel, initialHistorySources, ContextProjectionMetadata, ToolDisclosureHistory, projectCurrentToolResult, executionContextCapabilityProfile, executionContextToolProfile, toolResultSource } from './ExecutionContextProjection'
 import { contextReadSchema, contextReadTool, readContextMessage } from './ContextReadTool'
 import { deliveredReplyExcerpt, isFrozenHistorySource, pageHistoryAttachments } from './ConversationHistoryIndex'
 import { DisplayEventBuffer } from './DisplayEventBuffer'
@@ -163,6 +163,8 @@ export interface ExecutionEngineOptions {
   /** Read-only diagnostic lookup. It cannot issue targets, restore run authority, or retry an image request. */
   readImageTiming?(jobId: string): Promise<Pick<import('../../../shared/workbench/images').ImageJobSnapshot,
     'jobId' | 'runId' | 'documentId' | 'timing'> | null>
+  /** A durable terminal run enters conversation settlement independently of display delivery. */
+  onRunSettled?(conversationId: string, runId: string, taskId: string): void
   observeBodyStreaming?(selection: ModelSelection, observation: BodyStreamingObservation): Promise<void>
   materials?: AttachmentService
   files?: AgentFileService
@@ -252,6 +254,7 @@ interface ActiveRun {
   assemblyReadRoots: readonly string[]
   readOnlyRoots: readonly string[]
   contextPreparation?: { messages: ModelChatMessage[]; initialCount: number; retainedMessages: number;
+    initialTools: { name: string }[]; disclosures?: ToolDisclosureHistory
     historySources: Map<number, string>; historyExcerpts?: Map<number, ModelChatMessage>; excerptThrough?: number
     boundedTail?: { start: number; messages: ModelChatMessage[] }
     submittedSummary?: string
@@ -261,6 +264,7 @@ interface ActiveRun {
   streams: Map<number, StreamingCall>; completion: Promise<void>
   unsubscribeEdits?: () => void
   tools: ModelToolDefinition[]
+  toolProfile: InitialToolProfile
   loadedHostFamilies?: Set<string>
   loadedHostNames?: Set<string>
   /** A continuation must read each current document before it may cause another side effect. */
@@ -302,7 +306,8 @@ const toolResultSourceId = (runId: string, callId: string) => `run:${runId}:tool
 function capturedObservationPixels(record: ExecutionRunRecord, tool: ExecutionToolRecord, resourceId: string): string | undefined {
   for (const [index, message] of record.messages.entries()) {
     if (message.role !== 'user' || !Array.isArray(message.content)) continue
-    const sources = isOfficeContentTool(tool.call.name) ? record.imageContextSources?.[index] : undefined
+    // A cursor page shares the original capture even though its call ID differs.
+    const sources = record.imageContextSources?.[index]
     let capture = false, imageIndex = 0
     for (const part of message.content) {
       if (!part || typeof part !== 'object' || Array.isArray(part)) continue
@@ -531,8 +536,17 @@ const openingTools = new Set(['workflow', 'file.mkdir', 'file.write', 'file.patc
   'material.read', 'material.list', 'skills.read', 'skills.list', 'programmatic.execute', 'programmatic.read',
   'compute.run', 'job.status', 'job.wait', 'job.logs', 'job.cancel', 'artifact.save', 'file.save'])
 const sourceReadSchema = z.toJSONSchema(agentFileSchemas['file.read'].partial({ path: true })) as ModelJsonObject
-function bindWorkspaceCall({ source }: { source?: string }, call: ModelToolCall, attachmentId?: string) {
+function bindToolDefaults(active: ActiveRun, call: ModelToolCall) {
   if (!call.input || typeof call.input !== 'object' || Array.isArray(call.input)) return
+  if (call.name === 'text.replace' && active.contentOutput && !('target' in call.input)) {
+    call.input = { ...call.input, target: active.contentOutput.targetHandle }
+    return
+  }
+  const { workspaceInput, record } = active
+  if (!workspaceInput || !(active.openingCatalog || active.htmlCatalog) || !record.input.workspaceRoot
+    || record.steering?.length || record.workflow) return
+  const { source } = workspaceInput, attachments = record.input.inputContext?.attachments
+  const attachmentId = attachments?.length === 1 ? attachments[0].attachmentId : undefined
   if (source && call.name === 'file.read' && !('path' in call.input)) call.input = { ...call.input, path: source }
   else if (attachmentId && call.name === 'material.read' && !('path' in call.input) && !('attachmentId' in call.input))
     call.input = { ...call.input, attachmentId }
@@ -725,6 +739,9 @@ function programEditingTools(tools: ModelToolDefinition[], selection: readonly T
   const jobs = hasPriorJob || active && hasComputation(active.record)
   const preview = active && active.documentNames.size > 1
   const quick = new Set(programActions)
+  // A new viewport can lack editable controls. Keep the capabilities that
+  // remain in the live catalog. Handles are still checked on each action.
+  for (const tool of active?.tools ?? []) if (isViewObservationTool(tool.name)) quick.add(tool.name)
   if (needsMaterialReader(attachments)) quick.add('material.read')
   // Let the author try the new draft without searching for the preview service.
   // A receipt offers an observation, never an automatic click or a new grant.
@@ -817,6 +834,7 @@ interface PreparedExecutionContext {
   messages: ModelChatMessage[]
   serialized: string
   prepared?: PreparedModelRequest
+  toolAdditions?: ModelRequest['toolAdditions']
   bytes: number
   tokens: number
 }
@@ -993,6 +1011,10 @@ export class ExecutionEngine {
   }
   /** Continuation consumes persisted file facts before reading its old run lineage. */
   async settleDocumentBindings(): Promise<void> { await this.saveBindingTail }
+  /** Includes a terminal checkpoint whose reply has not yet entered the conversation queue. */
+  pendingTurnIds(conversationId: string): string[] {
+    return [...this.active.values()].filter(({ record }) => record.input.conversationId === conversationId).map(({ record }) => record.runId)
+  }
   activeRunCount(): number {
     const ids = new Set(this.options.runs.activeRunIds())
     for (const [id, active] of this.active) {
@@ -2314,7 +2336,7 @@ export class ExecutionEngine {
     if (active.textOnly || active.record.input.studioProposal || active.record.input.directOutput) return
     if (active.openingCatalog && !active.record.tools.length && !active.record.steering?.length) return
     const catalog = await this.runTools(active.record.runId, active.permission, active.record.input.workspaceRoot,
-      active.programCatalog ? 'glx' : executionContextToolProfile(active.record.input), active.loadedHostFamilies, active.loadedHostNames, active.record.input.fileContext?.officeCard)
+      active.toolProfile, active.loadedHostFamilies, active.loadedHostNames, active.record.input.fileContext?.officeCard)
     const discovering = active.openingCatalog && !active.record.steering?.length
       && (!active.record.workflow || active.record.workflow.status === 'completed' && openingProgram(active.record))
       && [...active.documentNames].every(([id, name]) => /\.html?$/i.test(name)
@@ -2368,7 +2390,7 @@ export class ExecutionEngine {
       const query = input.query?.trim()
       const operations = new Map(candidates.map(name => [name, toolRegistration(name)?.description ?? '']))
       const host = await this.runTools(runId, active.permission, workspaceRoot,
-        active.programCatalog ? 'glx' : executionContextToolProfile(active.record.input), active.loadedHostFamilies, active.loadedHostNames)
+        active.toolProfile, active.loadedHostFamilies, active.loadedHostNames)
       assertActive()
       for (const tool of [...host, workflowTool, ...this.workspaceFileTools(active.permission, workspaceRoot)])
         operations.set(tool.name, tool.description)
@@ -2396,7 +2418,7 @@ export class ExecutionEngine {
       assertActive()
       // File tools and workflow have no Gateway family. Keep them discoverable
       // by canonical name without changing this run's advertised definitions.
-      const profile = active.programCatalog ? 'glx' : executionContextToolProfile(active.record.input)
+      const profile = active.toolProfile
       const tools = active.htmlCatalog
         ? (await this.runTools(runId, active.permission, workspaceRoot, profile, active.loadedHostFamilies, active.loadedHostNames))
           .filter(tool => !familyOfTool(tool.name) && !active.tools.some(shown => shown.name === tool.name)).map(({ name }) => ({ name }))
@@ -2681,14 +2703,18 @@ export class ExecutionEngine {
       if (existing.data.status !== record.status) throw new Error('运行终态事件与恢复记录不一致')
       return
     }
-    const textOnly = record.status === 'completed' && record.input.inputContext && !record.input.directOutput
-      && !record.input.studioProposal && record.input.selection.connection.capabilities.tools === 'unsupported' && !record.tools.length
-    const summary = [textOnly && '当前连接仅支持文字回复，本轮未执行编辑。', runEndSummary(await this.settlementRecord(record))]
-      .filter(Boolean).join(' ')
-    await this.event(record, 'run', 'run.end', { status: record.status,
-      phase: 'ended', ...(record.remainingGoal?.length ? { remainingGoal: record.remainingGoal } : {}),
-      label: record.status === 'completed' ? '本轮已结束' : record.status === 'stopped' ? '已停止' : record.status === 'partial' ? '部分完成' : record.status === 'interrupted' ? '上次运行已中断' : '执行失败',
-      text: summary ? safeDetailString(summary) : undefined }, 'snapshot', `${record.runId}:terminal`, record.updatedAt)
+    try {
+      const textOnly = record.status === 'completed' && record.input.inputContext && !record.input.directOutput
+        && !record.input.studioProposal && record.input.selection.connection.capabilities.tools === 'unsupported' && !record.tools.length
+      const summary = [textOnly && '当前连接仅支持文字回复，本轮未执行编辑。', runEndSummary(await this.settlementRecord(record))]
+        .filter(Boolean).join(' ')
+      await this.event(record, 'run', 'run.end', { status: record.status,
+        phase: 'ended', ...(record.remainingGoal?.length ? { remainingGoal: record.remainingGoal } : {}),
+        label: record.status === 'completed' ? '本轮已结束' : record.status === 'stopped' ? '已停止' : record.status === 'partial' ? '部分完成' : record.status === 'interrupted' ? '上次运行已中断' : '执行失败',
+        text: summary ? safeDetailString(summary) : undefined }, 'snapshot', `${record.runId}:terminal`, record.updatedAt)
+    } finally {
+      this.options.onRunSettled?.(record.input.conversationId, record.runId, record.input.taskId)
+    }
   }
   private async publishCommit(record: ExecutionRunRecord, tool: ExecutionToolRecord): Promise<void> {
     const result = committedFact(tool.call.name, tool.result)
@@ -3074,8 +3100,18 @@ export class ExecutionEngine {
         ? async html => new Map(Object.entries((await this.collectReplyPage(frozen, html, false)).resources.assets)) : undefined,
       this.options.materials && ((id: string) => this.options.materials!.readOriginal(id)))
       runBegun = true
-      frozen.capabilityProfile = executionContextCapabilityProfile(frozen, frozen.documents.map(document => this.options.registry.get(document.documentId).read().model.kind))
-      const toolProfile = ordinaryProgram ? 'glx' : executionContextToolProfile(frozen)
+      // Resolve focus before persisting the inferred domain. An inferred
+      // 'general' domain is not an explicit request to discard a text selection.
+      const documents = frozen.documents.map(document => this.options.registry.get(document.documentId).read())
+      const documentKinds = documents.map(snapshot => snapshot.model.kind)
+      const ordinaryHtml = !textOnly && this.options.initialCompiler && single && isHtmlDocument(documents[0]!)
+        && (pickedSource || plainDocument && (single.selection ?? []).every(item => item.kind === 'html-author-field' || item.kind === 'markdown-range'))
+      // Picking a fragment on a writable page sets the default text target.
+      // The behavior it invokes may be elsewhere in the same document.
+      const domain = executionContextCapabilityProfile(frozen, documentKinds)
+      const toolProfile = ordinaryProgram ? 'glx' : ordinaryHtml && single.writable.some(scope => scope.kind === 'document')
+        ? domain : executionContextToolProfile(frozen, documentKinds)
+      frozen.capabilityProfile = domain
       this.options.gateway.setInitialToolProfile(runId, toolProfile, { capabilityProfile: frozen.capabilityProfile, skills: frozen.skills })
       const taskSkills = textOnly || options?.frozenReview || frozen.directOutput ? [] : await this.options.gateway.prepareTaskSkills(runId, preparationSignal)
       preparationSignal.throwIfAborted()
@@ -3159,8 +3195,7 @@ export class ExecutionEngine {
           programSelector = selectors.length === 1 ? selectors[0] : selectors
         if (editable.length && editable.length === objects.length) programEdit = editable
         const name = snapshot.binding.kind === 'file' ? snapshot.binding.path : snapshot.binding.suggestedName
-        if (!textOnly && this.options.initialCompiler && single && isHtmlDocument(snapshot)
-          && (pickedSource || plainDocument && selection.every(item => item.kind === 'html-author-field' || item.kind === 'markdown-range')))
+        if (ordinaryHtml)
           htmlCatalog = snapshot.binding.kind === 'file' ? 'file' : 'draft'
         if (page && manuscript) {
           if (manuscript.snapshot.epoch !== snapshot.epoch || manuscript.snapshot.revision !== snapshot.revision)
@@ -3574,7 +3609,7 @@ export class ExecutionEngine {
       const active: ActiveRun = { record, affinityConversationId, contextScale: 1, forceCompaction: false, contextMessages: [], contextImageSources: new Map(),
         textOnly, workspaceInput, deliveredReplies, openingCatalog, htmlCatalog, copySource, submittedPage, htmlTarget: htmlCatalog ? reference?.target : undefined, fieldCatalog, officeCatalog, programCatalog, priorProgramJob, namedDiscovery, programEdit, programSelector, programRoutes, currentDocumentFacts: initialDocumentFacts,
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, assemblyReadRoots, readOnlyRoots,
-        controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, loadedHostNames,
+        controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, toolProfile, loadedHostNames,
         ...(contentOutput ? { contentOutput: { targetHandle: contentOutput.targetHandle,
           ...(direct === 'text' ? { originalText: contentOutput.text } : {}) } }
           : editSelection ? { contentOutput: { targetHandle: editSelection } } : {}),
@@ -4436,12 +4471,13 @@ export class ExecutionEngine {
     }
     return allowed
   }
-  private preparePayload(selection: ModelSelection, messages: ModelChatMessage[], tools: ModelToolDefinition[], sessionAffinity?: { key: string }, estimator = new PreparedPayloadTokenEstimator()): PreparedExecutionContext {
-    const input = { selection, messages, tools, ...(sessionAffinity ? { sessionAffinity } : {}) }
+  private preparePayload(selection: ModelSelection, messages: ModelChatMessage[], tools: ModelToolDefinition[], sessionAffinity?: { key: string }, estimator = new PreparedPayloadTokenEstimator(),
+    toolAdditions?: ModelRequest['toolAdditions']): PreparedExecutionContext {
+    const input = { selection, messages, tools, ...(sessionAffinity ? { sessionAffinity } : {}), ...(toolAdditions?.length && { toolAdditions }) }
     const customSerializer = this.options.serializePayload && this.options.serializePayload !== serializeModelPayload
     const prepared = !customSerializer ? this.options.provider.prepare?.(input, { measurePayload: body => estimator.estimate(body) }) : undefined
     const serialized = prepared?.serialized ?? (this.options.serializePayload ?? serializeModelPayload)(input)
-    return { messages, serialized, ...(prepared ? { prepared } : {}),
+    return { messages, serialized, ...(prepared ? { prepared } : {}), ...(toolAdditions?.length && { toolAdditions }),
       bytes: Buffer.byteLength(serialized, 'utf8'), tokens: prepared?.tokens ?? estimateSerializedTokens(serialized) }
   }
   private async summarizeContext(active: ActiveRun, until: number,
@@ -4679,9 +4715,12 @@ export class ExecutionEngine {
     if (!active.contextPreparation || active.contextPreparation.messages !== record.messages
       || active.contextPreparation.initialCount !== record.initialMessageCount) active.contextPreparation = {
       messages: record.messages, initialCount: record.initialMessageCount, retainedMessages: 0,
+      initialTools: tools.map(({ name }) => ({ name })),
+      disclosures: usesResponsesInputPrefix(record.input.selection) ? new ToolDisclosureHistory() : undefined,
       historySources: initialHistorySources(record), metadata: new ContextProjectionMetadata(), tokens: new PreparedPayloadTokenEstimator(),
     }
     const preparation = active.contextPreparation
+    preparation.disclosures?.update(tools, record.messages.length)
     for (; preparation.retainedMessages < record.messages.length; preparation.retainedMessages++)
       preparation.tokens.retain(record.messages[preparation.retainedMessages])
     const historySources = preparation.historySources
@@ -4690,7 +4729,7 @@ export class ExecutionEngine {
     const projectWindow = (mode: 'full' | 'bounded', limit?: number, through?: number) => projectExecutionContext(
       record.runId, through ? record.messages.slice(0, through) : record.messages, record.initialMessageCount, mode, limit,
       historyIndexes, hostDataIndexes, preparation.metadata, record.tools,
-      active.workspaceInput || active.htmlCatalog ? { tools, delivered: active.deliveredReplies } : undefined,
+      active.workspaceInput || active.htmlCatalog ? { tools: preparation.initialTools, delivered: active.deliveredReplies } : undefined,
       currentDocuments)
     const projection = projectWindow('full')
     // Preserve reductions that actually reached a fitting request. A small
@@ -4720,11 +4759,15 @@ export class ExecutionEngine {
     // Each candidate is immutable within this preparation. Changed projections get a
     // new entry; the map dies before the next round reads fresh document facts.
     const candidates = new WeakMap<ModelChatMessage[], PreparedExecutionContext>()
-    const measure = (messages: ModelChatMessage[]) => {
+    const previousStart = record.compacted?.fromMessage
+    const hasBoundary = Number.isSafeInteger(previousStart) && previousStart! >= record.initialMessageCount
+      && previousStart! < projection.messages.length && projection.messages[previousStart!]!.role === 'assistant'
+    const measure = (messages: ModelChatMessage[], tailStart = hasBoundary ? previousStart! : record.initialMessageCount) => {
       const existing = candidates.get(messages)
       if (existing) return existing
       const result = this.preparePayload(record.input.selection, messages, tools,
-        { key: `conversation:${active.affinityConversationId}:main` }, preparation.tokens)
+        { key: `conversation:${active.affinityConversationId}:main` }, preparation.tokens,
+        preparation.disclosures?.project(tailStart, messages.length - record.messages.length))
       candidates.set(messages, result)
       return result
     }
@@ -4742,9 +4785,6 @@ export class ExecutionEngine {
       })
     }
     if (record.compacted?.history) initialPrefix = projectedHistory(record.compacted.history)
-    const previousStart = record.compacted?.fromMessage
-    const hasBoundary = Number.isSafeInteger(previousStart) && previousStart! >= record.initialMessageCount
-      && previousStart! < projection.messages.length && projection.messages[previousStart!]!.role === 'assistant'
     const prefix = (facts: string, start: number, summary = ''): ModelChatMessage[] => {
       // Unchanged stage inputs may predate the retained tool calls. Carry the
       // latest snapshot as of this boundary even without a summary provider.
@@ -4827,17 +4867,17 @@ export class ExecutionEngine {
       let usingBounded = false
       let textLimit: number | undefined
       let tail = projection.messages.slice(start)
-      let candidate = [...header, ...tail], cost = measure(candidate)
+      let candidate = [...header, ...tail], cost = measure(candidate, start)
       if (!fits(cost) || force && cost.tokens >= currentSize.tokens && cost.bytes >= currentSize.bytes) {
         usingBounded = true
         const results = Math.max(1, tail.filter(message => message.role === 'tool').length)
-        const availableTokens = Math.max(0, Math.min(inputLimit, active.rejectedInputLimit ?? Infinity) - measure(header).tokens - 2000)
+        const availableTokens = Math.max(0, Math.min(inputLimit, active.rejectedInputLimit ?? Infinity) - measure(header, Infinity).tokens - 2000)
         textLimit = Math.max(300, Math.min(8000, Math.floor(availableTokens / results / 1.5)))
         for (;;) {
           const bounded = projectWindow('bounded', textLimit).messages
           tail = (textOnly ? projectImagesForTextModel(bounded) : await active.modelImages.project(bounded,
             { runId: record.runId, originals: record.messages, signal: active.controller.signal })).slice(start)
-          candidate = [...header, ...tail]; cost = measure(candidate)
+          candidate = [...header, ...tail]; cost = measure(candidate, start)
           if (fits(cost) || textLimit <= 300) break
           // Measure the actual adapter payload again: native arguments and tool
           // definitions can occupy most of the window, independently of output.
@@ -4852,7 +4892,7 @@ export class ExecutionEngine {
       let submitted = summary ?? ''
       while (submitted) {
         const withSummary = [...prefix(facts, start, submitted), ...tail]
-        if (fits(measure(withSummary))) { candidate = withSummary; break }
+        if (fits(measure(withSummary, start))) { candidate = withSummary; break }
         const keep = Math.floor((submitted.length - 1) / 4)
         const shorter = keep > 0 ? summary!.slice(0, keep) + '\n…（摘要节选，原文可回读）…\n' + summary!.slice(-keep) : ''
         submitted = shorter.length < submitted.length ? shorter : ''
@@ -4865,7 +4905,7 @@ export class ExecutionEngine {
         ...(summarized ? { summaryThroughMessage: summarized.throughMessage }
           : record.compacted?.summaryThroughMessage ? { summaryThroughMessage: record.compacted.summaryThroughMessage } : {}) }
       await this.checkpoint(record)
-      return measure(candidate)
+      return measure(candidate, start)
     }
     if (!force && fits(currentSize)) return currentSize
     throw new Error('必要输入与最近完整工具轮超过模型可用窗口；原内容保留，可按来源分页读取较小范围后继续')
@@ -5291,8 +5331,9 @@ export class ExecutionEngine {
                 notice: '这是未完整且未执行的工具参数前缀，只供恢复生成；不是调用、成功回执或新授权。' } : {}) } }
               if (read.modelMessage && tool.origin !== 'host') {
                 active.contextMessages.push(read.modelMessage)
-                active.contextImageSources.set(read.modelMessage, (input.imageIndexes ?? []).map(imageIndex =>
-                  source.imageContextSources?.[identity!.index]?.[imageIndex] ?? `${contextMessageId(source.runId, identity!.index)}:image-${imageIndex}`))
+                active.contextImageSources.set(read.modelMessage, (input.imageIndexes ?? []).map(imageIndex => rawTool
+                  ? `observation:${source.runId}:${resources[imageIndex]!.resourceId}`
+                  : source.imageContextSources?.[identity!.index]?.[imageIndex] ?? `${contextMessageId(source.runId, identity!.index)}:image-${imageIndex}`))
               }
             } else if (tool.call.name === 'material.list' || tool.call.name === 'material.read' || tool.call.name === 'material.find' || tool.call.name === 'material.extract') {
               await this.options.gateway.bindMaterialSources(record.runId, [...await this.materialSourceIds(record)])
@@ -5321,7 +5362,7 @@ export class ExecutionEngine {
               const input = programmaticExecuteInputSchema.parse(tool.call.input)
               const steeringAtStart = userSteeringCount(record)
               const currentDefinitions = async () => active.namedDiscovery ? [...active.tools] : this.runTools(record.runId, active.permission, record.input.workspaceRoot,
-                active.programCatalog ? 'glx' : executionContextToolProfile(record.input), active.loadedHostFamilies, active.loadedHostNames, record.input.fileContext?.officeCard)
+                active.toolProfile, active.loadedHostFamilies, active.loadedHostNames, record.input.fileContext?.officeCard)
               const definitions = await currentDefinitions()
               tool.result = await this.programmatic.execute({ runId: record.runId, callId: tool.callId,
                 code: input.code, definitions, signal: active.controller.signal,
@@ -5343,6 +5384,7 @@ export class ExecutionEngine {
                   return active.tools.filter(definition => selected.has(definition.name))
                 },
                 executeTool: async (callId, call) => {
+                  bindToolDefaults(active, call)
                   try { return (await this.executeHost(active, callId, tool.requestId, call, steeringAtStart)).result! }
                   catch (error) {
                     const child = record.tools.find(value => value.callId === callId)
@@ -6228,13 +6270,20 @@ export class ExecutionEngine {
           added = true
           continue
         }
+        const input = tool.call.input as { cursor?: string; detail?: string } | null
+        const source = `observation:${record.runId}:${observation.image.resourceId}`
+        // Each control page shares the capture. A failed first read leaves
+        // no retained pixels, so a later page can still supply them.
+        if (input?.cursor && Object.values(record.imageContextSources ?? {}).some(ids => ids.includes(source))) continue
         const image = (await this.preparedResultImages(active, tool.result))[0]
         if (!image) throw new Error('HTML 观察结果没有可消费图片')
-        const frame = htmlActionModelMessage({ toolCallId: tool.providerCallId,
+        const detail = observation.elementsPage?.detail === 'full' || input?.detail === 'high' || input?.detail === 'full'
+          ? 'high' : input?.detail === 'low' ? 'low' : 'auto'
+        const frame = htmlActionModelMessage({ toolCallId: tool.providerCallId, detail,
           toolName: tool.call.name as Parameters<typeof htmlActionModelMessage>[0]['toolName'],
           target: observation.title, observation, bytes: image.bytes })
-        if ((tool.call.input as { detail?: string } | null)?.detail !== 'full')
-          active.modelImages.markOverview(frame)
+        if (detail !== 'high') active.modelImages.markOverview(frame)
+        ;(record.imageContextSources ??= {})[record.messages.length] = [source]
         record.messages.push(frame)
         added = true
       } catch {
@@ -6569,6 +6618,7 @@ export class ExecutionEngine {
         const stream = context.prepared ? context.prepared.stream(requestId, streamOptions)
           : this.options.provider.stream({ requestId, selection,
             messages: structuredClone(finalPayload?.messages ?? workingMessages), tools: finalPayload?.tools ?? tools,
+            ...(context.toolAdditions && { toolAdditions: context.toolAdditions }),
             sessionAffinity: { key: `conversation:${active.affinityConversationId}:main` } }, streamOptions)
         for await (const event of stream) {
           const consumptionStartedAt = this.now()
@@ -6804,8 +6854,7 @@ export class ExecutionEngine {
             if (invalid) throw new Error(invalid)
             if (call.name === 'text.replace') {
               const parser = streamed?.parser ?? this.editArguments(active, callId)
-              const parsed = parser.finish(call.argumentsText)
-              input = parsed.target || !active.contentOutput ? parsed : { ...parsed, target: active.contentOutput.targetHandle }
+              input = parser.finish(call.argumentsText)
             } else input = JSON.parse(call.argumentsText)
           } catch (error) { invalid = error instanceof Error ? error.message : '工具参数无效'; input = null }
           return { callId, providerCallId: call.id, requestId, call: { name: call.name, input }, state: invalid ? 'returned' : 'pending',
@@ -6814,14 +6863,10 @@ export class ExecutionEngine {
         if (new Set(calls.map(call => call.providerCallId)).size !== calls.length) throw new Error('模型工具调用编号重复')
         // Store the ordinary author's complete manuscript as the same canonical
         // operation used by advanced workflows, before dispatch or recovery.
-        if ((active.openingCatalog || active.htmlCatalog && active.workspaceInput) && record.input.workspaceRoot) {
-          for (const tool of calls) if (tool.state === 'pending') {
-            if (active.openingCatalog && tool.call.name === 'workflow') tool.call.input = await prepareWebManuscript(tool.call.input, record.input.workspaceRoot)
-            else if (active.workspaceInput && !record.steering?.length && !record.workflow) {
-              const attachments = record.input.inputContext?.attachments
-              bindWorkspaceCall(active.workspaceInput, tool.call, attachments?.length === 1 ? attachments[0].attachmentId : undefined)
-            }
-          }
+        for (const tool of calls) if (tool.state === 'pending') {
+          if (active.openingCatalog && tool.call.name === 'workflow' && record.input.workspaceRoot)
+            tool.call.input = await prepareWebManuscript(tool.call.input, record.input.workspaceRoot)
+          else bindToolDefaults(active, tool.call)
         }
         record.tools.push(...calls); await this.checkpoint(record)
         const selectionBase = active.programEdit

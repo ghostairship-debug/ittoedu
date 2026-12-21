@@ -64,7 +64,7 @@ interface HtmlPageObservation {
   errors: HtmlActionDiagnostic[]
   quickFacts?: PreviewQuickFacts
   elements: Array<Omit<HtmlPageElement, 'path' | 'fingerprint'> & { handle: string }>
-  elementsPage?: { generation: number; query: string; offset: number; limit: number; total: number; nextCursor?: string }
+  elementsPage?: { generation: number; query: string; offset: number; limit: number; total: number; nextCursor?: string; detail?: HtmlObservationInput['detail'] }
   observationScope?: HtmlPageState['observationScope']
   viewport?: ObservationViewport
   image?: ObservationImageResource
@@ -380,7 +380,8 @@ export class HtmlActionService {
     }
     const result = { ...snapshot, elements: page,
       structure: search ? snapshot.structure.filter(segment => segment.toLocaleLowerCase().includes(search)) : snapshot.structure,
-      elementsPage: { generation: snapshot.generation, query, offset, limit, total: elements.length, ...(nextCursor ? { nextCursor } : {}) },
+      elementsPage: { generation: snapshot.generation, query, offset, limit, total: elements.length,
+        ...(detail === 'full' && { detail }), ...(nextCursor ? { nextCursor } : {}) },
       // RunStore keeps the complete captured facts; the model projection owns
       // its ordinary window. The snapshot itself never points back to a page.
       fullObservation: snapshot }

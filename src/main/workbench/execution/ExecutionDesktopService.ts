@@ -232,15 +232,15 @@ export class ExecutionDesktopService {
       approveBrowserAction: async input => (await import('../workbenchToolServices.js')).approveWorkbenchBrowserAction(input),
       authorizeBrowserActionFromTask: async input => (await import('../workbenchToolServices.js')).authorizeWorkbenchBrowserActionFromTask(input),
       browserApprovalContext: async runId => (await import('../workbenchToolServices.js')).workbenchBrowserApprovalContext(runId),
-      observeBodyStreaming: (selection, observation) => options.settings.recordBodyStreaming(selection, observation) })
-    this.engine.subscribe(event => {
-      if (event.type !== 'run.end') return
-      visualAnalysis.clearRun(event.runId)
-      // Before the object's next queued request can start.
-      this.recordElementResult(event.taskId)
-      // Queued on the conversation as the end is published, ahead of any read a view makes after seeing it.
-      void this.serial(event.conversationId, () => this.afterRunEnd(event.runId)).catch(() => undefined)
-    })
+      observeBodyStreaming: (selection, observation) => options.settings.recordBodyStreaming(selection, observation),
+      onRunSettled: (conversationId, runId, taskId) => {
+        // Enqueue synchronously before a view can read the conversation. Never
+        // block Engine.stop on the serial owner that requested the stop.
+        void this.serial(conversationId, () => this.afterRunEnd(runId))
+          .catch(() => this.recoveryIssues.set(runId, '任务已经结束，回复或队列未能同步，原记录已保留。'))
+        visualAnalysis.clearRun(runId)
+        this.recordElementResult(taskId)
+      } })
     this.edits.subscribe(event => this.editSink?.(event))
   }
   setSinks(events?: (event: ExecutionEvent) => void, edits?: (event: EditEvent) => void, acp?: (event: AcpSnapshotEvent) => void) { this.eventSink = events; this.editSink = edits; this.acpSink = acp }
@@ -303,14 +303,13 @@ export class ExecutionDesktopService {
     this.shutdownPromise = (async () => {
       await Promise.all([this.initialization, this.recoveryAndRebindPromise, stopping])
       this.unsubscribeChildJobs?.()
-      // run.end can enqueue its final conversation write while another queue is draining.
+      // Terminal runs can enqueue their replies while another conversation is draining.
       do {
         while (this.queues.size) await Promise.allSettled([...this.queues.values()])
         await this.engine.settleDocumentBindings()
         await this.events.flushPending()
         await this.delegationProjection.flush()
         await this.events.flushPending()
-        // A stored terminal event can publish the ordinary final conversation write.
       } while (this.queues.size)
       await Promise.all([...this.timelineViews.keys()].map(clientId => this.releaseTimelineClient(clientId)))
       this.releaseElementChanges()
@@ -351,7 +350,8 @@ export class ExecutionDesktopService {
       // The slow segment below (engine.recover + submission rebind + queue drain) must not block the UI or
       // a first create-conversation; it is still awaited by every submit path through recoveryAndRebindPromise.
       const runs = await this.runs.list()
-      for (const record of runs.filter(run => ['queued', 'running', 'stopping'].includes(run.status))) {
+      const inFlight = runs.filter(run => ['queued', 'running', 'stopping'].includes(run.status))
+      for (const record of inFlight) {
         for (const reference of record.input.documents) {
           if (!this.options.documents.registry.list().some(document => document.documentId === reference.documentId)) {
             // Preserve the durable identity needed for receipt lookup. A conflicting open binding remains an explicit gap.
@@ -367,6 +367,11 @@ export class ExecutionDesktopService {
       await this.clearElementCards().catch(() => undefined)
       // Slow segment: engine.recover walks every run and can take hundreds of ms per run with large checkpoints.
       const recoveryAndRebind = (async () => {
+        // Older Agent switches left a pause even with no work to resume. The
+        // UI only offers pause for an existing queue, never for future sends.
+        if (!this.runs.recoveryIssues.length)
+          await this.submissions.clearEmptyPauses(new Set(inFlight.map(run => run.input.conversationId)))
+            .catch(() => this.recoveryIssues.set('queue-pauses', '队列暂停记录未能恢复，原记录保留。'))
         await this.engine.recover()
         const refreshed = await this.runs.list()
         const submissions = await this.submissions.list()
@@ -460,7 +465,11 @@ export class ExecutionDesktopService {
           return patch ? this.conversations.updateConversation({ ...input, expectedRevision: current.revision, patch }) : current
         }),
         stopBuiltin: async () => {
-          await this.serial(input.conversationId, async () => { await this.submissions.pause(input.conversationId) })
+          // Switching also runs on the way back to builtin. Protect any waiting
+          // work without turning an empty queue into a permanent user pause.
+          await this.serial(input.conversationId, async () => {
+            if (this.submissions.hasPendingInput(input.conversationId)) await this.submissions.pause(input.conversationId)
+          })
           const current = await this.required(input.workspaceId, input.conversationId), active = await this.activeRun(current)
           if (active) {
             const stopped = await this.engine.stop(active.runId)
@@ -681,12 +690,10 @@ export class ExecutionDesktopService {
     }
     return null
   }
-  private continuation(run: ExecutionRunRecord): { runId: string; facts: string } {
-    return { runId: run.runId, facts: JSON.stringify({ originalGoal: run.input.instruction,
-      completed: run.tools.filter(tool => tool.state === 'returned').map(tool => ({ name: tool.call.name,
-        result: tool.result?.kind === 'read' ? { kind: 'read', note: '先前读取过；当前内容须重新读取' } : tool.result ?? { kind: 'error', code: 'missing-result', message: '先前工具未确认结果' } })),
-      pending: run.tools.filter(tool => tool.state !== 'returned').map(tool => ({ name: tool.call.name, state: tool.state })),
-      previousFailure: run.failure ?? null }) }
+  private continuation(runId: string): { runId: string; facts: string } {
+    // The predecessor may still be running. Engine.start rebuilds the facts and
+    // unresolved effects from its journal after settlement.
+    return { runId, facts: '' }
   }
   private async prepareDocuments(input: Pick<ExecutionSendInput, 'workspaceId' | 'conversationId' | 'documents' | 'permission'>) {
     await this.required(input.workspaceId, input.conversationId)
@@ -981,6 +988,22 @@ export class ExecutionDesktopService {
       return record
     }
   }
+  private async startQueued(record: StoredExecutionSubmission, current: ConversationRecord, previous?: ExecutionRunRecord) {
+    if (record.directOutput || record.continuation?.sameTask) return this.startSubmission(record)
+    let predecessor = record.continuation?.runId
+    if (!predecessor) predecessor = previous?.runId
+    else {
+      // Several messages can queue behind A. If B was launched separately
+      // while paused, C must see B's receipts too. Follow actual successors
+      // of A only, skipping independent turns in this conversation.
+      const ids = current.runIndex.builtinRunIds, index = ids.indexOf(predecessor)
+      if (index >= 0) for (const id of ids.slice(index + 1)) {
+        const run = previous?.runId === id ? previous : await this.engine.read(id)
+        if (run?.continuedFrom === predecessor && !run.input.directOutput) predecessor = id
+      }
+    }
+    return this.startSubmission(record, predecessor ? this.continuation(predecessor) : undefined)
+  }
   private async startNext(conversationId: string, previous?: ExecutionRunRecord, explicit = false): Promise<void> {
     if (this.closing || !await this.builtinAgentSelected(conversationId)) return
     if (await this.submissions.pausedReason(conversationId)) return
@@ -998,8 +1021,7 @@ export class ExecutionDesktopService {
       if (latest && terminalModelFailure(latest)) return
     }
     for (const next of records.filter(record => record.state === 'queued')) {
-      const continuation = previous && !next.directOutput ? this.continuation(previous) : next.continuation
-      const started = await this.startSubmission(next, continuation)
+      const started = await this.startQueued(next, current, previous)
       // A local failure before any run exists cannot leave another independent input waiting for run.end.
       if (started.state !== 'failed' || started.runId) return
     }
@@ -1068,7 +1090,15 @@ export class ExecutionDesktopService {
     await this.submissions.resume(conversationId)
     await this.startNext(conversationId, undefined, true)
   }
+  private async cancelQueued(submissionId: string, failure: NonNullable<StoredExecutionSubmission['failure']>) {
+    const cancelled = await this.submissions.update(submissionId, { state: 'cancelled', updatedAt: Date.now(), failure })
+    if (!this.submissions.hasPendingInput(cancelled.conversationId)) await this.submissions.resume(cancelled.conversationId)
+    return cancelled
+  }
   private async send(input: ExecutionSendInput): Promise<ExecutionSendResult> {
+    // Capture at serial admission, before any await. A preceding turn can finish
+    // during input preparation and its reply will then be waiting behind this send.
+    const pending = this.engine.pendingTurnIds(input.conversationId)
     if (!await this.builtinAgentSelected(input.conversationId)) throw refused('当前已选择原生 Agent；请使用其发送入口，或明确切回果铃内置')
     // Submit paths consult durable run state and the engine; they must see the recovery of any prior run.
     await this.awaitRecoveryAndRebind()
@@ -1150,6 +1180,8 @@ export class ExecutionDesktopService {
       || current.inputAttachments.length && JSON.stringify(current.inputAttachments) !== JSON.stringify(input.attachments ?? [])
       || !this.samePinnedDraftReferences(current, input.documents)))
       throw refused('输入框已有另一份草稿，请先处理后再继续原任务')
+    const queuedBehindRun = !previous && input.mode !== 'adjust'
+      ? current.runIndex.builtinRunIds.findLast(id => pending.includes(id)) : undefined
     this.timing(input.conversationId, input.submissionId, `${input.submissionId}:prepare:start`, 'submission.prepare.started')
     let record: StoredExecutionSubmission
     try {
@@ -1177,7 +1209,7 @@ export class ExecutionDesktopService {
         record.documents = structuredClone(input.documents)
         if (input.contentOutput) record.contentOutput = structuredClone(input.contentOutput)
         record.retryOfRunId = previous.runId
-        record.continuation = { ...this.continuation(previous), sameTask: true }
+        record.continuation = { ...this.continuation(previous.runId), sameTask: true }
         record.start.workspaceRoot = previous.input.workspaceRoot
         record.start.speechSelection = structuredClone(previous.input.speechSelection ?? { unavailableReason: '任务接受时未配置GPT语音' })
         record.start.boundReadPaths = [...new Set([...(record.start.boundReadPaths ?? []), ...(previous.input.boundReadPaths ?? [])])]
@@ -1189,6 +1221,9 @@ export class ExecutionDesktopService {
       this.timing(input.conversationId, input.submissionId, `${input.submissionId}:prepare:failed`, 'submission.prepare.finished', { detail: { outcome: 'failed' } })
       throw error
     }
+    // A paused queue can resume after the original run.end or a restart.
+    // Keep only the run that this ordinary submission actually queued behind.
+    if (queuedBehindRun && !record.directOutput) record.continuation = this.continuation(queuedBehindRun)
     record = (await this.submissions.create(record)).record
     try { record = await this.acceptSubmission(record, current) }
     catch (error) {
@@ -1200,9 +1235,8 @@ export class ExecutionDesktopService {
       record = await this.startSubmission(record, record.continuation)
       return this.submissionResult(record)
     }
-    const active = await this.activeRun(await this.required(input.workspaceId, input.conversationId))
-    if (active && record.mode === 'queue') return this.submissionResult(record)
-    if (active && record.mode === 'adjust') {
+    if (queuedBehindRun) return this.submissionResult(record)
+    if (record.mode === 'adjust' && await this.activeRun(await this.required(input.workspaceId, input.conversationId))) {
       // The conversation serial owner admitted a new live run during preparation.
       // Keep this input for an explicit next task; never stop that run to pretend steering.
       await this.submissions.update(record.submissionId, { state: 'failed', updatedAt: Date.now(), failure: { code: 'steering-raced-start', message: '任务开始时机已变化；输入保留，请再次调整当前任务。' } })
@@ -1321,8 +1355,7 @@ export class ExecutionDesktopService {
       for (const pendingRecord of pending.filter(record => record.conversationId === conversationId)) {
         const current = await this.submissions.read(pendingRecord.submissionId)
         if (current?.state !== 'queued') continue
-        await this.submissions.update(current.submissionId, { state: 'cancelled', updatedAt: Date.now(),
-          failure: { code: 'document-close-cancelled', message: '已取消：关联文档正在关闭。' } })
+        await this.cancelQueued(current.submissionId, { code: 'document-close-cancelled', message: '已取消：关联文档正在关闭。' })
         cancelled.push(current.submissionId)
       }
       for (const run of activeWriters()) {
@@ -1380,8 +1413,7 @@ export class ExecutionDesktopService {
         await this.serial('attachment-lifecycle', () => this.serial(record.conversationId, async () => {
           for (const submission of await this.submissions.list())
             if (submission.conversationId === record.conversationId && submission.state === 'queued')
-              await this.submissions.update(submission.submissionId, { state: 'cancelled', updatedAt: Date.now(),
-                failure: { code: 'element-card-closed', message: '已取消：元素 AI 卡已随文件关闭。' } })
+              await this.cancelQueued(submission.submissionId, { code: 'element-card-closed', message: '已取消：元素 AI 卡已随文件关闭。' })
           const current = await this.conversations.readConversation({ workspaceId: record.workspaceId, conversationId: record.conversationId })
           if (current?.inputDraft.trim() || current?.inputAttachments.length) {
             for (const runId of current.runIndex.builtinRunIds) await this.engine.stop(runId)
@@ -1532,24 +1564,22 @@ export class ExecutionDesktopService {
         case 'submissions': return await Promise.all((await this.submissions.list()).filter(record => record.workspaceId === input.workspaceId && record.conversationId === input.conversationId).map(record => this.publicSubmission(record)))
         case 'run-queued': return await this.serial(input.conversationId, async () => {
           await this.awaitRecoveryAndRebind()
-          let record = await this.submissions.read(input.submissionId)
+          const record = await this.submissions.read(input.submissionId)
           if (!record || record.workspaceId !== input.workspaceId || record.conversationId !== input.conversationId) throw refused('排队消息不属于当前会话')
           if (record.state !== 'queued') return this.submissionResult(record)
           const current = await this.required(input.workspaceId, input.conversationId), active = await this.activeRun(current)
-          if (active) {
-            const stopped = await this.engine.stop(active.runId)
-            if (!stopped || ['queued', 'running', 'stopping'].includes(stopped.status)) throw refused('当前任务尚未停止，排队消息仍保留')
-            if (!record.directOutput) record = await this.submissions.update(record.submissionId, { continuation: this.continuation(stopped), updatedAt: Date.now() })
-          }
+          const stopped = active ? await this.engine.stop(active.runId) : undefined
+          if (active && (!stopped || ['queued', 'running', 'stopping'].includes(stopped.status))) throw refused('当前任务尚未停止，排队消息仍保留')
           // The accepted payload and identity are reused. The user's newer composer draft is not touched.
-          return this.submissionResult(await this.startSubmission(record, record.continuation))
+          const started = await this.startQueued(record, current, stopped ?? undefined)
+          if (!this.submissions.hasPendingInput(input.conversationId)) await this.submissions.resume(input.conversationId)
+          return this.submissionResult(started)
         })
         case 'delete-submission': return await this.serial(input.conversationId, async () => {
           const record = await this.submissions.read(input.submissionId)
           if (!record || record.workspaceId !== input.workspaceId || record.conversationId !== input.conversationId) throw refused('排队消息不存在')
           if (record.state !== 'queued') throw refused('只有尚未启动的排队消息可以删除')
-          const cancelled = await this.submissions.update(record.submissionId, { state: 'cancelled', updatedAt: Date.now(),
-            failure: { code: 'cancelled-by-user', message: '已从队列移除。' } })
+          const cancelled = await this.cancelQueued(record.submissionId, { code: 'cancelled-by-user', message: '已从队列移除。' })
           for (const { documentId } of cancelled.start.documents) this.options.documents.reapDetachedTab(documentId)
           return this.publicSubmission(cancelled)
         })

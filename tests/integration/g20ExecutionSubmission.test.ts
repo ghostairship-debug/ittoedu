@@ -35,11 +35,15 @@ async function fixture(fetch: typeof globalThis.fetch) {
     accountId: 'account', authKind: 'api-key', billing: { kind: 'token-plan' }, capabilities: { tools: 'supported', stream: 'supported', vision: 'unknown', reasoning: 'unknown' } } })
   await settings.saveProfile({ roles: { conversation: { connectionId: connection.connection.id, model: 'fixture-model' }, vision: null, imageGenerate: null, imageEdit: null } })
   const delegation = new DelegationJobService({ directory: path.join(directory, 'jobs'), copyRootBase: path.join(directory, 'copies') })
-  const service = new ExecutionDesktopService({ directory: path.join(directory, 'desktop'), documents, settings, delegation, fetch,
+  const open = () => new ExecutionDesktopService({ directory: path.join(directory, 'desktop'), documents, settings, delegation, fetch,
     authorizeWorkspaceRoot: async root => ({ resolvedPath: root }) })
+  const service = open()
   const opened = await service.operate({ type: 'workspace', root: null }) as { workspace: { workspaceId: string } }
   const conversation = await service.operate({ type: 'create-conversation', workspaceId: opened.workspace.workspaceId }) as ConversationRecord
-  return { directory, documents, service, conversation }
+  const identity = { workspaceId: conversation.workspaceId, conversationId: conversation.conversationId }
+  const send = (expectedRevision: number, text: string) => service.operate({ type: 'send', ...identity,
+    submissionId: crypto.randomUUID(), expectedRevision, text, documents: [] }) as Promise<ExecutionSendResult>
+  return { directory, documents, service, conversation, identity, send, open }
 }
 
 async function waitUntil(read: () => Promise<boolean>) {
@@ -48,6 +52,170 @@ async function waitUntil(read: () => Promise<boolean>) {
 }
 
 describe('durable execution submissions', () => {
+  it('starts the next message after a completed turn and selecting builtin with an empty queue', async () => {
+    const fetch = vi.fn(async () => completed(1))
+    const { service, conversation, identity, send } = await fixture(fetch)
+    try {
+      const first = await send(conversation.revision, '第一条')
+      expect((await service.engine.wait(first.run!.runId)).status).toBe('completed')
+      const current = await service.operate({ type: 'conversation', ...identity }) as ConversationRecord
+      await service.operate({ type: 'acp', request: { ...identity, action: 'select', agentId: 'builtin' } })
+      const next = await send(current.revision, '第二条')
+      expect(next.submission.state).toBe('accepted')
+      expect(next.run!.continuedFrom).toBeUndefined()
+      expect((await service.engine.wait(next.run!.runId)).status).toBe('completed')
+      expect(fetch).toHaveBeenCalledTimes(2)
+    } finally { await service.shutdown() }
+  })
+
+  it('discards only an empty legacy pause on restart without sending another conversation’s paused work', async () => {
+    const fetch = vi.fn(async () => completed(1))
+    const { service, conversation, identity, send, open } = await fixture(fetch)
+    const other = await service.operate({ type: 'create-conversation', workspaceId: identity.workspaceId }) as ConversationRecord
+    const empty = { workspaceId: identity.workspaceId, conversationId: other.conversationId }
+    await service.submissions.pause(empty.conversationId) // Legacy switch, no work to resume.
+    await service.operate({ type: 'pause-queue', ...identity, reason: 'user' })
+    const held = await send(conversation.revision, '暂不执行')
+    await service.shutdown()
+    const restored = open()
+    try {
+      const result = await restored.operate({ type: 'send', ...empty, submissionId: crypto.randomUUID(),
+        expectedRevision: other.revision, text: '新消息', documents: [] }) as ExecutionSendResult
+      expect(result.submission.state).toBe('accepted')
+      await restored.engine.wait(result.run!.runId)
+      expect(await restored.operate({ type: 'submission', ...identity, submissionId: held.submission.submissionId }))
+        .toMatchObject({ state: 'queued', queuePausedReason: 'user' })
+      expect(fetch).toHaveBeenCalledTimes(1)
+    } finally { await restored.shutdown() }
+  })
+
+  it('settles the reply and runs waiting work even when run.end cannot be recorded in the timeline', async () => {
+    let release!: () => void, calls = 0
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const { service, conversation, identity, send } = await fixture(async () => {
+      if (++calls === 1) await gate
+      return completed(calls)
+    })
+    // Display logging is best effort. A dropped display event cannot hold the conversation open.
+    const enqueue = service.events.enqueue.bind(service.events)
+    vi.spyOn(service.events, 'enqueue').mockImplementation(event => { if (event.type !== 'run.end') enqueue(event) })
+    try {
+      const first = await send(conversation.revision, '第一条')
+      const next = await send(first.conversation.revision, '第二条')
+      expect(next.submission.state).toBe('queued')
+      release()
+      await service.engine.wait(first.run!.runId)
+      const current = await service.operate({ type: 'conversation', ...identity }) as ConversationRecord
+      expect(current.messages.slice(0, 3).map(message => message.text)).toEqual(['第一条', '完成 1', '第二条'])
+      const receipt = await service.submissions.read(next.submission.submissionId)
+      expect(receipt?.state).toBe('accepted')
+      expect(await service.engine.wait(receipt!.runId!)).toMatchObject({ status: 'completed' })
+      expect(calls).toBe(2)
+    } finally { release(); await service.shutdown() }
+  })
+
+  it('retains a queued message behind the turn that finishes while its submission is being accepted', async () => {
+    let release!: () => void, calls = 0
+    const firstResponse = new Promise<void>(resolve => { release = resolve })
+    const { service, conversation, identity, send } = await fixture(async () => {
+      if (++calls === 1) await firstResponse
+      return completed(calls)
+    })
+    try {
+      const first = await send(conversation.revision, '第一条')
+      const create = service.submissions.create.bind(service.submissions)
+      vi.spyOn(service.submissions, 'create').mockImplementationOnce(async record => {
+        release()
+        await service.engine.wait(first.run!.runId)
+        return create(record)
+      })
+      const next = await send(first.conversation.revision, '第二条')
+      const current = await service.operate({ type: 'conversation', ...identity }) as ConversationRecord
+      expect(current.messages.slice(0, 3).map(message => message.text)).toEqual(['第一条', '完成 1', '第二条'])
+      const receipt = await service.submissions.read(next.submission.submissionId)
+      expect(receipt?.state).toBe('accepted')
+      expect(await service.engine.wait(receipt!.runId!)).toMatchObject({ status: 'completed', continuedFrom: first.run!.runId })
+      expect(calls).toBe(2)
+    } finally { release(); await service.shutdown() }
+  })
+
+  it.each(['run-queued', 'delete-submission'])('keeps other messages paused until the last is handled via %s', async type => {
+    const fetch = vi.fn(async () => completed(1))
+    const { service, conversation, identity, send } = await fixture(fetch)
+    try {
+      await service.operate({ type: 'pause-queue', ...identity, reason: 'user' })
+      const first = await send(conversation.revision, '第一条')
+      const second = await send(first.conversation.revision, '第二条')
+      const started = await service.operate({ type: 'run-queued', ...identity, submissionId: first.submission.submissionId }) as ExecutionSendResult
+      await service.engine.wait(started.run!.runId)
+      await service.operate({ type: 'conversation', ...identity })
+      expect(await service.operate({ type: 'submission', ...identity, submissionId: second.submission.submissionId }))
+        .toMatchObject({ state: 'queued', queuePausedReason: 'user' })
+      const last = await service.operate({ type, ...identity, submissionId: second.submission.submissionId })
+      if (type === 'run-queued') await service.engine.wait((last as ExecutionSendResult).run!.runId)
+      const current = await service.operate({ type: 'conversation', ...identity }) as ConversationRecord
+      const third = await send(current.revision, '第三条')
+      expect(third.submission.state).toBe('accepted')
+      await service.engine.wait(third.run!.runId)
+      expect(fetch).toHaveBeenCalledTimes(type === 'run-queued' ? 3 : 2)
+    } finally { await service.shutdown() }
+  })
+
+  it('releases the pause when closing a document cancels the last queued write', async () => {
+    const fetch = vi.fn(async () => completed(1))
+    const { service, directory, documents, conversation, identity, send } = await fixture(fetch)
+    try {
+      const filename = path.join(directory, 'target.md')
+      await fs.writeFile(filename, '保留原稿')
+      const { documentId, epoch, revision } = await documents.open(filename)
+      await service.operate({ type: 'pause-queue', ...identity, reason: 'user' })
+      const held = await service.operate({ type: 'send', ...identity, submissionId: crypto.randomUUID(),
+        expectedRevision: conversation.revision, text: '只改本稿', documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
+      }) as ExecutionSendResult
+      expect(await service.stopTasksForDocument(documentId)).toEqual({ runIds: [], submissionIds: [held.submission.submissionId] })
+      const next = await send(held.conversation.revision, '独立新消息')
+      expect(next.submission.state).toBe('accepted')
+      await service.engine.wait(next.run!.runId)
+      expect(fetch).toHaveBeenCalledOnce()
+      expect(await fs.readFile(filename, 'utf8')).toBe('保留原稿')
+    } finally { await service.shutdown() }
+  })
+
+  it('keeps the newly selected document and an independent direct output when resuming queued turns', async () => {
+    let release!: () => void, calls = 0
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const { service, directory, documents, conversation, identity } = await fixture(async () => {
+      if (++calls === 1) await gate
+      return completed(calls)
+    })
+    try {
+      const submit = async (expectedRevision: number, name: string) => {
+        const filename = path.join(directory, name)
+        await fs.writeFile(filename, name)
+        const { documentId, epoch, revision } = await documents.open(filename)
+        return service.operate({ type: 'send', ...identity, submissionId: crypto.randomUUID(), expectedRevision,
+          text: name, documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
+        }) as Promise<ExecutionSendResult>
+      }
+      const first = await submit(conversation.revision, 'first.md')
+      const next = await submit(first.conversation.revision, 'second.md')
+      const direct = await service.operate({ type: 'send', ...identity, submissionId: crypto.randomUUID(),
+        expectedRevision: next.conversation.revision, text: '另起一页', documents: [], directOutput: 'html', permission: 'workspace',
+      }) as ExecutionSendResult
+      expect(direct.submission.state).toBe('queued')
+      expect((await service.submissions.read(direct.submission.submissionId))!.continuation).toBeUndefined()
+      await service.operate({ type: 'pause-queue', ...identity, reason: 'user' })
+      release()
+      await service.engine.wait(first.run!.runId)
+      const launched = await service.operate({ type: 'run-queued', ...identity, submissionId: next.submission.submissionId }) as ExecutionSendResult
+      const resumed = await service.engine.wait(launched.run!.runId)
+      expect(resumed.continuedFrom).toBe(first.run!.runId)
+      expect(resumed.input.documents.map(item => item.documentId)).toEqual([next.submission.documents[0].documentId])
+      expect(resumed.input.documents[0].documentId).not.toBe(first.run!.input.documents[0].documentId)
+      expect(calls).toBe(2)
+    } finally { release(); await service.shutdown() }
+  })
+
   it('retains a read-only document while its submit is preparing and still only queued', async () => {
     const { service, documents, conversation, directory } = await fixture(async () => completed(1))
     const file = path.join(directory, 'reference.md')
