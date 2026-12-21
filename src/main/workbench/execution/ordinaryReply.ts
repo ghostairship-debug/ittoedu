@@ -15,6 +15,7 @@ import { writesTextOverride } from '../../../core/components/authoring/component
 import { webAuthorChanges } from '../../../core/course/webAuthorContent'
 import { projectEntryDirectory } from '../../../core/projectFiles/componentPlatform'
 import { programAuthorFiles } from './programSelectionContext'
+import type { DocumentRegistry } from '../../../core/documents/DocumentRegistry'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
 
 /** A read-shaped result is not enough: file writes have that shape too. */
@@ -104,6 +105,8 @@ function captionSource(origin: CaptionOrigin, entry: string) {
   return { file: origin.file.path || entry, field: origin.key, range: origin.range }
 }
 
+type PageReader = { files?: AgentFileService; registry: Pick<DocumentRegistry, 'findOpenFile'> }
+
 type SubmittedPage = {
   snapshot: DocumentSnapshot
   material: string
@@ -144,7 +147,7 @@ function htmlMaterial(snapshot: DocumentSnapshot, view: ReturnType<typeof htmlAu
 
 /** Source files outside the submitted page and oversized inputs need the existing file / read environment. */
 export async function ordinaryPage(input: ExecutionStart, snapshot: DocumentSnapshot, runId: string,
-  service?: AgentFileService): Promise<SubmittedPage | undefined> {
+  reader: PageReader): Promise<SubmittedPage | undefined> {
   const page = input.documents[0]
   if (!input.selectionSource || !input.inputContext
     || input.directOutput || input.workflow || input.orchestration || input.studioProposal || input.skills?.length
@@ -163,28 +166,36 @@ export async function ordinaryPage(input: ExecutionStart, snapshot: DocumentSnap
   if (!isHtmlDocument(snapshot) || snapshot.model.kind !== 'text'
     || page.selection?.some(item => item.kind !== 'html-author-field' && item.kind !== 'markdown-range')) return
   const view = htmlAuthorRead(snapshot.model.source)
-  const { resources, files } = await htmlSourceInputs(input, snapshot, runId, view.source, service)
+  const { resources, files } = await htmlSourceInputs(input, snapshot, runId, view.source, reader)
   if (!files) return
   return htmlMaterial({ ...snapshot, model: { ...snapshot.model, resources } }, view, files, page.selection)
 }
 
 /** Keep the sources of an explicit copy independent of how much fits inline. */
 export async function htmlSourceInputs(input: ExecutionStart, snapshot: DocumentSnapshot, runId: string, source: string,
-  service?: AgentFileService) {
+  { files: service, registry }: PageReader) {
   const resources = snapshot.model.resources
   const { complete, files } = pageSources(source, resources)
-  if (!files.length || snapshot.binding.kind === 'untitled') return { resources, files: complete ? files : undefined }
-  if (!input.workspaceRoot || !service?.pageSource) return { resources }
-  // Disk-bound scripts may already have independent unsaved edits.
+  if (snapshot.binding.kind === 'untitled') return { resources, files: complete ? files : undefined }
+  if (!input.workspaceRoot || !service?.pageSource) return { resources, files: !files.length && complete ? files : undefined }
   const base = path.dirname(snapshot.binding.path)
+  // Only the code graph goes in the prompt. Other referenced files may also
+  // have their own open text editor. Never decode all of a page's media.
+  const sources = new Map<string, string | undefined>(files.map(file => [file.path, file.text]))
+  for (const name of Object.keys(resources.assets)) {
+    if (sources.has(name)) continue
+    const kind = registry.findOpenFile(path.resolve(base, name))?.readIdentity().kind
+    if (kind === 'text' || kind === 'markdown') sources.set(name, undefined)
+  }
+  if (!sources.size) return { resources, files: complete ? files : undefined }
   const assets = { ...resources.assets }
   const current = new Set<string>()
-  for (const file of files) {
+  for (const [name, text] of sources) {
     try {
       const held = await service.pageSource({ runId, workspaceRoot: input.workspaceRoot,
-        permission: recordedPermissionMode(input.permission) }, path.resolve(base, file.path))
-      current.add(file.path)
-      if (held.source !== file.text) assets[file.path] = new TextEncoder().encode(held.source)
+        permission: recordedPermissionMode(input.permission) }, path.resolve(base, name))
+      current.add(name)
+      if (held.source !== text) assets[name] = new TextEncoder().encode(held.source)
     } catch { continue }
   }
   const updated = { ...resources, assets }

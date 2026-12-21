@@ -2880,7 +2880,7 @@ export class ExecutionEngine {
     const submitted = desktop && frozen.documents.length === 1 && this.options.initialCompiler
       ? this.options.registry.get(frozen.documents[0].documentId).read() : undefined
     const runId = this.id()
-    const manuscript = submitted && await ordinaryPage(frozen, submitted, runId, this.options.files)
+    const manuscript = submitted && await ordinaryPage(frozen, submitted, runId, this.options)
     const pageHistory = manuscript && await this.pageHistory(frozen, manuscript.material, manuscript.files)
     const page = !!pageHistory
     const ordinary = desktop && ordinaryInput(frozen)
@@ -3210,7 +3210,7 @@ export class ExecutionEngine {
           const submitted = manuscript?.snapshot
           const resources = submitted && submitted.epoch === snapshot.epoch && submitted.revision === snapshot.revision
             ? submitted.model.resources
-            : (await htmlSourceInputs(frozen, snapshot, runId, htmlAuthorRead(snapshot.model.source).source, this.options.files)).resources
+            : (await htmlSourceInputs(frozen, snapshot, runId, htmlAuthorRead(snapshot.model.source).source, this.options)).resources
           copySource = { source: snapshot.model.source, resources }
         }
         const selected = document.selection?.length === 1 ? document.selection[0] : undefined

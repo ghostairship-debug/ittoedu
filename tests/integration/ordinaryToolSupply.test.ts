@@ -666,7 +666,8 @@ function linkedRegistrationDraft(documents: DocumentHostService) {
 }
 
 it.each(['plain', 'attachment', 'history'])('keeps the submitted linked script in a new HTML draft apart from later edits (%s)', async mode => {
-  const copy = linkedRegistration.replace('开放日', '家庭版')
+  const sourcePage = linkedRegistration.replace('</h1>', '</h1><img src="ticket.svg">')
+  const copy = sourcePage.replace('开放日', '家庭版')
   let editAgain: () => Promise<void>
   const start = mode === 'history' ? 1 : 0
   const { documents, workspace, bodies, send, service } = await desktop(async (body, i) => {
@@ -677,17 +678,21 @@ it.each(['plain', 'attachment', 'history'])('keeps the submitted linked script i
   })
   const original = join(workspace.rootPath, '通知.html'), linked = join(workspace.rootPath, 'registration.js')
   await writeFile(linked, registrationScript)
-  await writeFile(original, linkedRegistration)
+  const picture = join(workspace.rootPath, 'ticket.svg')
+  const originalSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><circle cx="6" cy="6" r="6" fill="blue"/></svg>'
+  await writeFile(picture, originalSvg)
+  await writeFile(original, sourcePage)
   const { documentId, epoch, revision } = await documents.internalAPI.open(original)
-  const script = await documents.internalAPI.open(linked)
+  const script = await documents.internalAPI.open(linked), svg = await documents.internalAPI.open(picture)
   const atSend = registrationScript.replace('已报名', '已登记'), later = atSend.replace('已登记', '登记完成')
-  const edit = async (source: string) => {
-    const current = await documents.internalAPI.read(script.documentId)
-    expect(await documents.internalAPI.dispatch({ documentId: script.documentId, epoch: current.epoch, baseRevision: current.revision,
+  const edit = async (source: string, target = script) => {
+    const current = await documents.internalAPI.read(target.documentId)
+    expect(await documents.internalAPI.dispatch({ documentId: target.documentId, epoch: current.epoch, baseRevision: current.revision,
       operationId: randomUUID(), actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source } } }))
       .toMatchObject({ status: 'applied' })
   }
   await edit(atSend)
+  await edit(originalSvg.replace('blue', 'red'), svg)
   editAgain = () => edit(later)
   const attachments: InputAttachmentReference[] = []
   if (mode !== 'plain') {
@@ -701,6 +706,7 @@ it.each(['plain', 'attachment', 'history'])('keeps the submitted linked script i
     permission: 'workspace', documents: [{ documentId, epoch, revision, pinned: true, writable: [] }],
   })
   if (mode === 'plain') expect(bodies[0].messages.some(message => String(message.content).includes(atSend))).toBe(true)
+  expect(bodies[start].messages.some(message => String(message.content).includes('<circle'))).toBe(false)
   const receipt = await draftReceipt(service, run)
   const createdId = htmlDraftDocumentId(receipt!)
   if (!createdId) throw new Error('Missing draft receipt')
@@ -716,8 +722,11 @@ it.each(['plain', 'attachment', 'history'])('keeps the submitted linked script i
   expect(reopened.model).toMatchObject({ source: copy })
   expect(new TextDecoder().decode(reopened.model.resources.assets['registration.js'])).toBe(atSend)
   expect(await documents.internalAPI.read(script.documentId)).toMatchObject({ model: { source: later }, dirty: true, undoDepth: 2 })
-  expect(await documents.internalAPI.read(documentId)).toMatchObject({ revision, undoDepth: 0, model: { source: linkedRegistration } })
+  expect(await documents.internalAPI.read(documentId)).toMatchObject({ revision, undoDepth: 0, model: { source: sourcePage } })
   expect(await readFile(linked, 'utf8')).toBe(registrationScript)
+  expect(await documents.internalAPI.read(svg.documentId)).toMatchObject({ dirty: true, undoDepth: 1 })
+  expect(await readFile(picture, 'utf8')).toContain('fill="blue"')
+  expect(await readFile(join(destination, 'ticket.svg'), 'utf8')).toContain('fill="red"')
 })
 
 it('preserves the writable pinned original when the model creates a separate family draft', async () => {
