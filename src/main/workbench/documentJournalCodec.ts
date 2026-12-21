@@ -90,7 +90,8 @@ export class DocumentJournalCodec {
   private resources(input: DocumentResources, register: (bytes: Uint8Array) => void): DocumentResources {
     let result = this.resourceMaps.get(input)
     if (!result) {
-      result = { assets: Object.fromEntries(Object.entries(input.assets).map(([id, bytes]) => [id, this.resourceBytes(bytes)])),
+      result = { ...(input.glx ? { glx: input.glx } : {}),
+        assets: Object.fromEntries(Object.entries(input.assets).map(([id, bytes]) => [id, this.resourceBytes(bytes)])),
         components: Object.fromEntries(Object.entries(input.components).map(([id, files]) => [id,
           Object.fromEntries(Object.entries(files).map(([name, bytes]) => [name, this.resourceBytes(bytes)]))])) }
       this.resourceMaps.set(input, result)
@@ -153,7 +154,8 @@ export class DocumentJournalDecoder {
       if (!view) { view = new Uint8Array(value.buffer, value.byteOffset, value.byteLength); views.set(key, view) }
       return view
     }
-    const result: DocumentResources = { assets: Object.fromEntries(Object.entries(input.assets).map(([id, value]) => [id, bytes(value)])),
+    const result: DocumentResources = { ...(input.glx ? { glx: input.glx } : {}),
+      assets: Object.fromEntries(Object.entries(input.assets).map(([id, value]) => [id, bytes(value)])),
       components: Object.fromEntries(Object.entries(input.components).map(([id, files]) => [id,
         Object.fromEntries(Object.entries(files).map(([name, value]) => [name, bytes(value)]))])) }
     this.resourceMaps.set(input, result)

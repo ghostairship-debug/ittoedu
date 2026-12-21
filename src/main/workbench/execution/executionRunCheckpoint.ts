@@ -1,5 +1,22 @@
 import { createHash } from 'node:crypto'
 import type { ExecutionRunRecord } from '../../../shared/workbench/execution'
+import { bindGlxRun, getGlxRunKey, glxOwnerForPath, glxOwnerForRun, isGlxDocument, parseGlxJson, protectGlx, protectGlxJson, rememberGlxRun, unprotectGlx } from '../../../core/glx/auxiliary'
+import type { GlxHeader } from '../../../core/glx/crypto'
+import { trustedRunDocumentIds } from './executionOutcome'
+
+// Runs can begin empty, then acquire documents through host-verified tools.
+// Re-evaluate the captured owner before publishing either a snapshot or a delta.
+function associateRun(record: ExecutionRunRecord) {
+  const ids = record.tools?.length && record.input?.documents
+    ? trustedRunDocumentIds(record) : record.input?.documents?.map(doc => doc.documentId) ?? []
+  for (const id of [...ids, ...Object.keys(record.documentBindings ?? {}), ...Object.keys(record.documentPaths ?? {})])
+    if (isGlxDocument(id)) bindGlxRun(record.runId, id)
+  for (const name of Object.values(record.documentPaths ?? {})) {
+    const id = glxOwnerForPath(name)
+    if (id) bindGlxRun(record.runId, id)
+  }
+  return glxOwnerForRun(record.runId)
+}
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 export type RunStateChange = { kind: 'replace'; value: Json }
@@ -15,6 +32,7 @@ const assign = <T>(target: Record<string, T>, key: string, value: T) => {
 
 /** Capture before yielding. Only private, unchanged JSON branches may be shared. */
 export function captureRunRecord(record: ExecutionRunRecord, previous?: ExecutionRunRecord): ExecutionRunRecord {
+  associateRun(record)
   const ancestors = new Set<object>()
   const capture = (value: unknown, before: Json | undefined): Json | undefined => {
     if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
@@ -53,6 +71,7 @@ export function captureRunRecord(record: ExecutionRunRecord, previous?: Executio
 }
 
 export function diffRunRecords(before: ExecutionRunRecord, after: ExecutionRunRecord): RunStateChange | undefined {
+  associateRun(after)
   const diff = (old: Json | undefined, next: Json): RunStateChange | undefined => {
     if (old === next) return undefined
     if (Array.isArray(old) && Array.isArray(next)) {
@@ -100,21 +119,25 @@ function applyChange(before: Json | undefined, change: RunStateChange): Json {
 }
 
 export function encodeRunCheckpoint(record: ExecutionRunRecord, generation: string): string {
-  return JSON.stringify({ schemaVersion: 2, kind: 'execution-run-checkpoint', generation, record })
+  return protectGlxJson(associateRun(record), 'run-checkpoint', { schemaVersion: 2, kind: 'execution-run-checkpoint', generation, record }, getGlxRunKey(record.runId))
 }
 
 export function decodeRunCheckpoint(bytes: string): RunCheckpoint {
-  const value = JSON.parse(bytes)
-  if (value?.schemaVersion === 1) return { record: value as ExecutionRunRecord }
-  if (value?.schemaVersion !== 2 || value.kind !== 'execution-run-checkpoint'
+  let header: GlxHeader | undefined
+  const value = parseGlxJson('run-checkpoint', bytes, key => { header = key })
+  if (!object(value)) throw new Error('运行恢复检查点无效')
+  if (value.schemaVersion === 1) return { record: value as unknown as ExecutionRunRecord }
+  if (value.schemaVersion !== 2 || value.kind !== 'execution-run-checkpoint'
     || typeof value.generation !== 'string' || !/^[a-f0-9-]{36}$/.test(value.generation) || !object(value.record)) throw new Error('运行恢复检查点无效')
+  if (header && typeof value.record.runId === 'string') rememberGlxRun(value.record.runId, header)
   return { generation: value.generation, record: value.record as unknown as ExecutionRunRecord }
 }
 
 const MAGIC = Buffer.from('G20RUN01'), COMMIT = Buffer.from('G20RCMIT'), HEADER = 56, LENGTH_MASK = (1n << 64n) - 1n
 
 export function encodeRunChange(runId: string, generation: string, baseSequence: number, effect: RunStateChange): Buffer {
-  const payload = Buffer.from(JSON.stringify({ schemaVersion: 1, kind: 'execution-run-change', runId, generation, baseSequence, sequence: baseSequence + 1, effect }))
+  const raw = Buffer.from(JSON.stringify({ schemaVersion: 1, kind: 'execution-run-change', runId, generation, baseSequence, sequence: baseSequence + 1, effect }))
+  const payload = protectGlx(glxOwnerForRun(runId), JSON.stringify(['run-change', runId, generation, baseSequence]), raw, getGlxRunKey(runId))
   const header = Buffer.alloc(HEADER)
   const length = BigInt(payload.length)
   MAGIC.copy(header); header.writeBigUInt64LE(length, 8); header.writeBigUInt64LE(length ^ LENGTH_MASK, 16)
@@ -136,7 +159,8 @@ export function restoreRunChanges(checkpoint: RunCheckpoint, bytes: Buffer): { r
     const payload = bytes.subarray(offset + HEADER, end)
     if (!bytes.subarray(end, committed).equals(COMMIT)
       || !createHash('sha256').update(payload).digest().equals(bytes.subarray(offset + 24, offset + HEADER))) throw new Error('运行恢复增量损坏')
-    const value = JSON.parse(payload.toString('utf8'))
+    const scope = JSON.stringify(['run-change', record.runId, checkpoint.generation, sequence])
+    const value = JSON.parse(unprotectGlx(scope, payload, false, header => rememberGlxRun(record.runId, header)).toString('utf8'))
     if (value.schemaVersion !== 1 || value.kind !== 'execution-run-change' || value.runId !== record.runId || value.generation !== checkpoint.generation
       || value.baseSequence !== sequence || value.sequence !== sequence + 1 || !object(value.effect)) throw new Error('运行恢复增量顺序无效')
     record = applyChange(record as unknown as Json, value.effect as unknown as RunStateChange) as unknown as ExecutionRunRecord

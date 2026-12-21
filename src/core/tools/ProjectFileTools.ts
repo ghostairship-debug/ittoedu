@@ -1,11 +1,21 @@
 import { z } from 'zod'
 import { componentProjectFileSchemas } from '../projectFiles/componentPlatform'
+import { projectEditInputSchema, projectEditJSONSchema, type ProjectEditInput, type ProjectEditReceipt } from '../v2/projectEdit'
+import type { ModelJsonObject, ModelToolDefinition } from '../../shared/workbench/modelProvider'
 import type { ToolResult } from '../../shared/workbench/tools'
 import { hasRunWrite, projectToolTarget, toolRegistrationFor } from './ToolRegistration'
 
 /** Optional: the course file name/path or document handle; omission uses the task's current course. */
 const project = z.string().min(1).max(1000).optional()
 const path = z.string().min(1).max(500)
+
+// The deprecated V9 ProjectFileCoordinator still indexes this table and tries
+// to read text-edit fields. Fail before it can select or mutate a V9 document.
+class RejectLegacyTextAccess {
+  get project(): never { throw new Error('project.edit requires a GLX v2 session') }
+  get path(): never { throw new Error('project.edit has no legacy file path') }
+  get edits(): ReadonlyArray<{ old: string, new: string }> { throw new Error('project.edit has no text edits') }
+}
 
 export const projectFileToolSchemas = {
   'project.list': componentProjectFileSchemas['project.list'],
@@ -16,7 +26,7 @@ export const projectFileToolSchemas = {
     /** Copy an image into assets/: a workspace file path or an image resource of this task. */
     z.object({ project, path, from: z.string().min(1).max(1000) }).strict(),
   ]),
-  'project.edit': z.object({ project, path, edits: z.array(z.object({ old: z.string().min(1), new: z.string() }).strict()).min(1) }).strict(),
+  'project.edit': projectEditInputSchema.transform(input => Object.assign(new RejectLegacyTextAccess(), input)),
   'project.move': z.object({ project, from: path, to: path }).strict(),
   'project.delete': z.object({ project, path }).strict(),
   'project.save': z.object({ project }).strict(),
@@ -57,5 +67,40 @@ export const projectFileRegistrations = [registerProject({
   },
   handler: (context, input) => context.projectFiles('project.apply', input),
 })]
-export const projectFileTools = projectFileRegistrations
-export function projectFileRegistration(name: string) { return projectFileRegistrations.find(tool => tool.name === name) }
+
+// Only the authorized v2 host can supply this session. Keep the legacy project's
+// advertised catalog unchanged until its Gateway has a v2 document owner.
+export const projectEditRegistration = toolRegistrationFor<{
+  projectEdit?: { edit(input: ProjectEditInput): ProjectEditReceipt | Promise<ProjectEditReceipt> }
+}>()({
+  name: 'project.edit',
+  description: '按已读工程修订一次提交页面、原件块、镜头、命名状态或数据联动。shared 共用原件，copyPath 创建独立副本。fileMutations 按原 HTML 的 UTF-16 区间 [start,end) 提取模块，须同时在原页和另一页放置共享块。',
+  inputSchema: projectFileToolSchemas['project.edit'],
+  manual: { label: '编辑工程关系', group: 'edit', targetKinds: ['document'] },
+}, {
+  capability: 'write', effect: 'document-edit', family: 'layout', exposure: 'direct',
+  supports: context => context.fileAccess !== 'read' && context.projectFilesAccess === 'write'
+    && !!context.scopes?.some(scope => scope.wholeDocumentWritable),
+  targets: (_, resolver) => projectToolTarget({}, resolver),
+  handler: async (context, input) => {
+    if (!context.projectEdit) return { kind: 'error', code: 'service-unavailable', message: '当前文档没有获授权的 GLX v2 工程会话' }
+    return { kind: 'read', data: await context.projectEdit.edit(input) }
+  },
+})
+
+export const projectEditToolDefinition: ModelToolDefinition = {
+  name: 'project.edit',
+  description: '按已读工程修订一次提交页面、原件块、镜头、命名状态或数据联动。shared 共用原件，copyPath 创建独立副本。fileMutations 按原 HTML 的 UTF-16 区间 [start,end) 提取模块，须同时在原页和另一页放置共享块。',
+  inputSchema: projectEditJSONSchema as ModelJsonObject,
+}
+
+export function withProjectEditTool(tools: ModelToolDefinition[], writable: boolean): ModelToolDefinition[] {
+  if (!writable || tools.some(tool => tool.name === 'project.edit')) return tools
+  return [...tools, projectEditToolDefinition]
+}
+
+export const projectFileTools = [...projectFileRegistrations, projectEditRegistration]
+export function projectFileRegistration(name: 'project.edit'): typeof projectEditRegistration
+export function projectFileRegistration(name: 'project.apply'): typeof projectFileRegistrations[number]
+export function projectFileRegistration(name: string): typeof projectFileTools[number] | undefined
+export function projectFileRegistration(name: string) { return projectFileTools.find(tool => tool.name === name) }

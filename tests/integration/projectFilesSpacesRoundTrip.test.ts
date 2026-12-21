@@ -67,6 +67,10 @@ describe('space file identity and transactions', () => {
 
   it('keeps write size and edit count governed by actual carrier support', () => {
     expect(projectFileToolSchemas['project.write'].safeParse({ path: 'spaces/内容.html', content: 'x'.repeat(4_000_001) }).success).toBe(true)
-    expect(projectFileToolSchemas['project.edit'].safeParse({ path: 'spaces/内容.html', edits: Array.from({ length: 51 }, () => ({ old: 'x', new: 'y' })) }).success).toBe(true)
+    expect(projectFileToolSchemas['project.edit'].safeParse({
+      operationId: 'bulk-51',
+      expectedRevision: 0,
+      operations: Array.from({ length: 51 }, (_, i) => ({ op: 'page.update', pageId: `p-${i}`, patch: { title: `页 ${i}` } })),
+    }).success).toBe(true)
   })
 })

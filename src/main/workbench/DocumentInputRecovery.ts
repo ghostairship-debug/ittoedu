@@ -3,6 +3,8 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { documentDigest } from '../../core/documents/documentDigest'
+import { getGlxKey, GlxLockedError, isGlxDocument, protectGlxJson, readGlxJson } from '../../core/glx/auxiliary'
+import type { GlxKey } from '../../core/glx/crypto'
 import { flowDocumentRecoverySchema, normalizedFlowRecoveryPath } from '../../shared/flowDocumentRecovery'
 import { authoringDraftRecoverySchema, authoringDraftWriteSchema, authoringRecoveryRecordSchema,
   type AuthoringDraftRecovery, type AuthoringDraftWrite, type AuthoringRecoveryClaim } from '../../shared/workbench/desktop'
@@ -51,6 +53,7 @@ const merge = (left: StoredRecord[], right: StoredRecord[]) => {
 
 /** One owner for all uncommitted input. Binding metadata locates candidates; it never owns them. */
 export class DocumentInputRecovery {
+  private readonly protectedInputs = new WeakMap<Envelope, GlxKey>()
   // Admission order belongs to the caller's owner. Cross-owner work locks its actual publication owners separately.
   private readonly requests = new Map<string, Promise<void>>()
   private readonly publications = new Map<string, Promise<void>>()
@@ -84,20 +87,31 @@ export class DocumentInputRecovery {
   }
   private filename(documentId: string) { return path.join(this.directory, `${documentDigest({ documentId })}.inputs-v2.json`) }
   private envelope(owner: Owner, records: StoredRecord[] = []): Envelope {
+    if ('resources' in owner.model && (owner.model.resources as DocumentSnapshot['model']['resources'])?.glx && !isGlxDocument(owner.documentId))
+      throw new GlxLockedError()
     return { schemaVersion: 2, documentId: owner.documentId, epoch: owner.epoch, binding: structuredClone(owner.binding), kind: owner.model.kind,
       ...(owner.model.kind === 'course-v10' ? { projectId: owner.model.project.id } : {}), records }
   }
   private async load(file: string): Promise<Envelope | null> {
-    try { return envelopeSchema.parse(JSON.parse(await fs.readFile(file, 'utf8'))) }
+    try {
+      const input = await readGlxJson('input:' + path.basename(file), await fs.readFile(file, 'utf8'))
+      const envelope = envelopeSchema.parse(input.value)
+      if (input.key) this.protectedInputs.set(envelope, input.key)
+      return envelope
+    }
     catch (error) { if (absent(error)) return null; throw error }
   }
-  private async publish(envelope: Envelope): Promise<void> {
+  private async publish(envelope: Envelope, original = envelope): Promise<void> {
     const filename = this.filename(envelope.documentId), temporary = `${filename}.${randomUUID()}.tmp`
     if (!envelope.records.length) { await fs.rm(filename, { force: true }); return }
     await fs.mkdir(this.directory, { recursive: true })
     try {
       const handle = await fs.open(temporary, 'wx')
-      try { await handle.writeFile(JSON.stringify(envelope)); await handle.sync() } finally { await handle.close() }
+      // A claim/relocation can rewrite an older owner's remaining records. Keep
+      // their protection even when that owner is no longer an active Session.
+      const key = getGlxKey(envelope.documentId) ?? this.protectedInputs.get(original)
+      try { await handle.writeFile(protectGlxJson(envelope.documentId, 'input:' + path.basename(filename), envelope, key)); await handle.sync() }
+      finally { await handle.close() }
       await fs.rename(temporary, filename)
     } finally { await fs.rm(temporary, { force: true }).catch(() => undefined) }
   }
@@ -106,11 +120,15 @@ export class DocumentInputRecovery {
     try { names = await fs.readdir(this.directory) } catch (error) { if (absent(error)) return []; throw error }
     const found: Envelope[] = []
     for (const name of names.filter(name => name.endsWith('.inputs-v2.json'))) {
-      const envelope = await this.load(path.join(this.directory, name)); if (envelope) found.push(envelope)
+      try {
+        const envelope = await this.load(path.join(this.directory, name)); if (envelope) found.push(envelope)
+      } catch (error) { if (!(error instanceof GlxLockedError)) throw error }
     }
     return found
   }
   private matches(owner: Owner, envelope: Envelope): boolean {
+    const key = this.protectedInputs.get(envelope)
+    if (key && envelope.documentId !== owner.documentId && key.header.fileId !== getGlxKey(owner.documentId)?.header.fileId) return false
     if (envelope.documentId === owner.documentId) return true
     if (envelope.legacyLocator && owner.model.kind === 'course-v10' && envelope.legacyLocator === this.legacyCourseLocator(owner)) return true
     if (owner.binding.kind !== 'file' || envelope.binding.kind !== 'file'
@@ -154,7 +172,7 @@ export class DocumentInputRecovery {
       await this.serial(this.publications, [...targets.keys()], async () => {
         for (const candidate of targets.values()) {
           const target = await this.load(this.filename(candidate.documentId)) ?? { ...candidate, records: [] }
-          await this.publish({ ...target, records: merge(target.records, candidate.records) })
+          await this.publish({ ...target, records: merge(target.records, candidate.records) }, target)
         }
         // All targets ACK possession before the shared old source is consumed. A retry deduplicates content.
         await fs.rm(filename, { force: true })
@@ -233,7 +251,7 @@ export class DocumentInputRecovery {
       const retained = current.records.filter(item => !item.active || item.ownerEpoch !== owner.epoch || !kinds.has(item.kind)
         || item.kind === 'flow' && drafts.flowSurfaceId && (item.value as { surfaceId: string }).surfaceId !== drafts.flowSurfaceId)
       assertActive()
-      await this.publish(this.envelope(owner, merge(retained, values(drafts).map(([kind, value]) => record(owner, kind, value, true)))))
+      await this.publish(this.envelope(owner, merge(retained, values(drafts).map(([kind, value]) => record(owner, kind, value, true)))), current)
     })
   }) }
   claim(owner: Owner, claims: readonly AuthoringRecoveryClaim[], assertActive: () => void = () => {}): Promise<void> { return this.request(owner.documentId, async () => {
@@ -247,11 +265,11 @@ export class DocumentInputRecovery {
       })
       const current = await this.load(this.filename(owner.documentId)) ?? this.envelope(owner)
       assertActive()
-      await this.publish(this.envelope(owner, merge(current.records, selected.map(item => ({ ...item, ownerDocumentId: owner.documentId, ownerEpoch: owner.epoch, active: true })))))
+      await this.publish(this.envelope(owner, merge(current.records, selected.map(item => ({ ...item, ownerDocumentId: owner.documentId, ownerEpoch: owner.epoch, active: true })))), current)
       // Publication above ACKs possession. Only the selected identities leave previous owners.
       for (const envelope of envelopes) if (envelope.documentId !== owner.documentId) {
         const retained = envelope.records.filter(item => !selected.some(value => item.id === value.id && item.digest === value.digest))
-        if (retained.length !== envelope.records.length) await this.publish({ ...envelope, records: retained })
+        if (retained.length !== envelope.records.length) await this.publish({ ...envelope, records: retained }, envelope)
       }
     })
   }) }
@@ -259,7 +277,7 @@ export class DocumentInputRecovery {
     await this.migrate(owner)
     await this.serial(this.publications, [owner.documentId], async () => {
       const current = await this.load(this.filename(owner.documentId))
-      if (current) await this.publish(this.envelope(owner, current.records))
+      if (current) await this.publish(this.envelope(owner, current.records), current)
     })
   }) }
   relocate(action: WorkspaceMutationAction): Promise<void> {
@@ -271,12 +289,12 @@ export class DocumentInputRecovery {
           if (!envelope || envelope.binding.kind !== 'file') return
           const before = envelope.binding
           const destination = relocatedDocumentPath(action, before.path)
-          if (destination) await this.publish({ ...envelope, binding: { ...before, path: destination, bindingVersion: before.bindingVersion + 1 } })
+          if (destination) await this.publish({ ...envelope, binding: { ...before, path: destination, bindingVersion: before.bindingVersion + 1 } }, envelope)
           else if (action.kind === 'trash' && action.sources.some(source => {
             const relative = path.relative(source.resolvedPath, before.path)
             return source.kind === 'directory' ? relative === '' || relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
               : canonicalPath(source.resolvedPath) === canonicalPath(before.path)
-          })) await this.publish({ ...envelope, binding: { kind: 'untitled', suggestedName: path.basename(before.path) } })
+          })) await this.publish({ ...envelope, binding: { kind: 'untitled', suggestedName: path.basename(before.path) } }, envelope)
         })
       }
     }))
@@ -285,12 +303,20 @@ export class DocumentInputRecovery {
   discard(documentId: string): Promise<void> { return this.request(documentId, () => this.serial(this.publications, [documentId], async () => {
     await fs.rm(this.filename(documentId), { force: true })
   })) }
+  /** Empty envelopes are removed by publish. Reveal only existence to the
+   * recovery picker, including when the corresponding GLX is still locked. */
+  async hasStoredInput(documentId: string): Promise<boolean> {
+    try { return (await fs.stat(this.filename(documentId))).isFile() }
+    catch (error) { if (absent(error)) return false; throw error }
+  }
   list(): Promise<Envelope[]> {
     const prior = [...this.requests.values(), this.maintenanceTail]
     return Promise.all(prior).then(async () => {
       await this.discoverLegacyAuthoring()
       await this.migrateLegacyFlow()
-      return this.maintain(() => this.envelopes())
+      // Protected drafts can only rejoin the corresponding unlocked GLX.
+      // The legacy raw-input listing materializes a standalone plaintext .txt.
+      return this.maintain(async () => (await this.envelopes()).filter(value => !this.protectedInputs.has(value)))
     })
   }
 }

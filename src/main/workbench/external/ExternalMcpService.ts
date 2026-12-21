@@ -32,6 +32,8 @@ import type { AcpHandoffReadInput } from '../../../shared/workbench/acp'
 import type { TaskCapabilitySelection } from '../../../shared/workbench/taskCapabilities'
 import type { ExecutionStart } from '../../../shared/workbench/execution'
 import { acpHandoffReadSchema } from './acp/AcpHandoffFacts'
+import { acpWorkingCopyPrompt } from './acp/AcpPageContext'
+import { GlxWorkingCopyBridge, type GlxWorkingCopyResult, type GlxWorkingCopySession } from './GlxWorkingCopyBridge'
 import { managedHtmlOverview, managedObservationPreview, managedObservationResult, managedOperationRead } from './managedToolDelivery'
 import { mcpObjectInputSchema } from './mcpObjectInputSchema'
 
@@ -74,6 +76,9 @@ export interface ExternalMcpServiceOptions {
     /** Host-owned worker scope; not an Agent-provided workspace switch or a sandbox claim. */
     worker?: { cwd: string; taskId: string; parentRunId: string; jobId: string; capabilities?: TaskCapabilitySelection }
     linkRun(input: { runId: string; portId: string }): Promise<string>
+    /** Main-only adapter. Resolve the granted live v2 session or return undefined for other formats. */
+    workingCopySession?(grant: { runId: string; documentId: string; epoch: string; revision: number; writable: boolean }):
+      Promise<{ session: GlxWorkingCopySession; temporaryRoot?: string } | undefined>
     /** Already scoped to this product conversation; never accepts a caller-selected conversation ID. */
     readHandoff?(input: AcpHandoffReadInput): Promise<unknown>
   }
@@ -89,6 +94,8 @@ export interface ManagedTaskPreparationResult {
   capabilityContext: string
   pageTarget?: string
   documentTargets?: Record<string, string>
+  /** Private success callback identity. Never an Agent tool argument. */
+  workingCopyRunId?: string
 }
 type InitialToolProfile = ReturnType<typeof executionContextToolProfile>
 type ToolKind = 'gateway' | 'file' | 'course' | 'load' | 'service' | 'bridge'
@@ -206,6 +213,8 @@ export class ExternalMcpService implements ResidentMcpHandler {
   private managedActive = false
   private managedGeneration = 0
   private managedTask?: ManagedTaskPreparationInput
+  private workingCopy?: { runId: string; documentId: string; copy: GlxWorkingCopyBridge; session: Session
+    writable: boolean; outside: boolean; completing?: boolean }
   private readonly managedRevocations = new Set<Promise<void>>()
   private readonly sessions = new Map<string, Session>()
   private readonly toolQueues = new Map<string, Promise<void>>()
@@ -294,7 +303,8 @@ export class ExternalMcpService implements ResidentMcpHandler {
   async stopForDocument(documentId: string): Promise<void> {
     const affected = new Set(this.options.gateway.runIdsForDocument(documentId))
     await Promise.all([...this.sessions.values()].filter(session => !session.stopped && affected.has(session.runId)).map(async session => {
-      await this.options.gateway.stopRunDocument(session.runId, documentId)
+      const release = this.workingCopy?.documentId === documentId ? this.releaseWorkingCopy(session.runId) : undefined
+      await Promise.all([this.options.gateway.stopRunDocument(session.runId, documentId), release])
       session.listChanged = !this.managedAgent
       session.notices.push('用户在果铃中关闭或移走了你已打开的一份文档；该文档的句柄已失效，其他文档可继续使用。')
     }))
@@ -363,8 +373,30 @@ export class ExternalMcpService implements ResidentMcpHandler {
           const facts = await this.options.gateway.currentDocumentFacts(prepared[0]!.runId)
           const current = facts.filter(fact => documents.some(doc => doc.documentId === fact.documentId
             && doc.epoch === fact.epoch && doc.revision === fact.revision))
-          if (documents.length === 1) result.pageTarget = current[0]?.target
-          else if (current.length) result.documentTargets = Object.fromEntries(current.map(fact => [fact.documentId, fact.target]))
+          if (documents.length === 1) {
+            const fact = current[0], session = prepared[0]!
+            result.pageTarget = fact?.target
+            const provider = this.options.managedConversation?.workingCopySession
+            if (provider && fact) {
+              const writable = session.permission !== 'read-only' && documents[0]!.writable.some(scope => scope.kind === 'document')
+              const { documentId, epoch, revision } = fact, { runId } = session
+              assertCurrent()
+              const host = await provider({ runId, documentId, epoch, revision, writable })
+              assertCurrent()
+              if (host) {
+                const copy = await GlxWorkingCopyBridge.materialize(host.session, host.temporaryRoot)
+                try {
+                  assertCurrent()
+                  this.assertActive(session, runId, true)
+                  if (!this.options.gateway.runIdsForDocument(documentId).includes(runId)) throw new Error('工程授权已结束')
+                  result.capabilityContext = acpWorkingCopyPrompt(copy.root, writable)
+                  result.workingCopyRunId = runId
+                  this.workingCopy = { runId, documentId, copy, session, writable,
+                    outside: 'path' in fact && !isInsideRoot(session.workspaceRoot, fact.path) }
+                } catch (error) { await copy.release(); throw error }
+              }
+            }
+          } else if (current.length) result.documentTargets = Object.fromEntries(current.map(fact => [fact.documentId, fact.target]))
         }
         assertCurrent()
         this.managedActive = true
@@ -377,6 +409,36 @@ export class ExternalMcpService implements ResidentMcpHandler {
   }
   suspendManaged(): Promise<void> {
     return this.revokeManaged().then(() => this.settleManaged())
+  }
+  /** Main calls this only on confirmed native completion, before revoke.
+   * Cancellation, transport failure and grant rotation can only discard. */
+  async completeManagedWorkingCopy(runId: string): Promise<GlxWorkingCopyResult> {
+    const grant = this.workingCopy
+    if (!grant || grant.runId !== runId || grant.completing) throw new Error('本轮工程工作副本已失效或正在回流')
+    const { session, documentId, copy, writable, outside } = grant
+    const active = () => {
+      this.assertActive(session, runId)
+      if (this.workingCopy !== grant || !this.options.gateway.runIdsForDocument(documentId).includes(runId))
+        throw new Error('工程授权已结束')
+    }
+    active()
+    grant.completing = true
+    try {
+      return await copy.merge(async paths => {
+        active()
+        if (!writable) throw new Error('本轮没有整件工程写入授权')
+        if ((session.permission === 'ask' || outside && session.permission !== 'full')
+          && !await this.options.confirm({ clientName: session.clientName, label: '合并工程工作副本',
+            reason: outside ? 'outside-workspace' : 'ask', paths })) throw new Error('未批准工作副本回流')
+        active()
+      })
+    } finally { await this.releaseWorkingCopy(runId) }
+  }
+  private releaseWorkingCopy(runId: string) {
+    if (this.workingCopy?.runId !== runId) return
+    const { copy } = this.workingCopy
+    this.workingCopy = undefined
+    return copy.release()
   }
   /** Revoke first; native cancellation must not wait behind pending tool replies. */
   revokeManaged(): Promise<void> {
@@ -432,7 +494,8 @@ export class ExternalMcpService implements ResidentMcpHandler {
     await Promise.allSettled(sessions.map(session => this.stopRun(session.runId)))
   }
   private async stopRun(runId: string): Promise<void> {
-    try { await this.options.gateway.stop(runId) } finally { this.options.files.releaseRun(runId) }
+    try { await Promise.all([this.options.gateway.stop(runId), this.releaseWorkingCopy(runId)]) }
+    finally { this.options.files.releaseRun(runId) }
   }
   private async currentWorkspace(): Promise<string> {
     if (this.options.managedConversation) return this.options.managedConversation.workspaceId

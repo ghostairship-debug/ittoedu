@@ -1,6 +1,9 @@
 import type { DocumentBinding, DocumentDriver, DocumentModel, DocumentPersistence, DurableDocumentState } from '../../shared/workbench/document'
 import type { DocumentSaveIdentity } from '../../shared/workbench/documentSave'
 import { DocumentSession, type CreateDocumentSession, type DocumentFileLease, type DocumentSaveObserver } from './DocumentSession'
+import type { GlxV2Driver } from '../drivers/GlxV2Driver'
+
+type LoadedDocument = Pick<CreateDocumentSession, 'model' | 'courseProjectMigrationIds'> & { glx?: GlxV2Driver }
 
 export interface DocumentRegistryOptions {
   persistence: DocumentPersistence
@@ -25,7 +28,9 @@ export class DocumentRegistry {
 
   constructor(private readonly options: DocumentRegistryOptions) {}
 
-  private driver(model: DocumentModel): DocumentDriver {
+  private driver(model: DocumentModel, glx?: GlxV2Driver): DocumentDriver {
+    if (glx) return glx
+    if (model.resources.glx) throw new Error('GLX 工程必须通过受保护的文档驱动打开')
     const driver = this.options.drivers.find(value => value.kind === model.kind)
     if (!driver) throw new Error(`未支持文档格式：${model.kind}`)
     return driver
@@ -49,16 +54,16 @@ export class DocumentRegistry {
   get size(): number { return this.sessions.size }
 
   /** pristine is reserved for host-created automatic starter content, never an IPC option. */
-  async create(model: DocumentModel, suggestedName: string, pristine = false): Promise<DocumentSession> {
+  async create(model: DocumentModel, suggestedName: string, pristine = false, glx?: GlxV2Driver): Promise<DocumentSession> {
     const session = await DocumentSession.create({
       documentId: this.options.createId(), epoch: this.options.createId(),
       model, binding: { kind: 'untitled', suggestedName }, saved: pristine,
-    }, this.driver(model), this.options.persistence)
+    }, this.driver(model, glx), this.options.persistence)
     this.sessions.set(session.documentId, session)
     return session
   }
 
-  open(binding: Extract<DocumentBinding, { kind: 'file' }>, load: () => Promise<DocumentModel | Pick<CreateDocumentSession, 'model' | 'courseProjectMigrationIds'>>): Promise<DocumentSession> {
+  open(binding: Extract<DocumentBinding, { kind: 'file' }>, load: () => Promise<DocumentModel | LoadedDocument>): Promise<DocumentSession> {
     const key = this.options.bindingKey(binding)
     const moving = this.fileBarriers.get(key)
     if (moving) return moving.then(() => this.open(binding, load))
@@ -73,10 +78,11 @@ export class DocumentRegistry {
     if (pending) return pending
     const operation = (async () => {
       const loaded = await load()
-      const input = 'model' in loaded ? loaded : { model: loaded }
+      const { glx, ...input }: LoadedDocument = 'model' in loaded ? loaded : { model: loaded }
       const session = await DocumentSession.create({
-        documentId: this.options.createId(), epoch: this.options.createId(), ...input, binding, saved: true,
-      }, this.driver(input.model), this.options.persistence)
+        documentId: this.options.createId(), epoch: this.options.createId(), ...input,
+        binding: glx?.container ? { ...binding, version: glx.container.version } : binding, saved: true,
+      }, this.driver(input.model, glx), this.options.persistence)
       this.sessions.set(session.documentId, session)
       this.bindings.set(key, session.documentId)
       return session
@@ -86,16 +92,18 @@ export class DocumentRegistry {
     return operation
   }
 
-  restore(state: DurableDocumentState): Promise<DocumentSession> {
+  restore(state: DurableDocumentState, loadGlx?: () => Promise<GlxV2Driver>): Promise<DocumentSession> {
     const existing = this.sessions.get(state.documentId)
     if (existing) return Promise.resolve(existing)
     const restoring = this.restoring.get(state.documentId)
     if (restoring) return restoring
     const key = state.binding.kind === 'file' ? this.options.bindingKey(state.binding) : null
-    if (key && this.fileBarriers.has(key)) return this.fileBarriers.get(key)!.then(() => this.restore(state))
+    if (key && this.fileBarriers.has(key)) return this.fileBarriers.get(key)!.then(() => this.restore(state, loadGlx))
     if (key && (this.bindings.has(key) || this.opening.has(key) || this.savingBindings.has(key))) return Promise.reject(new Error('恢复文档的文件已被其他会话打开'))
     const operation = (async () => {
-      const session = await DocumentSession.restore(state, this.options.createId(), this.driver(state.model), this.options.persistence)
+      const glx = await loadGlx?.()
+      const session = await DocumentSession.restore(state, this.options.createId(), this.driver(state.model, glx), this.options.persistence)
+        .catch(async error => { await glx?.close(false); throw error })
       this.sessions.set(session.documentId, session)
       if (key) this.bindings.set(key, session.documentId)
       return session
@@ -109,16 +117,16 @@ export class DocumentRegistry {
     return operation
   }
 
-  save(documentId: string, binding?: Extract<DocumentBinding, { kind: 'file' }>, observer?: DocumentSaveObserver, saveIdentity?: DocumentSaveIdentity): Promise<ReturnType<DocumentSession['read']>> {
+  save(documentId: string, binding?: Extract<DocumentBinding, { kind: 'file' }>, observer?: DocumentSaveObserver, saveIdentity?: DocumentSaveIdentity, passphrase?: string | null): Promise<ReturnType<DocumentSession['read']>> {
     const target = binding ? structuredClone(binding) : undefined
     const previous = this.documentSaves.get(documentId) ?? Promise.resolve()
-    const operation = previous.catch(() => undefined).then(() => this.saveCurrent(documentId, target, observer, saveIdentity))
+    const operation = previous.catch(() => undefined).then(() => this.saveCurrent(documentId, target, observer, saveIdentity, passphrase))
     this.documentSaves.set(documentId, operation)
     void operation.finally(() => { if (this.documentSaves.get(documentId) === operation) this.documentSaves.delete(documentId) }).catch(() => undefined)
     return operation
   }
 
-  private async saveCurrent(documentId: string, binding?: Extract<DocumentBinding, { kind: 'file' }>, observer?: DocumentSaveObserver, saveIdentity?: DocumentSaveIdentity): Promise<ReturnType<DocumentSession['read']>> {
+  private async saveCurrent(documentId: string, binding?: Extract<DocumentBinding, { kind: 'file' }>, observer?: DocumentSaveObserver, saveIdentity?: DocumentSaveIdentity, passphrase?: string | null): Promise<ReturnType<DocumentSession['read']>> {
     const session = this.get(documentId)
     const currentBinding = session.readIdentity().binding
     const sameBinding = binding && currentBinding.kind === 'file' && this.options.bindingKey(binding) === this.options.bindingKey(currentBinding)
@@ -127,11 +135,11 @@ export class DocumentRegistry {
     if (target.kind !== 'file') throw new Error('未保存文档需要选择保存路径')
     const key = this.options.bindingKey(target)
     const moving = this.fileBarriers.get(key)
-    if (moving) { await moving; return this.saveCurrent(documentId, binding, observer, saveIdentity) }
+    if (moving) { await moving; return this.saveCurrent(documentId, binding, observer, saveIdentity, passphrase) }
     const owner = this.bindings.get(key) ?? this.savingBindings.get(key)
     if ((owner && owner !== documentId) || this.opening.has(key)) throw new Error('目标文件已被其他文档占用')
     this.savingBindings.set(key, documentId)
-    const saved = session.save(actualBinding, observer, saveIdentity)
+    const saved = session.save(actualBinding, observer, saveIdentity, passphrase)
     this.saving.set(key, saved)
     try {
       const snapshot = await saved

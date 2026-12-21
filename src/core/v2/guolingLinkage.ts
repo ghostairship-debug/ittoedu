@@ -1,0 +1,175 @@
+import {
+  applyLinkagePlan, bindWorkbookText, LinkageConflictError, originalReads, planOfficeReadings, readShiftedCell,
+  refreshWebTextFields, replaceOriginal, webWorkbookFields,
+  type LinkagePlanOperation, type LinkageProjectSnapshot, type OfficeCellReference, type OfficeReadings,
+  type OfficeRunner, type WorkbookRunner,
+} from '../office/linkage'
+import { resourceContentSha256 } from '../../shared/resourceContent'
+import { embeddedWorkbookCell, type EmbeddedWorkbookResult } from '../../shared/workbench/embeddedWorkbook'
+import { readLinkedCell } from '../../shared/workbench/officeCellValue'
+import type { OfficeEditContent } from '../../shared/workbench/officeFiles'
+import { structuralWorkbookEdits } from '../../shared/workbench/workbookStructure'
+import type { ProjectData, ProjectSessionPort } from './guolingProject'
+import { textTarget, trackWorkbookReferences } from './guolingLinkageTargets'
+import { sourceIndex } from './projectPaths'
+
+/** Both runners operate on supplied bytes only. The host can inject its
+ * existing embedded workbook/Office workers, without granting disk access. */
+export interface GuolingLinkageAdapters {
+  workbook: WorkbookRunner
+  office: OfficeRunner
+}
+
+type Change = { path: string; expectedRevision: number; content: Extract<OfficeEditContent, { format: 'xlsx' }> }
+type TextBinding = { path: string; key: string; ref: OfficeCellReference }
+type GuardedText = Extract<LinkagePlanOperation, { kind: 'text' }> & { expectedConsumers: readonly string[] }
+
+function original(project: ProjectData, path: string) {
+  const bytes = project.files[path]
+  if (!(bytes instanceof Uint8Array)) throw new Error('缺少 Office 原件 ' + path)
+  return bytes
+}
+
+function addOffice(project: ProjectData, model: LinkageProjectSnapshot, path: string) {
+  if (!model.assets[path]) {
+    const bytes = model.bytes[path] = original(project, path)
+    model.assets[path] = { id: path, path, filename: path.split('/').at(-1), officeVersion: resourceContentSha256(bytes),
+      officeCells: Object.create(null) }
+  }
+  return model.assets[path].officeCells!
+}
+
+function checkedOffice(run: OfficeRunner): OfficeRunner {
+  return async request => {
+    const result = await run(request)
+    if (request.fieldEdit?.type === 'refresh') {
+      for (const [id, value] of Object.entries(request.fieldEdit.values)) {
+        const matches = result.fieldInfo?.fields.filter(field => field.id === id)
+        const field = matches?.[0]
+        if (!field || matches?.length !== 1 || field.source || field.duplicateId || field.conflict || field.value !== value)
+          throw new LinkageConflictError('Office 字段缺失、已手改或未能刷新：' + request.id + ' · ' + id)
+      }
+    }
+    return result
+  }
+}
+
+function numeric(result: EmbeddedWorkbookResult, { sheet, cell }: OfficeCellReference) {
+  const value = embeddedWorkbookCell(result.snapshot, sheet, cell)?.value
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new LinkageConflictError(sheet + '!' + cell + ' 不是数值。')
+  return value
+}
+
+/** The neutral text primitive returns a reference only. Capture its actual
+ * read set and share the consumer guard with the workbook replacement. */
+async function bindText(model: LinkageProjectSnapshot, project: ProjectData, bindings: TextBinding[],
+  before: EmbeddedWorkbookResult, expectedConsumers: readonly string[]) {
+  const ops: GuardedText[] = []
+  const targets = new Map<TextBinding, ReturnType<typeof textTarget>>()
+  for (const binding of bindings) {
+    const { path, key, ref } = binding
+    const source = project.files[path]
+    if (typeof source !== 'string') throw new Error('缺少看板源文 ' + path)
+    const target = textTarget(path, key, source)
+    targets.set(binding, target)
+    const { assetId, sheet, cell } = ref
+    const text = readLinkedCell(before.snapshot.inspection.sheets, ref)
+    if (target.current !== (typeof target.current === 'number' ? numeric(before, ref) : text))
+      throw new LinkageConflictError('看板字段已手改，保留当前稿：' + path + ' · ' + key)
+    const reference = text === '待填' && embeddedWorkbookCell(before.snapshot, sheet, cell)?.value == null
+      ? { ...ref, text: { prefix: '', suffix: '', lastValue: text } }
+      : await bindWorkbookText(model, text, { type: 'bind', start: 0, text, assetId, sheet, cell }, async () => before)
+    ops.push({ kind: 'text', placement: model.placements[path], key, field: { reference, text },
+      reads: originalReads(model, assetId), expectedConsumers })
+  }
+  return { ops, targets }
+}
+
+function projectText(project: ProjectData, model: LinkageProjectSnapshot, result: EmbeddedWorkbookResult,
+  targets: Map<TextBinding, ReturnType<typeof textTarget>>) {
+  const patches = new Map<string, { start: number; end: number; value: string }[]>()
+  for (const [{ path, key }, target] of targets) {
+    const field = model.placements[path].fields![key]
+    const value = typeof target.current === 'number' ? numeric(result, field.reference) : field.text!
+    if (value === target.current) continue
+    const list = patches.get(path) ?? []
+    list.push({ start: target.start, end: target.end, value: target.encode(value) })
+    patches.set(path, list)
+  }
+  for (const [path, list] of patches) {
+    let source = project.files[path] as string
+    for (const { start, end, value } of list.sort((a, b) => b.start - a.start))
+      source = source.slice(0, start) + value + source.slice(end)
+    project.files[path] = source
+  }
+}
+
+/** Stage originals, shifted relationships and standard sources together on
+ * the detached effective draft. Only the final CAS adds a history entry. */
+export async function applyGuolingLinkage(session: ProjectSessionPort,
+  { path: requested, expectedRevision, content }: Change, adapters: GuolingLinkageAdapters) {
+  if (session.revision !== expectedRevision) throw new LinkageConflictError('工程版本已变化。')
+  const base = session.snapshot()
+  const project = { ...base, bindings: structuredClone(base.bindings), files: { ...base.files } }
+  const path = sourceIndex(Object.keys(project.files))(requested)
+  if (!/\.xlsx$/i.test(path) || content.format !== 'xlsx') throw new Error('请选择 Excel 工作簿。')
+  const bytes = original(project, path)
+  const workbookVersion = resourceContentSha256(bytes)
+  const asset = { id: path, path, filename: path.split('/').at(-1), workbookVersion }
+  const request = { id: path, name: asset.filename, bytes, expectedVersion: workbookVersion }
+  const result = await adapters.workbook({ ...request, content })
+  const { snapshot } = result
+  const edits = [...structuralWorkbookEdits(content) ?? [], ...result.rowMoves ?? []]
+  const moves = { format: 'xlsx' as const, edits }
+  const refs = trackWorkbookReferences(project.bindings, path, bytes, snapshot.bytes, moves)
+  if (edits.length) {
+    const history = project.bindings.workbookMoves ??= []
+    const entry = history.find(item => item.path === path)
+    if (entry) entry.edits.push(...edits)
+    else history.push({ path, edits })
+  }
+  const model: LinkageProjectSnapshot = { assets: { [path]: asset }, bytes: { [path]: bytes }, placements: Object.create(null) }
+  const text: TextBinding[] = [], notices: string[] = []
+  const readings: OfficeReadings = new Map()
+  for (const { id, to } of project.bindings.links) {
+    const ref = refs.get(id)
+    if (!ref) continue
+    if (/\.(docx|pptx)$/i.test(to.path)) {
+      const cells = addOffice(project, model, to.path)
+      const { ref: next, value } = readShiftedCell(to.path, ref, snapshot, moves, notices)
+      cells[to.field] = next
+      if (!readings.has(to.path)) readings.set(to.path, { cells, values: Object.create(null) })
+      readings.get(to.path)!.values[to.field] = value
+    } else {
+      const placement = model.placements[to.path] ??= { id: to.path, name: to.path, fields: Object.create(null) }
+      placement.fields![to.field] = { reference: ref }
+      text.push({ path: to.path, key: to.field, ref })
+    }
+  }
+  // An unplaced Word original can still supply a paragraph to a slide.
+  for (const { from, to } of project.bindings.links) {
+    if (readings.has(from.path) && /\.docx$/i.test(from.path) && /\.pptx$/i.test(to.path))
+      addOffice(project, model, to.path)[to.field] = { assetId: from.path, target: { kind: 'field', id: from.field } }
+  }
+  const replacement = replaceOriginal(model, { ...asset, workbookVersion: snapshot.binding.fileVersion }, snapshot.bytes)
+  if (replacement.kind !== 'replace' || !replacement.expectedConsumers) throw new Error('缺少工作簿引用快照。')
+  const { ops, targets } = text.length
+    ? await bindText(model, project, text, await adapters.workbook(request), replacement.expectedConsumers)
+    : { ops: [], targets: new Map() }
+  const bound = applyLinkagePlan(model, ops).snapshot
+
+  // The neutral planner reads Word before refreshing dependent slides.
+  // There are no legacy view placements to render into .guoling/.
+  const office = await planOfficeReadings(bound, readings, checkedOffice(adapters.office),
+    async () => { throw new Error('原件联动意外请求旧视图。') })
+  const web = refreshWebTextFields(bound, webWorkbookFields(Object.values(bound.placements), path), snapshot, moves)
+  if (office.notices.length) throw new LinkageConflictError(office.notices.join('；'))
+  // applyLinkagePlan validates expectedConsumers on replace, reads on text.
+  // One workbook owns all text ops in this transaction.
+  const checked = { ...replacement, expectedConsumers: ops[0]?.expectedConsumers ?? replacement.expectedConsumers }
+  const next = applyLinkagePlan(bound, [checked, ...office.edits, ...web.edits]).snapshot
+  Object.assign(project.files, next.bytes)
+  projectText(project, next, result, targets)
+  const revision = await session.commit(project, expectedRevision)
+  return { revision, notices: [...new Set([...notices, ...web.notices])], diagnostics: snapshot.diagnostics ?? [] }
+}

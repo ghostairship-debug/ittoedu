@@ -1,4 +1,4 @@
-import type { DocumentResources } from '../../shared/workbench/document'
+import type { DocumentResources, MediaBlobRef } from '../../shared/workbench/document'
 import { assertSafeArchivePath } from './codecs/archivePath'
 
 export const emptyDocumentResources = (): DocumentResources => ({ assets: {}, components: {} })
@@ -22,9 +22,29 @@ export function validateDocumentResources(resources: DocumentResources, relative
   mapDocumentResources(resources, bytes => bytes, relativePaths)
 }
 
+function glxResources(resources: DocumentResources): Pick<DocumentResources, 'glx'> {
+  if (!Object.hasOwn(resources, 'glx')) return {}
+  const glx = resources.glx
+  record(glx, 'GLX')
+  record(glx.media, 'GLX 媒体')
+  if (Object.keys(glx).some(key => key !== 'media')) throw new TypeError('未知 GLX 资源字段')
+  const media: Record<string, MediaBlobRef> = Object.create(null)
+  for (const [id, ref] of Object.entries(glx.media)) {
+    assertSafeArchivePath(id, 'project')
+    if (!ref || typeof ref.digest !== 'string' || !/^[0-9a-f]{64}$/.test(ref.digest)
+      || !Number.isSafeInteger(ref.size) || ref.size < 0 || ref.chunkSize !== 65536
+      || typeof ref.mime !== 'string' || !ref.mime || /[\r\n\0]/.test(ref.mime)
+      || typeof ref.storageRef !== 'string' || Object.keys(ref).length !== 5)
+      throw new TypeError('无效的 GLX 媒体句柄')
+    assertSafeArchivePath(ref.storageRef, 'project')
+    media[id] = Object.freeze({ ...ref })
+  }
+  return { glx: { media } }
+}
+
 function mapDocumentResources(resources: DocumentResources, copy: (bytes: Uint8Array) => Uint8Array, relativePaths: boolean): DocumentResources {
   record(resources, 'resources')
-  if (Object.keys(resources).some(key => key !== 'assets' && key !== 'components')) throw new TypeError('未知资源字段')
+  if (Object.keys(resources).some(key => key !== 'assets' && key !== 'components' && key !== 'glx')) throw new TypeError('未知资源字段')
   record(resources.assets, 'assets')
   record(resources.components, 'components')
   const assets: DocumentResources['assets'] = Object.create(null)
@@ -54,7 +74,7 @@ function mapDocumentResources(resources: DocumentResources, copy: (bytes: Uint8A
     }
     components[id] = next
   }
-  return { assets, components }
+  return { assets, components, ...glxResources(resources) }
 }
 
 /** Session-owned snapshots may share unchanged bytes; callers must never receive these aliases. */
@@ -71,5 +91,5 @@ export function retainDocumentResourceBytes(resources: DocumentResources, previo
     for (const [name, bytes] of Object.entries(files)) next[name] = retain(bytes, previous.components[id]?.[name])
     components[id] = next
   }
-  return { assets, components }
+  return { assets, components, ...glxResources(resources) }
 }

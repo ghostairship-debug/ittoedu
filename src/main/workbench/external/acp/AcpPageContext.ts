@@ -12,6 +12,16 @@ import type { HtmlDocuments } from './AcpHtmlEntry'
 /** Private comparison and merge input for one native segment. Never a grant. */
 export type AcpPageEnd = { generation: number; path: string; source: string }
 
+/** Injected through the existing ACP capabilityContext only after checkout. */
+export function acpWorkingCopyPrompt(root: string, writable: boolean) {
+  return [
+    '本轮工程工作副本含未保存手改。请在该目录使用原生文件、搜索和终端工具。',
+    JSON.stringify({ root, writable }),
+    writable ? '内容修改在本轮成功结束后合并。工程关系只能通过宿主 project.edit 修改，禁止直接写 .guoling/。'
+      : '本轮只读，工作副本的改动不会回流。',
+  ].join('\n')
+}
+
 export function boundPage(host: HtmlDocuments | undefined, cwd: string, id?: string) {
   if (!host || !id || !host.registry.has(id)) return
   const session = host.registry.get(id)

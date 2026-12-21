@@ -7,6 +7,7 @@ import { imageSourceAssetId } from '../../core/course/embeddedImage'
 import { isLinkableProgram, programContentVersion } from '../../core/course/embeddedProgram'
 import { webAssetIds } from '../../core/components/library/references'
 import { usedOriginalIds } from '../../core/course/embeddedSourceLink'
+import { assertSourcePath } from '../../core/v2/projectPaths'
 import { documentRelativePathSchema } from '../../shared/document/resources'
 import { describeWorkbookCells } from '../../shared/workbench/workbookRuntime'
 import { workbookAreas, workspaceFormatMatches, workspaceSourceName, type WorkspaceSourceFormat } from '../../shared/workbench/workspaceLinks'
@@ -15,6 +16,7 @@ import { courseProjectV10Schema } from '../../shared/contracts/component-platfor
 import { embeddedSourceVersion, programWorkbooks, type EmbeddedWorkbookOrigin } from '../../shared/contracts/component-platform/project'
 import type { WorkspaceProgramSource, WorkspaceLinkInspection, WorkspaceLinksRequest, WorkspaceReference, WorkspaceOfficeSource } from '../../shared/workbench/workspaceLinks'
 import type { WorkspaceFiles } from './WorkspaceFiles'
+import type { AuthorizedProjectRead } from './workspaceEmbeddedReferences'
 import { inspectOfficeFieldsOffThread } from './office/officeContentWorker'
 import { tagPrefix } from './office/workspaceFieldsMarker'
 import { openWorkspaceVersion, restoredWorkspaceBoundary, restoredWorkspaceRoots } from './workspaceVersions'
@@ -34,8 +36,20 @@ export async function readWorkspaceWorkbook(files: WorkspaceFiles, workspaceId: 
   return readWorkspaceSource(files, workspaceId, relativePath)
 }
 
+/** Host authority, separate from IPC. Return undefined for a legacy archive;
+ * throw on denial. Pinned history must never use a live session. */
+export type WorkspaceProjectReader = (source: { workspaceId: string; path: string }) =>
+  AuthorizedProjectRead | undefined | Promise<AuthorizedProjectRead | undefined>
+
+async function authorizedProject(read: WorkspaceProjectReader | undefined, workspaceId: string, path: string) {
+  if (!read || !/\.glx$/i.test(path)) return
+  assertSourcePath(path)
+  return read({ workspaceId, path })
+}
+
 export async function readWorkspaceSource(files: WorkspaceFiles, workspaceId: string, relativePath: string, workbookFrom?: readonly string[],
-  embedded?: EmbeddedWorkbookOrigin | string, commit?: string, versionDirectory?: string): Promise<WorkspaceOfficeSource> {
+  embedded?: EmbeddedWorkbookOrigin | string, commit?: string, versionDirectory?: string,
+  readProject?: WorkspaceProjectReader): Promise<WorkspaceOfficeSource> {
   const root = files.registeredRoot(workspaceId)
   if (embedded !== undefined ? !/\.glx$/i.test(relativePath) : !workspaceSourceName(relativePath))
     throw new Error('请选择工作空间内的 Office 原件、图片、网页、分层设计稿或工程里的工作簿。')
@@ -45,11 +59,15 @@ export async function readWorkspaceSource(files: WorkspaceFiles, workspaceId: st
     const version = await openWorkspaceVersion(files, workspaceId, commit, versionDirectory)
     return { path: relativePath, embedded, ...readGlxWorkbook(await version.read(relativePath), embedded) }
   }
-  const file = await resolveSource(root.resolvedPath, relativePath)
-  if (await restoredWorkspaceBoundary(root, file, versionDirectory)) throw new Error('请将版本副本目录作为工作空间打开。')
-  const bytes = await fs.readFile(file)
+  async function readSaved() {
+    const file = await resolveSource(root.resolvedPath, relativePath)
+    if (await restoredWorkspaceBoundary(root, file, versionDirectory)) throw new Error('请将版本副本目录作为工作空间打开。')
+    return { file, bytes: await fs.readFile(file) }
+  }
   if (embedded !== undefined) {
     const { readGlxWorkbook, workspaceEmbeddedWorkbooks } = await import('./workspaceEmbeddedReferences.js')
+    const active = await authorizedProject(readProject, workspaceId, relativePath)
+    const bytes = active ?? (await readSaved()).bytes
     if (typeof embedded === 'string') {
       const candidates = workspaceEmbeddedWorkbooks(bytes)
       const matches = candidates.filter(book => !embedded || book.name === embedded || book.assetId === embedded)
@@ -60,6 +78,7 @@ export async function readWorkspaceSource(files: WorkspaceFiles, workspaceId: st
     }
     return { path: relativePath, embedded, ...readGlxWorkbook(bytes, embedded) }
   }
+  const { file, bytes } = await readSaved()
   const version = createHash('sha256').update(bytes).digest('hex')
   const from = /\.xlsx$/i.test(file) && workbookFrom?.length
     ? [...new Set(workbookFrom)].filter(previous => previous !== version) : []
@@ -94,7 +113,7 @@ async function listWorkspaceSources(files: WorkspaceFiles, workspaceId: string, 
   return names.sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true }))
 }
 
-async function listProjectWorkbooks(files: WorkspaceFiles, workspaceId: string, commit?: string) {
+async function listProjectWorkbooks(files: WorkspaceFiles, workspaceId: string, commit?: string, readProject?: WorkspaceProjectReader) {
   const root = files.registeredRoot(workspaceId)
   const { projectWorkbookChoices } = await import('./workspaceEmbeddedReferences.js')
   const books: Array<{ path: string; embedded: EmbeddedWorkbookOrigin; hint?: string }> = []
@@ -104,7 +123,8 @@ async function listProjectWorkbooks(files: WorkspaceFiles, workspaceId: string, 
     : matchingFiles(root.resolvedPath, match, [], await restoredWorkspaceRoots(root))
   for await (const name of names) {
     try {
-      const bytes = archive ? await archive.read(name) : await fs.readFile(await resolveSource(root.resolvedPath, name))
+      const bytes = archive ? await archive.read(name) :
+        await authorizedProject(readProject, workspaceId, name) ?? await fs.readFile(await resolveSource(root.resolvedPath, name))
       for (const item of projectWorkbookChoices(bytes)) books.push({ path: name, ...item })
     } catch { /* An unreadable project has no selectable original. */ }
   }
@@ -122,7 +142,10 @@ type SourceUse = Pick<WorkspaceReference, 'source' | 'location' | 'mode' | 'comm
 
 /** Read only the GLX manifest and resource index. A reverse lookup does not need to inflate
  * embedded workbooks, media, or every program in every project. */
-export async function workspaceSourceUses(name: string, bytes: Uint8Array): Promise<SourceUse[]> {
+export async function workspaceSourceUses(name: string, bytes: Uint8Array | AuthorizedProjectRead): Promise<SourceUse[]> {
+  // .guoling/ references are internal to this project. The inventory below
+  // owns these links. Never resolve their paths as ambient workspace files.
+  if ('snapshot' in bytes) return []
   if (/\.glx$/i.test(name)) {
     const files = unzipSync(bytes, { filter: file => file.name === 'project.json' || file.name === 'resource-index.json' })
     const manifest = files['project.json']
@@ -202,7 +225,8 @@ export async function workspaceSourceUses(name: string, bytes: Uint8Array): Prom
   }))
 }
 
-async function inspectLinks(files: WorkspaceFiles, workspaceId: string, entryId: string): Promise<WorkspaceLinkInspection> {
+async function inspectLinks(files: WorkspaceFiles, workspaceId: string, entryId: string,
+  readProject?: WorkspaceProjectReader): Promise<WorkspaceLinkInspection> {
   const current = files.registeredRoot(workspaceId)
   const root = current.resolvedPath
   const entry = await files.resolveEntry(workspaceId, entryId)
@@ -218,7 +242,7 @@ async function inspectLinks(files: WorkspaceFiles, workspaceId: string, entryId:
   const versions = new Map<string, string | null>()
   async function inspect(destination: string) {
     const filename = await resolveSource(root, destination)
-    const bytes = await fs.readFile(filename)
+    const bytes = await authorizedProject(readProject, workspaceId, destination) ?? await fs.readFile(filename)
     if (destination === name && /\.glx$/i.test(name)) {
       const { workspaceEmbeddedInventory } = await import('./workspaceEmbeddedReferences.js')
       Object.assign(result, workspaceEmbeddedInventory(bytes))
@@ -241,7 +265,7 @@ async function inspectLinks(files: WorkspaceFiles, workspaceId: string, entryId:
       if (!versions.has(identity) && mode !== 'pinned') {
         const current = await (workspaceFormatMatches(source, 'html') ?
           import('./htmlImport/workspaceProgramFiles.js').then(module => module.readWorkspaceProgramFiles(files, workspaceId, source)) :
-          readWorkspaceSource(files, workspaceId, source, undefined, embedded)).catch(() => undefined)
+          readWorkspaceSource(files, workspaceId, source, undefined, embedded, undefined, undefined, readProject)).catch(() => undefined)
         versions.set(identity, current?.version ?? null)
       }
       const current = versions.get(identity)
@@ -330,16 +354,16 @@ export async function readWorkspaceProgramSource(files: WorkspaceFiles, workspac
 }
 
 export async function operateWorkspaceLinks(files: WorkspaceFiles, { workspaceId, request }: WorkspaceLinksRequest,
-  readDraft?: ProgramDraftReader) {
+  readDraft?: ProgramDraftReader, readProject?: WorkspaceProjectReader) {
   const root = files.registeredRoot(workspaceId)
   await files.resolveEntry(workspaceId, root.rootEntryId)
   switch (request.action) {
     case 'scope': return await restoredWorkspaceBoundary(root, path.join(root.resolvedPath, request.path)) ?? null
     case 'workbooks': return listWorkspaceSources(files, workspaceId, 'xlsx')
-    case 'project-workbooks': return listProjectWorkbooks(files, workspaceId, request.commit)
+    case 'project-workbooks': return listProjectWorkbooks(files, workspaceId, request.commit, readProject)
     case 'sources': return listWorkspaceSources(files, workspaceId, request.format)
     case 'program': return readWorkspaceProgramSource(files, workspaceId, request, undefined, readDraft)
-    case 'read': return readWorkspaceSource(files, workspaceId, request.path, request.workbookFrom, request.embedded, request.commit)
-    case 'inspect': return inspectLinks(files, workspaceId, request.entryId)
+    case 'read': return readWorkspaceSource(files, workspaceId, request.path, request.workbookFrom, request.embedded, request.commit, undefined, readProject)
+    case 'inspect': return inspectLinks(files, workspaceId, request.entryId, readProject)
   }
 }

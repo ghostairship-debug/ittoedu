@@ -15,6 +15,10 @@ import type { DocumentSession, DocumentSaveObserver } from '../../core/documents
 import { documentHasUnsavedChanges } from '../../core/documents/documentStateEffects'
 import { createMarkdownDriver } from '../../core/drivers/MarkdownDriver'
 import { createTextDriver, TextEncodingError } from '../../core/drivers/TextDriver'
+import { GlxV2Driver, readGlxModel } from '../../core/drivers/GlxV2Driver'
+import { createGlxKey, isGlxV2, unlockGlxKey } from '../../core/glx/container'
+import { GlxWorkspace } from '../../core/glx/workspace'
+import { GlxLockedError } from '../../core/glx/auxiliary'
 import { createDocumentArchiveDriver, loadDocumentArchive } from './documentArchiveWorker'
 import type { WorkProjectMigrationMap } from '../../shared/contracts/component-platform/workProjectMigration'
 import { isSourceDocumentModel, type DocumentDispatchOptions, type DocumentDriver, type DocumentEvent, type DocumentKind, type DocumentModel, type DocumentResources, type DocumentSnapshot, type DocumentOperation, type DocumentOperationResult } from '../../shared/workbench/document'
@@ -88,6 +92,7 @@ export class DocumentHostService {
   readonly compilation: Pick<InMemoryComponentCompilation, 'compile' | 'clear'>
   private readonly journal
   private readonly drivers
+  readonly glxWorkspace: GlxWorkspace
   private readonly subscribed = new Set<string>()
   private eventSink?: (event: DocumentEvent) => void
   private readonly eventListeners = new Set<(event: DocumentEvent) => void>()
@@ -111,6 +116,7 @@ export class DocumentHostService {
 
   constructor(directory: string, fileDependencies: Pick<WorkspaceFilesDependencies, 'trashItem' | 'showItemInFolder' | 'fileOperations'> = {},
     options: { artifactDeliveryDirectory?: string; legacyFlowRecoveryDirectory?: string; readOnlyFileRoots?: readonly string[] } = {}) {
+    this.glxWorkspace = new GlxWorkspace(directory)
     this.inputs = new DocumentInputRecovery(path.join(directory, 'authoring-drafts'), options.legacyFlowRecoveryDirectory
       ?? (typeof app?.getPath === 'function' ? path.join(app.getPath('userData'), 'flow-document-recovery', 'v1') : undefined))
     this.drivers = [createMarkdownDriver(), createTextDriver(), createDocumentArchiveDriver()]
@@ -238,6 +244,12 @@ export class DocumentHostService {
           await this.prepareDocumentInput(observed.documentId)
           const snapshot = await this.registry.get(observed.documentId).drain()
           if (snapshot.binding.kind !== 'file' || canonicalKey(snapshot.binding.path) !== canonicalKey(observed.binding.path)) throw new Error('复制期间当前稿文件位置已变化')
+          // The workspace may copy a clean encrypted file as-is. A dirty one
+          // must use Save As instead of serializing its manifest as plain text.
+          if (snapshot.model.resources.glx) {
+            if (snapshot.dirty) throw new Error('请先保存 GLX 工程或使用另存为，当前稿已保留')
+            continue
+          }
           const driver = this.drivers.find(driver => driver.kind === snapshot.model.kind)
           if (!driver) throw new Error('当前稿格式没有可用的保存编码器')
           const page = kind === 'file' && snapshot.model.kind === 'text' && /\.html?$/i.test(source)
@@ -490,7 +502,7 @@ export class DocumentHostService {
   /** The original input owner confirms its draft before Main captures an already-open source. */
   async readOpenedSource(filename: string): Promise<DocumentSnapshot | undefined> {
     const snapshot = await this.readOpenedTaskInput(filename)
-    return snapshot && isSourceDocumentModel(snapshot.model) ? snapshot : undefined
+    return snapshot && !snapshot.model.resources.glx && isSourceDocumentModel(snapshot.model) ? snapshot : undefined
   }
 
   /** Authorization precedes this lookup; the current document remains usable when its disk path is absent. */
@@ -498,6 +510,7 @@ export class DocumentHostService {
     const observed = this.registry.listIdentities().find(snapshot => snapshot.binding.kind === 'file'
       && canonicalKey(snapshot.binding.path) === canonicalKey(filename))
     if (!observed) return undefined
+    if (this.registry.get(observed.documentId).glx) return undefined
     await this.prepareDocumentInput(observed.documentId)
     const snapshot = await this.registry.get(observed.documentId).drain()
     if (snapshot.epoch !== observed.epoch || snapshot.binding.kind !== 'file'
@@ -557,7 +570,37 @@ export class DocumentHostService {
 
   private kind(filename: string): DocumentKind { return sourceFileKind(filename) }
 
-  open(filename: string, attachTab = false): Promise<DocumentSnapshot> { return this.fileCoordinator.withFileAccess(() => this.openFile(filename, attachTab)) }
+  /** Passwords are transient main-process arguments, never save identities, commands or models. */
+  async createGlx(model: DocumentModel, passphrase?: string): Promise<DocumentSnapshot> {
+    const driver = new GlxV2Driver(await createGlxKey(passphrase), this.glxWorkspace)
+    return this.attach(await this.registry.create(model, '未命名.glx', false, driver))
+  }
+
+  glx(documentId: string): GlxV2Driver {
+    const driver = this.registry.get(documentId).glx
+    if (!driver) throw new Error('当前文档不是 GLX v2 工程')
+    return driver
+  }
+
+  saveGlx(documentId: string, filename?: string, passphrase?: string | null): Promise<DocumentSnapshot> {
+    this.glx(documentId)
+    return this.saveToPath(documentId, filename, false, undefined, undefined, passphrase)
+  }
+
+  restoreGlx(documentId: string, passphrase?: string): Promise<DocumentSnapshot> {
+    return this.fileCoordinator.withFileAccess(async () => {
+      this.fileCoordinator.assertResolved([], [documentId])
+      const state = await this.journal.recover(documentId, passphrase)
+      if (!state?.model.resources.glx) throw new Error('未找到可解锁的 GLX 恢复记录')
+      const restored = this.attach(await this.registry.restore(state, () => GlxV2Driver.restore(state, this.glxWorkspace)))
+      await this.refreshInputBinding(restored)
+      return restored
+    })
+  }
+
+  open(filename: string, attachTab: boolean | string = false): Promise<DocumentSnapshot> {
+    return this.fileCoordinator.withFileAccess(() => this.openFile(filename, attachTab === true, typeof attachTab === 'string' ? attachTab : undefined))
+  }
   private async captureDiskModel(model: DocumentModel, binding: Extract<DocumentSnapshot['binding'], { kind: 'file' }>): Promise<{ model: DocumentModel; observation?: HtmlDiskObservation }> {
     if (!isSourceDocumentModel(model) || binding.version === null)
       return { model: await captureDocumentSaveModel(model, binding) }
@@ -632,7 +675,7 @@ export class DocumentHostService {
       || !await this.unchangedDiskObservation(previous, false)) return
     return { sources: previous.sources.map(value => ({ ...value })), dependencies: new Map(previous.dependencies) }
   }
-  private async openFile(filename: string, attachTab = false): Promise<DocumentSnapshot> {
+  private async openFile(filename: string, attachTab = false, passphrase?: string): Promise<DocumentSnapshot> {
     if (!path.isAbsolute(filename)) throw new Error('文档路径必须是绝对路径')
     const canonical = await fs.realpath(filename)
     // Opening healthy existing bytes does not authorize disk mutations through an unknown old binding.
@@ -640,10 +683,21 @@ export class DocumentHostService {
     await this.journal.assertAvailable([canonical], [], true)
     const current = this.registry.findOpenFile(canonical)
     if (current) {
+      if (current.glx?.encryption === 'passphrase') await unlockGlxKey(current.glx.key.header, passphrase)
       if (attachTab) this.attachTab(current.documentId)
       return this.attach(current)
     }
     const kind = this.kind(canonical)
+    if (kind === 'course-v10' && await isGlxV2(canonical)) {
+      let loaded = false
+      const session = await this.registry.open({ kind: 'file', path: canonical, version: null, bindingVersion: 1 }, async () => {
+        loaded = true
+        return GlxV2Driver.open(canonical, this.glxWorkspace, passphrase)
+      })
+      if (!loaded && session.glx?.encryption === 'passphrase') await unlockGlxKey(session.glx.key.header, passphrase)
+      if (attachTab) this.attachTab(session.documentId)
+      return this.attach(session)
+    }
     const archive = kind === 'course-v10' ? await readVersionedBinaryDocument(canonical) : undefined
     const version = archive === undefined ? await readDocumentFileVersion(canonical, kind) : archive?.version ?? null
     if (version === null) throw new Error('文档已不存在')
@@ -668,6 +722,13 @@ export class DocumentHostService {
   private async readDisk(filename: string, kind: DocumentKind, identities?: WorkProjectMigrationMap, observed?: (value: HtmlDiskObservation | undefined) => void): Promise<{ version: string | null; model: DocumentSnapshot['model'] | null; courseProjectMigrationIds?: WorkProjectMigrationMap }> {
     const version = await readDocumentFileVersion(filename, kind)
     if (version === null) return { version, model: null }
+    if (/\.glx$/i.test(filename) && await isGlxV2(filename)) {
+      const glx = this.registry.findOpenFile(filename)?.glx
+      if (!glx) throw new Error('请先解锁 GLX 工程')
+      const model = await readGlxModel(filename, glx.key)
+      if (await readDocumentFileVersion(filename, kind) !== version) throw new Error('读取期间文件已改变，请重新比较')
+      return { version, model }
+    }
     const driver = this.drivers.find(value => value.kind === kind)!
     const loaded = await loadDocumentModel(driver, new Uint8Array(await fs.readFile(filename)), identities)
     const { model } = loaded
@@ -687,6 +748,11 @@ export class DocumentHostService {
   private async observeDisk(documentId: string, knownVersion?: string | null): Promise<DocumentFileObservation> {
     const session = this.registry.get(documentId), snapshot = await session.drainIdentity()
     if (snapshot.binding.kind !== 'file') throw new Error('未保存文档没有磁盘版本')
+    if (session.glx) {
+      const version = await readDocumentFileVersion(snapshot.binding.path, snapshot.kind)
+      if (version === null || version === knownVersion && version === snapshot.binding.version)
+        return { version, model: null, bindingVersion: snapshot.binding.bindingVersion }
+    }
     const baseSource = session.readSavedSource()
     const previous = this.htmlDiskObservations.get(session)
     if (previous && previous.path === snapshot.binding.path
@@ -797,7 +863,7 @@ export class DocumentHostService {
     return { snapshot, savedRevision, warnings }
   }
 
-  async saveToPath(documentId: string, filename?: string, overwriteConfirmed = false, onProgress?: DocumentSaveObserver, saveIdentity?: DocumentSaveIdentity): Promise<DocumentSnapshot> {
+  async saveToPath(documentId: string, filename?: string, overwriteConfirmed = false, onProgress?: DocumentSaveObserver, saveIdentity?: DocumentSaveIdentity, passphrase?: string | null): Promise<DocumentSnapshot> {
     const session = this.registry.get(documentId), initial = session.readIdentity(), saveId = randomUUID()
     const identity = saveIdentity ?? { runId: saveId, operationId: saveId, requestDigest: documentDigest({ documentId, saveId, filename }) }
     const base = { saveId, documentId, epoch: initial.epoch }
@@ -833,7 +899,7 @@ export class DocumentHostService {
     }
     return this.fileCoordinator.withFileAccess(async () => {
       let saved: DocumentSnapshot
-      try { saved = await this.saveFile(documentId, filename, overwriteConfirmed, observer, identity) }
+      try { saved = await this.saveFile(documentId, filename, overwriteConfirmed, observer, identity, passphrase) }
       catch (error) {
         // The original Session/Registry save has exited before acquiring its file
         // lease. Query the same publication; never reissue an uncertain disk save.
@@ -861,19 +927,19 @@ export class DocumentHostService {
       throw error
     })
   }
-  private async saveFile(documentId: string, filename?: string, overwriteConfirmed = false, observer?: DocumentSaveObserver, saveIdentity?: DocumentSaveIdentity): Promise<DocumentSnapshot> {
+  private async saveFile(documentId: string, filename?: string, overwriteConfirmed = false, observer?: DocumentSaveObserver, saveIdentity?: DocumentSaveIdentity, passphrase?: string | null): Promise<DocumentSnapshot> {
     const current = this.registry.get(documentId).readIdentity()
     const paths = [...(filename ? [filename] : []), ...(current.binding.kind === 'file' ? [current.binding.path] : [])]
     this.fileCoordinator.assertResolved(paths, [documentId])
     await this.journal.assertAvailable(paths, [documentId])
-    if (!filename) return this.registry.save(documentId, undefined, observer, saveIdentity)
+    if (!filename) return this.registry.save(documentId, undefined, observer, saveIdentity, passphrase)
     if (!path.isAbsolute(filename)) throw new Error('保存路径必须是绝对路径')
     const canonical = path.join(await fs.realpath(path.dirname(filename)), path.basename(filename))
-    if (this.kind(canonical) !== current.kind) throw new Error('另存格式与文档不一致')
-    if (current.binding.kind === 'file' && canonicalKey(canonical) === canonicalKey(current.binding.path)) return this.registry.save(documentId, undefined, observer, saveIdentity)
+    if (this.registry.get(documentId).glx ? !/\.glx$/i.test(canonical) : this.kind(canonical) !== current.kind) throw new Error('另存格式与文档不一致')
+    if (current.binding.kind === 'file' && canonicalKey(canonical) === canonicalKey(current.binding.path)) return this.registry.save(documentId, undefined, observer, saveIdentity, passphrase)
     const version = await readDocumentFileVersion(canonical, current.kind)
     if (version !== null && !overwriteConfirmed) throw new Error('另存目标已存在，请选择新文件名')
-    return this.registry.save(documentId, { kind: 'file', path: canonical, version, bindingVersion: current.binding.kind === 'file' ? current.binding.bindingVersion + 1 : 1 }, observer, saveIdentity)
+    return this.registry.save(documentId, { kind: 'file', path: canonical, version, bindingVersion: current.binding.kind === 'file' ? current.binding.bindingVersion + 1 : 1 }, observer, saveIdentity, passphrase)
   }
 
   async renameDocument(input: Extract<DocumentHostRequest, { type: 'rename' }>): Promise<DocumentSnapshot> {
@@ -947,7 +1013,8 @@ export class DocumentHostService {
           }
           let unresolved = false
           try { this.fileCoordinator.assertResolved([], [entry.documentId]) } catch { unresolved = true }
-          if (!(entry.dirty ?? entry.savedRevision !== entry.revision) && !unresolved && !inputs.some(envelope => envelope.documentId === entry.documentId)) continue
+          if (!(entry.dirty ?? entry.savedRevision !== entry.revision) && !unresolved
+            && !inputs.some(envelope => envelope.documentId === entry.documentId) && !await this.inputs.hasStoredInput(entry.documentId)) continue
           summaries.push({ documentId: entry.documentId, epoch: entry.epoch, revision: entry.revision,
             binding: entry.binding, kind: entry.kind, name: name(entry.binding, entry.title), dirty: true, recoverable: true })
         }
@@ -974,7 +1041,10 @@ export class DocumentHostService {
           // A live dirty session is already authoritative. Listing its journal as
           // crash recovery races a view attachment and falsely blocks editing.
           if (this.registry.has(documentId)) continue
-          const state = await this.journal.recover(documentId)
+          const state = await this.journal.recover(documentId).catch(error => {
+            if (error instanceof GlxLockedError) return null
+            throw error
+          })
           let bindingUnresolved = false
           try { this.fileCoordinator.assertResolved([], [documentId]) } catch { bindingUnresolved = true }
           const drafts = state && await this.inputs.read(state)
@@ -1019,6 +1089,7 @@ export class DocumentHostService {
           if (raw) return this.attach(await this.registry.create(this.inputs.material(raw), '原始输入材料.txt'))
           throw new Error('正式恢复稿不存在；保留的原始输入可在原文件打开后认领')
         }
+        const recoverySource = state.binding
         if (input.mode === 'unbound') {
           if (this.registry.has(input.documentId))
             throw new Error('该恢复稿已经打开，请从文档另存为；未改变当前绑定')
@@ -1028,7 +1099,8 @@ export class DocumentHostService {
             ? path.basename(state.binding.path) : state.binding.suggestedName }
           state.savedRevision = null
         }
-        const restored = this.attach(await this.registry.restore(state))
+        const restored = this.attach(await this.registry.restore(state, state.model.resources.glx
+          ? () => GlxV2Driver.restore(state, this.glxWorkspace, recoverySource) : undefined))
         await this.refreshInputBinding(restored)
         return restored
       })

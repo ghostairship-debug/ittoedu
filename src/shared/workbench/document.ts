@@ -15,9 +15,20 @@ export type DocumentBinding =
   | { kind: 'untitled'; suggestedName: string }
   | { kind: 'file'; path: string; version: string | null; bindingVersion: number }
 
+/** A document-local identifier, never a path or a grant to read host files. */
+export interface MediaBlobRef {
+  readonly digest: string
+  readonly size: number
+  readonly mime: string
+  readonly chunkSize: 65536
+  readonly storageRef: string
+}
+
 export interface DocumentResources {
   assets: Record<string, Uint8Array>
   components: Record<string, Record<string, Uint8Array>>
+  /** GLX v2 edits use the source history of the manifest. Media stays outside snapshots. */
+  glx?: { media: Record<string, MediaBlobRef> }
 }
 
 export type DocumentModel =

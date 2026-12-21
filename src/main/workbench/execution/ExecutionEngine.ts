@@ -69,6 +69,8 @@ import { DEFAULT_PERMISSION_MODE, recordedPermissionMode, isInsideRoot, type App
 import { modelGenerationRetry, waitForGenerationRetry } from './modelGenerationRetry'
 import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas, officeFileFormat, filePatchEdit, filePatchEdits, namedFile, sourceDraft, agentFileMutationNames, isAgentFileTool, type AgentFileContext, type AgentFileOutcome, type AgentFileService } from '../../../core/tools/AgentFileTools'
 import { isOfficeContentTool, officeContentSchemas, officeEditOperation, withOfficeTools } from '../../../core/tools/OfficeContentTools'
+import { withProjectEditTool } from '../../../core/tools/ProjectFileTools'
+import { isGlxV2Model } from '../../../core/drivers/GlxV2Driver'
 import { taskNoteInputSchema, initialWorkingNote, continuedWorkingNote, prepareTaskNote } from '../../../core/tools/TaskNoteTools'
 import { artifactDeliverySource, delegationArtifactSource, hostArtifactSaveSchema, resolveArtifactSource, resolveJobArtifactSource } from '../../../core/tools/HostArtifactTools'
 import { CourseV10Driver } from '../../../core/drivers/CourseV10Driver'
@@ -3107,8 +3109,11 @@ export class ExecutionEngine {
         ? await this.officeAccess(frozen, documents, { runId, workspaceRoot: frozen.workspaceRoot, assemblyRoot,
           readOnlyRoots, permission, boundPaths: fileReadPaths }) : undefined
       const core = ordinaryRequest && !textOnly ? this.connectionTools(frozen.selection.connection) : []
-      const tools = professional ? await professional.initial(preparationSignal)
+      const hasWritableGlxV2 = documents.some(doc => isGlxV2Model(doc.model)
+        && !!frozen.documents.find(item => item.documentId === doc.documentId)?.writable.some(scope => scope.kind === 'document'))
+      const baseTools = professional ? await professional.initial(preparationSignal)
         : office ? withOfficeTools(core, office === 'write') : core
+      const tools = ordinaryRequest && !textOnly ? withProjectEditTool(baseTools, permission !== 'read-only' && hasWritableGlxV2) : baseTools
       if (professional && !options?.frozenReview) {
         const coursewareMethod = taskSkills.some(entry => entry.skill === 'orchestrate-courseware' && !entry.path && entry.result.kind === 'read')
         stableSystem.push(...await professional.guidance({ delegated: !!options?.delegatedBy, coursewareMethod, delivery: DELIVERY_GUIDANCE }))

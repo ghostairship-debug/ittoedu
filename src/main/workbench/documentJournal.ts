@@ -8,6 +8,9 @@ import { DocumentSaveFailure, type DocumentSaveIdentity, type DocumentSaveProof,
 import type { HtmlResourceSource } from './htmlImport/types'
 import { JournalBindingIndex, journalIdentity, type JournalBindingMetadata } from './JournalBindingIndex'
 import { DocumentJournalCodec, DocumentJournalDecoder } from './documentJournalCodec'
+import { bindGlxDocument, getGlxKey, GlxLockedError, protectGlx, protectGlxJson, readGlxJournalPayload, readGlxJson } from '../../core/glx/auxiliary'
+import { glxFileVersion, type GlxKey } from '../../core/glx/container'
+import { readGlxModel } from '../../core/drivers/GlxV2Driver'
 import { applyDocumentStateTransition } from '../../core/documents/documentStateEffects'
 import { captureDocumentSaveModel, prepareDocumentSave, markdownReferences, readPublishedSourceResources, resourcePath, resourceVersion,
   sourceResourceFiles, sourceDocumentFormat, validateSourcePublication, type CaptureDocumentSourceOptions } from './documentSourceResources'
@@ -21,6 +24,9 @@ const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest(
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
 const queues = new Map<string, Promise<unknown>>()
 type FileBinding = Extract<DocumentBinding, { kind: 'file' }>
+type SaveInput = Parameters<DocumentPersistence['save']>[0]
+type ContainerWriter = (temporary: string) => Promise<{ version: string; key: GlxKey }>
+type ContainerSave = SaveInput & { writeContainer: ContainerWriter }
 interface SaveIntent {
   schemaVersion: 1
   documentId: string
@@ -115,17 +121,23 @@ function checkState(state: DurableDocumentState, documentId: string): void {
   }
 }
 
-function record(state: DurableDocumentState): Buffer { return recordPayload(serialize(state)) }
+const journalScope = (filename: string) => 'journal:' + path.basename(filename)
+function frameRecord(target: string, state: DurableDocumentState, payload: Buffer): Buffer {
+  if (state.model.resources.glx && !getGlxKey(state.documentId)) throw new GlxLockedError()
+  return recordPayload(protectGlx(state.documentId, journalScope(target), payload))
+}
 
 /** Read one complete record at a time, so a long journal does not need a >2 GiB readFile buffer.
  * Only an incomplete final record is discarded; committed corruption still fails explicitly. */
 async function scan(filename: string, documentId?: string, options: { offset?: number; repairTail?: boolean;
+  passphrase?: string; onKey?(key: GlxKey): void
   onRecord?(offset: number): void; onCheckpoint?(offset: number, length: number): void; onCodec?(codec: DocumentJournalCodec): void } = {}): Promise<DurableDocumentState | null> {
   let file: Awaited<ReturnType<typeof fs.open>>
   try { file = await fs.open(filename, 'r') } catch (error) { if (missing(error)) return null; throw error }
   let offset = options.offset ?? 0, fileSize = 0
   const initialIdentity = await journalIdentity(filename)
   let latest: DurableDocumentState | null = null
+  let key: GlxKey | undefined
   const decoder = new DocumentJournalDecoder()
   const read = async (position: number, size: number): Promise<Buffer> => {
     const bytes = Buffer.allocUnsafe(size)
@@ -151,8 +163,10 @@ async function scan(filename: string, documentId?: string, options: { offset?: n
         || !createHash('sha256').update(payload).digest().equals(header.subarray(16)))
         throw new DocumentJournalError('journal-corrupt', '恢复日志完整记录校验失败')
       let state: DurableDocumentState
+      const opened = await readGlxJournalPayload(journalScope(filename), payload, options.passphrase, key)
+      key = opened.key
       try {
-        const decoded = decoder.decode(payload)
+        const decoded = decoder.decode(opened.bytes)
         if (decoded.type === 'transition') {
           if (!latest) throw new Error('恢复增量缺少完整checkpoint')
           state = applyDocumentStateTransition(latest, decoded.value)
@@ -162,7 +176,8 @@ async function scan(filename: string, documentId?: string, options: { offset?: n
           options.onCheckpoint?.(offset, end - offset)
         }
       } catch { throw new DocumentJournalError('journal-corrupt', '恢复日志完整记录无法解码或状态无效') }
-      if (path.basename(filename) !== `${digest(Buffer.from(state.documentId))}.journal`
+      if (Boolean(key) !== Boolean(state.model.resources.glx)
+        || path.basename(filename) !== `${digest(Buffer.from(state.documentId))}.journal`
         || latest && (state.documentId !== latest.documentId || state.sequence <= latest.sequence))
         throw new DocumentJournalError('journal-corrupt', '恢复日志身份或顺序损坏')
       latest = state; options.onRecord?.(offset); offset = end
@@ -180,11 +195,13 @@ async function scan(filename: string, documentId?: string, options: { offset?: n
     } finally { await handle.close() }
   }
   if (latest) checkState(latest, documentId ?? latest.documentId)
+  if (key) options.onKey?.(key)
   options.onCodec?.(decoder.writer())
   return latest
 }
 
-async function readSavedModel(filename: string, kind: DocumentKind, publication?: DocumentSourcePublication): Promise<DocumentModel> {
+async function readSavedModel(filename: string, kind: DocumentKind, publication?: DocumentSourcePublication, key?: GlxKey): Promise<DocumentModel> {
+  if (key) return readGlxModel(filename, key)
   const driver = kind === 'markdown' ? createMarkdownDriver() : kind === 'text' ? createTextDriver() : createDocumentArchiveDriver()
   const model = await driver.load(new Uint8Array(await fs.readFile(filename)))
   if (publication) return { ...model, resources: await readPublishedSourceResources(path.dirname(filename), publication) }
@@ -233,8 +250,9 @@ function markdownVersion(bodyVersion: string, attachments: [string, string][]): 
 
 /** Opening and saving use this same opaque version, including Markdown's local attachments. */
 export async function readDocumentFileVersion(filename: string, kind: DocumentKind, references?: readonly string[]): Promise<string | null> {
+  if (kind !== 'markdown') return glxFileVersion(filename)
   const file = await readVersionedBinaryDocument(filename)
-  if (!file || kind !== 'markdown') return file?.version ?? null
+  if (!file) return null
   const root = await fs.realpath(path.dirname(filename))
   const attachments = await markdownAttachmentVersions(root, references ?? await markdownReferences(file.bytes.toString('utf8')))
   return markdownVersion(file.version, attachments)
@@ -245,9 +263,10 @@ async function writeFlushed(filename: string, bytes: Uint8Array): Promise<void> 
   try { await handle.writeFile(bytes); await handle.sync() } finally { await handle.close() }
 }
 
-async function saveFile(input: Parameters<DocumentPersistence['save']>[0],
-  recordIntent: (target: FileBinding, expectedVersion: string, fileIdentity: string | null) => Promise<void>): ReturnType<DocumentPersistence['save']> {
+async function saveFile(input: SaveInput & { writeContainer?: ContainerWriter },
+  recordIntent: (target: FileBinding, expectedVersion: string, fileIdentity: string | null, key?: GlxKey) => Promise<void>): ReturnType<DocumentPersistence['save']> {
   if (input.binding.kind !== 'file') throw new Error('保存需要已选择的文件路径')
+  if (Boolean(input.model.resources.glx) !== Boolean(input.writeContainer)) throw new Error('GLX 必须使用受保护的容器写入接口')
   const binding = input.binding
   const root = await fs.realpath(path.dirname(path.resolve(binding.path)))
   const filename = path.join(root, path.basename(binding.path))
@@ -268,8 +287,8 @@ async function saveFile(input: Parameters<DocumentPersistence['save']>[0],
     // so an external save during either attachment scan is still observed.
     const attachments = targetReferences && await markdownAttachmentVersions(root, targetReferences)
     if (publication) await assertPublishedResources(root, publication)
-    const file = await readVersionedBinaryDocument(filename)
-    const version = file && attachments ? markdownVersion(file.version, attachments) : file?.version ?? null
+    const raw = await glxFileVersion(filename)
+    const version = raw && attachments ? markdownVersion(raw, attachments) : raw
     if (version !== binding.version) throw new DocumentJournalError('file-conflict', '磁盘文件或附件已改变，当前稿已保留')
   }
   await assertCurrent()
@@ -344,15 +363,19 @@ async function saveFile(input: Parameters<DocumentPersistence['save']>[0],
       }
     }
     // Source publications already checked these same captured bytes before sidecar preparation.
-    if (input.model.kind === 'text' && !input.sourcePublication && !Buffer.from(input.bytes).equals(Buffer.from(input.model.source, 'utf8'))) throw new Error('保存正文与固定文档版本不一致')
-    await writeFlushed(temporary, input.bytes)
+    let container: Awaited<ReturnType<ContainerWriter>> | undefined
+    if (input.writeContainer) container = await input.writeContainer(temporary)
+    else {
+      if (input.model.kind === 'text' && !input.sourcePublication && !Buffer.from(input.bytes).equals(Buffer.from(input.model.source, 'utf8'))) throw new Error('保存正文与固定文档版本不一致')
+      await writeFlushed(temporary, input.bytes)
+    }
     await assertCurrent()
     // The complete candidate version includes Markdown's referenced attachments.
     // Persist it before publishing the document, so restart can distinguish a
     // completed replacement from a prepared temporary file or an external edit.
-    const expectedVersion = await readDocumentFileVersion(temporary, input.model.kind, input.sourcePublication?.references)
+    const expectedVersion = container?.version ?? await readDocumentFileVersion(temporary, input.model.kind, input.sourcePublication?.references)
     if (!expectedVersion) throw new Error('保存候选文件不可读取')
-    await recordIntent({ kind: 'file', path: filename, version: binding.version, bindingVersion: binding.bindingVersion }, expectedVersion, await publicationIdentity(temporary))
+    await recordIntent({ kind: 'file', path: filename, version: binding.version, bindingVersion: binding.bindingVersion }, expectedVersion, await publicationIdentity(temporary), container?.key)
     await assertCurrent(input.sourcePublication)
     publishing = true
     if (binding.version === null) {
@@ -397,7 +420,8 @@ async function saveFile(input: Parameters<DocumentPersistence['save']>[0],
 }
 
 export interface DocumentJournal extends DocumentPersistence {
-  recover(documentId: string): Promise<DurableDocumentState | null>
+  recover(documentId: string, passphrase?: string): Promise<DurableDocumentState | null>
+  saveContainer(input: ContainerSave): ReturnType<DocumentPersistence['save']>
   list(): Promise<string[]>
   listBindings(): Promise<readonly JournalBindingMetadata[]>
   readonly recoveryIssues: readonly string[]
@@ -429,34 +453,45 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
   const bindings = new JournalBindingIndex()
   const checkedProjectInputs = new Set<string>()
   const unavailable = new Map<string, { documentId?: string; path?: string; message: string }>()
+  const intentKeys = new WeakMap<SaveIntent, GlxKey>()
+  // Save As/rekey can publish an intent before the new DEK is adopted. Keep
+  // that proof queryable through the live source key, even on rename failure.
+  const pendingKeys = new WeakMap<GlxKey, GlxKey>()
+  // Keep the locator for restart and workspace coordination. The suggested
+  // filename of an untitled draft can contain author text, unlike an opaque ID.
+  const indexState = (state: DurableDocumentState): DurableDocumentState => state.model.resources.glx && state.binding.kind === 'untitled'
+    ? { ...state, binding: { kind: 'untitled', suggestedName: 'GLX.glx' } } : state
   type DurableHead = Pick<DurableDocumentState, 'documentId' | 'epoch' | 'sequence' | 'revision' | 'savedRevision' | 'binding' | 'disposition'> & {
-    kind: DocumentKind; identity: string; checkpointOffset: number; checkpointLength: number; codec: DocumentJournalCodec
+    kind: DocumentKind; identity: string; checkpointOffset: number; checkpointLength: number; codec: DocumentJournalCodec; keyId?: string
   }
   const heads = new Map<string, DurableHead>()
   const pendingCheckpoints = new Map<string, DurableDocumentState>()
   const preparingCheckpoints = new Set<string>()
   const preparedSources = new WeakMap<DocumentModel, Omit<PublishedSourceObservation, 'documentId' | 'revision' | 'binding' | 'model'>>()
   const rememberHead = async (target: string, state: DurableDocumentState, checkpointOffset: number,
-    checkpointLength: number, codec: DocumentJournalCodec): Promise<void> => {
+    checkpointLength: number, codec: DocumentJournalCodec, keyId = getGlxKey(state.documentId)?.header.fileId): Promise<void> => {
     const identity = await journalIdentity(target)
     if (!identity) { heads.delete(target); return }
     heads.set(target, { documentId: state.documentId, epoch: state.epoch, sequence: state.sequence,
       revision: state.revision, savedRevision: state.savedRevision, binding: structuredClone(state.binding),
-      disposition: state.disposition ?? 'active', kind: state.model.kind, identity, checkpointOffset, checkpointLength, codec })
+      disposition: state.disposition ?? 'active', kind: state.model.kind, identity, checkpointOffset, checkpointLength, codec, keyId })
   }
   // Older indexes cannot tell whether a later revision is an Undo back to disk.
   // Keep their checkpoint offset and the stale binding used for unreadable journals.
   const needsBindingUpdate = (entry: JournalBindingMetadata | null) => !entry || entry.disposition === 'active'
     && entry.dirty === undefined && entry.savedRevision !== null && entry.revision !== entry.savedRevision
-  const load = async (target: string, documentId?: string): Promise<DurableDocumentState | null> => {
+  const load = async (target: string, documentId?: string, recovery?: { passphrase?: string }): Promise<DurableDocumentState | null> => {
     const known = await bindings.read(target)
     let offset = known?.offset ?? 0
     let checkpointLength = 0, codec = new DocumentJournalCodec()
-    const state = await scan(target, documentId, { offset,
+    let key: GlxKey | undefined
+    const state = await scan(target, documentId, { offset, passphrase: recovery?.passphrase, onKey: value => { key = value },
       onCheckpoint: (value, length) => { offset = value; checkpointLength = length }, onCodec: value => { codec = value } })
     if (state) {
-      await rememberHead(target, state, offset, checkpointLength, codec)
-      if (needsBindingUpdate(known)) await bindings.update(target, state, offset, heads.get(target)?.identity ?? null)
+      if (key && recovery && state.disposition === 'active' && !options.isLive?.(state.documentId))
+        bindGlxDocument(state.documentId, key, state.binding.kind === 'file' ? state.binding.path : undefined)
+      await rememberHead(target, state, offset, checkpointLength, codec, key?.header.fileId)
+      if (needsBindingUpdate(known)) await bindings.update(target, indexState(state), offset, heads.get(target)?.identity ?? null)
     } else heads.delete(target)
     return state
   }
@@ -489,12 +524,18 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
       await syncDirectory(directory)
     } finally { await fs.rm(temporary, { force: true }).catch(() => undefined) }
   }
-  const readIntentAt = async (documentId: string, source: string): Promise<SaveIntent | null> => {
+  const readIntentAt = async (documentId: string, source: string, passphrase?: string): Promise<SaveIntent | null> => {
     let bytes: string
     try { bytes = await fs.readFile(source, 'utf8') }
     catch (error) { if (missing(error)) return null; throw error }
-    let intent: SaveIntent
-    try { intent = JSON.parse(bytes) as SaveIntent } catch { throw new Error('保存恢复记录损坏') }
+    const key = getGlxKey(documentId)
+    const scope = 'intent:' + documentId
+    const record = await readGlxJson(scope, bytes, undefined, key && pendingKeys.get(key)).catch(error => {
+      if (error instanceof GlxLockedError && passphrase !== undefined) return readGlxJson(scope, bytes, passphrase)
+      throw error
+    })
+    const intent = record.value as SaveIntent
+    if (record.key) intentKeys.set(intent, record.key)
     if (intent.schemaVersion !== 1 || intent.documentId !== documentId || !intent.epoch ||
       !Number.isSafeInteger(intent.revision) || intent.revision < 0 ||
       !['markdown', 'text', 'course-v9', 'course-v10'].includes(intent.kind) ||
@@ -510,12 +551,12 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
     if (intent.sourcePublication) validateSourcePublication(intent.sourcePublication)
     return intent
   }
-  const readIntent = async (documentId: string, identity?: DocumentSaveIdentity): Promise<SaveIntent | null> => {
+  const readIntent = async (documentId: string, identity?: DocumentSaveIdentity, passphrase?: string): Promise<SaveIntent | null> => {
     if (identity) {
       const retained = await readIntentAt(documentId, retainedIntentFilename(documentId, identity))
       if (retained) return retained
     }
-    const current = await readIntentAt(documentId, intentFilename(documentId))
+    const current = await readIntentAt(documentId, intentFilename(documentId), passphrase)
     if (!identity || current?.saveIdentity && matchesSaveIdentity(current.saveIdentity, identity)) return current
     return null
   }
@@ -567,8 +608,19 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
     if (head?.disposition && head.disposition !== 'active') throw new DocumentJournalError('journal-sequence-conflict', '文档恢复记录已结束，不能重新激活')
     const codec = new DocumentJournalCodec()
     const prepared = state.schemaVersion === 3 ? codec.prepare('checkpoint', state) : undefined
-    const encoded = prepared ? recordPayload(prepared.payload) : record(state)
-    const before = await appendBytes(target, encoded)
+    const encoded = frameRecord(target, state, prepared?.payload ?? serialize(state))
+    let before = 0
+    if (head?.keyId && head.keyId !== getGlxKey(state.documentId)?.header.fileId) {
+      // A new DEK must cover the complete undo/redo graph. No delta may
+      // refer back to the old slot or depend on an obsolete password.
+      const temporary = `${target}.rekey-${randomUUID()}.tmp`
+      try {
+        await writeFlushed(temporary, encoded)
+        if (await journalIdentity(target) !== head.identity) throw new DocumentJournalError('journal-sequence-conflict', '切换保护期间恢复记录已改变')
+        await fs.rename(temporary, target)
+        await syncDirectory(directory)
+      } finally { await fs.rm(temporary, { force: true }).catch(() => undefined) }
+    } else before = await appendBytes(target, encoded)
     prepared?.commit()
     let recordOffset = before
     // Standalone checkpoints carry every promised effect/history/receipt/resource.
@@ -584,7 +636,7 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
     }
     await rememberHead(target, state, recordOffset, encoded.length, codec)
     pendingCheckpoints.delete(target)
-    await bindings.update(target, state, recordOffset, heads.get(target)?.identity ?? null).catch(() => undefined)
+    await bindings.update(target, indexState(state), recordOffset, heads.get(target)?.identity ?? null).catch(() => undefined)
   }
   const appendTransitionWithinQueue = async (target: string, transition: DocumentStateTransition, checkpoint: DurableDocumentState): Promise<void> => {
     const head = await verifiedHead(target, transition.documentId)
@@ -594,13 +646,14 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
     if (checkpoint.documentId !== transition.documentId || checkpoint.sequence !== transition.sequence
       || checkpoint.epoch !== transition.epoch || checkpoint.revision !== transition.revision || checkpoint.schemaVersion !== 3)
       throw new DocumentJournalError('journal-sequence-conflict', '恢复增量与当前checkpoint身份不一致')
+    if (head.keyId !== getGlxKey(checkpoint.documentId)?.header.fileId) return appendWithinQueue(target, checkpoint)
     const prepared = head.codec.prepare('transition', transition)
-    const encoded = recordPayload(prepared.payload)
+    const encoded = frameRecord(target, checkpoint, prepared.payload)
     const before = await appendBytes(target, encoded)
     // No reference becomes reusable before its containing record is durable.
     prepared.commit()
     await rememberHead(target, checkpoint, head.checkpointOffset, head.checkpointLength, head.codec)
-    await bindings.update(target, checkpoint, head.checkpointOffset, heads.get(target)?.identity ?? null).catch(() => undefined)
+    await bindings.update(target, indexState(checkpoint), head.checkpointOffset, heads.get(target)?.identity ?? null).catch(() => undefined)
     // Maintenance is independent of the accepted ACK. Capture the immutable state now;
     // if a newer suffix wins the queue, leave it in place rather than overwrite it.
     const deltaBytes = before + encoded.length - head.checkpointOffset - head.checkpointLength
@@ -617,10 +670,13 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
       pendingCheckpoints.delete(target)
       const prepare = async () => {
         if (!checkpoint || !head || head.sequence !== checkpoint.sequence || head.epoch !== checkpoint.epoch) return
-        const compacted = await createDocumentJournalCheckpoint(checkpoint)
+        const raw = await createDocumentJournalCheckpoint(checkpoint)
         await serial(fileKey(target), async () => {
           const current = await verifiedHead(target, checkpoint.documentId)
           if (!current || current.sequence !== checkpoint.sequence || current.epoch !== checkpoint.epoch || current.identity !== head.identity) return
+          if (current.keyId !== getGlxKey(checkpoint.documentId)?.header.fileId) return
+          const compacted = current.keyId
+            ? frameRecord(target, checkpoint, Buffer.from(raw.buffer, raw.byteOffset + HEADER_SIZE, raw.length - HEADER_SIZE - COMMIT.length)) : raw
           const temporary = `${target}.checkpoint-${randomUUID()}.tmp`
           try {
             await writeFlushed(temporary, compacted)
@@ -629,7 +685,7 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
             const codec = new DocumentJournalCodec()
             codec.adoptCheckpoint(checkpoint)
             await rememberHead(target, checkpoint, 0, compacted.length, codec)
-            await bindings.update(target, checkpoint, 0, heads.get(target)?.identity ?? null).catch(() => undefined)
+            await bindings.update(target, indexState(checkpoint), 0, heads.get(target)?.identity ?? null).catch(() => undefined)
           } finally { await fs.rm(temporary, { force: true }).catch(() => undefined) }
         })
       }
@@ -640,12 +696,17 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
       })
     })
   }
-  const reconcileSave = async (target: string, state: DurableDocumentState): Promise<DurableDocumentState> => {
+  const reconcileSave = async (target: string, state: DurableDocumentState, passphrase?: string): Promise<DurableDocumentState> => {
     if (state.disposition && state.disposition !== 'active') return state
     if (options.isLive?.(state.documentId)) return state
-    const intent = await readIntent(state.documentId)
+    const intent = await readIntent(state.documentId, undefined, passphrase)
     if (!intent) return state
-    if (!pendingSave(state, state.model.kind, intent)) {
+    // Even a clean save seals a fresh index. Its version must be acknowledged
+    // after interrupted publication, including when a later edit is pending.
+    const rewritten = intentKeys.has(intent) && state.binding.kind === 'file' && state.binding.version !== intent.expectedVersion
+      && state.epoch === intent.epoch && state.revision >= intent.revision && state.savedRevision === intent.revision
+      && isDeepStrictEqual(state.binding, intent.sourceBinding)
+    if (!pendingSave(state, state.model.kind, intent) && !rewritten) {
       if (state.savedRevision === intent.revision && isDeepStrictEqual(state.binding, { ...intent.targetBinding, version: intent.expectedVersion })) await options.onBindingRecovered?.(state, intent.sourceBinding)
       return state
     }
@@ -659,18 +720,20 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
     if (intent.fileIdentity && await publicationIdentity(targetPath) !== intent.fileIdentity) return state
     try { await assertPublishedResources(path.dirname(targetPath), intent.sourcePublication) }
     catch (error) { if (error instanceof DocumentJournalError || missing(error)) return state; throw error }
-    const diskModel = await readSavedModel(targetPath, intent.kind, intent.sourcePublication)
+    const key = intentKeys.get(intent)
+    const diskModel = await readSavedModel(targetPath, intent.kind, intent.sourcePublication, key)
     if (await readDocumentFileVersion(targetPath, intent.kind, intent.sourcePublication?.references) !== version || intent.fileIdentity && await publicationIdentity(targetPath) !== intent.fileIdentity) return state
     try { await assertPublishedResources(path.dirname(targetPath), intent.sourcePublication) }
     catch (error) { if (error instanceof DocumentJournalError || missing(error)) return state; throw error }
     const repaired: DurableDocumentState = { ...state, schemaVersion: state.schemaVersion === 3 ? 3 : 2, disposition: 'active', sequence: state.sequence + 1,
       savedRevision: intent.revision, savedModel: diskModel,
       binding: { ...intent.targetBinding, version } }
+    if (key) bindGlxDocument(state.documentId, key, targetPath)
     await appendWithinQueue(target, repaired)
     await options.onBindingRecovered?.(repaired, intent.sourceBinding)
     return repaired
   }
-  const recordSaveIntent = (input: Parameters<DocumentPersistence['save']>[0], targetBinding: FileBinding, expectedVersion: string, fileIdentity: string | null): Promise<void> => {
+  const recordSaveIntent = (input: SaveInput, targetBinding: FileBinding, expectedVersion: string, fileIdentity: string | null, key?: GlxKey): Promise<void> => {
     const target = filename(input.documentId)
     return serial(fileKey(target), async () => {
       const state = await verifiedHead(target, input.documentId)
@@ -691,8 +754,10 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
       const destination = intentFilename(input.documentId), temporary = `${destination}.${randomUUID()}.tmp`
       await fs.mkdir(directory, { recursive: true })
       try {
-        await writeFlushed(temporary, Buffer.from(JSON.stringify(intent)))
+        await writeFlushed(temporary, Buffer.from(protectGlxJson(input.documentId, 'intent:' + input.documentId, intent, key)))
         await fs.rename(temporary, destination)
+        const current = getGlxKey(input.documentId)
+        if (current && key && current !== key) pendingKeys.set(current, key)
         await syncDirectory(directory)
       } finally { await fs.rm(temporary, { force: true }).catch(() => {}) }
     })
@@ -719,7 +784,15 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
       })
       if (entry) found.push(entry)
       unavailable.delete(target)
-      } catch {
+      } catch (error) {
+        // A locked draft is not a corrupt file. Do not prevent a user from
+        // opening the project to unlock that draft, or repair/truncate it.
+        if (error instanceof GlxLockedError) {
+          const locked = await bindings.read(target, true)
+          if (locked?.disposition === 'active') found.push(locked)
+          unavailable.delete(target)
+          continue
+        }
         const prior = await bindings.read(target, true)
         const message = `一份文档恢复记录无法读取，原文件保留：${prior?.binding.kind === 'file' ? prior.binding.path : name}`
         unavailable.set(target, { ...(prior ? { documentId: prior.documentId } : {}),
@@ -730,7 +803,7 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
     for (const filename of unavailable.keys()) if (!names.includes(path.basename(filename))) unavailable.delete(filename)
     return found
   }
-  const saveCaptured = (input: Parameters<DocumentPersistence['save']>[0], prepared: boolean): ReturnType<DocumentPersistence['save']> => {
+  const saveCaptured = (input: SaveInput & { writeContainer?: ContainerWriter }, prepared: boolean): ReturnType<DocumentPersistence['save']> => {
     const frozen = { ...input }
     if (frozen.binding.kind !== 'file') return Promise.reject(new Error('保存需要已选择的文件路径'))
     const binding = frozen.binding
@@ -746,7 +819,7 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
           frozen.model = prepared.model; frozen.sourcePublication = prepared.sourcePublication
         }
         if (frozen.sourcePublication) validateSourcePublication(frozen.sourcePublication)
-        const saved = await saveFile(frozen, (target, expectedVersion, fileIdentity) => recordSaveIntent(frozen, target, expectedVersion, fileIdentity))
+        const saved = await saveFile(frozen, (target, expectedVersion, fileIdentity, key) => recordSaveIntent(frozen, target, expectedVersion, fileIdentity, key))
         const observation = preparedSources.get(frozen.model)
         preparedSources.delete(frozen.model)
         if (observation) {
@@ -759,6 +832,7 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
   }
   return {
     async prepareSave(input) {
+      if (input.model.resources.glx) return { model: input.model }
       let directoryDependency = false
       let sources: HtmlResourceSource[] = []
       const prepared = await prepareDocumentSave(input.model, input.sourceBinding, { currentSource: options.currentSource,
@@ -799,24 +873,29 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
       const target = filename(frozen.documentId)
       return serial(fileKey(target), () => appendWithinQueue(target, frozen))
     },
-    recover(documentId) {
+    recover(documentId, passphrase) {
       const target = filename(documentId)
       return serial(fileKey(target), async () => {
-        const state = await load(target, documentId)
-        return state && (!state.disposition || state.disposition === 'active') ? reconcileSave(target, state) : null
+        const state = await load(target, documentId, { passphrase })
+        return state && (!state.disposition || state.disposition === 'active') ? reconcileSave(target, state, passphrase) : null
       })
     },
     discard(documentId) {
       const target = filename(documentId)
       return serial(fileKey(target), async () => {
-        const state = await load(target, documentId)
+        // Registry close has already finalized and released the DEK. Its
+        // authenticated terminal head suffices to retire this exact journal.
+        const head = heads.get(target)
+        const terminal = head?.keyId && head.disposition !== 'active' && head.identity === await journalIdentity(target) ? head : undefined
+        const state = terminal ? null : await load(target, documentId)
         // Discard applies to the authoring draft, not an uncertain disk write.
         // Do not require proof I/O to succeed just to close the document; an
         // unreadable intent remains available for the original query/diagnosis.
         let retainIntent = true
         try {
           const intent = await readIntent(documentId)
-          retainIntent = Boolean(intent && (!state || !acknowledgedSave(state, state.model.kind, intent)))
+          retainIntent = Boolean(intent && (terminal ? !acknowledgedSave(terminal, terminal.kind, intent)
+            : !state || !acknowledgedSave(state, state.model.kind, intent)))
         } catch { /* Keep the unclassified publication evidence. */ }
         if (state && (!state.disposition || state.disposition === 'active')) {
           await appendWithinQueue(target, { ...state, schemaVersion: state.schemaVersion === 3 ? 3 : 2, disposition: 'discarded', sequence: state.sequence + 1 })
@@ -851,7 +930,7 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
           const version = await readDocumentFileVersion(intent.targetBinding.path, intent.kind, intent.sourcePublication?.references)
           if (version !== intent.expectedVersion) return null
           await assertPublishedResources(path.dirname(intent.targetBinding.path), intent.sourcePublication)
-          const savedModel = await readSavedModel(intent.targetBinding.path, intent.kind, intent.sourcePublication)
+          const savedModel = await readSavedModel(intent.targetBinding.path, intent.kind, intent.sourcePublication, intentKeys.get(intent))
           if (await readDocumentFileVersion(intent.targetBinding.path, intent.kind, intent.sourcePublication?.references) !== version) return null
           await assertPublishedResources(path.dirname(intent.targetBinding.path), intent.sourcePublication)
           return { identity, documentId, epoch: intent.epoch, savedRevision: intent.revision,
@@ -878,6 +957,7 @@ export function createDocumentJournal(options: { directory: string; isLive?(docu
       return serial(fileKey(target), () => scan(target, documentId, { repairTail: false }))
     },
     save(input) { return saveCaptured(deserialize(serialize(input)) as typeof input, false) },
+    saveContainer(input) { return saveCaptured(input, true) },
     savePrepared(input) { return saveCaptured(input, true) },
   }
 }

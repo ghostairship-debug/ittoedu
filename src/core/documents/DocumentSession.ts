@@ -1,7 +1,7 @@
 import type {
   DocumentBinding, DocumentDriver, DocumentEvent, DocumentModel, DocumentOperation,
   DocumentDispatchOptions, DocumentOperationResult, DocumentPersistence, DocumentSnapshot, DurableDocumentState,
-  DocumentSourceChange, DocumentVersionEvent, DocumentAcceptedChange, DocumentSnapshotHead,
+  DocumentSourceChange, DocumentVersionEvent, DocumentAcceptedChange, DocumentSnapshotHead, MediaBlobRef,
 } from '../../shared/workbench/document'
 import { isSourceDocumentModel } from '../../shared/workbench/document'
 import { documentDigest, documentOperationDigest } from './documentDigest'
@@ -13,6 +13,11 @@ import { retainDocumentResourceBytes } from '../drivers/resources'
 import { normalizeCourseDocumentModel, normalizeCourseDocumentRecovery } from '../drivers/workProjectRecovery'
 import { createWorkProjectMigrationMap, type WorkProjectMigrationMap } from '../../shared/contracts/component-platform/workProjectMigration'
 import { checkComponentExpectations, ComponentOperationConflict } from '../drivers/courseV10Operations'
+import type { GlxV2Driver } from '../drivers/GlxV2Driver'
+
+function glxDriver(driver: DocumentDriver): GlxV2Driver | undefined {
+  return 'saveContainer' in driver ? driver as GlxV2Driver : undefined
+}
 
 export interface CreateDocumentSession {
   documentId: string
@@ -49,6 +54,7 @@ function nextState(state: DurableDocumentState): DurableDocumentState {
 }
 
 function capturedResources(current: DocumentModel, original: DocumentModel, captured: DocumentModel) {
+  if (current.resources.glx) return current.resources
   const resources = { assets: { ...current.resources.assets }, components: { ...current.resources.components } }
   for (const [key, bytes] of Object.entries(captured.resources.assets))
     if (resources.assets[key] === original.resources.assets[key]) resources.assets[key] = bytes
@@ -112,7 +118,7 @@ export class DocumentSession {
       ? createWorkProjectMigrationMap([input.model.project]) : undefined)
     const model = normalizeCourseDocumentModel(input.model, courseProjectMigrationIds)
     driver.validate(model)
-    const revision = model.kind === 'course-v9' || model.kind === 'course-v10' ? model.project.revision : 0
+    const revision = model.kind === 'course-v9' || model.kind === 'course-v10' ? model.project.revision : glxDriver(driver)?.initialRevision ?? 0
     const state: DurableDocumentState = {
       schemaVersion: 3, disposition: 'active', documentId: input.documentId, epoch: input.epoch, sequence: 0,
       revision, savedRevision: input.saved ? revision : null,
@@ -121,8 +127,29 @@ export class DocumentSession {
       past: [], future: [], operations: [], stoppedRuns: [],
     }
     if (input.saved) state.savedModel = state.model
-    await persistence.append(state)
+    await DocumentSession.initialize(state, driver, persistence)
     return new DocumentSession(state, driver, persistence)
+  }
+
+  /** A GLX manifest uses source History but must never fall through to plaintext persistence. */
+  private static async initialize(state: DurableDocumentState, driver: DocumentDriver, persistence: DocumentPersistence): Promise<void> {
+    const glx = glxDriver(driver)
+    if (!!state.model.resources.glx !== !!glx) throw new Error('GLX 工程与文档驱动不一致')
+    try {
+      if (glx) await glx.activate(state)
+      await persistence.append(state)
+    } catch (error) {
+      await glx?.close(false)
+      throw error
+    }
+  }
+
+  get glx(): GlxV2Driver | undefined { return glxDriver(this.driver) }
+
+  readMediaRef(id: string): MediaBlobRef | undefined {
+    const media = this.state.model.resources.glx?.media
+    if (this.closed || !media || !Object.hasOwn(media, id)) return
+    return Object.freeze({ ...media[id] })
   }
 
   static async restore(input: DurableDocumentState, epoch: string, driver: DocumentDriver, persistence: DocumentPersistence): Promise<DocumentSession> {
@@ -141,7 +168,7 @@ export class DocumentSession {
     state.disposition = 'active'
     state.epoch = epoch
     state.sequence += 1
-    await persistence.append(state)
+    await DocumentSession.initialize(state, driver, persistence)
     const session = new DocumentSession(state, driver, persistence)
     session.recovered = documentHasUnsavedChanges(state)
     return session
@@ -190,7 +217,7 @@ export class DocumentSession {
 
   readSavedSource(): string | undefined {
     const model = this.state.savedModel ?? (this.state.savedRevision !== null ? this.modelAtRevision(this.state.savedRevision) : undefined)
-    return model && isSourceDocumentModel(model) ? model.source : undefined
+    return model && !model.resources.glx && isSourceDocumentModel(model) ? model.source : undefined
   }
 
   readUndoHead(): Pick<DocumentSnapshot, 'undoHead'> {
@@ -272,7 +299,7 @@ export class DocumentSession {
     this.notifyVersion()
     const head = this.readHead(), model = this.state.model
     const { kind: _kind, projectId: _projectId, ...facts } = head
-    const update = effect && createDocumentModelUpdate(effect)
+    const update = !model.resources.glx && effect && createDocumentModelUpdate(effect)
     for (const listener of this.listeners) {
       // A disconnected/throwing view cannot turn a durable success into a retry.
       let snapshot: DocumentSnapshot | undefined
@@ -418,6 +445,7 @@ export class DocumentSession {
           }
           candidate = { ...candidate, resources: retainDocumentResourceBytes(candidate.resources, next.model.resources) }
         }
+        if (!!candidate.resources.glx !== !!this.glx) throw new Error('不能通过正文命令切换 GLX 容器格式')
         changed = !documentEqual(candidate, this.state.model)
         if (changed) {
           candidate = this.driver.withRevision(candidate, this.state.revision + 1)
@@ -581,6 +609,7 @@ export class DocumentSession {
       const next = nextState(this.state)
       if (loaded.courseProjectMigrationIds) next.courseProjectMigrationIds = structuredClone(loaded.courseProjectMigrationIds)
       const candidate = { ...structuredClone(loaded.model), resources: retainDocumentResourceBytes(loaded.model.resources, next.model.resources) }
+      if (!!candidate.resources.glx !== !!this.glx) throw new Error('磁盘格式已改变，当前稿已保留')
       const before = this.state.model
       const denied = this.authoringGuard?.(before, candidate)
       if (denied) throw Object.assign(new Error(denied.message), { code: denied.code })
@@ -608,7 +637,8 @@ export class DocumentSession {
       // Rebased course revisions are recoverable drafts until those exact bytes are saved.
       next.savedRevision = loaded.matchesDisk && documentDigest(next.model) === documentDigest(loaded.model) ? next.revision : null
       next.sequence += 1
-      await this.persist(next)
+      if (this.glx) await this.glx.reconcile(this.state.binding.path, loaded.version, () => this.persist(next))
+      else await this.persist(next)
       this.accept(next)
       if (commit) this.notifyCommit(commit)
       if (accepted) this.notify(undefined, accepted.kind === 'course-v10' ? accepted.forward : undefined, accepted, input.baseRevision)
@@ -630,6 +660,9 @@ export class DocumentSession {
           read: () => { assertActive(); return this.read() },
           acknowledgeSave: async proof => {
             assertActive()
+            // A disk receipt alone cannot switch a live container or its key.
+            if (this.glx && this.glx.container?.version !== proof.binding.version)
+              throw new DocumentSaveFailure('unknown', new Error('GLX 保存结果尚未接管，请重新打开已发布的工程确认'))
             if (proof.documentId !== this.state.documentId || proof.savedRevision > this.state.revision)
               throw new Error('保存查证对应的版本不属于当前文档')
             if (this.state.savedRevision !== null && this.state.savedRevision > proof.savedRevision) return this.read()
@@ -676,7 +709,7 @@ export class DocumentSession {
   }
 
   /** Captures r in the queue; disk I/O does not block edits of r+1. */
-  save(binding?: DocumentBinding, observer?: DocumentSaveObserver, saveIdentity?: DocumentSaveIdentity): Promise<DocumentSnapshot> {
+  save(binding?: DocumentBinding, observer?: DocumentSaveObserver, saveIdentity?: DocumentSaveIdentity, passphrase?: string | null): Promise<DocumentSnapshot> {
     const observe = (progress: DocumentSaveProgress) => { try { observer?.(progress) } catch { /* Observation cannot change document persistence. */ } }
     const target = binding ? structuredClone(binding) : undefined
     const identity = saveIdentity ? structuredClone(saveIdentity) : undefined
@@ -702,22 +735,35 @@ export class DocumentSession {
       })
       let persistenceCalled = false
       try {
-        const prepared = this.persistence.prepareSave
+        const glx = this.glx
+        if (!!captured.model.resources.glx !== !!glx || !glx && passphrase !== undefined) throw new Error('GLX 保存方式与当前文档不匹配')
+        const prepared = !glx && this.persistence.prepareSave
           ? await this.persistence.prepareSave({ model: captured.model, sourceBinding: sourceBinding!, targetBinding: captured.binding })
           : { model: captured.model }
         const denied = this.authoringGuard?.(captured.model, prepared.model)
         if (denied) throw Object.assign(new Error(denied.message), { code: denied.code })
         captured.model = prepared.model
-        const bytes = await this.driver.serialize(captured.model)
-        persistenceCalled = true
-        const savedBinding = await (this.persistence.savePrepared ?? this.persistence.save).call(this.persistence, { documentId: captured.documentId, revision: captured.revision, model: captured.model, binding: captured.binding, bytes,
-          ...(prepared.sourcePublication ? { sourcePublication: prepared.sourcePublication } : {}), ...(identity ? { saveIdentity: identity } : {}) })
+        const input = { documentId: captured.documentId, revision: captured.revision, model: captured.model, binding: captured.binding,
+          ...(prepared.sourcePublication ? { sourcePublication: prepared.sourcePublication } : {}), ...(identity ? { saveIdentity: identity } : {}) }
+        let savedBinding: Extract<DocumentBinding, { kind: 'file' }>
+        let adopt: (() => Promise<string[]>) | undefined
+        if (glx) {
+          persistenceCalled = true
+          const published = await glx.saveContainer(this.persistence, input, !!target, passphrase)
+          savedBinding = published.binding
+          adopt = published.adopt
+        } else {
+          const bytes = await this.driver.serialize(captured.model)
+          persistenceCalled = true
+          savedBinding = await (this.persistence.savePrepared ?? this.persistence.save).call(this.persistence, { ...input, bytes })
+        }
         return await this.serial(async () => {
+          const warnings = adopt ? await adopt() : prepared.sourcePublication?.diagnostics.map(diagnostic => diagnostic.message) ?? []
           const next = nextState(this.state)
           next.binding = structuredClone(savedBinding)
           next.savedRevision = captured.revision
           next.savedModel = captured.model
-          if (this.persistence.prepareSave) {
+          if (!glx && this.persistence.prepareSave) {
             // Only the Session publishes these captured dependencies. A later edit owns its changed resources.
             if (next.revision === captured.revision) next.model = { ...next.model, resources: captured.model.resources }
             else next.model = { ...next.model, resources: capturedResources(next.model, originalModel!, captured.model) }
@@ -736,7 +782,7 @@ export class DocumentSession {
             this.notify(undefined, effect.kind === 'course-v10' ? effect.forward : undefined, effect, next.revision)
           } else this.notifyState()
           observe({ status: 'saved', savedRevision: captured.revision, currentRevision: this.state.revision, binding: structuredClone(savedBinding),
-            warnings: prepared.sourcePublication?.diagnostics.map(diagnostic => diagnostic.message) ?? [] })
+            warnings })
           return this.read()
         })
       } catch (error) {
@@ -774,6 +820,7 @@ export class DocumentSession {
       }
       this.versionListeners.clear()
       this.commitListeners.clear()
+      await this.glx?.close()
       return true
     })
   }

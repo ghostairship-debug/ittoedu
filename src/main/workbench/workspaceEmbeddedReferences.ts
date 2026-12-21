@@ -1,6 +1,7 @@
 import { strFromU8, unzipSync } from 'fflate'
 import { imageSourceAssetId } from '../../core/course/embeddedImage'
 import { usedOriginalIds } from '../../core/course/embeddedSourceLink'
+import type { ProjectData } from '../../core/v2/guolingProject'
 import { componentDefinitionBuiltinKey, programWorkbooks, type ComponentAsset, type ComponentInstance,
   type CourseProjectV10, type EmbeddedWorkbookOrigin, type OfficeInternalReference, type WorkspaceSourceLink } from '../../shared/contracts/component-platform/project'
 import { courseProjectV10Schema } from '../../shared/contracts/component-platform/schema'
@@ -9,7 +10,8 @@ import { readDesignArchive } from '../../shared/workbench/designArchive'
 import type { DocumentModel, DocumentResources } from '../../shared/workbench/document'
 import type { EmbeddedOfficeField } from '../../shared/workbench/embeddedOffice'
 import { describeWorkbookCells, workbookAddress } from '../../shared/workbench/workbookRuntime'
-import { workbookAreas, type WorkspaceEmbeddedSource, type WorkspaceSourceFormat } from '../../shared/workbench/workspaceLinks'
+import { workbookAreas, workspaceSourceType, type WorkspaceEmbeddedSource, type WorkspaceOfficeSource,
+  type WorkspaceSourceFormat } from '../../shared/workbench/workspaceLinks'
 import { wordTargetKey } from '../../shared/workbench/workspaceOfficeLinks'
 import { wordSources } from '../../shared/workbench/wordSources'
 import { inspectDocx } from './office/docxContent'
@@ -147,9 +149,41 @@ function fieldLocation(project: CourseProjectV10, item: Source, field?: Field) {
   return field.label + '（' + (pages.join('、') || '仅原件中') + '）'
 }
 
-/** For one explicitly selected, saved GLX. Physical paths are never treated
- * as original identities. Several independent copies can share one ZIP entry. */
-export function workspaceEmbeddedSources(bytes: Uint8Array): Source[] {
+/** Supplied by the authorized host, never deserialized from a caller's IPC
+ * request. A session or a parsed .guoling/ snapshot can be used before save. */
+export interface AuthorizedProjectRead { snapshot(): ProjectData }
+type ProjectRead = Uint8Array | AuthorizedProjectRead
+
+function projectSources({ deck, canvas, bindings }: ProjectData): Source[] {
+  const originals = new Map<string, Source>()
+  const pageTitles = new Map(deck.pages.map((page, index) => [page.id, '第 ' + (index + 1) + ' 页 · ' + page.title]))
+  function original(path: string) {
+    const format = workspaceSourceType(path)
+    if (!format) return
+    if (!originals.has(path)) originals.set(path, source(path, path.split('/').at(-1)!, format))
+    return originals.get(path)
+  }
+  for (const page of deck.pages) original(page.path)?.views.push({
+    instanceId: page.id, location: pageTitles.get(page.id)!, detail: '页面',
+  })
+  for (const block of canvas.blocks) original(block.path)?.views.push({
+    instanceId: block.id, location: pageTitles.get(block.pageId)!, detail: block.shared ? '共享原件' : '独立副本',
+  })
+  for (const { from, to } of bindings.links) {
+    const target = original(to.path)
+    const locations = new Set(target?.views.map(view => view.location))
+    original(from.path)?.readers.push({
+      id: to.path, name: target?.name ?? to.path, format: target?.format ?? 'html',
+      location: [...locations].join('、') || '仅原件，暂无展示',
+      fields: [(from.sheet ? from.sheet + '!' : '') + from.field + ' → ' + to.field],
+      ...(from.sheet && { areas: { sheet: from.sheet, ranges: [from.field] } }),
+    })
+  }
+  for (const { path } of [...bindings.trials ?? [], ...bindings.publicCells ?? []]) original(path)
+  return [...originals.values()]
+}
+
+export function workspaceEmbeddedSources(bytes: ProjectRead): Source[] {
   return workspaceEmbeddedInventory(bytes).internal
 }
 
@@ -189,11 +223,19 @@ function resourcePaths(index: Uint8Array, project: CourseProjectV10): Record<str
 
 /** The picker needs only the manifest. Include a workbook read indirectly
  * through Word, PowerPoint or a design even without a table on the canvas. */
-export function workspaceEmbeddedWorkbooks(bytes: Uint8Array): EmbeddedWorkbookOrigin[] {
+export function workspaceEmbeddedWorkbooks(bytes: ProjectRead): EmbeddedWorkbookOrigin[] {
   return projectWorkbookChoices(bytes).map(item => item.embedded)
 }
 
-export function projectWorkbookChoices(bytes: Uint8Array) {
+function projectChoices(project: ProjectData) {
+  return projectSources(project).filter(item => item.format === 'xlsx').map(item => ({
+    embedded: { projectId: project.manifest.projectId, assetId: item.id, name: item.name },
+    hint: item.views[0]?.location ?? item.readers[0]?.name,
+  }))
+}
+
+export function projectWorkbookChoices(bytes: ProjectRead) {
+  if ('snapshot' in bytes) return projectChoices(bytes.snapshot())
   const project = savedProject(bytes, false)?.project
   if (!project) return []
   const active = usedOriginalIds(project)
@@ -213,7 +255,18 @@ export function projectWorkbookChoices(bytes: Uint8Array) {
 
 /** A workspace file and a Git revision use the same exact saved workbook.
  * Names are labels only. Never substitute a similarly named original. */
-export function readGlxWorkbook(bytes: Uint8Array, embedded: EmbeddedWorkbookOrigin) {
+export function readGlxWorkbook(bytes: ProjectRead, embedded: EmbeddedWorkbookOrigin):
+  Pick<WorkspaceOfficeSource, 'name' | 'version' | 'bytes' | 'workbookMoves'> {
+  if ('snapshot' in bytes) {
+    const project = bytes.snapshot()
+    const book = projectChoices(project).find(({ embedded: item }) =>
+      item.projectId === embedded.projectId && item.assetId === embedded.assetId)
+    const original = book && project.files[book.embedded.assetId]
+    if (!book || !(original instanceof Uint8Array)) throw new Error('来源工程或工作簿已变化，请重新选择工作簿。')
+    const moves = project.bindings.workbookMoves?.find(item => item.path === embedded.assetId)
+    return { bytes: new Uint8Array(original), name: book.embedded.name, version: resourceContentSha256(original),
+      ...(moves && { workbookMoves: structuredClone(moves.edits) }) }
+  }
   const saved = savedProject(bytes)
   if (!saved || saved.project.id !== embedded.projectId) throw new Error('来源工程已变化，请重新选择工程中的工作簿。')
   const asset = saved.project.assets[embedded.assetId]
@@ -226,14 +279,19 @@ export function readGlxWorkbook(bytes: Uint8Array, embedded: EmbeddedWorkbookOri
   return { bytes: original, name: originalName(asset), version, ...(asset.workbookMoves && { workbookMoves: asset.workbookMoves }) }
 }
 
-export function workspaceEmbeddedInventory(bytes: Uint8Array): { projectId?: string; internal: Source[] } {
+export function workspaceEmbeddedInventory(bytes: ProjectRead): { projectId?: string; internal: Source[] } {
+  if ('snapshot' in bytes) {
+    const project = bytes.snapshot()
+    return { projectId: project.manifest.projectId, internal: projectSources(project) }
+  }
   const saved = savedProject(bytes)
   return saved ? { projectId: saved.project.id, internal: embeddedSources(saved.project, saved.read) } : { internal: [] }
 }
 
 /** The active GLX may not have a saved path or an archive yet. Read its
  * current model and borrow just the originals needed for labels. */
-export function currentEmbeddedSources(model: Extract<DocumentModel, { kind: 'course-v10' }>): WorkspaceEmbeddedSource[] {
+export function currentEmbeddedSources(model: Extract<DocumentModel, { kind: 'course-v10' }> | AuthorizedProjectRead): WorkspaceEmbeddedSource[] {
+  if ('snapshot' in model) return projectSources(model.snapshot())
   return embeddedSources(model.project, () => model.resources.assets)
 }
 

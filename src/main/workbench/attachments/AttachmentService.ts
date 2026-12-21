@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { promises as fs } from 'node:fs'
+import { createReadStream, promises as fs, type Stats } from 'node:fs'
 import path from 'node:path'
+import { GLX_CHUNK_SIZE as chunkSize, openGlx, stageGlxMedia, type GlxKey } from '../../../core/glx/container'
+import type { MediaBlobRef } from '../../../shared/workbench/document'
 import { fileResourceMime } from '../../../shared/document/fileResourceMime'
 import { attachmentMediaType, attachmentSnapshotSchema, type AttachmentReader, type AttachmentSnapshot, type AttachmentRepresentation, type AttachmentExtractor, type AttachmentPageRange } from '../../../shared/workbench/attachments'
 import { prepareImageResource } from '../admittedImageResource'
@@ -35,6 +37,32 @@ const attachmentId = (value: unknown): value is string => typeof value === 'stri
 interface ReleaseIntent { version: 1; workspaceId: string; conversationId: string; attachmentIds: string[] }
 export interface AttachmentLiveConversation { workspaceId: string; conversationId: string; attachmentIds: string[] }
 function abort(signal?: AbortSignal) { signal?.throwIfAborted() }
+type FileProgress = { signal?: AbortSignal; onProgress?: (loaded: number, total: number) => void }
+
+/** Only one block in flight. The consumer must finish reading before publishing. */
+async function* fileChunks(file: fs.FileHandle, before: Stats, options: FileProgress) {
+  abort(options.signal)
+  options.onProgress?.(0, before.size)
+  const changed = () => new AttachmentError('source-changed', '附件在读取期间已改变，请重新添加')
+  for (let position = 0; position < before.size;) {
+    const buffer = Buffer.allocUnsafe(Math.min(chunkSize, before.size - position))
+    for (let offset = 0; offset < buffer.length;) {
+      abort(options.signal)
+      const { bytesRead } = await file.read(buffer, offset, buffer.length - offset, position + offset)
+      if (!bytesRead) throw changed()
+      offset += bytesRead
+    }
+    position += buffer.length
+    options.onProgress?.(position, before.size)
+    abort(options.signal)
+    yield buffer
+  }
+  const after = await file.stat()
+  if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs)
+    throw changed()
+  abort(options.signal)
+}
+
 function imageMode(format: string, mode?: 'auto' | 'all') {
   return mode === 'auto' || format === 'pptx' && mode === 'all' ? { imageMode: mode } : {}
 }
@@ -159,7 +187,36 @@ export class AttachmentService implements AttachmentReader {
     return { snapshot, bytes: Uint8Array.from(bytes) }
   }
 
-  async receivePath(input: { authorizationId: string; name?: string }, options: { signal?: AbortSignal; onProgress?: (loaded: number, total: number) => void } = {}): Promise<AttachmentSnapshot> {
+  /** Main-only. The session supplies the private encrypted staging directory and
+   * owns the returned reader. Only ref belongs in the model or IPC. */
+  async importMedia(input: { authorizationId: string }, options: FileProgress & { directory: string; key: GlxKey }) {
+    abort(options.signal)
+    if (!this.options.resolveAuthorizedPath) throw new AttachmentError('path-not-authorized', '没有已授权的文件读取入口')
+    const authorized = await this.options.resolveAuthorizedPath(input.authorizationId)
+    const mime = attachmentMediaType(fileResourceMime(authorized.path))
+    if (!mime) throw new AttachmentError('unsupported-representation', '附件不是受支持的媒体文件')
+    const file = await fs.open(authorized.path, 'r')
+    try {
+      const before = await file.stat()
+      if (!before.isFile() || !before.size) throw new AttachmentError('not-a-file', '媒体必须是非空普通文件')
+      const id = randomUUID(), storageRef = `media/${id}`, filename = path.join(options.directory, `${id}.glx`)
+      // The container hashes the incoming stream while sealing each block. No
+      // plaintext copy is installed in the ordinary conversation blob store.
+      const stats = await stageGlxMedia(filename, options.key,
+        { id: storageRef, size: before.size, stream: () => fileChunks(file, before, options) })
+      try {
+        abort(options.signal)
+        const ref: MediaBlobRef = Object.freeze({ storageRef, mime, size: before.size, chunkSize, digest: stats.digests[storageRef] })
+        const previous = await openGlx(filename, options.key)
+        return { ref, previous, stream: () => previous.stream(storageRef), bytesWritten: stats.bytesWritten }
+      } catch (error) {
+        await fs.unlink(filename)
+        throw error
+      }
+    } finally { await file.close() }
+  }
+
+  async receivePath(input: { authorizationId: string; name?: string }, options: FileProgress = {}): Promise<AttachmentSnapshot> {
     input = structuredClone(input)
     abort(options.signal)
     if (!this.options.resolveAuthorizedPath) throw new AttachmentError('path-not-authorized', '没有已授权的文件读取入口')
@@ -169,36 +226,79 @@ export class AttachmentService implements AttachmentReader {
 
   /** Main-only entry; the caller already resolved the user's file/home grant. Not exposed to renderer paths. */
   async receiveAuthorizedFile(authorized: { path: string; kind?: 'file' | 'workspace'; authorizationId: string; name?: string },
-    options: { signal?: AbortSignal; onProgress?: (loaded: number, total: number) => void } = {}): Promise<AttachmentSnapshot> {
+    options: FileProgress = {}): Promise<AttachmentSnapshot> {
     abort(options.signal)
     const handle = await fs.open(authorized.path, 'r')
-    let bytes: Buffer
     try {
       const before = await handle.stat()
       if (!before.isFile()) throw new AttachmentError('not-a-file', '附件必须是普通文件')
-      abort(options.signal)
-      options.onProgress?.(0, before.size)
-      const chunks: Buffer[] = []; let total = 0
-      while (true) {
-        abort(options.signal)
-        const chunk = Buffer.alloc(65536)
-        const { bytesRead } = await handle.read(chunk)
-        if (!bytesRead) break
-        total += bytesRead
-        chunks.push(chunk.subarray(0, bytesRead))
-        abort(options.signal)
-        options.onProgress?.(total, before.size)
+      const name = authorized.name ?? path.basename(authorized.path)
+      const source = { kind: authorized.kind ?? 'file', authorizationId: authorized.authorizationId, pathHint: authorized.path }
+      const chunks = fileChunks(handle, before, options)
+      const mime = attachmentMediaType(fileResourceMime(name))
+      if (before.size && mime) {
+        // Maintain the existing image/PDF/ZIP signature precedence.
+        const prefix = Buffer.alloc(12)
+        await handle.read(prefix, 0, prefix.length, 0)
+        if (!imageType(prefix) && prefix.toString('ascii', 0, 5) !== '%PDF-' && !prefix.subarray(0, 2).equals(Buffer.from('PK')))
+          return await this.receiveMediaSnapshot(name, source, mime, chunks, options.signal)
       }
-      const after = await handle.stat()
-      if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) throw new AttachmentError('source-changed', '附件在读取期间已改变，请重新添加')
-      bytes = Buffer.concat(chunks)
+      const bytes = Buffer.alloc(before.size)
+      let offset = 0
+      for await (const chunk of chunks) offset += chunk.copy(bytes, offset)
+      return this.receiveOwnedBytes({ name, source, bytes }, options)
     } finally { await handle.close() }
-    return this.receiveBytes({ name: authorized.name ?? path.basename(authorized.path), bytes, source: { kind: authorized.kind ?? 'file', authorizationId: authorized.authorizationId, pathHint: authorized.path } }, options)
+  }
+
+  /** Existing conversation media remain immutable attachments, using their
+   * original storage contract. GLX imports use encrypted staging above. */
+  private async receiveMediaSnapshot(name: string, source: ReceiveAttachmentBytes['source'], mediaType: string,
+    chunks: AsyncIterable<Buffer>, signal?: AbortSignal) {
+    await this.ensureDirectories()
+    const temporary = path.join(this.directory, 'blobs', `${randomUUID()}.tmp`)
+    const output = await fs.open(temporary, 'wx', 0o600)
+    try {
+      const hasher = createHash('sha256')
+      let byteLength = 0
+      try {
+        for await (const chunk of chunks) {
+          hasher.update(chunk)
+          byteLength += chunk.length
+          await output.writeFile(chunk)
+        }
+        await output.sync()
+      } finally { await output.close() }
+      const digest = hasher.digest('hex'), blobRef = { digest, byteLength }
+      const snapshot = attachmentSnapshotSchema.parse({ schemaVersion: 1, id: randomUUID(), capturedAt: Date.now(), state: 'added',
+        name, source: { ...source, readOnly: true }, mediaType, byteLength, digest, blobRef, gaps: [],
+        representations: [{ id: 'original-file', kind: 'file', mediaType, blobRef,
+          provenance: { originalDigest: digest, originalByteLength: byteLength, complete: true, downsampled: false, producer: 'original-v1' } }] })
+      await this.serialStorage(async () => {
+        abort(signal)
+        const destination = path.join(this.directory, 'blobs', digest)
+        try { await fs.link(temporary, destination) }
+        catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+          const stat = await fs.lstat(destination)
+          if (!stat.isFile() || stat.size !== byteLength) throw new AttachmentError('corrupt-blob', '附件存储中已有不同内容')
+          const existing = createHash('sha256')
+          for await (const chunk of createReadStream(destination, { highWaterMark: chunkSize, signal })) existing.update(chunk)
+          if (existing.digest('hex') !== digest) throw new AttachmentError('corrupt-blob', '附件存储中已有不同内容')
+        }
+        abort(signal)
+        await this.install(path.join(this.directory, 'snapshots', `${snapshot.id}.json`), Buffer.from(JSON.stringify(snapshot)))
+      })
+      return snapshot
+    } finally { await fs.unlink(temporary) }
   }
 
   async receiveBytes(input: ReceiveAttachmentBytes, options: { signal?: AbortSignal } = {}): Promise<AttachmentSnapshot> {
     // Copy before the first await: changing a caller's buffer cannot change an admitted snapshot.
-    const bytes = Buffer.from(input.bytes), source = structuredClone(input.source), name = input.name, declared = input.declaredMediaType
+    return this.receiveOwnedBytes({ ...input, bytes: Buffer.from(input.bytes), source: structuredClone(input.source) }, options)
+  }
+
+  private async receiveOwnedBytes(input: Omit<ReceiveAttachmentBytes, 'bytes'> & { bytes: Buffer }, options: { signal?: AbortSignal }) {
+    const { bytes, source, name, declaredMediaType: declared } = input
     abort(options.signal)
     const digest = hash(bytes), blobRef = { digest, byteLength: bytes.length }
     const provenance = { originalDigest: digest, originalByteLength: bytes.length, complete: true, downsampled: false }

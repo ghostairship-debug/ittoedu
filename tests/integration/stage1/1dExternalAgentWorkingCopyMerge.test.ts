@@ -1,0 +1,160 @@
+// @vitest-environment node
+import { existsSync } from 'node:fs'
+import { link, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { ProjectEditSession } from '../../../src/core/v2/projectEdit'
+import { GlxWorkingCopyBridge } from '../../../src/main/workbench/external/GlxWorkingCopyBridge'
+import { ExternalMcpService, type ExternalMcpServiceOptions } from '../../../src/main/workbench/external/ExternalMcpService'
+
+const html = '<h1 id="title">未存标题</h1><p id="body">原文</p>'
+const original = 'originals/票房.xlsx'
+
+function draft() {
+  const pages = ['home', 'other'].map(id => ({ id, title: id, path: id + '.html', width: 800, height: 600 }))
+  const blocks = pages.map(({ id }) => ({ id: id + '-view', pageId: id, path: original, shared: true,
+    frame: { x: 0, y: 0, w: 400, h: 300, z: 0 } }))
+  const session = new ProjectEditSession({
+    manifest: { schemaVersion: 2, projectId: 'p', title: '剧场', entry: 'home.html' },
+    deck: { pages, toc: [{ pageIds: ['home', 'other'] }] },
+    canvas: { blocks, cameras: [], states: [] }, bindings: { links: [] },
+    files: { 'home.html': '已存', 'other.html': '<p>文稿</p>', [original]: new Uint8Array([1, 2, 3]) },
+  })
+  const next = session.snapshot()
+  Object.assign(next.files, { 'home.html': html, 'style.css': 'h1 {color:teal}', 'app.js': 'run(42)',
+    'data/input.json': '{"count":12}', [original]: new Uint8Array([0, 255, 44]) })
+  session.commit(next, session.revision)
+  return session
+}
+
+describe('外接 Agent 持有一个不可变基稿和独立标准文件目录', () => {
+  it('完整物化未存手改，重排后按标识合并，一次撤销只移除本轮改动', async () => {
+    const session = draft(), before = session.snapshot()
+    const copy = await GlxWorkingCopyBridge.materialize(session)
+    try {
+      for (const [name, content] of Object.entries(before.files)) {
+        const value = await readFile(join(copy.root, name))
+        expect(typeof content === 'string' ? value.toString() : new Uint8Array(value)).toEqual(content)
+      }
+      expect(existsSync(join(copy.root, '.guoling'))).toBe(false)
+      const human = session.snapshot()
+      human.files['home.html'] = html.replace('未存标题', '人改标题')
+      human.files['style.css'] = 'h1 {color:blue}'
+      human.canvas.blocks[0]!.frame.x = 43
+      session.commit(human, session.revision)
+      await writeFile(join(copy.root, 'home.html'), '<p id="body">外接改文</p><h1 id="title">未存标题</h1>')
+      await writeFile(join(copy.root, original), new Uint8Array([9, 8]))
+      await writeFile(join(copy.root, 'app.js'), 'run(43)')
+      expect((await copy.merge()).status).toBe('applied')
+      const merged = session.snapshot()
+      expect(merged.files).toMatchObject({ 'home.html': '<p id="body">外接改文</p><h1 id="title">人改标题</h1>',
+        'style.css': 'h1 {color:blue}', 'app.js': 'run(43)' })
+      expect([...merged.files[original]!]).toEqual([9, 8])
+      expect(merged.canvas).toEqual(human.canvas)
+      expect(session.undo()).toBe(true)
+      expect(session.snapshot()).toEqual(human)
+      expect(session.undo()).toBe(true)
+      expect(session.snapshot()).toEqual(before)
+    } finally { await copy.release() }
+    expect(existsSync(copy.root)).toBe(false)
+  })
+
+  it('同字段与二进制冲突保留双方，整批不覆盖，释放目录后仍能取到外部提议', async () => {
+    const session = draft(), copy = await GlxWorkingCopyBridge.materialize(session)
+    const human = session.snapshot()
+    human.files['home.html'] = html.replace('原文', '人稿')
+    human.files[original] = new Uint8Array([1])
+    session.commit(human, session.revision)
+    const external = html.replace('原文', '外稿')
+    try {
+      await writeFile(join(copy.root, 'home.html'), external)
+      await writeFile(join(copy.root, original), new Uint8Array([2]))
+      await writeFile(join(copy.root, 'app.js'), 'run(77)')
+      const result = await copy.merge()
+      await copy.release()
+      if (result.status !== 'conflict') throw new Error('应返回三方冲突')
+      expect(result.conflicts).toEqual(expect.arrayContaining([
+        expect.objectContaining({ path: 'home.html', base: html, human: human.files['home.html'], external, reason: 'same-field' }),
+        expect.objectContaining({ path: original, reason: 'binary' }),
+      ]))
+      expect(result.pending).toContainEqual({ path: 'app.js', external: 'run(77)' })
+      expect(session.snapshot()).toEqual(human)
+    } finally { await copy.release() }
+  })
+
+  it.each([
+    ['<p>abcd</p>', '<p>xbcd</p>', '<p>abcy</p>'],
+    ['<p id="a">原文</p><p id="b">原文</p>', '<p id="a" class="hot">人稿</p><p id="b">原文</p>',
+      '<p id="b">原文</p><p id="a">原文</p>'],
+  ])('同处修改或重排后无法定位时保留双方 %s', async (base, human, external) => {
+    const session = draft()
+    const next = session.snapshot()
+    next.files['home.html'] = base
+    session.commit(next, session.revision)
+    const copy = await GlxWorkingCopyBridge.materialize(session)
+    try {
+      next.files['home.html'] = human
+      session.commit(next, session.revision)
+      await writeFile(join(copy.root, 'home.html'), external)
+      expect(await copy.merge()).toMatchObject({ status: 'conflict', conflicts: [{ base, human, external }] })
+      expect(session.snapshot().files['home.html']).toBe(human)
+    } finally { await copy.release() }
+  })
+
+  it.each(['.guoling', '.GUOLING'])('不接收直接写入 %s/deck.json 的工作副本', async dir => {
+    const session = draft(), before = session.snapshot(), copy = await GlxWorkingCopyBridge.materialize(session)
+    try {
+      await mkdir(join(copy.root, dir))
+      await writeFile(join(copy.root, dir, 'deck.json'), '{}')
+      await writeFile(join(copy.root, 'home.html'), '不可提交')
+      await expect(copy.merge()).rejects.toThrow(/guoling/i)
+      expect(session.snapshot()).toEqual(before)
+    } finally { await copy.release() }
+  })
+
+  it('拒收硬链接', async () => {
+    const session = draft(), copy = await GlxWorkingCopyBridge.materialize(session)
+    try {
+      await link(join(copy.root, 'app.js'), join(copy.root, 'alias.js'))
+      await expect(copy.merge()).rejects.toThrow(/链接/)
+    } finally { await copy.release() }
+  })
+})
+
+it('受管 ACP 仅在明确成功后回流，停止撤权不提交临时改动', async () => {
+  const session = draft()
+  const doc = { documentId: 'document', epoch: 'episode', revision: session.revision, writable: [{ kind: 'document' }] } as const
+  let run = ''
+  const service = new ExternalMcpService({
+    settings: { read: async () => ({ permission: 'workspace' }) },
+    conversations: { readWorkspace: async () => ({ rootPath: process.cwd() }) },
+    registry: { list: () => [], get: () => ({ readIdentity: () => ({ dirty: false }) }) },
+    files: { releaseRun() {} },
+    gateway: {
+      ordinaryTools: () => [], beginRun({ runId }: { runId: string }) { run = runId },
+      prepareTaskSkills: async () => [], currentDocumentFacts: async () => [{ ...doc, target: 'page' }],
+      stop() {}, runIdsForDocument: () => [run],
+    },
+    workspaceRoot: async () => process.cwd(),
+    managedConversation: { workspaceId: 'space', conversationId: 'thread', workingCopySession: async () => ({ session }) },
+  } as unknown as ExternalMcpServiceOptions)
+  async function start() {
+    const task = await service.prepareManagedTask({ documents: [doc] })
+    expect(task.workingCopyRunId).toBe(run)
+    expect(task.capabilityContext).toContain('project.edit')
+    const { root } = JSON.parse(task.capabilityContext.split('\n')[1]!)
+    return root as string
+  }
+  try {
+    const first = await start()
+    await writeFile(join(first, 'home.html'), '已中止')
+    await service.suspendManaged()
+    expect(existsSync(first)).toBe(false)
+    expect(session.snapshot().files['home.html']).toBe(html)
+    const second = await start()
+    await writeFile(join(second, 'home.html'), '已完成')
+    expect((await service.completeManagedWorkingCopy(run)).status).toBe('applied')
+    expect(session.snapshot().files['home.html']).toBe('已完成')
+    expect(existsSync(second)).toBe(false)
+  } finally { await service.close() }
+})
