@@ -47,7 +47,7 @@ export async function prepareOfficeBundle(target: Target, selected: string[]) {
   async function workbook(id: string): Promise<Prepared> {
     const run = window.desktopAPI?.embeddedWorkbook
     if (!run) throw new Error('当前环境无法读取工作簿。')
-    const snapshot = await readFieldWorkbook(target, id, run)
+    const snapshot = await readFieldWorkbook(target, id, request => run({ ...request, delivery: true }))
     return { file: { id, format: 'xlsx', name: filename(id, 'xlsx'), linked: 0 }, bytes: snapshot.bytes,
       version: snapshot.binding.fileVersion, sheets: snapshot.inspection.sheets, dependencies: new Set(), warnings: [] }
   }

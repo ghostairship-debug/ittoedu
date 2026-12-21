@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { unzipSync } from 'fflate'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createBlankCourseProjectV10 } from '../../src/core/course/createCourseProjectV10'
 import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
@@ -50,7 +50,14 @@ it('delivers a single selected deck with its Word and Excel sources, including s
     applyOfficeContent(undefined, { operation: 'create', format: 'pptx',
       slides: [{ title: '春游通知', body: ['已有 41 人报名。', '另有 12 位家长。'] }] }),
   ])
-  add('book', '甲/报名.xlsx', book.bytes)
+  // An external editor kept the previous result. GLX reads the formula, but
+  // the receiver of the standalone workbook may use just the saved cache.
+  const parts = unzipSync(book.bytes), sheet = 'xl/worksheets/sheet1.xml'
+  const stale = strFromU8(parts[sheet]!).replace('<v>41</v>', '<v>39</v>')
+  expect(stale).toContain('<v>39</v>')
+  parts[sheet] = strToU8(stale)
+  const input = zipSync(parts)
+  add('book', '甲/报名.xlsx', input)
   add('other', '乙/报名.xlsx', another.bytes)
   add('private', '私有原表.xlsx', another.bytes)
   add('doc', '通知.docx', await mark(word.bytes, 'cell', '41'), { cell: { assetId: 'book', sheet: '统计', cell: 'C1' } })
@@ -68,6 +75,9 @@ it('delivers a single selected deck with its Word and Excel sources, including s
   expect(bundle.files.map(f => [f.id, f.linked])).toEqual([['book',0],['doc',1],['other',0],['slides',3]])
   const files = unzipSync(bundle.bytes)
   expect(Object.keys(files).sort()).toEqual(['报名.xlsx','报名（2）.xlsx','通知.docx','说明.pptx'].sort())
+  expect(strFromU8(unzipSync(files['报名.xlsx']!)[sheet]!)).toContain('<v>41</v>')
+  expect(strFromU8(unzipSync(target.resources.assets.book!)[sheet]!)).toBe(stale)
+  expect(bundle.officeCopies.find(copy => copy.id === 'book')?.bytes).toEqual(files['报名.xlsx'])
   const delivered = files['通知.docx']
   const links = inspectOfficeFields(files['说明.pptx']).fields
   expect(inspectOfficeFields(delivered).fields).toMatchObject([{ id: 'cell',

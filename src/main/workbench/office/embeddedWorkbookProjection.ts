@@ -8,7 +8,7 @@ import { calculateXlsxTrialSeries } from './xlsxTrialSeries'
 
 /** Worker only. The editor needs an identity for in-flight edits and clipboard
  * transfers. This virtual binding is never resolved as a workspace file. */
-export async function projectEmbeddedWorkbook({ id, name, bytes, expectedVersion, content, selection }: EmbeddedWorkbookRequest): Promise<EmbeddedWorkbookResult> {
+export async function projectEmbeddedWorkbook({ id, name, bytes, expectedVersion, content, selection, delivery }: EmbeddedWorkbookRequest): Promise<EmbeddedWorkbookResult> {
   if (content && content.format !== 'xlsx') throw new Error('内嵌工作簿只能应用 Excel 修改。')
   const before = bytes && resourceContentSha256(bytes)
   if (expectedVersion !== undefined && expectedVersion !== before)
@@ -24,8 +24,10 @@ export async function projectEmbeddedWorkbook({ id, name, bytes, expectedVersion
   const diagnostics = prepared?.diagnostics ?? []
   // Imported cells can have stale or missing caches. A read or formatting
   // operation computes a projection without rewriting the source package.
+  let outgoing: Uint8Array | undefined
   if (!prepared?.calculation) {
-    const preview = await recalculateXlsx(pkg)
+    const preview = await recalculateXlsx(pkg, undefined, delivery ? 'delivery' : 'edit')
+    outgoing = preview.deliveryBytes
     diagnostics.push(...preview.diagnostics.filter(item => item.code !== 'formula-caches-cleared'))
   }
   const inspection = inspectXlsx(pkg)
@@ -33,8 +35,8 @@ export async function projectEmbeddedWorkbook({ id, name, bytes, expectedVersion
   const filename = name?.trim().split(/[\\/]/).pop() || '工作簿'
   const path = 'glx:' + encodeURIComponent(id) + '/' + filename + (/\.xlsx$/i.test(filename) ? '' : '.xlsx')
   const snapshot = {
-    binding: { path, fileVersion: prepared ? resourceContentSha256(source) : before!, bindingVersion: 1 },
-    bytes: source, inspection, history: { undoDepth: 0, redoDepth: 0, entries: [] },
+    binding: { path, fileVersion: outgoing || prepared ? resourceContentSha256(outgoing ?? source) : before!, bindingVersion: 1 },
+    bytes: outgoing ?? source, inspection, history: { undoDepth: 0, redoDepth: 0, entries: [] },
     ...(diagnostics.length ? { diagnostics } : {}),
   }
   const result: EmbeddedWorkbookResult = { snapshot, ...(rowMoves.length && { rowMoves }) }

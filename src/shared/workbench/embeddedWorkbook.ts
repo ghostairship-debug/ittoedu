@@ -11,6 +11,8 @@ export const embeddedWorkbookRequestSchema = z.strictObject({
   name: z.string().optional(),
   bytes: z.custom<Uint8Array>(value => value instanceof Uint8Array).optional(),
   expectedVersion: z.string().min(1).optional(),
+  /** Return the standalone workbook with current formula caches. GLX keeps its input bytes. */
+  delivery: z.literal(true).optional(),
   content: officeEditContentSchema.optional(),
   selection: xlsxTrialSeriesRequest.omit({ binding: true }).optional(),
 })

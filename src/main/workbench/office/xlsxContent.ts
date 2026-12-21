@@ -841,7 +841,8 @@ export function projectXlsxCalculation(pkg: OfficePackage) {
   return { allSheets, formulas, diagnostics, input: { sheets: model, names, date1904 } }
 }
 
-export async function recalculateXlsx(pkg: OfficePackage, creation?: OfficeRequest<'xlsx', 'create'>): Promise<{ calculation: OfficeCalculation; diagnostics: OfficeDiagnostic[] }> {
+export async function recalculateXlsx(pkg: OfficePackage, creation?: OfficeRequest<'xlsx', 'create'>,
+  purpose: 'edit' | 'delivery' = 'edit'): Promise<{ calculation: OfficeCalculation; diagnostics: OfficeDiagnostic[]; deliveryBytes?: Uint8Array }> {
   const { allSheets, formulas, diagnostics, input } = projectXlsxCalculation(pkg)
   let results = new Map<string, { value: string | number | boolean; error: boolean }>()
   if (!diagnostics.length && formulas.length) {
@@ -855,15 +856,25 @@ export async function recalculateXlsx(pkg: OfficePackage, creation?: OfficeReque
   }
   const complete = diagnostics.length === 0 && formulas.every(formula => results.has(formula.key))
   const values: OfficeCalculation['values'] = []
+  const delivery = purpose === 'delivery'
+  const strings = delivery ? sharedStrings(pkg) : []
   for (const { sheet, cell, ref, key } of formulas) {
-    clearCellValue(cell, false)
     const result = results.get(key)
     if (result) {
       const { value, error } = result
-      writeScalar(cell, value, true, error)
       values.push({ sheet: sheet.name, cell: ref, value, ...(error ? { error: true } : {}) })
-    }
+      if (delivery && cellScalar(cell, strings) === value && (cell.getAttribute('t') === 'e') === error) continue
+    } else if (delivery) continue
+    clearCellValue(cell, false)
+    if (result) writeScalar(cell, result.value, true, result.error)
     pkg.write(sheet.part)
+  }
+  if (delivery) {
+    // Preserve calculation settings, formula groups and any unsupported caches
+    // in the copy. Never let an unverified cache supply a new live reference.
+    const deliveryBytes = pkg.changed.size ? pkg.save() : undefined
+    if (!complete) for (const { cell, key } of formulas) if (!results.has(key)) clearCellValue(cell, false)
+    return { calculation: { engine: 'univer', status: complete ? 'complete' : 'partial', values }, diagnostics, deliveryBytes }
   }
   if (!complete) {
     const pending = formulas.filter(item => !results.has(item.key))

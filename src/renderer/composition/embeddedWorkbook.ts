@@ -1,5 +1,6 @@
 import { embeddedSource, planEmbeddedWorkbookEdit, planWorkbookBinding, planWorkbookUnbinding, planWorkbookInsertion, planWorkbookLink, planWorkbookView,
   type WorkbookInsertOptions, type WorkbookLinkInput, type WorkbookRunner } from '../../core/course/embeddedWorkbook'
+import { readFieldWorkbook } from '../../core/course/embeddedOfficeFields'
 import type { EmbeddedSourceAddress } from '../../core/course/embeddedSourceLink'
 import { workbookCopyEdits } from '../../core/course/workbookRowIdentity'
 import type { OfficeEditContent } from '../../shared/workbench/officeFiles'
@@ -89,8 +90,9 @@ export async function extractEmbeddedWorkbook(kernel: EditorStoreKernel, instanc
 
 export async function extractWorkbookAsset(target: CapturedCourseTarget, assetId: string, kernel: EditorStoreKernel) {
   if (!window.desktopAPI?.extractWorkbook) throw new Error('当前环境无法取出工作簿。')
-  const name = target.project.assets[assetId].filename ?? '工作簿.xlsx', bytes = target.resources.assets[assetId]
+  const name = target.project.assets[assetId].filename ?? '工作簿.xlsx'
   const snapshot = kernel.readView().documents.find(item => item.documentId === target.documentId)
+  const { bytes } = await readFieldWorkbook(target, assetId, request => run({ ...request, delivery: true }))
   const saved = await window.desktopAPI.extractWorkbook({ name, bytes })
   if (saved && snapshot?.epoch === target.epoch) {
     const remembered = await rememberOfficeCopy(officeCopyOrigin(target, assetId, snapshot), bytes)
