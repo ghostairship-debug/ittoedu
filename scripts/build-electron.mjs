@@ -1,4 +1,5 @@
 import { spawn, execFileSync } from 'node:child_process'
+import { build } from 'esbuild'
 import { existsSync, lstatSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -37,12 +38,19 @@ child.on('exit', async (code) => {
   process.exitCode = code ?? 1
   if (code === 0) {
     try {
+      // Standalone HTML embeds selected playback functions via toString().
+      // Compact our module once, before a document is ever opened or saved.
+      const playback = path.join(output, 'components', 'web', 'authoringDom.js')
+      await build({
+        entryPoints: [playback], outfile: playback, allowOverwrite: true,
+        platform: 'node', target: 'es2022', minify: true, charset: 'utf8', sourcemap: 'linked',
+      })
       await writePixabayDefaultKey(output)
       const builtAt = new Date().toISOString()
       let revision = 'unversioned'
       try { revision = execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], { cwd: workspace, windowsHide: true, encoding: 'utf8' }).trim() } catch { /* Building a source archive is supported. */ }
       writeFileSync(path.join(output, 'main', 'build-info.json'), JSON.stringify({ buildId: `${builtAt.replace(/[:.]/g, '-')}-${revision}`, builtAt, revision }))
     }
-    catch { console.error('Pixabay default key build failed'); process.exitCode = 1 }
+    catch (error) { console.error('Electron post-build failed', error); process.exitCode = 1 }
   }
 })
