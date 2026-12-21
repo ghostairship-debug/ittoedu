@@ -1243,6 +1243,39 @@ it('shows the author draft and the human change while patching the actual untitl
   expect(session.read()).toMatchObject({ model: { source: human }, undoDepth: before.undoDepth })
 })
 
+it('carries the merged caption beside its original when the program can render either version', async () => {
+  const path = '剧场.html'
+  const html = '<html><body><!--' + 'x'.repeat(25000) + '--><main></main><script>document.querySelector("main").innerHTML='
+    + "'<p class=\"show\">Morning / East</p>'</script></body></html>"
+  const source = patchHtmlAuthoringRecords(html, {
+    show: { kind: 'text', binding: { kind: 'dom', path: [
+      { tag: 'body', index: 1 }, { tag: 'main', index: 0 }, { tag: 'p', index: 0, attributes: { class: 'show' } },
+    ], textIndex: 0, baseline: 'Morning / East' }, overrides: { text: 'Morning / South' } },
+  })
+  const { documents, send, bodies, workspace } = await desktop((_, i) => !i
+    ? { name: 'file.patch', input: { path, oldText: 'Morning', newText: 'Evening' } }
+    : i === 1 ? { name: 'file.grep', input: { path, query: 'Evening / South' } } : '好的。')
+  const filename = join(workspace.rootPath, path)
+  await writeFile(filename, source)
+  const { documentId, epoch, revision } = await documents.open(filename)
+  const ask = (text: string, revision: number) => send(text, {
+    documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }],
+  })
+  const run = await ask('改为晚上，保留手改的地点。', revision)
+  const current = documents.registry.get(documentId).read()
+  expect(current).toMatchObject({ dirty: true, undoDepth: 1, revision: revision + 1 })
+  expect(current.model).toMatchObject({ source: expect.stringContaining('Evening / South') })
+  await ask('现在票面会显示什么？', current.revision)
+  for (const material of [String(bodies[1].messages.at(-1)?.content), bodies[3].messages.map(m => String(m.content)).join('\n')]) {
+    expect(material).toContain('Morning / South')
+    expect(material).toContain('Evening / East')
+    expect(material).toContain('Evening / South')
+  }
+  expect(run.tools[1].result).toMatchObject({ kind: 'read', data: { matches: [],
+    handEdits: [{ key: 'show', textRevision: { baseline: 'Evening / East', text: 'Evening / South' } }] } })
+  expect(await readFile(filename, 'utf8')).toBe(source)
+})
+
 it('shows the parent of a local caption and patches its source apart from the playback copy', async () => {
   const page = '<html><body><button id="first"></button><script>const caption="上午班";const label=document.createElement("span");label.textContent=caption;document.querySelector("button").append(label)</script></body></html>'
   const raw = patchHtmlAuthoringRecords(page, {
@@ -2043,27 +2076,82 @@ it.each(['partial', 'partial with version', 'same response', 'full'])(
     expect(await readFile(filename, 'utf8')).toBe(original)
   })
 
+type Wire = { input: { role?: string; type?: string; content?: { text?: string }[]; tools?: { name: string }[] }[]
+  tools: { name: string }[]; prompt_cache_key?: string }
+
+function nativeReply(i: number, answer: string | Call[]) {
+  const output = typeof answer === 'string'
+    ? [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: answer }] }]
+    : answer.map((call, j) => ({ type: 'function_call', name: wire(call.name), call_id: 'call-' + i + '-' + j, arguments: JSON.stringify(call.input) }))
+  return new Response('data: ' + JSON.stringify({ type: 'response.completed',
+    response: { id: 'response-' + i, status: 'completed', output } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } })
+}
+
+function latestTarget(request: Wire) {
+  const facts = request.input.flatMap(item => item.role === 'user' ? item.content?.map(p => p.text) ?? [] : [])
+    .findLast(text => text?.includes('"currentDocuments"'))
+  return facts && JSON.parse(facts.slice(facts.indexOf('{'))).currentDocuments[0]?.target
+}
+
+it('preserves a saved human title through indexed Responses reads, two patches and a save', async () => {
+  const path = 'garden.html'
+  const blocks = ['function startTime(){return "08:00"}', 'function endTime(){return "17:00"}']
+  const changes = [blocks[0].replace('08', '10'), blocks[1].replace('17', '19')]
+  const original = '<!doctype html><title>园艺社手改</title><body><script>' + '/* distant source */\n'.repeat(1700)
+    + blocks.join('\n') + '\n</script></body>'
+  const requests: Wire[] = []
+  const h = await desktop((body, i) => {
+    if (!i) return nativeReply(i, '收到。')
+    const request = body as unknown as Wire
+    requests.push(request)
+    if (i === 1) {
+      const text = request.input.flatMap(item => item.content?.map(p => p.text) ?? []).join('\n')
+      return nativeReply(i, ['startTime', 'endTime'].map((name, j) => ({ name: 'file.read',
+        input: { path, offset: Number(text.match(new RegExp(name + '@(\\d+)'))?.[1]), limit: blocks[j].length } })))
+    }
+    if (i === 2) return nativeReply(i, blocks.map((oldText, j) => ({ name: 'file.patch', input: { path, oldText, newText: changes[j] } })))
+    if (i === 3) return nativeReply(i, [{ name: 'file.save', input: { target: latestTarget(request) } }])
+    return nativeReply(i, '已保存新时间。')
+  }, 'gpt-6.3-astra')
+  enableDelivery(h)
+  await h.send('收到请回复。')
+  const filename = join(h.workspace.rootPath, path)
+  await writeFile(filename, original)
+  const { documentId, epoch, revision } = await h.documents.open(filename)
+  const run = await h.send('保留标题，调整两处时间并保存。', { documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+  expect(run.tools.map(tool => tool.call.name)).toEqual(['file.read', 'file.read', 'file.patch', 'file.patch', 'file.save'])
+  expect(run.tools.at(-1)?.result).toMatchObject({ kind: 'read', data: { status: 'saved' } })
+  expect(await readFile(filename, 'utf8')).toBe(original.replace(blocks[0], changes[0]).replace(blocks[1], changes[1]))
+  expect(requests).toHaveLength(4)
+  const first = JSON.stringify(requests[0].input)
+  expect(first).toContain('园艺社手改')
+  expect(first.includes('distant source')).toBe(false)
+  for (const [i, block] of blocks.entries()) expect(run.tools[i].result).toMatchObject({ kind: 'read', data: { text: block } })
+  for (const [i, request] of requests.slice(1).entries()) {
+    expect(request.prompt_cache_key).toBe(requests[0].prompt_cache_key)
+    expect(request.tools).toEqual(requests[0].tools)
+    expect(request.input.slice(0, requests[i].input.length)).toEqual(requests[i].input)
+  }
+  const delta = JSON.stringify(requests[2].input.slice(requests[1].input.length))
+  expect(delta.match(/10:00|19:00/g)).toHaveLength(2)
+  expect(delta).not.toContain('documentResult')
+  expect(latestTarget(requests[2])).toBeTruthy()
+})
+
 it('keeps a native Responses prefix through file opening, editing and saving in the ordinary desktop path', async () => {
   const path = 'open-day.html', updated = page.replace('9 席', '8 席')
-  type Wire = { input: { role?: string; type?: string; content?: { text?: string }[]; tools?: { name: string }[] }[]
-    tools: { name: string }[]; prompt_cache_key?: string }
   const requests: Wire[] = []
   const h = await desktop((body, i) => {
     const request = body as unknown as Wire
     requests.push(request)
-    const facts = request.input.flatMap(item => item.role === 'user' ? item.content?.map(p => p.text) ?? [] : [])
-      .findLast(text => text?.includes('"currentDocuments"'))
-    const target = facts && JSON.parse(facts.slice(facts.indexOf('{'))).currentDocuments[0]?.target
+    const target = latestTarget(request)
     const call = [
       { name: 'file.write', input: { path, mode: 'create', content: page } },
       { name: 'file.open', input: { path } },
       { name: 'file.patch', input: { path, oldText: '9 席', newText: '8 席' } },
       { name: 'file.save', input: { target } },
     ][i]
-    const output = call ? [{ type: 'function_call', name: wire(call.name), call_id: 'call-' + i, arguments: JSON.stringify(call.input) }]
-      : [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '已保存 8 席。' }] }]
-    return new Response('data: ' + JSON.stringify({ type: 'response.completed',
-      response: { id: 'response-' + i, status: 'completed', output } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } })
+    return nativeReply(i, call ? [call] : '已保存 8 席。')
   }, 'gpt-6.3-astra')
   enableDelivery(h)
   const run = await h.send('新建开放日网页，打开后把名额从 9 席改为 8 席并保存。')
@@ -2186,4 +2274,104 @@ it('keeps the original attachment address and initial host facts when a large fi
   expect(suffix.length).toBeGreaterThan(0)
   expect(bodies[1].messages.slice(run.initialMessageCount)).toEqual(suffix)
   expect(run.tools).toHaveLength(0)
+})
+
+it('locates a large bound author page without echoing a successful patch or missing a concurrent edit', async () => {
+  const path = 'garden.html', filler = '/*' + 'no-transmission '.repeat(2250) + '*/'
+  const original = '<!doctype html><title>展览</title><body><b id="host">主办</b>\n<script>' + filler
+    + '\nfunction schedule(){return "上午场"}\n</script></body>'
+  const edited = original.replace('主办', '临时手改')
+  const updated = edited.replace('上午场', '改成晚间场')
+  const later = updated.replace('临时手改', '人工再次修改')
+  const h = await desktop(async (_, i) => {
+    if (!i) return '收到。'
+    if (i === 1) return { name: 'file.grep', input: { path, query: '临时手改' } }
+    if (i === 2) return { name: 'file.read', input: { path, offset: edited.indexOf('function schedule'), limit: 52 } }
+    if (i === 3) return { name: 'file.patch', input: { path, oldText: 'function schedule(){return "上午场"}', newText: 'function schedule(){return "改成晚间场"}' } }
+    if (i === 4) {
+      await human(later)
+      return { name: 'file.list', input: { path: '.' } }
+    }
+    return '已调整。'
+  })
+  const file = join(h.workspace.rootPath, path)
+  await writeFile(file, original)
+  await h.send('先确认收到，不用修改。')
+  const { documentId, epoch } = await h.documents.open(file)
+  const session = h.documents.registry.get(documentId)
+  const human = async (source: string) => {
+    expect(await h.documents.internalAPI.dispatch({ documentId, epoch, baseRevision: session.read().revision, operationId: randomUUID(),
+      actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source } } })).toMatchObject({ status: 'applied' })
+  }
+  await human(edited)
+  const run = await h.send('保留署名，改成晚间开放。', { documents: [
+    { documentId, epoch, revision: session.read().revision, writable: [{ kind: 'document' }] },
+  ] })
+  const first = JSON.stringify(h.bodies[1].messages)
+  expect(first.includes(filler)).toBe(false)
+  expect(first).toContain('临时手改')
+  expect(first).toContain('schedule')
+  expect(first).toContain('host')
+  expect(names(h.bodies[1])).toEqual(expect.arrayContaining(['file.grep', 'file.read', 'file.patch'].map(wire)))
+  expect(JSON.stringify(h.bodies[2].messages)).toContain('临时手改')
+  expect(JSON.stringify(h.bodies[3].messages)).toContain('上午场')
+  const afterPatch = h.bodies[4].messages.slice(h.bodies[3].messages.length)
+  expect(JSON.stringify(afterPatch).match(/改成晚间场/g)).toHaveLength(1)
+  const receipt = JSON.parse(String(afterPatch.find(m => m.role === 'tool')!.content))
+  expect(receipt.data).toMatchObject({ status: 'applied', dirty: true, saved: false, afterVersion: expect.stringContaining(documentId) })
+  expect(receipt.data).not.toHaveProperty('documentResult')
+  expect(run.tools[2]?.result).toMatchObject({ kind: 'read', data: { documentResult: { status: 'applied' } } })
+  expect(JSON.stringify(h.bodies[5].messages.slice(h.bodies[4].messages.length))).toContain('人工再次修改')
+  expect(session.read()).toMatchObject({ model: { source: later }, dirty: true })
+  expect(await readFile(file, 'utf8')).toBe(original)
+})
+
+it.each(['disk excerpt', 'opened bounded', 'disk whole'])('uses the source actually sent before replacing an externally edited file (%s)', async mode => {
+  const path = '名单.md', title = '# 周六报名', signature = '署名：周云'
+  const original = title + '\n' + '场'.repeat(7998 - title.length - signature.length - 2) + '\n' + signature
+  const human = original.replace(signature, '署名：沈禾')
+  const whole = mode === 'disk whole'
+  const opened = mode === 'opened bounded'
+  const read = { name: 'file.read', input: { path, limit: 64000 } }
+  const h = await desktop(async (_, i) => {
+    if (i === 0) return read
+    if (i === 1) {
+      await writeFile(file, human)
+      if (opened) return readFileCall(path)
+      return whole ? read : { name: 'file.read', input: { path, offset: 1, limit: 5 } }
+    }
+    if (opened && i === 2) return { name: 'file.open', input: { path } }
+    if (i === (opened ? 3 : 2)) return { name: 'file.write', input: { path, mode: 'replace',
+      content: (whole ? human : original).replace('周六', '周日') } }
+    return '处理完毕。'
+  })
+  const file = join(h.workspace.rootPath, path)
+  await writeFile(file, original)
+  const run = await h.send('名单标题改成周日。', {}, whole ? 'completed' : 'partial')
+  const delivery = (i: number) => String(h.bodies[i].messages.filter(m => m.role === 'tool').at(-1)?.content)
+  expect(delivery(1)).toContain(signature)
+  expect(delivery(2).includes('署名：沈禾')).toBe(whole)
+  expect(await readFile(file, 'utf8')).toBe(whole ? human.replace('周六', '周日') : human)
+  if (opened) expect(h.documents.registry.list()[0]).toMatchObject({ dirty: false, undoDepth: 0, model: { source: human } })
+  if (!whole) expect(run.tools.at(-1)?.result).toMatchObject({ kind: 'error', message: '原文件在读取后已改变，请重新读取当前稿。' })
+})
+
+it('keeps earlier disk edit authority when a later read only saw part of an externally modified file', async () => {
+  const path = 'garden.html', original = '<!doctype html><b>original</b><i>door</i>'
+  const human = original.replace('original', 'human')
+  const h = await desktop(async (_, i) => {
+    if (!i) return readFileCall(path)
+    if (i === 1) {
+      await writeFile(file, human)
+      return { name: 'file.read', input: { path, limit: 5 } }
+    }
+    if (i === 2) return { name: 'file.open', input: { path } }
+    if (i === 3) return { name: 'file.write', input: { path, mode: 'replace', content: original.replace('door', 'gate') } }
+    return '请核对当前稿。'
+  })
+  const file = join(h.workspace.rootPath, path)
+  await writeFile(file, original)
+  const run = await h.send('修改门牌。', {}, 'partial')
+  expect(run.tools.at(-1)?.result).toMatchObject({ kind: 'error', message: '原文件在读取后已改变，请重新读取当前稿。' })
+  expect(h.documents.registry.list()[0]).toMatchObject({ model: { source: human }, dirty: false })
 })

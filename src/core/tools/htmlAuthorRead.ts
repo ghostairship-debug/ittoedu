@@ -16,6 +16,8 @@ export function htmlAuthorRead(source: string, draft = false) {
     // Dynamic text can differ from both the initial markup and its current
     // display. The captured value identifies what the human actually edited.
     ...(overrides.text !== undefined && { textIndex: binding.textIndex, baseline: binding.baseline, text: overrides.text }),
+    // The same program can still render the previous label in another state.
+    ...(binding.textRevision && { textRevision: binding.textRevision }),
     ...(overrides.inlineImage && { baseline: binding.baseline, inlineImage: {
       alt: overrides.inlineImage.alt, width: overrides.inlineImage.width, side: overrides.inlineImage.side,
       ...(overrides.inlineImage.free && { free: overrides.inlineImage.free }),
@@ -24,7 +26,8 @@ export function htmlAuthorRead(source: string, draft = false) {
   }))
   if (!analysis.omitted.length) return { source }
   return { source: analysis.source, omitted: analysis.omitted, authoring: { edits, rawLength: source.length,
-    ...(edits.some(edit => edit.text !== undefined) && { textEffect: 'text 仅覆盖画面文字，不改程序数据。' }),
+    ...(edits.some(edit => edit.text !== undefined) && { textEffect: 'text 仅覆盖画面文字，不改程序数据。'
+      + (edits.some(edit => edit.textRevision) ? '原文与 textRevision.baseline 相同时用该项的 text，缺省则显示原文。' : '') }),
     note: draft ? '已省略软件回放脚本，保留手改。局改用文档 target 与唯一原文。完整原文可用 read 的 detail="object" 读取，range 以完整原文为准。'
       : '已省略回放脚本，手改见 edits。保留 data-cw-author-key。局改用 file.patch 唯一原文，range 依 view="raw" 完整原文。交付用保存或导出。' } }
 }

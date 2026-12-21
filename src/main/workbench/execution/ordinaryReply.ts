@@ -1,4 +1,7 @@
 import path from 'node:path'
+import { boundedModelValue, MODEL_DELIVERY_BYTES, modelJsonFits } from '../../../core/tools/modelDeliveryBudget'
+import { indexHtmlElements, scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
+import { scripts, syntax } from '../../../shared/html/programRouteSyntax'
 import type { ExecutionRunRecord, ExecutionStart, ExecutionToolRecord } from '../../../shared/workbench/execution'
 import { recordedPermissionMode } from '../../../shared/workbench/executionPermission'
 import { toolRegistration } from '../../../core/tools/ToolCatalog'
@@ -110,12 +113,39 @@ type PageReader = { files?: AgentFileService; registry: Pick<DocumentRegistry, '
 type SubmittedPage = {
   snapshot: DocumentSnapshot
   material: string
+  indexedMaterial?: () => string | undefined
   files: PageSource[]
   projectPaths?: string[]
 }
 
 export function pageHandEdits({ authoring }: ReturnType<typeof htmlAuthorRead>) {
   return authoring ? '手动修改 ' + (authoring.textEffect ?? '') + JSON.stringify(authoring.edits) + '\n' : ''
+}
+
+/** Navigation only. The live file reader owns the text and the edit basis. */
+export function authorPageIndex(source: string) {
+  const locations: string[] = []
+  const parts: string[] = []
+  const { tokens } = scanHtmlSource(source)
+  // Keep actual author text (including edited captions). This is not a rendered DOM.
+  const text = tokens.filter(token => token.kind === 'text' || (token.kind === 'raw-text' && token.rawKind === 'rcdata'))
+    .map(token => source.slice(token.span.start, token.span.end).trim()).filter(Boolean).join(' ')
+  for (const item of indexHtmlElements(source, tokens).elements) {
+    if (['style', 'script', 'body'].includes(item.name)) parts.push(item.name + '@' + item.content.start + '–' + item.content.end)
+    if (item.id) locations.push('#' + item.id + '@' + item.startTag.start)
+  }
+  const functions: string[] = []
+  try {
+    const tree = syntax(scripts(source).inputs.filter(script => !script.attribute))
+    for (const node of tree.nodes) {
+      if (node.type !== 'FunctionDeclaration' && !(node.type === 'VariableDeclarator' &&
+        (node.init?.type === 'ArrowFunctionExpression' || node.init?.type === 'FunctionExpression'))) continue
+      if (node.id?.type === 'Identifier') functions.push(node.id.name + '@' + (tree.script(node).offset + node.start))
+    }
+  } catch { /* Unsupported syntax does not prevent searching or reading the actual file. */ }
+  const index = boundedModelValue({ length: source.length, sections: parts, functions, elements: locations, text })
+  return '创作源码目录（非全文，text 为静态原文，位置按 author 的 UTF-16 偏移，修改后需重新定位）'
+    + JSON.stringify(index.value) + (index.complete ? '' : '（目录有省略，按需查读）')
 }
 
 /** Include the actual author source and edits, without inspector commands, handles or the editor runtime. */
@@ -138,11 +168,16 @@ function htmlMaterial(snapshot: DocumentSnapshot, view: ReturnType<typeof htmlAu
     return { value, path: record.binding.path, textIndex: record.binding.textIndex, textEffect,
       ...(caption && { source: captionSource(caption, pageName(snapshot)) }) }
   })
-  const material = ['当前网页 ' + JSON.stringify(pageName(snapshot)),
+  const render = (body: string) => ['当前网页 ' + JSON.stringify(pageName(snapshot)),
     ...(picked.length ? ['选区 ' + JSON.stringify(picked)] : []),
-    pageHandEdits(view) + source,
+    pageHandEdits(view) + body,
     ...files.map(file => JSON.stringify(file.path) + '\n' + file.text)].join('\n')
-  return { snapshot, material, files }
+  const material = render(source)
+  return { snapshot, material, files, indexedMaterial() {
+    if (modelJsonFits(source, MODEL_DELIVERY_BYTES)) return
+    const index = authorPageIndex(source)
+    if (Buffer.byteLength(index) < Buffer.byteLength(source)) return render(index)
+  } }
 }
 
 /** Source files outside the submitted page and oversized inputs need the existing file / read environment. */

@@ -625,6 +625,28 @@ it('M27 an opened dirty file stays under DocumentSession and selected targets do
   expect((await narrow.host.internalAPI.read(narrowSnapshot.documentId)).model).toMatchObject({ source: '正文' })
 })
 
+it('starts file.read at a UTF-16 offset without splitting characters or bypassing cursor and path checks', async () => {
+  const h = await fixture(), filename = path.join(h.workspace, 'lesson', 'offset.txt')
+  const text = '首😀行🌊末'
+  await writeFile(filename, text)
+  const read = async (input: object) =>
+    (await h.files.execute(h.context, 'file.read', { path: filename, ...input }, randomUUID())).data as any
+  const page = await read({ offset: 1, limit: 1 })
+  expect(page).toMatchObject({ text: '😀', offset: 1, total: text.length, truncated: true })
+  expect(await read({ cursor: page.nextCursor, limit: 2 })).toMatchObject({ text: '行', offset: 3, version: page.version })
+  await expect(read({ offset: 0, cursor: page.nextCursor })).rejects.toThrow('不能同时')
+  await expect(read({ path: path.join(h.outside, 'external.md'), offset: 1 })).rejects.toThrow()
+  await writeFile(filename, text + '改')
+  await expect(read({ cursor: page.nextCursor })).rejects.toThrow('版本')
+  for (const opened of [false, true]) {
+    if (opened) await h.host.open(filename)
+    await expect(read({ offset: 2 })).rejects.toThrow('切断')
+    await expect(read({ offset: text.length + 2 })).rejects.toThrow('范围')
+    expect(await read({ offset: 4 })).toMatchObject({ text: '🌊末改', offset: 4, truncated: false })
+    expect(await read({ offset: text.length + 1 })).toMatchObject({ text: '', truncated: false })
+  }
+})
+
 it('reads one drained snapshot after queued commits with matching paged text and version without Gateway observation', async () => {
   const h = await fixture(), filename = path.join(h.workspace, 'lesson', 'existing.md')
   const snapshot = await h.host.open(filename), session = h.host.registry.get(snapshot.documentId)
@@ -799,9 +821,18 @@ it('searches the same open HTML revision as file.read, distinguishes hand edits 
   expect(last).toMatchObject({ offset: current.text.lastIndexOf('Rural Harbour'), version: current.version,
     range: { from: live.lastIndexOf('Rural Harbour'), to: live.lastIndexOf('Rural Harbour') + 'Rural Harbour'.length } })
   expect(last.range.from).toBeGreaterThan(last.offset)
+  const readAt = async (input: object) =>
+    (await h.files.execute(context, 'file.read', { path: filename, ...input }, randomUUID())).data as any
+  const hit = await readAt({ offset: last.offset, view: last.view, limit: 5 })
+  expect(hit).toMatchObject({ view: 'author', offset: last.offset, text: 'Rural', dirty: true, version: last.version,
+    authoring: current.authoring, truncated: true })
+  expect(await readAt({ cursor: hit.nextCursor, limit: 8 })).toMatchObject({ text: ' Harbour', view: 'author' })
+  expect(await readAt({ offset: last.range.from, view: 'raw', limit: 5 })).toMatchObject({ view: 'raw', text: 'Rural', version: last.version })
+  await expect(readAt({ cursor: hit.nextCursor, view: 'raw' })).rejects.toThrow('分页')
   const change = await h.files.execute(context, 'file.patch', { path: filename, expectedVersion: last.version,
     oldText: 'Rural Harbour', newText: 'Market Pier', range: last.range }, 'targeted')
   expect(change.data).toMatchObject({ status: 'applied', saved: false })
+  await expect(readAt({ cursor: hit.nextCursor })).rejects.toThrow('版本')
   await expect(grep('Rural Harbour', { cursor: first.nextCursor })).rejects.toThrow('版本')
   expect((await read()).text).toBe(source.replace('</body>', '<footer>Market Pier</footer></body>'))
   const snapshot = await h.host.internalAPI.read(documentId)

@@ -149,23 +149,54 @@ export function projectToolCatalogResult(tool: ProgrammaticJournalEntry, records
         : 'available 仅含本次涉及能力族；完整目录可按来源回读，已加载工具参数见本轮定义。' } } }
 }
 
+/** Only the model copy of a complete HTML page uses defaults. Full and already bounded
+ * observations keep their field layout, including all original omission paths. */
+function htmlObservationOverview(data: Partial<import('../observation/HtmlActionService').HtmlActionObservation>) {
+  if ((data.source !== 'live-html-preview' && data.source !== 'isolated-html-preview') || !data.elementsPage || data.elementsPage.detail === 'full'
+    || !data.identity?.url || !Array.isArray(data.elements)) return
+  const { currentUrl, observationScope, elements, ...facts } = data
+  const url = data.identity.url
+  return { ...facts, ...(currentUrl !== url && { currentUrl }),
+    ...(observationScope && { observationScope: { ...observationScope,
+      frames: observationScope.frames.map(({ url: frameUrl, ...frame }) => frameUrl === url ? frame : { ...frame, url: frameUrl }) } }),
+    elements: elements.map(({ role, label, editable, ...element }) => ({ ...element,
+      ...(role !== '' && { role }), ...(label !== element.text && { label }), ...(editable !== false && { editable }) })) }
+}
+
 export function projectCurrentToolResult(tool: ProgrammaticJournalEntry, records: readonly ProgrammaticJournalEntry[], sourceId: string): ToolResult | undefined {
   if (!tool.result) return tool.result
   let projected = modelToolResult(tool.call.name, tool.call.name === 'programmatic.execute'
     ? projectProgrammaticModelResult(tool, records)! : tool.call.name === 'project.apply'
       ? projectContentApplyNavigation(tool.result, sourceId) : tool.call.name === 'tools.load'
         ? projectToolCatalogResult(tool, records, sourceId)! : tool.result, { sourceId })
+  if (tool.call.name === 'file.patch' && projected.kind === 'read' && projected.data && typeof projected.data === 'object') {
+    // The tool journal owns the full document transaction. The outer receipt
+    // already carries its operation, versions, save state and any advisories.
+    const { documentResult, ...facts } = projected.data as Record<string, unknown> & {
+      documentResult?: import('../../../shared/workbench/document').DocumentOperationResult
+    }
+    if (documentResult?.status === 'applied' && !documentResult.appliedChanges && facts.status === documentResult.status
+      && facts.operationId === documentResult.operationId && facts.beforeVersion && facts.afterVersion)
+      return { ...projected, data: facts }
+  }
   if (tool.call.name === 'compute.run' && projected.kind === 'read' && typeof (tool.call.input as { code?: unknown }).code === 'string') {
     projected = { ...projected, data: { ...projected.data as object,
       codeRead: { tool: 'context.read', input: { sourceId: sourceId + '#/input/code' } } } }
   }
   if (projected.kind === 'read' && projected.data && typeof projected.data === 'object'
     && (isViewObservationTool(tool.call.name) || isHtmlActionTool(tool.call.name))) {
-    const data = projected.data as { actionReceipt?: import('../../../shared/workbench/toolPorts').ActionReceiptFacts; detail?: string; image?: unknown }
+    const data = projected.data as Partial<import('../observation/HtmlActionService').HtmlActionObservation> & { detail?: string }
     const action = data.actionReceipt
     const actionNotice = action?.application === 'applied' && action.observation === 'complete' && action.goal === 'unverified'
       ? '动作已应用，回执包含动作后的观察。请用本次结构与可用画面判断实际目标；只有缺少具体证据或状态随后变化时才补观察。' : ''
     const stateOnly = !data.image && (data.detail === 'state' || tool.call.name === 'html.observe')
+    const overview = !('modelDelivery' in projected) && htmlObservationOverview(data)
+    if (overview) {
+      const afterAction = actionNotice ? '动作已应用，回执包含动作后的观察。仅缺证据或状态变化时再观察。' : ''
+      const sourceNotice = stateOnly ? '未截图。context.read 读完整状态。' : 'context.read 读完整观察，imageIndexes 取原图。操作用最新句柄。'
+      return { ...projected, data: { ...overview, fullObservationSource: { sourceId,
+        notice: afterAction + '省略的 currentUrl 和帧 URL 同 identity.url。元素默认 label=text、role 为空、editable=false。' + sourceNotice } } }
+    }
     projected = { ...projected, data: { ...data, fullObservationSource: { sourceId,
       notice: stateOnly ? '仅观察文字和控件，未截图。context.read 可回读完整状态。看画布或布局用 '
         + (isViewObservationTool(tool.call.name) ? 'view.observe' : 'html.observe') + ' 的默认截图。'

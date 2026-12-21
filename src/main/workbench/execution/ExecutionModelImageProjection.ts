@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { ModelChatMessage, ModelJsonObject } from '../../../shared/workbench/modelProvider'
+import type { ObservationViewport } from '../../../shared/workbench/toolPorts'
 import { imageDerivativePlan, imageDerivativeTraits } from '../../../shared/imageDerivative'
 import { getImageDecoder } from '../imageDecoder'
 import { diagnosticLog } from '../../diagnosticLog'
@@ -18,7 +19,7 @@ export interface ModelImageFacts {
   byteLength: number
   original: { digest: string; mimeType: string; width: number; height: number; byteLength: number }
 }
-interface ProjectedImage { image: ImagePart; facts: ModelImageFacts }
+interface ProjectedImage { image: ImagePart; facts: ModelImageFacts; cssOverview?: boolean }
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const isImage = (part: unknown): part is ImagePart => !!part && typeof part === 'object'
   && (part as { type?: unknown }).type === 'image_url' && typeof (part as ImagePart).image_url?.url === 'string'
@@ -30,17 +31,17 @@ const isImage = (part: unknown): part is ImagePart => !!part && typeof part === 
 export class ExecutionModelImageProjection {
   private readonly cache = new WeakMap<object, { url: string; edge: number; value: Promise<ProjectedImage | null>;
     representation?: { position?: OriginalPosition; parts: ModelJsonObject[] } }>()
-  private readonly overviews = new WeakSet<object>()
-  /** Only host-captured preview frames. Never classify user images from text. */
-  markOverview(message: ModelChatMessage) {
+  private readonly overviews = new WeakMap<object, ObservationViewport | undefined>()
+  /** Only host captures. Supply the measured CSS viewport only for a full, isolated HTML preview. */
+  markOverview(message: ModelChatMessage, viewport?: ObservationViewport) {
     if (Array.isArray(message.content)) for (const part of message.content)
-      if (isImage(part)) this.overviews.add(part.image_url)
+      if (isImage(part)) this.overviews.set(part.image_url, viewport)
   }
   private positions = new WeakMap<object, OriginalPosition>()
   private originals?: readonly ModelChatMessage[]
   private indexed = 0
   constructor(private readonly options: {
-    prepare?(bytes: Uint8Array, mimeType: string, signal?: AbortSignal, edge?: number, overview?: boolean): Promise<ProjectedImage | null>
+    prepare?(bytes: Uint8Array, mimeType: string, signal?: AbortSignal, edge?: number, overview?: boolean, viewport?: ObservationViewport): Promise<ProjectedImage | null>
     onFailure?(error: unknown): void | Promise<void>
   } = {}) {}
 
@@ -82,7 +83,9 @@ export class ExecutionModelImageProjection {
         if (!cached || cached.url !== part.image_url.url || cached.edge !== edge) {
           const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\r\n]+)$/.exec(part.image_url.url)
           if (!match) { content.push(part as ModelJsonObject); continue }
-          const value = (this.options.prepare ?? prepareModelImage)(Buffer.from(match[2]!, 'base64'), match[1]!, input.signal, edge, this.overviews.has(part.image_url)).catch(async error => {
+          const viewport = position && part.image_url.detail !== 'low' ? this.overviews.get(part.image_url) : undefined
+          const value = (this.options.prepare ?? prepareModelImage)(Buffer.from(match[2]!, 'base64'), match[1]!, input.signal, edge,
+            this.overviews.has(part.image_url), viewport).catch(async error => {
             input.signal?.throwIfAborted()
             if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError') throw error
             // This is optional transport preparation, not a new image-admission
@@ -107,9 +110,14 @@ export class ExecutionModelImageProjection {
         const projected = await cached.value
         input.signal?.throwIfAborted()
         if (!projected) { content.push(part as ModelJsonObject); continue }
-        const represented: ModelJsonObject[] = [{ type: 'text', text: '模型观察图的表示信息（上一回执仍描述原图；不改变捕获身份、元素句柄或权限）：'
-          + JSON.stringify({ ...projected.facts, ...(position ? { originalRead: { sourceId: position.sourceId, imageIndexes: [position.imageIndex] } } : {}),
-            notice: (projected.facts.mimeType === 'image/webp' ? '布局预览使用有损压缩。' : '') + '需要小字或图示细节时显式回读原图；以下图片对应本表示的尺寸、类型和字节长度。' }) },
+        const originalRead = position && { sourceId: position.sourceId, imageIndexes: [position.imageIndex] }
+        const { width, height, mimeType, byteLength } = projected.facts
+        const note = projected.cssOverview && originalRead
+          ? '模型观察图的表示信息' + JSON.stringify({ width, height, mimeType, byteLength, originalRead, notice: '按 CSS 视口缩放并有损压缩，细节用 context.read 取原图。' })
+          : '模型观察图的表示信息（上一回执仍描述原图；不改变捕获身份、元素句柄或权限）：'
+            + JSON.stringify({ ...projected.facts, originalRead,
+              notice: (mimeType === 'image/webp' ? '布局预览使用有损压缩。' : '') + '需要小字或图示细节时显式回读原图；以下图片对应本表示的尺寸、类型和字节长度。' })
+        const represented: ModelJsonObject[] = [{ type: 'text', text: note },
           { ...projected.image, image_url: { ...projected.image.image_url,
             ...(part.image_url.detail ? { detail: part.image_url.detail } : {}) } } as unknown as ModelJsonObject]
         // Count the complete transport representation, including its mandatory
@@ -131,7 +139,8 @@ export class ExecutionModelImageProjection {
 /** Uses the app's existing lazy native decoder and derivative sizing rule.
  * Unclassified text/diagrams retain a lossless carrier; no photo classifier or
  * paid request is involved. Animated/vector originals keep their semantics. */
-async function prepareModelImage(bytes: Uint8Array, mimeType: string, signal?: AbortSignal, edge = 2048, overview = false): Promise<ProjectedImage | null> {
+async function prepareModelImage(bytes: Uint8Array, mimeType: string, signal?: AbortSignal, edge = 2048, overview = false,
+  viewport?: ObservationViewport): Promise<ProjectedImage | null> {
   signal?.throwIfAborted()
   const traits = imageDerivativeTraits(bytes, mimeType)
   if (traits.animated || mimeType === 'image/svg+xml') return null
@@ -145,7 +154,12 @@ async function prepareModelImage(bytes: Uint8Array, mimeType: string, signal?: A
   if ((metadata.pages ?? 1) > 1) return null
   const swapped = metadata.orientation !== undefined && metadata.orientation >= 5 && metadata.orientation <= 8
   const size = { width: swapped ? metadata.height : metadata.width, height: swapped ? metadata.width : metadata.height }
-  const plan = imageDerivativePlan(size, mimeType, traits, { width: edge, height: edge, dpr: 1, fit: 'contain', quality: 'detail' })
+  // Check decoded pixels, not the DIP size in a native capture receipt. Never stretch a clipped frame.
+  const cssOverview = !!viewport && overview && mimeType === 'image/png'
+    && [viewport.width, viewport.height].every(n => Number.isSafeInteger(n) && n > 0 && n <= edge)
+    && size.width > viewport.width && size.height > viewport.height && size.width * viewport.height === size.height * viewport.width
+  const plan = cssOverview ? { ...viewport, resized: true }
+    : imageDerivativePlan(size, mimeType, traits, { width: edge, height: edge, dpr: 1, fit: 'contain', quality: 'detail' })
   // Use a compact working copy from the very first overview. Keep the
   // viewport resolution and lossless source for details or pixel inspection.
   const pipeline = decoder(original, { failOn: 'error' }).rotate()
@@ -160,5 +174,5 @@ async function prepareModelImage(bytes: Uint8Array, mimeType: string, signal?: A
   const facts: ModelImageFacts = { resourceId: `model-image:${hash(output.data)}`, mimeType: imageType,
     width: output.info.width, height: output.info.height, byteLength: output.data.byteLength,
     original: { digest: `sha256:${hash(bytes)}`, mimeType, width: size.width, height: size.height, byteLength: bytes.byteLength } }
-  return { image: { type: 'image_url', image_url: { url: `data:${facts.mimeType};base64,${output.data.toString('base64')}` } }, facts }
+  return { image: { type: 'image_url', image_url: { url: `data:${facts.mimeType};base64,${output.data.toString('base64')}` } }, facts, cssOverview }
 }

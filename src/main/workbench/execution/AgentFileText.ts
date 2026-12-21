@@ -34,6 +34,14 @@ function liveSource(snapshot: DocumentSnapshot): Source {
     dirty: snapshot.dirty, snapshot }
 }
 
+function pageEnd(text: string, offset: number, limit: number) {
+  if (offset > text.length) throw new Error('文本范围超过实际内容')
+  if (/[\uDC00-\uDFFF]/u.test(text[offset] ?? '')) throw new Error('offset 切断了一个字符')
+  let end = Math.min(offset + limit, text.length)
+  if (/[\uD800-\uDBFF]/u.test(text[end - 1] ?? '') && /[\uDC00-\uDFFF]/u.test(text[end] ?? '')) end--
+  return end === offset ? Math.min(offset + 2, text.length) : end
+}
+
 /** Apply this author's committed edits to what they saw. Another person's
  * simultaneous change is preserved in the live document, not adopted as intent. */
 export function authorSourceAfterEdits(session: DocumentSession, runId: string, revision: number, through: number, base?: string) {
@@ -77,8 +85,9 @@ export class AgentFileText {
   }
 
   async read(context: AgentFileContext, filename: string, limit = 8_000, cursor?: string,
-    _operationId: string = randomUUID(), view?: Page['view']): Promise<AgentFileOutcome> {
+    _operationId: string = randomUUID(), view?: Page['view'], requestedOffset?: number): Promise<AgentFileOutcome> {
     if (sourceFileKind(filename) === 'course-v10') throw new Error('果铃工程须通过正式文档工具读取')
+    if (cursor && requestedOffset !== undefined) throw new Error('offset 和 cursor 不能同时使用')
     // HTML has two views. Other text sources have just one, including
     // when the same read options are used for a page and its companion.
     const html = /\.html?$/i.test(filename)
@@ -87,16 +96,14 @@ export class AgentFileText {
     if (cursor && (!position || position.runId !== context.runId || !samePath(position.filename, filename)
       || view && view !== position.view)) throw new Error('文件分页不属于本次读取')
     view ??= position?.view
-    const offset = position?.offset ?? 0
+    const offset = position?.offset ?? requestedOffset ?? 0
     const opened = await this.host.readOpenedSource(filename)
     if (!position && !view && html) view = defaultView(context, !!opened)
     if (!opened && view !== 'author') {
       const current = await readUtf8File(filename, { from: offset, limit: limit + 1 })
       if (position && position.version !== current.version) throw new Error('文件版本已改变，请从当前版本重新读取')
       if (this.live(filename)) throw new Error('文件已在工作台打开，请重新读取当前文档')
-      let length = Math.min(limit, current.text.length)
-      if (/[\uD800-\uDBFF]/u.test(current.text[length - 1] ?? '') && /[\uDC00-\uDFFF]/u.test(current.text[length] ?? '')) length--
-      if (!length && current.text.length) length = Math.min(2, current.text.length)
+      const length = pageEnd(current.text, 0, limit)
       const end = offset + length, truncated = end < current.total
       const nextCursor = truncated ? randomUUID() : undefined
       if (nextCursor) this.pages.set(nextCursor, { runId: context.runId, filename, version: current.version, offset: end, time: Date.now(), view })
@@ -108,12 +115,10 @@ export class AgentFileText {
     if (position && position.version !== current.version) throw new Error('文件分页已失效或版本已改变，请从首页重新读取')
     const author = view === 'author' ? htmlAuthorRead(current.source) : undefined
     const text = author?.source ?? current.source
-    let end = Math.min(offset + limit, text.length)
-    if (end < text.length && /[\uD800-\uDBFF]/u.test(text[end - 1] ?? '') && /[\uDC00-\uDFFF]/u.test(text[end] ?? '')) end--
-    if (end === offset && offset < text.length) end = Math.min(offset + 2, text.length)
+    const end = pageEnd(text, offset, limit)
     const truncated = end < text.length
     const data = { path: filename, text: text.slice(offset, end), offset, total: text.length,
-      ...(view ? { view, ...(!offset && author?.authoring && { authoring: author.authoring }) }
+      ...(view ? { view, ...(!position && author?.authoring && { authoring: author.authoring }) }
         : html && !offset && htmlAuthorReadHint(text)),
       version: current.version, dirty: current.dirty, truncated } as Record<string, unknown>
     if (truncated) {
@@ -177,9 +182,13 @@ export class AgentFileText {
    * changes. Later commits from the same run contribute just their own edits. */
   private authorSource(context: AgentFileContext, filename: string, current: Source) {
     const snapshot = current.snapshot
-    if (!snapshot) return
-    const basis = context.sourceBasis?.(snapshot.documentId, snapshot.epoch, filename)
+    const basis = context.sourceBasis?.(filename, snapshot)
     if (basis === undefined) return
+    if (!snapshot) {
+      if (typeof basis !== 'number' && 'diskVersion' in basis && current.version !== basis.diskVersion)
+        throw new Error('原文件在读取后已改变，请重新读取当前稿。')
+      return
+    }
     const session = this.host.registry.get(snapshot.documentId)
     let base: string | undefined
     if (typeof basis !== 'number') {
@@ -212,7 +221,7 @@ export class AgentFileText {
       if (expectedVersion !== undefined && !await this.matchesVersion(filename, current, expectedVersion)) throw new Error('文件版本已改变，请重新读取后修改')
       // A resolved edit already has the exact live version and range. An
       // unbound literal must be located before a human can move it elsewhere.
-      const base = expectedVersion && range ? undefined : this.authorSource(context, filename, current)
+      const base = !current.snapshot || expectedVersion && range ? undefined : this.authorSource(context, filename, current)
       const match = /\.html?$/i.test(filename) ? matchHtmlTextPatch : matchTextPatch
       let target = range
       if (base !== undefined && base !== current.source) {

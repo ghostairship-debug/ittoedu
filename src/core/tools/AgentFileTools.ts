@@ -28,7 +28,8 @@ export const agentFileSchemas = {
     destination: documentRelativePathSchema.regex(/\.zip$/i) }).strict(),
   'file.reconcile': z.object({ path, choice: z.enum(['disk', 'local']), expectedVersion: version.nullable().optional() }).strict(),
   'file.create': z.union([sourceDraft, namedFile]),
-  'file.read': z.object({ path, cursor: z.string().min(1).optional(), limit: z.number().int().min(1).optional(), view: htmlView }).strict(),
+  'file.read': z.object({ path, cursor: z.string().min(1).optional(), limit: z.number().int().min(1).optional(), view: htmlView,
+    offset: z.number().int().nonnegative().optional().describe('从 0 开始的 UTF-16 偏移，可用 file.grep 同一视图的 offset，与 cursor 互斥。') }).strict(),
   'file.grep': z.object({ view: htmlView, path: path.optional(), query: z.string().min(1), cursor: z.string().uuid().optional(), limit: z.number().int().min(1).optional() }).strict(),
   'file.write': z.discriminatedUnion('mode', [
     z.object({ mode: z.literal('create'), path, content, from: sourceDraft.shape.from }).strict(),
@@ -113,7 +114,7 @@ export interface AgentFileContext {
   htmlCopy?: { source: string; notice?: string }
   draftResources?: DocumentResources
   /** Last source the author saw or supplied, before any concurrent edits were merged. */
-  sourceBasis?: (documentId: string, epoch: string, filename: string) =>
+  sourceBasis?: (filename: string, document?: Pick<DocumentSnapshot, 'documentId' | 'epoch'>) =>
     number | { revision: number; source: string } | { diskVersion: string; revision?: number } | undefined
   htmlCopyFrom?: string
   /** The ordinary web editor reads the author's work before the playback wrapper. */
