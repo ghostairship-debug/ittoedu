@@ -163,27 +163,33 @@ export async function ordinaryPage(input: ExecutionStart, snapshot: DocumentSnap
   if (!isHtmlDocument(snapshot) || snapshot.model.kind !== 'text'
     || page.selection?.some(item => item.kind !== 'html-author-field' && item.kind !== 'markdown-range')) return
   const view = htmlAuthorRead(snapshot.model.source)
-  const { complete, files } = pageSources(view.source, snapshot.model.resources)
-  if (!complete) return
-  if (!files.length || snapshot.binding.kind === 'untitled') return htmlMaterial(snapshot, view, files, page.selection)
-  if (!input.workspaceRoot || !service?.pageSource) return
-  // Disk-bound scripts may already have their own unsaved edits. Freeze
-  // those actual texts for this request, never mutate the entry's resources.
+  const { resources, files } = await htmlSourceInputs(input, snapshot, runId, view.source, service)
+  if (!files) return
+  return htmlMaterial({ ...snapshot, model: { ...snapshot.model, resources } }, view, files, page.selection)
+}
+
+/** Keep the sources of an explicit copy independent of how much fits inline. */
+export async function htmlSourceInputs(input: ExecutionStart, snapshot: DocumentSnapshot, runId: string, source: string,
+  service?: AgentFileService) {
+  const resources = snapshot.model.resources
+  const { complete, files } = pageSources(source, resources)
+  if (!files.length || snapshot.binding.kind === 'untitled') return { resources, files: complete ? files : undefined }
+  if (!input.workspaceRoot || !service?.pageSource) return { resources }
+  // Disk-bound scripts may already have independent unsaved edits.
   const base = path.dirname(snapshot.binding.path)
-  const assets = { ...snapshot.model.resources.assets }
+  const assets = { ...resources.assets }
   const current = new Set<string>()
-  try {
-    for (const file of files) {
+  for (const file of files) {
+    try {
       const held = await service.pageSource({ runId, workspaceRoot: input.workspaceRoot,
         permission: recordedPermissionMode(input.permission) }, path.resolve(base, file.path))
       current.add(file.path)
       if (held.source !== file.text) assets[file.path] = new TextEncoder().encode(held.source)
-    }
-  } catch { return }
-  const resources = { ...snapshot.model.resources, assets }
-  const graph = pageSources(view.source, resources)
-  if (!graph.complete || graph.files.some(file => !current.has(file.path))) return
-  return htmlMaterial({ ...snapshot, model: { ...snapshot.model, resources } }, view, graph.files, page.selection)
+    } catch { continue }
+  }
+  const updated = { ...resources, assets }
+  const graph = pageSources(source, updated)
+  return { resources: updated, files: graph.complete && graph.files.every(file => current.has(file.path)) ? graph.files : undefined }
 }
 
 /** Only durable effects can deliver a work. A message has no destination. */

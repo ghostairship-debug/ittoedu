@@ -25,6 +25,8 @@ import type { ExecutionSendInput, ExecutionSendResult, ExecutionWorkspace } from
 import type { ExecutionRunRecord } from '../../src/shared/workbench/execution'
 import { HTML_DRAFT_COMMIT_ITEM_ID } from '../../src/shared/workbench/executionEvents'
 import { htmlDraftDocumentId } from '../../src/shared/workbench/executionTimelineReadModel'
+import type { InputAttachmentReference } from '../../src/shared/workbench/attachments'
+import { attachmentHostToolServices } from '../helpers/attachmentHostToolServices'
 import { htmlReplyCandidates } from '../../src/shared/html/htmlReplyCandidates'
 
 type Body = { messages: { role: string; content: unknown }[]; tools?: { function: { name: string; parameters: object } }[] }
@@ -662,6 +664,61 @@ function linkedRegistrationDraft(documents: DocumentHostService) {
     assets: { 'registration.js': new TextEncoder().encode(registrationScript) }, components: {},
   }, undefined, () => true)
 }
+
+it.each(['plain', 'attachment', 'history'])('keeps the submitted linked script in a new HTML draft apart from later edits (%s)', async mode => {
+  const copy = linkedRegistration.replace('开放日', '家庭版')
+  let editAgain: () => Promise<void>
+  const start = mode === 'history' ? 1 : 0
+  const { documents, workspace, bodies, send, service } = await desktop(async (body, i) => {
+    if (i < start) return '已收到。'
+    if (i > start) return '家庭版已另建。'
+    await editAgain()
+    return draftCall(copy, frozenPage(body).target)
+  })
+  const original = join(workspace.rootPath, '通知.html'), linked = join(workspace.rootPath, 'registration.js')
+  await writeFile(linked, registrationScript)
+  await writeFile(original, linkedRegistration)
+  const { documentId, epoch, revision } = await documents.internalAPI.open(original)
+  const script = await documents.internalAPI.open(linked)
+  const atSend = registrationScript.replace('已报名', '已登记'), later = atSend.replace('已登记', '登记完成')
+  const edit = async (source: string) => {
+    const current = await documents.internalAPI.read(script.documentId)
+    expect(await documents.internalAPI.dispatch({ documentId: script.documentId, epoch: current.epoch, baseRevision: current.revision,
+      operationId: randomUUID(), actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source } } }))
+      .toMatchObject({ status: 'applied' })
+  }
+  await edit(atSend)
+  editAgain = () => edit(later)
+  const attachments: InputAttachmentReference[] = []
+  if (mode !== 'plain') {
+    documents.tools.configureHostServices(attachmentHostToolServices(service.attachments, documents))
+    const note = await service.attachments.receiveBytes({ name: '排期.txt', bytes: Buffer.from(scheduleText), source: { kind: 'file' } })
+    attachments.push({ attachmentId: note.id, representationId: 'original-text', delivery: 'source', role: 'reference' })
+    if (mode === 'history') await send('收下排期。', { attachments })
+  }
+  const run = await send('以当前通知另做一份家庭版，保留报名功能，不动原件。', {
+    attachments: mode === 'attachment' ? attachments : [],
+    permission: 'workspace', documents: [{ documentId, epoch, revision, pinned: true, writable: [] }],
+  })
+  if (mode === 'plain') expect(bodies[0].messages.some(message => String(message.content).includes(atSend))).toBe(true)
+  const receipt = await draftReceipt(service, run)
+  const createdId = htmlDraftDocumentId(receipt!)
+  if (!createdId) throw new Error('Missing draft receipt')
+  const created = documents.registry.get(createdId).read()
+  expect(created).toMatchObject({ binding: { kind: 'untitled' }, model: { source: copy } })
+  expect(new TextDecoder().decode(created.model.resources.assets['registration.js'])).toBe(atSend)
+  const destination = join(workspace.rootPath, '交付')
+  await mkdir(destination)
+  const entry = join(destination, '家庭版.html')
+  await documents.internalAPI.save(createdId, entry)
+  const recipient = new DocumentHostService(join(workspace.rootPath, 'recipient'))
+  const reopened = await recipient.open(entry)
+  expect(reopened.model).toMatchObject({ source: copy })
+  expect(new TextDecoder().decode(reopened.model.resources.assets['registration.js'])).toBe(atSend)
+  expect(await documents.internalAPI.read(script.documentId)).toMatchObject({ model: { source: later }, dirty: true, undoDepth: 2 })
+  expect(await documents.internalAPI.read(documentId)).toMatchObject({ revision, undoDepth: 0, model: { source: linkedRegistration } })
+  expect(await readFile(linked, 'utf8')).toBe(registrationScript)
+})
 
 it('preserves the writable pinned original when the model creates a separate family draft', async () => {
   const source = '<!doctype html><html><body><h1>教师通知</h1><p>9 席</p></body></html>'

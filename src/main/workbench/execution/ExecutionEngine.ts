@@ -4,7 +4,7 @@ import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { programWritingContext } from './programWritingContext'
 import { FROZEN_HTML_DRAFT, FROZEN_HTML_INPUT, copiedPages, hasTextAlternatives, manuscriptLookup,
-  ordinaryInput, ordinaryPage, pageHandEdits, programSelection, writtenPages } from './ordinaryReply'
+  htmlSourceInputs, ordinaryInput, ordinaryPage, pageHandEdits, programSelection, writtenPages } from './ordinaryReply'
 import { programSelectionContext } from './programSelectionContext'
 import { boundedModelValue } from '../../../core/tools/modelDeliveryBudget'
 import { htmlAuthorRead } from '../../../core/tools/htmlAuthorRead'
@@ -232,7 +232,7 @@ interface ActiveRun {
    * deliberately omitted from the model's author view. */
   submittedPage?: { documentId: string; revision: number }
   htmlTarget?: string
-  copySource?: string
+  copySource?: { source: string; resources: DocumentResources }
   namedDiscovery?: boolean
   programCatalog?: boolean
   priorProgramJob?: boolean
@@ -3123,7 +3123,7 @@ export class ExecutionEngine {
       const documentBindings: Record<string, ExecutionDocumentBinding> = {}
       let pageAtSend: DocumentSnapshot | undefined
       let initialDocumentFacts: Map<string, string> | undefined
-      let htmlCatalog: ActiveRun['htmlCatalog'], copySource: string | undefined
+      let htmlCatalog: ActiveRun['htmlCatalog'], copySource: ActiveRun['copySource']
       let programEdit: ProgramEditSelection | undefined, programSelector: string | string[] | undefined
       let programRoutes: ProgramRouteBase | undefined
       for (const document of frozen.documents) {
@@ -3203,7 +3203,15 @@ export class ExecutionEngine {
           pageAtSend = manuscript.snapshot
           if (manuscript.projectPaths) this.options.gateway.observeProgramFiles(runId, pageAtSend, manuscript.projectPaths)
         }
-        if ((htmlCatalog || pageAtSend) && snapshot.model.kind === 'text') copySource = snapshot.model.source
+        if ((htmlCatalog || pageAtSend) && snapshot.model.kind === 'text') {
+          // A paged attachment or prior turn can preclude inlining the page.
+          // That does not change the basis of an explicit copy.
+          const submitted = manuscript?.snapshot
+          const resources = submitted && submitted.epoch === snapshot.epoch && submitted.revision === snapshot.revision
+            ? submitted.model.resources
+            : (await htmlSourceInputs(frozen, snapshot, runId, htmlAuthorRead(snapshot.model.source).source, this.options.files)).resources
+          copySource = { source: snapshot.model.source, resources }
+        }
         const selected = document.selection?.length === 1 ? document.selection[0] : undefined
         const related = htmlCatalog === 'file' && snapshot.model.kind === 'text' && writable.some(item => item.kind === 'document')
           && selected?.kind === 'html-author-field' && selected.field === 'text'
@@ -4395,14 +4403,14 @@ export class ExecutionEngine {
     }
     return sources
   }
-  collectReplyPage(input: ExecutionStart, html: string, includeResults = true, answer?: string, submitted?: DocumentSnapshot) {
+  collectReplyPage(input: ExecutionStart, html: string, includeResults = true, answer?: string, submitted?: DocumentResources) {
     return collectPageFiles(html, input.inputContext?.attachments ?? [], this.options.materials, true,
       includeResults ? pageImageReader(input) : undefined, async () => {
         const sources = await this.historyMaterials(input)
         return sources.flatMap(source => (source.input.inputContext?.attachments ?? []).filter(ref =>
           source.initialPayload?.explicitAttachments.some(sent => sent.attachmentId === ref.attachmentId
             && sent.representationId === ref.representationId)))
-      }, answer, submitted?.model.resources)
+      }, answer, submitted)
   }
   async materialSourceIds(record: ExecutionRunRecord): Promise<Set<string>> {
     const sources = await this.historyMaterials(record.input, await this.continuationLineage(record))
@@ -5461,16 +5469,14 @@ export class ExecutionEngine {
                 const draft = name === 'file.create' ? sourceDraft.safeParse(input).data : undefined
                 if (draft?.from && (draft.from !== active.htmlTarget || !active.copySource || draft.kind !== 'html'))
                   throw new Error('未找到当前网页副本的来源，请核对文档目标。')
-                const basis = draft?.from ? record.input.documents[0] : undefined
-                const submitted = basis?.revision !== undefined ? this.options.registry.get(basis.documentId).readRevision(basis.revision) : undefined
                 const page = draft?.kind === 'html'
-                  ? await this.collectReplyPage(record.input, draft.content, true, undefined, submitted) : undefined
-                const copy = draft?.from && page ? reconcileHtmlRewrite(active.copySource!, page.source) : undefined
+                  ? await this.collectReplyPage(record.input, draft.content, true, undefined, draft.from ? active.copySource?.resources : undefined) : undefined
+                const copy = draft?.from && page ? reconcileHtmlRewrite(active.copySource!.source, page.source) : undefined
                 const outcome = await this.options.files!.execute({ runId: record.runId, workspaceRoot: record.input.workspaceRoot!,
                   ...(page && { draftResources: page.resources }),
                   sourceBasis: (documentId, epoch, filename) => rewriteBasis(active, tool.requestId, documentId, epoch, filename),
                   assemblyRoot: active.assemblyRoot, readOnlyRoots,
-                  htmlCopyFrom, ...(create?.from && { htmlCopySource: active.copySource }),
+                  htmlCopyFrom, ...(create?.from && { htmlCopySource: active.copySource?.source }),
                   preferHtmlAuthorSource: active.htmlCatalog === 'file' || !!record.input.fileContext?.references.length
                     || (active.workspaceInput ? 'opened' : false),
                   conversationHomeRoot: record.input.conversationHomeRoot, conversationHome: record.input.conversationHome,
@@ -6075,7 +6081,7 @@ export class ExecutionEngine {
           return
         }
       }
-      const copy = active.copySource && reconcileHtmlRewrite(active.copySource, source)
+      const copy = active.copySource && reconcileHtmlRewrite(active.copySource.source, source)
       const draft = await this.options.createHtmlDraft!(copy ? copy.source : source, resources, runId, isCurrent)
       record.status = missing.length ? 'partial' : 'completed'
       await this.publishHtmlDraft(record, draft.documentId, draft.revision, pageReceipt)
