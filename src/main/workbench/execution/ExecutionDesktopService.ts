@@ -226,7 +226,7 @@ export class ExecutionDesktopService {
       edits: this.edits, provider, serializePayload, initialCompiler: new PayloadCompiler({ attachments: this.attachments, serializePayload }),
       files: options.documents.agentFiles, materials: this.attachments, visualAnalysis, changeReview: this.changeReview,
       artifacts: this.artifacts,
-      collaborationPeers: async runId => (await this.delegationOwner()).collaborationPeers(runId),
+      collaborationPeers: async runId => (await this.installedDelegation())?.collaborationPeers(runId) ?? [],
       readImageTiming: async jobId => (await import('../workbenchToolServices.js')).workbenchImageService().readTiming(jobId),
       checkProgramLayout: async input => (await import('../workbenchToolServices.js')).checkProgramLayout(input),
       approveBrowserAction: async input => (await import('../workbenchToolServices.js')).approveWorkbenchBrowserAction(input),
@@ -557,9 +557,14 @@ export class ExecutionDesktopService {
     if (!record) throw new DesktopOperationError('conversation-deleted', '会话已不存在', '原会话已删除或无法找到。', '请选择现有会话或新建会话；文件与已应用的修改没有删除。')
     return record
   }
+  private async installedDelegation() {
+    const owner = this.options.delegation ?? (await import('../workbenchToolServices.js')).installedWorkbenchDelegation()
+    if (owner && !this.closing) this.bindChildJobs(owner)
+    return owner
+  }
   private async delegationOwner(): Promise<DelegationJobService> {
-    const owner = this.options.delegation ?? (await import('../workbenchToolServices.js')).workbenchDelegationService()
-    if (!this.closing) this.bindChildJobs(owner)
+    const owner = await this.installedDelegation()
+    if (!owner) throw new Error('子任务服务尚未安装')
     return owner
   }
   private delegationView(job: DelegationJobSnapshot): ExecutionDelegationChildView {

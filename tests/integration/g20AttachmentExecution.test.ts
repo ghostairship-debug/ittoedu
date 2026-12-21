@@ -58,11 +58,17 @@ describe('attachment draft to canonical execution payload', () => {
     const attachments = [{ attachmentId: snapshot.id, representationId: 'original-image', role: 'reference' }]
     const draft = await service.operate({ type: 'draft', ...identity, expectedRevision: conversation.revision, text: '', documents: [], attachments }) as ConversationRecord
     const sent = await service.operate({ type: 'send', ...identity, submissionId: randomUUID(), expectedRevision: draft.revision, text: '', documents: [], attachments }) as { run: ExecutionRunRecord; conversation: ConversationRecord }
-    const run = await service.engine.wait(sent.run.runId), body = JSON.parse(wire.bodies[0])
-    expect(run.status).toBe('completed'); expect(wire.bodies).toHaveLength(1)
+    const run = await service.engine.wait(sent.run.runId)
+    expect(run.status, JSON.stringify(run.failure)).toBe('completed')
+    expect(wire.bodies).toHaveLength(1)
+    const body = JSON.parse(wire.bodies[0])
     expect(body.model).toBe('configured-vision'); expect(body.tools.length).toBeGreaterThan(0)
     expect(body.messages[0].role).toBe('system'); expect(body.messages[1].content).toContain('本次固定文档与权限')
-    expect(body.messages[2]).toEqual({ role: 'user', content: [{ type: 'image_url', image_url: { url: `data:image/png;base64,${bytes.toString('base64')}` } }] })
+    expect(body.messages[2]).toEqual({ role: 'user', content: [
+      { type: 'text', text: expect.stringContaining(snapshot.name) },
+      { type: 'image_url', image_url: { url: `data:image/png;base64,${bytes.toString('base64')}` } },
+    ] })
+    expect(run.initialPayload?.explicitAttachments).toMatchObject([{ attachmentId: snapshot.id, messageIndex: 2, contentIndex: 1 }])
     expect(run.initialPayload).toMatchObject({ payloadDigest: createHash('sha256').update(wire.bodies[0]).digest('hex'), totals: { serializedBytes: Buffer.byteLength(wire.bodies[0]) }, selectionSource: { role: 'vision' }, delivery: { status: 'sent' }, readStatus: 'unknown', userText: null })
     expect(run.initialPayload!.automaticContext).toHaveLength(2)
     expect(run.requests[0].payload).toMatchObject({ phase: 'initial', digest: run.initialPayload!.payloadDigest })

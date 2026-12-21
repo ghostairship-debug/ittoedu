@@ -100,6 +100,7 @@ export async function buildWorkbenchPptxImport(input: PptxImportBuildInput, sign
 let computeBackend: NativePythonComputeBackend | undefined
 let nativeExecutionEngine: NativeExecutionEnginePort | undefined
 let delegationService: DelegationJobService | undefined
+export function installedWorkbenchDelegation() { return delegationService }
 /** User controls and model tools share the existing job lifecycle. */
 export function workbenchDelegationService(): DelegationJobService {
   if (!delegationService) throw new Error('子任务服务尚未安装')

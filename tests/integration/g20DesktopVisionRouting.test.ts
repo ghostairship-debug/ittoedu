@@ -45,13 +45,15 @@ it('routes only current image bytes to vision while keeping the historical image
     requests.push({ ...body, path: request.url!, authorization: request.headers.authorization })
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
     if (toolCommand && !toolCommand.dispatched) {
-      const tool = body.tools.find(item => item.function.name === modelToolWireName(toolCommand!.name))
-      if (!tool) throw new Error(`${toolCommand.name} was absent from the real Provider request`)
-      const callId = `reread-${toolCommand.name.replace('.', '-')}`
-      toolCommand.dispatched = true
+      const load = toolCommand.name === 'material.read' && !body.tools.some(item => item.function.name === modelToolWireName('material.read'))
+      const name = load ? 'tools.load' : toolCommand.name
+      const tool = body.tools.find(item => item.function.name === modelToolWireName(name))
+      if (!tool) throw new Error(`${name} was absent from the real Provider request`)
+      const callId = `reread-${name.replace('.', '-')}`
+      toolCommand.dispatched = !load
       response.end(`data: ${JSON.stringify({ id: callId, model: body.model, choices: [{ index: 0,
         delta: { role: 'assistant', tool_calls: [{ index: 0, id: callId, type: 'function',
-          function: { name: tool.function.name, arguments: JSON.stringify(toolCommand.args) } }] }, finish_reason: 'tool_calls' }] })}\n\ndata: [DONE]\n\n`)
+          function: { name: tool.function.name, arguments: JSON.stringify(load ? { names: [toolCommand.name] } : toolCommand.args) } }] }, finish_reason: 'tool_calls' }] })}\n\ndata: [DONE]\n\n`)
       return
     }
     response.end(`data: ${JSON.stringify({ id: 'vision-route-fixture', model: body.model,
@@ -86,7 +88,7 @@ it('routes only current image bytes to vision while keeping the historical image
     text: '比较两张图', documents: [], attachments: [first, second].map(snapshot => ({ attachmentId: snapshot.id,
       representationId: 'original-image', role: 'reference' as const })) }) as { run: ExecutionRunRecord }
   const imageRun = await service.engine.wait(sent.run.runId)
-  expect(imageRun.status).toBe('completed')
+  expect(imageRun.status, JSON.stringify(imageRun.failure)).toBe('completed')
   expect(imageRun.input.selectionSource?.role).toBe('vision')
   expect(requests[0]?.model).toBe('fixture-vision')
   expect(requests[0]).toMatchObject({ path: '/vision/v1/chat/completions', authorization: 'Bearer vision-only' })
@@ -122,17 +124,19 @@ it('routes only current image bytes to vision while keeping the historical image
       text: name === 'context.read' ? '按索引重读第一张原图' : '按材料来源重读第一张原图', documents: [], attachments: [] }) as { run: ExecutionRunRecord }
     const rereadRun = await service.engine.wait(reread.run.runId)
     expect(rereadRun.status).toBe('completed')
-    expect(rereadRun.tools.map(tool => tool.call.name)).toEqual([name])
-    expect(rereadRun.tools[0]?.result).toMatchObject({ kind: 'read' })
+    const loaded = name === 'material.read'
+    expect(rereadRun.tools.map(tool => tool.call.name)).toEqual(loaded ? ['tools.load', name] : [name])
+    expect(rereadRun.tools.at(-1)?.result).toMatchObject({ kind: 'read' })
     // The conversation stays on the text model; only the independent visual analysis receives the image bytes.
-    expect(requests).toHaveLength(requestStart + 3)
+    const readRequest = requestStart + Number(loaded)
+    expect(requests).toHaveLength(readRequest + 3)
     expect(requests[requestStart]?.model).toBe('fixture-chat')
-    const imageRequest = requests[requestStart + 1]!
+    const imageRequest = requests[readRequest + 1]!
     expect(imageRequest.model).toBe('fixture-vision')
     expect(imageRequest).toMatchObject({ path: '/vision/v1/chat/completions', authorization: 'Bearer vision-only' })
     expect(JSON.stringify(imageRequest.messages)).toContain(`data:image/png;base64,${red.toString('base64')}`)
     expect(imageRequest.tools ?? []).toEqual([])
-    const continued = requests[requestStart + 2]!
+    const continued = requests[readRequest + 2]!
     expect(continued).toMatchObject({ model: 'fixture-chat', path: '/chat/v1/chat/completions', authorization: 'Bearer chat-only' })
     const callId = `reread-${name.replace('.', '-')}`
     expect(continued.messages.some(message => message.role === 'assistant'
@@ -140,7 +144,7 @@ it('routes only current image bytes to vision while keeping the historical image
     expect(continued.messages.some(message => message.role === 'tool' && message.tool_call_id === callId)).toBe(true)
     expect(JSON.stringify(continued.messages)).toContain('独立视觉分析')
     expect(JSON.stringify(continued.messages)).not.toContain('data:image/')
-    expect(rereadRun.requests.map(request => request.kind ?? 'model')).toEqual(['model', 'visual-analysis', 'model'])
+    expect(rereadRun.requests.map(request => request.kind ?? 'model')).toEqual([...(loaded ? ['model'] : []), 'model', 'visual-analysis', 'model'])
     expect(rereadRun.input.selection).toMatchObject({ model: 'fixture-chat' })
     expect(rereadRun.input.selectionSource?.role).toBe('conversation')
     expect(rereadRun.input.visionSelection).toMatchObject({ model: 'fixture-vision' })
