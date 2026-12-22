@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { originalImageExtension } from '../document/fileResourceMime'
+import { escapeHtmlAttribute } from '../html/htmlSourceEscaping'
 
 export const isGlxImage = (path: string) => path.includes('.') && (!!originalImageExtension(path) || /\.(?:avif|ico)$/i.test(path))
 
@@ -11,6 +12,7 @@ const filters = z.strictObject({ brightness: strength, contrast: strength, satur
 const controls = z.strictObject({
   fit: z.enum(['contain', 'cover', 'stretch']), rotation: z.number().int().multipleOf(90),
   flipX: z.boolean(), flipY: z.boolean(), opacity: ratio, cornerRadius: z.number().nonnegative(),
+  alt: z.string(), focusX: ratio, focusY: ratio,
 }).partial()
 
 /** Presentation belongs to one canvas block. All source files, including animation frames, stay untouched. */
@@ -29,13 +31,14 @@ export function imageAppearance(value?: GlxImageDisplay) {
 }
 
 export function imageStyles(frame: { w: number; h: number }, value: GlxImageDisplay) {
-  const { fit, rotation, flipX, flipY, opacity, cornerRadius, filters, crop } = imageAppearance(value)
+  const { fit, rotation, flipX, flipY, opacity, cornerRadius, filters, crop, focusX = .5, focusY = .5 } = imageAppearance(value)
   const width = frame.w / (1 - crop.left - crop.right), height = frame.h / (1 - crop.top - crop.bottom)
   const sideways = rotation % 180 !== 0
   return {
     clip: { position: 'relative', display: 'block', overflow: 'hidden', width: '100%', height: '100%', opacity, borderRadius: cornerRadius + 'px' },
     image: {
       position: 'absolute', display: 'block', objectFit: fit === 'stretch' ? 'fill' : fit,
+      objectPosition: `${focusX * 100}% ${focusY * 100}%`,
       width: (sideways ? height : width) * 100 / frame.w + '%',
       height: (sideways ? width : height) * 100 / frame.h + '%',
       left: (0.5 - crop.left) * width * 100 / frame.w + '%',
@@ -52,5 +55,6 @@ export function renderGlxImage(escapedSource: string, block?: { frame: { w: numb
   const { clip, image } = imageStyles(block.frame, glxImageDisplaySchema.parse(block.image))
   const css = (style: Record<string, string | number>) => Object.entries(style)
     .map(([name, value]) => name.replace(/[A-Z]/g, c => '-' + c.toLowerCase()) + ':' + value).join(';')
-  return '<div style="' + css(clip) + '"><img alt="" src="' + escapedSource + '" style="' + css(image) + '"></div>'
+  const alt = escapeHtmlAttribute(block.image.alt ?? '', '"')
+  return '<div style="' + css(clip) + '"><img alt="' + alt + '" src="' + escapedSource + '" style="' + css(image) + '"></div>'
 }

@@ -1,0 +1,249 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
+import { ArrowRight, ClipboardCheck, Download, Search, SquareTerminal, X } from 'lucide-react'
+import type { ProjectData } from '../../core/v2/guolingProject'
+import type { ProjectEditInput } from '../../core/v2/projectEdit'
+import { backgroundChanges, priorText, searchChanges, searchIndex, searchMatches, type GlxSearchChange, type GlxSearchTarget,
+  type SearchFilter, type SearchHistory, type SearchMatch } from './glxSearchIndex'
+import './GlxSearch.css'
+
+export interface GlxSearchProps {
+  open: boolean; project: ProjectData; revision: number; pageId: string; selectedPages?: readonly string[]
+  pausedPageId?: string; readOnly?: boolean; initialMode?: 'search' | 'check'
+  commands?: { label: string; run(query?: string): void }[]
+  onClose(): void
+  onLocate(target: GlxSearchTarget): void
+  onEdit(changes: GlxSearchChange[], expectedRevision: number, operations?: ProjectEditInput['operations']): Promise<void>
+}
+const names = { all: '全部', text: '正文', color: '颜色', font: '字体', size: '字号', file: '文件与素材',
+  page: '页面与图层', data: '读数', program: '程序', change: '改前值', issue: '检查' }
+type Kind = SearchFilter['kind']
+const kinds = (Object.keys(names) as Kind[]).filter(kind => kind !== 'issue')
+const palette = (kind: Kind) => kind === 'color' || kind === 'font' || kind === 'size'
+
+function exportReport(title: string, revision: number, rows: SearchMatch[], skipped: string[]) {
+  const lines = rows.map(row => [row.issue === 'error' ? '已发现' : '未验证', row.path,
+    row.places.map(p => p.title).join('、'), row.label, row.value].filter(Boolean).join('　'))
+  const blob = new Blob(['\uFEFF', [title + ' · 修订 ' + revision + ' · 当前筛选',
+    '仅含已识别的源码与出口检查，未覆盖全部运行路径。', ...lines,
+    ...skipped.map(path => '未解析大文件　' + path)].join('\r\n')], { type: 'text/plain;charset=utf-8' })
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(blob)
+  link.download = '工程检查.txt'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+
+function Preview({ row, replacement }: { row: SearchMatch; replacement?: string }) {
+  const { at, length, value } = row
+  const cropped = at + length > 116 && !at
+  return <span className="glx-find-text">
+    {row.kind === 'color' && <i style={{ backgroundColor: value }} />}
+    {at > 35 && '…'}{value.slice(Math.max(0, at - 35), at)}
+    <mark>{value.slice(at, at + Math.min(length, 116))}{cropped && '…'}</mark>
+    {replacement !== undefined && <strong> → {replacement || '删除这一处'}</strong>}
+    {value.slice(at + length, at + length + 46)}{value.length > at + length + 46 && '…'}
+  </span>
+}
+
+/** Mounted once per document so a trip to the source does not discard the
+ * current query or scroll position. Only index an open search, never on save. */
+export function GlxSearch({ open, project, revision, pageId, selectedPages, pausedPageId, readOnly,
+  initialMode = 'search', commands, onEdit, onLocate, onClose }: GlxSearchProps) {
+  const [kind, setKind] = useState<Kind>('all')
+  const [query, setQuery] = useState(''), [replacement, replace] = useState('')
+  const [exact, setExact] = useState(false)
+  const [check, setCheck] = useState(false)
+  const [scope, setScope] = useState<'page' | 'chosen' | 'all'>('all')
+  const [pages, pickPages] = useState<string[]>([])
+  const [shared, allowShared] = useState(false), [large, readLarge] = useState(false)
+  const [selected, select] = useState(new Set<string>())
+  const [busy, setBusy] = useState(false), [notice, notify] = useState('')
+  const [count, show] = useState(80)
+  const input = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null)
+  const scroll = useRef(0), sending = useRef(false), resumeCheck = useRef(false)
+  const previous = useRef(project)
+  const [changes, setChanges] = useState<SearchHistory[]>([])
+  useEffect(() => {
+    if (previous.current === project) return
+    const old = previous.current
+    previous.current = project
+    if (project.manifest.projectId !== old.manifest.projectId) { setChanges([]); return }
+    const edits = priorText(old, project, revision)
+    if (edits.length) setChanges(items => [...edits, ...items].slice(0, 80))
+  }, [project, revision])
+  useLayoutEffect(() => {
+    if (!open) return
+    setCheck(initialMode === 'check' || resumeCheck.current)
+    resumeCheck.current = false
+    input.current?.focus()
+    input.current?.select()
+    if (list.current) list.current.scrollTop = scroll.current
+  }, [open, initialMode])
+  const targets = scope === 'page' ? [pageId] : scope === 'chosen' ? pages : undefined
+  const scopeKey = JSON.stringify(targets)
+  useLayoutEffect(() => {
+    select(new Set())
+    scroll.current = 0
+    if (list.current) list.current.scrollTop = 0
+  }, [query, kind, check, scopeKey, revision, large, shared, exact])
+  // The confirmed revision can land in the same React update as our success
+  // message. Only a new search or selection clears that receipt.
+  useLayoutEffect(() => { notify('') }, [query, kind, check, scopeKey, large, shared, exact, open])
+  const index = useMemo(() => open ? searchIndex(project, large, changes, revision) : undefined,
+    [open, project, large, changes, revision])
+  const filter = check ? 'issue' : kind
+  const rows = useMemo(() => index ? searchMatches(index.entries, {
+    query: check ? '' : query, kind: filter, pages: targets, shared, exact,
+  }) : [], [index, query, filter, check, scopeKey, shared, exact])
+  if (!open || !index) return null
+  const available = (row: SearchMatch) => !readOnly && !!row.edit && !row.reason
+  const picked = rows.filter(row => selected.has(row.key) && available(row))
+  // Keep unlike replacements apart: a new font name should never become text.
+  const group = picked[0]?.kind
+  const eligible = (row: SearchMatch) => available(row) && (!group || group === row.kind)
+  const style = palette(kind)
+  const presets = style ? [...new Set(index.entries.filter(f => f.kind === kind &&
+    (!targets || f.uses.some(p => targets.includes(p.pageId)))).map(f => f.value))] : []
+  const all = rows.filter(row => eligible(row) && !row.hidden && row.kind === (group ?? (style ? kind : 'text')))
+  const hasAll = all.length > 0 && all.every(row => selected.has(row.key))
+  const fileSearch = commands?.find(item => item.label === '搜索工作空间文件')
+  const commandsFound = filter !== 'all' ? [] : (commands ?? []).filter(item =>
+    item !== fileSearch && item.label.toLowerCase().includes(query.toLowerCase()))
+  const errors = rows.filter(row => row.issue === 'error').length
+  const pickedFiles = new Set(picked.filter(row => !row.background).map(row => row.path)).size
+  function choose(row: SearchMatch) {
+    const next = new Set(selected)
+    if (next.has(row.key)) next.delete(row.key)
+    else next.add(row.key)
+    select(next)
+    notify('')
+  }
+  function locate(row: SearchMatch, placement?: SearchMatch['places'][number]) {
+    resumeCheck.current = check
+    const use = placement ?? row.places.find(p => p.pageId === pageId) ?? row.places[0]
+    const { path, from, to, cell } = row
+    if ((placement || row.background) && use) {
+      const page = project.deck.pages.find(p => p.id === use.pageId)!
+      const block = project.canvas.blocks.find(b => b.id === use.blockId)
+      onClose()
+      onLocate({ path: block?.path ?? page.path, pageId: use.pageId, blockId: use.blockId })
+      return
+    }
+    const owns = use?.blockId ? project.canvas.blocks.find(b => b.id === use.blockId)?.path === path
+      : project.deck.pages.find(p => p.id === use?.pageId)?.path === path
+    const exact = row.edit && (row.edit === 'text' || row.edit === 'html') && from !== undefined &&
+      typeof project.files[path] === 'string' && project.files[path].slice(from, to) === row.value
+    onClose()
+    onLocate({ path, ...(owns && { pageId: use.pageId, blockId: use.blockId }),
+      from: exact ? from! + row.at : from, to: exact ? from! + row.at + row.length : to, cell })
+  }
+  async function apply() {
+    if (sending.current || !picked.length || readOnly) return
+    sending.current = true; setBusy(true)
+    try {
+      const operations = backgroundChanges(project, picked, replacement)
+      const patches = searchChanges(project, picked.filter(row => !row.background), replacement)
+      if (!patches.length && !operations.length) return notify('选择的内容没有变化。')
+      await onEdit(patches, revision, operations.length ? operations : undefined)
+      select(new Set())
+      notify('已修改 ' + [patches.length && patches.length + ' 份原件', operations.length && operations.length + ' 处背景']
+        .filter(Boolean).join('、') + '，可一次撤销。')
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '未完成替换，请检查原稿。')
+    } finally {
+      sending.current = false; setBusy(false)
+    }
+  }
+  function keyboard(e: KeyboardEvent) {
+    e.stopPropagation()
+    if (busy || e.nativeEvent.isComposing) return
+    if (e.key === 'Escape') onClose()
+    if (e.key === 'Enter' && e.target === input.current && rows[0]) locate(rows[0])
+    if (e.key !== 'Tab') return
+    const items = e.currentTarget.querySelectorAll<HTMLElement>('button:enabled,input:enabled,select:enabled,summary')
+    const first = items[0], last = items[items.length - 1]
+    if (e.target === (e.shiftKey ? first : last)) { e.preventDefault(); (e.shiftKey ? last : first)?.focus() }
+  }
+  return createPortal(<div className="modal-backdrop glx-find-back" onMouseDown={event => {
+    if (!busy && event.target === event.currentTarget) onClose()
+  }}>
+    <section role="dialog" aria-modal="true" aria-label="工程查找与检查" className="glx-find" onKeyDown={keyboard}>
+      <header>
+        <Search size={18} />
+        <input ref={input} aria-label="查找工程内容" value={query} onChange={e => { setCheck(false); setExact(false); setQuery(e.target.value) }}
+          placeholder="搜索正文、文件、图层、程序、读数或命令" disabled={busy} />
+        <button type="button" aria-pressed={check} onClick={() => setCheck(!check)}>
+          <ClipboardCheck size={15} />{check ? '返回查找' : '工程检查'}</button>
+        <button aria-label="关闭查找" disabled={busy} onClick={onClose}><X size={17} /></button>
+      </header>
+      {!check && <nav aria-label="搜索类型">{kinds.map(key => <button key={key} aria-pressed={key === kind}
+        onClick={() => { if (style && key !== kind) setQuery(''); setExact(false); setKind(key); replace('') }}>{names[key]}</button>)}</nav>}
+      <div className="glx-find-scope">
+        <select aria-label="查找范围" value={scope} onChange={event => {
+          const next = event.target.value as typeof scope
+          if (next === 'chosen') pickPages(selectedPages?.length ? [...selectedPages] : [pageId])
+          setScope(next)
+        }}><option value="all">全作</option><option value="page">本页</option><option value="chosen">指定页</option></select>
+        {scope === 'chosen' && <details><summary>已选 {pages.length} 页</summary><div>
+          {project.deck.pages.map((p, i) => <label key={p.id}><input type="checkbox" checked={pages.includes(p.id)}
+            onChange={e => pickPages(e.target.checked ? [...pages, p.id] : pages.filter(id => id !== p.id))} />{i + 1} · {p.title}</label>)}
+        </div></details>}
+        {check ? <><span>{errors} 个已发现问题 · {rows.length - errors} 个未验证</span>
+          <button onClick={() => exportReport(project.manifest.title, revision, rows, index.deferred)}><Download size={14} />导出清单</button></>
+          : <><label><input type="checkbox" checked={shared} onChange={e => allowShared(e.target.checked)} />允许修改共用原件</label>
+            <span>{rows.length} 条结果</span>
+            {!!all.length && <button onClick={() => select(new Set(hasAll ? [] : [...selected, ...all.map(row => row.key)]))}>
+              {hasAll ? '取消全选' : '全选' + names[all[0].kind] + ' ' + all.length}</button>}</>}
+      </div>
+      {style && !check && presets.length > 0 && <div className="glx-find-palette" aria-label="工程样式">
+        {presets.map(value => <button key={value} aria-pressed={exact && value === query} onClick={() => {
+          setExact(true)
+          setQuery(exact && value === query ? '' : value)
+        }}>
+          {kind === 'color' && <i style={{ backgroundColor: value }} />}{value}</button>)}
+      </div>}
+      <div className="glx-find-list" ref={list} onScroll={e => { scroll.current = e.currentTarget.scrollTop }}>
+        {check && <p>仅检查已识别的源码问题与出口。手势是否可达、动态分支和自由脚本仍须试运行。</p>}
+        {!check && fileSearch && <button className="glx-find-command" disabled={busy}
+          onClick={() => { onClose(); fileSearch.run(query) }}>
+          <Search size={15} />{fileSearch.label}<ArrowRight size={14} /></button>}
+        {commandsFound.map(c => <button className="glx-find-command" key={c.label} onClick={() => {
+          onClose()
+          c.run()
+        }} disabled={busy}>
+          <SquareTerminal size={15} />{c.label}<ArrowRight size={14} /></button>)}
+        {index.deferred.length > 0 && <button onClick={() => readLarge(true)}>继续检索 {index.deferred.length} 份大文件</button>}
+        {!rows.length && !commandsFound.length && <p>{check ? '本范围已解析内容中暂无记录。' : '没有匹配内容，请调整关键词或范围。'}</p>}
+        {rows.slice(0, count).map(row => <article key={row.key}>
+          {row.edit && !check && <input type="checkbox" checked={selected.has(row.key)} disabled={!eligible(row) || busy}
+            aria-label={'选择 ' + row.path + ' ' + row.value.slice(0, 56) + ' 第 ' + ((row.from ?? 0) + row.at + 1) + ' 字符'}
+            onChange={() => choose(row)} />}
+          <div><button className="glx-find-result" onClick={() => locate(row)} disabled={busy}>
+            <small>{row.issue ? row.issue === 'error' ? '已发现' : '未验证' : names[row.kind]}
+              {' · '}{row.label}　{row.path}{row.hidden && ' · 初始隐藏'}{row.hidden && eligible(row) && ' · 请单独勾选'}
+              {row.reason && ' · ' + row.reason}</small>
+            <Preview row={row} replacement={selected.has(row.key) ? replacement : undefined} />
+          </button>
+          {row.uses.length > 0 && <div className="glx-find-uses">
+            {row.shared && <b>共用 {row.uses.length} 处{row.extra ? ' · 另影响范围外 ' + row.extra + ' 处' : ''}</b>}
+            {row.places.map(p => <button key={JSON.stringify([p.pageId, p.blockId, p.title])} title="回到画布位置"
+              disabled={busy} onClick={() => locate(row, p)}>
+              {p.title}{p.pageId === pausedPageId && ' · 有现场'}</button>)}
+          </div>}</div>
+        </article>)}
+        {count < rows.length && <button onClick={() => show(count + 100)}>显示更多结果</button>}
+      </div>
+      {!check && <footer>
+        <span>{picked.length ? '选中 ' + picked.length + ' 处' + (pickedFiles ? ' · ' + pickedFiles + ' 份原件' : '') : readOnly ? '只读' : '勾选要替换的内容'}</span>
+        <input aria-label="替换为" value={replacement} disabled={busy || readOnly} placeholder={group === 'size' ? '输入字号，如 18px' : '替换为…'}
+          onChange={e => { replace(e.target.value); notify('') }} />
+        <button className="glx-find-apply" disabled={busy || !picked.length || !replacement && group !== 'text'} onClick={apply}>
+          {!replacement && group === 'text' ? '删除选中文字' : '替换所选'}</button>
+      </footer>}
+      {(notice || picked.length > 0) && <aside role="status">
+        {notice || (picked.some(r => r.shared || r.theme) ? '将修改共用定义，所有使用处同步生效。' : '仅修改勾选的文字或样式，可一次撤销。')}
+      </aside>}
+    </section>
+  </div>, document.body)
+}

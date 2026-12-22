@@ -19,6 +19,8 @@ import type { WorkspaceLinkTarget } from '../../../shared/workbench/workspaceLin
 import { useWorkspaceMediaSource } from '../workspaceMediaSourceContext'
 import { WorkspaceVersionsDialog, type WorkspaceVersionTarget } from './WorkspaceVersionsDialog'
 import { WorkspaceLinksDialog } from './WorkspaceLinksDialog'
+import { WorkspaceFileResults } from './WorkspaceFileResults'
+import { useWorkbenchSurface } from './WorkbenchSurface'
 
 /** The header stays fixed as the file tree scrolls. Its controls still belong to this tree. */
 export const WorkspaceFileToolsHost = createContext<HTMLDivElement | null>(null)
@@ -48,6 +50,19 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
   onImportGlx?(path?: string): void
 }) {
   const toolsHost = useContext(WorkspaceFileToolsHost)
+  const search = useWorkbenchSurface()?.fileSearch
+  const searchInput = useRef<HTMLInputElement>(null)
+  const [query, setQuery] = useState('')
+  const [searchVersion, setSearchVersion] = useState(0)
+  const term = query.trim().replace(/\\/g, '/').toLocaleLowerCase()
+  useLayoutEffect(() => {
+    if (!search) return
+    search.current = text => {
+      if (text !== undefined) setQuery(text)
+      requestAnimationFrame(() => { searchInput.current?.focus(); searchInput.current?.select() })
+    }
+    return () => { search.current = null }
+  }, [search])
   const [root, setRoot] = useState<RegisteredWorkspaceRoot>()
   const [pages, setPages] = useState<Record<string, WorkspaceListItem[]>>({})
   const [expanded, setExpanded] = useState(new Set<string>()), [selection, setSelection] = useState(new Set<string>())
@@ -119,6 +134,7 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
   }, [files])
   useEffect(() => {
     const generation = ++epoch.current
+    setQuery('')
     directoryLoads.current.clear()
     setPanel(undefined); setMenu(undefined)
     lock.current = null; dialogTarget.current = null
@@ -183,6 +199,7 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
   useEffect(() => subscribe?.(event => {
     if (event.workspaceId !== active.current?.workspaceId) return
     const generation = epoch.current
+    if (searchInput.current?.value.trim()) setSearchVersion(value => value + 1)
     void refreshRef.current(event.changedPaths).catch(reason => { if (generation === epoch.current) setError(message(reason)) })
   }), [subscribe])
   // Compatibility for read-only test/embedded ports without a push subscription; desktop uses the watcher.
@@ -355,7 +372,7 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
   useEffect(() => {
     const handler = (event: Event) => {
       const custom = event as CustomEvent<RevealInExplorerDetail>
-      if (custom.detail) { takePendingReveal(); void revealItem(custom.detail) }
+      if (custom.detail && active.current) { takePendingReveal(); setQuery(''); void revealItem(custom.detail) }
     }
     window.addEventListener(REVEAL_IN_EXPLORER_EVENT, handler)
     return () => window.removeEventListener(REVEAL_IN_EXPLORER_EVENT, handler)
@@ -553,7 +570,7 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
           <CommandMenuItems items={explorerNewCommands(blocked, commandPorts)} onRun={item => item.run()} />
         </div>
       </details>
-      <button type="button" title="刷新文件列表" aria-label="刷新" disabled={busy || !root} onClick={() => { void refresh().catch(reason => setError(message(reason))) }}><RotateCw size={14} aria-hidden="true" />{!toolsHost && <span>刷新</span>}</button>
+      <button type="button" title="刷新文件列表" aria-label="刷新" disabled={busy || !root} onClick={() => { setSearchVersion(value => value + 1); void refresh().catch(reason => setError(message(reason))) }}><RotateCw size={14} aria-hidden="true" />{!toolsHost && <span>刷新</span>}</button>
       <button type="button" title="本地版本 · 保存选中文件或查看历史" aria-label="本地版本" aria-haspopup="dialog"
         disabled={busy || !root} onClick={versions}><History size={15} aria-hidden="true" /></button>
     </div>
@@ -568,6 +585,22 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
       {rootButton ?? <strong>工作空间文件</strong>}
       {fileActions}
     </>, toolsHost) : fileActions}
+    <div className="workspace-file-search">
+      <input type="search" ref={searchInput} placeholder="搜索文件或路径" aria-label="搜索工作空间文件" value={query}
+        onChange={event => setQuery(event.target.value)} onKeyDown={event => {
+          if (event.nativeEvent.isComposing) return
+          if (event.key === 'Escape' && query) { event.preventDefault(); setQuery('') }
+          if (event.key === 'Enter' && term) {
+            event.preventDefault()
+            event.currentTarget.closest('.workspace-files-tree')?.querySelector<HTMLButtonElement>('.workspace-file-results-list button')?.click()
+          }
+        }} />
+    </div>
+    {root && term && <WorkspaceFileResults key={JSON.stringify([root.workspaceId, term, searchVersion, refreshVersion])}
+      root={root} files={files} term={term} select={hit => {
+        if (hit.kind === 'folder') setQuery('')
+        void revealItem({ workspaceId: root.workspaceId, path: hit.path, kind: hit.kind, open: hit.kind === 'file' })
+      }} />}
     {!dialog && feedback}
     {root && panel?.kind === 'versions' && <WorkspaceVersionsDialog files={files} workspaceId={root.workspaceId} targets={panel.targets}
       onOpenCopy={onOpenFolder && (entryId => { setPanel(undefined); onOpenFolder(root.workspaceId, entryId) })}
@@ -589,7 +622,7 @@ export function WorkspaceFilesTree({ directory, files, operation, refreshVersion
         }))
         if (generation === epoch.current) setPanel(current => current === panel ? { kind: 'versions', targets } : current)
       }} />}
-    <div role="tree" aria-label="工作空间文件" aria-multiselectable="true" onKeyDown={keyboard} onContextMenu={event => { if (!root || (event.target instanceof Element && event.target.closest('.lesson-tree-row, .workspace-tree-root'))) return; event.preventDefault(); setSelection(new Set()); setParentId(root.rootEntryId); setMenu({ x: event.clientX, y: event.clientY }) }}>
+    <div role="tree" aria-label="工作空间文件" hidden={!!term} aria-multiselectable="true" onKeyDown={keyboard} onContextMenu={event => { if (!root || (event.target instanceof Element && event.target.closest('.lesson-tree-row, .workspace-tree-root'))) return; event.preventDefault(); setSelection(new Set()); setParentId(root.rootEntryId); setMenu({ x: event.clientX, y: event.clientY }) }}>
       {!toolsHost && rootButton}
       {root && renderEntries(root.rootEntryId)}
     </div>

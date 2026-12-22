@@ -39,7 +39,7 @@ function locateTarget(card: ElementCardView): { node: HTMLElement | null; rect: 
   if (registered) {
     if (card.epoch !== undefined && card.revision !== undefined && registered.matches?.(card.epoch, card.revision) === false)
       return { node: null, rect: null }
-    const measured = registered.rect(target)
+    const measured = registered.rect(target, card.group)
     if (measured || target.kind === 'html-author-field') return { node: registered.root(), rect: measured }
   }
   const anchor = [...document.querySelectorAll<HTMLElement>('[data-element-card-anchor]')].find(node => node.dataset.elementCardAnchor === card.key)
@@ -193,7 +193,7 @@ function TextCardPanel({ card }: { card: ElementCardView }) {
       <span className="element-card-result-highlight" aria-hidden="true" style={position.target} />
       <button type="button" className="element-card-result-select" aria-label={`选中 AI 修改结果：${card.label}`} style={{ left: position.target.left, top: position.target.top }} onClick={selectResult}>AI</button>
     </>}
-    <div ref={holder} className="element-text-card" style={placement ? { left: placement.left, top: placement.top }
+    <div ref={holder} className="element-text-card" data-element-card-key={card.key} style={placement ? { left: placement.left, top: placement.top }
       : card.question?.question.compareText ? { right: 12, bottom: 12 } : { display: 'none' }}
       role="dialog" aria-label={`AI 修改：${card.label}`}>{selectionError && <p role="alert">{selectionError}</p>}
       {pendingRebind ? <div className="element-text-card__binding" role="status">请重新选中文字，再点“AI 修改”保留当前输入。</div>
@@ -201,7 +201,7 @@ function TextCardPanel({ card }: { card: ElementCardView }) {
         : fallback && <div className="element-text-card__binding" role="status">原选区暂不在视图中，修改要求已保留。</div>}
       <ElementAiCard cardKey={card.key} capture={card.kind === 'element' ? () => elementCards.captureCurrent(card.key) : undefined}
         onRebind={card.kind === 'text' ? () => setRebind(card.key) : undefined}
-        onClose={() => { if (pendingRebind) setRebind(null); if (card.kind === 'text') void elementCards.closeText(card.key).catch(() => undefined); else elementCards.dismiss(card.key) }} />
+        onClose={() => { if (pendingRebind) setRebind(null); if (card.kind === 'text') void elementCards.closeText(card.key).catch(() => undefined); else elementCards.dismiss(card.key, true) }} />
     </div>
   </>
 }
@@ -229,7 +229,8 @@ export function ElementTextCardLayer() {
   return createPortal(<>{cards.filter(card => !card.dismissed).map(card => <TextCardPanel key={card.key} card={card} />)}
     {drafts.length > 0 && <div className="element-text-card-drafts" aria-label="已收起的修改要求">
       {drafts.map(card => <button key={card.key} type="button" aria-label={`恢复 AI 草稿：${card.label}`} title={card.draft}
-        onClick={() => elementCards.reveal(card.key)}><span>{card.label}</span><small>{card.draft}</small></button>)}
+        onClick={() => elementCards.reveal(card.key)}><span>{card.label}</span><small>{card.draft ||
+          (card.question || card.approval ? '等待你的确认' : card.busy ? 'AI 任务进行中' : '查看任务结果')}</small></button>)}
     </div>}
   </>, document.body)
 }

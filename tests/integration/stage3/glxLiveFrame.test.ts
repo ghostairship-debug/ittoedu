@@ -20,9 +20,14 @@ vi.mock('electron', () => ({ app: {} }))
 const host = `
   import { createRoot } from 'react-dom/client'
   import { GlxLiveFrame } from './src/renderer/glx/GlxLiveFrame'
+  import { useGlxRecentPage } from './src/renderer/glx/useGlxRecentPage'
   const root = createRoot(document.querySelector('main'))
-  window.show = data => root.render(<GlxLiveFrame path="index.html" pageId="p" active
-    playing={false} onError={console.error} {...data} />)
+  function View({away, ...data}) {
+    const recent = useGlxRecentPage(away ? 'other' : 'p', data.playing, 'one')
+    return <section hidden={away}>{(!away || recent === 'p') && <GlxLiveFrame path="index.html"
+      pageId="p" active={!away} onError={console.error} {...data} />}</section>
+  }
+  window.show = data => root.render(<View {...data} />)
 `
 const source = `<!doctype html><style>
   .motion{animation:pulse 25s infinite} @keyframes pulse{50%{opacity:.5}}
@@ -32,7 +37,11 @@ const source = `<!doctype html><style>
 <div id="detail" style="display:none" role="dialog"><input><h2 data-jump="p"><!--保留作者说明-->标题</h2></div>
 <ol id="rows"><li data-key="a">同名</li><li data-key="b">同名</li></ol>
 <span class="motion">活动</span><span class="motion" id="still">静止</span>
-<template id="late"><img src="late.svg"></template>
+<div id="roller" style="height:32px;overflow:auto"><div style="height:150px">滚动内容</div></div>
+<div style="position:relative"><span id="under">可编辑</span><span style="position:absolute;inset:0;opacity:0"></span></div>
+<div id="caption"><em>图注</em>选择片段改色</div>
+<picture><source srcset="first.svg 1x"><img id="photo" src="first.svg" srcset="first.svg 2x"></picture>
+<template id="late"><img id="later" src="late.svg"></template>
 <button onclick="this.after(late.content.cloneNode(true))">显示图片</button></body>`
 
 it('preserves the actual running frame through text, geometry, timing, undo and redo, and surfaces stale edits', async () => {
@@ -52,18 +61,21 @@ it('preserves the actual running frame through text, geometry, timing, undo and 
   await page.setContent('<main style="position:relative"></main><style>iframe{width:600px;height:400px}</style>')
   await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js'))!.text })
   const frame = page.frameLocator('iframe')
-  const show = async (revision: number, html: string, playing = false, script = 'window.started=1') => {
+  const show = async (revision: number, html: string, playing = false, script = 'window.started=1', away = false) => {
     const project: ProjectData = {
       manifest: { schemaVersion: 2, projectId: 'test', title: '试运行', entry: 'index.html', exportPolicy: 'safe' },
-      deck: { pages: [{ id: 'p', path: 'index.html', title: '首页', width: 600, height: 400 }], toc: [] },
+      deck: { pages: [{ id: 'p', path: 'index.html', title: '首页', width: 600, height: 400 },
+        { id: 'elsewhere', path: 'other.html', title: '另一页', width: 600, height: 400 }], toc: [] },
       canvas: { blocks: [], cameras: [], states: [] }, bindings: { links: [] }, files: { 'index.html': html, 'app.js': script,
-        'late.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="17" height="6"/>' },
+        'other.html': revision < 6 ? '<p>另一页</p>' : '<p>单独修改另一页</p>',
+        'late.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="17" height="6"/>',
+        'first.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="3"/>' },
     }
     const url = 'https://glx.invalid/' + revision
     if (!views.has(url)) views.set(url, glxPreviewHtmlResponse(await renderGlxSource(project, 'index.html', {
       pageId: 'p', editing: true, renderOffice: async () => '', mediaUrl: () => '',
     }), 'GET'))
-    await page.evaluate(data => Reflect.get(window, 'show')(data), { revision, url, project, source: html, playing })
+    await page.evaluate(data => Reflect.get(window, 'show')(data), { revision, url, project, source: html, playing, away })
   }
   const states = () => frame.locator('.motion').evaluateAll(items => items.map(el => el.getAnimations()[0]?.playState))
   await show(1, source, true)
@@ -71,11 +83,12 @@ it('preserves the actual running frame through text, geometry, timing, undo and 
   await frame.locator('input').fill('未提交')
   await show(1, source)
   await expect.poll(states).toEqual(['paused', 'paused'])
-  const point = await frame.locator('h2').evaluate(el => {
+  const position = (selector: string) => frame.locator(selector).evaluate(el => {
     const box = el.getBoundingClientRect()
     return { x: (box.x + 7) / innerWidth, y: (box.y + 10) / innerHeight }
   })
-  const hit = (request: number, verify?: number) => page.evaluate(message => new Promise(resolve => {
+  const point = await position('h2')
+  const hit = (request: number, verify?: number, options = {}) => page.evaluate(message => new Promise(resolve => {
     const target = document.querySelector('iframe')!.contentWindow!
     function receive(event: MessageEvent) {
       if (event.source !== target || event.data?.request !== message.request) return
@@ -84,9 +97,14 @@ it('preserves the actual running frame through text, geometry, timing, undo and 
     }
     window.addEventListener('message', receive)
     target.postMessage(message, '*')
-  }), { type: 'glx.edit.activate', ...point, request, verify })
+  }), { type: 'glx.edit.activate', ...point, request, verify, ...options })
   expect(await hit(1)).toMatchObject({ type: 'glx.edit.hit', text: '标题', modal: true, inline: { offset: expect.any(Number) } })
+  const under = await position('#under')
+  expect(await hit(11, undefined, { ...under, hover: true })).toMatchObject({ coverage: 'transparent', candidate: 1, text: '可编辑' })
+  expect(await hit(12, undefined, { ...under, hover: true, candidate: 0 })).toMatchObject({ candidate: 0 })
   expect(await hit(2, 1)).toMatchObject({ type: 'glx.edit.hit', request: 2 })
+  expect(await hit(13, undefined, { ...await position('#roller'), type: 'glx.edit.scroll', deltaX: 0, deltaY: 35 }))
+    .toMatchObject({ type: 'glx.edit.scrolled', moved: true })
   const amended = source.replace('标题', '新稿').replace('25s', '12s').replace('display:none', 'display:none;translate:8px')
     .replace('data-jump="p"', 'data-jump="elsewhere"')
   const second = amended.replace('data-key="b">同名', 'data-key="b">第二条')
@@ -100,18 +118,33 @@ it('preserves the actual running frame through text, geometry, timing, undo and 
   expect(await frame.locator('#detail').evaluate(el => getComputedStyle(el).translate)).toBe('8px')
   expect(await frame.locator('h2').getAttribute('data-jump')).toBe('elsewhere')
   expect(await hit(3, 1)).toMatchObject({ type: 'glx.edit.miss', request: 3 })
-  await show(5, second, true)
+  await show(5, second, false, undefined, true)
+  await page.locator('section[hidden] iframe').waitFor({ state: 'attached' })
+  const svg = 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="29" height="5"/>').toString('base64')
+  const formatted = second.replace('选择片段改色', '选择<span style="font-style:italic;color:red">片段</span>改色')
+    .replace('src="first.svg"', 'src="' + svg + '"').replace(/ srcset="first.svg [12]x"/g, '')
+  for (const [revision, html] of [[6, formatted], [7, second], [8, formatted]] as const) {
+    await show(revision, html)
+    await expect.poll(() => frame.locator('#photo').evaluate(el => {
+      const photo = el as HTMLImageElement
+      return [photo.naturalWidth, photo.srcset.endsWith('2x'), photo.currentSrc === photo.src]
+    })).toEqual([html === second ? 13 : 29, html === second, true])
+    expect(await frame.locator('#caption span').count()).toBe(html === second ? 0 : 1)
+    expect(await frame.locator('#caption').textContent()).toBe('图注选择片段改色')
+    expect(await frame.locator('#roller').evaluate(el => el.scrollTop)).toBe(35)
+  }
+  await show(8, formatted, true)
   await expect.poll(states).toEqual(['running', 'paused'])
   expect(await frame.locator('input').inputValue()).toBe('未提交')
-  expect(await frame.locator('img').count()).toBe(0)
+  expect(await frame.locator('#later').count()).toBe(0)
   await frame.getByText('显示图片').click()
-  await expect.poll(() => frame.locator('img').evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(17)
-  await show(6, second, false, 'window.started=2')
+  await expect.poll(() => frame.locator('#later').evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(17)
+  await show(9, formatted, false, 'window.started=2')
   await page.locator('iframe[data-stale]').waitFor()
-  await show(7, second)
+  await show(10, formatted)
   await page.locator('iframe:not([data-stale]):not([data-syncing])').waitFor()
   await frame.locator('h2').evaluate(el => { el.textContent = '程序改过' })
-  await show(8, second.replace('新稿', '更新'))
+  await show(11, formatted.replace('新稿', '更新'))
   await page.locator('iframe[data-stale]').waitFor()
   expect(await frame.locator('h2').textContent()).toBe('程序改过')
   expect(loads).toBe(1)

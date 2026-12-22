@@ -130,3 +130,73 @@
 }
 .glx-inspector__draft span { display: block; font-size: 11px; color: var(--text-secondary); }
 .glx-inspector__draft button:first-of-type { color: var(--green-deep); }
+
+/* Section jumps leave the original fields mounted, including in-progress text. */
+.glx-inspector { scroll-padding: 46px 0 50px; }
+.glx-inspector-nav {
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  position: sticky;
+  top: 0;
+  gap: 2px;
+  padding: 7px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-bg);
+}
+.glx-inspector-nav button { padding-inline: 0; font-weight: 500; font-size: 12px; white-space: nowrap; }
+.glx-inspector details { min-width: 0; }
+.glx-inspector summary { cursor: pointer; line-height: 24px; user-select: none; }
+.glx-inspector summary:focus-visible { outline: 2px solid var(--accent-edge); outline-offset: -2px; }
+.glx-inspector > details > summary {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding: 5px 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.glx-inspector > details > summary small { margin-left: 6px; }
+.glx-inspector > details:not([open]) > summary { border-bottom: 1px solid var(--border); }
+.glx-inspector > details > section { padding-top: 1px; min-width: 0; }
+.glx-inspector > details > section + section { padding-top: 7px; }
+.glx-layer-search, .glx-layer, .glx-layer-name, .glx-layer-tools, .glx-setting, .glx-background-color,
+.glx-scope, .glx-background-color label { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.glx-layer-search { position: relative; }
+.glx-layer-search > svg { position: absolute; left: 7px; color: var(--text-secondary); pointer-events: none; }
+.glx-inspector .glx-layer-search input[type=search] { flex: 1; padding-left: 24px; }
+.glx-inspector .glx-layer-search select { width: 76px; font-size: 11px; padding-inline: 4px; }
+.glx-layer-tree { max-height: clamp(140px, 24vh, 270px); min-width: 0; overflow: auto; scrollbar-width: thin; }
+.glx-layer-tree > div > small { display: block; margin: 3px 0; }
+.glx-layer { gap: 0; padding-block: 1px; }
+.glx-layer[draggable=true] { cursor: grab; }
+.glx-layer[data-member=true] { padding-left: 13px; }
+.glx-layer[data-drop=above] { box-shadow: inset 0 2px var(--green-deep); }
+.glx-layer[data-drop=below] { box-shadow: inset 0 -2px var(--green-deep); }
+.glx-layer button { height: 27px; min-width: 23px; padding: 0 4px; }
+.glx-layer button:has(span) { flex: 1; min-width: 0; justify-content: flex-start; }
+.glx-layer button > svg { flex: none; }
+.glx-layer[data-hidden=true] button:has(span) span { opacity: .58; }
+.glx-layer-name { min-height: 29px; }
+.glx-layer-tools { gap: 2px; }
+.glx-layer-tools span { flex: 1; }
+.glx-layer-tools button { padding: 3px; }
+.glx-layer-tools button:nth-last-child(-n+2), .glx-scope button { background: var(--surface-muted); padding-inline: 6px; }
+.glx-scope button { flex: 1; min-width: 0; white-space: nowrap; padding: 0 4px; }
+.glx-setting { justify-content: space-between; color: var(--text-secondary); }
+.glx-inspector .glx-setting select { width: 65%; font-size: 12px; color: var(--text-primary); }
+.glx-object-controls, .glx-page-settings, .glx-page-settings form:not(.glx-background-color) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+}
+.glx-inspector__actions label, .glx-page-settings > label:not(.glx-setting) { color: var(--text-secondary); font-size: 11px; }
+.glx-inspector__actions label input, .glx-page-settings > label:not(.glx-setting) select { margin-top: 4px; }
+.glx-inspector .glx-background-color input[type=color] { width: 32px; height: 24px; padding: 2px; cursor: pointer; }
+.glx-background-color { justify-content: space-between; }
+.glx-background-color label { gap: 7px; }
+.glx-uses, .glx-position-history, .glx-inspector .glx-demonstrate { color: var(--green-deep); background: var(--accent-soft); border-radius: 6px; padding: 4px 7px; }
+.glx-uses > button, .glx-position-history > button { width: 100%; justify-content: flex-start; }
+.glx-uses > button span { flex: 1; }
+.glx-uses > summary, .glx-position-history > summary { font-size: 11.5px; }
+.glx-inspector__drafts { z-index: 1; }

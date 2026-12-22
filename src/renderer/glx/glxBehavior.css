@@ -57,3 +57,23 @@
 .glx-behavior-exits label small { width: 100% }
 .glx-behavior-exits select { flex: 0 0 63% }
 .glx-behavior :disabled { opacity: .6; cursor: default }
+.glx-behavior[data-mode] { width: 250px }
+.glx-behavior[data-mode="action"] .glx-motion-tools { order: 2 }
+.glx-behavior[data-mode="animation"] .glx-action-target { order: 2 }
+.glx-behavior[data-mode] small[role="alert"] { order: 3 }
+.glx-behavior[data-mode="action"] .glx-action-target { flex-direction: column; align-items: stretch }
+.glx-behavior select[size] { height: auto; flex: auto; padding: 2px }
+.glx-behavior select[size] option { padding: 5px 7px; border-radius: 4px }
+.glx-behavior select[size] option:hover { background: #087e7114 }
+.glx-motion-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-block: 8px 2px;
+  border-top: 1px solid var(--border, #dae3e3);
+}
+.glx-motion-steps, .glx-motion-row { display: flex; align-items: center; gap: 5px }
+.glx-motion-row strong { flex: 1 }
+.glx-motion-row:not(:has(strong)) button { flex: 1 }
+.glx-motion-steps { flex-wrap: wrap }
+.glx-motion-steps button[aria-pressed="true"] { color: #087e71; border-color: #087e71; background: #087e7110 }

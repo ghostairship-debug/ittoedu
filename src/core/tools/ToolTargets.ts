@@ -3,6 +3,7 @@ import type { ToolTarget, TextFragmentTarget } from '../../shared/workbench/tool
 import type { ExecutionContentOutput } from '../../shared/workbench/execution'
 import { documentDigest } from '../documents/documentDigest'
 import { modelToProjectData } from '../v2/glxDocumentModel'
+import { blocksForPage } from '../v2/guolingProject'
 import { programTextLookup, replaceProgramText } from '../../shared/html/programTextBindings'
 import { pageSources, replacePageSource, type PageSource } from '../../shared/html/pageSources'
 import { htmlAuthorRead, rawPageRange } from './htmlAuthorRead'
@@ -370,7 +371,7 @@ function glxCanvasTarget(model: DocumentModel, target: GlxCanvasTarget) {
   const state = project.canvas.states.find(item => item.pageId === page?.id && item.id === target.stateId)
   if (!page || (target.stateId != null && !state)) throw new Error('GLX 页面或状态已不存在')
   const block = target.kind === 'course-instance'
-    ? project.canvas.blocks.find(item => item.pageId === page.id && item.id === target.instanceId) : undefined
+    ? blocksForPage(project, page.id).find(item => item.id === target.instanceId) : undefined
   if (target.kind === 'course-instance' && !block) throw new Error('GLX 页面上已没有该对象')
   return { project, page, block, state }
 }
@@ -601,7 +602,7 @@ export function childTargets(model: DocumentModel, target: ToolTarget): { target
   }
   if (target.kind === 'course-surface') {
     const { project, page, state } = glxCanvasTarget(model, target)
-    return project.canvas.blocks.filter(block => block.pageId === page.id && (!state?.visibleBlockIds || state.visibleBlockIds.includes(block.id)))
+    return blocksForPage(project, page.id).filter(block => block.global || !state?.visibleBlockIds || state.visibleBlockIds.includes(block.id))
       .map(block => ({ target: { kind: 'course-instance', surfaceId: page.id, instanceId: block.id, stateId: target.stateId ?? null }, label: block.path }))
   }
   if (target.kind === 'course-instance' || target.kind === 'course-asset') {

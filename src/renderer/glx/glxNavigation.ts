@@ -1,4 +1,4 @@
-import { entryPage, type ProjectData } from '../../core/v2/guolingProject'
+import { blockOnPage, blockVisibleForReader, entryPage, type ProjectData } from '../../core/v2/guolingProject'
 
 type NavigationCommand = {
   pageId?: string; step?: number; when?: unknown; stateId?: string; cameraId?: string; restart?: boolean; outlet?: string
@@ -19,7 +19,7 @@ export function resolveGlxNavigation(project: ProjectData, pageId: string,
   const outlet = command.outlet
   if (outlet !== undefined) {
     // The sender's placement comes from the hosting frame, never the authored message.
-    const source = blockId === undefined ? deck.pages[index] : canvas.blocks.find(b => b.pageId === pageId && b.id === blockId)
+    const source = blockId === undefined ? deck.pages[index] : canvas.blocks.find(b => b.id === blockId && blockOnPage(b, pageId))
     const target = source?.outlets?.find(o => o.id === outlet)
     if (!target) return
     command = target.cameraId ? { cameraId: target.cameraId } : { pageId: target.pageId }
@@ -29,12 +29,14 @@ export function resolveGlxNavigation(project: ProjectData, pageId: string,
     : deck.pages.find(page => page.id === command.pageId)
   const state = canvas.states.find(s => s.id === command.stateId)
   const camera = canvas.cameras.find(c => c.id === command.cameraId)
-  if (outlet !== undefined && camera?.blockId) {
-    const visible = stateFor(camera.pageId)?.visibleBlockIds
-    if (visible && !visible.includes(camera.blockId)) return
+  if (camera?.blockId) {
+    const target = canvas.blocks.find(b => b.id === camera.blockId && blockOnPage(b, camera.pageId))
+    if (!target || !blockVisibleForReader(target, stateFor(camera.pageId))) return
   }
   const id = next?.id ?? state?.pageId ?? camera?.pageId
   if (!id) return
-  return { pageId: id, reset: !!next || id !== pageId, stateId: state?.pageId === id ? state.id : undefined,
-    cameraId: camera?.pageId === id ? camera.id : undefined }
+  const cameraId = camera?.pageId === id ? camera.id : undefined
+  // A placement names both the page and the camera. Focusing the current page
+  // must keep its live state, just like reader.camera() and a named outlet.
+  return { pageId: id, reset: id !== pageId || !!next && !cameraId, stateId: state?.pageId === id ? state.id : undefined, cameraId }
 }

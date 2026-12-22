@@ -1,0 +1,197 @@
+import { cssLanguage } from '@codemirror/lang-css'
+import { cssImportReferences } from '../../shared/composition/projectReferences'
+import { parseHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
+import { decodeHtmlEntities, parseHtmlStartTag, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
+import { escapeHtmlAttribute, escapeHtmlText } from '../../shared/html/htmlSourceEscaping'
+import { programDataDeclarations } from '../../shared/html/programDataRows'
+import { scripts, syntax } from '../../shared/html/programRouteSyntax'
+import { inspectProgramRoutes } from '../../shared/html/programRoutes'
+import { glxBehaviorOutlets } from '../../shared/html/glxBehaviorOutlets'
+import { sourcePageAction } from '../../shared/html/glxPageTargets'
+import { scanPageText } from '../../shared/runtimeText/scanPageText'
+import type { DefaultTreeAdapterTypes as Html } from 'parse5'
+
+export type StyleKind = 'color' | 'font' | 'size'
+export type SearchKind = StyleKind | 'file' | 'page' | 'text' | 'data' | 'program' | 'change' | 'issue'
+export type SearchField = {
+  kind: SearchKind; label: string; value: string; from?: number; to?: number
+  edit?: 'text' | 'html' | StyleKind
+  quote?: '' | '"' | "'"; hidden?: boolean; theme?: boolean; cell?: string
+  issue?: 'error' | 'unverified'
+}
+type Add = (field: SearchField) => void
+const colorLiteral = /^(?:#[\da-f]{3,4}|#[\da-f]{6}|#[\da-f]{8}|(?:rgba?|hsla?|oklch|oklab|lab|lch|color)\([^;{}]*\))$/i
+const colorProperty = /^(?:(?:background|border(?:-(?:top|bottom|left|right))?|outline|text-decoration)-)?color$|^(?:fill|stroke|background)$/i
+
+/** A replacement belongs to one declaration's value. Keep selectors, comments,
+ * rule boundaries, priorities and all other declarations in the original file. */
+function styleFields(css: string, offset: number, add: Add, inline?: { label: string; quote: SearchField['quote'] }) {
+  if (inline) { css = 'a{' + css + '}'; offset -= 2 }
+  cssLanguage.parser.parse(css).iterate({
+    enter(cursor) {
+      if (cursor.name !== 'Declaration') return
+      const node = cursor.node, key = node.firstChild, colon = node.getChild(':')
+      if (!key || !colon || !node.lastChild) return false
+      const start = colon.nextSibling, end = node.lastChild.name === 'Important' ? node.lastChild.prevSibling : node.lastChild
+      if (!start || !end || start.from >= end.to) return false
+      const property = css.slice(key.from, key.to), value = css.slice(start.from, end.to)
+      if (value.includes('/*')) return false
+      const variable = property.startsWith('--')
+      const kind = /^font-family$/i.test(property) ? 'font'
+        : /^font-size$/i.test(property) ? 'size'
+        : variable || /^background$/i.test(property) ? colorLiteral.test(value) && 'color'
+        : colorProperty.test(property) && 'color'
+      if (!kind) return false
+      const block = node.parent, selector = block?.parent && css.slice(block.parent.from, block.from).trim()
+      const label = inline?.label || selector || '样式'
+      add({ kind, label: label + ' · ' + property, value, from: offset + start.from, to: offset + end.to,
+        edit: kind, quote: inline?.quote, theme: variable || !inline })
+      return false
+    },
+  })
+}
+
+function programFields(source: string, path: string, html: boolean, add: Add) {
+  const kind = html ? 'html' : 'module'
+  const { inputs, opaque } = scripts(source, kind)
+  for (const span of opaque) add({ ...span, kind: 'issue', issue: 'unverified',
+    label: '程序未解析', value: '未识别这段程序，打开源码检查语法或在原环境运行。' })
+  const script = inputs.find(input => !input.attribute)
+  if (script) add({ kind: 'issue', issue: 'unverified', label: '程序运行路径待试走',
+    value: '脚本已解析。请在试运行中检查必经分支的点击、触摸与失败重试。', from: script.offset, to: script.offset })
+  const ast = syntax(inputs)
+  const ranges = new Set<number>()
+  for (const { model, values } of programDataDeclarations(ast)) {
+    model.rows.forEach((row, i) => {
+      for (const field of row.fields) {
+        const span = values[i].get(field.key)
+        if (!span || ranges.has(span.start)) continue
+        ranges.add(span.start)
+        add({ kind: field.reading ? 'data' : 'program', label: [model.name, row.title, field.key, field.source].filter(Boolean).join(' · '),
+          value: String(field.value), from: span.start, to: span.end })
+      }
+    })
+  }
+  // Branch-only strings and template segments are navigation aids. Replacing
+  // apparent prose in an arbitrary script could also change a key or condition.
+  for (const entry of scanPageText([{ path, kind: html ? 'html' : 'js', text: source }]).entries) {
+    for (const loc of entry.occurrences) {
+      if (loc.context.startsWith('js-') && !ranges.has(loc.start - 1))
+        add({ kind: 'program', label: '程序文字', value: entry.text, from: loc.start, to: loc.end })
+    }
+  }
+  const routes = inspectProgramRoutes(source, kind)
+  for (const row of routes?.fixed ?? [])
+    add({ kind: 'program', label: '程序跳转', value: row.label + ' → ' + (row.title ?? row.target) })
+  for (const row of routes?.pages ?? [])
+    add({ kind: 'program', label: '程序页面', value: row.title })
+}
+
+/** CSS is parsed after HTML entity decoding. Project each declaration back
+ * through the attribute's entity boundaries before editing the source. */
+function inlineFields(raw: string, decoded: string, offset: number, quote: SearchField['quote'], label: string, add: Add) {
+  const boundaries = [{ end: 0, extra: 0 }]
+  const mapped = raw.replace(/&(?:#(?:x[\da-f]+|\d+)|[a-z][\da-z]*);/gi, (entity, index) => {
+    const text = decodeHtmlEntities(entity)
+    const extra = boundaries.at(-1)!.extra + entity.length - text.length
+    boundaries.push({ end: index + entity.length - extra, extra })
+    return text
+  })
+  if (mapped !== decoded) return
+  const original = (at: number) => at + boundaries.findLast(item => item.end <= at)!.extra
+  styleFields(decoded, 0, field => {
+    const from = original(field.from!), to = original(field.to!)
+    if (decodeHtmlEntities(raw.slice(from, to)) === field.value) add({ ...field, from: offset + from, to: offset + to })
+  }, { label, quote })
+}
+
+export function searchSource(path: string, source: string, links: Set<string>, refsOnly = false) {
+  const fields: SearchField[] = [], refs: { ref: string; hidden: boolean }[] = []
+  const actions: { target: string; from: number; to: number }[] = []
+  const add = (field: SearchField) => fields.push(field)
+  const reference = (raw: string | undefined, hidden = false) => {
+    const ref = raw?.trim()
+    if (ref && !/^(?:[a-z][\w+.-]*:|\/|#)/i.test(ref)) refs.push({ ref, hidden })
+  }
+  function sheet(css: string, offset: number) {
+    if (/@import\b/i.test(css)) for (const item of cssImportReferences(css)) reference(item.reference)
+    if (!refsOnly) styleFields(css, offset, add)
+  }
+  let outlets: string[] = []
+  function visit(node: Html.ChildNode, parent: string, hidden: boolean, bound: boolean) {
+    const loc = node.sourceCodeLocation
+    if (node.nodeName === '#text' && loc) {
+      if (refsOnly) return
+      const value = (node as Html.TextNode).value
+      if (!value.trim()) return
+      const raw = source.slice(loc.startOffset, loc.endOffset)
+      const editable = !bound && decodeHtmlEntities(raw.replace(/\r\n?/g, '\n')) === value
+      add({ kind: bound ? 'data' : 'text', label: parent, value, from: loc.startOffset, to: loc.endOffset,
+        hidden, edit: editable ? 'html' : undefined })
+      return
+    }
+    if (!('tagName' in node)) return
+    const name = node.tagName, attrs = Object.fromEntries(node.attrs.map(a => [a.name, a.value]))
+    const label = attrs.id ? name + '#' + attrs.id : name
+    if (!refsOnly && loc && (attrs.onclick || attrs['data-jump'])) {
+      const action = sourcePageAction({ kind: 'element', name, key: label, attributes: attrs, children: [] })
+      if (action) actions.push({ target: action.target, from: loc.startOffset, to: loc.endOffset })
+    }
+    hidden ||= 'hidden' in attrs || attrs['aria-hidden'] === 'true' || (name === 'dialog' && !('open' in attrs)) ||
+      /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(attrs.style ?? '')
+    if (['link', 'img', 'script', 'source', 'video', 'audio', 'iframe'].includes(name))
+      reference(name === 'link' ? attrs.href : attrs.src, hidden)
+    if (name === 'style') {
+      const start = node.sourceCodeLocation?.startTag?.endOffset, end = node.sourceCodeLocation?.endTag?.startOffset
+      if (start !== undefined && end !== undefined && (!attrs.type || attrs.type === 'text/css'))
+        sheet(source.slice(start, end), start)
+      return
+    }
+    if (/^(?:script|title|textarea|iframe|noscript|noembed|xmp|plaintext|template)$/.test(name)) return
+    if (!refsOnly && loc && (attrs.style || attrs.alt || attrs.placeholder || attrs.title || attrs['aria-label'])) {
+      const tag = parseHtmlStartTag(source, loc.startOffset)
+      for (const attr of tag?.attributes ?? []) {
+        const pos = attr.valueSpan
+        if (!pos || !attr.decodedValue) continue
+        if (attr.name === 'style' && attrs.style === attr.decodedValue)
+          inlineFields(source.slice(pos.start, pos.end), attrs.style, pos.start, attr.quote, label, field => add({ ...field, hidden }))
+        if (['alt', 'title', 'placeholder', 'aria-label'].includes(attr.name))
+          add({ kind: 'text', label: label + ' · ' + attr.name, value: attr.decodedValue, hidden, from: pos.start, to: pos.end })
+      }
+    }
+    for (const child of node.childNodes) visit(child, label, hidden, bound || !!attrs.id && links.has(attrs.id))
+  }
+  try {
+    const html = /\.html?$/i.test(path)
+    if (html) {
+      if (!refsOnly || /(?:\bsrc|\bhref)\s*=|@import\b/i.test(source))
+        for (const node of parseHtmlSourceDocument(source).childNodes) visit(node, '', false, false)
+      if (refsOnly) return { fields, refs, outlets, actions }
+      for (const d of scanHtmlSource(source).diagnostics) add({ kind: 'issue', label: d.message,
+        value: '检查此处的结束标记，确认后续内容能正常显示。', issue: 'error', from: d.span.start, to: d.span.end })
+      outlets = glxBehaviorOutlets(source)
+    } else if (/\.css$/i.test(path)) sheet(source, 0)
+    else if (!refsOnly && /\.(?:txt|md|markdown)$/i.test(path)) {
+      for (const line of source.matchAll(/[^\r\n]+/g))
+        add({ kind: 'text', label: '原文', value: line[0], from: line.index, to: line.index! + line[0].length,
+          edit: /\.txt$/i.test(path) ? 'text' : undefined })
+    }
+    if (!refsOnly && (html && /<script\b/i.test(source) || /\.[cm]?js$/i.test(path))) programFields(source, path, html, add)
+  } catch {
+    add({ kind: 'issue', issue: 'unverified', label: '局部未解析', value: '打开原件查看，已识别的其余位置仍可用。' })
+  }
+  return { fields, refs, outlets, actions }
+}
+
+export function encodeValue(field: SearchField, value: string) {
+  if (field.edit === 'html') return escapeHtmlText(value)
+  if (field.edit === 'text') return value
+  const property = field.edit === 'color' ? 'color' : field.edit === 'font' ? 'font-family' : 'font-size'
+  value = value.trim()
+  if (property === 'font-size' && /^\d+(\.\d+)?$/.test(value)) value += 'px'
+  const style = document.createElement('span').style
+  style.setProperty(property, value)
+  if (!value || !style.getPropertyValue(property) || /[;<>{}]|\/\*/.test(value))
+    throw new Error('请填写有效的' + ({ color: '颜色，如 #147766', font: '字体，如 微软雅黑', size: '字号，如 16px' })[field.edit!] + '。')
+  return field.quote === undefined ? value : escapeHtmlAttribute(value, field.quote)
+}

@@ -10,7 +10,7 @@ import { prepareImageResource } from '../admittedImageResource'
 import { GlxError, isGlxV2 } from '../../../core/glx/container'
 import { UserFacingError } from '../../../shared/errors'
 import { bindingsSchema, sourcePath } from '../../../core/v2/guolingProject'
-import { projectEditInputSchema } from '../../../core/v2/projectEdit'
+import { prepareProjectEdit, projectEditInputSchema } from '../../../core/v2/projectEdit'
 import { glxDeliveryRequestSchema } from '../../../shared/workbench/glxDelivery'
 import { glxImportExtensions } from '../../../shared/workbench/glxDesktop'
 import { embeddedWorkbookOriginSchema } from '../../../shared/workbench/workbookStructureSchema'
@@ -18,7 +18,7 @@ import { fileArtifactBindingSchema, mediaFileDraftInputSchema } from '../../../s
 import type { DocumentHostService } from '../DocumentHostService'
 import { saveDocumentWithDialog } from '../documentSaveDialog'
 import { uiDocumentSnapshot } from '../uiDocumentSnapshot'
-import { applyProjectEditToSession, createGlxProjectSession } from './GlxV2ProjectAdapter'
+import { applyProjectEditToSession, createGlxProjectSession, isBinaryAsset } from './GlxV2ProjectAdapter'
 import { exportGlxOriginal, exportGlxReader } from './GlxDelivery'
 import { executeGlxOffice } from './GlxOffice'
 import { addGlxPage, importGlxOriginal, importGlxPptx, insertGlxFile, insertGlxOriginal } from './GlxInsert'
@@ -43,12 +43,16 @@ const command = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('restore'), documentId: id, passphrase: id, unbound: z.boolean().optional() }),
   z.strictObject({ type: z.literal('project'), ...scope, operations: projectEditInputSchema.shape.operations }),
   z.strictObject({ type: z.literal('source'), ...scope, path: sourcePath, source: z.string() }),
+  z.strictObject({ type: z.literal('sources'), ...scope,
+    changes: z.array(z.strictObject({ path: sourcePath, before: z.string().optional(), after: z.string() })).min(1),
+    operations: projectEditInputSchema.shape.operations.optional() }),
   z.strictObject({ type: z.literal('bindings'), ...scope, bindings: bindingsSchema,
     change: z.strictObject({ path: sourcePath, before: z.string(), after: z.string() }).optional() }),
   z.strictObject({ type: z.literal('office'), ...scope, action: z.enum(['office.inspect', 'office.edit']), input: z.unknown() }),
   z.strictObject({ type: z.literal('add-page'), ...placement, importFile: z.boolean().optional() }),
   z.strictObject({ type: z.literal('insert'), ...placement, blockId: id.optional(), source: original.optional() }),
-  z.strictObject({ type: z.literal('image'), ...placement, blockId: id, change: glxImageChangeSchema }),
+  z.strictObject({ type: z.literal('image'), ...placement, blockId: id.optional(), change: glxImageChangeSchema,
+    stateId: id.optional(), point: z.strictObject({ x: z.number(), y: z.number() }).optional(), replaceShared: z.boolean().optional() }),
   z.strictObject({ type: z.literal('preview'), ...placement, path: sourcePath.optional(), blockId: id.optional(), editing: z.boolean().optional() }),
   z.strictObject({ type: z.literal('deliver'), ...scope, request: glxDeliveryRequestSchema }),
   z.strictObject({ type: z.literal('protection'), ...scope }),
@@ -143,7 +147,10 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
     const result = await session.executeGlx({ documentId, epoch, actor: 'human', operationId,
       requestDigest: documentDigest({ ...input, change: image?.meta ?? change }) }, ({ model, revision }) => {
       if (revision !== baseRevision) throw new Error('工程已更新，请重新选择图片。')
-      if (change.kind !== 'replace') return prepareGlxImageDisplay(model, input, change)
+      if (change.kind !== 'replace') {
+        if (!input.blockId) throw new Error('请在当前页选择要调整的图片')
+        return prepareGlxImageDisplay(model, { pageId: input.pageId, blockId: input.blockId }, change)
+      }
       const { bytes, meta } = image!
       return prepareGlxImage(model, input, { bytes, mimeType: meta.mimeType, width: meta.width!, height: meta.height! }, operationId)
     })
@@ -159,10 +166,25 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
     await applyProjectEditToSession(session, { operationId: randomUUID(), expectedRevision: baseRevision, operations: input.operations },
       { actor: 'human', expectedRevision: baseRevision })
   } else {
-    const data = project.snapshot()
+    let data = project.snapshot()
     if (input.type === 'source') {
       if (typeof data.files[input.path] !== 'string') throw new Error('该原件不能以文本形式修改。')
       data.files[input.path] = input.source
+    } else if (input.type === 'sources') {
+      // Stage every file and placement on one detached snapshot. A missing before only creates a file.
+      const changed = new Set<string>()
+      for (const { path, before, after } of input.changes) {
+        if (changed.has(path)) throw new Error('同一原件不能重复提交：' + path)
+        changed.add(path)
+        if (before === undefined) {
+          if (Object.hasOwn(data.files, path) || data.manifest.media?.includes(path)) throw new Error('已有同名原件：' + path)
+        } else if (!Object.hasOwn(data.files, path) || data.files[path] !== before) throw new Error('原件已变化，请重新读取：' + path)
+        if (/\.glx$/i.test(path) || isBinaryAsset(path, Buffer.from(after))) throw new Error('不能以文本形式写入：' + path)
+        data.files[path] = after
+      }
+      if (input.operations) data = prepareProjectEdit(data, baseRevision, {
+        operationId: randomUUID(), expectedRevision: baseRevision, operations: input.operations,
+      }).next
     } else {
       const change = input.change
       if (change) {

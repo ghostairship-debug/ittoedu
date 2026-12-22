@@ -11,6 +11,7 @@ import { readProjectSection, type ProjectData, type ProjectSessionPort } from '.
 import { isSourcePath, pathKey, sourceIndex } from '../../../core/v2/projectPaths'
 import type { ModelToolCall, ToolResult } from '../../../shared/workbench/tools'
 import { isBinaryAsset } from './GlxV2ProjectAdapter'
+import { mergeGlxSource } from '../execution/mergeGlxSource'
 
 const read = (data: unknown): ToolResult => ({ kind: 'read', data })
 const failure = (code: string, message: string): ToolResult => ({ kind: 'error', code, message })
@@ -26,11 +27,18 @@ function fileVersion(project: ProjectData, path: string, content: string) {
 }
 
 type ReadOriginal = (from: string) => Promise<Uint8Array>
+type ReadBasis = (path: string) => { revision: number; source: string } | undefined
 type Mutation = { path: string; expectedVersion?: string } &
   ({ mode: 'create' | 'replace'; content?: string; from?: string; kind?: string } | FilePatch)
 
+/** Also used by the local comparison view. Constructing the proposal has no side effects. */
+export function proposedGlxSource(path: string, basis: string, input: Mutation) {
+  if ('mode' in input) return input.content
+  return applyTextPatches(basis, matchTextPatches(basis, input, /\.html?$/i.test(path)))
+}
+
 async function change(session: ProjectSessionPort, project: ProjectData, beforeRevision: number,
-  input: Mutation, path: string, exists: boolean, original?: string, readOriginal?: ReadOriginal) {
+  input: Mutation, path: string, exists: boolean, original?: string, readOriginal?: ReadOriginal, readBasis?: ReadBasis) {
   const create = 'mode' in input && input.mode === 'create'
   if (create && exists) return failure('already-exists', '该路径已有文件，未覆盖原稿。')
   if (!create && !exists) return failure('not-found', '未找到工程文件。')
@@ -38,7 +46,10 @@ async function change(session: ProjectSessionPort, project: ProjectData, beforeR
     try { sourceIndex([...Object.keys(project.files), ...project.manifest.media ?? [], path]) }
     catch { return failure('invalid-source-path', '该路径与已有的文件或目录冲突。') }
   }
-  if (input.expectedVersion && (original === undefined || input.expectedVersion !== fileVersion(project, path, original)))
+  const prior = !create && original !== undefined && (!input.expectedVersion || input.expectedVersion !== fileVersion(project, path, original))
+    ? readBasis?.(path) : undefined
+  const basis = prior?.source ?? original
+  if (input.expectedVersion && (basis === undefined || input.expectedVersion !== fileVersion(project, path, basis)))
     return conflict()
   const format = create && officeFileFormat({ path })
   if (format && !input.content) {
@@ -52,19 +63,17 @@ async function change(session: ProjectSessionPort, project: ProjectData, beforeR
     return read({ path, beforeRevision, revision, version, status: 'applied' })
   }
   if (binaryName(path) || exists && original === undefined) return failure('binary-source', '不能用文本操作替换二进制原件或媒体。')
-  let content: string
-  if ('mode' in input) {
-    if (input.content === undefined) return failure('invalid-source', '文本原件需要 content。')
-    if (!create && !input.expectedVersion && input.content !== original)
-      return failure('version-required', '整份替换请传入该文件的 file.read 结果 version 作为 expectedVersion，或用 file.patch 指定原文。')
-    content = input.content
-  } else {
-    try {
-      const matches = matchTextPatches(original!, input, /\.html?$/i.test(path))
-      content = applyTextPatches(original!, matches)
-    } catch (error) {
-      return failure('patch-conflict', error instanceof Error ? error.message : String(error))
-    }
+  if ('mode' in input && !create && !input.expectedVersion && input.content !== original)
+    return failure('version-required', '整份替换请传入该文件的 file.read 结果 version 作为 expectedVersion，或用 file.patch 指定原文。')
+  let content: string | undefined
+  try { content = proposedGlxSource(path, basis ?? '', input) }
+  catch (error) { return failure('patch-conflict', error instanceof Error ? error.message : String(error)) }
+  if (content === undefined) return failure('invalid-source', '文本原件需要 content。')
+  if (prior && original !== undefined && prior.source !== original && content !== original) {
+    content = mergeGlxSource(path, prior.source, original, content)
+    if (content === undefined) return { kind: 'error', code: 'version-conflict',
+      message: '原件同处已有修改或无法定位，已保留当前稿。请重新读取后再编辑。',
+      data: { kind: 'glx-source-conflict', path, baseRevision: prior.revision, currentRevision: beforeRevision } } as const
   }
   if (/[\0\ud800-\udfff]/u.test(content)) return failure('invalid-source', '正文不能包含空字节或被截断的 Unicode 字符。')
   const version = fileVersion(project, path, content)
@@ -102,7 +111,7 @@ function search(project: ProjectData, paths: string[], query: string | string[],
 
 /** The gateway selects and authorizes a single session. No disk resolution,
  * workspace fallback or additional copy of the editable project lives here. */
-export async function executeGlxSourceTool(session: ProjectSessionPort, call: ModelToolCall, readOriginal?: ReadOriginal): Promise<ToolResult> {
+export async function executeGlxSourceTool(session: ProjectSessionPort, call: ModelToolCall, readOriginal?: ReadOriginal, readBasis?: ReadBasis): Promise<ToolResult> {
   const input = parseOrdinaryProjectInput(call.name, call.input)
   const revision = session.revision
   const project = session.snapshot()
@@ -121,7 +130,7 @@ export async function executeGlxSourceTool(session: ProjectSessionPort, call: Mo
   const value = existing && Object.hasOwn(project.files, existing) ? project.files[existing] : undefined
   const source = typeof value === 'string' && !binaryName(path) ? value : undefined
   if ('mode' in input || 'oldText' in input || 'edits' in input)
-    return change(session, project, revision, input, path, !!existing, source, readOriginal)
+    return change(session, project, revision, input, path, !!existing, source, readOriginal, readBasis)
 
   const { offset = 0, limit, query } = input
   const paths = () => (existing ? [existing] : names.filter(name => !key || pathKey(name).startsWith(key + '/'))).sort()

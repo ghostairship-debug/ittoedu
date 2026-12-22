@@ -1,9 +1,10 @@
 import { compileHtml, escapeHtml, minify, ReaderSources, renderTextOriginal } from '../../../core/delivery/html'
 import { clipPlayback, renderMedia } from '../../../core/delivery/media'
 import { previewNavigation } from '../../../core/delivery/navigation'
+import { officeChildClick, previewPlacement } from '../../../core/delivery/placement'
 import { precomputeWorkbook, workbookScript } from '../../../core/delivery/workbook'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
-import type { ProjectData } from '../../../core/v2/guolingProject'
+import { blockOnPage, type ProjectData } from '../../../core/v2/guolingProject'
 import { fileResourceMime } from '../../../shared/document/fileResourceMime'
 import { markTextOrigins } from '../../../shared/html/htmlTextOrigin'
 import { glxEditorBridgeScript } from '../../../shared/html/v2/glxEditorBridge'
@@ -29,6 +30,7 @@ interface SourceOptions {
  * graph. No temp files, delivery sidecars or authoring package URLs. */
 export async function renderGlxSource(project: ProjectData, path: string, options: SourceOptions): Promise<string> {
   const sources = new ReaderSources(project, options.mediaUrl, options.editing ? markTextOrigins : undefined)
+  const block = options.blockId ? project.canvas.blocks.find(b => b.id === options.blockId && b.path === path) : undefined
   const html = /\.html?$/i.test(path)
   if (html || /\.(?:docx|pptx|xlsx|txt|md|markdown)$/i.test(path)) {
     let content: string
@@ -43,21 +45,23 @@ export async function renderGlxSource(project: ProjectData, path: string, option
     const workbook = html ? workbookScript(await precomputeWorkbook(project, {
       project: value => projectXlsxCalculation(new OfficePackage(value)), calculate: calculateXlsxHeadless,
     })) : ''
-    const setup = await minify(workbook + previewNavigation(project, pageId) + (options.editing ? glxEditorBridgeScript(content) : ''))
-    return compileHtml(content, path, sources, '<script>' + setup + '</script>')
+    const nested = !!block?.onClick && content.includes('srcdoc=')
+    const setup = await minify(workbook + previewNavigation(project, pageId) + (options.editing ? glxEditorBridgeScript(content) : '') +
+      (block?.onClick && !html ? previewPlacement(false, nested) : ''))
+    return compileHtml(content, path, sources, '<script>' + setup + '</script>', undefined,
+      nested ? '<script>' + await minify(officeChildClick) + '</script>' : '')
   }
   const mime = options.mediaMime?.(path) ?? fileResourceMime(path)
   const style = '<style>html,body{height:100%}body{margin:0}img,audio,video{display:block;width:100vw;height:100vh;object-fit:contain}</style>'
   const shell = '<!doctype html><meta charset="utf-8">' + style
+  const trigger = block?.onClick ? '<script>' + await minify(previewPlacement(true, false)) + '</script>' : ''
   if (mime.startsWith('image/') || /\.(?:ico|avif)$/i.test(path)) {
-    const block = project.canvas.blocks.find(b => b.id === options.blockId && b.path === path)
-    return shell + renderGlxImage(escapeHtml(sources.asset(path)), block)
+    return shell + renderGlxImage(escapeHtml(sources.asset(path)), block) + trigger
   }
   if (project.manifest.media?.includes(path) || /^(?:audio|video)\//.test(mime)) {
     const tag = mime.startsWith('audio/') ? 'audio' : 'video'
-    const block = project.canvas.blocks.find(b => b.id === options.blockId && b.path === path)
     return shell + renderMedia(tag, options.mediaUrl(path), block, file => sources.asset(file)) +
-      (block?.clip ? '<script>' + clipPlayback + '</script>' : '')
+      (block?.clip ? '<script>' + clipPlayback + '</script>' : '') + trigger
   }
   return shell + '<pre>' + escapeHtml(sources.text(path)) + '</pre>'
 }
@@ -67,8 +71,8 @@ type PreviewOptions = Pick<SourceOptions, 'renderOffice' | 'blockId' | 'editing'
 export async function createGlxPreview(session: DocumentSession, snapshot: DocumentSnapshot, options: PreviewOptions): Promise<string> {
   const { pageId, blockId } = options
   const project = modelToProjectData(snapshot.model)
-  const target = blockId === undefined ? project.deck.pages.find(p => p.id === pageId)
-    : project.canvas.blocks.find(b => b.id === blockId && b.pageId === pageId)
+  const page = project.deck.pages.find(p => p.id === pageId)
+  const target = blockId === undefined ? page : page && project.canvas.blocks.find(b => b.id === blockId && blockOnPage(b, pageId))
   if (!target) throw new Error('预览目标不在当前页面')
   const path = options.path ?? target.path
   if (blockId !== undefined && path !== target.path) throw new Error('预览原件与当前放置不一致')

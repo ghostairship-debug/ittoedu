@@ -10,9 +10,11 @@ import './GlxSourceEditor.css'
 import { GlxResizeHandle } from './GlxResizeHandle'
 
 type Point = { x: number; y: number; width?: number; height?: number }
+type SourceRange = { from: number; to: number }
 interface Props {
   path: string
   source: string
+  sourceRange?: SourceRange
   revision: number
   previewUrl?: string
   liveHost?: HTMLDivElement
@@ -28,12 +30,46 @@ export interface GlxSourceEditorHandle { flush(): Promise<boolean> }
 type Selection = { field: Field; label: string; value: string; rule?: HtmlSourceStyleRule }
 const message = (error: unknown) => error instanceof Error ? error.message : '修改未提交，输入已保留。'
 
+// Source locations use the original UTF-16 offsets. Textareas expose LF even
+// when the original file uses CRLF. Only convert the selection, not the file.
+function revealRange(area: HTMLTextAreaElement, source: string, { from, to }: SourceRange) {
+  const before = source.slice(0, from).replace(/\r\n?/g, '\n')
+  area.setSelectionRange(before.length, before.length + source.slice(from, to).replace(/\r\n/g, '\n').length)
+  if (!area.clientHeight) return
+  const line = before.split('\n'), style = getComputedStyle(area)
+  const top = (line.length - 1) * parseFloat(style.lineHeight)
+  // Measure the actual text including tabs, CJK and fallback fonts. Character
+  // counts alone can easily place a hit outside a narrow, unwrapped pane.
+  const probe = document.createElement('span')
+  probe.className = 'glx-source-measure'
+  probe.textContent = line.at(-1)!
+  area.parentElement!.append(probe)
+  const left = probe.getBoundingClientRect().width
+  probe.remove()
+  area.scrollTop = Math.max(0, top - area.clientHeight / 3)
+  area.scrollLeft = Math.max(0, left - area.clientWidth / 4)
+}
+
+function focusInPanel(area: HTMLTextAreaElement) {
+  area.focus({ preventScroll: true })
+  const panel = area.closest('.glx-source-panel')
+  if (!panel) return
+  const box = area.getBoundingClientRect(), edge = panel.getBoundingClientRect()
+  if (box.top < edge.top || box.height > edge.height) panel.scrollTop += box.top - edge.top - 6
+  else if (box.bottom > edge.bottom) panel.scrollTop += box.bottom - edge.bottom + 6
+}
+
 export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function GlxSourceEditor(
-  { source, revision, path, previewUrl, liveHost, onPlaying, size, point, onClose, onDirtyChange, onCommit, onOrganize }, ref) {
+  { source, sourceRange, revision, path, previewUrl, liveHost, onPlaying, size, point, onClose, onDirtyChange, onCommit, onOrganize }, ref) {
   const html = /\.html?$/i.test(path), css = /\.css$/i.test(path)
+  const hasPreview = html && !!(previewUrl || liveHost)
   const frame = useRef<HTMLIFrameElement>(null), stage = useRef<HTMLDivElement>(null)
   const sharedSlot = useRef<HTMLDivElement>(null)
   const code = useRef<HTMLTextAreaElement>(null), input = useRef<HTMLTextAreaElement>(null)
+  const gutter = useRef<HTMLPreElement>(null)
+  const [expanded, expand] = useState(true)
+  const codeOpen = expanded || !hasPreview
+  const [jump, setJump] = useState<{ range?: SourceRange; focus: 'code' | 'input' | 'none' }>()
   const [scale, setScale] = useState(1)
   const [base, setBase] = useState({ source, revision, path })
   const [draft, setDraft] = useState(source), [selection, setSelection] = useState<Selection>()
@@ -45,7 +81,7 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
   const composing = useRef(false)
   const request = useRef(0), pending = useRef<Promise<boolean> | null>(null)
   const submitted = useRef<string | undefined>(undefined)
-  const initialPick = useRef(point && point.x >= 0 && point.y >= 0 ? point : undefined)
+  const initialPick = useRef(!sourceRange && point && point.x >= 0 && point.y >= 0 ? point : undefined)
   const drag = useRef<{ x: number; y: number; request: number; pointer: number } | null>(null)
   const width = size?.width || point?.width || 1280, height = size?.height || point?.height || 720
   const tree = useMemo(() => html ? inspectHtmlSource(base.source) : undefined, [html, base.source])
@@ -77,8 +113,9 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
     setIssue('')
   }
   useLayoutEffect(() => {
-    if (source === submitted.current || !dirty) reset()
-    else if (source === base.source && path === base.path) setBase({ source, revision, path })
+    if (source === base.source && path === base.path) {
+      if (revision !== base.revision) setBase({ source, revision, path })
+    } else if (source === submitted.current || !dirty) reset()
   }, [source, revision, path])
   useLayoutEffect(() => { onDirtyChange(dirty) }, [dirty, onDirtyChange])
   // Main can ask to preserve the draft again before React has published
@@ -133,13 +170,70 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
   const select = (field: Field, label: string, focus = true, rule?: HtmlSourceStyleRule) => {
     setSelection({ field, label, value: field.value, rule })
     setIssue('')
-    const area = code.current
-    if (area) {
-      area.setSelectionRange(field.from, field.to)
-      area.scrollTop = Math.max(0, (base.source.slice(0, field.from).split('\n').length - 3) * 19)
-    }
-    if (focus) requestAnimationFrame(() => { input.current?.focus(); input.current?.select() })
+    setJump({ range: { from: field.from, to: field.to }, focus: focus ? 'input' : 'none' })
   }
+  // Each explicit search activation supplies a fresh range. Editing, saving
+  // and other renders must never pull focus back to an earlier search hit.
+  useLayoutEffect(() => {
+    if (!sourceRange) return
+    const { from, to } = sourceRange
+    if (dirty || stale || from < 0 || to < from || to > source.length) {
+      setIssue('当前稿已改变，请重新查找。')
+      return
+    }
+    request.current++
+    initialPick.current = undefined
+    setSelection(undefined)
+    setHit(undefined)
+    setIssue('')
+    expand(true)
+    setJump({ range: sourceRange, focus: 'code' })
+  }, [sourceRange])
+  useLayoutEffect(() => {
+    if (!jump || !code.current) return
+    if (jump.focus === 'code') focusInPanel(code.current)
+    if (jump.range) revealRange(code.current, edit.source, jump.range)
+    if (jump.focus === 'input' && input.current) {
+      focusInPanel(input.current)
+      input.current.select()
+    }
+  }, [jump])
+  // An unplaced file gets its preview asynchronously. If it arrives after a
+  // search, keep the selection in view as the full-width source pane shrinks.
+  useLayoutEffect(() => {
+    const area = code.current
+    if (hasPreview && area && document.activeElement === area && area.selectionStart !== area.selectionEnd)
+      revealRange(area, area.value, { from: area.selectionStart, to: area.selectionEnd })
+  }, [hasPreview])
+  const locateSelection = () => {
+    expand(true)
+    const field = selection?.field
+    setJump({ focus: 'code', range: field && { from: field.from, to: field.to + edit.source.length - base.source.length } })
+  }
+  // Render only the visible line numbers, even for large author programs.
+  const lineCount = useMemo(() => {
+    let count = 1
+    for (let i = 0; i < edit.source.length; ++i)
+      if (edit.source[i] === '\n' || edit.source[i] === '\r' && edit.source[i + 1] !== '\n') count++
+    return count
+  }, [edit.source])
+  const syncGutter = () => {
+    const area = code.current, numbers = gutter.current
+    if (!area || !numbers || !area.clientHeight) return
+    const height = parseFloat(getComputedStyle(area).lineHeight)
+    const first = Math.floor(area.scrollTop / height)
+    const visible = Math.min(lineCount - first, Math.ceil(area.clientHeight / height) + 1)
+    numbers.textContent = Array.from({ length: visible }, (_, i) => String(first + i + 1)).join('\n')
+    numbers.style.transform = 'translateY(' + (first * height - area.scrollTop) + 'px)'
+  }
+  useLayoutEffect(() => {
+    if (!codeOpen || !code.current) return
+    syncGutter()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(syncGutter)
+    observer.observe(code.current)
+    return () => observer.disconnect()
+  }, [codeOpen, lineCount])
 
   useLayoutEffect(() => {
     const box = stage.current
@@ -245,7 +339,7 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
     setIssue('')
     try {
       const asset = await window.desktopAPI.selectImage()
-      if (!asset || request.current !== hit.request || !code.current || code.current.closest('[hidden]')) return
+      if (!asset || request.current !== hit.request || !stage.current || stage.current.closest('[hidden]')) return
       const next = replaceHitImage(base.source, tree, hit, bytesToDataUrl(Uint8Array.from(asset.bytes), asset.mimeType))
       setDraft(next)
       setSelection(undefined)
@@ -260,9 +354,13 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
     onCompositionStart={() => { composing.current = true }}
     onCompositionEnd={() => { composing.current = false }}>
     <div className="glx-source-tools">
-      <button disabled={busy} onClick={async () => { if (await flush()) onClose() }}><ArrowLeft />返回画布</button>
+      <button disabled={busy} title="返回画布" aria-label="返回画布" onClick={async () => { if (await flush()) onClose() }}><ArrowLeft /><span>返回画布</span></button>
       <strong title={path}>{path}</strong>
-      {html && onOrganize && <button disabled={blocked}
+      {selection && <button className="glx-source-selected" disabled={busy} title={selection.label + ' · ' + selection.value.slice(0, 100)}
+        onClick={() => { if (input.current) focusInPanel(input.current) }}>
+        <span>{selection.value.trim().slice(0, 28) || selection.label}</span>
+      </button>}
+      {html && onOrganize && <button disabled={blocked} className="glx-source-organize"
         title={dirty ? '先应用当前修改' : '把整理要求和当前原件引用加入助手草稿，确认后再发送'}
         onClick={async () => {
           try {
@@ -276,17 +374,21 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
             await onOrganize(text && location ? { text: text.slice(0, 160), location: location.slice(0, 240) } : undefined)
           }
           catch (error) { setIssue(message(error)) }
-        }}>AI 整理源码</button>}
-      {html && (previewUrl || liveHost) && <button disabled={blocked} aria-pressed={playing} onClick={() => {
+        }} aria-label="AI 整理源码">AI<span>整理源码</span></button>}
+      {hasPreview && <button aria-expanded={codeOpen} aria-label={codeOpen ? '收起源码' : '展开源码'} title={codeOpen ? '收起源码' : '展开源码'}
+        onClick={() => codeOpen ? expand(false) : locateSelection()}><Code2 /><span>{codeOpen ? '收起源码' : '展开源码'}</span></button>}
+      {hasPreview && <button disabled={blocked} aria-pressed={playing}
+        aria-label={playing ? '点选编辑' : '运行交互'} title={playing ? '点选编辑' : '运行交互'} onClick={() => {
         onPlaying?.(!playing); setPlaying(!playing); setHit(undefined); setSelection(undefined); setIssue(''); request.current++
-      }}>{playing ? <><MousePointer2 />点选编辑</> : <><Play />运行交互</>}</button>}
-      <button disabled={busy || !dirty} onClick={reset}><RotateCcw />还原输入</button>
+      }}>{playing ? <><MousePointer2 /><span>点选编辑</span></> : <><Play /><span>运行交互</span></>}</button>}
+      <button disabled={busy || !dirty} title="还原输入" aria-label="还原输入" onClick={reset}><RotateCcw /><span>还原输入</span></button>
       <button className="glx-source-apply" disabled={busy || !dirty || stale || !!edit.error}
-        onClick={() => void flush()}><Check />{busy ? '正在写入' : '应用修改'}</button>
+        title={busy ? '正在写入' : '应用修改'} aria-label={busy ? '正在写入' : '应用修改'}
+        onClick={() => void flush()}><Check /><span>{busy ? '正在写入' : '应用修改'}</span></button>
     </div>
     {error && <div role="alert" className="glx-source-issue">{error}</div>}
-    <div className="glx-source-body">
-      {html && (previewUrl || liveHost) && <div className="glx-source-scene">
+    <div className="glx-source-body" data-source-open={codeOpen}>
+      {hasPreview && <div className="glx-source-scene">
         <div ref={stage} className="glx-source-stage">
           <div style={{ width: width * scale, height: height * scale, position: 'relative' }}>
             {liveHost ? <div ref={sharedSlot} className="glx-embedded-frame" style={{ width, height, transform: 'scale(' + scale + ')' }} />
@@ -331,9 +433,10 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
             </div>}
           </div>
         </div>
-        <small>{playing ? '可操作页面中的按钮和交互。' : dirty ? '应用修改后刷新画面。' : '点选文字或公式进行修改，拖动对象可移动，拖动角点等比缩放。'}</small>
+        {codeOpen && <small>{playing ? '可操作页面中的按钮和交互。' : dirty ? '应用修改后刷新画面。' : '点选文字或公式进行修改，拖动对象可移动，拖动角点等比缩放。'}</small>}
       </div>}
       <div className="glx-source-panel">
+        {!codeOpen && !selection && <small>{playing ? '当前正在运行，点击「点选编辑」可继续修改。' : dirty ? '有待应用的修改，可展开源码继续编辑。' : '点选画面中的文字、图片或公式，在这里修改。'}</small>}
         {program && program.pages.length > 1 && <div className="glx-source-order">
           <div>{program.previewFunction ? '程序内页' : '选择调序对象'} · 共 {program.pages.length} 页</div>
           <div className="glx-source-fields">
@@ -421,14 +524,21 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
             setSelection(undefined)
             setHit(undefined)
             setIssue('')
+            expand(true)
           }}>在整个网页原件中替换相同文案并预览源码</button>}
         {preview && <div className="glx-source-formula" dangerouslySetInnerHTML={{ __html: preview }} />}
-        <label className="glx-source-code"><span><Code2 />源码{dirty && ' · 待应用'}</span>
-          <textarea aria-label="原件源码" ref={code} spellCheck={false} wrap="off" value={edit.source}
-            readOnly={busy || !!edit.error} onChange={event => {
-              setDraft(event.target.value); setSelection(undefined); setHit(undefined); setIssue('')
-            }} />
-        </label>
+        <div className="glx-source-code" hidden={!codeOpen}>
+          <div className="glx-source-heading"><Code2 />源码{dirty && ' · 待应用'}
+            {selection && <button type="button" onClick={locateSelection}>定位选中项</button>}
+          </div>
+          <div className="glx-source-text">
+            <pre aria-hidden="true" ref={gutter} style={{ width: String(lineCount).length + 'ch' }} />
+            <textarea aria-label="原件源码" ref={code} spellCheck={false} wrap="off" value={edit.source}
+              onScroll={syncGutter} readOnly={busy || !!edit.error} onChange={event => {
+                setDraft(event.target.value); setSelection(undefined); setHit(undefined); setIssue('')
+              }} />
+          </div>
+        </div>
       </div>
     </div>
   </section>

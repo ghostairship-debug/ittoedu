@@ -20,6 +20,7 @@ const host = `
     const [view, set] = useState(window.initial)
     const ref = useRef()
     window.flush = () => ref.current.flush()
+    window.locate = range => set(prev => ({ ...prev, sourceRange: range }))
     return <GlxSourceEditor ref={ref} {...view} path="index.html" point={{x:.12, y:.12, width:800, height:500}}
       onClose={()=>{}} onDirtyChange={dirty=>window.dirty=dirty}
       onCommit={async (next, revision) => set(await window.commit(next, revision))} />
@@ -39,7 +40,8 @@ it('edits the selected source, drags a live button, edits CSS and both LaTeX for
     '<div id="slot"></div><script>const show=()=>\'<p>程序原文<br>保留第二行</p>\';document.getElementById("slot").innerHTML=show()</script>' +
     '<span id="total" style="color:orange">正在统计</span><script>document.getElementById("total").textContent=["本轮",3*8,"票"].join(" ")</script>' +
     '<div style="position:absolute;left:375px;top:140px;transform:scale(.9) rotate(-2deg)">' +
-    '<button id="zoom" style="scale:1.2 .9;translate:5px 7px;transform-origin:0 0;transform:rotate(5deg)" onclick="this.dataset.active=1">放大</button></div>'
+    '<button id="zoom" style="scale:1.2 .9;translate:5px 7px;transform-origin:0 0;transform:rotate(5deg)" onclick="this.dataset.active=1">放大</button></div>' +
+    '\r\n'.repeat(60) + '<p hidden>' + '存档\t'.repeat(65) + '同一句</p>'
   const pages = [{ id: 'one', path: 'index.html', title: '编辑', width: 800, height: 500 }]
   const snapshot = await service.createGlx(createGlxModel({ title: '可视化编辑', entry: 'index.html', files: {
     'index.html': Buffer.from(source),
@@ -182,6 +184,44 @@ it('edits the selected source, drags a live button, edits CSS and both LaTeX for
     await frame.getByText('改按钮').click()
     expect(await frame.getByText('改按钮').getAttribute('data-active')).toBe('1')
     await page.getByRole('button', { name: '点选编辑' }).click()
+    // Search twice in the same file. A collapsed pane must reopen at the
+    // selected source span without replacing the running frame.
+    await page.setViewportSize({ width: 370, height: 460 })
+    await page.getByRole('button', { name: '收起源码' }).click()
+    const code = page.getByLabel('原件源码')
+    expect(await code.isVisible()).toBe(false)
+    const from = current().lastIndexOf('同一句')
+    const locate = () => page.evaluate(range => Reflect.get(window, 'locate')(range), { from, to: from + 3 })
+    const selected = () => code.evaluate((area: HTMLTextAreaElement) => area.value.slice(area.selectionStart, area.selectionEnd))
+    await locate()
+    await expect.poll(selected).toBe('同一句')
+    expect(await code.evaluate(node => node === document.activeElement && node.scrollLeft > 0 && node.scrollTop > 0)).toBe(true)
+    await expect.poll(() => page.locator('.glx-source-text pre').textContent()).toContain('61')
+    await code.press('Control+Home')
+    expect(await selected()).toBe('')
+    await locate()
+    await expect.poll(selected).toBe('同一句')
+    expect(await frame.getByText('改按钮').getAttribute('data-active')).toBe('1')
+    await page.evaluate(() => {
+      window.addEventListener('keydown', event => {
+        if (event.ctrlKey && event.key === 's' && !event.defaultPrevented) {
+          event.preventDefault()
+          document.body.dataset.save = 'received'
+        }
+      })
+    })
+    await code.press('Control+s')
+    expect(await page.locator('body').getAttribute('data-save')).toBe('received')
+    await page.getByRole('button', { name: '收起源码' }).click()
+    const pick = page.getByTestId('glx-source-pick')
+    const prior = await pick.boundingBox()
+    await page.getByLabel('选择公式').selectOption('1')
+    await page.locator('.glx-source-selected').click()
+    expect(await page.getByLabel('公式 LaTeX').evaluate(node => node === document.activeElement)).toBe(true)
+    expect(await pick.boundingBox()).toEqual(prior)
+    await page.getByRole('button', { name: '展开源码' }).click()
+    await expect.poll(selected).toBe('\\frac{c}{d}')
+    await page.setViewportSize({ width: 1200, height: 700 })
     await page.getByLabel('选择公式').selectOption('1')
     await page.getByLabel('公式 LaTeX').fill('\\frac{')
     expect(await page.evaluate(() => Reflect.get(window, 'flush')())).toBe(false)

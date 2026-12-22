@@ -98,6 +98,8 @@ test('深蓝之下 · 页面与原件经桌面编辑、保存、冷开和网页�
   const source = join(workspace, '深蓝之下.glx')
   const reader = join(workspace, '深蓝之下.html')
   const project = blueDescent().snapshot()
+  // Named states remain editable on legacy pages that already use them.
+  project.canvas.states.push({ id: 'original-experiment', pageId: 'pressure', name: '原始实验' })
   const key = await createGlxKey()
   const clip = await AttachmentService.importSelectedMedia(movieSource, { directory: info.outputDir, key })
   try {

@@ -1,0 +1,192 @@
+import { useState, type DragEvent } from 'react'
+import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, ChevronDown, ChevronRight, Copy, Eye, EyeOff,
+  Folder, History, Link2, LockKeyhole, LockKeyholeOpen, Pencil, Search, Ungroup, X } from 'lucide-react'
+import type { ProjectData } from '../../core/v2/guolingProject'
+import type { ProjectEditInput } from '../../core/v2/projectEdit'
+import { layerKey, moveLayers } from './glxSurfaceGeometry'
+import type { InspectorForms } from './useGlxInspectorDrafts'
+
+type Block = ProjectData['canvas']['blocks'][number]
+type Operations = ProjectEditInput['operations']
+interface Props {
+  pageId: string
+  blocks: Block[]
+  all: Block[]
+  chosen: Block[]
+  forms: InspectorForms
+  readOnly?: boolean
+  visible(id: string): boolean
+  label(block: Block): string
+  onPick(ids: string[]): void
+  onOpen(path: string): void
+}
+
+const layer = (b: Block) => b.global?.layer ?? 'local'
+const editable = (b: Block) => !b.hidden && !b.locked
+const groupKey = (b: Block) => JSON.stringify([layer(b), b.pageId, b.groupId])
+const levels = [['front', '全局前景'], ['local', '本页对象'], ['back', '全局底层']] as const
+const arrows = [['front', '置于最前', ArrowUpToLine], ['up', '上移一层', ArrowUp], ['down', '下移一层', ArrowDown], ['back', '置于最后', ArrowDownToLine]] as const
+
+// The list is front to back. Keep the relative order of a dragged selection.
+function reorder(blocks: Block[], moved: Block[], target: Block, below: boolean): Operations {
+  const scope = blocks.filter(b => layerKey(b) === layerKey(target)).sort((a, b) => a.frame.z - b.frame.z).reverse()
+  const rest = scope.filter(b => !moved.includes(b))
+  if (!rest.includes(target) || moved.some(b => !scope.includes(b))) return []
+  rest.splice(rest.indexOf(target) + Number(below), 0, ...scope.filter(b => moved.includes(b)))
+  if (rest.every((item, i) => item === scope[i])) return []
+  return rest.reverse().flatMap(({ id, frame }, z) => frame.z === z ? [] :
+    [{ op: 'block.move' as const, blockId: id, x: frame.x, y: frame.y, z }])
+}
+
+export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, readOnly, visible, label, onPick, onOpen }: Props) {
+  const [search, setSearch] = useState('')
+  const [filter, setFilter] = useState('')
+  const [folded, setFolded] = useState(new Set<string>())
+  const [renaming, rename] = useState<string>()
+  const [guide, setGuide] = useState<{ id: string; below: boolean }>()
+  const { commit } = forms
+  const selected = chosen.map(b => b.id)
+  const movable = chosen.filter(editable)
+  const found = blocks.filter(b => [b.path, b.name, b.groupId, label(b)].some(text => text?.toLowerCase().includes(search.trim().toLowerCase()))
+    && (!filter || (filter === 'hidden' ? b.hidden : filter === 'locked' ? b.locked : b.adjusted)))
+  const used = new Set<string>()
+
+  function pick(items: Block[], multi = false) {
+    const ids = items.filter(b => visible(b.id)).map(b => b.id)
+    if (!ids.length) return
+    if (!multi) return onPick(ids)
+    onPick(ids.every(id => selected.includes(id)) ? selected.filter(id => !ids.includes(id)) : [...new Set([...selected, ...ids])])
+  }
+  function dragItems(id: string) {
+    return selected.includes(id) ? movable : blocks.filter(b => b.id === id && editable(b) && visible(b.id))
+  }
+  function moveInto(event: DragEvent, target: Block) {
+    event.preventDefault()
+    setGuide(undefined)
+    const items = dragItems(event.dataTransfer.getData('application/x-glx-layer'))
+    if (items.some(b => b.pageId !== target.pageId || layer(b) !== layer(target))) return
+    void commit(items.filter(b => b.groupId !== target.groupId).map(b => ({
+      op: 'block.update', blockId: b.id, patch: { groupId: target.groupId! },
+    })))
+  }
+  function startRename(b: Block) {
+    if (!readOnly && !b.locked && visible(b.id)) {
+      if (!chosen.includes(b)) pick([b])
+      rename(b.id)
+    }
+  }
+  function nameField(b: Block) {
+    const key = 'name:' + b.id
+    const cancel = () => { forms.discard(key); rename(undefined) }
+    return <form className="glx-layer-name" {...forms.bindForm(key, form => forms.put({
+      key, label: '图层名', pageId, blockId: b.id, data: new FormData(form),
+      prepare(fields, current) {
+        const text = String(fields.get('name')).trim()
+        const item = current.canvas.blocks.find(v => v.id === b.id)
+        if (!text) throw new Error('请输入图层名')
+        if (!item || item.locked || item.name !== b.name) throw new Error('原图层已更改，请核对')
+        return text === b.name ? [] : [{ op: 'block.update', blockId: b.id, patch: { name: text } }]
+      },
+      onSaved: () => rename(active => active === b.id ? undefined : active),
+    }))}
+      onKeyDown={e => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) cancel() }}>
+      <input autoFocus aria-label="图层名称" name="name" onFocus={e => e.currentTarget.select()}
+        defaultValue={String(forms.drafts.get(key)?.data.get('name') ?? b.name ?? b.path.split('/').pop())} />
+      <button type="submit">确定</button><button type="button" onClick={cancel} title="取消改名"><X size={13} /></button>
+    </form>
+  }
+  function row(b: Block) {
+    const index = blocks.indexOf(b) + 1
+    const disabled = !!readOnly || !visible(b.id)
+    const name = label(b)
+    const below = (e: DragEvent) => e.clientY > e.currentTarget.getBoundingClientRect().top + e.currentTarget.clientHeight / 2
+    if (renaming === b.id) return <div key={b.id}>{nameField(b)}</div>
+    return <div className="glx-layer" key={b.id} data-layer-id={b.id} data-member={!!b.groupId} data-hidden={!!b.hidden}
+      data-drop={guide?.id === b.id ? (guide.below ? 'below' : 'above') : undefined}
+      draggable={!disabled && editable(b)}
+      onDragStart={event => event.dataTransfer.setData('application/x-glx-layer', b.id)}
+      onDragOver={event => {
+        if (!disabled && event.dataTransfer.types.includes('application/x-glx-layer')) {
+          event.preventDefault()
+          setGuide({ id: b.id, below: below(event) })
+        }
+      }}
+      onDragEnd={() => setGuide(undefined)}
+      onDrop={event => {
+        if (disabled) return
+        event.preventDefault()
+        setGuide(undefined)
+        const items = dragItems(event.dataTransfer.getData('application/x-glx-layer'))
+        if (items.length) void commit(reorder(canvasBlocks, items, b, below(event)))
+      }}>
+      <button type="button" title={b.path} aria-pressed={chosen.includes(b)} disabled={!visible(b.id)}
+        onClick={e => pick([b], e.shiftKey || e.ctrlKey || e.metaKey)}
+        onKeyDown={e => { if (e.key === 'F2') startRename(b) }} onDoubleClick={() => onOpen(b.path)}>
+        {b.shared ? <Link2 size={13} /> : <Copy size={13} />}
+        <span onDoubleClick={e => { if (!disabled && !b.locked) { e.stopPropagation(); startRename(b) } }}>{name}</span>
+        {b.adjusted && <History size={12} aria-hidden />}
+      </button>
+      <button type="button" title={'重命名图层 ' + index} disabled={disabled || b.locked} onClick={() => startRename(b)}><Pencil size={12} /></button>
+      <button type="button" title={(b.locked ? '解锁' : '锁定') + '图层 ' + index} aria-pressed={!!b.locked} disabled={readOnly}
+        onClick={() => commit([{ op: 'block.update', blockId: b.id, patch: { locked: !b.locked } }])}>
+        {b.locked ? <LockKeyhole size={13} /> : <LockKeyholeOpen size={13} />}</button>
+      <button type="button" title={(b.hidden ? '编辑时显示' : '仅编辑时隐藏') + '图层 ' + index} aria-pressed={!!b.hidden} disabled={readOnly}
+        onClick={() => commit([{ op: 'block.update', blockId: b.id, patch: { hidden: !b.hidden } }])}>
+        {b.hidden ? <EyeOff size={14} /> : <Eye size={14} />}</button>
+    </div>
+  }
+  function tree(b: Block) {
+    if (!b.groupId) return row(b)
+    const key = groupKey(b)
+    if (used.has(key)) return null
+    used.add(key)
+    const all = blocks.filter(z => groupKey(z) === key)
+    const name = /^[0-9a-f]{8}-/i.test(b.groupId) ? '编组 ' + used.size : b.groupId
+    const closed = folded.has(key) && !search && !filter
+    return <div key={key}>
+      <div className="glx-layer glx-layer-folder" onDragOver={e => e.preventDefault()} onDrop={event => !readOnly && moveInto(event, b)}>
+        <button type="button" title={(closed ? '展开' : '收起') + name} aria-expanded={!closed}
+          onClick={() => { const next = new Set(folded); if (closed) next.delete(key); else next.add(key); setFolded(next) }}>
+          {closed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}</button>
+        <button type="button" aria-pressed={all.every(z => chosen.includes(z))} onClick={e => pick(all, e.shiftKey || e.metaKey || e.ctrlKey)}>
+          <Folder size={13} /><span>{name} · {all.length}</span></button>
+        <button type="button" title={'解散' + name} disabled={readOnly || all.some(z => z.locked)}
+          onClick={() => commit([{ op: 'block.ungroup', groupId: b.groupId!, pageId: b.pageId }])}><Ungroup size={13} /></button>
+      </div>
+      {!closed && all.filter(z => found.includes(z)).map(row)}
+    </div>
+  }
+
+  return <>
+    <div className="glx-layer-search"><Search size={13} />
+      <input type="search" placeholder="图层或原件" aria-label="搜索图层" value={search} onChange={e => setSearch(e.currentTarget.value)} />
+      <select aria-label="筛选图层" value={filter} onChange={e => setFilter(e.currentTarget.value)}>
+        <option value="">全部</option><option value="hidden">已隐藏</option><option value="locked">已锁定</option><option value="adjusted">已调整</option>
+      </select>
+    </div>
+    <div className="glx-layer-tree">
+      {levels.map(([scope, title]) => {
+        const items = found.filter(b => layer(b) === scope)
+        if (!items.length) return null
+        return <div key={scope} role="group" aria-label={title}>
+          <small>{title}　{items.length}</small>{items.map(tree)}
+        </div>
+      })}
+      {!found.length && <p>{search || filter ? '没有匹配项。' : '从工程原件选择内容放到本页。'}</p>}
+    </div>
+    {blocks.length > 0 && <div className="glx-layer-tools">
+      {arrows.map(([dir, name, Icon]) => <button type="button" key={dir} disabled={readOnly || !movable.length}
+        title={name} onClick={() => commit(moveLayers(canvasBlocks, movable, dir, blocks))}><Icon size={14} /></button>)}
+      <span />
+      <button type="button" disabled={readOnly || !chosen.length}
+        onClick={() => commit(chosen.map(b => ({ op: 'block.update', blockId: b.id, patch: { locked: chosen.some(z => !z.locked) } })))}>
+        {chosen.length && chosen.every(z => z.locked) ? '解锁' : '锁定'}</button>
+      <button type="button" disabled={readOnly || !chosen.length} title="只影响编辑时的画布"
+        onClick={() => commit(chosen.map(b => ({ op: 'block.update', blockId: b.id, patch: { hidden: chosen.some(z => !z.hidden) } })))}>
+        {chosen.length && chosen.every(z => z.hidden) ? '显示' : '隐藏'}</button>
+    </div>}
+    {movable.some(b => b.groupId) && <button type="button" disabled={readOnly}
+      onClick={() => commit(movable.filter(b => b.groupId).map(b => ({ op: 'block.update', blockId: b.id, patch: { groupId: null } })))}>
+      所选成员移出组</button>}
+  </>
+}

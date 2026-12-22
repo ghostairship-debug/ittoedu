@@ -27,6 +27,7 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
   useEffect(() => { if (body.current && follow.current) body.current.scrollTop = body.current.scrollHeight }, [count, card?.projection.cursor, card?.entries])
   useEffect(() => { if (card?.target === null) input.current?.focus() }, [cardKey, card?.kind])
   if (!card) return null
+  const glx = card.target?.kind === 'course-instance' || card.target?.kind === 'course-surface'
   const send = async (directOutput?: 'text') => {
     const text = draft.trim()
     if (!text || sending) return
@@ -63,7 +64,8 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
         onClick={() => { if (card.redo) void revert('redo', card.redo.submissionId) }}><Redo2 size={13} aria-hidden="true" /></button></>}
       {text && onRebind && <button type="button" aria-label="重新选择文字并保留输入" title="重新选择文字并保留输入" onClick={onRebind}>重选</button>}
       <button type="button" className="element-ai-card__close" aria-label={temporary ? '关闭 AI 卡' : '收起 AI 卡'}
-        disabled={card.busy || Boolean(card.question || card.approval)} title={card.busy ? '任务结束后可关闭；可先停止任务' : '关闭（修改保留）'} onClick={onClose}>×</button>
+        disabled={card.closing || !glx && (card.busy || Boolean(card.question || card.approval))}
+        title={glx ? '收起卡片，保留草稿和任务' : card.busy ? '任务结束后可关闭；可先停止任务' : '关闭（修改保留）'} onClick={onClose}>×</button>
     </header>
     <div ref={body} className="element-ai-card__body" onScroll={event => { const node = event.currentTarget; follow.current = node.scrollHeight - node.clientHeight - node.scrollTop < 32 }}>
     {count === 0 && card.canDirectText && typeof baseline === 'string' &&
@@ -93,6 +95,8 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
             : text && entry.state === 'completed' && entry.change?.state === 'undone' ? '已撤销修改'
             : entry.queuePausedReason === 'user' ? '排队已暂停' : STATE_LABEL[entry.state]}</p>
           {entry.reply && <div className="element-ai-card__reply">{renderProposal?.(entry) ?? <ExecutionReplyContent text={entry.reply} />}</div>}
+          {glx && entry.change && (entry.change.fields.length > 0 || entry.change.unavailable) &&
+            <p className="element-ai-card__notice">{[...entry.change.fields, entry.change.unavailable].filter(Boolean).join(' · ')}</p>}
           {entry.change?.lostTexts?.length ? <p className="element-ai-card__notice" role="status">
             之前改过的文字“{entry.change.lostTexts.join('”“')}”在新页面里找不到原文，这些文字修改不再生效。</p> : null}
           {entry.failure && entry.state !== 'completed' && <p className="element-ai-card__failure" role="alert">{entry.failure}</p>}
@@ -121,8 +125,12 @@ export function ElementAiCard({ cardKey, capture, onClose, onRebind, canRestrict
           event.preventDefault(); void send()
         }} />
       {!studio && <label className="element-ai-card__scope"><input type="checkbox" checked={card.restrictToSelection}
-        disabled={office && (!canRestrict || card.busy)}
-        onChange={event => elementCards.setSelectionRestriction(cardKey, event.target.checked)} />仅修改此选区</label>}
+        disabled={office && (!canRestrict || card.busy) || glx && (sending || card.unconfirmed)}
+        onChange={event => elementCards.setSelectionRestriction(cardKey, event.target.checked)} />{glx ? '本次仅修改此选区' : '仅修改此选区'}</label>}
+      {glx && card.restrictToSelection && <small className="element-ai-card__hint">
+        {card.target?.kind === 'course-surface' ? '写入范围为所在页原件。' : card.group?.length
+          ? `写入范围为选中的 ${card.group.length} 个对象。` : '写入范围为所在对象。'}可读取已授权的相关材料。
+      </small>}
       {card.canDirectText && card.target?.kind === 'html-author-field' && card.restrictToSelection &&
         <small className="element-ai-card__hint">等待时可继续编辑。改到同一句时保留你的文字。</small>}
       {office && !canRestrict && <small className="element-ai-card__hint">此选区可以作为参考，暂无法限定为精确修改范围。</small>}

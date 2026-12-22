@@ -1,7 +1,8 @@
 import { useImperativeHandle, useMemo, useReducer, useRef, useState, type Ref } from 'react'
-import { ChevronDown, Code2, MousePointerClick, Sparkles, X } from 'lucide-react'
+import { ChevronDown, Code2, MousePointerClick, Play, Sparkles, X } from 'lucide-react'
 import type { EditorHit } from './glxSourceEditing'
 import { glxBehaviorAt, glxBehaviorOutlets } from './glxBehavior'
+import { accents, previewMotion, type Accent, type AccentEdit } from './glxBehaviorMotion'
 import { decimal } from './useGlxInspectorDrafts'
 import './glxBehavior.css'
 
@@ -20,6 +21,8 @@ type Props = {
   hit?: EditorHit
   pages: readonly { id: string; title: string }[]
   pageId: string
+  mode?: 'action' | 'animation'
+  getFrame?(): HTMLIFrameElement | null | undefined
   outlets?: readonly { id: string; pageId: string; cameraId?: string }[]
   sharedCount?: number
   onSource(source: string): void | Promise<void>
@@ -29,10 +32,11 @@ type Props = {
 }
 
 export function GlxBehaviorEditor({
-  source, hit, pages, pageId, outlets, sharedCount, onSource, onOutlet, onCode, disabled, ref, onDirtyChange,
+  source, hit, pages, pageId, mode, getFrame, outlets, sharedCount, onSource, onOutlet, onCode, disabled, ref, onDirtyChange,
 }: Props) {
   const [open, setOpen] = useState(false)
   const [folded, setFolded] = useState<EditorHit>()
+  const [choice, choose] = useState<{ hit?: EditorHit; accent?: Accent; beat?: number }>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const selected = useMemo(() => hit && glxBehaviorAt(source, hit), [source, hit])
@@ -93,8 +97,10 @@ export function GlxBehaviorEditor({
   }
   useImperativeHandle(ref, () => ({ flush: () => flush() }))
   if (!target && !exits.length) return null
-  const destination = (label: string, current: string, change: (id: string) => void | Promise<void>, unavailable = false) =>
+  const destination = (label: string, current: string, change: (id: string) => void | Promise<void>, unavailable = false,
+    primary = true) =>
     <select aria-label={label} value={current} disabled={locked || unavailable}
+      size={mode === 'action' && primary ? Math.min(5, Math.max(2, pages.length)) : undefined}
       onChange={e => { const id = e.currentTarget.value; void update(() => change(id)) }}>
       <option value="">{current ? '解除跳转' : '选择目标页'}</option>
       {current && !pages.some(page => page.id === current) && <option value={current}>目标已移除</option>}
@@ -102,7 +108,36 @@ export function GlxBehaviorEditor({
         <option key={page.id} value={page.id}>{index + 1} · {page.title}</option>)}
     </select>
   const show = !!draft.current || (target ? folded !== hit : open)
-  return <section className="glx-behavior" aria-label="互动与动画"
+  const steps = target?.emphasis?.steps
+  const preset = choice?.hit === hit ? choice : undefined
+  const beat = Math.min(preset?.beat ?? 0, (steps?.length ?? 1) - 1)
+  const keys = Object.keys(accents) as Accent[]
+  const accent = preset?.accent ?? keys.find(k => !steps?.[beat]?.includes(k)) ?? '强调'
+  const grouped = steps && (steps.length > 1 || steps[0].length > 1)
+  const title = grouped ? '总时长' : steps?.[0][0] ?? '强调'
+  function preview() {
+    if (!target?.path || !getFrame) return
+    const seconds = duration ? Number(text) : .45
+    if (composing.current || duration && !decimal.test(text) || !Number.isFinite(seconds) || seconds < 0) {
+      setError('请填完非负秒数后再试。')
+      return
+    }
+    setError('')
+    void previewMotion(getFrame(), target.path, hit?.imageIndex, steps ?? [[accent]], seconds)
+      .catch(e => setError(e.message))
+  }
+  function editMotion(operation: AccentEdit) {
+    const edit = target?.emphasis?.edit
+    if (!edit || !steps) return
+    void update(() => onSource(edit(operation, accent, beat))).then(ok => {
+      if (ok) choose({ hit, beat: operation === '追加' ? steps.length : beat })
+    })
+  }
+  const presets = <select aria-label="动画效果" value={accent} disabled={locked}
+    onChange={e => choose({ hit, beat, accent: e.currentTarget.value as Accent })}>
+    {keys.map(k => <option key={k}>{k}</option>)}
+  </select>
+  return <section className="glx-behavior" aria-label="互动与动画" data-mode={mode}
     onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
     {!target && <button type="button" aria-label="互动出口" aria-expanded={show} onClick={() => setOpen(!open)}>
       <MousePointerClick />互动出口 · {exits.length}<ChevronDown /></button>}
@@ -115,14 +150,28 @@ export function GlxBehaviorEditor({
           <button type="button" aria-label="收起互动与动画" title="收起" disabled={locked} onClick={() => setFolded(hit)}><ChevronDown /></button>
         </header>
         {target.issue && <small>{target.issue}</small>}
-        {target.fixed && <label>单击跳转到{destination('单击跳转到', target.fixed.pageId,
+        {!target.issue && <small className="glx-behavior-scope">原件{sharedCount && sharedCount > 1
+          ? ' · 修改会同步到 ' + sharedCount + ' 处放置' : ''}</small>}
+        {target.fixed && <label className="glx-action-target">单击跳转到{destination('单击跳转到', target.fixed.pageId,
           id => onSource(target.fixed!.write(id)))}</label>}
-        {target.add && <button type="button" disabled={busy || disabled}
-          onClick={() => void update(() => onSource(target.add!()))}><Sparkles />添加强调</button>}
+        {(target.add || target.emphasis) && <div className="glx-motion-tools">
+        <div className="glx-motion-row"><strong>单击动画</strong>
+          {getFrame && (target.add || steps) && <button type="button" title="仅预演动画，不执行跳转"
+            disabled={busy || disabled} onPointerDown={e => e.preventDefault()} onClick={preview}>
+            <Play />试一次</button>}
+        </div>
+        {target.add && <div className="glx-motion-row">{presets}<button type="button" disabled={busy || disabled}
+          onClick={() => void update(() => onSource(target.add!(accent))).then(ok => {
+            if (ok) choose(undefined)
+          })}><Sparkles />添加{accent}</button></div>}
         {target.emphasis && <>
+          {grouped && <div className="glx-motion-steps" aria-label="动画顺序">
+            {steps.map((group, i) => <button type="button" key={i} aria-pressed={beat === i} disabled={locked}
+              onClick={() => choose({ hit, beat: i })}>{i + 1} · {group.join(' + ')}</button>)}
+          </div>}
           <div className="glx-behavior-motion">
-            <Sparkles />强调
-            {duration ? <label><input type="text" role="spinbutton" inputMode="decimal" aria-label="强调时长（秒）"
+            <Sparkles />{title}
+            {duration ? <label><input type="text" role="spinbutton" inputMode="decimal" aria-label={grouped ? '动画总时长（秒）' : title + '时长（秒）'}
               aria-valuemin={0} aria-valuenow={decimal.test(text) && Number.isFinite(+text) ? +text : undefined}
               value={text} readOnly={busy} disabled={disabled}
               onChange={e => typeSeconds(e.currentTarget.value)}
@@ -138,20 +187,34 @@ export function GlxBehaviorEditor({
                 }
               }}
               onBlur={() => void flush()} /> 秒</label> : <small>时长由源码控制</small>}
-            {target.emphasis.remove && <button type="button" aria-label="移除强调" title="移除强调" disabled={locked}
-              onClick={() => void update(() => onSource(target.emphasis!.remove!()))}><X /></button>}
+            {target.emphasis.remove && <button type="button" aria-label={grouped ? '移除整组动画' : '移除' + title}
+              title={grouped ? '移除整组动画' : '移除' + title} disabled={locked}
+              onClick={() => void update(() => onSource(target.emphasis!.remove!())).then(ok => {
+                if (ok) choose(undefined)
+              })}><X /></button>}
           </div>
-          <small>{target.fixed?.pageId || target.outlet ? '强调完成后跳转 · ' : ''}下次触发生效</small>
+          {steps && target.emphasis.edit && <>
+            <label>新效果{presets}</label>
+            <div className="glx-motion-row">
+              <button type="button" title="换掉选中段的全部效果" disabled={locked || steps[beat].join() === accent}
+                onClick={() => editMotion('替换')}>替换</button>
+              <button type="button" title="与选中段同时播放" disabled={locked || steps[beat].includes(accent)}
+                onClick={() => editMotion('叠加')}>叠加</button>
+              <button type="button" title="接在最后一段之后播放" disabled={locked}
+                onClick={() => editMotion('追加')}>追加</button>
+            </div>
+          </>}
+          <small>{target.fixed?.pageId || target.outlet ? '动画完成后跳转 · ' : ''}下次触发生效</small>
         </>}
-        {!!sharedCount && sharedCount > 1 && !target.issue &&
-          <small>原件修改会同步到 {sharedCount} 处放置</small>}
+        </div>}
       </>}
       {exits.length > 0 && <div className="glx-behavior-exits">
-        <small>仅当前放置</small>
+        <small>互动出口 · 仅当前放置</small>
         {exits.map(id => {
           const edge = outlets?.find(item => item.id === id)
           return <label key={id}><span title={id}>{id}</span>
-            {destination(`出口 ${id} 跳转到`, edge?.pageId ?? '', value => onOutlet?.(id, value), !onOutlet)}
+            {destination(`出口 ${id} 跳转到`, edge?.pageId ?? '', value => onOutlet?.(id, value), !onOutlet,
+              target?.outlet === id || !target && exits.length === 1)}
             {edge?.cameraId && <small>镜头 · {edge.cameraId}</small>}
           </label>
         })}

@@ -284,7 +284,7 @@ export const srcdocFragmentClick = `event => {
 /** Preserve authored markup, script order, classic script globals and inert
  * script types. Rebuilding the document through a DOM would add an HTML shell. */
 export async function compileHtml(html: string, owner = '', sources?: ReaderSources, setup = '',
-  srcdocChain?: string[]): Promise<string> {
+  srcdocChain?: string[], childSetup = ''): Promise<string> {
   const ancestors = srcdocChain ?? [owner]
   if (/cw-html-(?:authoring-|frame-bootstrap)|--flow-bilateral|cw-paragraph-image-layout|__cwPageTextOverrides/.test(html)) {
     const { refreshHtmlAuthoringConsumer } = await import('../../shared/html/htmlAuthoringRecords.js')
@@ -361,7 +361,7 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
         const lowered = await lowerClassicSource(body, true, !sources?.markTextOrigins)
         if (lowered !== body) replacement = a.name + '="' + escapeHtml(lowered).replaceAll('\r', '&#13;') + '"'
       } else if (a.name === 'srcdoc' && a.decodedValue) {
-        replacement = 'srcdoc="' + escapeHtml(await compileHtml(a.decodedValue, owner, sources, '', ancestors)) + '"'
+        replacement = 'srcdoc="' + escapeHtml(await compileHtml(a.decodedValue, owner, sources, childSetup, ancestors)) + '"'
       } else if (name === 'iframe' && a.name === 'src' && attributes.some(item => item.name === 'srcdoc')) {
         replacement = ''
       } else if (sources && ref && a.name === 'srcset' && (name === 'source' || name === 'img')) {

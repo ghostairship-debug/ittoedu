@@ -1,5 +1,6 @@
 import { inspectProgramRoutes } from '../programRoutes'
 import { installGlxFrameControl } from './glxFrameControl'
+import { installGlxBehaviorPreview } from './glxBehaviorPreview'
 import { observeGlxResize } from './glxResizeObservation'
 
 /** Only the editor sandbox receives this bridge. The page setter comes from
@@ -18,17 +19,61 @@ export function glxEditorBridgeScript(html = '') {
     const __name = fn => fn;
     const observeResize = ${observeGlxResize.toString()};
     const editable = (${installGlxFrameControl.toString()})();
+    (${installGlxBehaviorPreview.toString()})(editable);
     let previous;
     addEventListener('message', event => {
       const m = event.data;
       if (event.source !== parent || !document.body) return;
       ${navigate}
+      if (m?.type === 'glx.edit.scroll') {
+        let moved = false;
+        if (editable() && [m.x,m.y,m.deltaX,m.deltaY].every(Number.isFinite)) {
+          for (let node = document.elementFromPoint(m.x * innerWidth, m.y * innerHeight); node; node = node.parentElement) {
+            const style = getComputedStyle(node), page = node === document.scrollingElement;
+            const scrollable = v => page ? v !== 'hidden' && v !== 'clip' : /^(auto|scroll|overlay)$/.test(v);
+            const dx = m.deltaX && scrollable(style.overflowX) && node.scrollWidth > node.clientWidth;
+            const dy = m.deltaY && scrollable(style.overflowY) && node.scrollHeight > node.clientHeight;
+            if (!dx && !dy) continue;
+            const unit = size => m.deltaMode === 2 ? size : m.deltaMode === 1 ? parseFloat(style.lineHeight) || 16 : 1;
+            const left = node.scrollLeft, top = node.scrollTop;
+            node.scrollBy({ left: dx ? m.deltaX * unit(node.clientWidth) : 0,
+              top: dy ? m.deltaY * unit(node.clientHeight) : 0, behavior: 'instant' });
+            if (node.scrollLeft !== left || node.scrollTop !== top) { moved = true; break; }
+          }
+        }
+        parent.postMessage({ type: 'glx.edit.scrolled', request: m.request, moved }, '*');
+        return;
+      }
       if (m?.type !== 'glx.edit.activate') return;
       const miss = () => parent.postMessage({ type: 'glx.edit.miss', request: m.request }, '*');
       if (!editable()) return miss();
       const x = m.x * innerWidth, y = m.y * innerHeight;
-      let el = document.elementFromPoint(x, y);
-      if (!el || !document.body.contains(el)) return miss();
+      const layers = [];
+      for (const item of document.elementsFromPoint(x, y)) {
+        if (document.body.contains(item) && !layers.some(n => item.contains(n) || n.contains(item))) layers.push(item);
+      }
+      const top = layers[0];
+      if (!top) return miss();
+      let coverage = layers.length > 1 ? 'overlap' : undefined;
+      for (let node = top; node; node = node.parentElement) {
+        if (getComputedStyle(node).opacity === '0') { coverage = 'transparent'; break; }
+      }
+      let decoration = false;
+      if (layers.length > 1 && !top.childNodes.length && /^(div|span)$/.test(top.localName)) {
+        const css = getComputedStyle(top);
+        if (css.backgroundColor === 'rgba(0, 0, 0, 0)' && css.backgroundImage === 'none') coverage = 'transparent';
+        decoration = coverage === 'transparent' && Array.from(top.attributes).every(a => /^(class|style)$/.test(a.name))
+          && !top.closest('a,button,[role],[tabindex]') && css.cursor !== 'pointer' && css.boxShadow === 'none'
+          && css.backgroundImage === 'none' && css.backgroundColor === 'rgba(0, 0, 0, 0)'
+          && [css.borderLeftWidth, css.borderTopWidth, css.borderBottomWidth, css.borderRightWidth].every(w => w === '0px')
+          && ['::before','::after'].every(p => getComputedStyle(top, p).content === 'none');
+      }
+      const candidate = m.verify !== undefined ? previous?.candidate : m.candidate ?? (decoration ? 1 : 0);
+      let el = layers[candidate];
+      if (!el) return miss();
+      const candidates = layers.length > 1 ? layers.map((node, index) => ({ index, name: node.localName,
+        label: (node.getAttribute('aria-label') || node.getAttribute('alt') || node.textContent.trim() || node.id || node.localName)
+          .replace(/\s+/g, ' ').slice(0, 32) })) : undefined;
       const math = el.closest('.katex,math')?.closest('.katex') || el.closest('math');
       if (math) el = math.parentElement;
       let text, origin, run, inline;
@@ -63,12 +108,12 @@ export function glxEditorBridgeScript(html = '') {
             offset: caret === run ? (pos?.offset ?? range?.startOffset ?? 0) : 0,
             font: css.fontStyle + ' ' + css.fontWeight + ' ' + css.fontSize + ' ' + css.fontFamily,
             color: css.color, background, lineHeight: parseFloat(css.lineHeight) || parseFloat(css.fontSize) * 1.2,
-            letterSpacing: css.letterSpacing };
+            letterSpacing: css.letterSpacing, underline: css.textDecorationLine.includes('underline') };
         }
       }
       if (m.verify !== undefined) {
         if (!run || previous?.request !== m.verify || run !== previous.run || text !== previous.text) return miss();
-      } else previous = { request: m.request, run, text };
+      } else if (!m.hover) previous = { request: m.request, run, text, candidate };
       const path = node => {
         const out = [];
         for (; node; node = node.parentElement) out.unshift({
@@ -115,7 +160,7 @@ export function glxEditorBridgeScript(html = '') {
       const section = el.closest('section');
       const siblings = section && Array.from(section.parentElement.children).filter(n => n.localName === 'section');
       parent.postMessage({ type: 'glx.edit.hit', request: m.request, path: path(el), box: path(box), text, origin, list, imageIndex,
-        inline, modal: !!el.closest('dialog[open],[role=dialog],[aria-modal=true]'),
+        inline, coverage, candidates, candidate, modal: !!el.closest('dialog[open],[role=dialog],[aria-modal=true]'),
         resize: observeResize(box, style, rect, matrix),
         latex: math?.querySelector('annotation[encoding="application/x-tex"]')?.textContent,
         pageIndex: section ? siblings.indexOf(section) : undefined,

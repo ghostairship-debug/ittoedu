@@ -7,6 +7,8 @@ type CropEdges = typeof uncut
 
 interface Props {
   anchor: DOMRect
+  frame?: { w: number; h: number }
+  rotation?: number
   crop: CropEdges
   onApply(crop: CropEdges): void
   onCancel(): void
@@ -32,15 +34,21 @@ function move(start: CropEdges, handle: CropHandle, dx: number, dy: number): Cro
   return next
 }
 
-export function GlxImageCrop({ anchor, crop, onApply, onCancel, renderWhole }: Props) {
+export function GlxImageCrop({ anchor, frame, rotation = 0, crop, onApply, onCancel, renderWhole }: Props) {
   const dialog = useRef<HTMLDivElement>(null)
   const [draft, setDraft] = useState(crop)
   const drag = useRef<{ id: number; x: number; y: number; start: CropEdges; handle: CropHandle } | null>(null)
 
   // Reconstruct the source from the applied crop. Moving the handles never moves the source.
-  const width = anchor.width / (1 - crop.left - crop.right)
-  const height = anchor.height / (1 - crop.top - crop.bottom)
-  const whole = { width, height, left: anchor.left - width * crop.left, top: anchor.top - height * crop.top }
+  const cos = Math.cos(rotation * Math.PI / 180), sin = Math.sin(rotation * Math.PI / 180)
+  const zoom = frame ? anchor.width / (Math.abs(cos) * frame.w + Math.abs(sin) * frame.h) : 1
+  const w = frame ? frame.w * zoom : anchor.width, h = frame ? frame.h * zoom : anchor.height
+  const cx = anchor.left + anchor.width / 2, cy = anchor.top + anchor.height / 2
+  const width = w / (1 - crop.left - crop.right), height = h / (1 - crop.top - crop.bottom)
+  const whole = { width, height, left: cx - w / 2 - width * crop.left, top: cy - h / 2 - height * crop.top }
+  const orientation = (rect: { left: number; top: number }) => ({
+    transformOrigin: `${cx - rect.left}px ${cy - rect.top}px`, transform: 'rotate(' + rotation + 'deg)',
+  })
   const box = {
     left: whole.left + width * draft.left, top: whole.top + height * draft.top,
     width: width * (1 - draft.left - draft.right), height: height * (1 - draft.top - draft.bottom),
@@ -62,7 +70,8 @@ export function GlxImageCrop({ anchor, crop, onApply, onCancel, renderWhole }: P
   function update(event: PointerEvent) {
     const current = drag.current
     if (!current || current.id !== event.pointerId) return
-    const dx = (event.clientX - current.x) / width, dy = (event.clientY - current.y) / height
+    const x = event.clientX - current.x, y = event.clientY - current.y
+    const dx = (x * cos + y * sin) / width, dy = (y * cos - x * sin) / height
     if (dx || dy) dialog.current?.focus({ preventScroll: true })
     setDraft(move(current.start, current.handle, dx, dy))
     if (event.type === 'pointerup') drag.current = null
@@ -83,7 +92,7 @@ export function GlxImageCrop({ anchor, crop, onApply, onCancel, renderWhole }: P
       event.preventDefault()
       onApply(draft)
     } else if (event.key === 'Tab') {
-      const controls = event.currentTarget.querySelectorAll<HTMLElement>('button, [role="slider"]')
+      const controls = event.currentTarget.querySelectorAll<HTMLElement>('button, input, [role="slider"]')
       const first = controls[0], last = controls[controls.length - 1]
       if (target === dialog.current || target === (event.shiftKey ? first : last)) {
         event.preventDefault()
@@ -111,12 +120,13 @@ export function GlxImageCrop({ anchor, crop, onApply, onCancel, renderWhole }: P
     <div className="image-crop__backdrop" data-testid="image-crop-backdrop"
       onPointerDown={event => {
         event.preventDefault()
-        const x = event.clientX - whole.left, y = event.clientY - whole.top
+        const dx = event.clientX - cx, dy = event.clientY - cy
+        const x = cx + dx * cos + dy * sin - whole.left, y = cy + dy * cos - dx * sin - whole.top
         if (!drag.current && event.button === 0 && (x < 0 || x > width || y < 0 || y > height)) onCancel()
       }} />
     {/* A single masked source preserves transparency and keeps animated frames in sync. */}
     <div className="image-crop__whole" inert style={{
-      ...whole, opacity: 1, maskRepeat: 'no-repeat',
+      ...whole, ...orientation(whole), opacity: 1, maskRepeat: 'no-repeat',
       maskImage: 'linear-gradient(#fff, #fff), linear-gradient(#ffffff61, #ffffff61)',
       maskSize: `${box.width}px ${box.height}px, 100% 100%`,
       maskPosition: `${box.left - whole.left}px ${box.top - whole.top}px, 0 0`,
@@ -124,14 +134,23 @@ export function GlxImageCrop({ anchor, crop, onApply, onCancel, renderWhole }: P
     <div className="image-crop__bar" onPointerDown={event => {
       if (event.target === event.currentTarget) event.preventDefault()
     }} style={{
-      left: `clamp(8px, calc(${box.left + box.width / 2}px - var(--crop-bar-width) / 2), 100% - var(--crop-bar-width) - 8px)`,
-      top: `clamp(8px, ${box.top >= 56 ? box.top - 50 : box.top + box.height + 14}px, 100% - 44px)`,
+      left: `clamp(8px, calc(${cx}px - var(--crop-bar-width) / 2), 100% - var(--crop-bar-width) - 8px)`,
+      top: `clamp(8px, ${anchor.top >= 98 ? anchor.top - 92 : anchor.bottom + 14}px, 100% - 86px)`,
     }}>
       <button type="button" onClick={() => onApply(draft)}>完成</button>
       <button type="button" onClick={() => setDraft(uncut)}>显示整张图</button>
       <button type="button" onClick={() => onCancel()}>取消</button>
+      <div className="glx-image-edges">
+        {Object.values(edges).map(([label, edge, opposite]) =>
+          <label key={edge}>{label}<input aria-label={`裁剪${label}边百分比`} type="number" min="0" max={maxCrop(draft[opposite]) * 100}
+            step=".1" value={Number((draft[edge] * 100).toFixed(2))}
+            onChange={event => {
+              const value = event.target.valueAsNumber
+              if (Number.isFinite(value)) setDraft({ ...draft, [edge]: Math.min(maxCrop(draft[opposite]), Math.max(0, value / 100)) })
+            }} />%</label>)}
+      </div>
     </div>
-    <div className="image-crop__frame" data-testid="image-crop-box" style={box}>
+    <div className="image-crop__frame" data-testid="image-crop-box" style={{ ...box, ...orientation(box) }}>
       {handles.map(handle => {
         const edge = handle.length === 1 ? edges[handle as keyof typeof edges] : null
         return <div key={handle} data-handle={handle} className={`image-crop__handle image-crop__handle--${handle}`}

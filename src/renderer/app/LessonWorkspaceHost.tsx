@@ -112,16 +112,25 @@ export const LessonWorkspaceHost = forwardRef<LessonWorkspaceShellHandle, Lesson
           if (!documentId) throw new Error('文档会话尚未就绪')
           const manual = workbenchSelection.getManual(documentId)
           const glxSelection = editor.glxSelection?.()
+          const point = editor.glxPoint?.()
           const original = editor.glxOriginal?.()
+          const pages = editor.glxSelectedPages?.() ?? []
           if (prepare && !await editor.session.drain()) throw new Error('当前输入尚未提交，请先完成输入或处理冲突')
           // Automatic references only display the already committed editor view.
           // Fetching the complete document on every host render copies large
           // HTML over IPC while switching or closing an unrelated tab.
           const snapshot = prepare ? await api.documents!.read(documentId) : editor.session.committedDocument
           if (!snapshot) return []
-          const reference = captureDocumentReference(snapshot, writable, manual ?? (original
-            ? captureSelection(snapshot, [{ kind: 'source-asset', path: original }], original) : undefined))
-          if (snapshot.model.resources.glx) reference.glxSelection = glxSelection
+          if (!snapshot.model.resources.glx) return [captureDocumentReference(snapshot, writable, manual)]
+          // The front GLX editor owns its selection, even when no page is in view.
+          // An old canvas observation cannot replace a foreground original.
+          const reference = captureDocumentReference(snapshot, writable, original
+            ? captureSelection(snapshot, [{ kind: 'source-asset', path: original }], original) : null)
+          if (pages.length > 1 && !original) return pages.map(pageId => ({ ...reference, glxSelection: { pageId, blockIds: [] } }))
+          if (!original) reference.glxSelection = glxSelection
+          if (!original && point && point.surfaceId === glxSelection?.pageId && point.revision === snapshot.revision)
+            reference.canvasPoint = { ...point, stateId: null, epoch: snapshot.epoch }
+          if (!original && !glxSelection) reference.displayLabel = '全作'
           return [reference]
         }
         return []

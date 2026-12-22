@@ -9,6 +9,13 @@ import type { ChangeReviewAvailability, ChangeReviewEntry, ChangeReviewPage, Cha
 import { isInsideRoot } from '../../../shared/workbench/executionPermission'
 import type { DocumentHostService } from '../DocumentHostService'
 import { createTextDriver } from '../../../core/drivers/TextDriver'
+import type { DocumentSession } from '../../../core/documents/DocumentSession'
+import type { DocumentSnapshot } from '../../../shared/workbench/document'
+import { prepareGlxRollback, rollbackDetails } from '../execution/GlxChangeTracker'
+import { glxConflictExcerpt } from '../execution/mergeGlxSource'
+import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
+import { parseOrdinaryProjectInput } from '../../../core/tools/ordinaryProject'
+import { proposedGlxSource } from '../glx/GlxSourceTools'
 import { ChangeReviewStore, readChangeReviewBinaryFile, type ChangeReviewCapture } from './ChangeReviewStore'
 
 const OFFICE_WRITES = new Set(['office.create', 'office.edit', 'office.save'])
@@ -20,6 +27,28 @@ const hash = (bytes: Uint8Array) => `sha256:${createHash('sha256').update(bytes)
 const samePath = (a: string, b: string) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
 const recordData = (result: ToolResult | undefined): Record<string, unknown> | null =>
   result?.kind === 'read' && result.data !== null && typeof result.data === 'object' ? result.data as Record<string, unknown> : null
+
+type DocumentReceipt = { status?: string; documentId?: string; operationId?: string; revision?: number; beforeRevision?: number; epoch?: string; project?: boolean }
+function documentReceipt(tool: ExecutionToolRecord): DocumentReceipt | undefined {
+  if (tool.result?.kind === 'document-operation') return tool.result.result
+  const data = recordData(tool.result)
+  if (data?.documentResult) return data.documentResult as DocumentReceipt
+  // Project writes use ordinary read-shaped results. Their inner file path
+  // is relative to the project, never the path to authorize for this action.
+  if (data && ['project.edit', 'file.patch', 'file.write'].includes(tool.call.name)
+    && typeof data.documentId === 'string' && typeof data.epoch === 'string' && typeof data.operationId === 'string'
+    && data.persistence === 'recoverable') return { ...data, project: true }
+}
+
+function projectRollback(session: DocumentSession, current: DocumentSnapshot, runId: string, tool: ExecutionToolRecord, receipt: DocumentReceipt) {
+  const { beforeRevision, revision } = receipt
+  if (!current.model.resources.glx || current.epoch !== receipt.epoch || typeof beforeRevision !== 'number' || revision !== beforeRevision + 1)
+    throw new Error('原工程版本已无法确认')
+  // project.edit exposes the caller's logical id. The canonical host receipt
+  // is identified by the exact epoch, revision pair, actor and owning run.
+  return prepareGlxRollback(session, current, { runId, from: beforeRevision, through: revision,
+    ...(tool.call.name !== 'project.edit' && { toolOperationId: receipt.operationId }) })
+}
 
 export interface ChangeReviewAuthority {
   workspaceRoot: string
@@ -109,18 +138,39 @@ export class ExecutionChangeReviewService {
     operationItem?: { index: number; status?: string; sourcePath?: string; targetPath?: string }): Promise<ChangeReviewEntry | null> {
     const { callId, call, result } = tool
     if (!result || tool.state !== 'returned') return null
+    if (result.kind === 'error' && result.code === 'version-conflict' && result.data) {
+      const details = result.data as { kind?: string; path: string; documentId: string; epoch: string; baseRevision: number; currentRevision: number }
+      if (details.kind === 'glx-source-conflict') {
+        const { path, documentId, epoch, baseRevision, currentRevision } = details
+        const entry: ChangeReviewEntry = { entryId: callId, callId, runId: run.runId, name: call.name,
+          source: 'host-document', documentId, path: run.documentPaths?.[documentId] ?? path, status: 'failed',
+          availability: 'conflict', reason: path + ' 同处有改动或定位不明确，已保留手改。' }
+        try {
+          const session = this.host.registry.get(documentId)
+          const base = session.readRevision(baseRevision), live = session.readRevision(currentRevision)
+          if (base?.epoch !== epoch || live?.epoch !== epoch) throw new Error()
+          const a = modelToProjectData(base.model).files[path], b = modelToProjectData(live.model).files[path]
+          const input = parseOrdinaryProjectInput(call.name, call.input)
+          if (typeof a !== 'string' || typeof b !== 'string' || !('mode' in input || 'oldText' in input || 'edits' in input)) throw new Error()
+          const proposal = proposedGlxSource(path, a, input)
+          if (proposal === undefined) throw new Error()
+          entry.preview = glxConflictExcerpt(b, proposal)
+        } catch { entry.reason += ' 该版本已无法定位，请打开原稿核对。' }
+        return entry
+      }
+    }
     const capture = await this.store.read(run.runId, callId)
     const data = recordData(result)
-    const documentResult = result.kind === 'document-operation' ? result.result
-      : data?.documentResult as { status?: string; documentId?: string; operationId?: string; revision?: number } | undefined
+    const documentResult = documentReceipt(tool)
     const operation = data?.operation as { items?: Array<{ status?: string; sourcePath?: string; targetPath?: string }> } | undefined
     const operationApplied = operationItem ? operationItem.status === 'success' || operationItem.status === 'partial'
       : operation?.items?.some(item => item.status === 'success' || item.status === 'partial') ?? false
     const changed = documentResult?.status === 'applied' || data?.status === 'written' || data?.status === 'saved' && data.saved === true || operationApplied
-    const isFile = FILE_MUTATIONS.has(call.name)
+    const isFile = FILE_MUTATIONS.has(call.name) || call.name === 'project.edit'
     const isDocument = !!documentResult?.documentId
     if (!isFile && !isDocument && !OUTSIDE_EFFECTS.has(call.name)) return null
-    const pathName = operationItem?.targetPath ?? operationItem?.sourcePath ?? capture?.path
+    const pathName = documentResult?.project ? run.documentPaths?.[documentResult.documentId!] ?? null
+      : operationItem?.targetPath ?? operationItem?.sourcePath ?? capture?.path
       ?? (isDocument ? run.documentPaths?.[documentResult.documentId!] : undefined)
       ?? (typeof data?.path === 'string' ? data.path : operation?.items?.find(item => item.targetPath)?.targetPath
         ?? operation?.items?.find(item => item.sourcePath)?.sourcePath)
@@ -165,8 +215,13 @@ export class ExecutionChangeReviewService {
     }
     if (entry.availability === 'ready' && isDocument && documentResult?.operationId) {
       try {
-        const current = this.host.registry.get(documentResult.documentId!).read()
-        if (current.undoHead?.operationId !== documentResult.operationId || current.undoHead.actor !== 'agent') {
+        const session = this.host.registry.get(documentResult.documentId!), current = session.read()
+        if (documentResult.project) {
+          if (!entry.path && current.binding.kind === 'file') entry.path = current.binding.path
+          const plan = projectRollback(session, current, run.runId, tool, documentResult)
+          if (!plan.command) entry.availability = 'conflict'
+          entry.reason = rollbackDetails(plan).join('、') || '没有可单独回退的工程字段'
+        } else if (current.undoHead?.operationId !== documentResult.operationId || current.undoHead.actor !== 'agent') {
           entry.availability = 'conflict'; entry.reason = '原修改已不是文档历史顶部'
         }
       } catch { entry.availability = 'conflict'; entry.reason = '文档当前未打开，请恢复文档后重新审阅' }
@@ -177,7 +232,7 @@ export class ExecutionChangeReviewService {
   async inspect(run: ExecutionRunRecord, input: { offset?: number; limit?: number } = {}): Promise<ChangeReviewPage> {
     const limit = Math.max(1, Math.min(100, input.limit ?? 50)), offset = Math.max(0, input.offset ?? 0)
     const relevant = run.tools.filter(tool => tool.state === 'returned' && (FILE_MUTATIONS.has(tool.call.name)
-      || tool.result?.kind === 'document-operation' || OUTSIDE_EFFECTS.has(tool.call.name)))
+      || tool.call.name === 'project.edit' || tool.result?.kind === 'document-operation' || OUTSIDE_EFFECTS.has(tool.call.name)))
     const units: Array<{ tool: ExecutionToolRecord; operationItem?: { index: number; status?: string; sourcePath?: string; targetPath?: string } }> = relevant.flatMap(tool => {
       const data = recordData(tool.result), operation = data?.operation as { items?: Array<{ status?: string; sourcePath?: string; targetPath?: string }> } | undefined
       return operation?.items && operation.items.length > 1
@@ -261,14 +316,22 @@ export class ExecutionChangeReviewService {
       return { entryId, status: entry?.availability === 'conflict' ? 'conflict' : 'unavailable',
         message: entry?.reason ?? '原操作没有确认应用' }
     const capture = await this.store.read(run.runId, tool.callId)
-    const data = recordData(tool.result)
-    const documentResult = tool.result?.kind === 'document-operation' ? tool.result.result
-      : data?.documentResult as { status?: string; documentId?: string; operationId?: string } | undefined
+    const documentResult = documentReceipt(tool)
     if (documentResult?.documentId && documentResult.operationId) {
       const session = this.host.registry.get(documentResult.documentId), current = await session.drain()
       if (current.binding.kind === 'file') this.assertAuthority(current.binding.path, authority)
       if (entry.path && current.binding.kind === 'file' && !samePath(current.binding.path, entry.path))
         return { entryId, status: 'conflict', message: '文档文件绑定已改变，未撤销' }
+      if (documentResult.project) {
+        const plan = projectRollback(session, current, run.runId, tool, documentResult)
+        if (!plan.command) return { entryId, status: 'conflict', message: '当前稿已改变，未覆盖后续修改' }
+        authority.assertActive?.()
+        const result = await session.execute({ documentId: current.documentId, epoch: current.epoch, baseRevision: current.revision,
+          operationId: 'review:' + randomUUID(), actor: 'human', mutation: { type: 'command', command: plan.command } })
+        return result.status === 'applied'
+          ? { entryId, status: 'reverted', message: '已回退 ' + rollbackDetails(plan).join('、') + '。保存后写入文件。', documentId: current.documentId, saved: false }
+          : { entryId, status: 'conflict', message: '工程已改变，未覆盖后续修改', documentId: current.documentId }
+      }
       if (current.undoHead?.operationId !== documentResult.operationId || current.undoHead.actor !== 'agent')
         return { entryId, status: 'conflict', message: '原修改已不是历史顶部，未覆盖后续修改' }
       authority.assertActive?.()

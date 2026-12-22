@@ -1,0 +1,195 @@
+// @vitest-environment jsdom
+import { useState } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { parseProject } from '../../../src/core/v2/guolingProject'
+import { GlxSearch } from '../../../src/renderer/glx/GlxSearch'
+import { searchChanges, searchIndex, searchMatches, type GlxSearchChange } from '../../../src/renderer/glx/glxSearchIndex'
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+const page = (id: string) => ({ id, title: '页面' + id, path: id + '.html', width: 600, height: 400 })
+const frame = { x: 0, y: 0, w: 70, h: 40, z: 1 }
+function fixture() {
+  return parseProject({
+    manifest: { schemaVersion: 2, projectId: 'demo', title: '示例', entry: 'A.html' },
+    deck: { pages: ['A', 'B'].map(page), toc: [{ pageIds: ['A', 'B'] }] },
+    canvas: { blocks: [
+      { id: 'shared', pageId: 'A', frame, path: 'shared.html', global: { mode: 'all', layer: 'front' } },
+      { id: 'locked', pageId: 'B', frame, path: 'locked.html', locked: true },
+    ], cameras: [], states: [] },
+    files: {
+      'A.html': '<link rel="stylesheet" href="theme.css"><p>标题标题 <em>富文本</em></p><dialog>标题</dialog>',
+      'B.html': '<link rel="stylesheet" href="./theme.css"><h1 style="font-size:18px;color:#aaa">标题 &amp; 读数</h1>',
+      'shared.html': '<button onclick="window.reader.outlet(\'detail\')">标题</button>',
+      'locked.html': '<b>标题</b>',
+      'theme.css': '/*#aaa*/:root{--brand:#aaa} h1 { color:var(--brand); font-family: sans-serif !important }',
+      'C.html': '<script>const labels = [{id:"k", title:"当前分支"}]</script><p>标题</p>',
+    }, bindings: { links: [] },
+  })
+}
+
+it('selects an individual occurrence and another page in one batch and finds the previous text without writing the script', async () => {
+  const edit = vi.fn(), locate = vi.fn()
+  function Harness() {
+    const [project, update] = useState(fixture)
+    const [revision, next] = useState(1)
+    const save = async (changes: GlxSearchChange[], version: number) => {
+      edit(changes, version)
+      const files = { ...project.files }
+      for (const change of changes) files[change.path] = change.after
+      next(version + 1)
+      update({ ...project, files })
+    }
+    return <GlxSearch open project={project} revision={revision} pageId="A" onClose={() => {}} onEdit={save} onLocate={locate} />
+  }
+  render(<Harness />)
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  const enter = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+  enter('查找工程内容', '标题')
+  click('正文')
+  expect(screen.getByLabelText(/选择 locked.html/)).toBeDisabled()
+  expect(screen.getByLabelText(/选择 shared.html/)).toBeDisabled()
+  fireEvent.click(screen.getAllByLabelText(/选择 A.html/)[1])
+  fireEvent.click(screen.getByLabelText(/选择 B.html/))
+  enter('替换为', '六月<1>')
+  click('替换所选')
+  expect(edit).toHaveBeenCalledTimes(1)
+  expect(edit.mock.calls[0][1]).toBe(1)
+  expect(edit.mock.calls[0][0].map((item: GlxSearchChange) => item.after)).toEqual([
+    '<link rel="stylesheet" href="theme.css"><p>标题六月&lt;1&gt; <em>富文本</em></p><dialog>标题</dialog>',
+    '<link rel="stylesheet" href="./theme.css"><h1 style="font-size:18px;color:#aaa">六月&lt;1&gt; &amp; 读数</h1>',
+  ])
+  expect(await screen.findByRole('status')).toHaveTextContent('已修改 2 份原件')
+  click('改前值')
+  fireEvent.click(screen.getByRole('button', { name: /本次打开期间.*B\.html/ }))
+  expect(locate).toHaveBeenCalledWith(expect.objectContaining({ path: 'B.html', pageId: 'B', from: expect.any(Number) }))
+})
+
+it('edits a source declaration once across a subset, including a shared stylesheet and a global layer', () => {
+  const project = fixture(), { entries } = searchIndex(project, false, [], 7)
+  const scope = { pages: ['B'], shared: true }
+  const colors = searchMatches(entries, { ...scope, query: '#aaa', kind: 'color' })
+  expect(colors).toHaveLength(2)
+  expect(colors.find(row => row.path === 'theme.css')?.extra).toBe(1)
+  const changes = searchChanges(project, colors, '#147766')
+  expect(changes.map(c => c.after)).toEqual([
+    '<link rel="stylesheet" href="./theme.css"><h1 style="font-size:18px;color:#147766">标题 &amp; 读数</h1>',
+    '/*#aaa*/:root{--brand:#147766} h1 { color:var(--brand); font-family: sans-serif !important }',
+  ])
+  const sizes = searchMatches(entries, { ...scope, query: '', kind: 'size' })
+  expect(searchChanges(project, sizes, '24')[0].after).toContain('font-size:24px;color:#aaa')
+  const fonts = searchMatches(entries, { ...scope, query: '', kind: 'font' })
+  expect(searchChanges(project, fonts, 'Arial')[0].after).toContain('font-family: Arial !important')
+  const lines = searchMatches(entries, { ...scope, query: '标题', kind: 'text' })
+  expect(lines.map(line => line.path)).toEqual(['B.html', 'shared.html', 'locked.html'])
+  expect(lines[1]).toMatchObject({ extra: 1, shared: true, reason: undefined })
+  expect(searchChanges(project, [lines[1]], '标题二')).toHaveLength(1)
+  expect(() => searchChanges(project, lines, '替换')).toThrow('不可批改')
+  const program = searchMatches(entries, { kind: 'program', shared: false, query: '当前分支' })
+  expect(program[0]).toMatchObject({ path: 'C.html', from: expect.any(Number) })
+  expect(program[0].edit).toBeUndefined()
+})
+
+it('checks outlets per host and exports a report without mutating the work', () => {
+  const project = fixture()
+  project.canvas.blocks[0].global = { layer: 'front', mode: 'only', pageIds: ['A'] }
+  const content = vi.fn(() => 'blob:report')
+  vi.stubGlobal('URL', { createObjectURL: content, revokeObjectURL: vi.fn() })
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  const locate = vi.fn(), edit = vi.fn()
+  render(<GlxSearch open project={project} revision={1} pageId="B" initialMode="check" onClose={() => {}} onEdit={edit} onLocate={locate} />)
+  fireEvent.click(screen.getByRole('button', { name: '导出清单' }))
+  expect(content).toHaveBeenCalledWith(expect.any(Blob))
+  expect(click).toHaveBeenCalledTimes(1)
+  click.mockRestore()
+  fireEvent.click(screen.getByRole('button', { name: /出口「detail」/ }))
+  expect(locate).toHaveBeenCalledWith(expect.objectContaining({ path: 'shared.html', pageId: 'A', blockId: 'shared' }))
+  expect(edit).not.toHaveBeenCalled()
+})
+
+it('combines page and CSS colors in one transaction and forwards the current text to workspace search', async () => {
+  const project = fixture()
+  project.deck.background = { color: '#fafafa' }
+  project.deck.pages[1].background = { color: '#aaa' }
+  const edit = vi.fn(), work = vi.fn(), close = vi.fn()
+  render(<GlxSearch open project={project} revision={2} pageId="B" onClose={close} onEdit={edit} onLocate={vi.fn()}
+    commands={[{ label: '搜索工作空间文件', run: work }]} />)
+  const button = (name: string) => screen.getByRole('button', { name })
+  fireEvent.click(button('颜色'))
+  fireEvent.click(button('#aaa'))
+  fireEvent.click(button('全选颜色 2'))
+  fireEvent.change(screen.getByLabelText('替换为'), { target: { value: '#aa3344' } })
+  fireEvent.click(button('替换所选'))
+  expect(await screen.findByRole('status')).toHaveTextContent('已修改 1 份原件、1 处背景')
+  expect(edit).toHaveBeenCalledWith([expect.objectContaining({ path: 'B.html' })], 2, [
+    { op: 'page.update', pageId: 'B', patch: { background: { color: '#aa3344' } } },
+  ])
+  fireEvent.click(button('搜索工作空间文件'))
+  expect(work).toHaveBeenCalledWith('#aaa')
+})
+
+it('propagates placement restrictions through reverse order, nested styles, duplicate references and cycles', () => {
+  const project = fixture()
+  project.files = {
+    'ink.css': 'p{color:#147766}',
+    'a.css': '@import "./ink.css"; h1{font-size:24px}',
+    'nested/a.html': '<iframe src="../z.html"></iframe><link href="../a.css"><link href="../a.css?2">',
+    'z.html': '<iframe src="nested/a.html"></iframe>',
+    'A.html': '<iframe src="nested/a.html"></iframe>',
+    'B.html': '<p>其他</p>',
+  }
+  project.canvas.blocks = [{ id: 'locked', pageId: 'B', frame, path: 'z.html', locked: true, shared: true }]
+  const search = (shared: boolean) => searchMatches(searchIndex(parseProject(project), false, [], 1).entries,
+    { kind: 'all', shared, pages: ['A'], query: '' }).filter(item => item.kind === 'size' || item.kind === 'color')
+  const locked = search(true)
+  expect(locked.map(r => r.path)).toEqual(['ink.css', 'a.css'])
+  for (const row of locked) {
+    expect(row.uses.map(p => p.pageId).sort()).toEqual(['A', 'B'])
+    expect(row).toMatchObject({ reason: '包含锁定放置', extra: 1, shared: true })
+    expect(() => searchChanges(project, [row], 'red')).toThrow('不可批改')
+  }
+  project.canvas.blocks[0].locked = false
+  expect(search(false).every(row => !!row.reason)).toBe(true)
+  expect(search(true).every(row => !row.reason)).toBe(true)
+  // Deferring a large ancestor's body must not remove its placement restrictions.
+  project.files['z.html'] = ' '.repeat(300_001) + project.files['z.html']
+  project.canvas.blocks[0].locked = true
+  const deferred = search(true)
+  expect(deferred).toHaveLength(2)
+  expect(deferred.every(row => row.reason === '包含锁定放置')).toBe(true)
+})
+
+it('maps encoded quotes back to the original attribute offsets after successive inline font and color changes', () => {
+  const project = fixture()
+  project.files['B.html'] = '<p style="font-family:Arial;color:#099">六月</p>'
+  const change = (kind: 'font' | 'color', value: string) => {
+    const rows = searchMatches(searchIndex(project, false, [], 1).entries, { kind, query: '', shared: false })
+      .filter(row => row.path === 'B.html')
+    expect(rows).toHaveLength(1)
+    project.files['B.html'] = searchChanges(project, rows, value)[0].after
+  }
+  change('font', '"Noto Sans", sans-serif')
+  change('color', '#456')
+  expect(project.files['B.html']).toBe('<p style="font-family:&quot;Noto Sans&quot;, sans-serif;color:#456">六月</p>')
+  change('font', 'Arial')
+  expect(project.files['B.html']).toBe('<p style="font-family:Arial;color:#456">六月</p>')
+})
+
+it('only includes an initially hidden occurrence in a bulk edit after explicit selection', async () => {
+  const project = fixture(), edit = vi.fn()
+  project.files['A.html'] = '<p>正文</p><dialog>正文</dialog><iframe hidden src="C.html"></iframe>'
+  project.files['C.html'] = '<p>正文</p>'
+  render(<GlxSearch open project={project} revision={1} pageId="A" onClose={() => {}} onEdit={edit} onLocate={vi.fn()} />)
+  fireEvent.change(screen.getByLabelText('查找工程内容'), { target: { value: '正文' } })
+  fireEvent.click(screen.getByRole('button', { name: '全选正文 1' }))
+  const [plain, hidden] = screen.getAllByLabelText(/选择 A.html/)
+  expect(plain).toBeChecked()
+  expect(hidden).not.toBeChecked()
+  expect(screen.getByLabelText(/选择 C.html/)).not.toBeChecked()
+  fireEvent.click(hidden)
+  fireEvent.change(screen.getByLabelText('替换为'), { target: { value: '内容' } })
+  fireEvent.click(screen.getByRole('button', { name: '替换所选' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('已修改 1 份原件')
+  expect(edit.mock.calls[0][0][0].after).toBe('<p>内容</p><dialog>内容</dialog><iframe hidden src="C.html"></iframe>')
+})

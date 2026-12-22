@@ -9,6 +9,8 @@ import type { GlxObservationInput, ViewObservationCapture, ViewObservationIdenti
 import { frozenCandidateObservationBindingSchema, glxObservationTarget, observationSnapshotMatches, sameFrozenCandidateObservation,
   sameObservationIdentity } from '../../../shared/workbench/viewObservation'
 import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
+import { backgroundForPage, blocksForPage, blockVisibleForReader } from '../../../core/v2/guolingProject'
+import { fileResourceMime } from '../../../shared/document/fileResourceMime'
 import { renderGlxSource } from '../glx/GlxPreview'
 import { glxPreviewHtmlResponse } from '../glx/GlxPreviewProtocol'
 import { GLX_MEDIA_SCHEME, GlxMediaRangeProtocol } from '../media/GlxMediaRangeProtocol'
@@ -51,10 +53,22 @@ function authoredJumps(stateIds: string[]) {
 function reachableJumps(sources: { url: string; links: ReturnType<typeof authoredJumps> }[]) {
   const frames = Array.from(document.querySelectorAll('iframe'))
   return sources.flatMap(({ url, links }) => {
+    if (!links.length) return []
     const frame = frames.find(frame => frame.src === url)
-    if (!frame) return []
+    if (!frame || !frame.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return []
     const rect = frame.getBoundingClientRect()
-    return links.filter(({ x, y }) => document.elementFromPoint(rect.x + x * rect.width, rect.y + y * rect.height) === frame)
+    // An axis-aligned bounding box alone cannot map a point inside a rotated
+    // placement. Its centre still maps to the frame's centre under affine transforms.
+    const matrix = new DOMMatrix()
+    for (let el: HTMLElement | null = frame; el; el = el.parentElement) {
+      const transform = getComputedStyle(el).transform
+      if (transform !== 'none') matrix.preMultiplySelf(new DOMMatrix(transform))
+    }
+    return links.filter(({ x, y }) => {
+      const dx = (x - .5) * frame.clientWidth, dy = (y - .5) * frame.clientHeight
+      return document.elementFromPoint(rect.x + .5 * rect.width + matrix.a * dx + matrix.c * dy,
+        rect.y + .5 * rect.height + matrix.b * dx + matrix.d * dy) === frame
+    })
   })
 }
 
@@ -253,13 +267,24 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
       sources.set(url, { pageId, path, blockId })
       return { url, pageId, blockId }
     }
-    const frames = [...deck.pages.map(p => add(p.id, p.path)), ...canvas.blocks.map(b => add(b.pageId, b.path, b.id))]
-    const payload: GlxObservationInput = { manifest, canvas, deck, frames,
+    const frames = deck.pages.flatMap(page => [add(page.id, page.path),
+      ...blocksForPage(project, page.id).map(b => add(page.id, b.path, b.id))])
+    const backgrounds = new Map<string, string>()
+    const backgroundUrls: Record<string, string> = Object.create(null)
+    for (const page of deck.pages) {
+      const { image } = backgroundForPage(project, page)
+      if (!image || backgroundUrls[image]) continue
+      const address = `/_observation/${token}/image/${randomUUID()}`
+      backgrounds.set(address, image)
+      backgroundUrls[image] = 'courseware-editor://app' + address
+    }
+    const payload: GlxObservationInput = { manifest, canvas, deck, frames, backgroundUrls,
       locationId: input.locationId, stateId: input.stateId, viewport: size, responsive: input.responsive }
     const isolatedSession = session.fromPartition('observation-' + token, { cache: false })
     let closed = false
     installEditorProtocol(isolatedSession, async (url, request) => {
-      if (url.hostname === 'app' && url.pathname === payloadPath) {
+      const image = backgrounds.get(url.pathname)
+      if (url.hostname === 'app' && (url.pathname === payloadPath || image)) {
         const headers = { 'Access-Control-Allow-Origin': entryOrigin, 'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
           'Vary': 'Origin', 'Cache-Control': 'no-store', 'Content-Type': 'application/json; charset=utf-8', 'X-Content-Type-Options': 'nosniff' }
         const reply = (status: number, body?: string) => new Response(body ?? null, { status, headers })
@@ -270,6 +295,15 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
         const method = request.method.toUpperCase()
         if (method === 'OPTIONS') return reply(204)
         if (method !== 'GET' && method !== 'HEAD') return reply(405, 'Method not allowed')
+        if (image) {
+          const mime = /\.avif$/i.test(image) ? 'image/avif' : /\.ico$/i.test(image) ? 'image/x-icon' : fileResourceMime(image)
+          if (!mime.startsWith('image/')) return reply(415)
+          const data = project.files[image]
+          return new Response(method === 'HEAD' ? null : typeof data === 'string' ? data : Buffer.from(data), {
+            headers: { ...headers, 'Content-Type': mime,
+              'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox" },
+          })
+        }
         return reply(200, method === 'HEAD' ? undefined : JSON.stringify(payload))
       }
       return undefined
@@ -364,9 +398,10 @@ export class ViewObservationDesktopService implements PublishedActionPreviewPort
         const position = { pageIndex: index, pageCount: deck.pages.length }
         if (!includeNavigation || deck.pages.length < 2) return { ...reading, ...position }
         const state = canvas.states.find(s => s.pageId === locationId && s.id === stateId)
+        const visible = new Set(blocksForPage(project, locationId).filter(block => blockVisibleForReader(block, state)).map(b => b.id))
         const originals = contents.mainFrame.frames.filter(frame => {
           const source = sources.get(frame.url.split(/[?#]/, 1)[0]!)
-          return source?.pageId === locationId && (!source.blockId || !state?.visibleBlockIds || state.visibleBlockIds.includes(source.blockId))
+          return source?.pageId === locationId && (!source.blockId || visible.has(source.blockId))
         })
         const stateIds = state ? [state.id, ...state.sourceIds ?? []] : []
         const script = '(' + authoredJumps.toString() + ')(' + JSON.stringify(stateIds) + ')'

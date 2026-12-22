@@ -4,8 +4,10 @@ import { compileDelivery, type DeliveryOptions } from '../../../core/delivery'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import { documentDigest } from '../../../core/documents/documentDigest'
 import { isGlxV2Model } from '../../../core/drivers/GlxV2Driver'
-import { assertSourcePath } from '../../../core/v2/projectPaths'
+import type { ProjectData } from '../../../core/v2/guolingProject'
+import { assertSourcePath, pathKey, SourcePathError } from '../../../core/v2/projectPaths'
 import { UserFacingError } from '../../../shared/errors'
+import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { encodePortableHtml } from '../../../shared/html/sourceEncoding'
 import type { DocumentSnapshot, MediaBlobRef } from '../../../shared/workbench/document'
 import { validateExportDestination } from '../../../shared/workbench/documentDelivery'
@@ -19,6 +21,41 @@ import { workbenchExportWriter } from '../workbenchDeliveryAdapters'
 import { modelToProjectData } from './GlxV2ProjectAdapter'
 
 type ReaderOptions = Pick<DeliveryOptions, 'profile' | 'protection' | 'renderOffice'> & { signal?: AbortSignal }
+
+// Only on a missing-source diagnostic, find concrete local references in placed
+// HTML. Script-generated URLs have no proven owner and stay unassigned.
+function missingSourceOwners(project: ProjectData, missing: string) {
+  const paths = new Set([...project.deck.pages, ...project.canvas.blocks].map(item => item.path))
+  return [...paths].filter(owner => {
+    const html = project.files[owner]
+    if (!/\.html?$/i.test(owner) || typeof html !== 'string') return false
+    return scanHtmlSource(html).tokens.some(tag => tag.attributes?.some(attr => {
+      if (!(attr.name === 'src' || attr.name === 'poster' ||
+        (tag.name === 'link' || tag.name === 'image') && attr.name === 'href')) return false
+      const ref = attr.decodedValue?.split(/[?#]/)[0]
+      if (!ref || /^(?:[a-z][\w+.-]*:|\/)/i.test(ref)) return false
+      try { return pathKey(path.posix.join(path.posix.dirname(owner), decodeURIComponent(ref))) === pathKey(missing) }
+      catch { return false }
+    }))
+  })
+}
+
+// The desktop error envelope exposes only user-facing messages. Keep paths
+// project-relative and complete so same-name files in different folders stay distinct.
+function readerFailure(message: string, sources: string[], cause: unknown): never {
+  const locations = sources.map(name => '相关原件 · ' + name)
+  throw new UserFacingError('网页导出未完成', [message, ...locations].join('\n'), '请修正后重新交付。', { cause })
+}
+
+function publicationFailure(cause: unknown, destination: string): never {
+  if (cause instanceof DocumentSaveFailure) {
+    if (cause.publication === 'unknown') throw new UserFacingError('写入结果待核对',
+      '未能确认是否已写入 ' + destination, '请先检查该位置的文件，再决定是否重新交付。', { cause })
+    if (cause.code === 'EEXIST') throw new UserFacingError('目标文件已存在',
+      '已保留原文件 ' + destination, '请换用新文件名或其他位置。', { cause })
+  }
+  throw cause
+}
 
 // Stream authenticated media into the archive without assembling a second copy of the project.
 async function* webPackage(session: DocumentSession, bytes: Uint8Array, media: Map<string, MediaBlobRef>, signal?: AbortSignal) {
@@ -58,8 +95,16 @@ export async function prepareGlxReader(session: DocumentSession, snapshot: Docum
   const handles = snapshot.model.resources.glx.media
   const sidecars = createGlxMediaExport(session, snapshot)
   const selected = new Map<string, string>()
-  const result = await compileDelivery(modelToProjectData(snapshot.model), {
+  const project = modelToProjectData(snapshot.model)
+  const result = await compileDelivery(project, {
     ...delivery,
+    renderOffice: delivery.renderOffice && (async (name, bytes) => {
+      try { return await delivery.renderOffice!(name, bytes) }
+      catch (cause) {
+        signal?.throwIfAborted()
+        readerFailure('无法生成 Office 读者视图，请检查原件能否打开。', [name], cause)
+      }
+    }),
     workbook: { project: bytes => projectXlsxCalculation(new OfficePackage(bytes)), calculate: calculateXlsxHeadless },
     media(id) {
       const media = sidecars.media(id)
@@ -67,6 +112,18 @@ export async function prepareGlxReader(session: DocumentSession, snapshot: Docum
       return media
     },
     selfCheck: html => checkGlxReader(html, { source: { document: session, media: selected }, signal }),
+  }).catch((cause: unknown) => {
+    signal?.throwIfAborted()
+    if (cause instanceof UserFacingError || !(cause instanceof Error) || cause.name === 'AbortError') throw cause
+    if (cause instanceof SourcePathError && cause.reason === 'missing-source')
+      readerFailure('找不到工程内的文件「' + cause.path + '」，请检查引用路径。', missingSourceOwners(project, cause.path), cause)
+    // A short filename can itself be the last word of another filename.
+    // Match the whole operand in the compiler's path-bearing diagnostics.
+    const sources = [...new Set([...project.deck.pages, ...project.canvas.blocks].map(item => item.path))]
+    const original = sources.find(name => cause.message.startsWith('请先为 ' + name + ' 选择读者可见的单元格'))
+      ?? sources.sort((a, b) => b.length - a.length).find(name => cause.message.endsWith(' ' + name))
+    if (original) readerFailure(cause.message, [original], cause)
+    throw cause
   })
   signal?.throwIfAborted()
   if (!result.html.trim()) throw new Error('读者网页为空，未导出')
@@ -116,7 +173,7 @@ export async function exportGlxReader(session: DocumentSession, snapshot: Docume
       mediaPaths = published.mediaPaths
     }
     return { path: destination, profile: reader.profile, warnings: reader.warnings(archive), mediaPaths }
-  })
+  }).catch(cause => publicationFailure(cause, destination))
 }
 
 /** Extract the exact live source bytes, never a projection or an author sidecar. */
@@ -132,5 +189,5 @@ export async function exportGlxOriginal(session: DocumentSession, snapshot: Docu
       await workbenchExportWriter.writeStream(destination, streamGlxMedia(session, glx.media[sourcePath]!), undefined)
     } else throw new Error('所选工程原件已不存在')
     return destination
-  })
+  }).catch(cause => publicationFailure(cause, destination))
 }

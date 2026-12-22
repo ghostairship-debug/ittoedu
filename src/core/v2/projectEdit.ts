@@ -2,7 +2,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { posix } from 'node:path'
 import { z } from 'zod'
 import {
-  binding, block, buildToc, camera, cameraPatch, id, mediaClip, outletTarget, page, parseProject, publishedCells, sourcePath, state, type ProjectData,
+  binding, block, blockOnPage, blockPatch, blocksForPage, buildToc, camera, cameraPatch, deckSchema, id,
+  mediaClip, outletTarget, page, pageBackground, parseProject, publishedCells, sourcePath, state, visualFrame, type ProjectData,
 } from './guolingProject'
 import { assertSourcePath, pathKey } from './projectPaths'
 import { copyHtmlSource, extractHtmlSource } from './htmlLocation'
@@ -11,8 +12,11 @@ const object = z.strictObject
 const index = z.int().nonnegative()
 const size = z.number().positive()
 type Page = z.output<typeof page>
+type Block = ProjectData['canvas']['blocks'][number]
 const chapterPath = z.array(id).describe('Full chapter path, [] to ungroup.')
-const pagePatch = page.omit({ id: true, path: true, outlets: true }).extend({ chapterPath, nextPageId: id.nullable() }).partial()
+const pagePatch = page.omit({ id: true, path: true, outlets: true }).extend({
+  chapterPath, nextPageId: id.nullable(), background: pageBackground.nullable(),
+}).partial()
   .refine(p => !p.chapter || !p.chapterPath, 'ambiguous-chapter')
 
 // Extract an exact UTF-16 range of the observed original. Only the source workspace
@@ -24,9 +28,11 @@ const operation = z.discriminatedUnion('op', [
   object({ op: z.literal('page.duplicate'), pageId: id, newPageId: id, path: sourcePath }),
   object({ op: z.literal('page.remove'), pageId: id }),
   object({ op: z.literal('page.update'), pageId: id, patch: pagePatch, showToc: z.boolean().optional(),
-    showControls: z.boolean().optional(), entry: z.literal(true).optional() }),
+    showControls: z.boolean().optional(), entry: z.literal(true).optional(), navigation: deckSchema.shape.navigation,
+    projectTitle: id.optional(), projectBackground: pageBackground.nullable().optional(), scaleContent: z.boolean().optional() }),
   object({ op: z.literal('outlet.set'), pageId: id, blockId: id.optional(), id, target: outletTarget.nullable() }),
   object({ op: z.literal('block.place'), block }),
+  object({ op: z.literal('block.update'), blockId: id, patch: blockPatch }),
   object({ op: z.literal('block.move'), blockId: id, x: z.number(), y: z.number(), z: z.int().optional() }),
   object({ op: z.literal('block.resize'), blockId: id, w: size, h: size }),
   object({ op: z.literal('block.trim'), blockId: id, clip: mediaClip.nullable().describe('Set playback range or null to restore the full original.') }),
@@ -105,7 +111,7 @@ function sourceEditor({ files, bindings }: ProjectData) {
 
 type CopyFile = ReturnType<typeof sourceEditor>['copy']
 
-function duplicateBlock(copyFile: CopyFile, source: z.output<typeof block>, newId: string, copyPath?: string) {
+function duplicateBlock(copyFile: CopyFile, source: Block, newId: string, copyPath?: string) {
   const copy = { ...structuredClone(source), id: newId }
   if (!source.shared || copyPath) {
     copy.path = copyPath ?? source.path.replace(/[^/]+$/, name => `${encodeURIComponent(newId)}-${name}`)
@@ -117,6 +123,66 @@ function duplicateBlock(copyFile: CopyFile, source: z.output<typeof block>, newI
 
 type LayoutChanges = { blockIds: Set<string>, pageIds: Set<string>, removedInitials: Set<string> }
 
+type Rect = Omit<Block['frame'], 'z'>
+
+function rememberSourceSize(b: Block) {
+  if (b.fit === 'scale') {
+    b.sourceWidth ??= b.frame.w
+    b.sourceHeight ??= b.frame.h
+  }
+}
+
+// Keep only the baseline of each independently restorable coordinate. The
+// live frame, including later changes on the other axes, remains authoritative.
+function setFrame(b: Block, patch: Partial<Rect>) {
+  for (const axis of ['x', 'y', 'w', 'h'] as const) {
+    const value = patch[axis]
+    if (value === undefined || value === b.frame[axis]) continue
+    const original = b.adjusted ??= {}
+    if (original[axis] === value) delete original[axis]
+    else original[axis] ??= b.frame[axis]
+    b.frame[axis] = value
+  }
+  if (b.adjusted && !Object.keys(b.adjusted).length) delete b.adjusted
+}
+
+function fitPage({ canvas }: ProjectData, page: Page, width: number, height: number) {
+  const ratio = Math.min(page.width / width, page.height / height)
+  const dx = (page.width - width * ratio) / 2, dy = (page.height - height * ratio) / 2
+  const scale = (f: Partial<Rect>) => {
+    if (f.x !== undefined) f.x = f.x * ratio + dx
+    if (f.y !== undefined) f.y = f.y * ratio + dy
+    if (f.w !== undefined) f.w *= ratio
+    if (f.h !== undefined) f.h *= ratio
+  }
+  for (const b of canvas.blocks) if (!b.global && b.pageId === page.id) {
+    rememberSourceSize(b)
+    scale(b.frame)
+    if (b.adjusted) scale(b.adjusted)
+  }
+  for (const c of canvas.cameras) if (c.pageId === page.id && c.viewport) scale(c.viewport)
+}
+
+function updateBlock({ canvas }: ProjectData, b: Block, patch: z.output<typeof blockPatch>) {
+  if (patch.pageId !== undefined && (!b.global || patch.global !== null)) throw new Error('仅恢复全局对象为本页对象时可更换归属页')
+  for (const key of Object.keys(patch) as (keyof typeof patch)[]) {
+    if (patch[key] === null) delete b[key]
+    else if (patch[key] !== undefined) Object.assign(b, { [key]: patch[key] })
+  }
+  rememberSourceSize(b)
+  if (patch.global === undefined) return
+  // A camera on a page that no longer includes this placement keeps its view
+  // and incoming links, without continuing to follow an absent object.
+  for (const c of canvas.cameras) if (c.blockId === b.id && !blockOnPage(b, c.pageId)) {
+    const { x, y, w, h } = visualFrame(b)
+    c.viewport = { x, y, w, h }
+    delete c.blockId
+  }
+  for (const s of canvas.states) if (s.visibleBlockIds && !blockOnPage(b, s.pageId)) {
+    s.visibleBlockIds = s.visibleBlockIds.filter(id => id !== b.id)
+  }
+}
+
 type RemovesTarget = Extract<Operation, { op: 'page.remove' | 'camera.remove' | 'block.remove' }>
 
 // Deleting a block also deletes cameras attached to it. Use exactly the same
@@ -125,10 +191,13 @@ function incoming(data: ProjectData, op: RemovesTarget) {
   const attached = new Set(op.op === 'block.remove'
     ? data.canvas.cameras.filter(c => c.blockId === op.blockId).map(c => c.id) : [])
   if (op.op === 'block.remove' && !attached.size) return []
+  const affected = (link: { pageId?: string; cameraId?: string }) =>
+    op.op === 'page.remove' ? link.pageId === op.pageId
+      : op.op === 'camera.remove' ? link.cameraId === op.cameraId : !!link.cameraId && attached.has(link.cameraId)
   return [...data.deck.pages, ...data.canvas.blocks].flatMap(owner => {
-    const links = owner.outlets?.filter(link => op.op === 'page.remove' ? link.pageId === op.pageId
-      : op.op === 'camera.remove' ? link.cameraId === op.cameraId : link.cameraId && attached.has(link.cameraId))
-    return links?.length ? [{ owner, links }] : []
+    const links = owner.outlets?.filter(affected)
+    const click = 'onClick' in owner && owner.onClick && affected(owner.onClick) ? owner.onClick : undefined
+    return links?.length || click ? [{ owner, links, click }] : []
   })
 }
 
@@ -136,13 +205,24 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
   const { deck: { pages }, canvas, bindings: { links } } = data
   const { blocks, cameras, states } = canvas
   if (op.op === 'page.remove' || op.op === 'camera.remove' || op.op === 'block.remove') {
-    for (const { owner, links } of incoming(data, op)) {
-      owner.outlets = owner.outlets!.filter(link => !links.includes(link))
-      if (!owner.outlets.length) delete owner.outlets
+    for (const { owner, links, click } of incoming(data, op)) {
+      if (links?.length) {
+        owner.outlets = owner.outlets!.filter(link => !links.includes(link))
+        if (!owner.outlets.length) delete owner.outlets
+      }
+      if (click && 'onClick' in owner) {
+        if (click.emphasis) owner.onClick = { emphasis: click.emphasis }
+        else delete owner.onClick
+      }
     }
   }
   switch (op.op) {
-    case 'page.add': return insert(pages, op.index ?? pages.length, op.page)
+    case 'page.add': {
+      // A single batch can replace the entire deck. Its global placements
+      // survive the interval between removing the last page and adding a new one.
+      if (!pages.length) for (const b of blocks) if (b.global) b.pageId = op.page.id
+      return insert(pages, op.index ?? pages.length, op.page)
+    }
     case 'page.move': {
       const target = remove(pages, op.pageId)
       if (op.chapterPath) setChapter(target, op.chapterPath)
@@ -151,25 +231,39 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
     case 'page.update': {
       const target = find(pages, op.pageId)
       const { width, height } = target
-      const { chapterPath, nextPageId, ...fields } = op.patch
+      const { chapterPath, nextPageId, background, ...fields } = op.patch
       if (fields.chapter) delete target.chapterPath
       if (chapterPath) setChapter(target, chapterPath)
       if (nextPageId === null) delete target.nextPageId
       else if (nextPageId) target.nextPageId = nextPageId
       if (op.showToc !== undefined) data.deck.showToc = op.showToc
       if (op.showControls !== undefined) data.deck.showControls = op.showControls
+      if (op.navigation) data.deck.navigation = op.navigation
+      if (background === null) delete target.background
+      else if (background) target.background = background
+      if (op.projectTitle !== undefined) data.manifest.title = op.projectTitle
+      if (op.projectBackground === null) delete data.deck.background
+      else if (op.projectBackground) data.deck.background = op.projectBackground
       if (op.entry) {
         data.manifest.entry = target.path
         data.deck.entryPageId = target.id
       }
       Object.assign(target, fields)
-      if (target.width !== width || target.height !== height) changes.pageIds.add(op.pageId)
+      if (target.width !== width || target.height !== height) {
+        if (op.scaleContent) fitPage(data, target, width, height)
+        changes.pageIds.add(op.pageId)
+      }
       break
     }
     case 'page.remove': {
       const removed = remove(pages, op.pageId)
       for (const p of pages) if (p.nextPageId === removed.id) delete p.nextPageId
-      canvas.blocks = blocks.filter(b => b.pageId !== op.pageId)
+      canvas.blocks = blocks.filter(b => {
+        if (!b.global) return b.pageId !== op.pageId
+        if (b.global.pageIds) b.global.pageIds = b.global.pageIds.filter(id => id !== op.pageId)
+        if (b.pageId === op.pageId && pages.length) b.pageId = (pages.find(p => blockOnPage(b, p.id)) ?? pages[0]).id
+        return true
+      })
       canvas.cameras = cameras.filter(c => c.pageId !== op.pageId)
       canvas.states = states.filter(s => s.pageId !== op.pageId)
       break
@@ -178,8 +272,9 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
       const original = find(pages, op.pageId)
       copyFile(original.path, op.path)
       const localId = (key: string) => `${op.newPageId}:${key}`
-      const redirectLocal = (owner: Pick<Page, 'outlets'>) => {
-        for (const link of owner.outlets ?? []) if (link.pageId === op.pageId) {
+      const redirectLocal = (owner: Pick<Block, 'outlets' | 'onClick'>) => {
+        const links = [...(owner.outlets ?? []), ...(owner.onClick ? [owner.onClick] : [])]
+        for (const link of links) if (link.pageId === op.pageId) {
           link.pageId = op.newPageId
           if (link.cameraId) link.cameraId = localId(link.cameraId)
         }
@@ -192,23 +287,34 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
       const localControl = (item: { id: string; sourceIds?: string[] }) => ({
         id: localId(item.id), pageId: op.newPageId, sourceIds: [item.id, ...item.sourceIds ?? []],
       })
-      for (const b of blocks.filter(b => b.pageId === op.pageId)) {
+      // Global content keeps a single placement. Copy membership, not the media.
+      const localBlocks = new Map<string, string>()
+      for (const b of [...blocks]) {
+        if (b.global) {
+          if (b.global.pageIds?.includes(op.pageId)) b.global.pageIds.push(op.newPageId)
+          continue
+        }
+        if (b.pageId !== op.pageId) continue
         const copy = duplicateBlock(copyFile, b, localId(b.id))
         redirectLocal(copy)
+        localBlocks.set(b.id, copy.id)
         blocks.push({ ...copy, pageId: op.newPageId })
       }
+      const copiedId = (blockId: string) => localBlocks.get(blockId) ?? blockId
       for (const c of cameras.filter(c => c.pageId === op.pageId)) {
-        cameras.push({ ...c, ...localControl(c), ...(c.blockId && { blockId: localId(c.blockId) }) })
+        cameras.push({ ...structuredClone(c), ...localControl(c), ...(c.blockId && { blockId: copiedId(c.blockId) }) })
       }
       for (const s of states.filter(s => s.pageId === op.pageId)) {
         states.push({ ...s, ...localControl(s),
-          ...(s.visibleBlockIds && { visibleBlockIds: s.visibleBlockIds.map(localId) }) })
+          ...(s.visibleBlockIds && { visibleBlockIds: s.visibleBlockIds.map(copiedId) }) })
       }
       break
     }
     case 'outlet.set': {
       const owner = op.blockId ? find(blocks, op.blockId) : find(pages, op.pageId)
-      if ('pageId' in owner && owner.pageId !== op.pageId) throw new Error('wrong-outlet-block-page')
+      if ('pageId' in owner && owner.pageId !== op.pageId && !blockOnPage(owner, find(pages, op.pageId).id)) {
+        throw new Error('wrong-outlet-block-page')
+      }
       if (op.target === null) {
         remove(owner.outlets ?? [], op.id)
         if (!owner.outlets?.length) delete owner.outlets
@@ -220,21 +326,25 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
       break
     }
     case 'block.place':
+      rememberSourceSize(op.block)
       blocks.push(op.block)
       changes.blockIds.add(op.block.id)
       break
+    case 'block.update':
+      updateBlock(data, find(blocks, op.blockId), op.patch)
+      if (op.patch.global !== undefined || op.patch.rotation !== undefined) changes.blockIds.add(op.blockId)
+      break
     case 'block.move': {
-      const f = find(blocks, op.blockId).frame
-      f.x = op.x
-      f.y = op.y
-      if (op.z !== undefined) f.z = op.z
+      const b = find(blocks, op.blockId)
+      setFrame(b, { x: op.x, y: op.y })
+      if (op.z !== undefined) b.frame.z = op.z
       changes.blockIds.add(op.blockId)
       break
     }
     case 'block.resize': {
-      const f = find(blocks, op.blockId).frame
-      f.w = op.w
-      f.h = op.h
+      const b = find(blocks, op.blockId)
+      rememberSourceSize(b)
+      setFrame(b, { w: op.w, h: op.h })
       changes.blockIds.add(op.blockId)
       break
     }
@@ -248,12 +358,13 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
     case 'block.group': {
       if (new Set(op.blockIds).size !== op.blockIds.length) throw new Error('duplicate-group-member')
       const members = op.blockIds.map(key => find(blocks, key))
-      if (members.some(b => b.pageId !== members[0].pageId)) throw new Error('cross-page-group')
+      if (!pages.some(page => members.every(b => blockOnPage(b, page.id)))) throw new Error('cross-page-group')
       for (const b of members) b.groupId = op.groupId
       break
     }
     case 'block.ungroup': {
-      const group = blocks.filter(b => b.pageId === op.pageId && b.groupId === op.groupId)
+      const page = find(pages, op.pageId)
+      const group = blocks.filter(b => blockOnPage(b, page.id) && b.groupId === op.groupId)
       if (!group.length) throw new Error('group-not-found')
       for (const b of group) delete b.groupId
       break
@@ -319,21 +430,26 @@ function spatialReport({ deck, canvas }: ProjectData, changes: LayoutChanges) {
   const overflow = (distance: number) => distance > EPS ? distance : 0
   const overlaps: Overlap[] = []
   const outOfBounds: Overflow[] = []
-  const reported = new Set<string>()
-  for (const { id: blockId, pageId, frame: a } of canvas.blocks) {
-    if (!changes.blockIds.has(blockId) && !changes.pageIds.has(pageId)) continue
-    const { width, height } = find(deck.pages, pageId)
-    const left = overflow(-a.x), right = overflow(a.x + a.w - width)
-    const top = overflow(-a.y), bottom = overflow(a.y + a.h - height)
-    if (left || top || right || bottom) outOfBounds.push({ pageId, blockId, left, top, right, bottom })
-    for (const other of canvas.blocks) {
-      if (other.pageId !== pageId || other.id === blockId || reported.has(other.id)) continue
-      const b = other.frame
-      const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y)
-      const w = Math.min(a.x + a.w, b.x + b.w) - x, h = Math.min(a.y + a.h, b.y + b.h) - y
-      if (w > EPS && h > EPS) overlaps.push({ pageId, blockId, otherBlockId: other.id, rect: { x, y, w, h }, area: w * h })
+  const changed = canvas.blocks.filter(b => changes.blockIds.has(b.id))
+  for (const { id: pageId, width, height } of deck.pages) {
+    const whole = changes.pageIds.has(pageId)
+    if (!whole && !changed.some(b => blockOnPage(b, pageId))) continue
+    const reported = new Set<string>()
+    const placed = blocksForPage({ canvas }, pageId).map(b => ({ id: b.id, frame: visualFrame(b) }))
+    for (const { id: blockId, frame: a } of placed) {
+      if (!whole && !changes.blockIds.has(blockId)) continue
+      const left = overflow(-a.x), right = overflow(a.x + a.w - width)
+      const top = overflow(-a.y), bottom = overflow(a.y + a.h - height)
+      if (left || top || right || bottom) outOfBounds.push({ pageId, blockId, left, top, right, bottom })
+      for (const other of placed) {
+        if (other.id === blockId || reported.has(other.id)) continue
+        const b = other.frame
+        const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y)
+        const w = Math.min(a.x + a.w, b.x + b.w) - x, h = Math.min(a.y + a.h, b.y + b.h) - y
+        if (w > EPS && h > EPS) overlaps.push({ pageId, blockId, otherBlockId: other.id, rect: { x, y, w, h }, area: w * h })
+      }
+      reported.add(blockId)
     }
-    reported.add(blockId)
   }
   return { overlaps, outOfBounds }
 }
@@ -358,8 +474,10 @@ function targets(data: ProjectData, request: Request) {
     [source(b), b.captions && file(b.captions)]
   const copied = (b: ProjectData['canvas']['blocks'][number]) =>
     [source(b), data.bindings.publicCells?.filter(item => item.path === b.path)]
-  const affectedLinks = (op: RemovesTarget) => incoming(data, op).map(({ owner, links }) =>
-    ['pageId' in owner ? owner.pageId : undefined, owner.id, links])
+  const affectedLinks = (op: RemovesTarget) => incoming(data, op).map(({ owner, links, click }) =>
+    ['pageId' in owner ? owner.pageId : undefined, owner.id, links, click])
+  const clickTarget = (click: Block['onClick'] | null) => click?.pageId &&
+    [byId(pages, click.pageId)?.path, click.cameraId && byId(cameras, click.cameraId)]
   // A chapter gesture can touch several runs. Keep the source and destination
   // subtrees in its read set, so a concurrent rename cannot recreate an old
   // branch and an inserted member cannot silently stay behind.
@@ -383,11 +501,15 @@ function targets(data: ProjectData, request: Request) {
       case 'page.update': {
         const p = byId(pages, op.pageId)
         return [p, chapters(op.patch, p), op.showToc !== undefined && data.deck.showToc,
+          op.projectTitle !== undefined && data.manifest.title, op.navigation && data.deck.navigation, op.projectBackground !== undefined && data.deck.background,
+          op.projectBackground?.image && file(op.projectBackground.image),
+          op.patch.background?.image && file(op.patch.background.image),
+          op.scaleContent && [blocks.filter(b => !b.global && b.pageId === op.pageId), cameras.filter(c => c.pageId === op.pageId)],
           op.showControls !== undefined && data.deck.showControls, op.entry && [data.manifest.entry, data.deck.entryPageId]]
       }
       case 'outlet.set': {
         const owner = op.blockId ? byId(blocks, op.blockId) : byId(pages, op.pageId)
-        return [owner?.path, owner && 'pageId' in owner && owner.pageId, source(owner),
+        return [owner?.path, owner && 'pageId' in owner && [owner.pageId, owner.global], source(owner),
           owner?.outlets?.find(link => link.id === op.id),
           op.target && byId(pages, op.target.pageId)?.path,
           op.target?.cameraId && byId(cameras, op.target.cameraId)]
@@ -396,20 +518,30 @@ function targets(data: ProjectData, request: Request) {
       case 'page.duplicate': {
         const p = byId(pages, op.pageId)
         const local = (item: { pageId: string }) => item.pageId === op.pageId
-        const children = blocks.filter(local)
+        const children = blocks.filter(b => !b.global && local(b))
+        const global = blocks.filter(b => b.global && (local(b) || b.global.pageIds?.includes(op.pageId)))
         // Removing the placement also removes edited content from the reader,
         // even when the original remains in the project's file collection.
-        return [order, p, source(p), children, cameras.filter(local), states.filter(local),
+        return [order, p, source(p), children, global, cameras.filter(local), states.filter(local),
           op.op === 'page.remove' ? [children.map(placedContent), pages.filter(other => other.nextPageId === op.pageId),
             data.manifest.entry, data.deck.entryPageId, affectedLinks(op)]
             : [file(op.path), children.filter(b => !b.shared).map(copied)]]
       }
-      case 'block.place': return [byId(blocks, op.block.id), byId(pages, op.block.pageId), file(op.block.path)]
+      case 'block.place': return [byId(blocks, op.block.id), byId(pages, op.block.pageId), file(op.block.path),
+        clickTarget(op.block.onClick)]
+      case 'block.update': {
+        const b = byId(blocks, op.blockId)
+        if (!b) return
+        const fields = Object.keys(op.patch) as (keyof typeof op.patch)[]
+        return [b.pageId, b.path, fields.map(key => b[key]), op.patch.fit === 'scale' && b.frame, clickTarget(op.patch.onClick),
+          op.patch.global !== undefined && [b.frame, cameras.filter(c => c.blockId === b.id),
+            states.filter(s => s.visibleBlockIds?.includes(b.id))]]
+      }
       case 'block.move':
       case 'block.trim':
       case 'block.resize': return byId(blocks, op.blockId)
       case 'block.group': return op.blockIds.map(key => byId(blocks, key))
-      case 'block.ungroup': return blocks.filter(b => b.groupId === op.groupId && b.pageId === op.pageId)
+      case 'block.ungroup': return blocks.filter(b => b.groupId === op.groupId && blockOnPage(b, op.pageId))
       case 'block.duplicate': {
         const b = byId(blocks, op.blockId)
         return [b, byId(blocks, op.newBlockId), b && copied(b), op.copyPath && file(op.copyPath)]

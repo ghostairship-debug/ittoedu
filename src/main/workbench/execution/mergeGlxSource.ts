@@ -1,0 +1,45 @@
+import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
+import { mergedDocumentSource, planDocumentSourceMerge } from '../../../shared/document/sourceMerge'
+import { planProgramScriptMerge } from '../../../shared/html/programScriptMerge'
+import { mergeCoeditHtml } from '../../../shared/html/v2/coeditThreeWayMerge'
+
+/** Show the first difference, even in minified sources with long identical prefixes. */
+export function glxConflictExcerpt(human: string, proposal: string) {
+  let at = 0
+  while (at < human.length && human[at] === proposal[at]) at++
+  const start = Math.max(0, at - 240), end = start + 4000
+  return { before: human.slice(start, end), after: proposal.slice(start, end),
+    truncated: start > 0 || Math.max(human.length, proposal.length) > end }
+}
+
+export function mergeGlxSource(path: string, base: string, human: string, external: string) {
+  const html = /\.html?$/i.test(path)
+  if (html) {
+    const report = mergeCoeditHtml({ base, human, ai: external })
+    if (report.status === 'merged') return report.html
+    if (report.status === 'conflict' || report.unplaced.some(item => item.reason === 'missing')) return
+    // Offset merges cannot transfer a class/text edit onto a reordered
+    // sibling. Only fall back while the external tag sequence is intact.
+    const fields = (source: string) => {
+      const markup: string[] = [], text: string[] = []
+      for (const token of scanHtmlSource(source).tokens) {
+        const raw = source.slice(token.span.start, token.span.end)
+        if (token.kind === 'start-tag' || token.kind === 'end-tag') markup.push(raw)
+        if (token.kind === 'text') text[markup.length] = (text[markup.length] ?? '') + raw
+      }
+      return { markup, text }
+    }
+    const before = fields(base), after = fields(external), local = fields(human)
+    if (before.markup.length !== after.markup.length || before.markup.some((tag, i) => tag !== after.markup[i])) return
+    // Different character spans can still be edits to the same displayed field.
+    for (let i = 0; i <= before.markup.length; i++) {
+      if (before.text[i] !== after.text[i] && (local.markup.length !== before.markup.length ||
+        local.text[i] !== before.text[i] && local.text[i] !== after.text[i])) return
+    }
+  }
+  // Ordinary source edits (including scripts) need no element mapping.
+  const plan = html || /\.[cm]?js$/i.test(path)
+    ? planProgramScriptMerge(base, human, external, html ? 'html' : 'module')
+    : planDocumentSourceMerge(base, human, external)
+  if (!plan.conflicts.length) return mergedDocumentSource(plan)
+}

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, Folder, FolderOpen, FolderPlus, FolderTree, MessageSquare, MessagesSquare, PanelLeft, PanelsTopLeft, Search } from 'lucide-react'
+import { useEffect, useImperativeHandle, useRef, useState, type RefObject } from 'react'
+import { ChevronDown, Folder, FolderOpen, FolderPlus, FolderTree, MessageSquare, MessagesSquare, Minimize2, PanelLeft, PanelsTopLeft, Save, SaveAll, Search } from 'lucide-react'
 import { AppearancePicker } from './AppearancePicker'
 import { WorkspaceCreateMenu } from './OfficeCreateMenu'
 import { TabIcon, WorkspaceDocumentTabs, distinguishTabNames } from './WorkspaceDocumentTabs'
@@ -7,8 +7,8 @@ import { useWorkbenchSurface } from './WorkbenchSurface'
 import { sections } from '../../workbench/studio/studioSections'
 import { NutChimeMark } from '../../ui/NutChimeMark'
 import type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
-import type { WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
-import { REVEAL_IN_EXPLORER_EVENT } from '../../workbench/revealInExplorer'
+import type { LayoutPreset, WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
+import { dispatchRevealInExplorer, REVEAL_IN_EXPLORER_EVENT } from '../../workbench/revealInExplorer'
 import { useDismissableDetails } from '../../ui/useDismissableDetails'
 import { APP_NAME } from '../../../shared/constants'
 import { sameWorkspacePath } from '../../../shared/workspaceIdentity'
@@ -23,19 +23,36 @@ function WorkspaceSwitcher({ props }: {
 }) {
   const { state, actions } = props
   const switcherMenu = useRef<HTMLDetailsElement>(null)
+  const [query, setQuery] = useState('')
+  const matches = state.recent.filter(path => path.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   useDismissableDetails(switcherMenu)
   const close = () => { if (switcherMenu.current) switcherMenu.current.open = false }
   return <details ref={switcherMenu} name="workspace-window-menu" className="lesson-workspace-switcher lesson-workspace-more"
-    onKeyDown={event => { if (event.key === 'Escape') switcherMenu.current?.querySelector('summary')?.focus() }}>
+    onToggle={event => {
+      if (!event.currentTarget.open) return
+      const input = event.currentTarget.querySelector('input')
+      input?.focus()
+      input?.select()
+    }}
+    onKeyDown={event => {
+      if (event.nativeEvent.isComposing) return
+      if (event.key === 'Escape') switcherMenu.current?.querySelector('summary')?.focus()
+      if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+        event.preventDefault()
+        switcherMenu.current?.querySelector<HTMLButtonElement>('.lesson-workspace-switcher-select')?.click()
+      }
+    }}>
     <summary aria-label="切换工作空间" title={state.workspace ?? '选择工作空间'}>
       <Folder className="workspace-switcher-icon" size={16} aria-hidden="true" />
       <strong className="workspace-switcher-name">{state.workspace ? basename(state.workspace) : '选择工作空间'}</strong>
       <ChevronDown size={14} aria-hidden="true" />
     </summary>
     <div className="lesson-workspace-switcher-popover">
-      <p className="lesson-eyebrow">工作空间</p>
+      {state.recent.length > 0 && <input type="search" aria-label="搜索最近工作空间" placeholder="搜索最近工作空间" value={query}
+        onChange={event => setQuery(event.target.value)} />}
       <div className="lesson-workspace-switcher-recent" role="group" aria-label="最近使用的工作空间">
-        {state.recent.map(directory => {
+        {!!state.recent.length && !matches.length && <p role="status">没有匹配的工作空间</p>}
+        {matches.map(directory => {
           const selected = sameWorkspacePath(directory, state.workspace)
           return <div className="lesson-workspace-switcher-row" key={directory}>
             <button type="button" className="lesson-workspace-switcher-select" title={directory} aria-pressed={selected}
@@ -70,40 +87,80 @@ function WorkspaceSwitcher({ props }: {
   </details>
 }
 
-function WorkspaceSearch({ props, layout }: { props: LessonWorkspaceViewProps; layout: WorkbenchLayoutController }) {
+type ChromeProps = { props: LessonWorkspaceViewProps; layout: WorkbenchLayoutController; searchRef?: RefObject<(() => void) | null> }
+
+function WorkspaceSearch({ props, layout, searchRef, reset }: ChromeProps & { reset(): void }) {
   const surface = useWorkbenchSurface()
   const menu = useRef<HTMLDetailsElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false)
   useDismissableDetails(menu)
+  const { tabs, actions } = props
+  const term = query.trim().toLocaleLowerCase()
+  const active = surface?.mode === 'document' ? tabs?.tabs.find(tab => tab.id === tabs.activeTab) : undefined
+  const labels = (open || active?.glx) && tabs ? distinguishTabNames(tabs.tabs) : []
+  const selectTab = (id: string) => {
+    tabs.setActiveTab(id)
+    if (surface) surface.showDocument()
+    else { layout.setContentClosed(false); actions.setMobilePane('workbench') }
+  }
+  const fileSearch = props.workspaceFiles && props.state.workspace && surface?.fileSearch ? {
+    label: '搜索工作空间文件', Icon: Search, run: (text?: string) => {
+      layout.setExplorerOpen(true)
+      surface.fileSearch?.current?.(text)
+    },
+  } : null
+  const commands = [
+    { label: '资源管理器', Icon: FolderTree, run: () => layout.setExplorerOpen(true) },
+    { label: '会话列表', Icon: MessagesSquare, run: () => layout.setConversationsOpen(true) },
+    { label: '打开工作空间文件夹', Icon: FolderOpen, run: () => void actions.run(() => actions.openWorkspace()) },
+    { label: '新建工作空间', Icon: FolderPlus, run: () => void actions.run(() => actions.openWorkspace(undefined, true)) },
+    { label: '恢复默认布局', Icon: PanelsTopLeft, run: reset },
+  ]
+  if (active && active.kind !== 'material') {
+    commands.push({ label: '保存当前文件', Icon: Save, run: () => void actions.run(async () => { await tabs.saveActiveDocument() }) },
+      { label: '另存为…', Icon: SaveAll, run: () => void actions.run(async () => { await tabs.saveTab(active.id, true) }) })
+    if (active.path && props.workspaceFiles && props.state.workspace) commands.push({
+      label: '在工作空间定位当前文件', Icon: FolderTree, run: () => dispatchRevealInExplorer({ path: active.path, kind: 'file' }),
+    })
+  }
+  if (surface) commands.unshift({ label: '返回果铃对话', Icon: MessageSquare, run: surface.showChat })
+  if (surface && window.desktopAPI?.execution) commands.push(...sections.map(([id, label, Icon]) => ({
+    label: id === 'design' && surface.studioTitle ? `${label} · ${surface.studioTitle}` : label,
+    Icon, run: () => surface.openStudio(id),
+  })))
+  function openGlxSearch() {
+    if (!active?.glx) return false
+    const editor = tabs.activeDocumentTarget()?.getEditor()
+    if (!editor?.openGlxSearch) return false
+    editor.openGlxSearch([
+      ...labels.map((name, index) => {
+        const tab = tabs.tabs[index]!
+        return { label: '打开 ' + name + (tab.path ? ' · ' + tab.path : ''), run: () => selectTab(tab.id) }
+      }),
+      ...commands,
+      ...(fileSearch ? [fileSearch] : []),
+    ])
+    return true
+  }
+  function showSearch() {
+    if (openGlxSearch() || !menu.current) return
+    menu.current.open = true
+    input.current?.select()
+  }
+  useImperativeHandle(searchRef, () => showSearch)
   useEffect(() => {
     const search = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey ||
         !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k' || !menu.current) return
       if (document.querySelector('[aria-modal=true]:not([hidden])')) return
       event.preventDefault()
-      menu.current.open = true
-      input.current?.select()
+      showSearch()
     }
     window.addEventListener('keydown', search)
     return () => window.removeEventListener('keydown', search)
-  }, [])
-  const { tabs, actions } = props
-  const term = query.trim().toLocaleLowerCase()
-  const labels = open ? distinguishTabNames(tabs.tabs) : []
-  const commands = [
-    { label: '资源管理器', Icon: FolderTree, run: () => layout.setExplorerOpen(true) },
-    { label: '会话列表', Icon: MessagesSquare, run: () => layout.setConversationsOpen(true) },
-    { label: '打开工作空间文件夹', Icon: FolderOpen, run: () => void actions.run(() => actions.openWorkspace()) },
-    { label: '新建工作空间', Icon: FolderPlus, run: () => void actions.run(() => actions.openWorkspace(undefined, true)) },
-    { label: '恢复默认布局', Icon: PanelsTopLeft, run: () => layout.resetLayout() },
-  ]
-  if (surface) commands.unshift({ label: '返回果铃对话', Icon: MessageSquare, run: surface.showChat })
-  if (surface && window.desktopAPI?.execution) commands.push(...sections.map(([id, label, Icon]) => ({
-    label: id === 'design' && surface.studioTitle ? `${label} · ${surface.studioTitle}` : label,
-    Icon, run: () => surface.openStudio(id),
-  })))
+  })
   const matches = commands.filter(command => command.label.toLocaleLowerCase().includes(term))
   const results = labels.flatMap((label, index) => {
     const tab = tabs.tabs[index]!
@@ -116,8 +173,7 @@ function WorkspaceSearch({ props, layout }: { props: LessonWorkspaceViewProps; l
   return <details ref={menu} name="workspace-window-menu" className="lesson-workspace-more workspace-quick-search"
     onToggle={event => {
       setOpen(event.currentTarget.open)
-      if (event.currentTarget.open) input.current?.focus()
-      else setQuery('')
+      if (event.currentTarget.open) { input.current?.focus(); input.current?.select() }
     }}
     onKeyDown={event => {
       if (event.nativeEvent.isComposing) return
@@ -133,33 +189,32 @@ function WorkspaceSearch({ props, layout }: { props: LessonWorkspaceViewProps; l
       const index = choices.indexOf(event.target as HTMLElement)
       choices[(index + (event.key === 'ArrowUp' ? -1 : 1) + choices.length) % choices.length]?.focus()
     }}>
-    <summary aria-label="搜索已打开的文件和命令" title="搜索已打开的文件和命令 (Ctrl+K)" aria-keyshortcuts="Control+k Meta+k">
-      <Search size={16} aria-hidden="true" /><kbd>Ctrl K</kbd>
+    <summary aria-label={active?.glx ? '搜索与替换' : '搜索已打开的文件和命令'}
+      title={active?.glx ? '搜索与替换 (Ctrl+K)' : '搜索已打开的文件和命令 (Ctrl+K)'} aria-keyshortcuts="Control+k Meta+k"
+      onClick={event => { if (openGlxSearch()) event.preventDefault() }}>
+      <Search size={16} aria-hidden="true" />{active?.glx && <span>搜索与替换</span>}<kbd>Ctrl K</kbd>
     </summary>
     <div className="workspace-quick-search__panel">
       <input ref={input} type="search" placeholder="输入文件名、路径或命令" aria-label="搜索文件名、路径或命令"
         autoComplete="off" value={query} onChange={event => setQuery(event.target.value)} />
       {open && <>
-        {!results.length && !matches.length && <p role="status">没有匹配的文件或命令</p>}
+        {!results.length && !matches.length && !fileSearch && <p role="status">没有匹配的文件或命令</p>}
         {results.length > 0 && <p>打开的文件</p>}
         {results.map(({ label, tab }) => <button key={tab.id} type="button" title={tab.path || label}
-          onClick={() => choose(() => {
-            tabs.setActiveTab(tab.id)
-            if (surface) surface.showDocument()
-            else { layout.setContentClosed(false); actions.setMobilePane('workbench') }
-          })}><TabIcon tab={tab} /><span>{label}</span></button>)}
+          onClick={() => choose(() => selectTab(tab.id))}><TabIcon tab={tab} /><span>{label}</span></button>)}
         {matches.length > 0 && <p>命令</p>}
         {matches.map(({ label, Icon, run }) => <button key={label} type="button" onClick={() => choose(run)}>
           <Icon size={16} aria-hidden="true" /><span>{label}</span>
         </button>)}
+        {fileSearch && <button type="button" onClick={() => choose(() => fileSearch.run(query))}>
+          <Search size={16} aria-hidden="true" /><span>{fileSearch.label}{term && ' · ' + query}</span>
+        </button>}
       </>}
     </div>
   </details>
 }
 
-export function WorkspaceChrome({ props, layout }: {
- props: LessonWorkspaceViewProps; layout: WorkbenchLayoutController
-}) {
+export function WorkspaceChrome({ props, layout, searchRef }: ChromeProps) {
  const { state, actions } = props;
  const surface = useWorkbenchSurface()
  const [layoutMenuOpen, setLayoutMenuOpen] = useState(false)
@@ -167,12 +222,21 @@ export function WorkspaceChrome({ props, layout }: {
  useDismissableDetails(layoutMenu)
  const contentOpen = surface ? surface.mode !== 'home' : !layout.prefs.contentClosed
  const hasContent = !surface || surface.hasDocument || surface.section !== null
- const explorerVisible = !layout.prefs.navCollapsed && layout.prefs.explorerOpen
- const conversationsVisible = !layout.prefs.navCollapsed && layout.prefs.conversationsOpen
+ const explorerVisible = layout.navVisible && layout.prefs.explorerOpen
+ const conversationsVisible = layout.navVisible && layout.prefs.conversationsOpen
  const assistantVisible = !layout.prefs.chatClosed;
  const toggleExplorer = () => layout.setExplorerOpen(!explorerVisible)
  const toggleConversations = () => layout.setConversationsOpen(!conversationsVisible)
  const toggleAssistant = () => layout.toggleChatClosed();
+ const applyLayout = (preset: LayoutPreset | 'reset') => {
+   if (preset === 'reset') layout.resetLayout()
+   else layout.applyPreset(preset)
+   if (surface?.mode === 'document' && preset !== 'content-ai') {
+     props.tabs.activeDocumentTarget?.()?.getEditor()?.applyGlxLayout?.(preset === 'reset' ? 'standard' : preset)
+   }
+   setLayoutMenuOpen(false)
+ }
+ const focused = layout.prefs.navCollapsed && !layout.prefs.contentClosed && layout.prefs.chatClosed
  const { setExplorerOpen } = layout;
  useEffect(() => {
   // Locating a file shows the explorer first; the explorer reveals the file once it is mounted.
@@ -190,8 +254,8 @@ export function WorkspaceChrome({ props, layout }: {
             </div>
             <WorkspaceSwitcher props={props} />
             <button type="button" className="workspace-nav-toggle"
-              aria-label="侧边栏" title={layout.prefs.navCollapsed ? '展开侧边栏' : '收起侧边栏'}
-              aria-pressed={!layout.prefs.navCollapsed} onClick={layout.toggleNav}>
+              aria-label="侧边栏" title={layout.navVisible ? '收起侧边栏' : '展开侧边栏'}
+              aria-pressed={layout.navVisible} onMouseDown={event => event.preventDefault()} onClick={layout.toggleNav}>
               <PanelLeft size={17} aria-hidden="true" />
             </button>
           </div>
@@ -199,11 +263,23 @@ export function WorkspaceChrome({ props, layout }: {
           <WorkspaceCreateMenu props={props} layout={layout} />
           <div className="lesson-workspace-toolbar-actions">
             {props.toolbarExtras}
-            <WorkspaceSearch props={props} layout={layout} />
+            {contentOpen && !assistantVisible && <button type="button" title="展开果铃AI" aria-label="展开果铃AI" onClick={() => {
+              layout.setChatClosed(false)
+              requestAnimationFrame(() => surface?.composerRef?.current?.focus({ preventScroll: true }))
+            }}><MessageSquare size={16} /></button>}
+            <WorkspaceSearch props={props} layout={layout} searchRef={searchRef} reset={() => applyLayout('reset')} />
+            {focused && <button type="button" title="退出专注" aria-label="退出专注"
+              onMouseDown={event => event.preventDefault()} onClick={() => applyLayout('standard')}>
+              <Minimize2 size={16} />退出专注
+            </button>}
             <details
               ref={layoutMenu}
               name="workspace-window-menu"
               className="lesson-workspace-more lesson-layout-menu"
+              onMouseDown={event => {
+                // Layout clicks should leave an editor's selection and caret in place.
+                if ((event.target as Element).closest('summary,button')) event.preventDefault()
+              }}
               open={layoutMenuOpen}
               onToggle={(event) =>
                 setLayoutMenuOpen(
@@ -217,9 +293,10 @@ export function WorkspaceChrome({ props, layout }: {
               <div className="lesson-layout-popover">
                 <AppearancePicker />
                 <div className="lesson-layout-presets" role="group" aria-label="常用布局">
-                  <button type="button" aria-pressed={!layout.prefs.navCollapsed && !layout.prefs.contentClosed && !layout.prefs.chatClosed && layout.prefs.assistantDock === 'bottom' && layout.prefs.explorerOpen && layout.prefs.conversationsOpen && !surface?.inspectorVisible} onClick={() => { layout.applyPreset('standard'); setLayoutMenuOpen(false) }}><LayoutPresetPreview preset="standard" /><span>标准工作台</span></button>
-                  <button type="button" aria-pressed={layout.prefs.navCollapsed && !layout.prefs.contentClosed && layout.prefs.chatClosed} onClick={() => { layout.applyPreset('content'); setLayoutMenuOpen(false) }}><LayoutPresetPreview preset="content" /><span>专注内容</span></button>
-                  <button type="button" aria-pressed={layout.prefs.navCollapsed && !layout.prefs.contentClosed && !layout.prefs.chatClosed && layout.prefs.assistantDock === 'right'} onClick={() => { layout.applyPreset('content-ai'); setLayoutMenuOpen(false) }}><LayoutPresetPreview preset="content-ai" /><span>内容＋果铃AI</span></button>
+                  <button type="button" aria-pressed={!layout.prefs.navCollapsed && !layout.prefs.contentClosed && !layout.prefs.chatClosed && layout.prefs.assistantDock === 'bottom' && layout.prefs.explorerOpen && layout.prefs.conversationsOpen && !surface?.inspectorVisible} onClick={() => applyLayout('standard')}><LayoutPresetPreview preset="standard" /><span>标准工作台</span></button>
+                  <button type="button" aria-pressed={focused} onClick={() => applyLayout('content')}><LayoutPresetPreview preset="content" /><span>专注内容</span></button>
+                  <button type="button" aria-pressed={!layout.prefs.navCollapsed && !layout.prefs.contentClosed && !layout.prefs.chatClosed && layout.prefs.assistantDock === 'right' && layout.prefs.explorerOpen && !layout.prefs.conversationsOpen} onClick={() => applyLayout('developer')}><LayoutPresetPreview preset="developer" /><span>开发布局</span></button>
+                  {layout.sizes?.canDockRight && <button type="button" aria-pressed={layout.prefs.navCollapsed && !layout.prefs.contentClosed && !layout.prefs.chatClosed && layout.prefs.assistantDock === 'right'} onClick={() => applyLayout('content-ai')}><LayoutPresetPreview preset="content-ai" /><span>内容＋果铃AI</span></button>}
                 </div>
                 <button type="button" onClick={() => { toggleExplorer(); setLayoutMenuOpen(false) }}>
                   {explorerVisible ? "收起" : "展开"}资源管理器
@@ -236,7 +313,7 @@ export function WorkspaceChrome({ props, layout }: {
                 >
                   {contentOpen ? "收起" : "展开"}内容区
                 </button>}
-                <button type="button" onClick={() => { layout.resetLayout(); setLayoutMenuOpen(false) }}>
+                <button type="button" onClick={() => applyLayout('reset')}>
                   恢复默认布局
                 </button>
               </div>
@@ -307,7 +384,7 @@ export function WorkspaceChrome({ props, layout }: {
 }
 
 /** Diagrams describe the existing presets; visibility remains owned by the layout controller. */
-function LayoutPresetPreview({ preset }: { preset: 'standard' | 'content' | 'content-ai' }) {
+function LayoutPresetPreview({ preset }: { preset: LayoutPreset }) {
   return <svg className="lesson-layout-preview" viewBox="0 0 64 42" aria-hidden="true" focusable="false">
     <rect x="1" y="1" width="62" height="40" rx="4" fill="none" stroke="currentColor" strokeWidth="1.5" />
     <path d="M2 8h60" fill="none" stroke="currentColor" opacity=".6" />
@@ -318,8 +395,9 @@ function LayoutPresetPreview({ preset }: { preset: 'standard' | 'content' | 'con
       <rect x="26" y="30" width="28" height="6" rx="2" fill="currentColor" opacity=".3" />
       <rect x="22" y="13" width="36" height="14" rx="1" fill="currentColor" opacity=".08" />
     </> : <>
-      <rect x="6" y="12" width={preset === 'content' ? 52 : 36} height="25" rx="2" fill="currentColor" opacity=".08" />
-      {preset === 'content-ai' && <><path d="M46 9v31" fill="none" stroke="currentColor" opacity=".5" /><rect x="48" y="10" width="13" height="29" rx="1" fill="currentColor" opacity=".22" /></>}
+      {preset === 'developer' && <rect x="3" y="10" width="13" height="29" rx="1" fill="currentColor" opacity=".16" />}
+      <rect x={preset === 'developer' ? 20 : 6} y="12" width={preset === 'content' ? 52 : preset === 'developer' ? 22 : 36} height="25" rx="2" fill="currentColor" opacity=".08" />
+      {preset !== 'content' && <><path d="M46 9v31" fill="none" stroke="currentColor" opacity=".5" /><rect x="48" y="10" width="13" height="29" rx="1" fill="currentColor" opacity=".22" /></>}
     </>}
   </svg>
 }

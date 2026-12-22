@@ -1,0 +1,55 @@
+import { useLayoutEffect, useState, type ReactNode, type RefObject } from 'react'
+import { CodeXml, Focus, ImagePlus, Layers, MousePointerClick, Play, Pencil, Sparkles } from 'lucide-react'
+import { QuickBarButton, QuickBarLabel, QuickBarPopoverButton, QuickBarSeparator, SelectionQuickBar } from '../editing/quickbar/SelectionQuickBar'
+import type { EditorHit } from './glxSourceEditing'
+import type { InlinePlacement } from './glxInlineTarget'
+
+export function GlxInlineBar({ anchor, label, hit, children, suspended }: {
+  anchor: RefObject<HTMLElement | null>; label: string; hit: EditorHit; children: ReactNode; suspended?: boolean
+}) {
+  const [box, setBox] = useState<{ anchor: DOMRect; bounds: DOMRect }>()
+  useLayoutEffect(() => {
+    const node = anchor.current, viewport = node?.closest<HTMLElement>('.glx-surface-viewport')
+    if (!node || !viewport) return
+    const measure = () => setBox({ anchor: node.getBoundingClientRect(), bounds: viewport.getBoundingClientRect() })
+    const resize = new ResizeObserver(measure), move = new MutationObserver(measure)
+    resize.observe(node); resize.observe(viewport)
+    for (let element = node.parentElement; element && element !== viewport; element = element.parentElement)
+      move.observe(element, { attributes: true, attributeFilter: ['style'] })
+    measure()
+    return () => { resize.disconnect(); move.disconnect() }
+  }, [anchor, hit])
+  if (!box?.anchor.width || box.anchor.right < box.bounds.left || box.anchor.left > box.bounds.right ||
+      box.anchor.top > box.bounds.bottom || box.anchor.bottom < box.bounds.top) return null
+  return <SelectionQuickBar {...box} label={label} selectionKey={String(hit.request)}
+    suspended={suspended}>{children}</SelectionQuickBar>
+}
+
+export function GlxInlineActions({ anchor, hit, placement, sharedCount, onText, onImage, onCandidate, onAsk, onBehavior,
+  onSelectWhole, onOpen }: {
+  anchor: RefObject<HTMLElement | null>; hit: EditorHit; placement: InlinePlacement; sharedCount: number
+  onText(): void; onImage(): void; onCandidate(index: number): void; onOpen(): void
+  onAsk?: () => void; onBehavior?: (mode: 'action' | 'animation') => void; onSelectWhole?: () => void
+}) {
+  const image = hit.path.at(-1)?.name === 'img'
+  return <GlxInlineBar anchor={anchor} hit={hit} label="网页对象工具">
+    {hit.candidates && hit.candidates.length > 1 ? <QuickBarPopoverButton label="选择重叠对象"
+      text={hit.coverage === 'transparent' ? '透明区域' : '重叠 ' + hit.candidates.length} icon={<Layers size={14} />}>
+      {close => <div className="glx-inline-list">{hit.candidates?.map(item =>
+        <button type="button" key={item.index} onClick={() => { close(); onCandidate(item.index) }}>
+          <span>{item.name}</span>{item.label}</button>)}</div>}
+    </QuickBarPopoverButton> : hit.coverage === 'transparent' && <QuickBarLabel>透明区域</QuickBarLabel>}
+    {sharedCount > 1 && <QuickBarLabel>共用 {sharedCount} 处</QuickBarLabel>}
+    {image && hit.imageIndex !== undefined &&
+      <QuickBarButton label="替换图片" icon={<ImagePlus size={14} />} text="换图" onClick={onImage} />}
+    {image && hit.imageIndex === undefined && <QuickBarLabel>图片由程序生成</QuickBarLabel>}
+    {hit.text && !image && <QuickBarButton label="编辑文字" text="文字" icon={<Pencil size={13} />} onClick={onText} />}
+    {onBehavior && <QuickBarButton label="互动" text="互动" icon={<MousePointerClick size={14} />} onClick={() => onBehavior('action')} />}
+    {onBehavior && <QuickBarButton label="动画" text="动画" icon={<Play size={14} />} onClick={() => onBehavior('animation')} />}
+    {onAsk && <QuickBarButton label="引用到 AI" text="AI" icon={<Sparkles size={14} />} onClick={onAsk} />}
+    <QuickBarSeparator />
+    {placement.blockId && onSelectWhole &&
+      <QuickBarButton label="选择整件" icon={<Focus size={14} />} onClick={onSelectWhole} />}
+    <QuickBarButton label="查看原件与源码" icon={<CodeXml size={15} />} onClick={onOpen} />
+  </GlxInlineBar>
+}

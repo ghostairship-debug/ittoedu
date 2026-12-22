@@ -25,8 +25,6 @@ function pageDependencies(model: DocumentModel, data: ReturnType<typeof modelToP
   const local = (item: { pageId: string }) => item.pageId === page.id
   const blocks = data.canvas.blocks.filter(local)
   const paths = new Set([page.path, ...blocks.flatMap(b => b.captions ? [b.path, b.captions] : [b.path])])
-  const assets = model.resources.assets, media = model.resources.glx!.media
-  const issues: string[] = []
   // Rendering checks need the entire closure. A child with a single-page grant
   // must not acquire a sibling (or its private dependencies) via an iframe.
   const excluded = new Set<string>()
@@ -37,6 +35,15 @@ function pageDependencies(model: DocumentModel, data: ReturnType<typeof modelToP
       if (block.captions && !paths.has(block.captions)) excluded.add(block.captions)
     }
   }
+  const issues = expandGlxDependencies(model, data, paths, excluded)
+  return { page, blocks, paths, issues }
+}
+
+/** Use the same local resource walk for review and for finding other consumers of a locked source. */
+export function expandGlxDependencies(model: DocumentModel, data: ReturnType<typeof modelToProjectData>,
+  paths: Set<string>, excluded = new Set<string>()) {
+  const assets = model.resources.assets, media = model.resources.glx!.media
+  const issues: string[] = []
   const files = Object.keys(data.files).filter(key => !excluded.has(key))
   const names = new Map([...files, ...Object.keys(media).filter(key => !excluded.has(key))].map(key => [pathKey(key), key]))
   for (const name of paths) {
@@ -52,7 +59,7 @@ function pageDependencies(model: DocumentModel, data: ReturnType<typeof modelToP
       if (key) paths.add(key)
     }
   }
-  return { page, blocks, paths, issues }
+  return issues
 }
 
 export function taskPageSources(model: DocumentModel, pageId: string, path: string) {

@@ -22,10 +22,10 @@ describe('2.0 stable workspace layout', () => {
    const full = resolveWorkbenchWidths({ ...DEFAULT_PREFS, navWidth: 440, chatWidth: 640 }, 860)
    expect(full.nav + full.chat + 10).toBeLessThanOrEqual(540)
    const compact = resolveWorkbenchWidths({ ...DEFAULT_PREFS, assistantDock: 'right' }, 640)
-   expect(compact.railScale).toBeLessThan(1)
-   expect(compact.nav).toBeGreaterThan(0)
-   expect(compact.chat).toBeGreaterThan(0)
-   expect(640 - 10 - (compact.nav + compact.chat) * compact.railScale).toBeGreaterThanOrEqual(320)
+   expect(compact).toMatchObject({ drawer: true, dock: 'bottom', nav: 0, chat: 0 })
+   expect(resolveWorkbenchWidths({ ...DEFAULT_PREFS, assistantDock: 'right' }, 870)).toMatchObject({
+     drawer: true, dock: 'right', nav: 0, chat: 344,
+   })
    expect(resolveWorkbenchWidths({ ...DEFAULT_PREFS, navCollapsed: true, chatClosed: true }, 1200)).toMatchObject({ nav: 0, chat: 0, navSplitter: false, chatSplitter: false, content: true })
    let current!: WorkbenchLayoutController
    function Harness() { current = useWorkbenchLayoutPrefs(); return null }
@@ -64,6 +64,15 @@ describe('2.0 stable workspace layout', () => {
    act(() => resize([{ contentRect: { width: 650 } }] as ResizeObserverEntry[], {} as ResizeObserver))
    act(() => current.applyPreset('content'))
    act(() => current.applyPreset('standard'))
+   act(() => current.applyPreset('content-ai'))
+   expect(container.querySelector('.workspace-region--assistant')).toHaveAttribute('data-dock', 'bottom')
+   act(() => current.toggleNav())
+   expect(container.querySelector('.workspace-grid')).toHaveAttribute('data-drawer', 'true')
+   expect(current.prefs.navCollapsed).toBe(true)
+   fireEvent.keyDown(window, { key: 'Escape' })
+   expect(container.querySelector('.workspace-grid')).toHaveAttribute('data-drawer', 'false')
+   act(() => resize([{ contentRect: { width: 1300 } }] as ResizeObserverEntry[], {} as ResizeObserver))
+   expect(container.querySelector('.workspace-region--assistant')).toHaveAttribute('data-dock', 'right')
    expect(screen.getByLabelText('editor')).toBe(editor)
    expect(screen.getByLabelText('assistant')).toBe(assistant)
    expect(editor).toHaveValue('unsaved content')

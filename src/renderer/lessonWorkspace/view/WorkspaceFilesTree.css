@@ -1,4 +1,24 @@
 .workspace-files-tree { position:relative; min-width:0; font-size:13px; line-height:1.45; }
+.workspace-file-search {
+  background: var(--surface-muted); padding: 1px 0 5px; position: sticky; top: 0; z-index: 1;
+}
+.workspace-file-search input {
+  background: var(--panel-bg); border: 1px solid var(--border); border-radius: 6px;
+  color: var(--text-primary); padding: 5px 8px; font: inherit; font-size: 12px;
+  width: 100%; min-width: 0; box-sizing: border-box;
+}
+.workspace-file-search input:focus { outline: 1px solid var(--accent); }
+.workspace-file-results-list > button {
+  background: transparent; border: 0; border-radius: 6px; color: var(--text-primary);
+  display: flex; align-items: center; gap: 6px; font: inherit; text-align: start;
+  padding: 5px 6px; width: 100%; cursor: pointer;
+}
+.workspace-file-results-list > button:hover { background: var(--accent-soft); }
+.workspace-file-results-list > button svg { flex: none; }
+.workspace-file-results-list :is(span, small) {
+  display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.workspace-file-results-list :is(small, p) { font-size: 12px; color: var(--text-secondary); }
 .workspace-files-tree .workspace-files-primary-actions { position:relative; display:flex; align-items:center; gap:6px; margin:0 0 8px; padding-bottom:8px; border-bottom:1px solid var(--border,#d9d6ce); }
 .workspace-files-tree .workspace-files-primary-actions>button, .workspace-files-tree .workspace-files-create-menu>summary { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:30px; box-sizing:border-box; font-size:12px; line-height:1.4; border:1px solid transparent; border-radius:6px; padding:5px 8px; color:var(--ink-muted,#66706a); background:transparent; cursor:pointer; }
 .workspace-files-tree .workspace-files-primary-actions>button:hover:not(:disabled), .workspace-files-create-menu>summary:hover, .workspace-files-create-menu[open]>summary { color:var(--ink,#17221d); background:var(--surface-muted,#ece9e1); }
@@ -73,6 +93,7 @@
 .lesson-workspace-navigation .workspace-sidebar-groups .lesson-workspace-pane[data-collapsed=true] > header { height: 36px; }
 .lesson-workspace-navigation .lesson-workspace-files .lesson-pane-body {
   padding: 0 8px 8px;
+  scroll-padding-top: 36px;
   scrollbar-width: thin;
   overscroll-behavior: contain;
 }

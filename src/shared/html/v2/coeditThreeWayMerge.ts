@@ -339,7 +339,7 @@ function independentStyle(base: Declarations, local: Declarations, other: Declar
   return true
 }
 
-function mergeStyle(change: LocalChange, target: Html.Element, ai: string, report: CoeditReport) {
+function mergeStyle(change: LocalChange, target: Html.Element, ai: string, report: CoeditReport, partial = false) {
   const { edit, raw } = change
   const remote = attr(target, 'style') ?? null
   const range = styleRange(ai, target)
@@ -367,7 +367,7 @@ function mergeStyle(change: LocalChange, target: Html.Element, ai: string, repor
       }
       return { patch: replaceStyle(raw), independent: range.raw !== raw }
     }
-    if (!touched.size || report.conflicts.length) return
+    if (!touched.size || !partial && report.conflicts.length) return
     const edited = (name: string) => touched.has(cssFamily(name)) || (touched.has('all') && !isCustom(name))
     const kept = [...other].filter(([name]) => !edited(name))
     const added: [string, string][] = []
@@ -435,7 +435,16 @@ export function mergeCoeditHtml(input: CoeditInput): CoeditReport {
   return planCoeditHtml(input).report
 }
 
-function planCoeditHtml(input: CoeditInput) {
+/** A selective undo applies the inverse of known fields onto the live draft.
+ * The normal coedit transaction remains all-or-nothing on conflicts. */
+export function restoreMatchedHtmlFields(before: string, after: string, current: string) {
+  const { report, partial } = planCoeditHtml({ base: after, human: before, ai: current }, true)
+  if (report.status === 'merged') return { html: report.html, skipped: [] }
+  if (partial === undefined || partial === current) return
+  return { html: partial, skipped: [...report.conflicts, ...report.unplaced].map(change => change.field) }
+}
+
+function planCoeditHtml(input: CoeditInput, allowPartial = false) {
   const { base, human, ai, humanChanges } = input
   const report: CoeditReport = { status: 'merged', html: ai, conflicts: [], unplaced: [], appliedHumanEdits: [] }
   if (base === human) return { report, independent: false }
@@ -448,7 +457,23 @@ function planCoeditHtml(input: CoeditInput) {
   const edits: SourceEdit[] = []
   const claims = new Map<number, Set<number>>()
   const placements = (fields ?? []).map(change => {
-    const target = locate(change, before, after)
+    let target = locate(change, before, after)
+    if (allowPartial && target === 'ambiguous') {
+      // An unkeyed element can still be located for undo when the sole
+      // subsequent edit is its direct text. Prove both surrounding byte
+      // ranges unchanged, including all tags, attributes and siblings.
+      const sameOffset = after.find(node => start(node).startOffset === start(change.node).startOffset)
+      const a = directText(change.node), b = sameOffset && directText(sameOffset)
+      if (sameOffset && a && b && base.slice(0, a.from) === ai.slice(0, b.from)
+        && base.slice(a.to) === ai.slice(b.to)) target = sameOffset
+      // The author may also have appended a separate sibling. A single
+      // unchanged occurrence with the same parent remains identifiable.
+      const raw = (source: string, node: Html.Element) => source.slice(start(node).startOffset, node.sourceCodeLocation!.endOffset)
+      const original = raw(base, change.node)
+      if (sameOffset && raw(ai, sameOffset) === original && sameParentBoundary(change.node, sameOffset)
+        && before.filter(node => raw(base, node) === original).length === 1
+        && after.filter(node => raw(ai, node) === original).length === 1) target = sameOffset
+    }
     if (typeof target !== 'string') {
       const at = start(target).startOffset
       const sources = claims.get(at) ?? new Set<number>()
@@ -464,7 +489,7 @@ function planCoeditHtml(input: CoeditInput) {
     } else if (claims.get(start(target).startOffset)!.size > 1 || hasForeignKey(change.node, target, before)) {
       report.unplaced.push({ ...edit, reason: 'ambiguous' })
     } else if (edit.field === 'style') {
-      const style = mergeStyle(change, target, ai, report)
+      const style = mergeStyle(change, target, ai, report, allowPartial)
       if (style) edits.push(style.patch)
       if (!style?.independent) independent = false
     } else {
@@ -477,6 +502,7 @@ function planCoeditHtml(input: CoeditInput) {
     report.status = report.conflicts.length ? 'conflict' : 'unplaced'
     report.retainedHuman = human
     report.appliedHumanEdits = []
+    if (allowPartial) return { report, independent: false, partial: apply(ai, edits) }
   } else report.html = apply(ai, edits)
   return { report, independent: independent && report.status === 'merged' && ai !== human && ai !== report.html }
 }

@@ -5,6 +5,7 @@ import { readerCall } from '../../shared/html/glxBehaviorOutlets'
 import { property, scripts, string, syntax } from '../../shared/html/programRouteSyntax'
 import { applyCssEdit, mapCssEdit, type CssEditTarget } from '../../shared/html/v2/cssThemeAndMotionEdit'
 import { elementAt, type EditorHit } from './glxSourceEditing'
+import { editSequence, motionRule, motionSequence, type Accent, type AccentEdit, type Sequence } from './glxBehaviorMotion'
 
 export { glxBehaviorOutlets } from '../../shared/html/glxBehaviorOutlets'
 
@@ -48,10 +49,10 @@ motion.finished.then(() => {
 })`
 }
 
-function pulseStyle(name: string, duration: string) {
+function pulseStyle(name: string, duration: string, steps: Sequence = [['强调']]) {
   return `<style>
 .${name} { animation: ${name} ${duration} ease-in-out; }
-@keyframes ${name} { 50% { scale: 1.06; } }
+${motionRule(name, steps)}
 </style>`
 }
 
@@ -118,9 +119,15 @@ type BehaviorTarget = {
   label: string
   issue?: string
   outlet?: string
+  path?: EditorHit['path']
   fixed?: { pageId: string; write(id: string): string }
-  add?: () => string
-  emphasis?: { duration?: ReturnType<typeof durationAt>; remove?: () => string }
+  add?: (accent?: Accent) => string
+  emphasis?: {
+    duration?: ReturnType<typeof durationAt>
+    steps?: Sequence
+    edit?(operation: AccentEdit, accent: Accent, beat: number): string
+    remove?: () => string
+  }
 }
 
 /** The original DOM element owns the click. Don't put a second navigation
@@ -164,26 +171,43 @@ export function glxBehaviorAt(source: string, hit: EditorHit): BehaviorTarget | 
       return change({ onclick: pulse ? pulseHandler(pulse.name, replaced || jump) : replaced || null })
     },
   }
-  const result: BehaviorTarget = { label, fixed, outlet: direct?.kind === 'outlet' ? direct.id : undefined }
+  const result: BehaviorTarget = { label, fixed, outlet: direct?.kind === 'outlet' ? direct.id : undefined,
+    path: hit.path.slice(0, hit.path.length - path.indexOf(target)) }
   if (pulse) {
     const duration = durationAt(source, pulse.name)
+    const steps = motionSequence(tree.rules, pulse.name)
     result.emphasis = { duration, remove() {
       const code = change({ onclick: pulse.action === jump ? null : pulse.action })
       // Only prune the exact, unshared rule we created. Leave authored styles intact.
-      if (!duration) return code
-      const style = pulseStyle(pulse.name, duration.literal)
+      if (!duration || !steps) return code
+      const style = pulseStyle(pulse.name, duration.literal, steps)
       const rest = code.replace(style, '')
       return rest.includes(pulse.name) ? code : rest
     } }
+    // Never overwrite a manually edited or shared keyframe declaration when
+    // only the timing or the destination still has an unambiguous source.
+    if (steps && duration) {
+      const style = pulseStyle(pulse.name, duration.literal, steps)
+      const refs = source.replace(style, '').match(new RegExp('\\b' + pulse.name + '\\b', 'g'))
+      if (source.includes(style) && refs?.length === 1) {
+        result.emphasis.steps = steps
+        result.emphasis.edit = (operation, accent, beat) => {
+          const next = editSequence(steps, operation, accent, beat)
+          const seconds = operation === '追加' ? +(duration.seconds * next.length / steps.length).toFixed(6) : duration.seconds
+          const nextTime = seconds === duration.seconds ? duration.literal : seconds + 's'
+          return source.replace(style, pulseStyle(pulse.name, nextTime, next))
+        }
+      }
+    }
   } else {
-    result.add = () => {
+    result.add = (accent = '强调') => {
       let i = 1
       while (source.includes('pulseAction' + i)) i++
       const name = 'pulseAction' + i
       const changed = change({ onclick: pulseHandler(name, direct ? original.trim() : jump) })
       const head = all.find(n => n.name === 'head')?.contentSpan
       const at = head?.to ?? all.find(n => n.name === 'body')?.address?.from ?? changed.length
-      return changed.slice(0, at) + pulseStyle(name, '0.45s') + changed.slice(at)
+      return changed.slice(0, at) + pulseStyle(name, '0.45s', [[accent]]) + changed.slice(at)
     }
   }
   return result

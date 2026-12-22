@@ -9,6 +9,7 @@ import { DocumentHostService } from '../../../src/main/workbench/DocumentHostSer
 import { AttachmentService } from '../../../src/main/workbench/attachments/AttachmentService'
 import { ExternalMcpService } from '../../../src/main/workbench/external/ExternalMcpService'
 import { GlxWorkingCopyBridge } from '../../../src/main/workbench/external/GlxWorkingCopyBridge'
+import { prepareGlxRollback } from '../../../src/main/workbench/execution/GlxChangeTracker'
 import { ResidentMcpServer } from '../../../src/main/workbench/external/ResidentMcpServer'
 import { AcpAgentHost } from '../../../src/main/workbench/external/acp/AcpAgentHost'
 import { emptyAcpHandoff } from '../../../src/main/workbench/external/acp/AcpHandoff'
@@ -99,6 +100,7 @@ it.each(['none', 'applied', 'conflict', 'denied'])('desktop ACP preserves the me
       return response
     }
     const notices: ExecutionEventInput['data'][] = []
+    let committed: { from: number; runId: string } | undefined
     const run = async (work: typeof native, writable = true, outcome?: string) => {
       const { epoch, revision } = owner.readIdentity()
       native = work
@@ -107,7 +109,10 @@ it.each(['none', 'applied', 'conflict', 'denied'])('desktop ACP preserves the me
         .mockRejectedValueOnce(Object.assign(new Error('locked: private-project-path'), { code: 'EBUSY' })) : undefined
       await host.prompt('修改工程', { documents: [{ documentId, revision, epoch, glxSelection: { pageId: 'start', blockIds: ['card'] },
         writable: writable ? [{ kind: 'document' }] : [] }] },
-        receipt => notices.push(receipt))
+        (receipt, runId) => {
+          notices.push(receipt)
+          committed = runId && receipt.status === 'applied' ? { from: revision, runId } : undefined
+        })
       expect(await tools()).not.toContain('project.edit')
       if (release) {
         // Only the final cleanup is faulted. Main has already settled its
@@ -143,6 +148,9 @@ it.each(['none', 'applied', 'conflict', 'denied'])('desktop ACP preserves the me
     expect(events.some(event => event.data.toolName === 'project.edit')).toBe(true)
     expect(JSON.stringify(events)).not.toContain('新页名')
     const latest = owner.read()
+    expect(committed).toBeDefined()
+    const inverse = prepareGlxRollback(owner, latest, { ...committed!, through: latest.revision })
+    expect(inverse.fields).toEqual(expect.arrayContaining(['原件源码', '新页名 标题']))
     expect(modelToProjectData(latest.model).files['index.html']).toBe(local.replace('原文', '外接正文'))
     expect(latest.dirty).toBe(true)
     expect(latest.model.resources.assets['clips/clip.mp4']).toBeUndefined()
@@ -170,6 +178,8 @@ it.each(['none', 'applied', 'conflict', 'denied'])('desktop ACP preserves the me
     await documents.saveGlx(recoveryId, saved)
     await documents.registry.close(recoveryId)
     const recovered = await documents.open(saved)
+    expect(modelToProjectData(recovered.model).files['index.html']).toContain('<h3>保留的手改</h3>')
+    expect(modelToProjectData(recovered.model).files['index.html']).toContain('<h3>外接提议</h3>')
     expect(modelToProjectData(recovered.model).files).toMatchObject({
       'base/index.html': local, 'current/index.html': current, 'proposal/index.html': external, 'proposal/notes.txt': '伴随修改',
     })

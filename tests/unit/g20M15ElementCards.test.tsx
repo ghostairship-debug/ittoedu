@@ -19,6 +19,10 @@ import { executionInputMessages } from '../../src/shared/workbench/executionInpu
 import { USER_QUESTION_TOOL, type UserQuestionView } from '../../src/shared/workbench/userQuestion'
 import { OfficeSelectionHost, OfficeSelectionTools, type OfficeSelection } from '../../src/renderer/documentFiles/office/OfficeSelectionTools'
 import { officeFocus } from '../../src/renderer/workbench/officeFocus'
+import { createRef } from 'react'
+import { glxInlinePoint, useGlxAiCard } from '../../src/renderer/glx/useGlxAiCard'
+import type { GlxInlineHit } from '../../src/renderer/glx/glxInlineTarget'
+import { createNamedSelectionFixture, sceneTarget } from '../helpers/g20NamedSelectionFixture'
 
 // M15: every object has its own AI card. A card's AI may change only its object; requests to one object queue.
 beforeEach(() => { vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () { return new DOMRect(100, 200, 120, 40) }) })
@@ -166,6 +170,78 @@ function documentsFixture() {
   const documents = { subscribe: vi.fn((listener: (event: { type: 'closed'; documentId: string }) => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }) }
   return { documents: documents as unknown as Pick<DocumentHostAPI, 'subscribe'>, close: (documentId: string) => { for (const listener of listeners) listener({ type: 'closed', documentId }) } }
 }
+
+it('tracks the visible GLX caption in page coordinates rather than the hidden matching placement', () => {
+  const view = render(<div className="glx-surface-world" data-zoom=".5">
+    <div className="glx-surface-page" data-page-id="hidden" hidden />
+    <div className="glx-surface-page" data-page-id="live">
+      <div className="glx-surface-block" data-rotation="45" data-block-id="label"><div className="glx-inline-outline" /></div>
+    </div>
+  </div>)
+  const page = view.container.querySelector<HTMLElement>('[data-page-id=live]')!
+  Object.defineProperties(page, { offsetWidth: { value: 1000 }, offsetHeight: { value: 600 } })
+  page.getBoundingClientRect = () => new DOMRect(30, 40, 500, 300)
+  const picked = { path: 'header.html', revision: 3, blockId: 'label', hit: { text: '示意标题' } } as GlxInlineHit
+  expect(glxInlinePoint(view.container, picked)).toEqual({ surfaceId: 'live', revision: 3, x: 260, y: 360, rendered: 'header.html · 示意标题' })
+  expect(glxInlinePoint(view.container, { ...picked, blockId: 'other' })).toBeUndefined()
+})
+
+it('anchors a GLX group card to live objects and confines only its explicitly locked request', async () => {
+  const f = executionFixture(), previous = window.desktopAPI, documentId = 'glx-card'
+  const root = createRef<HTMLDivElement>(), onPage = vi.fn(), select = vi.fn()
+  const snapshot = { documentId, epoch: 'e', revision: 1, model: createNamedSelectionFixture() } as DocumentSnapshot
+  window.desktopAPI = { execution: f.execution, executionSettings: settings() } as unknown as typeof previous
+  const unregister = workbenchSelection.register(documentId, async () => snapshot)
+  elementCards.setWorkspace('glx-cards')
+  elementCards.setPermission('workspace')
+  function Canvas() {
+    const ask = useGlxAiCard({ documentId, root, active: true, onPage, select })
+    return <div ref={root}>
+      <div className="glx-surface-page" data-page-id="behind" hidden />
+      <div className="glx-surface-page" data-page-id="start">
+        <div className="glx-surface-block" data-block-id="first" />
+        <div className="glx-surface-block" data-block-id="common" />
+        <div className="glx-surface-block" data-block-id="second" hidden />
+      </div>
+      <button onClick={() => ask(['first', 'common'], '主标题与配图')}>打开</button>
+      <button onClick={() => ask(['second'])}>隐藏对象</button>
+      <ElementTextCardLayer />
+    </div>
+  }
+  try {
+    render(<Canvas />)
+    fireEvent.click(screen.getByText('隐藏对象'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByText('打开'))
+    const panel = within(await screen.findByRole('dialog', { name: 'AI 修改：主标题与配图' }))
+    const input = panel.getByRole('textbox'), lock = panel.getByRole('checkbox', { name: '本次仅修改此选区' })
+    const targets = [sceneTarget('first'), sceneTarget('common')]
+    expect(elementCardKey(documentId, targets[0]!, targets)).toBe(elementCardKey(documentId, targets[1]!, [...targets].reverse()))
+    fireEvent.click(lock)
+    fireEvent.change(input, { target: { value: '统一尺寸' } })
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229, isComposing: true })
+    expect(f.api.send).not.toHaveBeenCalled()
+    fireEvent.click(panel.getByRole('button', { name: '发送' }))
+    await waitFor(() => expect(f.api.send).toHaveBeenCalledTimes(1))
+    expect(f.submissions[0]?.documents).toEqual([{ documentId, epoch: 'e', revision: 1, selection: targets, writable: targets }])
+    expect(f.submissions[0]?.text).toContain('主标题与配图')
+    await waitFor(() => expect(lock).not.toBeChecked())
+    fireEvent.click(panel.getByRole('button', { name: '收起 AI 卡' }))
+    expect(screen.queryByRole('dialog', { name: 'AI 修改：主标题与配图' })).toBeNull()
+    expect(f.api.stop).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '恢复 AI 草稿：主标题与配图' }))
+    const again = within(await screen.findByRole('dialog', { name: 'AI 修改：主标题与配图' }))
+    fireEvent.change(again.getByRole('textbox'), { target: { value: '看看别页' } })
+    fireEvent.click(again.getByRole('button', { name: '发送' }))
+    await waitFor(() => expect(f.api.send).toHaveBeenCalledTimes(2))
+    expect(f.submissions[1]?.documents[0]).toMatchObject({ selection: targets, writable: [{ kind: 'document' }] })
+    expect(f.submissions[0]?.documents[0]?.writable).toEqual(targets)
+  } finally {
+    unregister()
+    act(() => { elementCards.forgetDocument(documentId); elementCards.setWorkspace(null); elementCards.setPermission('full') })
+    window.desktopAPI = previous
+  }
+})
 
 it.each(['context', 'restricted', 'unmapped'] as const)('keeps the opening selection of a temporary Office card in %s mode', async mode => {
   const f = executionFixture(), path = 'D:/example.xlsx', workspace = 'office-card-workspace'

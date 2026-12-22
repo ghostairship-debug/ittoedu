@@ -70,11 +70,18 @@ export function ExecutionChangeReview({ runId, loadPage, rollback, onLocateDocum
             </details>}
             {entry.reason && <p>{entry.reason}</p>}
             {entry.documentId && onLocateDocument && <button type="button" onClick={() => onLocateDocument(entry.documentId!)}>定位文档</button>}
-            {entry.preview && <details><summary>查看修改前后正文</summary>
+            {entry.preview && (entry.status === 'failed' && entry.availability === 'conflict' ? <details open>
+              <summary>对照冲突内容</summary>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }}>
+                <div><h5>保留的手改</h5><pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{entry.preview.before}</pre></div>
+                <div><h5>AI 提议</h5><pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{entry.preview.after}</pre></div>
+              </div>
+              {entry.preview.truncated && <p>仅显示第一处差异附近的片段。</p>}
+            </details> : <details><summary>查看修改前后正文</summary>
               <h5>修改前</h5><pre>{entry.preview.before}</pre>
               <h5>当前提交结果</h5><pre>{entry.preview.after || '当前版本已改变，无法显示原提交后的正文。'}</pre>
               {entry.preview.truncated && <p>正文仅显示前 4,000 字符；完整修改前稿保留在本机回退记录中。</p>}
-            </details>}
+            </details>)}
             {entry.availability === 'ready' && <button type="button" disabled={busyEntry !== null}
               onClick={() => void revert(entry)}>{busyEntry === id ? '正在核对并回退…' : '回退此项'}</button>}
             {outcome && <p role="status">{outcome.message}</p>}

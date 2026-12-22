@@ -1,32 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import type { DocumentSession, CommittedDocumentOperation } from '../../../core/documents/DocumentSession'
-import type { DocumentModel, DocumentCommand, DocumentSnapshot, DocumentTextChanges } from '../../../shared/workbench/document'
+import type { DocumentCommand, DocumentSnapshot, DocumentTextChanges } from '../../../shared/workbench/document'
 import type { ElementChangeView, ElementRevertResult, ExecutionSelectionTarget } from '../../../shared/workbench/executionDesktop'
 import { CardTextEdits, sourceTextCodec, type PeerTextOperation, type TextCodec } from './CardTextEdits'
 import { mapHtmlAuthorFieldTarget, mapMarkdownRange, prepareHtmlAuthorFieldEdit, readHtmlAuthorField, readEditableTargetContent } from '../../../core/tools/ToolTargets'
 import { documentSourceEdits } from '../../../shared/document/sourceMerge'
 import { mapAcknowledgedRange } from '../../../core/tools/ToolReadCoverage'
 import { documentDigest } from '../../../core/documents/documentDigest'
-import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
+import { GlxChangeTracker } from './GlxChangeTracker'
 
 const htmlStringCodec: TextCodec<string> = { length: value => Array.from(value).length,
   slice: (value, from, to) => Array.from(value).slice(from, to).join(''), join: values => values.join(''), equal: (a, b) => a === b }
 const UNTRACEABLE = '原修改的位置已被改写或无法确认；未改动其他位置，请查看文档历史。'
 const UNSUPPORTED = '此对象没有可单独恢复的文本原件，请使用工程撤销。'
-
-// A GLX model stores the manifest in source. A selected page or block owns
-// its referenced file, never the manifest or unrelated files in the project.
-function projectSource(model: DocumentModel, target: ExecutionSelectionTarget) {
-  if (!model.resources.glx || target.kind !== 'course-surface' && target.kind !== 'course-instance') return
-  const project = modelToProjectData(model)
-  const page = project.deck.pages.find(page => page.id === target.surfaceId)
-  if (!page || target.stateId && !project.canvas.states.some(state => state.pageId === page.id && state.id === target.stateId)) return
-  const path = target.kind === 'course-surface' ? page.path
-    : project.canvas.blocks.find(block => block.pageId === page.id && block.id === target.instanceId)?.path
-  if (!path) return
-  const source = project.files[path]
-  if (typeof source === 'string') return { path, source }
-}
 
 const cardPeers = new WeakMap<DocumentSession, { trackers: Set<ElementChangeTracker>;
   inverses: Map<string, { tracker: ElementChangeTracker; direction: 'undo' | 'redo' }> }>()
@@ -45,16 +31,20 @@ export class ElementChangeTracker {
   private readonly sourceSelectionBaseline?: { source: string; target: Extract<ExecutionSelectionTarget, { kind: 'text-selection' }> }
   private sourceSelectionApplied?: { source: string; target: Extract<ExecutionSelectionTarget, { kind: 'text-selection' }> }
   private readonly htmlText?: CardTextEdits<string>
-  private readonly file?: { path: string; edits: CardTextEdits<string> }
+  private readonly glx?: GlxChangeTracker
+  private target!: ExecutionSelectionTarget
 
   constructor(readonly conversationId: string, readonly documentId: string,
-    private target: ExecutionSelectionTarget, private readonly session: DocumentSession, snapshot: DocumentSnapshot) {
+    target: ExecutionSelectionTarget | ExecutionSelectionTarget[], private readonly session: DocumentSession, snapshot: DocumentSnapshot) {
     this.revision = snapshot.revision; this.epoch = snapshot.epoch
     const model = snapshot.model
     if (model.resources.glx) {
-      const file = projectSource(model, target)
-      if (file) this.file = { path: file.path, edits: new CardTextEdits(sourceTextCodec, file.source, { from: 0, to: file.source.length }) }
-    } else if (target.kind === 'text-selection') {
+      this.glx = new GlxChangeTracker(session, snapshot, Array.isArray(target) ? target : [target])
+      return
+    }
+    if (Array.isArray(target)) throw new Error('此文档不支持多选对象撤回')
+    this.target = target
+    if (target.kind === 'text-selection') {
       const bounds = target.fragments.map(fragment => fragment.target)
       this.source = new CardTextEdits(sourceTextCodec, model.source, { from: Math.min(...bounds.map(t => t.from)), to: Math.max(...bounds.map(t => t.to)) })
       this.sourceSelectionBaseline = { source: model.source, target: structuredClone(target) }
@@ -73,10 +63,11 @@ export class ElementChangeTracker {
       else if (event.epoch !== this.epoch || event.revision !== this.revision) this.invalidate()
     }))
   }
-  private get text() { return this.source ?? this.htmlText ?? this.file?.edits }
+  private get text() { return this.source ?? this.htmlText }
   bindRun(runId: string): void { this.runId = runId }
   finish(): void {
     this.finished = true
+    if (this.glx) return this.glx.finish(this.runId)
     if (this.runId && this.text?.changed === false)
       for (const peer of cardPeers.get(this.session)!.trackers) if (peer.conversationId === this.conversationId)
         peer.text?.releaseUnchangedPeer(this.runId)
@@ -93,19 +84,6 @@ export class ElementChangeTracker {
       ? [...peers.trackers].find(value => value.runId === operation.runId) : undefined)
     const provenance: PeerTextOperation | undefined = peer && peer !== this && peer.conversationId === this.conversationId && peer.runId
       ? { id: peer.runId, direction: reversing?.direction ?? 'apply' } : undefined
-    if (this.file) {
-      const a = projectSource(before, this.target), b = projectSource(after, this.target)
-      if (!a || !b || a.path !== this.file.path || b.path !== a.path) { this.invalidate(); return }
-      if (own && !inverse) {
-        let current = a.source
-        for (const edit of documentSourceEdits(current, b.source).reverse()) {
-          const next = current.slice(0, edit.from) + edit.text + current.slice(edit.to)
-          this.file.edits.advance(current, next, true, false, { from: edit.from, to: edit.to, inserted: edit.text.length })
-          current = next
-        }
-      } else this.file.edits.advance(a.source, b.source, false, inverse, undefined, provenance)
-      return
-    }
     if (before.resources.glx || after.resources.glx) { this.invalidate(); return }
     if (this.source) {
       const command = operation.mutation.type === 'command' ? operation.mutation.command : null
@@ -166,14 +144,14 @@ export class ElementChangeTracker {
 
   view(submissionId: string): ElementChangeView {
     if (!this.finished) return { submissionId, state: 'pending', fields: [] }
+    if (this.glx) return this.glx.view(submissionId)
     const text = this.text
     if (!text) return { submissionId, state: 'none', fields: [], unavailable: UNSUPPORTED }
     const result: ElementChangeView = {
       submissionId, state: text.changed ? text.undone ? 'undone' : 'applied' : 'none',
-      fields: text.changed ? [this.file ? '原件源码' : '文字'] : [], epoch: this.epoch, revision: this.revision,
+      fields: text.changed ? ['文字'] : [], epoch: this.epoch, revision: this.revision,
       ...(this.missing || !text.traceable ? { unavailable: this.missing ? this.missingMessage : UNTRACEABLE } : {}),
     }
-    if (this.file) return { ...result, target: structuredClone(this.target) }
     if (this.target.kind === 'text-selection') {
       const target = structuredClone(this.target)
       try { return { ...result, target, content: readEditableTargetContent(this.session.read().model, target).text } }
@@ -188,17 +166,7 @@ export class ElementChangeTracker {
     command: DocumentCommand; textChanges?: DocumentTextChanges; accept(): void
   } | ElementRevertResult {
     let command: DocumentCommand, textChanges: DocumentTextChanges | undefined, accept: () => void
-    if (this.file) {
-      const current = projectSource(snapshot.model, this.target)
-      if (!current || current.path !== this.file.path) return { status: 'unavailable', message: UNTRACEABLE }
-      const inverse = this.file.edits.prepare(current.source, direction)
-      if (!inverse) return { status: 'unavailable', message: UNTRACEABLE }
-      const { source, resources } = snapshot.model
-      command = { type: 'markdown.replace', source, resources: {
-        ...resources, assets: { ...resources.assets, [current.path]: new TextEncoder().encode(inverse.value) },
-      } }
-      accept = inverse.accept
-    } else if (this.source) {
+    if (this.source) {
       const inverse = this.source.prepare(snapshot.model.source, direction)
       if (!inverse) return { status: 'unavailable', message: UNTRACEABLE }
       command = { type: 'markdown.replace', source: inverse.value }; accept = inverse.accept
@@ -227,6 +195,7 @@ export class ElementChangeTracker {
   }
 
   async revert(submissionId: string, direction: 'undo' | 'redo', _force = false): Promise<ElementRevertResult> {
+    if (this.glx) return this.glx.revert(submissionId, direction)
     const view = this.view(submissionId)
     if (view.state === 'none' || view.state === 'pending' || view.unavailable)
       return { status: 'unavailable', message: view.unavailable ?? '这次请求没有已完成的可撤销修改。' }

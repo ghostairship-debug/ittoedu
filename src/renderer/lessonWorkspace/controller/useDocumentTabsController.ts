@@ -21,9 +21,13 @@ type OfficeDestination = { id: string } | WorkspaceCellTarget | WorkspaceWordTar
 
 // Only tab lifecycle and the last committed view are shared between text and GLX.
 export type LessonDocumentEditorHandle = Omit<SourceEditor, 'session'> & {
+  openGlxSearch?(commands?: Array<{ label: string; run(query?: string): void }>): void
+  applyGlxLayout?(preset: 'standard' | 'content' | 'developer'): void
   insertGlx?(source: () => Promise<GlxImportSource | undefined>): Promise<void>
   glxOriginal?(): string | undefined
   glxSelection?(): { pageId: string; blockIds: string[] } | undefined
+  glxSelectedPages?(): string[]
+  glxPoint?(): { surfaceId: string; revision: number; x: number; y: number; rendered: string } | undefined
   session: Pick<SourceEditor['session'], 'documentId' | 'committedDocument' | 'subscribe' | 'drain' | 'dispose'
     | 'suspendForClose' | 'resumeAfterCloseCancelled'> & { getSnapshot(): { dirty: boolean } }
 }
@@ -103,6 +107,7 @@ export interface DocumentTabsController {
   setOfficeAutoSave(id: string, enabled: boolean): void
   resolveOfficeClose(id: string, choice: 'save' | 'discard' | 'cancel'): Promise<boolean>
   saveActiveDocument(): Promise<'document' | 'none'>
+  saveTab(id: string, asCopy?: boolean): Promise<boolean | undefined>
   drainAll(documentIds?: readonly string[]): Promise<boolean>
   captureMediaDrafts(source: string, kind: 'file' | 'directory'): MediaFileDraftInput[]
   preserveAll(mode?: 'save' | 'preserve', documentIds?: readonly string[], canFinalize?: () => boolean): Promise<boolean>
@@ -201,24 +206,23 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     if (unregistered) { setActiveTab(unregistered.id); return false }
     return true
   }
+  /** Menu actions keep the chosen tab's identity even when it is in the background. */
+  async function saveTab(id: string, asCopy = false): Promise<boolean | undefined> {
+    const tab = tabsRef.current.find(item => item.id === id)
+    if (!tab || tab.kind === 'material') return
+    if (isOfficeTab(tab)) return asCopy ? saveOfficeAs(id) : saveOffice(id)
+    const editor = tab.kind === 'media' ? mediaEditors.current.get(id) : documents.current.get(id)
+    if (!editor) return
+    return asCopy ? editor.saveAs() : editor.flush()
+  }
   async function saveActiveDocument(): Promise<'document' | 'none'> {
     if (!documentVisible.current) return 'none'
     const tab = tabsRef.current.find(item => item.id === activeTab)
     if (!tab) return 'none'
     if (tab.kind === 'material') return 'none'
-    if (tab.kind === 'presentation' || tab.kind === 'word' || tab.kind === 'spreadsheet') {
-      if (!await saveOffice(tab.id)) throw new Error('当前 Office 修改尚未保存，请处理编辑区提示')
-      return 'document'
-    }
-    if (tab.kind === 'media') {
-      const editor = mediaEditors.current.get(tab.id)
-      if (!editor) throw new Error('当前文件尚未就绪，请稍后重试保存')
-      await editor.flush()
-      return 'document'
-    }
-    const editor = documents.current.get(tab.id)
-    if (!editor) throw new Error('当前文档尚未就绪，请稍后重试保存')
-    await editor.flush()
+    const saved = await saveTab(tab.id)
+    if (saved === undefined) throw new Error('当前文件尚未就绪，请稍后重试保存')
+    if (!saved && isOfficeTab(tab)) throw new Error('当前 Office 修改尚未保存，请处理编辑区提示')
     return 'document'
   }
   async function disposeDocuments() {
@@ -892,17 +896,10 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
       if (!tab) return
       const key = event.key.toLowerCase()
       if (key === 'w') { event.preventDefault(); void closeTab(tab) }
-      else if (key === 's' && tab.kind === 'document') {
+      else if (key === 's' && tab.kind !== 'material') {
         event.preventDefault()
         event.stopPropagation()
-        const editor = documents.current.get(tab.id)
-        if (editor) void (event.shiftKey ? editor.saveAs() : editor.flush())
-      } else if (key === 's' && (tab.kind === 'presentation' || tab.kind === 'word' || tab.kind === 'spreadsheet')) {
-        event.preventDefault(); event.stopPropagation(); void (event.shiftKey ? saveOfficeAs(tab.id) : saveOffice(tab.id))
-      } else if (key === 's' && tab.kind === 'media') {
-        event.preventDefault(); event.stopPropagation()
-        const editor = mediaEditors.current.get(tab.id)
-        if (editor) void (event.shiftKey ? editor.saveAs() : editor.flush())
+        void saveTab(tab.id, event.shiftKey)
       }
     }
     window.addEventListener('keydown', keydown, true)
@@ -931,7 +928,7 @@ export function useDocumentTabsController({ documentPort, mediaFiles }: {
     }
     return drafts
   }
-  return { tabs, activeTab, revealGlx, glxTarget, revealOfficeField, officeFieldTarget, setDocumentVisible(visible) { documentVisible.current = visible }, captureNavigationIdentity: () => String(navigation.current), cancelNavigation, createMarkdown, createText, createHtml, setActiveTab, attachGlx, focusDocument, openTab, closeTab, removeTab, registerEditor, editorRef, mediaEditorRef, mediaFiles: requestMediaFiles, updateMediaSnapshot, reloadPptx, editPptx, commitPptx, officeEditorRef, movePptxHistory, reloadDocx, cancelDocxPreview, reloadOffice, editOffice, moveOfficeHistory, updateDirty, flushAll, prepareOfficeFiles, captureOfficeForImport, saveOffice, saveOfficeAs, setOfficeAutoSave, resolveOfficeClose, saveActiveDocument, drainAll, captureMediaDrafts, preserveAll, hasDirtyInputs, suspendForClose, resumeAfterCloseCancelled, closeAll, disposeDocuments, activeDocumentTarget, selectionChanged, sendContextualCommand }
+  return { tabs, activeTab, saveTab, revealGlx, glxTarget, revealOfficeField, officeFieldTarget, setDocumentVisible(visible) { documentVisible.current = visible }, captureNavigationIdentity: () => String(navigation.current), cancelNavigation, createMarkdown, createText, createHtml, setActiveTab, attachGlx, focusDocument, openTab, closeTab, removeTab, registerEditor, editorRef, mediaEditorRef, mediaFiles: requestMediaFiles, updateMediaSnapshot, reloadPptx, editPptx, commitPptx, officeEditorRef, movePptxHistory, reloadDocx, cancelDocxPreview, reloadOffice, editOffice, moveOfficeHistory, updateDirty, flushAll, prepareOfficeFiles, captureOfficeForImport, saveOffice, saveOfficeAs, setOfficeAutoSave, resolveOfficeClose, saveActiveDocument, drainAll, captureMediaDrafts, preserveAll, hasDirtyInputs, suspendForClose, resumeAfterCloseCancelled, closeAll, disposeDocuments, activeDocumentTarget, selectionChanged, sendContextualCommand }
 }
 
 function isOfficeTab(tab: LessonFileTab) {

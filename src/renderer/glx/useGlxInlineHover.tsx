@@ -1,0 +1,48 @@
+import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { createPortal } from 'react-dom'
+import type { ProjectData } from '../../core/v2/guolingProject'
+import type { OpenPoint } from './GlxSurface'
+import { blankHit, canWriteFrame, inlinePlacement, requestInlineHit, scrollOriginal } from './glxInlineTarget'
+
+export function useGlxInlineHover(active: boolean, project?: ProjectData, revision?: number) {
+  const [hover, setHover] = useState<ReturnType<typeof createPortal>>()
+  const hoverTask = useRef<AbortController | null>(null)
+  const leave = useCallback(() => {
+    hoverTask.current?.abort()
+    setHover(undefined)
+  }, [])
+  useLayoutEffect(() => { leave(); return () => hoverTask.current?.abort() }, [active, revision, leave])
+
+  function onOriginalHover(event: PointerEvent<HTMLDivElement>, path: string, point: OpenPoint) {
+    const source = project?.files[path]
+    if (!active || event.buttons || revision === undefined || typeof source !== 'string') return leave()
+    const p = inlinePlacement(event.currentTarget, point.blockId, event, path, source, revision)
+    if (!p || !canWriteFrame(p.frame)) return leave()
+    hoverTask.current?.abort()
+    const task = new AbortController()
+    hoverTask.current = task
+    const timer = window.setTimeout(() => {
+      void requestInlineHit(p, task.signal, undefined, true).then(hit => {
+        if (task.signal.aborted) return
+        if (!hit || blankHit(p.frame, hit)) return setHover(undefined)
+        const { rect } = hit
+        setHover(createPortal(<div aria-hidden className="glx-inline-outline glx-inline-hover"
+          data-overlap={!!hit.coverage} style={{ left: p.left + rect.x, top: p.top + rect.y,
+            width: rect.width, height: rect.height }} />, p.host))
+      }).catch(() => { if (!task.signal.aborted) setHover(undefined) })
+    }, 45)
+    task.signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
+  }
+
+  function onOriginalWheel(event: WheelEvent, path: string, point: OpenPoint, fallback?: () => void) {
+    const viewport = event.target instanceof Element && event.target.closest<HTMLElement>('.glx-surface-viewport')
+    const source = project?.files[path]
+    if (!active || !viewport || event.ctrlKey || revision === undefined || typeof source !== 'string') return false
+    const p = inlinePlacement(viewport, point.blockId, event, path, source, revision)
+    if (!p || !canWriteFrame(p.frame)) return false
+    leave()
+    scrollOriginal(p, event, fallback)
+    return true
+  }
+  return { hover, onOriginalHover, onOriginalWheel, onOriginalLeave: leave }
+}

@@ -1,10 +1,12 @@
 export type FrameStep = {
   name: string; index: number; id: string; classes: string; sheet?: number; record?: [string, string]
 }
+export type FrameText = { text: string; style?: string }
 export type FramePatch = {
   kind: 'text' | 'sheet' | 'style' | 'data-jump'
   path: FrameStep[]; child?: number; before: string; after: string
-}
+} | { kind: 'format'; path: FrameStep[]; child: number; from: FrameText[]; to: FrameText[] }
+  | { kind: 'image' | 'hidden'; name?: 'src' | 'srcset'; path: FrameStep[]; previous: string | null; value: string | null }
 
 /** Serialized into the author sandbox. This function must be self-contained. */
 export function installGlxFrameControl() {
@@ -49,7 +51,8 @@ export function installGlxFrameControl() {
 
   function sync(patches: FramePatch[]) {
     const writes: (() => void)[] = [], checks: (() => boolean)[] = []
-    function change(read: () => string, before: string, after: string, write: () => void) {
+    const responsive = new Set<HTMLImageElement>()
+    function change(read: () => string | null, before: string | null, after: string | null, write: () => void) {
       const value = read()
       if (value !== after) {
         if (value !== before) throw Error()
@@ -91,7 +94,45 @@ export function installGlxFrameControl() {
       const el = locate(patch.path)
       if (!el) throw Error()
       checks.push(() => el.isConnected && locate(patch.path) === el)
-      if (patch.kind === 'text') {
+      if (patch.kind === 'format') {
+        const matches = (parts: FrameText[]) => parts.every(({ text, style }, index) => {
+          const node = el.childNodes[patch.child + index]
+          if (style === undefined) return node instanceof Text && node.data === text
+          const expected = document.createElement('span').style
+          expected.cssText = style
+          return node instanceof HTMLSpanElement && node.attributes.length === 1 && node.style.cssText === expected.cssText &&
+            node.childNodes.length === 1 && node.firstChild instanceof Text && node.firstChild.data === text
+        })
+        if (!matches(patch.to)) {
+          if (!matches(patch.from)) throw Error()
+          const previous = Array.from(el.childNodes).slice(patch.child, patch.child + patch.from.length)
+          const fragment = document.createDocumentFragment()
+          for (const { text, style } of patch.to) {
+            if (style === undefined) fragment.append(text)
+            else {
+              const span = document.createElement('span')
+              span.setAttribute('style', style)
+              span.textContent = text
+              fragment.append(span)
+            }
+          }
+          writes.push(() => {
+            el.insertBefore(fragment, previous[0])
+            for (const node of previous) node.remove()
+          })
+        }
+        checks.push(() => matches(patch.to))
+      } else if (patch.kind === 'image' || patch.kind === 'hidden') {
+        const name = patch.kind === 'hidden' ? 'hidden' : patch.name!
+        change(() => el.getAttribute(name), patch.previous, patch.value, () => {
+          if (name === 'srcset' && patch.value === null) {
+            const photo = el instanceof HTMLImageElement ? el : el.parentElement?.querySelector('img')
+            if (photo) responsive.add(photo)
+          }
+          if (patch.value === null) el.removeAttribute(name)
+          else el.setAttribute(name, patch.value)
+        })
+      } else if (patch.kind === 'text') {
         // Match the parsed source child index, excluding both authored comments and origin markers.
         const node = Array.from(el.childNodes).filter(n => n.nodeType !== Node.COMMENT_NODE)[patch.child!]
         if (!(node instanceof Text)) throw Error()
@@ -118,6 +159,13 @@ export function installGlxFrameControl() {
     }
     // Inspect the complete set before writing. Never replay a click or input.
     for (const write of writes) write()
+    for (const image of responsive) {
+      if (!image.hasAttribute('src') || image.hasAttribute('srcset') || image.closest('picture')?.querySelector('source[srcset]')) continue
+      // Chromium retains the previous candidate's density after srcset removal.
+      // Clear it in this task or a replacement after a 2x asset renders at half size.
+      image.srcset = image.src + ' 1x'
+      image.removeAttribute('srcset')
+    }
     if (!running) playback(false)
     return () => checks.every(check => check())
   }

@@ -1,8 +1,9 @@
 import { glxBehaviorOutlets } from '../../shared/html/glxBehaviorOutlets'
 import { indexHtmlElements } from '../../shared/html/htmlSourceScanner'
+import { blockScale } from '../../shared/workbench/glxBlockDisplay'
 import { isGlxImage, renderGlxImage } from '../../shared/workbench/glxImageDisplay'
 import { columnName, position } from '../../shared/workbench/xlsxCoordinates'
-import { parseProject, type ProjectData, type ProjectInput } from '../v2/guolingProject'
+import { backgroundForPage, blocksForPage, blockVisibleForReader, parseProject, type ProjectData, type ProjectInput } from '../v2/guolingProject'
 import { compileHtml, escapeHtml, mediaSource, minify, readerOnly, ReaderSources, renderTextOriginal, type ResolveMedia } from './html'
 import { clipPlayback, renderMedia } from './media'
 import { readerNavigation, usesToc } from './navigation'
@@ -74,7 +75,8 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
   const workbook = workbookScript(sheets)
   const textOriginal = (path: string) => /\.(?:md|markdown|txt)$/i.test(path)
     ? renderTextOriginal(sources.text(path), path) : sources.text(path)
-  if (pages.length === 1 && !blocks.length && !states.length && !cameras.length &&
+  const first = backgroundForPage(project, pages[0])
+  if (pages.length === 1 && !first.color && !first.image && !blocks.length && !states.length && !cameras.length &&
     !pages[0].nextPageId && !pages[0].outlets?.length && !usesToc(deck)) {
     const source = await textOriginal(pages[0].path)
     // Disconnecting the last exit leaves the reusable original intact. Its
@@ -121,21 +123,37 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
   }
 
   const sections: string[] = []
+  const backgrounds = new Map<string, number>()
   for (const page of pages) {
+    const { color, image } = backgroundForPage(project, page)
+    if (image && !backgrounds.has(image)) backgrounds.set(image, backgrounds.size)
+    const background = image ? ` class="bg${backgrounds.get(image)}"` : ''
+    const fill = color ? ';background-color:' + color : ''
     const items = [await view(page)]
-    for (const block of blocks.filter(item => item.pageId === page.id)) {
-      const { x, y, w, h, z } = block.frame
-      items.push(`<div data-block="${escapeHtml(block.id)}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;z-index:${z}">` +
-        await view(block) + '</div>')
+    for (const [index, block] of blocksForPage(project, page.id).entries()) {
+      const { x, y, w, h } = block.frame
+      const hidden = blockVisibleForReader(block) ? '' : ' hidden'
+      const trigger = block.onClick ? ` data-placement="${escapeHtml(JSON.stringify(block.onClick))}"` : ''
+      const scale = blockScale(block)
+      const style = `left:${x}px;top:${y}px;width:${w}px;height:${h}px;z-index:${index + 1}` +
+        (block.rotation || block.onClick ? ';transform-origin:center' : '') +
+        (block.rotation ? `;transform:rotate(${block.rotation}deg)` : '') +
+        (block.opacity !== undefined ? ';opacity:' + block.opacity : '') + (scale ? ';overflow:hidden' : '')
+      const content = await view(block)
+      const scaled = scale ? `<div style="width:${scale.width}px;height:${scale.height}px;transform-origin:${scale.transformOrigin};transform:${scale.transform}">${content}</div>` : content
+      items.push(`<div data-block="${escapeHtml(block.id)}"${trigger}${hidden} style="${style}">${scaled}</div>`)
     }
-    sections.push(`<section hidden data-page="${escapeHtml(page.id)}" style="width:${page.width}px;height:${page.height}px">` +
+    sections.push(`<section hidden data-page="${escapeHtml(page.id)}"${background} style="width:${page.width}px;height:${page.height}px${fill}">` +
       items.join('') + '</section>')
   }
 
+  // One embedded image per original, including inherited backgrounds.
+  const backgroundStyles = [...backgrounds].map(([path, id]) =>
+    `.bg${id}{background:url("${sources.asset(path)}") center/cover no-repeat}`).join('')
   const { controls, styles, runtime } = readerNavigation(project, documents)
   const shell = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<title>' + escapeHtml(manifest.title) + '</title><style>' +
-    'body{margin:0;overflow:hidden}section,[data-block]{position:absolute;overflow:auto;transform-origin:0 0}' +
+    'body{margin:0;overflow:hidden}section,[data-block]{position:absolute;overflow:auto;transform-origin:0 0}section{overflow:hidden}' +
     // Hidden documents must still see their authored viewport on first script
     // execution. Keep them offscreen so IntersectionObserver reports inactive.
     'section[hidden],[data-block][hidden]{display:block;visibility:hidden;inset:auto 101% 101% auto!important;transform:none!important}' +
@@ -144,7 +162,7 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
     'section[hidden] iframe,[data-block][hidden] iframe{content-visibility:hidden}' +
     [...elements].join(',') + '{display:block;border:0;width:100%;height:100%;object-fit:contain}' +
     (blocks.some(block => /\.xlsx$/i.test(block.path)) ? tableStyles : '') +
-    styles +
+    backgroundStyles + styles +
     '</style></head><body>' + sections.join('') + controls
   const finish = async (navigation: string) => readerOnly(shell +
     await script(workbook + navigation + (blocks.some(b => b.clip) ? ';' + clipPlayback : '')) + '</body></html>')

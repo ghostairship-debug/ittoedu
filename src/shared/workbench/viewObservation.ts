@@ -1,4 +1,4 @@
-import { entryPage, type ProjectData } from '../../core/v2/guolingProject'
+import { blockOnPage, entryPage, type ProjectData } from '../../core/v2/guolingProject'
 import { z } from 'zod'
 import type { DocumentModel, DocumentSnapshot } from './document'
 import type { ObservationResult } from './toolPorts'
@@ -37,12 +37,13 @@ export const isViewObservationTool = (name: string): boolean =>
 export type ViewObservationIdentity = ObservationResult['identity']
 export type ViewObservationSnapshot = DocumentSnapshot & { model: Extract<DocumentModel, { kind: 'text' }> }
 
-/** Only the relational view and single-use frame URLs travel to the preview window. */
+/** Only the relational view and isolated resource URLs travel to the preview window. */
 export interface GlxObservationInput {
   manifest: ProjectData['manifest']
   deck: ProjectData['deck']
   canvas: ProjectData['canvas']
   frames: { pageId: string; blockId?: string; url: string }[]
+  backgroundUrls?: Record<string, string>
   locationId: string
   stateId?: string | null
   viewport?: { width: number; height: number }
@@ -73,7 +74,7 @@ export function glxObservationTarget(snapshot: DocumentSnapshot, options: {
     const { path, pageId } = options
     let page = pages.find(item => item.id === pageId)
     if (path !== undefined) {
-      const matches = pages.filter(item => item.path === path || blocks.some(b => b.pageId === item.id && b.path === path))
+      const matches = pages.filter(item => item.path === path || blocks.some(b => b.path === path && blockOnPage(b, item.id)))
       page = matches.find(item => item.id === pageId) ?? (matches.length === 1 ? matches[0] : undefined)
     } else if (!pageId) {
       page = entryPage({ deck, manifest: JSON.parse(model.source) })

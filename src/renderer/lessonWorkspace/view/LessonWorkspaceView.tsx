@@ -19,9 +19,10 @@ import type { StudioSection } from '../../workbench/studio/WorkflowStudio'
 export type { LessonWorkspaceViewProps } from './lessonWorkspaceViewTypes'
 
 export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
-  const layout = useWorkbenchLayoutPrefs()
   const { state, tabs, actions } = props
   const studioReference = useRef<(() => string) | null>(null)
+  const search = useRef<(() => void) | null>(null)
+  const fileSearch = useRef<((query?: string) => void) | null>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
   const addMaterialsRef = useRef<HTMLButtonElement>(null)
   const studioEdit = useRef<((instruction: string) => void) | null>(null)
@@ -37,6 +38,7 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
   const [studioVisible, setStudioVisible] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const hasDocument = Boolean(tabs.activeTab && (state.lesson || tabs.tabs.length))
+  const layout = useWorkbenchLayoutPrefs(hasDocument || studioVisible)
   const mode = layout.prefs.contentClosed ? 'home'
     : studioVisible && section ? 'studio' : hasDocument ? 'document' : 'home'
   const inspector = mode === 'studio' && (section === 'design' || section === 'storyboard' || section === 'board') ? section : null
@@ -47,15 +49,18 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
     props.onActiveDocumentChange?.(foreground ? { kind: foreground.kind, name: foreground.name } : null)
   }, [mode, foreground?.kind, foreground?.name, props.onActiveDocumentChange])
   const showDocument = () => {
+    layout.dismissDrawer()
     setStudioVisible(false)
     layout.setContentClosed(false)
     actions.setMobilePane('workbench')
   }
   const showChat = () => {
+    layout.dismissDrawer()
     layout.setContentClosed(true)
     actions.setMobilePane('chat')
   }
   const openStudio = (next: StudioSection) => {
+    layout.dismissDrawer()
     setStudioTabs(current => current.includes(next) ? current : [...current, next])
     setSection(next)
     setStudioVisible(true)
@@ -75,6 +80,7 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
     }
   }
   const expand = () => {
+    layout.dismissDrawer()
     setExpanded(true)
     layout.setChatClosed(false)
   }
@@ -94,14 +100,14 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
     setExpanded(false)
   }, [state.workspace])
   const surface: WorkbenchSurface = {
-    composerRef, addMaterialsRef,
+    composerRef, addMaterialsRef, fileSearch, openSearch: () => search.current?.(),
     mode, hasDocument, section, studioTabs, studioReference, studioEdit, canvasReference, studioHost, mountStudio, openStudio, closeStudio, showChat, showDocument,
     studioTitle, setStudioTitle, studioMenuHost, mountStudioMenu, inspectorHost, storyboardInspectorHost, boardInspectorHost,
     inspectorVisible,
     showInspector: () => { if (inspector) layout.setInspectorOpen(inspector, true) },
     toggleInspector: () => { if (inspector) layout.setInspectorOpen(inspector, !inspectorVisible) },
-    assistantDock: layout.prefs.assistantDock,
-    setAssistantDock: layout.setAssistantDock,
+    assistantDock: layout.sizes.dock,
+    setAssistantDock: layout.sizes.canDockRight ? layout.setAssistantDock : undefined,
     expand, expanded, setExpanded,
     welcomeActions: <WorkspaceStart host={props}
       openStudio={window.desktopAPI?.execution ? openStudio : undefined}
@@ -126,7 +132,7 @@ export function LessonWorkspaceView(props: LessonWorkspaceViewProps) {
     <XlsxChartSourceTabs value={tabs.tabs}>
     <WorkbenchSessionPortalProvider><WorkbenchSurfaceContext.Provider value={surface}>
     <div className="lesson-workspace-shell" data-execution={true} data-surface={mode}>
-      <WorkspaceChrome props={props} layout={layout} />
+      <WorkspaceChrome props={props} layout={layout} searchRef={search} />
       {state.error && <div role="alert" className="lesson-workspace-error">{state.error}</div>}
       {state.importingCourse && <div role="status" className="lesson-workspace-import-status">正在导入原件… <button type="button" onClick={actions.cancelImportGlx}>取消导入</button></div>}
       <WorkspaceGrid layout={layout} mobilePane={state.mobilePane} selectPane={actions.setMobilePane}

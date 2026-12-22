@@ -30,6 +30,10 @@ function pageName({ binding }: DocumentSnapshot) {
   return binding.kind === 'file' ? path.basename(binding.path) : binding.suggestedName
 }
 
+export function programWriteScope(target: ExecutionStart['documents'][number]['writable'][number]) {
+  return target.kind === 'document' || (target.kind === 'course-surface' || target.kind === 'course-instance') && target.stateId == null
+}
+
 function programPage(snapshot: DocumentSnapshot, document: ExecutionStart['documents'][number]): SubmittedPage | undefined {
   if (document.selection?.some(target => target.kind !== 'course-surface' && target.kind !== 'course-instance' && target.kind !== 'source-asset')) return
   const data = modelToProjectData(snapshot.model)
@@ -181,7 +185,7 @@ export async function ordinaryPage(input: ExecutionStart, snapshot: DocumentSnap
       || item.role === 'target' || item.region)
     || input.inputContext.context.some(item => item.provenance.kind !== 'history')) return
   if (snapshot.model.resources.glx) {
-    if (input.contentOutput || input.permission !== 'read-only' && !page.writable.some(item => item.kind === 'document')) return
+    if (input.contentOutput || input.permission !== 'read-only' && !page.writable.some(programWriteScope)) return
     return programPage(snapshot, page)
   }
   if (!isHtmlDocument(snapshot) || snapshot.model.kind !== 'text'

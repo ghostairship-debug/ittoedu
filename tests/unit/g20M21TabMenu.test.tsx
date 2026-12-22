@@ -62,7 +62,7 @@ it('M21 gives each file tab one right-click menu whose unavailable items say why
   let menu = tabMenu(/教学稿\.md/)
   const item = (label: string) => within(menu).getByRole('menuitem', { name: label })
   expect(within(menu).getAllByRole('menuitem').map(entry => entry.getAttribute('aria-label')))
-    .toEqual(['重命名', '关闭', '关闭其他', '关闭右侧', '全部关闭', '复制路径', '在资源管理器中显示', '用系统应用打开'])
+    .toEqual(['保存', '另存为…', '重命名', '关闭', '关闭其他', '关闭右侧', '全部关闭', '复制路径', '在资源管理器中显示', '用系统应用打开'])
   expect(screen.getAllByRole('menu')).toHaveLength(1)
   expect(item('重命名')).not.toHaveAttribute('aria-disabled')
   expect(item('关闭其他')).toHaveTextContent('没有其他标签')

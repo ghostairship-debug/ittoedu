@@ -1,23 +1,24 @@
 import { inspectHtmlSource } from '../../shared/html/htmlSourceStructure'
 import { editorHit, elementAt, fieldAt, formulaFields, listFieldsAt, type EditorHit } from './glxSourceEditing'
+import { surfaceLocalPoint } from './glxSurfaceGeometry'
 
 export type GlxInlineHit = { path: string; blockId?: string; revision: number; hit: EditorHit }
 export type InlinePlacement = {
   frame: HTMLIFrameElement; host: HTMLElement; source: string; revision: number
   path: string; blockId?: string; x: number; y: number
-  left: number; top: number; sx: number; sy: number
+  left: number; top: number; sx: number; sy: number; candidate?: number
 }
 
 export function inlinePlacement(viewport: HTMLElement, blockId: string | undefined,
   point: { clientX: number; clientY: number }, path: string, source: string, revision: number): InlinePlacement | undefined {
   const container = blockId ? '.glx-surface-block[data-block-id="' + CSS.escape(blockId) + '"]' : '.glx-surface-page'
   const frame = viewport.querySelector<HTMLIFrameElement>(container + ' > .glx-surface-original iframe.glx-frame')
-  const host = frame?.closest<HTMLElement>('.glx-surface-page')
+  const host = frame?.closest<HTMLElement>('.glx-live-host, .glx-surface-page')
   if (!frame || !host) return
   const rect = frame.getBoundingClientRect(), page = host.getBoundingClientRect()
   if (!rect.width || !rect.height || !frame.clientWidth || !frame.clientHeight) return
   const sx = rect.width / frame.clientWidth, sy = rect.height / frame.clientHeight
-  const x = (point.clientX - rect.left) / rect.width, y = (point.clientY - rect.top) / rect.height
+  const { x, y } = surfaceLocalPoint(frame, point)
   if (x < 0 || y < 0 || x >= 1 || y >= 1) return
   return { frame, host, path, source, revision, blockId, x, y, sx, sy,
     left: (rect.left - page.left) / sx, top: (rect.top - page.top) / sy }
@@ -29,7 +30,23 @@ export function canWriteFrame(frame: HTMLIFrameElement) {
 }
 
 let serial = 0
-export function requestInlineHit({ frame, x, y }: InlinePlacement, signal: AbortSignal, verify?: number) {
+export function scrollOriginal({ frame, x, y }: InlinePlacement, event: WheelEvent, fallback?: () => void) {
+  const { deltaX, deltaY, deltaMode } = event
+  const target = frame.contentWindow, request = --serial
+  if (fallback) {
+    const timer = window.setTimeout(() => window.removeEventListener('message', reply), 1000)
+    function reply(message: MessageEvent) {
+      if (message.source !== target || message.data?.type !== 'glx.edit.scrolled' || message.data.request !== request) return
+      window.clearTimeout(timer)
+      window.removeEventListener('message', reply)
+      if (message.data.moved === false && canWriteFrame(frame)) fallback?.()
+    }
+    window.addEventListener('message', reply)
+  }
+  target?.postMessage({ type: 'glx.edit.scroll', request, x, y, deltaX, deltaY, deltaMode }, '*')
+}
+
+export function requestInlineHit({ frame, x, y, candidate }: InlinePlacement, signal: AbortSignal, verify?: number, hover?: boolean) {
   const target = frame.contentWindow, request = --serial
   return new Promise<EditorHit | undefined>((resolve, reject) => {
     const stop = () => {
@@ -57,12 +74,31 @@ export function requestInlineHit({ frame, x, y }: InlinePlacement, signal: Abort
     frame.addEventListener('load', cancel)
     signal.addEventListener('abort', cancel)
     window.addEventListener('message', receive)
-    target.postMessage({ type: 'glx.edit.activate', request, x, y, verify }, '*')
+    target.postMessage({ type: 'glx.edit.activate', request, x, y, verify, hover, candidate }, '*')
   })
 }
 
+// Reacquire a moved object from the live frame after its source patch has been
+// acknowledged. Never use the old rectangle to author the next operation.
+export function restoreInlineSelection(p: InlinePlacement, before: EditorHit, signal: AbortSignal, select: (hit: EditorHit) => void) {
+  const observer = new MutationObserver(check)
+  function check() {
+    if (signal.aborted || !p.frame.isConnected || p.frame.dataset.stale === 'true') return observer.disconnect()
+    if (!canWriteFrame(p.frame)) return
+    observer.disconnect()
+    void requestInlineHit(p, signal).then(hit => {
+      if (!signal.aborted && hit && JSON.stringify(hit.box) === JSON.stringify(before.box) &&
+          hit.list?.key === before.list?.key) select(hit)
+    }).catch(() => { /* Selection is optional. A successful edit must never be retried here. */ })
+  }
+  observer.observe(p.host, { subtree: true, childList: true, attributes: true,
+    attributeFilter: ['data-awaiting', 'data-syncing', 'data-stale'] })
+  signal.addEventListener('abort', () => observer.disconnect(), { once: true })
+  check()
+}
+
 export function blankHit(frame: HTMLIFrameElement, hit: EditorHit) {
-  if (hit.modal || hit.text || hit.latex) return false
+  if (hit.modal || hit.text || hit.latex || hit.coverage) return false
   const tag = hit.box.at(-1)?.name
   return tag === 'html' || tag === 'body' || (['div', 'section', 'main', 'article'].includes(tag ?? '') &&
     hit.rect.width >= frame.clientWidth - 1 && hit.rect.height >= frame.clientHeight - 1)

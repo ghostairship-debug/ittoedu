@@ -8,6 +8,7 @@ import { useContextMenu } from '../../editing/commands/CommandMenu'
 import { documentTabCommands } from './documentTabCommands'
 import { useWorkbenchSurface } from './WorkbenchSurface'
 import { sections } from '../../workbench/studio/studioSections'
+import { dispatchRevealInExplorer } from '../../workbench/revealInExplorer'
 import './workspaceDocumentTabs.css'
 
 export function WorkspaceDocumentTabs({ props, layout, hidden = false }: { props: LessonWorkspaceViewProps; layout: WorkbenchLayoutController; hidden?: boolean }) {
@@ -69,12 +70,22 @@ export function WorkspaceDocumentTabs({ props, layout, hidden = false }: { props
  const openTabMenu = (at: { x: number; y: number }, tab: LessonFileTab, index: number) => {
    const all = [...tabs.tabs];
    tabMenu.open(at, `${tabLabels[index]} 标签菜单`, documentTabCommands({ index, count: all.length, saved: Boolean(tab.path) }, {
+     save: tab.kind === 'material' ? undefined : asCopy => void actions.run(async () => {
+       const saved = await tabs.saveTab(tab.id, asCopy)
+       if (saved === undefined) throw new Error('当前文件尚未就绪，请稍后重试保存')
+       if (!saved && !asCopy && tab.path && tabs.activeTab !== tab.id) {
+         tabs.setActiveTab(tab.id)
+         revealContent()
+       }
+     }),
      close: () => closeTabs([tab]),
      rename: tab.documentId ? () => { setRenaming(tab); setRenameName(tab.name) } : undefined,
      closeOthers: () => closeTabs(all.filter(other => other.id !== tab.id)),
      closeRight: () => closeTabs(all.slice(index + 1)),
      closeAll: () => closeTabs(all),
      copyPath: () => { void navigator.clipboard.writeText(tab.path).catch(() => {}) },
+     locate: tab.path && props.workspaceFiles && state.workspace
+       ? () => dispatchRevealInExplorer({ path: tab.path, kind: 'file' }) : undefined,
      reveal: () => { void actions.run(async () => {
        if (tab.documentId) {
          if (!props.documentPort.documents?.reveal) throw new Error('文档服务尚未连接')
@@ -163,7 +174,7 @@ export function WorkspaceDocumentTabs({ props, layout, hidden = false }: { props
         {tabMenu.element}
         {renaming && <div className="lesson-modal-backdrop" role="presentation"><form className="lesson-modal" role="dialog" aria-modal="true" aria-label="重命名文档" onSubmit={event => { event.preventDefault(); void actions.run(renameTab) }}>
           <h3>重命名</h3><label>名称<input aria-label="文档名称" autoFocus value={renameName} onChange={event => setRenameName(event.target.value)} onFocus={event => { const suffix = event.target.value.lastIndexOf('.'); event.target.setSelectionRange(0, suffix > 0 ? suffix : event.target.value.length) }} /></label>
-          <p>保留文件扩展名；作品内容和未保存的编辑保持不变。</p>
+          <p>{renaming.glx ? '只改文件名，工程标题、页面名称和正文保持不变。' : '作品内容和未保存的编辑保持不变。'}请保留文件扩展名。</p>
           <div className="lesson-modal-actions"><button type="button" onClick={() => setRenaming(null)}>取消</button><button type="submit" disabled={state.busy || !renameName.trim()}>保存名称</button></div>
         </form></div>}
       </div>

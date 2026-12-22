@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { glxBehaviorAt, glxBehaviorOutlets } from '../../src/renderer/glx/glxBehavior'
 import { GlxBehaviorEditor, type GlxBehaviorHandle } from '../../src/renderer/glx/GlxBehaviorEditor'
 import type { EditorHit } from '../../src/renderer/glx/glxSourceEditing'
+import { glxEditorBridgeScript } from '../../src/shared/html/v2/glxEditorBridge'
 
 const path = [{ name: 'html', index: 0 }, { name: 'body', index: 1 }, { name: 'img', index: 0 }]
   .map(step => ({ ...step, id: '', className: '' }))
@@ -107,6 +108,78 @@ it('keeps the timing draft visible if another revision invalidates the pick', as
   expect(card.getByLabelText('强调时长（秒）')).toHaveValue('1.6')
   fireEvent.keyDown(card.getByLabelText('强调时长（秒）'), { key: 'Escape' })
   expect(card.queryByLabelText('强调时长（秒）')).toBeNull()
+})
+
+it('overlays, appends and replaces native keyframes without replacing the existing navigation or timing input', async () => {
+  const original = inspect(image).fixed!.write('b')
+  let latest = inspect(original).add!()
+  const click = (html: string) => new DOMParser().parseFromString(html, 'text/html').querySelector('img')?.getAttribute('onclick')
+  const before = click(latest)
+  function Host() {
+    const [source, write] = useState(latest)
+    return <GlxBehaviorEditor mode="animation" source={source} hit={hit} pages={pages} pageId="a"
+      onSource={next => { latest = next; write(next) }} />
+  }
+  const card = render(<Host />)
+  const apply = async (name: string) => {
+    await act(async () => { fireEvent.click(card.getByRole('button', { name })) })
+  }
+  await apply('叠加')
+  expect(inspect(latest).emphasis?.steps).toEqual([['强调', '浮起']])
+  expect(latest).toContain('50% { scale: 1.06; translate: 0 -10px; }')
+  await apply('追加')
+  expect(inspect(latest).emphasis?.steps).toEqual([['强调', '浮起'], ['轻摆']])
+  expect(card.getByLabelText('动画总时长（秒）')).toHaveValue('0.9')
+  await apply('替换')
+  expect(inspect(latest).emphasis?.steps).toEqual([['强调', '浮起'], ['强调']])
+  expect(click(latest)).toBe(before)
+  const edited = inspect(latest).emphasis!.duration!.write(.8)
+  expect(inspect(edited).emphasis!.duration!.seconds).toBe(.8)
+  expect(inspect(edited).fixed!.pageId).toBe('b')
+  expect(inspect(edited).emphasis!.remove!()).toBe(original)
+  const custom = edited.replace('0 -10px', 'var(--distance)')
+  expect(inspect(custom).emphasis!.edit).toBeUndefined()
+  expect(inspect(custom).emphasis!.duration!.write(.6)).toContain('var(--distance)')
+})
+
+it('previews only the picked element inside its frame, leaving the click, draft and source alone', async () => {
+  const frame = document.createElement('iframe')
+  document.body.append(frame)
+  const win = frame.contentWindow! as Window & typeof globalThis
+  const html = inspect(inspect(image).fixed!.write('b')).add!()
+  win.document.body.innerHTML = html
+  const el = win.document.querySelector('img')!
+  el.setAttribute('data-guoling-source-image', '0')
+  const authored = el.outerHTML, cancel = vi.fn(), animate = vi.fn(() => ({ cancel } as unknown as Animation))
+  el.animate = animate
+  const click = vi.fn(), write = vi.fn()
+  el.addEventListener('click', click)
+  const notify = vi.spyOn(win.parent, 'postMessage').mockImplementation(data => {
+    window.dispatchEvent(new MessageEvent('message', { source: win, data }))
+  })
+  try {
+    win.eval(glxEditorBridgeScript(html))
+    vi.spyOn(win, 'postMessage').mockImplementation(data => {
+      win.dispatchEvent(new win.MessageEvent('message', { source: win.parent, data }))
+    })
+    const card = render(<GlxBehaviorEditor mode="animation" source={html} hit={hit} pages={pages} pageId="a"
+      onSource={write} getFrame={() => frame} />)
+    const input = card.getByLabelText('强调时长（秒）')
+    fireEvent.change(input, { target: { value: '0.8' } })
+    const preview = card.getByRole('button', { name: '试一次' })
+    fireEvent.click(preview)
+    expect(animate).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ scale: '1.06' })]), { duration: 800 })
+    fireEvent.click(preview)
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(click).not.toHaveBeenCalled()
+    expect(write).not.toHaveBeenCalled()
+    expect(el.outerHTML).toBe(authored)
+    expect(input).toHaveValue('0.8')
+    expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'glx.edit.motionResult', ok: true }), '*')
+  } finally {
+    notify.mockRestore()
+    frame.remove()
+  }
 })
 
 it('leaves custom navigation and unknown handlers alone, and recognizes a stable outlet without selecting an image', async () => {

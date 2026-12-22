@@ -49,13 +49,13 @@ export function WorkspaceResources({ props, layout }: {
      <header>
        <button type="button" className="workspace-group-toggle"
          aria-label={explorerOpen ? '收起资源管理器' : '展开资源管理器'} title={explorerOpen ? '收起资源管理器' : '展开资源管理器'}
-         aria-expanded={explorerOpen} onClick={() => layout.setExplorerOpen(!explorerOpen)}>
+         aria-expanded={explorerOpen} onMouseDown={event => event.preventDefault()} onClick={() => layout.setExplorerOpen(!explorerOpen)}>
          {explorerOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
          {!toolbar && <strong>工作空间文件</strong>}
        </button>
        {toolbar && <div ref={setFileTools} className="workspace-file-tools-host" />}
      </header>
-     {explorerOpen && (state.workspace ? <div className="lesson-pane-body">
+     {state.workspace ? <div className="lesson-pane-body" hidden={!explorerOpen}>
        {!props.workspaceFiles && <button type="button" className="workspace-tree-root" aria-label="工作空间根目录" title={state.workspace} onClick={() => actions.setSelectedDirectory(state.workspace!)}><Folder size={16} aria-hidden="true" /><span>{state.workspace.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || state.workspace}</span></button>}
        <WorkspaceFileToolsHost.Provider value={fileTools}>
        <LessonDirectoryTree refreshVersion={state.treeVersion} files={props.workspaceFiles} directory={state.workspace} operation={props.operation}
@@ -68,9 +68,9 @@ export function WorkspaceResources({ props, layout }: {
            else { layout.setContentClosed(false); actions.setMobilePane('workbench') }
          })} />
        </WorkspaceFileToolsHost.Provider>
-     </div> : <div className="lesson-pane-body workspace-empty-files"><p>打开文件夹后可管理文件。</p>
+     </div> : <div className="lesson-pane-body workspace-empty-files" hidden={!explorerOpen}><p>打开文件夹后可管理文件。</p>
        <button type="button" onClick={() => void actions.run(() => actions.openWorkspace())}><FolderOpen size={16} aria-hidden="true" />打开文件夹</button>
-     </div>)}
+     </div>}
    </section>
    <div className="lesson-workspace-section-splitter" hidden={!split}
      onPointerDownCapture={layout.beginResize} onPointerUp={layout.endResize} onPointerCancel={layout.endResize} onLostPointerCapture={layout.endResize}>
@@ -82,7 +82,7 @@ export function WorkspaceResources({ props, layout }: {
      <button type="button" className="workspace-group-toggle workspace-sessions-toggle"
        aria-label={conversationsOpen ? '收起会话列表' : '展开会话列表'}
        title={conversationsOpen ? '收起会话列表' : '展开会话列表'}
-       aria-expanded={conversationsOpen} onClick={() => layout.setConversationsOpen(!conversationsOpen)}>
+       aria-expanded={conversationsOpen} onMouseDown={event => event.preventDefault()} onClick={() => layout.setConversationsOpen(!conversationsOpen)}>
        {conversationsOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
        <strong>会话</strong>
      </button>

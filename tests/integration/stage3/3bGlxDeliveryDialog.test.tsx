@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { GlxDeliveryDialog } from '../../../src/renderer/glx/GlxDeliveryDialog'
+import { parseProject } from '../../../src/core/v2/guolingProject'
 import { glxDeliveryRequestSchema, type GlxDeliveryRequest } from '../../../src/shared/workbench/glxDelivery'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -69,8 +70,50 @@ it('passes only the selected original and keeps a failed delivery open', async (
   expect(deliver).toHaveBeenCalledWith({ type: 'original', sourcePath: '资料/测算.xlsx' })
   expect(glxDeliveryRequestSchema.safeParse({ type: 'original', sourcePath: '入口.html', passphrase: 'x' }).success).toBe(false)
   expect(onClose).not.toHaveBeenCalled()
+  expect(screen.getByLabelText('选择原件')).toHaveValue('资料/测算.xlsx')
+  submit('重新交付')
+  await waitFor(() => expect(deliver).toHaveBeenCalledTimes(2))
+  expect(deliver).toHaveBeenLastCalledWith({ type: 'original', sourcePath: '资料/测算.xlsx' })
+  await waitFor(() => expect(screen.getByRole('button', { name: '导出原件' })).toBeEnabled())
   fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
   expect(onClose).toHaveBeenCalledOnce()
+})
+
+it('locates a shared original without guessing a placement and retries against the repaired revision', async () => {
+  const project = parseProject({
+    manifest: { schemaVersion: 2, projectId: 'demo', title: '经营简报', entry: '入口.html' },
+    files: { '入口.html': '<p>概览</p>', '详情.html': '<p>详情</p>', '表.xlsx': new Uint8Array(), '资料/表.xlsx': new Uint8Array() },
+    deck: { pages: ['入口', '详情'].map(title => ({ id: title, title, path: title + '.html', width: 100, height: 100 })),
+      toc: [{ pageIds: ['入口', '详情'] }] },
+    canvas: { blocks: ['表.xlsx', '资料/表.xlsx', '资料/表.xlsx'].map((path, i) => ({ path, pageId: i === 2 ? '详情' : '入口',
+      id: '对象' + i, frame: { x: 0, y: 0, w: 50, h: 50, z: i } })), cameras: [], states: [] },
+    bindings: { links: [] },
+  })
+  const onClose = vi.fn(), onLocate = vi.fn(), onBindings = vi.fn()
+  const submitDraft = vi.fn().mockRejectedValueOnce(new Error('网页导出未完成：请选择公开格。\n相关原件 · 资料/表.xlsx\n请修正后重新交付。'))
+    .mockResolvedValue({ path: 'D:/简报.html' })
+  const view = (open: boolean, revision: number) => <GlxDeliveryDialog open={open} files={Object.keys(project.files)}
+    project={project} revision={revision} dirty protectedByPassword={false} onClose={onClose} onBindings={onBindings} onLocate={onLocate}
+    deliver={request => submitDraft(revision, request)} />
+  const ui = render(view(true, 6))
+  expect(screen.getByText(/含未保存修改/)).toBeVisible()
+  expect(screen.getByText(/全作 2 页/)).toHaveTextContent('入口「入口」')
+  choose('增强档')
+  enter('可见水印', '本月')
+  submit('导出网页')
+  expect(await screen.findByRole('alert')).toHaveTextContent('资料/表.xlsx')
+  expect(screen.getAllByRole('button', { name: /定位到/ })).toHaveLength(2)
+  expect(screen.getByRole('button', { name: '检查公开单元格' })).toBeVisible()
+  submit('定位到第 2 页 · 详情 / 对象2')
+  expect(onLocate).toHaveBeenCalledWith('详情', '对象2')
+  expect(onClose).toHaveBeenCalledOnce()
+  ui.rerender(view(false, 6))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  ui.rerender(view(true, 7))
+  expect(screen.getByLabelText('可见水印')).toHaveValue('本月')
+  submit('导出网页')
+  expect(await screen.findByText('D:/简报.html')).toBeVisible()
+  expect(submitDraft).toHaveBeenLastCalledWith(7, { type: 'reader', profile: 'enhanced', protection: { preventCopy: true, visibleWatermark: '本月' } })
 })
 
 it('saves an independent project without implicit external files and revalidates selected Office sources after changes', async () => {

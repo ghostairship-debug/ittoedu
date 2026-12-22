@@ -4,6 +4,7 @@ import type { ToolTarget } from '../../../shared/workbench/tools'
 import { documentDigest } from '../../../core/documents/documentDigest'
 import { mapHtmlAuthorFieldTarget, mapMarkdownRange, readTarget } from '../../../core/tools/ToolTargets'
 import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
+import { blocksForPage } from '../../../core/v2/guolingProject'
 import { mapAcknowledgedRange } from '../../../core/tools/ToolReadCoverage'
 
 /** Own edits can replace a captured range when both surrounding spans still match. */
@@ -23,8 +24,9 @@ export async function continueDocumentTargets<T extends { documentId: string; ep
   if (reference.glxSelection) {
     const { pageId, blockIds } = reference.glxSelection
     const project = modelToProjectData(snapshot.model)
+    const blocks = blocksForPage(project, pageId)
     if (!project.deck.pages.some(page => page.id === pageId)
-      || blockIds.some(id => !project.canvas.blocks.some(block => block.pageId === pageId && block.id === id))) {
+      || blockIds.some(id => !blocks.some(block => block.id === id))) {
       throw new Error('原 GLX 页面或所选对象已不存在，请重新选择')
     }
   }

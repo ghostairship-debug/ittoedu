@@ -1,8 +1,9 @@
 import { createElement } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import type { ProjectData } from '../../../core/v2/guolingProject'
+import { backgroundForPage, blocksForPage, blockVisibleForReader, type ProjectData } from '../../../core/v2/guolingProject'
 import type { GlxObservationInput } from '../../../shared/workbench/viewObservation'
+import { cancelPlacementClicks, runPlacementClick } from '../../../shared/workbench/glxPlacementAction'
 import { GlxSurface } from '../../glx/GlxSurface'
 import { resolveGlxNavigation } from '../../glx/glxNavigation'
 
@@ -32,6 +33,7 @@ function mount(input: ObservationWorkerInput) {
   let complete: (() => void) | undefined
 
   function show(id: string, stateId?: string | null, camera?: string) {
+    cancelPlacementClicks(container)
     const page = deck.pages.find(p => p.id === id)
     if (!page) throw new Error('找不到工程页面')
     const nextState = canvas.states.find(s => s.pageId === id && (stateId === undefined ? s.initial : s.id === stateId))
@@ -47,9 +49,19 @@ function mount(input: ObservationWorkerInput) {
     }
     const { root, loaded } = visit
     const frames = input.frames.filter(f => f.pageId === id)
+    const image = backgroundForPage(project, page).image
+    const backgroundUrl = image ? input.backgroundUrls?.[image] : undefined
     if (active !== page) {
       complete?.()
       pending = loaded.size === frames.length ? Promise.resolve() : new Promise<void>(resolve => { complete = resolve })
+      if (backgroundUrl) {
+        const background = new Image()
+        background.src = backgroundUrl
+        const decoded = background.decode().catch(() => {
+          if (active === page) diagnostics.push('无法显示页面背景图：' + image)
+        })
+        pending = Promise.all([pending, decoded]).then(() => undefined)
+      }
       for (const [pageId, { wrapper }] of visits) wrapper.hidden = pageId !== id
       diagnostics.length = 0
     }
@@ -62,7 +74,7 @@ function mount(input: ObservationWorkerInput) {
     // A normal observation always preserves the actual authored page dimensions.
     const display = input.responsive ? { ...project, deck: { ...deck, pages: [{ ...page, width: size.width, height: size.height }] } } : project
     flushSync(() => root.render(createElement(GlxSurface, {
-      project: display, pageId: id, selected: [], stateId: state?.id ?? null, cameraId, preview: true,
+      project: display, pageId: id, backgroundUrl, selected: [], stateId: state?.id ?? null, cameraId, preview: true,
       onSelect() {}, async onEdit() {}, onOpen() {}, onError: message => diagnostics.push(message),
       renderFile(path: string, blockId?: string) {
         const frame = frames.find(f => f.blockId === blockId)
@@ -80,12 +92,20 @@ function mount(input: ObservationWorkerInput) {
     if (event.data?.type !== 'glx.navigate' || !active) return
     const source = Array.from(container.querySelectorAll('iframe')).find(f => f.contentWindow === event.source)
     if (!source || source.closest('[hidden]')) return
-    const blockId = source.closest<HTMLElement>('[data-block-id]')?.dataset.blockId
-    const target = resolveGlxNavigation(project, active.id, state?.id ?? null, event.data, blockId)
-    if (!target) return
-    if (target.restart) clearVisits()
-    show(target.pageId, target.stateId ?? (target.reset ? undefined : state?.id ?? null),
-      target.cameraId ?? (target.reset ? undefined : cameraId))
+    const holder = source.closest<HTMLElement>('[data-block-id]')
+    const blockId = holder?.dataset.blockId
+    const deliver = (command: Parameters<typeof resolveGlxNavigation>[3]) => {
+      if (!active) return
+      const target = resolveGlxNavigation(project, active.id, state?.id ?? null, command, blockId)
+      if (!target) return
+      if (target.restart) clearVisits()
+      show(target.pageId, target.stateId ?? (target.reset ? undefined : state?.id ?? null),
+        target.cameraId ?? (target.reset ? undefined : cameraId))
+    }
+    if (event.data.placement === true) {
+      const block = blocksForPage(project, active.id).find(b => b.id === blockId)
+      if (holder && block?.onClick) runPlacementClick(holder, block.onClick, deliver)
+    } else deliver(event.data)
   }
   window.addEventListener('message', navigate)
   async function read(): Promise<ObservationWorkerResult> {
@@ -94,12 +114,13 @@ function mount(input: ObservationWorkerInput) {
     do { waiting = pending; await waiting } while (waiting !== pending)
     if (!active) throw new Error('预览窗口已关闭')
     const locationId = active.id
-    const visible = canvas.blocks.filter(b => b.pageId === locationId && (!state?.visibleBlockIds || state.visibleBlockIds.includes(b.id)))
+    const visible = blocksForPage(project, locationId).filter(b => blockVisibleForReader(b, state))
     const camera = canvas.cameras.find(c => c.id === cameraId)
     return { locationId, stateId: state?.id ?? null, diagnostics: [...diagnostics],
       structure: [active.title, active.path, ...state ? [state.name] : [], ...camera ? [camera.name] : [], ...visible.map(b => b.path)] }
   }
   function clearVisits() {
+    cancelPlacementClicks(container)
     active = undefined
     complete?.()
     for (const { root } of visits.values()) root.unmount()

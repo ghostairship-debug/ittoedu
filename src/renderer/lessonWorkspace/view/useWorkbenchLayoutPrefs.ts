@@ -16,11 +16,12 @@ export interface WorkbenchLayoutPrefs {
   sessionsRatio: number
 }
 export const STORAGE_KEY = 'guoling-workbench-layout-v2'
+export type LayoutPreset = 'standard' | 'content' | 'developer' | 'content-ai'
 export const DEFAULT_PREFS: WorkbenchLayoutPrefs = {
   navWidth: 194, openInspectors: [], chatWidth: 344, assistantDock: 'bottom', navCollapsed: false, contentClosed: false,
   chatClosed: false, explorerOpen: true, conversationsOpen: true, sessionsHeight: 260, sessionsRatio: 0.5,
 }
-export const LAYOUT_LIMITS = { nav: { min: 180, max: 440 }, chat: { min: 280, max: 640 }, sessions: { min: 160, max: 500 }, content: 320 } as const
+export const LAYOUT_LIMITS = { nav: { min: 180, max: 440 }, chat: { min: 280, max: 640 }, sessions: { min: 160, max: 500 }, content: 520 } as const
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(value)))
 export function parseLayoutPrefs(raw: string | null): WorkbenchLayoutPrefs {
   try {
@@ -43,23 +44,35 @@ export function parseLayoutPrefs(raw: string | null): WorkbenchLayoutPrefs {
   } catch { return { ...DEFAULT_PREFS } }
 }
 export function resolveWorkbenchWidths(prefs: WorkbenchLayoutPrefs, available: number) {
-  let nav = prefs.navCollapsed ? 0 : prefs.navWidth
-  let chat = prefs.chatClosed ? 0 : prefs.chatWidth
   const content = !prefs.contentClosed
-  const gaps = (nav && (content || chat) ? 5 : 0) + (chat && content ? 5 : 0)
-  // Make room for a canvas and its inspector before reducing the scale of either rail.
-  const editorWidth = content ? (chat && nav ? 400 : LAYOUT_LIMITS.content) : 0
+  // A narrow window borrows the bottom dock and a flyout. Never overwrite
+  // the user's desktop split or shrink type and hit targets with CSS zoom.
+  const editorWidth = content ? LAYOUT_LIMITS.content : 400
+  const canDockRight = available >= editorWidth + LAYOUT_LIMITS.chat.min + 5
+  const dock = canDockRight ? prefs.assistantDock : 'bottom'
+  let chat = content && !prefs.chatClosed && dock === 'right' ? prefs.chatWidth : 0
+  const drawer = available < editorWidth + LAYOUT_LIMITS.nav.min + 5 + (chat ? LAYOUT_LIMITS.chat.min + 5 : 0)
+  let nav = prefs.navCollapsed || drawer ? 0 : prefs.navWidth
+  const gaps = (nav ? 5 : 0) + (chat ? 5 : 0)
   let excess = Math.max(0, nav + chat + gaps + editorWidth - available)
   const shrinkChat = Math.min(excess, Math.max(0, chat - LAYOUT_LIMITS.chat.min)); chat -= shrinkChat; excess -= shrinkChat
   const shrinkNav = Math.min(excess, Math.max(0, nav - LAYOUT_LIMITS.nav.min)); nav -= shrinkNav
-  const railScale = content && nav && chat ? Math.min(1, Math.max(0.67, (available - gaps - editorWidth) / (nav + chat))) : 1
-  return { nav, chat, railScale, content, navSplitter: nav > 0 && (content || chat > 0), chatSplitter: chat > 0 && content }
+  return { nav, chat, dock, canDockRight, drawer, editorWidth, content, navSplitter: nav > 0, chatSplitter: chat > 0 }
 }
-export function useWorkbenchLayoutPrefs() {
+export function useWorkbenchLayoutPrefs(hasContent = true) {
   const [availableWidth, setAvailableWidth] = useState(() => window.innerWidth)
   const [prefs, setPrefs] = useState<WorkbenchLayoutPrefs>(() => {
     try { return parseLayoutPrefs(window.localStorage.getItem(STORAGE_KEY)) } catch { return { ...DEFAULT_PREFS } }
   })
+  const sizes = resolveWorkbenchWidths({ ...prefs, contentClosed: prefs.contentClosed || !hasContent }, availableWidth)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const dismissDrawer = useCallback(() => setDrawerOpen(false), [])
+  useEffect(() => { if (!sizes.drawer) dismissDrawer() }, [sizes.drawer, dismissDrawer])
+  const setGroup = useCallback((group: 'explorerOpen' | 'conversationsOpen', open: boolean) => {
+    if (open && sizes.drawer) setDrawerOpen(true)
+    setPrefs(prev => ({ ...prev, [group]: open, navCollapsed: open && !sizes.drawer ? false : prev.navCollapsed }))
+  }, [sizes.drawer])
+  const setExplorerOpen = useCallback((open: boolean) => setGroup('explorerOpen', open), [setGroup])
   const current = useRef(prefs); current.current = prefs
   const dragging = useRef(false)
   const persist = useCallback(() => {
@@ -73,7 +86,8 @@ export function useWorkbenchLayoutPrefs() {
     setPrefs(prev => ({ ...prev, [key]: !prev[key] }))
   }, [])
   return {
-    prefs, availableWidth, setAvailableWidth,
+    prefs, availableWidth, setAvailableWidth, sizes, dismissDrawer,
+    navVisible: sizes.drawer ? drawerOpen : !prefs.navCollapsed,
     beginResize: () => { dragging.current = true },
     endResize: () => { dragging.current = false; persist() },
     setNavWidth: (width: number) => set('navWidth', clamp(width, LAYOUT_LIMITS.nav.min, LAYOUT_LIMITS.nav.max)),
@@ -84,18 +98,22 @@ export function useWorkbenchLayoutPrefs() {
     setChatWidth: (width: number) => set('chatWidth', clamp(width, LAYOUT_LIMITS.chat.min, LAYOUT_LIMITS.chat.max)),
     setSessionsHeight: (height: number) => set('sessionsHeight', clamp(height, LAYOUT_LIMITS.sessions.min, LAYOUT_LIMITS.sessions.max)),
     setSessionsRatio: (ratio: number) => set('sessionsRatio', Math.max(0.15, Math.min(0.85, ratio))),
-    applyPreset: (preset: 'standard' | 'content' | 'content-ai') => setPrefs(prev => ({ ...prev,
-      assistantDock: preset === 'content-ai' ? 'right' : 'bottom', navCollapsed: preset !== 'standard', openInspectors: [], contentClosed: false, chatClosed: preset === 'content',
-      explorerOpen: true, conversationsOpen: true })),
-    toggleNav: () => toggle('navCollapsed'),
-    setNavCollapsed: (closed: boolean) => set('navCollapsed', closed),
+    applyPreset: (preset: LayoutPreset) => {
+      dismissDrawer()
+      setPrefs(prev => ({ ...prev,
+        assistantDock: preset === 'content-ai' || preset === 'developer' ? 'right' : 'bottom',
+        navCollapsed: preset === 'content-ai' || preset === 'content',
+        openInspectors: [], contentClosed: false, chatClosed: preset === 'content',
+        explorerOpen: true, conversationsOpen: preset !== 'developer' }))
+    },
+    toggleNav: () => sizes.drawer ? setDrawerOpen(open => !open) : toggle('navCollapsed'),
     toggleContentClosed: () => toggle('contentClosed'),
     setContentClosed: (closed: boolean) => set('contentClosed', closed),
     toggleChatClosed: () => toggle('chatClosed'),
     setChatClosed: (closed: boolean) => set('chatClosed', closed),
-    setExplorerOpen: (open: boolean) => setPrefs(prev => ({ ...prev, explorerOpen: open, navCollapsed: open ? false : prev.navCollapsed })),
-    setConversationsOpen: (open: boolean) => setPrefs(prev => ({ ...prev, conversationsOpen: open, navCollapsed: open ? false : prev.navCollapsed })),
-    resetLayout: () => setPrefs({ ...DEFAULT_PREFS }),
+    setExplorerOpen,
+    setConversationsOpen: (open: boolean) => setGroup('conversationsOpen', open),
+    resetLayout: () => { dismissDrawer(); setPrefs({ ...DEFAULT_PREFS }) },
   }
 }
 export type WorkbenchLayoutController = ReturnType<typeof useWorkbenchLayoutPrefs>

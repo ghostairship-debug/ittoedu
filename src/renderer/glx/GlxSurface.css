@@ -1,4 +1,5 @@
 .glx-surface {
+  position: relative;
   min-width: 0;
   min-height: 0;
   width: 100%;
@@ -35,13 +36,26 @@
   color-scheme: light;
   color: #182e32;
   position: relative;
-  background: white;
+  background: white center / cover no-repeat;
   box-shadow: var(--shadow-md);
   isolation: isolate;
 }
 .glx-surface-block {
   position: absolute;
   overflow: hidden;
+}
+.glx-surface-block[data-transparent-target] > .glx-surface-original { opacity: 0 }
+.glx-surface-block[data-transparent-target]:is([data-hover=true], [data-selected=true])::after {
+  content: '透明互动区';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  padding: 2px 5px;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  color: white;
+  background: var(--glx-focus);
+  pointer-events: none;
 }
 .glx-surface-original {
   width: 100%;
@@ -57,10 +71,10 @@
 .glx-surface[data-preview=false] .glx-surface-original {
   pointer-events: none;
 }
-.glx-surface[data-preview=false]:not([data-readonly=true]) .glx-surface-block:not([data-inner-edit=true]) {
+.glx-surface[data-preview=false]:not([data-readonly=true]) .glx-surface-block:not([data-inner-edit=true], [data-locked=true]) {
   cursor: move;
 }
-.glx-surface[data-preview=false] .glx-surface-block:is(:hover, [data-selected=true]) {
+.glx-surface[data-preview=false] .glx-surface-block:not([data-locked=true]):is([data-hover=true], [data-selected=true]) {
   outline: 1.5px solid var(--glx-focus);
 }
 .glx-surface[data-hand=true] :is(.glx-surface-block, .glx-surface-viewport) {
@@ -113,9 +127,69 @@
 .glx-surface-selection > [data-resize]:hover {
   background: var(--glx-focus);
 }
+.glx-surface-selection > [data-rotate] {
+  position: absolute;
+  left: 50%;
+  top: -25px;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  cursor: grab;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  background: var(--panel-bg);
+  color: var(--glx-focus);
+  box-shadow: var(--shadow-sm);
+  border: 1px solid var(--glx-focus);
+  border-radius: 50%;
+}
+.glx-surface-selection > [data-rotate] svg { width: 13px; height: 13px }
+.glx-surface-selection > [data-rotate]:hover { background: var(--accent-soft) }
+.glx-surface-guide {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  background: #d85695;
+}
 .glx-surface-marquee {
   background: color-mix(in srgb, var(--glx-focus) 14%, transparent);
 }
+.glx-surface-controls { display: contents }
+.glx-surface-floating, .glx-surface-overlap {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--radius-md);
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+  max-width: min(400px, calc(100% - 12px));
+  overflow: auto;
+  scrollbar-width: thin;
+  font-size: 12px;
+  box-sizing: border-box;
+}
+.glx-surface-floating { transform: translateX(-50%); align-items: center }
+.glx-surface-floating > span { flex: none; margin: 0 3px; font-variant-numeric: tabular-nums }
+.glx-surface-overlap { width: 190px; max-height: 160px; flex-direction: column }
+.glx-surface-overlap > strong { padding: 5px 8px }
+.glx-surface-overlap > button {
+  flex-shrink: 0;
+  background: transparent;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  padding: 6px 8px;
+  color: var(--text-primary);
+  border: 0;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  text-align: left;
+}
+.glx-surface-overlap > button:hover { background: var(--panel-bg-hover) }
 .glx-surface-tools {
   min-width: 0;
   display: flex;
@@ -130,9 +204,12 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.glx-surface-tools > button {
-  display: grid;
-  place-items: center;
+:is(.glx-surface-tools, .glx-surface-floating) > button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
   padding: 0 6px;
   background: transparent;
   border: none;
@@ -143,16 +220,16 @@
   height: 28px;
   flex: none;
 }
-.glx-surface-tools > button[aria-label="实际大小"] { min-width: 47px }
-.glx-surface-tools > button svg { width: 16px; height: 16px }
-.glx-surface-tools > i { flex: none; width: 1px; height: 15px; background: var(--border); margin: 0 5px }
-.glx-surface-tools > button:not(:disabled):hover { background: var(--panel-bg-hover); color: var(--text-primary) }
-.glx-surface-tools > button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent) }
-.glx-surface-tools > button[aria-label="移出画布"]:hover { background: var(--danger-soft); color: var(--danger) }
+:is(.glx-surface-tools, .glx-surface-floating) > button[aria-label="实际大小"] { min-width: 47px }
+:is(.glx-surface-tools, .glx-surface-floating) > button svg { width: 16px; height: 16px }
+:is(.glx-surface-tools, .glx-surface-floating) > i { flex: none; width: 1px; height: 15px; background: var(--border); margin: 0 5px }
+:is(.glx-surface-tools, .glx-surface-floating) > button:not(:disabled):hover { background: var(--panel-bg-hover); color: var(--text-primary) }
+:is(.glx-surface-tools, .glx-surface-floating) > button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent) }
+:is(.glx-surface-tools, .glx-surface-floating) > button[aria-label="移出画布"]:hover { background: var(--danger-soft); color: var(--danger) }
 .glx-surface-size { margin-left: auto; padding-left: 6px }
 @container (max-width: 675px) {
   .glx-surface-tools { gap: 0; padding: 0 4px }
-  .glx-surface-tools > i { margin: 0 3px }
+  :is(.glx-surface-tools, .glx-surface-floating) > i { margin: 0 3px }
   .glx-surface-tools > span:not([role=status]) { display: none }
-  .glx-surface-tools > button[aria-label="缩小"] { margin-left: auto }
+  :is(.glx-surface-tools, .glx-surface-floating) > button[aria-label="缩小"] { margin-left: auto }
 }

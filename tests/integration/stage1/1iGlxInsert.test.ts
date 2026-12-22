@@ -153,6 +153,34 @@ it('attaches a WebVTT original to the selected media in one undo step, without a
   expect(reader.html).toContain('data:text/vtt')
 })
 
+it('全局音视频可在适用页添加字幕，锁定和排除页不改原件，本页新放置单独排层', async () => {
+  const { root, session, target, data } = await fixture()
+  const file = path.join(root, '字幕.vtt')
+  await fs.writeFile(file, 'WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n回顾\n')
+  await insertGlxFile(session, material('motion.webm'), target())
+  await addGlxPage(session, target())
+  const blockId = data().canvas.blocks[0].id
+  const pageId = data().deck.pages[1].id
+  const scope = () => ({ ...target(), pageId, blockId })
+  const change = (locked: boolean, exclude = false) => applyProjectEditToSession(session, {
+    operationId: randomUUID(), expectedRevision: target().baseRevision, operations: [
+      { op: 'block.update', blockId, patch: { locked, global: exclude
+        ? { layer: 'front', mode: 'except', pageIds: [pageId] } : { layer: 'front', mode: 'all' } } },
+    ],
+  }, { actor: 'human' })
+  await change(true)
+  await expect(insertGlxFile(session, file, scope())).rejects.toThrow(/解锁/)
+  await change(false, true)
+  await expect(insertGlxFile(session, file, scope())).rejects.toThrow(/本页/)
+  expect(data().canvas.blocks[0].captions).toBeUndefined()
+  await change(false)
+  await insertGlxFile(session, file, scope())
+  await insertGlxFile(session, material('parabola-blue.svg'), target())
+  const project = data()
+  expect(project.files[project.canvas.blocks[0].captions!]).toContain('回顾')
+  expect(project.canvas.blocks[1].frame.z).toBe(1)
+})
+
 it('trims in place, undoes geometry and cuts, then plays the same range and original cues in preview and offline', async () => {
   const { root, session, target, data, undo, reopen } = await fixture()
   const edit = (...operations: ProjectEditInput['operations']) => applyProjectEditToSession(session, {

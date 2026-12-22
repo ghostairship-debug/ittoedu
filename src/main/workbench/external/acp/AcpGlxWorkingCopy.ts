@@ -3,6 +3,7 @@ import type { DocumentHostService } from '../../DocumentHostService'
 import { createGlxProjectSession } from '../../glx/GlxV2ProjectAdapter'
 import type { ExternalMcpServiceOptions } from '../ExternalMcpService'
 import type { GlxWorkingCopyHost, GlxWorkingCopyResult } from '../GlxWorkingCopyBridge'
+import { glxConflictExcerpt } from '../../execution/mergeGlxSource'
 
 /** Preserve the entire pending batch as ordinary files in an independent,
  * protected draft. Only the recovery document ID goes to the conversation. */
@@ -24,8 +25,18 @@ function recoveryModel(result: Extract<GlxWorkingCopyResult, { status: 'conflict
       return '冲突　' + item.path
     }),
     ...result.pending.map(item => (item.external === undefined ? '提议删除　' : '提议写入　') + item.path)]
-  files['index.html'] = Buffer.from('<!doctype html><meta charset="utf-8"><title>外接修改恢复</title><pre>'
-    + lines.join('\n').replaceAll('&', '&amp;').replaceAll('<', '&lt;') + '</pre>')
+  const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+  const comparisons = result.conflicts.map(({ path, human, external }) => {
+    if (typeof human !== 'string' || typeof external !== 'string') return ''
+    const { before, after, truncated } = glxConflictExcerpt(human, external)
+    return '<h2>' + escape(path) + '</h2><section><div><h3>保留的手改</h3><pre>' + escape(before)
+      + '</pre></div><div><h3>外接提议</h3><pre>' + escape(after) + '</pre></div></section>'
+      + (truncated ? '<p>仅显示第一处差异附近的片段。完整内容见 current 和 proposal。</p>' : '')
+  })
+  files['index.html'] = Buffer.from('<!doctype html><meta charset="utf-8"><title>外接修改恢复</title>'
+    + '<style>body{margin:24px;font:16px/1.6 system-ui}section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}'
+    + 'pre,h2{white-space:pre-wrap;overflow-wrap:anywhere}section pre{background:#f3f5f7;padding:12px}</style>'
+    + '<pre>' + escape(lines.join('\n')) + '</pre>' + comparisons.join(''))
   return createGlxModel({ title: '外接修改恢复', entry: 'index.html', files })
 }
 

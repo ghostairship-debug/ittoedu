@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { BrowserWindow } from 'electron'
 import { unzipSync } from 'fflate'
@@ -7,7 +7,7 @@ import { expect, it, vi } from 'vitest'
 import { operateGlx } from '../../src/main/workbench/glx/GlxDesktopService'
 import { exportGlxOriginal, exportGlxReader, prepareGlxReader } from '../../src/main/workbench/glx/GlxDelivery'
 import { applyOfficeContent, inspectOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
-import { projectModel } from '../helpers/glxOfficeSession'
+import { projectModel, roster } from '../helpers/glxOfficeSession'
 import { block, programSession } from '../helpers/glxProgramSession'
 
 const dialog = vi.hoisted(() => ({ showSaveDialog: vi.fn() }))
@@ -50,6 +50,35 @@ it('does not silently switch to a newer draft while the native save dialog is op
   await expect(exportGlxOriginal(h.owner, before, path, destination)).rejects.toThrow('工程已变化')
   await expect(stat(destination)).rejects.toMatchObject({ code: 'ENOENT' })
   expect(h.snapshot().files[path]).toBe('<p>新稿</p>')
+})
+
+it('reports the placed HTML with a broken relative image, preserves a previous output and retries the unsaved repair', async () => {
+  const source = '子目录/图表.html', html = '<img src="../素材/缺失.png?x=1">'
+  const h = await programSession({ [path]: '<p>当前稿</p>', [source]: html, '图表.html': '<p>同名文件</p>' })
+  await h.project([{ op: 'block.place', block: block('chart', source) }])
+  const destination = join(h.root, '已存在.html'), retry = join(h.root, '改后.html')
+  await writeFile(destination, '保留成品')
+  dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: destination })
+  await expect(deliver(h)).rejects.toMatchObject({ name: 'UserFacingError',
+    message: expect.stringContaining('「素材/缺失.png」，请检查引用路径。\n相关原件 · 子目录/图表.html') })
+  await h.author(source, html, '<p>修订后的图表</p>')
+  dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: destination })
+  await expect(deliver(h)).rejects.toMatchObject({ title: '目标文件已存在' })
+  expect(await readFile(destination, 'utf8')).toBe('保留成品')
+  dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: retry })
+  await expect(deliver(h)).resolves.toMatchObject({ path: retry })
+  expect(await readFile(retry, 'utf8')).toContain('修订后的图表')
+  expect(h.owner.read().dirty).toBe(true)
+})
+
+it('identifies the workbook requiring public cells even when another placed filename is its suffix', async () => {
+  const xlsx = await roster()
+  const h = await programSession({ [path]: '<p>当前稿</p>', '六月 总额.xlsx': xlsx, '总额.xlsx': xlsx })
+  await h.project([{ op: 'block.place', block: block('june', '六月 总额.xlsx') },
+    { op: 'block.place', block: block('all', '总额.xlsx') }])
+  dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: join(h.root, '月报.html') })
+  await expect(deliver(h)).rejects.toMatchObject({ name: 'UserFacingError',
+    message: expect.stringMatching(/公开单元格.*\n相关原件 · 六月 总额\.xlsx$/) })
 })
 
 it.each(['html', 'zip'])('exports the captured %s content and image bytes, with no partial output on cancellation', async extension => {

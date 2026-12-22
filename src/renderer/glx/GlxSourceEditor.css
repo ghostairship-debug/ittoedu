@@ -12,17 +12,28 @@
   --source-border: var(--border, #dce2e6);
   --source-accent: #087e71;
 }
-.glx-source-tools, .glx-source-fields, .glx-source-code span {
+.glx-source-tools, .glx-source-fields, .glx-source-heading {
   display: flex;
   gap: 8px;
   align-items: center;
 }
 .glx-source-tools {
-  flex-wrap: wrap;
+  flex: none;
   padding: 9px 12px;
   border-bottom: 1px solid var(--source-border);
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
-.glx-source-tools strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.glx-source-tools strong, .glx-source-selected span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.glx-source-tools strong { flex: 1; min-width: 36px }
+.glx-source-tools button { flex: none; white-space: nowrap }
+.glx-source-tools button.glx-source-selected {
+  flex: 0 1 auto;
+  max-width: 16%;
+  min-width: 56px;
+  color: var(--source-accent);
+  background: color-mix(in srgb, var(--source-accent) 8%, transparent);
+}
 .glx-source-editor :is(button,select) {
   display: inline-flex;
   align-items: center;
@@ -71,13 +82,23 @@
 .glx-source-pick { position: absolute; inset: 0; overflow: hidden; cursor: crosshair; touch-action: none }
 .glx-source-outline { position: absolute; pointer-events: none; outline: 2px solid #07978b; background: #15af9714 }
 .glx-source-panel { min-width: min(310px, 100%); padding: 12px; overflow: auto }
+.glx-source-body[data-source-open=false] { flex-direction: column }
+.glx-source-body[data-source-open=false] .glx-source-panel {
+  flex: 0 0 min(148px, 40%);
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border-top: 1px solid var(--source-border);
+}
 .glx-source-fields:empty { display: none }
+.glx-source-fields { flex: none; flex-wrap: wrap; gap: 5px }
 .glx-source-fields select { flex: 1 }
+.glx-source-fields select:not(.glx-source-order select) { min-width: min(96px, 100%) }
 .glx-source-order { display: flex; flex-direction: column; gap: 6px }
 .glx-source-order select:first-child { flex: 2 }
 .glx-source-order select:last-child { flex: 0 0 88px }
 .glx-source-order small { color: var(--text-secondary, #506366) }
 .glx-source-field { display: flex; flex-direction: column; gap: 5px; overflow-wrap: anywhere }
+.glx-source-field, .glx-source-order, .glx-source-panel > button { flex: none }
 .glx-source-editor textarea {
   box-sizing: border-box;
   width: 100%;
@@ -92,10 +113,37 @@
 .glx-source-editor textarea:focus { outline: 2px solid var(--source-accent); outline-offset: -1px }
 .glx-source-formula { font-size: 20px; overflow: auto; padding: 9px 0; flex-shrink: 0 }
 .glx-source-code { min-height: 140px; gap: 6px }
-.glx-source-code textarea { flex: 1; resize: none; tab-size: 2; background: var(--canvas-workspace, #f7f9fb) }
+.glx-source-code[hidden] { display: none }
+.glx-source-heading { min-height: 24px }
+.glx-source-heading button { margin-left: auto; height: 24px; font-size: 12px }
+.glx-source-text { flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden }
+.glx-source-text pre, .glx-source-measure, .glx-source-text textarea { font: 13px/19px Consolas, monospace; tab-size: 2 }
+.glx-source-text pre {
+  flex: none;
+  box-sizing: content-box;
+  margin: 0;
+  padding: 9px 8px 0 0;
+  text-align: right;
+  color: var(--text-secondary, #506366);
+  user-select: none;
+}
+.glx-source-measure { position: absolute; visibility: hidden; white-space: pre; width: max-content }
+.glx-source-text textarea { flex: 1; min-width: 0; resize: none; background: var(--canvas-workspace, #f7f9fb) }
+@container (max-width: 880px) {
+  .glx-source-tools { gap: 5px; padding: 6px 8px }
+  .glx-source-tools button { padding: 0 7px }
+  .glx-source-tools button:is(.glx-source-organize, [aria-label="还原输入"]) span { display: none }
+}
 @container (max-width: 740px) {
   .glx-source-body { flex-direction: column }
   .glx-source-scene { flex: 1; padding: 8px 12px }
   .glx-source-panel { flex: 1.2; padding: 8px 12px }
+  .glx-source-tools button:is([aria-pressed], [aria-expanded]) span { display: none }
+}
+@container (max-width: 520px) {
+  .glx-source-tools button:not(.glx-source-selected) span { display: none }
+  .glx-source-tools strong:has(+ .glx-source-selected) { display: none }
+  .glx-source-tools button.glx-source-selected { flex: 1; max-width: none }
+  .glx-source-scene small { display: none }
 }
 .glx-source-stage:has(iframe[data-stale=true]) .glx-source-pick { pointer-events: none; }

@@ -20,7 +20,9 @@ export type GlxAction =
   | { type: 'office'; action: 'office.inspect' | 'office.edit'; input: unknown }
   | { type: 'project'; operations: ProjectEditInput['operations'] }
   | { type: 'source'; path: string; source: string }
-  | { type: 'image'; pageId: string; blockId: string; change: GlxImageChange }
+  | { type: 'sources'; changes: Array<{ path: string; before?: string; after: string }>; operations?: ProjectEditInput['operations'] }
+  | { type: 'image'; pageId: string; blockId?: string; change: GlxImageChange
+      stateId?: string; point?: { x: number; y: number }; replaceShared?: boolean }
   | { type: 'bindings'; bindings: ProjectData['bindings']; change?: { path: string; before: string; after: string } }
   | { type: 'insert'; pageId: string; blockId?: string; source?: GlxImportSource }
   | { type: 'add-page'; pageId: string; importFile?: boolean }

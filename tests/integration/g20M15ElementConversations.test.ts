@@ -87,6 +87,31 @@ async function edit(documents: DocumentHostService, documentId: string, change: 
   await port.commit(next, port.revision)
 }
 
+it.each(['bottom', 'card'])('L04 %s document grant tracks all writes without making the first selected item the new target', async mode => {
+  let f!: Awaited<ReturnType<typeof fixture>>
+  f = await fixture(async () => edit(f.documents, f.opened.documentId, project => {
+    project.canvas.blocks[0]!.frame.x = 420
+    project.canvas.blocks[1]!.frame.y = 500
+    project.files['c.html'] = '<p>按示范统一</p>'
+  }))
+  const conversation = mode === 'bottom' ? f.session : await f.service.operate({ type: 'create-conversation', workspaceId: f.workspaceId,
+    element: { kind: 'element', documentId: f.opened.documentId, label: '多选' } }) as ConversationRecord
+  const a = objectReference(f.opened, 'a'), b = objectReference(f.opened, 'b')
+  const request = await f.service.operate({ type: 'send', workspaceId: f.workspaceId, conversationId: conversation.conversationId,
+    submissionId: randomUUID(), expectedRevision: conversation.revision, text: '按两处示范统一其他内容',
+    documents: [{ ...a, writable: [{ kind: 'document' }], selection: [...a.selection!, ...b.selection!] }], attachments: [] }) as ExecutionSendResult
+  if (request.run) await f.service.engine.wait(request.run.runId)
+  const { submissionId } = request.submission
+  await vi.waitFor(async () => expect(await f.service.operate({ type: 'element-change', submissionId })).toMatchObject({ state: 'applied' }))
+  expect(await f.service.operate({ type: 'element-change', submissionId })).not.toHaveProperty('target')
+  await edit(f.documents, f.opened.documentId, project => { project.canvas.blocks[0]!.frame.x = 800 })
+  expect(await f.service.operate({ type: 'element-revert', submissionId, direction: 'undo' })).toMatchObject({ status: 'applied' })
+  const live = createGlxProjectSession(f.documents.registry.get(f.opened.documentId)).snapshot()
+  expect(live.canvas.blocks[0]!.frame.x).toBe(800)
+  expect(live.canvas.blocks[1]!.frame.y).toBe(160)
+  expect(live.files['c.html']).toBe('<p>结语</p>')
+})
+
 it('R11 unsubmitted card input survives restart as a visible draft without sending or losing frozen references', async () => {
   const f = await fixture()
   const card = await f.service.operate({ type: 'create-conversation', workspaceId: f.workspaceId,

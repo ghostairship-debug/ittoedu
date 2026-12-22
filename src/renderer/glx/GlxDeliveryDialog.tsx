@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { CircleCheck, FileDown, FolderOpen, Globe, Info, X } from 'lucide-react'
+import { entryPage, type ProjectData } from '../../core/v2/guolingProject'
 import { isSourcePath } from '../../core/v2/projectPaths'
 import type { GlxDeliveryRequest } from '../../shared/workbench/glxDelivery'
 import type { IndependentCopyReceipt, PortableOfficePreview } from '../../shared/workbench/portableOffice'
@@ -8,6 +9,11 @@ import './GlxDeliveryDialog.css'
 
 type Receipt = { path: string; warnings?: string[]; copy?: IndependentCopyReceipt }
 interface Props {
+  open?: boolean
+  project?: ProjectData
+  dirty?: boolean
+  onLocate?(pageId: string, blockId?: string): void
+  onBindings?(): void
   files: readonly string[]
   protectedByPassword: boolean
   documentId?: string
@@ -24,9 +30,9 @@ const choices = [
   { type: 'original', title: '单个原件', icon: FileDown, action: '导出原件' },
 ] as const
 
-export function GlxDeliveryDialog({ files, protectedByPassword, onClose, deliver,
+export function GlxDeliveryDialog({ open = true, project: draft, dirty, onLocate, onBindings, files, protectedByPassword, onClose, deliver,
   documentId, epoch, revision, workspaceDirectory: directory }: Props) {
-  const sources = files.filter(isSourcePath)
+  const sources = open ? files.filter(isSourcePath) : []
   const [mode, setMode] = useState<typeof choices[number]['type'] | 'copy'>('reader')
   const project = mode === 'project' || mode === 'copy'
   const documents = window.desktopAPI?.documents
@@ -35,7 +41,8 @@ export function GlxDeliveryDialog({ files, protectedByPassword, onClose, deliver
   const [selected, setSelected] = useState<string[]>([])
   const [refresh, setRefresh] = useState(0)
   const [previewError, setPreviewError] = useState('')
-  const [sourcePath, setSource] = useState(sources[0] ?? '')
+  const [chosen, setSource] = useState<string>()
+  const sourcePath = chosen ?? sources[0] ?? ''
   const [enhanced, setEnhanced] = useState(false)
   const [preventCopy, setPreventCopy] = useState(true)
   const [visible, setVisible] = useState('')
@@ -47,18 +54,50 @@ export function GlxDeliveryDialog({ files, protectedByPassword, onClose, deliver
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const inFlight = useRef(false)
+  const form = useRef<HTMLFormElement>(null)
 
   useEffect(() => {
-    setSelected([]); setPreview(undefined); setPreviewError('')
+    if (!open) {
+      clearPasswords()
+      setError('')
+      setResult(null)
+      return
+    }
+    const previous = document.activeElement
+    form.current?.querySelector<HTMLInputElement>('input[name=deliveryType]:checked')?.focus()
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected && document.activeElement === document.body)
+        previous.focus({ preventScroll: true })
+    }
+  }, [open])
+
+  useEffect(() => { setLocked(protectedByPassword) }, [protectedByPassword])
+  useEffect(() => {
+    if (!error || pending) return
+    form.current?.querySelector<HTMLButtonElement>('button[type=submit]')?.focus()
+    form.current?.querySelector('.glx-delivery__failure')?.scrollIntoView?.({ block: 'nearest' })
+  }, [error, pending])
+
+  useEffect(() => {
+    if (!open) return
+    setPreview(undefined); setPreviewError('')
     if (mode !== 'copy' || !documents?.previewOfficeCopy || !documentId || !epoch) return
     let active = true
     void documents.previewOfficeCopy(documentId, epoch, directory).then(value => {
-      if (active) setPreview(value)
+      if (active) {
+        setPreview(value)
+        setSelected(ids => ids.filter(id => value.groups.some(group => group.id === id)))
+      }
     }, reason => {
-      if (active) setPreviewError(reason instanceof Error ? reason.message : '读取关联失败，请重新核对。')
+      if (active) {
+        setSelected([])
+        setPreviewError(reason instanceof Error ? reason.message : '读取关联失败，请重新核对。')
+      }
     })
     return () => { active = false }
-  }, [mode, documentId, epoch, directory, refresh, documents])
+  }, [open, mode, documentId, epoch, directory, refresh, documents])
+
+  if (!open) return null
 
   const stale = preview && revision !== undefined && preview.revision !== revision
   const mismatch = confirmation.length > 0 && confirmation !== password
@@ -72,6 +111,13 @@ export function GlxDeliveryDialog({ files, protectedByPassword, onClose, deliver
     setConfirmation('')
   }
 
+  const paths = new Set(error.split('\n').filter(line => line.startsWith('相关原件 · ')).map(line => line.slice('相关原件 · '.length)))
+  const locations = draft && paths.size ? [
+    ...draft.deck.pages.filter(page => paths.has(page.path)).map(page => ({ pageId: page.id, blockId: undefined, path: page.path })),
+    ...draft.canvas.blocks.filter(block => paths.has(block.path)).map(block => ({ pageId: block.pageId, blockId: block.id, path: block.path })),
+  ] : []
+  const locate = (action: () => void) => { onClose(); action() }
+
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (inFlight.current || invalid || result) return
@@ -84,7 +130,7 @@ export function GlxDeliveryDialog({ files, protectedByPassword, onClose, deliver
         const copy = preview && selected.length
           ? await documents.saveIndependentCopy(documentId, epoch, { directory, revision: preview.revision, selected })
           : await documents.saveIndependentCopy(documentId, epoch)
-        if (copy) setResult({ path: copy.path, copy })
+        if (copy) { setSelected([]); setResult({ path: copy.path, copy }) }
         return
       }
       const request: GlxDeliveryRequest = mode === 'project' ? { type: mode, passphrase: locked ? password : null }
@@ -121,7 +167,7 @@ export function GlxDeliveryDialog({ files, protectedByPassword, onClose, deliver
   }
 
   return createPortal(<div className="modal-backdrop" role="presentation">
-    <form className="modal glx-delivery" role="dialog" aria-modal="true" aria-labelledby="glx-delivery-title"
+    <form ref={form} className="modal glx-delivery" role="dialog" aria-modal="true" aria-labelledby="glx-delivery-title"
       aria-busy={pending} onSubmit={submit} onKeyDown={handleKeys} onChange={() => setError('')}>
       <header>
         <h2 className="modal__title" id="glx-delivery-title">交付中心</h2>
@@ -135,13 +181,18 @@ export function GlxDeliveryDialog({ files, protectedByPassword, onClose, deliver
       </div> : <fieldset disabled={pending} aria-label="交付设置">
         <div className="glx-delivery__types" role="radiogroup" aria-label="交付内容">
           {choices.map(({ type, title, icon: Icon }) => <label key={type}>
-            <input type="radio" name="deliveryType" autoFocus={type === 'reader'} checked={type === 'project' ? project : mode === type}
+            <input type="radio" name="deliveryType" checked={type === 'project' ? project : mode === type}
               onChange={() => { clearPasswords(); setMode(type) }} />
             <Icon size={17} aria-hidden />{title}
           </label>)}
         </div>
+        {draft && <div className="glx-delivery__scope">
+          <strong>当前稿{dirty ? ' · 含未保存修改' : ''}</strong>
+          <span>{mode === 'original' ? '仅取出所选原件'
+            : '全作 ' + draft.deck.pages.length + ' 页 · 入口「' + entryPage(draft).title + '」'}</span>
+        </div>}
         {mode === 'reader' && <>
-          <p>用浏览器离线打开，保留交互和已开放的试算。含媒体时请一并交付配套文件夹，或另存为 ZIP 网页包。</p>
+          <p>用浏览器打开，保留交互和已开放的试算。含媒体时请一并交付配套文件夹，或另存为 ZIP 网页包。外部资源可能需要联网。</p>
           <div className="glx-delivery__options" role="radiogroup" aria-label="网页保护">
             <label><input type="radio" name="profile" checked={!enhanced} onChange={() => setEnhanced(false)} />安全档</label>
             <label><input type="radio" name="profile" checked={enhanced} onChange={() => setEnhanced(true)} />增强档</label>
@@ -183,7 +234,7 @@ export function GlxDeliveryDialog({ files, protectedByPassword, onClose, deliver
             {protectedByPassword && '打开副本仍需原口令。'}</p>
           {documents?.previewOfficeCopy && <div className="glx-delivery__copy">
             <div><strong>外部 Office 引用</strong>
-              <button type="button" className="secondary-button" onClick={() => { setError(''); setRefresh(n => n + 1) }}>重新核对</button>
+              <button type="button" className="secondary-button" onClick={() => { setError(''); if (stale) setSelected([]); setRefresh(n => n + 1) }}>重新核对</button>
             </div>
             {previewError ? <p role="alert">{previewError} 可重新核对，或保留外部引用直接另存。</p>
               : stale ? <p role="alert">当前稿已变化，请重新核对要带入的引用。</p>
@@ -213,19 +264,30 @@ export function GlxDeliveryDialog({ files, protectedByPassword, onClose, deliver
           <p>取出所选文件的当前版本，不包含画布、工程配置或其他依赖。引用其他文件的网页可能需要配套资源。</p>
           {sources.length ? <label className="glx-delivery__source">选择原件
             <select value={sourcePath} onChange={event => setSource(event.target.value)}>
-              {!sources.includes(sourcePath) && <option disabled value={sourcePath}>请重新选择</option>}
+              {!sources.includes(sourcePath) && <option disabled value={sourcePath}>原件已移除，请重新选择 · {sourcePath}</option>}
               {sources.map(path => <option key={path} value={path}>{path}</option>)}
             </select>
           </label> : <p role="status">当前工程没有可导出的原件。</p>}
           <aside><Info size={15} />原件不受工程口令保护，可能包含源码、公式或隐藏数据。请确认后再分享。</aside>
         </>}
-        {error && <p role="alert">{error}</p>}
+        {error && <div className="glx-delivery__failure">
+          <p role="alert">{error}</p>
+          {onBindings && locations.some(item => /\.xlsx$/i.test(item.path)) &&
+            <button type="button" className="secondary-button" onClick={() => locate(onBindings)}>检查公开单元格</button>}
+          {onLocate && draft && locations.map(({ pageId, blockId, path }) => {
+            const pageIndex = draft.deck.pages.findIndex(page => page.id === pageId)
+            return <button type="button" key={JSON.stringify([pageId, blockId])} className="secondary-button"
+              title={path} onClick={() => locate(() => onLocate(pageId, blockId))}>
+              定位到第 {pageIndex + 1} 页 · {draft.deck.pages[pageIndex].title}{blockId && ' / ' + blockId}
+            </button>
+          })}
+        </div>}
       </fieldset>}
       <footer className="modal__actions">
         {result ? <button type="button" className="primary-button" autoFocus onClick={onClose}>完成</button> : <>
           <button type="button" className="secondary-button" disabled={pending} onClick={onClose}>取消</button>
           <button type="submit" className="primary-button" disabled={pending || invalid}>
-            {pending ? '正在交付…' : mode === 'copy' ? '另存独立副本' : choices.find(choice => choice.type === mode)!.action}
+            {pending ? '正在交付…' : error ? '重新交付' : mode === 'copy' ? '另存独立副本' : choices.find(choice => choice.type === mode)!.action}
           </button>
         </>}
       </footer>

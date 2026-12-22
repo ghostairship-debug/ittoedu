@@ -6,7 +6,7 @@ import { renderTextOriginal } from '../../../core/delivery/html'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import { isGlxV2Model } from '../../../core/drivers/GlxV2Driver'
 import { createGlxModel } from '../../../core/drivers/GlxV2Driver'
-import { id, parseProject, type ProjectData } from '../../../core/v2/guolingProject'
+import { blockOnPage, id, parseProject, type ProjectData } from '../../../core/v2/guolingProject'
 import { prepareProjectEdit, type ProjectEditInput } from '../../../core/v2/projectEdit'
 import { pathKey } from '../../../core/v2/projectPaths'
 import { fileResourceMime, originalImageExtension } from '../../../shared/document/fileResourceMime'
@@ -117,8 +117,9 @@ function place(project: ProjectData, input: Placement, source: Source, file: str
   const page = project.deck.pages.find(p => p.id === input.pageId)
   if (!page) throw new Error('要插入的页面已不存在')
   if (source.kind === 'captions') {
-    const block = project.canvas.blocks.find(b => b.id === input.blockId && b.pageId === page.id)
+    const block = project.canvas.blocks.find(b => b.id === input.blockId && blockOnPage(b, page.id))
     if (!block || !project.manifest.media?.includes(block.path)) throw new Error('请先选中本页要添加字幕的音视频')
+    if (block.locked) throw new Error('请先解锁选中的音视频，再添加字幕')
     block.captions = file
     return parseProject(project)
   }
@@ -138,7 +139,7 @@ function place(project: ProjectData, input: Placement, source: Source, file: str
     const blockId = randomUUID()
     const w = input.replaceInitial ? page.width : Math.min(page.width, 640)
     const h = Math.min(page.height, fileResourceMime(file).startsWith('audio/') ? 54 : input.replaceInitial ? page.height : w * 9 / 16)
-    const z = project.canvas.blocks.reduce((z, b) => b.pageId === page.id ? Math.max(z, b.frame.z) : z, 0) + 1
+    const z = project.canvas.blocks.reduce((z, b) => !b.global && b.pageId === page.id ? Math.max(z, b.frame.z) : z, 0) + 1
     operations.push({ op: 'block.place', block: {
       id: blockId, pageId: page.id, path: file, frame: { x: (page.width - w) / 2, y: (page.height - h) / 2, w, h, z },
     } })

@@ -1,0 +1,123 @@
+import { useState } from 'react'
+import { backgroundForPage, type ProjectData } from '../../core/v2/guolingProject'
+import type { ProjectEditInput } from '../../core/v2/projectEdit'
+import { NumberInput } from './GlxInspectorFields'
+import { readNumber, type InspectorForms } from './useGlxInspectorDrafts'
+
+type Page = ProjectData['deck']['pages'][number]
+type Operations = ProjectEditInput['operations']
+
+function common(pages: Page[], field: 'width' | 'height') {
+  return pages.every(page => page[field] === pages[0][field]) ? pages[0]?.[field] : undefined
+}
+
+function colorValue(color = '#ffffff') {
+  return color.length <= 5 ? '#' + color.slice(1, 4).split('').map(n => n + n).join('') : color.slice(0, 7)
+}
+
+export function GlxPageAppearance({ page, selectedPages, project, forms, readOnly }: {
+  page: Page
+  selectedPages: string[]
+  project: ProjectData
+  forms: InspectorForms
+  readOnly?: boolean
+}) {
+  const key = 'size:' + page.id
+  const draft = forms.drafts.get(key)
+  const [scope, setScope] = useState(String(draft?.data.get('scope') ?? 'current'))
+  const [base, setBase] = useState(false)
+  const [reset, clear] = useState(0)
+  const { deck, files, manifest } = project
+  const targets = deck.pages.filter(p => draft?.pages ? draft.pages.includes(p.id)
+    : scope === 'current' ? p.id === page.id : scope === 'selection' ? selectedPages.includes(p.id) : true)
+  const [fit, setFit] = useState(draft?.data.get('fit') === 'scale')
+  const bgKey = (base ? 'deck-bg:' : 'page-bg:') + page.id
+  const active = base ? deck.background : page.background
+  const effective = base ? deck.background : backgroundForPage(project, page)
+  const sources = [...new Set([...Object.keys(files), ...manifest.media ?? []])].filter(s => /\.(png|jpe?g|webp|avif|svg|gif)$/i.test(s))
+  const background = forms.drafts.get(bgKey)
+  const changed = background?.data
+  const basis = (field: 'color' | 'image') => base ? '全作' : active?.[field] ? '本页' : '继承'
+
+  function backgroundChange(current: ProjectData, field: 'color' | 'image', value?: string): Operations {
+    const latest = current.deck.pages.find(p => p.id === page.id)
+    if (!latest) throw new Error('原页面已移除')
+    const prior = base ? current.deck.background : latest.background
+    if (prior?.[field] !== active?.[field] && value !== prior?.[field]) throw new Error('背景已变化，请核对')
+    const next = { ...prior }
+    if (field === 'image' && changed?.has('color')) next.color = String(changed.get('color'))
+    if (value) next[field] = value
+    else delete next[field]
+    const result = next.color || next.image ? next : null
+    return [{ op: 'page.update', pageId: page.id, patch: base ? {} : { background: result },
+      ...(base && { projectBackground: result }) }]
+  }
+
+  function size(data: FormData, current: ProjectData): Operations {
+    return targets.flatMap(original => {
+      const p = current.deck.pages.find(t => t.id === original.id)
+      if (!p || p.width !== original.width || p.height !== original.height) throw new Error('原页面或画幅已变化，请核对')
+      const dim = (field: 'width' | 'height') => data.get(field) === '' && common(targets, field) === undefined
+        ? p[field] : readNumber(data, field)
+      const width = dim('width'), height = dim('height')
+      if (width <= 0 || height <= 0) throw new Error('画幅宽高必须大于零')
+      if (width === p.width && height === p.height) return []
+      return [{ op: 'page.update' as const, pageId: p.id, patch: { width, height }, scaleContent: data.get('fit') === 'scale' }]
+    })
+  }
+
+  return <div inert={readOnly} className="glx-page-settings">
+    <label className="glx-setting">画幅范围<select aria-label="画幅范围" disabled={!!draft} value={scope} onChange={e => setScope(e.currentTarget.value)}>
+      <option value="current">当前页</option>
+      <option value="selection" disabled={!selectedPages.length}>所选 {selectedPages.length} 页</option>
+      <option value="all">全作 {deck.pages.length} 页</option>
+    </select></label>
+    <form key={JSON.stringify([targets.map(p => [p.id, p.width, p.height]), reset])}
+      {...forms.bindForm(key, form => forms.put({ key, label: '画幅', pageId: page.id, pages: targets.map(p => p.id),
+        data: new FormData(form), prepare: size }))}>
+      <input type="hidden" name="scope" value={scope} />
+      <div className="glx-inspector__actions">
+        {(['width', 'height'] as const).map(field => <label key={field}>画幅{field === 'width' ? '宽' : '高'}
+          <NumberInput name={field} min={1} placeholder="混合" defaultValue={String(draft?.data.get(field) ?? common(targets, field) ?? '')} />
+        </label>)}
+      </div>
+      <select name="fit" aria-label="画幅变更方式" value={fit ? 'scale' : 'keep'} onChange={e => {
+        setFit(e.currentTarget.value === 'scale')
+        if (!draft) e.stopPropagation()
+      }}>
+        <option value="keep">保留原坐标</option><option value="scale">内容等比适配</option>
+      </select>
+      <div className="glx-inspector__actions">
+        {draft ? <button type="button" onClick={() => { forms.discard(key); clear(n => n + 1) }}>放弃输入</button>
+          : <button type="button" title="恢复 1280 × 720" disabled={!targets.length} onClick={() => forms.commit(targets.map(p => ({
+            op: 'page.update', pageId: p.id, patch: { width: 1280, height: 720 }, scaleContent: fit,
+          })))}>恢复默认</button>}
+        <button type="submit" disabled={!targets.length}>应用画幅</button>
+      </div>
+    </form>
+    {fit && <p>按比例居中适配本页内容和镜头，全局项不变。</p>}
+    <label className="glx-setting">背景范围<select aria-label="背景范围" value={base ? 'all' : 'page'} disabled={!!background}
+      onChange={e => setBase(e.currentTarget.value === 'all')}>
+      <option value="page">当前页</option><option value="all">全作默认</option>
+    </select></label>
+    <form className="glx-background-color" key={bgKey + reset + effective?.color}
+      {...forms.bindForm(bgKey, form => forms.put({ key: bgKey, label: '背景色', pageId: page.id,
+        data: new FormData(form), prepare: (fields, current) => backgroundChange(current, 'color', String(fields.get('color'))) }))}>
+      <label>底色 · {basis('color')}<input aria-label="背景颜色" type="color" name="color"
+        defaultValue={String(changed?.get('color') ?? colorValue(effective?.color))} /></label>
+      {background ? <>
+        <button type="button" onClick={() => { forms.discard(bgKey); clear(n => n + 1) }}>取消</button>
+        <button type="submit">应用底色</button>
+      </> : <button type="button" disabled={!active?.color} onClick={() => forms.commit(backgroundChange(project, 'color'))}>
+        {base ? '清除底色' : '继承底色'}</button>}
+    </form>
+    <label>背景图 · {basis('image')}
+      <select aria-label="背景图片" value={active?.image ?? ''}
+        onChange={event => forms.commit(backgroundChange(project, 'image', event.currentTarget.value))}>
+        <option value="">{base ? '无' : '继承 · ' + (effective?.image && !active?.image ? effective.image : deck.background?.image || '无')}</option>
+        {sources.map(path => <option key={path} value={path}>{path}</option>)}
+      </select>
+    </label>
+    {!sources.length && <p>可选用工程中的图片文件。</p>}
+  </div>
+}

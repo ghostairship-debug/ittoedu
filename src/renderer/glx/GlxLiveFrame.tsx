@@ -18,6 +18,9 @@ let sequence = 0
 export function GlxLiveFrame(props: Props) {
   const [run, setRun] = useState(0)
   const reload = useCallback(() => setRun(value => value + 1), [])
+  const [visited, markVisited] = useState(props.active)
+  if (!visited && !props.active) return null
+  if (!visited) markVisited(true)
   return <Instance key={run} {...props} reload={reload} />
 }
 
@@ -32,7 +35,7 @@ function Instance({ url, source, project, revision, path, pageId, active, playin
   const started = useRef(false)
   const stale = failure?.revision === revision && failure.url === url
   const syncing = !stale && (!ready || !!pending || applied.revision !== revision || applied.url !== url)
-  const play = active && playing && !failure
+  const play = active && playing && !failure && !syncing
   const editable = active && !playing && !stale && !syncing
   useLayoutEffect(() => {
     if (play) started.current = true
@@ -40,7 +43,9 @@ function Instance({ url, source, project, revision, path, pageId, active, playin
   }, [ready, play, editable])
 
   useLayoutEffect(() => {
-    if (!ready || pending || stale || !syncing) return
+    if (!active || !ready || pending) return
+    if (stale && !started.current) return reload()
+    if (stale || !syncing) return
     const next = { url, source, project, revision }
     const uncertain = failure?.uncertain
     const rejected = (reason: string) => started.current ? fail({ revision, url, reason, uncertain }) : reload()
@@ -50,13 +55,13 @@ function Instance({ url, source, project, revision, path, pageId, active, playin
     if (url !== applied.url || uncertain !== undefined) {
       if (!sameFrameInputs(applied.project, project, path, pageId)) return rejected('依赖或跳转已变化')
       const baseline = uncertain !== undefined && source === applied.source ? uncertain : applied.source
-      const edits = framePatches(baseline, source)
+      const edits = framePatches(baseline, source, project, path)
       if (!edits) return rejected('结构或程序已变化')
       if (edits.length) return send({ request: ++sequence, edits, next, attempted: uncertain ?? source })
     }
     fail(undefined)
     setApplied(next)
-  }, [ready, pending, stale, syncing, url, source, project, revision, applied, failure, path, pageId, reload])
+  }, [active, ready, pending, stale, syncing, url, source, project, revision, applied, failure, path, pageId, reload])
 
   useLayoutEffect(() => {
     if (!pending) return
@@ -64,8 +69,7 @@ function Instance({ url, source, project, revision, path, pageId, active, playin
     const { next, request, edits, attempted } = pending
     const finish = (ok: boolean) => {
       if (ok) { setApplied(next); fail(undefined) }
-      else if (started.current) fail({ revision: next.revision, url: next.url, uncertain: attempted, reason: '局部修改未得到确认' })
-      else reload()
+      else fail({ revision: next.revision, url: next.url, uncertain: attempted, reason: '局部修改未得到确认' })
       send(undefined)
     }
     function receive(event: MessageEvent) {
@@ -77,7 +81,7 @@ function Instance({ url, source, project, revision, path, pageId, active, playin
     const timer = window.setTimeout(() => finish(false), 2500)
     target.postMessage({ type: 'glx.edit.patch', revision: next.revision, request, patches: edits }, '*')
     return () => { clearTimeout(timer); window.removeEventListener('message', receive) }
-  }, [pending, reload])
+  }, [pending])
 
   useLayoutEffect(() => {
     function receive(event: MessageEvent) {

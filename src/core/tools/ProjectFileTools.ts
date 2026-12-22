@@ -4,7 +4,7 @@ import { projectToolTarget, toolRegistrationFor } from './ToolRegistration'
 
 export const projectFileToolSchemas = { 'project.edit': projectEditInputSchema } as const
 
-// Only a writable GLX session grants this operation. A writable directory is insufficient.
+// An instance grant exposes only placement edits, enforced at the live document gateway.
 export const projectEditRegistration = toolRegistrationFor<{
   projectEdit?: { edit(input: ProjectEditInput): ProjectEditReceipt | Promise<ProjectEditReceipt> }
 }>()({
@@ -15,7 +15,8 @@ export const projectEditRegistration = toolRegistrationFor<{
 }, {
   capability: 'write', effect: 'document-edit', family: 'layout', exposure: 'direct',
   supports: context => context.fileAccess !== 'read'
-    && !!context.scopes?.some(scope => scope.glxV2 && scope.wholeDocumentWritable),
+    && !!context.scopes?.some(scope => scope.glxV2
+      && (scope.wholeDocumentWritable || scope.writableTargetKinds.includes('course-instance'))),
   targets: (input, resolver) => projectToolTarget(input, resolver),
   handler: async (context, input) => {
     if (!context.projectEdit) return { kind: 'error', code: 'service-unavailable', message: '当前文档没有获授权的 GLX v2 工程会话' }

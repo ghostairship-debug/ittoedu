@@ -3,6 +3,9 @@
     "__schema0": {
       "additionalProperties": false,
       "properties": {
+        "background": {
+          "$ref": "#/$defs/__schema4"
+        },
         "chapter": {
           "$ref": "#/$defs/__schema1"
         },
@@ -14,7 +17,7 @@
           "type": "array"
         },
         "height": {
-          "$ref": "#/$defs/__schema2"
+          "$ref": "#/$defs/__schema3"
         },
         "id": {
           "$ref": "#/$defs/__schema1"
@@ -45,13 +48,13 @@
           "type": "array"
         },
         "path": {
-          "type": "string"
+          "$ref": "#/$defs/__schema2"
         },
         "title": {
           "$ref": "#/$defs/__schema1"
         },
         "width": {
-          "$ref": "#/$defs/__schema2"
+          "$ref": "#/$defs/__schema3"
         }
       },
       "required": [
@@ -68,10 +71,26 @@
       "type": "string"
     },
     "__schema2": {
+      "type": "string"
+    },
+    "__schema3": {
       "exclusiveMinimum": 0,
       "type": "number"
     },
-    "__schema3": {
+    "__schema4": {
+      "additionalProperties": false,
+      "properties": {
+        "color": {
+          "pattern": "^#(?:[a-fA-F\\d]{3,4}|[a-fA-F\\d]{6}|[a-fA-F\\d]{8})$",
+          "type": "string"
+        },
+        "image": {
+          "$ref": "#/$defs/__schema2"
+        }
+      },
+      "type": "object"
+    },
+    "__schema5": {
       "additionalProperties": false,
       "properties": {
         "chapter": {
@@ -79,7 +98,7 @@
         },
         "children": {
           "items": {
-            "$ref": "#/$defs/__schema3"
+            "$ref": "#/$defs/__schema5"
           },
           "type": "array"
         },
@@ -99,6 +118,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "background": {
+      "$ref": "#/$defs/__schema4"
+    },
     "entryPageId": {
       "$ref": "#/$defs/__schema1"
     },
@@ -124,7 +146,7 @@
     },
     "toc": {
       "items": {
-        "$ref": "#/$defs/__schema3"
+        "$ref": "#/$defs/__schema5"
       },
       "type": "array"
     }

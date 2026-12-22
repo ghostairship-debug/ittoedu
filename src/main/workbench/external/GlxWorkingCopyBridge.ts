@@ -5,10 +5,7 @@ import { dirname, join } from 'node:path'
 import { assertSourcePath, pathKey, SourcePathError } from '../../../core/v2/projectPaths'
 import type { ProjectData, ProjectSessionPort } from '../../../core/v2/guolingProject'
 import { programSelections } from '../execution/programSelectionContext'
-import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
-import { mergedDocumentSource, planDocumentSourceMerge } from '../../../shared/document/sourceMerge'
-import { planProgramScriptMerge } from '../../../shared/html/programScriptMerge'
-import { mergeCoeditHtml } from '../../../shared/html/v2/coeditThreeWayMerge'
+import { mergeGlxSource } from '../execution/mergeGlxSource'
 import type { ExecutionDocumentReference } from '../../../shared/workbench/executionDesktop'
 
 /** Main supplies a single authorized session, bound to its document and epoch.
@@ -37,38 +34,6 @@ function same(a?: Content, b?: Content) {
   return a === b || a !== undefined && b !== undefined && Buffer.compare(bytes(a), bytes(b)) === 0
 }
 
-function mergeText(path: string, base: string, human: string, external: string) {
-  const html = /\.html?$/i.test(path)
-  if (html) {
-    const report = mergeCoeditHtml({ base, human, ai: external })
-    if (report.status === 'merged') return report.html
-    if (report.status === 'conflict' || report.unplaced.some(item => item.reason === 'missing')) return
-    // Offset merges cannot transfer a class/text edit onto a reordered
-    // sibling. Only fall back while the external tag sequence is intact.
-    const fields = (source: string) => {
-      const markup: string[] = [], text: string[] = []
-      for (const token of scanHtmlSource(source).tokens) {
-        const raw = source.slice(token.span.start, token.span.end)
-        if (token.kind === 'start-tag' || token.kind === 'end-tag') markup.push(raw)
-        if (token.kind === 'text') text[markup.length] = (text[markup.length] ?? '') + raw
-      }
-      return { markup, text }
-    }
-    const before = fields(base), after = fields(external), local = fields(human)
-    if (before.markup.length !== after.markup.length || before.markup.some((tag, i) => tag !== after.markup[i])) return
-    // Different character spans can still be edits to the same displayed field.
-    for (let i = 0; i <= before.markup.length; i++) {
-      if (before.text[i] !== after.text[i] && (local.markup.length !== before.markup.length ||
-        local.text[i] !== before.text[i] && local.text[i] !== after.text[i])) return
-    }
-  }
-  // Ordinary source edits (including scripts) need no element mapping.
-  const plan = html || /\.[cm]?js$/i.test(path)
-    ? planProgramScriptMerge(base, human, external, html ? 'html' : 'module')
-    : planDocumentSourceMerge(base, human, external)
-  if (!plan.conflicts.length) return mergedDocumentSource(plan)
-}
-
 function checkPath(path: string, names: Map<string, string>) {
   assertSourcePath(path)
   const key = pathKey(path)
@@ -88,6 +53,7 @@ export class GlxWorkingCopyBridge {
     private readonly base: ProjectData['files'],
     private readonly directory: { dev: number; ino: number },
     readonly summary: ReturnType<typeof programSelections>['contexts'][number]
+      | NonNullable<ReturnType<typeof programSelections>['overview']>
       | { revision: number; originals: string[]; contexts: ReturnType<typeof programSelections>['contexts'] },
     private readonly media: Map<string, string>,
   ) {}
@@ -96,8 +62,8 @@ export class GlxWorkingCopyBridge {
     selection?: ExecutionDocumentReference['glxSelection'], targets?: readonly import('../../../shared/workbench/tools').ToolTarget[]) {
     const project = session.snapshot()
     const base = structuredClone(project.files)
-    const { paths, contexts } = programSelections(project, session.revision, { glxSelection: selection, selection: targets })
-    const summary = paths.length || contexts.length > 1 ? { revision: session.revision, originals: paths, contexts } : contexts[0]!
+    const { paths, contexts, overview } = programSelections(project, session.revision, { glxSelection: selection, selection: targets })
+    const summary = overview ?? (paths.length || contexts.length > 1 ? { revision: session.revision, originals: paths, contexts } : contexts[0]!)
     const names = new Map<string, string>()
     for (const path of [...Object.keys(base), ...Object.keys(media ?? {})]) checkPath(path, names)
     const root = await mkdtemp(join(await realpath(temporaryRoot), 'guoling-native-'))
@@ -190,7 +156,7 @@ export class GlxWorkingCopyBridge {
         else files[path] = external
       } else {
         const merged = typeof base === 'string' && typeof human === 'string' && typeof external === 'string'
-          ? mergeText(path, base, human, external) : undefined
+          ? mergeGlxSource(path, base, human, external) : undefined
         if (merged === undefined) {
           const reason = base === undefined || human === undefined || external === undefined ? 'create-delete'
             : typeof base === 'string' ? 'same-field' : 'binary'

@@ -7,8 +7,8 @@ import type { ExecutionContentOutput } from '../../shared/workbench/execution'
 import type { UserQuestionView } from '../../shared/workbench/userQuestion'
 
 interface SelectionTargetView {
-  rect(target: ExecutionSelectionTarget): DOMRect | null
-  select(target: ExecutionSelectionTarget): boolean
+  rect(target: ExecutionSelectionTarget, group?: readonly ExecutionSelectionTarget[]): DOMRect | null
+  select(target: ExecutionSelectionTarget, group?: readonly ExecutionSelectionTarget[]): boolean
   root(): HTMLElement | null
   matches?(epoch: string, revision: number): boolean
 }

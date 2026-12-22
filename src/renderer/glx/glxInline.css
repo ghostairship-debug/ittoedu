@@ -20,6 +20,7 @@
 }
 textarea.glx-inline-input {
   display: block;
+  pointer-events: auto;
   resize: none;
   overflow: hidden;
   color: #192e32;
@@ -31,6 +32,80 @@ textarea.glx-inline-input {
   caret-color: currentColor;
   field-sizing: content;
 }
+.glx-inline-preview {
+  pointer-events: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: white;
+  user-select: none;
+}
+.glx-inline-outline.glx-inline-hover {
+  background: transparent;
+  outline-width: 1px;
+  outline-offset: 0;
+}
+.glx-inline-hover[data-overlap=true] { outline-style: dashed; }
+.glx-inline-resize {
+  position: absolute;
+  transform-origin: 0 0;
+  pointer-events: none;
+  --source-accent: #0b9685;
+  z-index: 2147483646;
+}
+.glx-inline-resize .glx-resize-handle {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  padding: 0;
+  background: white;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid var(--source-accent);
+  border-radius: 3px;
+  touch-action: none;
+}
+.selection-quick-bar__row:is([aria-label="原位文字格式"], [aria-label="网页对象工具"]) {
+  height: auto;
+  min-height: 34px;
+  flex-wrap: wrap;
+  max-width: calc(100vw - 24px);
+}
+.selection-quick-bar__row[aria-label="原位文字格式"] :is(input[type=number], select) {
+  font-size: 12px;
+  height: 25px;
+  box-sizing: border-box;
+  padding: 0 3px;
+  border-radius: 4px;
+  color-scheme: dark;
+  color: #f2f5fb;
+  border: 1px solid #505965;
+  background: #353c46;
+}
+.glx-inline-list {
+  display: grid;
+  padding: 4px;
+  min-width: 180px;
+  max-width: 280px;
+  background: var(--panel-bg);
+  box-shadow: var(--shadow-md);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.glx-inline-list button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 30px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.glx-inline-list button span { color: var(--text-secondary); font-size: 11px; }
+.glx-inline-list button:hover { background: var(--accent-soft); }
 .glx-inline-input::selection { color: white; background: #087966; }
 textarea.glx-inline-input[data-detached=true] {
   position: fixed;

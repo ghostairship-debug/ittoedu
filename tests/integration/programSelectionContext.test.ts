@@ -8,7 +8,8 @@ import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { modelToProjectData, projectDataToGlxModel } from '../../src/core/v2/glxDocumentModel'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { createGlxProjectSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
-import { programSelectionContext } from '../../src/main/workbench/execution/programSelectionContext'
+import { programSelectionContext, programSelections } from '../../src/main/workbench/execution/programSelectionContext'
+import { childTargets, readTarget } from '../../src/core/tools/ToolTargets'
 import { programVerificationSummary, verifyProgramEdit } from '../../src/main/workbench/execution/programEditVerification'
 import type { ExecutionToolRecord } from '../../src/shared/workbench/execution'
 import { closeTestDocuments } from '../helpers/closeTestDocuments'
@@ -47,6 +48,26 @@ it('uses the actual page and its blocks even when the same source is shared with
   expect(summary).not.toHaveProperty('writable')
   expect(programSelectionContext(project, 4).pageId).toBe('start')
   expect(programSelectionContext(project, 4, { pageId: 'route', blockIds: [] }).selection).toEqual([])
+})
+
+it('separates whole-work context from a focused global placement on another page', () => {
+  const model = scene(), project = modelToProjectData(model)
+  const all = programSelections(project, 5, {})
+  expect(all.contexts).toEqual([])
+  expect(all.overview?.pages.map(page => page.id)).toEqual(['start', 'route'])
+  expect(all.overview).not.toHaveProperty('pageId')
+  const asset = programSelections(project, 5, { selection: [{ kind: 'source-asset', path }] })
+  expect(asset.overview).toBeUndefined()
+  expect(asset.contexts).toEqual([])
+  project.canvas.blocks[0]!.global = { layer: 'back', mode: 'all' }
+  const hit = { kind: 'course-instance' as const, surfaceId: 'route', instanceId: 'other' }
+  const focused = programSelections(project, 6, { selection: [hit] })
+  expect(focused.contexts[0]).toMatchObject({ pageId: 'route', selection: ['other'] })
+  const shared = projectDataToGlxModel(project, model)
+  expect(readTarget(shared, hit)).toMatchObject({ id: 'other', path })
+  expect(childTargets(shared, { kind: 'course-surface', surfaceId: 'route' })[0]?.target).toMatchObject(hit)
+  project.canvas.blocks[0]!.global = { layer: 'back', mode: 'except', pageIds: ['route'] }
+  expect(() => programSelections(project, 7, { selection: [hit] })).toThrow(/选区已改变/)
 })
 
 it.each([

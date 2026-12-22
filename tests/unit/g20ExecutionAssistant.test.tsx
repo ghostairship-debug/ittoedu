@@ -1942,6 +1942,63 @@ it('appends a hand-edit example to the main draft without submitting or losing t
   expect(api.send).not.toHaveBeenCalled()
 })
 
+it.each([false, true])('keeps GLX focus when drafting and can explicitly replace it with the visible selection (%s)', async replace => {
+  const { api } = executionFixture([conversation('glx-draft', '起草')])
+  const focus = { pageId: 'A', blockIds: ['A1'] }
+  const capture = vi.fn(async () => [{ documentId: 'book', epoch: 'e', revision: 4, writable: [{ kind: 'document' as const }], glxSelection: { ...focus },
+    canvasPoint: { surfaceId: focus.pageId, stateId: null, x: 12, y: 33, epoch: 'e', revision: 4, rendered: focus.pageId + ' 标题' } }])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={capture} prepareSend={async () => true} />)
+  await screen.findByRole('button', { name: /移除引用.*所选内容块/ })
+  expect(screen.queryByRole('button', { name: /移除引用.*当前页面/ })).toBeNull()
+  const input = screen.getByRole('textbox', { name: '给果铃AI发消息' })
+  fireEvent.change(input, { target: { value: '请修改主标题' } })
+  focus.pageId = 'B'; focus.blockIds = ['B2']
+  await act(async () => workbenchSelection.glxFocusChanged())
+  const useCurrent = await screen.findByRole('button', { name: '改用当前选择' })
+  if (replace) fireEvent.click(useCurrent)
+  expect(input).toHaveValue('请修改主标题')
+  const send = screen.getByRole('button', { name: '发送' })
+  await waitFor(() => expect(send).toBeEnabled())
+  fireEvent.click(send)
+  await waitFor(() => expect(api.send).toHaveBeenCalledTimes(1))
+  const chosen = replace ? { surfaceId: 'B', instanceId: 'B2' } : { surfaceId: 'A', instanceId: 'A1' }
+  expect(vi.mocked(api.send).mock.calls[0]![0].documents).toMatchObject([{
+    selection: [{ kind: 'course-instance', ...chosen }], writable: [{ kind: 'document' }], revision: 4,
+    canvasPoint: { surfaceId: chosen.surfaceId, rendered: chosen.surfaceId + ' 标题' },
+  }])
+})
+
+it('uses GLX whole-work reference, independently appends pages and resumes following without changing permission', async () => {
+  const { api } = executionFixture([conversation('glx-refs', '引用')])
+  const focus = { pageId: 'A', blockIds: [] as string[] }
+  const capture = vi.fn(async () => [{ documentId: 'book', epoch: 'e', revision: 4, writable: [{ kind: 'document' as const }], glxSelection: { ...focus } }])
+  render(<ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(false)} captureDocuments={capture} prepareSend={async () => true} />)
+  await screen.findByRole('button', { name: /移除引用.*当前页面/ })
+  fireEvent.click(screen.getByLabelText(/切换引用范围.*当前页面/))
+  fireEvent.click(screen.getByRole('button', { name: '全作' }))
+  await screen.findByRole('button', { name: /移除引用.*全作/ })
+  await waitFor(() => expect(vi.mocked(api.draft).mock.calls.at(-1)?.[0].documents).toMatchObject([{
+    displayLabel: '全作', glxSelection: { pageId: 'A', blockIds: [] }, writable: [{ kind: 'document' }],
+  }]))
+  fireEvent.change(screen.getByRole('textbox', { name: '给果铃AI发消息' }), { target: { value: '看这两页' } })
+  for (const pageId of ['A', 'B', 'B']) {
+    focus.pageId = pageId
+    await act(async () => workbenchSelection.glxFocusChanged())
+    fireEvent.click(screen.getByRole('button', { name: '添加' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '引用当前页' }))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /移除引用.*当前页面/ })).toHaveLength(pageId === 'A' ? 1 : 2))
+  }
+  await waitFor(() => expect(vi.mocked(api.draft).mock.calls.at(-1)?.[0].documents).toMatchObject([
+    { displayLabel: '全作', pinned: true, writable: [{ kind: 'document' }] },
+    { selection: [{ kind: 'course-surface', surfaceId: 'A' }], pinned: true },
+    { selection: [{ kind: 'course-surface', surfaceId: 'B' }], pinned: true },
+  ]))
+  fireEvent.click(screen.getByRole('button', { name: '清空并恢复跟随' }))
+  await waitFor(() => expect(screen.getAllByRole('button', { name: /移除引用.*当前页面/ })).toHaveLength(1))
+  expect(screen.queryByRole('button', { name: /移除引用.*全作/ })).toBeNull()
+  expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('看这两页')
+})
+
 it('removing the current automatic page drops dependent references while preserving the pin and canvas selection', async () => {
   const { api } = executionFixture([conversation('page-context', '当前页面')])
   const a1 = { kind: 'course-instance' as const, surfaceId: 'A', instanceId: 'A1' }

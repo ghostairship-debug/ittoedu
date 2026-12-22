@@ -27,7 +27,7 @@
   ],
   "query": "query.mjs",
   "scope": "普通连接启动时确定核心工具。专业工具按真实授权和当前任务发现，离线索引只提供查询。",
-  "semanticVersion": "7a2821dd850d086794ed6bb4c322ebba3527baa8e5462b0582b4a27f9fcc9d59",
+  "semanticVersion": "2e60192e05a522e2d8f7efd12f64d8b52d109e6fa9cb01aa487a4e324f1b12ad",
   "tools": [
     {
       "catalog": "core",

@@ -3,24 +3,28 @@ import { useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { buildToc } from '../../../src/core/v2/guolingProject'
+import { buildToc, type ProjectData } from '../../../src/core/v2/guolingProject'
 import { ProjectEditSession, type ProjectEditInput } from '../../../src/core/v2/projectEdit'
 import { GlxPageRail } from '../../../src/renderer/glx/GlxPageRail'
+import { movePages, removalImpact, removePages } from '../../../src/renderer/glx/glxPageOperations'
+import { inspectProgramRoutes } from '../../../src/shared/html/programRoutes'
 
 afterEach(cleanup)
 
-function setup() {
+function setup(prepare?: (project: ProjectData) => void) {
   const pages = ['开场', '实验', '小结', '结语'].map((title, i) => ({
     id: String(i), title, path: 'pages/' + i + '.html', width: 800, height: 600,
     chapter: ['上篇', '上篇', '下篇', '上篇'][i],
   }))
-  const session = new ProjectEditSession({
-    manifest: { schemaVersion: 2, projectId: 'lecture', title: '课堂', entry: pages[0].path },
+  const source: ProjectData = {
+    manifest: { schemaVersion: 2, projectId: 'lecture', title: '课堂', entry: pages[0].path, exportPolicy: 'safe' },
     deck: { pages, toc: buildToc(pages) },
     canvas: { blocks: [], cameras: [], states: [] }, bindings: { links: [] },
     files: { ...Object.fromEntries(pages.map(p => [p.path, '<p>' + p.title + '</p>'])),
       'pages/0-COPY.html': '保留', 'blank.html': '' },
-  })
+  }
+  prepare?.(source)
+  const session = new ProjectEditSession(source)
   const onError = vi.fn()
   const edit = vi.fn(async (operations: ProjectEditInput['operations']) => {
     session.edit({ operationId: 'edit-' + session.revision, expectedRevision: session.revision, operations })
@@ -72,6 +76,7 @@ it('adds, renames, copies the original beside its source in one edit and only se
 
 it('uses current order for relative turns while keeping a fixed destination after drag and button moves', async () => {
   const { session, click, select } = setup()
+  await click('章节与页序')
   await select('固定跳转', '2')
   const dataTransfer = { setData: vi.fn() }
   await act(async () => {
@@ -94,12 +99,125 @@ it('uses current order for relative turns while keeping a fixed destination afte
   await click('跳至固定页')
   expect(screen.getByTitle('小结')).toHaveAttribute('aria-current', 'page')
   await click('删除页面')
+  expect(screen.getByLabelText('处理来链 1')).toHaveValue('')
+  await click('确认删除')
   expect(session.snapshot().deck.pages[0].nextPageId).toBeUndefined()
+})
+
+it('shares selection between the horizontal strip, grid and chapter list and moves a batch once', async () => {
+  const { session, click, select } = setup()
+  const ids = () => session.snapshot().deck.pages.map(p => p.id)
+  await userEvent.click(screen.getByTitle('实验'))
+  fireEvent.click(screen.getByTitle('结语'), { ctrlKey: true })
+  await click('页面总览')
+  expect(screen.getByTitle('实验')).toHaveAttribute('aria-pressed', 'true')
+  await userEvent.type(screen.getByLabelText('搜索页面和章节'), '结语')
+  expect(screen.queryByTitle('实验')).toBeNull()
+  await userEvent.clear(screen.getByLabelText('搜索页面和章节'))
+  await select('所属章节', '下篇 · 3')
+  expect(ids()).toEqual(['0', '2', '1', '3'])
+  expect(session.snapshot().deck.toc[1].pageIds).toEqual(['2', '1', '3'])
+  expect(session.undoDepth).toBe(1)
+  await click('章节与页序')
+  await click('收起章节 · 下篇')
+  expect(screen.queryByTitle('结语')).toBeNull()
+  await click('展开章节 · 下篇')
+  await click('返回页带')
+  await userEvent.click(screen.getByTitle('结语'))
+  await click('页面选项 · 结语')
+  await click('设为入口页')
+  expect(session.snapshot().manifest.entry).toBe('pages/3.html')
+  await click('收起页带')
+  expect(screen.queryByTitle('开场')).toBeNull()
+  await click('展开页带')
+  expect(screen.getByTitle('结语')).toHaveAttribute('aria-current', 'page')
+})
+
+it('uses a surviving gap anchor, including a selected page on either side of the gap', () => {
+  const { session } = setup()
+  const operations = movePages(session.snapshot().deck.pages, ['3', '0'], 2)
+  session.edit({ operationId: 'move-group', expectedRevision: 0, operations })
+  expect(session.snapshot().deck.pages.map(p => p.id)).toEqual(['1', '0', '3', '2'])
+})
+
+it('repoints a fixed link and an outlet separately and leaves dynamic handlers alone', () => {
+  const { session } = setup()
+  const project = session.snapshot()
+  project.deck.pages[0].nextPageId = '2'
+  project.deck.pages[1].outlets = [{ id: 'open', pageId: '2' }]
+  const path = 'pages/0.html'
+  const original = '<a data-jump="2">A</a><button onclick="window.reader.go(\'2\')">B</button><script>go(id)</script>'
+  project.files[path] = original
+  const impact = removalImpact(project, ['2'])
+  expect(impact.incoming).toHaveLength(4)
+  expect(impact.unchecked.has(path)).toBe(true)
+  const { operations, changes } = removePages(project, impact, ['3', '0', '1', ''], undefined)
+  expect(operations).toEqual([
+    { op: 'page.update', pageId: '0', patch: { nextPageId: '3' } },
+    { op: 'outlet.set', pageId: '1', id: 'open', target: { pageId: '0' } },
+    { op: 'page.remove', pageId: '2' },
+  ])
+  expect(changes).toEqual([{ path, before: original, after: '<a data-jump="1">A</a><button>B</button><script>go(id)</script>' }])
+})
+
+it('repairs placement clicks independently, including a camera link, without losing emphasis', async () => {
+  const { session, click, select } = setup(project => {
+    project.files['mark.svg'] = '<svg xmlns="http://www.w3.org/2000/svg"/>'
+    const viewport = { x: 10, y: 10, w: 90, h: 90 }
+    project.canvas.cameras = [{ pageId: '2', id: 'old', name: '旧镜头', viewport },
+      { pageId: '3', id: 'new', name: '新镜头', viewport }]
+    project.canvas.blocks = ['去另页', '改镜头', '保留强调', '仅跳转', '同时删除'].map((name, index) => ({
+      name, id: name, path: 'mark.svg', pageId: index === 4 ? '2' : '0', shared: true,
+      frame: { x: 100 * index, y: 10, w: 90, h: 90, z: index },
+      onClick: { pageId: '2', cameraId: index === 1 ? 'old' : undefined,
+        emphasis: index === 3 ? undefined : { seconds: 0.4 } },
+    }))
+  })
+  await userEvent.click(screen.getByTitle('小结'))
+  await click('删除页面')
+  expect(screen.getAllByLabelText(/^处理来链/)).toHaveLength(4)
+  expect(screen.getByText(/单击 改镜头 · 镜头 旧镜头/)).toBeInTheDocument()
+  await select('处理来链 1', '1')
+  await select('处理来链 2', 'camera:new')
+  await click('确认删除')
+  expect(session.undoDepth).toBe(1)
+  const emphasis = { seconds: 0.4 }
+  expect(session.snapshot().canvas.blocks.map(b => b.onClick)).toEqual([
+    { pageId: '1', emphasis }, { pageId: '3', cameraId: 'new', emphasis }, { emphasis }, undefined,
+  ])
+  expect(session.undo()).toBe(true)
+  expect(session.snapshot().canvas.blocks[1].onClick).toMatchObject({ pageId: '2', cameraId: 'old' })
+})
+
+it('edits a confirmed program list and reconnects individual incoming actions in a single source write', async () => {
+  const { session } = setup()
+  cleanup()
+  const project = session.snapshot(), path = project.deck.pages[0].path
+  const original = '<script>const pages=[{id:"a",title:"甲",jump:()=>go(1)},{id:"b",title:"乙"},{id:"c",title:"丙",jump:()=>go(1)}];' +
+    'let at=0;function go(i){at=i}const next=()=>go(at+1),view=()=>pages[at]</script>'
+  project.files[path] = original
+  const onEdit = vi.fn(async () => {})
+  const error = vi.fn()
+  render(<GlxPageRail project={project} pageId="0" onPage={vi.fn()} onEdit={onEdit} onAdd={vi.fn()} onError={error} />)
+  const user = userEvent.setup()
+  await user.click(screen.getByLabelText('页面选项 · 开场'))
+  await user.click(screen.getByText('程序内页', { exact: false }))
+  await user.click(screen.getAllByTitle('删除内页')[1])
+  await user.selectOptions(screen.getByLabelText('内页来链 1'), 'a')
+  await user.selectOptions(screen.getByLabelText('内页来链 2'), 'c')
+  await user.click(screen.getByText('确认删除内页'))
+  expect(error).not.toHaveBeenCalled()
+  expect(onEdit).toHaveBeenCalledExactlyOnceWith([], [{ before: original, path, after: expect.any(String) }])
+  const write = onEdit.mock.calls[0] as unknown as [[], { after: string }[]]
+  const next = inspectProgramRoutes(write[1][0].after)
+  expect(next?.pages.map(p => p.id)).toEqual(['a', 'c'])
+  expect(next?.fixed.map(f => f.target)).toEqual(['a', 'c'])
 })
 
 it('manages repeated chapter runs independently, moves pages into a run, creates a subchapter and toggles the reader TOC', async () => {
   const { session, click, select, rename } = setup()
   const deck = () => session.snapshot().deck
+  await click('章节与页序')
   await select('所属章节', '上篇 · 4')
   expect(deck().toc.at(-1)).toEqual({ chapter: '上篇', pageIds: ['3', '0'] })
   await userEvent.click(screen.getAllByTitle('管理章节 · 上篇')[1])

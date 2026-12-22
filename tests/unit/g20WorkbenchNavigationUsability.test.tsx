@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkspaceChrome } from '../../src/renderer/lessonWorkspace/view/WorkspaceChrome'
 import { WorkspaceResources } from '../../src/renderer/lessonWorkspace/view/WorkspaceResources'
@@ -48,6 +48,46 @@ function renderWorkspace(workspace: string | null = '/workspace') {
 }
 
 describe('persistent workbench navigation', () => {
+  it('routes header and Ctrl+K to the active GLX with live workbench actions', () => {
+    const openGlxSearch = vi.fn(), select = vi.fn(), searchFiles = vi.fn(), applyGlxLayout = vi.fn()
+    const saveTab = vi.fn(async () => true)
+    const props = {
+      state: { workspace: '/workspace', recent: [] }, actions: { run: (action: () => Promise<void>) => action() }, workspaceFiles: vi.fn(),
+      tabs: {
+        activeTab: 'a', setActiveTab: select, saveTab, activeDocumentTarget: () => ({ getEditor: () => ({ openGlxSearch, applyGlxLayout }) }),
+        tabs: [
+          { id: 'a', kind: 'document', glx: true, name: '同名.glx', path: '/workspace/A/同名.glx' },
+          { id: 'b', kind: 'document', glx: true, name: '同名.glx', path: '/workspace/B/同名.glx' },
+        ],
+      },
+    } as unknown as LessonWorkspaceViewProps
+    const surface = { mode: 'document', showDocument: vi.fn(), studioTabs: [], fileSearch: { current: searchFiles } } as unknown as WorkbenchSurface
+    function Harness() { return <WorkspaceChrome props={props} layout={useWorkbenchLayoutPrefs()} /> }
+    render(<WorkbenchSurfaceContext.Provider value={surface}><Harness /></WorkbenchSurfaceContext.Provider>)
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true, isComposing: true })
+    expect(openGlxSearch).not.toHaveBeenCalled()
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    const summary = screen.getByLabelText('搜索与替换')
+    fireEvent.click(summary)
+    expect(openGlxSearch).toHaveBeenCalledTimes(2)
+    expect(summary.closest('details')).not.toHaveAttribute('open')
+    const commands = openGlxSearch.mock.calls[0]![0] as { label: string; run(query?: string): void }[]
+    commands.find(entry => entry.label.includes('/B/同名.glx'))!.run()
+    expect(select).toHaveBeenCalledWith('b')
+    act(() => commands.find(entry => entry.label === '搜索工作空间文件')!.run('笔记'))
+    expect(searchFiles).toHaveBeenCalledWith('笔记')
+    fireEvent.contextMenu(screen.getAllByRole('tab')[1]!)
+    fireEvent.click(screen.getByRole('menuitem', { name: '另存为…' }))
+    expect(saveTab).toHaveBeenCalledExactlyOnceWith('b', true)
+    fireEvent.click(screen.getByLabelText('布局'))
+    fireEvent.click(screen.getByRole('button', { name: '专注内容' }))
+    expect(applyGlxLayout).toHaveBeenLastCalledWith('content')
+    fireEvent.click(screen.getByRole('button', { name: '退出专注' }))
+    expect(applyGlxLayout).toHaveBeenLastCalledWith('standard')
+    fireEvent.click(screen.getByLabelText('布局'))
+    fireEvent.click(screen.getByRole('button', { name: '开发布局' }))
+    expect(applyGlxLayout).toHaveBeenLastCalledWith('developer')
+  })
   it('keeps the workspace picker accessible across manual collapse and layout presets', async () => {
     renderWorkspace()
     const sidebar = screen.getByRole('navigation', { name: '工作空间导航' })
@@ -55,11 +95,15 @@ describe('persistent workbench navigation', () => {
     const toggle = screen.getByRole('button', { name: '侧边栏' })
     expect(within(header).getByLabelText('切换工作空间')).toBeInTheDocument()
     expect(within(sidebar).queryByLabelText('切换工作空间')).not.toBeInTheDocument()
+    expect(fireEvent.mouseDown(toggle)).toBe(false)
     fireEvent.click(toggle)
     expect(within(header).getByLabelText('切换工作空间')).toBeInTheDocument()
     expect(screen.getAllByLabelText('切换工作空间')).toHaveLength(1)
+    expect(fireEvent.mouseDown(screen.getByLabelText('布局'))).toBe(false)
     fireEvent.click(screen.getByLabelText('布局'))
-    fireEvent.click(screen.getByRole('button', { name: '标准工作台' }))
+    const standard = screen.getByRole('button', { name: '标准工作台' })
+    expect(fireEvent.mouseDown(standard)).toBe(false)
+    fireEvent.click(standard)
     expect(toggle).toHaveAttribute('aria-pressed', 'true')
     expect(within(header).getByLabelText('切换工作空间')).toBeInTheDocument()
     fireEvent.click(within(sidebar).getByRole('button', { name: '收起资源管理器' }))

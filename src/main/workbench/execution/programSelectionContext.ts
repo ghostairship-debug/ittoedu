@@ -13,9 +13,11 @@ export function programSelections(project: ProjectData, revision: number, docume
       throw new Error('所选文本原件已改变，请重新选择。')
   }
   const pages = glxPageSelections(document)
-  const contexts = (pages.length || paths.length ? pages : [undefined])
-    .map(selection => programSelectionContext(project, revision, selection))
-  return { paths, contexts }
+  const contexts = pages.map(selection => programSelectionContext(project, revision, selection))
+  // A whole-work reference has no implicit first-page reading or editing target.
+  const overview = !pages.length && !paths.length
+    ? { revision, pages: project.deck.pages.map(({ id, title, path }) => ({ id, title, path })) } : undefined
+  return { paths, contexts, overview }
 }
 
 /** A selection tells the assistant which original a person is looking at.

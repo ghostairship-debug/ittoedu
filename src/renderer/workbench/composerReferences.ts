@@ -1,6 +1,7 @@
 import type { ExecutionDocumentReference, ExecutionSelectionTarget } from '../../shared/workbench/executionDesktop'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import { modelToProjectData } from '../../core/v2/glxDocumentModel'
+import { blocksForPage } from '../../core/v2/guolingProject'
 import { containsTarget } from '../../core/tools/ToolTargets'
 
 /** Stable logical identity. Versions are refreshed when submitting, not part of a pin. */
@@ -50,7 +51,7 @@ export function splitComposerReferences(captured: readonly ExecutionDocumentRefe
     const surface = targets.find(target => target.kind === 'course-surface')
       ?? (focus || block ? { kind: 'course-surface' as const, surfaceId: focus?.pageId ?? block!.surfaceId } : undefined)
     const page = { ...structuredClone(reference), selection: surface ? [surface] : undefined, pinned: false,
-      referenceId: surface ? `${reference.documentId}:page:${surface.surfaceId}` : `${reference.documentId}:file`, displayLabel: surface ? '当前页面' : '文档' }
+      referenceId: surface ? `${reference.documentId}:page:${surface.surfaceId}` : `${reference.documentId}:file`, displayLabel: surface ? '当前页面' : reference.displayLabel === '全作' ? '全作' : '文档' }
     if (focus) page.glxSelection = { pageId: focus.pageId, blockIds: [] }
     const { canvasPoint: _point, ...object } = reference
     return [page, ...targets.filter(target => target.kind !== 'course-surface').map(target => ({
@@ -59,6 +60,28 @@ export function splitComposerReferences(captured: readonly ExecutionDocumentRefe
       referenceId: `${reference.documentId}:target:${JSON.stringify(target)}`, displayLabel: targetLabel(target),
     }))]
   })
+}
+export function isGlxReference(reference: ExecutionDocumentReference) {
+  return Boolean(reference.glxSelection || reference.displayLabel === '全作' || reference.selection?.some(target =>
+    target.kind === 'course-instance' || target.kind === 'course-surface' || target.kind === 'source-asset'))
+}
+/** A canvas focus already locates its parent page. Keep page/file choices available without adding duplicate context. */
+export function automaticComposerReferences(captured: readonly ExecutionDocumentReference[]) {
+  return captured.flatMap(reference => {
+    const split = splitComposerReferences([reference])
+    if (reference.selection?.some(target => target.kind === 'source-asset')) return split.slice(1)
+    if (!reference.selection && reference.glxSelection?.blockIds.length) {
+      const blocks = split.slice(1)
+      if (reference.canvasPoint && blocks.length === 1) blocks[0]!.canvasPoint = reference.canvasPoint
+      return blocks
+    }
+    return split
+  })
+}
+
+export function wholeDocumentReference(reference: ExecutionDocumentReference) {
+  return { ...reference, selection: undefined, glxSelection: undefined, canvasPoint: undefined,
+    referenceId: `${reference.documentId}:file`, displayLabel: isGlxReference(reference) ? '全作' : '文档' }
 }
 /** Opening the source tab of a restricted selection also emits a document
  * focus. That automatic focus cannot expand the requested write range. */
@@ -74,7 +97,14 @@ function respectPinnedScopes(references: ExecutionDocumentReference[]) {
 export function mergeAutomaticReferences(current: readonly ExecutionDocumentReference[], automatic: readonly ExecutionDocumentReference[], removed: ReadonlySet<string> = new Set()): ExecutionDocumentReference[] {
   const merged = new Map<string, ExecutionDocumentReference>()
   // Pinning a page fixes its scope. Only a current automatic reference can supply a click.
-  const pins = current.filter(item => item.pinned).map(item => item.canvasPoint ? { ...item, canvasPoint: undefined } : item)
+  const pins = current.filter(item => item.pinned).map(item => {
+    const pin = item.canvasPoint ? { ...item, canvasPoint: undefined } : item
+    if (pin.glxSelection && !pin.selection && !automatic.some(reference => reference.documentId === pin.documentId
+      && reference.epoch === pin.epoch && reference.glxSelection?.pageId === pin.glxSelection?.pageId
+      && JSON.stringify(reference.glxSelection?.blockIds) === JSON.stringify(pin.glxSelection?.blockIds)))
+      return { ...pin, glxSelection: undefined }
+    return pin
+  })
   for (const reference of [...pins, ...automatic]) {
     if (!reference.pinned && removed.has(referenceIdentity(reference))) continue
     const target = JSON.stringify([reference.documentId, reference.selection ?? []])
@@ -98,9 +128,9 @@ export function documentScopeOptions(reference: ExecutionDocumentReference, curr
   const selected = split.filter(value => value.selection?.some(target => target.kind !== 'course-surface'))
   const targets = selected.flatMap(value => value.selection ?? [])
   const label = selected.length > 1 ? `所选 ${selected.length} 项` : selected[0]?.displayLabel ?? (paged ? '当前对象' : '所选文字')
-  const whole = { ...reference, selection: undefined, glxSelection: undefined, referenceId: `${reference.documentId}:file`, displayLabel: '文档' }
+  const whole = wholeDocumentReference(reference)
   const options: { id: string; label: string; target?: ExecutionDocumentReference }[] = [
-    { id: 'file', label: '整个文档', target: whole },
+    { id: 'file', label: whole.displayLabel === '全作' ? '全作' : '整个文档', target: whole },
   ]
   if (paged || page) options.push({ id: 'page', label: '当前页', target: page })
   options.push({ id: 'selection', label: label === '所选对象' ? '当前对象' : label, target: currentScope && targets.length
@@ -118,8 +148,8 @@ export function documentReferenceLocation(reference: ExecutionDocumentReference,
   const locations = reference.selection?.map(target => {
     if (target.kind === 'course-surface') return `页面「${title(target.surfaceId)}」`
     if (target.kind === 'course-instance') {
-      const block = project?.canvas.blocks.find(block => block.pageId === target.surfaceId && block.id === target.instanceId)
-      return `内容块「${block?.path ?? target.instanceId}」 · ${title(target.surfaceId)}`
+      const block = project && blocksForPage(project, target.surfaceId).find(block => block.id === target.instanceId)
+      return `内容块「${block?.name || block?.path || target.instanceId}」 · ${title(target.surfaceId)}`
     }
     if (target.kind === 'markdown-range') {
       const excerpt = textSource?.slice(target.from, Math.min(target.to, target.from + 56)).trim()
@@ -134,5 +164,6 @@ export function documentReferenceLocation(reference: ExecutionDocumentReference,
     }
     return targetLabel(target)
   })
+  if (reference.canvasPoint?.rendered) return reference.canvasPoint.rendered
   return locations?.length ? locations.join('；') : undefined
 }

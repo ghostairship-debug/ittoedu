@@ -306,7 +306,7 @@ export class AcpAgentHost {
   }
 
   prompt(text: string, task?: ManagedTaskPreparationInput,
-    onWorkingCopy?: (notice: ExecutionEventInput['data']) => void): Promise<JsonObject> {
+    onWorkingCopy?: (notice: ExecutionEventInput['data'], committedRunId?: string) => void): Promise<JsonObject> {
     if (!text.trim()) return Promise.reject(new Error('请输入消息'));
     if (this.state.phase !== 'ready' || !this.session || !this.binding || this.transition || this.prompting) return Promise.reject(new Error('所选 Agent 尚未就绪，请先连接或完成认证'));
     const session = this.session, binding = this.binding, generation = this.generation;
@@ -341,7 +341,7 @@ export class AcpAgentHost {
             } else onWorkingCopy?.({ status: outcome.status, applicationStatus: outcome.status, revision: outcome.revision,
               ...(outcome.cleanupWarning && { text: outcome.cleanupWarning }),
               documentId: task?.documents?.[0]?.documentId, label: outcome.status === 'applied'
-                ? `外接工作副本已合并 ${outcome.paths.length} 个文件，可撤销，未自动保存` : '外接工作副本没有新改动' });
+                ? `外接工作副本已合并 ${outcome.paths.length} 个文件，可撤销，未自动保存` : '外接工作副本没有新改动' }, prepared.workingCopyRunId);
           } catch (error) {
             this.assertGeneration(generation);
             if (!onWorkingCopy) throw error;

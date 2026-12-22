@@ -28,6 +28,8 @@ export interface AcpExecutionControllerOptions extends Identity {
   canReplaceUnpersistedSession?(segment: AcpSessionSegment, acceptedRunIds: readonly string[]): Promise<boolean>;
   /** Prepare current document scopes only for a new submission, never for an ACK lookup. */
   prepareDocuments?(input: AcpSendInput): Promise<AcpSendInput['documents']>;
+  /** Host-only receipt identity, never exposed to the provider or timeline. */
+  committedGlxTurn?(submissionId: string, runId: string, document: AcpSendInput['documents'][number]): void;
   update(change: (current: ConversationRecord) => ConversationPatch | null): Promise<ConversationRecord>;
   stopBuiltin(): Promise<void>;
   append(event: ExecutionEventInput): Promise<void>;
@@ -193,7 +195,11 @@ export class AcpExecutionController {
     this.settlingTurn = acpTurnOutcome(this.host.prompt(prompt, { taskId: turn.taskId, documents, fileContext: input.fileContext,
       ...(currentPage && page && previousPage?.path === page.path && previousPage.source !== page.source
         ? { pageBeforeChanges: previousPage.source } : {}),
-      capabilityProfile: input.capabilityProfile, skills: input.skills }, receipt => { workingCopy = receipt; })).then(async result => {
+      capabilityProfile: input.capabilityProfile, skills: input.skills }, (receipt, committedRunId) => {
+      workingCopy = receipt;
+      if (committedRunId && documents.length === 1 && documents[0].documentId === receipt.documentId)
+        this.options.committedGlxTurn?.(turn.taskId, committedRunId, documents[0]);
+    })).then(async result => {
       const active = () => this.turn === turn && this.authorityGeneration === turn.generation;
       if (result.status === 'cancelled' && active()) ++this.authorityGeneration;
       await Promise.all(turn.images);

@@ -1,17 +1,20 @@
-import { useImperativeHandle, useReducer, useRef, useState, type Ref } from 'react'
-import type { ProjectData } from '../../core/v2/guolingProject'
+import { useImperativeHandle, useReducer, useRef, useState, type Ref, type KeyboardEvent, type FormEvent } from 'react'
+import { blockOnPage, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 
 type Operations = ProjectEditInput['operations']
 type Block = ProjectData['canvas']['blocks'][number]
-interface Draft {
+export interface Draft {
   key: string
   pageId: string
   blockId?: string
+  selection?: string[]
+  pages?: string[]
   label: string
   data: FormData
   unconfirmed?: boolean
   prepare(data: FormData, project: ProjectData): Operations
+  onSaved?(): void
   advance?(accepted: Operations): void
 }
 
@@ -24,7 +27,7 @@ interface Props {
 export interface GlxInspectorHandle { flush(): Promise<boolean> }
 
 export const decimal = /^-?(?:\d+|\d*\.\d+)(?:e[+-]?\d+)?$/i
-function number(data: FormData, field: string) {
+export function readNumber(data: FormData, field: string) {
   const text = String(data.get(field) ?? '').trim()
   if (!decimal.test(text) || !Number.isFinite(Number(text)))
     throw new Error('数字尚未填完')
@@ -32,17 +35,17 @@ function number(data: FormData, field: string) {
 }
 
 export function readRect(data: FormData) {
-  const x = number(data, 'x'), y = number(data, 'y'), w = number(data, 'w'), h = number(data, 'h')
+  const x = readNumber(data, 'x'), y = readNumber(data, 'y'), w = readNumber(data, 'w'), h = readNumber(data, 'h')
   if (w <= 0 || h <= 0) throw new Error('宽高必须大于零')
   return { x, y, w, h }
 }
 
-export function blockDraft(block: Block, kind: 'frame' | 'clip', data: FormData): Draft {
+export function blockDraft(block: Block, kind: 'frame' | 'clip', data: FormData, editingPage = block.pageId): Draft {
   const { id, pageId, path } = block
   const frame = { ...block.frame }
   let clip = block.clip
   return {
-    key: kind + ':' + id, pageId, blockId: id, data,
+    key: kind + ':' + id, pageId: editingPage, blockId: id, data,
     label: kind === 'frame' ? '位置与尺寸' : '播放片段',
     // If typing continued on the same block, the acknowledged value becomes
     // the baseline for the newer input. It must not look like an external edit.
@@ -54,11 +57,12 @@ export function blockDraft(block: Block, kind: 'frame' | 'clip', data: FormData)
       }
     },
     prepare(fields, project) {
-      const current = project.canvas.blocks.find(b => b.id === id && b.pageId === pageId && b.path === path)
+      const current = project.canvas.blocks.find(b => b.id === id && b.pageId === pageId && b.path === path && blockOnPage(b, editingPage))
       if (!current) throw new Error('原对象已移除或更换，请核对后处理这份输入')
+      if (current.locked || current.hidden) throw new Error('请先解锁或显示原对象')
       if (kind === 'clip') {
-        const start = number(fields, 'start')
-        const end = fields.get('end') === '' ? undefined : number(fields, 'end')
+        const start = readNumber(fields, 'start')
+        const end = fields.get('end') === '' ? undefined : readNumber(fields, 'end')
         if (start < 0 || (end !== undefined && end <= start)) throw new Error('入点不能为负，出点须晚于入点')
         if (current.clip?.start === start && current.clip.end === end) return []
         if (current.clip?.start !== clip?.start || current.clip?.end !== clip?.end)
@@ -119,6 +123,7 @@ export function useGlxInspectorDrafts({ project, onEdit, onDirtyChange, onError 
         for (const entry of submitted) {
           if (drafts.get(entry.key) === entry) {
             drafts.delete(entry.key)
+            entry.onSaved?.()
             if (entry.key === 'view') onViewSaved()
           } else entry.advance?.(operations)
         }
@@ -137,7 +142,7 @@ export function useGlxInspectorDrafts({ project, onEdit, onDirtyChange, onError 
     })
     return pending.current
   }
-  function send(mode: 'leave' | 'flush' | 'apply', key?: string, after?: () => void) {
+  function send(mode: 'leave' | 'flush' | 'apply', key?: string, after?: () => void, command?: Operations) {
     const complete = (ok: boolean) => {
       if (ok && mode === 'flush' && drafts.size) {
         onError('提交期间检查器有新输入，已保留，请确认后重试。')
@@ -162,14 +167,63 @@ export function useGlxInspectorDrafts({ project, onEdit, onDirtyChange, onError 
         return Promise.resolve(false)
       }
     }
-    if (!ready.length) return Promise.resolve(!drafts.size)
-    return write(operations, ready, after, mode === 'apply' || ready.some(d => d.key === 'view')).then(complete)
+    // A command inside this panel doesn't blur it. Save its fields and the command in
+    // one revision. Moving layers sends x/y too, so preserve the newly typed axes.
+    if (command) for (const op of command) {
+      if (op.op === 'block.move' || op.op === 'block.resize') {
+        const last = operations.findLast(item => item.op === op.op && item.blockId === op.blockId)
+        const frame = project.canvas.blocks.find(b => b.id === op.blockId)?.frame
+        if (frame && op.op === 'block.move' && last?.op === op.op) {
+          operations.push({ ...op, x: op.x === frame.x ? last.x : op.x, y: op.y === frame.y ? last.y : op.y })
+          continue
+        }
+        if (frame && op.op === 'block.resize' && last?.op === op.op) {
+          operations.push({ ...op, w: op.w === frame.w ? last.w : op.w, h: op.h === frame.h ? last.h : op.h })
+          continue
+        }
+      }
+      operations.push(op)
+    }
+    if (!ready.length && !command) return Promise.resolve(!drafts.size)
+    return write(operations, ready, after, !!command || mode === 'apply' || ready.some(d => d.key === 'view')).then(complete)
   }
   useImperativeHandle(ref, () => ({ flush: () => send('flush') }))
   async function commit(operations: Operations, after?: () => void) {
     if (busy || !operations.length) return
-    if ((pending.current || drafts.size) && !await send('flush')) return
-    await write(operations, [], after)
+    if (pending.current) return onError('正在应用上一笔修改，请稍后重试。')
+    await send('flush', undefined, after, operations)
   }
-  return { drafts, put, discard, send, busy, commit, composing }
+  function bindForm(key: string, capture: (form: HTMLFormElement) => void, after?: (data: FormData) => void) {
+    return {
+      noValidate: true,
+      onKeyDownCapture: (event: KeyboardEvent<HTMLFormElement>) => {
+        const input = event.target
+        if (event.nativeEvent.isComposing || !(input instanceof HTMLInputElement) ||
+          input.type !== 'text' || input.getAttribute('role') !== 'spinbutton' ||
+          (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') || !decimal.test(input.value)) return
+        event.preventDefault()
+        const value = Number(input.value) + (event.key === 'ArrowUp' ? 1 : -1)
+        input.value = String(input.min ? Math.max(Number(input.min), value) : value)
+        capture(event.currentTarget)
+      },
+      onChange: (event: FormEvent<HTMLFormElement>) => capture(event.currentTarget),
+      onCompositionStart: (event: FormEvent<HTMLFormElement>) => {
+        composing.current = key
+        capture(event.currentTarget)
+      },
+      onCompositionEnd: (event: FormEvent<HTMLFormElement>) => {
+        composing.current = null
+        capture(event.currentTarget)
+      },
+      onSubmit: (event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault()
+        capture(event.currentTarget)
+        const data = drafts.get(key)?.data
+        void send('apply', key, data && after ? () => after(data) : undefined)
+      },
+    }
+  }
+
+  return { drafts, put, discard, send, busy, commit, bindForm }
 }
+export type InspectorForms = ReturnType<typeof useGlxInspectorDrafts>

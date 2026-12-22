@@ -34,6 +34,7 @@ function App() {
   return <div style={{height:'100vh'}} data-revision={revision}>
     <GlxSurface project={project} pageId="one" selected={selected} onSelect={onSelect}
       onEdit={async operations => update(await window.saveBatch({operations, expectedRevision:revision}))}
+      onBehavior={(id, mode) => document.body.dataset.behavior=JSON.stringify([id, mode])}
       onError={error => document.body.dataset.error=error} {...view}
       onOpen={(path, point) => document.body.dataset.open=JSON.stringify({path, point})}
       renderFile={(path,id) => <iframe title={id ?? 'page'} srcDoc={project.files[path]}/>}/>
@@ -43,7 +44,10 @@ createRoot(document.getElementById('root')).render(<App/>)
 `
 
 it('edits grouped geometry in one transaction and runs real iframe controls at the new position', async () => {
-  const pages = [{ id: 'one', path: 'index.html', title: '对齐与拖动', width: 840, height: 400 }]
+  const pages = [
+    { id: 'one', path: 'index.html', title: '对齐与拖动', width: 840, height: 400 },
+    { id: 'two', path: 'two.html', title: '共享后景', width: 840, height: 400 },
+  ]
   const session = new ProjectEditSession({
     manifest: { schemaVersion: 2, projectId: 'surface', title: '测试画布', entry: 'index.html' },
     deck: { pages, toc: buildToc(pages) }, bindings: { links: [] },
@@ -53,7 +57,9 @@ it('edits grouped geometry in one transaction and runs real iframe controls at t
       cameras: [{ id: 'focus', name: '局部', pageId: 'one', blockId: 'a' }],
       states: [{ id: 'only-a', name: '单张', pageId: 'one', initial: true, visibleBlockIds: ['a'] }],
     },
-    files: { 'index.html': '<body style="margin:0">底图</body>',
+    files: { 'two.html': '第二页',
+      'cutout.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="120"><path d="M40 0H80V120H40Z"/></svg>', 'paper.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>',
+      'index.html': '<body style="margin:0">底图</body>',
       'card.html': '<body style="margin:0"><button style="width:100%;height:100%" onclick="this.innerText=event.isTrusted?1:0">点我</button>' },
   })
   const bundle = await build({ stdin: { contents: host, loader: 'tsx', resolveDir: process.cwd() },
@@ -105,6 +111,9 @@ it('edits grouped geometry in one transaction and runs real iframe controls at t
     expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('INPUT')
     await drag(40, 50, 186, 190) // covers A, only two pixels of B
     await expect.poll(selected).toEqual(['a'])
+    // HTML offers these actions on the actual inner target, never on the outer frame.
+    expect(await button('互动').count()).toBe(0)
+    expect(await button('动画').count()).toBe(0)
     await view(false)
     await page.locator('[data-inner-edit=false]').first().waitFor()
     await page.mouse.dblclick(124, 124)
@@ -203,6 +212,104 @@ it('edits grouped geometry in one transaction and runs real iframe controls at t
     await page.keyboard.press('Delete')
     await ready(11)
     expect(session.snapshot().canvas.blocks.map(b => b.id)).toEqual(['b'])
+    // Shared placements keep their layer when the originating page is not active.
+    session.edit({ expectedRevision: session.revision, operationId: 'layers', operations: [
+      { op: 'page.update', pageId: 'one', patch: { background: { color: '#123456' } },
+        projectBackground: { color: '#fff', image: 'paper.svg' } },
+      { op: 'block.place', block: { path: b.path, shared: true, id: 'base', pageId: 'two', locked: true,
+        global: { layer: 'back', mode: 'all' }, frame: { x: 200, y: 60, w: 120, h: 80, z: 50 } } },
+      { op: 'block.place', block: { path: b.path, shared: true, id: 'front', pageId: 'two', hidden: true,
+        global: { layer: 'front', mode: 'all' }, frame: { x: 40, y: 60, w: 120, h: 80, z: -2 } } },
+      { op: 'block.place', block: { path: b.path, shared: true, id: 'card', pageId: 'one', opacity: .7,
+        frame: { x: 440, y: 60, w: 120, h: 80, z: 3 } } },
+      { op: 'block.update', blockId: 'b', patch: { fit: 'scale', sourceWidth: 240, sourceHeight: 160 } },
+    ] })
+    await page.evaluate(value => (window as any).updateProject(value), current())
+    await ready(12)
+    await button('适应窗口').click()
+    const surface = page.locator('.glx-surface-page')
+    expect(await surface.evaluate(n => getComputedStyle(n).backgroundColor)).toBe('rgb(18, 52, 86)')
+    expect(await surface.evaluate(n => getComputedStyle(n).backgroundImage)).toContain('blob:')
+    expect(await block('card').evaluate(n => getComputedStyle(n).opacity)).toBe('0.7')
+    expect(await block('base').evaluate(n => getComputedStyle(n).zIndex)).toBe('1')
+    expect(await block('front').isVisible()).toBe(false)
+    await view(true)
+    await block('front').waitFor()
+    expect(await block('front').evaluate(n => getComputedStyle(n).zIndex)).toBe('4')
+    await view(false)
+    await block('front').waitFor({ state: 'hidden' })
+    await drag(40, 50, 760, 156)
+    await expect.poll(selected).toEqual(['b', 'card']) // locked and editor-hidden placements stay out
+    const rotate = (await page.locator('[data-rotate]').boundingBox())!
+    const handleX = rotate.x + rotate.width / 2, handleY = rotate.y + rotate.height / 2
+    await page.keyboard.down('Shift')
+    await drag(handleX, handleY, 65, 65)
+    await page.keyboard.up('Shift')
+    await ready(13)
+    const changed = session.snapshot().canvas.blocks
+    expect(changed.map(item => item.rotation)).toEqual([90, undefined, undefined, 90])
+    expect(changed.map(item => item.frame.x)).toEqual([520, 200, 40, 520])
+    expect(changed.map(item => item.frame.y)).toEqual([140, 60, 60, -20])
+    await view(false, undefined, undefined, true)
+    await page.locator('[data-inner-edit=true]').first().waitFor()
+    await page.mouse.dblclick(604, 234)
+    expect(JSON.parse((await page.locator('body').getAttribute('data-inner'))!)).toMatchObject({
+      path: 'card.html', point: { blockId: 'b', x: .75, y: .5, width: 240, height: 160 },
+    })
+    await view(false)
+    await page.locator('[data-inner-edit=false]').first().waitFor()
+    // Zoom around a screen point, pan while holding Space, and restore this page's exact viewport.
+    await surface.evaluate(node => node.dispatchEvent(new WheelEvent('wheel', {
+      ctrlKey: true, clientX: 444, clientY: 124, deltaY: -100, bubbles: true, cancelable: true,
+    })))
+    await page.waitForFunction(() => document.querySelector('.glx-surface-page')!.getBoundingClientRect().width > 900)
+    const zoomed = (await surface.boundingBox())!
+    expect(zoomed.x + zoomed.width / 2).toBeCloseTo(444, 3)
+    expect(zoomed.y + zoomed.height / 4).toBeCloseTo(124, 3)
+    await page.keyboard.down('Space')
+    await drag(400, 250, 30, 40)
+    await page.keyboard.up('Space')
+    const shifted = (await surface.boundingBox())!
+    expect(shifted.x - zoomed.x).toBeCloseTo(30, 3)
+    expect(shifted.y - zoomed.y).toBeCloseTo(40, 3)
+    await page.evaluate(() => (window as any).view({ pageId: 'two', preview: false }))
+    await page.locator('[data-page-id=two]').waitFor()
+    expect((await surface.boundingBox())!.width).toBe(840)
+    await view(false)
+    await page.locator('[data-page-id=one]').waitFor()
+    expect(await surface.boundingBox()).toEqual(shifted)
+    await button('适应窗口').click()
+    session.edit({ expectedRevision: session.revision, operationId: 'cutout', operations: [
+      { op: 'block.place', block: { path: 'cutout.svg', shared: true, pageId: 'one', id: 'cutout',
+        frame: { x: 540, y: 120, w: 80, h: 120, z: 30 } } },
+    ] })
+    await page.evaluate(value => (window as any).updateProject(value), current())
+    await ready(14)
+    await page.mouse.click(624, 204)
+    await expect.poll(selected).toEqual(['cutout'])
+    await button('互动').click()
+    expect(await page.locator('body').getAttribute('data-behavior')).toBe('["cutout","action"]')
+    await button('动画').click()
+    expect(await page.locator('body').getAttribute('data-behavior')).toBe('["cutout","animation"]')
+    await page.mouse.click(584, 204)
+    await expect.poll(selected).toEqual(['b'])
+    await page.mouse.click(624, 204, { button: 'right' })
+    await page.locator('.glx-surface-overlap').getByText('cutout.svg').click()
+    await expect.poll(selected).toEqual(['cutout'])
+    // An explicitly clickable transparent placement is still an editable target.
+    session.edit({ expectedRevision: session.revision, operationId: 'hotspot', operations: [
+      { op: 'block.update', blockId: 'cutout', patch: { opacity: 0, onClick: { pageId: 'two' } } },
+    ] })
+    await page.evaluate(value => (window as any).updateProject(value), current())
+    await ready(15)
+    await page.mouse.click(300, 270)
+    await page.mouse.click(584, 204)
+    await expect.poll(selected).toEqual(['cutout'])
+    expect(await block('cutout').getAttribute('data-transparent-target')).toBe('true')
+    await view(true)
+    await page.locator('.glx-surface[data-preview=true]').waitFor()
+    expect(await button('互动').count()).toBe(0)
+    expect(await block('cutout').getAttribute('data-transparent-target')).toBeNull()
     expect(await page.locator('body').getAttribute('data-error')).toBeNull()
     expect(errors).toEqual([])
   } finally { await browser.close() }

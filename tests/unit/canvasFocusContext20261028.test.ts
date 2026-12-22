@@ -138,7 +138,7 @@ it('groups a focus with its own page without merging independent pages or broade
   }
 })
 
-it.each(['object', 'object-with-page', 'read-only', 'code-edit', 'unplaced'] as const)('passes a %s focus to the model with explicit workspace and project reads', async focus => {
+it.each(['object', 'object-with-page', 'read-only', 'code-edit', 'unplaced', 'whole'] as const)('passes a %s focus to the model with explicit workspace and project reads', async focus => {
   const directory = await mkdtemp(path.join(tmpdir(), 'canvas-focus-context-'))
   directories.push(directory)
   const host = new DocumentHostService(path.join(directory, 'documents'))
@@ -156,6 +156,9 @@ it.each(['object', 'object-with-page', 'read-only', 'code-edit', 'unplaced'] as 
   await writeFile(path.join(directory, 'reference.txt'), 'Explicit related file context')
   const captured = captureSelection(initial, [unplaced ? { kind: 'source-asset', path: selectedPath } : sceneTarget('focused')], '所选对象')
   const reference = selectionReference(captured, !readOnly)
+  if (focus === 'whole') delete reference.selection
+  if (focus === 'object') reference.canvasPoint = { surfaceId: 'start', stateId: null, epoch: initial.epoch, revision: initial.revision,
+    x: 27, y: 31, rendered: '选中词段' }
   if (focus === 'object-with-page') reference.selection!.unshift({ kind: 'course-surface', surfaceId: 'start' })
   const [glxSelection] = glxPageSelections(reference)
   const documents = [{ ...reference, ...(glxSelection && { glxSelection }) }]
@@ -194,8 +197,13 @@ it.each(['object', 'object-with-page', 'read-only', 'code-edit', 'unplaced'] as 
         inputContext: { id: 's', capturedAt: 0, instruction, context: [], attachments: [] } }, initial, 'test', { registry: host.registry })
       expect(inline?.files.map(file => file.path)).toEqual([selectedPath])
       expect(inline?.material).toContain('<p>未放置</p>')
+    } else if (focus === 'whole') {
+      expect(first).toContain('"pages":[{"id":"start"')
+      expect(first).not.toContain('"pageId":"start"')
+      expect(first).not.toContain(selectedPath)
     } else expect(first).toContain('"selection":["focused"]')
-    expect(first).toContain(selectedPath)
+    if (focus === 'object') expect(first).toContain('"rendered":"选中词段"')
+    if (focus !== 'whole') expect(first).toContain(selectedPath)
     for (const request of requests) {
       const names = request.tools!.map(tool => tool.name)
       expect(names).toContain('file.read')

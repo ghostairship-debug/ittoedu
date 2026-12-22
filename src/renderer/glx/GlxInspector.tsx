@@ -1,9 +1,13 @@
-import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type KeyboardEvent } from 'react'
+import { forwardRef, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Check, Copy, FilePenLine, Focus, Layers, Link2, Pencil, Plus, Trash2, X, type LucideIcon } from 'lucide-react'
-import type { ProjectData } from '../../core/v2/guolingProject'
+import { blockOnPage, blocksForPage, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import { copyPath } from './glxCopyPath'
-import { blockDraft, decimal, readRect, useGlxInspectorDrafts, type GlxInspectorHandle } from './useGlxInspectorDrafts'
+import { blockDraft, readRect, useGlxInspectorDrafts, type GlxInspectorHandle } from './useGlxInspectorDrafts'
+import { NumberInput, RectFields } from './GlxInspectorFields'
+import { GlxLayers } from './GlxLayers'
+import { GlxObjectProperties } from './GlxObjectProperties'
+import { GlxPageAppearance } from './GlxPageAppearance'
 import './GlxInspector.css'
 
 export type { GlxInspectorHandle }
@@ -19,8 +23,10 @@ export interface GlxInspectorProps {
   pageId: string
   readOnly?: boolean
   selected: string[]
+  selectedPages?: string[]
+  onDemonstrate?(id: string): void
   onDirtyChange?(dirty: boolean): void
-  onLocate?(pageId: string, blockId?: string): void
+  onLocate?(pageId: string, blockId?: string, ids?: string[]): void
   onSelect(ids: string[]): void
   onEdit(operations: Operations): Promise<void>
   onOpen(path: string): void
@@ -29,22 +35,6 @@ export interface GlxInspectorProps {
   onCamera(id?: string): void
   onState(id?: string): void
   onError(message: string): void
-}
-
-// Native number inputs hide partial values like "-". A stable text input also
-// keeps the selection intact when replacing an entire value on first focus.
-function NumberInput({ defaultValue, ...props }: InputHTMLAttributes<HTMLInputElement>) {
-  const numeric = decimal.test(String(defaultValue)) ? Number(defaultValue) : undefined
-  return <input {...props} defaultValue={defaultValue} inputMode="decimal" role="spinbutton" type="text"
-    aria-valuenow={numeric} aria-valuemin={props.min === undefined ? undefined : Number(props.min)} />
-}
-
-function RectFields({ rect, label, draft }: { rect: Rect; label: string; draft?: FormData }) {
-  return <div className="glx-inspector__rect">
-    {([['x', 'X'], ['y', 'Y'], ['w', '宽'], ['h', '高']] as const).map(([key, name]) =>
-      <label key={key}>{name}<NumberInput name={key} required aria-label={label + name}
-        defaultValue={String(draft?.get(key) ?? rect[key])} /></label>)}
-  </div>
 }
 
 function selectionBounds(items: Block[], page: { width: number; height: number }): Rect {
@@ -60,11 +50,13 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
   const { project, pageId, readOnly, selected, onSelect, onOpen, cameraId, stateId, onCamera, onState, onLocate, onError } = props
   const { deck, canvas, manifest, files } = project
   const page = deck.pages.find(p => p.id === pageId)
-  const blocks = canvas.blocks.filter(b => b.pageId === pageId).sort((a, b) => b.frame.z - a.frame.z)
+  const blocks = blocksForPage(project, pageId).reverse()
+  const excluded = canvas.blocks.filter(b => b.global && !blockOnPage(b, pageId))
+  const pages = props.selectedPages?.length ? props.selectedPages : [pageId]
   const cameras = canvas.cameras.filter(c => c.pageId === pageId)
   const states = canvas.states.filter(s => s.pageId === pageId)
   const state = states.find(s => s.id === stateId)
-  const visible = (id: string) => !state?.visibleBlockIds || state.visibleBlockIds.includes(id)
+  const visible = (id: string) => !state?.visibleBlockIds || state.visibleBlockIds.includes(id) || blocks.some(b => b.id === id && b.global)
   const chosen = blocks.filter(b => selected.includes(b.id) && visible(b.id))
   const single = chosen.length === 1 ? chosen[0] : undefined
   const sources = [...Object.keys(files), ...manifest.media ?? []]
@@ -72,23 +64,35 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
   const [view, setView] = useState<{ edit: Edit; pageId: string; id: string }>()
   const editing = view?.pageId === pageId ? view.edit : undefined
   const [target, setTarget] = useState('')
-  const { drafts, put, discard, send, busy, commit, composing } = useGlxInspectorDrafts(props, ref, () => setView(undefined))
+  const forms = useGlxInspectorDrafts(props, ref, () => setView(undefined))
+  const { drafts, put, discard, send, busy, commit, bindForm } = forms
   const [reset, setReset] = useState(0)
-  const previous = useRef({ pageId, id: single?.id })
+  const selectionKey = JSON.stringify(chosen.map(b => b.id).sort())
+  const previous = useRef({ pageId, selectionKey })
+  const [zone, setZone] = useState('图层')
   useEffect(() => setPicked(undefined), [pageId, single?.id])
   useLayoutEffect(() => {
     const before = previous.current
-    if (before.pageId === pageId && before.id === single?.id) return
-    previous.current = { pageId, id: single?.id }
+    if (before.pageId === pageId && before.selectionKey === selectionKey) return
+    previous.current = { pageId, selectionKey }
     if (drafts.size) void send('leave')
-  }, [pageId, single?.id])
+  }, [pageId, selectionKey])
   if (!page) return null
   const { width, height } = page
   const source = picked && sources.includes(picked) ? picked : single?.path ?? page.path
   const owner = canvas.blocks.find(b => b.path === source)
   const placeable = owner?.shared !== false && (manifest.media?.includes(source) ||
     /\.(?:html?|docx|pptx|xlsx|md|markdown|txt|jpe?g|gif|png|webp|avif|svg)$/i.test(source))
-  const label = (b: Block) => (blocks.indexOf(b) + 1) + ' · ' + b.path.split('/').pop()
+  const label = (b: Block) => (blocks.indexOf(b) + 1) + ' · ' + (b.name || b.path.split('/').pop())
+  const uses = [
+    ...deck.pages.filter(p => p.path === source).map(p => ({ pageId: p.id, id: undefined, name: p.title + ' · 页底稿' })),
+    ...canvas.blocks.filter(b => b.path === source).map(b => {
+      const location = deck.pages.find(p => p.id === pageId && blockOnPage(b, p.id)) ?? deck.pages.find(p => blockOnPage(b, p.id))
+      const n = location ? blocksForPage(project, location.id).reverse().indexOf(b) + 1 : 0
+      return { pageId: location?.id, id: b.id, name: (location?.title ?? '未显示') + ' · ' + (b.name || '图层 ' + n) +
+        (b.global ? ' · 全局' : '') }
+    }),
+  ]
   const currentCamera = cameras.find(c => c.id === cameraId)
 
   function icon(Icon: LucideIcon, label: string, click: () => void) {
@@ -107,46 +111,19 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
       { op: 'block.duplicate', blockId: original.id, newBlockId: id, copyPath: copyPath(project, path) },
       { op: 'block.move', blockId: id, x, y, z },
     ] : [{ op: 'block.place', block: { id, pageId, path, frame: { x, y, w, h, z }, shared: true,
-      ...(original?.captions && { captions: original.captions }), ...(original?.clip && { clip: original.clip }) } }]
+      ...(original && {
+        name: original.name, image: original.image, captions: original.captions, clip: original.clip,
+        rotation: original.rotation, opacity: original.opacity, fit: original.fit, sourceWidth: original.sourceWidth,
+        sourceHeight: original.sourceHeight, initiallyHidden: original.initiallyHidden, outlets: original.outlets,
+      }) } }]
     const shown = state ?? states.find(s => s.initial)
     if (shown?.visibleBlockIds) operations.push({ op: 'state.update', stateId: shown.id,
       patch: { visibleBlockIds: [...shown.visibleBlockIds, id] } })
     void commit(operations, () => { setPicked(undefined); onCamera(); onSelect([id]) })
   }
 
-  function bindForm(key: string, capture: (form: HTMLFormElement) => void, after?: (data: FormData) => void) {
-    return {
-      noValidate: true,
-      onKeyDownCapture: (event: KeyboardEvent<HTMLFormElement>) => {
-        const input = event.target
-        if (event.nativeEvent.isComposing || !(input instanceof HTMLInputElement) ||
-          input.type !== 'text' || input.getAttribute('role') !== 'spinbutton' ||
-          (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') || !decimal.test(input.value)) return
-        event.preventDefault()
-        const value = Number(input.value) + (event.key === 'ArrowUp' ? 1 : -1)
-        input.value = String(input.min ? Math.max(Number(input.min), value) : value)
-        capture(event.currentTarget)
-      },
-      onChange: (event: FormEvent<HTMLFormElement>) => capture(event.currentTarget),
-      onCompositionStart: (event: FormEvent<HTMLFormElement>) => {
-        composing.current = key
-        capture(event.currentTarget)
-      },
-      onCompositionEnd: (event: FormEvent<HTMLFormElement>) => {
-        composing.current = null
-        capture(event.currentTarget)
-      },
-      onSubmit: (event: FormEvent<HTMLFormElement>) => {
-        event.preventDefault()
-        capture(event.currentTarget)
-        const data = drafts.get(key)?.data
-        void send('apply', key, data && after ? () => after(data) : undefined)
-      },
-    }
-  }
-
   function bindBlock(block: Block, kind: 'frame' | 'clip') {
-    return bindForm(kind + ':' + block.id, form => put(blockDraft(block, kind, new FormData(form))))
+    return bindForm(kind + ':' + block.id, form => put(blockDraft(block, kind, new FormData(form), pageId)))
   }
 
   function showState(next?: Scene) {
@@ -251,26 +228,36 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') return
       if ((event.target as HTMLElement).matches('input, select')) event.stopPropagation()
     }}>
-    <section>
-      <h3>工程原件<small>{sources.length}</small></h3>
-      <select aria-label="工程原件" value={source} title={source} onChange={event => setPicked(event.target.value)}>
-        {sources.map(path => <option key={path}>{path}</option>)}
-      </select>
-      <div className="glx-inspector__actions">
-        <button type="button" disabled={readOnly} onClick={() => onOpen(source)}><FilePenLine size={13} />打开原件</button>
-        <button type="button" disabled={readOnly || !placeable} onClick={() => place(source)}><Plus size={13} />放到本页</button>
-      </div>
-      {owner?.shared === false && <p>独立副本不能作为共享原件重复放置。</p>}
-    </section>
-    <section>
-      <h3>本页对象<small>{blocks.length}</small></h3>
-      {blocks.length ? <div className="glx-inspector__list">{blocks.map(b =>
-        <button type="button" key={b.id} title={b.path} aria-pressed={chosen.includes(b)} disabled={!visible(b.id)}
-          onClick={() => { setPicked(b.path); onSelect(b.groupId ? blocks.filter(v => v.groupId === b.groupId && visible(v.id)).map(v => v.id) : [b.id]) }}
-          onDoubleClick={() => onOpen(b.path)}>
-          {b.shared ? <Link2 size={13} /> : <Copy size={13} />}<span>{label(b)}</span>
-        </button>)}</div> : <p>从上方选择原件放到画布。</p>}
-      {single && <>
+    <nav className="glx-inspector-nav" aria-label="检查器分区">
+      {['图层', '属性', '页面', '原件', '镜头'].map(name => <button key={name} type="button" aria-pressed={zone === name}
+        onClick={event => {
+          const panel = event.currentTarget.closest('fieldset')!
+          const target = panel.querySelector<HTMLDetailsElement>('[data-zone="' + name + '"]')!
+          target.open = true
+          panel.scrollTop += target.getBoundingClientRect().top - panel.getBoundingClientRect().top - event.currentTarget.parentElement!.offsetHeight
+          setZone(name)
+        }}>{name}</button>)}
+    </nav>
+    <details open data-zone="图层">
+      <summary>图层 <small>{blocks.length}</small></summary>
+      <section>
+        <GlxLayers pageId={pageId} blocks={blocks} all={canvas.blocks} chosen={chosen} forms={forms} visible={visible}
+          label={label} readOnly={readOnly} onPick={ids => { setPicked(undefined); onSelect(ids) }} onOpen={onOpen} />
+        {excluded.length > 0 && <details className="glx-uses">
+          <summary>本页未启用的全局项 · {excluded.length}</summary>
+          {excluded.map(b => <button type="button" key={b.id} disabled={readOnly} title={b.path}
+            onClick={() => {
+              const scope = b.global!
+              const pageIds = scope.mode === 'only' ? [...scope.pageIds ?? [], pageId] : scope.pageIds?.filter(id => id !== pageId)
+              void commit([{ op: 'block.update', blockId: b.id, patch: { global: { ...scope, pageIds } } }], () => onSelect([b.id]))
+            }}><span>{b.name || b.path}</span>本页启用</button>)}
+        </details>}
+      </section>
+    </details>
+    <details open data-zone="属性">
+      <summary>属性 {single && <small>{single.name || single.path.split('/').pop()}</small>}</summary>
+      <section>
+      {single && !single.locked && !single.hidden && <>
         <form key={reset + single.id + JSON.stringify(single.frame)} inert={readOnly} {...bindBlock(single, 'frame')}>
           <div className="glx-inspector__row"><small>{single.shared ? '共享原件' : '独立副本'}</small>
             {drafts.has('frame:' + single.id) && <button type="button" onClick={() => resetDraft('frame:' + single.id)}
@@ -294,12 +281,39 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
         <div className="glx-inspector__actions">
           <button type="button" disabled={readOnly || !single.shared} title="引用同一份原件，位置可独立调整"
             onClick={() => place(single.path, single)}><Link2 size={13} />共享引用</button>
-          <button type="button" disabled={readOnly || !!single.groupId || !Object.hasOwn(files, single.path)}
-            title={!Object.hasOwn(files, single.path) ? '媒体文件支持共享引用' : single.groupId ? '请先取消组合' : '复制原件，后续编辑互不影响'}
+          <button type="button" disabled={readOnly || !!single.groupId || !!single.global || !Object.hasOwn(files, single.path)}
+            title={!Object.hasOwn(files, single.path) ? '媒体文件支持共享引用' : single.global ? '先将全局图层恢复为本页对象' : single.groupId ? '请先取消组合' : '复制原件，后续编辑互不影响'}
             onClick={() => place(single.path, single, true)}><Copy size={13} />独立副本</button>
         </div>
       </>}
+      {chosen.length > 0 ? <GlxObjectProperties forms={forms} chosen={chosen} project={project} pageId={pageId}
+        selectedPages={pages} readOnly={readOnly} onDemonstrate={props.onDemonstrate} /> : <p>选中画面上的对象，或从图层中选择。</p>}
     </section>
+    </details>
+    <details data-zone="页面">
+      <summary>页面设置 <small>{page.width} × {page.height}</small></summary>
+      <section><GlxPageAppearance key={pageId} page={page} project={project} forms={forms} selectedPages={pages} readOnly={readOnly} /></section>
+    </details>
+    <details open data-zone="原件">
+      <summary>工程原件 <small>{sources.length}</small></summary>
+    <section>
+      {uses.length > 1 && <details className="glx-uses">
+        <summary>共享内容 · 修改原件影响 {uses.length} 处</summary>
+        {uses.map(item => <button type="button" key={JSON.stringify([item.pageId, item.id])} disabled={!onLocate || !item.pageId}
+          onClick={() => item.pageId && onLocate?.(item.pageId, item.id)}><span>{item.name}</span></button>)}
+      </details>}
+      <select aria-label="工程原件" value={source} title={source} onChange={event => setPicked(event.target.value)}>
+        {sources.map(path => <option key={path}>{path}</option>)}
+      </select>
+      <div className="glx-inspector__actions">
+        <button type="button" disabled={readOnly} onClick={() => onOpen(source)}><FilePenLine size={13} />打开原件</button>
+        <button type="button" disabled={readOnly || !placeable} onClick={() => place(source)}><Plus size={13} />放到本页</button>
+      </div>
+      {owner?.shared === false && <p>独立副本不能作为共享原件重复放置。</p>}
+    </section>
+    </details>
+    <details open data-zone="镜头">
+      <summary>镜头{states.length > 0 ? '与状态' : ''}</summary>
     <section>
       <h3><Focus size={14} />空间镜头
         <button type="button" aria-pressed={!currentCamera} onClick={() => onCamera()}>全景</button>
@@ -321,7 +335,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
       </div>)}
       {editing?.kind === 'camera' && viewForm(editing)}
     </section>
-    {(states.length > 0 || deck.showControls === undefined) && <section>
+    {(states.length > 0) && <section>
       <h3><Layers size={14} />命名状态
         <button type="button" aria-pressed={!state} onClick={() => onState()}>显示全部</button>
         {icon(Plus, '新增状态', () => editView({ kind: 'state' }))}
@@ -335,13 +349,14 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
       </div>)}
       {editing?.kind === 'state' && viewForm(editing)}
     </section>}
+    </details>
     <div className="glx-inspector__drafts">{[...drafts.values()].map(d => {
-      if (d.pageId === pageId && (!d.blockId || d.blockId === single?.id)) return null
+      if (d.pageId === pageId && (d.selection ? JSON.stringify(d.selection) === selectionKey : !d.blockId || d.blockId === single?.id)) return null
       const original = deck.pages.find(p => p.id === d.pageId)
       const block = canvas.blocks.find(b => b.id === d.blockId)
       return <div key={d.key} className="glx-inspector__draft">
         <span>{original?.title ?? '已移除的页面'} · {block && block.path + ' · '}{d.label}待提交</span>
-        {original && (!d.blockId || block) && onLocate && <button type="button" onClick={() => onLocate(d.pageId, d.blockId)}>返回原位置</button>}
+        {original && (!d.blockId || block) && onLocate && <button type="button" onClick={() => d.selection ? onLocate(d.pageId, d.blockId, d.selection) : onLocate(d.pageId, d.blockId)}>返回原位置</button>}
         <button type="button" onClick={() => resetDraft(d.key)} aria-label={'放弃' + d.label + '输入'}>放弃</button>
       </div>
     })}</div>

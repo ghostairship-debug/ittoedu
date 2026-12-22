@@ -1,5 +1,7 @@
 import { fileResourceMime } from '../../shared/document/fileResourceMime'
 import { modelToProjectData } from '../v2/glxDocumentModel'
+import type { ProjectEditInput } from '../v2/projectEdit'
+import { glxEditTargets } from './GlxEditScope'
 import { projectSummary } from '../v2/guolingProject'
 import { mapAcknowledgedRange, type SourceSplice } from './ToolReadCoverage'
 import { HostToolCoordinator, hostTaskTargetContexts, hostImageSchemas, type imageInput, isHostToolName, type HostToolServices } from './HostToolServices'
@@ -53,6 +55,8 @@ import { currentGlxSourceIssues, formalCreationScopeChanged } from './creationRe
 import { freezeGlxPage, glxPageContext, glxWorkflowPage, type GlxWorkflowSnapshot } from './GlxWorkflowScope'
 
 interface Run {
+  /** Exact file reads in this run, pointing into the existing session history. */
+  glxSourceReads?: Map<string, number>
   glxOfficeVersions?: Map<string, string>
   grant: ToolRunGrant
   inlineProgramFiles?: (html: string) => Promise<ReadonlyMap<string, Uint8Array>>
@@ -570,8 +574,9 @@ export class DocumentToolGateway implements ToolGateway {
     const allowed = toolCatalog.filter(tool => tool.supports(tool.name === 'project.edit' ? { ...support, scopes } : support)).map(tool => tool.name)
     if (scopes.some(s => s.glxV2) && this.options.glx) {
       if (!allowed.includes('office.inspect')) allowed.push('office.inspect')
-      if (allowed.includes('project.edit')) for (const name of ['office.edit', 'office.deepEdit'] as const)
-        if (!allowed.includes(name)) allowed.push(name)
+      if (allowed.includes('project.edit') && scopes.some(s => s.glxV2 && s.wholeDocumentWritable)) {
+        for (const name of ['office.edit', 'office.deepEdit'] as const) if (!allowed.includes(name)) allowed.push(name)
+      }
     }
     const messageOnly = run.grant.actor === 'agent' && !!run.grant.delegatedBy && this.hostTools.canMessageDelegate() && !allowed.includes('delegate.agent')
     if (messageOnly) allowed.push('delegate.agent')
@@ -1137,7 +1142,7 @@ export class DocumentToolGateway implements ToolGateway {
         } catch { return undefined }
       },
       resolveProject: async (selector, path) => {
-        const project = this.glxDocument(runId, selector ?? expected?.documentId ?? this.selectedProjectForRead(runId, call.name))
+        const project = this.glxDocument(runId, selector ?? expected?.documentId ?? this.selectedProjectForRead(runId, call.name), true)
         if (project) {
           const { documentId, epoch } = project.readIdentity()
           if (path && this.run(runId).grant.delegatedDocument)
@@ -2472,12 +2477,14 @@ export class DocumentToolGateway implements ToolGateway {
     return id && this.registry.has(id) && this.registry.get(id).glx ? id : undefined
   }
 
-  private glxDocument(runId: string, selector?: string) {
+  private glxDocument(runId: string, selector?: string, allowSelection = false) {
     const run = this.run(runId)
     const documents = this.glxDocuments(run)
     if (!documents.length) return
     const handle = selector && this.handles.has(selector) ? this.handle(runId, selector) : undefined
     if (handle && handle.target.kind !== 'document'
+      && !(allowSelection && handle.writable && !run.grant.delegatedDocument
+        && (handle.target.kind === 'course-instance' || handle.target.kind === 'course-surface'))
       && !(run.grant.delegatedDocument && handle.target.kind === 'course-surface'))
       throw new ToolError('invalid-target', '需要工程文档句柄')
     const matches = selector ? documents.filter(({ documentId }) => {
@@ -2493,12 +2500,13 @@ export class DocumentToolGateway implements ToolGateway {
   }
 
   private async glxAccess(runId: string, operationId: string, requestDigest: string, write: boolean,
-    expected?: DocumentSaveExpectedDocument, selector?: string, sourcePath?: string) {
-    const session = this.glxDocument(runId, selector ?? expected?.documentId)
+    expected?: DocumentSaveExpectedDocument, selector?: string, change?: string | ProjectEditInput) {
+    const session = this.glxDocument(runId, selector ?? expected?.documentId, true)
     if (!session) return
     const run = this.run(runId), { documentId } = session.readIdentity()
     const services = this.options.glx
     if (!services) throw new ToolError('service-unavailable', '工程服务不可用')
+    let resolved: { revision: number; targets: ToolTarget[] } | undefined
     const assertActive = () => {
       if (run.stopped || run.grant.frozenReview || this.registry.get(documentId) !== session)
         throw new ToolError('run-stopped', '文档或任务已结束')
@@ -2511,12 +2519,30 @@ export class DocumentToolGateway implements ToolGateway {
         || !run.grant.documents.find(document => document.documentId === documentId)?.writable.length
         || handle && (handle.epoch !== current.epoch || handle.lease !== run.documentLeases.get(documentId)))
         throw new ToolError('not-authorized', '当前工程句柄没有写入授权')
-      // A page producer can own an independent root, or share the Session
-      // with a parent editing a different page. Other sources need full access.
-      if (handle?.target.kind === 'course-surface' || !this.canWrite(run, current, { kind: 'document' })) {
-        const scope = sourcePath && glxWorkflowPage(current, sourcePath).scope
-        if (!scope || !this.canWrite(run, current, scope)
-          || handle?.target.kind === 'course-surface' && handle.target.surfaceId !== scope.surfaceId)
+      const grants = run.authorizedTargets.get(documentId) ?? []
+      const local = handle?.target.kind === 'course-instance' || handle?.target.kind === 'course-surface'
+        ? handle.target : undefined
+      const whole = this.canWrite(run, current, { kind: 'document' })
+      if (local || !whole) {
+        if (!change) throw new ToolError('not-authorized', '当前修改超出已授权范围')
+        // Keep delegated page producers and their parents on the page-only route.
+        // Re-resolve consumers after any queued edit, including newly shared or locked layers.
+        if (resolved?.revision !== current.revision) {
+          const documentGrant = grants.some(t => t.kind === 'document')
+          const restrictedParent = documentGrant && !whole
+          if (restrictedParent && local?.kind === 'course-instance')
+            throw new ToolError('not-authorized', '当前工程只可修改独立页面原件')
+          if (run.grant.delegatedDocument || restrictedParent && !local) {
+            if (typeof change !== 'string') throw new ToolError('not-authorized', '当前修改超出已授权范围')
+            resolved = { revision: current.revision, targets: [glxWorkflowPage(current, change).scope] }
+          } else {
+            // A local handle narrows a document grant. It cannot promote a page grant to a block grant.
+            const scope = documentGrant && local ? [local] : grants
+            resolved = { revision: current.revision, targets: glxEditTargets(current, change, scope) }
+          }
+        }
+        if (!resolved.targets.length || !resolved.targets.every(target => this.canWrite(run, current, target)
+          && (!handle || containsTarget(handle.target, target, current.model))))
           throw new ToolError('not-authorized', '当前修改超出已授权范围')
       }
       return this.operationLease(runId, operationId, documentId)
@@ -2570,6 +2596,16 @@ export class DocumentToolGateway implements ToolGateway {
       if (glx) {
         const { services, session, snapshot, access } = glx
         const readOffice = this.options.readRunOfficeFile
+        const reads = run.glxSourceReads ??= new Map<string, number>()
+        const key = (path: string) => JSON.stringify([snapshot.documentId, snapshot.epoch, path])
+        const basis = (path: string) => {
+          const revision = reads.get(key(path))
+          if (revision === undefined || revision === session.readIdentity().revision || expectedDocument) return
+          const prior = session.readRevision(revision)
+          const source = prior?.epoch === snapshot.epoch && modelToProjectData(prior.model).files[path]
+          if (typeof source !== 'string') throw new ToolError('version-conflict', '原件基稿已不可用，请重新读取当前稿。')
+          return { source, revision }
+        }
         const result = await services.source(services.session(session, { ...access, allowPageMerge: true }),
           { name: call.name, input: parsed }, readOffice && (async from => {
             const ref = resolveJobArtifactSource(from)
@@ -2578,13 +2614,22 @@ export class DocumentToolGateway implements ToolGateway {
               ? await this.hostTools.readComputeArtifact(runId, ref.job, ref.name)
               : await this.hostTools.readDelegationArtifact(runId, ref.job, ref.name)
             return file.bytes
-          }))
+          }), basis)
+        if (result.kind === 'error' && result.code === 'version-conflict' && result.data)
+          return { ...result, data: { ...result.data as object, documentId: snapshot.documentId, epoch: snapshot.epoch } }
         if (result.kind !== 'read') return result
+        const data = result.data as { revision: number; path?: string; content?: unknown; matches?: { path: string }[] }
+        if (typeof data.content === 'string' && data.path) reads.set(key(data.path), data.revision)
+        if (call.name === 'file.grep') for (const hit of data.matches ?? []) reads.set(key(hit.path), data.revision)
         if (write) {
           // A disjoint page can commit first. Publish the actual Session
           // revision pair, including on the initial response before replay.
           const committed = this.findReceipt(runId, operationId, requestDigest, call)
-          if (committed?.kind === 'read') return committed
+          if (committed?.kind === 'read') {
+            // The returned write supersedes earlier matching offsets for the next patch.
+            if (data.path) reads.delete(key(data.path))
+            return committed
+          }
         }
         return { ...result, data: { ...result.data as object, documentId: snapshot.documentId, epoch: snapshot.epoch,
           ...(write && { operationId, persistence: 'recoverable' }) } }
@@ -2786,7 +2831,8 @@ export class DocumentToolGateway implements ToolGateway {
     if (office) return office.handler({ runId, operationId, host: this.hostTools }, call.input)
     if (call.name === 'project.edit') return projectFileRegistration('project.edit').handler({ projectEdit: {
       edit: async input => {
-        const glx = await this.glxAccess(runId, operationId, requestDigest, true, expectedDocument, input.project)
+        const glx = await this.glxAccess(runId, operationId, requestDigest, true, expectedDocument, input.project,
+          workflowFiles ? undefined : input)
         if (!glx) throw new ToolError('not-authorized', '当前没有可写的 GLX 工程')
         return glx.services.edit(glx.session, input, { ...glx.access, workflowFiles, operationId: this.projectOperationId(runId, input.operationId) })
       },

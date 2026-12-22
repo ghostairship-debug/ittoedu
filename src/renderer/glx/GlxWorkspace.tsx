@@ -1,7 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentProps } from 'react'
-import { ArrowLeft, ArrowRight, Check, FilePlus2, FileUp, Link2, PanelLeft, PanelRight, Play, Redo2, Save, Send, SquarePen, Undo2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, FilePlus2, FileUp, ImagePlus, Link2, PanelBottom, PanelRight, Play, Redo2, Save, Search, Send, SquarePen, Undo2, X } from 'lucide-react'
 import { modelToProjectData } from '../../core/v2/glxDocumentModel'
-import { entryPage, type ProjectData } from '../../core/v2/guolingProject'
+import { blockOnPage, blocksForPage, entryPage, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import type { DocumentHostAPI } from '../../shared/workbench/desktop'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
@@ -24,6 +24,15 @@ import { GlxSourceEditor } from './GlxSourceEditor'
 import { GlxLiveFrame } from './GlxLiveFrame'
 import { GlxBehaviorEditor, type GlxBehaviorHandle } from './GlxBehaviorEditor'
 import { useGlxInline, type GlxInlineHit } from './useGlxInline'
+import { useGlxRecentPage } from './useGlxRecentPage'
+import { glxInlinePoint, useGlxAiCard } from './useGlxAiCard'
+import { useGlxImageDrop } from './useGlxImageDrop'
+import { GlxSearch } from './GlxSearch'
+import { GlxDemonstration, type StyleExample } from './GlxDemonstration'
+import { useWorkbenchSurface } from '../lessonWorkspace/view/WorkbenchSurface'
+import { GlxPlacementBehavior, type BehaviorMode } from './GlxPlacementBehavior'
+import { canClickPlacement, cancelPlacementClicks, runPlacementClick } from '../../shared/workbench/glxPlacementAction'
+import { GlxInsertMenu } from './GlxInsertMenu'
 import './glxWorkspace.css'
 
 type Props = { documentId: string; active: boolean; workspaceDirectory?: string; api: DocumentHostAPI
@@ -32,7 +41,10 @@ type Props = { documentId: string; active: boolean; workspaceDirectory?: string;
   onDirtyChange(dirty: boolean): void
 }
 type Hit = Parameters<GlxSurfaceProps['onOpen']>[1]
-type Focus = { path: string; size?: { width: number; height: number }; point?: Hit; blockId?: string; liveHost?: HTMLDivElement; ownerPageId?: string }
+type FindCommand = { label: string; run(query?: string): void }
+type SourceChange = { path: string; before?: string; after: string }
+type SourceRange = { from: number; to: number }
+type Focus = { path: string; sourceRange?: SourceRange; size?: { width: number; height: number }; point?: Hit; blockId?: string; liveHost?: HTMLDivElement; ownerPageId?: string }
 type Paused = { pageId: string; cameraId?: string; stateId?: string }
 type View = { snapshot: DocumentSnapshot; project: ProjectData }
 type Frame = GlxDocumentScope & { path: string; pageId: string; blockId?: string }
@@ -57,7 +69,7 @@ function Original({ project, active, playing, onError, ...frame }: Frame & {
 }) {
   const html = /\.html?$/i.test(frame.path)
   // A newer revision may be compiling. Never pair its source with the previous frame's URL.
-  const loaded = usePreview(frame, html, true, project)
+  const loaded = usePreview(frame, html, active, project)
   const source = loaded.project?.files[frame.path]
   if (!loaded.url) return loaded.error ? <div className="glx-preview-error" role="alert">{loaded.error}</div>
     : <div className="glx-preparing">正在载入原件…</div>
@@ -65,7 +77,7 @@ function Original({ project, active, playing, onError, ...frame }: Frame & {
   return <div className="glx-live-host" data-path={frame.path} data-block={frame.blockId}
     data-awaiting={loaded.revision !== frame.baseRevision || undefined}>
     <GlxLiveFrame url={loaded.url} revision={loaded.revision!} source={source} project={loaded.project!}
-      active={active} playing={playing} onError={onError} pageId={frame.pageId} blockId={frame.blockId} path={frame.path} />
+      active={active && loaded.revision === frame.baseRevision} playing={playing} onError={onError} pageId={frame.pageId} blockId={frame.blockId} path={frame.path} />
     {loaded.error && <span className="glx-load-failure" role="alert">现场未更新 · {loaded.error}</span>}
   </div>
 }
@@ -79,7 +91,10 @@ function Source({ frame, ...props }: ComponentProps<typeof GlxSourceEditor> & { 
 export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(function GlxWorkspace(
   { api, documentId, active, workspaceDirectory, prepareSource, reveal, onDirtyChange }, ref) {
   const glx = window.desktopAPI!.glx!
+  const workbench = useWorkbenchSurface()
   const [view, show] = useState<View>()
+  const [example, setExample] = useState<{ id?: string; style?: StyleExample }>()
+  const [lastStyle, setLastStyle] = useState<StyleExample>()
   const latest = useRef<View | undefined>(undefined)
   const [error, setError] = useState('')
   const [locked, setLocked] = useState(false)
@@ -90,14 +105,22 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const [paused, setPaused] = useState<Paused>()
   const [deepPlay, setDeepPlay] = useState(false)
   const [picked, setPicked] = useState<GlxInlineHit>()
+  const [behaviorMode, setBehaviorMode] = useState<BehaviorMode>()
   const inputOwners = useRef(new Set<string>())
   const inspectorEditor = useRef<GlxInspectorHandle>(null)
   const behaviorEditor = useRef<GlxBehaviorHandle>(null)
   const inlineEditor = useRef<{flush(): Promise<boolean>} | null>(null)
   const [rail, setRail] = useState(true)
   const [inspector, setInspector] = useState(() => window.innerWidth >= 1080)
+  const [panelWidth, resizePanel] = useState(268)
   const [dialog, setDialog] = useState<'deliver' | 'bindings'>()
   const [current, setPage] = useState('')
+  const [selectedPages, setSelectedPages] = useState<string[]>([])
+  const railChoice = useRef<string[]>([])
+  const [rename, setRename] = useState(false)
+  const [search, setSearch] = useState<'search' | 'check'>()
+  const [commands, setCommands] = useState<FindCommand[]>([])
+  const viewportStore = useMemo(() => new Map(), [documentId, view?.snapshot.epoch])
   const [selected, select] = useState<string[]>([])
   const [cameraId, camera] = useState<string>()
   const [stateId, scene] = useState<string>()
@@ -195,7 +218,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     const source = await prepare()
     if (!source || root.current?.dataset.active !== 'true') return
     const blocks = before.project.canvas.blocks
-    const ids = selected.filter(id => blocks.some(b => b.id === id && b.pageId === pageId))
+    const ids = selected.filter(id => blocks.some(b => b.id === id && blockOnPage(b, pageId)))
     const result = await track(glx({ type: 'insert', ...scopeOf(before.snapshot), source, pageId,
       blockId: ids.length === 1 ? ids[0] : undefined }))
     if (!result) return
@@ -204,10 +227,26 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     const added = latest.current!.project.canvas.blocks.filter(b => b.pageId === pageId && !blocks.some(prior => prior.id === b.id))
     if (added.length) select(added.map(b => b.id))
   }, [current, selected, focus, preview, dialog, suspended, glx, receive, track])
+  const openGlxSearch = useCallback((options?: FindCommand[]) => {
+    const open = () => {
+      if (options) setCommands(options)
+      setSearch('search')
+    }
+    if (dirtyInput.current || pending.current.size) void drain().then(ok => { if (ok) open() })
+    else open()
+  }, [drain])
   useImperativeHandle(ref, () => ({
+    openGlxSearch,
     insertGlx,
+    applyGlxLayout: (preset: 'standard' | 'content' | 'developer') => {
+      setRail(preset === 'standard')
+      setInspector(preset === 'standard')
+    },
+    glxSelectedPages: () => !focus && !picked && !selected.length && selectedPages.length > 1 ? selectedPages : [],
     glxOriginal: () => focus && !focus.ownerPageId && typeof latest.current?.project.files[focus.path] === 'string'
       ? focus.path : undefined,
+    glxPoint: () => !focus && picked && picked.revision === latest.current?.snapshot.revision
+      ? glxInlinePoint(root.current, picked) : undefined,
     glxSelection() {
       const data = latest.current?.project
       if (!data) return
@@ -215,7 +254,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       if (!pageId || !data.deck.pages.some(p => p.id === pageId)) return
       const front = focus ?? (picked?.revision === latest.current?.snapshot.revision ? picked : undefined)
       const blockIds = (front ? front.blockId ? [front.blockId] : [] : selected)
-        .filter(id => data.canvas.blocks.some(b => b.pageId === pageId && b.id === id))
+        .filter(id => data.canvas.blocks.some(b => blockOnPage(b, pageId) && b.id === id))
       return { pageId, blockIds }
     },
     session, getContextualEditTarget: () => null, flush: () => save(), saveAs: () => save(true),
@@ -225,9 +264,9 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       catch (e) { report(e); return false }
     },
     preserveDraft: () => drain(), preserveAndClose: () => drain(),
-  }), [insertGlx, session, save, api, drain, documentId, report, current, selected, focus, picked])
+  }), [openGlxSearch, insertGlx, session, save, api, drain, documentId, report, current, selected, selectedPages, focus, picked])
   const onPage = useCallback((id: string) => {
-    setPicked(undefined); setPage(id); select([]); scene(undefined); camera(undefined)
+    setBehaviorMode(undefined); setPicked(undefined); setPage(id); setSelectedPages([]); select([]); scene(undefined); camera(undefined)
   }, [])
   useEffect(() => {
     if (!active || !reveal || suspended) return
@@ -302,6 +341,9 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const page = pages?.find(p => p.id === current) ?? (project && entryPage(project))
   const pageId = page?.id
   const pausedPage = paused && pages?.find(p => p.id === paused.pageId)
+  const recentId = useGlxRecentPage(pageId, preview, snapshot?.epoch)
+  const keepPage = pausedPage && pausedPage.id !== pageId ? pausedPage : pages?.find(p => p.id === recentId && p.id !== pageId)
+  const ask = useGlxAiCard({ documentId, root, active: active && !suspended && !preview && !focus, onPage, select })
   const pauseRun = useCallback(() => {
     if (pageId) setPaused({ pageId, stateId, cameraId })
     setPreview(false)
@@ -309,17 +351,17 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const visibleBlocks = project?.canvas.states.find(s => s.pageId === pageId && s.id === stateId)?.visibleBlockIds
   const imageBlock = active && !suspended && !preview && !dialog && !focus && !snapshot?.humanEditingBlocked
     && imageId && selected.length === 1 && selected[0] === imageId && (!visibleBlocks || visibleBlocks.includes(imageId))
-    ? project?.canvas.blocks.find(b => b.id === imageId && b.pageId === pageId && isGlxImage(b.path)) : undefined
+    ? project?.canvas.blocks.find(b => b.id === imageId && !!pageId && blockOnPage(b, pageId) && !b.locked && !b.hidden && isGlxImage(b.path)) : undefined
   useEffect(() => {
     if (imageId && !imageBlock) setImageId(undefined)
   }, [imageId, imageBlock])
   useEffect(() => {
     if (active && !suspended && pageId) workbenchSelection.glxFocusChanged()
-  }, [active, suspended, documentId, snapshot?.epoch, snapshot?.revision, pageId, selected, focus, picked])
+  }, [active, suspended, documentId, snapshot?.epoch, snapshot?.revision, pageId, selected, selectedPages, focus, picked])
   useEffect(() => {
     if (!active || suspended) return
     function keydown(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || dialog || focus || !root.current) return
+      if (event.defaultPrevented || event.isComposing || dialog || search || focus || !root.current) return
       if (event.key === 'Escape' && preview) { pauseRun(); return }
       if (event.target instanceof Element && event.target !== document.body && !root.current.contains(event.target) &&
           !(imageBlock && event.target.closest('.image-edit-panel--floating'))) return
@@ -337,26 +379,40 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     }
     window.addEventListener('keydown', keydown)
     return () => window.removeEventListener('keydown', keydown)
-  }, [active, suspended, dialog, preview, history, focus, imageBlock, pages, page, onPage, pauseRun, report])
+  }, [active, suspended, dialog, search, preview, history, focus, imageBlock, pages, page, onPage, pauseRun, report])
   useEffect(() => {
-    if (!active || !preview || !pages || !page || !project) return
+    if (!active || suspended || !preview || !pages || !page || !project) return
+    const owner = root.current
     const onNavigate = (event: MessageEvent) => {
       const value = event.data
       if (value?.type !== 'glx.navigate') return
       const sender = Array.from(root.current?.querySelectorAll<HTMLIFrameElement>('.glx-frame') ?? [])
         .find(frame => frame.contentWindow === event.source && !frame.closest('[hidden]') && !frame.dataset.stale)
       if (!sender) return
-      const block = sender.closest<HTMLElement>('[data-block-id]')?.dataset.blockId
-      const destination = resolveGlxNavigation(project, page.id, stateId, value, block)
-      if (!destination) return
-      if (destination.restart) setPreviewRun(run => run + 1)
-      if (destination.reset) onPage(destination.pageId)
-      if (destination.stateId) scene(destination.stateId)
-      if (destination.cameraId) camera(destination.cameraId)
+      const holder = sender.closest<HTMLElement>('[data-block-id]')
+      const block = holder?.dataset.blockId
+      const deliver = (command: Parameters<typeof resolveGlxNavigation>[3]) => {
+        const destination = resolveGlxNavigation(project, page.id, stateId, command, block)
+        if (!destination) return
+        if (owner) cancelPlacementClicks(owner)
+        if (destination.restart) setPreviewRun(run => run + 1)
+        if (destination.reset) onPage(destination.pageId)
+        if (destination.stateId) scene(destination.stateId)
+        if (destination.cameraId) camera(destination.cameraId)
+      }
+      if (value.placement === true) {
+        const placed = blocksForPage(project, page.id).find(b => b.id === block)
+        if (holder && placed?.onClick && canClickPlacement(placed.path)) runPlacementClick(holder, placed.onClick, deliver)
+        return
+      }
+      deliver(value)
     }
     window.addEventListener('message', onNavigate)
-    return () => window.removeEventListener('message', onNavigate)
-  }, [active, page, pages, project, preview, onPage, stateId])
+    return () => {
+      window.removeEventListener('message', onNavigate)
+      if (owner) cancelPlacementClicks(owner)
+    }
+  }, [active, suspended, page, pages, project, preview, onPage, stateId])
 
   const commitSource = useCallback(async (path: string, source: string, expectedRevision: number) => {
     const before = latest.current?.snapshot
@@ -366,21 +422,42 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     return result
   }, [glx, receive, track])
   const inline = useGlxInline({
-    active: active && !preview && !focus && !suspended && !dialog && !imageBlock, project, pageId,
+    active: active && !preview && !focus && !suspended && !search && !dialog && !imageBlock, project, pageId,
     revision: snapshot?.revision, readOnly: snapshot?.humanEditingBlocked, onDirtyChange: inlineDirty,
-    onCommit: async (path, source, revision) => { await commitSource(path, source, revision) },
+    onCommit: async (path, source, revision) => {
+      const before = project?.files[path]
+      await commitSource(path, source, revision)
+      if (typeof before === 'string' && pageId && before !== source && /style\s*=|<style\b/i.test(source))
+        setLastStyle({ path, before, after: source, pageId, blockId: picked?.blockId })
+    },
+    onAsk: item => ask(item.blockId ? [item.blockId] : [], item.hit.text?.trim().slice(0, 90) || (item.hit.imageIndex !== undefined ? `${item.path} · 图片 ${item.hit.imageIndex + 1}` : item.path),
+      root.current?.querySelector<HTMLElement>('.glx-inline-outline')?.getBoundingClientRect()),
+    onBehavior: (item, mode) => { setBehaviorMode(mode); setPicked({ ...item, hit: { ...item.hit } }); select(item.blockId ? [item.blockId] : []) },
+    onSelectWhole: item => { setPicked(undefined); select(item.blockId ? [item.blockId] : []) },
     onError: setError, onHit: value => {
+      setBehaviorMode(undefined)
       if (!inputOwners.current.has('behavior')) setPicked(value)
       else void behaviorEditor.current?.flush().then(ok => { if (ok) setPicked(value) })
     }, onOpen: (path, point) => onOpen(path, point),
   })
   inlineEditor.current = inline
+  const images = useGlxImageDrop({
+    root, active: active && !preview && !focus && !suspended && !dialog && !search && !inline.editing && !snapshot?.humanEditingBlocked,
+    project, pageId, stateId, snapshot, directory: workspaceDirectory, track, receive, onError: setError,
+    onSelect: value => { setPicked(undefined); select(value) },
+  })
   if (!view || !project || !page || !pageId || !pages || !snapshot)
     return <div className="glx-loading" role={error ? 'alert' : 'status'}>{error || '正在打开工程…'}</div>
   const scope = scopeOf(snapshot)
   const index = pages.indexOf(page)
-  const ids = selected.filter(id => project.canvas.blocks.some(b => b.id === id && b.pageId === pageId))
-  const onEdit = async (operations: ProjectEditInput['operations']) => {
+  const localBlocks = blocksForPage(project, pageId)
+  const ids = selected.filter(id => localBlocks.some(b => b.id === id))
+  const writeSources = async (changes: SourceChange[], baseRevision: number, operations?: ProjectEditInput['operations']) => {
+    if (!changes.length && operations?.length) return receive(await track(glx({ type: 'project', ...scope, baseRevision, operations })))
+    receive(await track(glx({ type: 'sources', ...scope, baseRevision, changes, operations: operations?.length ? operations : undefined })))
+  }
+  const onEdit = async (operations: ProjectEditInput['operations'], changes?: SourceChange[]) => {
+    if (changes?.length) return writeSources(changes, scope.baseRevision, operations)
     receive(await track(glx({ type: 'project', ...scope, operations })))
   }
   async function insert(mode: 'insert' | 'new' | 'import') {
@@ -400,14 +477,15 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       if (placed.length) select(placed.map(b => b.id))
     }
   }
-  const blocked = suspended || snapshot.humanEditingBlocked
+  const blocked = suspended || !!snapshot.humanEditingBlocked
   const afterInputs = (action: () => void) => {
     if (!dirtyInput.current && !pending.current.size && !inline.editing) { action(); return }
     void drain().then(ok => { if (ok) action() })
   }
-  const onOpen = (path: string, point?: Hit, placementId: string | null | undefined = point ? point.blockId ?? null : undefined) => afterInputs(() => {
+  const onOpen = (path: string, point?: Hit, placementId: string | null | undefined = point ? point.blockId ?? null : undefined, sourceRange?: SourceRange, fromPage?: string) => afterInputs(() => {
     if (blocked) return
-    const matches = project.canvas.blocks.filter(b => b.pageId === pageId && b.path === path)
+    const from = pages.find(p => p.id === fromPage) ?? page
+    const matches = blocksForPage(project, from.id).filter(b => b.path === path)
     const candidates = matches.filter(b => ids.includes(b.id))
     const block = placementId !== undefined ? matches.find(b => b.id === placementId)
       : candidates.length === 1 ? candidates[0] : matches.length === 1 ? matches[0] : undefined
@@ -423,17 +501,18 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       return
     }
     // File access can start from the page, an explicit placement, or an unplaced source.
-    const owner = block || page.path === path ? page : project.deck.pages.find(p => p.path === path)
+    const owner = block || from.path === path ? from : project.deck.pages.find(p => p.path === path)
     const placements = !owner ? project.canvas.blocks.filter(b => b.path === path) : []
     const placement = block ?? (placements.length === 1 ? placements[0] : undefined)
     const ownerPageId = owner?.id ?? placement?.pageId
     const size = placement ? { width: placement.frame.w, height: placement.frame.h }
       : owner ? { width: owner.width, height: owner.height } : undefined
-    const liveHost = Array.from(root.current?.querySelectorAll<HTMLDivElement>('.glx-live-host') ?? [])
+    const sameHost = focus?.path === path && focus.blockId === placement?.id && focus.ownerPageId === ownerPageId
+    const liveHost = (sameHost && focus?.liveHost) || Array.from(root.current?.querySelectorAll<HTMLDivElement>('.glx-live-host') ?? [])
       .find(host => host.dataset.path === path && host.dataset.block === placement?.id &&
         host.closest<HTMLElement>('[data-page-id]')?.dataset.pageId === ownerPageId &&
         host.querySelector('iframe') && typeof host.moveBefore === 'function')
-    setFocus({path, point, size, blockId: placement?.id, ownerPageId, liveHost})
+    setFocus({path, point, size, sourceRange, blockId: placement?.id, ownerPageId, liveHost})
   })
   const inspect = (input: unknown) => glx({ type: 'office', ...scope, action: 'office.inspect', input })
   const edit = async (input: unknown, expectedRevision: number) => {
@@ -447,9 +526,15 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     receive(await track(glx({ type: 'bindings', ...scope, bindings, change })))
   }
   const closeEditor = () => { setEditing(false); setFocus(undefined); setDeepPlay(false) }
+  const locate = (pid: string, id?: string, batch?: string[]) => {
+    if (focus) closeEditor()
+    setPreview(false)
+    onPage(pid)
+    select(batch ?? (id ? [id] : []))
+  }
   const viewProps = { project, pageId, readOnly: blocked || preview, selected: ids,
     onSelect: (value: string[]) => {
-      const choose = () => { setPicked(undefined); select(value) }
+      const choose = () => { setBehaviorMode(undefined); inline.clearSelection(); setPicked(undefined); setSelectedPages([]); select(value) }
       if (inputOwners.current.has('behavior')) afterInputs(choose)
       else choose()
     }, onEdit, onOpen, cameraId, stateId, onError: setError }
@@ -465,8 +550,14 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   })
   const hit = picked?.revision === snapshot.revision ? picked : undefined
   const placementId = hit ? hit.blockId : ids.length === 1 ? ids[0] : undefined
-  const host = project.canvas.blocks.find(b => b.pageId === page.id && b.id === placementId) ?? page
+  const host = localBlocks.find(b => b.id === placementId) ?? page
   const original = project.files[host.path]
+  const activeHolder = () => {
+    const parent = root.current?.querySelector<HTMLElement>('.glx-page-session:not([hidden]) .glx-surface-page')
+    return placementId && parent
+      ? Array.from(parent.querySelectorAll<HTMLElement>('[data-block-id]')).find(element => element.dataset.blockId === placementId)
+      : parent ?? undefined
+  }
   const surfaceInput = {
     ...inline.surface,
     onOriginalPointer: (...args: Parameters<typeof inline.surface.onOriginalPointer>) => {
@@ -488,25 +579,45 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     if (hit && latest.current) setPicked({ ...hit, revision: latest.current.snapshot.revision })
   }
   const saveLabel = editing ? '正在编辑' : documentSaveLabel(snapshot)
+  const find = workbench?.openSearch ?? (() => openGlxSearch())
   const next = pages[index + 1], previous = pages[index - 1]
   const file = focus && project.files[focus.path]
-  return <div className="glx-workspace" ref={root} data-preview={preview} data-active={active} inert={suspended || undefined}
+  return <div className="glx-workspace" ref={root} data-preview={preview} data-inspector={inspector} data-active={active} inert={suspended || undefined}
     data-document-id={snapshot.documentId} data-revision={snapshot.revision} data-active-page={pageId} data-page-index={index}
     data-state-id={stateId ?? (preview ? project.canvas.states.find(s => s.pageId === pageId && s.initial)?.id : undefined)}>
     <header className="glx-actions">
-      {!preview ? <>
-        <button title="页面与章节" aria-pressed={rail} onClick={() => setRail(!rail)}><PanelLeft /></button>
+      {focus ? <>
+        <button onClick={() => afterInputs(closeEditor)}><ArrowLeft />画布</button>
+        <span className="glx-crumb">{project.manifest.title}　/　<strong title={focus.path}>{focus.path}</strong></span>
+        <span className="glx-spacer" />
+        <button onClick={find} title="查找与替换 · Ctrl+K"><Search />查找</button>
+        <button disabled={snapshot.saving} title={saveLabel + ' · Ctrl+S'} onClick={() => void save()}><Save />{editing ? '应用并保存' : snapshot.dirty ? '保存' : '已保存'}</button>
+      </> : !preview ? <>
+        <div className="glx-commands">
+        <button title="页面与章节" aria-pressed={rail} onClick={() => setRail(!rail)}><PanelBottom /></button>
         <button title="撤销" disabled={blocked || !snapshot.undoDepth} onClick={() => void history('undo').catch(report)}><Undo2 /></button>
         <button title="重做" disabled={blocked || !snapshot.redoDepth} onClick={() => void history('redo').catch(report)}><Redo2 /></button>
         <span className="glx-divider" />
-        <button disabled={blocked} title="放入 Office、网页、图片、音视频或为选中媒体添加字幕" onClick={() => afterInputs(() => void insert('insert').catch(report))}><FileUp />插入原件</button>
-        <button disabled={blocked} title="导入网页为新页" onClick={() => afterInputs(() => void insert('import').catch(report))}><FilePlus2 />导入网页</button>
+        <GlxInsertMenu disabled={blocked} page={page} project={project}
+          onInsert={(path, source, block) => afterInputs(() => {
+            const shown = project.canvas.states.find(s => s.pageId === pageId && (stateId ? s.id === stateId : s.initial))
+            const operations: ProjectEditInput['operations'] = [{ op: 'block.place', block }]
+            if (shown?.visibleBlockIds) operations.push({ op: 'state.update', stateId: shown.id, patch: { visibleBlockIds: [...shown.visibleBlockIds, block.id] } })
+            void writeSources([{ path, after: source }], latest.current!.snapshot.revision, operations)
+              .then(() => viewProps.onSelect([block.id])).catch(report)
+          })} />
+        <button className="glx-condense" title="插图" disabled={blocked} onClick={() => afterInputs(images.choose)}><ImagePlus />插图</button>
+        <button className="glx-condense" disabled={blocked} title="放入 Office、网页、图片、音视频或为选中媒体添加字幕" onClick={() => afterInputs(() => void insert('insert').catch(report))}><FileUp />插入原件</button>
+        <button className="glx-condense" disabled={blocked} title="导入网页为新页" onClick={() => afterInputs(() => void insert('import').catch(report))}><FilePlus2 />导入网页</button>
         <button disabled={blocked} onClick={() => onOpen(page.path, undefined, null)}><SquarePen />编辑本页</button>
-        <button disabled={blocked} onClick={() => afterInputs(() => setDialog('bindings'))}><Link2 />数据联动</button>
-        <span className="glx-spacer" />
-        <button disabled={snapshot.saving} title={saveLabel + ' · Ctrl+S'} onClick={() => void save()}><Save />{saveLabel === '已保存' ? '已保存' : '保存'}</button>
+        <button className="glx-condense" title="数据联动" disabled={blocked} onClick={() => afterInputs(() => setDialog('bindings'))}><Link2 />数据联动</button>
+        {lastStyle && lastStyle.pageId === pageId && project.files[lastStyle.path] === lastStyle.after &&
+          <button onClick={() => setExample({ style: lastStyle, id: lastStyle.blockId })}>示范样式</button>}
         <label className="glx-auto"><input type="checkbox" checked={autosave} disabled={snapshot.binding.kind !== 'file'}
           onChange={event => setAutosave(event.target.checked)} />自动保存</label>
+        </div>
+        {!workbench?.openSearch && <button onClick={find} title="查找、替换与检查 · Ctrl+K" aria-label="查找与替换"><Search /></button>}
+        <button disabled={snapshot.saving} title={saveLabel + ' · Ctrl+S'} onClick={() => void save()}><Save />{saveLabel === '已保存' ? '已保存' : '保存'}</button>
         <button title={pausedPage ? '继续 · ' + pausedPage.title : '试运行'} onClick={() => startRun()}><Play />{pausedPage ? '继续运行' : '试运行'}</button>
         {pausedPage && <button onClick={() => startRun(true)}>{pausedPage.id === page.id ? '重新运行' : '从本页试运行'}</button>}
         <button className="glx-primary" onClick={() => afterInputs(() => void glx({ type: 'protection', ...scopeOf(latest.current!.snapshot) })
@@ -523,48 +634,104 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       </>}
     </header>
     {error && <div className="glx-banner" role="alert">{error}<button title="关闭提示" onClick={() => setError('')}><X /></button></div>}
-    <div className="glx-stage">
-      {rail && <GlxPageRail project={project} pageId={pageId} readOnly={blocked || preview}
-        onPage={id => {
-          if (!inline.editing && inputOwners.current.size === 1 && inputOwners.current.has('inspector')) onPage(id)
-          else afterInputs(() => onPage(id))
-        }} onEdit={onEdit} onError={setError} onAdd={() => insert('new')} />}
+    <div className="glx-stage" inert={!!focus || undefined}
+      style={{ '--glx-inspector-width': panelWidth + 'px' } as React.CSSProperties}>
+      <div className="glx-canvas-stack">
+      {!preview && <div className="glx-breadcrumb">
+        <button disabled={blocked} title="修改工程显示标题" onClick={() => afterInputs(() => setRename(true))}>{project.manifest.title}</button>
+        <span aria-hidden>›</span>
+        <strong>{index + 1}　{page.title}</strong>
+        <span className="glx-spacer" />
+        {ids.length === 0 && !hit && <button onClick={() => ask([], page.title)} title="以本页打开独立 AI 浮卡">问本页</button>}
+        <button onClick={() => afterInputs(() => setSearch('check'))}>检查</button>
+      </div>}
       <div className="glx-sheet">
-        {(pausedPage && pausedPage.id !== pageId ? [pausedPage, page] : [page]).map(item => {
+        {(keepPage ? [keepPage, page] : [page]).map(item => {
           const visible = item.id === pageId
           return <div key={item.id} className="glx-page-session" hidden={!visible}>
             <GlxSurface {...viewProps} {...(visible ? surfaceInput : {})} pageId={item.id} preview={visible && preview}
+              viewportStore={viewportStore} onAsk={values => ask(values)}
+              onBehavior={(id, mode) => { inline.clearSelection(); setPicked(undefined); select([id]); setBehaviorMode(mode) }}
               selected={visible ? ids : []} cameraId={visible ? cameraId : paused?.cameraId} stateId={visible ? stateId : paused?.stateId}
               renderFile={(path, blockId) =>
                 <Original key={JSON.stringify([scope.epoch, previewRun, item.id, blockId, path])} {...scope} project={project}
-                  pageId={item.id} path={path} blockId={blockId} active={active && !suspended}
+                  pageId={item.id} path={path} blockId={blockId} active={active && !suspended && (visible || !!(focus?.liveHost && focus.ownerPageId === item.id))}
                   playing={visible && preview || !!(deepPlay && focus?.liveHost && focus.ownerPageId === item.id && focus.blockId === blockId)}
                   onError={setError} />} />
           </div>
         })}
         {showBehavior && <div className="glx-behavior-host"><GlxBehaviorEditor ref={behaviorEditor} onDirtyChange={behaviorDirty} key={JSON.stringify([pageId, placementId, host.path])}
-          source={original} hit={hit?.hit} pages={pages} pageId={pageId} outlets={host.outlets} disabled={blocked}
+          getFrame={() => activeHolder()?.querySelector<HTMLIFrameElement>(':scope > .glx-surface-original iframe.glx-frame')}
+          mode={behaviorMode} source={original} hit={hit?.hit} pages={pages} pageId={pageId} outlets={host.outlets} disabled={blocked}
           sharedCount={[...pages, ...project.canvas.blocks].filter(p => p.path === host.path).length}
           onSource={editBehavior} onOutlet={connect} onCode={() => onOpen(host.path, undefined, placementId ?? null)} /></div>}
+        {!preview && !focus && !imageBlock && !blocked && !hit && 'frame' in host && !host.locked && canClickPlacement(host.path) &&
+          behaviorMode && <div className="glx-behavior-host">
+            <GlxPlacementBehavior key={host.id} project={project} block={host} mode={behaviorMode}
+              onClose={() => setBehaviorMode(undefined)} getElement={activeHolder}
+              commit={onClick => onEdit([{ op: 'block.update', blockId: host.id, patch: { onClick } }])} />
+          </div>}
       </div>
-      {inspector && <GlxInspector {...viewProps} ref={inspectorEditor} onDirtyChange={inspectorDirty}
-        onLocate={(pid, id) => { onPage(pid); select(id ? [id] : []) }} onCamera={camera} onState={scene} />}
+      <div className="glx-pages-slot" hidden={!rail}>
+        <GlxPageRail project={project} pageId={pageId} readOnly={blocked || preview}
+          selectedPages={selectedPages} onSelectPages={value => { railChoice.current = value; setSelectedPages(value) }} onLocate={locate} onCamera={camera} onState={scene}
+          onPage={id => {
+            if (!inline.editing && inputOwners.current.size === 1 && inputOwners.current.has('inspector')) onPage(id)
+            else afterInputs(() => {
+              onPage(id)
+              if (railChoice.current.includes(id)) setSelectedPages(railChoice.current)
+            })
+          }} onEdit={onEdit} onError={setError} onAdd={() => insert('new')} />
+      </div>
+      </div>
+      <div className="glx-split" role="separator" tabIndex={0} aria-orientation="vertical" aria-label="属性栏宽度"
+        aria-valuenow={panelWidth} aria-valuemin={232} aria-valuemax={440}
+        onPointerDown={event => event.currentTarget.setPointerCapture(event.pointerId)}
+        onPointerMove={event => {
+          if (!event.currentTarget.hasPointerCapture(event.pointerId)) return
+          const right = event.currentTarget.parentElement!.getBoundingClientRect().right
+          resizePanel(Math.min(440, Math.max(232, Math.round(right - event.clientX))))
+        }}
+        onDoubleClick={() => resizePanel(268)}
+        onKeyDown={event => {
+          if (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+            resizePanel(Math.min(440, Math.max(232, panelWidth + (event.key === 'ArrowLeft' ? 12 : -12))))
+        }} />
+      <GlxInspector {...viewProps} ref={inspectorEditor} onDemonstrate={id => setExample({ id })} selectedPages={selectedPages} onDirtyChange={inspectorDirty}
+        onLocate={locate} onCamera={camera} onState={scene} />
     </div>
     {inline.overlay}
+    {images.overlay}
+    {example && <GlxDemonstration project={project} snapshot={snapshot} pageId={pageId} id={example.id}
+      example={example.style} onClose={() => setExample(undefined)} />}
+    {rename && <GlxRename name={project.manifest.title} onClose={() => setRename(false)}
+      commit={projectTitle => onEdit([{ op: 'page.update', pageId, patch: {}, projectTitle }])} />}
+    <GlxSearch key={'search:' + documentId + ':' + snapshot.epoch} open={!!search} initialMode={search ?? 'search'} project={project} pageId={pageId} selectedPages={selectedPages}
+      revision={snapshot.revision} pausedPageId={pausedPage?.id} readOnly={blocked || preview}
+      commands={commands} onClose={() => setSearch(undefined)} onEdit={writeSources}
+      onLocate={item => {
+        const sourceRange = item.from !== undefined ? { from: item.from, to: item.to ?? item.from } : undefined
+        if (item.pageId && !sourceRange && !item.cell) locate(item.pageId, item.blockId)
+        if (sourceRange || !item.pageId || item.cell) {
+          onOpen(item.path, item.cell ? { x: 0, y: 0, cell: item.cell } : undefined,
+            item.blockId ?? (item.pageId ? null : undefined), sourceRange, item.pageId)
+        }
+      }} />
     {imageBlock && project.files[imageBlock.path] !== undefined && <GlxImageEditor key={imageBlock.id}
       root={root} block={imageBlock} file={project.files[imageBlock.path]} revision={snapshot.revision} directory={workspaceDirectory}
-      onChange={async change => receive(await track(glx({ type: 'image', ...scope, pageId, blockId: imageBlock.id, change })))}
+      project={project} onChange={images.change}
       onClose={() => setImageId(undefined)} onSource={() => setFocus({ path: imageBlock.path, blockId: imageBlock.id, ownerPageId: imageBlock.pageId })} />}
-    {dialog === 'deliver' && <GlxDeliveryDialog files={[...Object.keys(project.files), ...project.manifest.media ?? []]}
+    <GlxDeliveryDialog key={'delivery:' + documentId + ':' + snapshot.epoch} open={dialog === 'deliver'} project={project}
+      dirty={snapshot.dirty} onLocate={locate} onBindings={() => setDialog('bindings')} files={[...Object.keys(project.files), ...project.manifest.media ?? []]}
       documentId={documentId} epoch={snapshot.epoch} revision={snapshot.revision} workspaceDirectory={workspaceDirectory}
       protectedByPassword={locked} onClose={() => setDialog(undefined)}
-      deliver={request => glx({ type: 'deliver', ...scope, request })} />}
+      deliver={request => glx({ type: 'deliver', ...scope, request })} />
     {dialog === 'bindings' && <GlxBindingsDialog project={project} onEdit={onEdit} onBindings={onBindings}
       inspect={inspect} edit={edit} onClose={() => setDialog(undefined)} />}
     {focus && <section className="glx-deep" role="region" aria-label="原件编辑"
       style={snapshot.humanEditingBlocked ? { display: 'none' } : undefined}>
       {typeof file === 'string' ? <Source key={focus.path} ref={editor} frame={{...scope, pageId: focus.ownerPageId ?? pageId, path: focus.path, blockId: focus.blockId}}
-        liveHost={focus.liveHost} size={focus.size} onPlaying={setDeepPlay}
+        liveHost={focus.liveHost} size={focus.size} sourceRange={focus.sourceRange} onPlaying={setDeepPlay}
         path={focus.path} source={file} revision={snapshot.revision} point={focus.point} onClose={closeEditor} onDirtyChange={setEditing}
         onOrganize={async picked => {
           const target = !focus.ownerPageId ? { kind: 'source-asset' as const, path: focus.path }
@@ -585,3 +752,26 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     </section>}
   </div>
 })
+
+function GlxRename({ name, commit, onClose }: { name: string; commit(next: string): Promise<void>; onClose(): void }) {
+  const modal = useRef<HTMLDialogElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, warn] = useState('')
+  useEffect(() => { modal.current?.showModal(); modal.current?.querySelector('input')?.select() }, [])
+  return <dialog ref={modal} className="glx-example" aria-label="修改工程显示标题" onClose={onClose}>
+    <form onSubmit={event => {
+      event.preventDefault()
+      const next = String(new FormData(event.currentTarget).get('description') ?? '').trim()
+      if (!next) return warn('请填写工程标题。')
+      if (next === name) return onClose()
+      setBusy(true)
+      void commit(next).then(onClose, e => { warn(explain(e)); setBusy(false) })
+    }}>
+      <h3>工程显示标题</h3>
+      <input name="description" aria-label="工程显示标题" defaultValue={name} disabled={busy} />
+      <p>磁盘文件名、页名和正文保持不变。</p>
+      {error && <p role="alert">{error}</p>}
+      <footer><button type="button" disabled={busy} onClick={onClose}>取消</button><button disabled={busy}>确定</button></footer>
+    </form>
+  </dialog>
+}

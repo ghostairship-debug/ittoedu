@@ -460,6 +460,18 @@ export class ExecutionDesktopService {
         readExecutionBlob: ref => this.events.readBlob(input.conversationId, ref),
         canReplaceUnpersistedSession: (segment, acceptedRunIds) => this.externalRunsPrecedeAcpSession(input.conversationId, acceptedRunIds, segment),
         prepareDocuments: request => this.serial(request.conversationId, () => this.prepareDocuments(request)),
+        committedGlxTurn: (submissionId, runId, document) => {
+          try {
+            const session = this.options.documents.registry.get(document.documentId)
+            const base = session.readRevision(document.revision)
+            if (!session.glx || base?.epoch !== document.epoch) return
+            const change = new ElementChangeTracker(input.conversationId, document.documentId, [], session, base)
+            change.bindRun(runId)
+            change.finish()
+            this.releaseElementChanges(input.conversationId)
+            this.elementChanges.set(submissionId, change)
+          } catch { /* An unavailable inverse cannot turn an accepted external commit into a failed task. */ }
+        },
         update: change => this.serial(input.conversationId, async () => {
           const current = await this.required(input.workspaceId, input.conversationId), patch = change(current)
           return patch ? this.conversations.updateConversation({ ...input, expectedRevision: current.revision, patch }) : current
@@ -1421,6 +1433,9 @@ export class ExecutionDesktopService {
     await this.clearElementCards(documentId)
   }
   private async clearElementCards(documentId?: string): Promise<void> {
+    if (documentId) for (const [submissionId, change] of this.elementChanges) if (change.documentId === documentId) {
+      change.dispose(); this.elementChanges.delete(submissionId)
+    }
     for (const workspace of await this.conversations.listWorkspaces())
       for (const record of await this.conversations.listConversations(workspace.workspaceId)) {
         if (!record.element || (documentId !== undefined && record.element.documentId !== documentId)) continue
@@ -1447,15 +1462,36 @@ export class ExecutionDesktopService {
     this.elementChanges.delete(record.submissionId)
     try {
       const conversation = await this.conversations.readConversation({ workspaceId: record.workspaceId, conversationId: record.conversationId })
+      if (conversation && !conversation.element) {
+        // Bottom assistant: one live inverse for the latest task in the
+        // conversation. Older operations remain in the ordinary change review.
+        const glx = record.start.documents.filter(reference => this.options.documents.registry.has(reference.documentId)
+          && this.options.documents.registry.get(reference.documentId).glx)
+        if (!glx.length || new Set(glx.map(reference => reference.documentId)).size !== 1) return
+        const session = this.options.documents.registry.get(glx[0]!.documentId), snapshot = await session.drain()
+        if (glx.some(reference => reference.epoch !== snapshot.epoch)) return
+        this.releaseElementChanges(record.conversationId)
+        this.elementChanges.set(record.submissionId, new ElementChangeTracker(record.conversationId, snapshot.documentId, [], session, snapshot))
+        return
+      }
       const reference = conversation?.element && record.start.documents.find(value => value.documentId === conversation.element!.documentId)
+      if (!reference) return
+      const session = this.options.documents.registry.get(reference.documentId)
+      if (session.glx) {
+        const snapshot = await session.drain()
+        const selection = executionSelectionTargetSchema.array().safeParse(reference.selection ?? reference.writable)
+        if (snapshot.epoch !== reference.epoch || !selection.success || !selection.data.length
+          || selection.data.some(target => target.kind !== 'course-instance' && target.kind !== 'course-surface')) return
+        this.elementChanges.set(record.submissionId, new ElementChangeTracker(record.conversationId, reference.documentId, selection.data, session, snapshot))
+        return
+      }
       // Markdown visual selections keep their source fragments even when the
       // card permits edits elsewhere. The document grant is not a selection.
       const output = record.start.contentOutput
       const target = (output?.target.kind === 'markdown-range' || output?.target.kind === 'text-selection')
         && output.documentId === reference?.documentId
         ? output.target : reference?.writable.length === 1 ? reference.writable[0] : undefined
-      if (!reference || !target || target.kind === 'document') return
-      const session = this.options.documents.registry.get(reference.documentId)
+      if (!target || target.kind === 'document') return
       let focus = target
       let snapshot = await session.drain()
       if (target.kind === 'markdown-range' || target.kind === 'text-selection') {

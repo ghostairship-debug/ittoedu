@@ -3,7 +3,7 @@ import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { programWritingContext } from './programWritingContext'
-import { FROZEN_HTML_DRAFT, FROZEN_HTML_INPUT, hasTextAlternatives, htmlOpenPreview, htmlSourceInputs, ordinaryInput, ordinaryPage, pageHandEdits, writtenPages } from './ordinaryReply'
+import { FROZEN_HTML_DRAFT, FROZEN_HTML_INPUT, hasTextAlternatives, htmlOpenPreview, htmlSourceInputs, ordinaryInput, ordinaryPage, pageHandEdits, programWriteScope, writtenPages } from './ordinaryReply'
 import { programSelections } from './programSelectionContext'
 import { boundedModelValue, modelJsonBytes } from '../../../core/tools/modelDeliveryBudget'
 import { htmlAuthorRead } from '../../../core/tools/htmlAuthorRead'
@@ -2723,7 +2723,7 @@ export class ExecutionEngine {
         && !frozen.webAuthorization && !frozen.materials && (!frozen.fileContext?.references.length || officeSource)
         && !frozen.context?.length && history.every(item => item.provenance.kind === 'history')
       const ordinaryProgram = !!(ordinaryRequest && this.options.initialCompiler && single
-        && (frozen.permission === 'read-only' || single.writable.some(target => target.kind === 'document'))
+        && (frozen.permission === 'read-only' || single.writable.some(programWriteScope))
         && (!continuation || continuation.sameTask && !verifiedLineage?.at(-1)?.workflow)
         && !frozen.contentOutput && !frozen.directOutput && !frozen.workflow && !frozen.orchestration
         && !frozen.studioProposal && !frozen.skills?.length && !frozen.webAuthorization && !options?.delegatedBy
@@ -2818,7 +2818,8 @@ export class ExecutionEngine {
             : undefined
           const click = document.canvasPoint
           const point = click && click.epoch === snapshot.epoch && click.revision === snapshot.revision
-            && scope.kind === 'course-surface' && scope.surfaceId === click.surfaceId
+            && (scope.kind === 'course-surface' || scope.kind === 'course-instance' && document.glxSelection?.blockIds.includes(scope.instanceId))
+            && scope.surfaceId === click.surfaceId
             ? { x: click.x, y: click.y, ...(click.stateId && { stateId: click.stateId }), ...(click.rendered && { rendered: click.rendered }) } : undefined
           selection.push({ kind: scope.kind, target: handle, ...(writableTarget ? { writableTarget } : {}), ...(content ? { content } : {}),
             ...(point && { point }), ...(focus && { focus }) })
@@ -3046,7 +3047,8 @@ export class ExecutionEngine {
       const core = workspaceTools.filter(tool => tool.name === 'document.export'
         ? documents.some(doc => isGlxV2Model(doc.model) || isHtmlDocument(doc)) : !blank || tool.name !== 'file.patch' && tool.name !== 'file.save')
       const hasWritableGlxV2 = documents.some(doc => isGlxV2Model(doc.model)
-        && !!frozen.documents.find(item => item.documentId === doc.documentId)?.writable.some(scope => scope.kind === 'document'))
+        && !!frozen.documents.find(item => item.documentId === doc.documentId)?.writable.some(scope =>
+          scope.kind === 'document' || scope.kind === 'course-instance'))
       const baseTools = professional ? professional.tools
         : office ? withOfficeTools(core, office === 'write') : core
       const selected = single?.selection?.length === 1 ? single.selection[0] : undefined
@@ -3067,10 +3069,10 @@ export class ExecutionEngine {
       for (const doc of glxDocuments) {
         const data = modelToProjectData(doc.model)
         const owner = frozen.documents.find(item => item.documentId === doc.documentId)
-        const { paths, contexts } = programSelections(data, doc.revision, owner ?? {})
+        const { paths, contexts, overview } = programSelections(data, doc.revision, owner ?? {})
         if (paths.length) automatic.push({ role: 'system', content: '当前 GLX 原件（数据）：\n'
           + JSON.stringify({ documentId: doc.documentId, revision: doc.revision, source: 'project', originals: paths }) })
-        for (const selected of contexts)
+        for (const selected of overview ? [overview] : contexts)
           automatic.push({ role: 'system', content: '当前 GLX 工程（数据）：\n'
             + JSON.stringify({ documentId: doc.documentId, ...selected, office: Object.keys(data.files).filter(path => /\.(xlsx|docx|pptx)$/i.test(path)) }) })
       }

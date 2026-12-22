@@ -1,27 +1,32 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import {
-  ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Copy, CornerDownRight,
-  Folder, FolderPlus, GripVertical, Pencil, Plus, Trash2, X, type LucideIcon,
+  ArrowDown, ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Copy, CornerDownRight,
+  Ellipsis, Flag, FolderPlus, LayoutGrid, ListTree, Pencil, Plus, Search, Trash2, X, type LucideIcon,
 } from 'lucide-react'
 import { chapterMembers, chapterOperations, usesToc, type ChapterAction } from '../../core/v2/chapterOperations'
-import type { ProjectData } from '../../core/v2/guolingProject'
-import type { ProjectEditInput } from '../../core/v2/projectEdit'
-import { copyPath } from './glxCopyPath'
+import { entryPage, type ProjectData } from '../../core/v2/guolingProject'
+import { duplicatePages, movePages, removalImpact, type Page, type RailEdit } from './glxPageOperations'
+import { DeletePages, PageDetails, type PageLocator } from './GlxRailActions'
+import { GlxPageThumbnail } from './GlxPageThumbnail'
 import './GlxPageRail.css'
 
-type Page = ProjectData['deck']['pages'][number]
-type Operations = ProjectEditInput['operations']
-interface Props {
+interface Props extends PageLocator {
   project: ProjectData
   pageId: string
+  selectedPages?: string[]
+  onSelectPages?(ids: string[]): void
+  thumbnails?: Readonly<Record<string, string>>
   readOnly?: boolean
   onPage(pageId: string): void
-  onEdit(operations: Operations): Promise<void>
+  onEdit: RailEdit
   onAdd(): Promise<void>
   onError(message: string): void
 }
 
 const chapterOf = (page: Page) => page.chapterPath ?? (page.chapter ? [page.chapter] : [])
+type View = 'strip' | 'list' | 'grid' | 'collapsed'
+type Editing = { kind: 'page' | 'section' | 'new' | 'child' | 'options'; id: string }
+type Drag = { ids: string[]; over?: string; after?: boolean }
 
 function action(Icon: LucideIcon, label: string, click: () => void, disabled = false) {
   return <button type="button" aria-label={label} title={label} disabled={disabled} onClick={click}>
@@ -29,50 +34,98 @@ function action(Icon: LucideIcon, label: string, click: () => void, disabled = f
   </button>
 }
 
-export function GlxPageRail({ project, pageId, readOnly, onPage, onEdit, onAdd, onError }: Props) {
+export function GlxPageRail(props: Props) {
+  const { project, pageId, readOnly, onPage, onEdit, onAdd, onError, selectedPages, onSelectPages } = props
   const { deck } = project, { pages } = deck
   const order = new Map(pages.map((p, i) => [p.id, i]))
-  const index = order.get(pageId) ?? 0, page = pages[index]
-  const current = useRef<HTMLButtonElement>(null)
-  const [editing, setEditing] = useState<{ kind: 'page' | 'section' | 'new' | 'child'; id: string }>()
+  const index = order.get(pageId) ?? 0, page = pages[index], entry = entryPage(project)
+  const current = useRef<HTMLButtonElement>(null), anchor = useRef(page.id)
+  const [view, setView] = useState<View>('strip')
+  const [search, setSearch] = useState('')
+  const [folded, fold] = useState<string[]>([])
+  const [localIds, setIds] = useState<string[]>([])
+  const [editing, setEditing] = useState<Editing>()
+  const [deletion, setDeletion] = useState<{ project: ProjectData; impact: ReturnType<typeof removalImpact> }>()
+  const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
-  const [drag, setDrag] = useState<{ id: string; over?: string }>()
-  useEffect(() => { current.current?.scrollIntoView?.({ block: 'nearest' }) }, [page.id, index])
+  const [drag, setDrag] = useState<Drag>()
+  const chosen = new Set(selectedPages ?? localIds)
+  const ids = chosen.has(page.id) ? pages.filter(p => chosen.has(p.id)).map(p => p.id) : [page.id]
+  const multiple = ids.length > 1
+  const expanded = view === 'grid' || view === 'list'
+  const query = expanded ? search.trim().toLocaleLowerCase() : ''
+  const matches = (item: Page) => [item.title, item.path, ...chapterOf(item), String(order.get(item.id)! + 1)]
+    .some(text => text.toLocaleLowerCase().includes(query))
 
-  async function run(commit: () => Promise<void>, next?: string) {
+  function close() { setEditing(undefined); setDeletion(undefined) }
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(''), 5500)
+    return () => window.clearTimeout(timer)
+  }, [notice])
+  function switchView(next: View) { close(); setView(next) }
+  useLayoutEffect(() => {
+    current.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [page.id, index, view, query])
+  useEffect(() => {
+    if (!deletion) return
+    if (deletion.project !== project || !deletion.impact.removed.some(p => p.id === page.id)) close()
+  }, [page.id, deletion, project])
+
+  function choose(id: string, selected = [id]) {
+    close()
+    if (id !== page.id) onPage(id)
+    setIds(selected); onSelectPages?.(selected)
+  }
+  function select(id: string, event?: MouseEvent) {
+    if (event?.shiftKey) {
+      const a = order.get(anchor.current) ?? index, b = order.get(id)!
+      choose(id, pages.slice(Math.min(a, b), Math.max(a, b) + 1).map(p => p.id))
+    } else if (event?.ctrlKey || event?.metaKey) {
+      const values = ids.includes(id) ? ids.filter(i => i !== id) : [...ids, id]
+      choose(values.at(-1) ?? id, values.length ? values : [id])
+      anchor.current = id
+    } else {
+      anchor.current = id; choose(id)
+    }
+  }
+  async function run(commit: () => Promise<void>, next?: string, selected?: string[], keepOptions = false) {
     if (busy || readOnly) return
     setBusy(true)
     try {
       await commit()
-      setEditing(undefined)
-      if (next) onPage(next)
+      if (!keepOptions) close()
+      if (next) { anchor.current = next; choose(next, selected) }
     } catch (error) {
       onError(error instanceof Error ? error.message : String(error))
     } finally { setBusy(false) }
   }
-  function select(id: string) {
-    setEditing(undefined)
-    onPage(id)
-  }
   const chapter = (change: ChapterAction) => run(() => onEdit(chapterOperations(deck, change)))
-  const update = (patch: { nextPageId?: string | null; chapterPath?: string[] }) =>
-    run(() => onEdit([{ op: 'page.update', pageId: page.id, patch }]))
-  function move(id: string, to: number) {
-    if (order.get(id) === to) return
-    void run(() => onEdit([{ op: 'page.move', pageId: id, index: to }]), id)
+  function move(selection: string[], gap: number, chapterPath?: string[]) {
+    const operations = movePages(pages, selection, gap, chapterPath)
+    if (!operations.length) return
+    void run(() => onEdit(operations), selection.includes(page.id) ? page.id : selection[0], selection)
   }
-  function duplicate() {
-    const newPageId = crypto.randomUUID()
-    void run(() => onEdit([
-      { op: 'page.duplicate', pageId: page.id, newPageId, path: copyPath(project, page.path) },
-      { op: 'page.update', pageId: newPageId, patch: { title: page.title + ' 副本' } },
-    ]), newPageId)
+  function duplicate(selection: string[]) {
+    const { operations, copies } = duplicatePages(project, selection)
+    void run(() => onEdit(operations), copies[0], copies)
   }
-  function remove() {
-    const next = pages[index + 1] ?? pages[index - 1]
-    if (next) void run(() => onEdit([{ op: 'page.remove', pageId: page.id }]), next.id)
+  function remove(selection: string[]) {
+    if (!selection.length || selection.length === pages.length) return
+    try {
+      const impact = removalImpact(project, selection)
+      close()
+      if (impact.incoming.length || impact.newEntry || impact.removedCameras.length || selection.length > 1) {
+        setDeletion({ project, impact })
+      } else void run(async () => {
+        await onEdit([{ op: 'page.remove', pageId: selection[0] }])
+        setNotice([impact.shared.size ? '保留共享原件 ' + [...impact.shared].join('、') : '',
+          impact.unchecked.size ? '动态跳转未验证 ' + [...impact.unchecked].join('、') : ''].filter(Boolean).join(' · '))
+      }, impact.next?.id)
+    } catch (e) { onError(e instanceof Error ? e.message : String(e)) }
   }
-
+  const setEntry = () => run(() => onEdit([{ op: 'page.update', pageId: page.id, patch: {}, entry: true }]))
+  const rename = (id: string) => { if (!readOnly) { select(id); setEditing({ kind: 'page', id }) } }
   function nameForm(label: string, initial: string, submit: (value: string) => void) {
     return <form className="glx-rail-name" key={label} inert={readOnly} onSubmit={event => {
       event.preventDefault()
@@ -84,133 +137,196 @@ export function GlxPageRail({ project, pageId, readOnly, onPage, onEdit, onAdd, 
         onFocus={event => event.currentTarget.select()}
         onKeyDown={event => {
           event.stopPropagation()
-          if (event.key === 'Escape' && !event.nativeEvent.isComposing) setEditing(undefined)
+          if (event.key === 'Escape' && !event.nativeEvent.isComposing) close()
         }} />
       <button type="submit" aria-label="确定" title="确定"><Check size={15} /></button>
-      {action(X, '取消', () => setEditing(undefined))}
+      {action(X, '取消', close)}
     </form>
   }
-
+  function dropAfter(event: DragEvent<HTMLButtonElement>, i: number) {
+    const rect = event.currentTarget.getBoundingClientRect()
+    const relative = view === 'list' ? event.clientY - rect.top - rect.height / 2 : event.clientX - rect.left - rect.width / 2
+    return relative ? relative > 0 : order.get(drag!.ids[0])! < i
+  }
   function row(id: string) {
     const i = order.get(id)!, item = pages[i], active = id === page.id
-    const drop = drag?.over === id && drag.id !== id ? (order.get(drag.id)! < i ? 'after' : 'before') : undefined
-    const rename = () => setEditing({ kind: 'page', id })
-    return <div key={id}>
+    const options = () => {
+      if (editing?.kind === 'options' && editing.id === id) { close(); return }
+      if (ids.includes(id) && multiple) choose(id, ids)
+      else select(id)
+      setEditing({ kind: 'options', id })
+    }
+    return <div key={id} className="glx-rail-card">
       <button type="button" ref={active ? current : undefined} className="glx-rail-page"
-        aria-current={active ? 'page' : undefined} title={item.title} data-drop={drop} draggable={!busy && !readOnly}
-        onClick={() => select(id)} onDoubleClick={readOnly ? undefined : rename}
+        aria-current={active ? 'page' : undefined} aria-pressed={ids.includes(id)} title={item.title}
+        data-drop={drag?.over === id ? drag.after ? 'after' : 'before' : undefined} draggable={!busy && !readOnly}
+        onClick={event => select(id, event)} onDoubleClick={() => expanded ? switchView('strip') : rename(id)}
+        onContextMenu={event => { event.preventDefault(); options() }}
         onDragStart={event => {
           event.dataTransfer.setData('application/x-guoling-page', id)
           event.dataTransfer.effectAllowed = 'move'
-          setDrag({ id })
+          setDrag({ ids: ids.includes(id) ? ids : [id] })
         }}
         onDragOver={event => {
           if (!drag) return
           event.preventDefault()
           event.dataTransfer.dropEffect = 'move'
-          if (drag.over !== id) setDrag({ id: drag.id, over: id })
+          const after = dropAfter(event, i)
+          if (drag.over !== id || drag.after !== after) setDrag({ ...drag, over: id, after })
         }}
         onDrop={event => {
           if (!drag) return
-          event.preventDefault()
-          event.stopPropagation()
+          event.preventDefault(); event.stopPropagation()
           setDrag(undefined)
-          move(drag.id, i)
+          move(drag.ids, i + Number(dropAfter(event, i)))
         }}
         onDragEnd={() => setDrag(undefined)}>
-        <span className="glx-rail-number">{i + 1}</span>
-        <span className="glx-rail-text">{item.title}</span>
-        {item.nextPageId && <CornerDownRight size={13} aria-label="已设跳转" />}
-        <GripVertical className="glx-rail-grip" size={14} aria-hidden />
+        <GlxPageThumbnail page={item} project={project} thumbnail={props.thumbnails?.[id]} />
+        <span className="glx-rail-label">
+          <span className="glx-rail-number">{i + 1}
+            {entry.id === id && <Flag size={12} aria-label="入口页" />}
+            {item.nextPageId && <CornerDownRight size={12} aria-label="已设跳转" />}</span>
+          <span className="glx-rail-text">{item.title}</span>
+        </span>
       </button>
-      {editing?.kind === 'page' && editing.id === id &&
-        nameForm('页面名称', item.title, title => run(() => onEdit([{ op: 'page.update', pageId: id, patch: { title } }])))}
+      <button type="button" title="页面选项" aria-label={'页面选项 · ' + item.title} onClick={options}>
+        <Ellipsis size={15} aria-hidden />
+      </button>
     </div>
   }
 
-  // Separate runs with the same name are distinct destinations. Join the
-  // chosen run at its end instead of making another run beside the source.
+  // Equal chapter names can identify different runs after reordering.
   const sections = new Map<string, { path: string[]; ids: string[] }>()
+  let chapterMenu: ReactNode
   function tree(nodes: typeof deck.toc, parent: number[] = [], names: string[] = []): ReactNode {
     return nodes.map((node, i) => {
       const { chapter: name, pageIds, children } = node
       const at = [...parent, i], key = at.join('.') + ':' + name
-      const open = editing?.kind === 'section' && editing.id === key
-      if (!name) return pageIds.map(row)
+      if (!name) return pageIds.filter(id => !query || matches(pages[order.get(id)!])).map(row)
       const path = [...names, name]
-      sections.set(key, { path, ids: chapterMembers(node) })
+      const members = chapterMembers(node)
+      sections.set(key, { path, ids: members })
+      const content = children ? tree(children, at, path) : pageIds.filter(id => !query || matches(pages[order.get(id)!])).map(row)
+      if (query && !members.some(id => matches(pages[order.get(id)!]))) return null
+      const open = editing?.kind === 'section' && editing.id === key
+      const collapsed = !query && folded.includes(key)
+      if (open) chapterMenu = <div className="glx-rail-pop" role="dialog" aria-label="管理章节">
+        {nameForm('章节名称', name, value => chapter({ type: 'rename', at, name: value }))}
+        <div className="glx-rail-actions">
+          {action(ArrowUp, '上移章节', () => chapter({ type: 'move', at, parent, index: i - 1 }), i === 0)}
+          {action(ArrowDown, '下移章节', () => chapter({ type: 'move', at, parent, index: i + 1 }), i === nodes.length - 1)}
+          {action(Trash2, '解散章节并保留页面', () => chapter({ type: 'remove', at }))}
+        </div>
+      </div>
       return <section key={key}>
-        <button type="button" className="glx-rail-chapter" disabled={readOnly} title={'管理章节 · ' + name}
-          aria-expanded={open} onClick={() => setEditing(open ? undefined : { kind: 'section', id: key })}>
-          <Folder size={14} /><span className="glx-rail-text">{name}</span><Pencil size={12} />
-        </button>
-        {open && <div className="glx-rail-chapter-edit" inert={readOnly}>
-          {nameForm('章节名称', name, value => chapter({ type: 'rename', at, name: value }))}
-          <div className="glx-rail-actions">
-            {action(ArrowUp, '上移章节', () => chapter({ type: 'move', at, parent, index: i - 1 }), i === 0)}
-            {action(ArrowDown, '下移章节', () => chapter({ type: 'move', at, parent, index: i + 1 }), i === nodes.length - 1)}
-            {action(Trash2, '解散章节并保留页面', () => chapter({ type: 'remove', at }))}
-          </div>
-        </div>}
-        {children ? tree(children, at, path) : pageIds.map(row)}
+        <div className="glx-rail-chapter-head">
+          {action(collapsed ? ChevronRight : ChevronDown, (collapsed ? '展开章节 · ' : '收起章节 · ') + name,
+            () => fold(collapsed ? folded.filter(k => k !== key) : [...folded, key]), !!query)}
+          <button type="button" className="glx-rail-chapter" disabled={readOnly} title={'管理章节 · ' + name}
+            aria-expanded={open} onClick={() => setEditing(open ? undefined : { kind: 'section', id: key })}>
+            <span className="glx-rail-text">{name}</span>
+          </button>
+        </div>
+        {!collapsed && content}
       </section>
     })
   }
-
   function assignChapter(key: string) {
     if (key === 'child') return setEditing({ kind: 'child', id: page.id })
     const target = sections.get(key)
-    if (!target || target.ids.includes(page.id)) return update({ chapterPath: target?.path ?? [] })
-    const last = order.get(target.ids.at(-1)!)!
-    return run(() => onEdit([{ op: 'page.move', pageId: page.id, chapterPath: target.path, index: last + Number(index > last) }]))
+    if (!target || !multiple && target.ids.includes(page.id)) {
+      void run(() => onEdit(ids.map(pageId => ({ op: 'page.update', pageId, patch: { chapterPath: target?.path ?? [] } }))))
+    } else move(ids, order.get(target.ids.at(-1)!)! + 1, target.path)
   }
   const list = tree(deck.toc)
   const path = chapterOf(page)
   const selected = [...sections].find(([, section]) => section.path.length === path.length && section.ids.includes(page.id))
   const adding = editing?.id === page.id && (editing.kind === 'new' || editing.kind === 'child')
-  return <fieldset className="glx-page-rail" aria-label="页面管理" disabled={busy} aria-busy={busy}>
+  const commands = { ...props, page, ids, close, run }
+  const settings = <div className="glx-rail-line">
+    <span>章节</span><select aria-label="所属章节" title="批量归章" disabled={readOnly} value={multiple ? 'batch' : selected?.[0] ?? ''}
+      onChange={event => assignChapter(event.target.value)}>
+      {multiple && <option value="batch" disabled>批量归章</option>}
+      <option value="">无章节</option>
+      {[...sections].map(([value, section]) => <option key={value} value={value}>
+        {section.path.join(' / ')} · {order.get(section.ids[0])! + 1}
+      </option>)}
+      {!!path.length && <option value="child">新建子章节…</option>}
+    </select>
+    {action(FolderPlus, '新建章节', () => setEditing({ kind: 'new', id: page.id }), readOnly)}
+    <span>跳转</span><select aria-label="固定跳转" title="固定跳转" disabled={readOnly || multiple} value={page.nextPageId ?? ''} onChange={event => {
+      const nextPageId = event.target.value || null
+      void run(() => onEdit([{ op: 'page.update', pageId: page.id, patch: { nextPageId } }]))
+    }}>
+      <option value="">未指定</option>
+      {pages.map((p, i) => <option key={p.id} value={p.id} disabled={p.id === page.id}>{i + 1} · {p.title}</option>)}
+    </select>
+    {action(CornerDownRight, '跳至固定页', () => select(page.nextPageId!), !page.nextPageId)}
+    <label title="读者目录"><input type="checkbox" aria-label="读者目录" disabled={readOnly} checked={usesToc(deck)} onChange={event => {
+      const showToc = event.target.checked
+      void run(() => onEdit([{ op: 'page.update', pageId: page.id, patch: {}, showToc }]))
+    }} />目录</label>
+  </div>
+  return <fieldset className="glx-page-rail" data-view={view} aria-label="页面管理" disabled={busy} aria-busy={busy}
+    onKeyDown={e => {
+      if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+        e.stopPropagation()
+        if (editing || deletion) close()
+        else switchView('strip')
+      }
+    }}>
     <div className="glx-rail-head">
-      <strong>页面</strong><span>{index + 1} / {pages.length}</span>
-      {action(Plus, '添加空白页', () => run(onAdd), readOnly)}
-    </div>
-    <div className="glx-rail-tree">{list}</div>
-    <div className="glx-rail-controls">
-      <div className="glx-rail-actions">
-        {action(ArrowUp, '上移页面', () => move(page.id, index - 1), readOnly || index === 0)}
-        {action(ArrowDown, '下移页面', () => move(page.id, index + 1), readOnly || index === pages.length - 1)}
-        {action(Pencil, '重命名页面', () => setEditing({ kind: 'page', id: page.id }), readOnly)}
-        {action(Copy, '复制页面', duplicate, readOnly)}
-        {action(Trash2, '删除页面', remove, readOnly || pages.length === 1)}
+      <div>
+        {action(LayoutGrid, '页面总览', () => switchView(view === 'grid' ? 'strip' : 'grid'))}
+        {action(ListTree, '章节与页序', () => switchView(view === 'list' ? 'strip' : 'list'))}
+        {action(view === 'strip' ? ChevronDown : ChevronUp, view === 'collapsed' ? '展开页带' : expanded ? '返回页带' : '收起页带',
+          () => switchView(view === 'strip' ? 'collapsed' : 'strip'))}
       </div>
-      <div className="glx-rail-line">
-        章节
-        <select aria-label="所属章节" disabled={readOnly} value={selected?.[0] ?? ''} onChange={event => assignChapter(event.target.value)}>
-          <option value="">无章节</option>
-          {[...sections].map(([value, section]) => <option key={value} value={value}>
-            {section.path.join(' / ')} · {order.get(section.ids[0])! + 1}
-          </option>)}
-          {!!path.length && <option value="child">新建子章节…</option>}
-        </select>
-        {action(FolderPlus, '新建章节', () => setEditing({ kind: 'new', id: page.id }), readOnly)}
-      </div>
-      {adding && nameForm(editing.kind === 'child' ? '子章节名称' : '新章节名称', '', name =>
-        chapter({ type: 'add', path: [...(editing.kind === 'child' ? path : []), name], pageIds: [page.id] }))}
-      <div className="glx-rail-line">
-        跳转
-        <select aria-label="固定跳转" disabled={readOnly} value={page.nextPageId ?? ''} onChange={event => update({ nextPageId: event.target.value || null })}>
-          <option value="">按页序翻页</option>
-          {pages.map((p, i) => <option key={p.id} value={p.id} disabled={p.id === page.id}>{i + 1} · {p.title}</option>)}
-        </select>
-        {action(CornerDownRight, '跳至固定页', () => select(page.nextPageId!), !page.nextPageId)}
-      </div>
-      <div className="glx-rail-line">
-        <label><input type="checkbox" disabled={readOnly} checked={usesToc(deck)} onChange={event => {
-          const showToc = event.target.checked
-          void run(() => onEdit([{ op: 'page.update', pageId: page.id, patch: {}, showToc }]))
-        }} />读者目录</label>
+      <div>
         {action(ChevronLeft, '上一页', () => select(pages[index - 1].id), index === 0)}
+        <span>{index + 1} / {pages.length}</span>
         {action(ChevronRight, '下一页', () => select(pages[index + 1].id), index === pages.length - 1)}
       </div>
+      {expanded && <label><Search size={15} /><input aria-label="搜索页面和章节" placeholder="搜索页面和章节"
+        value={search} onChange={e => setSearch(e.target.value)} /></label>}
+      {multiple && <button className="glx-rail-clear" title="取消多选" onClick={() => select(page.id)}>已选 {ids.length} 页 <X size={12} /></button>}
     </div>
+    {view !== 'collapsed' && <>
+      <div className="glx-rail-tree" title="Ctrl 增减选择 · Shift 连选 · 拖动调序" onWheel={event => {
+        if (expanded || event.deltaX || event.ctrlKey) return
+        event.currentTarget.scrollLeft += event.deltaY
+      }}>{list}
+        {query && !pages.some(matches) && <span>未找到符合条件的页面</span>}
+      </div>
+      <div className="glx-rail-controls">
+        <div className="glx-rail-actions">
+          {action(Plus, '添加空白页', () => run(onAdd), readOnly)}
+          {action(ArrowUp, '上移页面', () => move(ids, order.get(ids[0])! - 1), readOnly || ids[0] === pages[0].id)}
+          {action(ArrowDown, '下移页面', () => move(ids, order.get(ids.at(-1)!)! + 2), readOnly || ids.at(-1) === pages.at(-1)!.id)}
+          {action(Pencil, '重命名页面', () => rename(page.id), readOnly || multiple)}
+          {action(Copy, '复制页面', () => duplicate(ids), readOnly)}
+          {expanded && action(Flag, '设为入口页', setEntry, readOnly || entry.id === page.id || multiple)}
+          {action(Trash2, '删除页面', () => remove(ids), readOnly || ids.length === pages.length)}
+        </div>
+        {expanded && settings}
+      </div>
+    </>}
+    {chapterMenu}
+    {editing?.kind === 'page' && <div className="glx-rail-pop">
+      {nameForm('页面名称', pages[order.get(editing.id) ?? index].title, title =>
+        run(() => onEdit([{ op: 'page.update', pageId: editing.id, patch: { title } }])))}
+    </div>}
+    {adding && <div className="glx-rail-pop">
+      {nameForm(editing.kind === 'child' ? '子章节名称' : '新章节名称', '', name =>
+        chapter({ type: 'add', path: [...(editing.kind === 'child' ? path : []), name], pageIds: ids }))}
+    </div>}
+    {editing?.kind === 'options' && editing.id === page.id && <PageDetails {...commands} settings={!expanded && settings}
+      reveal={() => switchView('strip')} run={commit => void run(commit, undefined, undefined, true)}
+      rename={() => rename(page.id)} duplicate={() => duplicate(ids)} remove={() => remove(ids)}
+      entry={entry.id === page.id} setEntry={setEntry} />}
+    {deletion && <DeletePages {...commands} impact={deletion.impact} />}
+    {!!notice && !editing && !deletion && <div className="glx-rail-pop glx-rail-notice" role="status">
+      <span title={notice}>{notice}</span>{action(X, '关闭页面提示', () => setNotice(''))}
+    </div>}
   </fieldset>
 }

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { glxImageDisplaySchema } from '../../shared/workbench/glxImageDisplay'
+import { canClickPlacement } from '../../shared/workbench/glxPlacementAction'
 import { wordTargetSchema } from '../../shared/workbench/officeFields'
 import { columnPermutationSchema, rowPermutationSchema, workbookStructureOperations } from '../../shared/workbench/workbookStructureSchema'
 import { position } from '../../shared/workbench/xlsxCoordinates'
@@ -9,23 +10,43 @@ const object = z.strictObject
 export const id = z.string().min(1).refine(s => !!s.trim() && !/^\s*=|<\/?[a-z][^>]*>|[\x00-\x1f]/i.test(s), 'Expected a name, not markup or a formula')
 export const sourcePath = z.string().refine(isSourcePath, 'invalid-source-path')
 const size = z.number().positive()
+export const pageBackground = object({
+  color: z.string().regex(/^#(?:[a-fA-F\d]{3,4}|[a-fA-F\d]{6}|[a-fA-F\d]{8})$/).optional(),
+  image: sourcePath.optional(),
+})
 // The original owns its gesture and timing. Only its named exits vary by placement.
 export const outletTarget = object({ pageId: id, cameraId: id.optional() })
 const outlets = z.array(outletTarget.extend({ id })).optional()
+// A direct click belongs to the whole placement. HTML continues to own its
+// internal events and exposes only named outlets to the project.
+const placementClick = outletTarget.partial().extend({
+  emphasis: object({ seconds: z.number().nonnegative() }).optional(),
+}).refine(click => !!click.pageId || !!click.emphasis && !click.cameraId, '请选择页面目标或强调效果，镜头须指定所属页面')
 export const page = object({
   id, title: id, chapter: id.optional(), chapterPath: z.array(id).min(1).optional(),
-  path: sourcePath, width: size, height: size, nextPageId: id.optional(), outlets,
+  path: sourcePath, width: size, height: size, nextPageId: id.optional(), outlets, background: pageBackground.optional(),
 })
 export const mediaClip = object({ start: z.number().nonnegative(), end: size.optional() })
   .refine(c => c.end === undefined || c.end > c.start, '出点须晚于入点')
   .describe('Playback range in seconds on the original media timeline. Omit end to play to the end.')
 export const block = object({
   id, pageId: id, path: sourcePath, shared: z.boolean().default(true), groupId: id.optional(),
+  name: id.optional(), locked: z.boolean().optional(), hidden: z.boolean().optional(),
+  initiallyHidden: z.boolean().optional(), rotation: z.number().optional(), opacity: z.number().min(0).max(1).optional(),
+  fit: z.enum(['scale', 'reflow']).optional(), sourceWidth: size.optional(), sourceHeight: size.optional(),
+  global: object({ layer: z.enum(['front', 'back']), mode: z.enum(['all', 'only', 'except']), pageIds: z.array(id).optional() }).optional(),
   frame: object({ x: z.number(), y: z.number(), w: size, h: size, z: z.int() }),
   image: glxImageDisplaySchema.optional(),
   captions: sourcePath.regex(/\.vtt$/i).optional(),
-  clip: mediaClip.optional(), outlets,
+  clip: mediaClip.optional(), outlets, onClick: placementClick.optional(),
 })
+const adjusted = block.shape.frame.omit({ z: true }).partial()
+export const blockPatch = object({
+  name: id.nullable(), groupId: id.nullable(), pageId: id,
+  locked: z.boolean().nullable(), hidden: z.boolean().nullable(), initiallyHidden: z.boolean().nullable(),
+  rotation: z.number().nullable(), opacity: block.shape.opacity.nullable(), fit: block.shape.fit.nullable(),
+  sourceWidth: size.nullable(), sourceHeight: size.nullable(), global: block.shape.global.nullable(), onClick: placementClick.nullable(),
+}).partial()
 const cameraFields = object({
   id, pageId: id, name: id, blockId: id.optional(),
   viewport: object({ x: z.number(), y: z.number(), w: size, h: size }).optional(),
@@ -59,12 +80,14 @@ const chapter: z.ZodType<Chapter> = object({
 export const deckSchema = object({
   pages: z.array(page).min(1), toc: z.array(chapter), navigation: z.enum(['linear', 'authored']).optional(),
   showToc: z.boolean().optional(), showControls: z.boolean().optional(), entryPageId: id.optional(),
+  background: pageBackground.optional(),
 })
 // A copied page keeps its authored HTML (including shared blocks) verbatim.
 // Remember its local control IDs in the saved relation, outside the edit API.
 const copyOrigin = { sourceIds: z.array(id).optional() }
 export const canvasSchema = object({
-  blocks: z.array(block), cameras: z.array(camera.safeExtend(copyOrigin)), states: z.array(state.extend(copyOrigin)),
+  blocks: z.array(block.extend({ adjusted: adjusted.optional() })),
+  cameras: z.array(camera.safeExtend(copyOrigin)), states: z.array(state.extend(copyOrigin)),
 })
 const cell = z.string().trim().toUpperCase().refine(address => !!position(address), 'invalid-cell')
 export function directCell(field: string) {
@@ -100,6 +123,37 @@ export interface ProjectSessionPort {
 }
 type DocumentName = keyof typeof projectDocumentSchemas
 type Page = z.output<typeof page>
+type Block = ProjectData['canvas']['blocks'][number]
+
+export function backgroundForPage({ deck }: Pick<ProjectData, 'deck'>, page: Page) {
+  return { color: page.background?.color ?? deck.background?.color, image: page.background?.image ?? deck.background?.image }
+}
+
+export function blockOnPage(block: Block, pageId: string) {
+  const scope = block.global
+  if (!scope) return block.pageId === pageId
+  const listed = scope.pageIds?.includes(pageId) ?? false
+  return scope.mode === 'all' || (scope.mode === 'only' ? listed : !listed)
+}
+
+/** Back to front, including editor-hidden and locked placements for the layer list. */
+export function blocksForPage({ canvas }: Pick<ProjectData, 'canvas'>, pageId: string) {
+  const layer = (b: Block) => b.global ? b.global.layer === 'front' ? 1 : -1 : 0
+  return canvas.blocks.filter(b => blockOnPage(b, pageId)).sort((a, b) => layer(a) - layer(b) || a.frame.z - b.frame.z)
+}
+
+export function blockVisibleForReader(block: Block, state?: { visibleBlockIds?: string[] } | null) {
+  return !block.global && state?.visibleBlockIds ? state.visibleBlockIds.includes(block.id) : !block.initiallyHidden
+}
+
+/** Axis-aligned bounds of a placement rotated around its centre, in page coordinates. */
+export function visualFrame({ frame, rotation }: Block): Omit<Block['frame'], 'z'> {
+  if (!rotation) return frame
+  const angle = rotation % 360 * Math.PI / 180
+  const c = Math.abs(Math.cos(angle)), s = Math.abs(Math.sin(angle))
+  const w = frame.w * c + frame.h * s, h = frame.h * c + frame.w * s
+  return { x: frame.x + (frame.w - w) / 2, y: frame.y + (frame.h - h) / 2, w, h }
+}
 
 /** An explicit placement disambiguates a reused entry file. Older decks start at its first use. */
 export function entryPage({ deck, manifest }: Pick<ProjectData, 'deck' | 'manifest'>): Page {
@@ -166,18 +220,21 @@ export function parseProject(input: unknown): ProjectData {
   const file = sourceIndex(Object.keys(data.files))
   const source = manifest.media ? sourceIndex([...Object.keys(data.files), ...manifest.media]) : file
   manifest.entry = file(manifest.entry)
+  if (deck.background?.image) deck.background.image = file(deck.background.image)
+  const checkTarget = (target: { pageId?: string; cameraId?: string }) => {
+    if (target.pageId) getPage(target.pageId)
+    if (target.cameraId && getCamera(target.cameraId).pageId !== target.pageId) throw new Error('wrong-outlet-camera-page')
+  }
   const checkOutlets = (items: Page['outlets']) => {
     if (!items) return
     unique(items)
-    for (const target of items) {
-      getPage(target.pageId)
-      if (target.cameraId && getCamera(target.cameraId).pageId !== target.pageId) throw new Error('wrong-outlet-camera-page')
-    }
+    items.forEach(checkTarget)
   }
   const owners = new Map<string, boolean>([[manifest.entry, true]])
   for (const p of deck.pages) {
     p.path = file(p.path)
     if (p.nextPageId) getPage(p.nextPageId)
+    if (p.background?.image) p.background.image = file(p.background.image)
     checkOutlets(p.outlets)
     owners.set(p.path, true)
   }
@@ -190,8 +247,16 @@ export function parseProject(input: unknown): ProjectData {
   }
   for (const b of canvas.blocks) {
     getPage(b.pageId)
+    if (b.global?.pageIds) {
+      b.global.pageIds = [...new Set(b.global.pageIds)]
+      b.global.pageIds.forEach(getPage)
+    }
     checkOutlets(b.outlets)
     b.path = source(b.path)
+    if (b.onClick) {
+      if (!canClickPlacement(b.path)) throw new Error('整件单击适用于图片、音视频和 Office。HTML 请在原件中编辑，或使用命名出口。')
+      checkTarget(b.onClick)
+    }
     if (b.clip && !manifest.media?.includes(b.path)) throw new Error('只能裁剪音视频对象')
     if (b.captions) b.captions = file(b.captions)
     if (owners.has(b.path) && !(owners.get(b.path) && b.shared)) throw new Error('private-source-reused')
@@ -199,7 +264,7 @@ export function parseProject(input: unknown): ProjectData {
   }
   for (const c of canvas.cameras) {
     getPage(c.pageId)
-    if (c.blockId && getBlock(c.blockId).pageId !== c.pageId) throw new Error('wrong-camera-page')
+    if (c.blockId && !blockOnPage(getBlock(c.blockId), c.pageId)) throw new Error('wrong-camera-page')
   }
   const initial = new Set<string>()
   for (const s of canvas.states) {
@@ -208,7 +273,7 @@ export function parseProject(input: unknown): ProjectData {
     if (s.initial) initial.add(s.pageId)
     if (s.visibleBlockIds) s.visibleBlockIds = [...new Set(s.visibleBlockIds)]
     for (const key of s.visibleBlockIds ?? []) {
-      if (getBlock(key).pageId !== s.pageId) throw new Error('wrong-state-page')
+      if (!blockOnPage(getBlock(key), s.pageId)) throw new Error('wrong-state-page')
     }
   }
   const destinations = new Set<string>()
@@ -268,7 +333,7 @@ export function projectSummary(data: ProjectData, revision: number, pageId = dat
   const { deck, canvas } = data
   const current = deck.pages.find(p => p.id === pageId)
   if (!current) throw new Error('not-found: ' + pageId)
-  const blocks = canvas.blocks.filter(b => b.pageId === pageId)
+  const blocks = blocksForPage(data, pageId)
   return structuredClone({
     revision, pages: deck.pages.map(({ id, title, path }) => ({ id, title, path })),
     pageId, width: current.width, height: current.height, blocks,

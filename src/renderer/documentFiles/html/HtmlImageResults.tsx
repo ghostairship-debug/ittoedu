@@ -30,6 +30,8 @@ type ImageResultsProps = (
 ) & {
   busy: boolean
   choose(item: WorkspaceImageChoice): void
+  dragChoice?(transfer: DataTransfer, item: WorkspaceImageChoice): void
+  usage?: string
 }
 
 export function HtmlImageResults(props: ImageResultsProps) {
@@ -39,7 +41,7 @@ export function HtmlImageResults(props: ImageResultsProps) {
 }
 
 /** Only the visible page requests thumbnails. The original is read on explicit selection. */
-function WorkspaceResults({ directory, workspaceId, busy, choose }: ImageResultsProps) {
+function WorkspaceResults({ directory, workspaceId, busy, choose, dragChoice, usage }: ImageResultsProps) {
   const [items, setItems] = useState<WorkspaceImageChoice[]>()
   const [group, setPage] = useState(0)
   const [query, setQuery] = useState('')
@@ -98,7 +100,9 @@ function WorkspaceResults({ directory, workspaceId, busy, choose }: ImageResults
       const label = `${labels[item.kind]} ${page * pageSize + index + 1}`
       return <button className="html-image-results__item" key={JSON.stringify(item.ref)} type="button" disabled={busy}
         aria-label={`使用${label} ${item.source?.title ?? ''}`.trim()}
-        title={item.source ? assetSourceDetail(item.source) : workspaceId ? '添加这张图片的原图' : `用这张${labels[item.kind]}替换当前图片`}
+        draggable={dragChoice ? !busy : undefined}
+        onDragStart={dragChoice && (event => dragChoice(event.dataTransfer, item))}
+        title={item.source ? assetSourceDetail(item.source) : usage ?? (workspaceId ? '添加这张图片的原图' : `用这张${labels[item.kind]}替换当前图片`)}
         onClick={() => choose(item)}>
         <WorkspaceImageThumbnail source={item.ref} read={read} />
         {item.source?.title && <small>{item.source.title}</small>}

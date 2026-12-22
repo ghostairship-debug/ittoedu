@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import { WorkbenchSplitter } from './WorkbenchSplitter'
-import { resolveWorkbenchWidths, type WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
+import type { WorkbenchLayoutController } from './useWorkbenchLayoutPrefs'
 import { ApprovalHostContext, useWorkbenchSurface } from './WorkbenchSurface'
 
 function ConversationHandle({ expanded, onHeight }: {
@@ -67,40 +67,51 @@ export function WorkspaceGrid({ layout, mobilePane, inspectors, resources, conte
  }, [setAvailableWidth])
  const home = surface?.mode === 'home'
  const visible = assistant != null && assistant !== false && (home || !layout.prefs.chatClosed)
- const right = visible && !home && layout.prefs.assistantDock === 'right'
+ const { sizes, navVisible, dismissDrawer } = layout
+ const right = visible && !home && sizes.dock === 'right'
  const bottom = visible && !home && !right
  const expanded = right || home || Boolean(surface?.expanded)
- const sizes = resolveWorkbenchWidths({ ...layout.prefs,
-   contentClosed: home || (!surface && layout.prefs.contentClosed), chatClosed: !right && !home }, width)
- const { railScale } = sizes
- const nav = Math.floor(sizes.nav * railScale)
- const chat = right ? Math.floor(sizes.chat * railScale) : 0
+ const { nav } = sizes
+ const chat = right ? sizes.chat : 0
+ const drawer = sizes.drawer && navVisible
  const navSplitter = nav > 0 && (sizes.content || visible)
  const chatSplitter = right && sizes.content
- // In narrow windows keep the editor and both sidebars at their existing size.
+ useEffect(() => {
+   if (!drawer) return
+   const escape = (event: KeyboardEvent) => {
+     if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented ||
+         document.querySelector('[aria-modal=true]:not([hidden]), details[open] [role=menu]')) return
+     dismissDrawer()
+   }
+   window.addEventListener('keydown', escape)
+   return () => window.removeEventListener('keydown', escape)
+ }, [drawer, dismissDrawer])
  const canvasWidth = width - nav - chat - (navSplitter ? 5 : 0) - (chatSplitter ? 5 : 0)
+ const spare = Math.max(0, canvasWidth - sizes.editorWidth)
  const pinned = Boolean(surface?.inspectorVisible && canvasWidth >= 510 + 255)
  const inspectorWidth = pinned ? 255 : 0
  const tracks = [nav + 'px', navSplitter ? '5px' : '0px', 'minmax(0,1fr)', ...(pinned ? [inspectorWidth + 'px'] : []), chatSplitter ? '5px' : '0px', chat + 'px']
  return <div ref={host} className="lesson-workspace-columns workspace-grid" data-active-pane={mobilePane}
    data-floating={bottom}
-   data-nav-collapsed={!nav} data-content-closed={!sizes.content} data-chat-closed={!visible}
+   data-drawer={drawer} data-nav-collapsed={!navVisible} data-content-closed={!sizes.content} data-chat-closed={!visible}
    data-pinned={pinned} style={{ gridTemplateColumns: tracks.join(' ') }}>
-   <div className="workspace-region workspace-region--resources" style={{ zoom: railScale }}>{resources}</div>
+   {drawer && <button type="button" className="workspace-sidebar-backdrop" aria-label="收起侧边栏"
+     onMouseDown={event => event.preventDefault()} onClick={dismissDrawer} />}
+   <div className="workspace-region workspace-region--resources">{resources}</div>
    <div className="workspace-grid-splitter workspace-grid-splitter--resources" hidden={!navSplitter}
      onPointerDownCapture={layout.beginResize} onPointerUp={layout.endResize} onPointerCancel={layout.endResize} onLostPointerCapture={layout.endResize}>
      <WorkbenchSplitter label="调整资源区宽度" orientation="vertical" value={nav}
-       onResizeDelta={delta => layout.setNavWidth(Math.min(nav + delta, width - chat - 330))} />
+       onResizeDelta={delta => layout.setNavWidth(nav + Math.min(delta, spare))} />
    </div>
    <div className="workspace-inspectors" hidden={!surface?.inspectorVisible}>{inspectors}</div>
    <div className="workspace-region workspace-region--content">{content}</div>
    <div className="workspace-grid-splitter workspace-grid-splitter--assistant" hidden={!chatSplitter}
      onPointerDownCapture={layout.beginResize} onPointerUp={layout.endResize} onPointerCancel={layout.endResize} onLostPointerCapture={layout.endResize}>
      <WorkbenchSplitter label="调整会话区宽度" orientation="vertical" value={chat}
-       onResizeDelta={delta => layout.setChatWidth(Math.min(chat - delta, width - nav - 330))} />
+       onResizeDelta={delta => layout.setChatWidth(chat + Math.min(-delta, spare))} />
    </div>
    <div className="workspace-region workspace-region--assistant" data-dock={home ? 'home' : right ? 'right' : 'bottom'}
-     data-expanded={expanded} hidden={!visible} style={{ height: bottom && expanded ? height : undefined, zoom: right ? railScale : undefined }}
+     data-expanded={expanded} hidden={!visible} style={{ height: bottom && expanded ? height : undefined }}
      onKeyDown={event => {
        if (event.key === 'Escape' && event.currentTarget.contains(event.target as Node) && !event.defaultPrevented && !event.nativeEvent.isComposing && bottom && expanded
           && !(event.target as HTMLElement).closest('[role="dialog"],[role="menu"],[aria-expanded="true"]:not(.assistant-grip)')) {
