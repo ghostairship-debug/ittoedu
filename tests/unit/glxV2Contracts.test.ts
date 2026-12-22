@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
 import { z } from 'zod'
+import { readFileSync } from 'node:fs'
 import { generateContractArtifacts } from '../../scripts/generate-contracts'
 import { parseProject, projectDocumentSchemas } from '../../src/core/v2/guolingProject'
 import { projectEditJSONSchema } from '../../src/core/v2/projectEdit'
@@ -32,6 +33,13 @@ it('keeps the host write grant distinct from visible GLX selection and desktop p
   expect(accepts('execution.permission-mode', 'read-only')).toBe(true)
   expect(accepts('desktop.glx-delivery', { type: 'project', passphrase: null })).toBe(true)
   expect(accepts('desktop.glx-delivery', { type: 'reader', profile: 'safe', passphrase: 'secret' })).toBe(false)
+})
+
+it('accepts an offset and detail in the published target read contract and the actual parser', () => {
+  const input = { target: 'draft', offset: 3, detail: 'object' }
+  const file = new URL('../../artifacts/contracts/target.file.read.schema.json', import.meta.url)
+  expect(z.fromJSONSchema(JSON.parse(readFileSync(file, 'utf8'))).parse(input)).toEqual(input)
+  expect(parseOrdinaryInput('file.read', input)).toEqual(input)
 })
 
 it('matches the ordinary file parsers for workspace creation, GLX originals and exact target writes', () => {

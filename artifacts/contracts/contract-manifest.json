@@ -119,7 +119,7 @@
       "name": "target.file.read",
       "file": "target.file.read.schema.json",
       "sourceOfTruth": "src/core/tools/ordinaryInput.ts",
-      "sha256": "f896178b321abb2d22dd08eab85e233db9643fedc57d154fe1c637e710b5a82e"
+      "sha256": "2a57dd95b00ba1414d86c9b43128b873f432b2f8f334ac913f2181fcc5e71f0d"
     },
     {
       "name": "target.file.write",
