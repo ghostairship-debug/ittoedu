@@ -23,6 +23,7 @@ import { z } from 'zod'
 import { publicWriteToolResult } from './publicWriteReceipt'
 import { compactToolInputError } from './ToolInputDiagnostic'
 import { ToolError } from './ToolError'
+import { textPageEnd } from './AgentFileTools'
 import { isSourceDocumentModel, sourceDocumentVersion, type DocumentCommand, type DocumentDriver, type DocumentSnapshot, type DocumentModel } from '../../shared/workbench/document'
 import type { ModelToolCall, PreparedToolImage, ToolDefinition, ToolGateway, ToolResult, ToolRunGrant, ToolTarget, ToolAdvisory } from '../../shared/workbench/tools'
 import type { LocalToolRunIntent, LocalToolRunPreview, WorkflowSource } from '../../shared/workbench/toolPorts'
@@ -1074,6 +1075,7 @@ export class DocumentToolGateway implements ToolGateway {
     if (index) maxChars = index.chars
     const current = author?.source ?? readSemanticTarget(snapshot.model, target)
     const content = typeof current === 'string' ? current : JSON.stringify(current)
+    maxChars = textPageEnd(content, 0, maxChars)
     const nextCursor = content.length > maxChars ? `c${this.createId()}` : undefined
     if (nextCursor) this.cursors.set(nextCursor, { ...this.readIdentity(runId, snapshot, target), method: 'read', digest: documentDigest(content), offset: maxChars })
     return { kind: target.kind, ...(index && { authorIndex: index.authorIndex }), text: content.slice(0, maxChars), total: content.length, truncated: !!nextCursor,
@@ -2751,7 +2753,9 @@ export class DocumentToolGateway implements ToolGateway {
     }
     const gateway = gatewayToolRegistration(call.name)
     if (gateway) return gateway.handler({
-      readTarget: (name, input) => this.read(runId, name, input),
+      // Only the legacy read tool measures its limit in hundreds of characters.
+      readTarget: (name, input) => this.read(runId, name, name === 'read' && input.limit !== undefined
+        ? { ...input, limit: input.limit * 100 } : input),
     }, call.input)
     if (isHostToolName(call.name)) return this.invokeImageTool(runId, operationId, requestDigest, call)
     return this.dispatchCanonicalMutations(runId, operationId, requestDigest, [mutationCallSchema.parse(call)], originalCall.input, expectedDocument)
@@ -3067,7 +3071,7 @@ export class DocumentToolGateway implements ToolGateway {
     return { runId, lease: this.runs.get(runId)?.documentLeases.get(snapshot.documentId) ?? runId, documentId: snapshot.documentId, epoch: snapshot.epoch, revision: snapshot.revision, target: documentDigest(target) }
   }
 
-  private async read(runId: string, method: string, input: { target: string; state?: string | null; cursor?: string; limit?: number; detail?: 'semantic' | 'object' }): Promise<ToolResult> {
+  private async read(runId: string, method: string, input: { target: string; state?: string | null; cursor?: string; offset?: number; limit?: number; detail?: 'semantic' | 'object' }): Promise<ToolResult> {
     let handle = this.handle(runId, input.target)
     await this.options.prepareInput?.(handle.documentId)
     const snapshot = await this.registry.get(handle.documentId).drain()
@@ -3098,7 +3102,7 @@ export class DocumentToolGateway implements ToolGateway {
     }
     const content = method === 'listChildren' ? childTargets(snapshot.model, target) : typeof current === 'string' ? current : JSON.stringify(current)
     const digest = documentDigest(content)
-    let offset = 0
+    let offset = input.offset ?? 0
     if (input.cursor) {
       const cursor = this.cursors.get(input.cursor)
       const identity = this.readIdentity(runId, snapshot, target)
@@ -3106,12 +3110,12 @@ export class DocumentToolGateway implements ToolGateway {
         || cursor.revision !== identity.revision || cursor.target !== identity.target || cursor.method !== method || cursor.digest !== digest) throw new ToolError('stale-cursor', 'cursor 无效或内容已改变；省略 cursor 从首页读取，续读使用该回执的 nextCursor')
       offset = cursor.offset
     }
+    // Large page requests are served in chunks, not rejected after a paid model round.
+    const end = typeof content === 'string'
+      ? textPageEnd(content, offset, Math.min(input.limit ?? DEFAULT_READ_CHARS, 64_000))
+      : Math.min(offset + Math.min(input.limit ?? 100, 1000), content.length)
     const refreshed = this.refreshReadHandle(handle, snapshot, target)
     const refreshedHandle = this.handle(runId, refreshed)
-    // Large page requests are served in chunks, not rejected after a paid model round.
-    const limit = method === 'listChildren' ? Math.min(input.limit ?? 100, 1000)
-      : input.limit === undefined ? DEFAULT_READ_CHARS : Math.min(input.limit * 100, 64_000)
-    const end = Math.min(offset + limit, content.length)
     let data: unknown
     if (typeof content === 'string') data = { target: refreshed, text: content.slice(offset, end), offset, total: content.length, truncated: end < content.length,
       ...(author && { view: 'author', version: sourceDocumentVersion(snapshot) }),

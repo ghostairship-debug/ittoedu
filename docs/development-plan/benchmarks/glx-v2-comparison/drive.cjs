@@ -373,7 +373,8 @@ async function turn({ page, app, workspace, directory, lane, model, dry, channel
     facts.firstFeedbackAt ??= record.feedback ?? null
     if (!native && meter?.sent && meter.count === meter.sent && !meter.locked) facts.retries = 0
     if (dry) assert(evidence.complete, 'synthetic-ledger')
-    facts.firstFailure = failure ?? stopped ?? (record.status === 'completed' ? null : record.status || 'unknown')
+    // Cancellation can produce a later provider error. Keep both in the receipt.
+    facts.firstFailure = stopped ?? failure ?? (record.status === 'completed' ? null : record.status || 'unknown')
     facts.state = dry ? 'fixture' : stopped ? 'stopped' : failure ? 'unverified' : record.status || 'unknown'
     // An unchanged R1 file still on disk is not an R2 delivery.
     const submitted = disk && (number === 1 || read(f('submitted/index.html')) !== read(path.join(base, 'r1/submitted/index.html')))

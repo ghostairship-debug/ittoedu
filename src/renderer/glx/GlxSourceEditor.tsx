@@ -4,8 +4,10 @@ import { replacePageCopy } from '../../shared/html/pageCopy'
 import { renderDocumentMath } from '../../shared/document/render'
 import { inspectHtmlSource, styleRules, type HtmlSourceStyleRule } from '../../shared/html/htmlSourceStructure'
 import { inspectProgramRoutes, applyProgramRouteEdit } from '../../shared/html/programRoutes'
-import { cssField, cssTargets, editorHit, fieldAt, formulaFields, moveHit, styleField, type EditorHit, type Field } from './glxSourceEditing'
+import { bytesToDataUrl } from '../export/base64'
+import { cssField, cssTargets, editorHit, fieldAt, formulaFields, listFieldsAt, moveHit, replaceHitImage, styleField, type EditorHit, type Field } from './glxSourceEditing'
 import './GlxSourceEditor.css'
+import { GlxResizeHandle } from './GlxResizeHandle'
 
 type Point = { x: number; y: number; width?: number; height?: number }
 interface Props {
@@ -31,7 +33,7 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
   const [scale, setScale] = useState(1)
   const [base, setBase] = useState({ source, revision, path })
   const [draft, setDraft] = useState(source), [selection, setSelection] = useState<Selection>()
-  const [hit, setHit] = useState<EditorHit>(), [playing, setPlaying] = useState(false)
+  const [hit, setHit] = useState<EditorHit & { row?: ReturnType<typeof listFieldsAt> }>(), [playing, setPlaying] = useState(false)
   const [issue, setIssue] = useState(''), [busy, setBusy] = useState(false)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   const [pageIndex, setPageIndex] = useState(0)
@@ -161,15 +163,26 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
       const parsed = editorHit.safeParse(event.data)
       if (!parsed.success) return
       const next = parsed.data
-      setHit(next)
+      if (next.path.at(-1)?.name === 'img' && next.imageIndex === undefined) {
+        setHit(undefined)
+        setSelection(undefined)
+        setIssue('这张图片没有唯一的原图位置，请在右侧源码中修改生成图片的代码。')
+        return
+      }
+      const row = listFieldsAt(base.source, next)
+      setHit({ ...next, row })
       if (next.pageIndex !== undefined && next.pageIndex >= 0) {
         previewIndex.current = next.pageIndex
         setPageIndex(next.pageIndex)
       }
       try {
-        const field = fieldAt(base.source, tree, next, formulas)
-        const style = styleField(base.source, tree, next)
+        const field = row ? row.text : fieldAt(base.source, tree, next, formulas)
+        const style = !row && styleField(base.source, tree, next)
         if (field) select(field, field.display === undefined ? '选中文字' : '公式 LaTeX')
+        else if (row?.styles.size) {
+          setSelection(undefined)
+          setIssue(next.text ? '这处文字无法单独定位。仍可修改列表项样式。' : '')
+        }
         else if (style) {
           select(style, '行内 CSS', false)
           if (next.text || next.latex) {
@@ -182,7 +195,28 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)
   }, [tree, base.source, dirty, formulas, busy, playing])
-  const style = tree && hit && styleField(base.source, tree, hit)
+  const row = hit?.row
+  const style = !row && tree && hit && styleField(base.source, tree, hit)
+  const swapRow = (swap: () => string) => {
+    const next = swap()
+    setDraft(next)
+    setSelection(undefined)
+    void commit(next)
+  }
+  const replaceImage = async () => {
+    if (!hit || !tree) return
+    setBusy(true)
+    setIssue('')
+    try {
+      const asset = await window.desktopAPI.selectImage()
+      if (!asset || request.current !== hit.request || !code.current || code.current.closest('[hidden]')) return
+      const next = replaceHitImage(base.source, tree, hit, bytesToDataUrl(Uint8Array.from(asset.bytes), asset.mimeType))
+      setDraft(next)
+      setSelection(undefined)
+      await commit(next)
+    } catch (error) { setIssue(message(error)) }
+    finally { setBusy(false) }
+  }
   const label = hit?.box.at(-1)
   const blocked = dirty || busy || stale
   const error = edit.error || (stale && '源文件已在其他地方改变。请复制需要保留的内容，再还原至最新稿。') || issue
@@ -246,10 +280,12 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
               }}>
               {hit && <div className="glx-source-outline" style={{ left: hit.rect.x * scale + offset.x, top: hit.rect.y * scale + offset.y,
                 width: hit.rect.width * scale, height: hit.rect.height * scale }} />}
+              {hit && tree && !blocked && !offset.x && !offset.y && <GlxResizeHandle hit={hit} scale={scale} tree={tree}
+                source={base.source} onCommit={next => { setDraft(next); setSelection(undefined); void commit(next) }} onError={setIssue} />}
             </div>}
           </div>
         </div>
-        <small>{playing ? '可操作页面中的按钮和交互。' : dirty ? '应用修改后刷新画面。' : '点选文字或公式进行修改，拖动可移动对象。'}</small>
+        <small>{playing ? '可操作页面中的按钮和交互。' : dirty ? '应用修改后刷新画面。' : '点选文字或公式进行修改，拖动对象可移动，拖动角点等比缩放。'}</small>
       </div>}
       <div className="glx-source-panel">
         {program && program.pages.length > 1 && <div className="glx-source-order">
@@ -279,6 +315,19 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
           {program.orderIssue && <small>{program.orderIssue}</small>}
         </div>}
         <div className="glx-source-fields">
+          {row && row.styles.size > 0 && <select aria-label="列表项样式" value="" disabled={blocked} onChange={event => {
+            const name = event.target.value
+            select(row.styles.get(name)!, '列表项 · ' + name)
+          }}>
+            <option value="" disabled>列表项样式</option>
+            {[...row.styles.keys()].map(name => <option key={name} value={name}>{name}</option>)}
+          </select>}
+          {(row?.up || row?.down) && <>
+            <button title="上移列表项" aria-label="上移列表项" disabled={blocked || !row.up} onClick={() => swapRow(row.up!)}><ArrowUp /></button>
+            <button title="下移列表项" aria-label="下移列表项" disabled={blocked || !row.down} onClick={() => swapRow(row.down!)}><ArrowDown /></button>
+          </>}
+          {hit?.path.at(-1)?.name === 'img' && <button disabled={blocked}
+            title="用同一张图片替换该位置的全部尺寸版本，保留布局和替代文字" onClick={() => void replaceImage()}>替换图片</button>}
           {style && <button disabled={blocked} onClick={() => select(style, '行内 CSS')}>{label?.name} 样式</button>}
           {rules.length > 0 && <select aria-label="CSS 规则" value="" disabled={blocked} onChange={event => {
             const rule = rules[Number(event.target.value)]!
@@ -313,7 +362,7 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
               }
             }} />
         </label>}
-        {html && selection?.label === '选中文字' && dirty && !edit.error &&
+        {html && !row && selection?.label === '选中文字' && dirty && !edit.error &&
           <button disabled={busy || stale} onClick={() => {
             const result = replacePageCopy({ html: base.source }, {}, selection.field.value, selection.value)
             const next = result.sources[0]?.value

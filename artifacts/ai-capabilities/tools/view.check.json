@@ -1,6 +1,6 @@
 {
   "catalog": "core",
-  "description": "在预览中按句柄或名称点击、输入，可逐步核查结果。",
+  "description": "预览点击、输入，每次 1 至 12 步。用 label 和可选 role 定位。沿用上一观察且未指定新目标或尺寸时，首步可用 handle。",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -86,6 +86,8 @@
           ],
           "type": "object"
         },
+        "maxItems": 12,
+        "minItems": 1,
         "type": "array"
       },
       "target": {

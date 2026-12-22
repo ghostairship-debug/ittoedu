@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { CircleCheck, Copy, FileDown, FolderOpen, Globe, Info, X } from 'lucide-react'
+import { CircleCheck, FileDown, FolderOpen, Globe, Info, X } from 'lucide-react'
 import { isSourcePath } from '../../core/v2/projectPaths'
 import type { GlxDeliveryRequest } from '../../shared/workbench/glxDelivery'
 import type { IndependentCopyReceipt, PortableOfficePreview } from '../../shared/workbench/portableOffice'
@@ -21,14 +21,14 @@ interface Props {
 const choices = [
   { type: 'reader', title: '读者网页', icon: Globe, action: '导出网页' },
   { type: 'project', title: '可编辑工程', icon: FolderOpen, action: '另存工程' },
-  { type: 'copy', title: '独立副本', icon: Copy, action: '另存独立副本' },
   { type: 'original', title: '单个原件', icon: FileDown, action: '导出原件' },
 ] as const
 
 export function GlxDeliveryDialog({ files, protectedByPassword, onClose, deliver,
   documentId, epoch, revision, workspaceDirectory: directory }: Props) {
   const sources = files.filter(isSourcePath)
-  const [mode, setMode] = useState<typeof choices[number]['type']>('reader')
+  const [mode, setMode] = useState<typeof choices[number]['type'] | 'copy'>('reader')
+  const project = mode === 'project' || mode === 'copy'
   const documents = window.desktopAPI?.documents
   const canCopy = !!(documents?.saveIndependentCopy && documentId && epoch)
   const [preview, setPreview] = useState<PortableOfficePreview>()
@@ -134,8 +134,8 @@ export function GlxDeliveryDialog({ files, protectedByPassword, onClose, deliver
         {result.warnings?.map((message, i) => <p key={i}>{message}</p>)}
       </div> : <fieldset disabled={pending} aria-label="交付设置">
         <div className="glx-delivery__types" role="radiogroup" aria-label="交付内容">
-          {choices.filter(item => item.type !== 'copy' || canCopy).map(({ type, title, icon: Icon }) => <label key={type}>
-            <input type="radio" name="deliveryType" autoFocus={type === 'reader'} checked={mode === type}
+          {choices.map(({ type, title, icon: Icon }) => <label key={type}>
+            <input type="radio" name="deliveryType" autoFocus={type === 'reader'} checked={type === 'project' ? project : mode === type}
               onChange={() => { clearPasswords(); setMode(type) }} />
             <Icon size={17} aria-hidden />{title}
           </label>)}
@@ -157,8 +157,12 @@ export function GlxDeliveryDialog({ files, protectedByPassword, onClose, deliver
           </>}
           <aside><Info size={15} />移除工程配置和原始表格公式。网页代码和媒体仍可能被提取。</aside>
         </>}
+        {project && canCopy && <div className="glx-delivery__options" role="radiogroup" aria-label="工程保存方式">
+          <label><input type="radio" name="projectMode" checked={mode === 'project'} onChange={() => setMode('project')} />另存并继续编辑</label>
+          <label><input type="radio" name="projectMode" checked={mode === 'copy'} onChange={() => { clearPasswords(); setMode('copy') }} />独立副本</label>
+        </div>}
         {mode === 'project' && <>
-          <p>将完整原件、画布和联动关系另存为 .glx 文件，接收人可在果铃中继续编辑。</p>
+          <p>将完整原件、画布和联动关系另存为 .glx 文件，在新位置继续编辑，保留撤销记录。</p>
           <div className="glx-delivery__options" role="radiogroup" aria-label="工程保护">
             <label><input type="radio" name="lock" checked={!locked} onChange={() => { clearPasswords(); setLocked(false) }} />普通工程</label>
             <label><input type="radio" name="lock" checked={locked} onChange={() => setLocked(true)} />口令保护</label>
@@ -221,7 +225,7 @@ export function GlxDeliveryDialog({ files, protectedByPassword, onClose, deliver
         {result ? <button type="button" className="primary-button" autoFocus onClick={onClose}>完成</button> : <>
           <button type="button" className="secondary-button" disabled={pending} onClick={onClose}>取消</button>
           <button type="submit" className="primary-button" disabled={pending || invalid}>
-            {pending ? '正在交付…' : choices.find(choice => choice.type === mode)!.action}
+            {pending ? '正在交付…' : mode === 'copy' ? '另存独立副本' : choices.find(choice => choice.type === mode)!.action}
           </button>
         </>}
       </footer>

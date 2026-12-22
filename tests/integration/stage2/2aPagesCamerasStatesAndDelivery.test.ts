@@ -3,6 +3,8 @@ import { JSDOM } from 'jsdom'
 import { launchTestChromium } from '../../helpers/launchTestChromium'
 import { expect, it } from 'vitest'
 import { compileDelivery, safeTransformOptions } from '../../../src/core/delivery'
+import { previewNavigation } from '../../../src/core/delivery/navigation'
+import { resolveGlxNavigation } from '../../../src/renderer/glx/glxNavigation'
 import {
   buildToc, parseProject, parseProjectDocuments, serializeProjectDocuments, type ProjectData,
 } from '../../../src/core/v2/guolingProject'
@@ -267,6 +269,44 @@ it('读者按序跨页漫游，镜头按视口与块的真实矩形居中，命�
   } finally { window.close() }
 })
 
+it('无命名状态时，复制页预览与导出按显式跳转的目标页解析镜头', async () => {
+  const data = project()
+  data.files['b.html'] = '<button data-camera="detail">本页镜头</button>' +
+    '<button data-jump="b" data-camera="detail">原页镜头</button>'
+  const session = new ProjectEditSession(data)
+  edit(session, [
+    { op: 'camera.add', camera: { id: 'detail', pageId: 'b', name: '详情', viewport: { x: 0, y: 0, w: size.width, h: size.height } } },
+    { op: 'page.duplicate', pageId: 'b', newPageId: 'copy', path: 'copy.html' },
+  ])
+  const copy = session.snapshot()
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ offline: true, viewport: size })
+    page.setDefaultTimeout(3000)
+    await page.setContent((await compileDelivery(copy)).html)
+    await page.evaluate(() => Reflect.get(window, 'reader').go('copy'))
+    const buttons = page.frameLocator('[data-page="copy"] iframe')
+    const active = page.locator('section:not([hidden])')
+    await buttons.getByText('本页镜头').click()
+    expect(await active.getAttribute('data-camera')).toBe('copy:detail')
+    await buttons.getByText('原页镜头').click()
+    expect(await active.getAttribute('data-page')).toBe('b')
+    expect(await active.getAttribute('data-camera')).toBe('detail')
+
+    await page.setContent('<iframe sandbox="allow-scripts"></iframe>')
+    await page.locator('iframe').evaluate((frame: HTMLIFrameElement, source) => {
+      window.onmessage = event => { if (event.source === frame.contentWindow) document.title = event.data.cameraId }
+      frame.srcdoc = source
+    }, copy.files['copy.html'] + '<script>' + previewNavigation(copy, 'copy') + '</script>')
+    for (const [label, pageId, cameraId] of [['本页镜头', 'copy', 'copy:detail'], ['原页镜头', 'b', 'detail']]) {
+      await page.evaluate(() => { document.title = '' })
+      await page.frameLocator('iframe').getByText(label).click()
+      await page.waitForFunction(() => !!document.title)
+      expect(resolveGlxNavigation(copy, 'copy', undefined, { cameraId: await page.title() })).toMatchObject({ pageId, cameraId })
+    }
+  } finally { await browser.close() }
+}, 15_000)
+
 it('删除显式初态后启用首个剩余状态，页内普通 data-state 不被读者导航拦截', async () => {
   const session = new ProjectEditSession(project())
   edit(session, layout)
@@ -407,3 +447,58 @@ it('离线实点：跨目录提取保持原依赖，复制页及共享模块内�
     expect(await page.locator('[data-page=b]').getAttribute('data-state')).toBe('closed')
   } finally { await browser.close() }
 }, 15_000)
+
+it('内联事件剥离真正的注释，保留原生作用域、正则、字符串、词法间隔和自动分号', async () => {
+  const source = '<!doctype html><body><script>window.data={visibleBlockIds:8};function readKey(key){return Reflect.get(data,key)}</script>' +
+    '<button onclick="/*private-note*/this.textContent=event.type+readKey(\'visibleBlockIds\')+\'// &copy=keep\';' +
+    'this.title=/a\\/b/.test(\'a/b\')?\'/*literal*/\':\'\'; // remove-this&#10;return/**/false" ' +
+    'onmouseup="return /*line-break&#10;*/false">test</button></body>'
+  const safe = await compileDelivery(source)
+  const enhanced = await compileDelivery(source, { profile: 'enhanced', selfCheck: async () => ({ errors: [], interactionsReady: true }) })
+  expect(enhanced.profile).toBe('enhanced')
+  expect(enhanced.html).not.toMatch(/private-note|remove-this|line-break/)
+  const { window } = new JSDOM(enhanced.html, { runScripts: 'dangerously' })
+  try {
+    const scripts = window.document.scripts
+    expect(safe.html).toContain(scripts[0].outerHTML)
+    expect(scripts[1].textContent?.match(/addEventListener/g)).toHaveLength(1)
+    expect(scripts[1].textContent?.match(/contentDocument/g)).toHaveLength(1)
+    const button = window.document.querySelector('button')!
+    const fire = (type: string) => button.dispatchEvent(new window.Event(type, { cancelable: true, bubbles: true }))
+    expect(fire('click')).toBe(false)
+    expect(button.textContent).toBe('click8// &copy=keep')
+    expect(button.title).toBe('/*literal*/')
+    expect(fire('mouseup')).toBe(true)
+    expect(fire('copy')).toBe(false)
+  } finally { window.close() }
+})
+
+it('增强档仅压缩内部导航数据，保留公开镜头状态接口和同一份安全回退稿', async () => {
+  const session = new ProjectEditSession(project())
+  edit(session, layout)
+  const data = session.snapshot()
+  const safe = await compileDelivery(data)
+  expect(safe.html).toContain('visibleBlockIds')
+  let checked = ''
+  const enhanced = await compileDelivery(data, { profile: 'enhanced', protection: { preventCopy: false }, selfCheck: async html => {
+    checked = html
+    const { window } = new JSDOM(html, { runScripts: 'dangerously' })
+    try {
+      const block = window.document.querySelector<HTMLElement>('[data-block="card"]')!
+      const wasHidden = block.hidden
+      window.reader.state('open')
+      window.reader.camera('card-view')
+      const focused = !block.hidden && block.parentElement!.dataset.camera === 'card-view'
+      window.reader.state('closed')
+      return { errors: [], interactionsReady: wasHidden === true && focused && block.hidden === true }
+    } finally { window.close() }
+  } })
+  expect(enhanced.profile, enhanced.diagnostics.join(' ')).toBe('enhanced')
+  expect(enhanced.html).toBe(checked)
+  expect(checked).not.toMatch(/visibleBlockIds|blockId|selectstart/)
+  const failed = await compileDelivery(data, { profile: 'enhanced',
+    selfCheck: async () => ({ errors: ['加载失败'], interactionsReady: false }) })
+  expect(failed.profile).toBe('safe')
+  expect(failed.html).toBe(safe.html)
+  expect(failed.diagnostics.join(' ')).toContain('加载失败')
+})

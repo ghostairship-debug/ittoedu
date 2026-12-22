@@ -37,7 +37,9 @@ it('edits the selected source, drags a live button, edits CSS and both LaTeX for
   const source = '<!doctype html><style>body{margin:0;color:navy}button{display:block;width:200px;height:100px}</style>' +
     '<body><button onclick="this.dataset.active=1">同一句</button><p>同一句</p><p>\\(a+b\\)</p><p>$$c=d$$</p>' +
     '<div id="slot"></div><script>const show=()=>\'<p>程序原文<br>保留第二行</p>\';document.getElementById("slot").innerHTML=show()</script>' +
-    '<span id="total" style="color:orange">正在统计</span><script>document.getElementById("total").textContent=["本轮",3*8,"票"].join(" ")</script>'
+    '<span id="total" style="color:orange">正在统计</span><script>document.getElementById("total").textContent=["本轮",3*8,"票"].join(" ")</script>' +
+    '<div style="position:absolute;left:375px;top:140px;transform:scale(.9) rotate(-2deg)">' +
+    '<button id="zoom" style="scale:1.2 .9;translate:5px 7px;transform-origin:0 0;transform:rotate(5deg)" onclick="this.dataset.active=1">放大</button></div>'
   const pages = [{ id: 'one', path: 'index.html', title: '编辑', width: 800, height: 500 }]
   const snapshot = await service.createGlx(createGlxModel({ title: '可视化编辑', entry: 'index.html', files: {
     'index.html': Buffer.from(source),
@@ -139,15 +141,56 @@ it('edits the selected source, drags a live button, edits CSS and both LaTeX for
     await expect.poll(() => current()).toBe(beforeStyle.replace('color:orange', 'color:purple'))
     await frame.locator('#total[style="color:purple"]').waitFor()
     expect(await total.textContent()).toBe('本轮 24 票')
+    const zoom = frame.locator('#zoom')
+    const bounds = () => zoom.evaluate(node => node.getBoundingClientRect().toJSON() as DOMRect)
+    const original = await bounds()
+    await move(original.x + original.width / 2, original.y + original.height / 2)
+    await page.mouse.down()
+    await page.mouse.up()
+    const handle = page.getByRole('button', { name: '等比缩放所选元素' })
+    await handle.hover()
+    const corner = (await handle.boundingBox())!
+    const drag = async () => {
+      await page.mouse.down()
+      await page.mouse.move(corner.x + corner.width / 2 + original.width * scale / 2,
+        corner.y + corner.height / 2 + original.height * scale / 2)
+      await page.locator('.glx-resize-guide').waitFor()
+    }
+    const beforeZoom = current()
+    await drag()
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await page.locator('.glx-resize-guide').waitFor({ state: 'hidden' })
+    expect(current()).toBe(beforeZoom)
+    await handle.hover()
+    await drag()
+    expect(current()).toBe(beforeZoom)
+    await page.mouse.up()
+    await frame.locator('#zoom[style*="scale: "]').waitFor()
+    const expanded = await bounds()
+    expect(expanded.width / original.width).toBeCloseTo(1.5, 1)
+    expect(expanded.height / original.height).toBeCloseTo(1.5, 1)
+    expect(current()).toContain('translate:5px 7px;transform-origin:0 0;transform:rotate(5deg)')
+    expect(current()).not.toContain('glx-resize')
     await page.getByRole('button', { name: '运行交互' }).click()
+    const newX = expanded.x + expanded.width * .84
+    expect(newX).toBeGreaterThan(original.right)
+    await move(newX, expanded.y + expanded.height / 2)
+    await page.mouse.down()
+    await page.mouse.up()
+    expect(await zoom.getAttribute('data-active')).toBe('1')
     await frame.getByText('改按钮').click()
-    expect(await frame.locator('button').getAttribute('data-active')).toBe('1')
+    expect(await frame.getByText('改按钮').getAttribute('data-active')).toBe('1')
     await page.getByRole('button', { name: '点选编辑' }).click()
     await page.getByLabel('选择公式').selectOption('1')
     await page.getByLabel('公式 LaTeX').fill('\\frac{')
     expect(await page.evaluate(() => Reflect.get(window, 'flush')())).toBe(false)
     expect(await page.getByLabel('公式 LaTeX').inputValue()).toBe('\\frac{')
-    expect(session.read().undoDepth).toBe(7)
+    expect(session.read().undoDepth).toBe(8)
+    expect((await session.execute({ documentId: snapshot.documentId, epoch: snapshot.epoch,
+      baseRevision: session.read().revision, operationId: 'undo-scale', actor: 'human',
+      mutation: { type: 'undo' } })).status).toBe('applied')
+    expect(current()).toBe(beforeZoom)
     expect(errors).toEqual([])
   } finally { await browser.close() }
 }, 30_000)

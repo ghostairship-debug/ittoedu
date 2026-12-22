@@ -15,6 +15,52 @@ import { modelToProjectData } from '../../../src/main/workbench/glx/GlxV2Project
 import { closeTestDocuments } from '../../helpers/closeTestDocuments'
 
 describe('Stage 1 host gateway, document history and reader compiler', () => {
+  it('keeps protection outside templates and lets readers select and copy their own input', async () => {
+    const browser = await launchTestChromium()
+    const page = await browser.newPage({ offline: true })
+    try {
+      for (const nested of ['<template><body>示例</body></template>',
+        '<svg><foreignObject><body><p>示例</p></body></foreignObject></svg>']) {
+        const source = '<!doctype html><body>' + nested +
+          '<p id="question">问题</p><input id="brief" value="短答"><textarea>长答</textarea>' +
+          '<div contenteditable><b>笔记</b></div><input readonly id="answer" value="答案"></body>'
+        const probe = await compileDelivery(source, { profile: 'enhanced', protection: { visibleWatermark: '标记' },
+          selfCheck: async html => {
+            await page.setContent(html)
+            return { errors: [], interactionsReady: await page.locator('input').count() === 2 }
+          } })
+        expect(probe.profile).toBe('enhanced')
+        const actual = await page.evaluate(() => {
+          const host = document.body.appendChild(document.createElement('div'))
+          const field = host.attachShadow({ mode: 'open' }).appendChild(document.createElement('input'))
+          field.id = 'nested'
+          field.value = '内嵌'
+          const events = (selector: string | Element) => ['selectstart', 'copy'].map(type =>
+            (typeof selector === 'string' ? document.querySelector(selector)! : selector)
+              .dispatchEvent(new Event(type, { bubbles: true, cancelable: true, composed: true })))
+          return {
+            mark: document.querySelector('body > div[aria-hidden=true]')?.textContent,
+            protected: ['#question', '#answer'].map(events),
+            writable: ['input', 'textarea', 'b', field].map(events),
+          }
+        })
+        expect(actual).toEqual({ mark: '标记', protected: [[false, false], [false, false]],
+          writable: [[true, true], [true, true], [true, true], [true, true]] })
+        for (const selector of ['#brief', 'textarea', '#nested']) {
+          const field = page.locator(selector)
+          await field.dblclick({ position: { x: 10, y: 9 } })
+          expect(await field.evaluate(input => {
+            const control = input as HTMLInputElement | HTMLTextAreaElement
+            return control.selectionEnd! - control.selectionStart!
+          })).toBeGreaterThan(0)
+        }
+        const note = page.locator('b')
+        await note.dblclick()
+        expect(await page.evaluate(() => getSelection()?.toString())).toBe('笔记')
+      }
+    } finally { await browser.close() }
+  })
+
   it('adds exactly one project.edit to the ordinary tools when granted', () => {
     const core = [...ordinaryTools]
     expect(withProjectEditTool(core, false)).toHaveLength(12)

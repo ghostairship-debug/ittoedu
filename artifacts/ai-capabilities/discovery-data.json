@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "700dd62e4072680aadd72a6a2ee512b889f9741c15807da503cc00cc9d518f3d",
+  "semanticVersion": "4f3bb69c494cfebba92db4fdf0b4f10d2054f0c197104e0bcdfc510010088c31",
   "entries": [
     {
       "id": "ask_user",
@@ -52,7 +52,7 @@
         "html",
         "markdown"
       ],
-      "summary": "在受管环境运行 Python 代码或脚本，或以 job 和 cancel 停止原作业。"
+      "summary": "在受管环境运行 Python 代码或脚本。sources 填工作区文件路径，不接受 target 句柄。工程内文件路径填 projectSources。用 job 和 cancel 停止原作业。"
     },
     {
       "id": "delegate.acp",
@@ -390,7 +390,7 @@
         "html",
         "markdown"
       ],
-      "summary": "读当前稿及未存手改。detail=object 打开 Office 原件或接管文本文件并取得 target。按返回的 cursor 或 offset 续读。可取原件、历史原图。source=jobs 配 job 查进度，after=0 起取日志。source=artifact 配 sourceId 取成果。"
+      "summary": "读当前稿及未存手改。detail=object 打开 Office 原件或接管文本文件并取得 target。path 或 target 读正文时 offset 从 0 起，和 limit 均按 UTF-16 计。续读将 nextCursor 传给 cursor，省略 offset。可取原件、历史原图。source=jobs 配 job 查进度，after=0 起取日志。source=artifact 配 sourceId 取成果。"
     },
     {
       "id": "file.rename",
@@ -2458,7 +2458,7 @@
         "html",
         "markdown"
       ],
-      "summary": "在预览中按句柄或名称点击、输入，可逐步核查结果。"
+      "summary": "预览点击、输入，每次 1 至 12 步。用 label 和可选 role 定位。沿用上一观察且未指定新目标或尺寸时，首步可用 handle。"
     },
     {
       "id": "view.observe",

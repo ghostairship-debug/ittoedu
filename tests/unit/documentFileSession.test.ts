@@ -6,10 +6,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DocumentFileSession, mergeDocumentSources } from '../../src/renderer/documentFiles/documentFileSession'
 import { createLessonDocumentFiles } from '../../src/main/lessonDocumentFiles'
 import { createMarkdownTestHost } from '../helpers/markdownDocumentHost'
+import { testDocumentHosts } from '../helpers/closeTestDocuments'
 
+const hosts = testDocumentHosts()
 const roots: string[] = [], views: DocumentFileSession[] = []
 afterEach(async () => {
   for (const view of views.splice(0)) view.dispose()
+  await hosts.close()
   for (const root of roots.splice(0)) {
     if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('Unexpected fixture path')
     await fs.rm(root, { recursive: true, force: true })
@@ -20,7 +23,7 @@ async function fixture(source = 'old\n\nnotes', name = 'notes.md') {
   const filename = path.join(root, name); await fs.writeFile(filename, source)
   const ref = { kind: 'file' as const, path: filename }
   const journal = path.join(root, 'journal'), metadata = path.join(root, 'metadata')
-  const { host, documents } = createMarkdownTestHost(journal)
+  const { host, documents } = hosts.track(createMarkdownTestHost(journal))
   const files = createLessonDocumentFiles({ recoveryDirectory: metadata, validateTarget: async () => {}, documents })
   const port = { ...files, documents }, session = new DocumentFileSession(ref, port); views.push(session)
   await session.open()
@@ -60,7 +63,7 @@ describe('Source conflict raw recovery', () => {
   })
 
   it('cold restores matching raw into the new epoch and clears the claimed original when that input is removed', async () => {
-    const f = await conflictRecoveryFixture(), restarted = createMarkdownTestHost(f.journal)
+    const f = await conflictRecoveryFixture(), restarted = hosts.track(createMarkdownTestHost(f.journal))
     const claim = vi.spyOn(restarted.documents, 'claimAuthoringDrafts')
     const view = new DocumentFileSession(f.ref, { ...f.port, documents: restarted.documents }); views.push(view); await view.open()
     expect(view.committedDocument!.epoch).not.toBe(f.record.epoch)
@@ -310,7 +313,7 @@ describe('Markdown projection on the main document owner', () => {
     f.session.edit('![保留](images/a.png)')
     expect(await f.session.preserveAndClose()).toBe(true)
     expect(await fs.readFile(f.filename, 'utf8')).toBe('base')
-    const restarted = createMarkdownTestHost(f.journal)
+    const restarted = hosts.track(createMarkdownTestHost(f.journal))
     const files = createLessonDocumentFiles({ recoveryDirectory: f.metadata, validateTarget: async () => {}, documents: restarted.documents })
     const view = new DocumentFileSession(f.ref, { ...files, documents: restarted.documents }); views.push(view)
     await view.open()

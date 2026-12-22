@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { transformWithOxc } from 'vite'
 import { describe, expect, it } from 'vitest'
 import { bindListItem, type ListItemEdit, type ListSource } from '../../../src/shared/html/v2/listItemBinding'
+import { editorHit, listFieldsAt } from '../../../src/renderer/glx/glxSourceEditing'
 
 const a = "{ id: 'a', title: '同名', ink: 'red', rank: 3 }"
 const b = "{ id: 'b', title: '同名', /* 保留 */ ink: 'red', rank: 1 }"
@@ -98,6 +99,74 @@ function rejected(doc: ListSource, reason: RegExp, edit: ListItemEdit = change) 
   expect(result).not.toHaveProperty('apply')
   expect(result).not.toHaveProperty('source')
 }
+
+describe('GLX 列表点选 · 从预览命中回到源码', () => {
+  // The frame reports the containing element and observed key, never an array
+  // name, field name, source offset or the row's position.
+  const step = { name: 'span', index: 0, id: '', className: '' }
+  function pick(source: string, text = '同名', options: { host?: string; textIndex?: number; attribute?: string } = {}) {
+    return listFieldsAt(source, editorHit.parse({
+      type: 'glx.edit.hit', request: 1, text, path: [step], box: [step],
+      list: { host: 'list', tag: 'li', attribute: 'id', key: 'b', textIndex: 0, ...options },
+      display: 'inline', translate: 'none', inverse: [1, 0, 0, 1], rect: { x: 0, y: 0, width: 30, height: 15 },
+    }))
+  }
+  it('改同名 b 的字、颜色，再上移 b、重选改字和还原顺序，不动 a', () => {
+    const before = html()
+    const renamed = pick(before)!.text!.replace('第二站')
+    const styled = pick(renamed, '第二站')!.styles.get('color')!.replace('blue')
+    expect(styled).toBe(html([a, updated, c]))
+    const reordered = pick(styled, '第二站')!.up!()
+    expect(reordered).toBe(html([updated, a, c]))
+    const again = pick(reordered, '第二站')!.text!.replace('再出发')
+    expect(render(again)).toEqual([['b', '再出发', 'blue'], ['a', '同名', 'red'], ['c', '丙', 'green']])
+    expect(pick(again, '再出发')!.down!()).toBe(styled.replace('第二站', '再出发'))
+  })
+  it('正文追加独立图片不占用列表写入，但覆盖正文或列表本身就是正文时仍拒绝', () => {
+    const append = 'document.body.append(document.createElement("img"))'
+    const source = html().replace('</script>', append + '</script>')
+    const selected = pick(source)!
+    expect(render(selected.text!.replace('第二站'))[1]).toEqual(['b', '第二站', 'red'])
+    expect(pick(source.replace(append, 'document.body.replaceChildren()'))).toBeUndefined()
+    expect(pick(source.replace('<ul id="list"></ul>', '<body id="list">'))).toBeUndefined()
+    expect(pick(source.replace(append, 'function render(document){' + append + '}'))).toBeUndefined()
+  })
+  it('拒绝重复键、错误容器、错误键属性和同一行前置的静态同名文字', () => {
+    expect(pick(html([a, b, b]))).toBeUndefined()
+    expect(pick(html(), '同名', { host: 'other' })).toBeUndefined()
+    expect(pick(html(), '同名', { attribute: 'slug' })).toBeUndefined()
+    const source = html(rows, 'items', template.replace('<span>', '<i>同名</i><span>'))
+    expect(pick(source)?.text).toBeUndefined()
+    expect(pick(source, '同名', { textIndex: 1 })!.text!.replace('第二站')).toContain('title: "第二站"')
+  })
+  it('按真实容器选择同键数组，允许排序时改字，但不假定源码顺序等于当前顺序', () => {
+    const source = html(rows, 'items.sort((x,y) => x.rank - y.rank)').replace('</script>',
+      'const other = [' + [a, b].join(',') + '];document.getElementById("other").innerHTML = other.map(item => ' + template + ').join("")</script>')
+      .replace('<ul id="list">', '<ul id="other"></ul><ul id="list">')
+    const selected = pick(source)!
+    expect(selected.up).toBeUndefined()
+    expect(selected.down).toBeUndefined()
+    expect(render(selected.text!.replace('已选'))[0]).toEqual(['b', '已选', 'red'])
+  })
+  it('同一字段既是色卡文字又是样式时不把改字输入写进属性，独立字段仍可编辑', () => {
+    const palette = html(rows, 'items', template.replace('item.title', 'item.ink'))
+    const selected = pick(palette, 'red')!
+    expect(selected.text).toBeUndefined()
+    expect(selected.styles.size).toBe(0)
+    rejected(snapshot(palette), /多处/, { text: { from: 'red', to: '主色 "蓝";' } })
+    rejected(snapshot(palette), /多处/, { style: change.style })
+    const twice = html(rows, 'items', template.replace('color:', 'border-color:${item.ink};color:'))
+    expect(pick(twice)!.styles.size).toBe(0)
+    rejected(snapshot(twice), /多处/, { style: change.style })
+    expect(render(pick(twice)!.text!.replace('第二站'))[1]).toEqual(['b', '第二站', 'red'])
+  })
+  it('DOM 创建实例可单改样式，模板字段拒绝插入其他声明', () => {
+    const dom = domList('"同名"', '"red"')
+    const next = pick(dom, '同名', { attribute: 'slug' })!.styles.get('color')!.replace('blue')
+    expect(render(next)).toEqual([['a', '同名', 'red'], ['b', '同名', 'blue']])
+    expect(() => pick(html())!.styles.get('color')!.replace('red; opacity: 0')).toThrow(/样式|拼接/)
+  })
+})
 
 describe('Stage 0A-1 · 按渲染业务键绑定源数组', () => {
   it('HTML 模板只改同名项 b，兄弟项、标题和无关常量均保持原样', () => {

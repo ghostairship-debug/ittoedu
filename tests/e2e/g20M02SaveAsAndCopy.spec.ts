@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import { edit, filesFixture, heading, html, openFile, projectFile, save, saveAs, saved, snapshot, tab, tabs, withFiles } from './helpers/glxDesktopFiles'
 
 test('M02-T05 GLX 另存保留会话与历史，独立副本可单独编辑和冷开', async ({}, info) => {
+  // Two desktop launches and both cold opens share this test's overall budget.
+  test.setTimeout(120_000)
   const fixture = filesFixture(info)
   const source = join(fixture.workspace, '初稿.glx'), moved = join(fixture.workspace, '另存.glx'), copy = join(fixture.workspace, '副本.glx')
   const projectId = await projectFile(source, '初稿')

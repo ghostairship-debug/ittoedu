@@ -6,10 +6,21 @@ import type { DocumentKind, DocumentModel, DocumentResources, DocumentSnapshot }
 import type { OfficeContentToolName } from './OfficeContentTools'
 import type { ExecutionFileContext } from '../../shared/workbench/fileContext'
 import { officeFileKinds, ordinaryTools } from './ordinaryTools'
+import { ToolError } from './ToolError'
 import { filePatchEdit, filePatchEdits } from './textPatchMatch'
 export { filePatchEdit, filePatchEdits }
 
 export const fileReadDescription = ordinaryTools.find(tool => tool.name === 'file.read')!.description
+
+/** Path and target reads use UTF-16 offsets. Keep a whole character even for a one-unit page. */
+export function textPageEnd(text: string, offset: number, limit: number) {
+  if (offset > text.length) throw new ToolError('invalid-input', '文本范围超过实际内容')
+  if (/[\uDC00-\uDFFF]/u.test(text[offset] ?? '')) throw new ToolError('invalid-input', 'offset 切断了一个字符')
+  let end = Math.min(offset + limit, text.length)
+  if (/[\uD800-\uDBFF]/u.test(text[end - 1] ?? '') && /[\uDC00-\uDFFF]/u.test(text[end] ?? '')) end--
+  return end === offset && limit > 0 ? Math.min(offset + 2, text.length) : end
+}
+
 const path = z.string().min(1).max(32767)
 const htmlView = z.enum(['author', 'raw']).optional()
 const version = z.string().min(1)

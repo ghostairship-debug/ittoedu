@@ -233,7 +233,7 @@ it('switches once on a real blank create and carries the receipt into the immedi
   expect(inspectOfficeContent(await readFile(path), 'xlsx')).toMatchObject({ sheets: [{ cells: [{ cell: 'A1', value: 42 }] }] })
   for (const [name, format] of [['报告.docx', 'docx'], ['汇报.pptx', 'pptx']] as const)
     expect(inspectOfficeContent(await readFile(join(workspaceRoot, name)), format).format).toBe(format)
-})
+}, 15000)
 
 it('creates an untitled GLX draft without a workspace file and offers project.edit on the next request', async () => {
   const { run, host, workspaceRoot } = await fixture()

@@ -1,6 +1,7 @@
 import { expect, type Page } from '@playwright/test'
 import { createServer } from 'node:http'
 import { modelToolWireName } from '../../../src/main/workbench/providers/OpenAIChatProvider'
+import type { ProjectData } from '../../../src/core/v2/guolingProject'
 import type { TicketLayout } from './ticketAuthor'
 import { showAssistant, snapshot } from './glxDesktopFiles'
 
@@ -11,7 +12,8 @@ const done = '已按当前稿更新目录，等待你保存。'
 // is the loopback model. It learns the page, revision and count from tool replies.
 export async function continueTickets(page: Page, file: string, prepare: () => Promise<TicketLayout>) {
   let before: Awaited<ReturnType<typeof snapshot>>
-  let prompt = '', book = ''
+  let prompt = '', book = '', dashboard = '', previousTitle = ''
+  let board: ProjectData['canvas']['blocks'][number] | undefined
   let pageId = '', revision = -1, title = '', complete = false, failure = ''
   const server = createServer((request, response) => { void (async () => {
     if (request.url === '/v1/models') return response.end(JSON.stringify({ data: [{ id: model }] }))
@@ -48,8 +50,18 @@ export async function continueTickets(page: Page, file: string, prepare: () => P
     if (!pageId) {
       const deck = read('deck')
       pageId = deck.content.pages[0].id
+      previousTitle = deck.content.pages[0].title
       revision = deck.revision
       expect(revision).toBe(before.revision)
+      return tool('canvas', 'file.read', { source: 'project', section: 'canvas' })
+    }
+    if (!board) {
+      const canvas = read('canvas')
+      expect(canvas.revision).toBe(revision)
+      const blocks: ProjectData['canvas']['blocks'] = canvas.content.blocks
+      const matches = blocks.filter(block => block.path === dashboard)
+      expect(matches).toHaveLength(1)
+      board = matches[0]
       return tool('sales', 'office.inspect', { path: 'project:' + book })
     }
     if (!title) {
@@ -60,7 +72,8 @@ export async function continueTickets(page: Page, file: string, prepare: () => P
       expect(typeof sold).toBe('number')
       title = '星河剧场 · 已售 ' + sold + ' 张'
       return tool('rename', 'project.edit', { operationId: 'ticket-title', expectedRevision: revision,
-        operations: [{ op: 'page.update', pageId, patch: { title }, showToc: true }] })
+        operations: [{ op: 'page.update', pageId, patch: { title }, showToc: true },
+          { op: 'block.move', blockId: board.id, x: board.frame.x + 12, y: board.frame.y }] })
     }
     expect(read('rename')).toMatchObject({ status: 'applied', documentId: before.documentId, epoch: before.epoch,
       beforeRevision: revision, revision: revision + 1, persistence: 'recoverable' })
@@ -89,8 +102,9 @@ export async function continueTickets(page: Page, file: string, prepare: () => P
     await page.reload()
     const layout = await prepare()
     book = layout.book
+    dashboard = layout.dashboard
     prompt = '按当前未保存的工程继续。读取第一页和工程内 ' + book +
-      ' 的晚场工作表 A2，只把第一页标题改成“星河剧场 · 已售 N 张”，N 用当前票数，打开读者目录。不修改原件，不保存。'
+      ' 的晚场工作表 A2，把第一页标题改成“星河剧场 · 已售 N 张”，N 用当前票数，打开读者目录，同时把 ' + dashboard + ' 的画布块向右移动 12 像素。不修改原件，不保存。'
     before = await snapshot(page, file)
     expect(before.dirty).toBe(true)
     await showAssistant(page)
@@ -104,6 +118,19 @@ export async function continueTickets(page: Page, file: string, prepare: () => P
     await expect(page.getByText(done, { exact: true })).toBeVisible()
     expect(await snapshot(page, file)).toMatchObject({ documentId: before.documentId, epoch: before.epoch,
       dirty: true, revision: revision + 1, undoDepth: before.undoDepth + 1 })
+    if (!board) throw new Error('未读取座位图位置')
+    const pageTab = page.locator('.glx-rail-page[aria-current="page"]')
+    const block = page.locator('.glx-surface-block[data-block-id="' + board.id + '"]')
+    const verify = async (expected: string, x: number) => {
+      await expect(pageTab).toHaveAttribute('title', expected)
+      await expect.poll(() => block.evaluate(node => parseFloat(getComputedStyle(node).left))).toBeCloseTo(x, 1)
+    }
+    await verify(title, board.frame.x + 12)
+    await page.locator('.glx-actions').getByTitle('撤销', { exact: true }).click()
+    await verify(previousTitle, board.frame.x)
+    expect(await snapshot(page, file)).toMatchObject({ dirty: true, undoDepth: before.undoDepth })
+    await page.locator('.glx-actions').getByTitle('重做', { exact: true }).click()
+    await verify(title, board.frame.x + 12)
     return { title, layout }
   } finally {
     server.closeAllConnections()

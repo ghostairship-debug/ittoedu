@@ -13,8 +13,16 @@ import { GlxWorkspace } from '../../src/core/glx/workspace'
 import type { DocumentCommand, DocumentModel, DocumentOperation, DurableDocumentState } from '../../src/shared/workbench/document'
 
 const roots: string[] = []
+const discards: Array<() => Promise<void>> = []
+function testJournal(directory: string, documentId = 'document') {
+  const journal = createDocumentJournal({ directory })
+  // Each cold reader owns a separate deferred binding-index writer.
+  discards.push(() => journal.discard(documentId))
+  return journal
+}
 afterEach(async () => {
   vi.restoreAllMocks()
+  for (const discard of discards.splice(0).reverse()) await discard()
   for (const root of roots.splice(0)) {
     if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('Unexpected fixture root')
     await fs.rm(root, { recursive: true, force: true })
@@ -35,7 +43,7 @@ const source = (session: DocumentSession) => {
 async function fixture(model = sourceModel('start')) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'guoling-incremental-history-'))
   roots.push(root)
-  const directory = path.join(root, 'journal'), journal = createDocumentJournal({ directory })
+  const directory = path.join(root, 'journal'), journal = testJournal(directory)
   const driver = createTextDriver()
   const session = await DocumentSession.create({ documentId: 'document', epoch: 'epoch', model,
     binding: { kind: 'untitled', suggestedName: 'work.html' } }, driver, journal)
@@ -53,7 +61,7 @@ describe('accepted document effects and incremental durable history', () => {
     await edit(session, 'type-b', { type: 'markdown.splice', from: 11, to: 11, text: '乙' }, 'typing')
     const growth = (await fs.stat(filename)).size - firstSize
     expect(growth).toBeLessThan(16 * 1024)
-    const restarted = createDocumentJournal({ directory }), retained = await restarted.recover(session.documentId)
+    const restarted = testJournal(directory), retained = await restarted.recover(session.documentId)
     expect(retained?.schemaVersion).toBe(3)
     expect(retained?.past).toHaveLength(1)
     expect(retained?.past[0]).not.toHaveProperty('before')
@@ -97,7 +105,7 @@ describe('accepted document effects and incremental durable history', () => {
     const size = (await fs.stat(filename)).size
     expect(await session.execute(request)).toMatchObject({ status: 'applied', revision: 1 })
     expect((await fs.stat(filename)).size).toBe(size)
-    const cold = await createDocumentJournal({ directory }).recover(session.documentId)
+    const cold = await testJournal(directory).recover(session.documentId)
     expect(cold!.model.resources.assets.image).toEqual(next.assets.image)
     expect(cold!.operations).toHaveLength(1)
   })
@@ -110,9 +118,9 @@ describe('accepted document effects and incremental durable history', () => {
     expect(opened.mock.calls.some(call => String(call[0]) === filename && call[1] === 'r')).toBe(false)
     await edit(session, 'two', { type: 'markdown.splice', from: 5, to: 5, text: '-draft' })
     await session.stopRun('stopped-author')
-    const persisted = await createDocumentJournal({ directory }).recover(session.documentId)
+    const persisted = await testJournal(directory).recover(session.documentId)
     expect(persisted).toMatchObject({ savedRevision: 1, revision: 2, savedModel: { source: 'saved' }, stoppedRuns: ['stopped-author'] })
-    const cold = await DocumentSession.restore(persisted!, 'restored', createTextDriver(), createDocumentJournal({ directory }))
+    const cold = await DocumentSession.restore(persisted!, 'restored', createTextDriver(), testJournal(directory))
     expect(source(cold)).toBe('saved-draft')
     await cold.execute(command(cold, 'undo-draft', { type: 'undo' }))
     expect(source(cold)).toBe('saved')
@@ -145,7 +153,7 @@ describe('accepted document effects and incremental durable history', () => {
     const driver = new GlxV2Driver(await createGlxKey(passphrase), new GlxWorkspace(root))
     const session = await DocumentSession.create({ documentId: 'glx-document', epoch: 'open',
       model: createGlxModel({ title: '封面' }), binding: { kind: 'untitled', suggestedName: '封面.glx' } },
-      driver, createDocumentJournal({ directory }))
+      driver, testJournal(directory, 'glx-document'))
     const title = (current: DocumentSession) => JSON.parse(source(current)).title
     const renamed = JSON.stringify({ ...JSON.parse(source(session)), title: '改题' })
     expect((await edit(session, 'rename', { type: 'markdown.replace', source: renamed })).status).toBe('applied')
@@ -153,7 +161,7 @@ describe('accepted document effects and incremental durable history', () => {
     resources.assets['assets/test.bin'] = new Uint8Array([0, 255, 3])
     expect((await edit(session, 'add-resource', { type: 'markdown.replace', source: renamed, resources })).status).toBe('applied')
     await driver.close(false)
-    const journal = createDocumentJournal({ directory })
+    const journal = testJournal(directory, session.documentId)
     await expect(journal.recover(session.documentId)).rejects.toThrow()
     const saved = (await journal.recover(session.documentId, passphrase))!
     const cold = await DocumentSession.restore(saved, 'cold', await GlxV2Driver.restore(saved, new GlxWorkspace(root)), journal)
@@ -168,7 +176,7 @@ describe('accepted document effects and incremental durable history', () => {
     await cold.execute(command(cold, 'redo-name', { type: 'redo' }))
     expect(cold.read().revision).toBe(5)
     expect(title(cold)).toBe('改题')
-    await cold.glx!.close(false)
+    await cold.close({ discardDirty: true })
   })
 
   it('reads the legacy complete snapshots into effect history without losing an amend group', async () => {
@@ -181,6 +189,7 @@ describe('accepted document effects and incremental durable history', () => {
         result: { status: 'applied', documentId: 'legacy', operationId: 'first', beforeRevision: 0, revision: 1, persistence: 'recoverable' } },
       { operationId: 'second', digest: 'b', actor: 'human', before: middle, after,
         result: { status: 'applied', documentId: 'legacy', operationId: 'second', beforeRevision: 1, revision: 2, persistence: 'recoverable' } }] }
+    discards.push(() => journal.discard(legacy.documentId))
     await journal.append(legacy)
     const restored = await DocumentSession.restore(legacy, 'new', createTextDriver(), journal)
     expect(restored.readRevision(1)?.model).toMatchObject({ source: 'middle' })

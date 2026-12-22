@@ -20,14 +20,19 @@ it('keeps the running original through GLX placement, history and editing, and r
   const program = active.locator('[data-block-id="program"]')
   const frame = program.locator('iframe').contentFrame()
   await active.getByRole('button', { name: '预览', exact: true }).click()
-  await frame.getByRole('button', { name: 'Count 0' }).click()
-  await active.getByRole('button', { name: '返回编辑' }).click()
+  const counter = frame.locator('#counter')
+  // The HTML button can be painted before its dependent script has run.
+  await expect.poll(() => counter.evaluate(button => typeof button.onclick === 'function'), { timeout: 5000 }).toBe(true)
   const original = previews.get('program')!.url
+  await frame.getByRole('button', { name: 'Count 0', exact: true }).click()
+  expect(await counter.textContent(), 'The single preview click must reach the running program').toBe('Count 1')
+  await active.getByRole('button', { name: '返回编辑' }).click()
   const retained = async (revision: number) => {
     await expect.poll(() => previews.get('program')).toEqual({ revision, url: original })
     expect(await program.count()).toBe(1)
     expect(await frame.locator('button').textContent()).toBe('Count 1')
   }
+  await retained(0)
   const box = (await program.boundingBox())!
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   await page.mouse.down()

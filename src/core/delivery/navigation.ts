@@ -28,12 +28,13 @@ function choices(kind: 'camera' | 'state', label: string, items: { id: string; n
 
 // Camera order belongs to the canvas. A hidden block cannot be focused, and
 // a change of view must not mutate the page's named state to make it visible.
-function cameraScript({ cameras, states }: ProjectData['canvas']) {
-  const targets = cameras.map(({ pageId, blockId, viewport, sourceIds }) => ({ pageId, blockId, viewport, sourceIds }))
+function cameraScript({ cameras, states }: ProjectData['canvas'], compact: boolean) {
+  const targets = cameras.map(({ pageId, blockId, viewport, sourceIds }) => compact
+    ? [pageId, blockId, viewport, sourceIds] : { pageId, blockId, viewport, sourceIds })
   return `
     const targets = ${JSON.stringify(targets)}
     const cameras = [...byId('cameras').querySelectorAll('button')].map((button, i) => {
-      const {pageId, blockId, viewport, sourceIds} = targets[i]
+      const ${compact ? '[pageId, blockId, viewport, sourceIds]' : '{pageId, blockId, viewport, sourceIds}'} = targets[i]
       const block = blockId && [...pageFor(pageId).children].find(node => node.dataset.block === blockId)
       return {button, id:button.dataset.camera, pageId, block, viewport, sourceIds}
     })
@@ -67,8 +68,13 @@ function cameraScript({ cameras, states }: ProjectData['canvas']) {
     byId('overview').onclick = () => go(active.dataset.page)`
 }
 
-function stateScript({ cameras, states }: ProjectData['canvas']) {
-  const targets = states.map(({ pageId, initial, visibleBlockIds, sourceIds }) => ({ pageId, initial, visibleBlockIds, sourceIds }))
+function stateScript({ cameras, states }: ProjectData['canvas'], compact: boolean) {
+  // Only these keys in our private state records are shortened. Neither HTML
+  // data attributes nor the public reader API or any author object is renamed.
+  const visible = compact ? 'v' : 'visibleBlockIds'
+  const first = compact ? 'i' : 'initial'
+  const targets = states.map(({ pageId, initial, visibleBlockIds, sourceIds }) =>
+    ({ pageId, [first]: initial, [visible]: visibleBlockIds, sourceIds }))
   return `
     const definitions = ${JSON.stringify(targets)}
     const states = [...byId('states').querySelectorAll('button')].map((button,i) =>
@@ -77,7 +83,7 @@ function stateScript({ cameras, states }: ProjectData['canvas']) {
       const page = pageFor(state.pageId)
       page.dataset.state = state.id
       for (const block of page.querySelectorAll('[data-block]')) {
-        block.hidden = !!state.visibleBlockIds && !state.visibleBlockIds.includes(block.dataset.block)
+        block.hidden = !!state.${visible} && !state.${visible}.includes(block.dataset.block)
       }
     }
     function updateStates() {
@@ -93,7 +99,7 @@ function stateScript({ cameras, states }: ProjectData['canvas']) {
       show(state)
       go(state.pageId${cameras.length ? ', state.pageId === active.dataset.page && !focus?.block?.hidden ? focus : undefined' : ''})
     }
-    states.filter(s => s.initial).forEach(show)`
+    states.filter(s => s.${first}).forEach(show)`
 }
 
 // In the editor each sandbox owns one view. In an exported reader, the
@@ -105,6 +111,9 @@ function authoredActions({ deck, canvas }: ProjectData, preview = false) {
   const scoped = canvas.cameras.some(c => c.sourceIds?.length) || canvas.states.some(s => s.sourceIds?.length)
   const controlId = (kind: 'camera' | 'state', id: string, owner = preview ? 'page' : "frame?.closest('[data-page]').dataset.page") => scoped ?
     `resolveId(${kind}s,${owner},${id})` : id
+  // A jump resolves the camera in its destination. The preview's public
+  // reader.camera() would resolve the same ID again relative to the caller.
+  const jumpCamera = preview ? `send({cameraId${states ? ',when' : ''}})` : 'reader.camera(cameraId)'
   const selectors = [jump && '[data-jump]', cameras && '[data-camera]', states && '[data-state]'].filter(Boolean).join(',')
   const code = `
       ${scoped ? `function resolveId(items, page, id) {
@@ -129,7 +138,7 @@ function authoredActions({ deck, canvas }: ProjectData, preview = false) {
             return ${preview ? 'send({stateId,when})' : 'reader.state(stateId)'}` : ''}
           ${cameras ? `const cameraId = ${controlId('camera', 'target.dataset.camera', 'jump')}
           if (cameras.some(c => c.pageId === jump && c.id === cameraId && !c.button?.disabled))
-            return ${preview && states ? 'send({cameraId,when})' : 'reader.camera(cameraId)'}` : ''}
+            return ${jumpCamera}` : ''}
           return ${preview && states ? 'send({pageId:jump,when})' : 'go(jump)'}
         }` : ''}
         ${cameras ? `const camera = ${controlId('camera', 'target.dataset.camera')}
@@ -169,7 +178,7 @@ export function previewNavigation(project: ProjectData, pageId?: string) {
 
 /** Emit only the selected controls and their handlers. go() is shared by
  * authored HTML, the chapter drawer, relative turns and fixed destinations. */
-export function readerNavigation(project: ProjectData, documents: string[]) {
+export function readerNavigation(project: ProjectData, documents: string[], compact = false) {
   const { manifest, deck, canvas } = project
   const { pages } = deck
   const relative = pages.length > 1
@@ -252,8 +261,8 @@ export function readerNavigation(project: ProjectData, documents: string[]) {
       }))}
         reader.jump = () => { if (destinations[index]) go(destinations[index].id) }` : ''}
       ${linear && fixed ? "byId('jump').onclick = reader.jump" : ''}
-      ${cameras ? cameraScript(canvas) : ''}
-      ${states ? stateScript(canvas) : ''}
+      ${cameras ? cameraScript(canvas, compact) : ''}
+      ${states ? stateScript(canvas, compact) : ''}
       ${code}
       ${menus ? "document.querySelector('nav').addEventListener('click', action)" : ''}
       ${menus > 1 ? `for (const item of document.querySelectorAll('summary')) {

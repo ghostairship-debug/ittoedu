@@ -6,7 +6,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { readUtf8File } from '../readUtf8File'
 import type { DocumentHostService } from '../DocumentHostService'
-import { AgentFileOutcomeUnknown, type AgentFileContext, type AgentFileOutcome } from '../../../core/tools/AgentFileTools'
+import { AgentFileOutcomeUnknown, textPageEnd, type AgentFileContext, type AgentFileOutcome } from '../../../core/tools/AgentFileTools'
 import { WorkspaceFilesError } from '../WorkspaceFiles'
 import { htmlAuthorRead, htmlAuthorReadHint } from '../../../core/tools/htmlAuthorRead'
 import { TextDriver } from '../../../core/drivers/TextDriver'
@@ -35,14 +35,6 @@ function liveSource(snapshot: DocumentSnapshot): Source {
   if (!isSourceDocumentModel(snapshot.model)) throw new Error('当前文档不是普通源文件')
   return { source: snapshot.model.source, version: sourceDocumentVersion(snapshot),
     dirty: snapshot.dirty, snapshot }
-}
-
-function pageEnd(text: string, offset: number, limit: number) {
-  if (offset > text.length) throw new Error('文本范围超过实际内容')
-  if (/[\uDC00-\uDFFF]/u.test(text[offset] ?? '')) throw new Error('offset 切断了一个字符')
-  let end = Math.min(offset + limit, text.length)
-  if (/[\uD800-\uDBFF]/u.test(text[end - 1] ?? '') && /[\uDC00-\uDFFF]/u.test(text[end] ?? '')) end--
-  return end === offset ? Math.min(offset + 2, text.length) : end
 }
 
 /** Apply this author's committed edits to what they saw. Another person's
@@ -130,7 +122,7 @@ export class AgentFileText {
       const current = await readUtf8File(filename, { from: offset, limit: limit + 1 })
       if (position && position.version !== current.version) throw new Error('文件版本已改变，请从当前版本重新读取')
       if (this.live(filename)) throw new Error('文件已在工作台打开，请重新读取当前文档')
-      const length = pageEnd(current.text, 0, limit)
+      const length = textPageEnd(current.text, 0, limit)
       const end = offset + length, truncated = end < current.total
       const nextCursor = truncated ? randomUUID() : undefined
       if (nextCursor) this.pages.set(nextCursor, { runId: context.runId, filename, version: current.version, offset: end, time: Date.now(), view })
@@ -143,7 +135,7 @@ export class AgentFileText {
     if (position && !await this.matchesVersion(filename, current, position.version)) throw new Error('文件分页已失效或版本已改变，请从首页重新读取')
     const author = view === 'author' ? htmlAuthorRead(current.source) : undefined
     const text = author?.source ?? current.source
-    const end = pageEnd(text, offset, limit)
+    const end = textPageEnd(text, offset, limit)
     const truncated = end < text.length
     const data = { path: filename, text: text.slice(offset, end), offset, total: text.length,
       ...(view ? { view, ...(!position && author?.authoring && { authoring: author.authoring }) }

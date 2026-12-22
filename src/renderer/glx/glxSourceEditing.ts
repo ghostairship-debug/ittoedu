@@ -3,15 +3,18 @@ import { cssLanguage } from '@codemirror/lang-css'
 import { documentMathRenderSource } from '../../shared/document/math'
 import { renderDocumentMath } from '../../shared/document/render'
 import { readerMathFields } from '../../shared/document/readerMath'
+import type { HtmlSourceEditLeafCommand } from '../../shared/html/sourceEditCommands'
 import { applyHtmlSourceEdit } from '../../shared/html/htmlSourceEdits'
 import { escapeHtmlText } from '../../shared/html/htmlSourceEscaping'
 import { decodeHtmlEntities } from '../../shared/html/htmlSourceScanner'
-import { inspectHtmlSource, type HtmlSourceNode, type HtmlSourceStyleRule } from '../../shared/html/htmlSourceStructure'
+import { flattenHtmlSourceNodes, inspectHtmlSource, type HtmlSourceNode, type HtmlSourceStyleRule } from '../../shared/html/htmlSourceStructure'
 import { mapCssEdit, applyCssEdit, type CssEditTarget } from '../../shared/html/v2/cssThemeAndMotionEdit'
 import { programTextField, replaceProgramText } from '../../shared/html/programTextBindings'
 import { applyDirectEdit, mapDirectEdit } from '../../shared/html/v2/directEditFacade'
 import { applyElementDragToSource, translatedCss, visualTranslation } from '../../shared/html/v2/dragHitSync'
 import { overwrittenText } from '../../shared/html/v2/documentWrites'
+import { glxResizeObservation } from '../../shared/html/v2/glxResizeObservation'
+import { pickListItem } from '../../shared/html/v2/listItemBinding'
 
 const path = z.array(z.object({
   name: z.string(), index: z.number().int().nonnegative(), id: z.string(), className: z.string(),
@@ -22,6 +25,9 @@ export const editorHit = z.object({
   origin: z.string().optional(), latex: z.string().optional(), pageIndex: z.number().int().optional(),
   display: z.string(), translate: z.string(), inverse: z.tuple([n, n, n, n]),
   rect: z.object({ x: n, y: n, width: n.nonnegative(), height: n.nonnegative() }),
+  resize: glxResizeObservation.optional(), imageIndex: z.number().int().nonnegative().optional(),
+  list: z.object({ host: z.string(), tag: z.string(), attribute: z.string(), key: z.string(),
+    textIndex: z.number().int().nonnegative().optional() }).optional(),
 })
 export type EditorHit = z.infer<typeof editorHit>
 type Structure = ReturnType<typeof inspectHtmlSource>
@@ -29,7 +35,30 @@ export type Field = {
   from: number; to: number; value: string; display?: boolean; replace(value: string): string
 }
 
-function elementAt(tree: Structure, path: EditorHit['path']) {
+export function listFieldsAt(source: string, hit: EditorHit) {
+  const row = hit.list && pickListItem(source, hit.list)
+  if (!row) return
+  const styles = new Map<string, Field>()
+  let text: Field | undefined
+  for (const [slot, { value, start, end }] of row.fields) {
+    const styleProperty = slot.startsWith('style.') ? slot.slice(6) : undefined
+    const field = { value, from: start, to: end, replace(next: string) {
+      const result = applyDirectEdit(source, { kind: 'list', selection: row.selection, rawText: value, styleProperty }, next)
+      if (result.status === 'rejected') throw new Error(result.reason)
+      return result.source
+    } }
+    if (styleProperty) styles.set(styleProperty, field)
+    else if (slot === 'text' && value === hit.text) text = field
+  }
+  return { text, styles, up: row.up, down: row.down }
+}
+
+export function elementAt(tree: Structure, path: EditorHit['path'], imageIndex?: number) {
+  if (path.at(-1)?.name === 'img') {
+    if (imageIndex === undefined) return
+    return flattenHtmlSourceNodes(tree.roots).filter(node => node.name === 'img' && node.address)
+      .sort((a, b) => a.address!.from - b.address!.from)[imageIndex]
+  }
   let children = tree.roots, found: HtmlSourceNode | undefined
   for (const step of path) {
     found = children.filter(node => node.kind !== 'text')[step.index]
@@ -38,6 +67,26 @@ function elementAt(tree: Structure, path: EditorHit['path']) {
     children = found.children
   }
   return found?.address ? found : undefined
+}
+
+// A single selected image replaces all renditions of this picture. Store the
+// bytes once, leaving the surrounding link, alt text and layout intact.
+export function replaceHitImage(source: string, tree: Structure, hit: EditorHit, src: string) {
+  const image = elementAt(tree, hit.path, hit.imageIndex)
+  if (image?.name !== 'img' || !image.address) throw new Error('无法定位这张图片的源码。')
+  const parent = flattenHtmlSourceNodes(tree.roots).find(node => node.name === 'picture' && node.children.includes(image))
+  const commands: HtmlSourceEditLeafCommand[] = [{ type: 'attributes' as const, target: image.address, patch: { src, srcset: null } }]
+  if (parent) {
+    if (parent.children.filter(c => c.name === 'img').length !== 1) throw new Error('同一 picture 中有多张图片，请在源码中替换。')
+    const variants = parent.children.slice(0, parent.children.indexOf(image)).filter(c => c.name === 'source' && c.attributes.srcset)
+    for (const variant of variants) {
+      if (!variant.address) throw new Error('无法定位备选图片，请在源码中替换。')
+      commands.push({ type: 'attributes', target: variant.address, patch: { srcset: null } })
+    }
+  }
+  const result = applyHtmlSourceEdit(source, { type: 'batch', commands })
+  if (!result.ok) throw new Error(result.message)
+  return result.source
 }
 
 export function formulaFields(source: string): Field[] {
@@ -56,7 +105,7 @@ export function formulaFields(source: string): Field[] {
 /** Map one observed DOM run back to a draft. Never retain a sandbox node or
  * accept replacement HTML from a page message. */
 export function fieldAt(source: string, tree: Structure, hit: EditorHit, formulas: Field[]): Field | undefined {
-  const node = elementAt(tree, hit.path)
+  const node = elementAt(tree, hit.path, hit.imageIndex)
   if (hit.latex !== undefined && node?.address) {
     const found = formulas.filter(f => node.children.some(c => c.kind === 'text' && c.address &&
       c.address.from <= f.from && f.to <= c.address.to) && documentMathRenderSource(f.value) === hit.latex)
@@ -109,7 +158,7 @@ export function fieldAt(source: string, tree: Structure, hit: EditorHit, formula
 }
 
 export function moveHit(source: string, tree: Structure, hit: EditorHit, x: number, y: number) {
-  const box = elementAt(tree, hit.box)
+  const box = elementAt(tree, hit.box, hit.imageIndex)
   if (!box?.address || ['html', 'body'].includes(box.name)) throw new Error('所选对象没有可单独移动的源码位置。')
   const [a, b, c, d] = hit.inverse
   const dx = Math.round((x * a + y * c) * 100) / 100, dy = Math.round((x * b + y * d) * 100) / 100
@@ -132,7 +181,7 @@ export function moveHit(source: string, tree: Structure, hit: EditorHit, x: numb
 }
 
 export function styleField(source: string, tree: Structure, hit: EditorHit): Field | undefined {
-  const box = elementAt(tree, hit.box)
+  const box = elementAt(tree, hit.box, hit.imageIndex)
   const target = box?.address
   if (!target || !box) return
   return { ...target, value: box.attributes.style ?? '', replace(value) {

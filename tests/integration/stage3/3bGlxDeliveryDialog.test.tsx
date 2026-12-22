@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { GlxDeliveryDialog } from '../../../src/renderer/glx/GlxDeliveryDialog'
 import { glxDeliveryRequestSchema, type GlxDeliveryRequest } from '../../../src/shared/workbench/glxDelivery'
 
@@ -90,7 +90,15 @@ it('saves an independent project without implicit external files and revalidates
   const dialog = (revision: number) => <GlxDeliveryDialog files={['报告.docx', '周报.pptx']} protectedByPassword
     documentId="active" epoch="one" revision={revision} workspaceDirectory="D:/资料" onClose={vi.fn()} deliver={deliver} />
   const view = render(dialog(4))
+  const types = within(screen.getByRole('radiogroup', { name: '交付内容' }))
+  expect(types.getAllByRole('radio')).toHaveLength(3)
+  expect(screen.queryByRole('radio', { name: '独立副本' })).not.toBeInTheDocument()
+  choose('可编辑工程')
+  expect(screen.getByRole('radio', { name: '另存并继续编辑' })).toBeChecked()
+  enter('设置口令', 'temporary')
   choose('独立副本')
+  expect(types.getByRole('radio', { name: '可编辑工程' })).toBeChecked()
+  expect(screen.queryByLabelText('设置口令')).not.toBeInTheDocument()
   expect(await screen.findByText(/引用值不同/)).toBeVisible()
   expect(previewOfficeCopy).toHaveBeenCalledWith('active', 'one', 'D:/资料')
   expect(screen.getByText(/仍需原口令/)).toBeVisible()

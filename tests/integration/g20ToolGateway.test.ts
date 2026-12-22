@@ -4,6 +4,9 @@ import { DocumentRegistry } from '../../src/core/documents/DocumentRegistry'
 import { MarkdownDriver } from '../../src/core/drivers/MarkdownDriver'
 import { TextDriver } from '../../src/core/drivers/TextDriver'
 import { DocumentToolGateway } from '../../src/core/tools/DocumentToolGateway'
+import { parseOrdinaryInput } from '../../src/core/tools/ordinaryInput'
+import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
+import { MAX_VIEW_CHECK_STEPS } from '../../src/shared/workbench/viewObservation'
 import type { DocumentPersistence, DurableDocumentState } from '../../src/shared/workbench/document'
 import type { ToolResult, ToolRunGrant, ToolTarget } from '../../src/shared/workbench/tools'
 
@@ -191,6 +194,39 @@ describe('G20 real Registry/Driver tool gateway', () => {
     expect(restored.read().model).toMatchObject({ source: 'after' })
     expect(status(await nextGateway.execute('r', 'call', replace(target, 'after')))).toBe('applied')
     expect(restored.read().undoDepth).toBe(1)
+  })
+
+  it('reads ordinary HTML targets by UTF-16 offset and limit and continues on whole characters', async () => {
+    const { registry, gateway } = harness()
+    const source = '<p>'.padEnd(21000, '甲') + '乙🌕丙'.padEnd(8155, '丁') + '</p>'
+    const session = await registry.create(text.load(new TextEncoder().encode(source)), 'draft.html')
+    await gateway.beginRun({ runId: 'r', actor: 'agent', documents: [{ documentId: session.documentId, writable: [] }] })
+    const target = await gateway.issueTarget('r', session.documentId, { kind: 'document' })
+    const read = (id: string, page: object) => gateway.executeOrdinary('r', id, {
+      name: 'file.read', input: parseOrdinaryInput('file.read', { target, view: 'author', ...page }),
+    })
+    expect(await read('tail', { offset: 21000, limit: 10000 })).toMatchObject({ kind: 'read',
+      data: { offset: 21000, text: source.slice(21000), total: 29159, truncated: false, view: 'author' } })
+    const first = await read('first', { offset: 21000, limit: 2 })
+    expect(first).toMatchObject({ kind: 'read', data: { text: '乙', truncated: true }, nextCursor: expect.any(String) })
+    if (first.kind !== 'read') throw new Error('read')
+    expect(await read('second', { cursor: first.nextCursor, limit: 1 })).toMatchObject({ data: { offset: 21001, text: '🌕' } })
+    expect(await read('split', { offset: 21002 })).toMatchObject({ kind: 'error', code: 'invalid-input' })
+    expect(await read('outside', { offset: source.length + 1 })).toMatchObject({ kind: 'error', code: 'invalid-input' })
+    expect(() => parseOrdinaryInput('file.read', { target, cursor: first.nextCursor, offset: 0 })).toThrow(/offset.*cursor/)
+    const preview = await gateway.previewTarget('r', target, 21002)
+    expect(preview.text).toBe(source.slice(0, 21001))
+    expect(await read('resume', { cursor: preview.nextCursor, limit: 3 })).toMatchObject({ data: { text: '🌕丙' } })
+  })
+
+  it('advertises the enforced view.check step limit and compute.run file inputs to the model', () => {
+    const check = ordinaryTools.find(tool => tool.name === 'view.check')!
+    expect(check.inputSchema.properties).toMatchObject({ steps: { minItems: 1, maxItems: MAX_VIEW_CHECK_STEPS } })
+    const step = { action: 'click', target: { label: '继续' } }
+    const steps = Array(MAX_VIEW_CHECK_STEPS).fill(step)
+    expect(() => parseOrdinaryInput('view.check', { steps })).not.toThrow()
+    expect(() => parseOrdinaryInput('view.check', { steps: [...steps, step] })).toThrow()
+    expect(ordinaryTools.find(tool => tool.name === 'compute.run')?.description).toMatch(/sources.*路径.*target.*projectSources/)
   })
 
   it('returns explicit read pagination, bounded child handles and stale-cursor errors', async () => {

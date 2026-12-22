@@ -1,6 +1,6 @@
 {
   "catalog": "core",
-  "description": "在受管环境运行 Python 代码或脚本，或以 job 和 cancel 停止原作业。",
+  "description": "在受管环境运行 Python 代码或脚本。sources 填工作区文件路径，不接受 target 句柄。工程内文件路径填 projectSources。用 job 和 cancel 停止原作业。",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {

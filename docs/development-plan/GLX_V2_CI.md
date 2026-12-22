@@ -132,3 +132,16 @@
 [恢复无头 Edge 后的 Linux 作业](https://github.com/ghostairship-debug/ittoedu/actions/runs/50944056793/job/157267311950)在 `08c6de246` 共通过 2,326 项用例，含《深蓝之下》两项及 HTML 剪贴板。读者编译于第 22.14 秒完成、完整加载在第 28.55 秒、导航完成于第 47.99 秒。另 8 项跳过，唯一失败是 `htmlDocumentExport` 退出时移除仍在写入的日志目录。补上与其他用例相同的宿主关闭步骤后，本机该文件 8/8 通过。
 
 逐文件对照从 `3f592cf34` 到 `08c6de246` 的六轮 Linux 作业。出现过失败或未捕获异常的 30 个文件中，除上述 HTML 导出测试外，其他 29 个文件均已有后续 Linux 通过记录。[独立验证](https://github.com/ghostairship-debug/ittoedu/actions/runs/50944056793/job/157267311962)没有放行，不能把多次关联复验合称为一次全量通过。
+
+[第七轮 Linux 关联作业](https://github.com/ghostairship-debug/ittoedu/actions/runs/50946491416/job/157275389723)在 `9fc3cde56` 已通过，含 HTML 导出 8/8。至此上述 30 个文件均有后续 Linux 通过记录。[独立验证](https://github.com/ghostairship-debug/ittoedu/actions/runs/50946491416/job/157275389533)对本轮选中的 7 个输入仍缺独立审批。历史输入的审批范围另计。
+
+## Windows 整仓复验
+
+在 `9fc3cde56` 运行 Vitest，1,491 个文件通过、3 失败、7 跳过。用例 8,772 通过、4 失败、18 跳过。四个失败项的证据如下。
+
+- [计数器](../../tests/unit/architectureFlowAttachment20261024.test.ts)移动后读到 0，日志未记录首次点击结果。延迟注册程序处理函数 1,200 毫秒后重现，原点击时处理函数尚未安装。现等待函数就绪，只点击一次，返回编辑和移动前分别核对计数为 1。保留移动、历史、依赖改变和重开的全部断言，常规和延迟注册两种验证均通过。
+- [关闭取消](../../tests/unit/documentFileSession.test.ts)和[增量历史](../../tests/unit/documentIncrementalHistory20261022.test.ts)有三项在清理时出现 `ENOTEMPTY`。两处残留绑定索引文件，另一处事后已空。现在退出时关闭热、冷宿主并等待各自的延迟索引任务完成，再释放测试目录。两文件 36/36 通过。
+- 另行运行的桌面独立副本用例，在两次应用启动共用 60 秒的总时限下，第二次打开前超时。首个应用启动占 14.64 秒。给双进程完整流程 120 秒，保留交互与冷开断言，复验耗时 58.5 秒。
+- [空白创建并立即编辑](../../tests/integration/stage0b/0b3OfficeMountAndBlankTransition.test.ts)在并行运行时 5.15 秒失败。相同断言在负载下耗时 6.21 秒通过，按该文件其他跨宿主测试使用 15 秒时限。与浏览器保护用例一同运行，22/22 通过。
+
+整仓运行期间，编辑器和交付的产品代码与测试有先后变动。该次运行出现的列表、嵌套输入框失败均另用新进程复验，不能把运行中的不同版本合并计为同一提交的整仓通过。

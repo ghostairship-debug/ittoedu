@@ -1,6 +1,7 @@
 import { basename, posix } from 'node:path'
 import type { TransformOptions } from 'esbuild'
 import { parse } from 'acorn'
+import { decodeHTMLAttribute } from 'entities'
 import { browserCompatibilityTarget } from '../../shared/browser/browserCompatibility'
 import { loadRuntimeEsbuild, sourceLoader } from './esbuildRuntime'
 import { webModuleCompilationInput, type WebModuleGraph } from '../../shared/html/modules/moduleGraph'
@@ -68,11 +69,19 @@ export async function minify(code: string, loader: 'js' | 'css' = 'js') {
   return readerOnly(result.code.trimEnd())
 }
 
-// Keep native source verbatim. This preserves template offsets in the editor
-// and browser scope, event, this and the return value in event attributes.
-async function lowerClassicSource(code: string, eventBody: boolean) {
+// Keep editor offsets intact. Parse event bodies in function context, but
+// never emit a wrapper: browser scope, this, event and return belong to HTML.
+async function lowerClassicSource(code: string, eventBody: boolean, stripComments = false) {
   try {
-    parse(eventBody ? 'function handler(event){' + code + '\n}' : code, { ecmaVersion: 2023 })
+    const prefix = eventBody ? 'function handler(event){' : ''
+    const comments: { start: number; end: number }[] = []
+    parse(eventBody ? prefix + code + '\n}' : code, { ecmaVersion: 2023,
+      onComment: stripComments ? (_, __, start, end) => comments.push({ start: start - prefix.length, end: end - prefix.length }) : undefined })
+    for (const { start, end } of comments.reverse()) {
+      // A comment separates tokens; a multiline comment can also trigger ASI.
+      const gap = /[\r\n\u2028\u2029]/.test(code.slice(start, end)) ? '\n' : ' '
+      code = code.slice(0, start) + gap + code.slice(end)
+    }
     return code
   } catch {
     const { transform } = await loadRuntimeEsbuild()
@@ -310,7 +319,7 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
     }
   })
   const scripts = sources && entries.size ? await sources.scripts(entries, importMap) : undefined
-  let output = ''
+  let output = '', imageIndex = 0
   for (let i = 0; i < tokens.length; i++) {
     const { kind, name, attributes = [], span } = tokens[i]
     if (kind === 'comment') continue
@@ -347,9 +356,10 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
       const ref = a.decodedValue?.trim()
       // The packaged media URLs are relative to the reader, not the source.
       if (a === location?.base || editorAttribute.test(a.name)) replacement = ''
-      else if (/^on[a-z]+$/i.test(a.name) && a.decodedValue) {
-        const lowered = await lowerClassicSource(a.decodedValue, true)
-        if (lowered !== a.decodedValue) replacement = a.name + '="' + escapeHtml(lowered) + '"'
+      else if (/^on[a-z]+$/i.test(a.name) && a.decodedValue && a.valueSpan) {
+        const body = decodeHTMLAttribute(html.slice(a.valueSpan.start, a.valueSpan.end))
+        const lowered = await lowerClassicSource(body, true, !sources?.markTextOrigins)
+        if (lowered !== body) replacement = a.name + '="' + escapeHtml(lowered).replaceAll('\r', '&#13;') + '"'
       } else if (a.name === 'srcdoc' && a.decodedValue) {
         replacement = 'srcdoc="' + escapeHtml(await compileHtml(a.decodedValue, owner, sources, '', ancestors)) + '"'
       } else if (name === 'iframe' && a.name === 'src' && attributes.some(item => item.name === 'srcdoc')) {
@@ -403,6 +413,10 @@ export async function compileHtml(html: string, owner = '', sources?: ReaderSour
         tag = tag.slice(0, a.span.start - span.start) + replacement + tag.slice(end - span.start)
       }
     }
+    // A script may move identical images after parsing. Only the editing
+    // preview needs to retain which image in the original source was moved.
+    if (name === 'img' && sources?.markTextOrigins)
+      tag = tag.replace(/^<img/i, match => match + ' data-guoling-source-image="' + imageIndex++ + '"')
     output += tag
     if ((js || css) && tokens[i + 1]?.kind === 'raw-text') {
       const code = slice(++i)

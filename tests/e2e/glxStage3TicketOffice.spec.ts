@@ -70,7 +70,17 @@ async function deliver(page: Page, app: ElectronApplication, file: string, locke
   } else await dialog.getByLabel('增强档').check()
   await dialog.getByRole('button', { name: locked ? '另存工程' : '导出网页' }).click()
   await expect(dialog.getByRole('status')).toContainText(file, { timeout: 40000 })
+  if (!locked) await expect(dialog.getByRole('status')).not.toContainText('回退安全档')
   await dialog.getByRole('button', { name: '完成' }).click()
+}
+
+async function checkCopyProtection(target: Locator) {
+  await expect(target).toBeVisible()
+  expect(await target.evaluate(node => {
+    const event = new Event('copy', { bubbles: true, cancelable: true })
+    node.dispatchEvent(event)
+    return [event.defaultPrevented, getComputedStyle(node.ownerDocument.documentElement).userSelect]
+  })).toEqual([true, 'none'])
 }
 
 async function reader(file: string, run: (page: Page) => Promise<void>) {
@@ -190,7 +200,7 @@ test('票房联动、共享与副本、单步撤销、未存稿助手续改、�
   const title = '星河剧场 · 已售 158 张'
   const diskTickets = async (book: string) => tickets((await readGlxModel(file)).resources.assets[book]).A2
   const layout = await desktop(info, 'author', file, async (page, app) => {
-    const { title: updated, layout } = await test.step('人改后通过桌面助手读取未存 Excel 并修改读者目录', () => continueTickets(page, file, async () => {
+    const { title: updated, layout } = await test.step('人改后通过桌面助手读取未存 Excel，改目录和移动座位图，整步撤销重做', () => continueTickets(page, file, async () => {
       const layout = await test.step('从空白工程插入四份原件，排版、关联并首次保存', () => createTicketProject(page, app, file, source))
       await waitForProject(page)
       expect(await diskTickets(layout.book)).toBe(135)
@@ -216,10 +226,12 @@ test('票房联动、共享与副本、单步撤销、未存稿助手续改、�
     return layout
   })
   await reader(html, async page => {
+    await checkCopyProtection(page.locator('#toc summary'))
     await page.locator('#toc summary').click()
     await page.locator('#toc').getByRole('button', { name: title, exact: true }).click()
     const board = page.frameLocator('[data-block="' + layout.boardId + '"] iframe')
     await expect(board.locator('#mainValue')).toHaveText('79%')
+    await checkCopyProtection(board.locator('#income'))
     await board.locator('#income').click()
     await checkRevenue(board.locator('#mainValue'), 158 * layout.price)
   })
@@ -277,6 +289,7 @@ test('社区开放日：在工作台配置报名费用试算并断网点击交�
     await deliver(page, app, html)
   })
   await reader(html, async page => {
+    await checkCopyProtection(page.locator('#price'))
     await expect(page.locator('#current')).toHaveText('69')
     for (const [count, amount] of [['1', '40'], ['2', '69'], ['3', '98'], ['0', '超出范围'], ['1.5', '超出范围'], ['4', '超出范围']]) {
       await page.getByLabel('参加人数').fill(count)

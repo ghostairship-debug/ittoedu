@@ -13,7 +13,7 @@ type Category = 'canvas-manual-hit' | 'detached-hitbox' | 'script-overwrites-tra
   | 'delegated-coordinate-hit' | 'unproven'
 type Refusal = { provable: false; level: 'L3'; category: Category; reason: string }
 type Proof = { provable: true; start: number; axes: string[]; important: boolean; inlineBox: boolean }
-type DragStyles = { computedTranslate?: string; computedDisplay?: string }
+type DragStyles = { computedTranslate?: string; computedDisplay?: string; resize?: boolean }
 
 function refuse(category: Category, reason: string): Refusal {
   return { provable: false, level: 'L3', category, reason: reason + '。未改动源码，请在源文件中同步调整。' }
@@ -67,17 +67,18 @@ function readStyles(all: Element[]) {
     el.name === 'link' && el.attribs.href && /(?:^|\s)stylesheet(?:\s|$)/i.test(el.attribs.rel))
   return (el: Element) => {
     const style = new Map<string, (typeof rules)[number]>()
-    const translations = []
+    const translations = [], scales = []
     const set = (rule: (typeof rules)[number]) => {
       if (rule.important || !style.get(rule.name)?.important) style.set(rule.name, rule)
     }
     // Keep stylesheet candidates separate. Source order alone cannot establish the winning translate.
     for (const rule of rules) {
       // A nested selector (especially &) cannot be matched outside its enclosing rules.
-      if (!(rule.name === 'translate' && rule.conditional)) {
+      if (!((rule.name === 'translate' || rule.name === 'scale') && rule.conditional)) {
         try { if (!is(el, rule.selector)) continue } catch { continue }
       }
       if (rule.name === 'translate') translations.push(rule)
+      else if (rule.name === 'scale') scales.push(rule)
       else set(rule)
     }
     for (const rule of declarations('*{' + (el.attribs.style ?? '') + '}').rules) set(rule)
@@ -95,7 +96,9 @@ function readStyles(all: Element[]) {
     const inlineTranslate = style.get('translate')
     const override = !inlineTranslate?.important && external ||
       translations.some(rule => rule.important && (rule.conditional || !inlineTranslate?.important))
-    return { value, positioned, overlay, inlineTranslate, translations, override }
+    const inlineScale = style.get('scale')
+    const scaleImportant = scales.some(rule => rule.important)
+    return { value, positioned, overlay, inlineTranslate, translations, override, inlineScale, scaleImportant }
   }
 }
 
@@ -105,9 +108,8 @@ function translateOverride() {
 
 const member = (node: AnyNode) => node.type === 'MemberExpression' ? property(node.property, node.computed) : undefined
 const eventName = /^(?:click|dblclick|pointer(?:down|up|move)|mouse(?:down|up|move)|touch(?:start|end|move)|input|change)$/
-const geometry = (name?: string | null) => name === 'translate' || name === 'transform' || name === 'cssText'
-
-function inspectScripts(source: string, doc: DOM['document'], all: Element[], target: Element) {
+function inspectScripts(source: string, doc: DOM['document'], all: Element[], target: Element, resize = false) {
+  const geometry = (name?: string | null) => name === 'translate' || name === 'transform' || name === 'cssText' || resize && name === 'scale'
   const { inputs, opaque } = scripts(source)
   const ast = syntax(inputs)
   const chain = new Set<DOM['node']>()
@@ -286,17 +288,23 @@ export function proveHitTransformChain(source: string, targetSelectorOrId: strin
   if (separate || own.overlay || own.value('pointer-events') === 'none')
     return refuse('detached-hitbox', '视觉元素不独立承载点击或另有定位热区，单独移动无法保证点击位置同步')
 
-  const script = inspectScripts(source, doc, all, target)
+  const script = inspectScripts(source, doc, all, target, options.resize)
   if (script.failure) return script.failure
   // A canvas is its own replaced element, including a drawing with no listener.
   // Coordinate-based hit regions have already been checked above.
-  if (!script.direct && !is(target, 'button,a,input,select,textarea,summary,canvas,[role="button"],svg g'))
+  if (!options.resize && !script.direct && !is(target, 'button,a,input,select,textarea,summary,canvas,[role="button"],svg g'))
     return refuse('unproven', '未找到目标自身的原生命中或事件绑定')
   const display = options.computedDisplay ?? own.value('display')
   if (is(target, ':disabled, [hidden], input[type="hidden"]') || /^(none|contents)$/.test(display))
     return refuse('unproven', '目标已禁用或没有可点击的布局框')
   // Non-replaced inline boxes (notably <a>) ignore CSS transforms.
   const htmlBox = target.namespace === 'http://www.w3.org/1999/xhtml' && !own.positioned
+  if (options.resize) {
+    const inlineBox = htmlBox && display === 'inline' && !is(target, 'img,canvas,input,iframe,video,audio,object,embed')
+    return { provable: true, start: target.startIndex, inlineBox,
+      important: !!own.inlineScale?.important || own.scaleImportant,
+      axes: own.scaleImportant && !own.inlineScale?.important ? [] : own.inlineScale?.values ?? [] }
+  }
   const inlineBox = htmlBox && is(target, 'a,span,label') && !own.value('display') && (!display || display === 'inline')
   if (htmlBox && display === 'inline' && !inlineBox && !is(target, 'button,input,select,textarea,canvas'))
     return refuse('unproven', '目标显式使用行内布局，无法保证 CSS 位移生效')

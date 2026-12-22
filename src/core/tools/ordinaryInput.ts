@@ -35,8 +35,9 @@ const target = z.string().min(1)
 const identity = { target, expectedVersion: z.string().min(1).optional() }
 export const targetPatch = z.union([filePatchEdit.extend(identity), filePatchEdits.extend(identity)])
 export const targetWrite = z.strictObject({ ...identity, mode: z.literal('replace'), content: z.string() })
-export const targetRead = z.strictObject({ target, cursor: z.string().min(1).optional(), limit: z.number().int().positive().optional(),
-  detail: z.enum(['semantic', 'object']).optional(), view: z.enum(['author', 'raw']).optional() })
+export const targetRead = agentFileSchemas['file.read'].pick({ offset: true, cursor: true, limit: true, view: true })
+  .extend({ target, detail: z.enum(['semantic', 'object']).optional() })
+  .refine(input => !input.cursor || input.offset === undefined, 'offset 和 cursor 不能同时使用')
 
 /** Validate before approval with the same parsers used by the executing owners.
  * History, attached sources and questions are resolved in their owning scope. */

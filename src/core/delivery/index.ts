@@ -1,4 +1,4 @@
-import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
+import { indexHtmlElements } from '../../shared/html/htmlSourceScanner'
 import { isGlxImage, renderGlxImage } from '../../shared/workbench/glxImageDisplay'
 import { parseProject, type ProjectData, type ProjectInput } from '../v2/guolingProject'
 import { compileHtml, escapeHtml, mediaSource, minify, readerOnly, ReaderSources, renderTextOriginal, type ResolveMedia } from './html'
@@ -45,7 +45,7 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
   const textOriginal = (path: string) => /\.(?:md|markdown|txt)$/i.test(path)
     ? renderTextOriginal(sources.text(path), path) : sources.text(path)
   if (pages.length === 1 && !blocks.length && !states.length && !cameras.length && !pages[0].nextPageId && !usesToc(deck)) {
-    return compileHtml(await textOriginal(pages[0].path), pages[0].path, sources, await script(workbook))
+    return { safe: await compileHtml(await textOriginal(pages[0].path), pages[0].path, sources, await script(workbook)) }
   }
 
   const views = new Map<string, number>()
@@ -95,7 +95,7 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
   }
 
   const { controls, styles, runtime } = readerNavigation(project, documents)
-  return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+  const shell = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<title>' + escapeHtml(manifest.title) + '</title><style>' +
     'body{margin:0;overflow:hidden}section,[data-block]{position:absolute;overflow:auto;transform-origin:0 0}' +
     // Hidden documents must still see their authored viewport on first script
@@ -106,8 +106,13 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
     'section[hidden] iframe,[data-block][hidden] iframe{content-visibility:hidden}' +
     [...elements].join(',') + '{display:block;border:0;width:100%;height:100%;object-fit:contain}' +
     styles +
-    '</style></head><body>' + sections.join('') + controls +
-    await script(workbook + runtime + (blocks.some(b => b.clip) ? ';' + clipPlayback : '')) + '</body></html>'
+    '</style></head><body>' + sections.join('') + controls
+  const finish = async (navigation: string) => readerOnly(shell +
+    await script(workbook + navigation + (blocks.some(b => b.clip) ? ';' + clipPlayback : '')) + '</body></html>')
+  // Keep the exact safe build for fallback. Only regenerate private navigation
+  // code, never recompile authored documents, resolve media or recalculate data.
+  return { safe: await finish(runtime), compact: cameras.length || states.length
+    ? () => finish(readerNavigation(project, documents, true).runtime) : undefined }
 }
 
 async function enhance(safe: string, options: DeliveryOptions) {
@@ -115,22 +120,31 @@ async function enhance(safe: string, options: DeliveryOptions) {
   const additions = (visibleWatermark ? '<div aria-hidden="true" style="position:fixed;right:1em;top:1em;opacity:.45;pointer-events:none;z-index:2147483647">' +
     escapeHtml(visibleWatermark) + '</div>' : '') + (invisibleWatermark ? '<span hidden>' + escapeHtml(invisibleWatermark) + '</span>' : '') +
     (preventCopy ? await script(`
-      (() => {
+      // Intern repeated DOM names as private parameters of this generated
+      // closure only. The browser still receives the exact public names.
+      ((listen, child) => {
         const protectedDocs = new WeakSet()
         function protect(doc) {
           if (!doc || protectedDocs.has(doc)) return
           protectedDocs.add(doc)
           doc.documentElement.style.userSelect = 'none'
-          for (const type of ['copy','selectstart']) doc.addEventListener(type, e => e.preventDefault(), true)
+          for (const type of ['copy','selectstart']) doc[listen](type, event => {
+            const origin = event.composedPath()[0] ?? event.target
+            const element = origin?.nodeType === 3 ? origin.parentElement : origin
+            if (!element?.matches?.(':read-write')) event.preventDefault()
+          }, true)
           for (const frame of doc.querySelectorAll('iframe')) {
-            protect(frame.contentDocument)
-            frame.addEventListener('load', () => protect(frame.contentDocument))
+            protect(frame[child])
+            frame[listen]('load', () => protect(frame[child]))
           }
         }
         protect(document)
-      })()`) : '')
-  const { tokens } = scanHtmlSource(safe)
-  const at = tokens.find(t => t.kind === 'end-tag' && t.name === 'body')?.span.start ?? safe.length
+      })('addEventListener','contentDocument')`) : '')
+  // Nested body tags inside templates and SVG are not the document body.
+  const { elements } = indexHtmlElements(safe)
+  const html = elements.findIndex(node => node.parent === null && node.name === 'html')
+  const body = elements.find(node => node.name === 'body' && (node.parent === null || node.parent === html))
+  const at = body?.endTag?.start ?? elements[html]?.endTag?.start ?? safe.length
   return readerOnly(safe.slice(0, at) + additions + safe.slice(at))
 }
 
@@ -139,7 +153,8 @@ async function enhance(safe: string, options: DeliveryOptions) {
 export async function compileDelivery(source: ProjectInput | string, options: DeliveryOptions = {}): Promise<DeliveryResult> {
   const project = typeof source === 'string' ? undefined : parseProject(source)
   const sources = project && new ReaderSources(project, path => mediaSource(path, options.media).url)
-  const safe = typeof source === 'string' ? await compileHtml(source) : readerOnly(await compose(project!, options, sources!))
+  const { safe, compact } = typeof source === 'string'
+    ? { safe: await compileHtml(source), compact: undefined } : await compose(project!, options, sources!)
   const diagnostics = sources?.externalHosts.size
     ? ['网页有外部依赖，未能确认完全离线可用。请断网检查来自 ' + [...sources.externalHosts].join('、') + ' 的资源。']
     : []
@@ -147,7 +162,7 @@ export async function compileDelivery(source: ProjectInput | string, options: De
   if (profile === 'safe') return { html: safe, profile, diagnostics }
   try {
     if (!options.selfCheck) throw new Error('未提供无头加载自检')
-    const html = await enhance(safe, options)
+    const html = await enhance(compact ? await compact() : safe, options)
     const { errors, interactionsReady } = await options.selfCheck(html)
     if (errors.length || !interactionsReady) throw new Error(errors.join('；') || '核心交互未挂载')
     return { html, profile, diagnostics }
