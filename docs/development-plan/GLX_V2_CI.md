@@ -169,3 +169,5 @@
 嵌套预览旧批次盖过新版本定位的问题，在浏览器隔离重现。解决方式和其他回执次序见[窗口变化后剪切与粘贴](GLX_V2_NEON_REVIEW.md#窗口变化后剪切与粘贴)。包含工作区树的 6 个文件 Windows 85/85，三份 TypeScript 配置通过。
 
 [4a42ea865 的 Linux 产品作业](https://github.com/ghostairship-debug/ittoedu/actions/runs/50963127041/job/157330394963)通过，关联范围 286 个文件通过、4 跳过，2,046 项通过、7 跳过。包含工作区树 15/15、HTML 交互协议 26/26 和真实按键剪切粘贴 1/1。[类型检查](https://github.com/ghostairship-debug/ittoedu/actions/runs/50963127041/job/157330394991)也通过。[NI08](https://github.com/ghostairship-debug/ittoedu/actions/runs/50963127041/job/157330395205)列出 26 个输入，其中 2 个由本次提交更改。历次所选范围不同，数量变化不代表历史输入已获批准。
+
+[ffb40d4e0 的产品作业](https://github.com/ghostairship-debug/ittoedu/actions/runs/50965103571/job/157337014471)在修正旧定位异常和换段粘贴后通过 231/231，[类型检查](https://github.com/ghostairship-debug/ittoedu/actions/runs/50965103571/job/157337014403)通过。[NI08 独立验证](https://github.com/ghostairship-debug/ittoedu/actions/runs/50965103571/job/157337014424)仍未通过。本次列出 13 个相对受保护基线有差异的输入，其中 1 个由本次提交修改。仍需独立维护者审核验证输入，批准后更新受保护基线并复验。

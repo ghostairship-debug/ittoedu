@@ -16,7 +16,11 @@ body{margin:28px;font:24px sans-serif}button{font:inherit}#result{display:inline
 <div id="block">$$${fraction}$$</div>
 <p><span id="total" style="color:teal">正在计数</span> <button id="add">投一票</button></p>
 <code>示例 \\(x^2\\)</code>
+<div id="rawA"></div><div id="rawB"></div>
 <script>
+for (const id of ['rawA', 'rawB']) {
+  document.getElementById(id).innerHTML = '<table><thead><tr><th>单号 / 场次</th></tr></thead></table>'
+}
 let total = 8
 const counter = document.createElement('span')
 counter.id = 'result'
@@ -131,6 +135,10 @@ test('GLX 双击动态文案后只填入指定原件的整理草稿，行内和�
     const text = await input.inputValue()
     expect(text).toContain(JSON.stringify(original))
     expect(text).not.toContain(sibling)
+    expect(text).toContain('累计 8 人')
+    expect(text).toContain('span#total')
+    expect(text).not.toContain('本轮 24 票')
+    expect(text).not.toContain('#result')
     await expect.poll(async () => (await activity(page, workspace)).drafts).toMatchObject([{
       text, refs: [{ documentId: doc.documentId, epoch: doc.epoch, revision: doc.revision, pinned: true,
         selection: [{ kind: 'course-instance', surfaceId: 'start', instanceId: target }] }],
@@ -138,6 +146,14 @@ test('GLX 双击动态文案后只填入指定原件的整理草稿，行内和�
     expect((await activity(page, workspace)).sent).toEqual([])
     expect((await m20Snapshot(page, file))?.revision).toBe(doc.revision)
     await expect(code).toHaveValue(source)
+    // Both repeated headers in the 22-page example have the same final four elements.
+    const header = await hit(editor.locator('iframe'), '#rawB th')
+    await page.mouse.click(header.x, header.y)
+    await expect(editor.getByRole('alert')).toContainText('无法唯一定位')
+    await organize.click()
+    await expect(input).toHaveValue(/单号 \/ 场次/)
+    expect(await input.inputValue()).toContain('div#rawB')
+    expect(await input.inputValue()).not.toContain('div#rawA')
     const inline = await hit(editor.locator('iframe'), '#inline math msup')
     await page.mouse.click(inline.x, inline.y)
     await expect(latex).toHaveValue(formula)

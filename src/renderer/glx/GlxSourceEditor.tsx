@@ -16,7 +16,7 @@ interface Props {
   revision: number
   previewUrl?: string
   point?: Point
-  onOrganize?(): Promise<void>
+  onOrganize?(target?: { text: string; location: string }): Promise<void>
   onClose(): void
   onDirtyChange(dirty: boolean): void
   onCommit(source: string, expectedRevision: number): Promise<void>
@@ -229,7 +229,16 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
       {html && onOrganize && <button disabled={blocked}
         title={dirty ? '先应用当前修改' : '把整理要求和当前原件引用加入助手草稿，确认后再发送'}
         onClick={async () => {
-          try { await onOrganize() }
+          try {
+            // The observed text and DOM position help identify the user's
+            // choice. Neither is a source address or a write instruction.
+            const text = hit?.text?.trim()
+            const nodes = hit?.path ?? []
+            const anchor = nodes.findLastIndex(node => !!node.id)
+            const location = nodes.slice(Math.max(0, anchor)).map(node => node.id
+              ? `${node.name}#${node.id}` : `${node.name}:nth-child(${node.index + 1})`).join(' > ')
+            await onOrganize(text && location ? { text: text.slice(0, 160), location: location.slice(0, 240) } : undefined)
+          }
           catch (error) { setIssue(message(error)) }
         }}>AI 整理源码</button>}
       {html && previewUrl && <button disabled={blocked} aria-pressed={playing} onClick={() => {

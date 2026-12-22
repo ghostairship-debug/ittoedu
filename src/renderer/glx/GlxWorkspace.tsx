@@ -425,13 +425,16 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       style={snapshot.humanEditingBlocked ? { display: 'none' } : undefined}>
       {typeof file === 'string' ? <Source key={focus.path} ref={editor} frame={{...scope, pageId, path: focus.path, blockId: focus.blockId}}
         path={focus.path} source={file} revision={snapshot.revision} point={focus.point} onClose={closeEditor} onDirtyChange={setEditing}
-        onOrganize={async () => {
+        onOrganize={async picked => {
           const target = focus.blockId
             ? { kind: 'course-instance' as const, surfaceId: pageId, instanceId: focus.blockId }
             : { kind: 'course-surface' as const, surfaceId: pageId }
           const selection = captureSelection(snapshot, [target], focus.path)
+          const focusText = picked
+            ? `请优先处理我在预览中点选的文字，文字片段为 ${JSON.stringify(picked.text)}，画面中的位置为 ${JSON.stringify(picked.location)}。`
+            : ''
           await workbenchSelection.addToDraft(selection,
-            `请只整理当前工程的网页原件 ${JSON.stringify(focus.path)}，让重复文案和动态文字能在画布上逐项点选修改。保留原有外观、交互、链接、数据与人工修改。直接整理标准源码，避免靠运行时覆盖文字。请说明可断开 AI 后复验的改字位置。`)
+            `请只整理当前工程的网页原件 ${JSON.stringify(focus.path)}，让重复文案和动态文字能在画布上逐项点选修改。${focusText}保留原有外观、交互、链接、数据与人工修改。直接整理标准源码，避免靠运行时覆盖文字。请说明可断开 AI 后复验的改字位置。`)
         }}
         onCommit={async (source, expectedRevision) => receive(await track(glx({ type: 'source', ...scope, baseRevision: expectedRevision, path: focus.path, source })))} />
         : <GlxOfficeEditor ref={editor} key={JSON.stringify([focus.path, focus.point?.page, focus.point?.cell])} bytes={file} path={focus.path} point={focus.point}
