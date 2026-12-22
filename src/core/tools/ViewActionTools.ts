@@ -59,11 +59,13 @@ type ReadResult = Extract<ToolResult, { kind: 'read' }>
 type ObservedElement = NonNullable<ObservationResult['elements']>[number]
 type Step = ViewCheckInput['steps'][number]
 type Expectation = NonNullable<Step['expect']>
+// Standalone HTML has a document revision but no GLX location.
+type CheckIdentity = Pick<ObservationResult['identity'], 'documentId' | 'epoch' | 'revision' | 'stateId'> & { locationId?: string }
 export interface ViewCheckStepResult {
   index: number
   tool: ViewActionToolName
   result: ToolResult
-  before?: Pick<ObservationResult['identity'], 'documentId' | 'epoch' | 'revision' | 'locationId' | 'stateId'>
+  before?: CheckIdentity
   viewport?: ObservationViewport
   target?: { label: string; role?: string }
   expectation?: { status: 'matched' | 'mismatch' | 'unverified'; actual?: string | null; reason?: 'already-matched' | 'missing-before' }
@@ -74,8 +76,8 @@ export interface ViewCheckReceipt {
   steps: ViewCheckStepResult[]
   observationStep?: number
 }
-type CheckObservation = Partial<Pick<ObservationResult, 'identity' | 'elements' | 'actionReceipt'>>
-  & { fullObservation?: { elements?: readonly ObservedElement[] }; coverage?: ObservationResult['coverage']; viewport?: ObservationViewport;
+type CheckObservation = Partial<Pick<ObservationResult, 'elements' | 'actionReceipt'>>
+  & { identity?: CheckIdentity; fullObservation?: { elements?: readonly ObservedElement[] }; coverage?: ObservationResult['coverage']; viewport?: ObservationViewport;
     observationScope?: { viewport?: ObservationViewport; frames?: { status: string; truncatedElements: number }[] } }
 const normalized = (value: string) => value.replace(/\s+/gu, ' ').trim()
 const observationData = (result?: ToolResult): CheckObservation | undefined =>
@@ -139,7 +141,7 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
     const targetAmbiguous = matching.length > 1 || matching.length === 1 && !!observed && incompleteFrameCoverage(observed)
     const handle = 'handle' in wanted ? wanted.handle : !targetAmbiguous ? matching[0]?.handle : undefined
     const identity = observed?.identity ?? currentIdentity()
-    const before = identity?.locationId ? { documentId: identity.documentId, epoch: identity.epoch,
+    const before = identity ? { documentId: identity.documentId, epoch: identity.epoch,
       revision: identity.revision, locationId: identity.locationId, stateId: identity.stateId } : undefined
     const selected = matching.length === 1 ? matching[0] : undefined
     const target = 'label' in wanted ? selected ? { label: selected.label, role: selected.role || selected.tag } : wanted : undefined

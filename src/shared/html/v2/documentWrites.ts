@@ -56,6 +56,7 @@ export function documentWrites(html: string, ast: Syntax, includePossibleWrites 
     if (call.type !== 'CallExpression') return
     let lookup: AnyNode = call
     let params: readonly AnyNode[] | undefined
+    let forwardsArgument = false
     if (includePossibleWrites && call.callee.type === 'Identifier') {
       const callee = resolve(call.callee)
       const id = callee.type === 'Identifier' && ast.bindingAt(callee, callee.name)
@@ -69,6 +70,10 @@ export function documentWrites(html: string, ast: Syntax, includePossibleWrites 
         lookup = resolve(last.argument)
       } else lookup = resolve(body)
       params = fn.params
+      // resolve follows const bindings only. An immutable, single-return
+      // wrapper may stand for its DOM call if it passes the same argument.
+      forwardsArgument = callee === fn && params.length === 1 && call.arguments.length === 1
+        && (body.type !== 'BlockStatement' || body.body.length === 1)
     }
     if (lookup.type !== 'CallExpression' || lookup.callee.type !== 'MemberExpression') return
     const { object, property: method, computed } = lookup.callee
@@ -82,7 +87,7 @@ export function documentWrites(html: string, ast: Syntax, includePossibleWrites 
     const arg = actual && string(resolve(actual)), fn = property(method, computed)
     const element = arg && (fn === 'getElementById' ? ids.get(arg) : fn === 'querySelector' ? query(arg) : undefined)
     const target = element && targets.get(element)
-    if (target) return { target, possible: !!params }
+    if (target) return { target, possible: !!params && !(forwardsArgument && index === 0 && lookup.arguments.length === 1) }
   }
   const assignments: Array<{ node: AnyNode; target: Target; prop: string; possible?: boolean }> = []
   for (const node of ast.nodes) {

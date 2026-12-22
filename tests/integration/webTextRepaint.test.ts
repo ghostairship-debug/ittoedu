@@ -73,8 +73,11 @@ it('distinguishes one unconfirmed writer from competing scripts without promotin
   const hit = { rawText: '12', domPath: [{ name: 'body', index: 1 }, { name: 'output', index: 0 }] }
   const helper = { path: 'draw.js', text: 'const display={n:12};const get=id=>document.getElementById(id);get("count").textContent=display.n;' }
   const direct = { path: 'main.js', text: 'const config={n:12};document.getElementById("count").textContent=config.n;' }
-  expect(programTextLookup(html, [helper], 'describe')(hit)).toBeUndefined()
-  expect(programTextLookup(html, [helper])(hit)).toBeNull()
+  expect(programTextLookup(html, [helper], 'describe')(hit)).toMatchObject({ key: 'n' })
+  expect(programTextLookup(html, [helper])(hit)).toMatchObject({ key: 'n' })
+  const indirect = { ...helper, text: helper.text.replace('=>document.getElementById(id)', '=>{const el=document.getElementById(id);return el}') }
+  expect(programTextLookup(html, [indirect], 'describe')(hit)).toBeUndefined()
+  expect(programTextLookup(html, [indirect])(hit)).toBeNull()
   for (const modules of [[helper, direct], [direct, helper], [{ path: 'both.js', text: helper.text + direct.text }]]) {
     expect(programTextLookup(html, modules, 'describe')(hit)).toBeNull()
     expect(programTextLookup(html, modules)(hit)).toBeNull()

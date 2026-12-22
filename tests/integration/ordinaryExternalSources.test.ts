@@ -44,7 +44,7 @@ const hit = { title: '公开来源', url, sourceId: 'result-1' }
 type Step = { name: string; input: unknown }
 type Steps = (Step | Step[] | ((request: ModelRequest) => Step))[]
 async function run(steps: Steps | ((root: string) => { actions: Steps; images: HostToolServices['images']; jobs: HostJobService }),
-  deny = false, professional = false, configured = true) {
+  deny = false, professional = false, configured = true, desktop = false) {
   const root = await mkdtemp(join(tmpdir(), 'ordinary-external-'))
   onTestFinished(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
   const { actions, images, jobs } = typeof steps === 'function' ? steps(root) : { actions: steps, images: undefined, jobs: undefined }
@@ -83,17 +83,19 @@ async function run(steps: Steps | ((root: string) => { actions: Steps; images: H
       void engine.decide({ runId: event.runId, callId: event.itemId, decision: deny ? 'deny' : 'allow' })
     }
   })
+  const workspaceRoot = desktop ? await mkdtemp(join(root, 'new-')) : root
   const { runId } = await engine.start({ conversationId: 'demo', taskId: 'task', instruction: '核对资料', selection,
-    documents: [], workspaceRoot: root, permission: deny && !professional ? 'ask' : 'workspace',
+    ...(desktop && { inputContext: { id: 'new', capturedAt: Date.now(), instruction: '核对资料', context: [], attachments: [] } }),
+    documents: [], workspaceRoot, permission: deny && !professional ? 'ask' : 'workspace',
     ...(professional && { orchestration: 'workflow' as const }) })
   const record = await engine.wait(runId)
-  return { root, host, record, packets, approvals, search, open, generate, imageConnection }
+  return { root: workspaceRoot, host, record, packets, approvals, search, open, generate, imageConnection }
 }
 
 const search = { name: 'file.grep', input: { source: 'web', query: '资料' } }
 const create = { name: 'file.write', input: { mode: 'create', kind: 'image', prompt: '海岸线' } }
 
-async function runWithImage(actions: Steps, pending?: Promise<void>) {
+async function runWithImage(actions: Steps, pending?: Promise<void>, desktop = false) {
   const bytes = await readFile('tests/fixtures/g20M17/local-media.png')
   let waitForResult: boolean | undefined
   onTestFinished(() => { vi.doUnmock('../../src/main/workbench/workbenchToolServices.js') })
@@ -112,9 +114,21 @@ async function runWithImage(actions: Steps, pending?: Promise<void>) {
       read: images.read.bind(images), stop: images.stop.bind(images), readResource: images.readResource.bind(images),
       readReadyResourceFromJob: images.readReadyResourceFromJob.bind(images),
     } }
-  })
+  }, false, false, true, desktop)
   return { ...f, waitForResult, bytes, data: 'data:image/png;base64,' + bytes.toString('base64') }
 }
+
+it('runs a single illustrated submission through approval, embedding and review', async () => {
+  const content = '<!doctype html><html><body><img src="cw-result:artwork" alt="海岸"></body></html>'
+  const f = await runWithImage([{ name: 'html.create', input: { content, illustration: '海岸线' } }], undefined, true)
+  expect(f.record.status, JSON.stringify(f.record.tools.filter(t => t.result?.kind === 'error'))).toBe('completed')
+  expect(f.waitForResult, JSON.stringify(f.record.tools.map(t => [t.call.name, t.result]))).toBe(true)
+  expect(f.approvals).toEqual(['image.generate'])
+  expect(f.packets).toHaveLength(2)
+  expect(f.record.tools.filter(t => t.origin !== 'host').map(t => t.call.name)).toEqual(['html.create'])
+  expect(await readFile(join(f.root, 'index.html'), 'utf8')).toBe(content.replace('cw-result:artwork', f.data))
+  expect(JSON.stringify(f.packets)).not.toContain(f.bytes.toString('base64'))
+})
 
 it('waits for one generated image and delivers a standalone page on the next request without polling or sending pixels', async () => {
   const page = (src: string) => `<!doctype html><html><body><img src="${src}" alt="海岸线"></body></html>`

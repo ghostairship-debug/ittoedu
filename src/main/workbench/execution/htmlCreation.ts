@@ -1,0 +1,100 @@
+import { z } from 'zod'
+import { parseOrdinaryInput } from '../../../core/tools/ordinaryInput'
+import { savedFilePath, viewCheckModelResult } from '../../../core/tools/modelToolResult'
+import type { ModelToolDefinition, ModelJsonObject } from '../../../shared/workbench/modelProvider'
+import type { ExecutionToolRecord } from '../../../shared/workbench/execution'
+import type { ModelToolCall, ToolResult } from '../../../shared/workbench/tools'
+import { imageResultRewriter } from '../images/imageResultSources'
+import { runHtmlCreationGraph } from './htmlCreationGraph'
+import { htmlEditEvidence } from './htmlEditEvidence'
+
+export const pageCreation = 'html.create'
+export const generalEntry: ModelToolDefinition = {
+  name: 'tools.load', description: '需要其他操作时，加载本次授权的通用工具（文件、搜索、计算、图片等）。',
+  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+}
+
+export function pageEntry(check: ModelToolDefinition, images: boolean): ModelToolDefinition[] {
+  const text = { type: 'string' }
+  const steps = (check.inputSchema.properties as ModelJsonObject).steps!
+  return [{ name: pageCreation,
+    description: '新建独立 HTML 作品。一次给出完整源码和关键交互的实测步骤 steps（按可见 label 点击或输入，expect 断言变化后的确切文字）。默认 index.html。'
+      + (images ? '可选一张原创插画，填 illustration 描述，在网页图片地址用 cw-result:artwork，软件生图并内嵌。' : '')
+      + '软件保存、试运行并返回桌面和手机画面、交互与可编辑性证据。按原需求判断，必要时用 file.patch 一次局改（自动保存复验），否则直接答复。',
+    inputSchema: { type: 'object', properties: { path: text, ...(images && { illustration: text }), content: text, steps },
+      required: ['content'], additionalProperties: false } }, generalEntry]
+}
+
+export const pageSubmission = z.object({ path: z.string().regex(/\.html?$/i).default('index.html'),
+  content: z.string().min(1), illustration: z.string().trim().optional(), steps: z.unknown().optional() })
+
+export interface PageReview { path: string; steps?: unknown; identity?: { documentId: string; epoch: string; revision: number } }
+type Host = (id: string, call: ModelToolCall) => Promise<ExecutionToolRecord>
+
+/** The ordinary execution engine owns every operation and the model conversation. */
+export async function createAndReviewPage(host: Host, signal: AbortSignal, options:
+  { create: z.infer<typeof pageSubmission>; canGenerate: boolean } | { saved: PageReview; source: string }) {
+  const draft = 'create' in options ? options.create : undefined
+  let saved = 'saved' in options ? options.saved : undefined
+  let source = draft?.content ?? ('source' in options ? options.source : undefined)
+  const facts: Record<string, unknown> = {}
+  const frames: ExecutionToolRecord[] = []
+  const artwork = draft?.illustration
+  await runHtmlCreationGraph({
+    artwork: artwork ? async () => {
+      if (!('canGenerate' in options) || !options.canGenerate || !draft?.content.includes('cw-result:artwork')) {
+        facts.illustration = '未启用生图或缺少插画引用。未发起生图。'
+        return false
+      }
+      const { result } = await host('art', { name: 'image.generate', input: { prompt: artwork } })
+      const data = result?.kind === 'read' ? result.data as { status?: string; resources?: { htmlSource?: string }[] } : undefined
+      const url = data?.resources?.[0]?.htmlSource
+      if (!url) { facts.illustration = result?.kind === 'error' ? result.message : data?.status ?? '未取到插画'; return false }
+      source = await imageResultRewriter(async ref => ref === 'artwork' ? url : undefined)(draft.content, 'html')
+      facts.illustration = { htmlSource: url, referenced: source !== draft.content }
+      return source !== draft.content
+    } : undefined,
+    write: draft ? async () => {
+      const input = parseOrdinaryInput('file.write', { mode: 'create', path: draft.path, content: source })
+      const write = await host('write', { name: 'file.write', input })
+      const path = savedFilePath(write)
+      if (!path) { facts.write = write.result; return false }
+      saved = { path, steps: draft.steps }
+      if (write.result?.kind === 'read') facts.missing = (write.result.data as { missing?: string[] }).missing
+      return true
+    } : undefined,
+    observe: async size => {
+      const viewport = size === 'desktop' ? { width: 1280, height: 800 } : { width: 390, height: 844 }
+      const frame = await host(size, { name: 'view.observe', input: { path: saved!.path, viewport, detail: 'low' } })
+      const result = frame.result
+      if (result?.kind !== 'read') { facts[size] = result; return false }
+      const { errors, readyState, image, identity } = result.data as import('../observation/HtmlActionService').HtmlActionObservation
+      if (identity && saved && !saved.identity)
+        saved.identity = { documentId: identity.documentId, epoch: identity.epoch, revision: identity.revision }
+      frames.push(frame)
+      facts[size] = { viewport, readyState, revision: identity?.revision, errors: errors?.slice(0, 4), screenshot: image?.resourceId }
+      if (errors?.some(error => error.level !== 'warning'))
+        frame.observationFailure = { message: '网页运行出错，尚未确认修复。' }
+      return true
+    },
+    check: (draft?.steps ?? saved?.steps) ? async () => {
+      let input
+      try { input = parseOrdinaryInput('view.check', { path: saved!.path, steps: saved!.steps, purpose: 'required', detail: 'state' }) }
+      catch { facts.interaction = '步骤无法执行，改用 view.check 提交修正的步骤。'; return false }
+      const { result } = await host('check', { name: 'view.check', input })
+      const summary = result && viewCheckModelResult(result, true)
+      if (summary?.kind !== 'read') { facts.interaction = summary; return true }
+      const { check, elements } = summary.data as { check?: { steps?: { code?: string }[] }
+        elements?: { label: string; role?: string }[] }
+      facts.interaction = check
+      // A label in the source can change at runtime. Show what was actually
+      // available at the failed step, without guessing or dispatching a click.
+      if (check?.steps?.at(-1)?.code === 'view-check-target-missing')
+        facts.availableTargets = elements?.slice(0, 24).map(({ label, role }) => ({ label: label.slice(0, 300), role }))
+      return true
+    } : undefined,
+  }, signal)
+  if (saved && source) facts.editing = htmlEditEvidence(source)
+  const result: ToolResult = { kind: 'read', data: { savedPage: saved?.path ?? null, ...facts } }
+  return { result, saved, frames }
+}

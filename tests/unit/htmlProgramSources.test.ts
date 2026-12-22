@@ -84,3 +84,28 @@ it('uses the same address after a reorder of an inline program', () => {
   const after = editProgramStructure(before, { kind: 'order', ids: ['s', 'r'] })!
   expect(programTextField(after, [], report(1))).toMatchObject({ file: { path: '' }, id: 's', key: 'title' })
 })
+
+it.each(['id => document.getElementById(id)', 'function(id) { return document.querySelector(id) }'])(
+  'maps a direct DOM lookup through a const helper to the selected program row (%s)', helper => {
+    const key = helper.includes('querySelector') ? '#letter-body' : 'letter-body'
+    const page = `<main><h2></h2><p id="letter-body">第一封信</p></main><script>(() => {
+      const mail = [{label:"一号信",text:"第一封信"},{label:"二号信",text:"莓果酱"},{label:"三号信",text:"第三封信"}]
+      const find = ${helper}
+      let selected = 0
+      function render() {
+        const letter = mail[selected]
+        find("${key}").textContent = letter.text
+      }
+      function advance() { selected = (selected + 1) % mail.length; render() }
+      render()
+    })()</script>`
+    const hit = { rawText: '莓果酱', domPath: [...report(1).domPath.slice(0, -1), { name: 'p', index: 1 }] }
+    const field = programTextField(page, [], hit)
+    expect(field?.key).toBe('text')
+    expect(replaceProgramText(field!, '蓝莓酱')).toBe(page.replace('莓果酱', '蓝莓酱'))
+    for (const ambiguous of [page.replace('第三封信', '莓果酱'), page.replace('letter.text', 'letter.text.trim()'),
+      page.replace('const find', 'let find'), page.replace(helper, 'id => { const n = log(); return document.getElementById(id) }'),
+      page.replace('= letter.text', '= letter.text; document.getElementById("letter-body").textContent = letter.label')]) {
+      expect(programTextField(ambiguous, [], hit)).toBeUndefined()
+    }
+  })

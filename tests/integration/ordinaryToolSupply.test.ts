@@ -2203,6 +2203,22 @@ function latestTarget(request: Wire) {
   return latestDocuments(request)[0]?.target
 }
 
+it('loads only the authorized ordinary tools before answering a workspace question', async () => {
+  const h = await desktop((_, i) => [{ name: 'tools.load', input: {} }, { name: 'file.list', input: {} }, '工作区为空。'][i])
+  const unused = async (): Promise<never> => { throw Error('A directory read needs no preview') }
+  enableDelivery(h, { htmlActions: { execute: unused, readResource: unused } })
+  const run = await h.send('当前目录里有哪些文件？')
+  expect(h.bodies[0].tools?.map(tool => tool.function.name)).toEqual(['html.create', 'tools.load'].map(wire))
+  expectStaticTools(h.bodies.slice(1), ['view.observe', 'view.check'], 'empty')
+  expect(run.tools).toMatchObject([
+    { call: { name: 'tools.load' }, result: { kind: 'read', data: {
+      loaded: ['file.list', 'file.read', 'file.grep', 'file.write', 'view.observe', 'view.check', 'ask_user'],
+    } } },
+    { call: { name: 'file.list' }, result: { kind: 'read', data: { entries: [] } } },
+  ])
+  expect(run.messages.at(-1)?.content).toBe('工作区为空。')
+})
+
 it('keeps the Luna prefix and resolves only the submitted observation after the preview owner releases its pixels', async () => {
   const png = await sharp({ create: { width: 120, height: 90, channels: 3, background: '#456789' } }).png({ compressionLevel: 0 }).toBuffer()
   const path = 'preview.html', requests: Wire[] = []
@@ -2227,6 +2243,7 @@ it('keeps the Luna prefix and resolves only the submitted observation after the 
         structure: [], diagnostics: [], elementsPage: { total: 1 }, elements, fullObservation: { elements } }
     }, readResource,
   } })
+  await writeFile(join(h.workspace.rootPath, '报名说明.txt'), scheduleText)
   const first = await h.send('创建报名网页，查看两次。')
   expect(first.tools.map(t => t.call.name)).toEqual(['file.write', 'view.observe', 'view.observe'])
   expect(sourceId).toBeTruthy()
@@ -2278,6 +2295,7 @@ it('keeps the Luna prefix within each turn, carrying only the last automatic pre
     },
     readResource: async (_, id) => ({ mimeType: 'image/png', bytes: resources.get(id)! }),
   } })
+  await writeFile(join(h.workspace.rootPath, '报名说明.txt'), scheduleText)
   await h.send('创建报名页，依次查看三个画面，再看第一张的高清细节。')
   expect(requests).toHaveLength(6)
   for (const part of parts(5)) if (part.text?.includes('"originalRead"'))
@@ -2653,6 +2671,7 @@ it('keeps a native Responses prefix through observing the newly written page, ed
     requests.push(request)
     const target = latestTarget(request)
     const call = [
+      { name: 'tools.load', input: {} },
       { name: 'file.write', input: { path, mode: 'create', content: page, finish: false } },
       { name: 'view.observe', input: { path, detail: 'state' } },
       { name: 'file.patch', input: { path, oldText: '9 席', newText: '8 席' } },
@@ -2673,14 +2692,15 @@ it('keeps a native Responses prefix through observing the newly written page, ed
   } })
   const run = await h.send('新建开放日网页，查看后把名额从 9 席改为 8 席并保存。')
   expect(observed).toBe(page)
-  expect(JSON.stringify(requests[2].input.slice(requests[1].input.length))).toContain('报名 9 席')
-  expect(run.tools.map(tool => tool.call.name)).toEqual(['file.write', 'view.observe', 'file.patch', 'file.save'])
+  expect(JSON.stringify(requests[3].input.slice(requests[2].input.length))).toContain('报名 9 席')
+  expect(run.tools.map(tool => tool.call.name)).toEqual(['tools.load', 'file.write', 'view.observe', 'file.patch', 'file.save'])
   expect(run.tools.at(-1)?.result).toMatchObject({ kind: 'read', data: { status: 'saved' } })
   expect(await readFile(join(h.workspace.rootPath, path), 'utf8')).toBe(updated)
-  expect(requests).toHaveLength(5)
+  expect(requests).toHaveLength(6)
   expect(requests[0].prompt_cache_key).toBeTruthy()
   expect(requests[0].input[0].role).toBe('developer')
-  expectToolsAfterCreation(requests, 0, [...deliveryTools, 'view.observe', 'view.check'])
+  expect(requests[0].tools.map(tool => tool.name)).toEqual(['html.create', 'tools.load'].map(wire))
+  expectToolsAfterCreation(requests.slice(1), 0, [...deliveryTools, 'view.observe', 'view.check'])
   for (const [i, request] of requests.slice(1).entries()) {
     expect(request.prompt_cache_key).toBe(requests[0].prompt_cache_key)
     expect(request.input.slice(0, requests[i].input.length)).toEqual(requests[i].input)

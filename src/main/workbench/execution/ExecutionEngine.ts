@@ -110,6 +110,7 @@ import { bindGlxWorkflowNode, glxWorkflowDraft, glxWorkflowWriteInput, isolatedW
 import { completedSlideReviewEvidence } from './workflowSlideReviewFrames'
 import type { WorkflowNode, WorkflowNodeState } from '../../../shared/workbench/workflow'
 import { LangGraphWorkflowHost } from './LangGraphWorkflowHost'
+import { createAndReviewPage, generalEntry, pageCreation, pageEntry, pageSubmission, type PageReview } from './htmlCreation'
 import { existingDeliverySummary, existingDeliveryVersion, hasPendingOfficeDraft, prepareExistingDelivery, programEditNeedsReview, retryableOfflineExport } from './existingDelivery'
 import { frozenNativeTaskTargetContexts } from '../delegation/frozenNativeTaskTargetContexts'
 import { formalCreationScopeVersion, formalCreationReviewContent } from '../../../core/tools/creationReviewScope'
@@ -258,6 +259,8 @@ interface ActiveRun {
   unsubscribeEdits?: () => void
   tools: ModelToolDefinition[]
   workspaceTools?: ModelToolDefinition[]
+  pageMenu?: ModelToolDefinition[]
+  pageReview?: PageReview
   professional?: Awaited<ReturnType<typeof createRunToolContext>>
   /** A continuation must read each current document before it may cause another side effect. */
   /** Unknown old side effects may be queried, never recreated under a fresh call ID. */
@@ -3135,6 +3138,13 @@ export class ExecutionEngine {
         && !options?.frozenReview && !frozen.studioProposal && tools.some(tool => tool.name === 'file.create' || tool.name === 'file.write')))
         stableSystem.push({ role: 'system', content: EDITABLE_SOURCE_GUIDANCE })
       if (!textOnly) automatic[0] = { ...automatic[0]!, content: [automatic[0]!.content, ...stableSystem.map(message => message.content)].join('\n\n') }
+      // The model chooses a preset or general work. The host keeps the actual grant
+      // and implementations even when the model does not see their schemas.
+      const check = tools.find(t => t.name === 'view.check')
+      const pageMenu = blank && desktop && frozen.inputContext && !history.length && !frozen.skills?.length
+        && permission !== 'read-only' && check && tools.some(t => t.name === 'view.observe')
+        && tools.some(t => t.name === 'file.write')
+        ? pageEntry(check, this.options.gateway.runImageRoles(runId)?.generate.status === 'configured') : undefined
       if (frozen.inputContext?.attachments.length && !this.options.initialCompiler) throw new Error('附件输入编译器尚未配置')
       let compiled: Awaited<ReturnType<PayloadCompiler['compile']>> | undefined
       if (this.options.initialCompiler) {
@@ -3153,7 +3163,7 @@ export class ExecutionEngine {
                 ?? (index >= historyStart && index < historyStart + (frozen.inputContext?.context.length ?? 0)
                   ? frozen.inputContext!.context[index - historyStart].provenance : { kind: 'runtime' as const, id: index === 0 ? 'engine-system' : index === 1 ? 'frozen-document-handles' : `runtime-${index}` }) })),
               attachments: modelAttachments, writeScope: frozen.documents.map(document => ({ documentId: document.documentId, targets: document.writable })),
-            }, selection: frozen.selection, imageDelivery: !direct && needsVisualAssistance(frozen) ? 'source' : 'inline', tools,
+            }, selection: frozen.selection, imageDelivery: !direct && needsVisualAssistance(frozen) ? 'source' : 'inline', tools: pageMenu ?? tools,
             ordinaryMaterials: ordinaryRequest || textOnly,
             officePreview: newWorkspace || editingProgram || (reference?.kind === 'text' && /\.html?$/i.test(reference.name)
               && !direct && !options?.delegatedBy && !options?.frozenReview && !continuation),
@@ -3223,7 +3233,7 @@ export class ExecutionEngine {
       const active: ActiveRun = { record, affinityConversationId, responsesScope, priorTurn, contextScale: 1, forceCompaction: false, contextMessages: [], deliveredFileReads: new Set(), contextImageSources: new Map(),
         textOnly, workspaceInput, deliveredReplies, newWorkspace, htmlBinding, copySource, submittedPage, htmlTarget: htmlBinding ? reference?.target : undefined, editingProgram, ordinary: ordinaryRequest, currentDocumentFacts: initialDocumentFacts,
         modelImages: new ExecutionModelImageProjection(), assemblyRoot, previousAssemblyInputs, readOnlyRoots,
-        controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, workspaceTools, professional,
+        controller: new AbortController(), stopped: false, streams: new Map(), completion: Promise.resolve(), tools, workspaceTools, professional, pageMenu,
         ...(contentOutput ? { contentOutput: { targetHandle: contentOutput.targetHandle,
           ...(direct === 'text' ? { originalText: contentOutput.text } : {}) } }
           : editSelection ? { contentOutput: { targetHandle: editSelection } } : {}),
@@ -5121,7 +5131,7 @@ export class ExecutionEngine {
               tool.result = await this.options.gateway.cancelWorkflowJob(record.runId, tool.callId, (tool.call.input as { job: string }).job)
             } else if (active.ordinary && externalService(tool.call)) {
               // A lone image request can return its ready resource directly. Keep parallel work asynchronous.
-              const waitForResult = imageRequest(tool.call) && !record.tools.some(t => t !== tool && t.requestId === tool.requestId)
+              const waitForResult = imageRequest(tool.call) && (tool.origin === 'host' || !record.tools.some(t => t !== tool && t.requestId === tool.requestId))
               tool.result = await this.options.gateway.executeOrdinaryExternal(record.runId, tool.callId, tool.call, webSource, waitForResult)
             } else if (product) {
               tool.result = await this.options.gateway.executeWorkflowArtifactSave(record.runId, tool.callId, tool.call, product)
@@ -6110,6 +6120,34 @@ export class ExecutionEngine {
     if (!active.stopped) await this.event(active.record, 'run-state', 'run.state', { status: 'running', label: '继续处理原作业结果' })
     return true
   }
+  /** Only auto-save the uninterrupted sequence of author patches to the reviewed file. */
+  private async reviewPageRepair(active: ActiveRun, page: PageReview, calls: ExecutionToolRecord[], requestId: string, steering: number) {
+    const { record } = active
+    const id = page.identity
+    if (!id || !this.options.registry.has(id.documentId)) return []
+    let revision = id.revision
+    for (const tool of calls) {
+      if (tool.call.name !== 'file.patch') continue
+      const patch = committedFact(tool.call.name, tool.result)
+      if (patch?.documentId === id.documentId && patch.beforeRevision === revision) revision = patch.revision
+    }
+    if (revision === id.revision) return []
+    const current = this.options.registry.get(id.documentId).read()
+    if (current.epoch !== id.epoch || current.revision !== revision || !isHtmlDocument(current)
+      || current.binding.kind !== 'file' || path.relative(current.binding.path, page.path)) return []
+    const save = await this.executeHost(active, requestId + ':save', requestId, { name: 'file.save', input: {} },
+      steering, undefined, { ...id, revision })
+    const saved = currentSave(saveFact('file.save', save.result))
+    const review = saved ? await createAndReviewPage((step, call) => this.executeHost(active,
+      requestId + ':review:' + step, requestId, call, steering), active.controller.signal,
+      { saved: { ...page, identity: { ...id, revision } }, source: current.model.source }) : undefined
+    active.pageReview = review?.saved
+    if (!review) active.pageMenu = undefined
+    ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
+    record.messages.push({ role: 'user', content: JSON.stringify(review?.result ?? save.result) })
+    return review?.frames ?? []
+  }
+
   /** A named create already saved the page. Reuse a requested interaction as
    * the load check, otherwise open the saved file without a screenshot. */
   private async finishNewPage(active: ActiveRun, calls: ExecutionToolRecord[], steering: number) {
@@ -6284,7 +6322,7 @@ export class ExecutionEngine {
         const preparationStartedAt = this.now()
         const currentDocuments = await this.requestDocuments(active)
         // Freeze this request's names before any callback (including tools.load) can refresh the catalog.
-        const tools = active.professional ? await active.professional.refresh(active) : active.tools
+        const tools = active.professional ? await active.professional.refresh(active) : active.pageMenu ?? active.tools
         const context = await this.prepareContext(active, tools, currentDocuments), workingMessages = context.messages
         const liveMessages = context.liveStart ? workingMessages.slice(context.liveStart) : workingMessages
         const selection = selectionForMessages(record, workingMessages)
@@ -6653,6 +6691,7 @@ export class ExecutionEngine {
           else bindToolDefaults(active, tool.call)
         }
         record.tools.push(...calls); await this.checkpoint(record)
+        const pageFrames: ExecutionToolRecord[] = []
         const parallelReads = new Set(calls.filter(tool => tool.state === 'pending'
           && !record.input.fileContext?.officeCard
           && ['read', 'inspect', 'listChildren', 'skills.list', 'skills.read'].includes(tool.call.name)))
@@ -6690,6 +6729,29 @@ export class ExecutionEngine {
             else if (tool.call.name === 'file.write' && input && typeof input === 'object' && 'mode' in input
               && input.mode === 'replace') patchGroup = tool.callId
             else patchGroup = undefined
+            if (active.pageMenu && tool.call.name === LOAD_TOOLS) {
+              active.pageMenu = undefined
+              active.pageReview = undefined
+              await this.execute(active, tool, { kind: 'read', data: { loaded: active.tools.map(t => t.name) } })
+              return
+            }
+            if (active.pageMenu && tool.call.name === pageCreation) {
+              const draft = pageSubmission.safeParse(input)
+              if (!draft.success) {
+                await this.execute(active, tool, { kind: 'error', code: 'invalid-tool-arguments', message: '需要完整的网页 content 和可选的 HTML 路径 path。' })
+                return
+              }
+              const canGenerate = this.options.gateway.runImageRoles(record.runId)?.generate.status === 'configured'
+              const outcome = await createAndReviewPage((id, call) => this.executeHost(active,
+                tool.callId + ':' + id, requestId, call, steeringAtDispatch), active.controller.signal, { create: draft.data, canGenerate })
+              active.pageReview = outcome.saved
+              if (outcome.saved) {
+                active.pageMenu = [...active.workspaceTools!.filter(t => t.name === 'file.patch' || t.name === 'view.check'), generalEntry]
+                pageFrames.push(...outcome.frames)
+              }
+              await this.execute(active, tool, outcome.result)
+              return
+            }
             if (active.ordinary && active.permission === 'read-only' && (tool.call.name === 'file.patch'
               || tool.call.name === 'file.write' || imageRequest(tool.call))) {
               const notice = '本次只读，未执行修改。'
@@ -6750,7 +6812,9 @@ export class ExecutionEngine {
             if (parallelReads.has(tool) && !tool.notInvokedReason) await this.execute(active, tool, outcome.value)
           },
         })
-        await this.deliverObservationRound(active, calls.slice(observationsDeliveredThrough))
+        if (active.pageReview && !active.stopped)
+          pageFrames.push(...await this.reviewPageRepair(active, active.pageReview, calls, requestId, steeringAtDispatch))
+        await this.deliverObservationRound(active, [...calls.slice(observationsDeliveredThrough), ...pageFrames])
         if (await this.applySteering(active)) continue
         // A standalone calculation generally supplies the next authoring step.
         // Observe it once, without blocking a batch or any unrelated background job.

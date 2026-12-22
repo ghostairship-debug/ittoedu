@@ -1,5 +1,8 @@
 // @vitest-environment node
 import { randomUUID } from 'node:crypto'
+import { DocumentDeliveryService } from '../../src/main/workbench/delivery/DocumentDeliveryService'
+import { DocumentDeliveryOperationStore } from '../../src/main/workbench/delivery/DocumentDeliveryOperationStore'
+import { resolveSaveDestination, workbenchExportWriter } from '../../src/main/workbench/workbenchDeliveryAdapters'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -28,7 +31,7 @@ import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkil
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 
 type RequestBody = { messages: ModelChatMessage[]; tools?: { function: { name: string } }[] }
-type ToolReply = { name: 'text.replace' | 'file.read' | 'file.write' | 'file.list' | 'file.grep' | 'file.patch' | 'office.inspect' | 'view.check'; input: object; reply?: string }
+type ToolReply = { name: 'html.create' | 'text.replace' | 'file.read' | 'file.write' | 'file.list' | 'file.grep' | 'file.patch' | 'office.inspect' | 'view.check'; input: object; reply?: string }
 function respond(reply: string | ToolReply | ToolReply[]) {
   const content = typeof reply === 'string' ? { content: reply } : { ...('reply' in reply && { content: reply.reply }),
     tool_calls: (Array.isArray(reply) ? reply : [reply]).map(({ name, input }, index) => ({ index, id: index ? 'call-' + index : 'read', type: 'function',
@@ -592,12 +595,14 @@ it.each([
   expect(documents.registry.get(documentId).read()).toMatchObject({ dirty: true, undoDepth: 1, model: { source: source.replace('a:20', 'a:19') } })
 })
 
-it.each(['display', 'data', 'ambiguous'] as const)('shows what replacing the picked number changes before the edit (%s)', async mode => {
+it.each(['display', 'data', 'forwarded', 'ambiguous'] as const)('shows what replacing the picked number changes before the edit (%s)', async mode => {
   const write = 'document.getElementById("count").textContent='
+  const editable = mode === 'data' || mode === 'forwarded'
   const source = '<body><output id="count"></output><script>const config={n:12};'
-    + (mode === 'display' ? 'const output=id=>document.getElementById(id);output("count").textContent=' : write)
+    + (mode === 'display' ? 'let output=id=>document.getElementById(id);output("count").textContent='
+      : mode === 'forwarded' ? 'const output=id=>document.getElementById(id);output("count").textContent=' : write)
     + 'config.n;' + (mode === 'ambiguous' ? write + '12;' : '') + '</script></body>'
-  const { send, requests, workspace, documents } = await fixture(mode !== 'data' ? ['先保留。'] : [
+  const { send, requests, workspace, documents } = await fixture(!editable ? ['先保留。'] : [
     { name: 'text.replace', input: { content: '15', finish: true } }])
   const path = join(workspace.rootPath, 'count.html')
   await writeFile(path, source)
@@ -613,12 +618,12 @@ it.each(['display', 'data', 'ambiguous'] as const)('shows what replacing the pic
   expect(material).not.toContain('仅覆盖画面文字')
   expect(material.includes('未确认对应的程序数据')).toBe(mode === 'display')
   expect(material.includes('无法唯一定位')).toBe(mode === 'ambiguous')
-  expect(material.includes('"field":"n"')).toBe(mode === 'data')
+  expect(material.includes('"field":"n"')).toBe(editable)
   const current = documents.registry.get(documentId).read()
-  expect(current.undoDepth).toBe(mode === 'data' ? 1 : 0)
+  expect(current.undoDepth).toBe(editable ? 1 : 0)
   if (current.model.kind !== 'text') throw Error()
-  expect(current.model.source).toContain(mode === 'data' ? 'config={n:15}' : 'config={n:12}')
-  if (mode !== 'data') expect(current.model.source).toBe(source)
+  expect(current.model.source).toContain(editable ? 'config={n:15}' : 'config={n:12}')
+  if (!editable) expect(current.model.source).toBe(source)
   expect(await readFile(path, 'utf8')).toBe(source)
 })
 
@@ -1375,12 +1380,21 @@ const finishPage = { name: 'file.write' as const, input: { path: 'index.html', m
 const checkPage = { name: 'view.check' as const, input: { path: 'index.html', detail: 'state',
   steps: [{ action: 'click', target: { label: '计数' }, expect: { text: '1' } }] } }
 
-function previewPage(documents: DocumentHostService, mode: 'ok' | 'warning' | 'error' | 'unverified' = 'ok') {
-  documents.tools.configureHostServices({ htmlActions: {
+function previewPage(documents: DocumentHostService, mode: 'ok' | 'warning' | 'error' | 'unverified' = 'ok', root?: string) {
+  documents.tools.configureHostServices({ ...(root && { deliveries: new DocumentDeliveryService({
+    documents: { read: documents.internalAPI.read, saveWithFact: documents.saveWithFact.bind(documents),
+      lookupSave: documents.lookupSave.bind(documents),
+      withFileLease: (id, work) => documents.registry.get(id).withFileLease(lease => work(() => lease.read())) },
+    operations: new DocumentDeliveryOperationStore(join(root, 'delivery')), authorize: async () => {},
+    resolveSaveDestination: ({ runId, snapshot, requested }) => resolveSaveDestination(runId, snapshot, requested,
+      () => ({ permission: 'workspace', workspaceRoot: root })),
+    resolveExportDestination: async () => null, writer: workbenchExportWriter,
+  }) }), htmlActions: {
     execute: async (_, { documentId, epoch, revision }, action) => {
       const clicked = action.name === 'html.click'
       const text = clicked && mode !== 'unverified' ? '1' : '计数'
       return { source: 'isolated-html-preview', identity: { documentId, epoch, revision }, detail: 'state', readyState: 'complete',
+        viewport: { width: 390, height: 844 },
         errors: mode === 'error' || mode === 'warning'
           ? [{ level: mode, message: mode === 'error' ? 'counter is undefined' : 'legacy API', source: 'index.html', line: 1 }] : [],
         elements: [{ handle: 'counter', label: text, text, role: 'button' }],
@@ -1391,9 +1405,71 @@ function previewPage(documents: DocumentHostService, mode: 'ok' | 'warning' | 'e
   return vi.spyOn(documents.tools, 'executeOrdinary')
 }
 
+const submitPage = { name: 'html.create' as const, input: { content: finishPage.input.content, steps: checkPage.input.steps } }
+
+it('executes authored steps and returns native mapping and both viewports before the author settles', async () => {
+  const { send, documents, workspace, requests } = await fixture([submitPage, '已检查并保存。'])
+  previewPage(documents)
+  const run = await send('创建计数网页 index.html。')
+  expect(requests).toHaveLength(2)
+  expect(requests[0].tools?.map(t => t.function.name)).toEqual(['html.create', 'tools.load'].map(modelToolWireName))
+  expect(run.tools.map(t => [t.origin ?? 'model', t.call.name])).toEqual([
+    ['model','html.create'], ['host','file.write'], ['host','view.observe'], ['host','view.observe'], ['host','view.check']])
+  const review = JSON.parse(String(requests[1].messages.find(m => m.role === 'tool')?.content))
+  expect(review.data).toMatchObject({ desktop: { viewport: { width: 1280 } }, mobile: { viewport: { width: 390 } },
+    editing: { scope: 'source-sample', directEdit: 'untested' }, interaction: { status: 'passed' } })
+  expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(finishPage.input.content)
+})
+
+it('keeps a confirmed interaction mismatch on standalone HTML partial even if the model says done', async () => {
+  const { send, documents } = await fixture([{ name: 'html.create', input: { content: finishPage.input.content,
+    steps: [{ action: 'click', target: { label: '计数' }, expect: { label: '1' } }] } }, '已完成。'])
+  previewPage(documents, 'unverified')
+  const run = await send('创建计数网页 index.html。', {}, 'partial')
+  expect(run.tools.find(t => t.call.name === 'view.check')?.result).toMatchObject({
+    kind: 'read', data: { check: { status: 'failed', steps: [{ expectation: { status: 'mismatch' } }] } } })
+})
+
+it('offers observed labels when an authored step cannot find its target without guessing a click', async () => {
+  const { send, documents, requests } = await fixture([{ name: 'html.create', input: { content: finishPage.input.content,
+    steps: [{ action: 'click', target: { label: '计数一' }, expect: { text: '1' } }] } }, '检查目标未找到。'])
+  previewPage(documents)
+  await send('创建计数网页 index.html。')
+  const review = JSON.parse(String(requests[1].messages.find(m => m.role === 'tool')?.content))
+  expect(review.data).toMatchObject({ interaction: { steps: [{ code: 'view-check-target-missing' }] },
+    availableTargets: [{ label: '计数', role: 'button' }] })
+})
+
+it('checks an author repair without regenerating the original page', async () => {
+  const { send, documents, workspace, requests } = await fixture([submitPage,
+    { name: 'file.patch', input: { path: 'index.html', oldText: '<body>', newText: '<body style="color:navy">' } }, '已修正。'])
+  previewPage(documents, 'ok', workspace.rootPath)
+  const run = await send('创建计数网页，检查后修正。')
+  expect(requests).toHaveLength(3)
+  expect(run.tools.filter(t => t.call.name === 'view.check'), JSON.stringify(run.tools.find(t => t.call.name === 'file.patch')?.result)).toHaveLength(2)
+  expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toContain('color:navy')
+})
+
+it('keeps an intervening human edit unsaved when the author repairs the reviewed page', async () => {
+  const { send, documents, workspace } = await fixture([submitPage,
+    { name: 'file.patch', input: { path: 'index.html', oldText: '<body>', newText: '<body style="color:navy">' } },
+    '留在当前稿。'], 'supported', async turn => {
+    if (turn !== 2) return
+    const { documentId, epoch, revision } = await documents.open(join(workspace.rootPath, 'index.html'))
+    await documents.internalAPI.dispatch({ documentId, epoch, baseRevision: revision, operationId: randomUUID(), actor: 'human',
+      mutation: { type: 'command', command: { type: 'markdown.replace', source: finishPage.input.content.replace('计数', '我的计数器') } } })
+  })
+  previewPage(documents, 'ok', workspace.rootPath)
+  const run = await send('创作网页并调整颜色。')
+  expect(run.tools.some(t => t.call.name === 'file.save')).toBe(false)
+  expect(documents.registry.list()).toMatchObject([{ dirty: true, model: { source: expect.stringContaining('我的计数器') } }])
+  expect(await readFile(join(workspace.rootPath, 'index.html'), 'utf8')).toBe(finishPage.input.content)
+})
+
 it.each(['observe', 'check', 'warning', 'explicit'] as const)('finishes a saved page in one request (%s)', async mode => {
   const write = mode === 'explicit' ? { ...finishPage, input: { ...finishPage.input, finish: true } } : finishPage
   const { send, documents, workspace, requests } = await fixture([mode === 'check' ? [write, checkPage] : write])
+  await writeFile(join(workspace.rootPath, 'notes.txt'), 'Existing workspace')
   const preview = previewPage(documents, mode === 'warning' ? 'warning' : 'ok')
   const path = join(workspace.rootPath, 'index.html')
   const run = await send('创建计数网页 index.html。')
@@ -1404,7 +1480,8 @@ it.each(['observe', 'check', 'warning', 'explicit'] as const)('finishes a saved 
 })
 
 it.each(['error', 'unverified'] as const)('returns an unsuccessful finish check to the model (%s)', async mode => {
-  const { send, documents, requests } = await fixture([mode === 'error' ? finishPage : [finishPage, checkPage], '网页已保存，预览未通过。'])
+  const { send, documents, requests, workspace } = await fixture([mode === 'error' ? finishPage : [finishPage, checkPage], '网页已保存，预览未通过。'])
+  await writeFile(join(workspace.rootPath, 'notes.txt'), 'Existing workspace')
   previewPage(documents, mode)
   await send('创建计数网页 index.html。', {}, mode === 'error' ? 'partial' : 'completed')
   expect(requests).toHaveLength(2)
@@ -1413,7 +1490,7 @@ it.each(['error', 'unverified'] as const)('returns an unsuccessful finish check 
 
 it('reports a missing script to the model even if the page loaded without errors', async () => {
   const content = finishPage.input.content.replace('</body>', '<script src="counter.js"></script></body>')
-  const { send, documents, requests } = await fixture([{ ...finishPage, input: { ...finishPage.input, content } }, '还缺少脚本。'])
+  const { send, documents, requests } = await fixture([{ ...submitPage, input: { content } }, '还缺少脚本。'])
   previewPage(documents)
   await send('创建计数网页 index.html。', {}, 'partial')
   expect(requests).toHaveLength(2)
@@ -1453,6 +1530,7 @@ it('locates the already edited file when the writer returns its original source'
       operationId: randomUUID(), actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source } } })
   })
   const preview = previewPage(documents)
+  await writeFile(join(workspace.rootPath, 'notes.txt'), 'Existing workspace')
   const run = await send('把通知写到 index.html，再回复原始源码。')
   expect(requests).toHaveLength(2)
   expect(preview).not.toHaveBeenCalled()
