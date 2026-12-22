@@ -105,17 +105,20 @@ it('深蓝之下 · 第 8 幕移到第 5 幕，人工决策和两处交互经 AI
   const directory = await mkdtemp(join(tmpdir(), 'blue-reader-'))
   mark('compiled')
   // The Linux job provides Xvfb. Exercise the desktop compositor there, including
-  // the nested film and 20 animated canvas frames, using the same Edge install.
+  // the nested film and 20 animated canvas frames.
   const desktop = process.platform === 'linux' && !!process.env.CI && !!process.env.DISPLAY
   const browser = await launchTestChromium({ h264: true, headless: !desktop })
   const errors: string[] = []
   mark('launched')
+  let frames = 0
   const diagnostic = setTimeout(() => {
-    console.error('Blue Descent incomplete', { timing, desktop, browser: browser.version(), errors: errors.slice(0, 3) })
+    console.error('Blue Descent incomplete', { timing, desktop, frames, browser: browser.version(), errors: errors.slice(0, 3) })
   }, 90_000)
   try {
     const page = await browser.newPage({ offline: true, viewport: canvas })
     page.setDefaultTimeout(3000)
+    page.on('framenavigated', () => { frames++ })
+    page.on('crash', () => errors.push('Reader crashed'))
     page.on('pageerror', err => errors.push(err.message))
     page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()) })
     await copyFile(movieSource, join(directory, 'crossota.mp4'))
@@ -256,7 +259,7 @@ it('深蓝之下 · 第 8 幕移到第 5 幕，人工决策和两处交互经 AI
     mark('navigation')
     expect(errors).toEqual([])
     console.log('Blue Descent', JSON.stringify({
-      timing, desktop,
+      timing, desktop, frames,
       chrome: browser.version(), bytes: Buffer.byteLength(html), pages: tour.length,
       fixed, turns, cameras, states, readings, answers,
     }))

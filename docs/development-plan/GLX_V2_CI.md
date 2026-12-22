@@ -116,3 +116,5 @@
 提交 `cb4074235` 的[关联作业](https://github.com/ghostairship-debug/ittoedu/actions/runs/50938402395/job/157248304985)中，237 个文件通过、1 失败、5 跳过，1,920 项通过、1 失败、8 跳过。联动、T02、Vite 停止、ACP 取消及两项新增错误原因测试均通过。类型检查通过。[NI08](https://github.com/ghostairship-debug/ittoedu/actions/runs/50938402395/job/157248305069)列出 8 个需独立审批的输入。每次选择的范围不同，前轮的清单不会因此自动获批。
 
 余下一项是《深蓝之下》，Linux 无头 Edge 中达到用例总时限，日志无法区分卡在渲染、交互还是退出。继续使用同一作品、断网和原交互断言，在 Linux CI 现有的 Xvfb 中启动桌面 Edge，并记录编译、解析、场景、交互、解码等耗时。本机 Windows Edge 159.0.4402.72 解析完成在第 9.00 秒，20 幕交互结束在第 12.87 秒。以上时间均自该测试开始计算。
+
+[Linux 桌面 Edge 的后续记录](https://github.com/ghostairship-debug/ittoedu/actions/runs/50940456788/job/157255295398)显示 `dca1c2d48` 编译完成用时 9.32 秒，主文档解析在第 12.52 秒完成，随后在子文档和图片的首次就绪检查未能返回，到总时限仍无脚本错误。这与 Windows 相同版本 Edge 的结果不同。H.264 场景继续使用完整离线包和同一组断言，在已安装正式 Chrome 的 Linux 机器上优先选择与本机一致的 Chrome，仍可通过 `GUOLING_TEST_BROWSER_CHANNEL=msedge` 指定 Edge。选择另一浏览器的结果不计作 Linux Edge 通过。
