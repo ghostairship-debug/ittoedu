@@ -69,10 +69,10 @@ type Patch = { type: 'html-preview.patch'; loadId: string; value: string; expect
     | { handle?: never; kind: 'text'; domPath: HtmlPreviewTargetReport['domPath']; attributes: Record<string, string> })
 type Navigate = { type: 'html-preview.navigate'; loadId: string; index: number }
 type Restore = { type: 'html-preview.restore'; loadId: string; index: number; scroll: number }
-type EditMode = { type: 'html-preview.edit-mode'; loadId: string; requestId: string; enabled: boolean }
+type EditMode = { type: 'html-preview.edit-mode'; loadId: string; revision: number; requestId: string; enabled: boolean }
 type Visibility = { type: 'html-preview.visibility'; loadId: string; active: boolean }
 type ConfirmTargets = { type: 'html-preview.confirm-targets'; loadId: string; scanId: string; handles: string[] }
-type RefreshTargets = { type: 'html-preview.refresh-targets'; loadId: string }
+type RefreshTargets = { type: 'html-preview.refresh-targets'; loadId: string; revision: number }
 type Selection = { type: 'html-preview.selection'; loadId: string; handle: string | null; editable: boolean; editing?: boolean }
 type AuthoringRecords = { type: 'html-preview.authoring-records'; loadId: string; records: Record<string, ComponentAuthorRecord> }
 const previewGeometrySchema = componentAuthorRecordSchema.shape.overrides.shape.geometry.unwrap()
@@ -390,6 +390,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   }>()
   const imageObservations = new WeakMap<HTMLImageElement, NonNullable<ReturnType<typeof imageOriginals.get>>>()
   let nextHandle = 0
+  // Which document the frame was measuring when it sent a passive report.
+  let measuredRevision: number | undefined
   let leaseId: string | null = null
   let loadId: string | null = null
   let seq = 0
@@ -405,6 +407,8 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
   const placeholders = mountPlaceholders(doc.body)
   const send = (message: Record<string, unknown>) => {
     if (!leaseId || !loadId || disposed) return
+    if (message.event === 'edit-targets' || message.event === 'targets' && message.intent === 'observe')
+      message.revision = measuredRevision
     win.parent.postMessage({ ...message, protocol: 1, leaseId, loadId, ...(message.event === 'ready' ? {} : { seq: ++seq }) }, '*')
   }
   const pagination: HtmlPreviewPagination = mountPagination(doc, indexed.sections, view => {
@@ -1267,6 +1271,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       try {
         finishPreviewDrag()
         editMode = message.enabled
+        measuredRevision = message.revision
         if (!editMode) resetCursors()
         suppressInputText()
         selected = null; editingHandle = null; hovered = null; confirmed.clear()
@@ -1282,6 +1287,7 @@ export function mountHtmlPreviewAgent(doc: Document, inheritedTracking?: Runtime
       }
     }
     if (message.type === 'html-preview.refresh-targets') {
+      measuredRevision = message.revision
       observeSelection()
       scheduleDiscovery()
     }

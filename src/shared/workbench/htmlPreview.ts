@@ -201,6 +201,7 @@ export const htmlPreviewPageMessageSchema = z.discriminatedUnion('event', [
   }).strict(),
   z.object({
     event: z.literal('targets'),
+    revision: z.number().int().nonnegative().optional(),
     protocol: z.literal(1),
     leaseId: id,
     loadId: id,
@@ -218,6 +219,7 @@ export const htmlPreviewPageMessageSchema = z.discriminatedUnion('event', [
   }).strict(),
   z.object({
     event: z.literal('edit-targets'),
+    revision: z.number().int().nonnegative().optional(),
     protocol: z.literal(1),
     leaseId: id,
     loadId: id,

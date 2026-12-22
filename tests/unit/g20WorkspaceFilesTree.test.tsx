@@ -381,8 +381,11 @@ it('handles guoling:reveal-in-explorer event: expands ancestors, selects item, s
   await waitFor(() => expect(targetBtn).toHaveAttribute('aria-pressed', 'true'))
   expect(screen.getByRole('button', { name: 'lvl1' }).closest('li')).toHaveAttribute('data-open', 'true')
   expect(screen.getByRole('button', { name: 'lvl2' }).closest('li')).toHaveAttribute('data-open', 'true')
-  expect(onScope).toHaveBeenCalledWith(path.join(sub, 'target.md'), 'file', expect.any(String))
-  expect(scrollMock).toHaveBeenCalled()
+  // Selection renders before the asynchronous path resolution and scroll.
+  await waitFor(() => {
+    expect(onScope).toHaveBeenCalledWith(path.join(sub, 'target.md'), 'file', expect.any(String))
+    expect(scrollMock).toHaveBeenCalled()
+  })
 
   act(() => {
     window.dispatchEvent(new CustomEvent('guoling:reveal-in-explorer', {

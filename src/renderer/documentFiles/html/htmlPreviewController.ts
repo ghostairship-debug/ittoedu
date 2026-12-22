@@ -100,7 +100,10 @@ export class HtmlPreviewController {
     if (snapshot.documentId !== this.lease.documentId || snapshot.epoch !== this.lease.epoch) return
     this.bindingVersion = htmlPreviewBindingVersion(snapshot.binding)
     const changed = snapshot.revision > this.revision
-    if (changed) this.resumeField = undefined
+    if (changed) {
+      this.resumeField = undefined
+      this.pendingConfirmation = null
+    }
     this.revision = Math.max(this.revision, snapshot.revision)
     if (snapshot.model.kind === 'text' && snapshot.model.source !== this.recordsSource) {
       const records = analysis?.source === snapshot.model.source ? analysis.authoring.authoringRecords : readHtmlAuthoringRecords(snapshot.model.source)
@@ -109,11 +112,15 @@ export class HtmlPreviewController {
     }
     // During a local edit the snapshot can precede the live DOM anchor patch.
     // Only edit() can request an up-to-date measurement after that patch.
-    if (changed && this.editMode && !this.writing) this.iframe.contentWindow?.postMessage({ type: 'html-preview.refresh-targets', loadId: this.lease.loadId }, '*')
+    if (changed && this.editMode && !this.writing) this.refreshTargets()
     // After a precise text patch the same frame observes and re-resolves
     // its current selection. Clearing it here would discard that observation.
     if (changed && !(patchedText && this.editMode) && !this.writing && this.selected && (this.selected.resolved.status !== 'editable'
       || this.selected.resolved.locator.revision !== snapshot.revision)) this.select(null)
+  }
+
+  private refreshTargets() {
+    this.iframe.contentWindow?.postMessage({ type: 'html-preview.refresh-targets', loadId: this.lease.loadId, revision: this.revision }, '*')
   }
 
   private readonly onMessage = (event: MessageEvent): void => {
@@ -154,6 +161,10 @@ export class HtmlPreviewController {
       this.pendingConfirmation = null
       this.events.onEditModeError?.(message.message)
     }
+    // An observation sent before the frame received its patch can arrive even
+    // after Main renewed the selection. Never bind that old text to a new revision.
+    if ((message.event === 'edit-targets' || message.event === 'targets' && message.intent === 'observe') &&
+        (message.revision ?? this.lease.revision) !== this.revision) return
     if (this.visible && message.event === 'targets') {
       if (message.intent !== 'observe' || !this.resolvingSelection && message.targets[0]?.handle === this.selected?.report.handle) {
         void this.resolve(message.targets, message.intent === 'observe' ? undefined : message.intent,
@@ -287,7 +298,7 @@ export class HtmlPreviewController {
     this.requestSerial++
     this.pendingConfirmation = null
     this.select(null)
-    this.iframe.contentWindow?.postMessage({ type: 'html-preview.edit-mode', loadId: this.lease.loadId, requestId, enabled }, '*')
+    this.iframe.contentWindow?.postMessage({ type: 'html-preview.edit-mode', loadId: this.lease.loadId, revision: this.revision, requestId, enabled }, '*')
   }
 
   // The component may mount after the frame is ready. Let its ordinary
@@ -392,18 +403,24 @@ export class HtmlPreviewController {
     }
     const report = targets[0]!
     const selection = this.resolvingSelection = { handle: report.handle, selection: report.selection }
+    const revision = this.revision
     try {
       const response = await window.desktopAPI.workspaceFiles!({ type: 'html-preview.resolve-target',
-        leaseId: this.lease.leaseId, loadId: this.lease.loadId, revision: this.revision, targets: [report] })
-      if (!this.active || serial !== this.requestSerial || response.revision !== this.revision) return
+        leaseId: this.lease.leaseId, loadId: this.lease.loadId, revision, targets: [report] })
+      if (!this.active || serial !== this.requestSerial) return
       if (selection.selection) report.selection = selection.selection
+      if (response.revision !== this.revision) {
+        // A pending click on another field still wins over the earlier edit.
+        if (intent && revision < this.revision) return this.resolve(targets, intent, probes)
+        return
+      }
       const resolved = response.targets[0]
       if (!resolved) { this.select(null); return }
       const next = { report, resolved, intent }
       if (this.selected?.report.handle !== report.handle && this.events.beforeTargetChange
         && await this.events.beforeTargetChange(next) === false) return
       if (!this.active || serial !== this.requestSerial) return
-      if (response.revision !== this.revision) { void this.resolve(targets, intent); return }
+      if (response.revision !== this.revision) return this.resolve(targets, intent, probes)
       this.resolvingSelection = null
       if (resolved.status !== 'editable') {
         if (report.jsxCall && this.lease.development?.running) {
@@ -415,6 +432,7 @@ export class HtmlPreviewController {
       this.deliverGesture()
     } catch (error) { if (this.active && serial === this.requestSerial) this.select(null,
       error instanceof Error ? error.message : '未能读取此处编辑位置，可重新选择或在源码中继续。') }
+    finally { if (this.resolvingSelection === selection) this.resolvingSelection = null }
   }
 
   async editText(value: string, target?: HtmlSelectedTarget): Promise<HtmlPreviewEditOutcome> { return this.edit({ kind: 'text', value }, target) }
@@ -460,6 +478,7 @@ export class HtmlPreviewController {
       const result = await window.desktopAPI.workspaceFiles!(request) as HtmlPreviewEditOutcome
       if (result.status === 'applied' && this.active) {
         const superseded = this.revision > result.revision
+        if (this.revision < result.revision) this.pendingConfirmation = null
         this.revision = Math.max(this.revision, result.revision)
         if (!superseded && !nativeStyle) {
           this.patch({ ...result.patch, expected: target.report.rawText })
@@ -499,9 +518,10 @@ export class HtmlPreviewController {
               leaseId: this.lease.leaseId, loadId: this.lease.loadId, revision: result.revision, targets: [report] })
             if (refreshed.revision === result.revision && refreshed.targets[0]) retained = { report, resolved: refreshed.targets[0] }
           } catch { /* The edit receipt remains applied; the next explicit hit can resolve its current address. */ }
-          if (this.selected === current && this.revision === result.revision) this.select(retained)
-          this.iframe.contentWindow?.postMessage({ type: 'html-preview.refresh-targets', loadId: this.lease.loadId }, '*')
+          if (this.selected === current && this.revision === result.revision &&
+              (!this.resolvingSelection || this.resolvingSelection.handle === report.handle)) this.select(retained)
         }
+        if (!superseded && this.active && this.editMode) this.refreshTargets()
       }
       return result
     } finally {

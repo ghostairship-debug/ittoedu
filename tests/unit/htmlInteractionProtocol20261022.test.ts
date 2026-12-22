@@ -165,6 +165,67 @@ it.each(['resize', 'other', 'clear', 'different-source'])('retains an edit acros
   } finally { controller.dispose() }
 })
 
+it.each(['observe', 'select'] as const)('keeps the intended field when %s crosses a cut receipt', async intent => {
+  const iframe = document.createElement('iframe'); document.body.append(iframe)
+  const onTarget = vi.fn(), writes: string[] = [], staleLookups: string[] = []
+  let release!: () => void, finish!: () => void, seq = 0
+  const receipt = new Promise<void>(resolve => { release = resolve })
+  const lookup = new Promise<void>(resolve => { finish = resolve })
+  vi.stubGlobal('desktopAPI', { workspaceFiles: async (request: {
+    type: string; targets: HtmlTargetReport[]; target: string; revision: number; change: { value: string }
+  }) => {
+    if (request.type === 'html-preview.edit') {
+      writes.push(request.target)
+      await receipt
+      return { status: 'applied', revision: writes.length + 1, patch: { kind: 'text', value: request.change.value } }
+    }
+    const { revision, targets: [field] } = request
+    if (field.handle === 'second' && revision === 1) await lookup
+    const stale = field.handle === 'first' && field.rawText === 'A' && revision === 2
+    if (stale) staleLookups.push(field.handle)
+    return { revision, targets: [{ handle: field.handle, status: stale ? 'not-editable' : 'editable', locator: { revision } }] }
+  } })
+  vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation(() => {})
+  const controller = new HtmlPreviewController(iframe, { leaseId: 'lease', loadId: 'load', documentId: 'doc', epoch: 'epoch',
+    revision: 1, bindingVersion: 1, url: 'https://preview.invalid/' }, {
+    onTarget, onReady: vi.fn(), onEditModeReady: vi.fn(), onPage: vi.fn(), onEditing: vi.fn(),
+    onApplied() {
+      if (intent === 'observe' && writes.length === 1) {
+        hit('first', 'observe')
+        hit('first', 'scan')
+      }
+    }, onEditSettled: vi.fn(), onPatchMismatch: vi.fn(),
+  })
+  const hit = (handle: string, kind: 'select' | 'observe' | 'scan') => window.dispatchEvent(new MessageEvent('message', {
+    source: iframe.contentWindow, data: { protocol: 1, leaseId: 'lease', loadId: 'load', seq: ++seq,
+      ...(kind === 'select' ? {} : { revision: 1 }),
+      ...(kind === 'scan' ? { event: 'edit-targets', scanId: 'old' } : { event: 'targets', intent: kind }),
+      targets: [{ handle, kind: 'text', domPath: [], sectionOrder: null, rawText: 'A', attributeName: null,
+        rect: { x: 0, y: 0, width: 100, height: 40 }, scriptCreated: false }] },
+  }))
+  try {
+    controller.setEditMode(true)
+    hit('first', 'select')
+    await Promise.resolve()
+    const cut = controller.editText('')
+    if (intent === 'select') hit('second', 'select')
+    release()
+    await cut
+    // Previously sent reports may still arrive after the selection has renewed.
+    if (intent === 'observe') {
+      hit('first', 'observe')
+      hit('first', 'scan')
+    }
+    finish()
+    expect(staleLookups).toEqual([])
+    const intended = intent === 'select' ? 'second' : 'first'
+    await vi.waitFor(() => expect(onTarget.mock.lastCall?.[0]).toMatchObject({ report: { handle: intended, rawText: intended === 'first' ? '' : 'A' },
+      resolved: { status: 'editable', locator: { revision: 2 } } }))
+    expect(await controller.editText('paste')).toMatchObject({ status: 'applied' })
+    expect(writes).toEqual(['first', intended])
+  } finally { controller.dispose() }
+})
+
 it('retains the current pointer range and word intent while its source target is resolving', async () => {
   const iframe = document.createElement('iframe'); document.body.append(iframe)
   const original = window.desktopAPI, onTarget = vi.fn(), pending: Array<(value: unknown) => void> = []

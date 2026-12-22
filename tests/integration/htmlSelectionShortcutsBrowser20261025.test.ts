@@ -10,10 +10,10 @@ import { randomUUID } from 'node:crypto'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { HtmlSourceEditService } from '../../src/main/workbench/htmlPreview/HtmlSourceEditService'
 import { readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRecords'
-import type { HtmlPreviewRequest } from '../../src/shared/workbench/htmlPreview'
+import type { HtmlPreviewPageMessage, HtmlPreviewRequest } from '../../src/shared/workbench/htmlPreview'
 
 type Clipboard = { text: string; keys: string[] }
-type ShortcutWindow = typeof window & { localClipboard: Clipboard; resizedTarget?: string }
+type ShortcutWindow = typeof window & { localClipboard: Clipboard; resizedTarget?: string; previewMessages: HtmlPreviewPageMessage[] }
 
 // Install in every frame before any document loads. A trusted key may never
 // fall through to the OS clipboard, even if preview focus unexpectedly moves.
@@ -127,7 +127,11 @@ it('cuts and pastes the same selected HTML field through real keys and Main, ret
       return host.internalAPI.read(owner.initial.documentId)
     })
     await page.goto('http://localhost/shortcuts')
-    await page.evaluate(() => { (window as any).previewMessages = []; addEventListener('message', event => { if (event.data?.protocol === 1) (window as any).previewMessages.push(event.data) }) })
+    await page.evaluate(() => {
+      const messages: HtmlPreviewPageMessage[] = []
+      ;(window as ShortcutWindow).previewMessages = messages
+      addEventListener('message', event => { if (event.data?.protocol === 1) messages.push(event.data) })
+    })
     for (const css of bundle.outputFiles.filter(file => file.path.endsWith('.css'))) await page.addStyleTag({ content: css.text })
     await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js'))!.text })
     const mountInput: { initial: unknown; lease: unknown } = { initial, lease }
@@ -155,7 +159,20 @@ it('cuts and pastes the same selected HTML field through real keys and Main, ret
     await pressClipboardKey(page, 'V')
     expect(await clipboard(page)).toEqual({ text: pasted, keys: ['copy', 'cut', 'paste'] })
     await expectPastedText(first, pasted)
-    expect((await host.internalAPI.read(initial.documentId)).undoDepth).toBe(2)
+    const afterPaste = await host.internalAPI.read(initial.documentId)
+    expect(afterPaste.undoDepth).toBe(2)
+    // The resize measured the pre-cut document. Once the paste is committed,
+    // the same field must resume reporting its new text at the new revision.
+    const [cut, paste] = requests.filter(request => request.type === 'html-preview.edit')
+    expect(cut).toBeDefined()
+    expect(paste?.target).toBe(cut.target)
+    await expect.poll(() => page.evaluate(() => (window as ShortcutWindow).previewMessages.flatMap(message =>
+      message.event === 'targets' && message.intent === 'observe'
+        ? message.targets.map(({ handle, rawText }) => ({ handle, rawText, revision: message.revision })) : [],
+    )), { timeout: 5_000 }).toEqual(expect.arrayContaining([
+      { handle: cut.target, rawText: 'A', revision: initial.revision },
+      { handle: cut.target, rawText: pasted, revision: afterPaste.revision },
+    ]))
     stage = 'undo-redo'
     await page.keyboard.press('Control+Z')
     await expect.poll(() => first.textContent()).toBe('')
@@ -261,7 +278,7 @@ it('cuts and pastes the same selected HTML field through real keys and Main, ret
     await fs.writeFile(path.join(output, 'html-selected-keys-facts.json'), JSON.stringify({ carrier: 'real Chromium keys + HtmlPreviewPane + actual Agent + Main DocumentHostService/HtmlSourceEditService', clipboard: 'page-local', duplicateColdClear: true, neighbor: 'A', initialBinding: 'unresolved', coldUndoDepth: cold.undoDepth, nestedParentOwnedClipboard: true, formatting: { selectedBold: true, inlineItalic: true, underline: true, nativeRichMarkup: false }, requests: requests.map(request => request.type) }, null, 2))
   } finally {
     const current = await host.internalAPI.read(initial.documentId)
-    await fs.writeFile(path.join(output, 'html-selected-diagnostics.json'), JSON.stringify({ stage, errors, edits, current: { revision: current.revision, undoDepth: current.undoDepth, records: current.model.kind === 'text' ? readHtmlAuthoringRecords(current.model.source) : {} }, messages: await page.evaluate(() => (window as any).previewMessages).catch(() => undefined), body: await page.locator('body').innerText().catch(() => '') }, null, 2))
+    await fs.writeFile(path.join(output, 'html-selected-diagnostics.json'), JSON.stringify({ stage, errors, edits, current: { revision: current.revision, undoDepth: current.undoDepth, records: current.model.kind === 'text' ? readHtmlAuthoringRecords(current.model.source) : {} }, messages: await page.evaluate(() => (window as ShortcutWindow).previewMessages).catch(() => undefined), body: await page.locator('body').innerText().catch(() => '') }, null, 2))
     await browser.close(); await fs.rm(directory, { recursive: true, force: true })
   }
 }, 30_000)
