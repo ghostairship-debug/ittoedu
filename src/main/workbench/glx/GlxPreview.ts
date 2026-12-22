@@ -62,7 +62,7 @@ export async function renderGlxSource(project: ProjectData, path: string, option
   return shell + '<pre>' + escapeHtml(sources.text(path)) + '</pre>'
 }
 
-type PreviewOptions = Pick<SourceOptions, 'renderOffice' | 'blockId' | 'editing'> & { pageId: string; webContentsId: number }
+type PreviewOptions = Pick<SourceOptions, 'renderOffice' | 'blockId' | 'editing'> & { pageId: string; path?: string; webContentsId: number }
 
 export async function createGlxPreview(session: DocumentSession, snapshot: DocumentSnapshot, options: PreviewOptions): Promise<string> {
   const { pageId, blockId } = options
@@ -70,12 +70,17 @@ export async function createGlxPreview(session: DocumentSession, snapshot: Docum
   const target = blockId === undefined ? project.deck.pages.find(p => p.id === pageId)
     : project.canvas.blocks.find(b => b.id === blockId && b.pageId === pageId)
   if (!target) throw new Error('预览目标不在当前页面')
-  const html = await renderGlxSource(project, target.path, { ...options,
+  const path = options.path ?? target.path
+  if (blockId !== undefined && path !== target.path) throw new Error('预览原件与当前放置不一致')
+  if (!Object.hasOwn(project.files, path) && !project.manifest.media?.includes(path)) throw new Error('工程中没有该预览原件')
+  // An original opened from the file tree must not inherit the background page's navigation or preview slot.
+  const view = { ...options, path, pageId: path === target.path ? pageId : undefined }
+  const html = await renderGlxSource(project, path, { ...view,
     mediaUrl: path => desktopGlxMedia.previewUrl(session, path),
     mediaMime: path => session.readMediaRef(path)?.mime,
   })
   const current = session.readIdentity()
   if (current.documentId !== snapshot.documentId || current.epoch !== snapshot.epoch || current.revision !== snapshot.revision)
     throw new Error('工程已改变，请刷新预览')
-  return registerGlxPreview(session, options, html)
+  return registerGlxPreview(session, view, html)
 }

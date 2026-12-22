@@ -1,4 +1,5 @@
 import { inspectProgramRoutes } from '../programRoutes'
+import { installGlxFrameControl } from './glxFrameControl'
 import { observeGlxResize } from './glxResizeObservation'
 
 /** Only the editor sandbox receives this bridge. The page setter comes from
@@ -11,21 +12,30 @@ export function glxEditorBridgeScript(html = '') {
         if (typeof show === 'function') show(m.index);
         return;
       }` : ''
+  // The source launcher may leave esbuild's keepNames helper in serialized functions.
+  // The sandbox has no access to the bundler's outer closure.
   return String.raw`(() => {
+    const __name = fn => fn;
     const observeResize = ${observeGlxResize.toString()};
+    const editable = (${installGlxFrameControl.toString()})();
+    let previous;
     addEventListener('message', event => {
       const m = event.data;
       if (event.source !== parent || !document.body) return;
       ${navigate}
       if (m?.type !== 'glx.edit.activate') return;
+      const miss = () => parent.postMessage({ type: 'glx.edit.miss', request: m.request }, '*');
+      if (!editable()) return miss();
       const x = m.x * innerWidth, y = m.y * innerHeight;
       let el = document.elementFromPoint(x, y);
-      if (!el || !document.body.contains(el)) return;
+      if (!el || !document.body.contains(el)) return miss();
       const math = el.closest('.katex,math')?.closest('.katex') || el.closest('math');
       if (math) el = math.parentElement;
-      let text, origin, run;
+      let text, origin, run, inline;
       if (!math) {
-        const caret = document.caretPositionFromPoint?.(x, y)?.offsetNode || document.caretRangeFromPoint?.(x, y)?.startContainer;
+        const pos = document.caretPositionFromPoint?.(x, y);
+        const range = !pos && document.caretRangeFromPoint?.(x, y);
+        const caret = pos?.offsetNode || range?.startContainer;
         if (caret?.nodeType === 3 && el.contains(caret) && caret.data.trim()) {
           el = caret.parentElement;
           run = caret;
@@ -40,7 +50,25 @@ export function glxEditorBridgeScript(html = '') {
             if (marker?.nodeType === 8 && marker.data.startsWith('cw-text:')) origin = marker.data.slice(8);
           }
         }
+        if (run) {
+          const line = document.createRange();
+          line.selectNodeContents(run);
+          const rect = line.getBoundingClientRect(), css = getComputedStyle(el);
+          let background = 'transparent';
+          for (let node = el; node; node = node.parentElement) {
+            const color = getComputedStyle(node).backgroundColor;
+            if (color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') { background = color; break; }
+          }
+          inline = { x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+            offset: caret === run ? (pos?.offset ?? range?.startOffset ?? 0) : 0,
+            font: css.fontStyle + ' ' + css.fontWeight + ' ' + css.fontSize + ' ' + css.fontFamily,
+            color: css.color, background, lineHeight: parseFloat(css.lineHeight) || parseFloat(css.fontSize) * 1.2,
+            letterSpacing: css.letterSpacing };
+        }
       }
+      if (m.verify !== undefined) {
+        if (!run || previous?.request !== m.verify || run !== previous.run || text !== previous.text) return miss();
+      } else previous = { request: m.request, run, text };
       const path = node => {
         const out = [];
         for (; node; node = node.parentElement) out.unshift({
@@ -87,6 +115,7 @@ export function glxEditorBridgeScript(html = '') {
       const section = el.closest('section');
       const siblings = section && Array.from(section.parentElement.children).filter(n => n.localName === 'section');
       parent.postMessage({ type: 'glx.edit.hit', request: m.request, path: path(el), box: path(box), text, origin, list, imageIndex,
+        inline, modal: !!el.closest('dialog[open],[role=dialog],[aria-modal=true]'),
         resize: observeResize(box, style, rect, matrix),
         latex: math?.querySelector('annotation[encoding="application/x-tex"]')?.textContent,
         pageIndex: section ? siblings.indexOf(section) : undefined,

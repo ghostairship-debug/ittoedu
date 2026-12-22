@@ -1,0 +1,24 @@
+.glx-frame-refresh {
+  position: absolute;
+  inset: auto 8px 8px;
+  z-index: 5;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  color: #77420c;
+  background: #fff2d9;
+  font: 13px/1.5 system-ui, sans-serif;
+  box-shadow: var(--shadow-md);
+}
+.glx-frame-refresh button {
+  flex: none;
+  border: 1px solid #cda76f;
+  background: white;
+  color: inherit;
+  border-radius: 6px;
+  padding: 4px 8px;
+  cursor: pointer;
+}

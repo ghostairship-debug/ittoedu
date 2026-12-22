@@ -41,7 +41,8 @@ export function createGlxModel(input: {
     resources: {
       assets: {
         [entry]: Buffer.from('<!doctype html><meta charset="utf-8">'),
-        '.guoling/deck.json': json({ pages: [{ id: 'start', title: input.title, path: entry, width, height }], toc: [{ pageIds: ['start'] }] }),
+        '.guoling/deck.json': json({ pages: [{ id: 'start', title: input.title, path: entry, width, height }],
+          toc: [{ pageIds: ['start'] }], navigation: 'authored', showToc: false, showControls: false }),
         '.guoling/canvas.json': json({ blocks: [], cameras: [], states: [] }),
         '.guoling/bindings.json': json({ links: [] }),
         ...input.files,

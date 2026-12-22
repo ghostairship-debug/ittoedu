@@ -1,4 +1,4 @@
-import { captureDocumentReference, workbenchSelection } from '../workbench/SelectionContextController'
+import { captureDocumentReference, captureSelection, workbenchSelection } from '../workbench/SelectionContextController'
 import { prepareSendDocuments } from './prepareSendDocuments'
 import { forwardRef, useEffect, useMemo, useRef, useImperativeHandle, useState, type ReactNode } from 'react'
 import type { LessonWorkspace } from '../../shared/lessonWorkspace'
@@ -112,13 +112,15 @@ export const LessonWorkspaceHost = forwardRef<LessonWorkspaceShellHandle, Lesson
           if (!documentId) throw new Error('文档会话尚未就绪')
           const manual = workbenchSelection.getManual(documentId)
           const glxSelection = editor.glxSelection?.()
+          const original = editor.glxOriginal?.()
           if (prepare && !await editor.session.drain()) throw new Error('当前输入尚未提交，请先完成输入或处理冲突')
           // Automatic references only display the already committed editor view.
           // Fetching the complete document on every host render copies large
           // HTML over IPC while switching or closing an unrelated tab.
           const snapshot = prepare ? await api.documents!.read(documentId) : editor.session.committedDocument
           if (!snapshot) return []
-          const reference = captureDocumentReference(snapshot, writable, manual)
+          const reference = captureDocumentReference(snapshot, writable, manual ?? (original
+            ? captureSelection(snapshot, [{ kind: 'source-asset', path: original }], original) : undefined))
           if (snapshot.model.resources.glx) reference.glxSelection = glxSelection
           return [reference]
         }

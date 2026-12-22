@@ -12,8 +12,7 @@ import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
 import { pageSources, referencedSources, type PageSource } from '../../../shared/html/pageSources'
 import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
-import { programSelectionContext } from './programSelectionContext'
-import { glxPageSelections } from '../../../shared/workbench/executionDesktop'
+import { programSelections } from './programSelectionContext'
 import type { DocumentRegistry } from '../../../core/documents/DocumentRegistry'
 import type { AgentFileService } from '../../../core/tools/AgentFileTools'
 
@@ -32,10 +31,9 @@ function pageName({ binding }: DocumentSnapshot) {
 }
 
 function programPage(snapshot: DocumentSnapshot, document: ExecutionStart['documents'][number]): SubmittedPage | undefined {
-  if (document.selection?.some(target => target.kind !== 'course-surface' && target.kind !== 'course-instance')) return
+  if (document.selection?.some(target => target.kind !== 'course-surface' && target.kind !== 'course-instance' && target.kind !== 'source-asset')) return
   const data = modelToProjectData(snapshot.model)
-  const choices = glxPageSelections(document)
-  const contexts = (choices.length ? choices : [undefined]).map(selection => programSelectionContext(data, snapshot.revision, selection))
+  const { paths, contexts } = programSelections(data, snapshot.revision, document)
   const files = new Map<string, PageSource>()
   const read = (name: string) => {
     const value = data.files[name]
@@ -45,14 +43,14 @@ function programPage(snapshot: DocumentSnapshot, document: ExecutionStart['docum
     const entry = selected.pages.find(page => page.id === selected.pageId)!
     return [entry.path, ...selected.blocks.filter(block => selected.selection.includes(block.id)).map(block => block.path)]
   })
-  for (const name of originals) {
+  for (const name of [...paths, ...originals]) {
     const text = read(name)
     if (text === undefined || files.has(name)) continue
     files.set(name, { path: name, text, script: /\.[cm]?js$/i.test(name) })
     if (/\.html?$/i.test(name)) for (const file of referencedSources(text, name, read).files) files.set(file.path, file)
   }
   if (!files.size) return
-  const material = ['当前 GLX 原件 ' + JSON.stringify({ revision: snapshot.revision,
+  const material = ['当前 GLX 原件 ' + JSON.stringify({ revision: snapshot.revision, ...(paths.length && { originals: paths }),
     pages: contexts.map(selected => ({ pageId: selected.pageId, blockIds: selected.selection })) }),
     ...[...files.values()].map(file => JSON.stringify({ source: 'project', path: file.path }) + '\n' + file.text)].join('\n')
   return { snapshot, material, files: [...files.values()] }

@@ -77,9 +77,11 @@ function mount(input: ObservationWorkerInput) {
   }
 
   function navigate(event: MessageEvent) {
-    if (event.data?.type !== 'glx.navigate' || !active || !Array.from(container.querySelectorAll('iframe'))
-      .some(f => f.contentWindow === event.source && !f.closest('[hidden]'))) return
-    const target = resolveGlxNavigation(project, active.id, state?.id ?? null, event.data)
+    if (event.data?.type !== 'glx.navigate' || !active) return
+    const source = Array.from(container.querySelectorAll('iframe')).find(f => f.contentWindow === event.source)
+    if (!source || source.closest('[hidden]')) return
+    const blockId = source.closest<HTMLElement>('[data-block-id]')?.dataset.blockId
+    const target = resolveGlxNavigation(project, active.id, state?.id ?? null, event.data, blockId)
     if (!target) return
     if (target.restart) clearVisits()
     show(target.pageId, target.stateId ?? (target.reset ? undefined : state?.id ?? null),

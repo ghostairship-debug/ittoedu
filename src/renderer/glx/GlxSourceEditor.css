@@ -98,3 +98,4 @@
   .glx-source-scene { flex: 1; padding: 8px 12px }
   .glx-source-panel { flex: 1.2; padding: 8px 12px }
 }
+.glx-source-stage:has(iframe[data-stale=true]) .glx-source-pick { pointer-events: none; }

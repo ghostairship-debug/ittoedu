@@ -1,7 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { ArrowLeft, ArrowRight, Check, FilePlus2, FileUp, Link2, PanelLeft, PanelRight, Play, Redo2, Save, Send, SquarePen, Undo2, X } from 'lucide-react'
 import { modelToProjectData } from '../../core/v2/glxDocumentModel'
-import type { ProjectData } from '../../core/v2/guolingProject'
+import { entryPage, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import type { DocumentHostAPI } from '../../shared/workbench/desktop'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
@@ -13,7 +13,7 @@ import type { DocumentTabsController, LessonDocumentEditorHandle } from '../less
 import { documentSaveLabel } from '../lessonWorkspace/view/WorkspaceDocumentStatus'
 import { captureSelection, workbenchSelection } from '../workbench/SelectionContextController'
 import { GlxDeliveryDialog } from './GlxDeliveryDialog'
-import { GlxInspector } from './GlxInspector'
+import { GlxInspector, type GlxInspectorHandle } from './GlxInspector'
 import { GlxImageEditor } from './GlxImageEditor'
 import { GlxOfficeEditor } from './GlxOfficeEditor'
 import { GlxPageRail } from './GlxPageRail'
@@ -21,6 +21,9 @@ import { GlxSurface, type GlxSurfaceProps } from './GlxSurface'
 import { resolveGlxNavigation } from './glxNavigation'
 import { GlxBindingsDialog } from './GlxBindingsDialog'
 import { GlxSourceEditor } from './GlxSourceEditor'
+import { GlxLiveFrame } from './GlxLiveFrame'
+import { GlxBehaviorEditor, type GlxBehaviorHandle } from './GlxBehaviorEditor'
+import { useGlxInline, type GlxInlineHit } from './useGlxInline'
 import './glxWorkspace.css'
 
 type Props = { documentId: string; active: boolean; workspaceDirectory?: string; api: DocumentHostAPI
@@ -29,34 +32,46 @@ type Props = { documentId: string; active: boolean; workspaceDirectory?: string;
   onDirtyChange(dirty: boolean): void
 }
 type Hit = Parameters<GlxSurfaceProps['onOpen']>[1]
-type Focus = { path: string; point?: Hit; blockId?: string }
+type Focus = { path: string; size?: { width: number; height: number }; point?: Hit; blockId?: string; liveHost?: HTMLDivElement; ownerPageId?: string }
+type Paused = { pageId: string; cameraId?: string; stateId?: string }
 type View = { snapshot: DocumentSnapshot; project: ProjectData }
 type Frame = GlxDocumentScope & { path: string; pageId: string; blockId?: string }
 const explain = (error: unknown) => error instanceof Error ? error.message : String(error)
 const scopeOf = ({ documentId, epoch, revision }: DocumentSnapshot): GlxDocumentScope => ({ documentId, epoch, baseRevision: revision })
 
-function usePreview({ documentId, epoch, baseRevision, pageId, blockId }: Frame, editing = false, enabled = true) {
-  const [preview, setPreview] = useState<{url?: string; error?: string}>({})
+function usePreview({ documentId, epoch, baseRevision, pageId, blockId, path }: Frame, editing: boolean, enabled = true, project?: ProjectData) {
+  const [preview, setPreview] = useState<{url?: string; revision?: number; project?: ProjectData; error?: string}>({})
   useEffect(() => {
     if (!enabled) return
     let cancelled = false
     const glx = window.desktopAPI!.glx!
-    void glx({ type: 'preview', documentId, epoch, baseRevision, pageId, blockId, editing })
-      .then(url => { if (!cancelled) setPreview({url}) }, error => { if (!cancelled) setPreview({error: explain(error)}) })
+    void glx({ type: 'preview', documentId, epoch, baseRevision, pageId, blockId, path, editing })
+      .then(url => { if (!cancelled) setPreview({url, revision: baseRevision, project}) }, error => { if (!cancelled) setPreview(old => ({ ...old, error: explain(error) })) })
     return () => { cancelled = true }
-  }, [documentId, epoch, baseRevision, pageId, blockId, editing, enabled])
+  }, [documentId, epoch, baseRevision, pageId, blockId, path, editing, enabled, project])
   return preview
 }
 
-function Original(frame: Frame) {
-  const { url, error } = usePreview(frame)
-  return error ? <div className="glx-preview-error" role="alert">{error}</div>
-    : url ? <iframe className="glx-frame" title={frame.path} sandbox="allow-scripts" src={url} />
+function Original({ project, active, playing, onError, ...frame }: Frame & {
+  project: ProjectData; active: boolean; playing: boolean; onError(message: string): void
+}) {
+  const html = /\.html?$/i.test(frame.path)
+  // A newer revision may be compiling. Never pair its source with the previous frame's URL.
+  const loaded = usePreview(frame, html, true, project)
+  const source = loaded.project?.files[frame.path]
+  if (!loaded.url) return loaded.error ? <div className="glx-preview-error" role="alert">{loaded.error}</div>
     : <div className="glx-preparing">正在载入原件…</div>
+  if (!html || typeof source !== 'string') return <iframe className="glx-frame" title={frame.path} sandbox="allow-scripts" src={loaded.url} />
+  return <div className="glx-live-host" data-path={frame.path} data-block={frame.blockId}
+    data-awaiting={loaded.revision !== frame.baseRevision || undefined}>
+    <GlxLiveFrame url={loaded.url} revision={loaded.revision!} source={source} project={loaded.project!}
+      active={active} playing={playing} onError={onError} pageId={frame.pageId} blockId={frame.blockId} path={frame.path} />
+    {loaded.error && <span className="glx-load-failure" role="alert">现场未更新 · {loaded.error}</span>}
+  </div>
 }
 
 function Source({ frame, ...props }: ComponentProps<typeof GlxSourceEditor> & { frame: Frame }) {
-  const { url, error } = usePreview(frame, true, /\.html?$/i.test(frame.path))
+  const { url, error } = usePreview(frame, true, !props.liveHost && /\.html?$/i.test(frame.path))
   return <>{error && <p role="alert">{error}</p>}<GlxSourceEditor {...props} previewUrl={url} /></>
 }
 
@@ -72,6 +87,13 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const [suspended, suspend] = useState(false)
   const [preview, setPreview] = useState(false)
   const [previewRun, setPreviewRun] = useState(0)
+  const [paused, setPaused] = useState<Paused>()
+  const [deepPlay, setDeepPlay] = useState(false)
+  const [picked, setPicked] = useState<GlxInlineHit>()
+  const inputOwners = useRef(new Set<string>())
+  const inspectorEditor = useRef<GlxInspectorHandle>(null)
+  const behaviorEditor = useRef<GlxBehaviorHandle>(null)
+  const inlineEditor = useRef<{flush(): Promise<boolean>} | null>(null)
   const [rail, setRail] = useState(true)
   const [inspector, setInspector] = useState(() => window.innerWidth >= 1080)
   const [dialog, setDialog] = useState<'deliver' | 'bindings'>()
@@ -83,10 +105,17 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const [imageId, setImageId] = useState<string>()
   const [editing, showEditing] = useState(false)
   const dirtyInput = useRef(false)
-  const setEditing = useCallback((dirty: boolean) => {
-    dirtyInput.current = dirty
-    showEditing(dirty)
+  const markInput = useCallback((owner: string, dirty: boolean) => {
+    const owners = inputOwners.current
+    if (dirty) owners.add(owner)
+    else owners.delete(owner)
+    dirtyInput.current = owners.size !== 0
+    showEditing(dirtyInput.current)
   }, [])
+  const setEditing = useCallback((value: boolean) => markInput('original', value), [markInput])
+  const inspectorDirty = useCallback((value: boolean) => markInput('inspector', value), [markInput])
+  const behaviorDirty = useCallback((value: boolean) => markInput('behavior', value), [markInput])
+  const inlineDirty = useCallback((value: boolean) => markInput('inline', value), [markInput])
   const editor = useRef<{flush(): Promise<boolean>}>(null)
   const root = useRef<HTMLDivElement>(null)
   const listeners = useRef(new Set<() => void>())
@@ -114,6 +143,9 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   }, [])
   const drain = useCallback(async () => {
     try {
+      if (inlineEditor.current && !await inlineEditor.current.flush()) return false
+      if (behaviorEditor.current && !await behaviorEditor.current.flush()) return false
+      if (inspectorEditor.current && !await inspectorEditor.current.flush()) return false
       if (editor.current && !await editor.current.flush()) return false
       await Promise.all([...pending.current])
       await refresh()
@@ -158,7 +190,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     const before = latest.current
     if (!before || focus || preview || dialog || suspended || before.snapshot.humanEditingBlocked)
       throw new Error('请先返回可编辑的工程画布。')
-    const pageId = before.project.deck.pages.find(p => p.id === current)?.id ?? before.project.deck.pages[0]?.id
+    const pageId = before.project.deck.pages.find(p => p.id === current)?.id ?? entryPage(before.project).id
     if (!pageId) throw new Error('请先选择放入原件的页面。')
     const source = await prepare()
     if (!source || root.current?.dataset.active !== 'true') return
@@ -174,11 +206,15 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   }, [current, selected, focus, preview, dialog, suspended, glx, receive, track])
   useImperativeHandle(ref, () => ({
     insertGlx,
+    glxOriginal: () => focus && !focus.ownerPageId && typeof latest.current?.project.files[focus.path] === 'string'
+      ? focus.path : undefined,
     glxSelection() {
       const data = latest.current?.project
-      const pageId = data?.deck.pages.find(p => p.id === current)?.id ?? data?.deck.pages[0]?.id
-      if (!data || !pageId) return
-      const blockIds = (focus?.blockId ? [focus.blockId] : selected)
+      if (!data) return
+      const pageId = focus ? focus.ownerPageId : data.deck.pages.find(p => p.id === current)?.id ?? entryPage(data).id
+      if (!pageId || !data.deck.pages.some(p => p.id === pageId)) return
+      const front = focus ?? (picked?.revision === latest.current?.snapshot.revision ? picked : undefined)
+      const blockIds = (front ? front.blockId ? [front.blockId] : [] : selected)
         .filter(id => data.canvas.blocks.some(b => b.pageId === pageId && b.id === id))
       return { pageId, blockIds }
     },
@@ -189,9 +225,9 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       catch (e) { report(e); return false }
     },
     preserveDraft: () => drain(), preserveAndClose: () => drain(),
-  }), [insertGlx, session, save, api, drain, documentId, report, current, selected, focus])
+  }), [insertGlx, session, save, api, drain, documentId, report, current, selected, focus, picked])
   const onPage = useCallback((id: string) => {
-    setPage(id); select([]); scene(undefined); camera(undefined)
+    setPicked(undefined); setPage(id); select([]); scene(undefined); camera(undefined)
   }, [])
   useEffect(() => {
     if (!active || !reveal || suspended) return
@@ -216,7 +252,7 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
           throw new Error('工作簿已变化，请重新查看文件关联。')
         const index = data.inspection.sheets.filter(sheet => !sheet.state).findIndex(sheet => sheet.name === target.sheet)
         if (index < 0) throw new Error('当前工作簿中找不到可见的来源工作表。')
-        source = { path, blockId: block?.id, point: { x: 0, y: 0, page: index, cell: target.cell } }
+        source = { path, blockId: block?.id, ownerPageId: page?.id, point: { x: 0, y: 0, page: index, cell: target.cell } }
       }
       if (!page && !source) throw new Error('当前稿中找不到原来的位置，请核对工程中的修改。')
       if (dirtyInput.current || latest.current?.snapshot.revision !== snapshot.revision)
@@ -263,8 +299,13 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     return () => clearTimeout(timer)
   }, [autosave, suspended, snapshot, error, editing, save])
   const pages = project?.deck.pages
-  const page = pages?.find(p => p.id === current) ?? pages?.[0]
+  const page = pages?.find(p => p.id === current) ?? (project && entryPage(project))
   const pageId = page?.id
+  const pausedPage = paused && pages?.find(p => p.id === paused.pageId)
+  const pauseRun = useCallback(() => {
+    if (pageId) setPaused({ pageId, stateId, cameraId })
+    setPreview(false)
+  }, [pageId, stateId, cameraId])
   const visibleBlocks = project?.canvas.states.find(s => s.pageId === pageId && s.id === stateId)?.visibleBlockIds
   const imageBlock = active && !suspended && !preview && !dialog && !focus && !snapshot?.humanEditingBlocked
     && imageId && selected.length === 1 && selected[0] === imageId && (!visibleBlocks || visibleBlocks.includes(imageId))
@@ -274,12 +315,12 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   }, [imageId, imageBlock])
   useEffect(() => {
     if (active && !suspended && pageId) workbenchSelection.glxFocusChanged()
-  }, [active, suspended, documentId, snapshot?.epoch, snapshot?.revision, pageId, selected, focus?.blockId])
+  }, [active, suspended, documentId, snapshot?.epoch, snapshot?.revision, pageId, selected, focus, picked])
   useEffect(() => {
     if (!active || suspended) return
     function keydown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || dialog || focus || !root.current) return
-      if (event.key === 'Escape' && preview) { setPreview(false); return }
+      if (event.key === 'Escape' && preview) { pauseRun(); return }
       if (event.target instanceof Element && event.target !== document.body && !root.current.contains(event.target) &&
           !(imageBlock && event.target.closest('.image-edit-panel--floating'))) return
       const shortcut = editorShortcut(event)
@@ -296,14 +337,17 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     }
     window.addEventListener('keydown', keydown)
     return () => window.removeEventListener('keydown', keydown)
-  }, [active, suspended, dialog, preview, history, focus, imageBlock, pages, page, onPage, report])
+  }, [active, suspended, dialog, preview, history, focus, imageBlock, pages, page, onPage, pauseRun, report])
   useEffect(() => {
     if (!active || !preview || !pages || !page || !project) return
     const onNavigate = (event: MessageEvent) => {
       const value = event.data
-      if (value?.type !== 'glx.navigate' || !Array.from(root.current?.querySelectorAll<HTMLIFrameElement>('.glx-frame') ?? [])
-        .some(frame => frame.contentWindow === event.source && !frame.closest('[hidden]'))) return
-      const destination = resolveGlxNavigation(project, page.id, stateId, value)
+      if (value?.type !== 'glx.navigate') return
+      const sender = Array.from(root.current?.querySelectorAll<HTMLIFrameElement>('.glx-frame') ?? [])
+        .find(frame => frame.contentWindow === event.source && !frame.closest('[hidden]') && !frame.dataset.stale)
+      if (!sender) return
+      const block = sender.closest<HTMLElement>('[data-block-id]')?.dataset.blockId
+      const destination = resolveGlxNavigation(project, page.id, stateId, value, block)
       if (!destination) return
       if (destination.restart) setPreviewRun(run => run + 1)
       if (destination.reset) onPage(destination.pageId)
@@ -314,6 +358,23 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     return () => window.removeEventListener('message', onNavigate)
   }, [active, page, pages, project, preview, onPage, stateId])
 
+  const commitSource = useCallback(async (path: string, source: string, expectedRevision: number) => {
+    const before = latest.current?.snapshot
+    if (!before || before.humanEditingBlocked || before.revision !== expectedRevision) throw new Error('原稿已更新，请重新定位这一处。')
+    const result = await track(glx({ type: 'source', ...scopeOf(before), path, source }))
+    receive(result)
+    return result
+  }, [glx, receive, track])
+  const inline = useGlxInline({
+    active: active && !preview && !focus && !suspended && !dialog && !imageBlock, project, pageId,
+    revision: snapshot?.revision, readOnly: snapshot?.humanEditingBlocked, onDirtyChange: inlineDirty,
+    onCommit: async (path, source, revision) => { await commitSource(path, source, revision) },
+    onError: setError, onHit: value => {
+      if (!inputOwners.current.has('behavior')) setPicked(value)
+      else void behaviorEditor.current?.flush().then(ok => { if (ok) setPicked(value) })
+    }, onOpen: (path, point) => onOpen(path, point),
+  })
+  inlineEditor.current = inline
   if (!view || !project || !page || !pageId || !pages || !snapshot)
     return <div className="glx-loading" role={error ? 'alert' : 'status'}>{error || '正在打开工程…'}</div>
   const scope = scopeOf(snapshot)
@@ -340,11 +401,16 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
     }
   }
   const blocked = suspended || snapshot.humanEditingBlocked
-  const onOpen = (path: string, point?: Hit) => {
+  const afterInputs = (action: () => void) => {
+    if (!dirtyInput.current && !pending.current.size && !inline.editing) { action(); return }
+    void drain().then(ok => { if (ok) action() })
+  }
+  const onOpen = (path: string, point?: Hit, placementId: string | null | undefined = point ? point.blockId ?? null : undefined) => afterInputs(() => {
     if (blocked) return
     const matches = project.canvas.blocks.filter(b => b.pageId === pageId && b.path === path)
-    const candidates = point?.blockId ? matches.filter(b => b.id === point.blockId) : matches.filter(b => ids.includes(b.id))
-    const block = candidates.length === 1 ? candidates[0] : !point?.blockId && matches.length === 1 ? matches[0] : undefined
+    const candidates = matches.filter(b => ids.includes(b.id))
+    const block = placementId !== undefined ? matches.find(b => b.id === placementId)
+      : candidates.length === 1 ? candidates[0] : matches.length === 1 ? matches[0] : undefined
     if (isGlxImage(path) && Object.hasOwn(project.files, path) && matches.length) {
       if (!block) { setError('请在画布上双击要编辑的图片。'); return }
       setError('')
@@ -356,8 +422,19 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       setError('此原件可在预览中查看或播放，也可以从交付中提取。')
       return
     }
-    setFocus({path, point, blockId: block?.id})
-  }
+    // File access can start from the page, an explicit placement, or an unplaced source.
+    const owner = block || page.path === path ? page : project.deck.pages.find(p => p.path === path)
+    const placements = !owner ? project.canvas.blocks.filter(b => b.path === path) : []
+    const placement = block ?? (placements.length === 1 ? placements[0] : undefined)
+    const ownerPageId = owner?.id ?? placement?.pageId
+    const size = placement ? { width: placement.frame.w, height: placement.frame.h }
+      : owner ? { width: owner.width, height: owner.height } : undefined
+    const liveHost = Array.from(root.current?.querySelectorAll<HTMLDivElement>('.glx-live-host') ?? [])
+      .find(host => host.dataset.path === path && host.dataset.block === placement?.id &&
+        host.closest<HTMLElement>('[data-page-id]')?.dataset.pageId === ownerPageId &&
+        host.querySelector('iframe') && typeof host.moveBefore === 'function')
+    setFocus({path, point, size, blockId: placement?.id, ownerPageId, liveHost})
+  })
   const inspect = (input: unknown) => glx({ type: 'office', ...scope, action: 'office.inspect', input })
   const edit = async (input: unknown, expectedRevision: number) => {
     const data = await track(glx({ type: 'office', ...scope, baseRevision: expectedRevision, action: 'office.edit', input }))
@@ -369,8 +446,47 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
   const onBindings = async (bindings: ProjectData['bindings'], change?: {path:string; before:string; after:string}) => {
     receive(await track(glx({ type: 'bindings', ...scope, bindings, change })))
   }
-  const closeEditor = () => { setEditing(false); setFocus(undefined) }
-  const viewProps = { project, pageId, readOnly: blocked, selected: ids, onSelect: select, onEdit, onOpen, cameraId, stateId, onError: setError }
+  const closeEditor = () => { setEditing(false); setFocus(undefined); setDeepPlay(false) }
+  const viewProps = { project, pageId, readOnly: blocked || preview, selected: ids,
+    onSelect: (value: string[]) => {
+      const choose = () => { setPicked(undefined); select(value) }
+      if (inputOwners.current.has('behavior')) afterInputs(choose)
+      else choose()
+    }, onEdit, onOpen, cameraId, stateId, onError: setError }
+  const startRun = (fresh = false) => afterInputs(() => {
+    if (fresh) setPreviewRun(run => run + 1)
+    else if (pausedPage && paused) {
+      if (pausedPage.id !== page.id) onPage(pausedPage.id)
+      scene(paused.stateId); camera(paused.cameraId)
+    }
+    setPaused(undefined)
+    setPicked(undefined)
+    setPreview(true)
+  })
+  const hit = picked?.revision === snapshot.revision ? picked : undefined
+  const placementId = hit ? hit.blockId : ids.length === 1 ? ids[0] : undefined
+  const host = project.canvas.blocks.find(b => b.pageId === page.id && b.id === placementId) ?? page
+  const original = project.files[host.path]
+  const surfaceInput = {
+    ...inline.surface,
+    onOriginalPointer: (...args: Parameters<typeof inline.surface.onOriginalPointer>) => {
+      if (!inputOwners.current.has('behavior')) return inline.surface.onOriginalPointer(...args)
+      void behaviorEditor.current?.flush()
+      return true
+    },
+    onOriginalDoubleClick: (...args: Parameters<typeof inline.surface.onOriginalDoubleClick>) =>
+      inputOwners.current.has('behavior') || inline.surface.onOriginalDoubleClick(...args),
+  }
+  const showBehavior = !preview && !focus && !inline.editing && !dialog && typeof original === 'string' &&
+    /\.html?$/i.test(host.path) && (!hit || hit.path === host.path)
+  const editBehavior = async (source: string) => {
+    const result = await commitSource(host.path, source, snapshot.revision)
+    if (hit) setPicked({ ...hit, revision: result.revision })
+  }
+  const connect = async (id: string, target: string) => {
+    await onEdit([{ op: 'outlet.set', pageId, blockId: placementId, id, target: target ? { pageId: target } : null }])
+    if (hit && latest.current) setPicked({ ...hit, revision: latest.current.snapshot.revision })
+  }
   const saveLabel = editing ? '正在编辑' : documentSaveLabel(snapshot)
   const next = pages[index + 1], previous = pages[index - 1]
   const file = focus && project.files[focus.path]
@@ -383,38 +499,62 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
         <button title="撤销" disabled={blocked || !snapshot.undoDepth} onClick={() => void history('undo').catch(report)}><Undo2 /></button>
         <button title="重做" disabled={blocked || !snapshot.redoDepth} onClick={() => void history('redo').catch(report)}><Redo2 /></button>
         <span className="glx-divider" />
-        <button disabled={blocked} title="放入 Office、网页、图片、音视频或为选中媒体添加字幕" onClick={() => void insert('insert').catch(report)}><FileUp />插入原件</button>
-        <button disabled={blocked} title="导入网页为新页" onClick={() => void insert('import').catch(report)}><FilePlus2 />导入网页</button>
-        <button disabled={blocked} onClick={() => onOpen(page.path)}><SquarePen />编辑本页</button>
-        <button disabled={blocked} onClick={() => setDialog('bindings')}><Link2 />数据联动</button>
+        <button disabled={blocked} title="放入 Office、网页、图片、音视频或为选中媒体添加字幕" onClick={() => afterInputs(() => void insert('insert').catch(report))}><FileUp />插入原件</button>
+        <button disabled={blocked} title="导入网页为新页" onClick={() => afterInputs(() => void insert('import').catch(report))}><FilePlus2 />导入网页</button>
+        <button disabled={blocked} onClick={() => onOpen(page.path, undefined, null)}><SquarePen />编辑本页</button>
+        <button disabled={blocked} onClick={() => afterInputs(() => setDialog('bindings'))}><Link2 />数据联动</button>
         <span className="glx-spacer" />
         <button disabled={snapshot.saving} title={saveLabel + ' · Ctrl+S'} onClick={() => void save()}><Save />{saveLabel === '已保存' ? '已保存' : '保存'}</button>
         <label className="glx-auto"><input type="checkbox" checked={autosave} disabled={snapshot.binding.kind !== 'file'}
           onChange={event => setAutosave(event.target.checked)} />自动保存</label>
-        <button onClick={() => setPreview(true)}><Play />预览</button>
-        <button className="glx-primary" onClick={() => void glx({ type: 'protection', ...scope })
-          .then(value => { setLocked(value); setDialog('deliver') }).catch(report)}><Send />交付</button>
-        <button title="原件与镜头" aria-pressed={inspector} onClick={() => setInspector(!inspector)}><PanelRight /></button>
+        <button title={pausedPage ? '继续 · ' + pausedPage.title : '试运行'} onClick={() => startRun()}><Play />{pausedPage ? '继续运行' : '试运行'}</button>
+        {pausedPage && <button onClick={() => startRun(true)}>{pausedPage.id === page.id ? '重新运行' : '从本页试运行'}</button>}
+        <button className="glx-primary" onClick={() => afterInputs(() => void glx({ type: 'protection', ...scopeOf(latest.current!.snapshot) })
+          .then(value => { setLocked(value); setDialog('deliver') }).catch(report))}><Send />交付</button>
+        <button title="原件与镜头" aria-pressed={inspector} onClick={() => afterInputs(() => setInspector(!inspector))}><PanelRight /></button>
       </> : <>
         <button disabled={!previous} onClick={() => onPage(previous.id)}><ArrowLeft />上一页</button>
         <span className="glx-count">{index + 1} / {pages.length}　{page.title}</span>
         <button disabled={!next} onClick={() => onPage(next.id)}>下一页<ArrowRight /></button>
         {page.nextPageId && <button onClick={() => onPage(page.nextPageId!)}>固定跳转</button>}
         <span className="glx-spacer" />
-        <button className="glx-primary" onClick={() => setPreview(false)}><Check />返回编辑</button>
+        <button onClick={() => startRun(true)}><Play />重新运行</button>
+        <button className="glx-primary" onClick={pauseRun}><Check />返回编辑</button>
       </>}
     </header>
     {error && <div className="glx-banner" role="alert">{error}<button title="关闭提示" onClick={() => setError('')}><X /></button></div>}
     <div className="glx-stage">
-      {!preview && rail && <GlxPageRail project={project} pageId={pageId} readOnly={blocked} onPage={onPage} onEdit={onEdit} onError={setError} onAdd={() => insert('new')} />}
-      <div className="glx-sheet"><GlxSurface {...viewProps} preview={preview} renderFile={(path, blockId) =>
-        <Original key={JSON.stringify([previewRun, pageId, blockId, path])} {...scope} pageId={pageId} path={path} blockId={blockId} />} /></div>
-      {!preview && inspector && <GlxInspector {...viewProps} onCamera={camera} onState={scene} />}
+      {rail && <GlxPageRail project={project} pageId={pageId} readOnly={blocked || preview}
+        onPage={id => {
+          if (!inline.editing && inputOwners.current.size === 1 && inputOwners.current.has('inspector')) onPage(id)
+          else afterInputs(() => onPage(id))
+        }} onEdit={onEdit} onError={setError} onAdd={() => insert('new')} />}
+      <div className="glx-sheet">
+        {(pausedPage && pausedPage.id !== pageId ? [pausedPage, page] : [page]).map(item => {
+          const visible = item.id === pageId
+          return <div key={item.id} className="glx-page-session" hidden={!visible}>
+            <GlxSurface {...viewProps} {...(visible ? surfaceInput : {})} pageId={item.id} preview={visible && preview}
+              selected={visible ? ids : []} cameraId={visible ? cameraId : paused?.cameraId} stateId={visible ? stateId : paused?.stateId}
+              renderFile={(path, blockId) =>
+                <Original key={JSON.stringify([scope.epoch, previewRun, item.id, blockId, path])} {...scope} project={project}
+                  pageId={item.id} path={path} blockId={blockId} active={active && !suspended}
+                  playing={visible && preview || !!(deepPlay && focus?.liveHost && focus.ownerPageId === item.id && focus.blockId === blockId)}
+                  onError={setError} />} />
+          </div>
+        })}
+        {showBehavior && <div className="glx-behavior-host"><GlxBehaviorEditor ref={behaviorEditor} onDirtyChange={behaviorDirty} key={JSON.stringify([pageId, placementId, host.path])}
+          source={original} hit={hit?.hit} pages={pages} pageId={pageId} outlets={host.outlets} disabled={blocked}
+          sharedCount={[...pages, ...project.canvas.blocks].filter(p => p.path === host.path).length}
+          onSource={editBehavior} onOutlet={connect} onCode={() => onOpen(host.path, undefined, placementId ?? null)} /></div>}
+      </div>
+      {inspector && <GlxInspector {...viewProps} ref={inspectorEditor} onDirtyChange={inspectorDirty}
+        onLocate={(pid, id) => { onPage(pid); select(id ? [id] : []) }} onCamera={camera} onState={scene} />}
     </div>
+    {inline.overlay}
     {imageBlock && project.files[imageBlock.path] !== undefined && <GlxImageEditor key={imageBlock.id}
       root={root} block={imageBlock} file={project.files[imageBlock.path]} revision={snapshot.revision} directory={workspaceDirectory}
       onChange={async change => receive(await track(glx({ type: 'image', ...scope, pageId, blockId: imageBlock.id, change })))}
-      onClose={() => setImageId(undefined)} onSource={() => setFocus({ path: imageBlock.path, blockId: imageBlock.id })} />}
+      onClose={() => setImageId(undefined)} onSource={() => setFocus({ path: imageBlock.path, blockId: imageBlock.id, ownerPageId: imageBlock.pageId })} />}
     {dialog === 'deliver' && <GlxDeliveryDialog files={[...Object.keys(project.files), ...project.manifest.media ?? []]}
       documentId={documentId} epoch={snapshot.epoch} revision={snapshot.revision} workspaceDirectory={workspaceDirectory}
       protectedByPassword={locked} onClose={() => setDialog(undefined)}
@@ -423,12 +563,13 @@ export const GlxWorkspace = forwardRef<LessonDocumentEditorHandle, Props>(functi
       inspect={inspect} edit={edit} onClose={() => setDialog(undefined)} />}
     {focus && <section className="glx-deep" role="region" aria-label="原件编辑"
       style={snapshot.humanEditingBlocked ? { display: 'none' } : undefined}>
-      {typeof file === 'string' ? <Source key={focus.path} ref={editor} frame={{...scope, pageId, path: focus.path, blockId: focus.blockId}}
+      {typeof file === 'string' ? <Source key={focus.path} ref={editor} frame={{...scope, pageId: focus.ownerPageId ?? pageId, path: focus.path, blockId: focus.blockId}}
+        liveHost={focus.liveHost} size={focus.size} onPlaying={setDeepPlay}
         path={focus.path} source={file} revision={snapshot.revision} point={focus.point} onClose={closeEditor} onDirtyChange={setEditing}
         onOrganize={async picked => {
-          const target = focus.blockId
-            ? { kind: 'course-instance' as const, surfaceId: pageId, instanceId: focus.blockId }
-            : { kind: 'course-surface' as const, surfaceId: pageId }
+          const target = !focus.ownerPageId ? { kind: 'source-asset' as const, path: focus.path }
+            : focus.blockId ? { kind: 'course-instance' as const, surfaceId: focus.ownerPageId, instanceId: focus.blockId }
+              : { kind: 'course-surface' as const, surfaceId: focus.ownerPageId }
           const selection = captureSelection(snapshot, [target], focus.path)
           const focusText = picked
             ? `请优先处理我在预览中点选的文字，文字片段为 ${JSON.stringify(picked.text)}，画面中的位置为 ${JSON.stringify(picked.location)}。`

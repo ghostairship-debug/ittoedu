@@ -1,0 +1,44 @@
+.glx-inline-input,
+.glx-inline-outline {
+  box-sizing: border-box;
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  z-index: 2147483646;
+  border: 0;
+  border-radius: 1px;
+  outline: 1.5px solid #0b9685;
+  outline-offset: 2px;
+}
+.glx-inline-outline {
+  pointer-events: none;
+  background: rgb(11 150 133 / 5%);
+}
+.glx-inline-outline[data-moving=true] {
+  background: rgb(11 150 133 / 14%);
+  outline-style: dashed;
+}
+textarea.glx-inline-input {
+  display: block;
+  resize: none;
+  overflow: hidden;
+  color: #192e32;
+  background: white;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  cursor: text;
+  caret-color: currentColor;
+  field-sizing: content;
+}
+.glx-inline-input::selection { color: white; background: #087966; }
+textarea.glx-inline-input[data-detached=true] {
+  position: fixed;
+  left: 30vw;
+  bottom: 10vh;
+  width: 40vw;
+  height: 100px;
+  padding: 10px;
+  font: 16px/1.5 sans-serif;
+  overflow: auto;
+}

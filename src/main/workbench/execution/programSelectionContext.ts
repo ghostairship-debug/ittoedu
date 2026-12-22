@@ -1,5 +1,22 @@
 import { projectSummary, type ProjectData } from '../../../core/v2/guolingProject'
-import type { ExecutionDocumentReference } from '../../../shared/workbench/executionDesktop'
+import { glxPageSelections, type ExecutionDocumentReference } from '../../../shared/workbench/executionDesktop'
+import type { ToolTarget } from '../../../shared/workbench/tools'
+
+/** Source-only focus has no implicit background page. Explicit page pins
+ * still travel alongside it, on both the inline and tool-backed paths. */
+export function programSelections(project: ProjectData, revision: number, document: {
+  glxSelection?: ExecutionDocumentReference['glxSelection']; selection?: readonly ToolTarget[]
+}) {
+  const paths = [...new Set(document.selection?.flatMap(item => item.kind === 'source-asset' ? [item.path] : []))]
+  for (const path of paths) {
+    if (!Object.hasOwn(project.files, path) || typeof project.files[path] !== 'string')
+      throw new Error('所选文本原件已改变，请重新选择。')
+  }
+  const pages = glxPageSelections(document)
+  const contexts = (pages.length || paths.length ? pages : [undefined])
+    .map(selection => programSelectionContext(project, revision, selection))
+  return { paths, contexts }
+}
 
 /** A selection tells the assistant which original a person is looking at.
  * It grants no rights. File and layout writes still go through the gateway. */

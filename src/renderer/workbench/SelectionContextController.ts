@@ -211,7 +211,7 @@ export function usePinnedSelection(documentId: string | null | undefined) {
 }
 export function selectionReference(value: SelectionCapture, writable: boolean, restrictToSelection = value.restrictToSelection === true): ExecutionDocumentReference {
   return { documentId: value.documentId, epoch: value.epoch, revision: value.revision, selection: structuredClone(value.targets),
-    writable: writable ? restrictToSelection ? structuredClone(value.targets) : [{ kind: 'document' }] : [] }
+    writable: writable ? restrictToSelection ? structuredClone(value.targets.filter(target => target.kind !== 'source-asset')) : [{ kind: 'document' }] : [] }
 }
 
 /** Pin the selection seen before the editor drained. Main maps that revision through the actual edit history. */

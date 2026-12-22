@@ -4,6 +4,7 @@ import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { childTargets, containsTarget, planTextSelectionReplacement, readTarget, targetFootprint, textSelectionTarget } from '../../src/core/tools/ToolTargets'
 import { mapAcknowledgedRange } from '../../src/core/tools/ToolReadCoverage'
 import type { DocumentModel } from '../../src/shared/workbench/document'
+import { executionContentOutputSchema, executionDocumentReferenceSchema, glxPageSelections } from '../../src/shared/workbench/executionDesktop'
 
 const document = { kind: 'document' } as const
 const first = { kind: 'course-surface', surfaceId: 'one' } as const
@@ -40,11 +41,30 @@ describe('GLX v2 tool addresses', () => {
     expect(childTargets(model, selected)).toEqual([{ label: 'cover.jpg', target: { ...image, stateId: 'reveal' } }])
     expect(readTarget(model, image)).toMatchObject({ id: 'cover', pageId: 'one', path: 'cover.jpg' })
     expect(readTarget(model, original)).toEqual({ id: 'library.png', path: 'library.png', size: 2, mimeType: 'image/png' })
-    for (const bad of [{ ...original, assetId: 'one.html' }, { kind: 'source-asset', path: 'one.html' } as const,
+    for (const bad of [{ ...original, assetId: 'one.html' }, { kind: 'source-asset', path: 'missing.html' } as const,
       { kind: 'markdown-range', from: 0, to: 1 } as const]) {
       expect(() => readTarget(model, bad)).toThrow()
       expect(containsTarget(document, bad, model)).toBe(false)
     }
+  })
+
+  it('reads a current unplaced text original without granting asset writes, binary or private metadata access', () => {
+    const model = fixture()
+    const target = { kind: 'source-asset', path: '原件/未放置.html' } as const
+    const input = { documentId: 'doc', epoch: 'e', revision: 2, writable: [], selection: [target] }
+    expect(glxPageSelections(executionDocumentReferenceSchema.parse(input))).toEqual([])
+    expect(executionDocumentReferenceSchema.safeParse({ ...input, writable: [target] }).success).toBe(false)
+    expect(executionContentOutputSchema.safeParse({ kind: 'content', documentId: input.documentId, target }).success).toBe(false)
+    model.resources.assets[target.path] = Buffer.from('修改前')
+    const before = targetFootprint(model, target)
+    model.resources.assets[target.path] = Buffer.from('人工稿')
+    expect(readTarget(model, target)).toBe('人工稿')
+    expect(targetFootprint(model, target)).not.toBe(before)
+    for (const scope of [document, first, image, target]) expect(containsTarget(scope, target, model)).toBe(false)
+    for (const path of ['library.png', '.guoling/deck.json', '../one.html', '未放置.html', 'constructor'])
+      expect(() => readTarget(model, { ...target, path })).toThrow()
+    delete model.resources.assets[target.path]
+    expect(() => readTarget(model, target)).toThrow()
   })
 
   it('confines block grants to the owning page and state, including reused originals', () => {

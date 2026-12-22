@@ -9,9 +9,12 @@ const object = z.strictObject
 export const id = z.string().min(1).refine(s => !!s.trim() && !/^\s*=|<\/?[a-z][^>]*>|[\x00-\x1f]/i.test(s), 'Expected a name, not markup or a formula')
 export const sourcePath = z.string().refine(isSourcePath, 'invalid-source-path')
 const size = z.number().positive()
+// The original owns its gesture and timing. Only its named exits vary by placement.
+export const outletTarget = object({ pageId: id, cameraId: id.optional() })
+const outlets = z.array(outletTarget.extend({ id })).optional()
 export const page = object({
   id, title: id, chapter: id.optional(), chapterPath: z.array(id).min(1).optional(),
-  path: sourcePath, width: size, height: size, nextPageId: id.optional(),
+  path: sourcePath, width: size, height: size, nextPageId: id.optional(), outlets,
 })
 export const mediaClip = object({ start: z.number().nonnegative(), end: size.optional() })
   .refine(c => c.end === undefined || c.end > c.start, '出点须晚于入点')
@@ -21,7 +24,7 @@ export const block = object({
   frame: object({ x: z.number(), y: z.number(), w: size, h: size, z: z.int() }),
   image: glxImageDisplaySchema.optional(),
   captions: sourcePath.regex(/\.vtt$/i).optional(),
-  clip: mediaClip.optional(),
+  clip: mediaClip.optional(), outlets,
 })
 const cameraFields = object({
   id, pageId: id, name: id, blockId: id.optional(),
@@ -55,7 +58,7 @@ const chapter: z.ZodType<Chapter> = object({
 })
 export const deckSchema = object({
   pages: z.array(page).min(1), toc: z.array(chapter), navigation: z.enum(['linear', 'authored']).optional(),
-  showToc: z.boolean().optional(),
+  showToc: z.boolean().optional(), showControls: z.boolean().optional(), entryPageId: id.optional(),
 })
 // A copied page keeps its authored HTML (including shared blocks) verbatim.
 // Remember its local control IDs in the saved relation, outside the edit API.
@@ -97,6 +100,12 @@ export interface ProjectSessionPort {
 }
 type DocumentName = keyof typeof projectDocumentSchemas
 type Page = z.output<typeof page>
+
+/** An explicit placement disambiguates a reused entry file. Older decks start at its first use. */
+export function entryPage({ deck, manifest }: Pick<ProjectData, 'deck' | 'manifest'>): Page {
+  return deck.pages.find(p => p.id === deck.entryPageId)
+    ?? deck.pages.find(p => p.path === manifest.entry) ?? deck.pages[0]
+}
 
 // Split runs when a reorder separates members of one chapter. Each leaf owns its pages once.
 export function buildToc(pages: readonly Page[]): Chapter[] {
@@ -150,19 +159,29 @@ export function parseProject(input: unknown): ProjectData {
   const { manifest, deck, canvas, bindings } = data
   const getPage = unique(deck.pages)
   const getBlock = unique(canvas.blocks)
-  unique(canvas.cameras)
+  const getCamera = unique(canvas.cameras)
   unique(canvas.states)
   unique(bindings.links)
   unique(bindings.trials ?? [])
   const file = sourceIndex(Object.keys(data.files))
   const source = manifest.media ? sourceIndex([...Object.keys(data.files), ...manifest.media]) : file
   manifest.entry = file(manifest.entry)
+  const checkOutlets = (items: Page['outlets']) => {
+    if (!items) return
+    unique(items)
+    for (const target of items) {
+      getPage(target.pageId)
+      if (target.cameraId && getCamera(target.cameraId).pageId !== target.pageId) throw new Error('wrong-outlet-camera-page')
+    }
+  }
   const owners = new Map<string, boolean>([[manifest.entry, true]])
   for (const p of deck.pages) {
     p.path = file(p.path)
     if (p.nextPageId) getPage(p.nextPageId)
+    checkOutlets(p.outlets)
     owners.set(p.path, true)
   }
+  if (deck.entryPageId && getPage(deck.entryPageId).path !== manifest.entry) throw new Error('wrong-entry-page')
   const toc = buildToc(deck.pages)
   if (JSON.stringify(deck.toc) !== JSON.stringify(toc)) {
     // Earlier v2 documents split a mixed chapter into adjacent named runs.
@@ -171,6 +190,7 @@ export function parseProject(input: unknown): ProjectData {
   }
   for (const b of canvas.blocks) {
     getPage(b.pageId)
+    checkOutlets(b.outlets)
     b.path = source(b.path)
     if (b.clip && !manifest.media?.includes(b.path)) throw new Error('只能裁剪音视频对象')
     if (b.captions) b.captions = file(b.captions)

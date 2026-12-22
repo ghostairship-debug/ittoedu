@@ -35,8 +35,7 @@ async function screen(frame: Locator, point: { x: number; y: number }) {
   return { x: box.x + point.x * box.width / 1280, y: box.y + point.y * box.height / 720 }
 }
 
-// Switching to preview removes the editor rail and inert state. Wait for the
-// compositor to send a real pointer move into the scaled child before clicking.
+// Wait for the compositor to route a real pointer move into the running child.
 async function clickAt(page: Page, frame: Locator, point: { x: number; y: number }, target: string) {
   await expect.poll(async () => {
     const { x, y } = await screen(frame, point)
@@ -49,29 +48,30 @@ async function clickAt(page: Page, frame: Locator, point: { x: number; y: number
 }
 
 const action = (page: Page, name: string) => page.locator('.glx-actions').getByRole('button', { name, exact: true })
-const surface = (page: Page) => page.locator('.glx-surface-page iframe.glx-frame')
+const sheet = (page: Page) => page.locator('.glx-page-session:not([hidden]) .glx-surface-page')
+const surface = (page: Page) => sheet(page).locator(':scope > .glx-surface-original iframe.glx-frame')
 const editor = (page: Page) => page.locator('.glx-source-editor')
 
 async function editText(page: Page, before: string, after: string) {
   const frame = surface(page)
   const label = await content(frame, '.label')
-  // When leaving preview, the inspector and page rail resize the surface.
-  // The double click belongs to the editor overlay, not the live child.
+  // After pausing the double click should again land on the editing surface.
   await expect.poll(async () => {
     const point = await screen(frame, label)
     await page.mouse.move(point.x - 2, point.y)
     await page.mouse.move(point.x, point.y)
-    return page.locator('.glx-surface-page').evaluate((el, p) =>
+    return sheet(page).evaluate((el, p) =>
       el.matches(':hover') && document.elementFromPoint(p.x, p.y) === el, point)
   }).toBe(true)
   const point = await screen(frame, label)
   await page.mouse.dblclick(point.x, point.y)
-  const field = editor(page).getByLabel('选中文字')
+  const field = sheet(page).getByLabel('原位编辑文字', { exact: true })
   await expect(field).toHaveValue(before)
+  await expect(field).toBeFocused()
+  await expect(editor(page)).toHaveCount(0)
   await field.fill(after)
   await field.press('Enter')
-  await expect(editor(page).frameLocator('iframe').locator('.label')).toHaveText(after)
-  await editor(page).getByRole('button', { name: '返回画布' }).click()
+  await expect(field).toHaveCount(0)
   await expect(frame.contentFrame().locator('.label')).toHaveText(after)
 }
 
@@ -148,7 +148,7 @@ test('拖动按钮子图形后文字与命中区域一起移动，撤销、重�
     const page = cold.page, frame = surface(page), body = frame.contentFrame()
     await expect(body.locator('.label')).toHaveText('月标')
     expect(await content(frame, '.pin')).toEqual(moved)
-    await action(page, '预览').click()
+    await action(page, '试运行').click()
     await expect(action(page, '上一页')).toBeDisabled()
     await expect(body.locator('#counter')).toHaveText('0')
     await clickAt(page, frame, old, 'main')

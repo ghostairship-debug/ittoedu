@@ -4,7 +4,7 @@ import { documentSourceReplacement } from '../../../shared/document/sourceMerge'
 import { reconcileHtmlRewrite } from '../../../shared/html/htmlRewrite'
 import { programWritingContext } from './programWritingContext'
 import { FROZEN_HTML_DRAFT, FROZEN_HTML_INPUT, hasTextAlternatives, htmlOpenPreview, htmlSourceInputs, ordinaryInput, ordinaryPage, pageHandEdits, writtenPages } from './ordinaryReply'
-import { programSelectionContext } from './programSelectionContext'
+import { programSelections } from './programSelectionContext'
 import { boundedModelValue, modelJsonBytes } from '../../../core/tools/modelDeliveryBudget'
 import { htmlAuthorRead } from '../../../core/tools/htmlAuthorRead'
 import type { PageSource } from '../../../shared/html/pageSources'
@@ -2798,6 +2798,7 @@ export class ExecutionEngine {
         }
         const selection = []
         for (const scope of document.selection ?? []) {
+          if (scope.kind === 'source-asset' && !snapshot.model.resources.glx) throw new Error('文本原件引用需要当前 GLX 工程')
           const handle = await this.options.gateway.issueTarget(runId, document.documentId, scope, { readOnly: true })
           // S04-T06: the selected content travels with the task, so a local edit needs no first read.
           // A continuation must still observe the current document before any side effect.
@@ -3066,10 +3067,12 @@ export class ExecutionEngine {
       for (const doc of glxDocuments) {
         const data = modelToProjectData(doc.model)
         const owner = frozen.documents.find(item => item.documentId === doc.documentId)
-        const choices = owner ? glxPageSelections(owner) : []
-        for (const selected of choices.length ? choices : [undefined])
+        const { paths, contexts } = programSelections(data, doc.revision, owner ?? {})
+        if (paths.length) automatic.push({ role: 'system', content: '当前 GLX 原件（数据）：\n'
+          + JSON.stringify({ documentId: doc.documentId, revision: doc.revision, source: 'project', originals: paths }) })
+        for (const selected of contexts)
           automatic.push({ role: 'system', content: '当前 GLX 工程（数据）：\n'
-            + JSON.stringify({ documentId: doc.documentId, ...programSelectionContext(data, doc.revision, selected), office: Object.keys(data.files).filter(path => /\.(xlsx|docx|pptx)$/i.test(path)) }) })
+            + JSON.stringify({ documentId: doc.documentId, ...selected, office: Object.keys(data.files).filter(path => /\.(xlsx|docx|pptx)$/i.test(path)) }) })
       }
       if (professional && !options?.frozenReview) {
         const coursewareMethod = taskSkills.some(entry => entry.skill === 'orchestrate-courseware' && !entry.path && entry.result.kind === 'read')

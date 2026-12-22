@@ -26,6 +26,8 @@ const executionEditTargetSchema = z.discriminatedUnion('kind', [
 export const executionSelectionTargetSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('course-surface'), surfaceId: id, stateId: id.nullable().optional() }).strict(),
   z.object({ kind: z.literal('course-instance'), surfaceId: id, instanceId: id, stateId: id.nullable().optional() }).strict(),
+  // A GLX original can be open without a page or a placed instance.
+  z.object({ kind: z.literal('source-asset'), path: id }).strict(),
   ...executionEditTargetSchema.options,
 ])
 export type ExecutionSelectionTarget = z.infer<typeof executionSelectionTargetSchema>
@@ -37,6 +39,7 @@ export type ExecutionMaterials = z.infer<typeof executionMaterialsSchema>
 export const webTaskAuthorizationSchema = z.object({ origins: z.array(z.string().url()), actions: z.array(z.enum(['submit', 'upload', 'download'])) }).strict()
 export type WebTaskAuthorization = z.infer<typeof webTaskAuthorizationSchema>
 const scope = z.union([z.object({ kind: z.literal('document') }).strict(), executionSelectionTargetSchema])
+  .refine((target): boolean => target.kind !== 'source-asset', '原件引用不提供写入授权')
 export const executionDocumentReferenceSchema = z.object({ documentId: id, epoch: id, revision: index, writable: z.array(scope), selection: z.array(executionSelectionTargetSchema).min(1).optional(),
   /** Composer identity; independent references may address the same document. */
   referenceId: id.optional(), pinned: z.boolean().optional(), displayLabel: id.optional(),

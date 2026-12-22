@@ -16,7 +16,7 @@ export type GlxImportSource = { path: string; embedded?: EmbeddedWorkbookOrigin 
 
 export type GlxDocumentScope = { documentId: string; epoch: string; baseRevision: number }
 export type GlxAction =
-  | { type: 'preview'; pageId: string; blockId?: string; editing?: boolean }
+  | { type: 'preview'; pageId: string; path?: string; blockId?: string; editing?: boolean }
   | { type: 'office'; action: 'office.inspect' | 'office.edit'; input: unknown }
   | { type: 'project'; operations: ProjectEditInput['operations'] }
   | { type: 'source'; path: string; source: string }

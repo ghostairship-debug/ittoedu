@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { assertSourcePath, pathKey, SourcePathError } from '../../../core/v2/projectPaths'
 import type { ProjectData, ProjectSessionPort } from '../../../core/v2/guolingProject'
-import { programSelectionContext } from '../execution/programSelectionContext'
+import { programSelections } from '../execution/programSelectionContext'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { mergedDocumentSource, planDocumentSourceMerge } from '../../../shared/document/sourceMerge'
 import { planProgramScriptMerge } from '../../../shared/html/programScriptMerge'
@@ -87,15 +87,17 @@ export class GlxWorkingCopyBridge {
     private readonly session: GlxWorkingCopySession,
     private readonly base: ProjectData['files'],
     private readonly directory: { dev: number; ino: number },
-    readonly summary: ReturnType<typeof programSelectionContext>,
+    readonly summary: ReturnType<typeof programSelections>['contexts'][number]
+      | { revision: number; originals: string[]; contexts: ReturnType<typeof programSelections>['contexts'] },
     private readonly media: Map<string, string>,
   ) {}
 
   static async materialize(session: GlxWorkingCopySession, temporaryRoot = tmpdir(), media?: GlxWorkingCopyHost['media'],
-    selection?: ExecutionDocumentReference['glxSelection']) {
+    selection?: ExecutionDocumentReference['glxSelection'], targets?: readonly import('../../../shared/workbench/tools').ToolTarget[]) {
     const project = session.snapshot()
     const base = structuredClone(project.files)
-    const summary = programSelectionContext(project, session.revision, selection)
+    const { paths, contexts } = programSelections(project, session.revision, { glxSelection: selection, selection: targets })
+    const summary = paths.length || contexts.length > 1 ? { revision: session.revision, originals: paths, contexts } : contexts[0]!
     const names = new Map<string, string>()
     for (const path of [...Object.keys(base), ...Object.keys(media ?? {})]) checkPath(path, names)
     const root = await mkdtemp(join(await realpath(temporaryRoot), 'guoling-native-'))

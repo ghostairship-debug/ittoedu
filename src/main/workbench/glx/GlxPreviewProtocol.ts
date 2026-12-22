@@ -22,14 +22,16 @@ interface Preview {
 const previews = new Map<string, Preview>()
 const active = new WeakMap<DocumentSession, Map<string, Preview>>()
 
-/** Only keep the current preview of a block in each window. Access-state
+/** Only keep the current preview of a placement or original in each window. Access-state
  * notifications and saves can leave the revision (and a playing video) intact. */
 export function registerGlxPreview(session: DocumentSession,
-  { webContentsId: owner, pageId, blockId, editing }: { webContentsId: number; pageId: string; blockId?: string; editing?: boolean },
+  { webContentsId: owner, pageId, path, blockId, editing }: {
+    webContentsId: number; pageId?: string; path: string; blockId?: string; editing?: boolean
+  },
   html: string) {
   const views = active.get(session) ?? new Map<string, Preview>()
   active.set(session, views)
-  const key = JSON.stringify([owner, pageId, blockId, !!editing])
+  const key = JSON.stringify([owner, pageId, pageId === undefined ? path : blockId, !!editing])
   const { epoch, revision } = session.readIdentity()
   const previous = views.get(key)
   // A geometry edit can leave the compiled frame (including its resources,

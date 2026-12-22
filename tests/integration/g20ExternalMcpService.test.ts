@@ -706,6 +706,12 @@ it('freezes the first precise disclosure per run, preserves exact-name discovery
   const files = await callTool(client, 'file.list', { source: 'project', project: focused.activeDocument.target })
   expect(files.isError, JSON.stringify(files.structuredContent.result)).toBe(false)
   expect((await client.listTools()).tools.map(tool => tool.name)).not.toContain('project.list')
+  const original = { kind: 'source-asset', path: 'card.html' }
+  f.ui.state = externalUiStateSchema.parse({ ...f.ui.state, selection: { documentId: course.documentId,
+    epoch: course.epoch, revision: course.revision, targets: [original] } })
+  const source = data(await callTool(client, 'workbench.state'))
+  expect(source.selection.targets).toEqual([{ ...original, target: expect.any(String) }])
+  expect(source.selection).not.toHaveProperty('glxSelection')
   for (const stale of [{ revision: current.revision + 1 }, { glxSelection: { pageId: 'start', blockIds: ['missing'] } }]) {
     f.ui.state = externalUiStateSchema.parse({ ...f.ui.state, selection: { ...current, ...stale } })
     expect(data(await callTool(client, 'workbench.state'))).toMatchObject({ selection: null,

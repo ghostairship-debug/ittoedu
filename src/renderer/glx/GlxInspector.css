@@ -97,7 +97,6 @@
 }
 
 .glx-inspector input[type=checkbox] { margin: 0 5px 0 0; accent-color: var(--accent); }
-.glx-inspector input[type=number]::-webkit-inner-spin-button { appearance: none; margin: 0; }
 .glx-inspector__actions,
 .glx-inspector__rect {
   display: grid;
@@ -117,3 +116,17 @@
 .glx-inspector__row > small { margin-right: auto; }
 .glx-inspector__editor { padding: 8px; border: 1px solid var(--border); border-radius: 7px; }
 .glx-inspector__editor > label { display: flex; align-items: center; }
+.glx-inspector__drafts {
+  position: sticky;
+  bottom: 0;
+  max-height: 38%;
+  overflow-y: auto;
+  background: var(--panel-bg);
+}
+.glx-inspector__draft {
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.glx-inspector__draft span { display: block; font-size: 11px; color: var(--text-secondary); }
+.glx-inspector__draft button:first-of-type { color: var(--green-deep); }

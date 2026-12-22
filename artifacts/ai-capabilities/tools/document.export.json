@@ -1,6 +1,6 @@
 {
   "catalog": "core",
-  "description": "从当前工程导出成品，自动装配依赖。",
+  "description": "导出当前 GLX 或将 HTML 导出为 html-offline，自动装配依赖。",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {

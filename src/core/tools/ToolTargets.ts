@@ -387,6 +387,14 @@ export function readTarget(model: DocumentModel, target: ToolTarget): unknown {
       throw new Error('GLX 图片原件已不存在')
     return { id: path, path, mimeType, size: model.resources.assets[path]!.byteLength }
   }
+  if (target.kind === 'source-asset' && model.resources.glx) {
+    // Resolve the exact current project member, never the manifest, private
+    // metadata, a binary attachment or a similarly named file on disk.
+    const files = modelToProjectData(model).files
+    if (!Object.hasOwn(files, target.path) || typeof files[target.path] !== 'string')
+      throw new Error('GLX 文本原件已不存在或不可作为文本读取')
+    return files[target.path]
+  }
   if (model.resources.glx) throw new Error('请选择 GLX 页面、对象或图片原件')
   if (target.kind === 'text-selection') return readEditableTargetContent(model, target).text
   if (target.kind === 'source-asset' && model.kind === 'text' && Object.hasOwn(model.resources.assets, target.path))

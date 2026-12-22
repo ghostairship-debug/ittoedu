@@ -1,3 +1,4 @@
+import { glxBehaviorOutlets } from '../../shared/html/glxBehaviorOutlets'
 import { indexHtmlElements } from '../../shared/html/htmlSourceScanner'
 import { isGlxImage, renderGlxImage } from '../../shared/workbench/glxImageDisplay'
 import { columnName, position } from '../../shared/workbench/xlsxCoordinates'
@@ -73,15 +74,22 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
   const workbook = workbookScript(sheets)
   const textOriginal = (path: string) => /\.(?:md|markdown|txt)$/i.test(path)
     ? renderTextOriginal(sources.text(path), path) : sources.text(path)
-  if (pages.length === 1 && !blocks.length && !states.length && !cameras.length && !pages[0].nextPageId && !usesToc(deck)) {
-    return { safe: await compileHtml(await textOriginal(pages[0].path), pages[0].path, sources, await script(workbook)) }
+  if (pages.length === 1 && !blocks.length && !states.length && !cameras.length &&
+    !pages[0].nextPageId && !pages[0].outlets?.length && !usesToc(deck)) {
+    const source = await textOriginal(pages[0].path)
+    // Disconnecting the last exit leaves the reusable original intact. Its
+    // explicit outlet calls still need to return normally, even without a shell.
+    const disconnected = glxBehaviorOutlets(source).length ? 'window.reader??={outlet(){}};' : ''
+    return { safe: await compileHtml(source, pages[0].path, sources, await script(disconnected + workbook)) }
   }
 
   const views = new Map<string, number>()
   const documents: string[] = []
   const elements = new Set<string>(['iframe'])
   const setup = await script('window.reader=window.frameElement?.reader??parent.reader;' + (workbook ? 'window.workbook=parent.workbook;' : ''))
-  async function view(path: string, block?: ProjectData['canvas']['blocks'][number]) {
+  async function view(placement: (typeof pages)[number] | (typeof blocks)[number]) {
+    const { path, outlets } = placement
+    const block = 'frame' in placement ? placement : undefined
     if (/\.xlsx$/i.test(path)) return workbookView(sheets, path)
     if (/\.(?:html?|docx|pptx|md|markdown|txt)$/i.test(path)) {
       if (!views.has(path)) {
@@ -95,7 +103,8 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
         views.set(path, documents.length)
         documents.push(await compileHtml(html, path, sources, setup))
       }
-      return '<iframe title="内容" data-view="' + views.get(path) + '"></iframe>'
+      const exits = outlets?.length ? ` data-outlets="${escapeHtml(JSON.stringify(outlets))}"` : ''
+      return `<iframe title="内容" data-view="${views.get(path)}"${exits}></iframe>`
     }
     if (isGlxImage(path)) {
       elements.add('img')
@@ -113,11 +122,11 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
 
   const sections: string[] = []
   for (const page of pages) {
-    const items = [await view(page.path)]
+    const items = [await view(page)]
     for (const block of blocks.filter(item => item.pageId === page.id)) {
       const { x, y, w, h, z } = block.frame
       items.push(`<div data-block="${escapeHtml(block.id)}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;z-index:${z}">` +
-        await view(block.path, block) + '</div>')
+        await view(block) + '</div>')
     }
     sections.push(`<section hidden data-page="${escapeHtml(page.id)}" style="width:${page.width}px;height:${page.height}px">` +
       items.join('') + '</section>')

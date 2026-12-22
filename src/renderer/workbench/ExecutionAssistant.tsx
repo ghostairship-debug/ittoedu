@@ -111,7 +111,7 @@ const restoredDocuments = (conversation: ConversationRecord): ExecutionDocumentR
   writable: (value.writeScope ?? []).flatMap<ExecutionDocumentReference['writable'][number]>(scope => {
     if (scope.kind === 'document') return [{ kind: 'document' as const }]
     const restored = executionSelectionTargetSchema.safeParse(scope)
-    return restored.success ? [restored.data] : []
+    return restored.success && restored.data.kind !== 'source-asset' ? [restored.data] : []
   }),
   referenceId: value.referenceId ?? value.contextRefId, pinned: value.pinned ?? true,
   ...(value.displayLabel ? { displayLabel: value.displayLabel } : {}),
@@ -174,7 +174,7 @@ export function documentsForPermission(documents: readonly ExecutionDocumentRefe
   return documents.map(document => {
     if (permission === 'read-only') return { ...structuredClone(document), writable: [] }
     if (!document.writable.length || document.writable.some(scope => scope.kind !== 'document')) return structuredClone(document)
-    return { ...structuredClone(document), writable: [{ kind: 'document' as const }, ...structuredClone(document.selection ?? [])] }
+    return { ...structuredClone(document), writable: [{ kind: 'document' as const }, ...structuredClone((document.selection ?? []).filter(target => target.kind !== 'source-asset'))] }
   })
 }
 

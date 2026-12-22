@@ -49,7 +49,7 @@ const command = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('add-page'), ...placement, importFile: z.boolean().optional() }),
   z.strictObject({ type: z.literal('insert'), ...placement, blockId: id.optional(), source: original.optional() }),
   z.strictObject({ type: z.literal('image'), ...placement, blockId: id, change: glxImageChangeSchema }),
-  z.strictObject({ type: z.literal('preview'), ...placement, blockId: id.optional(), editing: z.boolean().optional() }),
+  z.strictObject({ type: z.literal('preview'), ...placement, path: sourcePath.optional(), blockId: id.optional(), editing: z.boolean().optional() }),
   z.strictObject({ type: z.literal('deliver'), ...scope, request: glxDeliveryRequestSchema }),
   z.strictObject({ type: z.literal('protection'), ...scope }),
 ])
@@ -96,7 +96,8 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
   if (snapshot.revision !== baseRevision) throw new Error('工程已更新，请在当前稿上重试。')
   const renderOffice = (path: string, bytes: Uint8Array) => host.renderGlxOffice(path, bytes)
   if (input.type === 'preview') return createGlxPreview(session, snapshot, {
-    pageId: input.pageId, blockId: input.blockId, webContentsId: window.webContents.id, renderOffice, ...input.editing && { editing: true },
+    pageId: input.pageId, path: input.path, blockId: input.blockId, editing: input.editing,
+    webContentsId: window.webContents.id, renderOffice,
   })
   if (input.type === 'deliver') {
     const request = input.request

@@ -15,7 +15,21 @@ function App() {
   const [{project, revision}, update] = useState(window.initial)
   const [selected, onSelect] = useState([])
   const [view, setView] = useState({preview:false})
-  window.view = setView
+  window.view = args => setView(args.direct ? { ...args,
+    onOriginalPointer(event, path, point, empty) {
+      event.preventDefault()
+      event.currentTarget.setPointerCapture(event.pointerId)
+      if (!point.blockId) event.currentTarget.addEventListener('pointerup', last => {
+        // An iframe may reply after the user has already finished a short drag.
+        setTimeout(() => empty(last, true), 0)
+      }, {once:true})
+      return true
+    },
+    onOriginalDoubleClick(event, path, point) {
+      document.body.dataset.inner=JSON.stringify({path, point})
+      return true
+    }
+  } : args)
   window.updateProject = update
   return <div style={{height:'100vh'}} data-revision={revision}>
     <GlxSurface project={project} pageId="one" selected={selected} onSelect={onSelect}
@@ -68,11 +82,31 @@ it('edits grouped geometry in one transaction and runs real iframe controls at t
       await page.mouse.up()
     }
     const button = (name: string) => page.getByRole('button', { name, exact: true })
-    const view = (preview: boolean, cameraId?: string, stateId?: string) => page.evaluate(
-      args => (window as any).view(args), { preview, cameraId, stateId })
+    const view = (preview: boolean, cameraId?: string, stateId?: string, direct = false) => page.evaluate(
+      args => (window as any).view(args), { preview, cameraId, stateId, direct })
     const block = (id: string) => page.locator('[data-block-id="' + id + '"]')
+    const selected = () => page.locator('.glx-surface-block[data-selected=true]').evaluateAll(
+      nodes => nodes.map(node => node.getAttribute('data-block-id')))
     await ready(0)
     expect(await block('a').boundingBox()).toMatchObject({ x: 64, y: 84, width: 120, height: 80 })
+    await view(false, undefined, undefined, true)
+    await page.locator('[data-inner-edit=true]').first().waitFor()
+    await page.evaluate(() => {
+      const input = document.createElement('input')
+      input.style.position = 'fixed'
+      document.body.append(input)
+      input.focus({ preventScroll: true })
+    })
+    await page.mouse.dblclick(124, 124)
+    expect(JSON.parse((await page.locator('body').getAttribute('data-inner'))!)).toMatchObject({
+      path: 'card.html', point: { blockId: 'a', x: .5, y: .5, width: 120, height: 80 },
+    })
+    expect(await page.locator('body').getAttribute('data-open')).toBeNull()
+    expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('INPUT')
+    await drag(40, 50, 186, 190) // covers A, only two pixels of B
+    await expect.poll(selected).toEqual(['a'])
+    await view(false)
+    await page.locator('[data-inner-edit=false]').first().waitFor()
     await page.mouse.dblclick(124, 124)
     expect(JSON.parse((await page.locator('body').getAttribute('data-open'))!)).toMatchObject({
       path: 'card.html', point: { x: .5, y: .5, width: 120, height: 80 },
@@ -86,8 +120,31 @@ it('edits grouped geometry in one transaction and runs real iframe controls at t
     const group = session.snapshot().canvas.blocks.map(b => b.groupId)
     expect(group[0]).toBeTruthy()
     expect(group[1]).toBe(group[0])
+    await view(false, undefined, 'only-a')
+    await block('b').waitFor({ state: 'hidden' })
+    await drag(40, 50, 340, 190)
+    await view(false)
+    await block('b').waitFor({ state: 'visible' })
+    expect(await selected()).toEqual(['a'])
+    await page.mouse.move(124, 124)
+    await page.mouse.down()
+    await page.mouse.move(145, 149)
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    expect(await block('a').boundingBox()).toMatchObject({ x: 64, y: 84 })
+    expect(session.undoDepth).toBe(2)
     await page.mouse.click(50, 300)
-    await drag(124, 124, 400, 0)
+    await drag(40, 50, 186, 190)
+    expect(await selected()).toEqual(['a'])
+    await page.keyboard.down('Shift')
+    await page.mouse.click(284, 124)
+    expect(await selected()).toEqual(['a', 'b'])
+    await page.mouse.click(284, 124)
+    await page.keyboard.up('Shift')
+    expect(await selected()).toEqual(['a'])
+    await page.keyboard.press('Escape')
+    expect(await selected()).toEqual(['a', 'b'])
+    await drag(144, 84, 400, 0) // group frame, not the individual member
     await ready(3)
     expect(session.snapshot().canvas.blocks.map(b => b.frame.x)).toEqual([440, 600])
     // Resize around the opposite corner. Both items move/resize in one undo.
@@ -98,6 +155,27 @@ it('edits grouped geometry in one transaction and runs real iframe controls at t
     session.undo()
     await page.evaluate(value => (window as any).updateProject(value), current())
     await ready(5)
+    await drag(524, 124, 22, 11)
+    await ready(6)
+    expect(session.snapshot().canvas.blocks.map(b => [b.frame.x, b.frame.y])).toEqual([[462, 71], [600, 60]])
+    expect(await selected()).toEqual(['a'])
+    session.undo()
+    await page.evaluate(value => (window as any).updateProject(value), current())
+    await ready(7)
+    expect(session.snapshot().canvas.blocks.map(b => b.frame.x)).toEqual([440, 600])
+    await button('缩小').click()
+    await page.mouse.move(460, 228)
+    await page.mouse.down({ button: 'middle' })
+    await page.mouse.move(490, 238)
+    await page.mouse.up({ button: 'middle' })
+    const position = await block('a').boundingBox()
+    await view(true)
+    await block('b').waitFor({ state: 'hidden' })
+    expect(await block('a').boundingBox()).toEqual(position)
+    await view(false)
+    await block('b').waitFor({ state: 'visible' })
+    expect(await block('a').boundingBox()).toEqual(position)
+    await button('适应窗口').click()
     await view(true)
     await block('b').waitFor({ state: 'hidden' })
     const hit = page.frameLocator('iframe[title=a]').locator('button')
@@ -111,19 +189,19 @@ it('edits grouped geometry in one transaction and runs real iframe controls at t
     await view(false)
     await block('b').waitFor({ state: 'visible' })
     await button('取消组合').click()
-    await ready(6)
+    await ready(8)
     await page.mouse.click(60, 300)
     await page.mouse.click(500, 120)
     await button('置于顶层').click()
-    await ready(7)
+    await ready(9)
     const [a, b] = session.snapshot().canvas.blocks
     expect(a.frame.z).toBeGreaterThan(b.frame.z)
     await button('缩小').click()
     await drag(485, 149, 40, -80)
-    await ready(8)
+    await ready(10)
     expect(session.snapshot().canvas.blocks[0].frame).toMatchObject({ x: 490, y: -40 })
     await page.keyboard.press('Delete')
-    await ready(9)
+    await ready(11)
     expect(session.snapshot().canvas.blocks.map(b => b.id)).toEqual(['b'])
     expect(await page.locator('body').getAttribute('data-error')).toBeNull()
     expect(errors).toEqual([])

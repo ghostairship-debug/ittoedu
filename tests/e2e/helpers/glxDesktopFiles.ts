@@ -48,7 +48,9 @@ export function tab(page: Page, file: string) { return tabs(page).and(page.getBy
 export function active(page: Page) { return page.locator('.glx-workspace[data-active="true"]') }
 export function bar(page: Page) { return active(page).locator('.glx-actions') }
 export function action(page: Page, name: string) { return bar(page).getByRole('button', { name, exact: true }) }
-export function frame(page: Page) { return active(page).frameLocator('.glx-surface-page iframe.glx-frame') }
+export function frame(page: Page) {
+  return active(page).frameLocator('.glx-page-session:not([hidden]) .glx-surface-page > .glx-surface-original iframe.glx-frame')
+}
 export function heading(page: Page) { return frame(page).locator('h1') }
 export async function newTab(page: Page, name: string) {
   await page.getByLabel('新建标签页', { exact: true }).click()

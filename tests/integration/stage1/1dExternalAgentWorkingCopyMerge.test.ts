@@ -161,15 +161,20 @@ it('受管 ACP 仅在明确成功后回流，停止撤权不提交临时改动',
     workspaceRoot: async () => process.cwd(),
     managedConversation: { workspaceId: 'space', conversationId: 'thread', workingCopySession: async () => ({ session }) },
   } as unknown as ExternalMcpServiceOptions)
-  async function start() {
-    const task = await service.prepareManagedTask({ documents: [doc] })
+  async function start(original?: string) {
+    const task = await service.prepareManagedTask({ documents: [original
+      ? { ...doc, selection: [{ kind: 'source-asset', path: original }] } : doc] })
     expect(task.workingCopyRunId).toBe(run)
     expect(task.capabilityContext).toContain('project.edit')
-    const { root } = JSON.parse(task.capabilityContext.split('\n')[1]!)
+    const { root, project } = JSON.parse(task.capabilityContext.split('\n')[1]!)
+    if (original) {
+      expect(project).toMatchObject({ originals: [original], contexts: [] })
+      expect(project).not.toHaveProperty('pageId')
+    } else expect(project.pageId).toBe('home')
     return root as string
   }
   try {
-    const first = await start()
+    const first = await start('app.js')
     await writeFile(join(first, 'home.html'), '已中止')
     await service.suspendManaged()
     expect(existsSync(first)).toBe(false)

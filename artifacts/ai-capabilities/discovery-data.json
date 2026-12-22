@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "caeedf8609d17224756d6d18f91e1faf0e6db6798600e5c824317788172e589a",
+  "semanticVersion": "7a2821dd850d086794ed6bb4c322ebba3527baa8e5462b0582b4a27f9fcc9d59",
   "entries": [
     {
       "id": "ask_user",
@@ -182,7 +182,7 @@
         "html",
         "markdown"
       ],
-      "summary": "从当前工程导出成品，自动装配依赖。"
+      "summary": "导出当前 GLX 或将 HTML 导出为 html-offline，自动装配依赖。"
     },
     {
       "id": "file.archive",
@@ -390,7 +390,7 @@
         "html",
         "markdown"
       ],
-      "summary": "读当前稿及未存手改。source=project 时用相对 path 读原件，或用 section 读工程结构，仅限 deck、canvas、bindings。detail=object 打开 Office 原件或接管文本文件并取得 target。path 或 target 读正文时 offset 从 0 起，和 limit 均按 UTF-16 计。续读将 nextCursor 传给 cursor，省略 offset。可取原件、历史原图。source=jobs 配 job 查进度，after=0 起取日志。source=artifact 配 sourceId 取成果。"
+      "summary": "读当前稿含未存修改。detail=object 打开原件取 target。正文 offset 从 0 起，limit 按 UTF-16 计，续读用 cursor=nextCursor。project 用相对路径或 section 查结构。jobs 配 job 查进度，after=0 取日志。artifact 配 sourceId 取成果。"
     },
     {
       "id": "file.rename",
@@ -520,7 +520,7 @@
         "html",
         "markdown"
       ],
-      "summary": "create 仅新建。按 kind 或后缀新建空白 .glx、.docx、.xlsx、.pptx，省略 content 或传空串。文本须给 content，省略 path 和 name 建未命名稿，from 可指定副本来源。工程内用 source=project 和相对 path 新建原件，Office 原件的 from 可填工作区路径或计算成果的 source。Office 工具按 project:路径读写原件，工程工具负责排版。replace 用 content 替换当前稿。"
+      "summary": "create 仅新建。文本给 content，省略 path 和 name 建未命名稿。空白 GLX 或 Office 给 kind 或后缀，省略正文。from 指定副本来源，工程内用 source=project 和相对路径，Office 可从文件或计算成果导入。replace 替换当前稿。"
     },
     {
       "id": "glx-v2-bindings",

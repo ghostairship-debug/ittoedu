@@ -1,0 +1,175 @@
+import { useImperativeHandle, useReducer, useRef, useState, type Ref } from 'react'
+import type { ProjectData } from '../../core/v2/guolingProject'
+import type { ProjectEditInput } from '../../core/v2/projectEdit'
+
+type Operations = ProjectEditInput['operations']
+type Block = ProjectData['canvas']['blocks'][number]
+interface Draft {
+  key: string
+  pageId: string
+  blockId?: string
+  label: string
+  data: FormData
+  unconfirmed?: boolean
+  prepare(data: FormData, project: ProjectData): Operations
+  advance?(accepted: Operations): void
+}
+
+interface Props {
+  project: ProjectData
+  onEdit(operations: Operations): Promise<void>
+  onError(message: string): void
+  onDirtyChange?(dirty: boolean): void
+}
+export interface GlxInspectorHandle { flush(): Promise<boolean> }
+
+export const decimal = /^-?(?:\d+|\d*\.\d+)(?:e[+-]?\d+)?$/i
+function number(data: FormData, field: string) {
+  const text = String(data.get(field) ?? '').trim()
+  if (!decimal.test(text) || !Number.isFinite(Number(text)))
+    throw new Error('数字尚未填完')
+  return Number(text)
+}
+
+export function readRect(data: FormData) {
+  const x = number(data, 'x'), y = number(data, 'y'), w = number(data, 'w'), h = number(data, 'h')
+  if (w <= 0 || h <= 0) throw new Error('宽高必须大于零')
+  return { x, y, w, h }
+}
+
+export function blockDraft(block: Block, kind: 'frame' | 'clip', data: FormData): Draft {
+  const { id, pageId, path } = block
+  const frame = { ...block.frame }
+  let clip = block.clip
+  return {
+    key: kind + ':' + id, pageId, blockId: id, data,
+    label: kind === 'frame' ? '位置与尺寸' : '播放片段',
+    // If typing continued on the same block, the acknowledged value becomes
+    // the baseline for the newer input. It must not look like an external edit.
+    advance(accepted) {
+      for (const op of accepted) {
+        if (op.op === 'block.resize' && op.blockId === id) { frame.w = op.w; frame.h = op.h }
+        if (op.op === 'block.move' && op.blockId === id) { frame.x = op.x; frame.y = op.y }
+        if (op.op === 'block.trim' && op.blockId === id) clip = op.clip ?? undefined
+      }
+    },
+    prepare(fields, project) {
+      const current = project.canvas.blocks.find(b => b.id === id && b.pageId === pageId && b.path === path)
+      if (!current) throw new Error('原对象已移除或更换，请核对后处理这份输入')
+      if (kind === 'clip') {
+        const start = number(fields, 'start')
+        const end = fields.get('end') === '' ? undefined : number(fields, 'end')
+        if (start < 0 || (end !== undefined && end <= start)) throw new Error('入点不能为负，出点须晚于入点')
+        if (current.clip?.start === start && current.clip.end === end) return []
+        if (current.clip?.start !== clip?.start || current.clip?.end !== clip?.end)
+          throw new Error('原片段已变更，请先核对')
+        return [{ op: 'block.trim', blockId: id, clip: { start, end } }]
+      }
+      const next = readRect(fields)
+      // Preserve changes on untouched axes. Never overwrite a concurrent edit to the same axis.
+      for (const k of ['x', 'y', 'w', 'h'] as const) {
+        if (next[k] === frame[k]) next[k] = current.frame[k]
+        else if (current.frame[k] !== frame[k] && next[k] !== current.frame[k])
+          throw new Error('原对象的同一项已变更，请核对后再处理')
+      }
+      const ops: Operations = []
+      const { x, y, w, h } = next
+      if (current.frame.x !== x || current.frame.y !== y) ops.push({ op: 'block.move', blockId: id, x, y })
+      if (current.frame.w !== w || current.frame.h !== h) ops.push({ op: 'block.resize', blockId: id, w, h })
+      return ops
+    },
+  }
+}
+
+/** Only unsubmitted fields live here. Original block IDs and baselines survive page changes. */
+export function useGlxInspectorDrafts({ project, onEdit, onDirtyChange, onError }: Props, ref: Ref<GlxInspectorHandle>,
+  onViewSaved: () => void) {
+  const entries = useRef(new Map<string, Draft>())
+  const composing = useRef<string | null>(null)
+  const pending = useRef<Promise<boolean> | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [, redraw] = useReducer(n => n + 1, 0)
+  const drafts = entries.current
+  function changed() {
+    onDirtyChange?.(drafts.size > 0)
+    redraw()
+  }
+  function put(next: Draft) {
+    const old = drafts.get(next.key)
+    drafts.set(next.key, old ? { ...old, data: next.data, unconfirmed: false } : next)
+    changed()
+  }
+  function discard(key: string) {
+    if (composing.current === key) composing.current = null
+    if (drafts.delete(key)) changed()
+  }
+  function issue(draft: Draft, reason: string) {
+    const page = project.deck.pages.find(p => p.id === draft.pageId)
+    const item = project.canvas.blocks.find(b => b.id === draft.blockId)
+    return [page?.title, item?.path, draft.label, reason].filter(Boolean).join(' · ') + '。输入已保留。'
+  }
+
+  // A blur and a save/close request can arrive before React has re-rendered.
+  // They must wait for the same host receipt, including a rejection.
+  function write(operations: Operations, submitted: Draft[], after?: () => void, disable = true) {
+    if (disable) setBusy(true)
+    const run = async () => {
+      try {
+        if (operations.length) await onEdit(operations)
+        for (const entry of submitted) {
+          if (drafts.get(entry.key) === entry) {
+            drafts.delete(entry.key)
+            if (entry.key === 'view') onViewSaved()
+          } else entry.advance?.(operations)
+        }
+        if (submitted.length) changed()
+        after?.()
+        return true
+      } catch (e) {
+        for (const entry of submitted) entry.unconfirmed = true
+        onError(e instanceof Error ? e.message : String(e))
+        return false
+      }
+    }
+    pending.current = run().finally(() => {
+      pending.current = null
+      if (disable) setBusy(false)
+    })
+    return pending.current
+  }
+  function send(mode: 'leave' | 'flush' | 'apply', key?: string, after?: () => void) {
+    const complete = (ok: boolean) => {
+      if (ok && mode === 'flush' && drafts.size) {
+        onError('提交期间检查器有新输入，已保留，请确认后重试。')
+        return false
+      }
+      return ok
+    }
+    if (pending.current) return pending.current.then(complete)
+    const operations: Operations = []
+    const ready: Draft[] = []
+    for (const d of drafts.values()) {
+      if (key && key !== d.key) continue
+      try {
+        if (composing.current === d.key) throw new Error('请先完成输入法选字')
+        const changes = d.prepare(d.data, project)
+        if (changes.length && d.unconfirmed && mode !== 'apply') throw new Error('上次写入未确认，请核对后重新应用')
+        operations.push(...changes)
+        ready.push(d)
+      } catch (e) {
+        if (mode === 'leave') continue
+        onError(issue(d, e instanceof Error ? e.message : String(e)))
+        return Promise.resolve(false)
+      }
+    }
+    if (!ready.length) return Promise.resolve(!drafts.size)
+    return write(operations, ready, after, mode === 'apply' || ready.some(d => d.key === 'view')).then(complete)
+  }
+  useImperativeHandle(ref, () => ({ flush: () => send('flush') }))
+  async function commit(operations: Operations, after?: () => void) {
+    if (busy || !operations.length) return
+    if ((pending.current || drafts.size) && !await send('flush')) return
+    await write(operations, [], after)
+  }
+  return { drafts, put, discard, send, busy, commit, composing }
+}

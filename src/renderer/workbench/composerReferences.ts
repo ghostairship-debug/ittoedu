@@ -8,6 +8,7 @@ export function referenceIdentity(reference: ExecutionDocumentReference): string
   return reference.referenceId ?? `${reference.documentId}:${JSON.stringify(reference.selection ?? reference.glxSelection ?? [])}`
 }
 export function targetLabel(target: ExecutionSelectionTarget): string {
+  if (target.kind === 'source-asset') return target.path
   if (target.kind === 'course-surface') return '当前页面'
   if (target.kind === 'course-instance') return '所选内容块'
   if (target.kind === 'html-author-field' && target.field === 'text') {

@@ -1,4 +1,4 @@
-import type { ProjectData } from '../../core/v2/guolingProject'
+import { entryPage, type ProjectData } from '../../core/v2/guolingProject'
 import { z } from 'zod'
 import type { DocumentModel, DocumentSnapshot } from './document'
 import type { ObservationResult } from './toolPorts'
@@ -67,7 +67,8 @@ export function glxObservationTarget(snapshot: DocumentSnapshot, options: {
   if (!projectId || model.kind !== 'text') return
   try {
     const decode = (key: string) => JSON.parse(new TextDecoder().decode(model.resources.assets['.guoling/' + key + '.json']))
-    const { pages }: ProjectData['deck'] = decode('deck')
+    const deck: ProjectData['deck'] = decode('deck')
+    const { pages } = deck
     const { states, blocks }: ProjectData['canvas'] = decode('canvas')
     const { path, pageId } = options
     let page = pages.find(item => item.id === pageId)
@@ -75,8 +76,7 @@ export function glxObservationTarget(snapshot: DocumentSnapshot, options: {
       const matches = pages.filter(item => item.path === path || blocks.some(b => b.pageId === item.id && b.path === path))
       page = matches.find(item => item.id === pageId) ?? (matches.length === 1 ? matches[0] : undefined)
     } else if (!pageId) {
-      const entry = JSON.parse(model.source).entry
-      page = pages.find(item => item.path === entry) ?? pages[0]
+      page = entryPage({ deck, manifest: JSON.parse(model.source) })
     }
     if (!page) return
     const locationId = page.id

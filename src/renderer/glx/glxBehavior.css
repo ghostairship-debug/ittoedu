@@ -1,0 +1,59 @@
+.glx-behavior {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 232px;
+  max-width: 100%;
+  max-height: min(440px, 65vh);
+  overflow: auto;
+  padding: 10px 12px;
+  color: var(--text-primary, #203638);
+  font-size: 12px;
+  line-height: 1.5;
+  background: var(--panel-bg, white);
+  border: 1px solid var(--border, #dae3e3);
+  border-radius: 10px;
+  box-shadow: 0 5px 18px #12323817, 0 1px 4px #12323809;
+  pointer-events: auto;
+  cursor: default;
+}
+.glx-behavior:has(>button:only-child) { width: max-content; padding: 4px }
+.glx-behavior :is(header, label, button, .glx-behavior-motion) {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.glx-behavior header strong, .glx-behavior label span {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.glx-behavior svg { width: 15px; height: 15px; color: #087e71; flex: none }
+.glx-behavior :is(button, select, input) {
+  min-width: 0;
+  max-width: 100%;
+  color: inherit;
+  font: inherit;
+  background: inherit;
+  border-radius: 6px;
+  border: 1px solid var(--border, #dae3e3);
+  height: 29px;
+  padding: 0 6px;
+  box-sizing: border-box;
+}
+.glx-behavior button { cursor: pointer; justify-content: center }
+.glx-behavior button:hover, .glx-behavior select:hover { border-color: #087e71 }
+.glx-behavior :is(header, .glx-behavior-motion) button { border: 0; margin-left: auto; height: 24px }
+.glx-behavior :is(header, .glx-behavior-motion) button:hover { background: #087e7114 }
+.glx-behavior select { flex: 1; cursor: pointer }
+.glx-behavior input { width: 72px }
+.glx-behavior small { color: var(--text-secondary, #607179); font-size: 11px; overflow-wrap: anywhere }
+.glx-behavior small[role="alert"] { color: #a24119 }
+.glx-behavior-exits { display: grid; gap: 6px }
+.glx-behavior-exits label { flex-wrap: wrap }
+.glx-behavior-exits label small { width: 100% }
+.glx-behavior-exits select { flex: 0 0 63% }
+.glx-behavior :disabled { opacity: .6; cursor: default }

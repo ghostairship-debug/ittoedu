@@ -22,6 +22,28 @@
         "nextPageId": {
           "$ref": "#/$defs/__schema1"
         },
+        "outlets": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "cameraId": {
+                "$ref": "#/$defs/__schema1"
+              },
+              "id": {
+                "$ref": "#/$defs/__schema1"
+              },
+              "pageId": {
+                "$ref": "#/$defs/__schema1"
+              }
+            },
+            "required": [
+              "pageId",
+              "id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "path": {
           "type": "string"
         },
@@ -77,6 +99,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "entryPageId": {
+      "$ref": "#/$defs/__schema1"
+    },
     "navigation": {
       "enum": [
         "linear",
@@ -90,6 +115,9 @@
       },
       "minItems": 1,
       "type": "array"
+    },
+    "showControls": {
+      "type": "boolean"
     },
     "showToc": {
       "type": "boolean"

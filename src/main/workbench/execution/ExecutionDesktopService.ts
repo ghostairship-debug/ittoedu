@@ -107,7 +107,7 @@ function operationFailure(error: unknown, type: unknown): DesktopOperationError 
 function listed(records: ConversationRecord[]): ConversationRecord[] { return records.filter(record => !record.element) }
 /** An object or document block that still exists is the same target after other edits; a text range never is. */
 function targetStillExists(snapshot: DocumentSnapshot, target: ExecutionDocumentReference['writable'][number]): boolean {
-  if (target.kind !== 'course-instance' && target.kind !== 'course-surface' && target.kind !== 'html-author-field') return false
+  if (target.kind !== 'course-instance' && target.kind !== 'course-surface' && target.kind !== 'html-author-field' && target.kind !== 'source-asset') return false
   if (target.kind === 'html-author-field' && target.source) return false
   try { readTarget(snapshot.model, target); return true } catch { return false }
 }
@@ -804,6 +804,8 @@ export class ExecutionDesktopService {
           throw refused('请在网页中重新选择需要改写的文字。')
       }
       if (snapshot.epoch !== reference.epoch && !reference.pinned) throw executionInputError('document-session-changed')
+      if (!snapshot.model.resources.glx && reference.selection?.some(target => target.kind === 'source-asset'))
+        throw executionInputError('document-range-changed')
       if (snapshot.binding.kind === 'file') boundReadPaths.push(snapshot.binding.path)
       if (reference.pinned || snapshot.revision !== reference.revision) {
         try { reference = await continueDocumentTargets(this.options.documents.registry.get(reference.documentId), reference, new Set(), { followCurrent: reference.pinned === true }) }

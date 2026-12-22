@@ -175,6 +175,28 @@
             },
             "type": "object"
           },
+          "outlets": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "cameraId": {
+                  "$ref": "#/$defs/__schema0"
+                },
+                "id": {
+                  "$ref": "#/$defs/__schema0"
+                },
+                "pageId": {
+                  "$ref": "#/$defs/__schema0"
+                }
+              },
+              "required": [
+                "pageId",
+                "id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "pageId": {
             "$ref": "#/$defs/__schema0"
           },

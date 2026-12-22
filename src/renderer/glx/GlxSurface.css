@@ -54,10 +54,10 @@
   border: 0;
   object-fit: contain;
 }
-.glx-surface-original[inert] {
+.glx-surface[data-preview=false] .glx-surface-original {
   pointer-events: none;
 }
-.glx-surface[data-preview=false]:not([data-readonly=true]) .glx-surface-block {
+.glx-surface[data-preview=false]:not([data-readonly=true]) .glx-surface-block:not([data-inner-edit=true]) {
   cursor: move;
 }
 .glx-surface[data-preview=false] .glx-surface-block:is(:hover, [data-selected=true]) {
@@ -75,7 +75,26 @@
   z-index: 1;
   outline: 1.5px solid var(--glx-focus);
 }
-.glx-surface-selection > span {
+.glx-surface-selection > [data-move-selection] {
+  position: absolute;
+  pointer-events: auto;
+  cursor: move;
+}
+.glx-surface-selection > [data-move-selection]:is([data-move-selection=n], [data-move-selection=s]) {
+  left: 0;
+  right: 0;
+  height: 10px;
+}
+.glx-surface-selection > [data-move-selection]:is([data-move-selection=w], [data-move-selection=e]) {
+  top: 0;
+  bottom: 0;
+  width: 10px;
+}
+.glx-surface-selection > [data-move-selection=n] { top: -5px }
+.glx-surface-selection > [data-move-selection=s] { bottom: -5px }
+.glx-surface-selection > [data-move-selection=w] { left: -5px }
+.glx-surface-selection > [data-move-selection=e] { right: -5px }
+.glx-surface-selection > [data-resize] {
   position: absolute;
   pointer-events: auto;
   box-sizing: border-box;
@@ -86,12 +105,12 @@
   border-radius: 3px;
   background: white;
 }
-.glx-surface-selection > span::after {
+.glx-surface-selection > [data-resize]::after {
   content: '';
   position: absolute;
   inset: -4px;
 }
-.glx-surface-selection > span:hover {
+.glx-surface-selection > [data-resize]:hover {
   background: var(--glx-focus);
 }
 .glx-surface-marquee {

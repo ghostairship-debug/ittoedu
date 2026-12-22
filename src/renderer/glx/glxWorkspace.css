@@ -94,3 +94,15 @@
   .glx-stage > .glx-page-rail { position: absolute; left: 0; z-index: 3; }
   .glx-divider { display: none; }
 }
+
+.glx-sheet { position: relative; }
+.glx-page-session { position: absolute; inset: 0; }
+.glx-live-host, .glx-embedded-frame { position: relative; width: 100%; height: 100%; transform-origin: top left; }
+.glx-embedded-frame { position: absolute; inset: 0 auto auto 0; }
+.glx-load-failure { position: absolute; left: 6px; top: 6px; background: var(--panel-bg); color: var(--text-primary); padding: 6px; }
+.glx-behavior-host { position: absolute; z-index: 2; top: 12px; right: 12px; max-height: calc(100% - 72px); overflow: auto; }
+.glx-behavior-host:empty { display: none; }
+.glx-actions { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+.glx-actions > * { flex-shrink: 0; }
+.glx-actions > .glx-spacer { flex: 1 1 auto; }
+.glx-workspace[data-preview=true] .glx-inspector { pointer-events: none; opacity: .66; }

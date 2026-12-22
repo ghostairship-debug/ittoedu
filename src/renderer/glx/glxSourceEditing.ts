@@ -25,6 +25,11 @@ export const editorHit = z.object({
   origin: z.string().optional(), latex: z.string().optional(), pageIndex: z.number().int().optional(),
   display: z.string(), translate: z.string(), inverse: z.tuple([n, n, n, n]),
   rect: z.object({ x: n, y: n, width: n.nonnegative(), height: n.nonnegative() }),
+  modal: z.boolean().optional(),
+  inline: z.object({
+    x: n, y: n, width: n.nonnegative(), height: n.nonnegative(), offset: n.int().nonnegative(),
+    font: z.string(), color: z.string(), background: z.string(), lineHeight: n, letterSpacing: z.string(),
+  }).optional(),
   resize: glxResizeObservation.optional(), imageIndex: z.number().int().nonnegative().optional(),
   list: z.object({ host: z.string(), tag: z.string(), attribute: z.string(), key: z.string(),
     textIndex: z.number().int().nonnegative().optional() }).optional(),

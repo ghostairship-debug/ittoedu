@@ -98,6 +98,8 @@ it('keeps a filtered unsupported recovery grant empty on send rather than granti
 it('preserves surface grants and empty grants at each permission level', () => {
   const surface: ExecutionDocumentReference = { ...reference, writable: [{ kind: 'course-surface', surfaceId: 'surface-a' }] }
   expect(documentsForPermission([surface], 'workspace')).toEqual([surface])
+  const original = { ...reference, selection: [{ kind: 'source-asset' as const, path: 'C.html' }], writable: [{ kind: 'document' as const }] }
+  expect(documentsForPermission([original], 'workspace')).toEqual([original])
   expect(documentsForPermission([{ ...reference, writable: [] }], 'workspace')).toEqual([{ ...reference, writable: [] }])
   expect(documentsForPermission([reference], 'read-only')).toEqual([{ ...reference, writable: [] }])
 })

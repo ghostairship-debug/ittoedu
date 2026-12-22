@@ -395,7 +395,8 @@ export class ExternalMcpService implements ResidentMcpHandler {
               assertActive()
               if (host) {
                 if (host.session.revision !== revision) throw new Error('工程版本已改变，未生成旧版工作副本。')
-                const copy = await GlxWorkingCopyBridge.materialize(host.session, host.temporaryRoot, host.media, documents[0]!.glxSelection)
+                const copy = await GlxWorkingCopyBridge.materialize(host.session, host.temporaryRoot, host.media,
+                  documents[0]!.glxSelection, documents[0]!.selection)
                   .catch(() => { throw new Error('无法准备工程工作副本，请检查原件、媒体和磁盘可用空间。') })
                 try {
                   assertActive()
@@ -1375,8 +1376,12 @@ export class ExternalMcpService implements ResidentMcpHandler {
             if (observed.revision !== captured.revision) throw new Error('所选页面已改变')
             programSelectionContext(modelToProjectData(observed.model), observed.revision, glxSelection)
           }
+          if (!observed.model.resources.glx && mapped.selection.some(target => target.kind === 'source-asset'))
+            throw new Error('文本原件引用需要当前 GLX 工程')
           const targets = await Promise.all(mapped.selection.map(async target => ({ kind: target.kind,
-            target: await this.options.gateway.issueTarget(runId, captured.documentId, target, { readOnly: !owner.writable, observed }) })))
+            ...(target.kind === 'source-asset' && { path: target.path }),
+            target: await this.options.gateway.issueTarget(runId, captured.documentId, target,
+              { readOnly: target.kind === 'source-asset' || !owner.writable, observed }) })))
           selection = { documentId: captured.documentId, epoch: mapped.epoch, revision: mapped.revision, targets,
             ...(glxSelection && { glxSelection }) }
           toolProfile = executionContextToolProfile({ documents: [mapped] }, [document.glx ? 'glx-v2' : current.model.kind])

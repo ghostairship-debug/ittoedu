@@ -7,7 +7,8 @@ import type { DocumentModel } from '../../../src/shared/workbench/document'
 
 export const glxEditor = (page: Page) => page.locator('.glx-workspace[data-active="true"]').filter({ visible: true })
 export const glxButton = (page: Page, name: string | RegExp) => glxEditor(page).locator('.glx-actions').getByRole('button', { name, exact: true })
-export const blockNode = (page: Page, id: string) => glxEditor(page).locator('.glx-surface-block[data-block-id=' + JSON.stringify(id) + ']')
+const activeSurface = (page: Page) => glxEditor(page).locator('.glx-page-session:not([hidden]) .glx-surface')
+export const blockNode = (page: Page, id: string) => activeSurface(page).locator('.glx-surface-block[data-block-id=' + JSON.stringify(id) + ']')
 
 function formal(model: DocumentModel) {
   if (!isGlxV2Model(model)) throw new Error('Expected a GLX v2 author document')
@@ -44,7 +45,7 @@ export async function goPage(page: Page, project: ProjectData, id: string) {
   await button.click()
   await expect(button).toHaveAttribute('aria-current', 'page')
   await expect(glxEditor(page)).toHaveAttribute('data-active-page', id)
-  await expect(glxEditor(page).locator('.glx-surface-page > .glx-surface-original iframe.glx-frame')).toBeVisible()
+  await expect(activeSurface(page).locator('.glx-surface-page > .glx-surface-original iframe.glx-frame')).toBeVisible()
 }
 
 function headingRange(html: string, title: string) {
@@ -80,7 +81,14 @@ export async function editTitle(page: Page, documentId: string, oldTitle: string
   const bounds = await node.boundingBox()
   expect(bounds).toBeTruthy()
   const inputStartedAt = Date.now()
-  await node.dblclick()
+  // The title is a placement. Its inner text now opens the inline editor.
+  const selectFrame = async () => {
+    const box = (await node.boundingBox())!
+    await page.mouse.click(box.x + Math.min(2, box.width / 10), box.y + box.height / 3)
+    await expect(node).toHaveAttribute('data-selected', 'true')
+  }
+  await selectFrame()
+  await activeSurface(page).getByRole('button', { name: '编辑原件', exact: true }).click()
   const editor = glxEditor(page).getByRole('region', { name: '原件编辑' })
   const code = editor.getByLabel('原件源码')
   await expect(code).toHaveValue(source)
@@ -104,8 +112,7 @@ export async function editTitle(page: Page, documentId: string, oldTitle: string
   expect(redone.project).toEqual(edited.project)
   const moveStartedAt = Date.now()
   if (move) {
-    await node.click()
-    await expect(node).toHaveAttribute('data-selected', 'true')
+    await selectFrame()
     await page.keyboard.press('Shift+ArrowRight')
     await expect.poll(async () => titleBlock((await read()).project, newTitle).frame.x).toBe(title.frame.x + 10)
   }

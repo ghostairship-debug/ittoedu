@@ -69,7 +69,7 @@ it('edits a playback range per reference, keeping the original and sibling indep
   await apply('清除裁剪')
   expect(current().canvas.blocks[1].clip).toEqual(clip)
   expect(current().canvas.blocks[2].clip).toBeUndefined()
-  expect(screen.getByLabelText('入点（秒）')).toHaveValue(0)
+  expect(screen.getByLabelText('入点（秒）')).toHaveDisplayValue('0')
   expect(current().manifest.media).toEqual(['示例.mp4'])
 })
 

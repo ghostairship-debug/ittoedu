@@ -22,6 +22,7 @@ type OfficeDestination = { id: string } | WorkspaceCellTarget | WorkspaceWordTar
 // Only tab lifecycle and the last committed view are shared between text and GLX.
 export type LessonDocumentEditorHandle = Omit<SourceEditor, 'session'> & {
   insertGlx?(source: () => Promise<GlxImportSource | undefined>): Promise<void>
+  glxOriginal?(): string | undefined
   glxSelection?(): { pageId: string; blockIds: string[] } | undefined
   session: Pick<SourceEditor['session'], 'documentId' | 'committedDocument' | 'subscribe' | 'drain' | 'dispose'
     | 'suspendForClose' | 'resumeAfterCloseCancelled'> & { getSnapshot(): { dirty: boolean } }

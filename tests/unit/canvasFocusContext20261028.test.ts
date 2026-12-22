@@ -9,6 +9,7 @@ import type { ModelEvent, ModelProvider, ModelRequest, ModelSelection } from '..
 import { executionContextToolProfile } from '../../src/main/workbench/execution/ExecutionContextProjection'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
+import { ordinaryPage } from '../../src/main/workbench/execution/ordinaryReply'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
@@ -137,28 +138,32 @@ it('groups a focus with its own page without merging independent pages or broade
   }
 })
 
-it.each(['object', 'object-with-page', 'read-only', 'code-edit'] as const)('passes a %s focus to the model with explicit workspace and project reads', async focus => {
+it.each(['object', 'object-with-page', 'read-only', 'code-edit', 'unplaced'] as const)('passes a %s focus to the model with explicit workspace and project reads', async focus => {
   const directory = await mkdtemp(path.join(tmpdir(), 'canvas-focus-context-'))
   directories.push(directory)
   const host = new DocumentHostService(path.join(directory, 'documents'))
   const oldText = "root.style.setProperty('--caption-motion', '0px')"
   const newText = "root.style.setProperty('--caption-motion', '12px')"
   const source = '<p id="caption">Editable kinetic caption</p><script>const root=document.querySelector("#caption");' + oldText + '</script>'
+  const unplaced = focus === 'unplaced', readOnly = focus === 'read-only' || unplaced
+  const selectedPath = unplaced ? '原件/C.html' : 'selected.html'
   const initial = await host.createGlx(createGlxModel({ title: '选中对象', entry: 'page.html', files: {
     'page.html': Buffer.from('<h1>页面</h1>'), 'selected.html': Buffer.from(source),
+    ...(unplaced && { [selectedPath]: Buffer.from('<p>未放置</p>') }),
     '.guoling/canvas.json': Buffer.from(JSON.stringify({ states: [], cameras: [],
       blocks: [{ id: 'focused', path: 'selected.html', pageId: 'start', frame: { x: 10, y: 20, w: 400, h: 150, z: 1 } }] })),
   } }))
   await writeFile(path.join(directory, 'reference.txt'), 'Explicit related file context')
-  const captured = captureSelection(initial, [sceneTarget('focused')], '所选对象')
-  const reference = selectionReference(captured, focus !== 'read-only')
+  const captured = captureSelection(initial, [unplaced ? { kind: 'source-asset', path: selectedPath } : sceneTarget('focused')], '所选对象')
+  const reference = selectionReference(captured, !readOnly)
   if (focus === 'object-with-page') reference.selection!.unshift({ kind: 'course-surface', surfaceId: 'start' })
-  const documents = [{ ...reference, glxSelection: glxPageSelections(reference)[0] }]
+  const [glxSelection] = glxPageSelections(reference)
+  const documents = [{ ...reference, ...(glxSelection && { glxSelection }) }]
   const requests: ModelRequest[] = []
   const provider: ModelProvider = { async *stream(request) {
     const index = requests.length
     requests.push(structuredClone(request))
-    const call = index === 0 ? { name: 'file.read', input: { source: 'project', path: 'selected.html' } }
+    const call = index === 0 ? { name: 'file.read', input: { source: 'project', path: selectedPath } }
       : index === 1 ? { name: 'file.read', input: { path: 'reference.txt' } }
         : index === 2 && focus === 'code-edit' ? { name: 'file.patch', input: { source: 'project', path: 'selected.html', oldText, newText } } : undefined
     const toolCalls = call ? [{ id: `focus-${index}`, name: call.name, argumentsText: JSON.stringify(call.input) }] : []
@@ -176,19 +181,27 @@ it.each(['object', 'object-with-page', 'read-only', 'code-edit'] as const)('pass
   try {
     const instruction = focus === 'code-edit' ? '仅调整所选网页块的代码动效，保留正文' : '核对所选网页块和 reference.txt，保留当前稿'
     const started = await engine.start({ conversationId: 'focused', taskId: 'focused', instruction,
-      selection: model, documents, workspaceRoot: directory, permission: focus === 'read-only' ? 'read-only' : 'workspace' })
+      selection: model, documents, workspaceRoot: directory, permission: readOnly ? 'read-only' : 'workspace' })
     const run = await engine.wait(started.runId)
     expect(run.status, JSON.stringify(run.failure)).toBe('completed')
     expect(requests).toHaveLength(focus === 'code-edit' ? 4 : 3)
     const first = requests[0].messages.map(message => String(message.content)).join('\n')
-    expect(first).toContain('"selection":["focused"]')
-    expect(first).toContain('selected.html')
+    if (unplaced) {
+      expect(first).toContain('"originals":["原件/C.html"]')
+      expect(first).not.toContain('"pageId":"start"')
+      const inline = await ordinaryPage({ conversationId: 'focused', taskId: 'focused', instruction, documents, permission: 'read-only',
+        selection: model, selectionSource: { role: 'conversation', reason: 'test' },
+        inputContext: { id: 's', capturedAt: 0, instruction, context: [], attachments: [] } }, initial, 'test', { registry: host.registry })
+      expect(inline?.files.map(file => file.path)).toEqual([selectedPath])
+      expect(inline?.material).toContain('<p>未放置</p>')
+    } else expect(first).toContain('"selection":["focused"]')
+    expect(first).toContain(selectedPath)
     for (const request of requests) {
       const names = request.tools!.map(tool => tool.name)
       expect(names).toContain('file.read')
-      expect(names.includes('project.edit')).toBe(focus !== 'read-only')
+      expect(names.includes('project.edit')).toBe(!readOnly)
     }
-    expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { content: source } })
+    expect(run.tools[0].result).toMatchObject({ kind: 'read', data: { content: unplaced ? '<p>未放置</p>' : source } })
     expect(JSON.stringify(run.tools[1].result)).toContain('Explicit related file context')
     expect(run.input.documents).toMatchObject(documents)
     expect(run.input.contentOutput).toBeUndefined()

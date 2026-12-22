@@ -151,16 +151,20 @@ async function moveAndAlign(page: Page, { dashboard, price }: TicketLayout) {
   }
   const tools = page.getByRole('group', { name: '画布工具' })
   const board = original(page, dashboard)
-  const income = await hit(board, '#income')
-  await drag(canvas.x + 14 * scale, canvas.y + 350 * scale, 1100, 220)
+  await drag(canvas.x + 14 * scale, canvas.y + 350 * scale, 1240, 330)
   const selected = page.locator('.glx-surface-block[data-selected=true]')
   await expect(selected).toHaveCount(2)
   await tools.getByLabel('组合', { exact: true }).click()
   await expect(tools.getByLabel('取消组合')).toBeEnabled()
-  await page.mouse.click(canvas.x + 8 * scale, canvas.y + 80 * scale)
+  await page.mouse.click(canvas.x - 8, canvas.y + 80 * scale)
   await expect(selected).toHaveCount(0)
-  await drag(income.x, income.y, 16, -55)
+  // Select the presentation, return to its group, then drag the frame, leaving HTML controls alone.
+  await page.mouse.click(canvas.x + 200 * scale, canvas.y + 500 * scale)
+  await expect(selected).toHaveCount(1)
+  await page.keyboard.press('Escape')
   await expect(selected).toHaveCount(2)
+  const group = (await page.locator('.glx-surface-selection').boundingBox())!
+  await drag(group.x + group.width / 4, group.y, 16, -55)
   const positions = () => selected.evaluateAll(items => items.map(element => {
     const { top, left } = (element as HTMLElement).style
     return [parseFloat(left), parseFloat(top)]
@@ -169,12 +173,19 @@ async function moveAndAlign(page: Page, { dashboard, price }: TicketLayout) {
   await expect(tools.getByLabel('右对齐')).toBeEnabled()
   await tools.getByLabel('右对齐').click()
   await expect.poll(positions).toEqual([[92, expect.closeTo(340, -1)], [623, expect.closeTo(340, -1)]])
-  await controls(page).getByRole('button', { name: '预览' }).click()
+  await controls(page).getByRole('button', { name: '试运行', exact: true }).click()
   await expect(async () => {
     const moved = await hit(board, '#income')
     await page.mouse.click(moved.x, moved.y)
     await checkRevenue(board.contentFrame().locator('#mainValue'), 135 * price, 1200)
   }).toPass({ timeout: 10000 })
+  await controls(page).getByRole('button', { name: '返回编辑' }).click()
+  // Pausing retains the authored tab. Switch it back before checking the occupancy data.
+  await checkRevenue(board.contentFrame().locator('#mainValue'), 135 * price)
+  await controls(page).getByRole('button', { name: '继续运行', exact: true }).click()
+  const ticketsTab = await hit(board, '#tickets')
+  await page.mouse.click(ticketsTab.x, ticketsTab.y)
+  await expect(board.contentFrame().locator('#mainValue')).toHaveText('67.5%')
   await controls(page).getByRole('button', { name: '返回编辑' }).click()
 }
 

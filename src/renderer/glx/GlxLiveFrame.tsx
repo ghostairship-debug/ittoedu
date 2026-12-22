@@ -1,0 +1,101 @@
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import type { ProjectData } from '../../core/v2/guolingProject'
+import type { FramePatch } from '../../shared/html/v2/glxFrameControl'
+import { framePatches, sameFrameInputs } from './glxLiveFramePatch'
+import './glxLiveFrame.css'
+
+type Snapshot = { url: string; source: string; project: ProjectData; revision: number }
+type Props = Snapshot & {
+  path: string; playing: boolean; active: boolean; pageId: string; blockId?: string
+  onError(message: string): void
+}
+type Pending = { request: number; edits: FramePatch[]; next: Snapshot; attempted: string }
+type Failure = { revision: number; url: string; reason: string; uncertain?: string }
+let sequence = 0
+
+/** A new URL authorizes the next load. Ordinary revisions never navigate an
+ * active frame. Serialize patches against the last acknowledged projection. */
+export function GlxLiveFrame(props: Props) {
+  const [run, setRun] = useState(0)
+  const reload = useCallback(() => setRun(value => value + 1), [])
+  return <Instance key={run} {...props} reload={reload} />
+}
+
+function Instance({ url, source, project, revision, path, pageId, active, playing, onError, reload }:
+  Props & { reload(): void }) {
+  const frame = useRef<HTMLIFrameElement>(null)
+  const [src] = useState(url)
+  const [ready, setReady] = useState(false)
+  const [applied, setApplied] = useState<Snapshot>({ url, source, project, revision })
+  const [pending, send] = useState<Pending>()
+  const [failure, fail] = useState<Failure>()
+  const started = useRef(false)
+  const stale = failure?.revision === revision && failure.url === url
+  const syncing = !stale && (!ready || !!pending || applied.revision !== revision || applied.url !== url)
+  const play = active && playing && !failure
+  const editable = active && !playing && !stale && !syncing
+  useLayoutEffect(() => {
+    if (play) started.current = true
+    if (ready) frame.current?.contentWindow?.postMessage({ type: 'glx.edit.control', playing: play, editable }, '*')
+  }, [ready, play, editable])
+
+  useLayoutEffect(() => {
+    if (!ready || pending || stale || !syncing) return
+    const next = { url, source, project, revision }
+    const uncertain = failure?.uncertain
+    const rejected = (reason: string) => started.current ? fail({ revision, url, reason, uncertain }) : reload()
+    // A failed receipt leaves the DOM uncertain. On undo, verify the reverse
+    // patch too, even if the source is once again the acknowledged version.
+    if (uncertain !== undefined && source !== applied.source && source !== uncertain) return rejected('上次修改未得到确认')
+    if (url !== applied.url || uncertain !== undefined) {
+      if (!sameFrameInputs(applied.project, project, path, pageId)) return rejected('依赖或跳转已变化')
+      const baseline = uncertain !== undefined && source === applied.source ? uncertain : applied.source
+      const edits = framePatches(baseline, source)
+      if (!edits) return rejected('结构或程序已变化')
+      if (edits.length) return send({ request: ++sequence, edits, next, attempted: uncertain ?? source })
+    }
+    fail(undefined)
+    setApplied(next)
+  }, [ready, pending, stale, syncing, url, source, project, revision, applied, failure, path, pageId, reload])
+
+  useLayoutEffect(() => {
+    if (!pending) return
+    const target = frame.current!.contentWindow!
+    const { next, request, edits, attempted } = pending
+    const finish = (ok: boolean) => {
+      if (ok) { setApplied(next); fail(undefined) }
+      else if (started.current) fail({ revision: next.revision, url: next.url, uncertain: attempted, reason: '局部修改未得到确认' })
+      else reload()
+      send(undefined)
+    }
+    function receive(event: MessageEvent) {
+      const m = event.data
+      if (event.source === target && m?.type === 'glx.edit.result' && m.request === request && m.revision === next.revision)
+        finish(m.ok === true)
+    }
+    window.addEventListener('message', receive)
+    const timer = window.setTimeout(() => finish(false), 2500)
+    target.postMessage({ type: 'glx.edit.patch', revision: next.revision, request, patches: edits }, '*')
+    return () => { clearTimeout(timer); window.removeEventListener('message', receive) }
+  }, [pending, reload])
+
+  useLayoutEffect(() => {
+    function receive(event: MessageEvent) {
+      if (event.source === frame.current?.contentWindow && event.data?.type === 'glx.edit.mediaBlocked')
+        onError('媒体未能自动继续，请在画面中手动播放。')
+    }
+    window.addEventListener('message', receive)
+    return () => window.removeEventListener('message', receive)
+  }, [onError])
+
+  return <>
+    <iframe ref={frame} className="glx-frame" title={path} sandbox="allow-scripts" src={src}
+      inert={!play} data-stale={stale || undefined} data-syncing={syncing || undefined}
+      onLoad={() => setReady(true)} />
+    {stale && <div className="glx-frame-refresh" role="status" onPointerDown={e => e.stopPropagation()}
+      onDoubleClick={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
+      <span>原稿已改，当前画面待刷新。{failure.reason}，重载将清空本页临时进度。</span>
+      <button type="button" onClick={reload}>重载此处</button>
+    </div>}
+  </>
+}

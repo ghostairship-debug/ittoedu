@@ -65,7 +65,7 @@ for (const prepared of [false, true]) test((prepared ? '一次整理后' : '原�
   const original = await readFile(input, 'utf8')
   const { app, page } = await launch(join(root, 'new'), input, output)
   const project = page.locator('.glx-workspace')
-  const first = project.frameLocator('.glx-frame').first()
+  const first = project.frameLocator('.glx-page-session:not([hidden]) .glx-surface-page > .glx-surface-original iframe.glx-frame')
   const title = '空椅子的故事', time = '1月19日晚八点　梧桐小厅'
   try {
     await menu(page, '导入原件与资料')
@@ -73,8 +73,8 @@ for (const prepared of [false, true]) test((prepared ? '一次整理后' : '原�
     await expect(project.locator('.glx-rail-head')).toContainText('1 / 1')
     await expect(first.locator('section')).toHaveCount(22)
     await expect(first.locator('section.on h1')).toBeVisible()
-    const headline = (await first.locator('section.on h1').boundingBox())!
-    await page.mouse.dblclick(headline.x + 28, headline.y + 28)
+    await project.getByRole('button', { name: '编辑本页' }).click()
+    await editorClick(page, 'section.on h1', { x: 28, y: 28 })
     const editor = page.locator('.glx-source-editor')
     const field = editor.getByLabel('选中文字')
     const source = editor.getByLabel('原件源码')
@@ -168,7 +168,7 @@ test('内置 22 幕脚本原稿经整壳点选改字、调序、撤销与跨进�
   await copyFile(resolve('tests/fixtures/glx-v2/film/internal.html'), input)
   const { app, page } = await launch(join(root, 'new'), input, output)
   const workspace = page.locator('.glx-workspace')
-  const first = workspace.frameLocator('.glx-frame').first()
+  const first = workspace.frameLocator('.glx-page-session:not([hidden]) .glx-surface-page > .glx-surface-original iframe.glx-frame')
   try {
     await menu(page, '自然语言创作')
     await page.getByRole('button', { name: '新建 果铃工程' }).click()
@@ -176,8 +176,8 @@ test('内置 22 幕脚本原稿经整壳点选改字、调序、撤销与跨进�
     await expect(first.locator('#film > section')).toHaveCount(22)
     console.log('22 幕原稿已经在画布载入。')
     await expect(first.locator('h1').first()).toBeVisible()
-    const headline = (await first.locator('h1').first().boundingBox())!
-    await page.mouse.dblclick(headline.x + 22, headline.y + 15)
+    await workspace.getByRole('button', { name: '编辑本页' }).click()
+    await editorClick(page, 'h1', { x: 22, y: 15 })
     const editor = page.locator('.glx-source-editor')
     const field = editor.getByLabel('选中文字')
     await expect(field).toHaveValue('空椅子')
@@ -232,7 +232,7 @@ test('内置 22 幕脚本原稿经整壳点选改字、调序、撤销与跨进�
     await menu(cold.page, '打开作品')
     await cold.page.getByRole('button', { name: '选择本地文件' }).click()
     const project = cold.page.locator('.glx-workspace')
-    const frame = project.frameLocator('.glx-frame').first()
+    const frame = project.frameLocator('.glx-page-session:not([hidden]) .glx-surface-page > .glx-surface-original iframe.glx-frame')
     await expect(project.locator('.glx-rail-head')).toContainText('1 / 2')
     await expect(frame.locator('#film > section')).toHaveCount(22)
     await expect(frame.locator('#part')).toHaveText('现场试算')

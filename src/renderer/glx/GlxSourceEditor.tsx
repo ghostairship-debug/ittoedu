@@ -15,6 +15,9 @@ interface Props {
   source: string
   revision: number
   previewUrl?: string
+  liveHost?: HTMLDivElement
+  onPlaying?(playing: boolean): void
+  size?: {width: number; height: number}
   point?: Point
   onOrganize?(target?: { text: string; location: string }): Promise<void>
   onClose(): void
@@ -26,9 +29,10 @@ type Selection = { field: Field; label: string; value: string; rule?: HtmlSource
 const message = (error: unknown) => error instanceof Error ? error.message : '修改未提交，输入已保留。'
 
 export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function GlxSourceEditor(
-  { source, revision, path, previewUrl, point, onClose, onDirtyChange, onCommit, onOrganize }, ref) {
+  { source, revision, path, previewUrl, liveHost, onPlaying, size, point, onClose, onDirtyChange, onCommit, onOrganize }, ref) {
   const html = /\.html?$/i.test(path), css = /\.css$/i.test(path)
   const frame = useRef<HTMLIFrameElement>(null), stage = useRef<HTMLDivElement>(null)
+  const sharedSlot = useRef<HTMLDivElement>(null)
   const code = useRef<HTMLTextAreaElement>(null), input = useRef<HTMLTextAreaElement>(null)
   const [scale, setScale] = useState(1)
   const [base, setBase] = useState({ source, revision, path })
@@ -41,9 +45,9 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
   const composing = useRef(false)
   const request = useRef(0), pending = useRef<Promise<boolean> | null>(null)
   const submitted = useRef<string | undefined>(undefined)
-  const initialPick = useRef(point)
+  const initialPick = useRef(point && point.x >= 0 && point.y >= 0 ? point : undefined)
   const drag = useRef<{ x: number; y: number; request: number; pointer: number } | null>(null)
-  const width = point?.width || 1280, height = point?.height || 720
+  const width = size?.width || point?.width || 1280, height = size?.height || point?.height || 720
   const tree = useMemo(() => html ? inspectHtmlSource(base.source) : undefined, [html, base.source])
   const program = useMemo(() => html ? inspectProgramRoutes(base.source)
     : /\.[cm]?js$/i.test(path) ? inspectProgramRoutes(base.source, 'module') : undefined, [html, path, base.source])
@@ -149,9 +153,41 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
     const resize = new ResizeObserver(fit)
     resize.observe(box)
     return () => resize.disconnect()
-  }, [width, height, previewUrl, html])
+  }, [width, height, previewUrl, html, liveHost])
+
+  // Chromium's state-preserving move keeps the exact same browsing context and
+  // the original React owner. Returning to the canvas must not re-run the app.
+  useLayoutEffect(() => {
+    const slot = sharedSlot.current
+    const parent = liveHost?.parentElement
+    const child = liveHost?.querySelector('iframe')
+    if (!slot || !parent || !child || !liveHost) return
+    const oldTitle = child.title
+    slot.moveBefore(liveHost, null)
+    // Explicit restart and structural source edits can replace just the iframe.
+    const bind = () => {
+      frame.current = liveHost.querySelector('iframe')
+      if (frame.current) frame.current.title = '原件画面'
+    }
+    bind()
+    const observer = new MutationObserver(bind)
+    observer.observe(liveHost, { childList: true, subtree: true })
+    const first = initialPick.current
+    initialPick.current = undefined
+    if (first) pick(first.x, first.y)
+    return () => {
+      observer.disconnect()
+      if (parent.isConnected && liveHost.parentElement === slot) parent.moveBefore(liveHost, null)
+      if (frame.current) frame.current.title = oldTitle
+      frame.current = null
+    }
+  }, [liveHost])
 
   const pick = (x: number, y: number) => {
+    if (frame.current?.matches('[data-stale=true],[data-syncing=true]') || liveHost?.dataset.awaiting) {
+      setIssue('当前画面尚未同步，请更新后再点选。')
+      return ++request.current
+    }
     const id = ++request.current
     frame.current?.contentWindow?.postMessage({ type: 'glx.edit.activate', request: id, x, y }, '*')
     return id
@@ -241,8 +277,8 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
           }
           catch (error) { setIssue(message(error)) }
         }}>AI 整理源码</button>}
-      {html && previewUrl && <button disabled={blocked} aria-pressed={playing} onClick={() => {
-        setPlaying(!playing); setHit(undefined); setSelection(undefined); setIssue(''); request.current++
+      {html && (previewUrl || liveHost) && <button disabled={blocked} aria-pressed={playing} onClick={() => {
+        onPlaying?.(!playing); setPlaying(!playing); setHit(undefined); setSelection(undefined); setIssue(''); request.current++
       }}>{playing ? <><MousePointer2 />点选编辑</> : <><Play />运行交互</>}</button>}
       <button disabled={busy || !dirty} onClick={reset}><RotateCcw />还原输入</button>
       <button className="glx-source-apply" disabled={busy || !dirty || stale || !!edit.error}
@@ -250,17 +286,18 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
     </div>
     {error && <div role="alert" className="glx-source-issue">{error}</div>}
     <div className="glx-source-body">
-      {html && previewUrl && <div className="glx-source-scene">
+      {html && (previewUrl || liveHost) && <div className="glx-source-scene">
         <div ref={stage} className="glx-source-stage">
           <div style={{ width: width * scale, height: height * scale, position: 'relative' }}>
-            <iframe ref={frame} title="原件画面" sandbox="allow-scripts" src={previewUrl}
+            {liveHost ? <div ref={sharedSlot} className="glx-embedded-frame" style={{ width, height, transform: 'scale(' + scale + ')' }} />
+              : <iframe ref={frame} title="原件画面" sandbox="allow-scripts" src={previewUrl}
               style={{ width, height, transform: 'scale(' + scale + ')' }}
               onLoad={() => {
                 const point = initialPick.current
                 initialPick.current = undefined
                 if (point && !dirty && !playing) pick(point.x, point.y)
                 else if (previewIndex.current !== null) showPage(previewIndex.current)
-              }} />
+              }} />}
             {!playing && <div className="glx-source-pick" data-testid="glx-source-pick"
               onPointerDown={event => {
                 if (event.button !== 0 || blocked) return
