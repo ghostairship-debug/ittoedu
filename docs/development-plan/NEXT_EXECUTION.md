@@ -23,7 +23,7 @@
 - **手改来源与检索已局部修复。** 保留[三项行为回执](../../output/ai-native-ultra/source-identity-1221/source-identity.json)和[同稿接手](../../output/ai-native-ultra/source-identity-1221/同稿接手.md)。旧稿搜地点或 18 日整句曾[漏掉未接回手改](../../output/execution-checkpoints/1797848163123-d24ab02a/command.log)，[复验](../../output/execution-checkpoints/1797848220747-642fc5ac/command.log)两次都能取回并辨认恢复状态，无可写源码范围。合入专项分页变更时保留此行为。仅在相关实现变化或实际回归时核对受影响动作。
 - **G09、G14**　有真实 Windows 中文候选输入现场时，同稿核 PPT 编辑、撤销和保存冷开。合成事件不代签，不抢用户前台。
 - **G02、G16 已核定本次对照，交齐时间和用量为负收益。** [白榆里修补日](../../output/ai-native-ultra/repairfair-1222/review.md)三桌首版都能交班。独作 307.787 秒交齐，工作流自主并行三路并采纳全部三件，407.859 秒交齐，多用 110,769 个非缓存输入。工作流最终答复早 71.581 秒。两组实际费用与真人主动用时未知，不强制协作。
-- **G27.V3、V4、joint 与 J06**　仅补会改变质量、成本或迁移判断的独立证据。保留未报、首败、尾部、人工及裸 API 缺口。不为补栏付费或重复统计旧稿。
+- **G27**　[白榆里三组九轮](GLX_V2_G27.md#repairfair)已实交并独验，保留普通组首次续改在保存后的中止和用量缺报。[长稿和全程](../../output/ai-native-ultra/repairfair-1222/长稿与全程复核.md)分列接手、失败及尾部未知。联合对照仍缺授权内的独立裸 API 和可比的跨题证据，通用客户端不能替代。仅在新增证据会改变判断时接续，不为补栏付费或重发。
 
 **实发与分工。** [三次对照与已结请求](CURRENT_STATUS.md#已结请求不重发)均不重发。既往[实发范围](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)不启动新委托。专项交付、主线集成与监督离线核数已完成。
 
