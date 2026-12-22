@@ -1,10 +1,16 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify } from 'node:crypto'
 import type { ModelConnectionSnapshot } from '../../../shared/workbench/modelProvider'
+import { isOpenAIPlanConnection, OPENAI_PLAN_BASE_URL } from '../../../shared/workbench/modelRouting'
 
-export interface OAuthCredentialTarget { credentialRef: string; connectionId: string; revision: number; expectedAccountId?: string }
+export interface OAuthCredentialTarget {
+  credentialRef: string; connectionId: string; revision: number; expectedAccountId?: string
+  plan?: { hostId: string; clientId?: string }
+}
 export interface ChatGPTOAuthCredential {
   connectionId: string; revision: number; accountId: string; accessToken: string; refreshToken: string; expiresAt: number
+  plan?: { hostId: string; clientId: string }
 }
+type PlanIdentity = Required<Pick<ChatGPTOAuthCredential, 'accountId' | 'plan'>>
 export interface OAuthSecureEntry { version: number; credential: ChatGPTOAuthCredential | null }
 /** Main-only port. Implementations must encrypt durable data, retain tombstone versions and serialize leases across all instances. */
 export interface ChatGPTOAuthSecurePersistence {
@@ -40,11 +46,14 @@ export function oauthMachineError(value:unknown):OAuthMachineError {
 }
 const AUTH_ORIGIN = 'https://auth.openai.com'
 const TOKEN_ENDPOINT = `${AUTH_ORIGIN}/oauth/token`
+const PLAN_AUTH = `${AUTH_ORIGIN}/api/accounts`
+const PLAN_REGISTRATION = 'dynamic_agent_client'
+const PLAN_USAGE = 'chatgpt.tokens.use.direct'
 const DEVICE_REDIRECT = `${AUTH_ORIGIN}/deviceauth/callback`
 const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
 const nonempty = (v: unknown): v is string => typeof v === 'string' && !!v.trim() && !/[\r\n]/.test(v)
 type Pending = { target: OAuthCredentialTarget; version: number; exchanging?: boolean } & (
-  | { kind: 'browser'; state: string; verifier: string }
+  | { kind: 'browser'; state: string; verifier: string; nonce: string }
   | { kind: 'device'; deviceAuthId: string; userCode: string; nextPollAt: number; intervalMs: number; expiresAt?: number }
 )
 function accountOf(accessToken: string): string {
@@ -59,6 +68,27 @@ function summary(ref: string, credential: ChatGPTOAuthCredential): ChatGPTOAuthS
   return { credentialRef: ref, connectionId: credential.connectionId, revision: credential.revision, accountId: credential.accountId, expiresAt: credential.expiresAt }
 }
 function equal(left: string, right: string) { const a = Buffer.from(left), b = Buffer.from(right); return a.length === b.length && timingSafeEqual(a, b) }
+
+// The plan access token is opaque. Only the signed ID token identifies its owner.
+function planSubject(idToken: unknown, jwks: Record<string, unknown>, clientId: string, nonce: string, now: number): string {
+  try {
+    if (!nonempty(idToken) || !Array.isArray(jwks.keys)) throw new Error()
+    const parts = idToken.split('.')
+    const decode = (part: string): unknown => JSON.parse(Buffer.from(part, 'base64url').toString('utf8'))
+    const header = decode(parts[0])
+    if (parts.length !== 3 || !object(header) || header.alg !== 'RS256' || !nonempty(header.kid)) throw new Error()
+    const keys = jwks.keys.filter(key => key?.kid === header.kid), key = keys[0]
+    if (keys.length !== 1 || key.kty !== 'RSA' || key.alg && key.alg !== 'RS256' || key.use && key.use !== 'sig') throw new Error()
+    const pub = createPublicKey({ key, format: 'jwk' })
+    if (!verify('RSA-SHA256', Buffer.from(parts[0] + '.' + parts[1]), pub, Buffer.from(parts[2], 'base64url'))) throw new Error()
+    const p = decode(parts[1]), time = now / 1000
+    if (!object(p) || p.iss !== AUTH_ORIGIN || !(Array.isArray(p.aud) ? p.aud.includes(clientId) : p.aud === clientId)
+      || p.azp !== undefined && p.azp !== clientId || !nonempty(p.sub) || p.nonce !== nonce
+      || typeof p.exp !== 'number' || p.exp <= time || typeof p.iat !== 'number' || p.iat > time + 5
+      || p.nbf !== undefined && (typeof p.nbf !== 'number' || p.nbf > time + 5)) throw new Error()
+    return p.sub
+  } catch { throw new ChatGPTOAuthError('invalid-id-token') }
+}
 
 /** Protocol client only: host owns browser/loopback callback UI and supplies its own encrypted persistence. */
 export class ChatGPTOAuthClient {
@@ -84,11 +114,19 @@ export class ChatGPTOAuthClient {
   async beginAuthorization(target: OAuthCredentialTarget): Promise<{ loginId: string; authorizationURL: string }> {
     const base = await this.newPending(target), loginId = randomUUID()
     const verifier = randomBytes(32).toString('base64url'), state = randomBytes(32).toString('base64url')
-    const url = new URL(`${AUTH_ORIGIN}/oauth/authorize`)
-    url.search = new URLSearchParams({ response_type: 'code', client_id: this.options.clientId, redirect_uri: this.options.redirectURI,
-      scope: 'openid profile email offline_access', code_challenge: createHash('sha256').update(verifier).digest('base64url'),
-      code_challenge_method: 'S256', state, id_token_add_organizations: 'true', codex_cli_simplified_flow: 'true', originator: this.options.originator }).toString()
-    this.pending.set(loginId, { ...base, kind: 'browser', verifier, state })
+    const { plan } = base.target
+    if (plan && (!nonempty(plan.hostId) || new URL(this.options.redirectURI).hostname !== '127.0.0.1')) throw new ChatGPTOAuthError('invalid-configuration')
+    const url = new URL(plan ? `${PLAN_AUTH}/authorize` : `${AUTH_ORIGIN}/oauth/authorize`)
+    const intent = { response_type: 'code', redirect_uri: this.options.redirectURI, state,
+      code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256' }
+    const scope = 'openid profile email offline_access'
+    const nonce = randomBytes(32).toString('base64url')
+    url.search = new URLSearchParams(plan ? { ...intent, client_id: plan.clientId ?? PLAN_REGISTRATION, nonce,
+      ext_agent_host_id: plan.hostId, scope: `${scope} resource.invoke ${PLAN_USAGE}`, resource: OPENAI_PLAN_BASE_URL }
+      : { ...intent, client_id: this.options.clientId, scope, id_token_add_organizations: 'true',
+        codex_cli_simplified_flow: 'true', originator: this.options.originator }).toString()
+    if (plan && !plan.clientId) url.searchParams.set('agent_name_hint', '果铃工作台')
+    this.pending.set(loginId, { ...base, kind: 'browser', verifier, state, nonce })
     return { loginId, authorizationURL: url.toString() }
   }
   cancel(loginId: string): void { this.pending.delete(loginId) }
@@ -113,12 +151,20 @@ export class ChatGPTOAuthClient {
     // Duplicate callbacks cannot spend a one-time code twice; cancellation still invalidates settlement.
     flow.exchanging = true
     try {
-      const token = await this.tokenRequest({ grant_type: 'authorization_code', client_id: this.options.clientId,
-        code, code_verifier: flow.verifier, redirect_uri: this.options.redirectURI }, options.signal)
-      return await this.persist(loginId, flow, token)
+      const { plan } = flow.target
+      const clientId = plan ? url.searchParams.get('client_id') ?? plan.clientId : this.options.clientId
+      if (!nonempty(clientId) || plan && (clientId === PLAN_REGISTRATION || url.searchParams.getAll('client_id').length > 1
+        || plan.clientId && clientId !== plan.clientId)) throw new ChatGPTOAuthError('invalid-plan-registration')
+      const token = await this.tokenRequest({ grant_type: 'authorization_code', client_id: clientId, code,
+        code_verifier: flow.verifier, redirect_uri: this.options.redirectURI }, options.signal, !!plan)
+      if (!plan) return await this.persist(loginId, flow, token)
+      const keys = await this.request(`${AUTH_ORIGIN}/.well-known/jwks.json`, undefined, false, options.signal)
+      const accountId = planSubject(token.id_token, keys, clientId, flow.nonce, this.now())
+      return await this.persist(loginId, flow, token, { plan: { hostId: plan.hostId, clientId }, accountId })
     } finally { if (this.pending.get(loginId) === flow) this.pending.delete(loginId) }
   }
   async beginDeviceAuthorization(target: OAuthCredentialTarget, options: { signal?: AbortSignal } = {}): Promise<{ loginId: string; verificationURL: string; userCode: string; expiresAt?: number; retryAfterMs: number }> {
+    if (target.plan) throw new ChatGPTOAuthError('wrong-login-flow')
     const base = await this.newPending(target)
     const result = await this.request(`${AUTH_ORIGIN}/api/accounts/deviceauth/usercode`, { client_id: this.options.clientId }, false, options.signal)
     if (!nonempty(result.device_auth_id) || !nonempty(result.user_code)) throw new ChatGPTOAuthError('invalid-device-response')
@@ -154,31 +200,43 @@ export class ChatGPTOAuthClient {
       return { status: 'complete', account: await this.persist(loginId, flow, token) }
     } finally { if (this.pending.get(loginId) === flow) this.pending.delete(loginId) }
   }
-  private credential(target: OAuthCredentialTarget, token: Record<string, unknown>, existingRefresh?: string): ChatGPTOAuthCredential {
+  private credential(target: OAuthCredentialTarget, token: Record<string, unknown>, existingRefresh?: string, identity?: PlanIdentity): ChatGPTOAuthCredential {
     const refreshToken = nonempty(token.refresh_token) ? token.refresh_token : existingRefresh
     if (!nonempty(token.access_token) || !nonempty(refreshToken) || typeof token.expires_in !== 'number'
       || !Number.isFinite(token.expires_in) || token.expires_in <= 0 || token.expires_in > 365 * 24 * 3600) throw new ChatGPTOAuthError('invalid-token-response')
-    const accountId = accountOf(token.access_token)
+    if (identity) {
+      if (!nonempty(token.token_type) || token.token_type.toLowerCase() !== 'bearer') throw new ChatGPTOAuthError('invalid-token-response')
+      // Refresh without a scope retains the prior grant. A new grant must explicitly cover plan usage.
+      if (!existingRefresh || token.scope !== undefined) {
+        const scopes = nonempty(token.scope) ? token.scope.split(/\s+/) : []
+        if (!scopes.includes(PLAN_USAGE) || !scopes.includes('resource.invoke')) throw new ChatGPTOAuthError('plan-usage-not-authorized')
+      }
+    }
+    const accountId = identity?.accountId ?? accountOf(token.access_token)
     if (target.expectedAccountId && accountId !== target.expectedAccountId) throw new ChatGPTOAuthError('account-mismatch')
     return { connectionId: target.connectionId, revision: target.revision, accountId, accessToken: token.access_token,
-      refreshToken, expiresAt: this.now() + token.expires_in * 1000 }
+      refreshToken, expiresAt: this.now() + token.expires_in * 1000, ...(identity && { plan: identity.plan }) }
   }
-  private async persist(loginId: string, flow: Pending, token: Record<string, unknown>): Promise<ChatGPTOAuthSummary> {
+  private async persist(loginId: string, flow: Pending, token: Record<string, unknown>, identity?: PlanIdentity): Promise<ChatGPTOAuthSummary> {
     if (this.getPending(loginId) !== flow) throw new ChatGPTOAuthError('login-expired-or-cancelled')
-    const credential = this.credential(flow.target, token)
+    const credential = this.credential(flow.target, token, undefined, identity)
     if (!await this.options.persistence.compareAndSet(flow.target.credentialRef, flow.version, credential)) throw new ChatGPTOAuthError('credential-changed-during-login')
     return summary(flow.target.credentialRef, credential)
   }
   async resolveCredential(connection: Readonly<ModelConnectionSnapshot>, options: { signal?: AbortSignal } = {}): Promise<{ accessToken: string; accountId: string }> {
-    if (connection.auth.kind !== 'oauth' || connection.protocol !== 'chatgpt-responses') throw new ChatGPTOAuthError('wrong-connection-protocol')
+    const direct = isOpenAIPlanConnection(connection)
+    if (connection.auth.kind !== 'oauth' || !direct && connection.protocol !== 'chatgpt-responses') throw new ChatGPTOAuthError('wrong-connection-protocol')
     const ref = connection.auth.credentialRef
     return await this.options.persistence.withLease(ref, async () => {
       const entry = await this.options.persistence.read(ref), credential = entry.credential
-      if (!credential || credential.connectionId !== connection.id || credential.revision !== connection.revision || credential.accountId !== connection.accountId) throw new ChatGPTOAuthError('credential-revoked-or-mismatched')
+      if (!credential || direct !== !!credential.plan || credential.connectionId !== connection.id || credential.revision !== connection.revision || credential.accountId !== connection.accountId) throw new ChatGPTOAuthError('credential-revoked-or-mismatched')
       let current = credential
       if (current.expiresAt <= this.now() + (this.options.refreshMarginMs ?? 60_000)) {
-        const token = await this.tokenRequest({ grant_type: 'refresh_token', refresh_token: current.refreshToken, client_id: this.options.clientId }, options.signal)
-        current = this.credential({ credentialRef: ref, connectionId: current.connectionId, revision: current.revision, expectedAccountId: current.accountId }, token, current.refreshToken)
+        const { plan, accountId, refreshToken } = current
+        const token = await this.tokenRequest({ grant_type: 'refresh_token', refresh_token: refreshToken,
+          client_id: plan?.clientId ?? this.options.clientId }, options.signal, direct)
+        current = this.credential({ credentialRef: ref, connectionId: current.connectionId, revision: current.revision, expectedAccountId: accountId },
+          token, refreshToken, plan && { plan, accountId })
         if (!await this.options.persistence.compareAndSet(ref, entry.version, current)) throw new ChatGPTOAuthError('credential-changed-during-refresh')
       }
       options.signal?.throwIfAborted()
@@ -194,18 +252,22 @@ export class ChatGPTOAuthClient {
     }
     throw new ChatGPTOAuthError('concurrent-credential-update')
   }
-  private async tokenRequest(body: Record<string, string>, signal?: AbortSignal) { return await this.request(TOKEN_ENDPOINT, body, true, signal) }
-  private async request(url: string, body: Record<string, string>, form: boolean, signal?: AbortSignal): Promise<Record<string, unknown>> {
-    const phase:OAuthFailurePhase=body.grant_type==='refresh_token'?'refresh':body.grant_type==='authorization_code'?'authorization-code':url.endsWith('/usercode')?'device-code':'device-poll'
+  private async tokenRequest(body: Record<string, string>, signal?: AbortSignal, direct = false) {
+    return direct ? this.request(`${PLAN_AUTH}/oauth/token`, { ...body, resource: OPENAI_PLAN_BASE_URL }, true, signal)
+      : this.request(TOKEN_ENDPOINT, body, true, signal)
+  }
+  private async request(url: string, body: Record<string, string> | undefined, form: boolean, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    const phase:OAuthFailurePhase=body?.grant_type==='refresh_token'?'refresh':!body||body.grant_type==='authorization_code'?'authorization-code':url.endsWith('/usercode')?'device-code':'device-poll'
     const controller = new AbortController(), abort = () => controller.abort()
     signal?.addEventListener('abort', abort, { once: true }); if (signal?.aborted) abort()
     const timer = setTimeout(abort, this.options.timeoutMs ?? 30_000)
     let response: Response | undefined
     try {
       controller.signal.throwIfAborted()
-      response = await (this.options.fetch ?? fetch)(url, { method: 'POST', redirect: 'error', signal: controller.signal,
-        headers: { 'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json', Accept: 'application/json' },
-        body: form ? new URLSearchParams(body).toString() : JSON.stringify(body) })
+      response = await (this.options.fetch ?? fetch)(url, { redirect: 'error', signal: controller.signal,
+        ...(!body ? { method: 'GET', headers: { Accept: 'application/json' } } : { method: 'POST',
+          headers: { 'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json', Accept: 'application/json' },
+          body: form ? new URLSearchParams(body).toString() : JSON.stringify(body) }) })
       if (!response.ok) {
         let machine:OAuthMachineError='unknown_oauth_error'
         const reader=response.body?.getReader(),chunks:Uint8Array[]=[];let total=0

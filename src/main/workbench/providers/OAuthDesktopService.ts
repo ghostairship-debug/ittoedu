@@ -41,20 +41,21 @@ export class OAuthDesktopService {
   async start(id: string, revision: number): Promise<OAuthLoginStatus> {
     if (this.starting || [...this.sessions.values()].some(session => session.status.status === 'pending')) throw new ExecutionSettingsError('oauth-login-pending', '已有登录正在进行，请完成或取消后重试。')
     this.starting = true
-    const host = this.options.callbackHost ?? 'localhost', server = createServer()
+    const server = createServer()
     let session: Session | undefined, credentialRef: string | undefined
     try {
+      const target = await this.options.store.reserveOAuthLogin(id, revision); credentialRef = target.credentialRef
+      const host = target.plan ? '127.0.0.1' : this.options.callbackHost ?? 'localhost'
       await new Promise<void>((resolve, reject) => {
         const failed = (error: Error) => reject(error)
         server.once('error', failed)
         // Preserve the registered localhost redirect without depending on IPv6 DNS ordering.
-        server.listen(this.options.callbackPort ?? 1455, '127.0.0.1', () => { server.removeListener('error', failed); resolve() })
+        server.listen(this.options.callbackPort ?? (target.plan ? 0 : 1455), '127.0.0.1', () => { server.removeListener('error', failed); resolve() })
       }).catch(() => { throw new ExecutionSettingsError('oauth-callback-port-in-use', '登录回调端口不可用，可能正被其他登录使用。请结束该登录后重试。') })
       server.on('error', () => { if (session?.status.status === 'pending') void this.cancel(session.status.loginId) })
       const address = server.address()
       if (!address || typeof address === 'string') throw new ExecutionSettingsError('oauth-callback-unavailable', '无法准备本机登录回调。')
       const redirectURI = `http://${host}:${address.port}/auth/callback`, client = this.createClient(redirectURI)
-      const target = await this.options.store.reserveOAuthLogin(id, revision); credentialRef = target.credentialRef
       const started = await client.beginAuthorization(target)
       session = { status: { loginId: started.loginId, status: 'pending' }, connectionId: id, credentialRef, server, client,
         controller: new AbortController(), exchanging: false }
@@ -63,7 +64,8 @@ export class OAuthDesktopService {
       for (const [key, value] of this.sessions) if (this.sessions.size > 32 && value.status.status !== 'pending') this.sessions.delete(key)
       server.on('request', (request, response) => {
         const current = session!
-        if (request.method !== 'GET' || !request.url?.startsWith('/auth/callback?')) { reply(response, 404, '此地址只接收本次登录回调。'); return }
+        if (request.method !== 'GET' || !request.url?.startsWith('/auth/callback?')
+          || target.plan && request.headers.host !== `${host}:${address.port}`) { reply(response, 404, '此地址只接收本次登录回调。'); return }
         if (current.status.status !== 'pending' || current.exchanging) { reply(response, 409, '登录已结束或正在处理，请返回果铃。'); return }
         current.exchanging = true
         void client.completeAuthorization(started.loginId, `${redirectURI}${request.url.slice('/auth/callback'.length)}`, { signal: current.controller.signal }).then(async result => {

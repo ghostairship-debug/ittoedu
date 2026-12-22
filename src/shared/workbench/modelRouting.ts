@@ -1,6 +1,14 @@
 import type { ModelConnectionSnapshot, ModelSelection } from './modelProvider'
 
 export type ModelApiProtocol = ModelConnectionSnapshot['protocol']
+export const OPENAI_PLAN_BASE_URL = 'https://api.openai.com/v1'
+
+/** Plan authorization is specific to the public Responses service. */
+export function isOpenAIPlanConnection(connection: Pick<ModelConnectionSnapshot, 'provider' | 'protocol' | 'baseURL' | 'auth' | 'billing'>): boolean {
+  return connection.provider === 'openai' && connection.protocol === 'openai-responses'
+    && connection.baseURL === OPENAI_PLAN_BASE_URL && connection.auth.kind === 'oauth' && connection.billing.kind === 'subscription'
+}
+
 export function isTeamoRouter(connection: Pick<ModelConnectionSnapshot, 'baseURL'>): boolean {
   try { return ['api.teamorouter.com', 'api.teamorouter.cn'].includes(new URL(connection.baseURL).hostname.toLowerCase()) }
   catch { return false }

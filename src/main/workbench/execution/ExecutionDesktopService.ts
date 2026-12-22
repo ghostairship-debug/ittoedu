@@ -15,7 +15,7 @@ import type { ToolTarget } from '../../../shared/workbench/tools'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ExecutionEvent, ExecutionEventInput } from '../../../shared/workbench/executionEvents'
 import type { EditEvent } from '../../../shared/workbench/editSession'
-import type { ModelChatMessage, ModelSelection } from '../../../shared/workbench/modelProvider'
+import type { ModelChatMessage, ModelConnectionSnapshot, ModelSelection } from '../../../shared/workbench/modelProvider'
 import type { InputContext } from '../../../shared/workbench/attachments'
 import { directOutputIssue, parseExecutionCommand, type ExecutionRunRecord, type ExecutionStart } from '../../../shared/workbench/execution'
 import { directHtmlRepresentation } from './directHtml'
@@ -193,8 +193,10 @@ export class ExecutionDesktopService {
       } }),
       onProtocolShape: shape => diagnosticLog.append({ source: 'main', message: 'OpenAI Chat tool fragment protocol', details: {
         chatToolCode: shape.code, chatToolType: shape.type, chatToolIndex: shape.index, chatToolHasFunction: shape.hasFunction } }) })
-    const oauth = new ChatGPTResponsesProvider({ credentialResolver: async connection => (await import('../providers/executionSettingsService.js')).resolveOAuthCredential(connection), fetch: options.fetch })
-    const responses = new OpenAIResponsesProvider({ credentialResolver: connection => options.settings.resolveCredential(connection), fetch: options.fetch })
+    const oauthCredentialResolver = async (connection: Readonly<ModelConnectionSnapshot>) =>
+      (await import('../providers/executionSettingsService.js')).resolveOAuthCredential(connection)
+    const oauth = new ChatGPTResponsesProvider({ credentialResolver: oauthCredentialResolver, fetch: options.fetch })
+    const responses = new OpenAIResponsesProvider({ credentialResolver: connection => options.settings.resolveCredential(connection), oauthCredentialResolver, fetch: options.fetch })
     const anthropic = new AnthropicMessagesProvider({ credentialResolver: connection => options.settings.resolveCredential(connection), fetch: options.fetch })
     const provider = routeModelProviders({ 'openai-chat': chat, 'chatgpt-responses': oauth, 'openai-responses': responses, 'anthropic-messages': anthropic })
     const serializePayload = serializeModelPayload

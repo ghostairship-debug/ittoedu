@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { ModelAssistantMessage, ModelConnectionSnapshot, ModelEvent, ModelFailure, ModelJsonObject, ModelProvider, ModelRequest, ModelUsage, PreparedModelRequest, ModelPreparationOptions, ModelTransportDiagnostic, ModelProviderTiming, ModelStreamOptions } from '../../../shared/workbench/modelProvider'
 import { modelAcceptsImages } from '../../../shared/workbench/modelProvider'
-import { effectiveModelProtocol, usesResponsesInputPrefix } from '../../../shared/workbench/modelRouting'
+import { effectiveModelProtocol, isOpenAIPlanConnection, usesResponsesInputPrefix } from '../../../shared/workbench/modelRouting'
 import { normalizeModelOutputParameters } from '../../../shared/workbench/modelOutputParameters'
 import { modelToolWireName, waitForModelOperation } from './OpenAIChatProvider'
 import { serverSentEvents } from './serverSentEvents'
@@ -23,6 +23,7 @@ export interface ChatGPTResponsesProviderOptions extends ResponsesTransportOptio
 export interface OpenAIResponsesProviderOptions extends ResponsesTransportOptions {
   /** Main-owned resolver receives the original connection, including its exact credential identity. */
   credentialResolver(connection: Readonly<ModelConnectionSnapshot>): Promise<string>
+  oauthCredentialResolver?: ChatGPTResponsesProviderOptions['credentialResolver']
 }
 type ResponsesProtocol = 'chatgpt-responses' | 'openai-responses'
 const object = (v: unknown): v is ModelJsonObject => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -46,6 +47,7 @@ const diagnosticEventTypes = new Set<NonNullable<ModelTransportDiagnostic['lastE
 
 function prepare(request: Payload, protocol: ResponsesProtocol) {
   const { connection, model, parameters = {} } = request.selection
+  const plan = isOpenAIPlanConnection(connection)
   if (effectiveModelProtocol(request.selection) !== protocol || !connection.id
     || !Number.isSafeInteger(connection.revision) || connection.revision < 0 || !connection.auth.credentialRef
     || !text(connection.accountId) || /[\r\n]/.test(connection.accountId) || !text(model)) throw new Error('invalid-connection')
@@ -53,7 +55,7 @@ function prepare(request: Payload, protocol: ResponsesProtocol) {
     if (connection.protocol !== protocol || connection.auth.kind !== 'oauth'
       || connection.baseURL !== CHATGPT_RESPONSES_BASE_URL) throw new Error('invalid-connection')
   } else {
-    if (connection.auth.kind !== 'api-key') throw new Error('invalid-connection')
+    if (!plan && connection.auth.kind !== 'api-key') throw new Error('invalid-connection')
     const base = new URL(connection.baseURL)
     if (base.username || base.password || base.search || base.hash || !['http:', 'https:'].includes(base.protocol)) throw new Error('invalid-endpoint')
   }
@@ -61,6 +63,13 @@ function prepare(request: Payload, protocol: ResponsesProtocol) {
   const reserved = new Set(['model', 'input', 'instructions', 'messages', 'tools', 'stream', 'store', 'previous_response_id', 'conversation', 'background', 'include', 'api_key', 'apiKey', 'authorization', 'headers', 'base_url', 'baseURL'])
   if (Object.keys(parameters).some(key => reserved.has(key))) throw new Error('reserved-parameter')
   const { reasoning_effort: selectedEffort, ...wireParameters } = normalizeModelOutputParameters(protocol, parameters)
+  if (plan) {
+    // The plan endpoint does not accept the compression cap or sampling parameters.
+    delete wireParameters.max_output_tokens
+    delete wireParameters.temperature
+    delete wireParameters.top_p
+    wireParameters.service_tier ??= 'default'
+  }
   if (selectedEffort !== undefined) {
     if (wireParameters.reasoning !== undefined || typeof selectedEffort !== 'string'
       || !['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(selectedEffort)) throw new Error('invalid-reasoning-effort')
@@ -204,18 +213,27 @@ class ResponsesProvider implements ModelProvider {
     try {
       const request = input
       let credential: string | { accessToken: string; accountId: string }
-      try { credential = await waitForModelOperation<string | { accessToken: string; accountId: string }>(() => this.options.credentialResolver(request.selection.connection), controller.signal) }
+      const { connection } = request.selection
+      try {
+        credential = await waitForModelOperation<string | { accessToken: string; accountId: string }>(() => {
+          if (!isOpenAIPlanConnection(connection)) return this.options.credentialResolver(connection)
+          if (!('oauthCredentialResolver' in this.options) || !this.options.oauthCredentialResolver) throw new Error('oauth-unavailable')
+          return this.options.oauthCredentialResolver(connection)
+        }, controller.signal)
+      }
       catch { controller.signal.throwIfAborted(); yield event({ type: 'response.failed', failure: { outcome: 'not-sent', kind: 'auth', code: 'credential-unavailable', message: `${providerLabel} 凭据不可用；请求未发送。` } }); return }
       stamp('credentialReadyAt')
       const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'text/event-stream' }
-      if (this.protocol === 'chatgpt-responses') {
+      if (connection.auth.kind === 'oauth') {
         if (typeof credential === 'string' || credential.accountId !== request.selection.connection.accountId
           || !text(credential.accessToken) || /[\r\n]/.test(credential.accessToken)) {
           yield event({ type: 'response.failed', failure: { outcome: 'not-sent', kind: 'auth', code: 'credential-account-mismatch', message: 'ChatGPT 登录与所选账号不匹配；请求未发送。' } }); return
         }
         headers.Authorization = `Bearer ${credential.accessToken}`
-        headers['chatgpt-account-id'] = credential.accountId
-        Object.assign(headers, providerSessionAffinityHeaders(request))
+        if (this.protocol === 'chatgpt-responses') {
+          headers['chatgpt-account-id'] = credential.accountId
+          Object.assign(headers, providerSessionAffinityHeaders(request))
+        }
       } else {
         if (typeof credential !== 'string' || !text(credential) || /[\r\n]/.test(credential)) {
           yield event({ type: 'response.failed', failure: { outcome: 'not-sent', kind: 'auth', code: 'credential-unavailable', message: 'Responses API 凭据不可用；请求未发送。' } }); return
@@ -443,7 +461,7 @@ export class ChatGPTResponsesProvider extends ResponsesProvider {
   constructor(options: ChatGPTResponsesProviderOptions) { super(options, 'chatgpt-responses') }
 }
 
-/** API Responses uses the selected connection's endpoint and key without changing its identity or billing. */
+/** Public Responses uses the selected API key or plan login, without billing fallback. */
 export class OpenAIResponsesProvider extends ResponsesProvider {
   constructor(options: OpenAIResponsesProviderOptions) { super(options, 'openai-responses') }
 }

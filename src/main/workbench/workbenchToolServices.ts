@@ -235,7 +235,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
   const apiCredential = async (connection: Readonly<ModelConnectionSnapshot>) => (await executionSettingsStore()).resolveCredential(connection)
   const readonlyProvider = routeModelProviders({
     'openai-chat': new OpenAIChatProvider({ credentialResolver: apiCredential }),
-    'openai-responses': new OpenAIResponsesProvider({ credentialResolver: apiCredential }),
+    'openai-responses': new OpenAIResponsesProvider({ credentialResolver: apiCredential, oauthCredentialResolver: resolveOAuthCredential }),
     'anthropic-messages': new AnthropicMessagesProvider({ credentialResolver: apiCredential }),
     'chatgpt-responses': new ChatGPTResponsesProvider({ credentialResolver: resolveOAuthCredential }),
   })

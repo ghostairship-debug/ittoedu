@@ -14,7 +14,7 @@ const { model, effort } = resolveOAuthAcceptanceSelection(config.model, config.e
 const nativeConcurrency = resolveOAuthAcceptanceConcurrency(config.nativeConcurrency);
 assertIsolatedAcceptanceProfile(owner, profile);
 const { app } = require('electron');
-const facts = { status: 'starting', provider: 'openai', protocol: 'chatgpt-responses', model, effort,
+const facts = { status: 'starting', provider: 'openai', model, effort,
   runtimeRoot: root, harnessRoot: config.harnessRoot ?? root, delegationPolicy: 'same-model-and-effort',
   compression: { model: 'gpt-6-luna', effort: 'low' },
   oauth: true, credentialCopied: false, loginStarted: false, isolatedRoleOverride: true, originalRolesUnchanged: null };
@@ -39,11 +39,16 @@ app.whenReady().then(async () => {
   facts.nativeConcurrencySource = nativeConcurrency === 'owner' ? 'owner-snapshot' : 'explicit-acceptance';
   facts.nativeConcurrencyLimit = nativeConcurrencyLimit;
   facts.ownerNativeConcurrencyLimit = original.profile.nativeConcurrencyLimit;
-  const candidates = original.connections.filter(value => value.hasCredential && !value.revoked && value.connection.provider === 'openai'
-    && value.connection.protocol === 'chatgpt-responses' && value.connection.auth.kind === 'oauth');
-  const selected = candidates.find(value => value.connection.id === original.profile.roles.conversation?.connectionId)
-    ?? (candidates.length === 1 ? candidates[0] : undefined);
+  const { isOpenAIPlanConnection } = require(path.join(root, 'dist-electron/shared/workbench/modelRouting.js'));
+  const { preferredChatGPTOAuthImageModel, supportsChatGPTOAuthImages } = require(path.join(root, 'dist-electron/shared/workbench/images.js'));
+  const candidates = original.connections.filter(value => value.hasCredential && !value.revoked
+    && (supportsChatGPTOAuthImages(value.connection) || isOpenAIPlanConnection?.(value.connection)));
+  const configured = original.profile.roles.conversation?.connectionId;
+  const selected = configured ? candidates.find(value => value.connection.id === configured)
+    : candidates.length === 1 ? candidates[0] : undefined;
   assert(selected, 'An unambiguous existing GPT OAuth login is required; no alternative provider is allowed');
+  facts.protocol = selected.connection.protocol;
+  const connections = [selected];
   assert(await ownerStore.readOAuthCredential(selected.connection.auth.credentialRef).then(value => Boolean(value.credential)), 'Existing OAuth credential is unavailable');
   const role = (selectedModel, strength) => ({ connectionId: selected.connection.id, model: selectedModel, parameters: { reasoning: { effort: strength } } });
   const isolatedProfile = { revision: 1, updatedAt: new Date().toISOString(), nativeConcurrencyLimit,
@@ -54,17 +59,20 @@ app.whenReady().then(async () => {
     ...(await ownerStore.captureDelegationSelection(isolatedProfile.roles[name], parent)), role: name,
     profileRevision: isolatedProfile.revision, profileUpdatedAt: isolatedProfile.updatedAt, nativeConcurrencyLimit,
   });
-  // Text-only comparisons stay text-only. Image acceptance shares the conversation
-  // subscription, never another saved image connection or its API key.
+  // Plan text and Codex images have separate grants. Only the owner's explicit
+  // Codex image roles may accompany a direct plan text selection.
   if (process.env.GUOLING_GPT_OAUTH_IMAGES === '1') {
-    const { preferredChatGPTOAuthImageModel, supportsChatGPTOAuthImages } = require(path.join(root, 'dist-electron/shared/workbench/images.js'));
-    const { connection } = frozen.conversation;
-    assert(supportsChatGPTOAuthImages(connection) && connection.billing.kind === 'subscription', 'Image acceptance requires a ChatGPT subscription');
-    const catalog = await ownerStore.cachedModelCatalog(connection.id, connection.revision);
+    const plan = isOpenAIPlanConnection?.(selected.connection);
+    const catalog = plan ? undefined : await ownerStore.cachedModelCatalog(selected.connection.id, selected.connection.revision);
     const ids = catalog?.models.map(item => item.id) ?? [];
     for (const [name, operation] of [['imageGenerate', 'generate'], ['imageEdit', 'edit']]) {
       const current = original.profile.roles[name];
-      const imageModel = current?.connectionId === connection.id && !current.followOAuthDefault
+      const entry = plan ? candidates.find(value => value.connection.id === current?.connectionId) : selected;
+      if (!entry || !supportsChatGPTOAuthImages(entry.connection)) continue;
+      const { connection } = entry;
+      assert(connection.billing.kind === 'subscription', 'Image acceptance requires a ChatGPT subscription');
+      if (!connections.includes(entry)) connections.push(entry);
+      const imageModel = current?.connectionId === connection.id && (plan || !current.followOAuthDefault)
         ? current.model : preferredChatGPTOAuthImageModel(ids, operation);
       isolatedProfile.roles[name] = { connectionId: connection.id, model: imageModel };
       frozen[name] = Object.freeze({ connection, model: imageModel, role: name,
@@ -73,10 +81,10 @@ app.whenReady().then(async () => {
   }
   const blocked = () => { throw new ExecutionSettingsError('acceptance-settings-frozen', '验收使用隔离的 GPT OAuth 模型设置，不修改日常模型角色。'); };
   const settings = new Proxy(ownerStore, { get(target, name) {
-    if (name === 'read') return async () => ({ ...(await target.read()), connections: [selected], profile: structuredClone(isolatedProfile) });
+    if (name === 'read') return async () => ({ ...(await target.read()), connections, profile: structuredClone(isolatedProfile) });
     if (name === 'snapshot') return async roleName => { if (!frozen[roleName]) throw new ExecutionSettingsError('role-unconfigured', 'This acceptance role is unconfigured'); return frozen[roleName]; };
     if (['saveProfile', 'saveConnection', 'revokeConnection', 'reserveOAuthLogin', 'applyOAuthModelDefaults', 'recordModelCatalog'].includes(name)) return blocked;
-    if (name === 'availableDelegationModels') return async () => [{ ...role(model, effort), provider: 'openai', protocol: 'chatgpt-responses' }];
+    if (name === 'availableDelegationModels') return async () => [{ ...role(model, effort), provider: 'openai', protocol: selected.connection.protocol }];
     if (name === 'captureDelegationSelection') return async (input, inherited) => {
       if (input) {
         assert(input.connectionId === selected.connection.id && input.model === model, 'Other models are forbidden in this acceptance');
@@ -89,7 +97,7 @@ app.whenReady().then(async () => {
     };
     const value = target[name]; return typeof value === 'function' ? value.bind(target) : value;
   } });
-  if (frozen.imageGenerate) {
+  if (frozen.imageGenerate || frozen.imageEdit) {
     // Exercise the same disclosure and freeze checks as a real send. This makes
     // no provider request and grants no approval for later image calls.
     const { disclosedExecutionSettings } = require(path.join(root, 'dist-electron/shared/workbench/executionDesktop.js'));
@@ -99,6 +107,7 @@ app.whenReady().then(async () => {
     await images.beginRun('preflight', disclosedExecutionSettings(await settings.read()));
     facts.imageRoles = {};
     for (const operation of ['generate', 'edit']) {
+      if (!frozen[operation === 'generate' ? 'imageGenerate' : 'imageEdit']) continue;
       const selection = images.selection('preflight', operation), { connection, imageModel } = selection;
       facts.imageRoles[operation] = { status: images.describe('preflight')[operation].status, route: imageRoute({ selection, operation }),
         connectionId: connection.id, connectionRevision: connection.revision, model: imageModel };
@@ -109,7 +118,10 @@ app.whenReady().then(async () => {
   settingsModule.executionSettingsStore = async () => settings;
   settingsModule.executionOAuthService = async () => oauth;
   settingsModule.operateExecutionSettings = raw => { assert(!String(raw?.type).startsWith('oauth-login'), 'Acceptance cannot start or alter a login'); return desktop.operate(raw); };
-  settingsModule.resolveOAuthCredential = connection => { assert.equal(connection.id, selected.connection.id); return oauth.resolveCredential(connection); };
+  settingsModule.resolveOAuthCredential = connection => {
+    assert(connections.some(entry => entry.connection.id === connection.id && entry.connection.revision === connection.revision), 'Connection not frozen for this acceptance');
+    return oauth.resolveCredential(connection);
+  };
   fs.mkdirSync(profile, { recursive: true });
   app.setPath('userData', profile); app.setPath('sessionData', profile);
   for (let index = 0; index < process.argv.length; index++) if (process.argv[index].startsWith('--user-data-dir=')) process.argv[index] = '--user-data-dir=' + profile;

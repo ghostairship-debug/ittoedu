@@ -40,6 +40,27 @@ async function tokenServer(handler?: (fields: URLSearchParams, response: ServerR
 function callback(authorizationURL: string, state?: string) { const auth = new URL(authorizationURL), url = new URL(auth.searchParams.get('redirect_uri')!)
   url.search = new URLSearchParams({ state: state ?? auth.searchParams.get('state')!, code: 'new-owner-code' }).toString(); return url.toString() }
 
+it('opens plan sign-in on its own dynamic IPv4 loopback callback without replacing the image login', async () => {
+  const { store, saved } = await setup()
+  const { auth, id, revision, ...draft } = saved.connection
+  const plan = await store.saveConnection({ connection: { ...draft, authKind: auth.kind,
+    protocol: 'openai-responses', baseURL: 'https://api.openai.com/v1' } })
+  let url = ''
+  const oauth = new OAuthDesktopService({ store, openExternal: async value => { url = value } })
+  const flow = await oauth.start(plan.connection.id, plan.connection.revision)
+  try {
+    const authUrl = new URL(url)
+    expect(authUrl.pathname).toBe('/api/accounts/authorize')
+    expect(authUrl.searchParams.get('resource')).toBe('https://api.openai.com/v1')
+    const loopback = new URL(authUrl.searchParams.get('redirect_uri')!)
+    expect(loopback.hostname).toBe('127.0.0.1')
+    expect(loopback.port).not.toBe('')
+    expect((await fetch(callback(url, 'wrong-state'))).status).toBe(400)
+    expect(oauth.status(flow.loginId).status).toBe('pending')
+  } finally { await oauth.cancel(flow.loginId) }
+  expect((await store.read()).connections.find(item => item.connection.id === id)?.connection.revision).toBe(revision)
+})
+
 it('default OAuth callback listens on IPv4 while retaining the localhost redirect', async () => {
   const { store, saved } = await setup()
   let authorizationURL = ''

@@ -11,6 +11,7 @@ import { DesktopOperationError } from '../../errors'
 import { OAuthDesktopService } from './OAuthDesktopService'
 import { ChatGPTOAuthError } from './ChatGPTOAuthClient'
 import type { ModelConnectionSnapshot } from '../../../shared/workbench/modelProvider'
+import { isOpenAIPlanConnection } from '../../../shared/workbench/modelRouting'
 import type { ModelProvider } from '../../../shared/workbench/modelProvider'
 import type { ExecutionConnectionView } from '../../../shared/workbench/executionSettings'
 import { OpenAIChatProvider } from './OpenAIChatProvider'
@@ -42,13 +43,13 @@ function parseDiscoveredModel(value: unknown, isOAuth: boolean, secret: string):
   const description = catalogText(item.description, secret)
   const model: DiscoveredModel = { id, ...(displayName ? { displayName } : {}), ...(description ? { description } : {}) }
   const apiEffort = record(item.effort)
-  const supportedEfforts = item.supported_reasoning_efforts ?? apiEffort?.supported_levels
+  const supportedEfforts = item.supported_reasoning_efforts ?? item.supported_reasoning_levels ?? apiEffort?.supported_levels
   const declaredDefault = item.default_reasoning_effort ?? apiEffort?.default_level
   if (Array.isArray(supportedEfforts)) {
     const choices = new Map<DiscoveredReasoningEffort, { effort: DiscoveredReasoningEffort; description?: string }>()
     for (const raw of supportedEfforts) {
       const option = record(raw)
-      const effort = catalogEffort(option?.reasoning_effort ?? raw)
+      const effort = catalogEffort(option?.reasoning_effort ?? option?.effort ?? raw)
       if (!effort || choices.has(effort)) continue
       const note = catalogText(option?.description, secret)
       choices.set(effort, { effort, ...(note ? { description: note } : {}) })
@@ -132,12 +133,7 @@ export class ExecutionSettingsDesktopService {
         case 'read': return await this.store.read()
         case 'test-search': {
           const credentialResolver = (connection: Readonly<ModelConnectionSnapshot>) => this.store.resolveCredential(connection)
-          const provider = routeModelProviders({
-            'openai-chat': new OpenAIChatProvider({ credentialResolver, fetch: this.transport }),
-            'openai-responses': new OpenAIResponsesProvider({ credentialResolver, fetch: this.transport }),
-            'anthropic-messages': new AnthropicMessagesProvider({ credentialResolver, fetch: this.transport }),
-            'chatgpt-responses': new ChatGPTResponsesProvider({ fetch: this.transport, credentialResolver: connection => this.oauth ? this.oauth.resolveCredential(connection) : Promise.reject(new Error('OAuth 未接通')) }),
-          })
+          const provider = this.provider()
           const search = createSearchRouter({ provider, credential: credentialResolver, fetch: this.transport, observeCapability: (selection, status, actualModel) => this.store.recordNativeSearchCapability(selection, status, actualModel) })
           const web = new WebResearchService({ searchProvider: search }), runId = randomUUID()
           const view = await this.store.read()
@@ -202,17 +198,18 @@ export class ExecutionSettingsDesktopService {
       } }),
       onProtocolShape: shape => diagnosticLog.append({ source: 'main', message: 'OpenAI Chat tool fragment protocol', details: {
         chatToolCode: shape.code, chatToolType: shape.type, chatToolIndex: shape.index, chatToolHasFunction: shape.hasFunction } }) })
-    const oauth = new ChatGPTResponsesProvider({ credentialResolver: async connection => {
+    const oauthCredentialResolver = async (connection: Readonly<ModelConnectionSnapshot>) => {
       const credential = await this.requireOAuth().resolveCredential(connection)
       onCredential?.(credential.accessToken)
       return credential
-    }, fetch: this.transport,
+    }
+    const oauth = new ChatGPTResponsesProvider({ credentialResolver: oauthCredentialResolver, fetch: this.transport,
       onProtocolError: error => diagnosticLog.append({ source: 'main', message: 'ChatGPT 协议解析失败', stack: error.stack }) })
     const apiCredential = async (connection: Readonly<ModelConnectionSnapshot>) => {
       const secret = await this.store.resolveCredential(connection); onCredential?.(secret); return secret
     }
     return routeModelProviders({ 'openai-chat': chat, 'chatgpt-responses': oauth,
-      'openai-responses': new OpenAIResponsesProvider({ credentialResolver: apiCredential, fetch: this.transport }),
+      'openai-responses': new OpenAIResponsesProvider({ credentialResolver: apiCredential, oauthCredentialResolver, fetch: this.transport }),
       'anthropic-messages': new AnthropicMessagesProvider({ credentialResolver: apiCredential, fetch: this.transport }) })
   }
   private async probeCapabilities(input: Extract<ReturnType<typeof executionSettingsRequestSchema.parse>, { type: 'probe-capabilities' }>) {
@@ -251,7 +248,7 @@ export class ExecutionSettingsDesktopService {
     if (!current || current.connection.revision !== revision) throw new ExecutionSettingsError('stale-connection', '连接配置已改变，请刷新后读取模型目录。')
     if (!current.hasCredential || current.revoked) throw new ExecutionSettingsError('credential-revoked', '连接凭据不可用或已撤销。')
     const isOAuth = current.connection.auth.kind === 'oauth'
-    if (isOAuth && (current.connection.protocol !== 'chatgpt-responses' || current.connection.provider !== 'openai'
+    if (isOAuth && !isOpenAIPlanConnection(current.connection) && (current.connection.protocol !== 'chatgpt-responses' || current.connection.provider !== 'openai'
       || current.connection.baseURL !== CHATGPT_RESPONSES_BASE_URL || !/^[0-9][A-Za-z0-9.+-]{0,63}$/.test(this.clientVersion)))
       throw new ExecutionSettingsError('invalid-oauth-connection', 'ChatGPT 模型目录需要正式登录的连接。')
     const key = `${id}:${revision}`
@@ -273,11 +270,12 @@ export class ExecutionSettingsDesktopService {
     const { id, revision } = current.connection
     const credential = isOAuth ? await this.requireOAuth().resolveCredential(current.connection) : await this.store.resolveCredential(current.connection)
     const secret = typeof credential === 'string' ? credential : credential.accessToken
-    const accountId = typeof credential === 'string' ? undefined : credential.accountId
+    const plan = isOpenAIPlanConnection(current.connection)
+    const accountId = typeof credential === 'string' || plan ? undefined : credential.accountId
     const nativeAnthropic = current.connection.protocol === 'anthropic-messages'
     const base = current.connection.baseURL.replace(/\/+$/, '')
     const root = nativeAnthropic && !/\/v1$/.test(base) ? `${base}/v1` : base
-    const endpoint = `${root}/models${isOAuth ? `?client_version=${encodeURIComponent(this.clientVersion)}` : ''}`
+    const endpoint = `${root}/models${isOAuth && !plan ? `?client_version=${encodeURIComponent(this.clientVersion)}` : ''}`
     const abort = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     const activity = () => { clearTimeout(timer); timer = setTimeout(() => abort.abort(), 15_000) }
@@ -308,11 +306,13 @@ export class ExecutionSettingsDesktopService {
         if (!Array.isArray(entries)) throw new Error()
         const found = new Map<string, DiscoveredModel>()
         for (const item of entries) {
+          if (plan && record(item)?.visibility !== 'list') continue
           const model = parseDiscoveredModel(item, isOAuth, secret)
           if (!model) throw new Error()
           if (!found.has(model.id)) found.set(model.id, model)
         }
-        models = [...found.values()].sort((left, right) => left.id.localeCompare(right.id))
+        models = [...found.values()]
+        if (!plan) models.sort((left, right) => left.id.localeCompare(right.id))
       } catch { throw new ExecutionSettingsError('model-discovery-invalid', '模型目录格式无效；连接能力仍未验证。') }
       if (models.length === 0) throw new ExecutionSettingsError('model-discovery-empty',
         '服务返回了空模型目录。请重试目录；若仍为空，请检查该账号的订阅权限与网络连接。已有模型选择已保留。')
@@ -364,7 +364,7 @@ export function executionOAuthService(): Promise<OAuthDesktopService> {
     const { shell } = await import('electron')
     return new OAuthDesktopService({ store: await executionSettingsStore(), openExternal: async url => {
       const parsed = new URL(url)
-      if (parsed.origin !== 'https://auth.openai.com' || parsed.pathname !== '/oauth/authorize') throw new ExecutionSettingsError('invalid-login-url', '登录地址无效。')
+      if (parsed.origin !== 'https://auth.openai.com' || !['/oauth/authorize', '/api/accounts/authorize'].includes(parsed.pathname)) throw new ExecutionSettingsError('invalid-login-url', '登录地址无效。')
       await shell.openExternal(url)
     } })
   })().catch(error => { oauthSingleton = undefined; throw error })

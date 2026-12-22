@@ -18,7 +18,7 @@ import type { ChatGPTOAuthCredential, OAuthCredentialTarget, OAuthSecureEntry } 
 import { executionDelegationModelSchema, executionNativeConcurrencySchema, type DiscoveredModel, type DiscoveredModels } from '../../../shared/workbench/executionSettingsDesktop'
 import { preferredChatGPTOAuthImageModel, supportsChatGPTOAuthImages, supportsOpenAIImages } from '../../../shared/workbench/images'
 import { modelKnowledgeEntrySchema } from '../../../shared/workbench/modelKnowledge'
-import { resolveModelProtocol } from '../../../shared/workbench/modelRouting'
+import { isOpenAIPlanConnection, resolveModelProtocol } from '../../../shared/workbench/modelRouting'
 import { normalizeModelOutputParameters } from '../../../shared/workbench/modelOutputParameters'
 import { readModelReasoningEffort, resolveModelReasoning, withoutManagedModelReasoning } from '../../../shared/workbench/modelReasoning'
 import { ModelKnowledgeService } from './ModelKnowledgeService'
@@ -76,7 +76,9 @@ const queues = new Map<string, Promise<unknown>>()
 const oauthLeases = new Map<string, Promise<unknown>>()
 const oauthReservations = new Map<string, { connection: ModelConnectionSnapshot; expectedRevision: number }>()
 const oauthCredentialSchema = z.object({ connectionId: identity, revision: z.number().int().positive(), accountId: identity,
+  plan: z.object({ hostId: identity, clientId: identity }).strict().optional(),
   accessToken: z.string().min(1), refreshToken: z.string().min(1), expiresAt: z.number().finite().positive() }).strict()
+const supportsOAuthLogin = (connection: ModelConnectionSnapshot) => supportsChatGPTOAuthImages(connection) || isOpenAIPlanConnection(connection)
 const isMissing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
 
 export class ExecutionSettingsError extends Error {
@@ -248,7 +250,7 @@ export class ExecutionSettingsStore {
         throw new ExecutionSettingsError('stale-discovery', '读取期间连接已改变或撤销，请重新读取。')
       state.modelCatalogs = [...state.modelCatalogs.filter(value => value.connectionId !== parsed.connectionId
         || value.connectionRevision !== parsed.connectionRevision), parsed]
-      if (supportsChatGPTOAuthImages(entry.connection)) {
+      if (supportsOAuthLogin(entry.connection)) {
         const roles = this.resolveOAuthModelDefaults(state.profile.roles, entry.connection, parsed.models)
         if (!isDeepStrictEqual(roles, state.profile.roles)) {
           state.profile.roles = roles
@@ -281,12 +283,14 @@ export class ExecutionSettingsStore {
         result.conversation = { ...makeDefault(model.id), ...(nextParameters ? { parameters: nextParameters } : {}) }
       }
     }
-    const ids = models.map(model => model.id)
-    for (const [role, operation] of [['imageGenerate', 'generate'], ['imageEdit', 'edit']] as const) {
-      const selected = roles[role]
-      if (!follows(selected) && !(fillEmpty && !selected)) continue
-      const model = preferredChatGPTOAuthImageModel(ids, operation)
-      if (selected?.model !== model) result[role] = makeDefault(model)
+    if (supportsChatGPTOAuthImages(connection)) {
+      const ids = models.map(model => model.id)
+      for (const [role, operation] of [['imageGenerate', 'generate'], ['imageEdit', 'edit']] as const) {
+        const selected = roles[role]
+        if (!follows(selected) && !(fillEmpty && !selected)) continue
+        const model = preferredChatGPTOAuthImageModel(ids, operation)
+        if (selected?.model !== model) result[role] = makeDefault(model)
+      }
     }
     if (fillEmpty && !roles.compression) {
       const cheap = ordered.find(economical)
@@ -300,8 +304,17 @@ export class ExecutionSettingsStore {
       const state = await this.load(), entry = this.current(state, id)
       if (!entry || entry.connection.revision !== revision || !hasCredential(state, entry))
         throw new ExecutionSettingsError('stale-discovery', '读取期间连接已改变或撤销，请重新读取。')
-      if (!supportsChatGPTOAuthImages(entry.connection)) return
+      if (!supportsOAuthLogin(entry.connection)) return
       const roles = this.resolveOAuthModelDefaults(state.profile.roles, entry.connection, models, options?.fillEmpty)
+      // An explicit plan sign-in can move the same text models off Codex. Catalog refresh never switches connections.
+      if (options?.fillEmpty && isOpenAIPlanConnection(entry.connection)) {
+        for (const role of ['conversation', 'vision', 'compression'] as const) {
+          const selected = roles[role]
+          if (!selected || !models.some(model => model.id === selected.model)) continue
+          const source = this.current(state, selected.connectionId)
+          if (source && supportsChatGPTOAuthImages(source.connection)) roles[role] = { ...selected, connectionId: id }
+        }
+      }
       if (!isDeepStrictEqual(roles, state.profile.roles)) {
         state.profile.roles = roles
         state.profile.revision++; state.profile.updatedAt = this.now().toISOString()
@@ -479,7 +492,7 @@ export class ExecutionSettingsStore {
         const selection = parsed.roles[role]
         if (!selection?.followOAuthDefault) continue
         const connection = this.current(state, selection.connectionId)!.connection
-        if (role === 'vision' || role === 'compression' || selection.capabilityModel || !supportsChatGPTOAuthImages(connection))
+        if (role === 'vision' || role === 'compression' || selection.capabilityModel || !supportsOAuthLogin(connection))
           throw new ExecutionSettingsError('invalid-profile', '只有直接授权的主力模型、图片生成和图片编辑支持跟随默认模型。')
         following.add(selection.connectionId)
       }
@@ -602,17 +615,28 @@ export class ExecutionSettingsStore {
       const state = await this.load(), prior = this.current(state, id)
       if (!prior || prior.connection.revision !== revision) throw new ExecutionSettingsError('stale-connection', '连接配置已改变，请刷新后登录。')
       const connection = prior.connection
-      if (connection.auth.kind !== 'oauth' || connection.protocol !== 'chatgpt-responses' || connection.provider !== 'openai'
-        || connection.baseURL !== 'https://chatgpt.com/backend-api/codex') throw new ExecutionSettingsError('invalid-oauth-connection', 'ChatGPT 登录需要选择正式 ChatGPT Responses 连接。')
+      if (!supportsOAuthLogin(connection)) throw new ExecutionSettingsError('invalid-oauth-connection', 'ChatGPT 登录需要选择正式 ChatGPT Responses 连接。')
       await this.requireEncryption()
+      const plan = isOpenAIPlanConnection(connection)
+        ? hasCredential(state, prior) ? (await this.decryptOAuthCredential(credentialOwner(state.revisions, prior))).plan
+          : { hostId: 'urn:uuid:' + randomUUID() }
+        : undefined
       for (const [key, pending] of oauthReservations) if (key.startsWith(`${this.queueKey}\u0000`) && pending.connection.id === id) oauthReservations.delete(key)
       const credentialRef = this.createId()
       if (state.revisions.some(entry => entry.connection.auth.credentialRef === credentialRef)) throw new ExecutionSettingsError('duplicate-identity', '凭据身份冲突，未开始登录。')
       const next: ModelConnectionSnapshot = { ...structuredClone(connection), revision: revision + 1, auth: { kind: 'oauth', credentialRef } }
       oauthReservations.set(`${this.queueKey}\u0000${credentialRef}`, { connection: next, expectedRevision: revision })
-      return { credentialRef, connectionId: id, revision: next.revision,
+      return { credentialRef, connectionId: id, revision: next.revision, ...(plan && { plan }),
         ...(connection.accountId !== 'pending-login' ? { expectedAccountId: connection.accountId } : {}) }
     })
+  }
+  private async decryptOAuthCredential(owner: StoredRevision) {
+    try {
+      const credential = oauthCredentialSchema.parse(JSON.parse(await this.options.encryption.decryptString(Buffer.from(owner.encrypted!, 'base64'))))
+      if (credential.connectionId !== owner.connection.id || credential.revision !== owner.connection.revision || credential.accountId !== owner.connection.accountId
+        || Boolean(credential.plan) !== isOpenAIPlanConnection(owner.connection)) throw new Error()
+      return credential
+    } catch { throw new ExecutionSettingsError('credential-decryption-failed', '此账号的安全登录凭据不可读取，请重新登录。') }
   }
   readOAuthCredential(credentialRef: string): Promise<OAuthSecureEntry> {
     return this.serial(async () => {
@@ -622,11 +646,8 @@ export class ExecutionSettingsStore {
       const owner = credentialOwner(state.revisions, entry)
       if (entry.connection.auth.kind !== 'oauth' || !hasCredential(state, entry)) return { version: owner.credentialVersion, credential: null }
       await this.requireEncryption()
-      try {
-        const credential = oauthCredentialSchema.parse(JSON.parse(await this.options.encryption.decryptString(Buffer.from(owner.encrypted!, 'base64'))))
-        if (credential.connectionId !== owner.connection.id || credential.revision !== owner.connection.revision || credential.accountId !== owner.connection.accountId) throw new Error()
-        return { version: owner.credentialVersion, credential: { ...credential, revision: entry.connection.revision } }
-      } catch { throw new ExecutionSettingsError('credential-decryption-failed', '此账号的安全登录凭据不可读取，请重新登录。') }
+      const credential = await this.decryptOAuthCredential(owner)
+      return { version: owner.credentialVersion, credential: { ...credential, revision: entry.connection.revision } }
     })
   }
   /** Cancellation linearizes with the same atomic login commit; a completed login is reported honestly. */
@@ -654,7 +675,8 @@ export class ExecutionSettingsStore {
         await this.persist(state); return true
       }
       const parsed = oauthCredentialSchema.safeParse(supplied), connection = pending?.connection ?? existing!.connection
-      if (!parsed.success || supplied.connectionId !== connection.id || supplied.revision !== connection.revision
+      if (!parsed.success || Boolean(parsed.data.plan) !== isOpenAIPlanConnection(connection)
+        || supplied.connectionId !== connection.id || supplied.revision !== connection.revision
         || connection.accountId !== 'pending-login' && supplied.accountId !== connection.accountId) throw new ExecutionSettingsError('oauth-identity-mismatch', '登录账号与此连接不匹配，原配置已保留。')
       await this.requireEncryption()
       let encrypted: string

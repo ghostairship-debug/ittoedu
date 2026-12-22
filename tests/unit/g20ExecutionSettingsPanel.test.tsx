@@ -247,6 +247,21 @@ it('selects an existing unconnected OAuth account on the direct login entry and 
   expect(api.saveProfile).not.toHaveBeenCalled()
 })
 
+it('starts direct plan sign-in separately from the original image account', async () => {
+  const { api } = setup()
+  render(<ExecutionSettingsPanel open entry="chatgpt-oauth" api={api} onClose={vi.fn()} />)
+  const direct = await screen.findByRole('button', { name: '使用 ChatGPT 继续' })
+  await waitFor(() => expect(direct).toBeEnabled())
+  expect(screen.getByRole('button', { name: '登录 ChatGPT' })).toBeVisible()
+  fireEvent.click(direct)
+  await waitFor(() => expect(api.saveConnection).toHaveBeenCalledWith({ connection: {
+    provider: 'openai', protocol: 'openai-responses', baseURL: 'https://api.openai.com/v1',
+    imageProtocol: null, accountId: 'pending-login', authKind: 'oauth', billing: { kind: 'subscription' },
+  } }))
+  await waitFor(() => expect(api.startOAuthLogin).toHaveBeenCalledWith('connection', 1))
+  expect(api.saveProfile).not.toHaveBeenCalled()
+})
+
 it('creates the OAuth connection and starts browser login with one click without assigning any model role', async () => {
   const { api } = setup()
   render(<ExecutionSettingsPanel open entry="chatgpt-oauth" api={api} onClose={vi.fn()} />)
