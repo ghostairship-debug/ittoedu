@@ -176,6 +176,8 @@
 .glx-layer button { height: 27px; min-width: 23px; padding: 0 4px; }
 .glx-layer button:has(span) { flex: 1; min-width: 0; justify-content: flex-start; }
 .glx-layer button > svg { flex: none; }
+.glx-layer button:has(.glx-layer-reading) { height: auto; padding-block: 3px; }
+.glx-layer-reading { display: block; text-overflow: ellipsis; overflow: hidden; }
 .glx-layer[data-hidden=true] button:has(span) span { opacity: .58; }
 .glx-layer-name { min-height: 29px; }
 .glx-layer-tools { gap: 2px; }
@@ -200,3 +202,12 @@
 .glx-uses > button span { flex: 1; }
 .glx-uses > summary, .glx-position-history > summary { font-size: 11.5px; }
 .glx-inspector__drafts { z-index: 1; }
+.glx-camera-item { min-width: 0; }
+.glx-camera-item [draggable=true] { cursor: grab; }
+.glx-camera-item[data-drop=above] { box-shadow: inset 0 2px var(--green-deep); }
+.glx-camera-item[data-drop=below] { box-shadow: inset 0 -2px var(--green-deep); }
+.glx-inspector .glx-camera-frame { background: var(--accent-soft); color: var(--green-deep); }
+.glx-inspector .glx-camera-link { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.glx-inspector__actions label select { margin-top: 4px; }
+.glx-inspector .glx-setting[hidden] { display: none; }
+.glx-inspector .glx-setting input[role=spinbutton] { width: 65%; }

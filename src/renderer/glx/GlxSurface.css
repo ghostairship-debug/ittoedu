@@ -174,6 +174,33 @@
 }
 .glx-surface-floating { transform: translateX(-50%); align-items: center }
 .glx-surface-floating > span { flex: none; margin: 0 3px; font-variant-numeric: tabular-nums }
+.glx-surface-floating[data-removing] {
+  top: calc(50% - 21px);
+  transform: translate(-50%, -50%);
+  width: 336px;
+  max-height: calc(100% - 58px);
+  align-items: flex-start;
+}
+.glx-surface-removal {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  gap: 10px;
+  color: var(--text-primary);
+}
+.glx-surface-removal label { display: grid; gap: 4px; overflow-wrap: anywhere; min-width: 0 }
+.glx-surface-removal select {
+  min-width: 0;
+  width: 100%;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: inherit;
+  background: var(--panel-bg);
+}
+.glx-surface-removal footer { display: flex; justify-content: flex-end; gap: 6px }
+.glx-surface-removal button[type=submit] { background: var(--danger-soft); color: var(--danger) }
 .glx-surface-overlap { width: 190px; max-height: 160px; flex-direction: column }
 .glx-surface-overlap > strong { padding: 5px 8px }
 .glx-surface-overlap > button {
@@ -204,7 +231,7 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-:is(.glx-surface-tools, .glx-surface-floating) > button {
+:is(.glx-surface-tools, .glx-surface-floating, .glx-surface-removal footer) > button {
   display: inline-flex;
   justify-content: center;
   align-items: center;

@@ -7,7 +7,8 @@ import type { GlxOfficeData } from './glxOffice'
 import type { EmbeddedWorkbookOrigin } from './workbookStructureSchema'
 import type { FileArtifactBinding, MediaFileDraftInput } from './mediaFiles'
 
-export const glxImportExtensions = ['docx','xlsx','pptx','html','htm','md','markdown','txt','png','jpg','jpeg','webp','gif','avif','svg','mp4','webm','mp3','m4a','wav','ogg']
+export const glxImageExtensions = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'svg']
+export const glxImportExtensions = ['docx','xlsx','pptx','html','htm','md','markdown','txt', ...glxImageExtensions,'mp4','webm','mp3','m4a','wav','ogg']
 export const canImportGlx = (name: string) => name.includes('.') && glxImportExtensions.includes(name.slice(name.lastIndexOf('.') + 1).toLowerCase())
 export type GlxImportSource = { path: string; embedded?: EmbeddedWorkbookOrigin }
   | { documentId: string; epoch: string; embedded?: EmbeddedWorkbookOrigin }
@@ -24,9 +25,10 @@ export type GlxAction =
   | { type: 'image'; pageId: string; blockId?: string; change: GlxImageChange
       stateId?: string; point?: { x: number; y: number }; replaceShared?: boolean }
   | { type: 'bindings'; bindings: ProjectData['bindings']; change?: { path: string; before: string; after: string } }
-  | { type: 'insert'; pageId: string; blockId?: string; source?: GlxImportSource }
+  | { type: 'insert'; pageId: string; blockId?: string; source?: GlxImportSource; background?: 'page' | 'deck' }
   | { type: 'add-page'; pageId: string; importFile?: boolean }
   | { type: 'deliver'; request: GlxDeliveryRequest }
+  | { type: 'embed-office-links'; selected: string[]; directory?: string }
   | { type: 'protection' }
 
 export type GlxDesktopRequest = { type: 'new'; title?: string }

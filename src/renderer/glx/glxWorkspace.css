@@ -234,3 +234,26 @@
   .glx-commands { scrollbar-width: thin; }
   .glx-breadcrumb { padding: 2px 6px; gap: 3px; }
 }
+
+.glx-breadcrumb .glx-map-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  font-weight: 550;
+}
+.glx-map-stage { min-width: 0; flex: 1; min-height: 0; position: relative; overflow: hidden; }
+.glx-workspace[data-flow=true] > .glx-stage { position: absolute; inset: 40px 0 0; visibility: hidden; pointer-events: none; }
+
+.glx-actions .glx-trial-feedback {
+  flex: 0 1 auto;
+  min-width: 64px;
+  max-width: 32%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}

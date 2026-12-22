@@ -1,4 +1,5 @@
 import { cssLanguage } from '@codemirror/lang-css'
+import { keyframeDefinition } from '../../../shared/html/v2/glxMotionKeyframes'
 import type { HtmlElementProbe } from '../../../shared/workbench/htmlPreview'
 import type { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 
@@ -18,16 +19,10 @@ export function cssAnimationSource(analysis: HtmlSourceAnalysis, observation: Ob
     const text = (span: { from: number; to: number }) => css.slice(span.from, span.to)
     cssLanguage.parser.parse(css).iterate({ enter(cursor) {
       if (cursor.name === 'KeyframesStatement') {
-        const id = cursor.node.getChild('KeyframeName')
-        if (!id || text(id) !== name) return false
-        const points: Point[] = []
-        definitions.push(points)
-        for (const part of cursor.node.getChild('KeyframeList')?.getChildren('KeyframeSelector') ?? []) {
-          if (!part.getChild('NumberLiteral') || !text(part).endsWith('%')) continue
-          const percent = Number(text(part).slice(0, -1))
-          if (percent > 0 && percent < 100 && offsets.some(t => Math.abs(t * 100 - percent) < 0.00001))
-            points.push({ from: base + part.from, to: base + part.to, percent })
-        }
+        const def = keyframeDefinition(css, cursor.node, base)
+        if (def?.name === name) definitions.push(def.stops.filter(({ percent }) =>
+          percent > 0 && percent < 100 && offsets.some(t => Math.abs(t * 100 - percent) < 0.00001))
+          .map(({ from, to, percent }) => ({ from, to, percent })))
         return false
       }
       if (!selector || cursor.name !== 'RuleSet') return

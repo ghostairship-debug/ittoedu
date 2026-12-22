@@ -1,11 +1,11 @@
 import { createElement } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import { backgroundForPage, blocksForPage, blockVisibleForReader, type ProjectData } from '../../../core/v2/guolingProject'
+import { backgroundForPage, blocksForPage, blockVisibleForReader, initialCamera, type ProjectData } from '../../../core/v2/guolingProject'
 import type { GlxObservationInput } from '../../../shared/workbench/viewObservation'
-import { cancelPlacementClicks, runPlacementClick } from '../../../shared/workbench/glxPlacementAction'
+import { cancelPlacementClicks, listenPlacementGestures, runPlacementClick } from '../../../shared/workbench/glxPlacementAction'
 import { GlxSurface } from '../../glx/GlxSurface'
-import { resolveGlxNavigation } from '../../glx/glxNavigation'
+import { createGlxHistory } from '../../glx/glxNavigation'
 
 export type ObservationWorkerInput = GlxObservationInput
 export interface ObservationWorkerResult {
@@ -25,6 +25,16 @@ function mount(input: ObservationWorkerInput) {
   // only visited pages alive, each with its own form values and script realm.
   const visits = new Map<string, { wrapper: HTMLDivElement; root: ReturnType<typeof createRoot>; loaded: Set<string> }>()
   const diagnostics: string[] = []
+  const history = createGlxHistory()
+  let stopGestures: (() => void) | undefined
+  const showing = new WeakMap<HTMLIFrameElement, boolean>()
+  function visibility(frame: HTMLIFrameElement) {
+    const visible = !frame.closest('[hidden]')
+    if (showing.get(frame) === visible) return
+    showing.set(frame, visible)
+    frame.contentWindow?.postMessage({ type: visible ? 'glx.pageshow' : 'glx.pagehide' }, '*')
+    frame.contentWindow?.postMessage({ type: 'glx.media.control', playing: visible }, '*')
+  }
   let active: ProjectData['deck']['pages'][number] | undefined
   let state: ProjectData['canvas']['states'][number] | undefined
   let cameraId: string | undefined
@@ -33,6 +43,7 @@ function mount(input: ObservationWorkerInput) {
   let complete: (() => void) | undefined
 
   function show(id: string, stateId?: string | null, camera?: string) {
+    stopGestures?.()
     cancelPlacementClicks(container)
     const page = deck.pages.find(p => p.id === id)
     if (!page) throw new Error('找不到工程页面')
@@ -67,7 +78,7 @@ function mount(input: ObservationWorkerInput) {
     }
     active = page
     state = nextState
-    cameraId = camera
+    cameraId = camera ?? initialCamera(project, id, state ?? null)?.id
     const size = viewport ?? page
     Object.assign(container.style, { width: size.width + 'px', height: size.height + 'px' })
     // A layout comparison measures responsive source at two explicit viewport sizes.
@@ -80,12 +91,17 @@ function mount(input: ObservationWorkerInput) {
         const frame = frames.find(f => f.blockId === blockId)
         if (!frame) throw new Error('预览原件缺失：' + path)
         return createElement('iframe', { title: path, key: frame.url, sandbox: 'allow-scripts', referrerPolicy: 'no-referrer',
-          src: frame.url, onLoad: () => {
+          src: frame.url, onLoad: event => {
             loaded.add(frame.url)
+            visibility(event.currentTarget as HTMLIFrameElement)
             if (active?.id === id && loaded.size === frames.length) complete?.()
           } })
       },
     })))
+    stopGestures = listenPlacementGestures(visit.wrapper, blocksForPage(project, id), navigate)
+    for (const { wrapper, loaded } of visits.values()) {
+      for (const frame of wrapper.querySelectorAll('iframe')) if (loaded.has(frame.src)) visibility(frame)
+    }
   }
 
   function navigate(event: MessageEvent) {
@@ -94,9 +110,9 @@ function mount(input: ObservationWorkerInput) {
     if (!source || source.closest('[hidden]')) return
     const holder = source.closest<HTMLElement>('[data-block-id]')
     const blockId = holder?.dataset.blockId
-    const deliver = (command: Parameters<typeof resolveGlxNavigation>[3]) => {
+    const deliver = (command: Parameters<typeof history.resolve>[4]) => {
       if (!active) return
-      const target = resolveGlxNavigation(project, active.id, state?.id ?? null, command, blockId)
+      const target = history.resolve(project, active.id, state?.id ?? null, cameraId, command, blockId, message => diagnostics.push(message))
       if (!target) return
       if (target.restart) clearVisits()
       show(target.pageId, target.stateId ?? (target.reset ? undefined : state?.id ?? null),
@@ -120,6 +136,8 @@ function mount(input: ObservationWorkerInput) {
       structure: [active.title, active.path, ...state ? [state.name] : [], ...camera ? [camera.name] : [], ...visible.map(b => b.path)] }
   }
   function clearVisits() {
+    stopGestures?.()
+    history.clear()
     cancelPlacementClicks(container)
     active = undefined
     complete?.()

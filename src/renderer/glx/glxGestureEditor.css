@@ -1,0 +1,89 @@
+.glx-gestures {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+.glx-gestures fieldset {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 7px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.glx-behavior .glx-gestures :is(button,input,select) { background-color: var(--panel-bg, white); }
+.glx-behavior .glx-gestures .glx-g-summary {
+  justify-content: start;
+  border: none;
+  background: var(--accent-soft,#087e710f);
+  font-weight: 600;
+  color: var(--text-primary,#203638);
+}
+.glx-g-summary > svg:last-child { margin-left: auto; }
+.glx-g-summary[aria-expanded=true] > svg:last-child { transform: rotate(180deg); }
+.glx-gestures .glx-g-entry {
+  justify-content: flex-start;
+  text-align: left;
+  min-height: 28px;
+  height: auto;
+  padding: 4px 7px;
+}
+.glx-behavior .glx-gestures button[aria-pressed=true] {
+  color: var(--text-primary,#203638);
+  border-color: #178b7d;
+  background: #178b7d12;
+}
+.glx-g-row, .glx-g-pick {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+}
+.glx-g-row > strong,
+.glx-g-row > .glx-g-row,
+.glx-gestures :is(input[type=text],select) { flex: 1; width: 100%; min-width: 0; }
+.glx-g-row > span { color: var(--text-secondary,#607179); flex-shrink: 0; }
+.glx-behavior .glx-g-row > .glx-g-icon { width: 24px; height: 25px; padding: 1px; flex-shrink: 0; }
+.glx-behavior .glx-g-row > .glx-g-icon:not([aria-pressed]) { border-color: transparent; }
+.glx-behavior .glx-g-row > .glx-g-icon:hover { background: #178b7d12; }
+.glx-behavior .glx-g-check { flex-shrink: 0; gap: 3px; cursor: pointer; }
+.glx-behavior .glx-g-check input[type=checkbox] {
+  margin: 0;
+  width: 14px;
+  height: 14px;
+  accent-color: #087e71;
+}
+.glx-gestures input[type=number] { flex: 0 1 64px; min-width: 40px; width: 64px; }
+.glx-g-action details label { font-size: 11px; gap: 2px; min-width: 0; }
+.glx-g-action details input[type=number] { width: 45px; }
+.glx-g-branch, .glx-g-action, .glx-g-condition {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 5px;
+}
+.glx-g-branch {
+  padding: 7px;
+  border-radius: 7px;
+  border: 1px solid var(--border,#dae3e3);
+  background: #087e7105;
+}
+.glx-g-action { border-top: 1px solid var(--border,#dae3e3); padding-top: 6px; }
+.glx-g-condition { border-left: 2px solid #087e7173; padding-left: 5px; }
+.glx-g-action summary { cursor: pointer; color: var(--text-secondary,#607179); font-size: 11px; }
+.glx-g-action details[open] summary { margin-bottom: 4px; }
+.glx-behavior .glx-g-footer { position: sticky; bottom: 0; background: var(--panel-bg,white); padding: 4px 0 1px; }
+.glx-behavior .glx-g-footer:empty { display: none; }
+.glx-behavior .glx-g-footer .glx-g-apply { color: white; background: #087e71; flex: 1; border-color: #087e71; }
+.glx-behavior .glx-g-apply svg { color: white; }
+.glx-g-pick { padding: 3px 7px; background: var(--panel-bg,white); border: 1px dashed #087e71; border-radius: 5px;
+  position: sticky; top: 0; z-index: 1; }
+.glx-g-pick button { margin-left: auto; }
+/* Keep the panel's scroll position while making the picture underneath available. */
+.glx-behavior-host:has(.glx-gestures[data-picking]),
+.glx-behavior:has(.glx-gestures[data-picking]) { visibility: hidden; pointer-events: none; }
+.glx-gestures[data-picking] .glx-g-pick { visibility: visible; position: absolute; inset: 0 0 auto; }
+.glx-gestures[data-picking] .glx-g-pick button { pointer-events: auto; }
+.glx-surface-viewport.glx-picking-gesture, .glx-surface-viewport.glx-picking-gesture .glx-surface-block,
+.glx-picking-gesture .glx-rail-page { cursor: crosshair; }
+.glx-picking-gesture .glx-rail-page:hover { outline: 2px solid #087e71; }

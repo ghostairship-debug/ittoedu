@@ -183,7 +183,7 @@ function nearby(box: Rect, axis: Axis, edge: string | undefined, targets: Rect[]
   return result
 }
 
-function resize(rect: Rect, offset: Point, edge: string, rotation: number, ratio: boolean): Rect {
+export function resize(rect: Rect, offset: Point, edge: string, rotation: number, ratio: boolean): Rect {
   const local = turn(offset, -rotation)
   const sx = edge.includes('w') ? -1 : edge.includes('e') ? 1 : 0
   const sy = edge.includes('n') ? -1 : edge.includes('s') ? 1 : 0
@@ -195,7 +195,7 @@ function resize(rect: Rect, offset: Point, edge: string, rotation: number, ratio
     h = rect.h * scale
   }
   const delta = turn({ x: sx * (w - rect.w) / 2, y: sy * (h - rect.h) / 2 }, rotation)
-  return { x: rect.x + delta.x + (rect.w - w) / 2, y: rect.y + delta.y + (rect.h - h) / 2, w, h }
+  return { x: rect.x + (delta.x + (rect.w - w) / 2), y: rect.y + (delta.y + (rect.h - h) / 2), w, h }
 }
 
 export function dragBlocks(items: Block[], delta: Point, edge: string | undefined,

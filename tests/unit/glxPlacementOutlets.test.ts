@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
 import {
-  buildToc, entryPage, parseProject, parseProjectDocuments, serializeProjectDocuments,
+  buildToc, entryPage, initialCamera, parseProject, parseProjectDocuments, serializeProjectDocuments,
 } from '../../src/core/v2/guolingProject'
 import { ProjectEditSession, type ProjectEditInput } from '../../src/core/v2/projectEdit'
 
@@ -81,6 +81,67 @@ it('按放置检查来源和镜头归属，局部出口冲突不阻断相邻出�
   expect(() => stale({ ...set, target: { pageId: 'c' } })).toThrow('project-edit-conflict')
   expect(() => stale({ op: 'camera.remove', cameraId: 'zoom' })).toThrow('project-edit-conflict')
   expect(() => stale({ ...set, id: 'end', target: { pageId: 'c' } })).not.toThrow()
+})
+
+it('首镜头只在本页切换，复制保留镜头和转场，独立编排位置可重置', () => {
+  const session = new ProjectEditSession(fixture())
+  const transition = { effect: 'slide', seconds: .4 } as const
+  const viewport = { x: 0, y: 0, w: 400, h: 270 }
+  const wide = { id: 'wide', pageId: 'b', name: '全景', initial: true, viewport }
+  edit(session,
+    { op: 'page.update', pageId: 'b', patch: { transition, flowPosition: { x: 15, y: -30 } } },
+    { op: 'camera.update', cameraId: 'zoom', patch: { initial: true, seconds: 0, easing: 'ease-out' } },
+    { op: 'camera.add', camera: { ...wide, pageId: 'a', id: 'open' } },
+    { op: 'camera.add', camera: wide })
+  const first = session.snapshot()
+  expect(initialCamera(first, 'a')?.id).toBe('open')
+  expect(initialCamera(first, 'b')?.id).toBe('wide')
+  expect(() => session.edit({ operationId: 'stale', expectedRevision: 0, operations: [
+    { op: 'camera.add', camera: { ...wide, id: 'stale' } },
+  ] })).toThrow('project-edit-conflict')
+  first.canvas.cameras[0].initial = true
+  expect(() => parseProject(first)).toThrow('multiple-initial-cameras')
+  edit(session, { op: 'camera.update', cameraId: 'zoom', patch: { initial: true } },
+    { op: 'page.duplicate', pageId: 'b', newPageId: 'copy', path: 'copy.html' })
+  const data = session.snapshot()
+  const reopened = parseProjectDocuments(serializeProjectDocuments(data), data.files)
+  expect(initialCamera(reopened, 'copy')).toMatchObject({ id: 'copy:zoom', blockId: 'copy:tile-b', seconds: 0, easing: 'ease-out' })
+  expect(initialCamera(reopened, 'b', { visibleBlockIds: [] })).toBeUndefined()
+  reopened.canvas.blocks[1].initiallyHidden = true
+  expect(initialCamera(reopened, 'b')).toBeUndefined()
+  expect(initialCamera(reopened, 'b', { visibleBlockIds: ['tile-b'] })?.id).toBe('zoom')
+  expect(reopened.deck.pages[2].transition).toEqual(transition)
+  expect(reopened.deck.pages[2].flowPosition).toBeUndefined()
+  expect(reopened.deck.pages[1].flowPosition).toEqual({ x: 15, y: -30 })
+  edit(session, { op: 'camera.remove', cameraId: 'zoom' },
+    { op: 'page.update', pageId: 'b', patch: { transition: null, flowPosition: null } })
+  const reset = session.snapshot()
+  expect(initialCamera(reset, 'b')).toBeUndefined()
+  expect(reset.deck.pages[1]).not.toHaveProperty('transition')
+  expect(reset.deck.pages[1]).not.toHaveProperty('flowPosition')
+})
+
+it('返回与固定目标互斥，禁用的连接改向、复制或解除目标时保留禁用和强调', () => {
+  const data = fixture()
+  data.files['icon.svg'] = '<svg/>'
+  data.canvas.blocks[0].path = 'icon.svg'
+  const session = new ProjectEditSession(data)
+  const emphasis = { seconds: .25 }
+  const update = { op: 'block.update', blockId: 'tile-a' } as const
+  for (const target of [{ back: true, pageId: 'c' }, { back: true, cameraId: 'zoom' }, { disabled: true }]) {
+    expect(() => edit(session, { ...set, target })).toThrow()
+    expect(() => edit(session, { ...update, patch: { onClick: target } })).toThrow()
+  }
+  edit(session, { ...set, target: { ...local, disabled: true } }, { ...set, target: { back: true } },
+    { ...update, patch: { onClick: { back: true, disabled: true, emphasis } } },
+    { op: 'page.duplicate', pageId: 'a', newPageId: 'copy', path: 'copy.html' })
+  const next = session.snapshot()
+  expect(next.canvas.blocks[1].outlets).toEqual([{ id: 'details', back: true, disabled: true }])
+  expect(next.canvas.blocks[2].onClick).toEqual({ back: true, disabled: true, emphasis })
+  edit(session, { ...set, target: { back: true, disabled: false } },
+    { ...update, patch: { onClick: { ...local, emphasis } } }, { op: 'camera.remove', cameraId: 'zoom' })
+  expect(session.snapshot().canvas.blocks[0].onClick).toEqual({ emphasis, disabled: true })
+  expect(session.snapshot().canvas.blocks[1].outlets).toEqual([{ id: 'details', back: true, disabled: false }])
 })
 
 it('旧稿按入口文件首次放置打开，重排和明确选入口保留页身份，独立壳文件不被覆盖', () => {

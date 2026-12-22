@@ -210,7 +210,9 @@ it('edits grouped geometry in one transaction and runs real iframe controls at t
     await ready(10)
     expect(session.snapshot().canvas.blocks[0].frame).toMatchObject({ x: 490, y: -40 })
     await page.keyboard.press('Delete')
+    await button('确认移出画布').click()
     await ready(11)
+    expect(session.snapshot().canvas.cameras).toEqual([])
     expect(session.snapshot().canvas.blocks.map(b => b.id)).toEqual(['b'])
     // Shared placements keep their layer when the originating page is not active.
     session.edit({ expectedRevision: session.revision, operationId: 'layers', operations: [
@@ -310,6 +312,91 @@ it('edits grouped geometry in one transaction and runs real iframe controls at t
     await page.locator('.glx-surface[data-preview=true]').waitFor()
     expect(await button('互动').count()).toBe(0)
     expect(await block('cutout').getAttribute('data-transparent-target')).toBeNull()
+    await view(false)
+    await button('放大').click()
+    const beforeFraming = (await surface.boundingBox())!
+    const tools = page.getByRole('group', { name: '画布工具' })
+    await tools.getByRole('button', { name: '取景', exact: true }).click()
+    await button('当前视口存为镜头').click()
+    await ready(16)
+    const first = session.snapshot().canvas.cameras[0]
+    expect(first.viewport).toEqual({ x: 64.8, y: 20.8, w: 710.4, h: 358.4 })
+    await button('框选取景').click()
+    await drag(300, 130, 160, 100)
+    await ready(17)
+    const second = () => session.snapshot().canvas.cameras[1]
+    expect(second().viewport).toEqual({ x: 304.8, y: 124.8, w: 128, h: 80 })
+    const active = page.locator('.glx-camera-frame[data-active=true]')
+    expect(await page.locator('.glx-camera-route').count()).toBe(1)
+    await button('显示镜头路径').click()
+    expect(await page.locator('.glx-camera-route').count()).toBe(0)
+    const handle = (await active.locator('[data-camera-resize=se]').boundingBox())!
+    await drag(handle.x + handle.width / 2, handle.y + handle.height / 2, 25, 15)
+    await ready(18)
+    expect(second().viewport).toEqual({ x: 304.8, y: 124.8, w: 148, h: 92 })
+    const label = (await active.locator('.glx-camera-label').boundingBox())!
+    await drag(label.x + 12, label.y + 10, 25, 10)
+    await ready(19)
+    expect(second().viewport).toEqual({ x: 324.8, y: 132.8, w: 148, h: 92 })
+    await page.getByLabel('取景跟随目标').selectOption('b')
+    await ready(20)
+    expect(second().blockId).toBe('b')
+    expect(second().viewport).toBeUndefined()
+    await page.getByLabel('取景跟随目标').selectOption('')
+    await ready(21)
+    expect(second().viewport).toMatchObject({ x: 540, y: 120, w: expect.closeTo(80), h: expect.closeTo(120) })
+    await button('适应窗口').click()
+    await button('用当前视口更新镜头').click()
+    await ready(22)
+    expect(second().viewport).toEqual({ x: -24, y: -24, w: 888, h: 448 })
+    await button('结束取景').click()
+    expect(await selected()).toEqual(['cutout'])
+    expect(await surface.boundingBox()).toEqual(beforeFraming)
+    session.edit({ expectedRevision: session.revision, operationId: 'initial', operations: [
+      { op: 'camera.update', cameraId: first.id, patch: { initial: true } },
+      { op: 'page.update', pageId: 'one', patch: { transition: { seconds: .4, effect: 'fade' } } },
+    ] })
+    await page.evaluate(value => (window as any).updateProject(value), current())
+    await ready(23)
+    await view(true)
+    const world = page.locator('.glx-surface-world')
+    await expect.poll(() => world.getAttribute('data-camera-id')).toBe(first.id)
+    expect(await button('取景').count()).toBe(0)
+    await view(true, second().id)
+    await expect.poll(() => world.getAttribute('data-camera-id')).toBe(second().id)
+    await view(true, '')
+    await expect.poll(() => world.getAttribute('data-camera-id')).toBeNull()
+    await page.evaluate(id => (window as any).view({ preview: false, frameCamera: { id } }), first.id)
+    await active.waitFor()
+    expect(await active.getAttribute('data-camera-id')).toBe(first.id)
+    await page.keyboard.press('Escape')
+    await active.waitFor({ state: 'detached' })
+    expect(await surface.boundingBox()).toEqual(beforeFraming)
+    // Two independent gestures share a drop zone. Redirect one and detach the other in one undo.
+    const gesture = { trigger: 'drop' as const, dropBlockId: 'cutout', pageId: 'two', emphasis: { seconds: .3 } }
+    session.edit({ expectedRevision: session.revision, operationId: 'shared-drop', operations: [
+      { op: 'block.place', block: { path: 'cutout.svg', name: '青鸟', shared: true, pageId: 'one', id: 'blue',
+        frame: { x: 40, y: 60, w: 80, h: 120, z: 31 }, onClick: gesture } },
+      { op: 'block.place', block: { path: 'cutout.svg', name: '红鸟', shared: true, pageId: 'one', id: 'red',
+        frame: { x: 180, y: 60, w: 80, h: 120, z: 32 }, onClick: gesture } },
+    ] })
+    await page.evaluate(value => (window as any).updateProject(value), current())
+    await ready(24)
+    await page.keyboard.press('Delete')
+    const reroute = page.getByLabel('为青鸟改接落点')
+    await reroute.selectOption('card')
+    expect(await reroute.locator('option[value=blue], option[value=cutout]').count()).toBe(0)
+    expect(await page.getByLabel('为红鸟改接落点').inputValue()).toBe('')
+    await button('确认移出画布').click()
+    await ready(25)
+    const item = (id: string) => session.snapshot().canvas.blocks.find(b => b.id === id)
+    expect(item('cutout')).toBeUndefined()
+    expect(item('blue')!.onClick).toEqual({ ...gesture, dropBlockId: 'card' })
+    expect(item('red')!.onClick).toBeUndefined()
+    session.undo()
+    expect(item('cutout')).toBeDefined()
+    expect(item('blue')!.onClick).toEqual(gesture)
+    expect(item('red')!.onClick).toEqual(gesture)
     expect(await page.locator('body').getAttribute('data-error')).toBeNull()
     expect(errors).toEqual([])
   } finally { await browser.close() }

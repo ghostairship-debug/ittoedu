@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { glxFocusReferences } from '../../src/renderer/glx/glxAiFocus'
 import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { modelToolWireName } from '../../src/main/workbench/providers/OpenAIChatProvider'
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
@@ -1075,8 +1077,10 @@ it.each([
 })
 
 it('freezes the selected GLX page and block as context without granting writes on send', async () => {
+  let prompt = ''
   const h = await fixture(async (_url, init) => {
     const payload = JSON.parse(String(init?.body))
+    prompt = JSON.stringify(payload.messages)
     return finalReplyResponse(payload.model, '已读取指定原件。')
   })
   try {
@@ -1090,11 +1094,21 @@ it('freezes the selected GLX page and block as context without granting writes o
     const workspaceId = space.workspace.workspaceId
     const conversation = await h.service.operate({ type: 'create-conversation', workspaceId }) as ConversationRecord
     const glxSelection = { pageId: 'start', blockIds: ['notice'] }
+    const project = modelToProjectData(document.model)
+    const motion = glxFocusReferences(project, reference(document, []), {
+      kind: 'timeline', pageId: 'start', blockId: 'notice', source: '教学计划', action: '淡入', triggerLabel: '与上一项同时',
+    })
+    const edge = glxFocusReferences(project, reference(document, []), {
+      kind: 'trigger', pageId: 'start', blockId: 'notice', source: '教学计划', triggerLabel: '向左滑动', back: true,
+    })
     const sent = await h.service.operate({ type: 'send', workspaceId, conversationId: conversation.conversationId,
       expectedRevision: conversation.revision, submissionId: randomUUID(), text: '读取所选内容',
-      documents: [{ ...reference(document, []), glxSelection }] }) as ExecutionSendResult
+      documents: [{ ...reference(document, []), glxSelection }, ...motion, ...edge] }) as ExecutionSendResult
     const run = await h.service.engine.wait(sent.run!.runId)
     expect(run.input.documents).toMatchObject([{ documentId: document.documentId, writable: [], glxSelection }])
+    expect(run.input.documents[0]?.glxReferences).toEqual([motion[0]!.displayLabel, edge[0]!.displayLabel])
+    expect(prompt).toContain('与上一项同时')
+    expect(prompt).toContain('向左滑动')
     expect(h.documents.registry.get(document.documentId).read().revision).toBe(document.revision)
   } finally { await h.service.shutdown(); await closeTestDocuments(h.documents) }
 })

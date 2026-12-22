@@ -50,9 +50,12 @@
 .glx-behavior :is(header, .glx-behavior-motion) button:hover { background: #087e7114 }
 .glx-behavior select { flex: 1; cursor: pointer }
 .glx-behavior input { width: 72px }
+.glx-behavior input[type="checkbox"] { width: 15px; height: 15px; margin: 0; accent-color: #087e71 }
+.glx-behavior-toggle { cursor: pointer; color: var(--text-secondary, #607179) }
 .glx-behavior small { color: var(--text-secondary, #607179); font-size: 11px; overflow-wrap: anywhere }
 .glx-behavior small[role="alert"] { color: #a24119 }
 .glx-behavior-exits { display: grid; gap: 6px }
+.glx-behavior-exits > div { display: grid; gap: 5px }
 .glx-behavior-exits label { flex-wrap: wrap }
 .glx-behavior-exits label small { width: 100% }
 .glx-behavior-exits select { flex: 0 0 63% }
@@ -60,6 +63,7 @@
 .glx-behavior[data-mode] { width: 250px }
 .glx-behavior[data-mode="action"] .glx-motion-tools { order: 2 }
 .glx-behavior[data-mode="animation"] .glx-action-target { order: 2 }
+.glx-behavior[data-from-flow] :is(.glx-action-target, .glx-motion-tools) { order: 2 }
 .glx-behavior[data-mode] small[role="alert"] { order: 3 }
 .glx-behavior[data-mode="action"] .glx-action-target { flex-direction: column; align-items: stretch }
 .glx-behavior select[size] { height: auto; flex: auto; padding: 2px }
@@ -77,3 +81,14 @@
 .glx-motion-row:not(:has(strong)) button { flex: 1 }
 .glx-motion-steps { flex-wrap: wrap }
 .glx-motion-steps button[aria-pressed="true"] { color: #087e71; border-color: #087e71; background: #087e7110 }
+.glx-behavior-brush { display: grid; gap: 5px; grid-template-columns: minmax(0, 1fr) }
+.glx-behavior-brush:empty { display: none }
+.glx-behavior-brush small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.glx-behavior-brush .glx-motion-row > button[aria-label="清空动画刷"] { flex: 0 0 auto }
+.glx-behavior-entry summary { cursor: pointer; color: #087e71; padding-block: 4px; font-weight: 500 }
+.glx-behavior-entry > select { width: 100%; margin-block: 2px 6px }
+.glx-behavior-entry .glx-motion-row > button { flex: 0 0 auto }
+.glx-placement-track { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--text-secondary, #607179) }
+.glx-placement-track input[type="range"] { accent-color: #087e71; flex: 1; height: 21px; cursor: ew-resize; border: none; padding: 0; margin: 0 }
+.glx-behavior small.glx-placement-summary { background: #087e710c; color: #087e71; border-radius: 5px; padding: 5px 7px }
+.glx-behavior button[aria-pressed=true] { color: #087e71; border-color: #087e71; background: #087e7110 }

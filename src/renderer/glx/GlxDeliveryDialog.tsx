@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { CircleCheck, FileDown, FolderOpen, Globe, Info, X } from 'lucide-react'
-import { entryPage, type ProjectData } from '../../core/v2/guolingProject'
+import { blocksForPage, entryPage, type ProjectData } from '../../core/v2/guolingProject'
+import { GlxReachability, type GlxTrailStep } from './GlxReachability'
 import { isSourcePath } from '../../core/v2/projectPaths'
 import type { GlxDeliveryRequest } from '../../shared/workbench/glxDelivery'
 import type { IndependentCopyReceipt, PortableOfficePreview } from '../../shared/workbench/portableOffice'
@@ -13,6 +14,10 @@ interface Props {
   project?: ProjectData
   dirty?: boolean
   onLocate?(pageId: string, blockId?: string): void
+  pageId?: string
+  trail?: readonly GlxTrailStep[]
+  onRoute?(pageId: string, edgeId?: string, blockId?: string): void
+  onTry?(pageId: string): void
   onBindings?(): void
   files: readonly string[]
   protectedByPassword: boolean
@@ -20,6 +25,7 @@ interface Props {
   epoch?: string
   revision?: number
   workspaceDirectory?: string
+  onEmbedOffice?(input: { selected: string[]; directory?: string }): Promise<void>
   onClose(): void
   deliver(request: GlxDeliveryRequest): Promise<Receipt | null>
 }
@@ -30,13 +36,15 @@ const choices = [
   { type: 'original', title: '单个原件', icon: FileDown, action: '导出原件' },
 ] as const
 
-export function GlxDeliveryDialog({ open = true, project: draft, dirty, onLocate, onBindings, files, protectedByPassword, onClose, deliver,
-  documentId, epoch, revision, workspaceDirectory: directory }: Props) {
+export function GlxDeliveryDialog({ open = true, project: draft, dirty, onLocate, onBindings, files, protectedByPassword, onClose, deliver, onEmbedOffice,
+  pageId, trail, onRoute, onTry, documentId, epoch, revision, workspaceDirectory: directory }: Props) {
   const sources = open ? files.filter(isSourcePath) : []
-  const [mode, setMode] = useState<typeof choices[number]['type'] | 'copy'>('reader')
-  const project = mode === 'project' || mode === 'copy'
+  const [mode, setMode] = useState<typeof choices[number]['type'] | 'copy' | 'embed'>('reader')
+  const links = mode === 'copy' || mode === 'embed'
+  const project = mode === 'project' || links
   const documents = window.desktopAPI?.documents
   const canCopy = !!(documents?.saveIndependentCopy && documentId && epoch)
+  const canEmbed = !!(documents?.previewOfficeCopy && documentId && epoch && onEmbedOffice)
   const [preview, setPreview] = useState<PortableOfficePreview>()
   const [selected, setSelected] = useState<string[]>([])
   const [refresh, setRefresh] = useState(0)
@@ -50,7 +58,7 @@ export function GlxDeliveryDialog({ open = true, project: draft, dirty, onLocate
   const [locked, setLocked] = useState(protectedByPassword)
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
-  const [result, setResult] = useState<Receipt | null>(null)
+  const [result, setResult] = useState<Receipt | { embedded: number } | null>(null)
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const inFlight = useRef(false)
@@ -81,7 +89,7 @@ export function GlxDeliveryDialog({ open = true, project: draft, dirty, onLocate
   useEffect(() => {
     if (!open) return
     setPreview(undefined); setPreviewError('')
-    if (mode !== 'copy' || !documents?.previewOfficeCopy || !documentId || !epoch) return
+    if (!links || !documents?.previewOfficeCopy || !documentId || !epoch) return
     let active = true
     void documents.previewOfficeCopy(documentId, epoch, directory).then(value => {
       if (active) {
@@ -95,7 +103,7 @@ export function GlxDeliveryDialog({ open = true, project: draft, dirty, onLocate
       }
     })
     return () => { active = false }
-  }, [open, mode, documentId, epoch, directory, refresh, documents])
+  }, [open, links, documentId, epoch, directory, refresh, documents])
 
   if (!open) return null
 
@@ -103,6 +111,7 @@ export function GlxDeliveryDialog({ open = true, project: draft, dirty, onLocate
   const mismatch = confirmation.length > 0 && confirmation !== password
   const invalid = mode === 'project' ? locked && (!password || password !== confirmation)
     : mode === 'copy' ? !canCopy || !!selected.length && (!preview || stale)
+    : mode === 'embed' ? !canEmbed || !selected.length || !preview || stale
     : mode === 'original' ? !sources.includes(sourcePath)
     : enhanced && !preventCopy && !visible.trim() && !invisible.trim()
 
@@ -112,10 +121,10 @@ export function GlxDeliveryDialog({ open = true, project: draft, dirty, onLocate
   }
 
   const paths = new Set(error.split('\n').filter(line => line.startsWith('相关原件 · ')).map(line => line.slice('相关原件 · '.length)))
-  const locations = draft && paths.size ? [
-    ...draft.deck.pages.filter(page => paths.has(page.path)).map(page => ({ pageId: page.id, blockId: undefined, path: page.path })),
-    ...draft.canvas.blocks.filter(block => paths.has(block.path)).map(block => ({ pageId: block.pageId, blockId: block.id, path: block.path })),
-  ] : []
+  const locations = draft && paths.size ? draft.deck.pages.flatMap((page, index) => [
+    ...(paths.has(page.path) ? [{ index, page, block: undefined, path: page.path }] : []),
+    ...blocksForPage(draft, page.id).filter(block => paths.has(block.path)).map(block => ({ index, page, block, path: block.path })),
+  ]) : []
   const locate = (action: () => void) => { onClose(); action() }
 
   async function submit(event: FormEvent) {
@@ -125,6 +134,15 @@ export function GlxDeliveryDialog({ open = true, project: draft, dirty, onLocate
     setPending(true)
     setError('')
     try {
+      if (mode === 'embed') {
+        if (!onEmbedOffice || !preview) return
+        const count = preview.groups.filter(group => selected.includes(group.id))
+          .flatMap(group => group.consumers).reduce((sum, item) => sum + item.count, 0)
+        await onEmbedOffice({ selected, directory })
+        setSelected([])
+        setResult({ embedded: count })
+        return
+      }
       if (mode === 'copy') {
         if (!documents?.saveIndependentCopy || !documentId || !epoch) return
         const copy = preview && selected.length
@@ -145,7 +163,8 @@ export function GlxDeliveryDialog({ open = true, project: draft, dirty, onLocate
         setResult(receipt)
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '交付未完成，请检查所选文件和保存位置。')
+      setError(cause instanceof Error ? cause.message : mode === 'embed'
+        ? '嵌入未完成，请重新核对所选引用。' : '交付未完成，请检查所选文件和保存位置。')
     } finally {
       inFlight.current = false
       setPending(false)
@@ -173,7 +192,10 @@ export function GlxDeliveryDialog({ open = true, project: draft, dirty, onLocate
         <h2 className="modal__title" id="glx-delivery-title">交付中心</h2>
         <button className="icon-button" type="button" aria-label="关闭交付中心" disabled={pending} onClick={onClose}><X size={17} /></button>
       </header>
-      {result ? <div className="glx-delivery__receipt" role="status">
+      {result && 'embedded' in result ? <div className="glx-delivery__receipt" role="status">
+        <strong><CircleCheck size={17} />当前稿已嵌入 {result.embedded} 处引用</strong>
+        <div>未选引用保持不变。可在编辑区一次撤销，或保存工程以保留这次修改。</div>
+      </div> : result ? <div className="glx-delivery__receipt" role="status">
         <strong><CircleCheck size={17} />已保存到</strong>
         <div>{result.path}</div>
         {result.copy && <div>原稿保持打开。副本已转换 {result.copy.converted ?? 0} 处引用，仍有 {result.copy.remaining ?? 0} 处外部引用。</div>}
@@ -192,6 +214,9 @@ export function GlxDeliveryDialog({ open = true, project: draft, dirty, onLocate
             : '全作 ' + draft.deck.pages.length + ' 页 · 入口「' + entryPage(draft).title + '」'}</span>
         </div>}
         {mode === 'reader' && <>
+          {draft && <GlxReachability delivery project={draft} pageId={pageId} trail={trail}
+            onLocate={onRoute && ((id, edge, block) => locate(() => onRoute(id, edge, block)))}
+            onTry={onTry && (id => locate(() => onTry(id)))} />}
           <p>用浏览器打开，保留交互和已开放的试算。含媒体时请一并交付配套文件夹，或另存为 ZIP 网页包。外部资源可能需要联网。</p>
           <div className="glx-delivery__options" role="radiogroup" aria-label="网页保护">
             <label><input type="radio" name="profile" checked={!enhanced} onChange={() => setEnhanced(false)} />安全档</label>
@@ -208,9 +233,10 @@ export function GlxDeliveryDialog({ open = true, project: draft, dirty, onLocate
           </>}
           <aside><Info size={15} />移除工程配置和原始表格公式。网页代码和媒体仍可能被提取。</aside>
         </>}
-        {project && canCopy && <div className="glx-delivery__options" role="radiogroup" aria-label="工程保存方式">
+        {project && (canCopy || canEmbed) && <div className="glx-delivery__options" role="radiogroup" aria-label="工程保存方式">
           <label><input type="radio" name="projectMode" checked={mode === 'project'} onChange={() => setMode('project')} />另存并继续编辑</label>
-          <label><input type="radio" name="projectMode" checked={mode === 'copy'} onChange={() => { clearPasswords(); setMode('copy') }} />独立副本</label>
+          {canCopy && <label><input type="radio" name="projectMode" checked={mode === 'copy'} onChange={() => { clearPasswords(); setMode('copy') }} />独立副本</label>}
+          {canEmbed && <label><input type="radio" name="projectMode" checked={mode === 'embed'} onChange={() => { clearPasswords(); setMode('embed') }} />嵌入当前稿</label>}
         </div>}
         {mode === 'project' && <>
           <p>将完整原件、画布和联动关系另存为 .glx 文件，在新位置继续编辑，保留撤销记录。</p>
@@ -229,24 +255,26 @@ export function GlxDeliveryDialog({ open = true, project: draft, dirty, onLocate
           <aside><Info size={15} />{locked ? '打开这份工程需要口令。口令遗忘后无法找回，请另行妥善保管。'
             : (protectedByPassword ? '这份新工程将取消口令保护。' : '') + '普通工程不能直接解压，但任何拿到文件的人都可以在果铃中免密查看和编辑。'}</aside>
         </>}
-        {mode === 'copy' && <>
-          <p>副本使用新的工程标识，单独记录编辑历史。原稿的保存位置和撤销记录不变。
-            {protectedByPassword && '打开副本仍需原口令。'}</p>
+        {links && <>
+          {mode === 'embed'
+            ? <p>将所选外链改为工程内联动。修改写入当前稿，可一次撤销，不另存副本。</p>
+            : <p>副本使用新的工程标识，单独记录编辑历史。原稿的保存位置和撤销记录不变。
+              {protectedByPassword && '打开副本仍需原口令。'}</p>}
           {documents?.previewOfficeCopy && <div className="glx-delivery__copy">
             <div><strong>外部 Office 引用</strong>
               <button type="button" className="secondary-button" onClick={() => { setError(''); if (stale) setSelected([]); setRefresh(n => n + 1) }}>重新核对</button>
             </div>
-            {previewError ? <p role="alert">{previewError} 可重新核对，或保留外部引用直接另存。</p>
+            {previewError ? <p role="alert">{previewError} {mode === 'embed' ? '请重新核对来源。' : '可重新核对，或保留外部引用直接另存。'}</p>
               : stale ? <p role="alert">当前稿已变化，请重新核对要带入的引用。</p>
               : !preview ? <p role="status">正在读取引用…</p>
-              : !preview.groups.length ? <p>没有可转入副本的外部引用。</p>
-              : <p>勾选要在副本中改用内部原件的引用。未勾选的内容保留现有读数和外部引用。</p>}
+              : !preview.groups.length ? <p>没有可转换的外部引用。</p>
+              : <p>按来源勾选。未勾选的内容保留现有读数和外部引用。</p>}
             {preview?.groups.map(group => <section key={group.id}>
               <label>
                 <input type="checkbox" checked={selected.includes(group.id)}
                   onChange={event => setSelected(event.target.checked ? [...selected, group.id] : selected.filter(id => id !== group.id))} />
                 {group.kind === 'embedded' ? '复用已有原件' : '收录完整原件'} · {group.source}
-                {group.embedded && ' · ' + group.embedded.name}
+                {group.embedded && ' · ' + group.embedded.assetId}
               </label>
               {group.consumers.map((item, i) => <p key={i}>
                 {item.document} · {item.count} 处 {item.locations.join('、')}
@@ -274,20 +302,19 @@ export function GlxDeliveryDialog({ open = true, project: draft, dirty, onLocate
           <p role="alert">{error}</p>
           {onBindings && locations.some(item => /\.xlsx$/i.test(item.path)) &&
             <button type="button" className="secondary-button" onClick={() => locate(onBindings)}>检查公开单元格</button>}
-          {onLocate && draft && locations.map(({ pageId, blockId, path }) => {
-            const pageIndex = draft.deck.pages.findIndex(page => page.id === pageId)
-            return <button type="button" key={JSON.stringify([pageId, blockId])} className="secondary-button"
-              title={path} onClick={() => locate(() => onLocate(pageId, blockId))}>
-              定位到第 {pageIndex + 1} 页 · {draft.deck.pages[pageIndex].title}{blockId && ' / ' + blockId}
-            </button>
-          })}
+          {onLocate && locations.map(({ page, index, block, path }) =>
+            <button type="button" key={JSON.stringify([page.id, block?.id])} className="secondary-button"
+              title={path} onClick={() => locate(() => onLocate(page.id, block?.id))}>
+              定位到第 {index + 1} 页 · {page.title}{block && ' / ' + (block.name || block.id)}
+            </button>)}
         </div>}
       </fieldset>}
       <footer className="modal__actions">
         {result ? <button type="button" className="primary-button" autoFocus onClick={onClose}>完成</button> : <>
           <button type="button" className="secondary-button" disabled={pending} onClick={onClose}>取消</button>
           <button type="submit" className="primary-button" disabled={pending || invalid}>
-            {pending ? '正在交付…' : error ? '重新交付' : mode === 'copy' ? '另存独立副本' : choices.find(choice => choice.type === mode)!.action}
+            {mode === 'embed' ? pending ? '正在嵌入…' : '将所选外链嵌入当前稿'
+              : pending ? '正在交付…' : error ? '重新交付' : mode === 'copy' ? '另存独立副本' : choices.find(choice => choice.type === mode)!.action}
           </button>
         </>}
       </footer>

@@ -140,7 +140,12 @@ export function installGlxFrameControl() {
         checks.push(() => node.parentNode === el)
       } else if (patch.kind === 'data-jump') {
         change(() => el.getAttribute('data-jump') ?? '', patch.before, patch.after, () => {
-          window.dispatchEvent(new Event('glx.pagehide'))
+          // Retargeting one action must not close the page or cancel unrelated
+          // author work. Cancel only the pulse bound to this element.
+          const effect = /const effect = '(pulseAction\d+)'/.exec(el.getAttribute('onclick') ?? '')?.[1]
+          if (effect) for (const item of el.getAnimations()) {
+            if (item instanceof CSSAnimation && item.animationName === effect) item.cancel()
+          }
           if (patch.after) el.setAttribute('data-jump', patch.after)
           else el.removeAttribute('data-jump')
         })

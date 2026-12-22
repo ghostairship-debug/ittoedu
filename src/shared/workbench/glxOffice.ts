@@ -32,6 +32,7 @@ export interface GlxOfficeData {
     notices: string[]
   }
   trial?: XlsxTrialResult
+  frozenTrial?: { cells: Record<string, Scalar | null>; columns: Record<string, (Scalar | null)[]> }
   matches?: ReturnType<typeof findXlsxMatches>
   links?: Awaited<ReturnType<ReturnType<typeof guolingFields>['inspect']>>
   diagnostics?: OfficeDiagnostic[]

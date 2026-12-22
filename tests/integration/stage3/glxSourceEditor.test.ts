@@ -22,7 +22,7 @@ const host = `
     window.flush = () => ref.current.flush()
     window.locate = range => set(prev => ({ ...prev, sourceRange: range }))
     return <GlxSourceEditor ref={ref} {...view} path="index.html" point={{x:.12, y:.12, width:800, height:500}}
-      onClose={()=>{}} onDirtyChange={dirty=>window.dirty=dirty}
+      onClose={()=>{}} onDirtyChange={dirty=>window.dirty=dirty} onBindings={seed=>window.bindingSeed=seed}
       onCommit={async (next, revision) => set(await window.commit(next, revision))} />
   }
   createRoot(document.querySelector('main')).render(<Editor />)
@@ -85,6 +85,12 @@ it('edits the selected source, drags a live button, edits CSS and both LaTeX for
     await page.addScriptTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.js'))!.text })
     const field = page.getByLabel('选中文字')
     expect(await field.inputValue()).toBe('同一句')
+    await page.getByRole('button', { name: '数据联动' }).click()
+    const seed = await page.evaluate(() => Reflect.get(window, 'bindingSeed'))
+    expect(seed.targetPath).toBe('index.html')
+    expect(seed.staged.before).toBe(source)
+    expect(seed.staged.after).toContain('id="' + seed.targetField + '"')
+    expect(current()).toBe(source)
     await field.fill('改按钮')
     await field.press('Enter')
     const frame = page.frameLocator('iframe')

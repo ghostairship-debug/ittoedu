@@ -6,7 +6,7 @@ import './glxLiveFrame.css'
 
 type Snapshot = { url: string; source: string; project: ProjectData; revision: number }
 type Props = Snapshot & {
-  path: string; playing: boolean; active: boolean; pageId: string; blockId?: string
+  path: string; playing: boolean; livePage?: boolean; active: boolean; pageId: string; blockId?: string
   onError(message: string): void
 }
 type Pending = { request: number; edits: FramePatch[]; next: Snapshot; attempted: string }
@@ -24,7 +24,7 @@ export function GlxLiveFrame(props: Props) {
   return <Instance key={run} {...props} reload={reload} />
 }
 
-function Instance({ url, source, project, revision, path, pageId, active, playing, onError, reload }:
+function Instance({ url, source, project, revision, path, pageId, active, playing, livePage, onError, reload }:
   Props & { reload(): void }) {
   const frame = useRef<HTMLIFrameElement>(null)
   const [src] = useState(url)
@@ -33,6 +33,7 @@ function Instance({ url, source, project, revision, path, pageId, active, playin
   const [pending, send] = useState<Pending>()
   const [failure, fail] = useState<Failure>()
   const started = useRef(false)
+  const entered = useRef(false)
   const stale = failure?.revision === revision && failure.url === url
   const syncing = !stale && (!ready || !!pending || applied.revision !== revision || applied.url !== url)
   const play = active && playing && !failure && !syncing
@@ -41,6 +42,12 @@ function Instance({ url, source, project, revision, path, pageId, active, playin
     if (play) started.current = true
     if (ready) frame.current?.contentWindow?.postMessage({ type: 'glx.edit.control', playing: play, editable }, '*')
   }, [ready, play, editable])
+  // A pause, camera move or temporary author visit never replays page entry.
+  useLayoutEffect(() => {
+    if (!ready || livePage === undefined || entered.current === livePage || livePage && !play) return
+    entered.current = livePage
+    frame.current?.contentWindow?.postMessage({ type: livePage ? 'glx.pageshow' : 'glx.pagehide' }, '*')
+  }, [ready, livePage, play])
 
   useLayoutEffect(() => {
     if (!active || !ready || pending) return

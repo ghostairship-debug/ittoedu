@@ -90,6 +90,19 @@ it.each([
   await f.controller['settlingTurn'];
 });
 
+it('passes two GLX workbook references to ACP without adding write scopes or modifying the instruction', async () => {
+  const f = fixture();
+  f.input.documents = ['A3', 'C8'].map(address => ({ documentId: 'book', epoch: 'e', revision: 2,
+    writable: [], referenceId: 'book:glx-focus:' + address, displayLabel: '预算.xlsx · 一月!' + address }));
+  await f.controller.send(f.input);
+  const references = JSON.parse(f.prompt.mock.calls[0]![0].split('\n').at(-1)!);
+  assert.deepEqual(references.map((value: { glxReference: string }) => value.glxReference), ['预算.xlsx · 一月!A3', '预算.xlsx · 一月!C8']);
+  assert.deepEqual(references[0].writable, []);
+  assert.equal(f.read().messages[0]?.text, 'Work');
+  f.native.resolve({ stopReason: 'end_turn' });
+  await f.controller['settlingTurn'];
+});
+
 it('passes a current page click to ACP without making it writable or moving it across revisions', async () => {
   const f = fixture();
   const canvasPoint = { surfaceId: 'scene', stateId: null, epoch: 'epoch', revision: 2, x: 14, y: 39 };

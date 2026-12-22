@@ -3,6 +3,7 @@ import type { TransformOptions } from 'esbuild'
 import { parse } from 'acorn'
 import { decodeHTMLAttribute } from 'entities'
 import { browserCompatibilityTarget } from '../../shared/browser/browserCompatibility'
+import { fileResourceMime } from '../../shared/document/fileResourceMime'
 import { loadRuntimeEsbuild, sourceLoader } from './esbuildRuntime'
 import { webModuleCompilationInput, type WebModuleGraph } from '../../shared/html/modules/moduleGraph'
 import { portableModuleMap } from '../../shared/html/modules/portablePrograms'
@@ -93,6 +94,14 @@ async function lowerClassicSource(code: string, eventBody: boolean, stripComment
 /** resolveMedia returns an already packaged location, never an author file path or blob contents. */
 export type ResolveMedia = (path: string) => { url: string; mime: string }
 
+/** A binary original already in the workspace has no streaming media grant. */
+export function inlineMedia(project: ProjectData, path: string) {
+  const bytes = project.files[path]
+  if (!(bytes instanceof Uint8Array) || project.manifest.media?.includes(path)) return
+  const mime = fileResourceMime(path)
+  if (/^(audio|video)\//.test(mime)) return { mime, url: 'data:' + mime + ';base64,' + Buffer.from(bytes).toString('base64') }
+}
+
 export function mediaSource(path: string, resolve?: ResolveMedia) {
   if (original.test(path)) throw new Error('不能将工程原件作为媒体交付 ' + path)
   const media = resolve?.(path)
@@ -159,6 +168,8 @@ export class ReaderSources {
         /^(woff2?|otf|ttf)$/.test(ext) ? 'font/' + ext : 'image/' + (ext === 'jpg' ? 'jpeg' : ext)
       return 'data:' + mime + ';base64,' + Buffer.from(value).toString('base64')
     }
+    const binary = inlineMedia(this.project, path)
+    if (binary) return binary.url
     if (!this.mediaUrl || original.test(path)) throw new Error('缺少交付媒体句柄 ' + path)
     return this.mediaUrl(path)
   }

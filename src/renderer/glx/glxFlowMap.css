@@ -1,0 +1,172 @@
+.glx-flow {
+  position: absolute; inset: 0; container-type: inline-size; display: flex; flex-direction: column;
+  background: var(--panel-bg); color: var(--text-primary); font-size: 13px; line-height: 1.45;
+}
+.glx-flow button {
+  display: inline-flex; justify-content: center; align-items: center; gap: 5px;
+  cursor: pointer; padding: 5px 7px; min-height: 28px; border: 0; border-radius: 6px;
+  font: inherit; font-size: 12px; color: var(--text-secondary); background: transparent; white-space: nowrap;
+}
+.glx-flow button:hover:not(:disabled), .glx-flow button[data-selected=true] { background: var(--accent-faint); color: var(--green-deep); }
+.glx-flow button:disabled { opacity: .55; cursor: default; }
+.glx-flow button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.glx-flow button.glx-flow-primary { color: var(--on-accent); background: var(--accent); }
+.glx-flow button.glx-flow-primary:hover:not(:disabled) { color: var(--on-accent); background: var(--green-deep); }
+.glx-flow button.glx-flow-danger { color: var(--danger); }
+.glx-flow svg { flex: none; }
+.glx-flow p { margin: 0; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+.glx-flow-bar, .glx-flow-tabs, .glx-flow-bar label, .glx-flow-foot, .glx-flow-row, .glx-flow-tools { display: flex; align-items: center; }
+.glx-flow-bar { padding: 9px 12px; gap: 14px; border-bottom: 1px solid var(--border); }
+.glx-flow-bar strong { flex: none; font-size: 14px; }
+.glx-flow-bar label {
+  border: 1px solid var(--border); border-radius: 7px; padding: 5px 8px; gap: 6px; color: var(--text-muted);
+  flex: 0 1 208px; min-width: 0; background: var(--surface-muted); margin-right: auto;
+}
+.glx-flow-bar label:focus-within { border-color: var(--accent); }
+.glx-flow-bar input { background: transparent; font: inherit; font-size: 12px; min-width: 0; width: 100%; padding: 0; border: 0; color: var(--text-primary); outline: none; }
+.glx-flow-tabs { gap: 2px; padding: 2px; background: var(--surface-muted); border-radius: 7px; }
+.glx-flow-tabs button { padding: 3px 10px; min-height: 25px; }
+.glx-flow-tabs button[aria-pressed=true] { background: var(--panel-bg-elevated); box-shadow: var(--shadow-sm); color: var(--green-deep); font-weight: 600; }
+.glx-flow .glx-flow-collapse { display: none; }
+.glx-flow-search {
+  position: absolute; left: 175px; top: 43px; z-index: 4; padding: 8px; width: 280px;
+  max-height: 65%; overflow: auto; background: var(--panel-bg-elevated); box-shadow: var(--shadow-md);
+  border: 1px solid var(--border); border-radius: 8px;
+}
+.glx-flow-search > button { width: 100%; justify-content: flex-start; }
+.glx-flow-main { position: relative; display: flex; flex: 1; min-height: 0; }
+.glx-flow-bar button[aria-expanded=true] { color: var(--green-deep); background: var(--accent-soft); }
+.glx-flow-outline {
+  flex: 0 0 174px; overflow: auto; padding: 10px 8px; background: var(--panel-bg);
+  box-sizing: border-box; border-right: 1px solid var(--border);
+}
+.glx-flow-outline button { width: 100%; justify-content: flex-start; gap: 6px; min-width: 0; }
+.glx-flow-outline button > span { overflow: hidden; text-overflow: ellipsis; }
+.glx-flow-outline > button:first-child { color: var(--accent); margin-bottom: 6px; }
+.glx-flow-outline button small { min-width: 16px; color: var(--text-muted); }
+.glx-flow-outline section section { margin-left: 10px; }
+.glx-flow-outline section > div { display: flex; align-items: center; }
+.glx-flow-outline section > div button:first-child { font-weight: 600; color: var(--text-primary); }
+.glx-flow-outline section > div button:last-child { flex: none; width: auto; }
+.glx-flow[data-outline=false] .glx-flow-outline { display: none; }
+.glx-flow[data-wide=false] .glx-flow-outline { position: absolute; inset: 0 auto 0 0; width: 190px; box-shadow: var(--shadow-md); z-index: 3; }
+.glx-flow-field {
+  flex: 1; position: relative; min-width: 0; overflow: hidden; background: var(--canvas-workspace);
+  background-image: radial-gradient(var(--border-strong) .8px, transparent 1px); background-size: 18px 18px;
+}
+.glx-flow-viewport { position: absolute; inset: 0 0 38px; overflow: hidden; touch-action: none; cursor: grab; user-select: none; }
+.glx-flow-viewport:active { cursor: grabbing; }
+.glx-flow-world { position: absolute; top: 0; left: 0; transform-origin: top left; }
+.glx-flow-lines, .glx-flow-wire { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; }
+.glx-flow-lines g { cursor: pointer; }
+.glx-flow-wire { pointer-events: none; z-index: 4; }
+.glx-flow-node {
+  position: absolute; background: var(--panel-bg-elevated); box-sizing: border-box; color: var(--text-primary);
+  border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: var(--shadow-sm);
+}
+.glx-flow-node[data-target=true], .glx-flow-node:hover { border-color: var(--accent); box-shadow: var(--shadow-md); }
+.glx-flow-node[data-current=true], .glx-flow-node[data-drop=true], .glx-flow-node[data-start=true] {
+  border-color: var(--accent); box-shadow: 0 0 0 1.5px var(--accent), 0 0 0 5px var(--accent-soft), var(--shadow-sm);
+}
+.glx-flow-node[data-drop=true], .glx-flow-node[data-start=true] { background: var(--accent-soft); }
+.glx-flow-node button.glx-flow-thumb {
+  display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 0 8px;
+  width: 100%; height: 132px; color: inherit; cursor: grab;
+}
+.glx-flow-node button.glx-flow-thumb:active { cursor: grabbing; }
+.glx-flow-node button.glx-flow-thumb:hover:not(:disabled) { background: transparent; }
+.glx-flow-heading { display: flex; gap: 7px; align-items: center; height: 30px; margin-right: 7px; }
+.glx-flow-heading small, .glx-flow-link > small {
+  display: grid; place-items: center; min-width: 19px; height: 19px; font-size: 11px;
+  border-radius: 5px; background: var(--surface-muted); color: var(--text-secondary);
+}
+.glx-flow-node[data-current=true] .glx-flow-heading small { background: var(--accent); color: var(--on-accent); }
+.glx-flow-heading svg { color: var(--accent); }
+.glx-flow-heading b, .glx-flow-summary span, .glx-flow-trigger span, .glx-flow-row strong, .glx-flow-path span,
+.glx-flow-link b, .glx-flow-link small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.glx-flow .glx-rail-preview { height: 101px; width: 100%; }
+.glx-flow-summary { display: flex; align-items: center; height: 30px; gap: 3px; color: var(--text-muted); font-size: 11px; padding: 0 6px 0 9px; }
+.glx-flow-summary span { flex: 1; min-width: 0; }
+.glx-flow-summary button { gap: 3px; min-height: 21px; font-size: inherit; padding: 2px 4px; }
+.glx-flow-summary button svg { color: var(--accent); }
+.glx-flow-node button.glx-flow-port {
+  position: absolute; top: 4px; right: -12px; width: 23px; height: 23px; min-height: 0; padding: 0;
+  border-radius: 50%; color: var(--green-deep); border: 1px solid var(--accent-edge);
+  background: var(--panel-bg-elevated); box-shadow: var(--shadow-sm); cursor: crosshair;
+}
+.glx-flow-node[data-current=true] button.glx-flow-port, .glx-flow-node button.glx-flow-port:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); }
+.glx-flow-route, .glx-flow-lines g { color: var(--text-muted); }
+.glx-flow-lines g[data-muted=true]:not(:hover), .glx-flow-route[data-muted=true]:not(:hover) button { opacity: .75; }
+.glx-flow-lines [data-disabled=true], .glx-flow-lines [data-observed=true] { stroke-dasharray: 5 4; }
+.glx-flow-route[data-disabled=true] { opacity: .7; }
+.glx-flow-route[data-chosen=true], .glx-flow-route:hover, .glx-flow-lines g:is(:hover,[data-chosen=true]) { color: var(--accent); }
+.glx-flow-lines g[data-observed=true], .glx-flow-route[data-observed=true] { color: var(--violet); }
+.glx-flow-caption, .glx-flow-route button[data-end] {
+  display: flex; position: absolute; align-items: center; transform: translate(-50%, -50%);
+  border-radius: 16px; border: 1px solid var(--border-strong); background: var(--panel-bg-elevated); box-shadow: var(--shadow-sm);
+}
+.glx-flow-caption { max-width: 184px; padding: 0 2px; overflow: hidden; }
+.glx-flow-caption button { border-radius: 15px; padding: 3px 7px; min-height: 26px; color: var(--text-secondary); }
+.glx-flow-caption button + button { color: var(--accent); gap: 1px; padding: 2px 5px; }
+.glx-flow-caption .glx-flow-trigger { min-width: 0; }
+.glx-flow-trigger svg { color: var(--accent); }
+.glx-flow-route button[data-end] { border: 2px solid currentColor; min-height: 0; width: 20px; height: 20px; padding: 0; color: inherit; }
+.glx-flow-route button[data-end=from] { width: 15px; height: 15px; }
+.glx-flow-route button[data-end=from]::after { content: ''; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.glx-flow-route button[data-handle=true] { cursor: grab; }
+.glx-flow-route button[data-handle=true]:active { cursor: grabbing; }
+.glx-flow-route:is(:hover,[data-chosen=true]) .glx-flow-caption { border-color: currentColor; z-index: 1; }
+.glx-flow-route[data-chosen=true] .glx-flow-caption button { color: var(--green-deep); background: var(--accent-faint); }
+.glx-flow-route:is(:hover,[data-chosen=true]) button[data-handle=true] { z-index: 2; box-shadow: 0 0 0 4px var(--accent-soft); }
+.glx-flow-route button[data-handle=true]:hover { background: var(--accent); color: var(--on-accent); }
+.glx-flow-foot {
+  position: absolute; inset: auto 0 0; padding: 4px 8px; border-top: 1px solid var(--border);
+  background: var(--panel-bg); height: 38px; box-sizing: border-box;
+}
+.glx-flow-foot span { margin-left: auto; padding: 0 6px; font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.glx-flow-inspector {
+  flex: 0 0 clamp(240px, 24%, 302px); display: flex; flex-direction: column; gap: 13px;
+  padding: 14px; border-left: 1px solid var(--border); overflow: auto; background: var(--panel-bg); box-sizing: border-box;
+}
+.glx-flow-inspector > * { flex: none; }
+.glx-flow-row { justify-content: space-between; gap: 6px; }
+.glx-flow-tools { gap: 5px; flex-wrap: wrap; }
+.glx-flow-tools button { flex: 1; border: 1px solid var(--border); }
+.glx-flow-form, .glx-flow-form fieldset { display: grid; gap: 10px; padding: 0; border: 0; margin: 0; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.glx-flow-form label { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); }
+.glx-flow-form select, .glx-flow-form input:not([type=checkbox]) {
+  min-width: 0; width: 0; flex: 1; border: 1px solid var(--border); border-radius: 6px;
+  padding: 5px; font: inherit; color: var(--text-primary); background: var(--panel-bg-elevated);
+}
+.glx-flow-check input { margin: 0; accent-color: var(--accent); }
+.glx-flow-form select:disabled { color: var(--text-muted); }
+.glx-flow-separator { height: 1px; background: var(--border); }
+.glx-flow-inspector section, .glx-flow-inspector details { padding-top: 10px; border-top: 1px solid var(--border); }
+.glx-flow-inspector section strong, .glx-flow-inspector summary { margin-bottom: 6px; font-size: 12px; color: var(--text-secondary); }
+.glx-flow-inspector section strong { display: block; }
+.glx-flow-inspector summary { cursor: pointer; }
+.glx-flow button.glx-flow-link, .glx-flow button.glx-flow-path { width: 100%; text-align: left; gap: 8px; justify-content: flex-start; }
+.glx-flow-link span { display: grid; gap: 3px; min-width: 0; }
+.glx-flow-link b { font-weight: 500; color: var(--text-primary); }
+.glx-flow-link small { font-size: 11px; color: var(--text-muted); }
+.glx-flow-link svg { color: var(--accent); }
+@container (max-width: 830px) {
+  .glx-flow-bar button[aria-expanded] span { display: none; }
+  .glx-flow-search { left: 100px; }
+}
+@container (max-width: 760px) {
+  .glx-flow-bar { gap: 5px; padding: 8px; }
+  .glx-flow .glx-flow-collapse { display: inline-flex; }
+  .glx-flow-inspector { position: absolute; inset: 0 0 0 auto; width: 240px; z-index: 2; box-shadow: var(--shadow-md); }
+  .glx-flow[data-details=false] .glx-flow-inspector { display: none; }
+}
+@container (max-width: 600px) {
+  .glx-flow-bar strong { display: none; }
+  .glx-flow-tabs button { padding: 3px 5px; }
+  .glx-flow-search { left: 5px; }
+}
+@container (max-width: 475px) {
+  .glx-flow-bar { flex-wrap: wrap; }
+  .glx-flow-tabs { order: 1; flex: 1 0 100%; justify-content: center; }
+  .glx-flow-bar label { flex: 1; }
+}

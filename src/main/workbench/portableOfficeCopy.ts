@@ -109,6 +109,14 @@ function addSource(copy: ProjectData, source: WorkspaceOfficeSource) {
 }
 
 export async function portableOfficeCopy(model: Course, read: Read, selected?: string[]) {
+  const project = modelToProjectData(model)
+  const result = await transferOfficeLinks(project, read, selected)
+  return { ...result, model: result.converted ? projectDataToGlxModel(parseProject(project), model) : model }
+}
+
+/** Both destinations use the same verified sources. Stage every selected
+ * conversion on a detached project before the caller publishes any of it. */
+export async function transferOfficeLinks(project: ProjectData, read: Read, selected?: string[]) {
   const summary: PortableOfficeSummary = { groups: [], skipped: [] }
   const docs = new Map<string, EmbeddedOfficeSnapshot>()
   const candidates = new Map<string, Candidate[]>()
@@ -118,7 +126,6 @@ export async function portableOfficeCopy(model: Course, read: Read, selected?: s
     else summary.skipped.push({ document, source, reason, count: 1 })
   }
 
-  const project = modelToProjectData(model)
   const versions = new Map<string, string>()
   for (const [name, bytes] of Object.entries(project.files)) {
     if (!/\.(docx|pptx)$/i.test(name) || !(bytes instanceof Uint8Array)) continue
@@ -147,7 +154,7 @@ export async function portableOfficeCopy(model: Course, read: Read, selected?: s
   for (const [key, items] of candidates) {
     const source = items[0].field.source
     const embedded = !isWordSource(source) && source.embedded
-    const label = embedded ? source.path + ' · ' + embedded.name : source.path
+    const label = embedded ? source.path + ' · ' + embedded.assetId : source.path
     let origin: Origin
     try { origin = await originFor(project, docs, source, read) }
     catch (error) {
@@ -181,8 +188,8 @@ export async function portableOfficeCopy(model: Course, read: Read, selected?: s
       kind: origin.include ? 'include' : 'embedded', consumers: [...consumers.values()] })
     plans.set(id, { origin, fields })
   }
-  if (!selected?.length) return { model, summary, converted: 0 }
-  if (selected.some(id => !plans.has(id))) throw new Error('来源文件或可转换的关联已变化，请重新预览后再另存。')
+  if (!selected?.length) return { summary, converted: 0 }
+  if (selected.some(id => !plans.has(id))) throw new Error('来源文件或可转换的关联已变化，请重新预览并核对所选引用。')
 
   let converted = 0
   for (const id of new Set(selected)) {
@@ -193,5 +200,5 @@ export async function portableOfficeCopy(model: Course, read: Read, selected?: s
       converted += list.length
     }
   }
-  return { model: projectDataToGlxModel(parseProject(project), model), summary, converted }
+  return { summary, converted }
 }

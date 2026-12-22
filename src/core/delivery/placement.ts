@@ -1,4 +1,11 @@
-import { placementPlayer } from '../../shared/workbench/glxPlacementAction'
+import { bindImageGesture, placementPlayer } from '../../shared/workbench/glxPlacementAction'
+
+export const gestureEvidence = `function gestureEvidence(event) {
+  if (!event || !(event instanceof Event) || !event.isTrusted) return
+  const input = event.pointerType || (event.type.startsWith('key') || event.type === 'click' && !event.detail ? 'keyboard'
+    : event.type.startsWith('touch') ? 'touch' : event instanceof MouseEvent ? 'mouse' : '')
+  if (input) return { input, trigger: event.type, selector: event.target?.id ? '#' + CSS.escape(event.target.id) : undefined }
+}`
 
 // Office preserves internal links, slide controls, selection and editing.
 // A media placement keeps its native control strip, including in scaled views.
@@ -23,35 +30,39 @@ const listen = `function listen(root, activate, media) {
     const video = node.closest('video')
     if (video && (!media || event.offsetY >= video.clientHeight - 60)) return
     event.preventDefault()
-    activate()
+    activate(event)
   })
 }`
 
 /** Preview frames report the gesture only. The host resolves the current placement. */
 export function previewPlacement(media: boolean, nested: boolean) {
-  const send = `() => parent.postMessage({type:'glx.navigate',placement:true},'*')`
   return `;(() => {
     ${listen}
-    const send = ${send}
-    listen(document,send,${media})
+    ${gestureEvidence}
+    const send = evidence => parent.postMessage({type:'glx.navigate',placement:true,...evidence},'*')
+    listen(document,event => send(gestureEvidence(event)),${media})
     ${nested ? `addEventListener('message', event => {
       if (event.data?.type !== 'glx.office.click') return
       const frame = [...document.querySelectorAll('iframe[srcdoc]')].find(f => f.contentWindow === event.source)
-      if (frame?.getClientRects().length) send()
+      if (frame?.getClientRects().length) send(event.data.evidence)
     })` : ''}
   })();`
 }
 
 // Nested slides and sheet previews have opaque origins in the editor.
-export const officeChildClick = `(${listen})(document, () => parent.postMessage({type:'glx.office.click'},'*'),false)`
+export const officeChildClick = `(${listen})(document, event => parent.postMessage({
+  type:'glx.office.click',evidence:(${gestureEvidence})(event)
+},'*'),false)`
 
-export function readerPlacements() {
+export function readerPlacements(gestures: boolean) {
   return `
     const player = (${placementPlayer.toString()})()
+    ${gestures ? `const bindGesture = (${bindImageGesture.toString()})` : ''}
     ${listen}
     function bindPlacement(block, root) {
       const click = JSON.parse(block.dataset.placement)
       const activate = () => player.runPlacementClick(block, click, goToTarget)
+      ${gestures ? 'if (click.trigger) return bindGesture(block,click,activate)' : ''}
       listen(root, activate, root === block)
       for (const child of root.querySelectorAll('iframe[srcdoc]')) {
         if (child.contentDocument) listen(child.contentDocument, activate, false)

@@ -136,7 +136,7 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
       typeof project.files[path] === 'string' && project.files[path].slice(from, to) === row.value
     onClose()
     onLocate({ path, ...(owns && { pageId: use.pageId, blockId: use.blockId }),
-      from: exact ? from! + row.at : from, to: exact ? from! + row.at + row.length : to, cell })
+      from: exact ? from! + row.at : from, to: exact ? from! + row.at + row.length : to, cell, sheet: row.sheet })
   }
   async function apply() {
     if (sending.current || !picked.length || readOnly) return

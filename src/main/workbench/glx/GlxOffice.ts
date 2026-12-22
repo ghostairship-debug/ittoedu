@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { workbookSheetHtml, type OfficeRenderer } from '../../../core/office/linkage'
+import { freezeTrial } from '../../../core/delivery/workbook'
+import { workbookSheetHtml, workbookViewHtml, type OfficeRenderer } from '../../../core/office/linkage'
+import { afterEdits } from '../../../core/office/linkage/office'
 import { officeContentSchemas, officeEditOperation } from '../../../core/tools/OfficeContentTools'
 import { applyGuolingLinkage, commitGuolingOffice, type GuolingLinkageAdapters } from '../../../core/v2/guolingLinkage'
 import { guolingFields } from '../../../core/v2/guolingLinkageFields'
@@ -16,6 +18,9 @@ import { applyOfficeObjectEditOffThread, inspectOfficeObjectSourceOffThread, pro
   projectEmbeddedWorkbookOffThread } from '../office/officeContentWorker'
 import { rememberOfficeTargets, resolveOfficeEdit, resolveOfficeObjectEdit, type OfficeImageReader, type OfficeTargets } from '../office/resolveOfficeEdit'
 import { trialXlsx } from '../office/xlsxTrial'
+import { OfficePackage } from '../office/officePackage'
+import { projectXlsxCalculation } from '../office/xlsxContent'
+import { calculateXlsxHeadless } from '../office/xlsxHeadlessCalculation'
 
 type Options = {
   nativeEditor?: boolean
@@ -34,6 +39,7 @@ interface GlxOfficeResult {
   proofImages?: Proof['proofImages']
 }
 export type { GlxOfficeData }
+export type GlxOfficeView = ProjectData['canvas']['blocks'][number]['officeView']
 
 export function glxOfficePaths(data: ProjectData) {
   return Object.keys(data.files).filter(path => /\.(?:docx|xlsx|pptx)$/i.test(path) && data.files[path] instanceof Uint8Array)
@@ -52,7 +58,9 @@ export async function executeGlxOffice(session: ProjectSessionPort, name: Tool, 
   options: Options = {}): Promise<GlxOfficeResult> {
   const { signal, writable = true, expectedRevision, expectedVersion } = options
   signal?.throwIfAborted()
-  const read = name === 'office.inspect' ? officeContentSchemas[name].parse(input) : undefined
+  const freeze = name === 'office.inspect' && options.nativeEditor
+    ? z.strictObject({ path: z.string().min(1), freezeTrial: z.string().min(1) }).safeParse(input).data : undefined
+  const read = name === 'office.inspect' ? officeContentSchemas[name].parse(freeze ? { path: freeze.path } : input) : undefined
   const nativeEdit = name === 'office.edit' && options.nativeEditor ? nativeOfficeEdit.safeParse(input).data : undefined
   const write = read ? undefined : nativeEdit ?? officeContentSchemas[name === 'office.deepEdit' ? name : officeEditOperation(input)].parse(input)
   const revision = session.revision
@@ -77,6 +85,12 @@ export async function executeGlxOffice(session: ProjectSessionPort, name: Tool, 
     office: request => projectEmbeddedOfficeOffThread(request, signal),
   }
   const data: GlxOfficeResult['data'] = { path, revision, writable, binding: { path, fileVersion, bindingVersion: 1 } }
+  if (freeze) {
+    data.frozenTrial = await freezeTrial(base, path, freeze.freezeTrial, {
+      project: value => projectXlsxCalculation(new OfficePackage(value)), calculate: calculateXlsxHeadless,
+    })
+    return { data }
+  }
   const preview = read?.preview ?? (write && 'preview' in write && write.preview)
   let snapshot: Snapshot | undefined
   if (read) {
@@ -118,6 +132,7 @@ export async function executeGlxOffice(session: ProjectSessionPort, name: Tool, 
     } else {
       const project = { ...base, files: { ...base.files }, bindings: structuredClone(base.bindings) }
       const fields = guolingFields(project, path, content.format, adapters)
+      let resolved: Awaited<ReturnType<typeof resolveOfficeEdit>> | undefined
       if ('replacement' in content) {
         if (expectedRevision === undefined) throw new Error('请先读取演示文稿所在工程的版本。')
         snapshot = await adapters.office({ ...source, format: 'pptx', expectedVersion: fileVersion, replacement: content.replacement })
@@ -126,10 +141,22 @@ export async function executeGlxOffice(session: ProjectSessionPort, name: Tool, 
         data.links = fields.summary(snapshot)
         data.notices = data.links.notices
       } else if ('edits' in content) {
-        const resolved = await resolveOfficeEdit(content, targets.slides, options.readImage)
+        resolved = await resolveOfficeEdit(content, targets.slides, options.readImage)
         snapshot = await adapters.office({ ...source, format: content.format, expectedVersion: fileVersion, content: resolved })
       } else snapshot = await adapters.office({ ...original(path, native!.bytes), format: content.format })
       signal?.throwIfAborted()
+      if (resolved?.format === 'docx' && snapshot.inspection.format === 'docx') {
+        // DOCX mutation metadata uses one-based paragraphs. Canvas references use inspection indices.
+        const orders = 'paragraphOrders' in snapshot ? snapshot.paragraphOrders : undefined
+        project.canvas = { ...base.canvas, blocks: base.canvas.blocks.map(block => {
+          const view = block.officeView
+          if (block.path !== path || view?.format !== 'docx') return block
+          const updated = afterEdits({ assetId: path, format: 'docx', start: view.firstParagraph + 1,
+            end: view.lastParagraph + 1 }, resolved, orders)
+          if (updated.format !== 'docx' || !updated.start || !updated.end) throw new Error('无法确定所选段落，请重新选择显示范围。')
+          return { ...block, officeView: { format: 'docx' as const, firstParagraph: updated.start - 1, lastParagraph: updated.end - 1 } }
+        }) }
+      }
       data.revision = await commitGuolingOffice(session, project, revision, path, snapshot, adapters.office)
     }
     data.binding.fileVersion = snapshot.binding.fileVersion
@@ -204,9 +231,14 @@ const escape = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<',
 
 /** Each slide keeps its renderer-owned SVG and click sequence in a separate
  * document. This wrapper also gives access to every visible worksheet. */
-function pages(views: { label: string; html: string }[]) {
+function pages(views: { index: number; label: string; html: string }[]) {
   if (!views.length) throw new Error('原件中没有可显示的页面。')
-  if (views.length === 1) return views[0].html
+  if (views.length === 1) {
+    const { html, index } = views[0]
+    const meta = '<meta name="glx-office-index" content="' + index + '">'
+    const head = /<head(?:\s[^>]*)?>/i
+    return head.test(html) ? html.replace(head, '$&' + meta) : html.replace(/^(?:\s*<!doctype[^>]*>)?(?:\s*<html[^>]*>)?/i, '$&' + meta)
+  }
   // Fragment links inside srcdoc resolve against the outer reader URL.
   // Native radio groups keep navigation inside this document, even offline.
   return '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>' +
@@ -215,7 +247,7 @@ function pages(views: { label: string; html: string }[]) {
     'input:checked+label{font-weight:bold}input:checked+label+iframe{display:block}' +
     '@media print{nav{display:block;height:auto;padding:0;overflow:visible}input,label{display:none}' +
     'iframe{display:block;position:static;height:100vh;break-after:page}}</style><nav>' +
-    views.map(({ label, html }, i) => '<input name="view" type="radio" id="tab-' + i + '"' + (!i ? ' checked' : '') +
+    views.map(({ index, label, html }, i) => '<input name="view" type="radio" id="tab-' + i + '" data-office-index="' + index + '"' + (!i ? ' checked' : '') +
       '><label for="tab-' + i + '">' + escape(label) + '</label><iframe id="view-' + i + '" title="' + escape(label) +
       '" srcdoc="' + escape(html) + '"></iframe>').join('') + '</nav>' +
     (views.some(view => view.html.includes('data-slide=')) ? `<script>
@@ -228,21 +260,27 @@ function pages(views: { label: string; html: string }[]) {
     </script>` : '') + '</html>'
 }
 
-export async function renderOffice(path: string, bytes: Uint8Array, renderer?: OfficeRenderer): Promise<string> {
+export async function renderOffice(path: string, bytes: Uint8Array, renderer?: OfficeRenderer, view?: GlxOfficeView): Promise<string> {
   const format = formatOf(path), source = original(path, bytes)
+  if (view && view.format !== format) throw new Error('放置与原件类型不符，请重新选择显示范围。')
   if (format === 'xlsx') {
     const { snapshot } = await projectEmbeddedWorkbookOffThread(source)
-    return pages(snapshot.inspection.sheets.filter(sheet => !sheet.state)
-      .map(sheet => ({ label: sheet.name, html: workbookSheetHtml(snapshot, sheet) })))
+    const sheets = snapshot.inspection.sheets
+    if (view?.format === 'xlsx') return pages([{ index: sheets.findIndex(sheet => sheet.name === view.sheet),
+      label: view.sheet, html: workbookViewHtml(snapshot, view) }])
+    return pages(sheets.flatMap((sheet, index) => sheet.state ? [] : [{ index, label: sheet.name, html: workbookSheetHtml(snapshot, sheet) }]))
   }
   if (!renderer) throw new Error('未连接 Word 与 PPT 渲染界面，无法生成原件视图。')
   const snapshot = await projectEmbeddedOfficeOffThread({ ...source, format })
-  if (snapshot.inspection.format === 'docx') return renderer(snapshot, { assetId: path, format: 'docx' })
+  if (snapshot.inspection.format === 'docx') return renderer(snapshot, { assetId: path, format: 'docx',
+    ...(view?.format === 'docx' && { start: view.firstParagraph + 1, end: view.lastParagraph + 1 }) })
   const views = []
-  for (const slide of snapshot.inspection.slides) {
+  for (const [index, slide] of snapshot.inspection.slides.entries()) {
+    if (view?.format === 'pptx' && slide.part !== view.slidePart) continue
     const html = await renderer(snapshot, { assetId: path, format: 'pptx', slidePart: slide.part,
-      linkedDeck: snapshot.inspection.slides.length > 1 })
-    views.push({ label: '第 ' + ((slide.sourceIndex ?? slide.index) + 1) + ' 页', html })
+      linkedDeck: !view && snapshot.inspection.slides.length > 1 })
+    views.push({ index, label: '第 ' + ((slide.sourceIndex ?? slide.index) + 1) + ' 页', html })
   }
+  if (view && !views.length) throw new Error('原件已不含所选幻灯片，请重新选择显示页。')
   return pages(views)
 }

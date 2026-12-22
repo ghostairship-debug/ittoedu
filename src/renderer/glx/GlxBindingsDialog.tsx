@@ -11,6 +11,10 @@ import { cellName, position } from '../../shared/workbench/xlsxCoordinates'
 import { parseXlsxSelectionRange } from '../../shared/workbench/xlsxSelection'
 import type { Worksheet } from '../../shared/workbench/xlsxProductivity'
 import { wordTargetKey } from '../../shared/workbench/workspaceOfficeLinks'
+import { GlxBindingsObservation } from './GlxBindingsObservation'
+import { htmlReadingFields, stageReading, type GlxTargetField } from './GlxBindingsHtml'
+import { overwrittenText } from '../../shared/html/v2/documentWrites'
+import { useGlxAiFocus } from './useGlxAiFocus'
 import './GlxBindingsDialog.css'
 
 type Bindings = ProjectData['bindings']
@@ -18,8 +22,21 @@ type Link = Bindings['links'][number]
 type Trial = NonNullable<Bindings['trials']>[number]
 type PublicCells = NonNullable<Bindings['publicCells']>[number]
 type Mode = 'links' | 'publicCells' | 'trials'
+export interface GlxBindingSeed {
+  sourcePath?: string
+  sheet?: string
+  range?: string
+  mode?: Mode
+  targetPath?: string
+  targetField?: string
+  pageId?: string
+  blockId?: string
+  staged?: { before: string; after: string }
+}
 interface Props {
   project: ProjectData
+  seed?: GlxBindingSeed
+  onLocate?(path: string, point?: { x: number; y: number; sheet?: string; cell?: string }): void
   onClose(): void
   onEdit(operations: ProjectEditInput['operations']): Promise<void>
   onBindings(bindings: Bindings, change?: { path: string; before: string; after: string }): Promise<void>
@@ -68,25 +85,16 @@ function addresses(sheet: Worksheet, text: string) {
   return [...selected]
 }
 
-function fields(path: string, source: ProjectData['files'][string]) {
+function fields(path: string, source: ProjectData['files'][string] | undefined): GlxTargetField[] {
   if (typeof source !== 'string') return []
   if (/\.json$/i.test(path)) {
     try {
       const values = JSON.parse(source.replace(/^\uFEFF/, ''))
       return Object.entries(values).flatMap(([key, v]) =>
-        typeof v === 'string' || typeof v === 'number' ? [{ key, value: String(v) }] : [])
+        typeof v === 'string' || typeof v === 'number' ? [{ key, value: String(v), numeric: typeof v === 'number' }] : [])
     } catch { return [] }
   }
-  // Template contents stay inert. Only simple id-bearing text nodes have
-  // a corresponding unique splice in the source linkage engine.
-  const template = document.createElement('template')
-  template.innerHTML = source
-  const all = [...template.content.querySelectorAll('[id]')]
-  const counts = new Map<string, number>()
-  for (const el of all) counts.set(el.id, (counts.get(el.id) ?? 0) + 1)
-  return all.flatMap(el => el.id && counts.get(el.id) === 1 && el.childNodes.length === 1 &&
-    el.firstChild?.nodeType === Node.TEXT_NODE && !/^(script|style|iframe|noscript|noembed|xmp|plaintext)$/i.test(el.tagName)
-    ? [{ key: el.id, value: el.textContent ?? '' }] : [])
+  return htmlReadingFields(source)
 }
 
 function useProjection(inspect: Props['inspect'], project: ProjectData, path: string, word?: string) {
@@ -115,10 +123,11 @@ interface EditorProps extends Props {
   mode: Mode
   index: number
   pending: boolean
+  choose(mode: Mode, index: number): void
   run(task: () => Promise<string | void>, reset?: boolean): void
 }
 
-function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, pending, run }: EditorProps) {
+function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed, onLocate, onClose, choose, pending, run }: EditorProps) {
   const initialProject = useRef(project)
   const changed = initialProject.current !== project
   const { bindings, files } = project
@@ -128,38 +137,43 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, pendi
   const all = Object.keys(files)
   const canUseWord = mode === 'links' && (link ? /\.pptx$/i.test(link.to.path) : all.some(p => /\.pptx$/i.test(p)))
   const sources = all.filter(path => book(path) || canUseWord && /\.docx$/i.test(path))
-  const [path, setPath] = useState(link?.from.path ?? open?.path ?? trial?.path ?? sources.find(book) ?? sources[0] ?? '')
+  const [path, setPath] = useState(link?.from.path ?? open?.path ?? trial?.path ?? seed?.sourcePath ?? sources.find(book) ?? sources[0] ?? '')
   const word = /\.docx$/i.test(path)
   const targets = all.filter(p => word ? /\.pptx$/i.test(p) : /\.(?:docx|pptx|html?|json)$/i.test(p))
-  const [destination, setDestination] = useState(link?.to.path ?? targets.find(office) ?? targets[0] ?? '')
-  const to = mode === 'links' ? targets.includes(destination) ? destination : link ? '' : targets[0] ?? '' : ''
-  const [tab, setTab] = useState(link?.from.sheet ?? open?.sheet ?? trial?.sheet ?? '')
-  const [input, setInput] = useState(link?.from.field ?? open?.cells.join(', ') ?? trial?.input ?? '')
+  const [destination, setDestination] = useState(link?.to.path ?? seed?.targetPath ?? targets.find(office) ?? targets[0] ?? '')
+  const to = mode === 'links' ? targets.includes(destination) ? destination : link || seed?.targetPath ? '' : targets[0] ?? '' : ''
+  const [tab, setTab] = useState(link?.from.sheet ?? open?.sheet ?? trial?.sheet ?? seed?.sheet ?? '')
+  const [input, setInput] = useState(link?.from.field ?? open?.cells.join(', ') ?? trial?.input ?? seed?.range ?? '')
   const [outputs, setOutputs] = useState(trial?.outputs.join(', ') ?? '')
   const [min, setMin] = useState(String(trial?.minimum ?? 1)), [max, setMax] = useState(String(trial?.maximum ?? 10))
-  const [sample, setSample] = useState(String(trial?.minimum ?? 1))
+  const [initial, setInitial] = useState(String(trial?.initial ?? ''))
+  const [sample, setSample] = useState(String(trial?.initial ?? trial?.minimum ?? 1))
+  const [pages, setPages] = useState(open?.pages ?? trial?.pages)
+  const [prefix, setPrefix] = useState(link?.to.prefix ?? ''), [suffix, setSuffix] = useState(link?.to.suffix ?? '')
   const [wordKey, setWordKey] = useState(link && !book(link.from.path)
     ? wordTargetKey(link.from.wordTarget ?? { kind: 'field', id: link.from.field }) : '')
-  const [fieldId, setField] = useState(link?.to.field ?? '')
+  const [fieldId, setField] = useState(link?.to.field ?? seed?.targetField ?? '')
   const [paragraphId, setParagraph] = useState('')
   const [selection, setSelection] = useState<{ start: number; text: string }>()
   const [table, setTable] = useState(0), [row, setRow] = useState(1), [column, setColumn] = useState(1)
   const [preview, setPreview] = useState<{ key: string; data: GlxOfficeData }>()
-  const source = useProjection(inspect, project, book(path) ? path : '')
+  const source = useProjection(inspect, project, book(path) && !trial?.frozen ? path : '')
   const dest = useProjection(inspect, project, office(to) ? to : '', word ? path : '')
   const inspection = source?.data?.inspection
   const sheets = inspection?.format === 'xlsx' ? inspection.sheets.filter(s => !s.state) : []
   const sheet = tab ? sheets.find(s => s.name === tab) : sheets[0]
   const links = dest?.data?.links
   const words = links && 'word' in links ? links.word : []
-  const chosen = words.find(item => wordTargetKey(item.target) === wordKey) ?? words[0]
+  const chosen = wordKey ? words.find(item => wordTargetKey(item.target) === wordKey) : words[0]
   const paragraphs = links?.paragraphs.filter(p => p.text.trim()) ?? []
   const p = paragraphs.find(p => p.id === paragraphId) ?? paragraphs[0]
   const selected = selection ?? { start: 0, text: p?.text ?? '' }
   const range = mode === 'links' && !word && !link && office(to) && input.includes(':')
   const tableInfo = links?.tables[table]
   const tableTarget = tableInfo && { ...tableInfo.target, row: row - 1, column: column - 1 }
-  const candidates = useMemo(() => fields(to, files[to]), [to, files])
+  const staged = seed?.targetPath === to && seed.targetField === fieldId ? seed.staged : undefined
+  const targetSource = staged ? staged.before === files[to] ? staged.after : undefined : files[to]
+  const candidates = useMemo(() => fields(to, targetSource), [to, targetSource])
   const field = fieldId ? candidates.find(f => f.key === fieldId) : candidates[0]
   const address = normalize(input)
   const cells = useMemo(() => sheet?.cells.flatMap(entry => {
@@ -168,12 +182,20 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, pendi
   }) ?? [], [sheet])
   const cell = cells.find(c => c.cell === address)
   const key = JSON.stringify([source?.data?.revision, dest?.data?.revision, path, sheet?.name, input, to,
-    table, row, column, outputs, min, max, sample])
+    table, row, column, outputs, min, max, initial, sample])
   const tested = preview?.key === key ? preview.data : undefined
+  useEffect(() => { setPreview(undefined) }, [key])
   const area = tested?.links && 'range' in tested.links ? tested.links.range : undefined
   const currentField = link && links?.fields.find(f => f.id === link.to.field)
   const oldValue = office(to) ? link ? currentField?.value : selected.text : field?.value
-  const newValue = word ? chosen?.value : cell?.value
+  const decorate = !!field && !field.numeric && !office(to)
+  const newValue = word ? chosen?.value : cell && (decorate ? prefix + cell.value + suffix : cell.value)
+  const focusSheet = sheet?.name ?? tab
+  const addReference = useGlxAiFocus(path && (word ? chosen : address) ? {
+    kind: 'binding', sourcePath: path, sheet: focusSheet || undefined, range: address || undefined,
+    targetPath: to || undefined, targetField: field?.element ? undefined : field?.key ?? link?.to.field,
+    pageId: seed?.pageId, blockId: seed?.blockId,
+  } : undefined)
 
   async function writeOffice(action: object) {
     const data = dest?.data
@@ -182,18 +204,21 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, pendi
       content: { format: links?.format, field: action } }, data.revision)
     return result.notices?.length ? '已应用。' + result.notices.join('、') : undefined
   }
-  function calculate() {
+  function calculate(): Trial {
     if (!sheet) throw new Error('请选择工作表。')
     const original = sheet.cells.find(c => c.cell === address)
     if (!cell || !original || original.formula !== undefined || typeof original.value !== 'number')
-      throw new Error('请选择一个可见的数字输入格，公式格只能作为结果。')
-    if (!min || !max || !Number.isSafeInteger(+min) || !Number.isSafeInteger(+max) || +min > +max)
+      throw new Error((address ? sheet.name + '!' + address + ' · ' : '') + '请选择一个可见的数字输入格，公式格只能作为结果。')
+    if (!min.trim() || !max.trim() || !Number.isSafeInteger(+min) || !Number.isSafeInteger(+max) || +min > +max)
       throw new Error('请输入有效的整数上下限。')
+    if (initial.trim() && (!Number.isSafeInteger(+initial) || +initial < +min || +initial > +max))
+      throw new Error('开场值须为区间内的整数。')
     if (bindings.trials?.some(t => t.path === path && t.sheet === sheet.name && t.id !== trial?.id))
       throw new Error('此工作表已有试算，请直接修改原配置。')
     const read = addresses(sheet, outputs)
     return { id: trial?.id ?? nanoid(), path, sheet: sheet.name, input: address, outputs: read,
-      minimum: +min, maximum: +max, ...aliasInfo(trial, path, sheet.name, [address, ...read]) }
+      minimum: +min, maximum: +max, ...(initial.trim() && { initial: +initial }), ...(pages && { pages }),
+      ...aliasInfo(trial, path, sheet.name, [address, ...read]) }
   }
   async function test() {
     if (!sheet) throw new Error('请选择工作表。')
@@ -204,24 +229,40 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, pendi
       setPreview({ key, data })
     } else {
       const config = calculate()
-      if (!sample || !Number.isSafeInteger(+sample) || +sample < +min || +sample > +max)
+      if (!sample.trim() || !Number.isSafeInteger(+sample) || +sample < +min || +sample > +max)
         throw new Error('试算值须为区间内的整数。')
       const data = await inspect({ path, trial: { sheet: sheet.name, inputs: { [address]: +sample }, read: config.outputs } })
+      if (data.revision !== source?.data?.revision) throw new Error('工程已改变，请重新选择输入格。')
       if (!data.trial?.read.length) throw new Error(data.trial?.diagnostics[0]?.message ?? '试算未完成，请核对输入与结果格。')
       setPreview({ key, data })
     }
+  }
+  async function setFrozen() {
+    if (!trial) return
+    const next = { ...trial }
+    if (trial.frozen) delete next.frozen
+    else {
+      const data = await inspect({ path: trial.path, freezeTrial: trial.id })
+      if (data.revision !== source?.data?.revision || !data.frozenTrial) throw new Error('无法读取已保存的试算，请重新选择。')
+      next.frozen = data.frozenTrial
+    }
+    const trials = [...bindings.trials!]
+    trials[index] = next
+    await onBindings({ ...bindings, trials })
+    return next.frozen ? '已断开试算与原表的同步，保留已保存的读数和结果序列。' : '已恢复跟随原表。'
   }
   async function save() {
     if (mode === 'publicCells') {
       if (!sheet) throw new Error('请选择工作表。')
       const cells = addresses(sheet, input)
       const publicCells = [...bindings.publicCells ?? []]
-      publicCells[open ? index : publicCells.length] = { path, sheet: sheet.name, cells, ...aliasInfo(open, path, sheet.name, cells) }
+      publicCells[open ? index : publicCells.length] = { path, sheet: sheet.name, cells, ...(pages && { pages }),
+        ...aliasInfo(open, path, sheet.name, cells) }
       return onBindings({ ...bindings, publicCells })
     }
     if (mode === 'trials') {
       const trials = [...bindings.trials ?? []]
-      trials[trial ? index : trials.length] = calculate()
+      trials[trial ? index : trials.length] = trial?.frozen ? { ...trial, pages } : calculate()
       return onBindings({ ...bindings, trials })
     }
     if (!to) throw new Error('请先添加接收读数的 Word、PPT 或网页原件。')
@@ -231,7 +272,7 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, pendi
     }
     if (word ? !chosen : !sheet || !position(address)) throw new Error('请选择来源文字或单元格。')
     if (office(to)) {
-      const origin = word ? { kind: 'docx', path, target: chosen.target, mode: 'live' }
+      const origin = word ? { kind: 'docx', path, target: chosen!.target, mode: 'live' }
         : { path, sheet: sheet!.name, cell: address, mode: 'live' }
       const sourceVersion = word && links && 'sourceVersion' in links ? links.sourceVersion : source?.data?.binding.fileVersion
       if (!link && (!p || !selected.text)) throw new Error('请选择目标段落中的文字。')
@@ -239,21 +280,28 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, pendi
         : { action: 'bind', paragraphId: p.id, ...selected }), source: origin, sourceVersion })
     }
     const before = files[to]
-    if (!field || !sheet || typeof before !== 'string') throw new Error('请先选择有文字或数字的目标字段。')
-    if (bindings.links.some(b => b.id !== link?.id && b.to.path === to && b.to.field === field.key))
+    if (!field || !sheet || typeof before !== 'string' || typeof targetSource !== 'string') throw new Error('请先选择有文字或数字的目标字段。')
+    const prepared = field.element ? stageReading(to, targetSource, field.element) : undefined
+    const key = prepared?.targetField ?? field.key
+    const html = prepared?.staged?.after ?? targetSource
+    if (bindings.links.some(b => b.id !== link?.id && b.to.path === to && b.to.field === key))
       throw new Error('此字段已有关联，请从列表中修改。')
-    const target = textTarget(to, field.key, before)
+    const target = textTarget(to, key, html)
+    if (/\.html?$/i.test(to) && overwrittenText(html, target.start))
+      throw new Error('此处由网页程序更新，请在数据来源处联动。')
     const value = typeof target.current === 'number' ? sheet.cells.find(c => c.cell === address)?.value
       : readCell([sheet], { sheet: sheet.name, cell: address })
     if (!cell || typeof value !== 'string' && typeof value !== 'number' || typeof target.current === 'number' && typeof value !== 'number')
       throw new Error('请选择可见且类型匹配的单元格。')
     const from = { path, field: address, sheet: sheet.name }
-    const binding = { id: link?.id ?? nanoid(), from, to: { path: to, field: field.key } }
-    if (value === target.current) return onEdit([link ? { op: 'binding.update', bindingId: link.id, patch: { from } }
+    const reading = decorate ? prefix + value + suffix : value
+    const binding = { id: link?.id ?? nanoid(), from, to: { path: to, field: key,
+      ...(decorate && prefix && { prefix }), ...(decorate && suffix && { suffix }) } }
+    if (!prepared && !staged && reading === target.current) return onEdit([link ? { op: 'binding.update', bindingId: link.id, patch: { from, to: binding.to } }
       : { op: 'binding.link', binding }])
     const next = [...bindings.links]
     next[link ? index : next.length] = binding
-    const after = before.slice(0, target.start) + target.encode(value) + before.slice(target.end)
+    const after = html.slice(0, target.start) + target.encode(reading) + html.slice(target.end)
     return onBindings({ ...bindings, links: next }, { path: to, before, after })
   }
   async function remove() {
@@ -263,35 +311,62 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, pendi
   }
 
   const error = source?.error ?? dest?.error
-  const loading = book(path) && !source || office(to) && !dest
+  const loading = book(path) && !source && !trial?.frozen || office(to) && !dest
+  const canLocate = !!onLocate && !!sheet && !!position(address.split(':')[0])
+  const web = all.filter(p => /\.html?$/i.test(p))
+  const savedTrial = trial && (trial.frozen || (trial.path === path && trial.sheet === sheet?.name && trial.input === address
+    && outputs === trial.outputs.join(', ') && initial === String(trial.initial ?? '')
+    && min === String(trial.minimum) && max === String(trial.maximum))) && pages === trial.pages
   const apply = index >= 0 ? '保存修改' : mode === 'links' ? '建立联动' : mode === 'trials' ? '保存试算' : '开放所选格'
   if (changed && !pending) return <form><p role="alert">工程已更新，请在左侧重新选择要编辑的联动。</p></form>
   return <form onSubmit={event => { event.preventDefault(); if (!changed) run(save, true) }}>
     <fieldset disabled={pending}>
-      {!sources.length ? <p>请先向工程添加 Excel 工作簿，或添加可互相联动的 Word 与 PPT 原件。</p> : <>
+      {trial?.frozen ? <div className="glx-bind-preview">
+        <strong>已固定 · {name(path)} · {trial.sheet}!{trial.input}</strong>
+        <p>试算值 {trial.minimum} 至 {trial.maximum}，结果为 {trial.outputs.join('、')}。保留了当时的试算序列和已开放的实报读数，单独公开的格仍跟随原表。</p>
+        <p>重新连接前请核对原表坐标。</p>
+      </div> : !sources.length ? <p>请先向工程添加 Excel 工作簿，或添加可互相联动的 Word 与 PPT 原件。</p> : <>
         <div className="glx-bind-row">
           <label>来源原件<select aria-label="来源原件" value={path} onChange={e => {
             setPath(e.target.value); setTab(''); setInput(''); setWordKey(''); setSelection(undefined); setParagraph('')
-          }}>{sources.map(s => <option key={s}>{s}</option>)}</select></label>
+          }}>{!sources.includes(path) && <option value={path}>{path} · 来源失联</option>}
+            {sources.map(s => <option key={s}>{s}</option>)}</select></label>
           {!word && <label>工作表<select aria-label="工作表" value={sheet?.name ?? ''} onChange={e => { setTab(e.target.value); setInput('') }}>
             {!sheet && <option value="">请选择可见工作表</option>}
             {sheets.map(s => <option key={s.name}>{s.name}</option>)}</select></label>}
         </div>
         {!word && <>
+          <div className="glx-bind-row">
           <label>{mode === 'trials' ? '数字输入格' : mode === 'publicCells' ? '公开范围' : '来源单元格或区域'}
             <input value={input} placeholder={mode === 'trials' ? 'A1' : mode === 'publicCells' ? 'A1:C1, D4' : 'A1 或 A1:C3'}
               onChange={e => setInput(e.target.value)} />
           </label>
+          {onLocate && <button type="button" className="secondary-button" disabled={!canLocate}
+            onClick={() => onLocate(path, { x: 0, y: 0, sheet: sheet!.name, cell: address.split(':')[0] })}>定位原格</button>}
+          {address && <button type="button" className="secondary-button" disabled={!sheet} onClick={() => run(async () => {
+            await addReference(); onClose()
+          })}>引用到助手</button>}
+          </div>
+          {sheet && address && <div className="glx-bind-origin">
+            <strong>{sheet.name}!{address}</strong>
+            {cell && <span>{cell.value}</span>}
+            {link && link.from.field !== address && <small>原来源 {link.from.sheet}!{link.from.field} · 只换当前字段</small>}
+            {mode === 'links' && !range && address.includes(':') ? <small>单个字段只能取一格。整片关联请新建联动并选择 Word 或 PPT 中的表格。</small>
+              : link && !cell && !loading && <small>当前来源没有可用读数，保留原值。可重新选格。</small>}
+          </div>}
           {cells.length > 0 && <div className="glx-bind-values" aria-label="可选单元格">
             {cells.slice(0, 24).map(c => <button key={c.cell} type="button" title={c.value} aria-pressed={address === c.cell}
               onClick={e => setInput(e.shiftKey && position(address) && mode !== 'trials' ? address + ':' + c.cell : c.cell)}>
               <b>{c.cell}</b>{c.value}</button>)}
           </div>}
           {cells.length > 24 && <small>显示前 24 个读数，可直接输入其他地址。</small>}
+          {sheet && address && <GlxBindingsObservation project={project} path={path} sheet={sheet.name} input={address}
+            inspect={inspect} choose={choose} />}
         </>}
         {mode === 'links' && <>
           <label>目标原件<select aria-label="目标原件" value={to} disabled={!!link} onChange={e => {
             setDestination(e.target.value); setParagraph(''); setField(''); setSelection(undefined); setTable(0)
+            setPrefix(''); setSuffix('')
           }}>{targets.map(s => <option key={s}>{s}</option>)}</select></label>
           {word && <label>来源文字<select aria-label="来源文字" value={chosen && wordTargetKey(chosen.target)} onChange={e => setWordKey(e.target.value)}>
             {words.map(item => <option key={wordTargetKey(item.target)} value={wordTargetKey(item.target)}>{item.label} · {item.value}</option>)}
@@ -308,7 +383,12 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, pendi
             </div>}
             {area?.cells && <div className="glx-bind-preview">{area.cells.map(item => <p key={item.cell}>
               <b>{item.cell}</b> {item.reason || item.before + ' → ' + item.value}</p>)}</div>}
-          </> : office(to) ? link ? <p className="glx-bind-preview">当前字段　{currentField?.value || '未找到原字段'}</p>
+          </> : office(to) ? link ? <div className="glx-bind-preview">
+            <span>当前字段　{currentField?.value || '未找到原字段'}</span>
+            <button type="button" disabled={loading || !currentField} className="secondary-button"
+              onClick={() => run(() => writeOffice({ action: 'refresh', id: link.to.field }), true)}>从已存来源刷新</button>
+            {currentField?.conflict && <small>字段有手改，请核对原文和来源后再刷新。</small>}
+          </div>
             : <>
               <label>目标段落<select aria-label="目标段落" value={p?.id ?? ''} onChange={e => { setParagraph(e.target.value); setSelection(undefined) }}>
                 {paragraphs.map(item => <option key={item.id} value={item.id}>{item.slide === undefined
@@ -319,9 +399,18 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, pendi
                   const { selectionStart: start, selectionEnd: end } = e.currentTarget
                   if (end > start) setSelection({ start, text: p.text.slice(start, end) })
                 }} /></label>}
-            </> : <label>目标字段<select aria-label="目标字段" value={field?.key ?? ''} disabled={!!link} onChange={e => setField(e.target.value)}>
-              {candidates.map(f => <option key={f.key} value={f.key}>{f.key} · {f.value}</option>)}
-            </select>{!field && <small>选择含独立文本和唯一 id 的网页元素或数据文件中的顶层文本、数字。</small>}</label>}
+            </> : <label>目标字段<select aria-label="目标字段" value={field?.key ?? ''} disabled={!!link} onChange={e => {
+              setField(e.target.value); setPrefix(''); setSuffix('')
+            }}>
+              {!field && <option value="">请重新选择可定位的字段</option>}
+              {candidates.map((f, i) => <option key={f.key} value={f.key}>{f.element ? '文字 ' + (i + 1) : f.key} · {f.value}</option>)}
+            </select>{!field && <small>选择网页中的独立文字或数据文件中的顶层文本、数字。</small>}</label>}
+          {decorate && <div className="glx-bind-row">
+            <label>前缀<input placeholder="例如 本场 " value={prefix} onChange={e => setPrefix(e.target.value)} /></label>
+            <label>后缀或单位<input placeholder="例如 人" value={suffix} onChange={e => setSuffix(e.target.value)} /></label>
+          </div>}
+          {onLocate && to && <button type="button" className="secondary-button glx-bind-destination"
+            onClick={() => onLocate(to)}>查看目标原件</button>}
         </>}
         {mode === 'publicCells' && <p>读者页只获得你指定的单元格结果。用逗号分隔多个区域，按住 Shift 点选第二格可选连续范围。</p>}
         {mode === 'trials' && <>
@@ -330,17 +419,34 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, pendi
             <label>最小整数<input type="number" value={min} onChange={e => setMin(e.target.value)} /></label>
             <label>最大整数<input type="number" value={max} onChange={e => setMax(e.target.value)} /></label>
           </div>
-          <p>导出时将按整数逐个计算并公开所选结果。试算不会改写原表。</p>
+          <label>开场值<input type="number" value={initial} placeholder="可选，默认采用范围内的公开实报，否则取最小值" onChange={e => setInitial(e.target.value)} /></label>
+          <p>每张表可设一个整数参数，导出会公开区间内的结果序列。试算不改原表。需要在网页中恢复实报时，请另外公开输入格与所需实际读数。</p>
+          {min && max && +max >= +min && <small>离线交付时将预计算 {(+max - +min + 1).toLocaleString()} 个整数结果。</small>}
           <div className="glx-bind-row">
             <label>试算值<input type="number" value={sample} onChange={e => setSample(e.target.value)} /></label>
             <button type="button" className="secondary-button" disabled={loading || !sheet} onClick={() => run(test)}>试算一次</button>
+            <button type="button" className="secondary-button" onClick={() => { setSample(''); setPreview(undefined) }}>恢复实报</button>
           </div>
           {tested?.trial && <div className="glx-bind-preview">{tested.trial.read.map(c =>
             <p key={c.cell}><b>{c.cell}</b> {String(c.before ?? '空')} → {String(c.after ?? '未计算')}</p>)}</div>}
+          {!sample && cell && <p>实报 · {address} = {cell.value}</p>}
         </>}
         {loading && <p>正在读取原件…</p>}
         {error && <p role="alert">{error}</p>}
       </>}
+      {trial && <div className="glx-bind-row">
+        <button className="secondary-button" type="button" disabled={!savedTrial || loading || !sources.includes(trial.path)}
+          onClick={() => run(setFrozen, true)}>{trial.frozen ? '重新跟随原表' : '断开并保留试算序列'}</button>
+        {!savedTrial && <small>先保存当前设置再切换来源。</small>}
+      </div>}
+      {mode !== 'links' && web.length > 0 && <div className="glx-bind-publish">
+        <label>哪些网页可以读取<select aria-label="哪些网页可以读取" value={pages ? 'some' : 'all'} onChange={e => setPages(e.target.value === 'all' ? undefined : [])}>
+          <option value="all">全部网页</option><option value="some">仅勾选的网页</option>
+        </select></label>
+        {pages && web.map(page => <label key={page}><input type="checkbox" checked={pages.includes(page)}
+          onChange={event => setPages(event.target.checked ? [...pages, page] : pages.filter(p => p !== page))} />{page}</label>)}
+        {pages?.length === 0 && <small>尚未勾选网页，当前配置不会随网页交付。</small>}
+      </div>}
     </fieldset>
     <footer>
       {index >= 0 && <button type="button" className="secondary-button" disabled={pending || !!link && office(to) && !dest?.data}
@@ -348,16 +454,22 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, pendi
       {mode === 'links' && !range && newValue && <div className="glx-bind-preview" title={oldValue + ' → ' + newValue}>
         <span>{oldValue}</span><ArrowRight size={15} /><strong>{newValue}</strong>
       </div>}
-      <button type="submit" className="primary-button" disabled={pending || !sources.length || loading || !!error ||
-        !word && !sheet || mode === 'links' && (!to || range && !area || !range && !newValue || !office(to) && !field)}>{apply}</button>
+      <button type="submit" className="primary-button" disabled={pending || loading || !!error ||
+        !trial?.frozen && (!sources.length || !word && !sheet) || mode === 'links' && (!to || range && !area || !range && !newValue || !office(to) && !field)}>{apply}</button>
     </footer>
   </form>
 }
 
 export function GlxBindingsDialog(props: Props) {
   const { project, onClose } = props
-  const [mode, setMode] = useState<Mode>('links')
-  const [index, setIndex] = useState(-1)
+  const [mode, setMode] = useState<Mode>(props.seed?.mode ?? 'links')
+  const [index, setIndex] = useState(() => {
+    const seed = props.seed
+    if (!seed) return -1
+    if (mode === 'trials') return project.bindings.trials?.findIndex(t => t.path === seed.sourcePath && t.sheet === seed.sheet) ?? -1
+    if (mode === 'links') return project.bindings.links.findIndex(t => t.to.path === seed.targetPath && t.to.field === seed.targetField)
+    return -1
+  })
   const [sequence, setSequence] = useState(0)
   const [error, setError] = useState(''), [status, setStatus] = useState('')
   const [pending, setPending] = useState(false)
@@ -400,7 +512,8 @@ export function GlxBindingsDialog(props: Props) {
           })}
           {!records.length && <small>暂无已保存的配置</small>}
         </aside>
-        <Editor key={sequence} {...props} mode={mode} index={index} pending={pending} run={run} />
+        <Editor key={sequence} {...props} seed={sequence === 0 ? props.seed : undefined}
+          mode={mode} index={index} pending={pending} run={run} choose={choose} />
       </div>
       {error ? <p role="alert">{error}</p> : status && <p role="status">{status}</p>}
     </section>

@@ -12,7 +12,7 @@ import { UserFacingError } from '../../../shared/errors'
 import { bindingsSchema, sourcePath } from '../../../core/v2/guolingProject'
 import { prepareProjectEdit, projectEditInputSchema } from '../../../core/v2/projectEdit'
 import { glxDeliveryRequestSchema } from '../../../shared/workbench/glxDelivery'
-import { glxImportExtensions } from '../../../shared/workbench/glxDesktop'
+import { glxImageExtensions, glxImportExtensions } from '../../../shared/workbench/glxDesktop'
 import { embeddedWorkbookOriginSchema } from '../../../shared/workbench/workbookStructureSchema'
 import { fileArtifactBindingSchema, mediaFileDraftInputSchema } from '../../../shared/workbench/mediaFiles'
 import type { DocumentHostService } from '../DocumentHostService'
@@ -20,7 +20,7 @@ import { saveDocumentWithDialog } from '../documentSaveDialog'
 import { uiDocumentSnapshot } from '../uiDocumentSnapshot'
 import { applyProjectEditToSession, createGlxProjectSession, isBinaryAsset } from './GlxV2ProjectAdapter'
 import { exportGlxOriginal, exportGlxReader } from './GlxDelivery'
-import { executeGlxOffice } from './GlxOffice'
+import { executeGlxOffice, type GlxOfficeView } from './GlxOffice'
 import { addGlxPage, importGlxOriginal, importGlxPptx, insertGlxFile, insertGlxOriginal } from './GlxInsert'
 import { createGlxPreview } from './GlxPreview'
 
@@ -50,11 +50,14 @@ const command = z.discriminatedUnion('type', [
     change: z.strictObject({ path: sourcePath, before: z.string(), after: z.string() }).optional() }),
   z.strictObject({ type: z.literal('office'), ...scope, action: z.enum(['office.inspect', 'office.edit']), input: z.unknown() }),
   z.strictObject({ type: z.literal('add-page'), ...placement, importFile: z.boolean().optional() }),
-  z.strictObject({ type: z.literal('insert'), ...placement, blockId: id.optional(), source: original.optional() }),
+  z.strictObject({ type: z.literal('insert'), ...placement, blockId: id.optional(), source: original.optional(),
+    background: z.enum(['page', 'deck']).optional() }),
   z.strictObject({ type: z.literal('image'), ...placement, blockId: id.optional(), change: glxImageChangeSchema,
     stateId: id.optional(), point: z.strictObject({ x: z.number(), y: z.number() }).optional(), replaceShared: z.boolean().optional() }),
   z.strictObject({ type: z.literal('preview'), ...placement, path: sourcePath.optional(), blockId: id.optional(), editing: z.boolean().optional() }),
   z.strictObject({ type: z.literal('deliver'), ...scope, request: glxDeliveryRequestSchema }),
+  z.strictObject({ type: z.literal('embed-office-links'), ...scope, selected: z.array(id).min(1),
+    directory: z.string().min(1).max(32767).optional() }),
   z.strictObject({ type: z.literal('protection'), ...scope }),
 ])
 
@@ -98,7 +101,7 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
   if (!session.glx || snapshot.epoch !== epoch) throw new Error('工程已关闭或重新打开。')
   if (input.type === 'protection') return session.glx.encryption === 'passphrase'
   if (snapshot.revision !== baseRevision) throw new Error('工程已更新，请在当前稿上重试。')
-  const renderOffice = (path: string, bytes: Uint8Array) => host.renderGlxOffice(path, bytes)
+  const renderOffice = (path: string, bytes: Uint8Array, view?: GlxOfficeView) => host.renderGlxOffice(path, bytes, view)
   if (input.type === 'preview') return createGlxPreview(session, snapshot, {
     pageId: input.pageId, path: input.path, blockId: input.blockId, editing: input.editing,
     webContentsId: window.webContents.id, renderOffice,
@@ -128,12 +131,13 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
     if (input.type === 'insert' && input.source)
       return uiDocumentSnapshot(await insertGlxOriginal(host, session, input.source, input, authorize))
     const page = input.type === 'add-page'
+    const background = !page && input.background
     let filename: string | undefined
     if (!page || input.importFile) {
       const choice = await dialog.showOpenDialog(window, {
-        title: page ? '将网页添加为新页' : '将原件放入当前页', properties: ['openFile'],
-        filters: [{ name: page ? '网页' : '原件', extensions: page ? ['html', 'htm'] :
-          [...glxImportExtensions, 'vtt'] }],
+        title: background ? '导入背景图片' : page ? '将网页添加为新页' : '将原件放入当前页', properties: ['openFile'],
+        filters: [background ? { name: '图片', extensions: glxImageExtensions }
+          : { name: page ? '网页' : '原件', extensions: page ? ['html', 'htm'] : [...glxImportExtensions, 'vtt'] }],
       })
       filename = choice.filePaths[0]
       if (choice.canceled || !filename) return null
@@ -162,7 +166,13 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
     const result = await executeGlxOffice(project, input.action, input.input, { expectedRevision: baseRevision, renderOffice, nativeEditor: true })
     return result.data
   }
-  if (input.type === 'project') {
+  if (input.type === 'embed-office-links') {
+    const data = project.snapshot()
+    const { officeSourceReader } = await import('../independentCourseCopy.js')
+    const { transferOfficeLinks } = await import('../portableOfficeCopy.js')
+    await transferOfficeLinks(data, officeSourceReader(snapshot.binding, input.directory), input.selected)
+    await project.commit(data, baseRevision)
+  } else if (input.type === 'project') {
     await applyProjectEditToSession(session, { operationId: randomUUID(), expectedRevision: baseRevision, operations: input.operations },
       { actor: 'human', expectedRevision: baseRevision })
   } else {

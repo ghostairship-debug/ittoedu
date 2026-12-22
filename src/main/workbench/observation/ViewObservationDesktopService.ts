@@ -9,7 +9,7 @@ import type { GlxObservationInput, ViewObservationCapture, ViewObservationIdenti
 import { frozenCandidateObservationBindingSchema, glxObservationTarget, observationSnapshotMatches, sameFrozenCandidateObservation,
   sameObservationIdentity } from '../../../shared/workbench/viewObservation'
 import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
-import { backgroundForPage, blocksForPage, blockVisibleForReader } from '../../../core/v2/guolingProject'
+import { backgroundForPage, blocksForPage, blockVisibleForReader, type ProjectData } from '../../../core/v2/guolingProject'
 import { fileResourceMime } from '../../../shared/document/fileResourceMime'
 import { renderGlxSource } from '../glx/GlxPreview'
 import { glxPreviewHtmlResponse } from '../glx/GlxPreviewProtocol'
@@ -75,7 +75,7 @@ function reachableJumps(sources: { url: string; links: ReturnType<typeof authore
 export interface ViewObservationDesktopOptions {
   rendererEntryUrl: string
   documentSession?(documentId: string): DocumentSession
-  renderOffice?(path: string, bytes: Uint8Array): Promise<string>
+  renderOffice?(path: string, bytes: Uint8Array, view?: ProjectData['canvas']['blocks'][number]['officeView']): Promise<string>
   /** Interactive contexts recheck their canonical document before any input. */
   snapshot?(documentId: string): Promise<import('../../../shared/workbench/document').DocumentSnapshot>
   currentIdentity?(documentId: string): Promise<ViewObservationDocumentIdentity>

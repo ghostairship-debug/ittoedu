@@ -1,0 +1,115 @@
+// @vitest-environment node
+import { build } from 'esbuild'
+import { expect, it } from 'vitest'
+import { launchTestChromium } from '../../helpers/launchTestChromium'
+import { installGlxBehaviorPreview } from '../../../src/shared/html/v2/glxBehaviorPreview'
+import { glxMotionTracks } from '../../../src/shared/html/v2/glxMotion'
+
+const source = `<!doctype html><style>#map { animation: fly 1s linear .25s both; }
+@keyframes fly { 0% { opacity:.2 } 100% { opacity:1 } }
+#key { animation: blink .6s linear }
+@keyframes blink { 50% { opacity:.5 } }</style><button id="map">地图</button><span id="key">图例</span>`
+const host = `
+import { useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { GlxMotionTimeline } from './src/renderer/glx/GlxMotionTimeline'
+import './src/renderer/glx/glxWorkspace.css'
+import './src/renderer/glx/glxBehavior.css'
+function Editor() {
+  const [text, write] = useState(window.source)
+  const ref = useRef(null), frame = useRef(null)
+  window.flush = () => ref.current.flush()
+  return <div className="glx-canvas-stack">
+    <div className="glx-sheet">
+      <div className="glx-live-host"><iframe ref={frame} sandbox="allow-scripts" src={'data:text/html;charset=utf-8,' + encodeURIComponent(window.preview)} /></div>
+      <div className="glx-behavior-host">
+        <section className="glx-behavior">
+          <GlxMotionTimeline ref={ref} source={text} hit={window.hit} getFrame={() => frame.current}
+            onDirtyChange={dirty => window.dirty = dirty} onError={message => {throw Error(message)}}
+            onSource={next => { window.writes++; window.source = next; write(next) }} />
+        </section>
+      </div>
+    </div>
+    <div className="glx-pages-slot">页带</div>
+  </div>
+}
+createRoot(document.querySelector('main')).render(<Editor/>)
+`
+
+it('edits source timing, keyframe stops and canvas points and samples the real frame without clicks or animation events', async () => {
+  const bundle = await build({ stdin: { contents: host, loader: 'tsx', resolveDir: process.cwd() }, outdir: 'memory',
+    write: false, bundle: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ viewport: { width: 900, height: 650 } })
+    page.setDefaultTimeout(2800)
+    const errors: string[] = []
+    page.on('pageerror', e => errors.push(e.message))
+    const { path } = glxMotionTracks(source)[0]
+    const hit = { path, box: path, translate: 'none', inverse: [1, 0, 0, 1], rect: { x: 100, y: 100, width: 80, height: 36 } }
+    const preview = `<!doctype html><style>button{position:absolute;top:100px;left:100px;width:80px;height:36px}</style>
+      <button id="map">地图</button><span id="key">图例</span><script> (${installGlxBehaviorPreview.toString()})(()=>true)
+      for (const type of ['click', 'animationend', 'animationstart']) addEventListener(type, () => document.body.dataset.event = type)
+      </script>`
+    await page.setContent('<style>main{height:100vh;display:flex}body{margin:0}iframe{width:100%;height:100%;border:0}</style><main></main>')
+    await page.evaluate(init => { Object.assign(window, init) }, { source, hit, preview, writes: 0 })
+    await page.addStyleTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.css'))!.text })
+    await page.addScriptTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.js'))!.text })
+    const button = page.frameLocator('iframe').locator('button')
+    await button.waitFor()
+    await page.getByRole('button', { name: '动画时间轴' }).click()
+    expect(await page.locator('.glx-pages-slot').isVisible()).toBe(false)
+    const track = async (index = 0) => glxMotionTracks(await page.evaluate(() => Reflect.get(window, 'source')))[index]
+    const seek = async (time: number) => page.getByLabel('播放头').evaluate((slider, value) => {
+      const input = slider as HTMLInputElement
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, String(value))
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }, time)
+    await seek(.75)
+    await expect.poll(() => button.evaluate(el => getComputedStyle(el).opacity)).toBe('0.6')
+    const drag = async (selector: string, dx: number, dy = 0) => {
+      const box = (await page.locator(selector).first().boundingBox())!
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy, { steps: 3 })
+      await page.mouse.up()
+    }
+    await drag('.glx-time-bar', 40)
+    await expect.poll(async () => (await track()).delay).toBeGreaterThan(.25)
+    await drag('.glx-time-bar [data-part=end]', 45)
+    await expect.poll(async () => (await track()).duration).toBeGreaterThan(1)
+    const before = await track()
+    await drag('.glx-time-bar [data-part=start]', 25)
+    await expect.poll(async () => (await track()).delay).toBeGreaterThan(before.delay!)
+    const after = await track()
+    expect(after.delay! + after.duration!).toBeCloseTo(before.delay! + before.duration!, 3)
+    await page.getByLabel('时长', { exact: true }).fill('1.8')
+    expect(await page.evaluate(() => Reflect.get(window, 'flush')())).toBe(true)
+    expect((await track()).duration).toBe(1.8)
+    await seek((await track()).delay! + .9)
+    await page.getByRole('button', { name: '新增关键帧' }).click()
+    await expect.poll(async () => (await track()).frames.length).toBe(3)
+    await page.getByLabel('关键帧属性').selectOption('scale')
+    await page.getByLabel('属性值').fill('1.16')
+    await page.getByLabel('属性值').press('Enter')
+    await page.getByRole('button', { name: 'fly 关键帧 50%' }).click()
+    await expect.poll(() => button.evaluate(el => getComputedStyle(el).scale)).toBe('1.16')
+    await drag('.glx-time-diamond:nth-of-type(2)', 42)
+    await expect.poll(async () => (await track()).frames[1].percent).toBeGreaterThan(50)
+    await page.getByRole('button', { name: '画布路径' }).click()
+    await drag('.glx-time-path circle[data-current=true]', 32, 16)
+    await expect.poll(async () => (await track()).frames[1].values.translate).toBe('32px 16px')
+    await page.getByRole('button', { name: '删除关键帧' }).click()
+    await expect.poll(async () => (await track()).frames.length).toBe(2)
+    await page.getByRole('button', { name: 'blink 关键帧 50%' }).click()
+    await expect.poll(() => page.frameLocator('iframe').locator('#key').evaluate(el => getComputedStyle(el).opacity)).toBe('0.5')
+    await page.getByLabel('对齐上一轨').selectOption('end')
+    const first = await track()
+    await expect.poll(async () => (await track(1)).delay).toBeCloseTo(first.delay! + first.duration!, 3)
+    await page.getByRole('button', { name: '关闭时间轴' }).click()
+    expect(await page.locator('.glx-pages-slot').isVisible()).toBe(true)
+    expect(await page.evaluate(() => [Reflect.get(window, 'writes'), Reflect.get(window, 'dirty')])).toEqual([10, false])
+    expect(await button.evaluate(el => el.ownerDocument.body.dataset.event)).toBeUndefined()
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 20_000)

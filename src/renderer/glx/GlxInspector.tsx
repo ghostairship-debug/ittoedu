@@ -1,10 +1,14 @@
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Check, Copy, FilePenLine, Focus, Layers, Link2, Pencil, Plus, Trash2, X, type LucideIcon } from 'lucide-react'
+import { Check, Copy, FilePenLine, Focus, Layers, Link2, Pencil, Plus, Trash2, X, type LucideIcon } from 'lucide-react'
 import { blockOnPage, blocksForPage, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import { copyPath } from './glxCopyPath'
-import { blockDraft, readRect, useGlxInspectorDrafts, type GlxInspectorHandle } from './useGlxInspectorDrafts'
+import { blockDraft, readNumber, readRect, useGlxInspectorDrafts, type GlxInspectorHandle } from './useGlxInspectorDrafts'
 import { NumberInput, RectFields } from './GlxInspectorFields'
+import { lensRect, newCameraTiming } from './GlxCameraFrames'
+import { visualBounds } from './glxSurfaceGeometry'
+import { GlxCameraList } from './GlxCameraList'
+import { glxBindingLabel } from './GlxBindingsObservation'
 import { GlxLayers } from './GlxLayers'
 import { GlxObjectProperties } from './GlxObjectProperties'
 import { GlxPageAppearance } from './GlxPageAppearance'
@@ -15,7 +19,6 @@ export type { GlxInspectorHandle }
 type Block = ProjectData['canvas']['blocks'][number]
 type Camera = ProjectData['canvas']['cameras'][number]
 type Scene = ProjectData['canvas']['states'][number]
-type Rect = Omit<Block['frame'], 'z'>
 type Operations = ProjectEditInput['operations']
 
 export interface GlxInspectorProps {
@@ -24,6 +27,8 @@ export interface GlxInspectorProps {
   readOnly?: boolean
   selected: string[]
   selectedPages?: string[]
+  onFrameCamera?(cameraId?: string): void
+  onImportBackground?(scope: 'page' | 'deck'): Promise<void>
   onDemonstrate?(id: string): void
   onDirtyChange?(dirty: boolean): void
   onLocate?(pageId: string, blockId?: string, ids?: string[]): void
@@ -35,13 +40,6 @@ export interface GlxInspectorProps {
   onCamera(id?: string): void
   onState(id?: string): void
   onError(message: string): void
-}
-
-function selectionBounds(items: Block[], page: { width: number; height: number }): Rect {
-  if (!items.length) return { x: 0, y: 0, w: page.width, h: page.height }
-  const x = Math.min(...items.map(b => b.frame.x)), y = Math.min(...items.map(b => b.frame.y))
-  return { x, y, w: Math.max(...items.map(b => b.frame.x + b.frame.w)) - x,
-    h: Math.max(...items.map(b => b.frame.y + b.frame.h)) - y }
 }
 
 type Edit = { kind: 'camera'; item?: Camera } | { kind: 'state'; item?: Scene }
@@ -84,6 +82,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
   const placeable = owner?.shared !== false && (manifest.media?.includes(source) ||
     /\.(?:html?|docx|pptx|xlsx|md|markdown|txt|jpe?g|gif|png|webp|avif|svg)$/i.test(source))
   const label = (b: Block) => (blocks.indexOf(b) + 1) + ' · ' + (b.name || b.path.split('/').pop())
+  const readings = new Map([...new Set(blocks.map(b => b.path))].map(path => [path, glxBindingLabel(project, path)]))
   const uses = [
     ...deck.pages.filter(p => p.path === source).map(p => ({ pageId: p.id, id: undefined, name: p.title + ' · 页底稿' })),
     ...canvas.blocks.filter(b => b.path === source).map(b => {
@@ -112,9 +111,9 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
       { op: 'block.move', blockId: id, x, y, z },
     ] : [{ op: 'block.place', block: { id, pageId, path, frame: { x, y, w, h, z }, shared: true,
       ...(original && {
-        name: original.name, image: original.image, captions: original.captions, clip: original.clip,
+        name: original.name, image: original.image, officeView: original.officeView, captions: original.captions, clip: original.clip,
         rotation: original.rotation, opacity: original.opacity, fit: original.fit, sourceWidth: original.sourceWidth,
-        sourceHeight: original.sourceHeight, initiallyHidden: original.initiallyHidden, outlets: original.outlets,
+        sourceHeight: original.sourceHeight, initiallyHidden: original.initiallyHidden, outlets: original.outlets, onClick: original.onClick,
       }) } }]
     const shown = state ?? states.find(s => s.initial)
     if (shown?.visibleBlockIds) operations.push({ op: 'state.update', stateId: shown.id,
@@ -146,13 +145,17 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
     else setReset(n => n + 1)
   }
 
+  function cameraRect(item?: Camera) {
+    return lensRect(item, blocks) ?? (chosen.length ? visualBounds(chosen) : { x: 0, y: 0, w: width, h: height })
+  }
+
   function captureView(form: HTMLFormElement) {
     if (!editing || !view) return
     const { id } = view
     const data = new FormData(form)
     if (editing.kind === 'camera' && !data.get('target') && !data.has('w')) {
       // Changing the target fires before React mounts the custom viewport fields.
-      const rect = editing.item?.viewport ?? selectionBounds(chosen, { width, height })
+      const rect = cameraRect(editing.item)
       for (const field of ['x', 'y', 'w', 'h'] as const) data.set(field, String(rect[field]))
     }
     put({ key: 'view', label: editing.kind === 'camera' ? '镜头' : '状态', pageId, data,
@@ -165,7 +168,16 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
           throw new Error('原项已变更，请核对后再处理')
         if (editing.kind === 'camera') {
           const blockId = String(fields.get('target') ?? '')
-          const patch = blockId ? { name, blockId } : { name, viewport: readRect(fields) }
+          const initial = fields.has('initial')
+          const seconds = readNumber(fields, 'seconds')
+          if (seconds < 0) throw new Error('过渡时长不能为负')
+          const easing = String(fields.get('easing') ?? newCameraTiming.easing)
+          const patch = {
+            name, ...(blockId ? { blockId } : { viewport: readRect(fields) }),
+            ...(initial !== !!editing.item?.initial && { initial }),
+            ...((!editing.item || seconds !== (editing.item.seconds ?? 0)) && { seconds }),
+            ...((!editing.item || easing !== (editing.item.easing ?? newCameraTiming.easing)) && { easing }),
+          }
           return [editing.item ? { op: 'camera.update', cameraId: id, patch }
             : { op: 'camera.add', camera: { id, pageId, ...patch } }]
         }
@@ -183,7 +195,10 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
 
   function viewForm(edit: Edit) {
     const title = edit.kind === 'camera' ? '镜头' : '状态'
-    const count = edit.kind === 'camera' ? cameras.length : states.length
+    const easings = [['ease', '平滑'], ['linear', '匀速'], ['ease-in', '渐入'], ['ease-out', '渐出'], ['ease-in-out', '渐入渐出']]
+    const list = edit.kind === 'camera' ? cameras : states
+    let number = list.length + 1
+    while (list.some(item => item.name === title + ' ' + number)) number++
     const saved = drafts.get('view')?.data
     const checked = saved ? saved.getAll('visible').map(String) : edit.kind === 'state' && edit.item ? edit.item.visibleBlockIds
       : chosen.length ? chosen.map(b => b.id) : state?.visibleBlockIds
@@ -195,14 +210,24 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
         else showState({ id, pageId, name: String(data.get('name')), visibleBlockIds: data.getAll('visible').map(String) })
       })}
       onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) resetDraft('view') }}>
-      <input name="name" aria-label={title + '名称'} autoFocus required defaultValue={String(saved?.get('name') ?? edit.item?.name ?? title + ' ' + (count + 1))}
+      <input name="name" aria-label={title + '名称'} autoFocus required defaultValue={String(saved?.get('name') ?? edit.item?.name ?? title + ' ' + number)}
         onFocus={event => event.target.select()} />
       {edit.kind === 'camera' ? <>
         <select name="target" aria-label="镜头目标" value={target} onChange={event => setTarget(event.target.value)}>
-          <option value="">自定义区域</option>
-          {blocks.map(b => <option key={b.id} value={b.id}>{label(b)}</option>)}
+          <option value="">固定取景</option>
+          {blocks.map(b => <option key={b.id} value={b.id}>跟随 {label(b)}</option>)}
         </select>
-        {!target && <RectFields label="镜头" draft={saved} rect={edit.item?.viewport ?? selectionBounds(chosen, { width, height })} />}
+        {!target && <RectFields label="镜头" draft={saved} rect={cameraRect(edit.item)} />}
+        <label><input type="checkbox" name="initial" defaultChecked={saved?.has('initial') ?? !!edit.item?.initial} />进入本页时使用此镜头</label>
+        <div className="glx-inspector__actions">
+          <label>过渡（秒）<NumberInput name="seconds" aria-label="镜头过渡时长" min={0}
+            defaultValue={String(saved?.get('seconds') ?? (edit.item ? edit.item.seconds ?? 0 : newCameraTiming.seconds))} /></label>
+          <label>缓动<select name="easing" aria-label="镜头缓动" defaultValue={String(saved?.get('easing') ?? edit.item?.easing ?? newCameraTiming.easing)}>
+            {edit.item?.easing && !easings.some(([v]) => v === edit.item!.easing) &&
+              <option value={edit.item.easing}>{edit.item.easing}</option>}
+            {easings.map(([value, title]) => <option key={value} value={value}>{title}</option>)}
+          </select></label>
+        </div>
       </> : <>
         <label><input type="checkbox" name="initial" defaultChecked={saved?.has('initial') ?? !!edit.item?.initial} />设为初始状态</label>
         {!!blocks.length && <div className="glx-inspector__list" role="group" aria-label="显示对象">
@@ -241,7 +266,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
     <details open data-zone="图层">
       <summary>图层 <small>{blocks.length}</small></summary>
       <section>
-        <GlxLayers pageId={pageId} blocks={blocks} all={canvas.blocks} chosen={chosen} forms={forms} visible={visible}
+        <GlxLayers pageId={pageId} blocks={blocks} all={canvas.blocks} chosen={chosen} forms={forms} visible={visible} readings={readings}
           label={label} readOnly={readOnly} onPick={ids => { setPicked(undefined); onSelect(ids) }} onOpen={onOpen} />
         {excluded.length > 0 && <details className="glx-uses">
           <summary>本页未启用的全局项 · {excluded.length}</summary>
@@ -292,7 +317,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
     </details>
     <details data-zone="页面">
       <summary>页面设置 <small>{page.width} × {page.height}</small></summary>
-      <section><GlxPageAppearance key={pageId} page={page} project={project} forms={forms} selectedPages={pages} readOnly={readOnly} /></section>
+      <section><GlxPageAppearance onImportBackground={props.onImportBackground} key={pageId} page={page} project={project} forms={forms} selectedPages={pages} readOnly={readOnly} /></section>
     </details>
     <details open data-zone="原件">
       <summary>工程原件 <small>{sources.length}</small></summary>
@@ -319,20 +344,11 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
         <button type="button" aria-pressed={!currentCamera} onClick={() => onCamera()}>全景</button>
         {icon(Plus, '新增镜头', () => editView({ kind: 'camera' }))}
       </h3>
-      {cameras.map((c, i) => <div key={c.id} className="glx-inspector__row">
-        <button type="button" className="glx-inspector__name" aria-pressed={cameraId === c.id} disabled={!!c.blockId && !visible(c.blockId)}
-          onClick={() => onCamera(c.id)} title={c.name}><span>{c.name}</span></button>
-        {cameras.length > 1 && ([-1, 1] as const).map(offset => {
-          const next = cameras[i + offset]
-          return <button type="button" key={offset} disabled={readOnly || !next} aria-label={(offset < 0 ? '上移' : '下移') + c.name}
-            onClick={() => commit([{ op: 'camera.update', cameraId: c.id, patch: {}, index: canvas.cameras.indexOf(next) }])}>
-            {offset < 0 ? <ArrowUp size={13} /> : <ArrowDown size={13} />}
-          </button>
-        })}
-        {icon(Pencil, '编辑镜头 ' + c.name, () => editView({ kind: 'camera', item: c }))}
-        {icon(Trash2, '删除镜头 ' + c.name, () => commit([{ op: 'camera.remove', cameraId: c.id }],
-          () => { if (cameraId === c.id) onCamera() }))}
-      </div>)}
+      <GlxCameraList key={pageId} project={project} cameras={cameras} cameraId={cameraId}
+        forms={forms} readOnly={readOnly} visible={visible} onCamera={onCamera}
+        onEdit={item => editView({ kind: 'camera', item })} onFrame={props.onFrameCamera && (async id => {
+          if (!drafts.size || await send('flush')) props.onFrameCamera?.(id)
+        })} />
       {editing?.kind === 'camera' && viewForm(editing)}
     </section>
     {(states.length > 0) && <section>

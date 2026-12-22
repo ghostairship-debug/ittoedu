@@ -148,7 +148,8 @@ export const DocxFileEditor = forwardRef<OfficeEditorHandle, DocxEditorProps>(fu
       style: paragraph.node.attrs.style, flags: wordFormatting(state), editScope } : null)
     if (callbacks.current.active) {
       if (image) callbacks.current.onFocusChange?.(image.focus)
-      else if (paragraph) callbacks.current.onFocusChange?.({ paragraph: paragraph.index })
+      else if (paragraph) callbacks.current.onFocusChange?.(editScope && editScope.start.paragraph !== editScope.end.paragraph
+        ? { paragraph: editScope.start.paragraph, lastParagraph: editScope.end.paragraph } : { paragraph: paragraph.index })
     }
   }
   useLayoutEffect(() => {

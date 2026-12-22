@@ -13,6 +13,7 @@ import { useGlxInlineHover } from './useGlxInlineHover'
 import { blankHit, canWriteFrame, inlineField, inlinePlacement, requestInlineHit, restoreInlineSelection,
   type GlxInlineHit, type InlinePlacement } from './glxInlineTarget'
 import { GlxInlineInput, type InlineDraft } from './GlxInlineInput'
+import { pickGestureTarget } from './glxGesturePick'
 import './glxInline.css'
 
 export type { GlxInlineHit } from './glxInlineTarget'
@@ -286,5 +287,9 @@ export function useGlxInline(options: Options) {
         onBehavior={options.onBehavior && (mode => options.onBehavior?.(target, mode))} />}
     </>, placement.host)
   }
-  return { surface, overlay: overlay(), editing: !!draft, flush, clearSelection }
+  function pickTarget(accept: (hit: EditorHit) => void, frame?: HTMLIFrameElement | null) {
+    const owner = frame ?? outline?.placement.frame
+    return pickGestureTarget(owner, options.revision, accept, options.onError)
+  }
+  return { surface, overlay: overlay(), editing: !!draft, flush, clearSelection, pickTarget }
 }

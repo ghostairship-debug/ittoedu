@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual as equal } from 'node:util'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import { modelToProjectData, projectDataToGlxModel } from '../../../core/v2/glxDocumentModel'
-import { blocksForPage, parseProject, type ProjectData } from '../../../core/v2/guolingProject'
+import { blocksForPage, canDropPlacement, parseProject, type ProjectData } from '../../../core/v2/guolingProject'
 import { restoreMatchedHtmlFields } from '../../../shared/html/v2/coeditThreeWayMerge'
 import type { DocumentCommand, DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ElementChangeView, ElementRevertResult, ExecutionSelectionTarget } from '../../../shared/workbench/executionDesktop'
@@ -43,9 +43,16 @@ export function prepareGlxRollback(session: DocumentSession, snapshot: DocumentS
     fields.add(label)
   }
   type Owner = Pick<ProjectData['deck']['pages'][number], 'outlets'>
-  const targetExists = (target: { pageId: string; cameraId?: string }) =>
-    draft.deck.pages.some(page => page.id === target.pageId)
-    && (!target.cameraId || draft.canvas.cameras.some(camera => camera.id === target.cameraId && camera.pageId === target.pageId))
+  type Destination = { pageId?: string; cameraId?: string; back?: boolean }
+  const targetExists = (target: Destination) => target.back
+    ? !target.pageId && !target.cameraId
+    : draft.deck.pages.some(page => page.id === target.pageId)
+      && (!target.cameraId || draft.canvas.cameras.some(camera => camera.id === target.cameraId && camera.pageId === target.pageId))
+  function restoreNavigation<T extends { target?: Destination; disabled?: boolean }>(old: T, applied: T, current: T, name: string) {
+    if (old.target && !targetExists(old.target) && !equal(old.target, applied.target)) skipped.add(name)
+    else restore(old, applied, current, 'target', name)
+    restore(old, applied, current, 'disabled', name + '启停')
+  }
   function restoreOutlets(a: Owner, b: Owner, c: Owner, label: string) {
     if (equal(a.outlets, b.outlets)) return
     const ids = new Set([...(a.outlets ?? []), ...(b.outlets ?? [])].map(link => link.id))
@@ -54,7 +61,15 @@ export function prepareGlxRollback(session: DocumentSession, snapshot: DocumentS
       if (equal(before, after)) continue
       const index = c.outlets?.findIndex(link => link.id === id) ?? -1
       const text = ids.size > 1 ? label + ' ' + id : label
-      if (!equal(c.outlets?.[index], after) || before && !targetExists(before)) {
+      const live = c.outlets?.[index]
+      if (before && after && live) {
+        const parts = ({ disabled, id: _id, ...target }: NonNullable<typeof live>) => ({ target, disabled })
+        const current = parts(live)
+        restoreNavigation(parts(before), parts(after), current, text)
+        c.outlets![index] = { id, ...current.target, ...(current.disabled !== undefined && { disabled: current.disabled }) }
+        continue
+      }
+      if (!equal(live, after) || before && !targetExists(before)) {
         skipped.add(text)
         continue
       }
@@ -66,7 +81,7 @@ export function prepareGlxRollback(session: DocumentSession, snapshot: DocumentS
       fields.add(text)
     }
   }
-  function records<T extends { id: string; path: string }>(before: T[], after: T[], current: T[],
+  function records<T extends { id: string; path?: string }>(before: T[], after: T[], current: T[],
     patch: (a: T, b: T, c: T) => void) {
     const original = new Map(before.map(item => [item.id, item]))
     const latest = new Map(current.map(item => [item.id, item]))
@@ -88,33 +103,101 @@ export function prepareGlxRollback(session: DocumentSession, snapshot: DocumentS
       for (const key of ['x', 'y', 'w', 'h', 'z'] as const)
         restore(a.frame, b.frame, c.frame, key, name + ({ x: '横坐标', y: '纵坐标', w: '宽度', h: '高度', z: '层级' })[key])
       const keys = { name: '名称', rotation: '旋转', opacity: '透明度', image: '图片样式', fit: '适配',
-        sourceWidth: '原件宽度', sourceHeight: '原件高度',
+        sourceWidth: '原件宽度', sourceHeight: '原件高度', officeView: 'Office 显示范围',
         initiallyHidden: '初始显隐', hidden: '显隐', locked: '锁定', clip: '裁剪', captions: '字幕' } as const
       for (const key of Object.keys(keys) as (keyof typeof keys)[]) restore(a, b, c, key, name + keys[key])
       restoreOutlets(a, b, c, name + '互动出口')
       if (!equal(a.onClick, b.onClick)) {
-        // A click can emphasize and then navigate. The target is indivisible,
-        // but changing the timing by hand must not prevent undoing navigation.
-        const parts = (click: typeof a.onClick) => ({
-          target: click?.pageId ? { pageId: click.pageId, ...(click.cameraId && { cameraId: click.cameraId }) } : undefined,
-          emphasis: click?.emphasis,
+        const action = name + (a.onClick?.trigger || b.onClick?.trigger || c.onClick?.trigger ? '手势' : '单击')
+        if (!!b.onClick !== !!c.onClick) {
+          skipped.add(action + '互动')
+          return
+        }
+        // Trigger and drop zone form a pair, independent of the destination,
+        // enabled state and emphasis. Preserve any other live placement fields.
+        const parts = ({ pageId, cameraId, back, trigger, dropBlockId, disabled, emphasis, ...rest }: NonNullable<typeof a.onClick> = {}) => ({
+          target: pageId || back ? { ...(pageId && { pageId }), ...(cameraId && { cameraId }), ...(back !== undefined && { back }) } : undefined,
+          gesture: trigger ? { trigger, ...(dropBlockId && { dropBlockId }) } : undefined,
+          disabled, emphasis, rest,
         })
         const old = parts(a.onClick), applied = parts(b.onClick), current = parts(c.onClick)
-        if (old.target && !targetExists(old.target)) skipped.add(name + '单击跳转')
-        else restore(old, applied, current, 'target', name + '单击跳转')
-        restore(old, applied, current, 'emphasis', name + '单击强调')
-        if (current.target || current.emphasis) c.onClick = { ...current.target, ...(current.emphasis && { emphasis: current.emphasis }) }
+        if (!a.onClick && (applied.disabled !== current.disabled || !equal(applied.gesture, current.gesture))
+          && equal(applied.target, current.target) && equal(applied.emphasis, current.emphasis)) {
+          // Removing the only action would discard the author's new gesture.
+          skipped.add(action + '互动')
+          return
+        }
+        const drop = old.gesture?.dropBlockId
+        if (drop && !equal(old.gesture, applied.gesture) && !draft.canvas.blocks.some(block =>
+          block.id === drop && canDropPlacement(draft, c, block))) {
+          skipped.add(name + '触发方式')
+          if (!c.onClick) return
+        } else restore(old, applied, current, 'gesture', name + '触发方式')
+        restoreNavigation(old, applied, current, action + '跳转')
+        restore(old, applied, current, 'emphasis', action + '强调')
+        if (current.target || current.emphasis) c.onClick = { ...current.rest, ...current.target, ...current.gesture,
+          ...(current.disabled !== undefined && { disabled: current.disabled }), ...(current.emphasis && { emphasis: current.emphasis }) }
         else delete c.onClick
       }
     })
     records(before.deck.pages, after.deck.pages, draft.deck.pages, (a, b, c) => {
-      const keys = { title: '标题', background: '背景', nextPageId: '跳转' } as const
+      const keys = { title: '标题', background: '背景', nextPageId: '跳转', thumbnail: '缩略图' } as const
       for (const key of Object.keys(keys) as (keyof typeof keys)[]) {
         if (key === 'nextPageId' && a.nextPageId && !targetExists({ pageId: a.nextPageId })) skipped.add(c.title + ' 跳转')
+        else if (key === 'thumbnail' && a.thumbnail?.kind === 'state' && !equal(a.thumbnail, b.thumbnail)
+          && !draft.canvas.states.some(state => state.id === a.thumbnail!.id && state.pageId === c.id)) skipped.add(c.title + ' 缩略图')
         else restore(a, b, c, key, c.title + ' ' + keys[key])
       }
+      if (a.flowPosition && b.flowPosition && c.flowPosition) {
+        restore(a.flowPosition, b.flowPosition, c.flowPosition, 'x', c.title + ' 编排横坐标')
+        restore(a.flowPosition, b.flowPosition, c.flowPosition, 'y', c.title + ' 编排纵坐标')
+      } else restore(a, b, c, 'flowPosition', c.title + ' 编排位置')
+      if (a.transition && b.transition && c.transition) {
+        restore(a.transition, b.transition, c.transition, 'seconds', c.title + ' 转场时长')
+        restore(a.transition, b.transition, c.transition, 'effect', c.title + ' 转场效果')
+      } else restore(a, b, c, 'transition', c.title + ' 转场')
       restoreOutlets(a, b, c, c.title + ' 互动出口')
     })
+    const oldCameras = before.canvas.cameras, appliedCameras = after.canvas.cameras, liveCameras = draft.canvas.cameras
+    // Initial camera is a page-wide choice. Undoing just one side of a
+    // transfer could otherwise clear a newer choice or produce two initials.
+    const initial = (cameras: typeof oldCameras) => new Map(cameras.filter(camera => camera.initial).map(camera => [camera.pageId, camera.id]))
+    const oldInitial = initial(oldCameras), appliedInitial = initial(appliedCameras), liveInitial = initial(liveCameras)
+    records(oldCameras, appliedCameras, liveCameras, (a, b, c) => {
+      const name = '镜头 ' + c.name + ' '
+      if (a.pageId !== b.pageId || b.pageId !== c.pageId) { skipped.add(name + '归属页'); return }
+      restore(a, b, c, 'name', name + '名称')
+      restore(a, b, c, 'seconds', name + '时长')
+      restore(a, b, c, 'easing', name + '缓动')
+      if (a.initial !== b.initial) {
+        const previous = oldInitial.get(c.pageId), applied = appliedInitial.get(c.pageId)
+        const endpoints = [previous, applied].every(id => !id || [oldCameras, appliedCameras, liveCameras]
+          .every(cameras => cameras.some(camera => camera.id === id && camera.pageId === c.pageId)))
+        if (endpoints && liveInitial.get(c.pageId) === applied) restore(a, b, c, 'initial', name + '初始镜头')
+        else skipped.add(name + '初始镜头')
+      }
+      if (a.viewport && b.viewport && c.viewport) {
+        for (const key of ['x', 'y', 'w', 'h'] as const)
+          restore(a.viewport, b.viewport, c.viewport, key, name + ({ x: '横坐标', y: '纵坐标', w: '宽度', h: '高度' })[key])
+      } else if (a.blockId !== b.blockId || !equal(a.viewport, b.viewport)) {
+        if (b.blockId !== c.blockId || !equal(b.viewport, c.viewport)
+          || a.blockId && !blocksForPage(draft, a.pageId).some(block => block.id === a.blockId)) skipped.add(name + '取景目标')
+        else {
+          restore(a, b, c, 'blockId', name + '取景目标')
+          restore(a, b, c, 'viewport', name + '取景目标')
+        }
+      }
+    })
+    const order = (cameras: typeof oldCameras) => cameras.map(camera => camera.id)
+    const oldOrder = order(oldCameras), appliedOrder = order(appliedCameras)
+    if (!equal(oldOrder, appliedOrder) && equal([...oldOrder].sort(), [...appliedOrder].sort())) {
+      if (!equal(order(liveCameras), appliedOrder)) skipped.add('镜头顺序')
+      else {
+        const current = new Map(liveCameras.map(camera => [camera.id, camera]))
+        draft.canvas.cameras = oldOrder.map(id => current.get(id)!)
+        fields.add('镜头顺序')
+      }
+    }
     for (const path of new Set([...Object.keys(before.files), ...Object.keys(after.files)])) {
       const a = before.files[path], b = after.files[path], c = draft.files[path]
       if (equal(a, b)) continue

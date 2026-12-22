@@ -1,12 +1,15 @@
-import { blockOnPage, blockVisibleForReader, entryPage, type ProjectData } from '../../core/v2/guolingProject'
+import { blockOnPage, blockVisibleForReader, entryPage, initialCamera, type ProjectData } from '../../core/v2/guolingProject'
+import { glxJourney } from '../../shared/workbench/glxJourney'
 
 type NavigationCommand = {
-  pageId?: string; step?: number; when?: unknown; stateId?: string; cameraId?: string; restart?: boolean; outlet?: string
+  pageId?: string; step?: number; when?: unknown; stateId?: string; cameraId?: string; restart?: boolean; outlet?: string; back?: boolean
 }
+type Destination = { pageId: string; reset: boolean; stateId?: string; cameraId?: string; restart?: boolean }
 
 /** Authored jumps and relative navigation are identical in preview and observation. */
 export function resolveGlxNavigation(project: ProjectData, pageId: string,
-  stateId: string | null | undefined, command: NavigationCommand, blockId?: string) {
+  stateId: string | null | undefined, command: NavigationCommand, blockId?: string,
+  returnTo?: () => Destination | undefined): Destination | undefined {
   const { deck, canvas } = project
   const index = deck.pages.findIndex(page => page.id === pageId)
   if (index < 0) return
@@ -21,9 +24,10 @@ export function resolveGlxNavigation(project: ProjectData, pageId: string,
     // The sender's placement comes from the hosting frame, never the authored message.
     const source = blockId === undefined ? deck.pages[index] : canvas.blocks.find(b => b.id === blockId && blockOnPage(b, pageId))
     const target = source?.outlets?.find(o => o.id === outlet)
-    if (!target) return
-    command = target.cameraId ? { cameraId: target.cameraId } : { pageId: target.pageId }
+    if (!target || target.disabled) return
+    command = target.back ? { back: true } : target.cameraId ? { cameraId: target.cameraId } : { pageId: target.pageId }
   }
+  if (command.back === true) return returnTo?.()
   if (command.restart === true) return { pageId: entryPage(project).id, reset: true, restart: true }
   const next = command.step === -1 || command.step === 1 ? deck.pages[index + command.step]
     : deck.pages.find(page => page.id === command.pageId)
@@ -39,4 +43,38 @@ export function resolveGlxNavigation(project: ProjectData, pageId: string,
   // A placement names both the page and the camera. Focusing the current page
   // must keep its live state, just like reader.camera() and a named outlet.
   return { pageId: id, reset: id !== pageId || !!next && !cameraId, stateId: state?.pageId === id ? state.id : undefined, cameraId }
+}
+
+/** One journey per trial, independent of page order and manual editor navigation. */
+export function createGlxHistory() {
+  const history = glxJourney()
+  function resolve(project: ProjectData, pageId: string, stateId: string | null | undefined, cameraId: string | undefined,
+    command: NavigationCommand, blockId?: string, report?: (message: string) => void): Destination | undefined {
+    const { canvas, deck } = project
+    const state = canvas.states.find(s => s.pageId === pageId && (stateId === undefined ? s.initial : s.id === stateId))
+    const current = { pageId, cameraId: cameraId ?? initialCamera(project, pageId, state ?? null)?.id ?? '', stateId: state?.id }
+    let returning = false
+    const target = resolveGlxNavigation(project, pageId, stateId, command, blockId, () => {
+      returning = true
+      const prior = history.back(current, visit => deck.pages.some(p => p.id === visit.pageId))
+      if (!prior) {
+        report?.('没有可返回的来处。请从作品的实际入口试走一次。')
+        return
+      }
+      const scene = canvas.states.find(s => s.pageId === prior.pageId && s.id === prior.stateId)
+      const camera = canvas.cameras.find(c => c.pageId === prior.pageId && c.id === prior.cameraId)
+      const block = camera?.blockId && canvas.blocks.find(b => b.id === camera.blockId)
+      return { pageId: prior.pageId, reset: true, stateId: scene?.id,
+        cameraId: camera && (!block || blockVisibleForReader(block, scene)) ? camera.id : '' }
+    })
+    if (!target || returning) return target
+    if (target.restart) history.clear()
+    else {
+      const nextState = target.stateId ? canvas.states.find(s => s.id === target.stateId) : undefined
+      const nextCamera = target.cameraId ?? (target.reset ? initialCamera(project, target.pageId, nextState)?.id ?? '' : current.cameraId)
+      history.move(current, { pageId: target.pageId, cameraId: nextCamera })
+    }
+    return target
+  }
+  return { resolve, clear: history.clear }
 }

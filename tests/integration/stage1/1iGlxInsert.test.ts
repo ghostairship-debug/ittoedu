@@ -54,6 +54,25 @@ async function fixture() {
   return { root, session, target, data, undo, reopen }
 }
 
+it('imports a GLX background as one undoable asset change without creating a placement', async () => {
+  const { session, target, data, undo, reopen } = await fixture()
+  const image = material('parabola-blue.svg')
+  await expect(insertGlxFile(session, material('motion.webm'), { ...target(), background: 'page' })).rejects.toThrow('请选择图片')
+  await insertGlxFile(session, image, { ...target(), background: 'deck' })
+  const first = data().deck.background!.image!
+  expect(data().files[first]).toBeDefined()
+  await insertGlxFile(session, image, { ...target(), background: 'page' })
+  const second = data().deck.pages[0].background!.image!
+  expect(second).not.toBe(first)
+  await undo()
+  expect(data().files[second]).toBeUndefined()
+  const { project } = await reopen()
+  expect(project.deck.pages[0].background).toBeUndefined()
+  expect(project.deck.background?.image).toBe(first)
+  expect(project.files[first]).toBeDefined()
+  expect(project.canvas.blocks).toHaveLength(0)
+})
+
 it('places editable Office originals and images, keeping names distinct and each insertion undoable', async () => {
   const { root, session, target, data, undo, reopen } = await fixture()
   const formats = ['xlsx', 'docx', 'pptx'] as const

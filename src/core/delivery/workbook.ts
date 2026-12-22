@@ -9,97 +9,200 @@ export interface WorkbookAdapter {
   calculate: XlsxCalculator
 }
 
+type Bindings = ProjectData['bindings']
+type Trial = NonNullable<Bindings['trials']>[number]
+type Selection = {
+  path: string; sheet: string; name: string; occurrence: number
+  publicCells: NonNullable<Bindings['publicCells']>; trial?: Trial
+}
+
+// Keep sheet lookup order identical in the author's source picker and the
+// reader. Duplicate sheet names are addressed by occurrence, never author path.
+export function publicReadings({ bindings }: Pick<ProjectData, 'bindings'>, page?: string): Selection[] {
+  return selectionsFor(bindings, pages => !pages || !!page && pages.includes(page))
+}
+
+function selectionsFor(bindings: Bindings, include: (pages?: string[]) => boolean): Selection[] {
+  const books = new Map<string, Map<string, Selection>>()
+  for (const row of [...bindings.publicCells ?? [], ...bindings.trials ?? []]) {
+    if (!include(row.pages)) continue
+    const { path, sheet } = row
+    const book = books.get(path) ?? new Map<string, Selection>()
+    books.set(path, book)
+    const view: Selection = book.get(sheet) ?? { path, sheet, name: row.sheetAlias ?? sheet, occurrence: 0, publicCells: [] }
+    book.set(sheet, view)
+    if ('cells' in row) view.publicCells.push(row)
+    else view.trial = row
+  }
+  const occurrences = new Map<string, number>()
+  const selections = [...books.values()].flatMap(book => [...book.values()])
+  for (const view of selections) {
+    view.occurrence = occurrences.get(view.name) ?? 0
+    occurrences.set(view.name, view.occurrence + 1)
+  }
+  return selections
+}
+
 type Series = {
-  input: string; minimum: number; maximum: number
+  input: string; minimum: number; maximum: number; initial?: number
   columns: Record<string, XlsxScalar[]>
 }
-type Readings = { name: string; cells: Record<string, XlsxScalar>; series?: Series }
-export type PublicSheets = Map<string, Readings[]>
+type SheetValues = { name: string; cells: Record<string, XlsxScalar> }
+type Readings = SheetValues & { series?: Series; placement: SheetValues }
+type Books = Map<string, Readings[]>
+export type PublicSheets = Books & { pages?: Map<string, Books> }
+export const hasScopedReadings = (sheets: PublicSheets) => !!sheets.pages?.size
+// Unlike scripts, placed ranges follow the physical coordinates after a
+// structural edit. A frozen trial doesn't publish a new view of an original.
+export const placedReadings = (sheets: PublicSheets, path: string) => sheets.get(path)?.map(sheet => sheet.placement)
+const keyOf = (path: string, sheet: string) => JSON.stringify([path, sheet])
 
-// Only select scalar results. In particular, never serialize a projected sheet,
-// formula, an adapter's diagnostics, or stale cached values from the file.
-export async function precomputeWorkbook(project: ProjectData, adapter?: WorkbookAdapter): Promise<PublicSheets> {
-  const { publicCells = [], trials = [] } = project.bindings
-  const result: PublicSheets = new Map()
-  for (const path of new Set([...publicCells, ...trials].map(row => row.path))) {
-    const bytes = project.files[path]
-    if (!adapter || !(bytes instanceof Uint8Array)) throw new Error('缺少工作簿或计算接口 ' + path)
-    const { input, diagnostics } = adapter.project(bytes)
-    if (diagnostics.length) throw new Error(diagnostics[0].message)
-    const published: Readings[] = []
-    result.set(path, published)
-    const sheets = [...publicCells, ...trials].filter(row => row.path === path).map(row => row.sheet)
-    for (const name of new Set(sheets)) {
-      const sheet = input.sheets.find(row => row.name === name)
-      if (!sheet) throw new Error('找不到工作表 ' + name)
-      const source = new Map(sheet.cells.map(cell => [cellName(cell), cell]))
-      const visible = publicCells.filter(row => row.path === path && row.sheet === name)
-      const parameters = trials.filter(row => row.path === path && row.sheet === name)
-      const readings: Readings = { name: (visible[0] ?? parameters[0]).sheetAlias ?? name, cells: {} }
-      published.push(readings)
+// Calculate each physical worksheet once for all the pages that use it.
+// Only scalar results cross the reader boundary, never the workbook or formulas.
+async function calculateSheet(view: Selection, input: XlsxCalculationInput, calculate: XlsxCalculator) {
+  const { sheet: name, trial } = view
+  const sheet = input.sheets.find(row => row.name === name)
+  if (!sheet) throw new Error('找不到工作表 ' + name)
+  const source = new Map(sheet.cells.map(cell => [cellName(cell), cell]))
 
-      async function read(model: XlsxCalculationInput, addresses: string[]) {
-        const values = new Map<string, XlsxScalar>()
-        const needsCalculation = addresses.some(key => source.get(key)?.formula !== undefined)
-        const answer = needsCalculation ? await adapter!.calculate(model, { offlineTrial: true }) : undefined
-        const calculated = new Map(answer?.cells.filter(cell => cell.sheetId === sheet!.id).map(cell => [cellName(cell), cell]))
-        for (const key of addresses) {
-          const current = source.get(key)
-          const cell = current?.formula === undefined ? current : calculated.get(key)
-          if (cell?.error || current && !cell) throw new Error(name + '!' + key + ' 计算失败')
-          values.set(key, cell?.value ?? null)
-        }
-        return Object.fromEntries(values)
-      }
+  async function read(model: XlsxCalculationInput, addresses: string[]) {
+    const needsCalculation = addresses.some(key => source.get(key)?.formula !== undefined)
+    const answer = needsCalculation ? await calculate(model, { offlineTrial: true }) : undefined
+    const calculated = new Map(answer?.cells.filter(cell => cell.sheetId === sheet!.id).map(cell => [cellName(cell), cell]))
+    const values: Record<string, XlsxScalar> = {}
+    for (const key of addresses) {
+      const current = source.get(key)
+      const cell = current?.formula === undefined ? current : calculated.get(key)
+      if (cell?.error || current && !cell)
+        throw new Error(name + '!' + key + ' 计算失败' + (answer?.issues[0]?.message ? ' · ' + answer.issues[0].message : ''))
+      values[key] = cell?.value ?? null
+    }
+    return values
+  }
 
-      const results = await read(input, visible.flatMap(row => row.cells))
-      const declared = new Map<string, string>()
-      for (const view of visible) for (const cell of view.cells) {
-        const key = view.aliases?.[cell] ?? cell
-        if (declared.has(key) && declared.get(key) !== cell) throw new Error('重复的公开单元格别名 ' + key)
-        declared.set(key, cell)
-        readings.cells[key] = results[cell]
-      }
-      for (const trial of parameters) {
-        if (readings.series) throw new Error('同一工作表仅支持一个有限整数试算参数')
-        const { input: key, minimum, maximum, outputs } = trial
-        const parameter = source.get(key)
-        if (!parameter || parameter.error || parameter.formula !== undefined || typeof parameter.value !== 'number') {
-          throw new Error('试算输入应为工作表中的数字输入格 ' + key)
-        }
-        const alias = (cell: string) => trial.aliases?.[cell] ?? cell
-        const columns: Series['columns'] = Object.fromEntries(outputs.map(cell => [alias(cell), []]))
-        if (Object.keys(columns).length !== outputs.length) throw new Error('重复的试算输出别名')
-        readings.series = { input: alias(key), minimum, maximum, columns }
-        for (let value = minimum; value <= maximum; value++) {
-          const variant = { ...sheet, cells: sheet.cells.map(cell => cell === parameter ? { ...cell, value } : cell) }
-          const model = { ...input, sheets: input.sheets.map(item => item === sheet ? variant : item) }
-          const cells = await read(model, outputs)
-          for (const address of outputs) columns[alias(address)].push(address === key ? value : cells[address])
-        }
-      }
+  const cells = await read(input, view.publicCells.flatMap(row => row.cells))
+  const columns: Series['columns'] = {}
+  if (trial && !trial.frozen) {
+    const { input: key, minimum, maximum, outputs } = trial
+    const parameter = source.get(key)
+    if (!parameter || parameter.error || parameter.formula !== undefined || typeof parameter.value !== 'number')
+      throw new Error(name + '!' + key + ' 试算输入应为工作表中的数字输入格')
+    if (maximum - minimum >= 0xffffffff)
+      throw new Error(name + '!' + key + ' 试算范围 ' + minimum + ' 至 ' + maximum + ' 超过离线序列容量，请缩小整数范围。')
+    for (const address of outputs) columns[address] = []
+    for (let value = minimum; value <= maximum; value++) {
+      const variant = { ...sheet, cells: sheet.cells.map(cell => cell === parameter ? { ...cell, value } : cell) }
+      const model = { ...input, sheets: input.sheets.map(item => item === sheet ? variant : item) }
+      const readings = await read(model, outputs)
+      for (const address of outputs) columns[address].push(address === key ? value : readings[address])
     }
   }
-  return result
+  return { cells, columns }
 }
 
-/** The same sheet/cell/trial API as workbookRuntime, without its authoring
- * dependencies or a trial implementation on read-only worksheets. */
-export function workbookScript(sheets: PublicSheets) {
-  const data = [...sheets.values()].flat()
+function publish(view: Selection, result?: Awaited<ReturnType<typeof calculateSheet>>): Readings {
+  const { name, trial } = view
+  const cells: Readings['cells'] = {}
+  const placement: SheetValues = { name: view.sheet, cells: {} }
+  const declared = new Map<string, string>()
+  for (const row of view.publicCells) for (const cell of row.cells) {
+    const key = row.aliases?.[cell] ?? cell
+    if (declared.has(key) && declared.get(key) !== cell) throw new Error('重复的公开单元格别名 ' + key)
+    declared.set(key, cell)
+    cells[key] = placement.cells[cell] = result!.cells[cell]
+  }
+  if (!trial) return { name, cells, placement }
+  const { minimum, maximum, initial, frozen } = trial
+  const alias = (cell: string) => trial.aliases?.[cell] ?? cell
+  const input = alias(trial.input)
+  const columns: Series['columns'] = {}
+  for (const cell of trial.outputs) {
+    const key = alias(cell)
+    if (Object.hasOwn(columns, key)) throw new Error('重复的试算输出别名 ' + key)
+    const values = frozen ? frozen.columns[key] : result!.columns[cell]
+    if (values?.length !== maximum - minimum + 1) throw new Error(name + '!' + key + ' 试算序列与范围不符，请重新连接原表。')
+    columns[key] = values
+  }
+  // A frozen trial retains only the readings that were explicitly open at
+  // detachment. A separate live publication still owns its current value.
+  if (frozen) for (const key of [input, ...Object.keys(columns)]) {
+    if (!Object.hasOwn(cells, key) && Object.hasOwn(frozen.cells, key)) cells[key] = frozen.cells[key]
+  }
+  return { name, cells, placement, series: { input, minimum, maximum, initial, columns } }
+}
+
+export async function precomputeWorkbook(project: ProjectData, adapter?: WorkbookAdapter, page?: string): Promise<PublicSheets> {
+  const { publicCells = [], trials = [] } = project.bindings
+  const pages = new Set([...publicCells, ...trials].flatMap(row => row.pages ?? []).filter(path => !page || path === page))
+  const requested = selectionsFor(project.bindings, scope => !scope || scope.some(path => pages.has(path)))
+  const results = new Map<string, Awaited<ReturnType<typeof calculateSheet>>>()
+  let book: { path: string; input: XlsxCalculationInput } | undefined
+  for (const view of requested) {
+    if (!view.publicCells.length && view.trial?.frozen) continue
+    const { path, sheet } = view
+    const bytes = project.files[path]
+    if (!adapter || !(bytes instanceof Uint8Array)) throw new Error('缺少工作簿或计算接口 ' + path)
+    if (book?.path !== path) {
+      const { input, diagnostics } = adapter.project(bytes)
+      if (diagnostics.length) throw new Error(diagnostics[0].message)
+      book = { path, input }
+    }
+    results.set(keyOf(path, sheet), await calculateSheet(view, book.input, adapter.calculate))
+  }
+  function selection(page?: string): Books {
+    const books: Books = new Map()
+    for (const view of publicReadings(project, page)) {
+      const group = books.get(view.path) ?? []
+      group.push(publish(view, results.get(keyOf(view.path, view.sheet))))
+      books.set(view.path, group)
+    }
+    return books
+  }
+  const output: PublicSheets = selection()
+  if (pages.size) output.pages = new Map([...pages].map(page => [page, selection(page)]))
+  return output
+}
+
+/** Detach only the requested trial. A page-specific reading can't become a
+ * global reading just because the same worksheet offers a global trial. */
+export async function freezeTrial(project: ProjectData, path: string, id: string, adapter: WorkbookAdapter) {
+  const trial = project.bindings.trials?.find(row => row.id === id && row.path === path)
+  if (!trial) throw new Error('找不到要保留的工作表试算。')
+  if (trial.frozen) return trial.frozen
+  const selected = new Set([trial.input, ...trial.outputs])
+  const publicCells = (project.bindings.publicCells ?? []).filter(row => row.path === path && row.sheet === trial.sheet
+    && (!row.pages || trial.pages?.length && trial.pages.every(page => row.pages!.includes(page))))
+    .map(row => ({ ...row, pages: undefined, cells: row.cells.filter(cell => selected.has(cell)) }))
+  const bindings = { links: [], publicCells, trials: [{ ...trial, pages: undefined }] }
+  const data = await precomputeWorkbook({ ...project, bindings }, adapter)
+  const [{ cells, series }] = data.get(path)!
+  return { cells, columns: series!.columns }
+}
+
+/** The reader only receives authorized scalars and the selected series.
+ * Trying a value never mutates the actual readings returned by cell(). */
+export function workbookScript(sheets: PublicSheets, page?: string) {
+  const books = page ? sheets.pages?.get(page) ?? sheets : sheets
+  const data = [...books.values()].flat().map(({ name, cells, series }) => ({ name, cells, series }))
   if (!data.length) return ''
   const trial = data.some(sheet => sheet.series) ? `
     if (sheet.series) {
-      const {input, minimum, maximum, columns} = sheet.series
-      Object.assign(reader, {input, minimum, maximum, original: sheet.cells[input], trial(values) {
-        const value = values[input]
-        if (!Number.isInteger(value) || value < minimum || value > maximum ||
-            !Object.hasOwn(values, input) || Object.keys(values).length !== 1) throw new RangeError(input)
-        return Object.fromEntries(Object.entries(columns).map(([cell, results]) => [cell,results[value-minimum]]))
-      }})
+      const {input, minimum, maximum, initial, columns} = sheet.series
+      const original = sheet.cells[input]
+      Object.assign(reader, {input, minimum, maximum, original, initial: initial ??
+        (Number.isInteger(original) && original >= minimum && original <= maximum ? original : minimum),
+        restore() {
+          return Object.fromEntries([input, ...Object.keys(columns)].filter(key => Object.hasOwn(sheet.cells, key))
+            .map(key => [key, sheet.cells[key]]))
+        },
+        trial(values) {
+          const value = values[input]
+          if (!Number.isInteger(value) || value < minimum || value > maximum ||
+              !Object.hasOwn(values, input) || Object.keys(values).length !== 1) throw new RangeError(input)
+          return Object.fromEntries(Object.entries(columns).map(([cell, results]) => [cell,results[value-minimum]]))
+        }
+      })
     }` : ''
-  // Preserve the first declared workbook for existing one-argument readers.
-  // Independent copies can be addressed without disclosing author paths.
   return `window.workbook = ((sheets) => ({sheet(name, occurrence = 0) {
     const sheet = Number.isSafeInteger(occurrence) && sheets.filter(item => item.name === name)[occurrence]
     if (!sheet) throw new Error('未开放工作表 ' + name)

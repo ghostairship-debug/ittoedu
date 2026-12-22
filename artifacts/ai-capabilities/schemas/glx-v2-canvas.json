@@ -8,12 +8,39 @@
       "type": "string"
     },
     "__schema10": {
-      "$ref": "#/$defs/__schema0"
+      "minimum": 0,
+      "type": "number"
     },
     "__schema11": {
-      "$ref": "#/$defs/__schema9"
+      "$ref": "#/$defs/__schema2"
     },
     "__schema12": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "__schema13": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "__schema14": {
+      "type": "boolean"
+    },
+    "__schema15": {
+      "type": "boolean"
+    },
+    "__schema16": {
+      "enum": [
+        "dblclick",
+        "swipe-left",
+        "swipe-right",
+        "swipe-up",
+        "swipe-down",
+        "drop"
+      ],
+      "type": "string"
+    },
+    "__schema17": {
+      "$ref": "#/$defs/__schema0"
+    },
+    "__schema18": {
       "additionalProperties": false,
       "properties": {
         "seconds": {
@@ -26,7 +53,7 @@
       ],
       "type": "object"
     },
-    "__schema13": {
+    "__schema19": {
       "items": {
         "$ref": "#/$defs/__schema0"
       },
@@ -53,14 +80,18 @@
       "type": "number"
     },
     "__schema7": {
-      "minimum": 0,
-      "type": "number"
+      "const": "docx",
+      "type": "string"
     },
     "__schema8": {
-      "$ref": "#/$defs/__schema2"
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "type": "integer"
     },
     "__schema9": {
-      "$ref": "#/$defs/__schema0"
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "type": "integer"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -97,10 +128,10 @@
             "description": "Playback range in seconds on the original media timeline. Omit end to play to the end.",
             "properties": {
               "end": {
-                "$ref": "#/$defs/__schema8"
+                "$ref": "#/$defs/__schema11"
               },
               "start": {
-                "$ref": "#/$defs/__schema7"
+                "$ref": "#/$defs/__schema10"
               }
             },
             "required": [
@@ -280,17 +311,91 @@
           "name": {
             "$ref": "#/$defs/__schema0"
           },
+          "officeView": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "format": {
+                    "const": "xlsx",
+                    "type": "string"
+                  },
+                  "range": {
+                    "type": "string"
+                  },
+                  "sheet": {
+                    "$ref": "#/$defs/__schema0"
+                  }
+                },
+                "required": [
+                  "format",
+                  "sheet",
+                  "range"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "firstParagraph": {
+                    "$ref": "#/$defs/__schema8"
+                  },
+                  "format": {
+                    "$ref": "#/$defs/__schema7"
+                  },
+                  "lastParagraph": {
+                    "$ref": "#/$defs/__schema9"
+                  }
+                },
+                "required": [
+                  "format",
+                  "firstParagraph",
+                  "lastParagraph"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "format": {
+                    "const": "pptx",
+                    "type": "string"
+                  },
+                  "slidePart": {
+                    "$ref": "#/$defs/__schema0"
+                  }
+                },
+                "required": [
+                  "format",
+                  "slidePart"
+                ],
+                "type": "object"
+              }
+            ]
+          },
           "onClick": {
             "additionalProperties": false,
             "properties": {
+              "back": {
+                "$ref": "#/$defs/__schema14"
+              },
               "cameraId": {
-                "$ref": "#/$defs/__schema11"
+                "$ref": "#/$defs/__schema13"
+              },
+              "disabled": {
+                "$ref": "#/$defs/__schema15"
+              },
+              "dropBlockId": {
+                "$ref": "#/$defs/__schema17"
               },
               "emphasis": {
-                "$ref": "#/$defs/__schema12"
+                "$ref": "#/$defs/__schema18"
               },
               "pageId": {
-                "$ref": "#/$defs/__schema10"
+                "$ref": "#/$defs/__schema12"
+              },
+              "trigger": {
+                "$ref": "#/$defs/__schema16"
               }
             },
             "type": "object"
@@ -304,18 +409,23 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "back": {
+                  "$ref": "#/$defs/__schema14"
+                },
                 "cameraId": {
-                  "$ref": "#/$defs/__schema9"
+                  "$ref": "#/$defs/__schema13"
+                },
+                "disabled": {
+                  "$ref": "#/$defs/__schema15"
                 },
                 "id": {
                   "$ref": "#/$defs/__schema0"
                 },
                 "pageId": {
-                  "$ref": "#/$defs/__schema0"
+                  "$ref": "#/$defs/__schema12"
                 }
               },
               "required": [
-                "pageId",
                 "id"
               ],
               "type": "object"
@@ -359,8 +469,14 @@
           "blockId": {
             "$ref": "#/$defs/__schema0"
           },
+          "easing": {
+            "$ref": "#/$defs/__schema0"
+          },
           "id": {
             "$ref": "#/$defs/__schema0"
+          },
+          "initial": {
+            "type": "boolean"
           },
           "name": {
             "$ref": "#/$defs/__schema0"
@@ -368,8 +484,12 @@
           "pageId": {
             "$ref": "#/$defs/__schema0"
           },
+          "seconds": {
+            "minimum": 0,
+            "type": "number"
+          },
           "sourceIds": {
-            "$ref": "#/$defs/__schema13"
+            "$ref": "#/$defs/__schema19"
           },
           "viewport": {
             "additionalProperties": false,
@@ -422,7 +542,7 @@
             "$ref": "#/$defs/__schema0"
           },
           "sourceIds": {
-            "$ref": "#/$defs/__schema13"
+            "$ref": "#/$defs/__schema19"
           },
           "visibleBlockIds": {
             "items": {

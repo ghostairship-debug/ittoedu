@@ -3,7 +3,9 @@ import { applyHtmlSourceEdit } from '../../shared/html/htmlSourceEdits'
 import { flattenHtmlSourceNodes, inspectHtmlSource, type HtmlSourceNode } from '../../shared/html/htmlSourceStructure'
 import { readerCall } from '../../shared/html/glxBehaviorOutlets'
 import { property, scripts, string, syntax } from '../../shared/html/programRouteSyntax'
-import { applyCssEdit, mapCssEdit, type CssEditTarget } from '../../shared/html/v2/cssThemeAndMotionEdit'
+import { mapCssEdit } from '../../shared/html/v2/cssThemeAndMotionEdit'
+import { glxMotionTracks } from '../../shared/html/v2/glxMotion'
+import { glxGestureId, readGlxGestures } from '../../shared/html/v2/glxGesture'
 import { elementAt, type EditorHit } from './glxSourceEditing'
 import { editSequence, motionRule, motionSequence, type Accent, type AccentEdit, type Sequence } from './glxBehaviorMotion'
 
@@ -20,59 +22,82 @@ const jump = 'if (this.dataset.jump) window.reader.go(this.dataset.jump)'
 
 // The click belongs to the source document. With an emphasis effect, prevent
 // the delegated data-jump handler from following the link before completion.
-function pulseHandler(name: string, action: string) {
+function pulseHandler(name: string, action: string, legacy = false) {
   return `event.preventDefault()
 const effect = '${name}'
-if (this.classList.contains(effect)) return
+${legacy ? 'if (this.classList.contains(effect)) return' : `if (this.classList.contains(effect)) {
+  const previous = this.getAnimations().find(item => item.animationName === effect)
+  if (previous && previous.playState !== 'finished') return
+  this.classList.remove(effect)
+  void this.offsetWidth
+}`}
 const next = () => {
   ${action}
 }
-if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return next()
+${legacy ? "if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return next()" : 'let retain = false'}
 this.classList.add(effect)
 const motion = this.getAnimations().find(item => item.animationName === effect)
 if (!motion) {
   this.classList.remove(effect)
   return next()
 }
-const handler = this.onclick, destination = this.dataset.jump
+${legacy ? '' : `if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  if (motion.effect?.getTiming().iterations === Infinity) {
+    this.classList.remove(effect)
+    return next()
+  }
+  motion.finish()
+}
+`}const handler = this.onclick, destination = this.dataset.jump
 let active = true
 const cancel = () => { active = false; motion.cancel() }
 window.addEventListener('pagehide', cancel)
 window.addEventListener('glx.pagehide', cancel)
 motion.finished.then(() => {
   if (active && this.isConnected && this.classList.contains(effect) &&
-      this.onclick === handler && this.dataset.jump === destination) next()
+      this.onclick === handler && this.dataset.jump === destination) ${legacy ? 'next()' : `{
+    retain = ['forwards', 'both'].includes(motion.effect?.getTiming().fill)
+    if (retain && getComputedStyle(this).visibility === 'hidden') {
+      this.hidden = true
+      retain = false
+    }
+    next()
+  }`}
 }, () => {}).finally(() => {
   window.removeEventListener('pagehide', cancel)
   window.removeEventListener('glx.pagehide', cancel)
-  this.classList.remove(effect)
+  ${legacy ? '' : 'if (!retain) '}this.classList.remove(effect)
 })`
 }
 
 function pulseStyle(name: string, duration: string, steps: Sequence = [['强调']]) {
   return `<style>
-.${name} { animation: ${name} ${duration} ease-in-out; }
+.${name} { animation: ${name} ${duration} ease-in-out${steps.at(-1)?.includes('淡出') ? ' forwards' : ''}; }
 ${motionRule(name, steps)}
 </style>`
 }
 
 function pulseAt(code: string) {
   const name = /const effect = '(pulseAction\d+)'/.exec(code)?.[1]
-  const action = /const next = \(\) => \{\n  ([\s\S]+?)\n\}\nif \(window\.matchMedia/.exec(code)?.[1]
-  if (name && action && code === pulseHandler(name, action)) return { name, action }
+  const action = /const next = \(\) => \{\n  ([\s\S]+?)\n\}\n(?:if \(window\.matchMedia|let retain = false)/.exec(code)?.[1]
+  if (name && action && (code === pulseHandler(name, action) || code === pulseHandler(name, action, true))) return { name, action }
 }
 
-function durationAt(source: string, name: string) {
-  const target: CssEditTarget = { kind: 'css', selector: '.' + name, property: 'animation', part: 'duration' }
-  const span = mapCssEdit(source, target)
-  if (span.status !== 'mapped') return
-  const seconds = parseFloat(span.value) / (/ms$/i.test(span.value) ? 1000 : 1)
-  return { seconds, literal: span.value, write(value: number) {
-    if (!Number.isFinite(value) || value < 0) throw new Error('请填写有效的秒数。')
-    const result = applyCssEdit(source, target, value + 's')
-    if (result.status !== 'applied') throw new Error('这段动效已改变，请重新选择。')
-    return result.source
-  } }
+function durationAt(source: string, name: string, hit: EditorHit) {
+  // The shorthand literal only identifies our pristine template. A later
+  // longhand or inline override must be read and edited by the same cascade
+  // as the timeline. A shared track is isolated before writing.
+  try {
+    const tracks = glxMotionTracks(source, hit, true).filter(t => t.kind === 'animation' && t.name === name)
+    const track = tracks.length === 1 ? tracks[0] : tracks.find(t => t.path.length === hit.path.length &&
+      t.path.every((step, i) => step.index === hit.path[i].index && step.name === hit.path[i].name))
+    if (track?.duration === undefined) return
+    const span = mapCssEdit(source, { kind: 'css', selector: '.' + name, property: 'animation', part: 'duration' })
+    const literal = span.status === 'mapped' ? span.value : track.duration + 's'
+    return { seconds: track.duration, literal, shared: track.shared, write(value: number) {
+      return track.write({ duration: value })
+    } }
+  } catch { /* The source editor remains available for unresolved CSS. */ }
 }
 
 function navigation(node: HtmlSourceNode) {
@@ -122,9 +147,12 @@ type BehaviorTarget = {
   path?: EditorHit['path']
   fixed?: { pageId: string; write(id: string): string }
   add?: (accent?: Accent) => string
+  brush?(copy: (name: string) => string): string
   emphasis?: {
+    name: string
     duration?: ReturnType<typeof durationAt>
     steps?: Sequence
+    copy?(name: string): string
     edit?(operation: AccentEdit, accent: Accent, beat: number): string
     remove?: () => string
   }
@@ -146,17 +174,22 @@ export function glxBehaviorAt(source: string, hit: EditorHit): BehaviorTarget | 
   const address = target.address
   if (!address) return
   const a = target.attributes
+  const targetPath = hit.path.slice(0, hit.path.length - path.indexOf(target))
+  const targetHit = target === item ? hit : { ...hit, path: targetPath, imageIndex: undefined }
   const label = a['aria-label'] || a.alt || (target.name === 'img' ? '图片' : hit.text?.trim() || target.name)
   const original = a.onclick || ''
   const pulse = pulseAt(original)
   const action = pulse?.action ?? original
   const direct = action && action !== jump ? plainCall(action) : undefined
+  const selectors = new Set(path.flatMap(n => n.attributes.id ? [glxGestureId(n.attributes.id)] : []))
+  if (selectors.size && readGlxGestures(source).some(g => selectors.has(g.selector) && ['click', 'dblclick'].includes(g.trigger.kind)))
+    return { label, issue: '单击由下方手势管理。' }
   if (actions.length > 1 || 'data-jump-when' in a || 'data-camera' in a || 'data-state' in a ||
     a.href && a.href !== '#' || (action && !direct && !(pulse && action === jump)) ||
     (direct && 'data-jump' in a) || flattenHtmlSourceNodes(target.children).some(navigation) ||
     scriptOwnsClick(source, path, all)) {
     return { label, issue: '已有链接或程序动作，请在源码中编辑。',
-      emphasis: pulse && { duration: durationAt(source, pulse.name) } }
+      emphasis: pulse && { name: pulse.name, duration: durationAt(source, pulse.name, targetHit) } }
   }
   const change = (patch: Record<string, string | null>) => {
     const result = applyHtmlSourceEdit(source, { type: 'attributes', target: address, patch })
@@ -172,11 +205,23 @@ export function glxBehaviorAt(source: string, hit: EditorHit): BehaviorTarget | 
     },
   }
   const result: BehaviorTarget = { label, fixed, outlet: direct?.kind === 'outlet' ? direct.id : undefined,
-    path: hit.path.slice(0, hit.path.length - path.indexOf(target)) }
+    path: targetPath }
+  // A brush only carries a self-contained CSS rule. Keep this object's
+  // destination, outlet and other listeners, never clone a source handler.
+  result.brush = copy => {
+    let i = 1
+    while (source.includes('pulseAction' + i)) i++
+    const name = 'pulseAction' + i
+    const style = copy(name)
+    const changed = change({ onclick: pulseHandler(name, direct ? action.trim() : jump) })
+    const head = all.find(n => n.name === 'head')?.contentSpan
+    const at = head?.to ?? all.find(n => n.name === 'body')?.address?.from ?? changed.length
+    return changed.slice(0, at) + style + changed.slice(at)
+  }
   if (pulse) {
-    const duration = durationAt(source, pulse.name)
+    const duration = durationAt(source, pulse.name, targetHit)
     const steps = motionSequence(tree.rules, pulse.name)
-    result.emphasis = { duration, remove() {
+    result.emphasis = { name: pulse.name, duration, remove() {
       const code = change({ onclick: pulse.action === jump ? null : pulse.action })
       // Only prune the exact, unshared rule we created. Leave authored styles intact.
       if (!duration || !steps) return code
@@ -191,24 +236,20 @@ export function glxBehaviorAt(source: string, hit: EditorHit): BehaviorTarget | 
       const refs = source.replace(style, '').match(new RegExp('\\b' + pulse.name + '\\b', 'g'))
       if (source.includes(style) && refs?.length === 1) {
         result.emphasis.steps = steps
+        result.emphasis.copy = name => pulseStyle(name, duration.literal, steps)
+        result.brush = copy => change({ onclick: pulseHandler(pulse.name, pulse.action) }).replace(style, () => copy(pulse.name))
         result.emphasis.edit = (operation, accent, beat) => {
           const next = editSequence(steps, operation, accent, beat)
           const seconds = operation === '追加' ? +(duration.seconds * next.length / steps.length).toFixed(6) : duration.seconds
           const nextTime = seconds === duration.seconds ? duration.literal : seconds + 's'
-          return source.replace(style, pulseStyle(pulse.name, nextTime, next))
+          const base = next.at(-1)?.includes('淡出') && original === pulseHandler(pulse.name, pulse.action, true)
+            ? change({ onclick: pulseHandler(pulse.name, pulse.action) }) : source
+          return base.replace(style, pulseStyle(pulse.name, nextTime, next))
         }
       }
     }
   } else {
-    result.add = (accent = '强调') => {
-      let i = 1
-      while (source.includes('pulseAction' + i)) i++
-      const name = 'pulseAction' + i
-      const changed = change({ onclick: pulseHandler(name, direct ? original.trim() : jump) })
-      const head = all.find(n => n.name === 'head')?.contentSpan
-      const at = head?.to ?? all.find(n => n.name === 'body')?.address?.from ?? changed.length
-      return changed.slice(0, at) + pulseStyle(name, '0.45s', [[accent]]) + changed.slice(at)
-    }
+    result.add = (accent = '强调') => result.brush!(name => pulseStyle(name, '0.45s', [[accent]]))
   }
   return result
 }

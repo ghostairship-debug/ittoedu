@@ -16,19 +16,21 @@ const harness = `
   import { createRoot } from 'react-dom/client'
   import { GlxBindingsDialog } from './src/renderer/glx/GlxBindingsDialog'
   const root = createRoot(document.getElementById('root'))
+  let seed, sequence = 0
   async function change(request) {
     const { data, project } = await window.operate(request)
     show(project)
     return data
   }
   function show(project) {
-    root.render(<GlxBindingsDialog project={project} onClose={()=>root.render(null)}
+    root.render(<GlxBindingsDialog key={sequence} project={project} seed={seed} onClose={()=>root.render(null)}
+      onLocate={(path,point)=>window.located={path,point}}
       inspect={input=>window.operate({type:'office',action:'office.inspect',input}).then(result=>result.data)}
       edit={(input,baseRevision)=>change({type:'office',action:'office.edit',input,baseRevision})}
       onBindings={(bindings,changeText)=>change({type:'bindings',bindings,change:changeText})}
       onEdit={operations=>change({type:'project',operations})} />)
   }
-  window.show = show
+  window.show = (project,selection)=>{seed=selection; sequence++; show(project)}
 `
 
 it('binds visible fields and previews an Excel range, open cells and a trial in the live project dialog', async () => {
@@ -50,6 +52,7 @@ it('binds visible fields and previews an Excel range, open cells and a trial in 
     const { documentId, epoch } = await host.createGlx(createGlxModel({ title: '报名', files: {
       'data.xlsx': book.bytes, 'note.docx': word.bytes, 'screen.pptx': deck.bytes,
       'index.html': Buffer.from('<div id="total">待更新</div>'),
+      'result.html': Buffer.from('<p>同一位置</p><b>同一位置</b>'),
     } }))
     const owner = host.registry.get(documentId)
     const current = () => modelToProjectData(owner.read().model)
@@ -118,14 +121,23 @@ it('binds visible fields and previews an Excel range, open cells and a trial in 
     await address.fill('C1')
     await apply('建立联动')
     expect(current().files['index.html']).toBe('<div id="total">41</div>')
-    await button(/index\.html/).click()
+    await page.evaluate(data => Reflect.get(window, 'show')(data, { targetPath: 'index.html', targetField: 'total' }), project())
+    await button('定位原格').click()
+    expect(await page.evaluate(() => Reflect.get(window, 'located'))).toEqual({
+      path: 'data.xlsx', point: { x: 0, y: 0, sheet: '报名', cell: 'C1' },
+    })
+    await button(/经 note\.docx → screen\.pptx/).waitFor()
     await address.fill('A1')
+    await label('前缀').fill('本场 ')
+    await label('后缀或单位').fill(' 人')
     await apply('保存修改')
-    expect(current().files['index.html']).toBe('<div id="total">18</div>')
-    await button(/index\.html/).click()
+    expect(current().files['index.html']).toBe('<div id="total">本场 18 人</div>')
+    await page.evaluate(data => Reflect.get(window, 'show')(data, { sourcePath: 'data.xlsx', sheet: '报名', range: 'A1' }), project())
+    await button('A1 → index.html · total').click()
+    expect(await label('前缀').inputValue()).toBe('本场 ')
     await apply('断开并保留文字')
     expect(current().bindings.links).toHaveLength(4)
-    expect(current().files['index.html']).toBe('<div id="total">18</div>')
+    expect(current().files['index.html']).toBe('<div id="total">本场 18 人</div>')
     expect(current().bindings.publicCells).toBeUndefined()
     await button('公开单元格').click()
     await label('公开范围').fill('B1:C1')
@@ -134,11 +146,37 @@ it('binds visible fields and previews an Excel range, open cells and a trial in 
     await button('离线试算').click()
     await label('数字输入格').fill('A1')
     await label('结果单元格').fill('C1')
+    await label('最小整数').fill('0')
+    await label('最大整数').fill('2')
+    await label('开场值').fill('0')
+    await label('哪些网页可以读取').selectOption('some')
+    await page.getByRole('checkbox', { name: 'index.html' }).check()
     await label('试算值').fill('2')
     await button('试算一次').click()
     await page.getByText('41 → 25', { exact: false }).waitFor()
+    await label('试算值').fill('')
+    expect(await page.getByText('41 → 25', { exact: false }).count()).toBe(0)
+    await button('试算一次').click()
+    await page.getByText('试算值须为区间内的整数。').waitFor()
+    await label('试算值').fill('0')
+    await button('试算一次').click()
+    await page.getByText('41 → 23', { exact: false }).waitFor()
+    await button('恢复实报').click()
+    await page.getByText('实报 · A1 = 18').waitFor()
     await apply('保存试算')
-    expect(current().bindings.trials?.[0]).toMatchObject({ path: 'data.xlsx', sheet: '报名', input: 'A1', outputs: ['C1'] })
+    expect(current().bindings.trials?.[0]).toMatchObject({ path: 'data.xlsx', sheet: '报名', input: 'A1',
+      initial: 0, pages: ['index.html'], outputs: ['C1'] })
+    await button(/A1 → C1/).click()
+    await apply('断开并保留试算序列')
+    expect(current().bindings.trials?.[0].frozen?.columns.C1).toEqual([23, 24, 25])
+    await button(/A1 → C1/).click()
+    await apply('重新跟随原表')
+    expect(current().bindings.trials?.[0].frozen).toBeUndefined()
+    await page.evaluate(data => Reflect.get(window, 'show')(data, { sourcePath: 'data.xlsx', sheet: '报名', range: 'B1' }), project())
+    await label('目标原件').selectOption('result.html')
+    await label('目标字段').selectOption({ index: 1 })
+    await apply('建立联动')
+    expect(current().files['result.html']).toMatch(/^<p>同一位置<\/p><b id="reading-[^"]+">23<\/b>$/)
     const original = inspectOfficeContent(current().files['data.xlsx'] as Uint8Array, 'xlsx')
     expect(original.format === 'xlsx' && original.sheets[0].cells.find(c => c.cell === 'A1')?.value).toBe(18)
     expect(errors).toEqual([])

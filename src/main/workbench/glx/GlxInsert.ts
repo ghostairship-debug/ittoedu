@@ -18,7 +18,7 @@ import { AttachmentService } from '../attachments/AttachmentService'
 import { prepareImageResource } from '../admittedImageResource'
 import { ImageDecoderUnavailableError } from '../imageDecoder'
 import type { GlxImportSource } from '../../../shared/workbench/glxDesktop'
-import { canImportGlx } from '../../../shared/workbench/glxDesktop'
+import { canImportGlx, glxImageExtensions } from '../../../shared/workbench/glxDesktop'
 import { fitPptxCanvas } from '../../../shared/workbench/pptxImport'
 import { createCourseFromPptx } from '../pptxImport/pptxCourseCreation'
 import { inspectOfficeContentOffThread } from '../office/officeContentWorker'
@@ -28,7 +28,7 @@ import { readHtmlClosure } from '../htmlImport/readHtmlClosure'
 import { sourceResourceFiles } from '../documentSourceResources'
 import { modelToProjectData, projectDataToGlxModel } from './GlxV2ProjectAdapter'
 
-type Placement = { epoch: string; baseRevision: number; pageId: string; blockId?: string; replaceInitial?: boolean }
+type Placement = { epoch: string; baseRevision: number; pageId: string; blockId?: string; replaceInitial?: boolean; background?: 'page' | 'deck' }
 type Member = Uint8Array | { mediaFile: string }
 type Source = {
   kind: 'page' | 'block' | 'captions'
@@ -124,7 +124,12 @@ function place(project: ProjectData, input: Placement, source: Source, file: str
     return parseProject(project)
   }
   const operations: ProjectEditInput['operations'] = []
-  if (source.kind === 'page') {
+  if (input.background) {
+    const base = input.background === 'deck'
+    const background = { ...(base ? project.deck.background : page.background), image: file }
+    operations.push({ op: 'page.update', pageId: page.id, patch: base ? {} : { background },
+      ...(base && { projectBackground: background }) })
+  } else if (source.kind === 'page') {
     const { width, height, chapter, chapterPath } = page
     const title = id.safeParse(path.parse(source.name).name)
     if (input.replaceInitial) {
@@ -153,6 +158,8 @@ function place(project: ProjectData, input: Placement, source: Source, file: str
 /** Stage encrypted streams outside the queue. Publish their handles, sibling files
  * and visual destination together in a single recoverable Session operation. */
 async function insert(session: DocumentSession, source: Source, input: Placement): Promise<DocumentSnapshot> {
+  if (input.background && !glxImageExtensions.includes(path.extname(source.name).slice(1).toLowerCase()))
+    throw new Error('请选择图片作为背景。')
   const driver = session.glx
   const before = session.readIdentity()
   if (!driver || before.epoch !== input.epoch || before.revision !== input.baseRevision)

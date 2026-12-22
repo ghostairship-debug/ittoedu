@@ -2883,6 +2883,7 @@ export class ExecutionEngine {
           && !isInsideRoot(frozen.workspaceRoot, snapshot.binding.path)) outsideDocuments.add(snapshot.documentId)
         references.push({ documentId: snapshot.documentId, kind: snapshot.model.kind, revision: snapshot.revision,
           ...(snapshot.model.resources.glx && { glx: true,
+            ...(document.glxReferences?.length && { glxReferences: document.glxReferences }),
             ...(permission !== 'read-only' && writable.some(entry => entry.kind === 'document') && projectScriptDirectory(snapshot.model)) }),
           name, target, writable, selection, ...(ordinaryRequest && { epoch: snapshot.epoch, dirty: snapshot.dirty }),
           ...(related?.length && { related }), ...(draftSource && { draftSource }) })

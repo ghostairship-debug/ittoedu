@@ -112,7 +112,7 @@ it('试运行不从原件接收目的地，只报告当前放置手势，嵌入 
         await child.getByText('正文').click()
       }
       await page.waitForFunction(() => !!document.title)
-      expect(JSON.parse(await page.title())).toEqual({ type: 'glx.navigate', placement: true })
+      expect(JSON.parse(await page.title())).toEqual({ type: 'glx.navigate', placement: true, input: 'mouse', trigger: 'click' })
     }
   } finally { await browser.close() }
 }, 15_000)

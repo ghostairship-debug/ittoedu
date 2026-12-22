@@ -483,9 +483,9 @@ export class DocumentHostService {
     return this.attach(await this.registry.create(model, '外接修改恢复.glx', false, driver))
   }
 
-  async renderGlxOffice(filename: string, bytes: Uint8Array) {
+  async renderGlxOffice(filename: string, bytes: Uint8Array, view?: import('./glx/GlxOffice').GlxOfficeView) {
     const { renderOffice } = await import('./glx/GlxOffice.js')
-    return renderOffice(filename, bytes, this.officeRenderer)
+    return renderOffice(filename, bytes, this.officeRenderer, view)
   }
 
   glx(documentId: string): GlxV2Driver {

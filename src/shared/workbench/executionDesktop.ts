@@ -51,6 +51,11 @@ export const executionDocumentReferenceSchema = z.object({ documentId: id, epoch
 }).strict()
 export type ExecutionDocumentReference = z.infer<typeof executionDocumentReferenceSchema>
 
+/** A visible relationship label is read context. It cannot be used as a tool address. */
+export function glxFocusLabel(reference?: Pick<ExecutionDocumentReference, 'documentId' | 'referenceId' | 'displayLabel'>) {
+  return reference?.referenceId?.startsWith(reference.documentId + ':glx-focus:') ? reference.displayLabel : undefined
+}
+
 /** The visible page and selected blocks describe the user's focus. They never
  * turn an ordinary request into a writer for the enclosing document. */
 export function glxPageSelections(document: { glxSelection?: ExecutionDocumentReference['glxSelection']

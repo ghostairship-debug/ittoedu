@@ -33,6 +33,7 @@ const source = `<!doctype html><style>
   .motion{animation:pulse 25s infinite} @keyframes pulse{50%{opacity:.5}}
   #still{animation-play-state:paused}
 </style><script src="app.js"></script><body>
+<script>window.visits=[];for(const type of ['glx.pageshow','glx.pagehide'])addEventListener(type,()=>visits.push(type))</script>
 <button onclick="detail.style.display='block'; rows.prepend(rows.lastChild); this.textContent='已点'">打开</button>
 <div id="detail" style="display:none" role="dialog"><input><h2 data-jump="p"><!--保留作者说明-->标题</h2></div>
 <ol id="rows"><li data-key="a">同名</li><li data-key="b">同名</li></ol>
@@ -61,7 +62,7 @@ it('preserves the actual running frame through text, geometry, timing, undo and 
   await page.setContent('<main style="position:relative"></main><style>iframe{width:600px;height:400px}</style>')
   await page.addScriptTag({ content: bundle.outputFiles.find(file => file.path.endsWith('.js'))!.text })
   const frame = page.frameLocator('iframe')
-  const show = async (revision: number, html: string, playing = false, script = 'window.started=1', away = false) => {
+  const show = async (revision: number, html: string, playing = false, script = 'window.started=1', away = false, livePage = true) => {
     const project: ProjectData = {
       manifest: { schemaVersion: 2, projectId: 'test', title: '试运行', entry: 'index.html', exportPolicy: 'safe' },
       deck: { pages: [{ id: 'p', path: 'index.html', title: '首页', width: 600, height: 400 },
@@ -75,7 +76,7 @@ it('preserves the actual running frame through text, geometry, timing, undo and 
     if (!views.has(url)) views.set(url, glxPreviewHtmlResponse(await renderGlxSource(project, 'index.html', {
       pageId: 'p', editing: true, renderOffice: async () => '', mediaUrl: () => '',
     }), 'GET'))
-    await page.evaluate(data => Reflect.get(window, 'show')(data), { revision, url, project, source: html, playing, away })
+    await page.evaluate(data => Reflect.get(window, 'show')(data), { revision, url, project, source: html, playing, away, livePage })
   }
   const states = () => frame.locator('.motion').evaluateAll(items => items.map(el => el.getAnimations()[0]?.playState))
   await show(1, source, true)
@@ -135,6 +136,12 @@ it('preserves the actual running frame through text, geometry, timing, undo and 
   }
   await show(8, formatted, true)
   await expect.poll(states).toEqual(['running', 'paused'])
+  const visits = () => frame.locator('body').evaluate(() => Reflect.get(window, 'visits'))
+  expect(await visits()).toEqual(['glx.pageshow'])
+  await show(8, formatted, false, undefined, false, false)
+  await expect.poll(visits).toEqual(['glx.pageshow', 'glx.pagehide'])
+  await show(8, formatted, true)
+  await expect.poll(visits).toEqual(['glx.pageshow', 'glx.pagehide', 'glx.pageshow'])
   expect(await frame.locator('input').inputValue()).toBe('未提交')
   expect(await frame.locator('#later').count()).toBe(0)
   await frame.getByText('显示图片').click()

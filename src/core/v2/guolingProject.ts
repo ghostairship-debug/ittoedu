@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { glxImageDisplaySchema } from '../../shared/workbench/glxImageDisplay'
+import { glxImageDisplaySchema, isGlxImage } from '../../shared/workbench/glxImageDisplay'
 import { canClickPlacement } from '../../shared/workbench/glxPlacementAction'
 import { wordTargetSchema } from '../../shared/workbench/officeFields'
 import { columnPermutationSchema, rowPermutationSchema, workbookStructureOperations } from '../../shared/workbench/workbookStructureSchema'
@@ -14,21 +14,52 @@ export const pageBackground = object({
   color: z.string().regex(/^#(?:[a-fA-F\d]{3,4}|[a-fA-F\d]{6}|[a-fA-F\d]{8})$/).optional(),
   image: sourcePath.optional(),
 })
+// A thumbnail references an authored item on this page, never a captured
+// runtime DOM, a form value, an ordinal position or another page's selection.
+export const thumbnail = z.discriminatedUnion('kind', [
+  object({ kind: z.literal('state'), id }),
+  object({ kind: z.literal('step'), id }),
+  object({ kind: z.literal('element'), id }),
+  object({ kind: z.literal('record'), id, host: id, tag: id, attribute: z.enum(['id', 'key', 'code', 'slug', 'uuid']),
+    textIndex: z.int().nonnegative().optional() }),
+])
 // The original owns its gesture and timing. Only its named exits vary by placement.
-export const outletTarget = object({ pageId: id, cameraId: id.optional() })
-const outlets = z.array(outletTarget.extend({ id })).optional()
-// A direct click belongs to the whole placement. HTML continues to own its
-// internal events and exposes only named outlets to the project.
-const placementClick = outletTarget.partial().extend({
+const destination = object({
+  pageId: id.optional(), cameraId: id.optional(), back: z.boolean().optional(), disabled: z.boolean().optional(),
+})
+const hasDestination = (target: z.output<typeof destination>) =>
+  target.back ? !target.pageId && !target.cameraId : !!target.pageId
+export const outletTarget = destination.refine(hasDestination, '请选择固定页面或返回来处，镜头须指定所属页面')
+const outlets = z.array(outletTarget.safeExtend({ id })).optional()
+// A direct interaction belongs to the whole placement. Omitting trigger keeps
+// the original single click. HTML continues to own its internal events.
+const placementClick = destination.extend({
+  trigger: z.enum(['dblclick', 'swipe-left', 'swipe-right', 'swipe-up', 'swipe-down', 'drop']).optional(),
+  dropBlockId: id.optional(),
   emphasis: object({ seconds: z.number().nonnegative() }).optional(),
-}).refine(click => !!click.pageId || !!click.emphasis && !click.cameraId, '请选择页面目标或强调效果，镜头须指定所属页面')
+}).refine(click => (click.trigger === 'drop') === !!click.dropBlockId, '只有拖入动作需要指定落点')
+  .refine(click => hasDestination(click) || !!click.emphasis && !click.pageId && !click.cameraId,
+    '请选择固定页面、返回来处或强调效果，镜头须指定所属页面')
 export const page = object({
   id, title: id, chapter: id.optional(), chapterPath: z.array(id).min(1).optional(),
   path: sourcePath, width: size, height: size, nextPageId: id.optional(), outlets, background: pageBackground.optional(),
+  transition: object({ seconds: z.number().nonnegative(), effect: z.enum(['fade', 'slide']) }).optional(),
+  flowPosition: object({ x: z.number(), y: z.number() }).optional(), thumbnail: thumbnail.optional(),
 })
 export const mediaClip = object({ start: z.number().nonnegative(), end: size.optional() })
   .refine(c => c.end === undefined || c.end > c.start, '出点须晚于入点')
   .describe('Playback range in seconds on the original media timeline. Omit end to play to the end.')
+const sheetRange = z.string().trim().toUpperCase().refine(value => {
+  const [start, end = start, extra] = value.split(':')
+  const a = position(start), b = position(end)
+  return extra === undefined && !!a && !!b && a.row <= b.row && a.column <= b.column
+}, '请指定单个单元格或矩形选区，如 A1:B3')
+const officeView = z.discriminatedUnion('format', [
+  object({ format: z.literal('xlsx'), sheet: id, range: sheetRange }),
+  object({ format: z.literal('docx'), firstParagraph: z.int().nonnegative(), lastParagraph: z.int().nonnegative() })
+    .refine(view => view.firstParagraph <= view.lastParagraph, '结束段落不能早于起始段落'),
+  object({ format: z.literal('pptx'), slidePart: id }),
+])
 export const block = object({
   id, pageId: id, path: sourcePath, shared: z.boolean().default(true), groupId: id.optional(),
   name: id.optional(), locked: z.boolean().optional(), hidden: z.boolean().optional(),
@@ -36,7 +67,7 @@ export const block = object({
   fit: z.enum(['scale', 'reflow']).optional(), sourceWidth: size.optional(), sourceHeight: size.optional(),
   global: object({ layer: z.enum(['front', 'back']), mode: z.enum(['all', 'only', 'except']), pageIds: z.array(id).optional() }).optional(),
   frame: object({ x: z.number(), y: z.number(), w: size, h: size, z: z.int() }),
-  image: glxImageDisplaySchema.optional(),
+  image: glxImageDisplaySchema.optional(), officeView: officeView.optional(),
   captions: sourcePath.regex(/\.vtt$/i).optional(),
   clip: mediaClip.optional(), outlets, onClick: placementClick.optional(),
 })
@@ -46,9 +77,11 @@ export const blockPatch = object({
   locked: z.boolean().nullable(), hidden: z.boolean().nullable(), initiallyHidden: z.boolean().nullable(),
   rotation: z.number().nullable(), opacity: block.shape.opacity.nullable(), fit: block.shape.fit.nullable(),
   sourceWidth: size.nullable(), sourceHeight: size.nullable(), global: block.shape.global.nullable(), onClick: placementClick.nullable(),
+  officeView: officeView.nullable(),
 }).partial()
 const cameraFields = object({
   id, pageId: id, name: id, blockId: id.optional(),
+  initial: z.boolean().optional(), seconds: z.number().nonnegative().optional(), easing: id.optional(),
   viewport: object({ x: z.number(), y: z.number(), w: size, h: size }).optional(),
 })
 export const camera = cameraFields
@@ -62,7 +95,8 @@ export const state = object({
 const endpoint = object({ path: sourcePath, field: id })
 const offset = object({ row: z.int().nonnegative(), column: z.int().nonnegative() })
 export const binding = object({
-  id, from: endpoint.extend({ sheet: id.optional(), offset: offset.optional(), wordTarget: wordTargetSchema.optional() }), to: endpoint,
+  id, from: endpoint.extend({ sheet: id.optional(), offset: offset.optional(), wordTarget: wordTargetSchema.optional() }),
+  to: endpoint.extend({ prefix: z.string().optional(), suffix: z.string().optional() }),
 })
 
 export const manifestSchema = object({
@@ -94,7 +128,9 @@ export function directCell(field: string) {
   return /^\$?[a-z]{1,3}\$?\d+$/i.test(field) && position(field.replaceAll('$', ''))
 }
 const bookPath = sourcePath.regex(/\.xlsx$/i)
-const workbook = { path: bookPath, sheet: id, sheetAlias: id.optional(), aliases: z.record(cell, cell).optional() }
+const workbook = { path: bookPath, sheet: id, sheetAlias: id.optional(), aliases: z.record(cell, cell).optional(),
+  pages: z.array(sourcePath).optional().describe('Allowed web source files. Omit for all, [] for none.') }
+const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()])
 const movement = z.union([...workbookStructureOperations.map(schema => schema.strict()), rowPermutationSchema, columnPermutationSchema])
 export const publishedCells = object({ ...workbook, cells: z.array(cell).min(1) })
 export const bindingsSchema = object({
@@ -103,7 +139,10 @@ export const bindingsSchema = object({
   publicCells: z.array(publishedCells).optional(),
   trials: z.array(object({
     id, ...workbook, input: cell, minimum: z.int(), maximum: z.int(), outputs: z.array(cell).min(1),
-  }).refine(t => t.minimum <= t.maximum, 'invalid-trial-range')).optional(),
+    initial: z.int().optional(),
+    frozen: object({ cells: z.record(cell, scalar), columns: z.record(cell, z.array(scalar)) }).optional(),
+  }).refine(t => t.minimum <= t.maximum, 'invalid-trial-range')
+    .refine(t => t.initial === undefined || t.minimum <= t.initial && t.initial <= t.maximum, '试算开场值超出允许范围')).optional(),
 })
 export const projectDocumentSchemas = {
   manifest: manifestSchema, deck: deckSchema, canvas: canvasSchema, bindings: bindingsSchema,
@@ -136,6 +175,14 @@ export function blockOnPage(block: Block, pageId: string) {
   return scope.mode === 'all' || (scope.mode === 'only' ? listed : !listed)
 }
 
+/** One shared source has one destination even after adding or copying a page. */
+export function canDropPlacement({ deck }: Pick<ProjectData, 'deck'>, source: Block, target: Block) {
+  if (source.id === target.id || !isGlxImage(source.path)) return false
+  if (!source.global) return blockOnPage(target, source.pageId)
+  if (!target.global || (source.global.mode !== 'only' && target.global.mode === 'only')) return false
+  return deck.pages.every(p => !blockOnPage(source, p.id) || blockOnPage(target, p.id))
+}
+
 /** Back to front, including editor-hidden and locked placements for the layer list. */
 export function blocksForPage({ canvas }: Pick<ProjectData, 'canvas'>, pageId: string) {
   const layer = (b: Block) => b.global ? b.global.layer === 'front' ? 1 : -1 : 0
@@ -144,6 +191,15 @@ export function blocksForPage({ canvas }: Pick<ProjectData, 'canvas'>, pageId: s
 
 export function blockVisibleForReader(block: Block, state?: { visibleBlockIds?: string[] } | null) {
   return !block.global && state?.visibleBlockIds ? state.visibleBlockIds.includes(block.id) : !block.initiallyHidden
+}
+
+export function initialCamera({ canvas }: Pick<ProjectData, 'canvas'>, pageId: string,
+  state?: { visibleBlockIds?: string[] } | null) {
+  const camera = canvas.cameras.find(c => c.pageId === pageId && c.initial)
+  if (!camera?.blockId) return camera
+  const shown = state === undefined ? canvas.states.find(s => s.pageId === pageId && s.initial) : state
+  const target = canvas.blocks.find(b => b.id === camera.blockId)
+  return target && blockOnPage(target, pageId) && blockVisibleForReader(target, shown) ? camera : undefined
 }
 
 /** Axis-aligned bounds of a placement rotated around its centre, in page coordinates. */
@@ -253,8 +309,12 @@ export function parseProject(input: unknown): ProjectData {
     }
     checkOutlets(b.outlets)
     b.path = source(b.path)
+    if (b.officeView && !b.path.toLowerCase().endsWith('.' + b.officeView.format)) throw new Error('Office 显示范围与原件类型不符')
     if (b.onClick) {
       if (!canClickPlacement(b.path)) throw new Error('整件单击适用于图片、音视频和 Office。HTML 请在原件中编辑，或使用命名出口。')
+      if (b.onClick.trigger && !isGlxImage(b.path)) throw new Error('整件双击、滑动和拖入仅适用于图片和 SVG。')
+      if (b.onClick.dropBlockId && !canDropPlacement(data, b, getBlock(b.onClick.dropBlockId)))
+        throw new Error('「' + (b.name ?? b.path) + '」的拖入落点应为同页其他对象，且覆盖拖动对象的适用范围。请改指或解除。')
       checkTarget(b.onClick)
     }
     if (b.clip && !manifest.media?.includes(b.path)) throw new Error('只能裁剪音视频对象')
@@ -262,8 +322,11 @@ export function parseProject(input: unknown): ProjectData {
     if (owners.has(b.path) && !(owners.get(b.path) && b.shared)) throw new Error('private-source-reused')
     owners.set(b.path, b.shared)
   }
+  const initialCameras = new Set<string>()
   for (const c of canvas.cameras) {
     getPage(c.pageId)
+    if (c.initial && initialCameras.has(c.pageId)) throw new Error('multiple-initial-cameras')
+    if (c.initial) initialCameras.add(c.pageId)
     if (c.blockId && !blockOnPage(getBlock(c.blockId), c.pageId)) throw new Error('wrong-camera-page')
   }
   const initial = new Set<string>()
@@ -280,6 +343,7 @@ export function parseProject(input: unknown): ProjectData {
   for (const { from, to } of bindings.links) {
     from.path = file(from.path)
     to.path = file(to.path)
+    if ((to.prefix || to.suffix) && !/\.(?:html?|json)$/i.test(to.path)) throw new Error('前后缀仅适用于网页和 JSON 字段')
     if (/\.xlsx$/i.test(from.path) && directCell(from.field) && (!from.sheet || from.offset))
       throw new Error('单元格来源需要工作表名称，偏移只适用于具名区域。')
     if (from.wordTarget && (!/\.docx$/i.test(from.path) || from.wordTarget.kind === 'field' && from.wordTarget.id !== from.field))
@@ -294,7 +358,10 @@ export function parseProject(input: unknown): ProjectData {
     if (histories.has(item.path)) throw new Error('duplicate-workbook-history')
     histories.add(item.path)
   }
-  for (const item of [...bindings.publicCells ?? [], ...bindings.trials ?? []]) item.path = file(item.path)
+  for (const item of [...bindings.publicCells ?? [], ...bindings.trials ?? []]) {
+    if (!('frozen' in item && item.frozen)) item.path = file(item.path)
+    if (item.pages) item.pages = [...new Set(item.pages.map(file))]
+  }
   const sheets = new Set<string>()
   for (const trial of bindings.trials ?? []) {
     const key = JSON.stringify([trial.path, trial.sheet.toUpperCase()])

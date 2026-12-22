@@ -3,6 +3,9 @@ import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import { sourcePageAction } from '../../shared/html/glxPageTargets'
 import { applyHtmlSourceEdit } from '../../shared/html/htmlSourceEdits'
 import { flattenHtmlSourceNodes, inspectHtmlSource, type HtmlSourceNode } from '../../shared/html/htmlSourceStructure'
+import { writeGlxGesture, type GlxGesture, type GlxAction } from '../../shared/html/v2/glxGesture'
+import { gestureScripts } from '../../shared/html/v2/glxGestureSource'
+import { gestureCaption } from './glxGestureDraft'
 import { copyPath } from './glxCopyPath'
 
 export type Page = ProjectData['deck']['pages'][number]
@@ -48,7 +51,9 @@ type Incoming = {
   target: string
   next?: string
   outlet?: { pageId: string; blockId?: string; id: string }
-  click?: { blockId: string; emphasis?: { seconds: number } }
+  click?: { blockId: string } & Pick<NonNullable<ProjectData['canvas']['blocks'][number]['onClick']>, 'emphasis' | 'trigger' | 'dropBlockId'>
+  gesture?: { path: string; rule: GlxGesture; action: GlxAction }
+  disabled?: boolean
   source?: { path: string; node: HtmlSourceNode; patch(pageId: string): Record<string, string | null> }
 }
 
@@ -70,13 +75,13 @@ export function removalImpact(project: ProjectData, ids: string[]) {
   for (const p of remaining) if (p.nextPageId && deleted.has(p.nextPageId)) {
     incoming.push({ label: p.title + ' · 固定跳转', target: p.nextPageId, next: p.id })
   }
-  for (const owner of uses) for (const link of owner.outlets ?? []) if (deleted.has(link.pageId)) {
+  for (const owner of uses) for (const link of owner.outlets ?? []) if (link.pageId && deleted.has(link.pageId)) {
     const pageId = 'pageId' in owner ? owner.pageId : owner.id
     const page = pages.find(p => p.id === pageId)!
     const camera = removedCameras.find(c => c.id === link.cameraId)
     incoming.push({ label: page.title + ('pageId' in owner ? ' · ' + owner.path : '') + ' · 出口 ' + link.id
       + (camera ? ' → 镜头 ' + camera.name : ''), target: link.pageId,
-      outlet: { pageId, ...('pageId' in owner && { blockId: owner.id }), id: link.id } })
+      outlet: { pageId, ...('pageId' in owner && { blockId: owner.id }), id: link.id }, disabled: link.disabled })
   }
   for (const block of retained) {
     const click = block.onClick
@@ -85,9 +90,11 @@ export function removalImpact(project: ProjectData, ids: string[]) {
     const target = camera?.pageId ?? click.pageId
     if (!target || !deleted.has(target)) continue
     const from = block.global ? '全局层' : pages.find(p => p.id === block.pageId)!.title
+    const verb = click.trigger === 'drop' ? '拖入' : click.trigger === 'dblclick' ? '双击' : click.trigger ? '滑动' : '单击'
     incoming.push({
-      label: from + ' · 单击 ' + (block.name || block.path) + (camera ? ' · 镜头 ' + camera.name : ''),
-      target, click: { blockId: block.id, emphasis: click.emphasis },
+      label: from + ' · ' + verb + ' ' + (block.name || block.path) + (camera ? ' · 镜头 ' + camera.name : ''),
+      target, click: { blockId: block.id, emphasis: click.emphasis, trigger: click.trigger, dropBlockId: click.dropBlockId },
+      disabled: click.disabled,
     })
   }
   const unchecked = new Set<string>()
@@ -96,9 +103,22 @@ export function removalImpact(project: ProjectData, ids: string[]) {
     if (typeof before !== 'string') continue
     if (/\.[cm]?[jt]sx?$/i.test(path)) unchecked.add(path)
     if (!/\.html?$/i.test(path)) continue
-    if (/<script[\s>]/i.test(before)) unchecked.add(path)
-    if (!/\b(?:data-jump|onclick|data-camera|data-state)\b/i.test(before)) continue
     const count = uses.filter(owner => owner.path === path).length
+    const known = gestureScripts(before).filter(script => script.rules)
+    if ((before.match(/<script[\s>]/gi)?.length ?? 0) > known.length) unchecked.add(path)
+    for (const { rules } of known) for (const rule of rules!) {
+      for (const branch of rule.branches) for (const action of branch.actions) {
+        const camera = action.kind === 'camera' ? removedCameras.find(c => c.id === action.target) : undefined
+        const target = camera?.pageId ?? (action.kind === 'page' ? action.target : undefined)
+        if (!target || !deleted.has(target)) continue
+        incoming.push({
+          label: path + ' · ' + rule.selector + ' · ' + gestureCaption(rule) + (camera ? ' · ' + camera.name : '')
+            + (count > 1 ? '（共用 ' + count + ' 处）' : ''),
+          target, gesture: { path, rule, action },
+        })
+      }
+    }
+    if (!/\b(?:data-jump|onclick|data-camera|data-state)\b/i.test(before)) continue
     for (const node of flattenHtmlSourceNodes(inspectHtmlSource(before).roots)) {
       if (!node.address || node.kind !== 'element') continue
       const action = sourcePageAction(node)
@@ -121,14 +141,15 @@ export function removePages(project: ProjectData, impact: ReturnType<typeof remo
   choices: Redirect[], entry: string | undefined) {
   const operations: Operations = [], writes = new Map<string, RailChange>()
   if (entry) operations.push({ op: 'page.update', pageId: entry, patch: {}, entry: true })
-  impact.incoming.forEach(({ next, outlet, click }, i) => {
+  impact.incoming.forEach(({ next, outlet, click, disabled }, i) => {
     const to = choices[i]
     if (!to) return // page.remove unlinks project-owned incoming relations.
-    const target = typeof to === 'string' ? { pageId: to } : to
+    const target = { ...(typeof to === 'string' ? { pageId: to } : to), ...(disabled !== undefined && { disabled }) }
     if (next) operations.push({ op: 'page.update', pageId: next, patch: { nextPageId: target.pageId } })
     if (outlet) operations.push({ op: 'outlet.set', ...outlet, target })
     if (click) operations.push({ op: 'block.update', blockId: click.blockId, patch: {
-      onClick: { ...target, ...(click.emphasis && { emphasis: click.emphasis }) },
+      onClick: { ...target, ...(click.emphasis && { emphasis: click.emphasis }), ...(click.trigger && { trigger: click.trigger }),
+        ...(click.dropBlockId && { dropBlockId: click.dropBlockId }) },
     } })
   })
   // Apply attribute changes from right to left against the inspected source.
@@ -143,6 +164,27 @@ export function removePages(project: ProjectData, impact: ReturnType<typeof remo
       if (!result.ok) throw new Error(result.message)
       writes.set(path, { path, before, after: result.source })
     })
+  // Change all selected actions in a rule together, preserving unrelated branches and their timing.
+  const redirects = new Map<GlxAction, Redirect>()
+  const affected = new Map<GlxGesture, string>()
+  impact.incoming.forEach(({ gesture }, index) => {
+    if (!gesture) return
+    redirects.set(gesture.action, choices[index] ?? '')
+    affected.set(gesture.rule, gesture.path)
+  })
+  for (const [rule, path] of affected) {
+    const before = project.files[path] as string
+    const branches = rule.branches.map(branch => ({
+      ...branch, actions: branch.actions.flatMap((action): GlxAction[] => {
+        const to = redirects.get(action)
+        if (to === undefined) return [action]
+        if (!to) return []
+        return [typeof to === 'string' ? { ...action, kind: 'page', target: to } : { ...action, kind: 'camera', target: to.cameraId }]
+      }),
+    })).filter(branch => branch.actions.length)
+    const after = writeGlxGesture(writes.get(path)?.after ?? before, branches.length ? { ...rule, branches } : null, rule)
+    writes.set(path, { path, before, after })
+  }
   for (const page of impact.removed) operations.push({ op: 'page.remove', pageId: page.id })
   return { operations, changes: [...writes.values()] }
 }

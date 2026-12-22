@@ -16,6 +16,7 @@ type Block = ProjectData['canvas']['blocks'][number]
 const chapterPath = z.array(id).describe('Full chapter path, [] to ungroup.')
 const pagePatch = page.omit({ id: true, path: true, outlets: true }).extend({
   chapterPath, nextPageId: id.nullable(), background: pageBackground.nullable(),
+  transition: page.shape.transition.nullable(), flowPosition: page.shape.flowPosition.nullable(), thumbnail: page.shape.thumbnail.nullable(),
 }).partial()
   .refine(p => !p.chapter || !p.chapterPath, 'ambiguous-chapter')
 
@@ -46,7 +47,7 @@ const operation = z.discriminatedUnion('op', [
   object({ op: z.literal('state.add'), state }),
   object({ op: z.literal('state.update'), stateId: id, patch: state.pick({ name: true, initial: true, visibleBlockIds: true }).partial() }),
   object({ op: z.literal('state.remove'), stateId: id }),
-  publishedCells.pick({ path: true, sheet: true, cells: true }).extend({ op: z.literal('workbook.publish') }),
+  publishedCells.pick({ path: true, sheet: true, cells: true, pages: true }).extend({ op: z.literal('workbook.publish') }),
   object({ op: z.literal('binding.link'), binding }),
   object({ op: z.literal('binding.unlink'), bindingId: id }),
   object({ op: z.literal('binding.update'), bindingId: id, patch: binding.omit({ id: true }).partial() }),
@@ -165,6 +166,7 @@ function fitPage({ canvas }: ProjectData, page: Page, width: number, height: num
 
 function updateBlock({ canvas }: ProjectData, b: Block, patch: z.output<typeof blockPatch>) {
   if (patch.pageId !== undefined && (!b.global || patch.global !== null)) throw new Error('仅恢复全局对象为本页对象时可更换归属页')
+  if (patch.onClick && patch.onClick.disabled === undefined && b.onClick?.disabled) patch.onClick.disabled = true
   for (const key of Object.keys(patch) as (keyof typeof patch)[]) {
     if (patch[key] === null) delete b[key]
     else if (patch[key] !== undefined) Object.assign(b, { [key]: patch[key] })
@@ -190,15 +192,21 @@ type RemovesTarget = Extract<Operation, { op: 'page.remove' | 'camera.remove' | 
 function incoming(data: ProjectData, op: RemovesTarget) {
   const attached = new Set(op.op === 'block.remove'
     ? data.canvas.cameras.filter(c => c.blockId === op.blockId).map(c => c.id) : [])
-  if (op.op === 'block.remove' && !attached.size) return []
   const affected = (link: { pageId?: string; cameraId?: string }) =>
     op.op === 'page.remove' ? link.pageId === op.pageId
       : op.op === 'camera.remove' ? link.cameraId === op.cameraId : !!link.cameraId && attached.has(link.cameraId)
   return [...data.deck.pages, ...data.canvas.blocks].flatMap(owner => {
     const links = owner.outlets?.filter(affected)
-    const click = 'onClick' in owner && owner.onClick && affected(owner.onClick) ? owner.onClick : undefined
+    const action = 'onClick' in owner ? owner.onClick : undefined
+    const click = action && (affected(action) || op.op === 'block.remove' && action.dropBlockId === op.blockId)
+      ? action : undefined
     return links?.length || click ? [{ owner, links, click }] : []
   })
+}
+
+function clearInitialCamera(cameras: ProjectData['canvas']['cameras'], pageId: string) {
+  const previous = cameras.find(c => c.pageId === pageId && c.initial)
+  if (previous) delete previous.initial
 }
 
 function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFile: CopyFile) {
@@ -211,8 +219,11 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
         if (!owner.outlets.length) delete owner.outlets
       }
       if (click && 'onClick' in owner) {
-        if (click.emphasis) owner.onClick = { emphasis: click.emphasis }
-        else delete owner.onClick
+        // Losing the drop zone removes the gesture, never turn it into a click.
+        if (click.emphasis && !(op.op === 'block.remove' && click.dropBlockId === op.blockId)) {
+          delete click.pageId
+          delete click.cameraId
+        } else delete owner.onClick
       }
     }
   }
@@ -231,7 +242,7 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
     case 'page.update': {
       const target = find(pages, op.pageId)
       const { width, height } = target
-      const { chapterPath, nextPageId, background, ...fields } = op.patch
+      const { chapterPath, nextPageId, background, transition, flowPosition, thumbnail, ...fields } = op.patch
       if (fields.chapter) delete target.chapterPath
       if (chapterPath) setChapter(target, chapterPath)
       if (nextPageId === null) delete target.nextPageId
@@ -241,6 +252,15 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
       if (op.navigation) data.deck.navigation = op.navigation
       if (background === null) delete target.background
       else if (background) target.background = background
+      if (transition === null) delete target.transition
+      else if (transition) target.transition = transition
+      if (flowPosition === null) delete target.flowPosition
+      else if (flowPosition) target.flowPosition = flowPosition
+      if (thumbnail === null) delete target.thumbnail
+      else if (thumbnail) {
+        if (thumbnail.kind === 'state' && find(states, thumbnail.id).pageId !== target.id) throw new Error('缩略图状态不属于本页')
+        target.thumbnail = thumbnail
+      }
       if (op.projectTitle !== undefined) data.manifest.title = op.projectTitle
       if (op.projectBackground === null) delete data.deck.background
       else if (op.projectBackground) data.deck.background = op.projectBackground
@@ -280,6 +300,8 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
         }
       }
       const twin = { ...structuredClone(original), id: op.newPageId, path: op.path }
+      delete twin.flowPosition
+      if (twin.thumbnail?.kind === 'state') twin.thumbnail.id = localId(twin.thumbnail.id)
       redirectLocal(twin)
       if (twin.nextPageId === original.id) twin.nextPageId = twin.id
       insert(pages, pages.indexOf(original) + 1, twin)
@@ -288,7 +310,8 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
         id: localId(item.id), pageId: op.newPageId, sourceIds: [item.id, ...item.sourceIds ?? []],
       })
       // Global content keeps a single placement. Copy membership, not the media.
-      const localBlocks = new Map<string, string>()
+      const localBlocks = new Set(blocks.filter(b => !b.global && b.pageId === op.pageId).map(b => b.id))
+      const copiedId = (blockId: string) => localBlocks.has(blockId) ? localId(blockId) : blockId
       for (const b of [...blocks]) {
         if (b.global) {
           if (b.global.pageIds?.includes(op.pageId)) b.global.pageIds.push(op.newPageId)
@@ -297,10 +320,9 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
         if (b.pageId !== op.pageId) continue
         const copy = duplicateBlock(copyFile, b, localId(b.id))
         redirectLocal(copy)
-        localBlocks.set(b.id, copy.id)
+        if (copy.onClick?.dropBlockId) copy.onClick.dropBlockId = copiedId(copy.onClick.dropBlockId)
         blocks.push({ ...copy, pageId: op.newPageId })
       }
-      const copiedId = (blockId: string) => localBlocks.get(blockId) ?? blockId
       for (const c of cameras.filter(c => c.pageId === op.pageId)) {
         cameras.push({ ...structuredClone(c), ...localControl(c), ...(c.blockId && { blockId: copiedId(c.blockId) }) })
       }
@@ -321,7 +343,9 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
       } else {
         const list = owner.outlets ??= []
         const index = list.findIndex(link => link.id === op.id)
-        list[index < 0 ? list.length : index] = { id: op.id, ...op.target }
+        const link = { id: op.id, ...op.target }
+        if (link.disabled === undefined && list[index]?.disabled) link.disabled = true
+        list[index < 0 ? list.length : index] = link
       }
       break
     }
@@ -378,9 +402,14 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
       canvas.cameras = cameras.filter(c => c.blockId !== op.blockId)
       for (const s of states) if (s.visibleBlockIds) s.visibleBlockIds = s.visibleBlockIds.filter(id => id !== op.blockId)
       break
-    case 'camera.add': cameras.push(op.camera); break
+    case 'camera.add': {
+      if (op.camera.initial) clearInitialCamera(cameras, op.camera.pageId)
+      cameras.push(op.camera)
+      break
+    }
     case 'camera.update': {
       const target = find(cameras, op.cameraId)
+      if (op.patch.initial) clearInitialCamera(cameras, target.pageId)
       if (op.patch.blockId) delete target.viewport
       if (op.patch.viewport) delete target.blockId
       Object.assign(target, op.patch)
@@ -396,18 +425,24 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
     case 'state.update': Object.assign(find(states, op.stateId), op.patch); break
     case 'state.remove': {
       const removed = remove(states, op.stateId)
+      const owner = find(pages, removed.pageId)
+      if (owner.thumbnail?.kind === 'state' && owner.thumbnail.id === removed.id) delete owner.thumbnail
       if (removed.initial) changes.removedInitials.add(removed.pageId)
       break
     }
     case 'workbook.publish': {
       const { path, sheet } = op
+      if (op.pages?.length === 0) break
       const views = data.bindings.publicCells ??= []
       const added = new Set(op.cells)
       for (const view of views) {
-        if (pathKey(view.path) === pathKey(path) && view.sheet === sheet)
+        if (pathKey(view.path) !== pathKey(path) || view.sheet !== sheet) continue
+        const pages = view.pages?.map(pathKey)
+        if (!pages || op.pages?.every(item => pages.includes(pathKey(item)))) {
           for (const cell of view.cells) added.delete(cell)
+        }
       }
-      if (added.size) views.push({ path, sheet, cells: [...added] })
+      if (added.size) views.push({ path, sheet, cells: [...added], ...(op.pages && { pages: op.pages }) })
       break
     }
     case 'binding.link': links.push(op.binding); break
@@ -476,8 +511,9 @@ function targets(data: ProjectData, request: Request) {
     [source(b), data.bindings.publicCells?.filter(item => item.path === b.path)]
   const affectedLinks = (op: RemovesTarget) => incoming(data, op).map(({ owner, links, click }) =>
     ['pageId' in owner ? owner.pageId : undefined, owner.id, links, click])
-  const clickTarget = (click: Block['onClick'] | null) => click?.pageId &&
-    [byId(pages, click.pageId)?.path, click.cameraId && byId(cameras, click.cameraId)]
+  const clickTarget = (click: Block['onClick'] | null) => click &&
+    [click.pageId && byId(pages, click.pageId)?.path, click.cameraId && byId(cameras, click.cameraId),
+      click.dropBlockId && byId(blocks, click.dropBlockId)]
   // A chapter gesture can touch several runs. Keep the source and destination
   // subtrees in its read set, so a concurrent rename cannot recreate an old
   // branch and an inserted member cannot silently stay behind.
@@ -511,7 +547,7 @@ function targets(data: ProjectData, request: Request) {
         const owner = op.blockId ? byId(blocks, op.blockId) : byId(pages, op.pageId)
         return [owner?.path, owner && 'pageId' in owner && [owner.pageId, owner.global], source(owner),
           owner?.outlets?.find(link => link.id === op.id),
-          op.target && byId(pages, op.target.pageId)?.path,
+          op.target?.pageId && byId(pages, op.target.pageId)?.path,
           op.target?.cameraId && byId(cameras, op.target.cameraId)]
       }
       case 'page.remove':
@@ -534,6 +570,7 @@ function targets(data: ProjectData, request: Request) {
         if (!b) return
         const fields = Object.keys(op.patch) as (keyof typeof op.patch)[]
         return [b.pageId, b.path, fields.map(key => b[key]), op.patch.fit === 'scale' && b.frame, clickTarget(op.patch.onClick),
+          op.patch.officeView && source(b),
           op.patch.global !== undefined && [b.frame, cameras.filter(c => c.blockId === b.id),
             states.filter(s => s.visibleBlockIds?.includes(b.id))]]
       }
@@ -552,9 +589,14 @@ function targets(data: ProjectData, request: Request) {
           states.filter(s => s.visibleBlockIds?.includes(op.blockId)), affectedLinks(op)]
       }
       case 'camera.add': return [byId(cameras, op.camera.id),
+        op.camera.initial && cameras.find(c => c.pageId === op.camera.pageId && c.initial)?.id,
         op.camera.blockId ? byId(blocks, op.camera.blockId) : byId(pages, op.camera.pageId)]
-      case 'camera.update': return [byId(cameras, op.cameraId), op.patch.blockId && byId(blocks, op.patch.blockId),
-        op.index !== undefined && cameras.map(c => c.id)]
+      case 'camera.update': {
+        const target = byId(cameras, op.cameraId)
+        return [target, op.patch.blockId && byId(blocks, op.patch.blockId),
+          op.patch.initial && cameras.find(c => c.pageId === target?.pageId && c.initial)?.id,
+          op.index !== undefined && cameras.map(c => c.id)]
+      }
       case 'camera.remove': return [byId(cameras, op.cameraId), affectedLinks(op)]
       case 'state.add': return [byId(states, op.state.id), byId(pages, op.state.pageId)]
       case 'state.update': return byId(states, op.stateId)
@@ -562,7 +604,7 @@ function targets(data: ProjectData, request: Request) {
         const state = byId(states, op.stateId)
         return state?.initial ? states.filter(s => s.pageId === state.pageId) : state
       }
-      case 'workbook.publish': return [source(op), data.bindings.publicCells?.filter(view =>
+      case 'workbook.publish': return [source(op), op.pages?.map(file), data.bindings.publicCells?.filter(view =>
         pathKey(view.path) === pathKey(op.path) && view.sheet === op.sheet)]
       case 'binding.link': return [byId(links, op.binding.id), source(op.binding.from), source(op.binding.to)]
       case 'binding.unlink':

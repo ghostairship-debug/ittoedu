@@ -546,6 +546,21 @@ export function pickListItem(source: string, hit: ListHit) {
       fields.set(slot, { ...location(ast, literal), value: literal.value })
   }
   const index = [...row.keys].indexOf(hit.key)
+  const span = location(ast, row.array.elements[index]!)
+  const keyNode = row.selected.get(row.keyField)!
+  const numeric = keyNode.type === 'Literal' && typeof keyNode.value === 'number'
+  // Only clone authored scalar data. Copying an expression could run an
+  // initializer twice. Keep the original literal spelling of every other field.
+  const plain = [...row.selected.values()].every(n => n.type === 'Literal' &&
+    (n.value === null || ['string', 'boolean', 'number'].includes(typeof n.value)))
+  function duplicate(key: string) {
+    if (!plain || !key.trim() || row.keys.has(key) || /[\s"'&<>\0]/.test(key)) return
+    if (numeric && (!Number.isSafeInteger(Number(key)) || String(Number(key)) !== key || Number(key) < 0)) return
+    const range = location(ast, keyNode)
+    const copy = source.slice(span.start, range.start) + (numeric ? key : JSON.stringify(key)) + source.slice(range.end, span.end)
+    const indent = /\r?\n[\t ]*$/.exec(source.slice(0, span.start))?.[0] ?? ' '
+    return source.slice(0, span.end) + ',' + indent + copy + source.slice(span.end)
+  }
   const receiver = consumer(ast, row.array)
   const inOrder = receiver && method(ast, receiver, 'map') === row.map
   function swap(step: 1 | -1) {
@@ -556,7 +571,7 @@ export function pickListItem(source: string, hit: ListHit) {
     return () => source.slice(0, a.start) + source.slice(b.start, b.end) + source.slice(a.end, b.start)
       + source.slice(a.start, a.end) + source.slice(b.end)
   }
-  return { selection, fields, up: swap(-1), down: swap(1) }
+  return { selection, fields, up: swap(-1), down: swap(1), span, numeric, keys: [...row.keys], duplicate: plain ? duplicate : undefined }
 }
 
 /** Bind an observed row and its requested text/style changes to a single

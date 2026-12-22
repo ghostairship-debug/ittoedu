@@ -3,14 +3,16 @@ import {
   AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart,
   AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
   AlignHorizontalSpaceBetween, AlignVerticalSpaceBetween, ArrowDown, ArrowUp, BringToFront, ChevronLeft, Ellipsis,
-  EyeOff, Group, Hand, Lock, Minus, MousePointer2, MousePointerClick, Play, Plus, RotateCw, Scan, SendToBack, Sparkles,
+  EyeOff, Focus, Group, Hand, Lock, Minus, MousePointer2, MousePointerClick, Play, Plus, RotateCw, Scan, SendToBack, Sparkles,
   SquarePen, Trash2, Ungroup,
 } from 'lucide-react'
-import { backgroundForPage, blockVisibleForReader, blocksForPage, type ProjectData } from '../../core/v2/guolingProject'
+import { backgroundForPage, blockVisibleForReader, blocksForPage, canDropPlacement, initialCamera, type ProjectData } from '../../core/v2/guolingProject'
+import { glxViewTransition } from '../../shared/workbench/glxViewTransition'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import { useImageHit, useProjectBackground } from './glxSurfaceImages'
 import { blockScale } from '../../shared/workbench/glxBlockDisplay'
 import { canClickPlacement } from '../../shared/workbench/glxPlacementAction'
+import { fitLens, GlxCameraFrames, lensRect } from './GlxCameraFrames'
 import {
   alignBlocks, bounds, changes, distributeBlocks, dragBlocks, localPoint, moveLayers, rotate, translate,
   units, visualBounds, visualFrame, type Guide,
@@ -23,7 +25,7 @@ type Frame = Block['frame']
 type Rect = Omit<Frame, 'z'>
 type Point = Pick<Frame, 'x' | 'y'>
 type Operations = ProjectEditInput['operations']
-export type OpenPoint = Point & { blockId?: string; width?: number; height?: number; cell?: string; paragraph?: number; shapeId?: string; page?: number }
+export type OpenPoint = Point & { blockId?: string; width?: number; height?: number; cell?: string; sheet?: string; paragraph?: number; shapeId?: string; page?: number }
 type ScreenPoint = Pick<PointerEvent, 'clientX' | 'clientY'>
 export type GlxSurfaceEmpty = (last?: ScreenPoint, finished?: boolean) => void
 
@@ -45,8 +47,9 @@ export interface GlxSurfaceProps {
   backgroundUrl?: string
   onAsk?: (ids: string[]) => void
   onBehavior?: (id: string, mode: 'action' | 'animation') => void
-  renderFile: (path: string, blockId?: string) => ReactNode
+  renderFile: (path: string, blockId?: string, visible?: boolean) => ReactNode
   cameraId?: string
+  frameCamera?: { id?: string }
   stateId?: string | null
   preview: boolean
   readOnly?: boolean
@@ -65,6 +68,7 @@ const box = (r: Rect) => ({ left: r.x, top: r.y, width: r.w, height: r.h })
 const contains = (a: Rect, b: Rect) => a.x <= b.x && a.y <= b.y && b.x + b.w <= a.x + a.w && b.y + b.h <= a.y + a.h
 const ids = (blocks: Block[]) => blocks.map(b => b.id)
 const html = (path: string) => /\.html?$/i.test(path)
+const blockName = (b: Block) => b.name || b.path + ' · ' + b.id
 
 // A placement that is entirely under another frame cannot be reached on the canvas.
 // It remains available through the inspector. Equal z follows DOM order.
@@ -85,18 +89,34 @@ export function GlxSurface(props: GlxSurfaceProps) {
   return page ? <SurfacePage key={page.id} {...props} store={props.viewportStore ?? local.current} page={page} /> : null
 }
 
-function SurfacePage({ page, project, selected, preview, readOnly, cameraId, stateId, onEdit, onSelect, onOpen,
+function SurfacePage({ page, project, selected, preview, readOnly, cameraId, frameCamera, stateId, onEdit, onSelect, onOpen,
   onOriginalPointer, onOriginalDoubleClick, onOriginalHover, onOriginalLeave, onOriginalWheel,
   onAsk, onBehavior, onError, renderFile, store, backgroundUrl }:
   GlxSurfaceProps & { page: Page; store: Map<string, GlxViewport> }) {
   const viewport = useRef<HTMLDivElement>(null)
+  const world = useRef<HTMLDivElement>(null)
+  const previous = useRef<{ transform: string; camera?: string; preview: boolean } | undefined>(undefined)
+  const transition = useRef<Animation | undefined>(undefined)
   const gesture = useRef<Gesture | null>(null)
   const waiting = useRef<GlxSurfaceEmpty | null>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
-  const viewKey = cameraId ? JSON.stringify([page.id, cameraId]) : page.id
+  const { canvas } = project
+  const state = canvas.states.find(s => s.pageId === page.id && (stateId !== undefined ? s.id === stateId : preview && s.initial))
+  const camera = preview && cameraId === undefined ? initialCamera(project, page.id, state ?? null)
+    : canvas.cameras.find(c => c.id === cameraId && c.pageId === page.id)
+  const cameras = useMemo(() => canvas.cameras.filter(c => c.pageId === page.id), [canvas.cameras, page.id])
+  const [tools, setTools] = useState<HTMLDivElement | null>(null)
+  const [lens, setLens] = useState<{ key: number; id?: string; view: GlxViewport }>()
+  const framing = !preview && !readOnly ? lens : undefined
+  const viewKey = camera ? JSON.stringify([page.id, camera.id]) : page.id
   const [view, setLocalView] = useState<GlxViewport & { key: string }>()
-  const { pan, zoom: manualZoom } = view?.key === viewKey ? view : store.get(viewKey) ?? { pan: origin }
+  const saved = view?.key === viewKey ? view : store.get(viewKey) ?? { pan: origin }
+  const { pan, zoom: manualZoom } = framing?.view ?? saved
   function setView(next: GlxViewport) {
+    if (framing) {
+      setLens({ ...framing, view: next })
+      return
+    }
     store.set(viewKey, next)
     setLocalView({ ...next, key: viewKey })
   }
@@ -104,13 +124,13 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, sta
   const [space, setSpace] = useState(false)
   const hand = panMode || space
   const [more, setMore] = useState(false)
+  const [removal, setRemoval] = useState(false)
   const [hovered, setHovered] = useState<string>()
   const [guides, setGuides] = useState<Guide[]>([])
   const [overlap, setOverlap] = useState<{ x: number; y: number; blocks: Block[] }>()
   const [marquee, setMarquee] = useState<Rect>()
   const [draft, setDraft] = useState<Map<string, Block>>()
   const [pending, setPending] = useState(false)
-  const { canvas } = project
   const pageRect = { ...origin, w: page.width, h: page.height }
   const blocks = useMemo(() => blocksForPage(project, page.id), [project, page.id])
   // Keep the DOM order stable when only the layer order changes. Re-appending an iframe reloads it.
@@ -119,11 +139,9 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, sta
   const background = backgroundForPage(project, page)
   const url = useProjectBackground(backgroundUrl ? undefined : background.image, project.files)
   const image = backgroundUrl ?? url
-  const state = canvas.states.find(s => s.pageId === page.id && (stateId !== undefined ? s.id === stateId : preview && s.initial))
-  const visible = blocks.filter(b => preview ? blockVisibleForReader(b, state)
-    : !b.hidden && (!state?.visibleBlockIds || b.global || state.visibleBlockIds.includes(b.id)))
+  const visible = useMemo(() => blocks.filter(b => preview ? blockVisibleForReader(b, state)
+    : !b.hidden && (!state?.visibleBlockIds || b.global || state.visibleBlockIds.includes(b.id))), [blocks, state, preview])
   const editable = visible.filter(b => !b.locked)
-  const camera = canvas.cameras.find(c => c.id === cameraId && c.pageId === page.id)
   const cameraTarget = camera?.blockId && visible.find(b => b.id === camera.blockId)
   const focus = camera?.viewport ?? (cameraTarget ? visualFrame(cameraTarget) : undefined)
   const target = focus ?? pageRect
@@ -143,12 +161,12 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, sta
   const outline = chosenFrames.length ? visualBounds(chosenFrames) : undefined
   const selectionAngle = chosenFrames.length === 1 ? chosenFrames[0].rotation ?? 0 : 0
   const selectionKey = JSON.stringify(selected)
-  useLayoutEffect(() => { setMore(false); setOverlap(undefined) }, [selectionKey, preview, project])
+  useLayoutEffect(() => { setMore(false); setRemoval(false); setOverlap(undefined) }, [selectionKey, preview, project])
   // Pointer motion only changes geometry. Don't recreate iframes or media as we drag.
   const views = useMemo(() => ({
-    page: renderFile(page.path),
-    blocks: new Map(blocks.map(b => [b.id, renderFile(b.path, b.id)])),
-  }), [page.path, blocks, renderFile])
+    page: renderFile(page.path, undefined, true),
+    blocks: new Map(blocks.map(b => [b.id, renderFile(b.path, b.id, visible.includes(b))])),
+  }), [page.path, blocks, renderFile, visible])
 
   useLayoutEffect(() => {
     const el = viewport.current!
@@ -161,8 +179,41 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, sta
     return () => observer.disconnect()
   }, [])
 
+  // User zoom and pan stay immediate. Only an authored change of page or shot can animate.
+  useLayoutEffect(() => {
+    if (!size.w || !size.h) return
+    const el = world.current!
+    const last = previous.current
+    const transform = el.style.transform
+    previous.current = { transform, preview, camera: camera?.id }
+    if (last?.preview === preview && last.camera === camera?.id && last.transform === transform) return
+    const from = transition.current?.playState === 'running' ? getComputedStyle(el).transform : last?.transform
+    transition.current?.cancel()
+    transition.current = preview && (!last?.preview || last.camera !== camera?.id) ? glxViewTransition(el, {
+      from, camera, transition: page.transition, pageChanged: !last?.preview,
+    }) : undefined
+  })
+  useLayoutEffect(() => () => transition.current?.cancel(), [])
+
   function reset() {
     setView({ pan: origin })
+  }
+  function beginFraming(id?: string) {
+    if (preview || readOnly) return
+    cancel()
+    setHand(false)
+    setHovered(undefined)
+    setOverlap(undefined)
+    onOriginalLeave?.()
+    const requested = lensRect(cameras.find(c => c.id === id), blocks)
+    setLens(old => ({ key: (old?.key ?? 0) + 1, id: id ?? camera?.id,
+      view: requested ? fitLens(target, requested, size) : saved }))
+    viewport.current?.focus({ preventScroll: true })
+  }
+  function finishFraming() {
+    setLens(undefined)
+    setHand(false)
+    viewport.current?.focus({ preventScroll: true })
   }
   function cancel() {
     waiting.current = null
@@ -178,9 +229,14 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, sta
   }, [project])
   useLayoutEffect(() => {
     cancel()
+    setLens(undefined)
     setHand(false)
     setSpace(false)
   }, [cameraId, stateId, preview, readOnly])
+  const measured = size.w > 0 && size.h > 0
+  useLayoutEffect(() => {
+    if (frameCamera && measured) beginFraming(frameCamera.id)
+  }, [frameCamera, measured])
 
   useLayoutEffect(() => {
     if (preview) return
@@ -213,10 +269,10 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, sta
   }
 
   async function commit(operations: Operations, edit = onEdit) {
-    if (preview || readOnly || pending || !operations.length) { setDraft(undefined); return }
+    if (preview || readOnly || pending || !operations.length) { setDraft(undefined); return false }
     setPending(true)
-    try { await edit(operations) }
-    catch (error) { onError(error instanceof Error ? error.message : '画布更改未能提交') }
+    try { await edit(operations); return true }
+    catch (error) { onError(error instanceof Error ? error.message : '画布更改未能提交'); return false }
     finally { setPending(false); setDraft(undefined) }
   }
 
@@ -248,7 +304,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, sta
 
   function hover(event: PointerEvent<HTMLDivElement>) {
     if (gesture.current) { track(event, false); return }
-    if (preview || pending || readOnly || hand || event.buttons) return
+    if (preview || pending || readOnly || hand || framing || event.buttons) return
     if ((event.target as Element).closest('.glx-surface-selection')) { onOriginalLeave?.(); return }
     const hit = locate(point(event))
     setHovered(hit?.info.blockId)
@@ -257,7 +313,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, sta
   }
 
   function chooseAt(event: MouseEvent<HTMLDivElement>) {
-    if (preview || readOnly || hand || pending || isControl(event)) return
+    if (preview || readOnly || hand || framing || pending || isControl(event)) return
     const blocks = candidates(point(event)).filter(b => !b.locked)
     if (blocks.length < 2) return
     event.preventDefault()
@@ -283,10 +339,10 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, sta
           if (!node.isConnected || node.closest('[hidden], [data-preview=true]') || gesture.current) return
           const dx = event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX
           const dy = event.shiftKey && !event.deltaX ? 0 : event.deltaY
-          const current = store.get(viewKey) ?? { pan: origin }
+          const current = framing?.view ?? store.get(viewKey) ?? { pan: origin }
           setView({ zoom: current.zoom, pan: { x: current.pan.x - dx * unit, y: current.pan.y - dy * unit } })
         }
-        if (hand || !hit?.inside || !onOriginalWheel?.(event, hit.path, hit.info, fallback)) fallback()
+        if (hand || framing || !hit?.inside || !onOriginalWheel?.(event, hit.path, hit.info, fallback)) fallback()
       }
       event.preventDefault()
       event.stopPropagation()
@@ -307,7 +363,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, sta
   }
 
   function openAt(event: MouseEvent<HTMLDivElement>) {
-    if (preview || readOnly || hand || pending || isControl(event) ||
+    if (preview || readOnly || hand || framing || pending || isControl(event) ||
       event.altKey || event.shiftKey || event.ctrlKey || event.metaKey) return
     if ((event.target as Element).closest('.glx-surface-selection')) return
     const hit = locate(point(event))
@@ -327,7 +383,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, sta
     const edge = element.closest<HTMLElement>('[data-rotate]') ? 'rotate' : element.dataset.resize
     const moveSelection = element.hasAttribute('data-move-selection')
     const additive = event.shiftKey || event.ctrlKey || event.metaKey
-    const panning = hand || event.button === 1
+    const panning = hand || framing || event.button === 1
     const anchor = point(event)
     const block = !edge && !moveSelection && !panning ? candidates(anchor)[0] : undefined
     const blockId = block?.id
@@ -422,7 +478,26 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, sta
     if (canGroup) void commit([{ op: 'block.group', groupId: crypto.randomUUID(), blockIds: ids(chosen) }])
   }
   function ungroup() { void commit(groups.map(groupId => ({ op: 'block.ungroup', groupId, pageId: page.id }))) }
-  function remove() { void commit(chosen.map(b => ({ op: 'block.remove', blockId: b.id }))) }
+  const deleting = new Set(ids(chosen))
+  const affected = canvas.cameras.filter(c => c.blockId && deleting.has(c.blockId))
+  const losesCamera = (id?: string) => !!id && affected.some(c => c.id === id)
+  const related = affected.length > 0 && [...project.deck.pages, ...canvas.blocks].some(owner =>
+    owner.outlets?.some(link => losesCamera(link.cameraId)) || ('onClick' in owner && losesCamera(owner.onClick?.cameraId)))
+  const drops = canvas.blocks.filter(b => !deleting.has(b.id) && b.onClick?.dropBlockId && deleting.has(b.onClick.dropBlockId))
+  function remove(fields?: FormData) {
+    if (!fields && (affected.length || drops.length)) { setRemoval(true); return }
+    const operations: Operations = []
+    drops.forEach((source, i) => {
+      const dropBlockId = fields?.get(String(i))
+      // Removing an unreplaced drop target already removes its entire action.
+      if (!source.onClick || typeof dropBlockId !== 'string' || !dropBlockId) return
+      const onClick = { ...source.onClick, dropBlockId }
+      if (losesCamera(onClick.cameraId)) delete onClick.cameraId
+      operations.push({ op: 'block.update', blockId: source.id, patch: { onClick } })
+    })
+    for (const item of chosen) operations.push({ op: 'block.remove', blockId: item.id })
+    void commit(operations)
+  }
   function keyboard(event: KeyboardEvent<HTMLDivElement>) {
     if (preview || event.target !== event.currentTarget || event.altKey || event.nativeEvent.isComposing) return
     const key = event.key.toLowerCase()
@@ -430,15 +505,17 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, sta
     const step = event.shiftKey ? 10 : 1
     if (key === 'escape') {
       if (overlap) setOverlap(undefined)
+      else if (removal) setRemoval(false)
       else if (more) setMore(false)
       else if (gesture.current) cancel()
+      else if (framing) finishFraming()
       else if (hand) setHand(false)
       else if (insideGroup) onSelect(ids(siblings))
       else onSelect([])
     } else if (event.code === 'Space' && !modified) {
       setSpace(true)
       onOriginalLeave?.()
-    } else if (pending || gesture.current) return
+    } else if (pending || gesture.current || framing || removal) return
     else if (modified && key === 'a') onSelect(ids(editable))
     else if (readOnly) return
     else if (modified && key === 'g') event.shiftKey ? ungroup() : group()
@@ -479,13 +556,14 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, sta
   }
   // Live HTML manages focus on its iframe, leaving an adjacent refresh control accessible.
   const innerEdit = (path: string) => !!onOriginalPointer && html(path) && typeof project.files[path] === 'string'
-  return <div className="glx-surface" data-preview={preview} data-hand={hand} data-readonly={readOnly}>
+  return <div className="glx-surface" data-preview={preview} data-hand={hand} data-readonly={readOnly} data-framing={!!framing}>
     <div className="glx-surface-viewport" ref={viewport} tabIndex={preview ? -1 : 0} role="region" aria-label="自由画布"
       onPointerDown={down} onPointerMove={hover} onPointerLeave={() => { setHovered(undefined); onOriginalLeave?.() }}
       onPointerUp={event => track(event, true)} onContextMenu={chooseAt}
       onPointerCancel={cancel} onLostPointerCapture={event => { if (gesture.current?.id === event.pointerId) cancel() }}
       onDoubleClick={openAt} onKeyDown={keyboard}>
-      <div className="glx-surface-world" data-zoom={zoom} style={{ transform: `translate(${left}px, ${top}px) scale(${zoom})` }}>
+      <div className="glx-surface-world" ref={world} data-camera-id={camera?.id} data-zoom={zoom}
+        style={{ transform: `translate(${left}px, ${top}px) scale(${zoom})` }}>
         <div className="glx-surface-page" data-page-id={page.id}
           style={{ width: page.width, height: page.height, overflow: preview && !focus ? 'hidden' : 'visible',
             backgroundColor: background.color, backgroundImage: image ? 'url(' + JSON.stringify(image) + ')' : undefined }}>
@@ -494,7 +572,7 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, sta
             const b = draft?.get(original.id) ?? original
             const scale = blockScale(b)
             const transparentTarget = !preview && !!b.onClick && (b.opacity === 0 || b.image?.opacity === 0)
-            return <div key={b.id} className="glx-surface-block" data-block-id={b.id} data-selected={chosen.includes(original)}
+            return <div key={b.id} className="glx-surface-block" data-block-id={b.id} data-selected={!framing && chosen.includes(original)}
               data-inner-edit={innerEdit(b.path)} data-hover={b.id === hovered} data-locked={b.locked} data-rotation={b.rotation}
               data-transparent-target={transparentTarget || undefined}
               style={{ ...box(b.frame), zIndex: order.get(b.id), opacity: transparentTarget ? undefined : b.opacity,
@@ -510,7 +588,11 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, sta
       {guides.map(({ axis, at, from, to }) => <div className="glx-surface-guide" key={axis} style={axis === 'x'
         ? { left: left + at * zoom, top: top + from * zoom, width: 1, height: (to - from) * zoom }
         : { top: top + at * zoom, left: left + from * zoom, height: 1, width: (to - from) * zoom }} />)}
-      {!preview && selection && <div className="glx-surface-selection" style={{ left: left + selection.x * zoom,
+      {framing && <GlxCameraFrames key={framing.key} tools={tools} page={{ id: page.id, w: page.width, h: page.height }}
+        cameras={cameras} initialId={framing.id} hand={hand} pending={pending} onEdit={onEdit} save={commit}
+        selected={outline} blocks={blocks} visible={visible} screen={{ ...size, left, top, zoom }}
+        fit={rect => setView(fitLens(target, rect, size))} exit={finishFraming} />}
+      {!preview && !framing && selection && <div className="glx-surface-selection" style={{ left: left + selection.x * zoom,
         top: top + selection.y * zoom, width: selection.w * zoom, height: selection.h * zoom,
         transform: selectionAngle ? 'rotate(' + selectionAngle + 'deg)' : undefined }}>
         {!hand && !readOnly && <span data-rotate title="旋转 · 按住 Shift 每次 15°"
@@ -526,9 +608,37 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, sta
         top: top + marquee.y * zoom, width: marquee.w * zoom, height: marquee.h * zoom }} />}
     </div>
     <div role="group" aria-label="画布工具" className="glx-surface-controls">
-      {!preview && !readOnly && floating && !draft && !marquee && !hand && !overlap &&
-        <div className="glx-surface-floating" style={floating}>
-          {more ? <>
+      {!preview && !readOnly && !framing && floating && !draft && !marquee && !hand && !overlap &&
+        <div className="glx-surface-floating" style={removal ? { left: floating.left } : floating} data-removing={removal || undefined}>
+          {removal ? <form className="glx-surface-removal" onSubmit={event => {
+            event.preventDefault()
+            remove(new FormData(event.currentTarget))
+            viewport.current?.focus({ preventScroll: true })
+          }} onKeyDown={event => {
+            if (event.key !== 'Escape') return
+            event.stopPropagation()
+            setRemoval(false)
+            viewport.current?.focus({ preventScroll: true })
+          }}>
+            {!!affected.length && <span role="alert">将同时删除 {affected.length} 个跟随镜头{related && '及其关联跳转'}</span>}
+            {!!drops.length && <strong>移除落点会影响 {drops.length} 个拖入动作</strong>}
+            {drops.map((source, i) => {
+              const options = canvas.blocks.filter(b => !deleting.has(b.id) && canDropPlacement(project, source, b))
+              const target = chosen.find(b => b.id === source.onClick?.dropBlockId)!
+              return <label key={source.id}>
+                <span>{blockName(source)} → {blockName(target)}</span>
+                <select name={String(i)} aria-label={'为' + blockName(source) + '改接落点'} disabled={pending}>
+                  <option value="">解除拖入动作</option>
+                  {options.map(b => <option key={b.id} value={b.id}>改到 {blockName(b)}</option>)}
+                </select>
+                {losesCamera(source.onClick?.cameraId) && <small>原镜头将被删除。改接后进入原目标页。</small>}
+              </label>
+            })}
+            <footer>
+              {button('取消移除', '取消', () => setRemoval(false))}
+              <button type="submit" aria-label="确认移出画布" disabled={pending}>确认移除</button>
+            </footer>
+          </form> : more ? <>
             {button('返回选区工具', <ChevronLeft />, () => setMore(false))}
             {chosen.length === 1 ? arrange : stack}
             {button('上移一层', <ArrowUp />, layer('up'))}
@@ -567,14 +677,16 @@ function SurfacePage({ page, project, selected, preview, readOnly, cameraId, sta
       </div>}
       <div className="glx-surface-tools">
         {!preview && <>
-          {button('选择', <MousePointer2 />, () => setHand(false), false, !hand)}
+          {!framing && button('选择', <MousePointer2 />, () => setHand(false), false, !hand)}
           {button('平移画布', <Hand />, () => setHand(!hand), false, hand)}
+          {!readOnly && !framing && button('取景', <><Focus />取景</>, () => beginFraming())}
           <i />
-          {readOnly ? <span role="status">生成中 · 只读预览</span> : selection ?
+          {framing ? <div className="glx-camera-tools" ref={setTools} /> :
+            readOnly ? <span role="status">生成中 · 只读预览</span> : selection ?
             <span>{chosen.length} 项 · Shift 限轴或等比 · Alt 暂停吸附</span> :
             <span>{onOriginalPointer ? '双击改字 · 拖边缘移动整件 · 空白处框选' : '拖动框选 · 双击编辑原件'}</span>}
         </>}
-        <span className="glx-surface-size">{Math.round(selection && !preview ? selection.w : target.w)} × {Math.round(selection && !preview ? selection.h : target.h)}</span>
+        {!framing && <span className="glx-surface-size">{Math.round(selection && !preview ? selection.w : target.w)} × {Math.round(selection && !preview ? selection.h : target.h)}</span>}
         <i />
         {button('缩小', <Minus />, () => scaleBy(.8))}
         {button('实际大小', Math.round(zoom * 100) + '%', () => setView({ zoom: 1, pan: origin }))}

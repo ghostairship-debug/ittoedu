@@ -1,4 +1,4 @@
-import { compileHtml, escapeHtml, minify, ReaderSources, renderTextOriginal } from '../../../core/delivery/html'
+import { compileHtml, escapeHtml, inlineMedia, minify, ReaderSources, renderTextOriginal } from '../../../core/delivery/html'
 import { clipPlayback, renderMedia } from '../../../core/delivery/media'
 import { previewNavigation } from '../../../core/delivery/navigation'
 import { officeChildClick, previewPlacement } from '../../../core/delivery/placement'
@@ -8,6 +8,7 @@ import { blockOnPage, type ProjectData } from '../../../core/v2/guolingProject'
 import { fileResourceMime } from '../../../shared/document/fileResourceMime'
 import { markTextOrigins } from '../../../shared/html/htmlTextOrigin'
 import { glxEditorBridgeScript } from '../../../shared/html/v2/glxEditorBridge'
+import { glxMediaControlScript } from '../../../shared/html/v2/glxMediaControl'
 import type { DocumentSnapshot } from '../../../shared/workbench/document'
 import { renderGlxImage } from '../../../shared/workbench/glxImageDisplay'
 import { desktopGlxMedia } from '../media/GlxMediaRangeProtocol'
@@ -21,16 +22,36 @@ interface SourceOptions {
   pageId?: string
   blockId?: string
   editing?: boolean
-  renderOffice: (path: string, bytes: Uint8Array) => Promise<string>
+  renderOffice: (path: string, bytes: Uint8Array, view?: ProjectData['canvas']['blocks'][number]['officeView']) => Promise<string>
   mediaUrl: (path: string) => string
   mediaMime?: (path: string) => string | undefined
 }
+
+// The Office renderer records the index in the original, even for a single
+// placed range or skipped hidden sheets. A visible tab ordinal is not enough.
+const officeIndex = `;(() => {
+  function notify() {
+    const value = document.querySelector('input[data-office-index]:checked')?.dataset.officeIndex ??
+      document.querySelector('meta[name="glx-office-index"]')?.content
+    const index = Number(value)
+    if (Number.isInteger(index) && index >= 0) parent.postMessage({type:'glx.office.active',index},'*')
+  }
+  addEventListener('DOMContentLoaded', notify, {once:true})
+  addEventListener('glx.pageshow', notify)
+  document.addEventListener('change', event => {
+    if (event.target.matches?.('input[data-office-index]')) notify()
+  })
+  addEventListener('message', event => {
+    if (Number.isInteger(event.data?.glxSlide)) requestAnimationFrame(notify)
+  })
+})();`
 
 /** Preview the current in-memory original, using the reader's exact source
  * graph. No temp files, delivery sidecars or authoring package URLs. */
 export async function renderGlxSource(project: ProjectData, path: string, options: SourceOptions): Promise<string> {
   const sources = new ReaderSources(project, options.mediaUrl, options.editing ? markTextOrigins : undefined)
   const block = options.blockId ? project.canvas.blocks.find(b => b.id === options.blockId && b.path === path) : undefined
+  const clickable = !!block?.onClick && !block.onClick.disabled && !block.onClick.trigger
   const html = /\.html?$/i.test(path)
   if (html || /\.(?:docx|pptx|xlsx|txt|md|markdown)$/i.test(path)) {
     let content: string
@@ -39,29 +60,31 @@ export async function renderGlxSource(project: ProjectData, path: string, option
     else {
       const bytes = project.files[path]
       if (!(bytes instanceof Uint8Array)) throw new Error('缺少 Office 原件 ' + path)
-      content = await options.renderOffice(path, bytes)
+      content = await options.renderOffice(path, bytes, block?.officeView)
     }
     const pageId = options.pageId ?? project.deck.pages.find(p => p.path === path)?.id
     const workbook = html ? workbookScript(await precomputeWorkbook(project, {
       project: value => projectXlsxCalculation(new OfficePackage(value)), calculate: calculateXlsxHeadless,
-    })) : ''
-    const nested = !!block?.onClick && content.includes('srcdoc=')
+    }, path), path) : ''
+    const nested = clickable && content.includes('srcdoc=')
     const setup = await minify(workbook + previewNavigation(project, pageId) + (options.editing ? glxEditorBridgeScript(content) : '') +
-      (block?.onClick && !html ? previewPlacement(false, nested) : ''))
+      (/\.(?:xlsx|pptx)$/i.test(path) ? officeIndex : '') +
+      (clickable && !html ? previewPlacement(false, nested) : ''))
     return compileHtml(content, path, sources, '<script>' + setup + '</script>', undefined,
       nested ? '<script>' + await minify(officeChildClick) + '</script>' : '')
   }
   const mime = options.mediaMime?.(path) ?? fileResourceMime(path)
   const style = '<style>html,body{height:100%}body{margin:0}img,audio,video{display:block;width:100vw;height:100vh;object-fit:contain}</style>'
   const shell = '<!doctype html><meta charset="utf-8">' + style
-  const trigger = block?.onClick ? '<script>' + await minify(previewPlacement(true, false)) + '</script>' : ''
+  const trigger = clickable ? '<script>' + await minify(previewPlacement(true, false)) + '</script>' : ''
   if (mime.startsWith('image/') || /\.(?:ico|avif)$/i.test(path)) {
     return shell + renderGlxImage(escapeHtml(sources.asset(path)), block) + trigger
   }
   if (project.manifest.media?.includes(path) || /^(?:audio|video)\//.test(mime)) {
     const tag = mime.startsWith('audio/') ? 'audio' : 'video'
-    return shell + renderMedia(tag, options.mediaUrl(path), block, file => sources.asset(file)) +
-      (block?.clip ? '<script>' + clipPlayback + '</script>' : '') + trigger
+    const url = inlineMedia(project, path)?.url ?? options.mediaUrl(path)
+    return shell + renderMedia(tag, url, block, file => sources.asset(file)) +
+      '<script>' + (block?.clip ? clipPlayback : '') + glxMediaControlScript() + '</script>' + trigger
   }
   return shell + '<pre>' + escapeHtml(sources.text(path)) + '</pre>'
 }

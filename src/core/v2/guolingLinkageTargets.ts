@@ -71,7 +71,7 @@ export function trackWorkbookReferences(bindings: ProjectData['bindings'], path:
     if (from.offset) from.offset = { row: moved.row - updated.area.first.row, column: moved.column - updated.area.first.column }
   }
   for (const item of [...bindings.publicCells ?? [], ...bindings.trials ?? []]) {
-    if (item.path !== path) continue
+    if (item.path !== path || 'frozen' in item && item.frozen) continue
     // Authored HTML keeps using the address it originally read. Track the
     // associated physical cell separately through each structural edit.
     const aliases: Record<string, string> = {}

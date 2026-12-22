@@ -6,7 +6,7 @@ import { decodeHtmlEntities } from '../../shared/html/htmlSourceScanner'
 import { resolveGlxNavigation } from './glxNavigation'
 import { encodeValue, searchSource, type SearchField, type SearchKind } from './glxSearchSource'
 
-export type GlxSearchTarget = { path: string; pageId?: string; blockId?: string; from?: number; to?: number; cell?: string }
+export type GlxSearchTarget = { path: string; pageId?: string; blockId?: string; from?: number; to?: number; cell?: string; sheet?: string }
 export type GlxSearchChange = { path: string; before: string; after: string }
 type Place = { pageId: string; blockId?: string; title: string; hidden?: boolean; locked?: boolean; global?: boolean }
 type Entry = SearchField & { path: string; uses: Place[]; background?: 'page' | 'project' }
@@ -136,15 +136,15 @@ export function searchIndex(project: ProjectData, large: boolean, history: Searc
   }
   for (const { from, to } of project.bindings.links) {
     entries.push({ kind: 'data', value: [from.path, from.sheet, from.field].filter(Boolean).join(' · '),
-      label: '联动至 ' + to.path + ' · ' + to.field, path: from.path, cell: from.field, uses: placements.get(from.path) ?? [] })
+      label: '联动至 ' + to.path + ' · ' + to.field, path: from.path, cell: from.field, sheet: from.sheet, uses: placements.get(from.path) ?? [] })
   }
   for (const item of project.bindings.publicCells ?? []) {
     for (const cell of item.cells) entries.push({ kind: 'data', value: item.sheet + ' · ' + cell,
-      label: '公开读数', path: item.path, cell, uses: placements.get(item.path) ?? [] })
+      label: '公开读数', path: item.path, cell, sheet: item.sheet, uses: placements.get(item.path) ?? [] })
   }
   for (const trial of project.bindings.trials ?? []) {
     entries.push({ kind: 'data', value: trial.sheet + ' · ' + trial.input + ' → ' + trial.outputs.join('、'),
-      label: '试算', path: trial.path, cell: trial.input, uses: placements.get(trial.path) ?? [] })
+      label: '试算', path: trial.path, cell: trial.input, sheet: trial.sheet, uses: placements.get(trial.path) ?? [] })
   }
   for (const item of history) if (names.has(pathKey(item.path))) {
     entries.push({ kind: 'change', label: '本次打开期间 · 改前值', value: item.value, path: item.path,

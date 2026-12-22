@@ -14,6 +14,7 @@ interface Props {
   all: Block[]
   chosen: Block[]
   forms: InspectorForms
+  readings: Map<string, string | undefined>
   readOnly?: boolean
   visible(id: string): boolean
   label(block: Block): string
@@ -38,7 +39,7 @@ function reorder(blocks: Block[], moved: Block[], target: Block, below: boolean)
     [{ op: 'block.move' as const, blockId: id, x: frame.x, y: frame.y, z }])
 }
 
-export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, readOnly, visible, label, onPick, onOpen }: Props) {
+export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, readings, readOnly, visible, label, onPick, onOpen }: Props) {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('')
   const [folded, setFolded] = useState(new Set<string>())
@@ -47,7 +48,7 @@ export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, re
   const { commit } = forms
   const selected = chosen.map(b => b.id)
   const movable = chosen.filter(editable)
-  const found = blocks.filter(b => [b.path, b.name, b.groupId, label(b)].some(text => text?.toLowerCase().includes(search.trim().toLowerCase()))
+  const found = blocks.filter(b => [b.path, b.name, b.groupId, label(b), readings.get(b.path)].some(text => text?.toLowerCase().includes(search.trim().toLowerCase()))
     && (!filter || (filter === 'hidden' ? b.hidden : filter === 'locked' ? b.locked : b.adjusted)))
   const used = new Set<string>()
 
@@ -99,6 +100,7 @@ export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, re
     const index = blocks.indexOf(b) + 1
     const disabled = !!readOnly || !visible(b.id)
     const name = label(b)
+    const reading = readings.get(b.path)
     const below = (e: DragEvent) => e.clientY > e.currentTarget.getBoundingClientRect().top + e.currentTarget.clientHeight / 2
     if (renaming === b.id) return <div key={b.id}>{nameField(b)}</div>
     return <div className="glx-layer" key={b.id} data-layer-id={b.id} data-member={!!b.groupId} data-hidden={!!b.hidden}
@@ -123,7 +125,9 @@ export function GlxLayers({ pageId, blocks, all: canvasBlocks, chosen, forms, re
         onClick={e => pick([b], e.shiftKey || e.ctrlKey || e.metaKey)}
         onKeyDown={e => { if (e.key === 'F2') startRename(b) }} onDoubleClick={() => onOpen(b.path)}>
         {b.shared ? <Link2 size={13} /> : <Copy size={13} />}
-        <span onDoubleClick={e => { if (!disabled && !b.locked) { e.stopPropagation(); startRename(b) } }}>{name}</span>
+        <span onDoubleClick={e => { if (!disabled && !b.locked) { e.stopPropagation(); startRename(b) } }}>{name}
+          {reading && <small className="glx-layer-reading" title={reading}>{reading}</small>}
+        </span>
         {b.adjusted && <History size={12} aria-hidden />}
       </button>
       <button type="button" title={'重命名图层 ' + index} disabled={disabled || b.locked} onClick={() => startRename(b)}><Pencil size={12} /></button>

@@ -1,0 +1,174 @@
+.glx-canvas-stack:has(> .glx-timeline) > .glx-pages-slot,
+.glx-canvas-stack:has(> .glx-timeline) .glx-behavior-host:has(.glx-time-open[aria-expanded=true]) {
+  display: none;
+}
+.glx-timeline {
+  --track-name: clamp(90px, 20%, 164px);
+  --track-line: var(--border, #dde5e5);
+  --track-active: #087e71;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-width: 0;
+  max-height: min(45%, 340px);
+  overflow: auto;
+  container-type: inline-size;
+  border-top: 1px solid var(--track-line);
+  background: var(--panel-bg, white);
+  color: var(--text-primary, #183635);
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  scrollbar-width: thin;
+}
+.glx-timeline :is(button, input, select) {
+  box-sizing: border-box;
+  flex: none;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--track-line);
+  border-radius: 5px;
+  height: 25px;
+  padding: 0 6px;
+  color: inherit;
+  font: inherit;
+  background: var(--panel-bg, white);
+}
+.glx-timeline :is(button, select) { cursor: pointer }
+.glx-timeline button:is(:hover, [aria-pressed=true]):enabled { color: var(--track-active); border-color: var(--track-active) }
+.glx-timeline :disabled { opacity: .52; cursor: default }
+.glx-timeline svg { width: 14px; height: 14px }
+.glx-timeline :is(p, small) { margin: 0; color: var(--text-secondary, #586f76); font-size: 11px }
+.glx-timeline > :is(small, p, [role=alert]) { padding: 5px 10px }
+.glx-timeline > [role=alert] { color: #ad5012; background: #fff3e5 }
+.glx-time-tools, .glx-time-settings {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  border-top: 1px solid var(--track-line);
+}
+.glx-time-tools { border: 0 }
+.glx-time-tools strong { margin-right: 6px }
+.glx-time-tools output { min-width: 48px; text-align: center }
+.glx-time-trigger { flex: 1; text-overflow: ellipsis; overflow: hidden; color: var(--text-secondary, #586f76) }
+.glx-time-close { margin-left: auto }
+.glx-time-scroll {
+  max-height: 175px;
+  min-height: 78px;
+  overflow: auto;
+  scrollbar-width: thin;
+  position: relative;
+  border-top: 1px solid var(--track-line);
+}
+.glx-time-ruler, .glx-time-row {
+  display: grid;
+  grid-template-columns: var(--track-name) minmax(0, 1fr);
+  padding-right: 14px;
+  align-items: center;
+}
+.glx-time-ruler {
+  height: 23px;
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  color: var(--text-secondary, #54666a);
+  background: var(--panel-bg, white);
+  border-bottom: 1px solid var(--track-line);
+  font-size: 11px;
+}
+.glx-time-ruler > div { position: relative; height: 100% }
+.glx-time-ruler > div span { position: absolute; bottom: 2px; padding-left: 4px; border-left: 1px solid var(--track-line) }
+.glx-time-ruler input { position: absolute; inset: 0 -6px; width: calc(100% + 12px); padding: 0; margin: 0; border: 0; appearance: none; background: transparent; cursor: ew-resize }
+.glx-time-ruler input::-webkit-slider-thumb { appearance: none; border-radius: 2px 2px 8px 8px; background: #c85623; width: 12px; height: 17px }
+.glx-time-group { position: relative; padding-bottom: 3px }
+.glx-time-group > b {
+  display: inline-block;
+  position: sticky;
+  left: 0;
+  line-height: 19px;
+  padding-left: 10px;
+  color: var(--text-secondary, #54666a);
+  font-size: 11px;
+  font-weight: 500;
+}
+.glx-time-group[data-current=true] b { color: var(--track-active) }
+.glx-time-head { position: absolute; inset: 0 14px 0 var(--track-name); pointer-events: none }
+.glx-time-head i { position: absolute; height: 100%; width: 1px; background: #c85623 }
+.glx-time-ruler > span, .glx-timeline .glx-time-name {
+  display: block;
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  border: none;
+  border-radius: 0;
+  padding-inline: 10px 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  text-align: left;
+  background: var(--panel-bg, white);
+}
+.glx-time-row[data-selected=true] .glx-time-name { color: var(--track-active); font-weight: 600 }
+.glx-time-row { min-height: 32px }
+.glx-time-lane { position: relative; height: 24px; background: color-mix(in srgb, var(--track-active) 4%, transparent) }
+.glx-time-bar {
+  position: absolute;
+  inset-block: 1px;
+  min-width: 12px;
+  border-radius: 5px;
+  color: #355f57;
+  background: #d1eae5;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+.glx-time-row[data-selected=true] .glx-time-bar { color: white; background: var(--track-active) }
+.glx-time-bar[data-fixed-start=true] { cursor: pointer }
+.glx-time-bar span { display: block; margin-inline: 21px; overflow: hidden; white-space: nowrap; font-size: 11px; line-height: 22px }
+.glx-time-bar i { position: absolute; inset-block: 0; width: 12px; cursor: ew-resize; touch-action: none }
+.glx-time-bar i[data-part=start] { left: 7px }
+.glx-time-bar i[data-part=end] { right: 7px }
+.glx-time-bar i::after { content: ''; position: absolute; inset: 5px; border-left: 2px solid; opacity: .7 }
+.glx-timeline button.glx-time-diamond {
+  position: absolute;
+  top: 4px;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  transform: translateX(-50%);
+  border: 0;
+  background: transparent;
+  touch-action: none;
+  cursor: ew-resize;
+}
+.glx-time-diamond::before { content: ''; width: 8px; height: 8px; transform: rotate(45deg); background: #fff; box-shadow: 0 0 0 1px #146557; }
+.glx-time-diamond[aria-pressed=true]::before { background: #ffb668 }
+.glx-time-settings label { display: flex; align-items: center; gap: 4px }
+.glx-time-settings input { width: 58px }
+.glx-time-settings .glx-time-wide input { width: 112px }
+.glx-time-settings select { max-width: 164px }
+.glx-time-path {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: crosshair;
+}
+.glx-time-path polyline { stroke: #087e71; stroke-dasharray: 6 4; stroke-width: 2px; fill: none; vector-effect: non-scaling-stroke }
+.glx-time-path circle { fill: white; stroke: #087e71; stroke-width: 2px; cursor: move; vector-effect: non-scaling-stroke }
+.glx-time-path circle[data-current=true] { fill: #ffb668 }
+@container (max-width: 470px) {
+  .glx-time-tools strong, .glx-time-trigger { display: none }
+  .glx-time-tools { gap: 3px; padding-inline: 4px }
+  .glx-time-settings { padding-inline: 4px }
+}

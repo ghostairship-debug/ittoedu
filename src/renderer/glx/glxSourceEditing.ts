@@ -26,6 +26,7 @@ export const editorHit = z.object({
   display: z.string(), translate: z.string(), inverse: z.tuple([n, n, n, n]),
   rect: z.object({ x: n, y: n, width: n.nonnegative(), height: n.nonnegative() }),
   modal: z.boolean().optional(),
+  motion: z.object({ animationName: z.string(), transitionProperty: z.string(), media: z.array(z.string()) }).optional(),
   coverage: z.enum(['transparent', 'overlap']).optional(),
   candidate: n.int().nonnegative().optional(),
   candidates: z.array(z.object({ index: n.int().nonnegative(), name: z.string(), label: z.string() })).optional(),

@@ -5,6 +5,10 @@ import { glxBehaviorAt, glxBehaviorOutlets } from '../../src/renderer/glx/glxBeh
 import { GlxBehaviorEditor, type GlxBehaviorHandle } from '../../src/renderer/glx/GlxBehaviorEditor'
 import type { EditorHit } from '../../src/renderer/glx/glxSourceEditing'
 import { glxEditorBridgeScript } from '../../src/shared/html/v2/glxEditorBridge'
+import { glxMotionTracks } from '../../src/shared/html/v2/glxMotion'
+import { readGlxGestures, writeGlxGesture } from '../../src/shared/html/v2/glxGesture'
+import { parseProject } from '../../src/core/v2/guolingProject'
+import { GlxPlacementBehavior } from '../../src/renderer/glx/GlxPlacementBehavior'
 
 const path = [{ name: 'html', index: 0 }, { name: 'body', index: 1 }, { name: 'img', index: 0 }]
   .map(step => ({ ...step, id: '', className: '' }))
@@ -32,6 +36,11 @@ it('keeps one target on the enclosing button and edits the same CSS after hand e
   const dynamic = changed.replace('0.75s', 'var(--speed)')
   expect(inspect(dynamic).emphasis!.duration).toBeUndefined()
   expect(inspect(dynamic).fixed!.write('c')).toContain('var(--speed)')
+  const override = changed.replace('ease-in-out;', 'ease-in-out; animation-duration: 950ms;')
+  expect(inspect(override).emphasis!.duration!.seconds).toBe(.95)
+  const retimed = inspect(override).emphasis!.duration!.write(.5)
+  expect(retimed).toContain('animation-duration: 500ms')
+  expect(glxMotionTracks(retimed)[0].duration).toBe(.5)
   const script = changed.replace('window.reader.go(this.dataset.jump)', 'window.reader.go(destinationFromForm())')
   expect(inspect(script).fixed).toBeUndefined()
   expect(inspect(script).emphasis!.duration!.write(1.25)).toContain('window.reader.go(destinationFromForm())')
@@ -251,5 +260,178 @@ it('executes only the selected CSS completion, cancels on exit and falls through
     click()
     expect(go).toHaveBeenLastCalledWith('c')
   } finally { root.remove() }
+})
+
+it('combines entry, emphasis and exit, hiding the object on actual completion only', async () => {
+  const entered = inspect(image).add!('淡入')
+  const middle = inspect(entered).emphasis!.edit!('追加', '强调', 0)
+  const exit = inspect(middle).emphasis!.edit!('追加', '淡出', 1)
+  expect(inspect(exit).emphasis?.steps).toEqual([['淡入'], ['强调'], ['淡出']])
+  expect(glxMotionTracks(exit, hit)[0]).toMatchObject({ fill: 'forwards', duration: 1.35 })
+  expect(inspect(exit).emphasis!.remove!()).toBe(image)
+  expect(() => inspect(exit).emphasis!.edit!('追加', '浮起', 2)).toThrow('淡出')
+
+  const root = document.createElement('div')
+  document.body.append(root)
+  root.innerHTML = exit
+  const el = root.querySelector('img')!
+  let end!: () => void
+  const finished = new Promise<void>(resolve => { end = resolve })
+  el.getAnimations = () => [{ animationName: 'pulseAction1', finished, effect: { getTiming: () => ({ fill: 'forwards' }) } }] as unknown as Animation[]
+  try {
+    new Function('event', el.getAttribute('onclick')!).call(el, new MouseEvent('click'))
+    expect(el.hidden).toBe(false)
+    el.style.visibility = 'hidden'
+    end()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(el.hidden).toBe(true)
+    expect(el.classList.contains('pulseAction1')).toBe(false)
+  } finally { root.remove() }
+})
+
+it('brushes edited CSS rhythm across selections without carrying over a destination', async () => {
+  const initial = inspect(inspect(image).fixed!.write('b')).add!('浮起')
+  const [track] = glxMotionTracks(initial, hit)
+  const source = track.write({ duration: .8, delay: .2, iterations: 2, direction: 'alternate' })
+  const onSource = vi.fn()
+  const props = { hit, pages, pageId: 'a', onSource, mode: 'animation' as const }
+  const card = render(<div className="glx-workspace"><GlxBehaviorEditor key="first" {...props} source={source} /></div>)
+  fireEvent.click(card.getByRole('button', { name: '复制动画' }))
+  const target = `<button onclick="window.reader.outlet('details')">${image}</button>`
+  card.rerender(<div className="glx-workspace"><GlxBehaviorEditor key="next" {...props} source={target}/></div>)
+  await act(async () => { fireEvent.click(card.getByRole('button', { name: '应用动画刷' })) })
+  const applied = onSource.mock.calls[0][0] as string
+  expect(inspect(applied).outlet).toBe('details')
+  expect(applied).not.toContain('data-jump=')
+  expect(glxMotionTracks(applied)[0]).toMatchObject({ duration: .8, delay: .2, iterations: 2, direction: 'alternate' })
+})
+
+it('saves the focused gesture through the behavior host and keeps one owner for a click', async () => {
+  const ref = createRef<GlxBehaviorHandle>(), onDirtyChange = vi.fn(), onSource = vi.fn()
+  const card = render(<GlxBehaviorEditor ref={ref} source={image} hit={hit} pages={pages} pageId="a"
+    onDirtyChange={onDirtyChange} onSource={onSource}/>)
+  fireEvent.click(card.getByRole('button', { name: '手势与条件' }))
+  fireEvent.change(card.getByLabelText('添加触发'), { target: { value: 'click' } })
+  expect(card.getByLabelText('单击跳转到')).toBeDisabled()
+  fireEvent.change(card.getByLabelText('目标页'), { target: { value: 'b' } })
+  await act(async () => { expect(await ref.current!.flush()).toBe(true) })
+  const source = onSource.mock.calls[0][0] as string
+  expect(readGlxGestures(source)[0].branches[0].actions[0]).toMatchObject({ kind: 'page', target: 'b' })
+  expect(inspect(source).fixed).toBeUndefined()
+  expect(inspect(source).add).toBeUndefined()
+  expect(onDirtyChange.mock.calls).toEqual([[true], [false]])
+})
+
+it('allows disabled outlets to return to the actual previous page and preserves activation on retarget', async () => {
+  const onOutlet = vi.fn()
+  const source = `<button onclick="window.reader.outlet('open')">${image}</button>`
+  const props = { source, hit, pages, pageId: 'a', onOutlet, onSource: vi.fn() }
+  const card = render(<GlxBehaviorEditor {...props} outlets={[{ id:'open', pageId:'b', disabled:true }]} />)
+  await act(async () => { fireEvent.change(card.getByLabelText('出口 open 跳转到'), { target: { value: '=back' } }) })
+  expect(onOutlet).toHaveBeenCalledWith('open', '', { disabled:true, back:true })
+  card.rerender(<GlxBehaviorEditor {...props} outlets={[{ id:'open', back:true, disabled:true }]} />)
+  await act(async () => { fireEvent.click(card.getByLabelText('启用出口 open')) })
+  expect(onOutlet).toHaveBeenLastCalledWith('open', '', expect.objectContaining({ disabled:false, back:true }))
+})
+
+it('opens the selected gesture directly from the flow, without inventing a page click', () => {
+  const page = writeGlxGesture('<body><img id="art" src="card.png"></body>', { selector: 'body',
+    trigger: { kind: 'swipe', direction: 'left' }, branches: [{ actions: [{ kind: 'page', target: 'b' }] }] })
+  const source = writeGlxGesture(page, { selector: '#art', trigger: { kind:'dblclick' },
+    branches: [{ actions: [{ kind: 'back' }] }] })
+  const props = { pages, pageId:'a', onSource:vi.fn(), gestures:{ fromFlow:true }, mode:'action' as const }
+  const card = render(<GlxBehaviorEditor {...props} source={source} hit={hit}/>)
+  expect(card.getByLabelText('触发对象')).toHaveValue('#art')
+  const box = path.slice(0, 2)
+  const body = { ...hit, path:box, box, imageIndex:undefined }
+  card.rerender(<GlxBehaviorEditor {...props} source={source} hit={body}/>)
+  expect(card.getByLabelText('触发对象')).toHaveValue('body')
+  expect(card.getByLabelText('目标页')).toHaveValue('b')
+  expect(card.queryByLabelText('单击跳转到')).toBeNull()
+  card.rerender(<GlxBehaviorEditor {...props} source={image} hit={body}/>)
+  expect(card.queryByLabelText('触发对象')).toBeNull()
+  expect(props.onSource).not.toHaveBeenCalled()
+})
+
+it('starts staggered paragraphs on real entry, preserving the original click and independent CSS timing', async () => {
+  const source = '<body><article data-jump="b"><p>A</p><p>B</p><p>C</p></article></body>'
+  const box = [...path.slice(0, 2), { ...path[2], name: 'article' }]
+  const selection = { ...hit, path: box, box, imageIndex: undefined }
+  const onSource = vi.fn(), onRelocate = vi.fn()
+  const card = render(<GlxBehaviorEditor source={source} mode="animation" hit={selection} pages={pages} pageId="a"
+    gestures={{ onRelocate }} onSource={onSource}/>)
+  fireEvent.click(card.getByText('进入页面 · 对象与段落'))
+  fireEvent.change(await card.findByLabelText('入场范围'), { target: { value: 'stagger' } })
+  await act(async () => { fireEvent.click(card.getByRole('button', { name: '添加入场' })) })
+  expect(onSource).toHaveBeenCalledTimes(1)
+  const result = onSource.mock.calls[0][0] as string
+  const [rule] = readGlxGestures(result)
+  expect(rule.trigger.kind).toBe('enter')
+  expect(rule.branches[0].actions.map(a => a.element)).toHaveLength(3)
+  const tracks = glxMotionTracks(result)
+  expect(tracks.map(t => t.delay)).toEqual([0, .45, .9])
+  expect(tracks.every(t => t.fill === 'backwards')).toBe(true)
+  const retimed = tracks[1].write({ duration: .75 })
+  expect(glxMotionTracks(retimed).map(t => t.duration)).toEqual([.45, .75, .45])
+  expect(glxBehaviorAt(retimed, onRelocate.mock.calls[0][0])?.fixed?.pageId).toBe('b')
+})
+
+it('retargets one image gesture, picks a live drop and page, and shares one timing value with the track', async () => {
+  const initial = parseProject({
+    manifest: { schemaVersion: 2, projectId: 'actions', title: '手势', entry: 'index.html' },
+    deck: { pages: pages.map(page => ({ ...page, width: 960, height: 540, path: 'index.html' })), toc: [{ pageIds: ['a', 'b'] }] },
+    files: { 'index.html': '首页', 'item.svg': '<svg/>' }, bindings: { links: [] },
+    canvas: { states: [], cameras: [], blocks: ['item','landing','other'].map((id, i) => ({
+      id, pageId: i === 2 ? 'b' : 'a', path:'item.svg', frame: { x: i * 100, y: 20, w: 80, h: 80, z: i },
+      onClick: i === 0 ? { pageId: 'a', emphasis: { seconds: .6 }, disabled: true } : undefined,
+    })) },
+  })
+  const ref = createRef<GlxBehaviorHandle>(), save = vi.fn(), navigate = vi.fn()
+  function Host() {
+    const [project, set] = useState(initial)
+    const [item, ...others] = project.canvas.blocks
+    return <div className="glx-workspace">
+      <div className="glx-surface-viewport">
+        <div id="source" className="glx-surface-block" data-block-id="item" />
+        <div data-testid="landing" className="glx-surface-block" data-block-id="landing" />
+      </div>
+      <div className="glx-pages-slot"><button className="glx-rail-page" data-page-id="b" onClick={navigate}>页卡 B</button></div>
+      <GlxPlacementBehavior ref={ref} mode="animation" project={project} pageId="a" block={item}
+        onClose={() => {}} getElement={() => document.getElementById('source')!} commit={async next => {
+          save(next)
+          set(parseProject({ ...project, canvas: { ...project.canvas, blocks: [{ ...item, onClick: next }, ...others] } }))
+        }}/>
+    </div>
+  }
+  const card = render(<Host />)
+  const trigger = card.getByLabelText('放置触发方式')
+  fireEvent.change(trigger, { target: { value: 'drop' } })
+  expect(save).not.toHaveBeenCalled()
+  expect(card.getByLabelText('拖入落点').querySelector('option[value="other"]')).toBeNull()
+  fireEvent.click(card.getByLabelText('点选拖入落点'))
+  await act(async () => { fireEvent.pointerDown(card.getByTestId('landing'), { button: 0 }) })
+  const base = { trigger:'drop', dropBlockId:'landing', disabled:true, emphasis:{ seconds:.6 } }
+  expect(save).toHaveBeenLastCalledWith({ ...base, pageId:'a' })
+  fireEvent.click(card.getByLabelText('点选目标页'))
+  await act(async () => { fireEvent.click(card.getByText('页卡 B')) })
+  expect(navigate).not.toHaveBeenCalled()
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ ...base, pageId:'b' }))
+  const slider = card.getByRole('slider', { name:'拖动调整强调时长' })
+  fireEvent.change(slider, { target: { value:'.8' } })
+  fireEvent.change(slider, { target: { value:'1.25' } })
+  expect(save).toHaveBeenCalledTimes(2)
+  await act(async () => { fireEvent.pointerUp(slider) })
+  expect(save).toHaveBeenCalledTimes(3)
+  const input = card.getByLabelText('强调时长（秒）')
+  expect(input).toHaveValue('1.25')
+  fireEvent.change(input, { target: { value:'1.' } })
+  await act(async () => { expect(await ref.current!.flush()).toBe(false) })
+  fireEvent.change(input, { target: { value:'0.8' } })
+  await act(async () => { expect(await ref.current!.flush()).toBe(true) })
+  expect(slider).toHaveValue('0.8')
+  await act(async () => { fireEvent.change(trigger, { target: { value:'swipe-left' } }) })
+  expect(save).toHaveBeenLastCalledWith({ pageId:'b', trigger:'swipe-left', emphasis:{seconds:.8}, disabled:true })
+  await act(async () => { fireEvent.change(trigger, { target: { value:'click' } }) })
+  expect(save).toHaveBeenLastCalledWith({ pageId:'b', emphasis:{seconds:.8}, disabled:true })
 })
 

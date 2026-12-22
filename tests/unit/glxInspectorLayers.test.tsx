@@ -18,17 +18,21 @@ function mount(selected = ['a'], image = false) {
       toc: [{ pageIds: ['one', 'two', 'three'] }], background: { image: 'logo.svg' } },
     files: { 'index.html': '首页', 'a.html': '标题', 'b.html': '正文', 'logo.svg': '<svg/>' },
     canvas: { blocks: ['a', 'b', 'c'].map((id, i) => ({ id, pageId: 'one', path: id === 'a' ? image ? 'logo.svg' : 'a.html' : 'b.html',
-      ...(image && id === 'a' && { image: { fit: 'cover', focusX: .35 }, rotation: 15, outlets: [{ id: 'open', pageId: 'two' }] }),
+      ...(image && id === 'a' && { image: { fit: 'cover', focusX: .35 }, rotation: 15, outlets: [{ id: 'open', pageId: 'two' }],
+        onClick: { pageId: 'one', cameraId: 'm', emphasis: { seconds: .2 } } }),
       locked: id === 'c', frame: { x: i * 250, y: 30, w: 200, h: 120, z: i }, opacity: id === 'b' ? 0.4 : 1 })),
       states: [], cameras: [{ id: 'm', pageId: 'one', name: '镜头一', viewport: { x: 0, y: 24, w: 600, h: 300 } }] },
     bindings: { links: [] },
   }))
   const error = vi.fn(), demo = vi.fn()
+  const frame = vi.fn(), background = vi.fn(async (_scope: 'page' | 'deck') => {})
   function Inspector() {
     const [ids, select] = useState(selected)
+    const [camera, switchTo] = useState<string>()
     const [revision, update] = useState(session.revision)
     return <GlxInspector pageId="one" selected={ids} project={session.snapshot()} onSelect={select}
-      selectedPages={['one', 'three']} onOpen={vi.fn()} onState={vi.fn()} onCamera={vi.fn()} onDemonstrate={demo}
+      selectedPages={['one', 'three']} onOpen={vi.fn()} onState={vi.fn()} onCamera={switchTo} cameraId={camera}
+      onFrameCamera={frame} onImportBackground={background} onDemonstrate={demo}
       onError={error} onEdit={async operations => {
         update(session.edit({ operationId: 'change-' + revision, expectedRevision: revision, operations }).revision)
       }} />
@@ -43,7 +47,7 @@ function mount(selected = ['a'], image = false) {
       expect(screen.getByRole('group', { name: '画布检查器' })).toBeEnabled()
     })
   }
-  return { project: () => session.snapshot(), demo, apply: (name: string) => act(() => fireEvent.click(button(name))), act }
+  return { project: () => session.snapshot(), demo, frame, background, apply: (name: string) => act(() => fireEvent.click(button(name))), act }
 }
 
 it('moves only unlocked members as a single selection and edits mixed opacity without overwriting the originals', async () => {
@@ -141,5 +145,55 @@ it('retains image presentation and outlet targets on a new reference without sur
   expect(blocks[3]).toMatchObject({ path: 'logo.svg', rotation: 15, shared: true,
     image: { fit: 'cover', focusX: .35 }, outlets: [{ id: 'open', pageId: 'two' }] })
   expect(blocks[3].id).not.toBe(blocks[0].id)
+  expect(blocks[3].onClick).toEqual({ pageId: 'one', cameraId: 'm', emphasis: { seconds: .2 } })
   expect(screen.getByText('共享内容 · 修改原件影响 2 处')).toBeInTheDocument()
+})
+
+it('uses the canvas framing request, moves the first camera and redirects a click on deletion', async () => {
+  const { project, apply, frame } = mount(['a'], true)
+  fireEvent.click(button('画布取景'))
+  expect(frame).toHaveBeenLastCalledWith(undefined)
+  fireEvent.click(button('镜头一'))
+  fireEvent.click(button('调整取景'))
+  expect(frame).toHaveBeenLastCalledWith('m')
+  fireEvent.click(button('编辑镜头 镜头一'))
+  fireEvent.click(screen.getByLabelText('进入本页时使用此镜头'))
+  change('镜头过渡时长', '0.6')
+  change('镜头缓动', 'ease-out')
+  await apply('保存镜头')
+  expect(project().canvas.cameras[0]).toMatchObject({ initial: true, seconds: .6, easing: 'ease-out' })
+  fireEvent.click(button('新增镜头'))
+  change('镜头名称', '放大图标')
+  fireEvent.click(screen.getByLabelText('进入本页时使用此镜头'))
+  await apply('保存镜头')
+  const [first, second] = project().canvas.cameras
+  expect(first.initial).toBeFalsy()
+  expect(second).toMatchObject({ blockId: 'a', initial: true })
+  fireEvent.click(button('删除镜头 镜头一'))
+  expect(screen.getByRole('alert')).toHaveTextContent('解除 1 处跳转')
+  expect(project().canvas.cameras).toHaveLength(2)
+  fireEvent.change(screen.getByLabelText(/logo.svg · 单击/), { target: { value: 'camera:' + second.id } })
+  await apply('确认删除镜头')
+  expect(project().canvas.blocks[0].onClick).toEqual({ pageId: 'one', cameraId: second.id, emphasis: { seconds: .2 } })
+  expect(project().canvas.cameras).toHaveLength(1)
+})
+
+it('sets the entry transition independently of navigation and retries an interrupted deck background import', async () => {
+  const { project, apply, background } = mount()
+  fireEvent.click(button('页面'))
+  change('页面转场', 'slide')
+  change('转场时长', '0.7')
+  await apply('应用转场')
+  expect(project().deck.pages[0].transition).toEqual({ seconds: .7, effect: 'slide' })
+  expect(project().deck.pages[0].nextPageId).toBeUndefined()
+  change('页面转场', '')
+  await apply('应用转场')
+  expect(project().deck.pages[0].transition).toBeUndefined()
+  change('背景范围', 'all')
+  background.mockRejectedValueOnce(new Error('图片读取失败'))
+  fireEvent.click(button('导入背景图'))
+  expect(await screen.findByRole('alert')).toHaveTextContent('图片读取失败')
+  fireEvent.click(button('重新导入背景图'))
+  await waitFor(() => expect(button('导入背景图')).toBeEnabled())
+  expect(background.mock.calls).toEqual([['deck'], ['deck']])
 })

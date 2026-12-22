@@ -16,7 +16,7 @@ export type SearchKind = StyleKind | 'file' | 'page' | 'text' | 'data' | 'progra
 export type SearchField = {
   kind: SearchKind; label: string; value: string; from?: number; to?: number
   edit?: 'text' | 'html' | StyleKind
-  quote?: '' | '"' | "'"; hidden?: boolean; theme?: boolean; cell?: string
+  quote?: '' | '"' | "'"; hidden?: boolean; theme?: boolean; cell?: string; sheet?: string
   issue?: 'error' | 'unverified'
 }
 type Add = (field: SearchField) => void

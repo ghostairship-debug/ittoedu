@@ -5,6 +5,7 @@ import type { ExecutionDocumentReference, ExecutionSelectionTarget } from '../..
 import { readTarget, prepareExecutionContentOutput } from '../../core/tools/ToolTargets'
 import type { ExecutionContentOutput } from '../../shared/workbench/execution'
 import type { UserQuestionView } from '../../shared/workbench/userQuestion'
+import { foregroundFocus, type GlxAiFocus } from '../glx/glxAiFocus'
 
 interface SelectionTargetView {
   rect(target: ExecutionSelectionTarget, group?: readonly ExecutionSelectionTarget[]): DOMRect | null
@@ -67,6 +68,8 @@ export class SelectionContextController {
   private clearers = new Map<string, Set<(targets?: readonly ExecutionSelectionTarget[]) => void>>()
   private removed = new Map<string, string>()
   private targetViews = new Map<string, SelectionTargetView>()
+  private foreground = new Map<string, Set<GlxAiFocus>>()
+  private appendReference?: (documentId: string, focus: GlxAiFocus) => Promise<void>
   constructor(private readonly readDocument = (id: string) => window.desktopAPI!.documents!.read(id)) {}
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
   readVersion = () => this.version
@@ -74,6 +77,26 @@ export class SelectionContextController {
   /** GLX exposes the current page and blocks on its editor handle. Notify
    * subscribers to recapture that view without retaining a second selection. */
   glxFocusChanged() { this.notify() }
+  registerGlxFocus(id: string, focus: GlxAiFocus) {
+    const items = this.foreground.get(id) ?? new Set<GlxAiFocus>()
+    this.foreground.set(id, items)
+    items.add(focus); this.notify()
+    return () => {
+      items.delete(focus)
+      if (!items.size && this.foreground.get(id) === items) this.foreground.delete(id)
+      this.notify()
+    }
+  }
+  getGlxFocus(id: string) { return foregroundFocus(this.foreground.get(id) ?? []) }
+  onAppendGlxFocus(handler: (id: string, focus: GlxAiFocus) => Promise<void>) {
+    this.appendReference = handler
+    return () => { if (this.appendReference === handler) this.appendReference = undefined }
+  }
+  async appendGlxFocus(id: string, focus: GlxAiFocus) {
+    if (!this.appendReference) throw new Error('创作助手尚未就绪。')
+    if (JSON.stringify(this.getGlxFocus(id)) !== JSON.stringify(focus)) throw new Error('选择已改变，请再引用一次。')
+    await this.appendReference(id, focus)
+  }
   getManual(id: string) { return this.manual.get(id) ?? null }
   getPinned(id: string) { return this.pinned.get(id) ?? null }
   subscribeDocumentClosed(listener: (documentId: string, epoch?: string) => void) {
@@ -85,6 +108,7 @@ export class SelectionContextController {
     if (epoch && this.epochs.has(id) && this.epochs.get(id) !== epoch) return
     this.manual.delete(id); this.tickets.delete(id); this.epochs.delete(id); this.removed.delete(id)
     this.preparers.delete(id); this.clearers.delete(id); this.targetViews.delete(id)
+    this.foreground.delete(id)
     // Frozen task pins retain their original authorization/session semantics.
     for (const listener of this.closedListeners) listener(id, epoch)
     this.notify()

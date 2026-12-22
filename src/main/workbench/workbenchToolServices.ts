@@ -205,7 +205,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
       if (!entry) throw new Error('当前没有可用的页面观察入口')
       publishedViewService = new ViewObservationDesktopService({ rendererEntryUrl: entry,
         documentSession: documentId => host.registry.get(documentId),
-        renderOffice: (path, bytes) => host.renderGlxOffice(path, bytes),
+        renderOffice: (path, bytes, view) => host.renderGlxOffice(path, bytes, view),
         snapshot: documentId => host.registry.get(documentId).drain(),
         currentIdentity: documentId => host.registry.get(documentId).drainIdentity() })
     }
@@ -323,7 +323,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
   const deliveries = new DocumentDeliveryService({
     documents: { read: documentId => host.registry.get(documentId).drain(),
       glxSession: documentId => host.registry.get(documentId),
-      renderGlxOffice: (path, bytes) => host.renderGlxOffice(path, bytes),
+      renderGlxOffice: (path, bytes, view) => host.renderGlxOffice(path, bytes, view),
       readRevision: (documentId, revision) => host.registry.get(documentId).readRevision(revision),
       saveWithFact: (documentId, filename, identity) => host.saveWithFact(documentId, filename, identity),
       lookupSave: (documentId, identity) => host.lookupSave(documentId, identity),

@@ -7,7 +7,7 @@ import type { AcpSessionSegment } from '../../../shared/workbench/acp'
 import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { promises as fs } from 'node:fs'
-import { executionDesktopRequestSchema, executionDocumentReferenceSchema, executionContentOutputSchema, executionSelectionTargetSchema, matchesDisclosedSelection, type ConversationHomeInput, type ExecutionDocumentReference, type ExecutionSendInput, type ExecutionSendResult, type ExecutionSubmissionRecord, type RendererTimingStamp } from '../../../shared/workbench/executionDesktop'
+import { executionDesktopRequestSchema, executionDocumentReferenceSchema, executionContentOutputSchema, executionSelectionTargetSchema, glxFocusLabel, matchesDisclosedSelection, type ConversationHomeInput, type ExecutionDocumentReference, type ExecutionSendInput, type ExecutionSendResult, type ExecutionSubmissionRecord, type RendererTimingStamp } from '../../../shared/workbench/executionDesktop'
 import type { ConversationMessage, ConversationRecord } from '../../../shared/workbench/conversations'
 import { userMessageWindow } from '../../../shared/workbench/executionUserMessageWindow'
 import type { ExecutionTimelineViewInput } from '../../../shared/workbench/executionDesktop'
@@ -827,10 +827,12 @@ export class ExecutionDesktopService {
       if (snapshot.revision !== reference.revision && [...(reference.selection ?? []), ...reference.writable.filter(target => target.kind !== 'document')]
         .some(target => !targetStillExists(snapshot, target))) throw executionInputError('document-range-changed')
       const duplicate = documents.find(document => document.documentId === reference.documentId)
+      const label = snapshot.model.resources.glx && glxFocusLabel(reference)
       const uniqueTargets = (targets: readonly ToolTarget[]) => [...new Map(targets.map(target => [JSON.stringify(target), target])).values()]
       if (duplicate) {
         if (duplicate.epoch !== reference.epoch || duplicate.revision !== reference.revision) throw executionInputError('document-session-changed')
         duplicate.writable = uniqueTargets([...duplicate.writable, ...reference.writable])
+        if (label) duplicate.glxReferences = [...new Set([...(duplicate.glxReferences ?? []), label])]
         if (!reference.pinned) delete duplicate.pinned
         if (reference.canvasPoint) duplicate.canvasPoint = reference.canvasPoint
         const selected = [...duplicate.selection ?? [], ...reference.selection ?? []]
@@ -849,6 +851,7 @@ export class ExecutionDesktopService {
       } else documents.push({ documentId: reference.documentId, epoch: reference.epoch, revision: reference.revision,
         ...(reference.pinned && { pinned: true }),
         ...(reference.canvasPoint && { canvasPoint: reference.canvasPoint }),
+        ...(label && { glxReferences: [label] }),
         ...(reference.glxSelection && { glxSelection: reference.glxSelection }),
         writable: reference.writable, ...(reference.selection?.length ? { selection: reference.selection } : {}) })
       preparedReferences.push(reference)

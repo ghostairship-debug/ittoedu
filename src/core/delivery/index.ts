@@ -2,22 +2,23 @@ import { glxBehaviorOutlets } from '../../shared/html/glxBehaviorOutlets'
 import { indexHtmlElements } from '../../shared/html/htmlSourceScanner'
 import { blockScale } from '../../shared/workbench/glxBlockDisplay'
 import { isGlxImage, renderGlxImage } from '../../shared/workbench/glxImageDisplay'
-import { columnName, position } from '../../shared/workbench/xlsxCoordinates'
+import { columnName, position, rangeBetween, rangeContains } from '../../shared/workbench/xlsxCoordinates'
 import { backgroundForPage, blocksForPage, blockVisibleForReader, parseProject, type ProjectData, type ProjectInput } from '../v2/guolingProject'
-import { compileHtml, escapeHtml, mediaSource, minify, readerOnly, ReaderSources, renderTextOriginal, type ResolveMedia } from './html'
+import { compileHtml, escapeHtml, inlineMedia, mediaSource, minify, readerOnly, ReaderSources, renderTextOriginal, type ResolveMedia } from './html'
 import { clipPlayback, renderMedia } from './media'
 import { readerNavigation, usesToc } from './navigation'
-import { precomputeWorkbook, workbookScript, type PublicSheets, type WorkbookAdapter } from './workbook'
+import { hasScopedReadings, placedReadings, precomputeWorkbook, workbookScript, type PublicSheets, type WorkbookAdapter } from './workbook'
 
 export { safeTransformOptions } from './html'
 export { precomputeWorkbook, type WorkbookAdapter } from './workbook'
 
 type Profile = 'safe' | 'enhanced'
+type OfficeView = ProjectData['canvas']['blocks'][number]['officeView']
 export interface DeliveryOptions {
   profile?: Profile
   workbook?: WorkbookAdapter
   /** Render a Word/PPT reader view. The original never enters the HTML asset graph. */
-  renderOffice?: (path: string, bytes: Uint8Array) => string | Promise<string>
+  renderOffice?: (path: string, bytes: Uint8Array, view?: OfficeView) => string | Promise<string>
   media?: ResolveMedia
   protection?: { preventCopy?: boolean; visibleWatermark?: string; invisibleWatermark?: string }
   selfCheck?: (html: string) => Promise<{ errors: string[]; interactionsReady: boolean }>
@@ -43,12 +44,15 @@ function emptyColumns(count: number) {
   return html
 }
 
-function workbookView(sheets: PublicSheets, path: string) {
-  const readings = sheets.get(path)
-  if (!readings?.some(sheet => Object.keys(sheet.cells).length)) throw new Error('请先为 ' + path + ' 选择读者可见的单元格（数据联动 → 公开单元格）。')
-  return readings.map(sheet => {
+function workbookView(sheets: PublicSheets, path: string, view?: Extract<OfficeView, { format: 'xlsx' }>) {
+  const [start, end] = view?.range.split(':') ?? []
+  const range = start ? rangeBetween(start, end) : undefined
+  const readings = placedReadings(sheets, path)?.filter(s => !view || s.name === view.sheet)
+  const tables = readings?.map(sheet => {
     const cells = Object.entries(sheet.cells).map(([address, value]) => ({ ...position(address)!, address, value }))
+      .filter(cell => !range || rangeContains(range, cell))
       .sort((a, b) => a.column - b.column)
+    if (!cells.length) return ''
     const columns = new Set<number>(), rows = new Map<number, { end: number; html: string }>()
     for (const { row, column, address, value } of cells) {
       columns.add(column)
@@ -64,6 +68,8 @@ function workbookView(sheets: PublicSheets, path: string) {
         '<tr><th scope="row">' + row + '</th>' + line.html + emptyColumns(columns.size - line.end) + '</tr>').join('') +
       '</tbody></table>'
   }).join('')
+  if (!tables) throw new Error('请先为 ' + path + ' 的显示范围选择全作读者可见的单元格（数据联动 → 公开单元格）。')
+  return tables
 }
 
 // Frames share one compiled source, not one DOM or one JS global scope.
@@ -81,43 +87,51 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
     const source = await textOriginal(pages[0].path)
     // Disconnecting the last exit leaves the reusable original intact. Its
     // explicit outlet calls still need to return normally, even without a shell.
-    const disconnected = glxBehaviorOutlets(source).length ? 'window.reader??={outlet(){}};' : ''
-    return { safe: await compileHtml(source, pages[0].path, sources, await script(disconnected + workbook)) }
+    const disconnected = glxBehaviorOutlets(source).length || source.includes('reader.back')
+      ? 'window.reader??={outlet(){},back(){return false}};' : ''
+    const enter = source.includes('glx.pageshow') ? "addEventListener('load',()=>dispatchEvent(new Event('glx.pageshow')),{once:true});" : ''
+    return { safe: await compileHtml(source, pages[0].path, sources, await script(disconnected + enter + workbookScript(sheets, pages[0].path))) }
   }
 
   const views = new Map<string, number>()
   const documents: string[] = []
   const elements = new Set<string>(['iframe'])
-  const setup = await script('window.reader=window.frameElement?.reader??parent.reader;' + (workbook ? 'window.workbook=parent.workbook;' : ''))
+  const sharedMedia = new Set<string>()
+  const readerSetup = 'window.reader=window.frameElement?.reader??parent.reader;'
+  const setup = await script(readerSetup + (workbook ? 'window.workbook=parent.workbook;' : ''))
   async function view(placement: (typeof pages)[number] | (typeof blocks)[number]) {
     const { path, outlets } = placement
     const block = 'frame' in placement ? placement : undefined
-    if (/\.xlsx$/i.test(path)) return workbookView(sheets, path)
+    const view = block?.officeView
+    if (/\.xlsx$/i.test(path)) return workbookView(sheets, path, view?.format === 'xlsx' ? view : undefined)
     if (/\.(?:html?|docx|pptx|md|markdown|txt)$/i.test(path)) {
-      if (!views.has(path)) {
+      const key = view ? JSON.stringify([path, view]) : path
+      if (!views.has(key)) {
         let html: string
         if (!/\.(?:docx|pptx)$/i.test(path)) html = await textOriginal(path)
         else {
           const bytes = files[path]
           if (!(bytes instanceof Uint8Array) || !options.renderOffice) throw new Error('缺少 Office 读者视图 ' + path)
-          html = await options.renderOffice(path, bytes)
+          html = await options.renderOffice(path, bytes, view)
         }
-        views.set(path, documents.length)
-        documents.push(await compileHtml(html, path, sources, setup))
+        views.set(key, documents.length)
+        const scoped = hasScopedReadings(sheets) && sheets.pages?.has(path)
+        documents.push(await compileHtml(html, path, sources, scoped ? await script(readerSetup + workbookScript(sheets, path)) : setup))
       }
       const exits = outlets?.length ? ` data-outlets="${escapeHtml(JSON.stringify(outlets))}"` : ''
-      return `<iframe title="内容" data-view="${views.get(path)}"${exits}></iframe>`
+      return `<iframe title="内容" data-view="${views.get(key)}"${exits}></iframe>`
     }
     if (isGlxImage(path)) {
       elements.add('img')
       return renderGlxImage(escapeHtml(sources.asset(path)), block)
     }
-    const media = mediaSource(path, options.media)
+    const media = inlineMedia(project, path) ?? mediaSource(path, options.media)
     if (media.mime.startsWith('image/')) {
       elements.add('img')
       return renderGlxImage(media.url, block)
     }
     const tag = media.mime.startsWith('audio/') ? 'audio' : 'video'
+    if (block?.global) sharedMedia.add(block.id)
     elements.add(tag)
     return renderMedia(tag, media.url, block, file => sources.asset(file))
   }
@@ -133,15 +147,16 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
     for (const [index, block] of blocksForPage(project, page.id).entries()) {
       const { x, y, w, h } = block.frame
       const hidden = blockVisibleForReader(block) ? '' : ' hidden'
-      const trigger = block.onClick ? ` data-placement="${escapeHtml(JSON.stringify(block.onClick))}"` : ''
+      const trigger = block.onClick && !block.onClick.disabled ? ` data-placement="${escapeHtml(JSON.stringify(block.onClick))}"` : ''
       const scale = blockScale(block)
       const style = `left:${x}px;top:${y}px;width:${w}px;height:${h}px;z-index:${index + 1}` +
         (block.rotation || block.onClick ? ';transform-origin:center' : '') +
         (block.rotation ? `;transform:rotate(${block.rotation}deg)` : '') +
         (block.opacity !== undefined ? ';opacity:' + block.opacity : '') + (scale ? ';overflow:hidden' : '')
-      const content = await view(block)
-      const scaled = scale ? `<div style="width:${scale.width}px;height:${scale.height}px;transform-origin:${scale.transformOrigin};transform:${scale.transform}">${content}</div>` : content
-      items.push(`<div data-block="${escapeHtml(block.id)}"${trigger}${hidden} style="${style}">${scaled}</div>`)
+      const content = sharedMedia.has(block.id) ? '' : await view(block)
+      const slot = sharedMedia.has(block.id) ? ' data-shared-media' : ''
+      const scaled = scale && content ? `<div style="width:${scale.width}px;height:${scale.height}px;transform-origin:${scale.transformOrigin};transform:${scale.transform}">${content}</div>` : content
+      items.push(`<div data-block="${escapeHtml(block.id)}"${trigger}${hidden}${slot} style="${style}">${scaled}</div>`)
     }
     sections.push(`<section hidden data-page="${escapeHtml(page.id)}"${background} style="width:${page.width}px;height:${page.height}px${fill}">` +
       items.join('') + '</section>')
@@ -150,7 +165,7 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
   // One embedded image per original, including inherited backgrounds.
   const backgroundStyles = [...backgrounds].map(([path, id]) =>
     `.bg${id}{background:url("${sources.asset(path)}") center/cover no-repeat}`).join('')
-  const { controls, styles, runtime } = readerNavigation(project, documents)
+  const { controls, styles, runtime } = readerNavigation(project, documents, false, sharedMedia.size > 0)
   const shell = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<title>' + escapeHtml(manifest.title) + '</title><style>' +
     'body{margin:0;overflow:hidden}section,[data-block]{position:absolute;overflow:auto;transform-origin:0 0}section{overflow:hidden}' +
@@ -169,7 +184,7 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
   // Keep the exact safe build for fallback. Only regenerate private navigation
   // code, never recompile authored documents, resolve media or recalculate data.
   return { safe: await finish(runtime), compact: cameras.length || states.length
-    ? () => finish(readerNavigation(project, documents, true).runtime) : undefined }
+    ? () => finish(readerNavigation(project, documents, true, sharedMedia.size > 0).runtime) : undefined }
 }
 
 async function enhance(safe: string, options: DeliveryOptions) {

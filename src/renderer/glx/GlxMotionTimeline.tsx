@@ -1,0 +1,402 @@
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type Ref } from 'react'
+import { createPortal } from 'react-dom'
+import { DiamondPlus, ListVideo, Minus, Pause, Play, Plus, Route, Square, Trash2, X } from 'lucide-react'
+import { glxMotionTracks } from '../../shared/html/v2/glxMotion'
+import type { FrameEdit, GlxMotionTrack, MotionTiming } from '../../shared/html/v2/glxMotionTypes'
+import type { EditorHit } from './glxSourceEditing'
+import { useGlxAiFocus } from './useGlxAiFocus'
+import { GlxMotionPath, motionGeometry } from './GlxMotionPath'
+import { useTimelinePreview } from './glxTimelinePreview'
+import './glxMotionTimeline.css'
+
+export type GlxMotionTimelineHandle = { flush(): Promise<boolean> }
+type Props = {
+  ref?: Ref<GlxMotionTimelineHandle>
+  source: string
+  hit: EditorHit
+  pageId?: string
+  disabled?: boolean
+  getFrame?(): HTMLIFrameElement | null | undefined
+  onSource(source: string): void | Promise<void>
+  onDirtyChange?(dirty: boolean): void
+  onError(message: string): void
+}
+type Draft = { label: string; value: string; source: string; write(value: string): string; failed?: boolean; applied?(value: string): void }
+type Drag = { track: GlxMotionTrack; start: number; seconds: number; part: string; duration: number; delay: number
+  source: string; at?: number; percent?: number }
+const round = (n: number) => +n.toFixed(3)
+const groupOf = (track: GlxMotionTrack) => track.groupKey ?? track.group
+const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n))
+const match = (t: GlxMotionTrack, path: EditorHit['path']) => t.path.length === path.length &&
+  t.path.every((part, i) => part.index === path[i].index && part.name === path[i].name && part.id === path[i].id)
+const endOf = (track: GlxMotionTrack) => (track.delay ?? 0) + (track.duration ?? 0) *
+  (track.iterations === Infinity ? 1 : track.iterations ?? 1)
+const properties = { translate: '位移', opacity: '透明度', rotate: '旋转', scale: '缩放', transform: '变换',
+  color: '文字颜色', 'background-color': '背景色', filter: '滤镜' }
+const numeric = (text: string) => {
+  if (!text.trim() || !Number.isFinite(Number(text))) throw new Error('请填完数字，或按 Esc 取消。')
+  return Number(text)
+}
+
+export function GlxMotionTimeline({ source, hit, pageId, getFrame, onSource, onError, onDirtyChange, ref, disabled }: Props) {
+  const toggle = useRef<HTMLButtonElement>(null)
+  const [open, show] = useState(false)
+  const [chosen, select] = useState<string>()
+  const [solo, isolate] = useState(false)
+  const [zoom, magnify] = useState(1)
+  const [draw, setDraw] = useState(false)
+  const [scope, applyTo] = useState<'one' | 'all'>('one')
+  const [selectedStop, selectStop] = useState<number>()
+  const [property, choose] = useState('')
+  const [error, report] = useState('')
+  const [drag, move] = useState<Drag>()
+  const pendingSeek = useRef<number | undefined>(undefined)
+  const pending = useRef<Promise<boolean> | null>(null)
+  const composing = useRef(false)
+  const [busy, wait] = useState(false)
+  const [draft, remember] = useState<Draft>()
+  const editing = useRef<Draft | undefined>(undefined)
+  const result = useMemo(() => {
+    if (!open) return { tracks: [] }
+    try { return { tracks: glxMotionTracks(source, hit, true) } }
+    catch (e) { return { tracks: [], error: (e as Error).message } }
+  }, [source, hit, open])
+  const tracks: GlxMotionTrack[] = result.tracks
+  const selected = tracks.find(t => t.id === chosen) ?? tracks.find(t => match(t, hit.path) || match(t, hit.box)) ?? tracks[0]
+  const groups = useMemo(() => {
+    const rows = new Map<string, GlxMotionTrack[]>()
+    for (const item of tracks) {
+      const key = groupOf(item)
+      if (!rows.has(key)) rows.set(key, [])
+      rows.get(key)!.push(item)
+    }
+    return rows
+  }, [tracks])
+  const currentGroup = selected && groups.get(groupOf(selected))
+  const previous = currentGroup && selected.groupKey === 'enter' && selected.delay !== undefined
+    ? currentGroup[currentGroup.indexOf(selected) - 1] : undefined
+  const group = useMemo(() => !selected ? [] : solo ? [selected] : currentGroup ?? [], [currentGroup, selected, solo])
+  const end = Math.max(.01, ...group.map(endOf))
+  const player = useTimelinePreview(group, getFrame, end, report)
+  // A click on another track may also switch the preview group. Sample its
+  // keyframe after the previous group's clock has detached from the page.
+  useLayoutEffect(() => {
+    const time = pendingSeek.current
+    if (time !== undefined) {
+      pendingSeek.current = undefined
+      player.seek(time)
+    }
+  }, [selected])
+  useGlxAiFocus(open && selected ? { kind: 'timeline', source: selected.label || selected.selector,
+    action: selected.name, triggerLabel: selected.group, pageId } : undefined)
+  const locked = busy || !!disabled
+  const blocked = locked || !!draft
+  const duration = selected?.duration ?? 0
+  const percent = selectedStop ?? (duration ? clamp(round((player.position - (selected.delay ?? 0)) * 100 / duration), 0, 100) : 0)
+  const frame = selected?.frames.find(row => row.percent === percent)
+  const keys = Object.keys(frame?.values ?? {})
+  const current = property || keys[0] || 'translate'
+  const geometry = selected && motionGeometry(hit, selected)
+  const view = draw && getFrame?.()
+  const root = toggle.current?.closest('.glx-canvas-stack')
+
+  function record(item?: Draft) {
+    const changed = !!editing.current !== !!item
+    editing.current = item
+    remember(item)
+    if (changed) onDirtyChange?.(!!item)
+  }
+  function commit(write: () => string, input?: Draft) {
+    if (pending.current) return pending.current
+    if (disabled) return Promise.resolve(false)
+    report('')
+    wait(true)
+    onDirtyChange?.(true)
+    player.stop(false)
+    pending.current = Promise.resolve().then(async () => {
+      const next = write()
+      if (next !== source) await onSource(next)
+      if (input && editing.current === input) { input.applied?.(input.value); record() }
+      return true
+    }).catch(reason => {
+      if (input) input.failed = true
+      const message = reason instanceof Error ? reason.message : '未能应用修改。'
+      if (toggle.current) report(message)
+      else onError(message)
+      return false
+    }).finally(() => { pending.current = null; wait(false); onDirtyChange?.(!!editing.current) })
+    return pending.current
+  }
+  function flush(explicit = false) {
+    if (pending.current) return pending.current
+    const item = editing.current
+    if (!item) return Promise.resolve(true)
+    if (composing.current) report('请先完成输入法选字。')
+    else if (item.source !== source) report('原件已变化。输入仍在，按 Esc 取消后可重新选择。')
+    else if (!item.failed || explicit) return commit(() => item.write(item.value), item)
+    return Promise.resolve(false)
+  }
+  useImperativeHandle(ref, () => ({ flush: () => flush() }))
+  function field(label: string, value: string | number | undefined, write: (value: string) => string, wide = false, applied?: Draft['applied']) {
+    if (value === undefined) return null
+    return <label className={wide ? 'glx-time-wide' : undefined}>{label}
+      <input aria-label={label} disabled={locked} spellCheck={false} value={draft?.label === label ? draft.value : String(value)}
+        onChange={event => {
+          const text = event.currentTarget.value
+          if (draft && draft.label !== label) return
+          report('')
+          record(text === String(value) ? undefined : draft ? { ...draft, value: text, failed: false }
+            : { label, source, value: text, write, applied })
+        }} onBlur={() => void flush()} onKeyDown={event => {
+          if (event.nativeEvent.isComposing) return
+          if (event.key === 'Escape') { event.stopPropagation(); record(); report('') }
+          if (event.key === 'Enter') { event.preventDefault(); void flush(true) }
+        }} />
+    </label>
+  }
+  function close() {
+    if (blocked) return
+    player.stop()
+    show(false)
+    setDraw(false)
+    report('')
+    requestAnimationFrame(() => toggle.current?.focus({ preventScroll: true }))
+  }
+  function seek(seconds: number) {
+    setDraw(false)
+    selectStop(undefined)
+    choose('')
+    report('')
+    player.seek(seconds)
+  }
+  function changeTrack(track: GlxMotionTrack, at?: number) {
+    if (blocked) return
+    select(track.id)
+    selectStop(at)
+    choose('')
+    report('')
+    if (track !== selected) {
+      setDraw(false)
+      applyTo('one')
+      player.stop()
+      if (at !== undefined) pendingSeek.current = (track.delay ?? 0) + at * (track.duration ?? 0) / 100
+    }
+    else if (at !== undefined && !draw) player.seek((track.delay ?? 0) + at * (track.duration ?? 0) / 100)
+  }
+  function focusStop(n?: number) {
+    selectStop(n)
+    if (n !== undefined) player.place((selected.delay ?? 0) + n * duration / 100)
+  }
+  function updateFrame(change: FrameEdit) {
+    void commit(() => selected.editFrame(change, scope)).then(ok => {
+      if (ok) focusStop(change.remove ? undefined : change.percent ?? change.at)
+    })
+  }
+  useEffect(() => {
+    if (!open) return
+    function key(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented || editing.current) return
+      event.preventDefault()
+      if (drag) move(undefined)
+      else if (draw) setDraw(false)
+      else close()
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  })
+
+  // The ruler stays fixed during a drag. A track spanning its right edge
+  // extends the ruler only after the source accepts the user's change.
+  const origin = Math.min(0, ...tracks.map(t => t.delay ?? 0))
+  const span = Math.max(1, Math.max(...tracks.map(endOf)) - origin) * 1.25
+  const pos = (seconds: number) => (seconds - origin) / span * 100 + '%'
+  function start(event: PointerEvent<HTMLElement>, track: GlxMotionTrack, part: string, at?: number) {
+    event.preventDefault()
+    event.stopPropagation()
+    if (blocked || event.button !== 0) return
+    changeTrack(track, at)
+    if (track.duration === undefined || part !== 'end' && part !== 'frame' && track.delay === undefined) return
+    const row = event.currentTarget.closest('.glx-time-lane')!
+    event.currentTarget.setPointerCapture(event.pointerId)
+    move({ track, source, part, start: event.clientX, seconds: span / row.getBoundingClientRect().width,
+      delay: track.delay ?? 0, duration: track.duration, at, percent: at })
+  }
+  function update(event: PointerEvent<HTMLElement>, release = false) {
+    if (!drag || !event.currentTarget.hasPointerCapture(event.pointerId)) return
+    const { track, part, seconds, at } = drag
+    const baseDuration = track.duration!, baseDelay = track.delay ?? 0
+    const next = { ...drag }
+    const delta = (event.clientX - drag.start) * seconds
+    const snap = (n: number) => event.altKey ? round(n) : Math.round(n * (event.shiftKey ? 10 : 100)) / (event.shiftKey ? 10 : 100)
+    if (at !== undefined) next.percent = clamp(snap(at + delta * 100 / baseDuration), 0, 100)
+    else if (part === 'end') next.duration = Math.max(.01, snap(baseDuration + delta))
+    else {
+      next.delay = Math.max(origin, snap(baseDelay + delta))
+      if (part === 'start') {
+        next.delay = Math.min(next.delay, baseDelay + baseDuration - .01)
+        next.duration = round(baseDuration - next.delay + baseDelay)
+      }
+    }
+    if (!release) return move(next)
+    move(undefined)
+    if (blocked || Math.abs(event.clientX - drag.start) < 2) return
+    if (source !== drag.source) return report('原件已变化，请重新拖动。')
+    if (at !== undefined) return updateFrame({ at, percent: next.percent })
+    const patch: MotionTiming = {}
+    if (next.delay !== baseDelay) patch.delay = next.delay
+    if (next.duration !== baseDuration) patch.duration = next.duration
+    if (Object.keys(patch).length) void commit(() => track.write(patch, scope))
+  }
+  const handlers = {
+    onPointerMove: (e: PointerEvent<HTMLElement>) => update(e),
+    onPointerUp: (e: PointerEvent<HTMLElement>) => update(e, true),
+    onPointerCancel: () => move(undefined),
+  }
+  function row(track: GlxMotionTrack) {
+    const timing = track === drag?.track ? drag : track
+    const startAt = timing.delay ?? track.previewDelay
+    const length = timing.duration
+    return <div className="glx-time-row" key={track.id} data-selected={track === selected}>
+      <button type="button" className="glx-time-name" title={track.selector + ' · ' + track.name}
+        onClick={() => changeTrack(track)}>{track.label || track.selector} · {track.name}</button>
+      <div className="glx-time-lane">
+        {length === undefined || startAt === undefined ? <small>时点或时长由程序控制</small> : <div className="glx-time-bar" title={track.name + ' · ' + length + ' 秒'}
+          data-fixed-start={track.delay === undefined}
+          style={{ left: pos(startAt), width: length / span * 100 + '%' }}
+          onPointerDown={e => start(e, track, 'body')} {...handlers}>
+          {track.delay !== undefined && <i data-part="start" title="调整起点，保留结束时间" onPointerDown={e => start(e, track, 'start')} {...handlers} />}
+          <span>{length}s{track.iterations === Infinity ? ' · ∞' : (track.iterations ?? 1) > 1 ? ' ×' + track.iterations : ''}</span>
+          <i data-part="end" title="调整结束时间" onPointerDown={e => start(e, track, 'end')} {...handlers} />
+          {length > 0 && track.frames.map(stop => {
+            const n = drag?.track === track && drag.at === stop.percent ? drag.percent! : stop.percent
+            return <button type="button" className="glx-time-diamond" key={stop.percent} style={{ left: n + '%' }}
+              title={n + '% · ' + Object.keys(stop.values).join('、')} aria-label={track.name + ' 关键帧 ' + n + '%'}
+              aria-pressed={selected === track && percent === stop.percent}
+              onPointerDown={e => {
+                if (track.editableFrames) start(e, track, 'frame', stop.percent)
+                else { e.stopPropagation(); changeTrack(track, stop.percent) }
+              }} onClick={e => { if (!e.detail) changeTrack(track, stop.percent) }} {...handlers} />
+          })}
+        </div>}
+      </div>
+    </div>
+  }
+  const activeGroup = selected?.group
+  const timing = selected && <div className="glx-time-settings">
+    {field('延时', selected.delay, text => selected.write({ delay: numeric(text) }, scope))}
+    {field('时长', selected.duration, text => selected.write({ duration: numeric(text) }, scope))}
+    {previous && previous.delay !== undefined && <select aria-label="对齐上一轨" value="" disabled={blocked}
+      title={'按“' + previous.label + '”当前时间调整延时'} onChange={e => {
+        const delay = e.currentTarget.value === 'start' ? previous.delay : round(endOf(previous))
+        if (delay !== undefined) void commit(() => selected.write({ delay }, scope))
+      }}>
+      <option value="" disabled>对齐上一轨</option>
+      <option value="start">对齐开头 · 同时</option>
+      {previous.duration !== undefined && previous.iterations !== undefined && previous.iterations !== Infinity &&
+        <option value="end">对齐末尾 · 接续</option>}
+    </select>}
+    {field('缓动', selected.easing, text => selected.write({ easing: text.trim() }, scope), true)}
+    {field('次数', selected.iterations === Infinity ? '∞' : selected.iterations,
+      text => selected.write({ iterations: ['∞','infinite'].includes(text.trim()) ? Infinity : numeric(text) }, scope))}
+    {selected.direction && <select aria-label="播放方向" disabled={blocked} value={selected.direction}
+      onChange={e => { const direction = e.currentTarget.value; void commit(() => selected.write({ direction }, scope)) }}>
+      <option value="normal">正向</option><option value="reverse">反向</option><option value="alternate">往返</option>
+      <option value="alternate-reverse">反向往返</option>
+    </select>}
+    {selected.fill && <select aria-label="结束保留" value={selected.fill} disabled={blocked}
+      onChange={e => { const fill = e.currentTarget.value; void commit(() => selected.write({ fill }, scope)) }}>
+      <option value="none">还原</option><option value="forwards">保留结尾</option>
+      <option value="backwards">预置开头</option><option value="both">保留两端</option>
+    </select>}
+    {selected.shared > 1 && <select aria-label="共享动画修改范围" disabled={blocked} value={scope}
+      onChange={e => applyTo(e.currentTarget.value === 'one' ? 'one' : 'all')}>
+      <option value="one">仅此处复制后改</option><option value="all">共用 · {selected.shared} 处</option>
+    </select>}
+    {selected.iterations === Infinity && <small>循环没有终点，预演一轮。跳转请另选触发。</small>}
+  </div>
+  const frameControls = selected?.editableFrames && <div className="glx-time-settings">
+    {frame ? field('位置 %', frame.percent, text => selected.editFrame({ at: frame.percent, percent: numeric(text) }, scope), false,
+      text => focusStop(numeric(text)))
+      : <span>在 {percent}%</span>}
+    <select aria-label="关键帧属性" disabled={blocked} value={current} onChange={e => choose(e.currentTarget.value)}>
+      {[...new Set([...keys, ...Object.keys(properties)])].map(key => <option key={key} value={key}>
+        {properties[key as keyof typeof properties] || key}{keys.includes(key) ? '' : ' ＋'}</option>)}
+    </select>
+    {field('属性值', frame?.values[current] ?? '', text =>
+      selected.editFrame({ at: frame?.percent, percent, values: { [current]: text } }, scope), true)}
+    {!frame && <button type="button" disabled={blocked} onClick={() => {
+      const defaults: Record<string, string> = { translate: '0px 0px', rotate: '0deg', color: '#087e71',
+        'background-color': '#087e71', transform: 'none', filter: 'none' }
+      updateFrame({ percent, values: { [current]: defaults[current] ?? '1' } })
+    }}><DiamondPlus />新增关键帧</button>}
+    {frame && <button type="button" title="删除关键帧" aria-label="删除关键帧" disabled={blocked}
+      onClick={() => updateFrame({ at: frame.percent, remove: true })}><Trash2 /></button>}
+    {geometry && getFrame && <button type="button" disabled={blocked} aria-pressed={draw}
+      onClick={() => {
+        const el = getFrame()
+        if (!el || el.dataset.stale || el.dataset.syncing) return report('请先同步画面再编辑路径。')
+        player.stop(false)
+        setDraw(!draw)
+      }}><Route />画布路径</button>}
+    {draw && <small>拖动圆点，或在画布点出当前位置的位移。</small>}
+  </div>
+  const panel = open && <section className="glx-timeline" aria-label="动画时间轴"
+    onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}>
+    <div className="glx-time-tools">
+      <strong>时间轴</strong>
+      {selected && <>
+        <button type="button" aria-label={player.running ? '暂停预演' : '预演动画'} title={player.running ? '暂停' : '预演'}
+          disabled={!player.available || blocked} onClick={() => {
+            if (player.running) return player.pause()
+            selectStop(undefined)
+            choose('')
+            setDraw(false)
+            report('')
+            player.play()
+          }}>{player.running ? <Pause /> : <Play />}</button>
+        <button type="button" aria-label="复位预演" title="复位预演" onClick={() => {
+          player.stop(); selectStop(undefined); choose(''); setDraw(false)
+        }}><Square /></button>
+        <output>{player.position.toFixed(2)} s</output>
+        <button type="button" title="只预演选中的对象轨" aria-pressed={solo}
+          onClick={() => { player.stop(false); isolate(!solo) }}>{solo ? '仅此轨' : '触发组'}</button>
+        <span className="glx-time-trigger" title={activeGroup}>{activeGroup} · 相对触发时间</span>
+        <button type="button" disabled={zoom <= 1} aria-label="缩小时间轴" onClick={() => magnify(zoom / 2)}><Minus /></button>
+        <button type="button" disabled={zoom >= 16} aria-label="放大时间轴" onClick={() => magnify(zoom * 2)}><Plus /></button>
+      </>}
+      <button type="button" className="glx-time-close" disabled={blocked} aria-label="关闭时间轴" title="关闭时间轴" onClick={close}><X /></button>
+    </div>
+    {error && <div role="alert">{error}{draft && <button type="button" onClick={() => { record(); report('') }}>取消输入</button>}</div>}
+    {!selected ? <p>{result.error || '当前原件没有能定位到来源的动画，可选对象添加效果或打开源码。'}</p> : <>
+      <div className="glx-time-scroll">
+        <div style={{ width: zoom * 100 + '%' }}>
+          <div className="glx-time-ruler">
+            <span>对象 · 动效</span>
+            <div>
+              {Array.from({ length: zoom * 5 }, (_, i) => <span key={i} style={{ left: i * 20 / zoom + '%' }}>
+                {round(origin + span * i / (zoom * 5))}</span>)}
+              <input aria-label="播放头" type="range" step="any" min={origin} max={origin + span} disabled={blocked}
+                value={player.position} onChange={e => seek(Number(e.currentTarget.value))} />
+            </div>
+          </div>
+          {[...groups].map(([key, items]) =>
+            <div key={key} className="glx-time-group" data-current={currentGroup === items}>
+              <b>{items[0].group}</b>
+              {items.map(row)}
+              {items === currentGroup && <div className="glx-time-head"><i style={{ left: pos(player.position) }} /></div>}
+            </div>)}
+        </div>
+      </div>
+      {timing}
+      {frameControls}
+      {!player.available && <small>预演需可定位的关键帧和时长。可切到单轨或试运行查看真实效果。</small>}
+      {view && geometry && <GlxMotionPath frame={view} geometry={geometry} percent={percent}
+        disabled={blocked} edit={change => updateFrame({ ...change, at: change.at ?? selected.frames.find(f => f.percent === change.percent)?.percent })} />}
+    </>}
+  </section>
+  return <>
+    <button className="glx-time-open" ref={toggle} type="button" disabled={disabled} aria-expanded={open}
+      onClick={() => open ? close() : show(true)}><ListVideo />动画时间轴</button>
+    {panel && (root ? createPortal(panel, root) : panel)}
+  </>
+}

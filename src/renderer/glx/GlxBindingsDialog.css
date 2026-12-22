@@ -86,8 +86,36 @@
 .glx-bind footer svg, .glx-bind footer button { flex-shrink: 0; }
 .glx-bind footer span, .glx-bind footer strong { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .glx-bind footer .primary-button { margin-left: auto; }
+.glx-bind-origin, .glx-bind-uses, .glx-bind-publish {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  overflow-wrap: anywhere;
+}
+.glx-bind-origin strong { color: var(--accent); }
+.glx-bind-origin span { font-variant-numeric: tabular-nums; }
+.glx-bind-uses { max-height: 102px; overflow: auto; scrollbar-width: thin; }
+.glx-bind-uses button {
+  background: var(--accent-faint);
+  color: var(--accent);
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 3px 8px;
+  font-size: 12px;
+}
+.glx-bind-uses button:hover { border-color: var(--accent); }
+.glx-bind-destination { justify-self: start; }
+.glx-bind-publish { border-top: 1px solid var(--border); padding-top: 10px; }
+.glx-bind-publish label:first-child { width: 100%; }
+.glx-bind-publish label:not(:first-child) { display: inline-flex; align-items: center; gap: 5px; }
+.glx-bind-publish input[type=checkbox] { width: 14px; height: 14px; margin: 0; padding: 0; accent-color: var(--accent); }
+.glx-bind fieldset > .glx-bind-row > button { flex: none; }
 .glx-bind button:disabled { opacity: .55; }
 @media (max-width: 640px) {
+  .glx-bind-row { flex-wrap: wrap; }
+  .glx-bind-row label { min-width: 110px; }
+  .glx-bind footer { flex-wrap: wrap; padding: 8px 12px; }
   .glx-bind-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .glx-bind aside { display: flex; align-items: center; max-height: 80px; gap: 10px; padding: 7px 12px; }
   .glx-bind aside button { width: auto; white-space: nowrap; margin: 0; }

@@ -1,0 +1,49 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { executeGlxOffice } from '../../src/main/workbench/glx/GlxOffice'
+import { applyOfficeContentOffThread } from '../../src/main/workbench/office/officeContentWorker'
+import { GlxOfficeEditor } from '../../src/renderer/glx/GlxOfficeEditor'
+import { glxOfficeSession } from '../helpers/glxOfficeSession'
+
+it('opens the original cell, seeds bindings and places the current selection only after applying the pending value', async () => {
+  const browserArray = globalThis.Uint8Array
+  globalThis.Uint8Array = Object.getPrototypeOf(Buffer.prototype).constructor
+  onTestFinished(() => { cleanup(); globalThis.Uint8Array = browserArray; vi.restoreAllMocks() })
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(920)
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(380)
+  if (!HTMLElement.prototype.scrollIntoView) {
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: () => {} })
+    onTestFinished(() => { Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView') })
+  }
+
+  const path = '班级.xlsx', sheet = '原表'
+  const { bytes } = await applyOfficeContentOffThread(undefined, { operation: 'create', format: 'xlsx',
+    sheets: [{ name: '备注', rows: [['说明']] }, { name: sheet, rows: [['班级', '人数'], ['甲', 42]] }] })
+  const h = await glxOfficeSession({ [path]: bytes })
+  const project = h.snapshot(), pageId = project.deck.pages[0].id
+  const frame = { x: 15, y: 15, w: 300, h: 150, z: 1 }
+  const block = { id: 'table', pageId, path, shared: true, frame }
+  project.canvas.blocks.push(block)
+  const onPlace = vi.fn(async () => {}), onBindings = vi.fn(), revision = h.session.revision
+  const editor = (page: number) => <GlxOfficeEditor path={path} project={project} pageId={pageId} placement={block}
+    point={{ x: 0, y: 0, page, cell: 'B2' }} onClose={() => {}} onPlace={onPlace} onBindings={onBindings}
+    bytes={h.bytes(path)} revision={revision} inspect={async () => h.read(path)}
+    edit={async (input, expectedRevision) => (await executeGlxOffice(h.session, 'office.edit', input, { expectedRevision })).data} />
+  const { rerender } = render(editor(2))
+  await screen.findByText(/已隐藏或移除/, {}, { timeout: 5000 })
+  expect(screen.queryByLabelText('备注!B2')).toBeNull()
+  rerender(editor(1))
+  const field = await screen.findByLabelText('原表!B2')
+  expect(field).toHaveValue('42')
+  fireEvent.click(screen.getByRole('button', { name: '联动与使用处' }))
+  expect(onBindings).toHaveBeenCalledWith({ sourcePath: path, sheet, range: 'B2', mode: 'links' })
+  fireEvent.doubleClick(field)
+  field.focus()
+  fireEvent.change(field, { target: { value: '58' } })
+  fireEvent.click(screen.getByRole('button', { name: '仅显示所选' }))
+  await waitFor(() => expect(onPlace).toHaveBeenCalledWith([{ op: 'block.update', blockId: 'table',
+    patch: { officeView: { format: 'xlsx', sheet, range: 'B2' } } }], ['table'], revision + 1), { timeout: 5000 })
+  const { inspection } = await h.read(path)
+  expect(inspection?.format === 'xlsx' && inspection.sheets[1].cells.find(c => c.cell === 'B2')?.value).toBe(58)
+}, 20000)

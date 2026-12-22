@@ -98,8 +98,8 @@ export async function prepareGlxReader(session: DocumentSession, snapshot: Docum
   const project = modelToProjectData(snapshot.model)
   const result = await compileDelivery(project, {
     ...delivery,
-    renderOffice: delivery.renderOffice && (async (name, bytes) => {
-      try { return await delivery.renderOffice!(name, bytes) }
+    renderOffice: delivery.renderOffice && (async (name, bytes, view) => {
+      try { return await delivery.renderOffice!(name, bytes, view) }
       catch (cause) {
         signal?.throwIfAborted()
         readerFailure('无法生成 Office 读者视图，请检查原件能否打开。', [name], cause)

@@ -1,4 +1,5 @@
 import { formatExecutionFileContext } from '../../../../shared/workbench/fileContext';
+import { glxFocusLabel } from '../../../../shared/workbench/executionDesktop';
 import { randomUUID } from 'node:crypto';
 import type { ConversationPatch, ConversationRecord } from '../../../../shared/workbench/conversations';
 import { HTML_DRAFT_COMMIT_ITEM_ID, type ExecutionBlobRef, type ExecutionEventInput, type ExecutionProjection } from '../../../../shared/workbench/executionEvents';
@@ -182,8 +183,9 @@ export class AcpExecutionController {
     if (!this.currentAuthority(authority)) { turn.html?.close(); return this.stopAcceptedBeforePrompt(turn); }
     const documentPrompt = currentPage ? input.text + '\n\n' + currentPage.text
       : documents.length ? input.text + '\n\n果铃文档引用（当前版本与范围，调用领域工具前重新读取）：\n'
-      + JSON.stringify(documents.map(({ documentId, epoch, revision, writable, selection, canvasPoint, glxSelection }) => ({
+      + JSON.stringify(documents.map(({ documentId, epoch, revision, writable, selection, canvasPoint, glxSelection, referenceId, displayLabel }) => ({
         documentId, epoch, revision, writable, selection, glxSelection,
+        glxReference: glxFocusLabel({ documentId, referenceId, displayLabel }),
         canvasPoint: canvasPoint && canvasPoint.epoch === epoch && canvasPoint.revision === revision
           && (glxSelection?.pageId === canvasPoint.surfaceId || selection?.some(scope => scope.kind === 'course-surface' && scope.surfaceId === canvasPoint.surfaceId)) ? canvasPoint : undefined,
       }))) : input.text;

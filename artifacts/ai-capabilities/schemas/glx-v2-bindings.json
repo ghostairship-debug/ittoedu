@@ -27,25 +27,87 @@
       "type": "string"
     },
     "__schema14": {
-      "maximum": 9007199254740991,
-      "minimum": -9007199254740991,
-      "type": "integer"
+      "$ref": "#/$defs/__schema15",
+      "description": "Allowed web source files. Omit for all, [] for none."
     },
     "__schema15": {
+      "items": {
+        "$ref": "#/$defs/__schema1"
+      },
+      "type": "array"
+    },
+    "__schema16": {
       "maximum": 9007199254740991,
       "minimum": -9007199254740991,
       "type": "integer"
     },
-    "__schema16": {
+    "__schema17": {
+      "maximum": 9007199254740991,
+      "minimum": -9007199254740991,
+      "type": "integer"
+    },
+    "__schema18": {
       "items": {
         "$ref": "#/$defs/__schema13"
       },
       "minItems": 1,
       "type": "array"
     },
+    "__schema19": {
+      "maximum": 9007199254740991,
+      "minimum": -9007199254740991,
+      "type": "integer"
+    },
     "__schema2": {
       "$ref": "#/$defs/__schema1",
       "pattern": "\\.xlsx$"
+    },
+    "__schema20": {
+      "additionalProperties": false,
+      "properties": {
+        "cells": {
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema21"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/__schema13"
+          },
+          "type": "object"
+        },
+        "columns": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/__schema21"
+            },
+            "type": "array"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/__schema13"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "cells",
+        "columns"
+      ],
+      "type": "object"
+    },
+    "__schema21": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "__schema3": {
       "const": "rowPermutation",
@@ -211,6 +273,12 @@
               },
               "path": {
                 "$ref": "#/$defs/__schema1"
+              },
+              "prefix": {
+                "type": "string"
+              },
+              "suffix": {
+                "type": "string"
               }
             },
             "required": [
@@ -243,6 +311,9 @@
             "minItems": 1,
             "type": "array"
           },
+          "pages": {
+            "$ref": "#/$defs/__schema14"
+          },
           "path": {
             "$ref": "#/$defs/__schema2"
           },
@@ -269,20 +340,29 @@
           "aliases": {
             "$ref": "#/$defs/__schema12"
           },
+          "frozen": {
+            "$ref": "#/$defs/__schema20"
+          },
           "id": {
             "$ref": "#/$defs/__schema0"
+          },
+          "initial": {
+            "$ref": "#/$defs/__schema19"
           },
           "input": {
             "$ref": "#/$defs/__schema13"
           },
           "maximum": {
-            "$ref": "#/$defs/__schema15"
+            "$ref": "#/$defs/__schema17"
           },
           "minimum": {
-            "$ref": "#/$defs/__schema14"
+            "$ref": "#/$defs/__schema16"
           },
           "outputs": {
-            "$ref": "#/$defs/__schema16"
+            "$ref": "#/$defs/__schema18"
+          },
+          "pages": {
+            "$ref": "#/$defs/__schema14"
           },
           "path": {
             "$ref": "#/$defs/__schema2"

@@ -19,7 +19,7 @@ import { dispatchRevealInExplorer } from './revealInExplorer'
 import { useDismissableDetails } from '../ui/useDismissableDetails'
 import { type ConversationRecord } from '../../shared/workbench/conversations'
 import { parseExecutionCommand, type ExecutionRunRecord, type ExecutionContentOutput } from '../../shared/workbench/execution'
-import { captureRendererTiming, disclosedExecutionSettings, executionSelectionTargetSchema, glxPageSelections, type ExecutionDesktopAPI, type ExecutionDocumentReference, type ExecutionSendInput, type ExecutionSubmissionMode, type ExecutionSubmissionRecord } from '../../shared/workbench/executionDesktop'
+import { captureRendererTiming, disclosedExecutionSettings, executionSelectionTargetSchema, glxFocusLabel, glxPageSelections, type ExecutionDesktopAPI, type ExecutionDocumentReference, type ExecutionSendInput, type ExecutionSubmissionMode, type ExecutionSubmissionRecord } from '../../shared/workbench/executionDesktop'
 import { emptyExecutionProjection, foldExecutionEvents, type ExecutionEvent, type ExecutionProjection } from '../../shared/workbench/executionEvents'
 import type { ExecutionTimelineEntryPage, ExecutionTimelinePageRequest, ExecutionTimelineWindowControl } from '../../shared/workbench/executionTimelineWindow'
 import type { InputAttachmentReference } from '../../shared/workbench/attachments'
@@ -1680,6 +1680,24 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
     void submit('queue', { contentOutput: request.contentOutput })
   }
   useEffect(() => workbenchSelection.onRequest(request => contextualHandler.current(request)), [])
+  // A modal cannot leave the selected origin in focus after closing. Capture
+  // while it is still in front, then pin it beside the existing draft.
+  useEffect(() => workbenchSelection.onAppendGlxFocus(async (documentId, focus) => {
+    const owner = activeRef.current
+    if (!owner || busy || submittingRef.current) throw new Error('助手尚未就绪，请稍后再引用。')
+    const captured = await captureDocuments(true, false)
+    const added = captured.filter(value => value.documentId === documentId && glxFocusLabel(value))
+    if (!added.length || JSON.stringify(workbenchSelection.getGlxFocus(documentId)) !== JSON.stringify(focus)
+      || activeRef.current?.conversationId !== owner.conversationId || submittingRef.current)
+      throw new Error('选择或会话已改变，请再引用一次。')
+    const refs = pinReferences(documentsRef.current, added)
+    pinDraftContext(owner.conversationId, refs)
+    await persist(refs)
+    if (activeRef.current?.conversationId === owner.conversationId) {
+      surface?.expand()
+      requestAnimationFrame(() => composerRef.current?.focus())
+    }
+  }), [busy, captureDocuments, surface])
   /** "+" menu: reference the current document, or its current selection, for this message. */
   const changeSelection = async (requireSelection = true, replaceStale = false, wholeDocument = false) => {
     const owner = activeRef.current, ticket = generation.current
@@ -1690,9 +1708,10 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       const captured = await captureDocuments(true, false)
       if (!stillOwned()) return
       if (!captured.length) throw new Error('当前没有打开的文档，原引用仍保留。')
-      if (requireSelection && !captured.some(value => value.selection?.length || value.glxSelection?.blockIds.length)) throw new Error('当前没有有效选区，原引用仍保留。')
+      if (requireSelection && !captured.some(value => glxFocusLabel(value) || value.selection?.length || value.glxSelection?.blockIds.length)) throw new Error('当前没有有效选区，原引用仍保留。')
       const split = splitComposerReferences(captured)
       const added = wholeDocument ? captured.map(wholeDocumentReference)
+        : requireSelection && captured.some(glxFocusLabel) ? captured.filter(glxFocusLabel)
         : requireSelection ? split.filter(reference => reference.selection?.some(target => target.kind !== 'course-surface'))
         : split.filter(reference => !reference.selection || reference.selection[0]?.kind === 'course-surface')
       if (!added.length) throw new Error('当前没有有效选区，原引用仍保留。')
@@ -1772,7 +1791,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
       const clicked = referenceId ? documentsRef.current.find(value => referenceIdentity(value) === referenceId) : undefined
       const page = clicked?.selection?.[0]
       const removed = referenceId ? documentsRef.current.filter(value => referenceIdentity(value) === referenceId
-        || clicked?.pinned === false && value.pinned === false && value.documentId === clicked.documentId &&
+        || clicked?.pinned === false && !glxFocusLabel(clicked) && value.pinned === false && value.documentId === clicked.documentId &&
           (!page || page.kind === 'course-surface' && value.selection?.some(item => item.kind === 'course-instance' && item.surfaceId === page.surfaceId))) : documentsRef.current
       for (const reference of removed) {
         removedAutomatic.current.add(referenceIdentity(reference))
@@ -2017,7 +2036,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
   const changedFocus = glxDraft && currentContext.length > 0 && currentContext.some(reference =>
     !documents.some(value => value.documentId === reference.documentId && value.epoch === reference.epoch && value.revision === reference.revision
       && (referenceIdentity(value) === referenceIdentity(reference) && canonicalJSON(value.canvasPoint) === canonicalJSON(reference.canvasPoint)
-        || !value.selection && reference.glxSelection && canonicalJSON(value.glxSelection) === canonicalJSON(reference.glxSelection))))
+        || !value.selection && !glxFocusLabel(reference) && reference.glxSelection && canonicalJSON(value.glxSelection) === canonicalJSON(reference.glxSelection))))
   const referenceDetails = <>
     {changedFocus && <button type="button" disabled={busy} onClick={() => applyCurrentSelection()}>改用当前选择</button>}
     {contextFrozen && documents.some(isGlxReference) && <button type="button" disabled={busy} onClick={() => applyCurrentSelection(true)}>清空并恢复跟随</button>}
@@ -2062,7 +2081,7 @@ export const ExecutionAssistant = forwardRef<ExecutionAssistantHandle, Execution
         return <div className="execution-assistant__chip" key={identity}>
           {panelControls && <small>{value.pinned ? '已固定' : glxDraft ? '起草时' : '跟随当前选区'}</small>}
           <ReferenceFilename name={name} path={path} />
-          <ReferenceScopePicker name={name} path={path} label={value.selection?.length ? value.displayLabel ?? '所选内容' : isGlxReference(value) ? '全作' : '整个文档'}
+          <ReferenceScopePicker name={name} path={path} label={glxFocusLabel(value) ?? (value.selection?.length ? value.displayLabel ?? '所选内容' : isGlxReference(value) ? '全作' : '整个文档')}
             location={details?.location ?? documentReferenceLocation(value)}
             options={choices.map(option => ({ ...option, available: Boolean(option.target) }))} disabled={busy}
             onSelect={choice => { const target = choices.find(option => option.id === choice)?.target; if (target) switchDocumentScope(value, target) }} />

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { blocksForPage, type ProjectData } from '../../core/v2/guolingProject'
+import { blocksForPage, blockVisibleForReader, type ProjectData } from '../../core/v2/guolingProject'
+import { representative, type Thumbnail } from './glxRepresentative'
 import { bytesToDataUrl } from '../export/base64'
 import type { Page } from './glxPageOperations'
 
@@ -18,12 +19,21 @@ function localPath(path: string, reference: string) {
 
 // Render markup in an SVG image, never as a live document in the authoring
 // window. The template stays inert. Leave offscreen pages unparsed.
-function staticOriginal(files: ProjectData['files'], path: string, width: number, height: number) {
+function staticOriginal(files: ProjectData['files'], path: string, width: number, height: number, target?: Thumbnail) {
   const source = files[path]
   if (!/\.html?$/i.test(path) || typeof source !== 'string') return image(files, path)
   const template = document.createElement('template')
-  template.innerHTML = source
+  const display = target && representative(source, target)
   const fragment = template.content
+  if (display?.summary) {
+    const summary = document.createElement('article')
+    summary.style.cssText = 'padding:8%;background:#f6f8fc;color:#253148;box-sizing:border-box;height:100%;overflow-wrap:anywhere;font:600 ' + width / 14 + 'px/1.4 sans-serif'
+    const label = document.createElement('div')
+    label.style.cssText = 'color:#526c8b;font-size:65%;margin-bottom:5%'
+    label.textContent = display.label + ' · 提要'
+    summary.append(label, display.summary)
+    fragment.append(summary)
+  } else template.innerHTML = display?.projection ?? source
   fragment.querySelectorAll('script, iframe, frame, object, embed, base, meta, title, video, audio, source').forEach(n => n.remove())
   fragment.querySelectorAll('img').forEach(node => {
     node.removeAttribute('srcset')
@@ -50,12 +60,12 @@ function staticOriginal(files: ProjectData['files'], path: string, width: number
   return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
 }
 
-function Original({ files, path, width, height }: {
-  files: ProjectData['files']; path: string; width: number; height: number
+function Original({ files, path, width, height, target }: {
+  files: ProjectData['files']; path: string; width: number; height: number; target?: Thumbnail
 }) {
   const url = useMemo(() => {
-    try { return staticOriginal(files, path, width, height) } catch { return undefined }
-  }, [files, path, width, height])
+    try { return staticOriginal(files, path, width, height, target) } catch { return undefined }
+  }, [files, path, width, height, target])
   const [failed, fail] = useState<string>()
   return url && failed !== url ? <img draggable={false} alt="" src={url} onError={() => fail(url)} />
     : <span className="glx-rail-fallback">{path.split('.').at(-1)?.toUpperCase()}</span>
@@ -72,12 +82,15 @@ export function GlxPageThumbnail({ page, project, thumbnail }: { page: Page; pro
   }, [])
   const color = page.background?.color ?? project.deck.background?.color
   const background = page.background?.image ?? project.deck.background?.image
-  const layers = visible && !thumbnail ? blocksForPage(project, page.id).filter(b => !b.hidden) : []
+  const snapshot = page.thumbnail ? undefined : thumbnail
+  const state = page.thumbnail?.kind === 'state'
+    ? project.canvas.states.find(s => s.pageId === page.id && s.id === page.thumbnail?.id) : undefined
+  const layers = visible && !snapshot ? blocksForPage(project, page.id).filter(b => state ? blockVisibleForReader(b, state) : !b.hidden) : []
   return <span className="glx-rail-preview" ref={ref} aria-hidden>
     <span className="glx-rail-thumbnail" style={{ aspectRatio: page.width / page.height, backgroundColor: color }}>
-      {visible && (thumbnail ? <img src={thumbnail} draggable={false} alt="" /> : <>
+      {visible && (snapshot ? <img src={snapshot} draggable={false} alt="" /> : <>
         {background && <Original files={project.files} path={background} width={page.width} height={page.height} />}
-        <Original files={project.files} path={page.path} width={page.width} height={page.height} />
+        <Original files={project.files} path={page.path} width={page.width} height={page.height} target={page.thumbnail} />
         {layers.map(({ id, path, frame: f, rotation, opacity }) => <span key={id} style={{
           position: 'absolute', left: f.x / page.width * 100 + '%', top: f.y / page.height * 100 + '%',
           width: f.w / page.width * 100 + '%', height: f.h / page.height * 100 + '%', opacity,

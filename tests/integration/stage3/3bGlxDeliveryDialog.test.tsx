@@ -116,6 +116,29 @@ it('locates a shared original without guessing a placement and retries against t
   expect(submitDraft).toHaveBeenLastCalledWith(7, { type: 'reader', profile: 'enhanced', protection: { preventCopy: true, visibleWatermark: '本月' } })
 })
 
+it('embeds only the checked Office source in the live project without saving a separate copy', async () => {
+  const previewOfficeCopy = vi.fn(async () => ({
+    revision: 4, skipped: [], groups: ['甲', '乙'].map(id => ({ id, kind: 'include', source: 'A.glx',
+      embedded: { projectId: 'A', assetId: id + '/报名.xlsx', name: '报名.xlsx' },
+      consumers: [{ document: '通知.docx', count: 2, locations: ['正文'] }] })),
+  }))
+  const saveIndependentCopy = vi.fn(), onEmbedOffice = vi.fn(async () => {}), deliver = vi.fn()
+  vi.stubGlobal('desktopAPI', { documents: { previewOfficeCopy, saveIndependentCopy } })
+  render(<GlxDeliveryDialog files={['通知.docx']} protectedByPassword={false} documentId="active" epoch="one"
+    revision={4} workspaceDirectory="D:/数据" onEmbedOffice={onEmbedOffice} onClose={vi.fn()} deliver={deliver} />)
+  choose('可编辑工程')
+  choose('嵌入当前稿')
+  const apply = screen.getByRole('button', { name: '将所选外链嵌入当前稿' })
+  expect(apply).toBeDisabled()
+  fireEvent.click(await screen.findByRole('checkbox', { name: /乙\/报名.xlsx/ }))
+  expect(screen.getByRole('checkbox', { name: /甲\/报名.xlsx/ })).not.toBeChecked()
+  fireEvent.click(apply)
+  expect(await screen.findByText('当前稿已嵌入 2 处引用')).toBeVisible()
+  expect(onEmbedOffice).toHaveBeenCalledExactlyOnceWith({ selected: ['乙'], directory: 'D:/数据' })
+  expect(saveIndependentCopy).not.toHaveBeenCalled()
+  expect(deliver).not.toHaveBeenCalled()
+})
+
 it('saves an independent project without implicit external files and revalidates selected Office sources after changes', async () => {
   const preview = {
     revision: 4,

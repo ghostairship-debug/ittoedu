@@ -157,7 +157,7 @@ export function GlxPageRail(props: Props) {
       setEditing({ kind: 'options', id })
     }
     return <div key={id} className="glx-rail-card">
-      <button type="button" ref={active ? current : undefined} className="glx-rail-page"
+      <button type="button" ref={active ? current : undefined} className="glx-rail-page" data-page-id={id}
         aria-current={active ? 'page' : undefined} aria-pressed={ids.includes(id)} title={item.title}
         data-drop={drag?.over === id ? drag.after ? 'after' : 'before' : undefined} draggable={!busy && !readOnly}
         onClick={event => select(id, event)} onDoubleClick={() => expanded ? switchView('strip') : rename(id)}
@@ -243,6 +243,22 @@ export function GlxPageRail(props: Props) {
   const selected = [...sections].find(([, section]) => section.path.length === path.length && section.ids.includes(page.id))
   const adding = editing?.id === page.id && (editing.kind === 'new' || editing.kind === 'child')
   const commands = { ...props, page, ids, close, run }
+  const states = project.canvas.states.filter(s => s.pageId === page.id)
+  const representative = !multiple && (states.length > 0 || !!page.thumbnail) && <div className="glx-rail-line">
+    <span>缩略图</span><select aria-label="缩略图代表画面" disabled={readOnly}
+      value={page.thumbnail ? page.thumbnail.kind === 'state' ? 'state/' + page.thumbnail.id : 'original' : ''}
+      onChange={event => {
+        const id = event.target.value.slice('state/'.length)
+        void run(() => onEdit([{ op: 'page.update', pageId: page.id, patch: { thumbnail: id ? { kind: 'state', id } : null } }]),
+          undefined, undefined, true)
+      }}>
+      <option value="">默认画面</option>
+      {page.thumbnail && page.thumbnail.kind !== 'state' && <option value="original" disabled>
+        {page.thumbnail.kind === 'element' ? '原件内页' : '原件提要'} · {page.thumbnail.id}
+      </option>}
+      {states.map(s => <option key={s.id} value={'state/' + s.id}>{s.name}</option>)}
+    </select>
+  </div>
   const settings = <div className="glx-rail-line">
     <span>章节</span><select aria-label="所属章节" title="批量归章" disabled={readOnly} value={multiple ? 'batch' : selected?.[0] ?? ''}
       onChange={event => assignChapter(event.target.value)}>
@@ -320,7 +336,7 @@ export function GlxPageRail(props: Props) {
       {nameForm(editing.kind === 'child' ? '子章节名称' : '新章节名称', '', name =>
         chapter({ type: 'add', path: [...(editing.kind === 'child' ? path : []), name], pageIds: ids }))}
     </div>}
-    {editing?.kind === 'options' && editing.id === page.id && <PageDetails {...commands} settings={!expanded && settings}
+    {editing?.kind === 'options' && editing.id === page.id && <PageDetails {...commands} settings={<>{!expanded && settings}{representative}</>}
       reveal={() => switchView('strip')} run={commit => void run(commit, undefined, undefined, true)}
       rename={() => rename(page.id)} duplicate={() => duplicate(ids)} remove={() => remove(ids)}
       entry={entry.id === page.id} setEntry={setEntry} />}

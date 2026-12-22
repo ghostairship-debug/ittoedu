@@ -129,5 +129,5 @@ it('blocks save during composition and commits only the completed camera name', 
   fireEvent.compositionEnd(label)
   await act(async () => { expect(await h.flush()).toBe(true) })
   expect(h.edit).toHaveBeenCalledExactlyOnceWith([{ op: 'camera.add',
-    camera: { id: expect.any(String), name: '镜头细节', pageId: 'one', blockId: 'one-block' } }])
+    camera: { id: expect.any(String), name: '镜头细节', pageId: 'one', blockId: 'one-block', seconds: .4, easing: 'ease-in-out' } }])
 })

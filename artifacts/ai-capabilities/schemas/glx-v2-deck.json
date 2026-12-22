@@ -16,6 +16,22 @@
           "minItems": 1,
           "type": "array"
         },
+        "flowPosition": {
+          "additionalProperties": false,
+          "properties": {
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "type": "object"
+        },
         "height": {
           "$ref": "#/$defs/__schema3"
         },
@@ -29,8 +45,14 @@
           "items": {
             "additionalProperties": false,
             "properties": {
+              "back": {
+                "type": "boolean"
+              },
               "cameraId": {
                 "$ref": "#/$defs/__schema1"
+              },
+              "disabled": {
+                "type": "boolean"
               },
               "id": {
                 "$ref": "#/$defs/__schema1"
@@ -40,7 +62,6 @@
               }
             },
             "required": [
-              "pageId",
               "id"
             ],
             "type": "object"
@@ -50,8 +71,125 @@
         "path": {
           "$ref": "#/$defs/__schema2"
         },
+        "thumbnail": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/__schema1"
+                },
+                "kind": {
+                  "const": "state",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "id"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/__schema1"
+                },
+                "kind": {
+                  "const": "step",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "id"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/__schema1"
+                },
+                "kind": {
+                  "const": "element",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "id"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "attribute": {
+                  "enum": [
+                    "id",
+                    "key",
+                    "code",
+                    "slug",
+                    "uuid"
+                  ],
+                  "type": "string"
+                },
+                "host": {
+                  "$ref": "#/$defs/__schema1"
+                },
+                "id": {
+                  "$ref": "#/$defs/__schema1"
+                },
+                "kind": {
+                  "const": "record",
+                  "type": "string"
+                },
+                "tag": {
+                  "$ref": "#/$defs/__schema1"
+                },
+                "textIndex": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "id",
+                "host",
+                "tag",
+                "attribute"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "title": {
           "$ref": "#/$defs/__schema1"
+        },
+        "transition": {
+          "additionalProperties": false,
+          "properties": {
+            "effect": {
+              "enum": [
+                "fade",
+                "slide"
+              ],
+              "type": "string"
+            },
+            "seconds": {
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "seconds",
+            "effect"
+          ],
+          "type": "object"
         },
         "width": {
           "$ref": "#/$defs/__schema3"

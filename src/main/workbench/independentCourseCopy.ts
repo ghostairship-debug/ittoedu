@@ -16,7 +16,7 @@ import { operateWorkspaceFiles } from './workspaceFilesDesktopService'
 
 type Documents = Pick<DocumentHostService, 'registry' | 'fileCoordinator' | 'assertFileAvailable'>
 
-function workbookReader(binding: DocumentBinding, directory?: string) {
+export function officeSourceReader(binding: DocumentBinding, directory?: string) {
   async function resolveRoot() {
     if (!directory) throw new Error('请打开来源工作簿所在的工作空间。')
     const root = await operateWorkspaceFiles({ type: 'root', directory })
@@ -41,7 +41,7 @@ export async function previewOfficeCopy(documents: Documents, documentId: string
   const snapshot = await documents.registry.get(documentId).drain()
   if (snapshot.epoch !== epoch || !isGlxV2Model(snapshot.model)) throw new Error('工程已关闭或重开，请重新选择。')
   const { portableOfficeCopy } = await import('./portableOfficeCopy.js')
-  const { summary } = await portableOfficeCopy(snapshot.model, workbookReader(snapshot.binding, directory))
+  const { summary } = await portableOfficeCopy(snapshot.model, officeSourceReader(snapshot.binding, directory))
   return { ...summary, revision: snapshot.revision }
 }
 
@@ -77,7 +77,7 @@ export async function saveIndependentCourseCopy(window: BrowserWindow, documents
   let model: Extract<DocumentModel, { kind: 'text' }> = original, converted = 0
   if (office?.selected.length) {
     const { portableOfficeCopy } = await import('./portableOfficeCopy.js')
-    const result = await portableOfficeCopy(original, workbookReader(binding, office.directory), office.selected)
+    const result = await portableOfficeCopy(original, officeSourceReader(binding, office.directory), office.selected)
     model = result.model
     converted = result.converted
   }

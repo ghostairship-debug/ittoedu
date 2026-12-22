@@ -1,4 +1,4 @@
-import type { ExecutionDocumentReference, ExecutionSelectionTarget } from '../../shared/workbench/executionDesktop'
+import { glxFocusLabel, type ExecutionDocumentReference, type ExecutionSelectionTarget } from '../../shared/workbench/executionDesktop'
 import type { DocumentSnapshot } from '../../shared/workbench/document'
 import { modelToProjectData } from '../../core/v2/glxDocumentModel'
 import { blocksForPage } from '../../core/v2/guolingProject'
@@ -62,12 +62,13 @@ export function splitComposerReferences(captured: readonly ExecutionDocumentRefe
   })
 }
 export function isGlxReference(reference: ExecutionDocumentReference) {
-  return Boolean(reference.glxSelection || reference.displayLabel === '全作' || reference.selection?.some(target =>
+  return Boolean(glxFocusLabel(reference) || reference.glxSelection || reference.displayLabel === '全作' || reference.selection?.some(target =>
     target.kind === 'course-instance' || target.kind === 'course-surface' || target.kind === 'source-asset'))
 }
 /** A canvas focus already locates its parent page. Keep page/file choices available without adding duplicate context. */
 export function automaticComposerReferences(captured: readonly ExecutionDocumentReference[]) {
   return captured.flatMap(reference => {
+    if (glxFocusLabel(reference)) return [{ ...reference, pinned: false }]
     const split = splitComposerReferences([reference])
     if (reference.selection?.some(target => target.kind === 'source-asset')) return split.slice(1)
     if (!reference.selection && reference.glxSelection?.blockIds.length) {
@@ -107,7 +108,7 @@ export function mergeAutomaticReferences(current: readonly ExecutionDocumentRefe
   })
   for (const reference of [...pins, ...automatic]) {
     if (!reference.pinned && removed.has(referenceIdentity(reference))) continue
-    const target = JSON.stringify([reference.documentId, reference.selection ?? []])
+    const target = glxFocusLabel(reference) ? referenceIdentity(reference) : JSON.stringify([reference.documentId, reference.selection ?? []])
     const fixed = merged.get(target)
     if (!fixed) merged.set(target, reference)
     else if (!reference.pinned && reference.canvasPoint && fixed.epoch === reference.epoch)
@@ -133,6 +134,11 @@ export function documentScopeOptions(reference: ExecutionDocumentReference, curr
     { id: 'file', label: whole.displayLabel === '全作' ? '全作' : '整个文档', target: whole },
   ]
   if (paged || page) options.push({ id: 'page', label: '当前页', target: page })
+  const focus = glxFocusLabel(currentScope)
+  if (focus) {
+    options.push({ id: 'selection', label: focus, target: currentScope })
+    return options
+  }
   options.push({ id: 'selection', label: label === '所选对象' ? '当前对象' : label, target: currentScope && targets.length
     ? { ...currentScope, selection: targets, referenceId: `${currentScope.documentId}:target:${JSON.stringify(targets.length === 1 ? targets[0] : targets)}`, displayLabel: label }
     : undefined })
@@ -140,6 +146,8 @@ export function documentScopeOptions(reference: ExecutionDocumentReference, curr
 }
 
 export function documentReferenceLocation(reference: ExecutionDocumentReference, snapshot?: DocumentSnapshot): string | undefined {
+  const focus = glxFocusLabel(reference)
+  if (focus) return focus
   const project = snapshot?.model.resources.glx && snapshot.epoch === reference.epoch && snapshot.revision === reference.revision
     ? modelToProjectData(snapshot.model) : undefined
   const title = (id: string) => project?.deck.pages.find(page => page.id === id)?.title ?? id

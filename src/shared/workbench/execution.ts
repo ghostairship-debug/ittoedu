@@ -67,6 +67,8 @@ export interface ExecutionStart extends TaskCapabilitySelection {
   documents: readonly { documentId: string; epoch?: string; revision?: number; pinned?: boolean;
     canvasPoint?: ExecutionSendInput['documents'][number]['canvasPoint']
     glxSelection?: ExecutionSendInput['documents'][number]['glxSelection']
+    /** Optional UI descriptions of relationships or cells, separate from authorizations. */
+    glxReferences?: readonly string[]
     writable: readonly ToolTarget[]; selection?: readonly ToolTarget[] }[]
   contentOutput?: ExecutionContentOutput
   materials?: ExecutionMaterials

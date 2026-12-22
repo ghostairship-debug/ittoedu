@@ -26,6 +26,7 @@ export type LessonDocumentEditorHandle = Omit<SourceEditor, 'session'> & {
   insertGlx?(source: () => Promise<GlxImportSource | undefined>): Promise<void>
   glxOriginal?(): string | undefined
   glxSelection?(): { pageId: string; blockIds: string[] } | undefined
+  glxProject?(): import('../../../core/v2/guolingProject').ProjectData | undefined
   glxSelectedPages?(): string[]
   glxPoint?(): { surfaceId: string; revision: number; x: number; y: number; rendered: string } | undefined
   session: Pick<SourceEditor['session'], 'documentId' | 'committedDocument' | 'subscribe' | 'drain' | 'dispose'

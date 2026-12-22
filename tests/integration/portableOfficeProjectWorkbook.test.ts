@@ -9,6 +9,7 @@ import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
 import { documentHost } from '../../src/main/workbench/documentHost'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { previewOfficeCopy, saveIndependentCourseCopy } from '../../src/main/workbench/independentCourseCopy'
+import { operateGlx } from '../../src/main/workbench/glx/GlxDesktopService'
 import { readGlxWorkbook, workspaceEmbeddedWorkbooks } from '../../src/main/workbench/workspaceEmbeddedReferences'
 import { authorizeWorkspaceFilesRoot } from '../../src/main/workbench/workspaceFilesDesktopService'
 import { applyOfficeContent } from '../../src/main/workbench/office/OfficeContentService'
@@ -30,7 +31,7 @@ function withBooks(files: Record<string, Uint8Array>) {
     '.guoling/canvas.json': Buffer.from(JSON.stringify({ blocks, cameras: [], states: [] })) } })
 }
 
-it('carries only the selected workbook from another GLX, shared by Word and PPT at the corrected position', async () => {
+it('shares only the selected external workbook in a copy or in the live project, with one undo and a cold reopen', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'portable-project-book-'))
   selected.profile = path.join(root, 'profile')
   const docs = documentHost()
@@ -82,7 +83,51 @@ it('carries only the selected workbook from another GLX, shared by Word and PPT 
     const receipt = await saveIndependentCourseCopy({} as BrowserWindow, docs, documentId, epoch,
       { directory, revision, selected: [groups[0].id] })
     expect(receipt).toMatchObject({ converted: 2, remaining: 2 })
+    const original = await docs.internalAPI.read(documentId)
+    expect(inspectOfficeFields(original.model.resources.assets[word]).fields).toHaveLength(3)
+
+    // A separate, unsaved edit must survive the conversion and its undo.
+    const originalData = modelToProjectData(original.model)
+    const page = originalData.deck.pages[0].path
+    const scope = { documentId, epoch, baseRevision: revision }
+    await operateGlx(docs, undefined!, { ...scope, type: 'source', path: page, source: '<p>刚改的标题</p>' })
+    const embed = { ...scope, type: 'embed-office-links', directory, selected: [groups[0].id] }
+    await expect(operateGlx(docs, undefined!, embed)).rejects.toThrow('工程已更新')
+    const before = await docs.internalAPI.read(documentId)
+    await operateGlx(docs, undefined!, { ...embed, baseRevision: before.revision })
+    const after = await docs.internalAPI.read(documentId)
+    expect(after).toMatchObject({ dirty: true, binding: original.binding, undoDepth: before.undoDepth + 1 })
+    const live = modelToProjectData(after.model)
+    expect(live.manifest.projectId).toBe(originalData.manifest.projectId)
+    expect(live.files[page]).toBe('<p>刚改的标题</p>')
+    expect(live.bindings.links.map(link => link.to.path).sort()).toEqual([word, slides].sort())
+    expect(inspectOfficeFields(after.model.resources.assets[word]).fields)
+      .toMatchObject([{ source: { embedded: second } }, { source: { embedded: first } }])
+    const history = async (type: 'undo' | 'redo') => {
+      const baseRevision = docs.registry.get(documentId).readIdentity().revision
+      const result = await docs.internalAPI.dispatch({ documentId, epoch, baseRevision, actor: 'human',
+        operationId: 'external-' + type, mutation: { type } })
+      if ('code' in result) throw new Error(result.message)
+    }
+    await history('undo')
+    const restored = modelToProjectData((await docs.internalAPI.read(documentId)).model)
+    expect(restored.files[page]).toBe('<p>刚改的标题</p>')
+    expect(restored.files[name]).toBeUndefined()
+    expect(restored.bindings.links).toEqual([])
+    expect(inspectOfficeFields(restored.files[word] as Uint8Array).fields).toHaveLength(3)
+    await history('redo')
+    await docs.internalAPI.save(documentId)
     await fs.rename(file('A.glx'), file('已移走.glx'))
+    const cold = new DocumentHostService(path.join(root, 'cold'))
+    try {
+      const reopened = await cold.open(file('B.glx'))
+      const data = modelToProjectData(reopened.model)
+      expect(data.bindings.links).toEqual(live.bindings.links)
+      expect(data.manifest.projectId).toBe(originalData.manifest.projectId)
+      const edited = await editGlxWorkbook(cold, reopened.documentId, name, [{ sheet, cell: 'A2', value: 27 }])
+      expect(inspectOfficeFields(edited.resources.assets[word]).paragraphs[0].text).toBe('甲 27，乙 18，待核 18')
+      expect(inspectOfficeFields(edited.resources.assets[slides]).paragraphs[0].text).toBe('甲 27')
+    } finally { await closeTestDocuments(cold) }
 
     const { model: copied, documentId: copyId } = await docs.open(selected.path)
     const project = modelToProjectData(copied)
@@ -95,7 +140,8 @@ it('carries only the selected workbook from another GLX, shared by Word and PPT 
     const changed = await editGlxWorkbook(docs, copyId, name, [{ sheet, cell: 'A2', value: 24 }])
     expect(inspectOfficeFields(changed.resources.assets[word]).paragraphs[0].text).toBe('甲 24，乙 18，待核 18')
     expect(inspectOfficeFields(changed.resources.assets[slides]).paragraphs[0].text).toBe('甲 24')
-    expect(inspectOfficeFields((await docs.internalAPI.read(documentId)).model.resources.assets[word]).fields).toHaveLength(3)
+    expect(inspectOfficeFields((await docs.internalAPI.read(documentId)).model.resources.assets[word]).paragraphs[0].text)
+      .toBe('甲 18，乙 18，待核 18')
   } finally { await closeTestDocuments(docs); await fs.rm(root, { recursive: true, force: true }) }
 }, 30_000)
 

@@ -41,7 +41,7 @@ export function DeletePages({ project, impact, onEdit, close, run }: Actions & {
       }}>
         <option value="">{link.click?.emphasis ? '解除跳转，保留强调' : '解除'}</option>
         {options}
-        {(link.click || link.outlet) && !!cameras.length && <optgroup label="改接到镜头">
+        {(link.click || link.outlet || link.gesture) && !!cameras.length && <optgroup label="改接到镜头">
           {cameras.map(c => <option key={c.id} value={'camera:' + c.id} data-camera={c.id}>
             {remaining.find(p => p.id === c.pageId)?.title} · {c.name}
           </option>)}

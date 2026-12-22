@@ -167,3 +167,100 @@ it('整件点击不能与 HTML 自有交互叠加，镜头与页须匹配，零�
   const next = edit(session, { op: 'block.place', block: { ...place, onClick: { emphasis: { seconds: 0 } } } })
   expect(next.canvas.blocks.at(-1)?.onClick).toEqual({ emphasis: { seconds: 0 } })
 })
+
+it('图片手势沿用放置动作，复制页时重指落点和镜头，删除落点不改为单击', () => {
+  const project = fixture().snapshot()
+  project.files['icon.svg'] = '<svg/>'
+  project.canvas.blocks[0].path = 'icon.svg'
+  const session = new ProjectEditSession(project)
+  const source = { op: 'block.update', blockId: 'front' } as const
+  for (const trigger of ['dblclick', 'swipe-left', 'swipe-right', 'swipe-up', 'swipe-down'] as const) {
+    const onClick = { back: true, trigger }
+    expect(edit(session, { ...source, patch: { onClick } }).canvas.blocks[0].onClick).toEqual(onClick)
+  }
+  const before = session.revision
+  const drop = { trigger: 'drop', dropBlockId: 'back', pageId: 'a', cameraId: 'detail', emphasis: { seconds: .3 } } as const
+  const data = edit(session, { ...source, patch: { onClick: drop } },
+    { op: 'page.duplicate', pageId: 'a', newPageId: 'copy', path: 'copy.html' })
+  const reopened = parseProjectDocuments(serializeProjectDocuments(data), data.files)
+  expect(reopened.canvas.blocks.find(b => b.id === 'copy:front')?.onClick)
+    .toEqual({ ...drop, pageId: 'copy', cameraId: 'copy:detail', dropBlockId: 'copy:back' })
+  const remove = { op: 'block.remove', blockId: 'back' } as const
+  expect(() => session.edit({ operationId: 'old', expectedRevision: before, operations: [remove] })).toThrow('project-edit-conflict')
+  expect(edit(session, { op: 'camera.remove', cameraId: 'detail' }).canvas.blocks[0].onClick)
+    .toEqual({ trigger: 'drop', dropBlockId: 'back', emphasis: drop.emphasis })
+  expect(edit(session, remove).canvas.blocks[0].onClick).toBeUndefined()
+  session.undo()
+  const redirected = edit(session,
+    { op: 'block.duplicate', blockId: 'back', newBlockId: 'another' },
+    { ...source, patch: { onClick: { back: true, trigger: 'drop', dropBlockId: 'another' } } }, remove)
+  expect(redirected.canvas.blocks[0].onClick?.dropBlockId).toBe('another')
+})
+
+it('落点必须在拖动图片适用的页面上，全局落点随复制共享，不挤占 Office 操作', () => {
+  const project = fixture().snapshot()
+  project.files['doc.docx'] = new Uint8Array([1])
+  project.canvas.blocks[0].path = 'bg.png'
+  project.canvas.blocks[1].path = 'doc.docx'
+  const session = new ProjectEditSession(project)
+  const source = { op: 'block.update', blockId: 'front' } as const
+  const target = { op: 'block.update', blockId: 'back' } as const
+  const global = { layer: 'back', mode: 'all' } as const
+  const drop = { trigger: 'drop', dropBlockId: 'back', back: true } as const
+  for (const onClick of [{ ...drop, dropBlockId: undefined }, { ...drop, dropBlockId: 'local' },
+    { ...drop, dropBlockId: 'front' }, { ...drop, dropBlockId: 'missing' }, { ...drop, trigger: 'dblclick' as const }]) {
+    expect(() => edit(session, { ...source, patch: { onClick } })).toThrow()
+  }
+  expect(() => edit(session, { ...target, patch: { onClick: { trigger: 'dblclick', back: true } } })).toThrow('仅适用于图片')
+  const copied = edit(session, { ...target, patch: { global } }, { ...source, patch: { onClick: drop } },
+    { op: 'page.duplicate', pageId: 'a', newPageId: 'copy', path: 'copy.html' })
+  expect(copied.canvas.blocks.find(b => b.id === 'copy:front')?.onClick).toEqual(drop)
+  edit(session, { ...source, patch: { global } })
+  expect(() => edit(session, { ...target, patch: { global: { ...global, mode: 'except', pageIds: ['b'] } } })).toThrow('适用范围')
+  expect(() => edit(session, { ...target, patch: { global: null } })).toThrow('适用范围')
+})
+
+it('Office 取段、选页和取表区均按放置保存，复制可独立重设且不改原件', () => {
+  const project = fixture().snapshot()
+  const frame = project.canvas.blocks[0].frame
+  for (const path of ['book.xlsx', 'text.docx', 'show.pptx']) project.files[path] = new Uint8Array([1])
+  const session = new ProjectEditSession(project)
+  const table = { format: 'xlsx', sheet: '报表', range: 'A1:B3' } as const
+  const text = { format: 'docx', firstParagraph: 0, lastParagraph: 3 } as const
+  const slide = { format: 'pptx', slidePart: 'ppt/slides/slide3.xml' } as const
+  const next = edit(session,
+    { op: 'block.place', block: { id: 'table', path: 'book.xlsx', pageId: 'a', frame, officeView: table } },
+    { op: 'block.place', block: { id: 'sample', path: 'text.docx', pageId: 'a', frame, officeView: text } },
+    { op: 'block.place', block: { id: 'slide', path: 'show.pptx', pageId: 'a', frame, officeView: slide } },
+    { op: 'block.duplicate', blockId: 'table', newBlockId: 'range' },
+    { op: 'block.update', blockId: 'range', patch: { officeView: { ...table, range: 'c7' } } })
+  const reopened = parseProjectDocuments(serializeProjectDocuments(next), next.files)
+  expect(reopened.canvas.blocks.slice(3).map(b => b.officeView)).toEqual([table, text, slide, { ...table, range: 'C7' }])
+  expect(reopened.files).toEqual(project.files)
+  expect(() => edit(session, { op: 'block.update', blockId: 'sample', patch: { officeView: { ...text, firstParagraph: 5 } } })).toThrow()
+  expect(() => edit(session, { op: 'block.update', blockId: 'table', patch: { officeView: { ...table, range: 'A0:C3' } } })).toThrow()
+  expect(() => edit(session, { op: 'block.update', blockId: 'table', patch: { officeView: slide } })).toThrow('原件类型')
+  expect(edit(session, { op: 'block.update', blockId: 'range', patch: { officeView: null } }).canvas.blocks.at(-1)?.officeView).toBeUndefined()
+})
+
+it('按网页开放表格读数，保留文字前后缀、合法零值及脱开原件的试算序列', () => {
+  const project = fixture().snapshot()
+  project.files['book.xlsx'] = new Uint8Array([1])
+  const trial = { path: 'old.xlsx', sheet: '试算', id: 'keep', input: 'B7', outputs: ['C7'],
+    minimum: 0, maximum: 1, initial: 0, pages: ['a.html'], frozen: { cells: { B7: 0, C7: null }, columns: { C7: [0, 12] } } }
+  project.bindings.trials = [trial]
+  const session = new ProjectEditSession(project)
+  const publish = { op: 'workbook.publish' as const, path: 'book.xlsx', sheet: '实报', cells: ['B7'] }
+  const to = { path: 'a.html', field: 'total', prefix: '共 ', suffix: ' 元' }
+  const next = edit(session,
+    { ...publish, pages: ['A.HTML'] },
+    { ...publish, pages: ['a.html'] },
+    { ...publish, pages: ['b.html'] },
+    { op: 'binding.link', binding: { id: 'sales', from: { path: 'book.xlsx', sheet: '实报', field: 'B7' }, to } })
+  const reopened = parseProjectDocuments(serializeProjectDocuments(next), next.files)
+  expect(reopened.bindings.publicCells?.map(view => view.pages)).toEqual([['a.html'], ['b.html']])
+  expect(reopened.bindings.links[0].to).toEqual(to)
+  expect(reopened.bindings.trials).toEqual([trial])
+  trial.initial = 2
+  expect(() => parseProject(project)).toThrow('试算开场值超出允许范围')
+})

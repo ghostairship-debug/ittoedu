@@ -59,7 +59,7 @@ export async function planOfficeView(model: Model, instanceId: string, range: Of
 
 // Editor operations use zero-based positions. Move both ends when a change
 // precedes the crop and extend it when its first or last paragraph is split.
-function afterEdits(view: OfficeView, content?: OfficeEditContent, orders?: EmbeddedOfficeSnapshot['paragraphOrders']): OfficeViewRange {
+export function afterEdits(view: OfficeView, content?: OfficeEditContent, orders?: EmbeddedOfficeSnapshot['paragraphOrders']): OfficeViewRange {
   if (view.format !== 'docx' || content?.format !== 'docx' || !view.start && !view.end) return view
   let { start, end } = view
   for (const [step, edit] of content.edits.entries()) {

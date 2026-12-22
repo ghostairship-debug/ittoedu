@@ -15,6 +15,11 @@ import { ExecutionTimelineReadModel } from '../../src/shared/workbench/execution
 import type { ExecutionTimelineEntryPage } from '../../src/shared/workbench/executionTimelineWindow'
 import type { ExecutionSettingsView } from '../../src/shared/workbench/executionSettings'
 import type { ExecutionSettingsAPI } from '../../src/shared/workbench/executionSettingsDesktop'
+import { GlxAiDocument, useGlxAiFocus } from '../../src/renderer/glx/useGlxAiFocus'
+import { useGlxFlowFocus } from '../../src/renderer/glx/useGlxFlowFocus'
+import { glxFocusReferences } from '../../src/renderer/glx/glxAiFocus'
+import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
+import { createNamedSelectionFixture } from '../helpers/g20NamedSelectionFixture'
 import { workbenchSelection } from '../../src/renderer/workbench/SelectionContextController'
 import { XlsxChartSourceTabs } from '../../src/renderer/documentFiles/html/useXlsxChartSources'
 import { officeFocus } from '../../src/renderer/workbench/officeFocus'
@@ -1997,6 +2002,70 @@ it('uses GLX whole-work reference, independently appends pages and resumes follo
   await waitFor(() => expect(screen.getAllByRole('button', { name: /移除引用.*当前页面/ })).toHaveLength(1))
   expect(screen.queryByRole('button', { name: /移除引用.*全作/ })).toBeNull()
   expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('看这两页')
+})
+
+it('keeps multiple gesture destinations as context without expanding write scope', () => {
+  const project = modelToProjectData(createNamedSelectionFixture())
+  project.deck.pages.push(...['left', 'right'].map(id => ({ ...project.deck.pages[0]!, id, title: id })))
+  const [reference] = glxFocusReferences(project, { documentId: 'book', epoch: 'e', revision: 5, writable: [] },
+    { kind: 'gesture', source: '图片', triggerLabel: '拖拽', destinations: ['left', 'right', 'left'] },
+    { pageId: 'start', blockIds: ['first'] })
+  expect(reference!.displayLabel).toContain('left / right')
+  expect(reference!.selection).toEqual([
+    { kind: 'course-instance', surfaceId: 'start', instanceId: 'first' },
+    { kind: 'course-surface', surfaceId: 'left' }, { kind: 'course-surface', surfaceId: 'right' },
+  ])
+  expect(reference!.writable).toEqual([])
+})
+
+it('keeps the visible flow edge together while adding source cells to the same draft', async () => {
+  const { api } = executionFixture([conversation('flow-context', '编排引用')])
+  const project = modelToProjectData(createNamedSelectionFixture())
+  project.deck.pages[0]!.title = '封面'
+  project.deck.pages.push({ id: 'route', title: '详情', path: 'detail.html', width: 700, height: 400 })
+  const base = { documentId: 'book', epoch: 'e', revision: 5, writable: [{ kind: 'document' as const }] }
+  const capture = vi.fn(async () => {
+    const focus = workbenchSelection.getGlxFocus('book')
+    return focus ? glxFocusReferences(project, base, focus, { pageId: 'start', blockIds: ['second'] }) : []
+  })
+  const assistant = <ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)} captureDocuments={capture} prepareSend={async () => true} />
+  function MapSelection({ id, cell }: { id?: string; cell?: string }) {
+    useGlxFlowFocus(id === 'edge' ? { id, kind: 'element', sourceId: 'link', source: '封面按钮', from: 'start', blockId: 'first',
+      path: 'first.html', shared: 1, trigger: 'swipe-left', triggerLabel: '向左滑动', to: 'route' } : undefined, id === 'page' ? ['route'] : [])
+    const append = useGlxAiFocus(cell ? { kind: 'binding', sourcePath: '预算.xlsx', sheet: '一月', range: cell,
+      targetPath: 'detail.html', targetField: '合计' } : undefined)
+    return <button onClick={() => void append()}>引用到助手</button>
+  }
+  const ui = (id?: string, cell?: string) => <><GlxAiDocument.Provider value="book"><MapSelection id={id} cell={cell}/></GlxAiDocument.Provider>{assistant}</>
+  const view = render(ui())
+  await screen.findByRole('button', { name: /移除引用.*全作/ })
+  view.rerender(ui('page'))
+  await screen.findByRole('button', { name: /移除引用.*当前页面/ })
+  view.rerender(ui('edge'))
+  await screen.findByRole('button', { name: /移除引用.*连线.*封面按钮.*向左滑动.*详情/ })
+  expect(screen.getAllByRole('button', { name: /移除引用/ })).toHaveLength(1)
+  const input = screen.getByRole('textbox', { name: '给果铃AI发消息' })
+  fireEvent.change(input, { target: { value: '用这两个格子说明跳转条件' } })
+  for (const cell of ['C8', 'D3']) {
+    view.rerender(ui('edge', cell))
+    fireEvent.click(screen.getByText('引用到助手'))
+    await screen.findByRole('button', { name: new RegExp('移除引用.*一月!' + cell) })
+  }
+  view.rerender(ui())
+  expect(input).toHaveValue('用这两个格子说明跳转条件')
+  expect(api.send).not.toHaveBeenCalled()
+  expect(screen.getAllByRole('button', { name: /移除引用/ })).toHaveLength(3)
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(api.send).toHaveBeenCalledTimes(1))
+  const submitted = vi.mocked(api.send).mock.calls[0]![0]
+  expect(submitted.text).toBe('用这两个格子说明跳转条件')
+  expect(submitted.documents).toMatchObject([
+    { selection: [{ kind: 'course-instance', surfaceId: 'start', instanceId: 'first' }, { kind: 'course-surface', surfaceId: 'route' }] },
+    { displayLabel: expect.stringContaining('一月!C8'), pinned: true },
+    { displayLabel: expect.stringContaining('一月!D3'), pinned: true },
+  ])
+  expect(submitted.documents.every(value => value.writable.length === 1 && value.writable[0]!.kind === 'document')).toBe(true)
+  expect(submitted.documents[1]?.selection).toBeUndefined()
 })
 
 it('removing the current automatic page drops dependent references while preserving the pin and canvas selection', async () => {

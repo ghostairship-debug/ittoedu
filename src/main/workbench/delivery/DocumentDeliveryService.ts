@@ -15,7 +15,7 @@ export interface DocumentDeliveryServiceOptions {
   documents: {
     read(documentId: string): Promise<DocumentSnapshot>
     glxSession?(documentId: string): DocumentSession
-    renderGlxOffice?(path: string, bytes: Uint8Array): Promise<string>
+    renderGlxOffice?(path: string, bytes: Uint8Array, view?: import('../glx/GlxOffice').GlxOfficeView): Promise<string>
     readRevision?(documentId: string, revision: number): DocumentSnapshot | undefined
     saveWithFact(documentId: string, filename?: string, identity?: DocumentSaveIdentity): Promise<{ snapshot: DocumentSnapshot; savedRevision: number; warnings?: string[] }>
     lookupSave?(documentId: string, identity: DocumentSaveIdentity): Promise<SaveReceipt | null>

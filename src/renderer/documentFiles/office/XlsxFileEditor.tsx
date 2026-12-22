@@ -31,7 +31,10 @@ import './xlsxFileEditor.css'
 import './xlsxRibbon.css'
 
 type Edit = Extract<OfficeEditContent, { format: 'xlsx' }>['edits'][number]
-type EmbeddedView = { bindingKey: string; sheet: string; cell: string; openingInput?: { text: string; submit: boolean } }
+type EmbeddedView = {
+  bindingKey: string; sheet: string; cell: string; openingInput?: { text: string; submit: boolean }
+  onRangeAction?(action: 'place' | 'links' | 'trials', sheet: string, ranges: readonly string[]): void
+}
 type RevealCell = WorkspaceCellTarget & { handled(): void }
 
 /** Register only GLX-owned inputs. File tabs already have their own flush owner. */
@@ -761,6 +764,15 @@ export const XlsxFileEditor = forwardRef<OfficeEditorHandle, OfficeLeafEditorPro
         label: `${sheet.name}!${selectedRanges.join('、')}`, editScope: { format: 'xlsx', sheet: sheet.name, ...(multipleRanges ? { ranges: [...selectedRanges] } : { range: selectedRanges[0] }) },
         readEditVersion: () => editVersion.current } : null}>
       {singleCellSelected && <QuickBarButton label="编辑单元格" text="编辑单元格" disabled={selectedSubordinate} onClick={() => grid.current?.editCell()} />}
+      {sheet && embedded?.onRangeAction && <>
+        <QuickBarButton label="放置所选表区" text="放到画布" onClick={() => embedded.onRangeAction?.('place', sheet.name, actionRanges)} />
+        <QuickBarButton label="用选区生成原生图表" text="图表" disabled={singleRangeDisabled}
+          onClick={() => setPanel('charts')} />
+        <QuickBarButton label="选区联动与使用处" text="联动" disabled={singleRangeDisabled}
+          onClick={() => embedded.onRangeAction?.('links', sheet.name, actionRanges)} />
+        <QuickBarButton label="使用原格试算" text="试算" disabled={singleRangeDisabled || rangeRef.includes(':')}
+          onClick={() => embedded.onRangeAction?.('trials', sheet.name, actionRanges)} />
+      </>}
     </OfficeSelectionTools>
   </section>
 })

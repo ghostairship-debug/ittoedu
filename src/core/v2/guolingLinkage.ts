@@ -6,7 +6,7 @@ import {
 } from '../office/linkage'
 import { resourceContentSha256 } from '../../shared/resourceContent'
 import type { EmbeddedOfficeSnapshot } from '../../shared/workbench/embeddedOffice'
-import { embeddedWorkbookCell, type EmbeddedWorkbookResult } from '../../shared/workbench/embeddedWorkbook'
+import { embeddedWorkbookCell, shiftEmbeddedWorkbookRef, type EmbeddedWorkbookResult } from '../../shared/workbench/embeddedWorkbook'
 import { readLinkedCell } from '../../shared/workbench/officeCellValue'
 import type { OfficeEditContent } from '../../shared/workbench/officeFiles'
 import { structuralWorkbookEdits } from '../../shared/workbench/workbookStructure'
@@ -24,7 +24,7 @@ export interface GuolingLinkageAdapters {
 type Change = { path: string; expectedRevision: number } & (
   | { content: Extract<OfficeEditContent, { format: 'xlsx' }>; prepared?: never }
   | { content?: never; prepared: EmbeddedWorkbookResult })
-type TextBinding = { path: string; key: string; ref: OfficeCellReference }
+type TextBinding = { path: string; key: string; ref: OfficeCellReference; prefix?: string; suffix?: string }
 type GuardedText = Extract<LinkagePlanOperation, { kind: 'text' }> & { expectedConsumers: readonly string[] }
 
 function original(project: ProjectData, path: string) {
@@ -104,19 +104,22 @@ async function bindText(model: LinkageProjectSnapshot, project: ProjectData, bin
   const ops: GuardedText[] = []
   const targets = new Map<TextBinding, ReturnType<typeof textTarget>>()
   for (const binding of bindings) {
-    const { path, key, ref } = binding
+    const { path, key, ref, prefix = '', suffix = '' } = binding
     const source = project.files[path]
     if (typeof source !== 'string') throw new Error('缺少看板源文 ' + path)
     const target = textTarget(path, key, source)
     targets.set(binding, target)
     const { assetId, sheet, cell } = ref
     const text = readLinkedCell(before.snapshot.inspection.sheets, ref)
-    if (target.current !== (typeof target.current === 'number' ? numeric(before, ref) : text))
+    const caption = prefix + text + suffix
+    if (typeof target.current === 'number' && (prefix || suffix))
+      throw new LinkageConflictError('数字字段不能带前后缀：' + path + ' · ' + key)
+    if (target.current !== (typeof target.current === 'number' ? numeric(before, ref) : caption))
       throw new LinkageConflictError('看板字段已手改，保留当前稿：' + path + ' · ' + key)
     const reference = text === '待填' && embeddedWorkbookCell(before.snapshot, sheet, cell)?.value == null
-      ? { ...ref, text: { prefix: '', suffix: '', lastValue: text } }
-      : await bindWorkbookText(model, text, { type: 'bind', start: 0, text, assetId, sheet, cell }, async () => before)
-    ops.push({ kind: 'text', placement: model.placements[path], key, field: { reference, text },
+      ? { ...ref, text: { prefix, suffix, lastValue: text } }
+      : await bindWorkbookText(model, caption, { type: 'bind', start: prefix.length, text, assetId, sheet, cell }, async () => before)
+    ops.push({ kind: 'text', placement: model.placements[path], key, field: { reference, text: caption },
       reads: originalReads(model, assetId), expectedConsumers })
   }
   return { ops, targets }
@@ -160,6 +163,13 @@ export async function applyGuolingLinkage(session: ProjectSessionPort,
   const moves = { format: 'xlsx' as const, edits }
   const refs = trackWorkbookReferences(project.bindings, path, bytes, snapshot.bytes, moves)
   if (edits.length) {
+    project.canvas = { ...base.canvas, blocks: base.canvas.blocks.map(block => {
+      const view = block.officeView
+      if (block.path !== path || view?.format !== 'xlsx') return block
+      const next = shiftEmbeddedWorkbookRef(view, moves)
+      if (!next) throw new LinkageConflictError('操作会删除在用的表区 ' + view.sheet + '!' + view.range + '，请先调整放置范围。')
+      return { ...block, officeView: { ...view, sheet: next.sheet, range: next.range } }
+    }) }
     const history = project.bindings.workbookMoves ??= []
     const entry = history.find(item => item.path === path)
     if (entry) entry.edits.push(...edits)
@@ -180,7 +190,7 @@ export async function applyGuolingLinkage(session: ProjectSessionPort,
     } else {
       const placement = model.placements[to.path] ??= { id: to.path, name: to.path, fields: Object.create(null) }
       placement.fields![to.field] = { reference: ref }
-      text.push({ path: to.path, key: to.field, ref })
+      text.push({ path: to.path, key: to.field, ref, prefix: to.prefix, suffix: to.suffix })
     }
   }
   // An unplaced Word original can still supply a paragraph to a slide.

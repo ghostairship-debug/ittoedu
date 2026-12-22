@@ -1,13 +1,17 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowLeft, ArrowUp, Check, Code2, MousePointer2, Play, RotateCcw } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowUp, Check, Code2, Link2, MousePointer2, Play, RotateCcw } from 'lucide-react'
+import { stageReading } from './GlxBindingsHtml'
+import type { GlxBindingSeed } from './GlxBindingsDialog'
 import { replacePageCopy } from '../../shared/html/pageCopy'
 import { renderDocumentMath } from '../../shared/document/render'
 import { inspectHtmlSource, styleRules, type HtmlSourceStyleRule } from '../../shared/html/htmlSourceStructure'
 import { inspectProgramRoutes, applyProgramRouteEdit } from '../../shared/html/programRoutes'
 import { bytesToDataUrl } from '../export/base64'
-import { cssField, cssTargets, editorHit, fieldAt, formulaFields, listFieldsAt, moveHit, replaceHitImage, styleField, type EditorHit, type Field } from './glxSourceEditing'
+import { cssField, cssTargets, editorHit, elementAt, fieldAt, formulaFields, listFieldsAt, moveHit, replaceHitImage, styleField, type EditorHit, type Field } from './glxSourceEditing'
 import './GlxSourceEditor.css'
 import { GlxResizeHandle } from './GlxResizeHandle'
+import { GlxRecordActions } from './GlxRecordActions'
+import type { Thumbnail } from './glxRepresentative'
 
 type Point = { x: number; y: number; width?: number; height?: number }
 type SourceRange = { from: number; to: number }
@@ -22,6 +26,9 @@ interface Props {
   size?: {width: number; height: number}
   point?: Point
   onOrganize?(target?: { text: string; location: string }): Promise<void>
+  onBindings?(seed: GlxBindingSeed): void
+  thumbnail?: Thumbnail
+  onThumbnail?(value: Thumbnail | null): Promise<void>
   onClose(): void
   onDirtyChange(dirty: boolean): void
   onCommit(source: string, expectedRevision: number): Promise<void>
@@ -60,7 +67,8 @@ function focusInPanel(area: HTMLTextAreaElement) {
 }
 
 export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function GlxSourceEditor(
-  { source, sourceRange, revision, path, previewUrl, liveHost, onPlaying, size, point, onClose, onDirtyChange, onCommit, onOrganize }, ref) {
+  { source, sourceRange, revision, path, previewUrl, liveHost, onPlaying, size, point, onClose, onDirtyChange, onCommit, onOrganize, onBindings,
+    thumbnail, onThumbnail }, ref) {
   const html = /\.html?$/i.test(path), css = /\.css$/i.test(path)
   const hasPreview = html && !!(previewUrl || liveHost)
   const frame = useRef<HTMLIFrameElement>(null), stage = useRef<HTMLDivElement>(null)
@@ -348,6 +356,17 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
     finally { setBusy(false) }
   }
   const label = hit?.box.at(-1)
+  function bindPickedText() {
+    if (!tree || !hit || !selection || !onBindings) return
+    const node = elementAt(tree, hit.path)
+    if (!node?.address || node.children.length !== 1 || node.children[0].kind !== 'text'
+        || node.children[0].address?.from !== selection.field.from || node.children[0].address?.to !== selection.field.to) {
+      setIssue('请选择原件中一段独立文字。程序生成的读数请在其数据来源处联动。')
+      return
+    }
+    try { onBindings(stageReading(path, source, node.address, node.attributes.id)) }
+    catch (error) { setIssue(message(error)) }
+  }
   const blocked = dirty || busy || stale
   const error = edit.error || (stale && '源文件已在其他地方改变。请复制需要保留的内容，再还原至最新稿。') || issue
   return <section className="glx-source-editor" aria-label="网页与源码"
@@ -360,6 +379,9 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
         onClick={() => { if (input.current) focusInPanel(input.current) }}>
         <span>{selection.value.trim().slice(0, 28) || selection.label}</span>
       </button>}
+      {html && onBindings && selection?.label === '选中文字' && <button disabled={blocked} type="button"
+        title={dirty ? '先应用当前修改' : '查看来源、建立或更换此处的单元格联动'} onClick={bindPickedText}>
+        <Link2 /><span>数据联动</span></button>}
       {html && onOrganize && <button disabled={blocked} className="glx-source-organize"
         title={dirty ? '先应用当前修改' : '把整理要求和当前原件引用加入助手草稿，确认后再发送'}
         onClick={async () => {
@@ -463,6 +485,10 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
           </div>
           {program.orderIssue && <small>{program.orderIssue}</small>}
         </div>}
+        <GlxRecordActions source={base.source} program={program} page={page} html={html} hit={hit}
+          blocked={blocked || playing} thumbnail={thumbnail} onThumbnail={onThumbnail} commit={commit}
+          issue={setIssue} onStep={index => { previewIndex.current = index; setPageIndex(index) }}
+          locate={range => { expand(true); setJump({ range, focus: 'code' }) }} />
         <div className="glx-source-fields">
           {row && row.styles.size > 0 && <select aria-label="列表项样式" value="" disabled={blocked} onChange={event => {
             const name = event.target.value

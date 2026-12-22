@@ -1,6 +1,8 @@
 import { useState } from 'react'
+import { ImagePlus } from 'lucide-react'
 import { backgroundForPage, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
+import { isGlxImage } from '../../shared/workbench/glxImageDisplay'
 import { NumberInput } from './GlxInspectorFields'
 import { readNumber, type InspectorForms } from './useGlxInspectorDrafts'
 
@@ -15,18 +17,21 @@ function colorValue(color = '#ffffff') {
   return color.length <= 5 ? '#' + color.slice(1, 4).split('').map(n => n + n).join('') : color.slice(0, 7)
 }
 
-export function GlxPageAppearance({ page, selectedPages, project, forms, readOnly }: {
+export function GlxPageAppearance({ page, selectedPages, project, forms, readOnly, onImportBackground }: {
   page: Page
   selectedPages: string[]
   project: ProjectData
   forms: InspectorForms
   readOnly?: boolean
+  onImportBackground?(scope: 'page' | 'deck'): Promise<void>
 }) {
   const key = 'size:' + page.id
   const draft = forms.drafts.get(key)
   const [scope, setScope] = useState(String(draft?.data.get('scope') ?? 'current'))
   const [base, setBase] = useState(false)
   const [reset, clear] = useState(0)
+  const [importing, setImporting] = useState(false)
+  const [importError, setImportError] = useState('')
   const { deck, files, manifest } = project
   const targets = deck.pages.filter(p => draft?.pages ? draft.pages.includes(p.id)
     : scope === 'current' ? p.id === page.id : scope === 'selection' ? selectedPages.includes(p.id) : true)
@@ -34,7 +39,7 @@ export function GlxPageAppearance({ page, selectedPages, project, forms, readOnl
   const bgKey = (base ? 'deck-bg:' : 'page-bg:') + page.id
   const active = base ? deck.background : page.background
   const effective = base ? deck.background : backgroundForPage(project, page)
-  const sources = [...new Set([...Object.keys(files), ...manifest.media ?? []])].filter(s => /\.(png|jpe?g|webp|avif|svg|gif)$/i.test(s))
+  const sources = [...new Set([...Object.keys(files), ...manifest.media ?? []])].filter(isGlxImage)
   const background = forms.drafts.get(bgKey)
   const changed = background?.data
   const basis = (field: 'color' | 'image') => base ? '全作' : active?.[field] ? '本页' : '继承'
@@ -118,6 +123,49 @@ export function GlxPageAppearance({ page, selectedPages, project, forms, readOnl
         {sources.map(path => <option key={path} value={path}>{path}</option>)}
       </select>
     </label>
-    {!sources.length && <p>可选用工程中的图片文件。</p>}
+    {onImportBackground ? <button type="button" disabled={importing} onClick={async () => {
+      setImporting(true)
+      setImportError('')
+      try { await onImportBackground(base ? 'deck' : 'page') }
+      catch (error) { setImportError(error instanceof Error ? error.message : String(error)) }
+      finally { setImporting(false) }
+    }}><ImagePlus size={14} />{importing ? '正在导入…' : importError ? '重新导入背景图' : '导入背景图'}</button>
+      : !sources.length && <p>可选用工程中的图片文件。</p>}
+    {importError && <p role="alert">{importError}</p>}
+    <PageTransition key={JSON.stringify([page.transition, reset])} page={page} forms={forms} />
   </div>
+}
+
+function PageTransition({ page, forms }: { page: Page; forms: InspectorForms }) {
+  const key = 'transition:' + page.id
+  const draft = forms.drafts.get(key)
+  const [effect, setEffect] = useState(String(draft?.data.get('effect') ?? page.transition?.effect ?? ''))
+  const [reset, clear] = useState(0)
+  return <form key={reset} {...forms.bindForm(key, form => forms.put({
+    key, label: '页转场', pageId: page.id, data: new FormData(form),
+    prepare(fields, current) {
+      const latest = current.deck.pages.find(p => p.id === page.id)
+      if (!latest || JSON.stringify(latest.transition) !== JSON.stringify(page.transition)) throw new Error('页面或转场已变更，请核对')
+      const choice = fields.get('effect')
+      const seconds = choice ? readNumber(fields, 'seconds') : 0
+      if (seconds < 0) throw new Error('转场时长不能为负')
+      const transition: Page['transition'] = choice === 'fade' || choice === 'slide' ? { effect: choice, seconds } : undefined
+      return [{ op: 'page.update', pageId: page.id, patch: { transition: transition ?? null } }]
+    },
+  }))}>
+    <label className="glx-setting">进入本页<select name="effect" value={effect} aria-label="页面转场" onChange={e => setEffect(e.currentTarget.value)}>
+      <option value="">无转场</option><option value="fade">淡入</option><option value="slide">滑入</option>
+    </select></label>
+    <label className="glx-setting" hidden={!effect}>时长（秒）
+      <NumberInput name="seconds" min={0} aria-label="转场时长" defaultValue={String(draft?.data.get('seconds') ?? page.transition?.seconds ?? .4)} />
+    </label>
+    {draft && <div className="glx-inspector__actions">
+      <button type="button" onClick={() => {
+        forms.discard(key)
+        setEffect(page.transition?.effect ?? '')
+        clear(n => n + 1)
+      }}>取消</button>
+      <button type="submit">应用转场</button>
+    </div>}
+  </form>
 }

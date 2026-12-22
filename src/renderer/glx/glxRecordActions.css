@@ -1,0 +1,5 @@
+.glx-record-actions { display: grid; flex: none; gap: 7px; min-width: 0; overflow-wrap: anywhere }
+.glx-record-actions > select { width: 100%; min-width: 0 }
+.glx-record-actions input { flex: 1; min-width: 80px; font: inherit; color: inherit; background: transparent; padding: 6px 8px; border: 1px solid var(--source-border); border-radius: 5px }
+.glx-record-diff { display: flex; align-items: center; justify-content: space-between; gap: 6px; border-top: 1px solid var(--source-border); padding: 7px 0; line-height: 1.6; white-space: pre-wrap }
+.glx-record-diff > button { flex: none }

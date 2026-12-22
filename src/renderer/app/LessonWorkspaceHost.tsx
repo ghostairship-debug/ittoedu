@@ -1,5 +1,7 @@
 import { captureDocumentReference, captureSelection, workbenchSelection } from '../workbench/SelectionContextController'
 import { prepareSendDocuments } from './prepareSendDocuments'
+import { modelToProjectData } from '../../core/v2/glxDocumentModel'
+import { glxFocusReferences } from '../glx/glxAiFocus'
 import { forwardRef, useEffect, useMemo, useRef, useImperativeHandle, useState, type ReactNode } from 'react'
 import type { LessonWorkspace } from '../../shared/lessonWorkspace'
 import { LessonWorkspaceShell, type LessonWorkspaceShellHandle, type LessonWorkspaceShellProps } from '../lessonWorkspace/LessonWorkspaceShell'
@@ -115,6 +117,7 @@ export const LessonWorkspaceHost = forwardRef<LessonWorkspaceShellHandle, Lesson
           const point = editor.glxPoint?.()
           const original = editor.glxOriginal?.()
           const pages = editor.glxSelectedPages?.() ?? []
+          const focus = workbenchSelection.getGlxFocus(documentId)
           if (prepare && !await editor.session.drain()) throw new Error('当前输入尚未提交，请先完成输入或处理冲突')
           // Automatic references only display the already committed editor view.
           // Fetching the complete document on every host render copies large
@@ -122,6 +125,8 @@ export const LessonWorkspaceHost = forwardRef<LessonWorkspaceShellHandle, Lesson
           const snapshot = prepare ? await api.documents!.read(documentId) : editor.session.committedDocument
           if (!snapshot) return []
           if (!snapshot.model.resources.glx) return [captureDocumentReference(snapshot, writable, manual)]
+          if (focus) return glxFocusReferences(editor.glxProject?.() ?? modelToProjectData(snapshot.model),
+            captureDocumentReference(snapshot, writable, null), focus, glxSelection)
           // The front GLX editor owns its selection, even when no page is in view.
           // An old canvas observation cannot replace a foreground original.
           const reference = captureDocumentReference(snapshot, writable, original

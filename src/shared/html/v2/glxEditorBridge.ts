@@ -47,9 +47,20 @@ export function glxEditorBridgeScript(html = '') {
       if (m?.type !== 'glx.edit.activate') return;
       const miss = () => parent.postMessage({ type: 'glx.edit.miss', request: m.request }, '*');
       if (!editable()) return miss();
-      const x = m.x * innerWidth, y = m.y * innerHeight;
+      let x = m.x * innerWidth, y = m.y * innerHeight;
       const layers = [];
-      for (const item of document.elementsFromPoint(x, y)) {
+      if (m.address) {
+        let item = document;
+        for (const step of m.address) {
+          item = item.children[step.index];
+          if (!item || item.localName !== step.name || item.id !== step.id) return miss();
+        }
+        if (!document.body.contains(item)) return miss();
+        const rect = item.getBoundingClientRect();
+        x = rect.x + rect.width / 2;
+        y = rect.y + rect.height / 2;
+        layers.push(item);
+      } else for (const item of document.elementsFromPoint(x, y)) {
         if (document.body.contains(item) && !layers.some(n => item.contains(n) || n.contains(item))) layers.push(item);
       }
       const top = layers[0];
@@ -78,8 +89,8 @@ export function glxEditorBridgeScript(html = '') {
       if (math) el = math.parentElement;
       let text, origin, run, inline;
       if (!math) {
-        const pos = document.caretPositionFromPoint?.(x, y);
-        const range = !pos && document.caretRangeFromPoint?.(x, y);
+        const pos = !m.address && document.caretPositionFromPoint?.(x, y);
+        const range = !m.address && !pos && document.caretRangeFromPoint?.(x, y);
         const caret = pos?.offsetNode || range?.startContainer;
         if (caret?.nodeType === 3 && el.contains(caret) && caret.data.trim()) {
           el = caret.parentElement;
@@ -159,7 +170,26 @@ export function glxEditorBridgeScript(html = '') {
       const inv = matrix.inverse();
       const section = el.closest('section');
       const siblings = section && Array.from(section.parentElement.children).filter(n => n.localName === 'section');
+      let motion;
+      if (!m.hover) {
+        const actual = el === box ? style : getComputedStyle(el);
+        const media = new Set();
+        function activeMedia(rules) {
+          for (const rule of rules) if (rule.media && window.matchMedia?.(rule.media.mediaText)?.matches) {
+            media.add(rule.media.mediaText);
+            if (rule.cssRules) activeMedia(rule.cssRules);
+          }
+        }
+        for (const sheet of document.styleSheets) {
+          if (sheet.disabled || sheet.href) continue;
+          if (sheet.media?.length && !window.matchMedia?.(sheet.media.mediaText)?.matches) continue;
+          if (sheet.media?.length) media.add(sheet.media.mediaText);
+          activeMedia(sheet.cssRules);
+        }
+        motion = { animationName: actual.animationName, transitionProperty: actual.transitionProperty, media: Array.from(media) };
+      }
       parent.postMessage({ type: 'glx.edit.hit', request: m.request, path: path(el), box: path(box), text, origin, list, imageIndex,
+        motion,
         inline, coverage, candidates, candidate, modal: !!el.closest('dialog[open],[role=dialog],[aria-modal=true]'),
         resize: observeResize(box, style, rect, matrix),
         latex: math?.querySelector('annotation[encoding="application/x-tex"]')?.textContent,
