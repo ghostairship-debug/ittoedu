@@ -20,17 +20,18 @@ const preview = { ...location, viewport: fields(dimensions, 'width', 'height'), 
 const label = { label: text, role: text }
 const job = { job: text, cancel: bool }
 export const officeFileKinds = ['docx', 'xlsx', 'pptx'] as const
-const writeKinds = choice('html', 'markdown', 'text', 'glx-v2', ...officeFileKinds)
+export const textFileKinds = ['html', 'markdown', 'text'] as const
+const writeKinds = choice(...textFileKinds, 'glx-v2', ...officeFileKinds)
 const definitions = [
   { name: 'file.list', description: '列工作区文件或授权来源。query 按名称过滤。工程用 project，附件用 source=material。', inputSchema:
     fields({ ...origin, path: text, project: text, query: text, ...page, refresh: bool, pages: read.pages, representation: text }) },
-  { name: 'file.read', description: '读当前稿及未存手改。detail=object 打开 Office 原件或接管文本文件并取得 target。path 或 target 读正文时 offset 从 0 起，和 limit 均按 UTF-16 计。续读将 nextCursor 传给 cursor，省略 offset。可取原件、历史原图。source=jobs 配 job 查进度，after=0 起取日志。source=artifact 配 sourceId 取成果。', inputSchema:
+  { name: 'file.read', description: '读当前稿及未存手改。source=project 时用相对 path 读原件，或用 section 读工程结构，仅限 deck、canvas、bindings。detail=object 打开 Office 原件或接管文本文件并取得 target。path 或 target 读正文时 offset 从 0 起，和 limit 均按 UTF-16 计。续读将 nextCursor 传给 cursor，省略 offset。可取原件、历史原图。source=jobs 配 job 查进度，after=0 起取日志。source=artifact 配 sourceId 取成果。', inputSchema:
     fields({ ...read, query: text, refresh: bool, full: bool, maxChars: number, imageIndexes: array(number),
       section: choice('instructions', 'work', 'item', 'deck', 'canvas', 'bindings'), runId: text, itemId: text, field: text, messageId: text, textOffset: number,
       ticket: text, keys: array({ type: ['integer', 'string'] }), job: text, after: number, waitMs: number, detail: text }) },
   { name: 'file.grep', description: '搜索正文，返回同一视图内的匹配位置和上下文。', inputSchema:
     fields({ ...read, query: { anyOf: [text, strings] } }, 'query') },
-  { name: 'file.write', description: 'create 仅新建。按 kind 或后缀新建空白 .glx、.docx、.xlsx、.pptx，省略 content 或传空串。文本须给 content，省略 path 和 name 建未命名稿，from 可指定副本来源。工程内用 source=project 和相对 path，新建 Office 原件也可从工作区 from 复制，用 office.inspect/edit 按 project:路径编辑，project.edit 排版。replace 用 content 替换当前稿。', inputSchema:
+  { name: 'file.write', description: 'create 仅新建。按 kind 或后缀新建空白 .glx、.docx、.xlsx、.pptx，省略 content 或传空串。文本须给 content，省略 path 和 name 建未命名稿，from 可指定副本来源。GLX 内用 source=project 和相对 path 新建原件，Office 原件的 from 可填工作区路径或计算成果的 source。Office 工具按 project:路径读写原件，工程工具负责排版。replace 用 content 替换当前稿。', inputSchema:
     fields({ ...location, source: choice('project', 'workspace'), mode: choice('create', 'replace'), kind: writeKinds,
       name: text, content: text, from: text, expectedVersion: text, prepareParent: bool }, 'mode') },
   { name: 'file.patch', description: '在同一版按 oldText 和 newText 精确修改，或用 edits 原子修改多处。重名时给原稿 UTF-16 范围。', inputSchema:

@@ -56,7 +56,8 @@ it('CA-053 consumes an accepted adjustment arriving during terminal body-stream 
   const active = { record, tools: [], contextMessages: [], streams: new Map(), controller: new AbortController(), stopped: false, permission: 'workspace' } as any
   const h = Object.assign(Object.create(ExecutionEngine.prototype), {
     active: new Map([['r', active]]), displayBuffers: new Map(), browserPauses: new Map(), id: () => `id-${++ids}`, now: () => 1,
-    options: { registry: { list: () => [] }, runs: { read: async () => structuredClone(record) }, gateway: { stop: async () => {} }, serializePayload: () => '{}',
+    options: { registry: { list: () => [] }, runs: { read: async () => structuredClone(record) },
+      gateway: { currentDocumentFacts: async () => [], stop: async () => {} }, serializePayload: () => '{}',
       observeBodyStreaming: async () => { entered(); await evidence }, provider: { async *stream(request: any) { modelCalls++; yield { requestId: request.requestId, type: 'response.completed', responseId: 'response', assistant: { role: 'assistant', content: modelCalls === 1 ? null : '已按调整完成' }, finishReason: modelCalls === 1 ? 'length' : 'stop',
         toolCalls: modelCalls === 1 ? [{ id: 'edit', name: 'text.replace', argumentsText: '{"target":"fixture-target","content":"changed"}' }] : [] } } } },
     checkpoint: async () => {}, event: async () => {}, timing: () => {}, waitForBrowser: async () => {}, refreshTools: async () => {},

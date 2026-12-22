@@ -70,10 +70,11 @@ export function directCell(field: string) {
 const bookPath = sourcePath.regex(/\.xlsx$/i)
 const workbook = { path: bookPath, sheet: id, sheetAlias: id.optional(), aliases: z.record(cell, cell).optional() }
 const movement = z.union([...workbookStructureOperations.map(schema => schema.strict()), rowPermutationSchema, columnPermutationSchema])
+export const publishedCells = object({ ...workbook, cells: z.array(cell).min(1) })
 export const bindingsSchema = object({
   links: z.array(binding),
   workbookMoves: z.array(object({ path: bookPath, edits: z.array(movement) })).optional(),
-  publicCells: z.array(object({ ...workbook, cells: z.array(cell).min(1) })).optional(),
+  publicCells: z.array(publishedCells).optional(),
   trials: z.array(object({
     id, ...workbook, input: cell, minimum: z.int(), maximum: z.int(), outputs: z.array(cell).min(1),
   }).refine(t => t.minimum <= t.maximum, 'invalid-trial-range')).optional(),

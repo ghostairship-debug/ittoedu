@@ -4,13 +4,16 @@ import path from 'node:path'
 import os from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { afterEach, expect, it } from 'vitest'
+import { testDocumentHosts } from '../helpers/closeTestDocuments'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { continueDocumentTargets } from '../../src/main/workbench/execution/continuationTargets'
 import type { ExecutionDocumentReference } from '../../src/shared/workbench/executionDesktop'
 import type { DocumentResources } from '../../src/shared/workbench/document'
 
+const hosts = testDocumentHosts()
 const roots: string[] = []
 afterEach(async () => {
+  await hosts.close()
   for (const root of roots.splice(0)) {
     if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep + 'timed-r1-source-')) throw new Error('Unexpected fixture root')
     await fs.rm(root, { recursive: true, force: true })
@@ -21,7 +24,7 @@ async function fixture(source = 'TARGET\nrest', extension = 'md', from = 0, to =
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'timed-r1-source-')); roots.push(root)
   const filename = path.join(root, `source.${extension}`), recovery = path.join(root, 'recovery')
   await fs.writeFile(filename, source)
-  const host = new DocumentHostService(recovery), opened = await host.open(filename)
+  const host = hosts.track(new DocumentHostService(recovery)), opened = await host.open(filename)
   const session = host.registry.get(opened.documentId)
   const target = { kind: 'markdown-range' as const, from, to }
   const reference: ExecutionDocumentReference = { documentId: opened.documentId, epoch: opened.epoch,
@@ -44,7 +47,7 @@ async function fixture(source = 'TARGET\nrest', extension = 'md', from = 0, to =
 }
 
 async function restoreForAuthorizedContinuation(f: Awaited<ReturnType<typeof fixture>>) {
-  const restarted = new DocumentHostService(f.recovery)
+  const restarted = hosts.track(new DocumentHostService(f.recovery))
   const restored = await restarted.internalAPI.restore(f.opened.documentId)
   const session = restarted.registry.get(restored.documentId)
   expect(restored.documentId).toBe(f.reference.documentId)

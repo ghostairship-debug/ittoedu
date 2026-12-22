@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "7383ca5da555fba39bfd55b55a5219db314bb71714e09f68d3f143546a52fd05",
+  "semanticVersion": "6e3f08d2bf457aae445634e2343d1c6cea4dbd8707f0ca17c92c21375805f353",
   "entries": [
     {
       "id": "ask_user",
@@ -390,7 +390,7 @@
         "html",
         "markdown"
       ],
-      "summary": "读当前稿及未存手改。detail=object 打开 Office 原件或接管文本文件并取得 target。path 或 target 读正文时 offset 从 0 起，和 limit 均按 UTF-16 计。续读将 nextCursor 传给 cursor，省略 offset。可取原件、历史原图。source=jobs 配 job 查进度，after=0 起取日志。source=artifact 配 sourceId 取成果。"
+      "summary": "读当前稿及未存手改。source=project 时用相对 path 读原件，或用 section 读工程结构，仅限 deck、canvas、bindings。detail=object 打开 Office 原件或接管文本文件并取得 target。path 或 target 读正文时 offset 从 0 起，和 limit 均按 UTF-16 计。续读将 nextCursor 传给 cursor，省略 offset。可取原件、历史原图。source=jobs 配 job 查进度，after=0 起取日志。source=artifact 配 sourceId 取成果。"
     },
     {
       "id": "file.rename",
@@ -520,7 +520,7 @@
         "html",
         "markdown"
       ],
-      "summary": "create 仅新建。按 kind 或后缀新建空白 .glx、.docx、.xlsx、.pptx，省略 content 或传空串。文本须给 content，省略 path 和 name 建未命名稿，from 可指定副本来源。工程内用 source=project 和相对 path，新建 Office 原件也可从工作区 from 复制，用 office.inspect/edit 按 project:路径编辑，project.edit 排版。replace 用 content 替换当前稿。"
+      "summary": "create 仅新建。按 kind 或后缀新建空白 .glx、.docx、.xlsx、.pptx，省略 content 或传空串。文本须给 content，省略 path 和 name 建未命名稿，from 可指定副本来源。GLX 内用 source=project 和相对 path 新建原件，Office 原件的 from 可填工作区路径或计算成果的 source。Office 工具按 project:路径读写原件，工程工具负责排版。replace 用 content 替换当前稿。"
     },
     {
       "id": "glx-v2-bindings",
@@ -1158,7 +1158,7 @@
       "carriers": [
         "glx-v2"
       ],
-      "summary": "按已读工程修订一次提交页面、原件块、镜头、命名状态或数据联动。shared 共用原件，copyPath 创建独立副本。fileMutations 按原 HTML 的 UTF-16 区间 [start,end) 提取模块，须同时在原页和另一页放置共享块。"
+      "summary": "按已读工程修订一次提交页面、原件块、镜头、命名状态或数据联动。画布上的 Excel 导出前用 workbook.publish 指定可公开的结果格，cells 如 [\"B2\",\"C3\"]。HTML 用 window.workbook.sheet(\"表名\").cell(\"B2\") 读取，随原表更新。binding.link 从 Excel 的 sheet、field(格址) 连到 Word/PPT 已建字段或 HTML 纯文本元素的唯一 id。shared 共用原件，copyPath 创建独立副本。fileMutations 按原 HTML 的 UTF-16 区间 [start,end) 提取模块，须同时在原页和另一页放置共享块。"
     },
     {
       "id": "read",

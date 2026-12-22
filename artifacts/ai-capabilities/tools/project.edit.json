@@ -1,6 +1,6 @@
 {
   "catalog": "extension",
-  "description": "按已读工程修订一次提交页面、原件块、镜头、命名状态或数据联动。shared 共用原件，copyPath 创建独立副本。fileMutations 按原 HTML 的 UTF-16 区间 [start,end) 提取模块，须同时在原页和另一页放置共享块。",
+  "description": "按已读工程修订一次提交页面、原件块、镜头、命名状态或数据联动。画布上的 Excel 导出前用 workbook.publish 指定可公开的结果格，cells 如 [\"B2\",\"C3\"]。HTML 用 window.workbook.sheet(\"表名\").cell(\"B2\") 读取，随原表更新。binding.link 从 Excel 的 sheet、field(格址) 连到 Word/PPT 已建字段或 HTML 纯文本元素的唯一 id。shared 共用原件，copyPath 创建独立副本。fileMutations 按原 HTML 的 UTF-16 区间 [start,end) 提取模块，须同时在原页和另一页放置共享块。",
   "inputSchema": {
     "$defs": {
       "__schema0": {
@@ -80,6 +80,14 @@
         "type": "array"
       },
       "__schema19": {
+        "type": "string"
+      },
+      "__schema2": {
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "__schema20": {
         "additionalProperties": false,
         "properties": {
           "field": {
@@ -171,12 +179,7 @@
         ],
         "type": "object"
       },
-      "__schema2": {
-        "maximum": 9007199254740991,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "__schema20": {
+      "__schema21": {
         "additionalProperties": false,
         "properties": {
           "field": {
@@ -192,7 +195,7 @@
         ],
         "type": "object"
       },
-      "__schema21": {
+      "__schema22": {
         "additionalProperties": false,
         "properties": {
           "end": {
@@ -901,17 +904,47 @@
           {
             "additionalProperties": false,
             "properties": {
+              "cells": {
+                "items": {
+                  "$ref": "#/$defs/__schema19"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "op": {
+                "const": "workbook.publish",
+                "type": "string"
+              },
+              "path": {
+                "$ref": "#/$defs/__schema5",
+                "pattern": "\\.xlsx$"
+              },
+              "sheet": {
+                "$ref": "#/$defs/__schema1"
+              }
+            },
+            "required": [
+              "path",
+              "sheet",
+              "cells",
+              "op"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
               "binding": {
                 "additionalProperties": false,
                 "properties": {
                   "from": {
-                    "$ref": "#/$defs/__schema19"
+                    "$ref": "#/$defs/__schema20"
                   },
                   "id": {
                     "$ref": "#/$defs/__schema1"
                   },
                   "to": {
-                    "$ref": "#/$defs/__schema20"
+                    "$ref": "#/$defs/__schema21"
                   }
                 },
                 "required": [
@@ -963,10 +996,10 @@
                 "additionalProperties": false,
                 "properties": {
                   "from": {
-                    "$ref": "#/$defs/__schema19"
+                    "$ref": "#/$defs/__schema20"
                   },
                   "to": {
-                    "$ref": "#/$defs/__schema20"
+                    "$ref": "#/$defs/__schema21"
                   }
                 },
                 "type": "object"
@@ -1022,7 +1055,7 @@
       },
       "fileMutations": {
         "items": {
-          "$ref": "#/$defs/__schema21"
+          "$ref": "#/$defs/__schema22"
         },
         "minItems": 1,
         "type": "array"

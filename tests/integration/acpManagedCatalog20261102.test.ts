@@ -414,7 +414,9 @@ it('retains professional GLX discovery, editing and delivery on the independent 
   expect(create({ ...draft, kind: 'unknown' }).valid).toBe(false)
   const made = await invoke('tools.call', { name: 'file.write', input: draft })
   expect(made.isError, JSON.stringify(made.structuredContent.result)).toBe(false)
-  expect((await readProject(made.structuredContent.result.data.target)).isError).toBe(false)
+  const sibling = made.structuredContent.result.data.target
+  const siblingDeck = await readProject(sibling)
+  expect(siblingDeck.isError).toBe(false)
   const opened = await invoke('file.open', { path: 'lesson.glx' })
   expect(opened.isError).toBe(false)
   expect(opened.structuredContent.result.data.writable).toBe(true)
@@ -422,11 +424,18 @@ it('retains professional GLX discovery, editing and delivery on the independent 
   expect((await readProject(readTarget)).isError).toBe(true) // Old read-only run did not acquire a new grant.
   expect((await readProject(target)).isError).toBe(false)
   const loaded = await invoke('tools.load', { names: ['project.edit'] })
-  expect(loaded.structuredContent.result.data.tools).toMatchObject([{ name: 'project.edit', inputSchema: expect.any(Object) }])
-  const applied = await invoke('project.edit', change)
+  const edit = { ...change, project: target }
+  const { tools } = ListToolsResultSchema.parse({ tools: loaded.structuredContent.result.data.tools })
+  expect(tools).toMatchObject([{ name: 'project.edit', inputSchema: { properties: { project: expect.any(Object) } } }])
+  expect(new AjvJsonSchemaValidator().getValidator(tools[0].inputSchema)(edit).valid).toBe(true)
+  expect((await invoke('project.edit', change)).structuredContent.result).toMatchObject({ kind: 'error', code: 'target-required' })
+  const applied = await invoke('project.edit', edit)
   expect(applied.isError, JSON.stringify(applied.structuredContent.result)).toBe(false)
   expect(applied.structuredContent.result).toMatchObject({ kind: 'read', data: { status: 'applied', documentId: initial.documentId } })
   expect((await host.internalAPI.read(initial.documentId)).dirty).toBe(true)
+  expect((await readProject(sibling)).structuredContent.result.data).toMatchObject({
+    revision: siblingDeck.structuredContent.result.data.revision, content: siblingDeck.structuredContent.result.data.content,
+  })
   const saved = await invoke('file.save', { target })
   expect(saved.isError, JSON.stringify(saved.structuredContent.result)).toBe(false)
   expect(saved.structuredContent.result).toMatchObject({ kind: 'read', data: { status: 'saved', dirty: false } })

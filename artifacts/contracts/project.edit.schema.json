@@ -23,7 +23,7 @@
       "minItems": 1,
       "type": "array",
       "items": {
-        "$ref": "#/$defs/__schema21"
+        "$ref": "#/$defs/__schema22"
       }
     }
   },
@@ -732,6 +732,36 @@
         {
           "type": "object",
           "properties": {
+            "path": {
+              "pattern": "\\.xlsx$",
+              "$ref": "#/$defs/__schema5"
+            },
+            "sheet": {
+              "$ref": "#/$defs/__schema1"
+            },
+            "cells": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema19"
+              }
+            },
+            "op": {
+              "type": "string",
+              "const": "workbook.publish"
+            }
+          },
+          "required": [
+            "path",
+            "sheet",
+            "cells",
+            "op"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
             "op": {
               "type": "string",
               "const": "binding.link"
@@ -743,10 +773,10 @@
                   "$ref": "#/$defs/__schema1"
                 },
                 "from": {
-                  "$ref": "#/$defs/__schema19"
+                  "$ref": "#/$defs/__schema20"
                 },
                 "to": {
-                  "$ref": "#/$defs/__schema20"
+                  "$ref": "#/$defs/__schema21"
                 }
               },
               "required": [
@@ -794,10 +824,10 @@
               "type": "object",
               "properties": {
                 "from": {
-                  "$ref": "#/$defs/__schema19"
+                  "$ref": "#/$defs/__schema20"
                 },
                 "to": {
-                  "$ref": "#/$defs/__schema20"
+                  "$ref": "#/$defs/__schema21"
                 }
               },
               "additionalProperties": false
@@ -913,6 +943,9 @@
       }
     },
     "__schema19": {
+      "type": "string"
+    },
+    "__schema20": {
       "type": "object",
       "properties": {
         "path": {
@@ -1004,7 +1037,7 @@
       ],
       "additionalProperties": false
     },
-    "__schema20": {
+    "__schema21": {
       "type": "object",
       "properties": {
         "path": {
@@ -1020,7 +1053,7 @@
       ],
       "additionalProperties": false
     },
-    "__schema21": {
+    "__schema22": {
       "type": "object",
       "properties": {
         "fromPageId": {

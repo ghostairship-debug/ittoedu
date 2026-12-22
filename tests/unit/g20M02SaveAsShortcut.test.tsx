@@ -3,22 +3,25 @@ import os from 'node:os'
 import path from 'node:path'
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { testDocumentHosts } from '../helpers/closeTestDocuments'
 import { createMarkdownTestHost } from '../helpers/markdownDocumentHost'
 import { useDocumentTabsController } from '../../src/renderer/lessonWorkspace/controller/useDocumentTabsController'
 import type { LessonDocumentEditorHandle } from '../../src/renderer/documentFiles/LessonDocumentEditor'
 import type { RecoverableDocumentFilePort } from '../../src/renderer/documentFiles/documentFileSession'
 
+const hosts = testDocumentHosts()
 const roots: string[] = []
 afterEach(async () => {
   cleanup()
   document.body.replaceChildren()
+  await hosts.close()
   for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true })
 })
 
 it('M02 routes Ctrl+Shift+S to exactly one Save As even when the editor also handles the shortcut', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-m02-shortcut-'))
   roots.push(root)
-  const host = createMarkdownTestHost(root)
+  const host = hosts.track(createMarkdownTestHost(root))
   const unavailable = async (): Promise<never> => { throw new Error('Legacy file path is unused by this shortcut test') }
   const port: RecoverableDocumentFilePort = { documents: host.documents, openDocument: unavailable, saveDocument: unavailable, watchDocument: () => () => {} }
   const { result } = renderHook(() => useDocumentTabsController({ documentPort: port }))

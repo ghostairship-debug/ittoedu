@@ -14,17 +14,34 @@ let browser: Awaited<ReturnType<typeof launchTestChromium>>
 beforeAll(async () => { browser = await launchTestChromium() })
 afterAll(async () => { await browser?.close() })
 
-async function open(session: ProjectEditSession) {
+async function open(session: ProjectEditSession, mobile = false) {
   const { html } = await compileDelivery(session.snapshot())
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'glx-reader-'))
   onTestFinished(() => fs.rm(folder, { recursive: true, force: true }))
   const file = path.join(folder, '读者.html')
   await fs.writeFile(file, html)
-  const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 800 } })
+  const page = await browser.newPage({ offline: true, isMobile: mobile, hasTouch: mobile,
+    viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 } })
   page.setDefaultTimeout(4000)
   await page.goto(pathToFileURL(file).href)
   return page
 }
+
+it('fits a wide offline canvas in a phone viewport and accepts a tap at screen center', async () => {
+  const session = new ProjectEditSession(modelToProjectData(createGlxModel({ title: '互动', entry: 'page.html', files: {
+    'page.html': Buffer.from('<h1>选择场次</h1>'),
+    'card.html': Buffer.from('<button style="width:90vw;height:90vh" onclick="this.textContent=\'已选\'">晚场</button>'),
+  } })))
+  session.edit({ expectedRevision: 0, operationId: 'card', operations: [
+    { op: 'block.place', block: { id: 'card', pageId: 'start', path: 'card.html', frame: { x: 320, y: 180, w: 640, h: 360, z: 1 } } },
+  ] })
+  const page = await open(session, true)
+  try {
+    expect((await page.locator('[data-page=start]').boundingBox())?.width).toBeCloseTo(390)
+    await page.touchscreen.tap(195, 422)
+    await page.frameLocator('[data-block=card] iframe').getByRole('button', { name: '已选' }).waitFor()
+  } finally { await page.close() }
+})
 
 it('reveals and toggles a hidden answer, follows a relative link and resets on a fresh reader load', async () => {
   const entry = 'slides/01-导入.html'

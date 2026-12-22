@@ -223,11 +223,14 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
           w:parseFloat(focus.block.style.width), h:parseFloat(focus.block.style.height)
         } : null) ??` : ''}
           {x:0, y:0, w:parseFloat(active.style.width), h:parseFloat(active.style.height)}
+        // On mobile the unscaled page can inflate innerWidth and innerHeight.
+        const width = document.documentElement.clientWidth || innerWidth
+        let height = document.documentElement.clientHeight || innerHeight
         ${buttons ? `const bar = document.querySelector('nav').offsetHeight
-        const height = Math.max(1, innerHeight - (bar ? bar + 16 : 0))` : ''}
-        const zoom = Math.min(innerWidth / w, ${buttons ? 'height' : 'innerHeight'} / h)
-        active.style.transform = 'translate(' + ((innerWidth - w * zoom)/2 - x * zoom) + 'px,' +
-          ((${buttons ? 'height' : 'innerHeight'} - h * zoom)/2 - y * zoom) + 'px) scale(' + zoom + ')'
+        if (bar) height = Math.max(1, height - bar - 16)` : ''}
+        const zoom = Math.min(width / w, height / h)
+        active.style.transform = 'translate(' + ((width - w * zoom)/2 - x * zoom) + 'px,' +
+          ((height - h * zoom)/2 - y * zoom) + 'px) scale(' + zoom + ')'
       }
       function go(id${cameras ? ', camera' : ''}) {
         const page = pageFor(id)

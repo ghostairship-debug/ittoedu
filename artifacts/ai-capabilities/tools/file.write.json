@@ -1,6 +1,6 @@
 {
   "catalog": "core",
-  "description": "create 仅新建。按 kind 或后缀新建空白 .glx、.docx、.xlsx、.pptx，省略 content 或传空串。文本须给 content，省略 path 和 name 建未命名稿，from 可指定副本来源。工程内用 source=project 和相对 path，新建 Office 原件也可从工作区 from 复制，用 office.inspect/edit 按 project:路径编辑，project.edit 排版。replace 用 content 替换当前稿。",
+  "description": "create 仅新建。按 kind 或后缀新建空白 .glx、.docx、.xlsx、.pptx，省略 content 或传空串。文本须给 content，省略 path 和 name 建未命名稿，from 可指定副本来源。GLX 内用 source=project 和相对 path 新建原件，Office 原件的 from 可填工作区路径或计算成果的 source。Office 工具按 project:路径读写原件，工程工具负责排版。replace 用 content 替换当前稿。",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {

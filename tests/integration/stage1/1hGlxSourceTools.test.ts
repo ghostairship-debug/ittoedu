@@ -71,7 +71,7 @@ it('整份替换核对同一文件版本，保留并发手改和无关页调整�
   session.edit({ operationId: 'human', expectedRevision: 0, operations: [
     { op: 'page.update', pageId: 'start', patch: { title: '手改页名' } },
   ] })
-  const write = { path, mode: 'replace', content: '<p>新稿</p>' }
+  const write = { path, mode: 'replace', kind: 'html', content: '<p>新稿</p>' }
   expect(await run('file.write', write)).toMatchObject({ kind: 'error', code: 'version-required' })
   const receipt = await ok('file.write', { ...write, expectedVersion: version })
   expect(receipt).toMatchObject({ status: 'applied', beforeRevision: 1, revision: 2 })
@@ -103,7 +103,7 @@ it('新建仅限独立文本路径，禁止改写原件、媒体、工程元数�
     expect(await run('file.patch', { path: name, oldText: '原文', newText: '替换' })).toMatchObject({ code: 'binary-source' })
   }
   expect(session.snapshot()).toEqual(before)
-  const create = { mode: 'create', path: 'modules/新脚本.js', content: 'const 标题 = "演示"' }
+  const create = { mode: 'create', kind: 'text', path: 'modules/新脚本.js', content: 'const 标题 = "演示"' }
   expect(await ok('file.write', create)).toMatchObject({ status: 'applied', path: create.path, revision: 1 })
   expect(session.snapshot()).toEqual({ ...before, files: { ...before.files, [create.path]: create.content } })
 })

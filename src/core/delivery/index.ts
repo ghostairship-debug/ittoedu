@@ -29,7 +29,7 @@ const script = async (code: string) => code ? '<script>' + await minify(code) + 
 
 function workbookView(sheets: PublicSheets, path: string) {
   const readings = sheets.get(path)
-  if (!readings?.some(sheet => Object.keys(sheet.cells).length)) throw new Error('缺少已开放的表格区域 ' + path)
+  if (!readings?.some(sheet => Object.keys(sheet.cells).length)) throw new Error('请先为 ' + path + ' 选择读者可见的单元格（数据联动 → 公开单元格）。')
   return readings.map(sheet => '<table><caption>' + escapeHtml(sheet.name) + '</caption>' +
     Object.entries(sheet.cells).map(([cell, value]) =>
       '<tr><th>' + cell + '</th><td>' + escapeHtml(String(value ?? '')) + '</td></tr>').join('') + '</table>').join('')

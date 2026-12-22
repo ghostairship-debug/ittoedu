@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { officeFileKinds } from './ordinaryTools'
+import { officeFileKinds, textFileKinds } from './ordinaryTools'
 import { filePatchEdit, filePatchEdits } from './textPatchMatch'
 
 const text = z.string().min(1)
@@ -18,7 +18,7 @@ export const ordinaryProjectSchemas = {
   'file.grep': z.strictObject({ ...read, path: text.optional(), query: z.union([text, z.array(text).min(1)]) }),
   'file.patch': z.union([filePatchEdit.extend(write), filePatchEdits.extend(write)]),
   'file.write': z.union([
-    z.strictObject({ ...write, mode: z.enum(['create', 'replace']), content: z.string() }),
+    z.strictObject({ ...write, mode: z.enum(['create', 'replace']), kind: z.enum(textFileKinds).optional(), content: z.string() }),
     z.strictObject({ ...location, path: text.regex(new RegExp(`\\.(${officeFileKinds.join('|')})$`, 'i')), mode: z.literal('create'), kind: z.enum(officeFileKinds).optional(),
       content: z.literal('').optional(), from: text.optional() }),
   ]),

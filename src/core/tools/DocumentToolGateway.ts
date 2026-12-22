@@ -4,7 +4,7 @@ import { projectSummary } from '../v2/guolingProject'
 import { mapAcknowledgedRange, type SourceSplice } from './ToolReadCoverage'
 import { HostToolCoordinator, hostTaskTargetContexts, hostImageSchemas, type imageInput, isHostToolName, type HostToolServices } from './HostToolServices'
 import { nativeTaskDelivery, nativeAgentMessage } from './NativeTaskDelivery'
-import { hostArtifactSaveSchema } from './HostArtifactTools'
+import { hostArtifactSaveSchema, resolveJobArtifactSource } from './HostArtifactTools'
 import { executeViewCheck, viewCheckInputSchema, type ViewActionToolName } from './ViewActionTools'
 import { htmlObservationAction } from './ViewObserveTools'
 import { connectedOrdinaryTools, isOrdinaryTool, ordinaryToolEffect } from './ordinaryTools'
@@ -212,7 +212,7 @@ export class DocumentToolGateway implements ToolGateway {
     this.hostServicesConfigured = options.services !== undefined
     this.hostTools = new HostToolCoordinator(options.services ?? {}, registry, {
       currentComputeProject: async runId => {
-        const session = this.glxDocument(runId)
+        const session = this.glxDocument(runId, this.selectedProjectForRead(runId, 'compute.run'))
         if (!session) throw new ToolError('target-required', '请先打开 GLX 工程')
         const current = await session.drain()
         return this.issueTarget(runId, current.documentId, { kind: 'document' }, { observed: current })
@@ -1121,7 +1121,7 @@ export class DocumentToolGateway implements ToolGateway {
         } catch { return undefined }
       },
       resolveProject: async (selector, path) => {
-        const project = this.glxDocument(runId, selector ?? expected?.documentId)
+        const project = this.glxDocument(runId, selector ?? expected?.documentId ?? this.selectedProjectForRead(runId, call.name))
         if (project) {
           const { documentId, epoch } = project.readIdentity()
           if (path && this.run(runId).grant.delegatedDocument)
@@ -2447,6 +2447,13 @@ export class DocumentToolGateway implements ToolGateway {
     return run.grant.documents.filter(({ documentId }) => this.registry.has(documentId) && this.registry.get(documentId).glx)
   }
 
+  // Source reads may follow the selection of this run. Never infer a write target from it.
+  private selectedProjectForRead(runId: string, name: string) {
+    if (name !== 'file.read' && name !== 'file.list' && name !== 'file.grep' && name !== 'compute.run') return
+    const id = this.run(runId).currentDocumentId
+    return id && this.registry.has(id) && this.registry.get(id).glx ? id : undefined
+  }
+
   private glxDocument(runId: string, selector?: string) {
     const run = this.run(runId)
     const documents = this.glxDocuments(run)
@@ -2540,12 +2547,20 @@ export class DocumentToolGateway implements ToolGateway {
     if (call.name.startsWith('file.') && (args.source === 'project' || 'project' in args)) {
       const parsed = parseOrdinaryProjectInput(call.name, args)
       const write = call.name === 'file.write' || call.name === 'file.patch'
-      const glx = await this.glxAccess(runId, operationId, requestDigest, write, expectedDocument, parsed.project, 'path' in parsed ? parsed.path : undefined)
+      const project = parsed.project ?? expectedDocument?.documentId ?? this.selectedProjectForRead(runId, call.name)
+      const glx = await this.glxAccess(runId, operationId, requestDigest, write, expectedDocument, project, 'path' in parsed ? parsed.path : undefined)
       if (glx) {
         const { services, session, snapshot, access } = glx
         const readOffice = this.options.readRunOfficeFile
         const result = await services.source(services.session(session, { ...access, allowPageMerge: true }),
-          { name: call.name, input: parsed }, readOffice && (from => readOffice(from, run.grant.fileAccess, runId)))
+          { name: call.name, input: parsed }, readOffice && (async from => {
+            const ref = resolveJobArtifactSource(from)
+            if (!ref) return readOffice(from, run.grant.fileAccess, runId)
+            const file = ref.kind === 'compute'
+              ? await this.hostTools.readComputeArtifact(runId, ref.job, ref.name)
+              : await this.hostTools.readDelegationArtifact(runId, ref.job, ref.name)
+            return file.bytes
+          }))
         if (result.kind !== 'read') return result
         if (write) {
           // A disjoint page can commit first. Publish the actual Session

@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
+import { computeArtifactSource } from '../../../src/core/tools/HostArtifactTools'
 import { createGlxModel } from '../../../src/core/drivers/GlxV2Driver'
 import { modelToProjectData } from '../../../src/core/v2/glxDocumentModel'
 import { DocumentHostService } from '../../../src/main/workbench/DocumentHostService'
@@ -21,6 +22,15 @@ it('creates Office originals and copies an authorized workbook into the editable
   })
   await mkdir(workspaceRoot)
   const { bytes } = await applyOfficeContent(undefined, { format: 'xlsx', operation: 'create', sheets: [{ name: '库存', rows: [[37]] }] })
+  host.tools.configureHostServices({ compute: {
+    async start() { throw new Error('unexpected job start') },
+    async cancel() { throw new Error('unexpected job cancel') },
+    async cancelRun() {},
+    async readArtifact(run, job, name) {
+      if (run !== runId || job !== 'compute-stock' || name !== '库存.xlsx') throw new Error('unauthorized job')
+      return { artifact: { name, byteLength: bytes.byteLength, digest: 'fixture', mimeType: 'application/octet-stream' }, bytes }
+    },
+  } })
   await writeFile(join(workspaceRoot, 'data.xlsx'), bytes)
   await writeFile(join(root, 'outside.xlsx'), bytes)
   const { documentId, epoch } = await host.createGlx(createGlxModel({ title: '新稿' }))
@@ -48,12 +58,16 @@ it('creates Office originals and copies an authorized workbook into the editable
   await history('undo')
   expect(modelToProjectData(session.read().model).files[path]).toBeUndefined()
   await history('redo')
+  const computed = 'tables/computed.xlsx'
+  expect(await add(computed, computeArtifactSource('compute-other', '库存.xlsx'))).toMatchObject({ kind: 'error' })
+  expect(await add(computed, computeArtifactSource('compute-stock', '库存.xlsx'))).toMatchObject({ kind: 'read' })
+  expect(await run('office.inspect', { path: 'project:' + computed })).toMatchObject(check)
   const filename = join(workspaceRoot, 'complete.glx')
   await host.saveGlx(documentId, filename)
   const cold = hosts.track(new DocumentHostService(join(root, 'cold')))
   const opened = await cold.open(filename)
   expect(Object.keys(modelToProjectData(opened.model).files)).toEqual(expect.arrayContaining([
-    'files/blank.xlsx', 'files/blank.docx', 'files/blank.pptx', path,
+    'files/blank.xlsx', 'files/blank.docx', 'files/blank.pptx', path, computed,
   ]))
   await cold.tools.beginRun({ runId, actor: 'agent', documents: [{ documentId: opened.documentId, writable: [{ kind: 'document' }] }] })
   try { expect(await cold.tools.execute(runId, 'read', { name: 'office.inspect', input: { path: 'project:' + path } })).toMatchObject(check) }

@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { posix } from 'node:path'
 import { z } from 'zod'
 import {
-  binding, block, buildToc, camera, cameraPatch, id, mediaClip, page, parseProject, sourcePath, state, type ProjectData,
+  binding, block, buildToc, camera, cameraPatch, id, mediaClip, page, parseProject, publishedCells, sourcePath, state, type ProjectData,
 } from './guolingProject'
 import { assertSourcePath, pathKey } from './projectPaths'
 import { copyHtmlSource, extractHtmlSource } from './htmlLocation'
@@ -38,6 +38,7 @@ const operation = z.discriminatedUnion('op', [
   object({ op: z.literal('state.add'), state }),
   object({ op: z.literal('state.update'), stateId: id, patch: state.pick({ name: true, initial: true, visibleBlockIds: true }).partial() }),
   object({ op: z.literal('state.remove'), stateId: id }),
+  publishedCells.pick({ path: true, sheet: true, cells: true }).extend({ op: z.literal('workbook.publish') }),
   object({ op: z.literal('binding.link'), binding }),
   object({ op: z.literal('binding.unlink'), bindingId: id }),
   object({ op: z.literal('binding.update'), bindingId: id, patch: binding.omit({ id: true }).partial() }),
@@ -235,6 +236,17 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
       if (removed.initial) changes.removedInitials.add(removed.pageId)
       break
     }
+    case 'workbook.publish': {
+      const { path, sheet } = op
+      const views = data.bindings.publicCells ??= []
+      const added = new Set(op.cells)
+      for (const view of views) {
+        if (pathKey(view.path) === pathKey(path) && view.sheet === sheet)
+          for (const cell of view.cells) added.delete(cell)
+      }
+      if (added.size) views.push({ path, sheet, cells: [...added] })
+      break
+    }
     case 'binding.link': links.push(op.binding); break
     case 'binding.unlink': remove(links, op.bindingId); break
     case 'binding.update': Object.assign(find(links, op.bindingId), op.patch); break
@@ -355,6 +367,8 @@ function targets(data: ProjectData, request: Request) {
         const state = byId(states, op.stateId)
         return state?.initial ? states.filter(s => s.pageId === state.pageId) : state
       }
+      case 'workbook.publish': return [source(op), data.bindings.publicCells?.filter(view =>
+        pathKey(view.path) === pathKey(op.path) && view.sheet === op.sheet)]
       case 'binding.link': return [byId(links, op.binding.id), source(op.binding.from), source(op.binding.to)]
       case 'binding.unlink':
       case 'binding.update': return byId(links, op.bindingId)
