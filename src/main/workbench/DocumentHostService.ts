@@ -857,6 +857,11 @@ export class DocumentHostService {
         this.publishSave({ ...base, documentName, time: Date.now(), status: 'failed', revision: observedRevision, error: error instanceof Error ? error.message : String(error) })
       }
       throw error
+    }).then(async saved => {
+      // Follow only actual publications, outside the file access lease.
+      const { afterExternalSave } = await import('./glx/GlxExternal.js')
+      await afterExternalSave(this, saved)
+      return saved
     })
   }
   private async saveFile(documentId: string, filename?: string, overwriteConfirmed = false, observer?: DocumentSaveObserver, saveIdentity?: DocumentSaveIdentity, passphrase?: string | null): Promise<DocumentSnapshot> {

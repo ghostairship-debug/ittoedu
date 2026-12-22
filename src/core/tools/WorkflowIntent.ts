@@ -19,7 +19,7 @@ const projectFormat = z.literal('glx-v2').optional()
 export const programWorkbookSchema = z.strictObject({
   attachmentId: text.optional(),
   from: relativePath.regex(/\.xlsx$/i).optional(),
-  live: z.boolean().optional().describe('GLX v2 将工作簿内嵌为可编辑原件，当前不支持跟随工程外的文件保存。'),
+  live: z.boolean().optional().describe('默认内嵌可编辑副本。仅在用户明确要求持续跟随时设为 true，关联工作空间 XLSX 已存版，可暂停或断开。'),
   sheet: text,
   read: z.array(text).min(1),
   append: z.boolean().optional().describe('给已有程序另加一本时设为 true，保留已关联工作簿。'),

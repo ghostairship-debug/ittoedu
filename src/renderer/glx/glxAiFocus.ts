@@ -12,9 +12,13 @@ type DataFocus = {
   kind: 'cell' | 'binding'; sourcePath: string; sheet?: string; range?: string
   targetPath?: string; targetField?: string; pageId?: string; blockId?: string
 }
-export type GlxAiFocus = BehaviorFocus | DataFocus | { kind: 'flow'; pages: string[] }
+type PassageFocus = { kind: 'source' | 'passage'; path: string; text: string; from: number; to: number
+  draft?: boolean; line?: number; endLine?: number }
+type ExternalFocus = { kind: 'external'; path: string; label: string; sessionId?: string; sourceVersion?: string
+  pending?: number; paused?: boolean }
+export type GlxAiFocus = BehaviorFocus | DataFocus | PassageFocus | ExternalFocus | { kind: 'flow'; pages: string[] }
 
-const priority = { binding: 6, cell: 5, edge: 4, flow: 4, gesture: 3, timeline: 2, trigger: 1, motion: 1 }
+const priority = { external: 8, passage: 7, source: 7, binding: 6, cell: 5, edge: 4, flow: 4, gesture: 3, timeline: 2, trigger: 1, motion: 1 }
 export function foregroundFocus(inputs: Iterable<GlxAiFocus>) {
   let active: GlxAiFocus | undefined
   for (const input of inputs) if (!active || priority[input.kind] >= priority[active.kind]) active = input
@@ -31,6 +35,26 @@ export function glxFocusReferences(project: ProjectData, base: ExecutionDocument
   if (focus.kind === 'flow') {
     const pages = [...new Set(focus.pages)].filter(id => page(id))
     return pages.length ? pages.map(pageId => ({ ...base, glxSelection: { pageId, blockIds: [] } })) : [{ ...base, displayLabel: '全作' }]
+  }
+  if (focus.kind === 'external') {
+    const displayLabel = label(['外改', focus.label, focus.path, focus.sourceVersion,
+      focus.paused === undefined ? undefined : focus.paused ? '已暂停' : '跟随已存版',
+      focus.pending ? focus.pending + ' 处待合回' : undefined])
+    return [{ ...base, displayLabel, referenceId: base.documentId + ':glx-focus:' + JSON.stringify([focus.kind, focus.sessionId, displayLabel]) }]
+  }
+  if ('text' in focus) {
+    const { kind, from, to, text, path, draft } = focus
+    const code = project.files[path]
+    const available = typeof code === 'string'
+    if (!draft && (!available || from < 0 || to <= from || to > code.length ||
+      kind === 'source' && code.slice(from, to) !== text)) throw new Error('选段原文已改变，请在当前稿中重新选择。')
+    const lineAt = (offset: number) => available && !draft ? code.slice(0, offset).split(/\r\n?|\n/).length : undefined
+    const line = focus.line ?? lineAt(from), end = focus.endLine ?? lineAt(to - 1)
+    const displayLabel = label([kind === 'source' ? '源码' : '正文', path, draft ? '未应用草稿' : undefined,
+      line ? '第 ' + line + (end && end > line ? '–' + end : '') + ' 行' : undefined,
+      '[' + from + ',' + to + ')', text.length > 400 ? text.slice(0, 400) + '…' : text])
+    return [{ ...base, displayLabel, referenceId: base.documentId + ':glx-focus:' + JSON.stringify([kind, path, from, to, displayLabel]),
+      ...(available && { selection: [{ kind: 'source-asset' as const, path }] }) }]
   }
   const data = 'sourcePath' in focus
   const sourcePath = data ? focus.kind === 'binding' ? focus.targetPath : focus.sourcePath : focus.path

@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Pencil, Scan, Trash2 } from 'lucide-react'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import type { InspectorForms } from './useGlxInspectorDrafts'
+import { retargetStop, routeEdit } from './glxRouteEdit'
 
 type Camera = ProjectData['canvas']['cameras'][number]
 type Operations = ProjectEditInput['operations']
@@ -30,13 +31,16 @@ function routesTo(project: ProjectData, camera: Camera) {
   return routes
 }
 
-function RemoveCamera({ camera, cameras, links, cancel, remove }: {
+function RemoveCamera({ camera, cameras, links, project, cancel, remove }: {
   camera: Camera
   cameras: Camera[]
   links: Route[]
+  project: ProjectData
   cancel(): void
   remove(operations: Operations): void
 }) {
+  const routes = project.canvas.routes?.filter(route => route.stops.some(s => s.cameraId === camera.id)) ?? []
+  const key = (id: string, index: number) => JSON.stringify([id, index])
   return <form className="glx-inspector__editor" onSubmit={event => {
     event.preventDefault()
     const fields = new FormData(event.currentTarget)
@@ -47,15 +51,32 @@ function RemoveCamera({ camera, cameras, links, cancel, remove }: {
       const other = cameras.find(c => 'camera:' + c.id === to)
       if (other) operations.push(link.redirect({ pageId: camera.pageId, cameraId: other.id }))
     })
+    for (const route of routes) {
+      const stops = route.stops.flatMap((stop, i) => {
+        if (stop.cameraId !== camera.id) return [stop]
+        const id = fields.get(key(route.id, i))
+        return id && typeof id === 'string' ? [retargetStop(project, stop, id)] : []
+      })
+      operations.push(...routeEdit(route, stops))
+    }
     remove(operations)
   }}>
-    <p role="alert">删除「{camera.name}」将解除 {links.length} 处跳转。可以逐条改指，已配置的强调效果保留。</p>
+    <p role="alert">删除「{camera.name}」{links.length > 0 && '将解除 ' + links.length + ' 处跳转'}{routes.length > 0 && '，影响 ' + routes.length + ' 条讲解路线'}。可逐条改指，保留强调效果和仍可用的展开项。</p>
     {links.map((link, i) => <label className="glx-camera-link" key={i}>{link.from}
       <select name={String(i)}>
         <option value="">解除跳转</option><option value="page">进入原目标页</option>
         {cameras.filter(c => c.id !== camera.id).map(c => <option key={c.id} value={'camera:' + c.id}>改到 {c.name}</option>)}
       </select>
     </label>)}
+    {routes.map(route => route.stops.map((stop, i) => camera.id === stop.cameraId &&
+      <label className="glx-camera-link" key={key(route.id, i)}>{route.name} · 第 {i + 1} 站 {stop.label}
+        <select name={key(route.id, i)}>
+          <option value="">从路线移除此站</option>
+          {project.canvas.cameras.filter(c => c.id !== camera.id).map(c => <option key={c.id} value={c.id}>
+            {project.deck.pages.find(p => p.id === c.pageId)?.title} · {c.name}
+          </option>)}
+        </select>
+      </label>))}
     <div className="glx-inspector__actions">
       <button type="button" onClick={cancel}>取消</button>
       <button type="submit">确认删除镜头</button>
@@ -125,14 +146,20 @@ export function GlxCameraList({ project, cameras, cameraId, forms, readOnly, vis
           <button type="button" disabled={readOnly} title={'编辑镜头 ' + c.name} aria-label={'编辑镜头 ' + c.name}
             onClick={() => onEdit(c)}><Pencil size={14} /></button>
           <button type="button" disabled={readOnly} title={'删除镜头 ' + c.name} aria-label={'删除镜头 ' + c.name}
-            onClick={() => routesTo(project, c).length ? confirm(c.id) : remove(c, [])}><Trash2 size={14} /></button>
+            onClick={async () => {
+              if (forms.drafts.has('route')) {
+                if (await forms.send('flush')) confirm(c.id)
+              } else if (routesTo(project, c).length || project.canvas.routes?.some(r => r.stops.some(s => s.cameraId === c.id)))
+                confirm(c.id)
+              else remove(c, [])
+            }}><Trash2 size={14} /></button>
         </div>
         {selected && <div className="glx-inspector__row">
-          <small>{c.blockId ? '跟随对象' : '固定取景'} · {c.seconds ? c.seconds + ' 秒' : '直接切换'}</small>
+          <small>{c.blockId ? '跟随对象' : '固定取景'}{c.rotation ? ' · ' + c.rotation + '°' : ''} · {c.seconds ? c.seconds + ' 秒' : '直接切换'}</small>
           {onFrame && <button type="button" disabled={readOnly} onClick={() => onFrame(c.id)}>调整取景</button>}
         </div>}
         {blocked && <p>跟随对象在此状态中不可见，可编辑镜头改指。</p>}
-        {!!links.length && !readOnly && <RemoveCamera camera={c} cameras={cameras} links={links}
+        {removing === c.id && !readOnly && <RemoveCamera camera={c} cameras={cameras} links={links} project={project}
           key={JSON.stringify(links.map(l => l.from))} cancel={() => confirm(undefined)} remove={ops => remove(c, ops)} />}
       </div>
     })}

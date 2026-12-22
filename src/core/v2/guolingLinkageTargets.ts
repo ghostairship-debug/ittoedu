@@ -112,7 +112,8 @@ export function textTarget(path: string, field: string, source: string): TextSpa
     if (typeof current !== 'string' && typeof current !== 'number') throw conflict()
     return { start, end, current, encode: value => JSON.stringify(value) }
   }
-  if (!/\.html?$/i.test(path)) throw new Error('不支持的联动目标 ' + path)
+  const svg = /\.svg$/i.test(path)
+  if (!svg && !/\.html?$/i.test(path)) throw new Error('不支持的联动目标 ' + path)
   const hits: DefaultTreeAdapterMap['element'][] = []
   function visit(node: DefaultTreeAdapterMap['node']) {
     if ('attrs' in node && node.attrs.some(a => a.name === 'id' && a.value === field)) hits.push(node)
@@ -122,6 +123,7 @@ export function textTarget(path: string, field: string, source: string): TextSpa
   const element = hits[0]
   const child = element?.childNodes[0], location = child?.sourceCodeLocation
   if (hits.length !== 1 || element.childNodes.length !== 1 || !location || !('value' in child) ||
+      svg && (element.namespaceURI !== 'http://www.w3.org/2000/svg' || !/^(text|tspan)$/.test(element.tagName)) ||
       /^(?:script|style|iframe|noscript|noembed|xmp|plaintext)$/i.test(element.tagName)) throw conflict()
   return { start: location.startOffset, end: location.endOffset, current: child.value,
     encode: value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') }

@@ -1,0 +1,63 @@
+.glx-route-solo { padding: 0; border: 0; min-inline-size: 0; margin: 0; }
+.glx-route-panel, .glx-route-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.glx-route-panel .glx-route-line, .glx-route-panel strong, .glx-route-panel label, .glx-route-panel button {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+}
+.glx-route-panel .glx-route-line { gap: 2px; }
+.glx-route-panel .glx-route-line > :first-child { flex: 1; min-width: 0; }
+.glx-route-panel button {
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  color: var(--text-secondary);
+  min-height: 25px;
+  padding: 3px 5px;
+  flex: none;
+  white-space: nowrap;
+}
+.glx-route-panel button:enabled:hover { color: var(--text-primary); background: var(--panel-bg-hover); }
+.glx-route-panel button:disabled { opacity: .45; }
+.glx-route-panel [inert] { opacity: .6; }
+.glx-route-panel button.glx-route-play, .glx-route-panel button[type=submit], .glx-route-panel button[aria-pressed=true] {
+  background: var(--accent-soft);
+  color: var(--green-deep);
+}
+.glx-route-panel select, .glx-route-panel input:not([type=checkbox]) {
+  padding: 4px 6px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  background: var(--panel-bg);
+  color: inherit;
+  font: inherit;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+}
+.glx-route-panel small { color: var(--text-secondary); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.glx-route-form { border: 1px solid var(--border); padding: 7px; border-radius: 7px; }
+.glx-route-form .glx-route-line span { overflow-wrap: anywhere; }
+.glx-route-stops { max-height: 240px; overflow-y: auto; scrollbar-width: thin; }
+.glx-route-stops:empty { display: none; }
+.glx-route-stops .glx-route-line { padding-block: 2px; }
+.glx-route-stops .glx-route-line[data-drop=above] { box-shadow: inset 0 2px var(--green-deep); }
+.glx-route-stops .glx-route-line[data-drop=below] { box-shadow: inset 0 -2px var(--green-deep); }
+.glx-route-panel button.glx-route-stop { justify-content: start; cursor: grab; }
+.glx-route-stop > span, .glx-route-stop > span > small {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}

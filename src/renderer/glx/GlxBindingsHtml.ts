@@ -16,15 +16,17 @@ export function stageReading(path: string, source: string, element: HtmlSourceAd
   return { targetPath: path, targetField, staged }
 }
 
-export function htmlReadingFields(source: string): GlxTargetField[] {
+export function htmlReadingFields(source: string, svg = false): GlxTargetField[] {
   const nodes = inspectHtmlSource(source)
   const counts = new Map<string, number>()
   for (const { attributes: { id } } of flattenHtmlSourceNodes(nodes.roots)) if (id) counts.set(id, (counts.get(id) ?? 0) + 1)
   const fields: GlxTargetField[] = []
   function visit(node: HtmlSourceNode) {
     if (node.kind !== 'element' || /^(template|iframe|noscript|noembed|xmp|plaintext)$/i.test(node.name)) return
+    if (svg && /^(defs|marker|symbol|mask|clipPath|pattern|foreignObject)$/i.test(node.name)) return
     const child = node.children[0], id = node.attributes.id
-    if (node.address && child?.kind === 'text' && node.children.length === 1 && child.value && (!id || counts.get(id) === 1)) {
+    if ((!svg || /^(text|tspan)$/.test(node.name)) && node.address && child?.kind === 'text' &&
+        node.children.length === 1 && child.value && (!id || counts.get(id) === 1)) {
       fields.push({ key: id || ' ' + node.key, value: child.value, numeric: false, element: id ? undefined : node.address })
     } else node.children.forEach(visit)
   }

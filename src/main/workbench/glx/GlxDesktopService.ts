@@ -1,5 +1,4 @@
 import { dialog, type BrowserWindow } from 'electron'
-import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { createGlxModel } from '../../../core/drivers/GlxV2Driver'
@@ -19,9 +18,14 @@ import type { DocumentHostService } from '../DocumentHostService'
 import { saveDocumentWithDialog } from '../documentSaveDialog'
 import { uiDocumentSnapshot } from '../uiDocumentSnapshot'
 import { applyProjectEditToSession, createGlxProjectSession, isBinaryAsset } from './GlxV2ProjectAdapter'
-import { exportGlxOriginal, exportGlxReader } from './GlxDelivery'
+import { deliverGlxFile } from './GlxDelivery'
+import { glxExternalCommandSchema } from '../../../shared/workbench/glxExternal'
+import { operateGlxExternal } from './GlxExternal'
+import { glxTransferSchema } from '../../../core/v2/glxTransfer'
+import { transferGlx } from './GlxTransfer'
+import { removeGlxMaterials } from './GlxMaterialCleanup'
 import { executeGlxOffice, type GlxOfficeView } from './GlxOffice'
-import { addGlxPage, importGlxOriginal, importGlxPptx, insertGlxFile, insertGlxOriginal } from './GlxInsert'
+import { addGlxPage, importGlxOriginal, importGlxPptx, insertGlxFile, insertGlxMaterials, insertGlxOriginal } from './GlxInsert'
 import { createGlxPreview } from './GlxPreview'
 
 const id = z.string().min(1)
@@ -50,7 +54,11 @@ const command = z.discriminatedUnion('type', [
     change: z.strictObject({ path: sourcePath, before: z.string(), after: z.string() }).optional() }),
   z.strictObject({ type: z.literal('office'), ...scope, action: z.enum(['office.inspect', 'office.edit']), input: z.unknown() }),
   z.strictObject({ type: z.literal('add-page'), ...placement, importFile: z.boolean().optional() }),
-  z.strictObject({ type: z.literal('insert'), ...placement, blockId: id.optional(), source: original.optional(),
+  z.strictObject({ type: z.literal('transfer'), ...scope, request: glxTransferSchema }),
+  z.strictObject({ type: z.literal('external'), ...scope, command: glxExternalCommandSchema }),
+  z.strictObject({ type: z.literal('materials'), ...placement, remove: z.array(sourcePath).min(1).optional(),
+    point: z.strictObject({ x: z.number(), y: z.number() }).optional(), libraryOnly: z.boolean().optional() }),
+  z.strictObject({ type: z.literal('insert'), ...placement, replaceMedia: z.boolean().optional(), pickCaptions: z.boolean().optional(), blockId: id.optional(), source: original.optional(),
     background: z.enum(['page', 'deck']).optional() }),
   z.strictObject({ type: z.literal('image'), ...placement, blockId: id.optional(), change: glxImageChangeSchema,
     stateId: id.optional(), point: z.strictObject({ x: z.number(), y: z.number() }).optional(), replaceShared: z.boolean().optional() }),
@@ -112,20 +120,21 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
       const saved = await saveDocumentWithDialog(window, host, documentId, true, undefined, request.passphrase)
       return saved?.binding.kind === 'file' ? { path: saved.binding.path } : null
     }
-    const reader = request.type === 'reader'
-    const { binding } = snapshot
-    const saved = binding.kind === 'file'
-    const name = path.parse(saved ? binding.path : binding.suggestedName)
-    const readerPath = path.join(saved ? name.dir : '', name.name + '.html')
-    const choice = await dialog.showSaveDialog(window, {
-      title: reader ? '导出离线读者版' : '提取当前原件',
-      defaultPath: reader ? readerPath : path.basename(request.sourcePath),
-      filters: reader ? [{ name: '离线网页', extensions: ['html'] }, { name: '网页与媒体压缩包', extensions: ['zip'] }]
-        : [{ name: '原始格式', extensions: [path.extname(request.sourcePath).slice(1) || '*'] }],
+    return deliverGlxFile(window, session, snapshot, request, renderOffice)
+  }
+  if (input.type === 'external') return operateGlxExternal(window, host, session, snapshot, input.command)
+  if (input.type === 'transfer') {
+    const source = host.registry.get(input.request.source.documentId)
+    return uiDocumentSnapshot(await transferGlx(source, session, input, input.request))
+  }
+  if (input.type === 'materials') {
+    if (input.remove) return uiDocumentSnapshot(await removeGlxMaterials(session, input.remove, input))
+    const choice = await dialog.showOpenDialog(window, {
+      title: input.libraryOnly ? '选取原件入库' : '将原件放入当前页', properties: ['openFile', 'multiSelections'],
+      filters: [{ name: '原件', extensions: glxImportExtensions }],
     })
-    if (choice.canceled || !choice.filePath) return null
-    if (!reader) return { path: await exportGlxOriginal(session, snapshot, request.sourcePath, choice.filePath) }
-    return exportGlxReader(session, snapshot, choice.filePath, { renderOffice, profile: request.profile, protection: request.protection })
+    if (choice.canceled || !choice.filePaths.length) return null
+    return uiDocumentSnapshot(await insertGlxMaterials(session, choice.filePaths, input, host))
   }
   if (input.type === 'insert' || input.type === 'add-page') {
     if (input.type === 'insert' && input.source)
@@ -135,8 +144,10 @@ export async function operateGlx(host: DocumentHostService, window: BrowserWindo
     let filename: string | undefined
     if (!page || input.importFile) {
       const choice = await dialog.showOpenDialog(window, {
-        title: background ? '导入背景图片' : page ? '将网页添加为新页' : '将原件放入当前页', properties: ['openFile'],
-        filters: [background ? { name: '图片', extensions: glxImageExtensions }
+        title: !page && input.replaceMedia ? '替换音视频' : !page && input.pickCaptions ? '添加字幕' : background ? '导入背景图片' : page ? '将网页添加为新页' : '将原件放入当前页', properties: ['openFile'],
+        filters: [!page && input.pickCaptions ? { name: '字幕', extensions: ['vtt'] }
+          : !page && input.replaceMedia ? { name: '音视频', extensions: ['mp4','webm','mp3','m4a','wav','ogg'] }
+          : background ? { name: '图片', extensions: glxImageExtensions }
           : { name: page ? '网页' : '原件', extensions: page ? ['html', 'htm'] : [...glxImportExtensions, 'vtt'] }],
       })
       filename = choice.filePaths[0]

@@ -29,6 +29,9 @@ const childNodes = (value: Element) => {
 }
 const sameOrder = (left: string[], right: string[]) => left.length === right.length && left.every((id, index) => id === right[index])
 const conflict = (location: string, reason: string): never => { throw new OfficeDraftMergeConflict(location, reason) }
+/** Only matched leaf values can be selected individually. Ambiguous owners
+ * and shared indices still take the original structural conflict path. */
+export type OfficeValueResolver = (field: { location: string; base: string; proposed: string; latest: string }) => 'proposed' | 'latest'
 
 function relationshipUses(xml: Document) {
   const counts = new Map<string, number>()
@@ -142,7 +145,7 @@ function reconcile<T>(base: T, proposed: T, latest: T, location: string): T {
 class XmlMerge {
   private signatures = new WeakMap<Node, string>()
   private serializer = new XMLSerializer()
-  constructor(private readonly recalculate: boolean) {}
+  constructor(private readonly recalculate: boolean, private readonly resolve?: OfficeValueResolver) {}
 
   private signature(node?: Node): string | undefined {
     if (!node) return undefined
@@ -359,11 +362,19 @@ class XmlMerge {
     if (current === before) return proposed && target.importNode(proposed, true)
     const parent = base?.parentNode
     if (base?.nodeType === 3 && proposed?.nodeType === 3 && latest?.nodeType === 3
-      && parent && element(parent) && parent.localName === 't'
-      && [NS.drawing, NS.word, NS.sheet].includes(parent.namespaceURI ?? '')) {
-      const plan = planDocumentSourceMerge(base.nodeValue ?? '', proposed.nodeValue ?? '', latest.nodeValue ?? '')
-      if (plan.conflicts.length) return conflict(location, '同一段文字范围被分别修改')
-      return target.createTextNode(mergedDocumentSource(plan))
+      && parent && element(parent)) {
+      const field = { location, base: base.nodeValue ?? '', proposed: proposed.nodeValue ?? '', latest: latest.nodeValue ?? '' }
+      if (parent.localName === 't' && [NS.drawing, NS.word, NS.sheet].includes(parent.namespaceURI ?? '')) {
+        const plan = planDocumentSourceMerge(field.base, field.proposed, field.latest)
+        if (!plan.conflicts.length) return target.createTextNode(mergedDocumentSource(plan))
+        if (!this.resolve || parent.namespaceURI === NS.sheet && !/[/:]c\[[A-Z]+\d+\]/.test(location))
+          return conflict(location, '同一段文字范围被分别修改')
+        return target.createTextNode(field[this.resolve(field)])
+      }
+      if (this.resolve && parent.namespaceURI === NS.sheet && parent.localName === 'v'
+        && parent.parentNode && element(parent.parentNode) && parent.parentNode.localName === 'c'
+        && parent.parentNode.getAttribute('t') !== 's')
+        return target.createTextNode(field[this.resolve(field)])
     }
     if (!base || !proposed || !latest || !element(base) || !element(proposed) || !element(latest)
       || qualified(base) !== qualified(proposed) || qualified(base) !== qualified(latest))
@@ -470,7 +481,7 @@ function uniquePages(slides: Slides) {
   return pages
 }
 
-export function mergeReturnedPptx(sent: Uint8Array, local: Uint8Array, incoming: Uint8Array) {
+export function mergeReturnedPptx(sent: Uint8Array, local: Uint8Array, incoming: Uint8Array, resolve?: OfficeValueResolver) {
   const base = new OfficePackage(sent), proposed = new OfficePackage(local), latest = new OfficePackage(incoming)
   const before = uniqueSlides(base), after = uniqueSlides(latest)
   const originals = uniquePages(before)
@@ -488,18 +499,18 @@ export function mergeReturnedPptx(sent: Uint8Array, local: Uint8Array, incoming:
     if (matches.length !== 1 || matches[0][1].length !== 1)
       return conflict(part, '无法确定回件中对应的幻灯片或对象')
     return matches[0][0]
-  })
+  }, resolve)
   validateOfficePackageChanges(incoming, merged.bytes, merged.changedParts)
   return merged.bytes
 }
 
-export function mergeOfficeDraft(baseBytes: Uint8Array, proposedBytes: Uint8Array, latestBytes: Uint8Array, recalculate = false) {
-  return mergeParts(new OfficePackage(baseBytes), new OfficePackage(proposedBytes), new OfficePackage(latestBytes), recalculate)
+export function mergeOfficeDraft(baseBytes: Uint8Array, proposedBytes: Uint8Array, latestBytes: Uint8Array, recalculate = false, resolve?: OfficeValueResolver) {
+  return mergeParts(new OfficePackage(baseBytes), new OfficePackage(proposedBytes), new OfficePackage(latestBytes), recalculate, undefined, resolve)
 }
 
 /** Merge only the OPC parts the proposed edit actually changed. */
 function mergeParts(base: OfficePackage, proposed: OfficePackage, latest: OfficePackage, recalculate: boolean,
-  destination: (part: string) => string = part => part) {
+  destination: (part: string) => string = part => part, resolve?: OfficeValueResolver) {
   const changed = [...new Set([...Object.keys(base.parts), ...Object.keys(proposed.parts)])]
     .filter(part => !equalBytes(base.parts[part], proposed.parts[part]))
   // Use the current graph before introducing any proposed part.
@@ -523,7 +534,7 @@ function mergeParts(base: OfficePackage, proposed: OfficePackage, latest: Office
     if (!before || !edited || !current || !/\.(xml|rels)$/i.test(part))
       conflict(part, '同一文件部件被同时替换、增加或删除')
     const xml = latest.xml(part)
-    const root = new XmlMerge(recalculate).root(base.xml(source).documentElement, proposed.xml(source).documentElement, xml.documentElement, xml, part)
+    const root = new XmlMerge(recalculate, resolve).root(base.xml(source).documentElement, proposed.xml(source).documentElement, xml.documentElement, xml, part)
     if (!root) conflict(part, '合入后缺少 XML 根节点')
     xml.replaceChild(root!, xml.documentElement)
     const bytes = strToU8(new XMLSerializer().serializeToString(xml))

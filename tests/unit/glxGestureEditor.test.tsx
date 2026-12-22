@@ -5,6 +5,8 @@ import { GlxGestureEditor, type GlxGestureHandle } from '../../src/renderer/glx/
 import { pickGestureTarget } from '../../src/renderer/glx/glxGesturePick'
 import type { EditorHit } from '../../src/renderer/glx/glxSourceEditing'
 import { readGlxGestures } from '../../src/shared/html/v2/glxGesture'
+import { glxGestureAnimations } from '../../src/shared/html/v2/glxGestureMotion'
+import { glxMotionTracks } from '../../src/shared/html/v2/glxMotion'
 
 const pages = [{id:'a',title:'开始'}, {id:'b',title:'结果'}]
 function hit(name:string, index:number):EditorHit {
@@ -96,7 +98,10 @@ it('binds real source and destination IDs once, captures a page without navigati
 it('keeps an incomplete draft, saves once on concurrent flush and targets the selected same-name worksheet and animation object', async () => {
   const ref = createRef<GlxGestureHandle>(), save = vi.fn(), dirty = vi.fn()
   const cells = [0,1].map(occurrence => ({target:'B7',sheet:'分数',label:'表格'+occurrence,occurrence}))
-  const ui = render(<GlxGestureEditor pageId="a" pages={pages} ref={ref} source={'<button>查看</button><aside>得分</aside>'}
+  const html='<head><style>aside{animation:pulseAction1 .5s}button{animation:other .8s}'+
+    '@keyframes pulseAction1{50%{scale:1.08}}@keyframes other{50%{rotate:5deg}}@keyframes detached{50%{opacity:0}}</style></head>'+
+    '<body><button>查看</button><aside>得分</aside></body>'
+  const ui = render(<GlxGestureEditor pageId="a" pages={pages} ref={ref} source={html}
     hit={hit('button',0)} onSource={save} cells={cells} onDirtyChange={dirty}/>)
   fireEvent.click(ui.getByRole('button',{name:'手势与条件'}))
   change(ui.getByLabelText('添加触发'),'swipe')
@@ -106,6 +111,10 @@ it('keeps an incomplete draft, saves once on concurrent flush and targets the se
   expect(dirty).toHaveBeenLastCalledWith(true)
   change(ui.getByLabelText('执行动作'),'animate')
   change(ui.getByLabelText('动画对象'),(ui.getByLabelText('动画对象') as HTMLSelectElement).options[2].value)
+  const names=Array.from((ui.getByLabelText('动画名') as HTMLSelectElement).options,x=>x.value)
+  expect(names).toContain('pulseAction1')
+  expect(names).not.toContain('other')
+  expect(names).not.toContain('detached')
   change(ui.getByLabelText('动画名'),'pulseAction1')
   fireEvent.click(ui.getByRole('button',{name:'添加条件'}))
   change(ui.getByLabelText('条件来源'),'cell')
@@ -124,4 +133,32 @@ it('keeps an incomplete draft, saves once on concurrent flush and targets the se
   expect(readGlxGestures(source)[0]).toMatchObject({trigger:{kind:'swipe',direction:'left'},
     branches:[{when:[{source:'cell',target:'B7',sheet:'分数',occurrence:1,op:'>=',value:80}],
       actions:[{kind:'animate',target:'pulseAction1',element:'#'+aside.id}]}]})
+})
+
+it.each(['同时','接续','逐次单击'])('点选多对象后设置%s，保持各对象的轨道可独立修改',async timing=>{
+  const save=vi.fn()
+  let take!:(hit:EditorHit)=>void
+  const html='<button>强调</button><aside>第一个</aside><p>第二个</p>'
+  const ui=render(<GlxGestureEditor pageId="a" pages={pages} source={html} hit={hit('button',0)}
+    onSource={save} onPick={accept=>{take=accept;return ()=>{}}}/>)
+  fireEvent.click(ui.getByLabelText('点选多对象'))
+  if (timing!=='同时') fireEvent.click(ui.getByRole('button',{name:'显现'}))
+  fireEvent.click(ui.getByRole('button',{name:timing}))
+  act(()=>{take(hit('aside',1));take(hit('p',2))})
+  expect(save).not.toHaveBeenCalled()
+  await act(async()=>{fireEvent.click(ui.getByRole('button',{name:'应用动画 · 2 个对象'}))})
+  expect(save).toHaveBeenCalledTimes(1)
+  const next=save.mock.calls[0][0] as string
+  const [rule]=readGlxGestures(next)
+  expect(rule.trigger.kind).toBe('click')
+  const [first,second]=rule.branches[0].actions
+  expect(first.target).not.toBe(second.target)
+  expect(!!second.parallel).toBe(timing==='同时')
+  expect(!!second.nextClick).toBe(timing==='逐次单击')
+  expect(!!first.reveal && !!second.reveal).toBe(timing!=='同时')
+  expect(glxGestureAnimations(next,first.element!)).toEqual([first.target])
+  expect(glxGestureAnimations(next,second.element!)).toEqual([second.target])
+  const selected=hit('p',2)
+  selected.path[2].id=second.element!.slice(1)
+  expect(glxMotionTracks(next,selected).map(t=>t.name)).toContain(second.target)
 })

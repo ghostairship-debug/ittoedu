@@ -2,7 +2,7 @@ import { canDropPlacement, type ProjectData } from '../../core/v2/guolingProject
 import { isGlxImage } from '../../shared/workbench/glxImageDisplay'
 import { applyHtmlSourceEdit } from '../../shared/html/htmlSourceEdits'
 import { glxGestureSelector, writeGlxGesture, type GlxAction, type GlxGesture, type GlxTrigger } from '../../shared/html/v2/glxGesture'
-import { flowElements, type GestureSite, type OriginalSite } from './glxFlowHtml'
+import { flowElements, type GestureSite, type OriginalSite } from '../../core/v2/glxFlowHtml'
 import type { FlowEdit, FlowGraph, FlowResult, FlowSource } from './glxFlowSource'
 import type { Operations } from './glxPageOperations'
 

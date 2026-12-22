@@ -1,6 +1,6 @@
-import { scanHtmlSource } from '../htmlSourceScanner'
+import { indexHtmlElements, scanHtmlSource } from '../htmlSourceScanner'
 import type { GlxAction, GlxBranch, GlxCondition, GlxGesture, GlxTrigger } from './glxGesture'
-import { gestureCode, ruleCode, triggerValue } from './glxGestureCode'
+import { gestureCode, revealTarget, ruleCode, triggerValue } from './glxGestureCode'
 import { glxGestureStart } from './glxGesture'
 
 const unknown = () => new Error('这段互动已由程序接管，请从源码修改。')
@@ -9,6 +9,12 @@ type Script = { from: number; to: number; selector: string; rules?: GlxGesture[]
 // Only read the literal operands of our native statements. The regenerated source
 // must account for every statement before we offer a rewrite. Never run an input script.
 function action(code: string): GlxAction {
+  const reveal = /^reveal\(("(?:[^"\\]|\\.)*"), \(\) => (.+)\)$/.exec(code)
+  if (reveal) {
+    const inner = action(reveal[2])
+    if (inner.reveal || revealTarget(inner) !== JSON.parse(reveal[1])) throw unknown()
+    return { ...inner, reveal: true }
+  }
   if (code === 'window.reader.back(event)') return { kind: 'back' }
   let match = /^window\.reader\.(go|outlet|camera)\((.*), event\)$/.exec(code)
   if (match) return { kind: match[1] === 'go' ? 'page' : match[1] as GlxAction['kind'], target: JSON.parse(match[2]) }
@@ -42,15 +48,18 @@ function condition(line: string): GlxCondition {
 function branch(body: string): GlxBranch {
   const actions: GlxAction[] = []
   const when: GlxCondition[] = []
-  let parallel = false, any = false
+  let parallel = false, any = false, nextClick = false
   for (const line of body.split('\n').map(s => s.trim())) {
     if (line.startsWith('matches(')) when.push(condition(line.replace(/,$/, '')))
     if (line.startsWith('].some(')) any = true
+    if (/^if \(click\d+Step\d+ === [1-9]\d*\)/.test(line)) nextClick = true
     if (line === 'await Promise.all([') parallel = false
     const match = /^after\(visit, (.+?), (true|false), \(\) => (.+)\),$/.exec(line)
     if (match) {
       const delay = Number(match[1])
-      actions.push({ ...action(match[3]), ...(parallel && { parallel }), ...(delay && { delay }), ...(match[2] === 'false' && { disabled: true }) })
+      actions.push({ ...action(match[3]), ...(nextClick && { nextClick }), ...(parallel && { parallel }),
+        ...(delay && { delay }), ...(match[2] === 'false' && { disabled: true }) })
+      nextClick = false
       parallel = true
     }
   }
@@ -79,7 +88,7 @@ function decode(selector: string, code: string): GlxGesture[] {
     for (let i = 2; i < branches.length; i += 2) rule.branches.push(branch(branches[i]))
     rules.push(rule)
   }
-  if (!rules.length || gestureCode(selector, rules) !== code) throw unknown()
+  if (!rules.length || gestureCode(selector, rules) !== code && gestureCode(selector, rules, true) !== code) throw unknown()
   return rules
 }
 
@@ -113,6 +122,21 @@ function guardTarget(source: string, rule: GlxGesture) {
   if (trigger.kind === 'event' && (trigger.name === 'glx.branch' || rule.branches.some(branch =>
     branch.actions.some(action => action.kind === 'event' && action.target === trigger.name))))
     throw new Error('请勿让事件触发自己。')
+  const actions = rule.branches.flatMap(b => b.actions)
+  if (actions.some(a => a.nextClick) && (selector === 'body' || trigger.kind !== 'click'))
+    throw new Error('逐次单击需要指定一个具体的单击对象。')
+  if (actions.some(a => a.reveal)) {
+    const { elements } = indexHtmlElements(source, scanHtmlSource(source).tokens)
+    const start = glxGestureStart(source, selector)
+    const pointer = ['click', 'dblclick', 'drag', 'drop', 'swipe'].includes(trigger.kind)
+    for (const item of actions.filter(a => a.reveal && !a.disabled)) {
+      const at = glxGestureStart(source, revealTarget(item))
+      const target = elements.find(el => el.full.start === at)
+      if (!target) throw new Error('显现对象不存在或有重名，请重新选择。')
+      if (pointer && (selector === 'body' || start !== undefined && target.full.start <= start && target.full.end > start))
+        throw new Error('请选择独立的触发对象，不能先隐藏它或它所在的区域。')
+    }
+  }
   if (!['click', 'dblclick'].includes(trigger.kind)) return
   const start = glxGestureStart(source, selector)
   const tag = scanHtmlSource(source).tokens.find(token => token.span.start === start)

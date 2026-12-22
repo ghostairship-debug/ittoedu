@@ -466,13 +466,19 @@ function planCoeditHtml(input: CoeditInput, allowPartial = false) {
       const a = directText(change.node), b = sameOffset && directText(sameOffset)
       if (sameOffset && a && b && base.slice(0, a.from) === ai.slice(0, b.from)
         && base.slice(a.to) === ai.slice(b.to)) target = sameOffset
-      // The author may also have appended a separate sibling. A single
-      // unchanged occurrence with the same parent remains identifiable.
+    }
+    if (target === 'ambiguous') {
+      // An unrelated insertion or a title edit can shift an unkeyed
+      // paragraph. Match its entire unchanged markup under the same parent
+      // only if it occurs once in each version.
       const raw = (source: string, node: Html.Element) => source.slice(start(node).startOffset, node.sourceCodeLocation!.endOffset)
       const original = raw(base, change.node)
-      if (sameOffset && raw(ai, sameOffset) === original && sameParentBoundary(change.node, sameOffset)
-        && before.filter(node => raw(base, node) === original).length === 1
-        && after.filter(node => raw(ai, node) === original).length === 1) target = sameOffset
+      const matches = after.filter(node => raw(ai, node) === original)
+      const [only] = matches
+      const unkeyedText = fingerprint(change.node) && !identity(change.node, before).length
+      if (only && matches.length === 1 && sameParentBoundary(change.node, only)
+        && (unkeyedText || allowPartial && start(only).startOffset === start(change.node).startOffset)
+        && before.filter(node => raw(base, node) === original).length === 1) target = only
     }
     if (typeof target !== 'string') {
       const at = start(target).startOffset

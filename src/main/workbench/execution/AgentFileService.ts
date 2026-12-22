@@ -1,4 +1,5 @@
 import { isNativeProjectFilename, nativeProjectFilename, nativeProjectStem } from '../../../shared/nativeProjectFile'
+import { linkAuthorizedGlxSource } from '../glx/glxExternalSession'
 import { FileBrowsePages } from './FileBrowsePages'
 import { FileGrepPages } from './FileGrepPages'
 import { AgentFileText } from './AgentFileText'
@@ -1121,6 +1122,20 @@ export class AgentFileService implements AgentFilePort {
   private async openCreatedFile(context: AgentFileContext, filename: string, data: object): Promise<AgentFileOutcome> {
     const snapshot = await this.host.open(filename).catch(() => null)
     if (!snapshot) return { data: { ...data, openError: '文件已创建，但暂时无法打开，请检查目录后重试' } }
+    const link = context.glxDraft?.liveWorkbook
+    if (link) {
+      // The file is already created. Report a link problem on that receipt,
+      // preserving the embedded workbook instead of replaying file creation.
+      try {
+        context.assertActive?.()
+        const sessionId = linkAuthorizedGlxSource(this.host.registry.get(snapshot.documentId), link.path, link.filename)
+        data = { ...data, linkedWorkbook: { sessionId, path: link.path, version: 'saved' } }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : '暂时无法关联原表'
+        data = { ...data, sourceDiagnostics: [...context.glxDraft?.sourceDiagnostics ?? [],
+          '已保留内嵌表，尚未跟随保存。请从原件关联已有表格。' + message] }
+      }
+    }
     return { data: { ...data, documentId: snapshot.documentId, ...this.glxInfo(snapshot) },
       opened: this.openedFile(context, filename, snapshot) }
   }

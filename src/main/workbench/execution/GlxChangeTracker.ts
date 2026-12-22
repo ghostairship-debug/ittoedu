@@ -6,7 +6,7 @@ import { blocksForPage, canDropPlacement, parseProject, type ProjectData } from 
 import { restoreMatchedHtmlFields } from '../../../shared/html/v2/coeditThreeWayMerge'
 import type { DocumentCommand, DocumentSnapshot } from '../../../shared/workbench/document'
 import type { ElementChangeView, ElementRevertResult, ExecutionSelectionTarget } from '../../../shared/workbench/executionDesktop'
-import { mergeGlxSource } from './mergeGlxSource'
+import { mergeGlxSource } from '../../../shared/html/v2/mergeGlxSource'
 
 type Receipt = ReturnType<DocumentSession['committedChangesSince']>[number]
 type Request = { from: number; through: number } & ({ runId: string; toolOperationId?: string } | { inverseId: string })

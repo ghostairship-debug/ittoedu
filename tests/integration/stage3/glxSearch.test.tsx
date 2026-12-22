@@ -176,6 +176,46 @@ it('maps encoded quotes back to the original attribute offsets after successive 
   expect(project.files['B.html']).toBe('<p style="font-family:Arial;color:#456">六月</p>')
 })
 
+it('locates the second raw occurrence in a draft and traces TSX and Vue references without replacing the draft', () => {
+  const project = fixture(), locate = vi.fn(), edit = vi.fn()
+  project.files['A.html'] = '<script type="module" src="/src/index.tsx"></script>'
+  project.files['src/index.tsx'] = 'import VuePart from "./part.vue"; export const host = <VuePart/>'
+  const part = '<template><p>读数</p></template>\n<script setup lang="ts">import { rows } from "./data"</script>'
+  project.files['src/part.vue'] = part
+  const path = 'src/data.ts', source = 'export const rows = [\r\n  "同名",\r\n  "同名"\r\n]'
+  const drafts = { [path]: source }
+  const { placements, dependencies } = searchIndex(project, false, [], 1, drafts)
+  expect(placements.get(path)?.map(item => item.pageId)).toEqual(['A'])
+  expect(dependencies.get('src/part.vue')).toEqual([expect.objectContaining({ path, from: part.indexOf('./data') })])
+  render(<GlxSearch open project={project} drafts={drafts} revision={1} pageId="A"
+    onClose={() => {}} onEdit={edit} onLocate={locate}/>)
+  fireEvent.click(screen.getByRole('button', { name: '源码' }))
+  fireEvent.change(screen.getByLabelText('查找工程内容'), { target: { value: '同名' } })
+  fireEvent.click(screen.getByRole('button', { name: /草稿.*第 3 行/ }))
+  expect(locate).toHaveBeenCalledWith(expect.objectContaining({ path, from: source.lastIndexOf('同名'), to: source.lastIndexOf('同名') + 2 }))
+  expect(screen.queryByRole('button', { name: '替换所选' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '使用处' }))
+  fireEvent.change(screen.getByLabelText('查找工程内容'), { target: { value: path } })
+  fireEvent.click(screen.getByRole('button', { name: /引用自 src\/part.vue/ }))
+  expect(locate).toHaveBeenCalledWith(expect.objectContaining({ path: 'src/part.vue', from: part.indexOf('./data') }))
+  expect(edit).not.toHaveBeenCalled()
+})
+
+it('distinguishes human changes from agent edits and keeps a verified location after another file changes', () => {
+  const project = fixture(), locate = vi.fn()
+  const ui = (revision: number, actor: 'human' | 'agent', files: typeof project.files) =>
+    <GlxSearch open project={{ ...project, files }} revision={revision} pageId="A"
+      undoHead={{ actor, operationId: 'change-' + revision }} onClose={() => {}} onEdit={vi.fn()} onLocate={locate}/>
+  const root = render(ui(1, 'human', project.files))
+  const files = { ...project.files, 'A.html': '<p>手动改写</p>' }
+  root.rerender(ui(2, 'human', files))
+  root.rerender(ui(3, 'agent', { ...files, 'B.html': '<p>其他改写</p>' }))
+  fireEvent.click(screen.getByRole('button', { name: '手改' }))
+  expect(screen.queryByText(/其他改写/)).toBeNull()
+  fireEvent.click(screen.getAllByRole('button', { name: /本次打开期间.*A.html/ })[0])
+  expect(locate).toHaveBeenCalledWith(expect.objectContaining({ path: 'A.html', from: expect.any(Number) }))
+})
+
 it('only includes an initially hidden occurrence in a bulk edit after explicit selection', async () => {
   const project = fixture(), edit = vi.fn()
   project.files['A.html'] = '<p>正文</p><dialog>正文</dialog><iframe hidden src="C.html"></iframe>'

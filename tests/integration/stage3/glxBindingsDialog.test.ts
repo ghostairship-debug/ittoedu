@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { build } from 'esbuild'
 import { expect, it } from 'vitest'
 import { createGlxModel } from '../../../src/core/drivers/GlxV2Driver'
+import { publicReadings } from '../../../src/core/delivery/workbook'
 import { DocumentHostService } from '../../../src/main/workbench/DocumentHostService'
 import { operateGlx } from '../../../src/main/workbench/glx/GlxDesktopService'
 import { modelToProjectData } from '../../../src/main/workbench/glx/GlxV2ProjectAdapter'
@@ -15,6 +16,7 @@ import { closeTestDocuments } from '../../helpers/closeTestDocuments'
 const harness = `
   import { createRoot } from 'react-dom/client'
   import { GlxBindingsDialog } from './src/renderer/glx/GlxBindingsDialog'
+  import { searchIndex } from './src/renderer/glx/glxSearchIndex'
   const root = createRoot(document.getElementById('root'))
   let seed, sequence = 0
   async function change(request) {
@@ -31,6 +33,7 @@ const harness = `
       onEdit={operations=>change({type:'project',operations})} />)
   }
   window.show = (project,selection)=>{seed=selection; sequence++; show(project)}
+  window.findFixed = project => searchIndex(project, false, [], 0).entries.find(entry=>entry.binding?.mode==='publicCells')
 `
 
 it('binds visible fields and previews an Excel range, open cells and a trial in the live project dialog', async () => {
@@ -64,7 +67,9 @@ it('binds visible fields and previews an Excel range, open cells and a trial in 
     page.setDefaultTimeout(6000)
     const errors: string[] = []
     page.on('pageerror', cause => errors.push(cause.message))
-    await page.exposeFunction('operate', async (request: { type: string; action?: string }) => {
+    const inspected: string[] = []
+    await page.exposeFunction('operate', async (request: { type: string; action?: string; input?: { path: string } }) => {
+      if (request.action === 'office.inspect' && request.input) inspected.push(request.input.path)
       const data = await operateGlx(host, undefined!, { documentId, epoch, baseRevision: owner.readIdentity().revision, ...request })
       return { data: request.type === 'office' ? data : undefined, project: request.action === 'office.inspect' ? undefined : project() }
     })
@@ -177,6 +182,34 @@ it('binds visible fields and previews an Excel range, open cells and a trial in 
     await label('目标字段').selectOption({ index: 1 })
     await apply('建立联动')
     expect(current().files['result.html']).toMatch(/^<p>同一位置<\/p><b id="reading-[^"]+">23<\/b>$/)
+    const copy = { path: 'copied/data.xlsx', sheet: '原表', pages: ['index.html'] }
+    await operateGlx(host, undefined!, { type: 'bindings', documentId, epoch, baseRevision: owner.readIdentity().revision,
+      bindings: { links: current().bindings.links, publicCells: [
+        { ...copy, cells: ['B4'], aliases: { B4: 'A7' }, frozen: { B4: 0 } },
+        { ...copy, cells: ['D4'], frozen: { D4: false } },
+      ], trials: [{ ...copy, id: 'fixed-trial', input: 'D4', minimum: 0, maximum: 1, outputs: ['E4'],
+        frozen: { cells: {}, columns: { E4: [1, 2] } } }] } })
+    const fixed = await page.evaluate(data => Reflect.get(window, 'findFixed')(data), project())
+    expect(fixed.value).toContain('A7 = 0')
+    expect(fixed.uses[0].pageId).toBe('start')
+    await page.evaluate(([data, seed]) => Reflect.get(window, 'show')(data, seed), [project(), fixed.binding])
+    await page.getByText('A7 = 0', { exact: true }).waitFor()
+    expect(await page.getByRole('alert').count()).toBe(0)
+    await button('连接工作簿').click()
+    await label('公开范围').fill('A1')
+    await apply('确认连接')
+    expect(current().bindings.publicCells?.[0]).toMatchObject({
+      path: 'data.xlsx', sheet: '报名', cells: ['A1'], sheetAlias: '原表', aliases: { A1: 'A7' }, pages: ['index.html'],
+    })
+    expect(current().bindings.publicCells?.[0].frozen).toBeUndefined()
+    const [readings, split] = publicReadings(current(), 'index.html')
+    expect(split).toBeUndefined()
+    expect(readings.trial?.frozen?.columns.E4).toEqual([1, 2])
+    await button(/已固定.*D4/).click()
+    await page.getByText('D4 = false', { exact: true }).waitFor()
+    await apply('移除固定读数')
+    expect(current().bindings.publicCells).toHaveLength(1)
+    expect(inspected).not.toContain(copy.path)
     const original = inspectOfficeContent(current().files['data.xlsx'] as Uint8Array, 'xlsx')
     expect(original.format === 'xlsx' && original.sheets[0].cells.find(c => c.cell === 'A1')?.value).toBe(18)
     expect(errors).toEqual([])

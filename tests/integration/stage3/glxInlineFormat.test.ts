@@ -5,6 +5,7 @@ import { glxEditorBridgeScript } from '../../../src/shared/html/v2/glxEditorBrid
 import { formatInlineSource } from '../../../src/renderer/glx/glxInlineFormat'
 import { inlineField } from '../../../src/renderer/glx/glxInlineTarget'
 import { editorHit } from '../../../src/renderer/glx/glxSourceEditing'
+import { passageAt,rebasePassage } from '../../../src/renderer/glx/glxPassageSource'
 import { launchTestChromium } from '../../helpers/launchTestChromium'
 
 const harness = `
@@ -39,13 +40,25 @@ function Editor() {
 }
 createRoot(document.querySelector('main')).render(<Editor />)`
 
-it('原位选词组合格式后一次提交，旁边的链接及混排不变，换图保留点击区与替代文字', async () => {
-  const html = '<!doctype html><body style="font:24px sans-serif;margin:80px">' +
-    '<p><em>原有斜体</em><span id="title">六月经营报告</span><a href="#keep">保留</a></p>' +
-    '<a href="#detail"><img width="90" height="60" data-guoling-source-image="0" alt="销售趋势" src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs="></a>' +
-    '<button id="start">查看渠道</button><div id="scroll" style="height:60px;overflow:auto"><p style="height:400px">长文</p></div>'
+it('同词段落按原位置合并独立手改，同段冲突和插入重名段落不覆盖新稿',()=>{
+  const source='<article><p>同词</p><p>同词</p></article>'
+  const path=['html','body','article','p'].map((name,index)=>({name,index:index%2,id:'',className:''}))
+  const rows=[0,1].map(index=>({name:'p',id:'',index,x:0,y:index*40,width:300,height:30,
+    lineHeight:30,font:'16px sans-serif',color:'black',background:'white',textAlign:'start',letterSpacing:'normal'}))
+  const hit=editorHit.parse({type:'glx.edit.hit',request:1,path,box:path,text:'同词',display:'block',translate:'none',
+    inverse:[1,0,0,1],rect:{x:0,y:40,width:300,height:30},passage:{active:1,rows,ordinal:0,offset:1}})
+  const next=source.replace('同词</p></article>','新词</p></article>')
+  const article=passageAt(source,hit)!
+  const merge=(current:string)=>rebasePassage(source,current,next,article,hit)
+  expect(merge(source.replace('同词','其他手改'))).toBe(next.replace('同词','其他手改'))
+  expect(merge(source.replace('同词</p></article>','另改</p></article>'))).toBeUndefined()
+  expect(merge(source.replace('<article>','<article><p>同词</p>'))).toBeUndefined()
+})
+
+async function inlineHost(html:string) {
   const bundle = await build({ stdin: { contents: harness, loader: 'tsx', resolveDir: process.cwd() },
     bundle:true, write:false, outdir:'in-memory', platform:'browser', jsx:'automatic',
+    loader:{'.woff2':'dataurl','.woff':'dataurl','.ttf':'dataurl'},
     define:{ 'process.env.NODE_ENV':'"production"' } })
   const browser = await launchTestChromium()
   try {
@@ -76,6 +89,17 @@ it('原位选词组合格式后一次提交，旁边的链接及混排不变，�
       else await page.mouse.click(x, y, { clickCount: twice ? 2 : 1 })
     }
     const saved = () => page.evaluate(() => (window as unknown as {saved:string[]}).saved)
+    return {page,browser,click,saved,errors}
+  } catch (e) { await browser.close(); throw e }
+}
+
+it('原位选词组合格式后一次提交，旁边的链接及混排不变，换图保留点击区与替代文字', async () => {
+  const html = '<!doctype html><body style="font:24px sans-serif;margin:80px">' +
+    '<p><em>原有斜体</em><span id="title">六月经营报告</span><a href="#keep">保留</a></p>' +
+    '<a href="#detail"><img width="90" height="60" data-guoling-source-image="0" alt="销售趋势" src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs="></a>' +
+    '<button id="start">查看渠道</button><div id="scroll" style="height:60px;overflow:auto"><p style="height:400px">长文</p></div>'
+  const {page,browser,click,saved,errors}=await inlineHost(html)
+  try {
     const start = page.frameLocator('iframe').locator('#start')
     await start.evaluate(el => { el.dataset.live = 'yes' })
     await click('#title', true)
@@ -127,6 +151,53 @@ it('原位选词组合格式后一次提交，旁边的链接及混排不变，�
   } finally { await browser.close() }
 }, 20000)
 
+it('长文单击后按段续写，跨段设置格式并拖排撤销，不重写相邻链接、批注和程序',async()=>{
+  const keep='<a href="#more">链接</a><!--批注保留--><em>斜体</em>'
+  const script='<script>window.count=0</script>'
+  const {page,browser,click,saved,errors}=await inlineHost('<!doctype html><body style="font:22px/1.4 sans-serif;margin:80px">' +
+    '<article><p>同名'+keep+'</p><p id="second">同名日期</p></article>'+script)
+  try {
+    await click('#second')
+    const field=page.getByRole('textbox',{name:'画内正文'})
+    await field.waitFor()
+    await page.keyboard.press('Home')
+    await page.keyboard.press('Shift+ArrowRight')
+    await page.keyboard.press('Shift+ArrowRight')
+    await page.keyboard.insertText('第二')
+    await page.keyboard.press('End')
+    await page.keyboard.press('Enter')
+    await page.keyboard.insertText('下一段')
+    const rows=field.locator(':scope > div')
+    await expect.poll(()=>rows.allTextContents()).toEqual(['同名链接斜体','第二日期','下一段'])
+    await page.keyboard.press('Shift+ArrowUp')
+    await page.keyboard.press('Control+b')
+    expect(await field.locator('span[style*="font-weight"]').count()).toBe(2)
+    await page.keyboard.press('Control+End')
+    const handle=page.getByRole('button',{name:'选中整段或拖动排序'})
+    const first=(await rows.first().boundingBox())!
+    await handle.dragTo(rows.first(),{targetPosition:{x:10,y:first.height/4}})
+    await expect.poll(()=>rows.first().textContent()).toBe('下一段')
+    await page.getByRole('button',{name:'撤销正文编辑'}).click()
+    await expect.poll(()=>rows.last().textContent()).toBe('下一段')
+    await page.getByRole('button',{name:'完成正文编辑'}).click()
+    await expect.poll(async()=>(await saved()).length).toBe(1)
+    const next=(await saved())[0]
+    expect(next).toContain('<p>同名'+keep+'</p>')
+    expect(next).toContain('id="second"')
+    expect(next).toContain('<span style="font-weight: 700">下一段</span>')
+    expect(next).toContain(script)
+    await page.frameLocator('iframe').locator('article p').nth(2).waitFor()
+    await page.getByRole('button',{name:'回到正文'}).click()
+    await field.waitFor()
+    await page.keyboard.insertText('末尾')
+    await expect.poll(()=>rows.last().textContent()).toBe('下一段末尾')
+    await page.getByRole('button',{name:'取消正文编辑'}).click()
+    expect((await saved()).length).toBe(1)
+    expect(await page.locator('#error').textContent()).toBe('')
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+},20000)
+
 it('列表同名记录只改命中的字段，缺失的格式不改写共享模板', () => {
   const source = '<ul id="list"></ul><script>const items = [{id:"a", title:"同名", ink:"red"},' +
     '{id:"b", title:"同名", ink:"red"}];document.querySelector("#list").innerHTML = items.map(item =>' +
@@ -141,3 +212,25 @@ it('列表同名记录只改命中的字段，缺失的格式不改写共享模�
   expect(format({color:'blue'})).toContain('{id:"a", title:"同名", ink:"red"},{id:"b", title:"乙站", ink:"blue"}')
   expect(() => format({bold:true})).toThrow(/共享模板/)
 })
+
+it('整段剪贴带走内联原式和链接，切回段落对象仍能打开互动',async()=>{
+  const raw='<span role="math" aria-label="分数">\\(x+1\\)</span><a href="#quiz">详情</a>'
+  const {page,browser,click,saved,errors}=await inlineHost('<body style="margin:50px"><article>' +
+    '<p id="first">公式'+raw+'</p><p>正文</p></article></body>')
+  try {
+    await click('#first')
+    const field=page.getByRole('textbox',{name:'画内正文'})
+    await field.locator('math').waitFor()
+    await page.getByRole('button',{name:'选中整段或拖动排序'}).click()
+    await page.keyboard.press('Control+x')
+    const rows=field.locator(':scope > div')
+    await expect.poll(()=>rows.count()).toBe(1)
+    await page.keyboard.press('Control+End')
+    await page.keyboard.press('Control+v')
+    await expect.poll(()=>rows.count()).toBe(2)
+    await page.getByRole('button',{name:'选择段落对象'}).click()
+    await page.getByRole('toolbar',{name:'网页对象工具'}).waitFor()
+    expect((await saved())[0]).toContain('<article><p>正文</p><p id="first">公式'+raw+'</p>')
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+},20000)

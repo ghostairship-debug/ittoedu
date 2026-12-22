@@ -1,6 +1,8 @@
 import type { DocumentSnapshot } from './document'
+import type { GlxTransferRequest } from '../../core/v2/glxTransfer'
 import type { GlxImageChange } from './glxImageDisplay'
-import type { GlxDeliveryRequest } from './glxDelivery'
+import type { GlxExternalCommand, GlxExternalResult } from './glxExternal'
+import type { GlxDeliveryRequest, GlxDeliveryReceipt } from './glxDelivery'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import type { GlxOfficeData } from './glxOffice'
@@ -25,7 +27,10 @@ export type GlxAction =
   | { type: 'image'; pageId: string; blockId?: string; change: GlxImageChange
       stateId?: string; point?: { x: number; y: number }; replaceShared?: boolean }
   | { type: 'bindings'; bindings: ProjectData['bindings']; change?: { path: string; before: string; after: string } }
-  | { type: 'insert'; pageId: string; blockId?: string; source?: GlxImportSource; background?: 'page' | 'deck' }
+  | { type: 'external'; command: GlxExternalCommand }
+  | { type: 'transfer'; request: GlxTransferRequest }
+  | { type: 'materials'; pageId: string; remove?: string[]; point?: { x: number; y: number }; libraryOnly?: boolean }
+  | { type: 'insert'; replaceMedia?: boolean; pickCaptions?: boolean; pageId: string; blockId?: string; source?: GlxImportSource; background?: 'page' | 'deck' }
   | { type: 'add-page'; pageId: string; importFile?: boolean }
   | { type: 'deliver'; request: GlxDeliveryRequest }
   | { type: 'embed-office-links'; selected: string[]; directory?: string }
@@ -45,8 +50,9 @@ export type GlxDesktopResponse<T extends GlxDesktopRequest> =
   T extends { type: 'preview' } ? string :
   T extends { type: 'protection' } ? boolean :
   T extends { type: 'office' } ? GlxOfficeData :
-  T extends { type: 'deliver' } ? { path: string; warnings?: string[] } | null :
-  T extends { type: 'insert' | 'add-page' } ? DocumentSnapshot | null :
+  T extends { type: 'external' } ? GlxExternalResult :
+  T extends { type: 'deliver' } ? GlxDeliveryReceipt | null :
+  T extends { type: 'insert' | 'add-page' | 'materials' } ? DocumentSnapshot | null :
   DocumentSnapshot
 
 export type GlxDesktopAPI = <T extends GlxDesktopRequest>(input: T) => Promise<GlxDesktopResponse<T>>

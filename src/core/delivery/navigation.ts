@@ -1,5 +1,6 @@
 import { blocksForPage, blockVisibleForReader, entryPage, visualFrame, type ProjectData } from '../v2/guolingProject'
 import { glxJourney } from '../../shared/workbench/glxJourney'
+import { glxViewProjection } from '../../shared/workbench/glxViewProjection'
 import { glxViewTransition } from '../../shared/workbench/glxViewTransition'
 import { usesToc } from '../v2/chapterOperations'
 import { escapeHtml, srcdocFragmentClick } from './html'
@@ -59,10 +60,10 @@ function choices(kind: 'camera' | 'state', label: string, items: { id: string; n
 // Camera order belongs to the canvas. A hidden block cannot be focused, and
 // a change of view must not mutate the page's named state to make it visible.
 function cameraScript({ cameras, blocks }: ProjectData['canvas'], compact: boolean, showControls: boolean) {
-  const targets = cameras.map(({ id, pageId, blockId, viewport: area, sourceIds, initial, seconds, easing }) => {
+  const targets = cameras.map(({ id, pageId, blockId, viewport: area, sourceIds, initial, seconds, easing, rotation }) => {
     const block = blockId ? blocks.find(b => b.id === blockId) : undefined
     const viewport = block?.rotation ? visualFrame(block) : area
-    const motion = initial || seconds ? { initial, seconds, easing } : undefined
+    const motion = initial || seconds || rotation ? { initial, seconds, easing, rotation } : undefined
     return compact ? [id, pageId, blockId, viewport, sourceIds, motion] : { id, pageId, blockId, viewport, sourceIds, motion }
   })
   return `
@@ -145,10 +146,10 @@ function stateScript(project: ProjectData, compact: boolean, showControls: boole
 
 // A synchronous outlet on a link takes ownership of that click, including
 // the browser's default anchor action. A later timer or gesture cannot claim it.
-const trackLinkClick = `function trackLinkClick(doc) {
+const trackLinkClick = (selectors: string) => `function trackLinkClick(doc) {
   let click
   doc.addEventListener('click', event => {
-    click = event.target.closest?.('a[href],area[href],[data-jump],[data-camera],[data-state]') ? event : undefined
+    click = event.target.closest?.('a[href],area[href]${selectors && ',' + selectors}') ? event : undefined
   }, true)
   return () => { if (click?.eventPhase) click.preventDefault() }
 }`
@@ -236,7 +237,7 @@ export function previewNavigation(project: ProjectData, pageId?: string) {
       if (typeof trigger === 'string' && Number.isInteger(branch))
         parent.postMessage({type:'glx.branch', trigger, branch, reason:typeof reason === 'string' ? reason : undefined}, '*')
     })
-    ${trackLinkClick}
+    ${trackLinkClick(selectors)}
     const claim = trackLinkClick(document)
     const page = ${JSON.stringify(pageId)}, pages = ${JSON.stringify(deck.pages.map(p => p.id))}
     const pageFor = id => pages.includes(id)
@@ -317,6 +318,7 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
       ${menus ? `function closeMenus(except) {
         for (const menu of document.querySelectorAll('details[open]')) if (menu !== except) menu.open = false
       }` : ''}
+      const projection = (${glxViewProjection.toString()})
       function fit() {
         const {x,y,w,h} = ${cameras ? `focus?.viewport ?? (focus ? {
           x:parseFloat(focus.block.style.left), y:parseFloat(focus.block.style.top),
@@ -328,9 +330,7 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
         let height = document.documentElement.clientHeight || innerHeight
         ${buttons ? `const bar = document.querySelector('nav').offsetHeight
         if (bar) height = Math.max(1, height - bar - 16)` : ''}
-        const zoom = Math.min(width / w, height / h)
-        active.style.transform = 'translate(' + ((width - w * zoom)/2 - x * zoom) + 'px,' +
-          ((height - h * zoom)/2 - y * zoom) + 'px) scale(' + zoom + ')'
+        active.style.transform = projection({x,y,w,h}, {w:width,h:height}${cameras ? ',focus?.rotation' : ''}).transform
       }
       function go(id, camera, returning = false) {
         const page = pageFor(id)
@@ -403,7 +403,7 @@ export function readerNavigation(project: ProjectData, documents: string[], comp
       go(pages[${entry}].dataset.page)
       addEventListener('resize', fit)
       ${buttons ? "if (window.ResizeObserver) new ResizeObserver(fit).observe(document.querySelector('nav'))" : ''}
-      ${trackLinkClick}
+      ${trackLinkClick(selectors)}
       for (const frame of document.querySelectorAll('[data-view]')) {
         ${outlets ? `const exits = JSON.parse(frame.dataset.outlets || '[]')` : ''}
         let claim

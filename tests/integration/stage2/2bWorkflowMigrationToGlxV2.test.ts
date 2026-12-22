@@ -28,6 +28,7 @@ import { LangGraphWorkflowHost } from '../../../src/main/workbench/execution/Lan
 import { validateWorkflowDefinition } from '../../../src/main/workbench/execution/workflowGraph'
 import { bindGlxWorkflowNode, settleWorkflowTool, workflowContextData } from '../../../src/main/workbench/execution/workflowExecution'
 import type { WorkflowNodeState } from '../../../src/shared/workbench/workflow'
+import { externalSessions } from '../../../src/main/workbench/glx/glxExternalSession'
 
 const create = '潮汐.glx', offline = '潮汐.html'
 const html = ['<h1>涨潮</h1>', '<h1>落潮</h1><button onclick="this.textContent=42">测量</button>']
@@ -330,7 +331,9 @@ it('keeps the authorized relative source tree, workbook read scope and script na
     expect(data.files['measure.js']).toBe('window.measure = 42')
     expect(data.files['originals/数据.xlsx']).toBeInstanceOf(Uint8Array)
     expect(data.bindings.publicCells).toEqual(['涨潮', '落潮'].map(sheet => ({ path: 'originals/数据.xlsx', sheet, cells: ['A1'] })))
-    await expect(resolve({ content: source, workbook: { ...workbook, live: true } })).rejects.toThrow('外部文件')
+    expect(draft.liveWorkbook).toBeUndefined()
+    const live = await resolve({ content: source, workbook: { ...workbook, live: true } })
+    expect(live.liveWorkbook).toEqual({ path: 'originals/数据.xlsx', filename: path.join(root, '数据.xlsx') })
     await writeFile(path.join(root, '稿.md'), ['# 水位', '~~~html', '<button data-guoling-nav="page-2">继续</button>',
       '~~~', '# 时间', '~~~html', html[1], '~~~'].join('\n'))
     const slides = await prepareGlxWorkflowCreation({ ...input, manuscript: { pagesFrom: '稿.md' } }, resolve)
@@ -340,6 +343,34 @@ it('keeps the authorized relative source tree, workbook read scope and script na
     await expect(resolve({ from: 'app/index.html' })).rejects.toThrow()
   } finally {
     await host.tools.stop(runId)
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+it('links a saved workspace workbook only on explicit live workflow creation, reusing its original session', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'glx-workflow-link-'))
+  const host = new DocumentHostService(path.join(dir, 'host'))
+  let opened: string | undefined
+  try {
+    const from = '外部表.xlsx'
+    await writeFile(path.join(dir, from), await createXlsx({ operation: 'create', format: 'xlsx',
+      sheets: [{ name: '涨潮', rows: [[1]] }] }))
+    const input = { action: 'start', program: { create, html: html[0], finish: true,
+      workbook: { from, sheet: '涨潮', read: ['A1'], live: true } } }
+    const engine = workflowEngine(dir, host, () => [{ name: 'workflow', input }])
+    const record = await execute(engine, dir)
+    const tools = record.tools.filter(tool => tool.origin === 'host')
+    opened = tools[1].hostExpectedDocument!.documentId
+    const sessions = externalSessions(host.registry.get(opened))
+    expect(sessions.size).toBe(1)
+    const [session] = sessions.values()
+    expect(session.info).toMatchObject({ sourcePath: 'originals/' + from, origin: path.join(dir, from), version: 'saved', linked: true })
+    const context = workflowContextData(record, new Map([[record.runId, record]]), false)
+    expect(context?.results).toMatchObject({ [record.workflow!.definition.nodes[0].id]: { output: {
+      linkedWorkbook: { sessionId: session.info.sessionId, path: 'originals/' + from, version: 'saved' },
+    } } })
+  } finally {
+    if (opened) await host.registry.close(opened)
     await rm(dir, { recursive: true, force: true, maxRetries: 5 })
   }
 })

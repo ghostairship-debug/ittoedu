@@ -45,9 +45,25 @@
   background: var(--glx-focus);
   border-color: var(--glx-focus);
 }
-.glx-camera-layer[data-hand=false][data-draw=false] :is(.glx-camera-label, [data-camera-move], [data-camera-resize]) {
+.glx-camera-layer[data-hand=false][data-draw=false] :is(.glx-camera-label, [data-camera-move], [data-camera-resize], [data-camera-rotate]) {
   pointer-events: auto;
 }
+.glx-camera-layer [data-camera-rotate] {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  cursor: grab;
+  border: 1px solid currentColor;
+  background: var(--panel-bg);
+  box-shadow: var(--shadow-sm);
+  border-radius: 50%;
+}
+.glx-camera-layer [data-camera-rotate] svg { width: 15px; height: 15px; pointer-events: none }
+.glx-camera-layer [data-camera-rotate]:hover { background: var(--accent-soft) }
 .glx-camera-layer [data-fixed=true] > .glx-camera-label, .glx-camera-layer [data-camera-move] { cursor: move }
 .glx-camera-layer [data-camera-move] { position: absolute }
 .glx-camera-layer :is([data-camera-move=n], [data-camera-move=s]) { left: 0; right: 0; height: 14px }

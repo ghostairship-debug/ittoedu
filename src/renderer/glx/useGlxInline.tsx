@@ -14,6 +14,10 @@ import { blankHit, canWriteFrame, inlineField, inlinePlacement, requestInlineHit
   type GlxInlineHit, type InlinePlacement } from './glxInlineTarget'
 import { GlxInlineInput, type InlineDraft } from './GlxInlineInput'
 import { pickGestureTarget } from './glxGesturePick'
+import { GlxPassageEditor, passageDraft, type PassageDraft } from './GlxPassageEditor'
+import { GlxPassageBack, passageMark, type PassageMark } from './GlxPassageBack'
+import { rebasePassage } from './glxPassageSource'
+import { reconcilePassageExtras } from '../../shared/html/v2/glxPassage'
 import './glxInline.css'
 
 export type { GlxInlineHit } from './glxInlineTarget'
@@ -39,12 +43,15 @@ export function useGlxInline(options: Options) {
   const latest = useRef(options), gesture = useRef<AbortController | null>(null)
   latest.current = options
   const current = useRef<InlineDraft | null>(null), pending = useRef<Promise<boolean> | null>(null)
+  const article = useRef<PassageDraft | null>(null)
+  const [body, showBody] = useState<PassageDraft>()
+  const [bookmark,remember] = useState<PassageMark>()
   const [draft, setDraft] = useState<InlineDraft>(), [outline, setOutline] = useState<Outline>()
   const [busy, setBusy] = useState(false)
   const anchor = useRef<HTMLDivElement>(null)
   const moved = useRef<{ placement: InlinePlacement; hit: EditorHit } | null>(null)
   const restoring = useRef<AbortController | null>(null)
-  const hover = useGlxInlineHover(options.active && !options.readOnly && !draft && !busy, options.project, options.revision)
+  const hover = useGlxInlineHover(options.active && !options.readOnly && !draft && !body && !busy, options.project, options.revision)
   const clearSelection = useCallback(() => {
     moved.current = null
     restoring.current?.abort()
@@ -53,6 +60,8 @@ export function useGlxInline(options: Options) {
   }, [])
 
   const close = useCallback(() => {
+    article.current = null
+    showBody(undefined)
     current.current = null
     setDraft(undefined)
     latest.current.onDirtyChange(false)
@@ -63,7 +72,7 @@ export function useGlxInline(options: Options) {
     if (pending.current) return pending.current
     setBusy(true)
     const result = work().then(() => true, e => {
-      latest.current.onError(explain(e) + (current.current ? ' 输入已保留。' : ''))
+      latest.current.onError(explain(e) + (current.current || article.current ? ' 输入已保留。' : ''))
       return false
     }).finally(() => { pending.current = null; setBusy(false) })
     pending.current = result
@@ -72,6 +81,23 @@ export function useGlxInline(options: Options) {
 
   const flush = useCallback((): Promise<boolean> => {
     if (pending.current) return pending.current
+    if (article.current) {
+      const { session, placement: p, hit } = article.current
+      if (session.composing) { latest.current.onError('请先完成输入法选字。'); return Promise.resolve(false) }
+      const next = session.pendingSource ?? reconcilePassageExtras(session.noteSource,session.source)
+      const mark = passageMark(article.current,next,latest.current.pageId)
+      if (next === p.source) { remember(mark); close(); return Promise.resolve(true) }
+      return submit(async () => {
+        const {active,readOnly,revision,project,onCommit}=latest.current
+        const source=project?.files[p.path]
+        if (!active || readOnly || revision===undefined || typeof source!=='string' || !canWriteFrame(p.frame)) throw new Error(outdated)
+        const updated=rebasePassage(p.source,source,next,session.article,hit)
+        if (updated===undefined) throw new Error('这段正文也在原稿中发生了变化。请复制本段再核对原稿。')
+        if (updated!==source) await onCommit(p.path,updated,revision)
+        remember(updated===next ? mark : undefined)
+        close()
+      })
+    }
     const edit = current.current
     if (!edit) return Promise.resolve(true)
     if (edit.composing) {
@@ -167,7 +193,7 @@ export function useGlxInline(options: Options) {
     const { project, revision, active, readOnly } = options
     const source = project?.files[path]
     if (!active || readOnly || revision === undefined || typeof source !== 'string' || !/\.html?$/i.test(path)) return false
-    if (current.current || pending.current) { void flush(); return true }
+    if (current.current || article.current || pending.current) { void flush(); return true }
     hover.onOriginalLeave()
     restoring.current?.abort()
     const viewport: HTMLDivElement = event.currentTarget
@@ -194,6 +220,17 @@ export function useGlxInline(options: Options) {
       if (!hit || signal.aborted) return
       const x = last.clientX - startX, y = last.clientY - startY
       const moved = Math.hypot(x, y) >= 3
+      if (hit.passage) {
+        if (!finished) return
+        const next = passageDraft(p,hit,moved ? last : undefined)
+        if (next) {
+          action.abort()
+          clearSelection()
+          article.current = next
+          showBody(next)
+          return
+        }
+      }
       const local = surfaceLocalPoint(p.frame, last)
       const dx = moved ? (local.x - p.x) * p.frame.clientWidth : 0
       const dy = moved ? (local.y - p.y) * p.frame.clientHeight : 0
@@ -253,6 +290,10 @@ export function useGlxInline(options: Options) {
   }
   function overlay() {
     if (!options.active) return null
+    if (body && options.project) return createPortal(
+      <GlxPassageEditor project={options.project} draft={body} onDirty={options.onDirtyChange}
+        onError={options.onError} onSubmit={flush} onCancel={close} busy={busy}/>, body.placement.host,
+    )
     if (draft) {
       const { host } = draft.placement
       const detached = !host.isConnected || !!host.closest('[hidden]')
@@ -291,5 +332,15 @@ export function useGlxInline(options: Options) {
     const owner = frame ?? outline?.placement.frame
     return pickGestureTarget(owner, options.revision, accept, options.onError)
   }
-  return { surface, overlay: overlay(), editing: !!draft, flush, clearSelection, pickTarget }
+  const back = bookmark && !draft && !body && !busy && options.active && !options.readOnly && options.revision!==undefined &&
+    options.pageId===bookmark.pageId && options.project?.files[bookmark.placement.path]===bookmark.placement.source &&
+    <GlxPassageBack mark={bookmark} revision={options.revision} onError={options.onError} escape={!outline}
+      onObject={(placement,hit)=>{if (writable(placement,latest.current)) selectHit(placement,hit)}}
+      onResume={next => {
+        if (current.current || article.current || pending.current || !writable(next.placement,latest.current)) return
+        clearSelection()
+        article.current=next
+        showBody(next)
+      }}/>
+  return { surface, overlay: <>{overlay()}{back}</>, editing: !!draft || !!body, flush, clearSelection, pickTarget }
 }

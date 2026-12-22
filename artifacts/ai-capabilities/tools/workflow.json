@@ -397,7 +397,7 @@
                     "type": "string"
                   },
                   "live": {
-                    "description": "GLX v2 将工作簿内嵌为可编辑原件，当前不支持跟随工程外的文件保存。",
+                    "description": "默认内嵌可编辑副本。仅在用户明确要求持续跟随时设为 true，关联工作空间 XLSX 已存版，可暂停或断开。",
                     "type": "boolean"
                   },
                   "read": {

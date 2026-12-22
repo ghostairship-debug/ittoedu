@@ -34,6 +34,8 @@ function App() {
   return <div style={{height:'100vh'}} data-revision={revision}>
     <GlxSurface project={project} pageId="one" selected={selected} onSelect={onSelect}
       onEdit={async operations => update(await window.saveBatch({operations, expectedRevision:revision}))}
+      onCamera={cameraId => setView({preview:false, cameraId})}
+      onContextInsert={point => document.body.dataset.insert=JSON.stringify(point)}
       onBehavior={(id, mode) => document.body.dataset.behavior=JSON.stringify([id, mode])}
       onError={error => document.body.dataset.error=error} {...view}
       onOpen={(path, point) => document.body.dataset.open=JSON.stringify({path, point})}
@@ -42,6 +44,40 @@ function App() {
 }
 createRoot(document.getElementById('root')).render(<App/>)
 `
+
+async function openSurface(session: ProjectEditSession, browser: Awaited<ReturnType<typeof launchTestChromium>>) {
+  const bundle = await build({ stdin: { contents: host, loader: 'tsx', resolveDir: process.cwd() },
+  outdir: 'out', write: false, bundle: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } })
+  const page = await browser.newPage({ viewport: { width: 888, height: 490 } })
+  const errors: string[] = []
+  page.on('pageerror', e => errors.push(e.message))
+  const current = () => ({ project: session.snapshot(), revision: session.revision })
+  await page.exposeFunction('saveBatch', (input: Omit<ProjectEditInput, 'operationId'>) => {
+    session.edit({ ...input, operationId: 'test-' + session.revision })
+    return current()
+  })
+  await page.route('https://canvas.test/', route => route.fulfill({ contentType: 'text/html',
+    body: '<!doctype html><body style="margin:0"><div id="root"></div>' }))
+  await page.goto('https://canvas.test/')
+  await page.evaluate(initial => Object.assign(window, { initial }) && true, current())
+  await page.addStyleTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.css'))!.text })
+  await page.addScriptTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.js'))!.text })
+  const ready = (revision: number) => page.locator('[data-revision="' + revision + '"]').waitFor()
+  const drag = async (x: number, y: number, dx: number, dy: number) => {
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + dx, y + dy, { steps: 4 })
+    await page.mouse.up()
+  }
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const view = (preview: boolean, cameraId?: string, stateId?: string, direct = false) => page.evaluate(
+    args => (window as any).view(args), { preview, cameraId, stateId, direct })
+  const block = (id: string) => page.locator('[data-block-id="' + id + '"]')
+  const selected = () => page.locator('.glx-surface-block[data-selected=true]').evaluateAll(
+    nodes => nodes.map(node => node.getAttribute('data-block-id')))
+  await ready(0)
+  return { page, ready, button, drag, block, selected, current, errors, view }
+}
 
 it('edits grouped geometry in one transaction and runs real iframe controls at the new position', async () => {
   const pages = [
@@ -62,38 +98,9 @@ it('edits grouped geometry in one transaction and runs real iframe controls at t
       'index.html': '<body style="margin:0">底图</body>',
       'card.html': '<body style="margin:0"><button style="width:100%;height:100%" onclick="this.innerText=event.isTrusted?1:0">点我</button>' },
   })
-  const bundle = await build({ stdin: { contents: host, loader: 'tsx', resolveDir: process.cwd() },
-    outdir: 'out', write: false, bundle: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } })
   const browser = await launchTestChromium()
   try {
-    const page = await browser.newPage({ viewport: { width: 888, height: 490 } })
-    const errors: string[] = []
-    page.on('pageerror', e => errors.push(e.message))
-    const current = () => ({ project: session.snapshot(), revision: session.revision })
-    await page.exposeFunction('saveBatch', (input: Omit<ProjectEditInput, 'operationId'>) => {
-      session.edit({ ...input, operationId: 'test-' + session.revision })
-      return current()
-    })
-    await page.route('https://canvas.test/', route => route.fulfill({ contentType: 'text/html',
-      body: '<!doctype html><body style="margin:0"><div id="root"></div>' }))
-    await page.goto('https://canvas.test/')
-    await page.evaluate(initial => Object.assign(window, { initial }) && true, current())
-    await page.addStyleTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.css'))!.text })
-    await page.addScriptTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.js'))!.text })
-    const ready = (revision: number) => page.locator('[data-revision="' + revision + '"]').waitFor()
-    const drag = async (x: number, y: number, dx: number, dy: number) => {
-      await page.mouse.move(x, y)
-      await page.mouse.down()
-      await page.mouse.move(x + dx, y + dy, { steps: 4 })
-      await page.mouse.up()
-    }
-    const button = (name: string) => page.getByRole('button', { name, exact: true })
-    const view = (preview: boolean, cameraId?: string, stateId?: string, direct = false) => page.evaluate(
-      args => (window as any).view(args), { preview, cameraId, stateId, direct })
-    const block = (id: string) => page.locator('[data-block-id="' + id + '"]')
-    const selected = () => page.locator('.glx-surface-block[data-selected=true]').evaluateAll(
-      nodes => nodes.map(node => node.getAttribute('data-block-id')))
-    await ready(0)
+    const { page, ready, button, drag, block, selected, current, errors, view } = await openSurface(session, browser)
     expect(await block('a').boundingBox()).toMatchObject({ x: 64, y: 84, width: 120, height: 80 })
     await view(false, undefined, undefined, true)
     await page.locator('[data-inner-edit=true]').first().waitFor()
@@ -335,7 +342,13 @@ it('edits grouped geometry in one transaction and runs real iframe controls at t
     await ready(18)
     expect(second().viewport).toEqual({ x: 304.8, y: 124.8, w: 148, h: 92 })
     const label = (await active.locator('.glx-camera-label').boundingBox())!
-    await drag(label.x + 12, label.y + 10, 25, 10)
+    await page.mouse.move(label.x + 12, label.y + 10)
+    await page.mouse.down()
+    await page.mouse.move(label.x + 37, label.y + 20)
+    await page.locator('.glx-surface-guide').first().waitFor()
+    await page.keyboard.down('Alt')
+    await page.mouse.up()
+    await page.keyboard.up('Alt')
     await ready(19)
     expect(second().viewport).toEqual({ x: 324.8, y: 132.8, w: 148, h: 92 })
     await page.getByLabel('取景跟随目标').selectOption('b')
@@ -401,3 +414,87 @@ it('edits grouped geometry in one transaction and runs real iframe controls at t
     expect(errors).toEqual([])
   } finally { await browser.close() }
 }, 25_000)
+
+it('edits and revisits a rotated off-page shot with the same pointer geometry at different zooms', async () => {
+  const pages = [{ id: 'one', path: 'index.html', title: '扩展画布', width: 840, height: 400 }]
+  const session = new ProjectEditSession({
+    manifest: { schemaVersion: 2, projectId: 'space', title: '取景', entry: 'index.html' },
+    deck: { pages, toc: buildToc(pages) }, bindings: { links: [] },
+    canvas: {
+      blocks: [
+        { id: 'outside', pageId: 'one', shared: true, path: 'card.html', initiallyHidden: true, rotation: 90,
+          frame: { x: -130, y: -100, w: 80, h: 60, z: 1 } },
+        { id: 'note', pageId: 'one', shared: true, path: 'card.html', anchorId: 'outside',
+          frame: { x: -90, y: -144, w: 20, h: 20, z: 2 } },
+      ],
+      cameras: [
+        { id: 'page', name: '本页', pageId: 'one', viewport: { x: 0, y: 0, w: 840, h: 400 } },
+        { id: 'off', name: '画外', pageId: 'one', viewport: { x: -170, y: -170, w: 260, h: 260 } },
+      ],
+      routes: [{ id: 'trip', name: '探索', initial: true, stops: [
+        { cameraId: 'off', label: '出发' }, { cameraId: 'page' }, { cameraId: 'off', label: '回访' },
+      ] }],
+      states: [],
+    },
+    files: { 'index.html': '<body>底图</body>', 'card.html': '<body><button>画外</button></body>' },
+  })
+  const browser = await launchTestChromium()
+  try {
+    const { page, ready, button, drag, block, errors, selected } = await openSurface(session, browser)
+    const surface = page.locator('.glx-surface-page')
+    const before = await surface.boundingBox()
+    await page.evaluate(() => (window as any).view({ preview: false, frameCamera: { id: 'off' } }))
+    const active = page.locator('.glx-camera-frame[data-active=true]')
+    const grip = (await active.locator('[data-camera-rotate]').boundingBox())!
+    expect(await active.innerText()).toContain('1·3')
+    expect(await active.innerText()).toContain('出发')
+    const x = grip.x + grip.width / 2, y = grip.y + grip.height / 2
+    await page.keyboard.down('Shift')
+    await drag(x, y, 444 - (y - 224) - x, 224 + (x - 444) - y)
+    await page.keyboard.up('Shift')
+    await ready(1)
+    expect(session.snapshot().canvas.cameras[1].rotation).toBe(90)
+    await button('展开此镜头').click()
+    await page.locator('.glx-surface-world[data-rotation="-90"]').waitFor()
+    await page.mouse.click(440, 224, { button: 'right' })
+    const insertion = JSON.parse((await page.locator('body').getAttribute('data-insert'))!)
+    expect(insertion.x).toBeCloseTo(-40)
+    expect(insertion.y).toBeCloseTo(-40 - 4 * 260 / 448)
+    for (const size of ['适应窗口', '放大']) {
+      await button(size).click()
+      const r = (await block('outside').boundingBox())!
+      const sx = Math.round(r.x + r.width * .75), sy = Math.round(r.y + r.height / 2)
+      await page.mouse.dblclick(sx, sy)
+      const hit = JSON.parse((await page.locator('body').getAttribute('data-open'))!)
+      expect(hit.point.blockId).toBe('outside')
+      expect(hit.point.x).toBeCloseTo((sx - r.x) / r.width, 4)
+      expect(hit.point.y).toBeCloseTo((sy - r.y) / r.height, 4)
+      expect(await selected()).toEqual(['outside'])
+    }
+    const r = (await block('outside').boundingBox())!
+    const shift = 32 * 80 / r.width
+    await page.keyboard.down('Alt')
+    await drag(r.x + r.width / 2, r.y + r.height / 2, 32, 0)
+    await page.keyboard.up('Alt')
+    await ready(2)
+    const [outer, note] = session.snapshot().canvas.blocks
+    expect(outer.frame.y).toBeCloseTo(-100 + shift, 2)
+    expect(note.frame.y).toBeCloseTo(-144 + shift, 2)
+    await page.keyboard.press('Control+a')
+    await page.keyboard.press('Control+d')
+    await ready(3)
+    const copied = session.snapshot().canvas.blocks.slice(2)
+    expect(copied[1].anchorId).toBe(copied[0].id)
+    expect(await selected()).toEqual(copied.map(b => b.id))
+    await button('返回原视野').click()
+    await expect.poll(() => surface.boundingBox()).toEqual(before)
+    await page.evaluate(() => (window as any).view({ preview: true, cameraId: 'off', shownBlockIds: ['outside'], hiddenBlockIds: ['note'] }))
+    await block('note').waitFor({ state: 'hidden' })
+    expect(await block('outside').isVisible()).toBe(true)
+    await page.evaluate(() => (window as any).view({ preview: true, cameraId: 'off' }))
+    await block('outside').waitFor({ state: 'hidden' })
+    expect(await block('note').isVisible()).toBe(true)
+    expect(await page.locator('body').getAttribute('data-error')).toBeNull()
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 15_000)

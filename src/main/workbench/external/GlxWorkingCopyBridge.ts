@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { assertSourcePath, pathKey, SourcePathError } from '../../../core/v2/projectPaths'
 import type { ProjectData, ProjectSessionPort } from '../../../core/v2/guolingProject'
 import { programSelections } from '../execution/programSelectionContext'
-import { mergeGlxSource } from '../execution/mergeGlxSource'
+import { mergeGlxSource } from '../../../shared/html/v2/mergeGlxSource'
 import type { ExecutionDocumentReference } from '../../../shared/workbench/executionDesktop'
 
 /** Main supplies a single authorized session, bound to its document and epoch.

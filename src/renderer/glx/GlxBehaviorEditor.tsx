@@ -117,6 +117,14 @@ export function GlxBehaviorEditor({
       if (ok) choose({ hit, beat: operation === '追加' ? steps.length : beat })
     })
   }
+  function applyGesture(create: () => { source: string; hit?: EditorHit }) {
+    void update(async () => {
+      const next = create()
+      await onSource(next.source)
+      if (next.hit) gestures?.onRelocate?.(next.hit)
+      choose(undefined)
+    })
+  }
   const presets = <select aria-label="动画效果" value={accent} disabled={locked}
     onChange={e => choose({ hit, beat, accent: e.currentTarget.value as Accent })}>
     {keys.map(k => <option key={k} value={k}>{k === '淡入' ? '入场 · 淡入' : k === '淡出' ? '退场 · 淡出' : k}</option>)}
@@ -180,15 +188,12 @@ export function GlxBehaviorEditor({
         </>}
         {hit && <>
           <GlxBehaviorEntry source={source} hit={hit} disabled={locked} getFrame={getFrame} onError={setError}
-            onApply={create => void update(async () => {
-              const next = create()
-              await onSource(next.source)
-              if (next.hit) gestures?.onRelocate?.(next.hit)
-            })}/>
+            onPick={gestures?.onPick} onApply={applyGesture}/>
           <GlxBehaviorBrush source={source} hit={hit} target={target} disabled={locked} discover={mode === 'animation'}
-            onApply={copy => void update(() => onSource(target.brush!(copy))).then(ok => { if (ok) choose(undefined) })} />
+            getFrame={getFrame} onPick={gestures?.onPick} onApply={applyGesture} />
           <GlxMotionTimeline ref={timeline} source={source} hit={hit} pageId={pageId} getFrame={getFrame}
-            disabled={unavailable || child.current.gesture} onDirtyChange={timelineDirty} onSource={onSource} onError={setError}/>
+            disabled={unavailable || child.current.gesture} onDirtyChange={timelineDirty} onSource={onSource} onError={setError}
+            onRelocate={gestures?.onRelocate}/>
         </>}
         </div>}
         {hit && <GlxGestureEditor {...gestures} ref={gesture} source={source} hit={hit} pages={pages} pageId={pageId}

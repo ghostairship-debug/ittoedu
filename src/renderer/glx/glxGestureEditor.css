@@ -87,3 +87,36 @@
 .glx-surface-viewport.glx-picking-gesture, .glx-surface-viewport.glx-picking-gesture .glx-surface-block,
 .glx-picking-gesture .glx-rail-page { cursor: crosshair; }
 .glx-picking-gesture .glx-rail-page:hover { outline: 2px solid #087e71; }
+.glx-behavior .glx-gestures > .glx-g-direct {
+  color: #087565;
+  border-color: #08756555;
+  background: #08756508;
+}
+.glx-gestures[data-picking] .glx-g-batch {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 2;
+  visibility: visible;
+  pointer-events: auto;
+  padding: 9px;
+  border: 1px solid #087e71;
+  background: var(--panel-bg,white);
+  border-radius: 9px;
+}
+.glx-behavior:has(.glx-g-batch) { min-height: 305px; }
+.glx-g-batch .glx-g-row > strong, .glx-g-batch .glx-g-chips button {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.glx-g-batch .glx-g-row button[aria-pressed] { flex: 1 1 auto; padding-inline: 3px; }
+.glx-g-batch .glx-g-chips { display: grid; gap: 3px; max-height: 102px; overflow: auto; }
+.glx-g-batch .glx-g-chips button { justify-content: flex-start; }
+.glx-g-chips svg { margin-left: auto; }
+.glx-behavior .glx-g-batch .glx-g-apply { color:white; background:#087e71; }
+.glx-batch-box { position:absolute; z-index:2147483647; outline:2px solid #087e71; pointer-events:none; }
+.glx-batch-box span {
+  display: inline-flex; justify-content:center; align-items:center;
+  position:absolute; top:-8px; left:-8px; min-width:21px; height:21px;
+  border-radius: 999px; font:600 13px/1 sans-serif; color:white; background:#087e71;
+}

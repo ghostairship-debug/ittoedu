@@ -1,5 +1,41 @@
+.glx-source-set {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.glx-source-stack { display: flex; flex: 1; min-height: 0; min-width: 0 }
+/* Keep the entry iframe in its original DOM position while another source
+   tab uses the panel. Never move/reload the live frame just to switch files. */
+.glx-source-stack[data-split=true] {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(310px, 1fr);
+  grid-template-rows: auto auto auto auto minmax(0,1fr);
+}
+.glx-source-stack[data-split=true] .glx-source-editor:not([hidden]),
+.glx-source-stack[data-split=true] .glx-source-body { display: contents; container-type: normal }
+.glx-source-editor[data-pinned=true] > :not(.glx-source-body),
+.glx-source-editor[data-pinned=true] .glx-source-panel { display: none }
+.glx-source-stack[data-split=true] .glx-source-tools { grid-column: 1/-1; grid-row: 1 }
+.glx-source-stack[data-split=true] .glx-source-nav { grid-column: 1/-1; grid-row: 2; max-height: 28vh }
+.glx-source-stack[data-split=true] .glx-source-issue { grid-column: 1/-1; max-height: 20vh }
+.glx-source-stack[data-split=true] .glx-source-scene { grid-column: 1; grid-row: 5 }
+.glx-source-stack[data-split=true] .glx-source-panel { grid-column: 2; grid-row: 5 }
+.glx-source-scene .glx-source-owner { width: fit-content; max-width: 100%; flex: none; font-size: 12px; overflow: hidden }
+@container (max-width: 740px) {
+  .glx-source-stack[data-split=true] {
+    grid-template-columns: minmax(0,1fr);
+    grid-template-rows: auto auto auto auto minmax(0,1fr) minmax(0,1.2fr);
+  }
+  .glx-source-stack[data-split=true] .glx-source-panel { grid-column: 1; grid-row: 6 }
+}
+.glx-source-editor[hidden] { display: none }
 .glx-source-editor {
   display: flex;
+  flex: 1;
   flex-direction: column;
   width: 100%;
   height: 100%;
@@ -53,7 +89,26 @@
 .glx-source-editor button:hover:enabled, .glx-source-editor button[aria-pressed="true"] { border-color: var(--source-accent) }
 .glx-source-editor .glx-source-apply { background: var(--source-accent); color: white; border-color: transparent }
 .glx-source-editor svg { width: 15px; height: 15px }
-.glx-source-issue { padding: 8px 12px; background: #fff3e7; color: #904219; overflow-wrap: anywhere }
+.glx-source-issue { padding: 8px 12px; background: #fff3e7; color: #904219; overflow-wrap: anywhere; overflow: auto; max-height: 28% }
+.glx-source-issue pre { white-space: pre-wrap }
+.glx-source-issue button { margin: 4px }
+.glx-source-nav { flex: none; max-height: 36%; overflow-y: auto; border-bottom: 1px solid var(--source-border) }
+.glx-source-strip, .glx-source-add, .glx-source-find, .glx-source-strip label, .glx-source-strip [role=tablist],
+.glx-source-strip [role=tablist] > div { display: flex; align-items: center; min-width: 0; gap: 5px }
+.glx-source-strip, .glx-source-add { padding: 3px 10px }
+.glx-source-strip label { flex: none; position: relative; margin-right: 3px }
+.glx-source-strip label svg { position: absolute; left: 6px; pointer-events: none }
+.glx-source-strip :is(button, select), .glx-source-links button { height: 28px; padding-inline: 6px; white-space: nowrap; font-size: 12px; border-color: transparent }
+.glx-source-strip select { width: 105px; padding-left: 26px }
+.glx-source-strip [role=tablist] { flex: 1; overflow-x: auto; scrollbar-width: thin }
+.glx-source-strip [role=tablist] > div { gap: 0; flex: none; border-radius: 5px }
+.glx-source-strip [role=tablist] > div:has([aria-selected=true]) { background: color-mix(in srgb, var(--source-accent) 10%, transparent); color: var(--source-accent) }
+.glx-source-strip [role=tab] { display: block; max-width: 190px; overflow: hidden; text-overflow: ellipsis; background: transparent }
+.glx-source-strip [role=tab] i { display: inline-block; width: 6px; height: 6px; margin: 0 6px 2px 0; border-radius: 50%; background: var(--source-accent) }
+.glx-source-links { padding: 4px 12px 9px; line-height: 1.8; overflow-wrap: anywhere }
+.glx-source-links select { max-width: 70%; margin-left: 8px }
+.glx-source-links button { color: var(--source-accent) }
+.glx-source-add input, .glx-source-find input { flex: 1; min-width: 0; padding: 5px; color: inherit; background: inherit; border: 1px solid var(--source-border); border-radius: 4px }
 .glx-source-body, .glx-source-scene, .glx-source-panel, .glx-source-code {
   min-height: 0;
   min-width: 0;
@@ -114,8 +169,9 @@
 .glx-source-formula { font-size: 20px; overflow: auto; padding: 9px 0; flex-shrink: 0 }
 .glx-source-code { min-height: 140px; gap: 6px }
 .glx-source-code[hidden] { display: none }
-.glx-source-heading { min-height: 24px }
-.glx-source-heading button { margin-left: auto; height: 24px; font-size: 12px }
+.glx-source-heading { flex: none; gap: 4px; min-height: 24px; white-space: nowrap; font-size: 12px; overflow-x: auto; scrollbar-width: thin }
+.glx-source-heading button { flex: none; height: 24px; padding-inline: 5px; font-size: 12px }
+.glx-source-heading button:first-of-type { margin-left: auto }
 .glx-source-text { flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden }
 .glx-source-text pre, .glx-source-measure, .glx-source-text textarea { font: 13px/19px Consolas, monospace; tab-size: 2 }
 .glx-source-text pre {
@@ -141,6 +197,10 @@
   .glx-source-tools button:is([aria-pressed], [aria-expanded]) span { display: none }
 }
 @container (max-width: 520px) {
+  .glx-source-strip { padding: 2px 4px; gap: 2px }
+  .glx-source-strip button { padding-inline: 4px }
+  .glx-source-strip select { width: 35px; padding-left: 28px }
+  .glx-source-strip > button span { display: none }
   .glx-source-tools button:not(.glx-source-selected) span { display: none }
   .glx-source-tools strong:has(+ .glx-source-selected) { display: none }
   .glx-source-tools button.glx-source-selected { flex: 1; max-width: none }

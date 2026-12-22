@@ -1,6 +1,6 @@
 {
   "catalog": "core",
-  "description": "导出当前 GLX 或将 HTML 导出为 html-offline，自动装配依赖。",
+  "description": "导出当前 GLX 或将 HTML 导出为 html-offline。GLX 可用 options.scope.pageIds 指定交付顺序或用 programPath 交付单个网页程序。",
   "inputSchema": {
     "additionalProperties": false,
     "properties": {
@@ -24,6 +24,33 @@
               "enhanced"
             ],
             "type": "string"
+          },
+          "scope": {
+            "additionalProperties": false,
+            "properties": {
+              "entryPageId": {
+                "type": "string"
+              },
+              "pageIds": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "programPath": {
+                "type": "string"
+              },
+              "redirects": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
           }
         },
         "type": "object"

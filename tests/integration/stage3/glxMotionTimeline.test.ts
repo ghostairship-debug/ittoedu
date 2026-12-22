@@ -101,6 +101,13 @@ it('edits source timing, keyframe stops and canvas points and samples the real f
     await expect.poll(async () => (await track()).frames[1].values.translate).toBe('32px 16px')
     await page.getByRole('button', { name: '删除关键帧' }).click()
     await expect.poll(async () => (await track()).frames.length).toBe(2)
+    await page.getByRole('button', { name: '添加曲线' }).click()
+    await expect.poll(async () => (await track()).curve?.d).toContain('C40 -72')
+    await drag('.glx-time-path circle[data-point="1"]', 10, 12)
+    await expect.poll(async () => (await track()).curve?.d).toContain('C50 -60')
+    await seek((await track()).delay! + .9)
+    await expect.poll(() => button.evaluate(el => getComputedStyle(el).offsetDistance)).toBe('50%')
+    await expect.poll(() => button.evaluate(el => el.getBoundingClientRect().left)).toBeGreaterThan(140)
     await page.getByRole('button', { name: 'blink 关键帧 50%' }).click()
     await expect.poll(() => page.frameLocator('iframe').locator('#key').evaluate(el => getComputedStyle(el).opacity)).toBe('0.5')
     await page.getByLabel('对齐上一轨').selectOption('end')
@@ -108,8 +115,35 @@ it('edits source timing, keyframe stops and canvas points and samples the real f
     await expect.poll(async () => (await track(1)).delay).toBeCloseTo(first.delay! + first.duration!, 3)
     await page.getByRole('button', { name: '关闭时间轴' }).click()
     expect(await page.locator('.glx-pages-slot').isVisible()).toBe(true)
-    expect(await page.evaluate(() => [Reflect.get(window, 'writes'), Reflect.get(window, 'dirty')])).toEqual([10, false])
+    expect(await page.evaluate(() => [Reflect.get(window, 'writes'), Reflect.get(window, 'dirty')])).toEqual([12, false])
     expect(await button.evaluate(el => el.ownerDocument.body.dataset.event)).toBeUndefined()
     expect(errors).toEqual([])
   } finally { await browser.close() }
 }, 20_000)
+
+it('draws directly from a selected object without any existing tracks and retimes the resulting trajectory', async () => {
+  const bundle = await build({ stdin: { contents: host, loader: 'tsx', resolveDir: process.cwd() }, outdir: 'memory',
+    write: false, bundle: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ viewport: { width: 900, height: 650 } })
+    page.setDefaultTimeout(3000)
+    const { path } = glxMotionTracks(source)[0]
+    const hit = { path, box: path, translate: 'none', inverse: [1, 0, 0, 1], rect: { x: 100, y: 100, width: 80, height: 36 } }
+    const raw = '<!doctype html><button style="position:absolute;top:100px;left:100px;width:80px;height:36px" id="map" data-jump="other">地图</button>'
+    await page.setContent('<style>main{height:100vh;display:flex}body{margin:0}iframe{width:100%;height:100%;border:0}</style><main></main>')
+    await page.evaluate(init => { Object.assign(window, init) }, { source: raw, hit, preview: raw, writes: 0 })
+    await page.addStyleTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.css'))!.text })
+    await page.addScriptTag({ content: bundle.outputFiles.find(f => f.path.endsWith('.js'))!.text })
+    await page.getByRole('button', { name: '画运动路径' }).click()
+    await page.getByLabel('选择运动终点').click({ position: { x: 260, y: 158 } })
+    const read = async () => glxMotionTracks(await page.evaluate(() => Reflect.get(window, 'source')))[0]
+    await expect.poll(async () => (await read())?.curve?.d).toBe('M0 0 Q60 20 120 40')
+    const duration = page.getByLabel('时长', { exact: true })
+    await duration.fill('1.5')
+    await duration.press('Enter')
+    await expect.poll(async () => (await read()).duration).toBe(1.5)
+    expect((await read()).brushStart).toBe('enter')
+    expect(await page.evaluate(() => Reflect.get(window, 'source'))).toContain('data-jump="other"')
+  } finally { await browser.close() }
+}, 12_000)

@@ -3,19 +3,21 @@ import { createPortal } from 'react-dom'
 import { ArrowRight, ClipboardCheck, Download, Search, SquareTerminal, X } from 'lucide-react'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
+import type { DocumentSnapshot } from '../../shared/workbench/document'
 import { backgroundChanges, priorText, searchChanges, searchIndex, searchMatches, type GlxSearchChange, type GlxSearchTarget,
   type SearchFilter, type SearchHistory, type SearchMatch } from './glxSearchIndex'
 import './GlxSearch.css'
 
 export interface GlxSearchProps {
   open: boolean; project: ProjectData; revision: number; pageId: string; selectedPages?: readonly string[]
+  drafts?: Record<string, string>; undoHead?: DocumentSnapshot['undoHead']
   pausedPageId?: string; readOnly?: boolean; initialMode?: 'search' | 'check'
   commands?: { label: string; run(query?: string): void }[]
   onClose(): void
   onLocate(target: GlxSearchTarget): void
   onEdit(changes: GlxSearchChange[], expectedRevision: number, operations?: ProjectEditInput['operations']): Promise<void>
 }
-const names = { all: '全部', text: '正文', color: '颜色', font: '字体', size: '字号', file: '文件与素材',
+const names = { all: '全部', text: '正文', source: '源码', file: '文件与素材', usage: '使用处', manual: '手改', color: '颜色', font: '字体', size: '字号',
   page: '页面与图层', data: '读数', program: '程序', change: '改前值', issue: '检查' }
 type Kind = SearchFilter['kind']
 const kinds = (Object.keys(names) as Kind[]).filter(kind => kind !== 'issue')
@@ -48,7 +50,7 @@ function Preview({ row, replacement }: { row: SearchMatch; replacement?: string 
 
 /** Mounted once per document so a trip to the source does not discard the
  * current query or scroll position. Only index an open search, never on save. */
-export function GlxSearch({ open, project, revision, pageId, selectedPages, pausedPageId, readOnly,
+export function GlxSearch({ open, project, revision, pageId, selectedPages, pausedPageId, readOnly, drafts, undoHead,
   initialMode = 'search', commands, onEdit, onLocate, onClose }: GlxSearchProps) {
   const [kind, setKind] = useState<Kind>('all')
   const [query, setQuery] = useState(''), [replacement, replace] = useState('')
@@ -62,16 +64,18 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
   const [count, show] = useState(80)
   const input = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null)
   const scroll = useRef(0), sending = useRef(false), resumeCheck = useRef(false)
-  const previous = useRef(project)
+  const previous = useRef({ project, revision, undoHead })
   const [changes, setChanges] = useState<SearchHistory[]>([])
   useEffect(() => {
-    if (previous.current === project) return
-    const old = previous.current
-    previous.current = project
+    if (previous.current.project === project) return
+    const { project: old, revision: oldRevision, undoHead: oldHead } = previous.current
+    previous.current = { project, revision, undoHead }
     if (project.manifest.projectId !== old.manifest.projectId) { setChanges([]); return }
-    const edits = priorText(old, project, revision)
-    if (edits.length) setChanges(items => [...edits, ...items].slice(0, 80))
-  }, [project, revision])
+    const human = undoHead?.actor === 'human' && revision === oldRevision + 1 && undoHead.operationId !== oldHead?.operationId
+    const edits = priorText(old, project, revision, human)
+    setChanges(items => !edits.length && !items.length ? items : [...edits, ...items.map(item =>
+      item.revision === oldRevision && project.files[item.path] === old.files[item.path] ? { ...item, revision } : item)].slice(0, 80))
+  }, [project, revision, undoHead])
   useLayoutEffect(() => {
     if (!open) return
     setCheck(initialMode === 'check' || resumeCheck.current)
@@ -90,8 +94,8 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
   // The confirmed revision can land in the same React update as our success
   // message. Only a new search or selection clears that receipt.
   useLayoutEffect(() => { notify('') }, [query, kind, check, scopeKey, large, shared, exact, open])
-  const index = useMemo(() => open ? searchIndex(project, large, changes, revision) : undefined,
-    [open, project, large, changes, revision])
+  const index = useMemo(() => open ? searchIndex(project, large, changes, revision, drafts) : undefined,
+    [open, project, large, changes, revision, drafts])
   const filter = check ? 'issue' : kind
   const rows = useMemo(() => index ? searchMatches(index.entries, {
     query: check ? '' : query, kind: filter, pages: targets, shared, exact,
@@ -123,6 +127,7 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
     resumeCheck.current = check
     const use = placement ?? row.places.find(p => p.pageId === pageId) ?? row.places[0]
     const { path, from, to, cell } = row
+    if (row.binding && !placement) { onClose(); onLocate({ path, binding: row.binding }); return }
     if ((placement || row.background) && use) {
       const page = project.deck.pages.find(p => p.id === use.pageId)!
       const block = project.canvas.blocks.find(b => b.id === use.blockId)
@@ -132,11 +137,12 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
     }
     const owns = use?.blockId ? project.canvas.blocks.find(b => b.id === use.blockId)?.path === path
       : project.deck.pages.find(p => p.id === use?.pageId)?.path === path
-    const exact = row.edit && (row.edit === 'text' || row.edit === 'html') && from !== undefined &&
-      typeof project.files[path] === 'string' && project.files[path].slice(from, to) === row.value
+    const source = drafts?.[path] ?? project.files[path]
+    const exact = row.kind === 'text' && from !== undefined && typeof source === 'string' && source.slice(from, to) === row.value
+    const start = from ?? (typeof source === 'string' && ['file', 'change', 'manual'].includes(row.kind) ? 0 : undefined)
     onClose()
     onLocate({ path, ...(owns && { pageId: use.pageId, blockId: use.blockId }),
-      from: exact ? from! + row.at : from, to: exact ? from! + row.at + row.length : to, cell, sheet: row.sheet })
+      from: exact ? from! + row.at : start, to: exact ? from! + row.at + row.length : to ?? start, cell, sheet: row.sheet })
   }
   async function apply() {
     if (sending.current || !picked.length || readOnly) return
@@ -172,7 +178,7 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
       <header>
         <Search size={18} />
         <input ref={input} aria-label="查找工程内容" value={query} onChange={e => { setCheck(false); setExact(false); setQuery(e.target.value) }}
-          placeholder="搜索正文、文件、图层、程序、读数或命令" disabled={busy} />
+          placeholder={kind === 'source' ? '搜索所有源码和未应用草稿' : kind === 'usage' ? '查找哪些文件引用了此原件' : '搜索正文、源码、文件、图层、读数或命令'} disabled={busy} />
         <button type="button" aria-pressed={check} onClick={() => setCheck(!check)}>
           <ClipboardCheck size={15} />{check ? '返回查找' : '工程检查'}</button>
         <button aria-label="关闭查找" disabled={busy} onClick={onClose}><X size={17} /></button>
@@ -193,6 +199,7 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
           <button onClick={() => exportReport(project.manifest.title, revision, rows, index.deferred)}><Download size={14} />导出清单</button></>
           : <><label><input type="checkbox" checked={shared} onChange={e => allowShared(e.target.checked)} />允许修改共用原件</label>
             <span>{rows.length} 条结果</span>
+            {drafts && !!Object.keys(drafts).length && <span>未应用草稿可查找，替换请在源码中进行</span>}
             {!!all.length && <button onClick={() => select(new Set(hasAll ? [] : [...selected, ...all.map(row => row.key)]))}>
               {hasAll ? '取消全选' : '全选' + names[all[0].kind] + ' ' + all.length}</button>}</>}
       </div>
@@ -221,11 +228,18 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
             onChange={() => choose(row)} />}
           <div><button className="glx-find-result" onClick={() => locate(row)} disabled={busy}>
             <small>{row.issue ? row.issue === 'error' ? '已发现' : '未验证' : names[row.kind]}
-              {' · '}{row.label}　{row.path}{row.hidden && ' · 初始隐藏'}{row.hidden && eligible(row) && ' · 请单独勾选'}
+              {' · '}{row.label}{row.kind !== 'usage' && !row.binding && '　' + row.path}{row.line && ' · 第 ' + row.line + ' 行'}{row.hidden && ' · 初始隐藏'}{row.hidden && eligible(row) && ' · 请单独勾选'}
               {row.reason && ' · ' + row.reason}</small>
             <Preview row={row} replacement={selected.has(row.key) ? replacement : undefined} />
           </button>
-          {row.uses.length > 0 && <div className="glx-find-uses">
+          {(row.uses.length > 0 || row.targetPath || row.kind === 'file') && <div className="glx-find-uses">
+            {row.targetPath && <button disabled={busy} onClick={() => {
+              onClose()
+              const path = row.targetPath!
+              onLocate({ path, ...(typeof (drafts?.[path] ?? project.files[path]) === 'string' && { from: 0, to: 0 }) })
+            }}>打开被引用原件</button>}
+            {row.kind === 'file' && index.entries.some(item => item.targetPath === row.path) &&
+              <button disabled={busy} onClick={() => { setKind('usage'); setQuery(row.path); setExact(true) }}>查使用处</button>}
             {row.shared && <b>共用 {row.uses.length} 处{row.extra ? ' · 另影响范围外 ' + row.extra + ' 处' : ''}</b>}
             {row.places.map(p => <button key={JSON.stringify([p.pageId, p.blockId, p.title])} title="回到画布位置"
               disabled={busy} onClick={() => locate(row, p)}>
@@ -234,7 +248,7 @@ export function GlxSearch({ open, project, revision, pageId, selectedPages, paus
         </article>)}
         {count < rows.length && <button onClick={() => show(count + 100)}>显示更多结果</button>}
       </div>
-      {!check && <footer>
+      {!check && !['source', 'usage', 'manual', 'change', 'file'].includes(kind) && <footer>
         <span>{picked.length ? '选中 ' + picked.length + ' 处' + (pickedFiles ? ' · ' + pickedFiles + ' 份原件' : '') : readOnly ? '只读' : '勾选要替换的内容'}</span>
         <input aria-label="替换为" value={replacement} disabled={busy || readOnly} placeholder={group === 'size' ? '输入字号，如 18px' : '替换为…'}
           onChange={e => { replace(e.target.value); notify('') }} />

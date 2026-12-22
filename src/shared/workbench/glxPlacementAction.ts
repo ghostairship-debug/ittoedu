@@ -47,9 +47,12 @@ export function bindImageGesture(item: HTMLElement, action: Action, activate: (e
     const dx = event.clientX - pointer.clientX, dy = event.clientY - pointer.clientY
     moved ||= Math.hypot(dx, dy) >= 6
     if (!drop || !moved) return
-    const page = item.parentElement!
-    const scale = page.getBoundingClientRect().width / page.offsetWidth || 1
-    item.style.translate = dx / scale + 'px ' + dy / scale + 'px'
+    // Translation is local to the canvas. Invert its actual displayed
+    // transform, including the intermediate angle of a moving camera.
+    const world = item.closest('.glx-surface-world') ?? item.parentElement!
+    const transform = getComputedStyle(world).transform
+    const local = new DOMMatrixReadOnly(transform === 'none' ? undefined : transform).inverse()
+    item.style.translate = (local.a * dx + local.c * dy) + 'px ' + (local.b * dx + local.d * dy) + 'px'
   }, options)
   for (const type of ['pointercancel', 'lostpointercapture'] as const) item.addEventListener(type, event => {
     if (pointer?.pointerId === event.pointerId) { reset(); tap = undefined }
@@ -92,7 +95,9 @@ export function listenPlacementGestures(root: HTMLElement, blocks: Block[], navi
     if (!action?.trigger || action.disabled || !isGlxImage(block.path)) continue
     const items = root.querySelectorAll<HTMLElement>('[data-block-id="' + CSS.escape(block.id) + '"]')
     for (const item of items) {
-      if (item.closest('[hidden],[inert]')) continue
+      // A reveal can change this block's visibility without changing the
+      // active camera or rerunning the page listener.
+      if (item.parentElement?.closest('[hidden],[inert]')) continue
       stops.push(bindImageGesture(item, action, event => {
         const source = item.querySelector('iframe')?.contentWindow
         if (source) navigate(new MessageEvent('message', { source, data: {

@@ -10,10 +10,14 @@ import { decodeHtmlEntities } from '../../shared/html/htmlSourceScanner'
 import { flattenHtmlSourceNodes, inspectHtmlSource, type HtmlSourceNode, type HtmlSourceStyleRule } from '../../shared/html/htmlSourceStructure'
 import { mapCssEdit, applyCssEdit, type CssEditTarget } from '../../shared/html/v2/cssThemeAndMotionEdit'
 import { programTextField, replaceProgramText } from '../../shared/html/programTextBindings'
+import { referencedSources } from '../../shared/html/pageSources'
+import { parseSourceSyntax, type SourceSyntaxNode as Node } from '../../shared/html/modules/sourceSyntax'
+import { locateJsxData, type JsxModule } from '../../shared/html/modules/jsxData'
 import { applyDirectEdit, mapDirectEdit } from '../../shared/html/v2/directEditFacade'
 import { applyElementDragToSource, translatedCss, visualTranslation } from '../../shared/html/v2/dragHitSync'
 import { overwrittenText } from '../../shared/html/v2/documentWrites'
 import { glxResizeObservation } from '../../shared/html/v2/glxResizeObservation'
+import { glxPassageObservation } from '../../shared/html/v2/glxPassageObservation'
 import { pickListItem } from '../../shared/html/v2/listItemBinding'
 
 const path = z.array(z.object({
@@ -35,7 +39,7 @@ export const editorHit = z.object({
     font: z.string(), color: z.string(), background: z.string(), lineHeight: n, letterSpacing: z.string(),
     underline: z.boolean().optional(),
   }).optional(),
-  resize: glxResizeObservation.optional(), imageIndex: z.number().int().nonnegative().optional(),
+  passage: glxPassageObservation.optional(), resize: glxResizeObservation.optional(), imageIndex: z.number().int().nonnegative().optional(),
   list: z.object({ host: z.string(), tag: z.string(), attribute: z.string(), key: z.string(),
     textIndex: z.number().int().nonnegative().optional() }).optional(),
 })
@@ -43,6 +47,71 @@ export type EditorHit = z.infer<typeof editorHit>
 type Structure = ReturnType<typeof inspectHtmlSource>
 export type Field = {
   from: number; to: number; value: string; display?: boolean; replace(value: string): string
+}
+
+// The sandbox reports an actual DOM path and (for lists) the business key,
+// never a source offset. Only follow files imported by this HTML entry.
+export function programSourceAt(path: string, html: string, files: Record<string, string | Uint8Array>, hit: EditorHit) {
+  if (!hit.text || !/<script\b/i.test(html)) return
+  const linked = referencedSources(html, path, name => typeof files[name] === 'string' ? files[name] : undefined)
+  const scripts = linked.files.filter(file => file.script)
+  if (!scripts.length) return
+  const field = programTextField(html, scripts, { domPath: hit.path, rawText: hit.text,
+    sectionOrder: hit.pageIndex, scriptCreated: true })
+  if (field?.file.path && field.range) return { path: field.file.path, ...field.range }
+  const row = hit.list
+  if (!row) return
+  const ranges: { path: string; from: number; to: number }[] = []
+  const modules = new Map<string, JsxModule>()
+  for (const { path, text } of scripts) {
+    // Reuse the existing DOM list binding for a script loaded by src. The
+    // synthetic wrapper exists only for parsing, never for writing or running.
+    if (/\.[cm]?js$/i.test(path) && !/<\/script/i.test(text)) {
+      const start = '<script type="module">'
+      const item = listFieldsAt(start + text + '</script>', hit)?.text
+      if (item) ranges.push({ path, from: item.from - start.length, to: item.to - start.length })
+    }
+    if (!/\.[jt]sx$/i.test(path)) continue
+    const tree = parseSourceSyntax(text)
+    if (!tree) continue
+    const imported = (request: string) => {
+      if (!/^\.{1,2}\//.test(request)) return
+      const source = new URL(request, 'https://page.invalid/content/' + path.split('/').map(encodeURIComponent).join('/'))
+      if (!source.pathname.startsWith('/content/')) return
+      const name = decodeURIComponent(source.pathname.slice('/content/'.length))
+      const body = files[name]
+      if (!modules.has(name) && typeof body === 'string') {
+        const tree = parseSourceSyntax(body)
+        if (tree) modules.set(name, { name, tree, source: body })
+      }
+      return modules.get(name)
+    }
+    // A matching string is insufficient. The visible data-* key must be
+    // exactly the expression used by JSX key, on the observed row element.
+    function visit(n: Node, parent?: Node) {
+      if (n.type === 'JSXElement') {
+        const tag = n.openingElement as Node, attrs = tag.attributes as Node[]
+        const value = (key: string) => {
+          const matches = attrs.filter(attr => (attr.name as Node)?.name === key)
+          const expr = matches.length === 1 && matches[0].value as Node
+          return expr && expr.type === 'JSXExpressionContainer' ? expr.expression as Node : undefined
+        }
+        const key = value('key'), visible = value('data-' + row!.attribute)
+        const body = (n.children as Node[]).filter(child => child.type !== 'JSXText' || String(child.value).trim())
+        const owner = parent?.openingElement as Node | undefined
+        const host = (owner?.attributes as Node[] | undefined)?.find(a => (a.name as Node)?.name === 'id')
+        if ((host?.value as Node)?.value === row!.host && (tag.name as Node).name === row!.tag && key && visible && body.length === 1 &&
+            body[0].type === 'JSXExpressionContainer' && text.slice(key.start, key.end) === text.slice(visible.start, visible.end)) {
+          const item = locateJsxData(tree!, body[0].expression as Node, hit.text!, row!.key, { imported })
+          if (item) ranges.push({ path: item.module?.name ?? path, from: item.from, to: item.to })
+        }
+      }
+      for (const child of Object.values(n)) for (const part of Array.isArray(child) ? child : [child])
+        if (part && typeof part === 'object' && 'type' in part) visit(part as Node, n.type === 'JSXElement' ? n : parent)
+    }
+    visit(tree)
+  }
+  return ranges.length === 1 ? ranges[0] : undefined
 }
 
 export function listFieldsAt(source: string, hit: EditorHit) {

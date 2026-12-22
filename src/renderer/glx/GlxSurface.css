@@ -146,6 +146,12 @@
 }
 .glx-surface-selection > [data-rotate] svg { width: 13px; height: 13px }
 .glx-surface-selection > [data-rotate]:hover { background: var(--accent-soft) }
+.glx-surface-guides {
+  position: absolute;
+  transform-origin: 0 0;
+  pointer-events: none;
+  z-index: 1;
+}
 .glx-surface-guide {
   position: absolute;
   z-index: 1;

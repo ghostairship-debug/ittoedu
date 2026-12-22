@@ -4,6 +4,7 @@ import { expect, it } from 'vitest'
 import { compileDelivery } from '../../../src/core/delivery'
 import { precomputeWorkbook, publicReadings, workbookScript } from '../../../src/core/delivery/workbook'
 import { executeGlxOffice } from '../../../src/main/workbench/glx/GlxOffice'
+import { freezeReadings } from '../../../src/main/workbench/glx/GlxFrozenReadings'
 import { applyOfficeContent } from '../../../src/main/workbench/office/OfficeContentService'
 import { glxOfficeSession, workbook } from '../../helpers/glxOfficeSession'
 
@@ -11,6 +12,36 @@ const page = 'B.html', path = '原件/实报.xlsx', sheet = '渠道', doc = '原
 const trial = { id: 'what-if', path, sheet, input: 'B7', initial: 0, minimum: 0, maximum: 3, outputs: ['D7'], pages: [page] }
 const createBook = (value: number) => applyOfficeContent(undefined, { format: 'xlsx', operation: 'create',
   sheets: [{ name: sheet, rows: [...Array.from({ length: 6 }, () => ['内部备注']), ['渠道', value, 25, { formula: 'B7*2' }]] }] })
+
+it('copies only each web source’s published values and trial series, including pre-insertion aliases, without its XLSX', async () => {
+  const second = 'A.html', extra = 'C.html', live = '原件/随表.xlsx'
+  const book = (await createBook(2)).bytes
+  const aliases = { B7: 'B6', D7: 'D6' }
+  const draft = await glxOfficeSession({
+    [page]: '<p>实报</p>', [second]: '<p>对照</p>', [extra]: '<p>未复制</p>', [path]: book, [live]: book,
+  }, { links: [], publicCells: [
+    { path, sheet, cells: ['B7', 'D7'], pages: [page], aliases },
+    { path, sheet, cells: ['C7'], pages: [second] },
+    { path, sheet, cells: ['A1'], pages: [extra] },
+    { path: live, sheet, cells: ['A1'] },
+  ], trials: [{ ...trial, aliases }] })
+  const source = draft.snapshot()
+  const frozen = await freezeReadings(source, [second, page], new Set([page, second, live]))
+  expect(source.bindings).toEqual(draft.snapshot().bindings)
+  expect(frozen.bindings.publicCells?.map(row => row.frozen)).toEqual([{ B7: 2, D7: 4 }, { C7: 25 }])
+  expect(frozen.bindings.trials?.[0].frozen?.columns).toEqual({ D6: [0, 2, 4, 6] })
+  const sheets = await precomputeWorkbook({ ...frozen, files: {} })
+  const reader = (name: string) =>
+    Function('const window = {};' + workbookScript(sheets, name) + ';return window.workbook')().sheet(sheet)
+  expect(reader(page).cell('D6')).toBe(4)
+  expect(reader(page).trial({ B6: 0 })).toEqual({ D6: 0 })
+  expect(() => reader(page).cell('C7')).toThrow()
+  expect(reader(second).cell('C7')).toBe(25)
+  expect(reader(second).trial).toBeUndefined()
+  expect(workbookScript(sheets, extra)).toBe('')
+  const repeat = await freezeReadings({ ...frozen, files: {} }, [page], new Set([page]))
+  expect(repeat.bindings.publicCells?.map(row => row.frozen)).toEqual([{ B7: 2, D7: 4 }])
+}, 20000)
 
 it('B7 updates actual Excel, Word, both PPT references and the popup in one revision, leaving offline trials independent', async () => {
   const [book, prose, deck] = await Promise.all([createBook(1),

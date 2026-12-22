@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { deliveryScopeSchema } from '../v2/glxDeliveryScope'
 import { readerFormats, type DocumentDeliveryServicePort, type ExportReceipt, type SaveReceipt } from '../../shared/workbench/toolPorts'
 import type { ToolResult } from '../../shared/workbench/tools'
 import type { DocumentSaveExpectedDocument } from '../../shared/workbench/documentSave'
@@ -13,6 +14,7 @@ export const documentExportInputSchema = z.object({
   format: z.enum(readerFormats).optional(),
   destination: z.string().min(1).max(1024).optional(),
   options: z.object({
+    scope: deliveryScopeSchema.optional(),
     readerProfile: z.enum(['safe', 'enhanced']).optional().describe('GLX v2 或独立 HTML 的读者网页保护。增强档加载自检失败时自动回退安全档。'),
   }).strict().optional(),
 }).strict()

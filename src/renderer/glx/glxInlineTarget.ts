@@ -47,7 +47,7 @@ export function scrollOriginal({ frame, x, y }: InlinePlacement, event: WheelEve
 }
 
 export function requestInlineHit({ frame, x, y, candidate }: Pick<InlinePlacement, 'frame' | 'x' | 'y' | 'candidate'>,
-  signal: AbortSignal, verify?: number, hover?: boolean, address?: EditorHit['path']) {
+  signal: AbortSignal, verify?: number, hover?: boolean, address?: EditorHit['path'], reveal?:boolean) {
   const target = frame.contentWindow, request = --serial
   return new Promise<EditorHit | undefined>((resolve, reject) => {
     const stop = () => {
@@ -75,7 +75,7 @@ export function requestInlineHit({ frame, x, y, candidate }: Pick<InlinePlacemen
     frame.addEventListener('load', cancel)
     signal.addEventListener('abort', cancel)
     window.addEventListener('message', receive)
-    target.postMessage({ type: 'glx.edit.activate', request, x, y, verify, hover, candidate, address }, '*')
+    target.postMessage({ type: 'glx.edit.activate', request, x, y, verify, hover, candidate, address, reveal }, '*')
   })
 }
 

@@ -165,8 +165,11 @@
   cursor: crosshair;
 }
 .glx-time-path polyline { stroke: #087e71; stroke-dasharray: 6 4; stroke-width: 2px; fill: none; vector-effect: non-scaling-stroke }
-.glx-time-path circle { fill: white; stroke: #087e71; stroke-width: 2px; cursor: move; vector-effect: non-scaling-stroke }
-.glx-time-path circle[data-current=true] { fill: #ffb668 }
+.glx-timeline .glx-curve-panel { width: 200px; height: 96px; flex: none; touch-action: none; background: #087e7109; border-radius: 6px }
+:is(.glx-time-path, .glx-curve-panel) path { fill: none; stroke: #087e71; stroke-width: 2px; vector-effect: non-scaling-stroke }
+:is(.glx-time-path, .glx-curve-panel) line { stroke: #946119; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke }
+:is(.glx-time-path, .glx-curve-panel) circle { fill: white; stroke: #087e71; stroke-width: 2px; cursor: move; vector-effect: non-scaling-stroke }
+:is(.glx-time-path, .glx-curve-panel) circle[data-current=true] { fill: #ffb668 }
 @container (max-width: 470px) {
   .glx-time-tools strong, .glx-time-trigger { display: none }
   .glx-time-tools { gap: 3px; padding-inline: 4px }

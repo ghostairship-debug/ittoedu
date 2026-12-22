@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Check, RotateCcw } from 'lucide-react'
-import { blockOnPage, type ProjectData } from '../../core/v2/guolingProject'
+import { blockOnPage, blocksForPage, canAnchorPlacement, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import { bounds, changes, rotate, scaled } from './glxSurfaceGeometry'
 import { NumberInput, RectFields } from './GlxInspectorFields'
@@ -34,6 +34,9 @@ export function GlxObjectProperties({ forms, pageId, project, chosen, selectedPa
   const opacity = common(items.map(b => b.opacity ?? 1))
   const initial = common(items.map(b => !!b.initiallyHidden))
   const fit = common(items.map(b => b.fit ?? 'reflow'))
+  const anchor = common(items.map(b => b.anchorId ?? ''))
+  const frames = blocksForPage(project, pageId).reverse()
+  const anchors = frames.filter(b => items.every(item => canAnchorPlacement(project, item, b)))
 
   function edit() {
     return bindForm(style, form => put({
@@ -126,6 +129,16 @@ export function GlxObjectProperties({ forms, pageId, project, chosen, selectedPa
           {fit === undefined && <option value="" disabled>混合</option>}
           <option value="reflow">适应宽度重排</option><option value="scale">整体缩放</option>
         </select></label>}
+      {(anchors.length > 0 || items.some(b => b.anchorId)) && <label className="glx-setting">跟随框
+        <select aria-label="跟随框" value={anchor === undefined ? '' : 'id:' + anchor} onChange={event => {
+          const id = event.currentTarget.value.slice(3)
+          void commit(items.map(b => ({ op: 'block.update', blockId: b.id, patch: { anchorId: id || null } })))
+        }}>
+          {anchor === undefined && <option value="" disabled>混合</option>}
+          <option value="id:">不跟随</option>
+          {anchors.map(b => <option key={b.id} value={'id:' + b.id}>{frames.indexOf(b) + 1} · {b.name || b.path}</option>)}
+        </select>
+      </label>}
       <GlxScope forms={forms} items={items} project={project} pageId={pageId} selectedPages={selectedPages} />
     </div>}
   </>

@@ -11,7 +11,7 @@ import { readProjectSection, type ProjectData, type ProjectSessionPort } from '.
 import { isSourcePath, pathKey, sourceIndex } from '../../../core/v2/projectPaths'
 import type { ModelToolCall, ToolResult } from '../../../shared/workbench/tools'
 import { isBinaryAsset } from './GlxV2ProjectAdapter'
-import { mergeGlxSource } from '../execution/mergeGlxSource'
+import { mergeGlxSource } from '../../../shared/html/v2/mergeGlxSource'
 
 const read = (data: unknown): ToolResult => ({ kind: 'read', data })
 const failure = (code: string, message: string): ToolResult => ({ kind: 'error', code, message })

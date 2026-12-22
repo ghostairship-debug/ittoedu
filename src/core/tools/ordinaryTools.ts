@@ -38,9 +38,10 @@ const definitions = [
     fields({ ...location, source: choice('project', 'workspace'), expectedVersion: text, ...edit, edits: array(fields(edit, 'oldText', 'newText')) }) },
   { name: 'file.save', description: '保存当前稿。destination 另存，source 可指定已有成果。', inputSchema:
     fields({ target: text, destination: text, source: text }) },
-  { name: 'document.export', description: '导出当前 GLX 或将 HTML 导出为 html-offline，自动装配依赖。', inputSchema:
+  { name: 'document.export', description: '导出当前 GLX 或将 HTML 导出为 html-offline。GLX 可用 options.scope.pageIds 指定交付顺序或用 programPath 交付单个网页程序。', inputSchema:
     fields({ target: text, destination: text, format: choice('html-offline', 'html-online', 'web-package'),
-      options: fields({ readerProfile: choice('safe','enhanced') }) }) },
+      options: fields({ readerProfile: choice('safe','enhanced'), scope: fields({ pageIds: strings, entryPageId: text, programPath: text,
+        redirects: { type: 'object', additionalProperties: { type: ['string', 'null'] } } }) }) }) },
   { name: 'view.observe', description: '观察实际画面和状态，high 取全部元素，state 查状态，errors 读已记录的网页错误。', inputSchema:
     fields({ ...preview, ...page, query: text, detail: choice('auto', 'low', 'high', 'state', 'errors'),
       clip: fields({ x: number, y: number, ...dimensions }, 'x', 'y', 'width', 'height') }) },

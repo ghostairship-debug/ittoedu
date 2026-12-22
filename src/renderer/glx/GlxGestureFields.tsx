@@ -1,12 +1,14 @@
 import { createContext, useContext, useId, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Crosshair, Minus, Plus } from 'lucide-react'
 import type { GlxAction, GlxBranch, GlxCondition, GlxTrigger } from '../../shared/html/v2/glxGesture'
-import { actionLabels, directions, media, nodeActions, triggerLabels, type GestureView } from './glxGestureDraft'
+import { actionLabels, directions, media, nodeActions, triggerLabels, type AnimationDraft, type GestureView } from './glxGestureDraft'
 import type { GlxGestureOptions } from './GlxGestureEditor'
+import { motionSequence } from './glxBehaviorMotion'
 
 type Choice = { key: string; label: string }
 type Environment = Pick<GlxGestureOptions, 'cameras' | 'cells'> & {
   view: GestureView; pages: readonly {id:string; title:string}[]; pageId:string
+  selector?:string; canStep:boolean
   pick?(id:string, change:(key:string) => void): void
   pickPage?(id:string, change:(key:string) => void): void
   picking?: string
@@ -43,15 +45,26 @@ export function GestureTarget({ label, value, change, allowPage = false, page = 
   </div>
 }
 
-function Name({ label, value, change, animation = false }: {
-  label:string; value?:string; change(value:string):void; animation?:boolean
+function Name({ label, value, change }: { label:string; value?:string; change(value:string):void }) {
+  return <input type="text" value={value ?? ''} placeholder={label} aria-label={label}
+    onChange={e => change(e.currentTarget.value)} />
+}
+
+function MotionName({ action, value, change }: {
+  action?:AnimationDraft; value?:string; change(value:string):void
 }) {
-  const id = useId(), { view } = useContext(GestureContext)!
-  return <>
-    <input type="text" value={value ?? ''} placeholder={label} aria-label={label} list={animation ? id : undefined}
-      onChange={e => change(e.currentTarget.value)} />
-    {animation && <datalist id={id}>{view.animations.map(name => <option key={name} value={name} />)}</datalist>}
-  </>
+  const { view, selector }=useContext(GestureContext)!
+  const names=view.animations(action?.element || selector)
+  return <select aria-label={action ? '动画名' : '结束的动画名'} value={action?.preset ? '@'+action.preset : value ?? ''}
+    onChange={e=>change(e.currentTarget.value)}>
+    <option value="" disabled={!!action}>{action?'选择效果…':'任意动画结束'}</option>
+    {action && <><option value="@强调">新增 · 强调</option><option value="@显现">新增 · 显现</option></>}
+    {value && !names.includes(value) && <option disabled value={value}>原件已有 · {value}</option>}
+    {names.map(name => {
+      const steps=/^(enter|pulse)Action\d+/.test(name) && motionSequence(view.tree.rules,name)
+      return <option key={name} value={name}>{steps ? steps.map(part=>part.join(' + ')).join(' → ')+' · ' : ''}{name}</option>
+    })}
+  </select>
 }
 
 export function TriggerFields({ trigger: t, change, conflict }: {
@@ -75,7 +88,7 @@ export function TriggerFields({ trigger: t, change, conflict }: {
         onChange={e => change(e.currentTarget.checked ? {kind:'drop'} : {kind:'drop', target:''})} />拖错时反馈</label>
       <small>{t.target === undefined ? '没有命中任何匹配目标时执行。' : '仅落在指定对象上才执行，落空可重试。'}</small>
     </>}
-    {t.kind === 'animationend' && <Name label="结束的动画名" animation value={t.name} change={name => change({ ...t, name })} />}
+    {t.kind === 'animationend' && <MotionName value={t.name} change={name => change({ ...t, name:name || undefined })} />}
     {t.kind === 'event' && <Name label="接收的事件名" value={t.name} change={name => change({ ...t, name })} />}
     {t.kind === 'drag' && <small>拖动期间持续触发。可按横向进度或位移设置条件。</small>}
   </>
@@ -100,8 +113,8 @@ export function reorder<T>(values:T[], index:number, to:number) {
   return next
 }
 
-function ActionField({ item:a, change }: { item:GlxAction; change(next:GlxAction):void }) {
-  const { cameras, pageId } = useContext(GestureContext)!
+function ActionField({ item:a, change }: { item:AnimationDraft; change(next:AnimationDraft):void }) {
+  const { cameras, pageId, selector, view } = useContext(GestureContext)!
   const target = (value:string) => change({ ...a, target:value })
   if (a.kind === 'page') return <GestureTarget label="目标页" page value={a.target} change={target} />
   if (a.kind === 'camera') {
@@ -113,14 +126,20 @@ function ActionField({ item:a, change }: { item:GlxAction; change(next:GlxAction
     filter={a.kind === 'play' || a.kind === 'pause' ? media : undefined} />
   if (a.kind === 'back') return <small>没有访问记录时留在本页。</small>
   if (a.kind === 'animate') return <>
-    <GestureTarget label="动画对象" value={a.element} empty="触发对象" change={element => change({ ...a, element:element || undefined })}/>
-    <Name animation value={a.target} change={target} label="动画名" />
+    <GestureTarget label="动画对象" value={a.element} empty="触发对象" change={element => change({ ...a, element:element || undefined,
+      target:a.target && view.animations(element || selector).includes(a.target) ? a.target : undefined })}/>
+    <MotionName action={a} value={a.target} change={key => {
+      const preset = key==='@强调' ? '强调' : key==='@显现' ? '显现' : undefined
+      change({...a,preset,target:preset ? undefined : key,reveal:preset ? preset==='显现' : a.reveal})
+    }}/>
   </>
   return <Name value={a.target} change={target} label={a.kind === 'outlet' ? '出口名' : '发送的事件名'} />
 }
 
 export function ActionFields({ branch, update }: { branch: GlxBranch; update(next:GlxBranch):void }) {
-  const apply = (actions:GlxAction[]) => update({ ...branch, actions })
+  const {canStep}=useContext(GestureContext)!
+  const apply = (actions:GlxAction[]) => update({ ...branch, actions:actions.map((item,i)=>
+    !i && (item.parallel || item.nextClick) ? {...item,parallel:false,nextClick:false} : item) })
   return <>
     {branch.actions.map((a,i) => {
       const change = (next:GlxAction) => apply(branch.actions.map((item,j) => j === i ? next : item))
@@ -133,11 +152,16 @@ export function ActionFields({ branch, update }: { branch: GlxBranch; update(nex
             remove={() => apply(branch.actions.filter((_,j) => j !== i))} />
         </div>
         <ActionField item={a} change={change} />
-        <details open={a.disabled || a.parallel || !!a.delay || undefined}>
-          <summary>{a.disabled ? '已停用' : a.parallel ? '同时开始' : i ? '接续' : '立即执行'}{a.delay ? ' · 延迟 ' + a.delay + ' 秒' : ''}</summary>
+        {(i>0 || ['animate','show'].includes(a.kind)) && <div className="glx-g-row">
+          {i>0 && <Select label={'动作时机'+(i+1)} value={a.nextClick?'next':a.parallel?'parallel':'after'}
+            choices={options(canStep ? {after:'接续',parallel:'同时',next:'再次单击'} : {after:'接续',parallel:'同时'})}
+            change={key=>change({...a,parallel:key==='parallel',nextClick:key==='next'})}/>}
+          {['animate','show'].includes(a.kind) && <label className="glx-g-check" title="在触发之前隐藏这个对象">
+            <input type="checkbox" checked={!!a.reveal} onChange={e=>change({...a,reveal:e.currentTarget.checked})}/>初始隐藏</label>}
+        </div>}
+        <details open={a.disabled || !!a.delay || undefined}>
+          <summary>{a.disabled ? '已停用' : a.delay ? '延迟 ' + a.delay + ' 秒' : '延迟与停用'}</summary>
           <div className="glx-g-row">
-            {i > 0 && <label className="glx-g-check"><input type="checkbox" checked={!!a.parallel}
-              onChange={e => change({ ...a, parallel:e.currentTarget.checked })}/>同时</label>}
             <label>延迟<input type="number" aria-label="延迟（秒）" value={a.delay ?? 0}
               min="0" step=".1" onChange={e => change({ ...a, delay:e.currentTarget.valueAsNumber })} /></label>
             <label className="glx-g-check"><input type="checkbox" checked={!!a.disabled}

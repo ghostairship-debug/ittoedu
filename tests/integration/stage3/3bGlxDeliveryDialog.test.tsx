@@ -20,6 +20,80 @@ const choose = (name: string) => fireEvent.click(screen.getByRole('radio', { nam
 const enter = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } })
 const submit = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 
+function orderedPages() {
+  const pages = ['开场', '详情', '内部通知', '入口'].map((title, i) => ({
+    title, id: 'p' + (i + 1), path: title + '.html', width: 1024, height: 576,
+  }))
+  return parseProject({
+    manifest: { schemaVersion: 2, projectId: 'scope', title: '说明', entry: '开场.html' },
+    files: { '开场.html': '介绍', '详情.html': '详情', '内部通知.html': '内部通知', '入口.html': '<b data-jump="p3">打开</b>',
+      '程序.html': '<main>独立程序</main>', '表.xlsx': new Uint8Array() },
+    deck: { pages, toc: [{ pageIds: pages.map(page => page.id) }] }, bindings: { links: [] },
+    canvas: { blocks: [], states: [], cameras: [
+      { id: 'detail', name: '局部', pageId: 'p2', viewport: { x: 20, y: 100, w: 200, h: 200 } },
+    ] },
+  })
+}
+
+it('keeps the ordered subset, entry and repair when locating the original, without changing authored routes', async () => {
+  const project = orderedPages()
+  const onLocate = vi.fn(), deliver = vi.fn().mockResolvedValue(null)
+  const view = (open: boolean, revision: number) => <GlxDeliveryDialog project={project} protectedByPassword={false}
+    files={Object.keys(project.files)} onClose={vi.fn()} onLocate={onLocate} open={open} revision={revision}
+    deliver={request => deliver(revision, glxDeliveryRequestSchema.parse(request))} />
+  const ui = render(view(true, 7))
+  choose('指定页面')
+  for (const n of [4, 2]) fireEvent.click(screen.getByRole('checkbox', { name: '选择第 ' + n + ' 页' }))
+  expect(screen.getByLabelText('交付入口')).toHaveValue('p4')
+  expect(screen.getByRole('button', { name: '导出网页' })).toBeDisabled()
+  submit('第 2 页上移')
+  expect(screen.getByLabelText('交付入口')).toHaveValue('p2')
+  enter('交付入口', 'p4')
+  enter('处理范围外目标 · 内部通知', 'page:p2')
+  submit('定位原稿')
+  expect(onLocate).toHaveBeenCalledWith('p4', undefined)
+  ui.rerender(view(false, 7))
+  ui.rerender(view(true, 8))
+  expect(screen.getByLabelText('交付入口')).toHaveValue('p4')
+  submit('导出网页')
+  await waitFor(() => expect(screen.getByRole('button', { name: '导出网页' })).toBeEnabled())
+  expect(deliver).toHaveBeenLastCalledWith(8, { type: 'reader', profile: 'safe',
+    scope: { pageIds: ['p2', 'p4'], entryPageId: 'p4', redirects: { p3: 'p2' } } })
+  expect(project.files['入口.html']).toContain('data-jump="p3"')
+  choose('独立程序')
+  enter('选择程序', '程序.html')
+  submit('导出网页')
+  await waitFor(() => expect(screen.getByRole('button', { name: '导出网页' })).toBeEnabled())
+  expect(deliver).toHaveBeenLastCalledWith(8, { type: 'reader', profile: 'safe', scope: { programPath: '程序.html' } })
+})
+
+it('hands off editable Office originals and prints a selected camera without blocking on reader links or preview', async () => {
+  const project = orderedPages()
+  const deliver = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({ path: '局部.pdf', pageCount: 1 })
+  render(<GlxDeliveryDialog files={Object.keys(project.files)} sourcePath="表.xlsx" project={project}
+    selectedPages={['p4', 'p2']} protectedByPassword={false} onClose={vi.fn()}
+    deliver={request => deliver(glxDeliveryRequestSchema.parse(request))} />)
+  choose('单个原件')
+  expect(screen.getByLabelText('选择原件')).toHaveValue('表.xlsx')
+  submit('导出原件')
+  await waitFor(() => expect(screen.getByRole('button', { name: '导出原件' })).toBeEnabled())
+  expect(deliver).toHaveBeenLastCalledWith({ type: 'original', sourcePath: '表.xlsx' })
+  choose('读者网页')
+  choose('打印 / PDF')
+  choose('指定页面')
+  submit('使用已选页')
+  enter('打印取景', 'detail')
+  enter('方向', 'portrait')
+  enter('纸型', 'A3')
+  enter('适配方式', 'cover')
+  expect(screen.getByText(/超出纸面的部分会被裁切/)).toBeVisible()
+  submit('导出 PDF')
+  expect(await screen.findByText('局部.pdf')).toBeVisible()
+  expect(deliver).toHaveBeenCalledTimes(2)
+  expect(deliver).toHaveBeenLastCalledWith({ type: 'print', output: 'pdf', fit: 'cover', paper: 'A3',
+    landscape: false, cameraId: 'detail', scope: { pageIds: ['p4', 'p2'], entryPageId: 'p4' } })
+})
+
 it('retains choices after cancelling the native picker and reports an enhanced reader fallback', async () => {
   const { deliver, onClose } = setup()
   submit('导出网页')

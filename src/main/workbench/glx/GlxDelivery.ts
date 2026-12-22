@@ -1,10 +1,12 @@
 import path from 'node:path'
+import type { BrowserWindow } from 'electron'
 import { Zip, ZipDeflate, ZipPassThrough } from 'fflate'
 import { compileDelivery, type DeliveryOptions } from '../../../core/delivery'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import { documentDigest } from '../../../core/documents/documentDigest'
 import { isGlxV2Model } from '../../../core/drivers/GlxV2Driver'
 import type { ProjectData } from '../../../core/v2/guolingProject'
+import { projectDelivery, type DeliveryScope } from '../../../core/v2/glxDeliveryScope'
 import { assertSourcePath, pathKey, SourcePathError } from '../../../core/v2/projectPaths'
 import { UserFacingError } from '../../../shared/errors'
 import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
@@ -12,6 +14,7 @@ import { encodePortableHtml } from '../../../shared/html/sourceEncoding'
 import type { DocumentSnapshot, MediaBlobRef } from '../../../shared/workbench/document'
 import { validateExportDestination } from '../../../shared/workbench/documentDelivery'
 import { DocumentSaveFailure } from '../../../shared/workbench/documentSave'
+import type { GlxDeliveryReceipt, GlxDeliveryRequest, GlxPrintRequest } from '../../../shared/workbench/glxDelivery'
 import { checkGlxReader } from '../delivery/GlxReaderCheck'
 import { createGlxMediaExport, streamGlxMedia } from '../media/glxMedia'
 import { OfficePackage } from '../office/officePackage'
@@ -20,7 +23,7 @@ import { calculateXlsxHeadless } from '../office/xlsxHeadlessCalculation'
 import { workbenchExportWriter } from '../workbenchDeliveryAdapters'
 import { modelToProjectData } from './GlxV2ProjectAdapter'
 
-type ReaderOptions = Pick<DeliveryOptions, 'profile' | 'protection' | 'renderOffice'> & { signal?: AbortSignal }
+type ReaderOptions = Pick<DeliveryOptions, 'profile' | 'protection' | 'renderOffice'> & { signal?: AbortSignal; scope?: DeliveryScope }
 
 // Only on a missing-source diagnostic, find concrete local references in placed
 // HTML. Script-generated URLs have no proven owner and stay unassigned.
@@ -86,18 +89,27 @@ async function* webPackage(session: DocumentSession, bytes: Uint8Array, media: M
   yield* pending
 }
 
-/** The tool service and desktop picker supply authorized destinations and hold the
- * document's file lease during publication. Only reader-reachable media is selected. */
-export async function prepareGlxReader(session: DocumentSession, snapshot: DocumentSnapshot, options: ReaderOptions) {
+async function compileReader(session: DocumentSession, snapshot: DocumentSnapshot, options: ReaderOptions, print?: GlxPrintRequest) {
   if (!isGlxV2Model(snapshot.model)) throw new Error('当前文档不是 GLX v2 工程')
-  const { signal, ...delivery } = options
+  const { signal, scope, ...delivery } = options
   signal?.throwIfAborted()
   const handles = snapshot.model.resources.glx.media
   const sidecars = createGlxMediaExport(session, snapshot)
   const selected = new Map<string, string>()
-  const project = modelToProjectData(snapshot.model)
+  const original = modelToProjectData(snapshot.model)
+  const camera = print?.cameraId && original.canvas.cameras.find(c => c.id === print.cameraId)
+  if (print?.cameraId && (!camera || scope?.programPath || scope?.pageIds && !scope.pageIds.includes(camera.pageId)))
+    throw new UserFacingError('取景无法打印', '镜头已移除或不在所选页面内。', '请重新选择镜头或页面。')
+  let project: ProjectData
+  try {
+    project = projectDelivery(original, camera ? { pageIds: [camera.pageId] } : scope, { print: !!print })
+  } catch (cause) {
+    throw new UserFacingError('无法准备所选范围', cause instanceof Error ? cause.message : '所选内容已变化。',
+      '请核对页面、程序及引用。', { cause })
+  }
   const result = await compileDelivery(project, {
     ...delivery,
+    forceShell: !!print,
     renderOffice: delivery.renderOffice && (async (name, bytes, view) => {
       try { return await delivery.renderOffice!(name, bytes, view) }
       catch (cause) {
@@ -120,13 +132,21 @@ export async function prepareGlxReader(session: DocumentSession, snapshot: Docum
     // A short filename can itself be the last word of another filename.
     // Match the whole operand in the compiler's path-bearing diagnostics.
     const sources = [...new Set([...project.deck.pages, ...project.canvas.blocks].map(item => item.path))]
-    const original = sources.find(name => cause.message.startsWith('请先为 ' + name + ' 选择读者可见的单元格'))
+    const original = sources.find(name => cause.message.startsWith('请先为 ' + name + ' 的显示范围选择全作读者可见的单元格'))
       ?? sources.sort((a, b) => b.length - a.length).find(name => cause.message.endsWith(' ' + name))
     if (original) readerFailure(cause.message, [original], cause)
     throw cause
   })
   signal?.throwIfAborted()
   if (!result.html.trim()) throw new Error('读者网页为空，未导出')
+  return { result, project, handles, selected, sidecars }
+}
+
+/** The tool service and desktop picker supply authorized destinations and hold the
+ * document's file lease during publication. Only reader-reachable media is selected. */
+export async function prepareGlxReader(session: DocumentSession, snapshot: DocumentSnapshot, options: ReaderOptions) {
+  const { result, handles, selected, sidecars } = await compileReader(session, snapshot, options)
+  const { signal } = options
   const bytes = encodePortableHtml(result.html)
   const media = new Map([...selected].map(([url, id]) => [url, handles[id]!] as const))
   return {
@@ -180,6 +200,8 @@ export async function exportGlxReader(session: DocumentSession, snapshot: Docume
 export async function exportGlxOriginal(session: DocumentSession, snapshot: DocumentSnapshot, sourcePath: string, destination: string) {
   assertSourcePath(sourcePath)
   if (!path.isAbsolute(destination)) throw new Error('导出目标必须为绝对路径')
+  if (/\.(docx|xlsx|pptx)$/i.test(sourcePath) && path.extname(sourcePath).toLowerCase() !== path.extname(destination).toLowerCase())
+    throw new UserFacingError('无法提取原件', '文件名的扩展名与 Office 原件不一致。', '请保留 ' + path.extname(sourcePath) + ' 扩展名。')
   return session.withFileLease(async lease => {
     const current = lease.read()
     assertCurrent(current, snapshot)
@@ -189,5 +211,54 @@ export async function exportGlxOriginal(session: DocumentSession, snapshot: Docu
       await workbenchExportWriter.writeStream(destination, streamGlxMedia(session, glx.media[sourcePath]!), undefined)
     } else throw new Error('所选工程原件已不存在')
     return destination
+  }).catch(cause => publicationFailure(cause, destination))
+}
+
+/** The picker chooses a file only for actual file publications. Previews and
+ * printer jobs never acquire a destination or rebind the open author session. */
+export async function deliverGlxFile(parent: BrowserWindow, session: DocumentSession, snapshot: DocumentSnapshot,
+  request: Exclude<GlxDeliveryRequest, { type: 'project' }>, renderOffice: ReaderOptions['renderOffice']): Promise<GlxDeliveryReceipt | null> {
+  const { binding } = snapshot
+  const name = path.parse(binding.kind === 'file' ? binding.path : binding.suggestedName)
+  const suggested = (extension: string) => path.join(binding.kind === 'file' ? name.dir : '', name.name + extension)
+  const { dialog } = await import('electron')
+  if (request.type === 'reader') {
+    const choice = await dialog.showSaveDialog(parent, {
+      title: '导出离线读者版', defaultPath: suggested('.html'),
+      filters: [{ name: '离线网页', extensions: ['html'] }, { name: '网页与媒体压缩包', extensions: ['zip'] }],
+    })
+    if (choice.canceled || !choice.filePath) return null
+    return exportGlxReader(session, snapshot, choice.filePath, {
+      renderOffice, profile: request.profile, protection: request.protection, scope: request.scope,
+    })
+  }
+  if (request.type === 'original') {
+    const choice = await dialog.showSaveDialog(parent, {
+      title: '提取当前原件', defaultPath: path.basename(request.sourcePath),
+      filters: [{ name: '原始格式', extensions: [path.extname(request.sourcePath).slice(1) || '*'] }],
+    })
+    if (choice.canceled || !choice.filePath) return null
+    return { path: await exportGlxOriginal(session, snapshot, request.sourcePath, choice.filePath) }
+  }
+  const choice = request.output === 'pdf' ? await dialog.showSaveDialog(parent, {
+    title: '导出 PDF', defaultPath: suggested('.pdf'), filters: [{ name: 'PDF 文档', extensions: ['pdf'] }],
+  }) : undefined
+  if (choice && (choice.canceled || !choice.filePath)) return null
+  const destination = choice?.filePath
+  if (destination && !/\.pdf$/i.test(destination)) throw new Error('请保留 .pdf 扩展名。')
+  assertCurrent(await session.drain(), snapshot)
+  const { result, project, selected } = await compileReader(session, snapshot, { scope: request.scope, renderOffice, profile: 'safe' }, request)
+  const { printGlxReader } = await import('./GlxPrint.js')
+  const receipt = await printGlxReader(parent, result.html, project, request, { document: session, media: selected },
+    () => assertCurrent(session.read(), snapshot))
+  if (!receipt) return null
+  const warnings = [...result.diagnostics, ...receipt.warnings]
+  if (!destination) return { ...receipt, warnings }
+  const pdf = receipt.pdf
+  if (!pdf?.length) throw new Error('未能生成 PDF。')
+  return session.withFileLease(async lease => {
+    assertCurrent(lease.read(), snapshot)
+    await workbenchExportWriter.writeNew(destination, pdf)
+    return { path: destination, pageCount: receipt.pageCount, warnings }
   }).catch(cause => publicationFailure(cause, destination))
 }

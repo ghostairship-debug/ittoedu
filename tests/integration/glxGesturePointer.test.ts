@@ -5,6 +5,8 @@ import { compileDelivery } from '../../src/core/delivery'
 import { readGlxGestures, writeGlxGesture, type GlxGesture, type GlxTrigger } from '../../src/shared/html/v2/glxGesture'
 import { glxObservationFixture } from '../helpers/glxObservationFixture'
 import { launchTestChromium } from '../helpers/launchTestChromium'
+import { wavFixture } from '../helpers/glxMediaResources'
+import { glxMotionTracks } from '../../src/shared/html/v2/glxMotion'
 
 const viewport = { width: 800, height: 450 }
 let browser: Browser
@@ -159,6 +161,39 @@ it('离线首屏与再次进入分别触发一次，切页取消目标动画并�
   await start.locator('#go').waitFor({ state: 'visible' })
   await expect.poll(() => line.evaluate(node => [node.hasAttribute('hidden'), node.getAnimations().length])).toEqual([true, 0])
   expect(await start.locator('#entered').isHidden()).toBe(true)
+})
+
+it('离线媒体跨过时间轴改写的同步点，原生图表系列沿曲线播放，结束后才执行接续动作', async () => {
+  const { project } = glxObservationFixture('讲解动画', ['start'], ({ files, deck }) => {
+    deck.navigation = 'authored'
+    const wave = Buffer.from(wavFixture()).toString('base64')
+    const raw = authored(`<audio id="guide" muted src="data:audio/wav;base64,${wave}"></audio>
+      <button onclick="document.querySelector('audio').play()">开始讲解</button>
+      <style>.rise{animation:rise .25s linear forwards}@keyframes rise{from{opacity:0}to{opacity:1}}</style>
+      <svg width="320" height="180"><g id="north" data-series="北部"><rect width="15" height="28"/></g></svg>
+      <p id="done" hidden>完成</p>`, [
+      { selector: '#guide', trigger: { kind: 'time', seconds: 5 }, branches: [{ actions: [
+        { kind: 'animate', target: 'rise', element: '#north' }, { kind: 'show', target: '#done' },
+      ] }] },
+    ])
+    const timed = glxMotionTracks(raw)[0].cue!.write(.2)
+    files['start.html'] = glxMotionTracks(timed)[0].curve!.write('M0 0 Q40 40 100 0')
+  })
+  const view = await open((await compileDelivery(project)).html)
+  const series = view.locator('#north')
+  const before = await series.evaluate(node => node.getBoundingClientRect().left)
+  await series.evaluate(el => {
+    el.addEventListener('animationstart', () => {
+      el.setAttribute('data-cue', String(document.querySelector('audio')!.currentTime))
+    }, { once: true })
+    new MutationObserver(() => el.setAttribute('data-finished', String(el.getAnimations()[0]?.playState)))
+      .observe(document.querySelector('#done')!, { attributes: true, attributeFilter: ['hidden'] })
+  })
+  await view.getByRole('button', { name: '开始讲解' }).click()
+  await view.locator('#done').waitFor({ state: 'visible' })
+  expect(await series.evaluate(el => el.getBoundingClientRect().left)).toBeCloseTo(before + 100)
+  expect(Number(await series.getAttribute('data-cue'))).toBeGreaterThanOrEqual(.2)
+  expect(await series.getAttribute('data-finished')).toBe('finished')
 })
 
 it('离线读者由实际路径动画结束触发出口，进入指定镜头并返回真实来处', async () => {

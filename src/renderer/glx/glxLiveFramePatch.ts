@@ -1,11 +1,14 @@
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { readerMathFields } from '../../shared/document/readerMath'
+import { renderDocumentMath } from '../../shared/document/render'
+import { escapeHtmlText } from '../../shared/html/htmlSourceEscaping'
 import { usesToc } from '../../core/v2/chapterOperations'
 import type { ProjectData } from '../../core/v2/guolingProject'
 import { pathKey } from '../../core/v2/projectPaths'
 import { parseHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
 import { scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { imageMimeFromUrl, mapSrcsetUrls } from '../../shared/html/responsiveImage'
-import type { FramePatch, FrameStep, FrameText } from '../../shared/html/v2/glxFrameControl'
+import type { FramePatch, FrameProse, FrameStep, FrameText } from '../../shared/html/v2/glxFrameControl'
 import { bytesToDataUrl } from '../export/base64'
 
 // Match compileHtml's sources of other HTML bodies. ES module imports do
@@ -84,7 +87,48 @@ function textParts(nodes: Tree.ChildNode[]) {
   return parts
 }
 
-/** Only authored leaves and a single text run split by inline formatting.
+const formulaSpan = (node: Tree.ChildNode) => 'tagName' in node && node.tagName === 'span' &&
+  node.attrs.some(a => a.name === 'role' && a.value === 'math')
+const paragraph = /^(p|h[1-6]|blockquote|li)$/
+// Only the changed run crosses the frame boundary. A program or form next
+// to it is untouched, and moving one inside the run still requires a reload.
+function prose(nodes: Tree.ChildNode[], inline: boolean): FrameProse[] | undefined {
+  const parts: FrameProse[] = []
+  for (const node of nodes) {
+    if ('value' in node) {
+      if (!inline && node.value.trim()) return
+      parts.push(node.value)
+      continue
+    }
+    if (!('tagName' in node) || !node.sourceCodeLocation?.startTag) return
+    const tag = node.tagName
+    const columns = !inline && tag === 'div' && node.attrs.some(a => a.name === 'style' && /(?:^|;)\s*columns\s*:/.test(a.value))
+    if (inline ? !/^(span|b|strong|em|i|u|s|small|mark|code|sub|sup|br)$/.test(tag) : !columns && !paragraph.test(tag)) return
+    const math = formulaSpan(node)
+    if (node.attrs.some(a => !/^(id|class|style|lang|dir|title)$/.test(a.name) &&
+        !(math && (a.name === 'role' || a.name === 'aria-label')) ||
+        a.name === 'style' && /url\s*\(|image-set\s*\(|\\/i.test(a.value))) return
+    if (math) {
+      const child = node.childNodes[0]
+      if (node.childNodes.length !== 1 || !('value' in child)) return
+      const input = escapeHtmlText(child.value)
+      const [field] = readerMathFields(input)
+      if (!field || field.start || field.end !== input.length) return
+      // Only the same renderer's trusted output as the offline page. Never pass source HTML.
+      try {
+        parts.push({ tag, attrs: node.attrs.map(a => [a.name, a.value]), children: [],
+          math: renderDocumentMath(field.latex, field.display) })
+      } catch { return }
+      continue
+    }
+    const children = prose(node.childNodes, !columns)
+    if (!children) return
+    parts.push({ tag, attrs: node.attrs.map(a => [a.name, a.value]), children })
+  }
+  return parts
+}
+
+/** Authored leaves, inline formatting and ordinary paragraph layout.
  * No program source or event handlers are sent into the sandbox. */
 export function framePatches(before: string, after: string, project: ProjectData, owner: string): FramePatch[] | undefined {
   if (before === after) return []
@@ -93,7 +137,11 @@ export function framePatches(before: string, after: string, project: ProjectData
   const children = (node: Tree.ParentNode) => node.childNodes.filter(n => n.nodeName !== '#comment')
   function walk(a: Tree.ParentNode, b: Tree.ParentNode, path: FrameStep[]): boolean {
     const old = children(a), next = children(b)
-    if (old.length !== next.length || old.some((n, i) => n.nodeName !== next[i].nodeName)) {
+    const structural = old.length !== next.length || old.some((n, i) => n.nodeName !== next[i].nodeName)
+    const parent = path.at(-1)?.name ?? ''
+    const container = /^(body|main|article|div|section|ol|ul)$/.test(parent)
+    const inlineMath = paragraph.test(parent) && old.some(formulaSpan)
+    if (structural || inlineMath || container && old.some(n => paragraph.test(n.nodeName))) {
       if (!path.length || /^(script|style|textarea|title|noscript|template|iframe|option|select)$/.test(path.at(-1)!.name)) return false
       const raw = (node: Tree.ChildNode, source: string) => {
         const pos = node.sourceCodeLocation
@@ -102,11 +150,27 @@ export function framePatches(before: string, after: string, project: ProjectData
       let child = 0, end = old.length, right = next.length
       while (child < Math.min(end, right) && raw(old[child], before) === raw(next[child], after)) child++
       while (child < Math.min(end, right) && raw(old[end - 1], before) === raw(next[right - 1], after)) { end--; right-- }
-      const from = textParts(old.slice(child, end)), to = textParts(next.slice(child, right))
-      if (!from || !to || ![from, to].some(parts => parts.length === 1 && parts[0].style === undefined) ||
-          [...from, ...to].filter(n => n.style !== undefined).length !== 1) return false
-      changes.push({ kind: 'format', path, child, from, to })
-      return true
+      const removed = old.slice(child, end), added = next.slice(child, right)
+      if (structural) {
+        const from = textParts(removed), to = textParts(added)
+        if (from && to && [from, to].some(parts => parts.length === 1 && parts[0].style === undefined) &&
+            [...from, ...to].filter(n => n.style !== undefined).length === 1) {
+          changes.push({ kind: 'format', path, child, from, to })
+          return true
+        }
+      }
+      // Two adjacent paragraphs can swap while every tag stays the same.
+      // Move the nodes, rather than rewriting the text under each listener.
+      const destinations = !structural && removed.length > 1 && new Set(added.map(n => raw(n, after)))
+      const moved = destinations && removed.some((n, i) => paragraph.test(n.nodeName) &&
+        raw(n, before) !== raw(added[i], after) && destinations.has(raw(n, before)))
+      if (structural || moved || inlineMath && (removed.some(formulaSpan) || added.some(formulaSpan))) {
+        if (!container && !paragraph.test(parent)) return false
+        const from = prose(removed, !container), to = prose(added, !container)
+        if (!from || !to) return false
+        changes.push({ kind: 'prose', path, child, size: old.length, from, to })
+        return true
+      }
     }
     let index = 0, sheet = 0
     for (let i = 0; i < old.length; i++) {

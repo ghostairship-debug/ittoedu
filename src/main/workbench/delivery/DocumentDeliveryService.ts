@@ -179,19 +179,19 @@ export class DocumentDeliveryService implements DocumentDeliveryServicePort {
       let reader: Awaited<ReturnType<typeof prepareGlxReader>> | undefined
       const archive = input.format === 'web-package'
       const readerProfile = input.options?.readerProfile
-      const otherOptions = Object.keys(input.options ?? {}).some(key => key !== 'readerProfile')
+      const otherOptions = Object.keys(input.options ?? {}).some(key => key !== 'readerProfile' && key !== 'scope')
       if (isGlxV2Model(snapshot.model)) {
         if ((!archive && input.format !== 'html-offline' && input.format !== 'html-online') || otherOptions)
-          throw new Error('GLX v2 支持完整读者网页和网页包，不使用旧课件页面或程序选项。')
+          throw new Error('请选择读者网页或网页包。使用 scope 指定选页或独立程序。')
         const session = this.options.documents.glxSession?.(snapshot.documentId)
         if (!session) throw new Error('GLX v2 导出服务尚未连接。')
         const { prepareGlxReader } = await import('../glx/GlxDelivery.js')
-        reader = await prepareGlxReader(session, snapshot, { signal, profile: readerProfile,
+        reader = await prepareGlxReader(session, snapshot, { signal, profile: readerProfile, scope: input.options?.scope,
           renderOffice: this.options.documents.renderGlxOffice?.bind(this.options.documents) })
         bytes = reader.bytes
         warnings = reader.warnings(archive)
       } else {
-        if (input.format !== 'html-offline' || otherOptions)
+        if (input.format !== 'html-offline' || otherOptions || input.options?.scope)
           throw new Error('独立 HTML 文档只支持离线网页，不使用课件页面或程序选项。')
         if (!this.options.buildHtml) throw new Error('独立网页导出尚未连接。')
         const built = await this.options.buildHtml(input.runId, snapshot, { readerProfile, signal })

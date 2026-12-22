@@ -1,35 +1,38 @@
 import { backgroundForPage, blocksForPage, blockVisibleForReader, pageBackground, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
 import { pathKey } from '../../core/v2/projectPaths'
+import { moduleFileExtensions } from '../../shared/html/modules/modulePath'
 import { documentSourceEdits, documentSourceReplacement } from '../../shared/document/sourceMerge'
 import { decodeHtmlEntities } from '../../shared/html/htmlSourceScanner'
 import { resolveGlxNavigation } from './glxNavigation'
 import { encodeValue, searchSource, type SearchField, type SearchKind } from './glxSearchSource'
 
-export type GlxSearchTarget = { path: string; pageId?: string; blockId?: string; from?: number; to?: number; cell?: string; sheet?: string }
+type FixedBinding = { mode: 'publicCells' | 'trials'; index: number }
+export type GlxSearchTarget = { path: string; pageId?: string; blockId?: string; from?: number; to?: number; cell?: string; sheet?: string; binding?: FixedBinding }
 export type GlxSearchChange = { path: string; before: string; after: string }
 type Place = { pageId: string; blockId?: string; title: string; hidden?: boolean; locked?: boolean; global?: boolean }
-type Entry = SearchField & { path: string; uses: Place[]; background?: 'page' | 'project' }
-export type SearchHistory = { path: string; revision: number; value: string; from: number; to: number }
+type Entry = SearchField & { path: string; uses: Place[]; background?: 'page' | 'project'; targetPath?: string; line?: number; binding?: FixedBinding }
+export type SearchHistory = { path: string; revision: number; value: string; from: number; to: number; changed?: string; manual?: boolean }
 export type SearchMatch = Entry & {
   key: string; places: Place[]; extra: number; shared: boolean; reason?: string; at: number; length: number
 }
 
 /** Keep a bounded in-memory record of changed excerpts, never full old projects.
  * An older location is only reused if the source still has the same revision. */
-export function priorText(before: ProjectData, current: ProjectData, revision: number) {
+export function priorText(before: ProjectData, current: ProjectData, revision: number, manual = false) {
   const entries: SearchHistory[] = []
   for (const [path, text] of Object.entries(current.files)) {
-    const old = before.files[path]
+    const old = before.files[path] ?? ''
     if (typeof text !== 'string' || typeof old !== 'string' || text === old) continue
     const edits = text.length + old.length > 300_000 ? [documentSourceReplacement(old, text)!] : documentSourceEdits(old, text)
     let offset = 0
     for (const edit of edits) {
       const from = edit.from + offset, to = from + edit.text.length
       offset += edit.text.length - (edit.to - edit.from)
-      if (edit.to === edit.from) continue
-      const value = decodeHtmlEntities(old.slice(Math.max(0, edit.from - 36), Math.min(edit.to + 36, edit.from + 220)))
-      entries.push({ path, value, from, to, revision })
+      if (edit.to === edit.from && !manual) continue
+      const value = edit.to === edit.from ? '' : decodeHtmlEntities(old.slice(Math.max(0, edit.from - 36), Math.min(edit.to + 36, edit.from + 220)))
+      const changed = manual ? decodeHtmlEntities(text.slice(Math.max(0, from - 36), Math.min(to + 36, from + 220))) : undefined
+      entries.push({ path, value, from, to, revision, changed, manual })
       if (entries.length >= 80) return entries
     }
   }
@@ -38,7 +41,7 @@ export function priorText(before: ProjectData, current: ProjectData, revision: n
 
 function localPath(path: string, ref: string) {
   try {
-    const parts = path.split('/').slice(0, -1)
+    const parts = ref.startsWith('/') ? [] : path.split('/').slice(0, -1)
     for (const segment of decodeURIComponent(ref.split(/[?#]/)[0]).split('/')) {
       if (segment === '..') { if (!parts.pop()) return }
       else if (segment && segment !== '.') parts.push(segment)
@@ -47,11 +50,19 @@ function localPath(path: string, ref: string) {
   } catch { return }
 }
 
-export function searchIndex(project: ProjectData, large: boolean, history: SearchHistory[], revision: number) {
+export function searchIndex(project: ProjectData, large: boolean, history: SearchHistory[], revision: number,
+  drafts?: Record<string, string>) {
+  if (drafts && Object.keys(drafts).length) {
+    const merged = { ...project, files: { ...project.files, ...drafts } }
+    history = [...priorText(project, merged, revision, true), ...history.map(item =>
+      Object.hasOwn(drafts, item.path) ? { ...item, revision: -1 } : item)]
+    project = merged
+  }
   const entries: Entry[] = [], deferred: string[] = []
   const files = [...new Set([...Object.keys(project.files), ...project.manifest.media ?? []])]
   const names = new Map(files.map(path => [pathKey(path), path]))
   const placements = new Map<string, Place[]>()
+  const direct = new Map<string, Place[]>()
   const inherited: Place[] = []
   const queue: { path: string; use: Place }[] = []
   const seen = new Map<string, Place>()
@@ -95,8 +106,9 @@ export function searchIndex(project: ProjectData, large: boolean, history: Searc
   if (project.deck.background?.color) entries.push({ kind: 'color', label: '工程背景', value: project.deck.background.color,
     path: project.deck.pages.find(p => p.id === inherited[0]?.pageId)?.path ?? project.manifest.entry,
     background: 'project', edit: 'color', uses: inherited })
+  for (const [path, uses] of placements) direct.set(path, [...uses])
   const parsed = new Map<string, ReturnType<typeof searchSource>>()
-  const dependencies = new Map<string, { path: string; hidden: boolean }[]>()
+  const dependencies = new Map<string, { path: string; hidden: boolean; from?: number; to?: number }[]>()
   for (const path of files) {
     const source = project.files[path]
     if (typeof source !== 'string') continue
@@ -105,9 +117,15 @@ export function searchIndex(project: ProjectData, large: boolean, history: Searc
     const links = new Set(project.bindings.links.filter(link => link.to.path === path).map(link => link.to.field))
     const result = searchSource(path, source, links, refsOnly)
     parsed.set(path, result)
-    dependencies.set(path, result.refs.flatMap(({ ref, hidden }) => {
-      const file = names.get(localPath(path, ref) ?? '')
-      return file && file !== path ? [{ path: file, hidden }] : []
+    dependencies.set(path, result.refs.flatMap(({ ref, hidden, module, from, to }) => {
+      const key = localPath(path, ref)
+      if (!key) return []
+      let file = names.get(key)
+      if (!file && module) {
+        const matches = moduleFileExtensions.map(extension => names.get(pathKey(key + extension))).filter(Boolean)
+        if (matches.length === 1) file = matches[0]
+      }
+      return file && file !== path ? [{ path: file, hidden, from, to }] : []
     }))
   }
   // Walk from actual hosts only after all edges are known. Keep the original
@@ -119,8 +137,15 @@ export function searchIndex(project: ProjectData, large: boolean, history: Searc
   for (const path of files) {
     const uses = placements.get(path) ?? []
     entries.push({ kind: 'file', label: uses.length ? '原件' : '工程文件', value: path, path, uses })
+    const hosts = direct.get(path)
+    if (hosts?.length) entries.push({ kind: 'usage', label: '直接放置', path, targetPath: path, value: path, uses: hosts })
     const result = parsed.get(path)
     if (!result) continue
+    const source = project.files[path] as string
+    for (const link of dependencies.get(path) ?? []) {
+      entries.push({ kind: 'usage', label: '引用自 ' + path, path, targetPath: link.path, value: link.path,
+        from: link.from, to: link.to, hidden: link.hidden, uses })
+    }
     for (const field of result.fields) entries.push({ ...field, path, uses })
     for (const action of result.actions) {
       const target = project.deck.pages.find(p => p.id === action.target)
@@ -133,24 +158,43 @@ export function searchIndex(project: ProjectData, large: boolean, history: Searc
         entries.push({ path, uses: [use], kind: 'issue', label: '出口「' + outlet + '」在初始画面没有可用目标',
           issue: 'error', value: '在该放置的互动中检查出口去向和镜头目标的显隐。' })
     }
+    if (large || source.length <= 300_000) entries.push({ kind: 'source', label: '原文', value: source, path, uses })
   }
   for (const { from, to } of project.bindings.links) {
     entries.push({ kind: 'data', value: [from.path, from.sheet, from.field].filter(Boolean).join(' · '),
       label: '联动至 ' + to.path + ' · ' + to.field, path: from.path, cell: from.field, sheet: from.sheet, uses: placements.get(from.path) ?? [] })
   }
-  for (const item of project.bindings.publicCells ?? []) {
+  const allowed = (pages?: string[]) => (pages ?? [...placements.keys()].filter(path => /\.html?$/i.test(path)))
+    .flatMap(path => placements.get(path) ?? [])
+  for (const [index, item] of (project.bindings.publicCells ?? []).entries()) {
+    if (item.frozen) {
+      const uses = allowed(item.pages)
+      for (const cell of item.cells) entries.push({ kind: 'data', label: '固定读数 · 公开范围',
+        value: (item.sheetAlias ?? item.sheet) + ' · ' + (item.aliases?.[cell] ?? cell) + ' = ' + String(item.frozen[cell] ?? '空'),
+        path: item.path, binding: { mode: 'publicCells', index }, uses })
+      continue
+    }
     for (const cell of item.cells) entries.push({ kind: 'data', value: item.sheet + ' · ' + cell,
       label: '公开读数', path: item.path, cell, sheet: item.sheet, uses: placements.get(item.path) ?? [] })
   }
-  for (const trial of project.bindings.trials ?? []) {
+  for (const [index, trial] of (project.bindings.trials ?? []).entries()) {
     entries.push({ kind: 'data', value: trial.sheet + ' · ' + trial.input + ' → ' + trial.outputs.join('、'),
-      label: '试算', path: trial.path, cell: trial.input, sheet: trial.sheet, uses: placements.get(trial.path) ?? [] })
+      path: trial.path, ...(trial.frozen
+        ? { label: '固定试算 · 公开范围', binding: { mode: 'trials' as const, index }, uses: allowed(trial.pages) }
+        : { label: '试算', cell: trial.input, sheet: trial.sheet, uses: placements.get(trial.path) ?? [] }) })
   }
   for (const item of history) if (names.has(pathKey(item.path))) {
-    entries.push({ kind: 'change', label: '本次打开期间 · 改前值', value: item.value, path: item.path,
-      ...(revision === item.revision && { from: item.from, to: item.to }), uses: placements.get(item.path) ?? [] })
+    const place = { path: item.path, uses: placements.get(item.path) ?? [],
+      ...(revision === item.revision && { from: item.from, to: item.to }) }
+    if (item.value) entries.push({ kind: 'change', label: '本次打开期间 · 改前值', value: item.value, ...place })
+    if (item.manual) entries.push({ kind: 'manual', label: revision === item.revision ? '本次打开期间' : '原件已更新 · 请核对位置',
+      value: (item.value ? item.value + ' → ' : '') + (item.changed || '已删去'), ...place })
   }
-  return { entries, deferred }
+  if (drafts) for (const entry of entries) if (Object.hasOwn(drafts, entry.path) && !entry.background) {
+    entry.label = '未应用草稿 · ' + entry.label
+    delete entry.edit
+  }
+  return { entries, deferred, placements, dependencies }
 }
 
 export type SearchFilter = {
@@ -161,22 +205,49 @@ export type SearchFilter = {
  * occurrence in one physical source. The author sees every affected use. */
 export function searchMatches(entries: Entry[], filter: SearchFilter) {
   const rows: SearchMatch[] = []
+  const represented = new Map<string, SearchMatch[]>()
   const literal = filter.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const pattern = literal && new RegExp(literal, 'giu')
   for (const [index, entry] of entries.entries()) {
     const { value, kind, uses } = entry
-    if (filter.kind === 'all' ? kind === 'issue' : kind !== filter.kind) continue
+    if (filter.kind === 'all' ? kind === 'issue' || kind === 'manual' || kind === 'source' && !pattern
+      || kind === 'usage' && entry.path === entry.targetPath : kind !== filter.kind) continue
     const places = filter.pages ? uses.filter(use => filter.pages!.includes(use.pageId)) : uses
     if (filter.pages && !places.length) continue
     const shared = uses.length > 1 || uses.some(p => p.global)
     const reason = !entry.edit ? undefined : uses.some(p => p.locked) ? '包含锁定放置'
       : shared && !filter.shared ? '启用共用原件后可改'
       : kind === 'text' && !filter.query ? '输入要替换的文字' : undefined
-    const push = (at: number, length: number, labelOnly = false) => {
-      rows.push({ ...entry, key: index + ':' + at, places, extra: uses.length - places.length, shared, at, length,
-        hidden: entry.hidden || uses.some(p => p.hidden), reason: labelOnly ? '只匹配说明' : reason })
+    const push = (at: number, length: number, labelOnly = false, preview?: Partial<SearchMatch>) => {
+      const row = { ...entry, key: index + ':' + at, places, extra: uses.length - places.length, shared, at, length,
+        hidden: entry.hidden || uses.some(p => p.hidden), reason: labelOnly ? '只匹配说明' : reason, ...preview }
+      rows.push(row)
+      if (pattern && filter.kind === 'all' && kind !== 'source' && row.from !== undefined && row.to !== undefined) {
+        const items = represented.get(row.path) ?? []
+        items.push(row)
+        represented.set(row.path, items)
+      }
     }
-    if (filter.exact && pattern) { if (value === filter.query) push(0, value.length) }
+    if (kind === 'source') {
+      if (!pattern) {
+        push(0, 0, false, { value: entry.path, from: 0, to: 0 })
+        continue
+      }
+      // The raw-source tab lists every hit. In "all", prefer the existing
+      // editable occurrences over duplicate rows for markup and prose.
+      const found = represented.get(entry.path)?.sort((a, b) => a.from! - b.from!) ?? []
+      let line = 1, cursor = 0, n = 0
+      for (const match of value.matchAll(pattern)) {
+        const from = match.index!, to = from + match[0].length
+        while (n < found.length && found[n].to! <= from) n++
+        if (found[n] && found[n].from! <= from && found[n].to! >= to) continue
+        line += (value.slice(cursor, from).match(/\r\n?|\n/g) ?? []).length
+        cursor = from
+        const start = Math.max(0, from - 36)
+        push(from, to - from, false, { at: from - start, value: value.slice(start, to + 47), from, to, line })
+      }
+    }
+    else if (filter.exact && pattern) { if (value === filter.query) push(0, value.length) }
     else if (!pattern) push(0, value.length)
     else if (kind === 'text') {
       for (const match of value.matchAll(pattern)) push(match.index!, match[0].length)

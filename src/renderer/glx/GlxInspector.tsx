@@ -2,14 +2,17 @@ import { forwardRef, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, Copy, FilePenLine, Focus, Layers, Link2, Pencil, Plus, Trash2, X, type LucideIcon } from 'lucide-react'
 import { blockOnPage, blocksForPage, type ProjectData } from '../../core/v2/guolingProject'
 import type { ProjectEditInput } from '../../core/v2/projectEdit'
+import type { GlxDocumentScope } from '../../shared/workbench/glxDesktop'
 import { copyPath } from './glxCopyPath'
 import { blockDraft, readNumber, readRect, useGlxInspectorDrafts, type GlxInspectorHandle } from './useGlxInspectorDrafts'
 import { NumberInput, RectFields } from './GlxInspectorFields'
 import { lensRect, newCameraTiming } from './GlxCameraFrames'
 import { visualBounds } from './glxSurfaceGeometry'
 import { GlxCameraList } from './GlxCameraList'
+import { GlxRouteManager, type GlxRouteProps } from './GlxRouteManager'
 import { glxBindingLabel } from './GlxBindingsObservation'
 import { GlxLayers } from './GlxLayers'
+import { GlxMediaEditor, isGlxMedia } from './GlxMediaEditor'
 import { GlxObjectProperties } from './GlxObjectProperties'
 import { GlxPageAppearance } from './GlxPageAppearance'
 import './GlxInspector.css'
@@ -21,8 +24,11 @@ type Camera = ProjectData['canvas']['cameras'][number]
 type Scene = ProjectData['canvas']['states'][number]
 type Operations = ProjectEditInput['operations']
 
-export interface GlxInspectorProps {
+export interface GlxInspectorProps extends GlxRouteProps {
   project: ProjectData
+  scope?: GlxDocumentScope
+  onMaterials?(): void
+  onMediaPick?(blockId: string, kind: 'replace' | 'captions'): Promise<void>
   pageId: string
   readOnly?: boolean
   selected: string[]
@@ -34,7 +40,7 @@ export interface GlxInspectorProps {
   onLocate?(pageId: string, blockId?: string, ids?: string[]): void
   onSelect(ids: string[]): void
   onEdit(operations: Operations): Promise<void>
-  onOpen(path: string): void
+  onOpen(path: string, point?: undefined, blockId?: string): void
   cameraId?: string
   stateId?: string
   onCamera(id?: string): void
@@ -112,6 +118,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
     ] : [{ op: 'block.place', block: { id, pageId, path, frame: { x, y, w, h, z }, shared: true,
       ...(original && {
         name: original.name, image: original.image, officeView: original.officeView, captions: original.captions, clip: original.clip,
+        media: original.media, anchorId: original.anchorId,
         rotation: original.rotation, opacity: original.opacity, fit: original.fit, sourceWidth: original.sourceWidth,
         sourceHeight: original.sourceHeight, initiallyHidden: original.initiallyHidden, outlets: original.outlets, onClick: original.onClick,
       }) } }]
@@ -170,11 +177,13 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
           const blockId = String(fields.get('target') ?? '')
           const initial = fields.has('initial')
           const seconds = readNumber(fields, 'seconds')
+          const rotation = readNumber(fields, 'rotation')
           if (seconds < 0) throw new Error('过渡时长不能为负')
           const easing = String(fields.get('easing') ?? newCameraTiming.easing)
           const patch = {
             name, ...(blockId ? { blockId } : { viewport: readRect(fields) }),
             ...(initial !== !!editing.item?.initial && { initial }),
+            ...(rotation !== (editing.item?.rotation ?? 0) && { rotation }),
             ...((!editing.item || seconds !== (editing.item.seconds ?? 0)) && { seconds }),
             ...((!editing.item || easing !== (editing.item.easing ?? newCameraTiming.easing)) && { easing }),
           }
@@ -218,6 +227,8 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
           {blocks.map(b => <option key={b.id} value={b.id}>跟随 {label(b)}</option>)}
         </select>
         {!target && <RectFields label="镜头" draft={saved} rect={cameraRect(edit.item)} />}
+        <label className="glx-setting">旋转（°）<NumberInput name="rotation" aria-label="镜头旋转角度"
+          defaultValue={String(saved?.get('rotation') ?? edit.item?.rotation ?? 0)} /></label>
         <label><input type="checkbox" name="initial" defaultChecked={saved?.has('initial') ?? !!edit.item?.initial} />进入本页时使用此镜头</label>
         <div className="glx-inspector__actions">
           <label>过渡（秒）<NumberInput name="seconds" aria-label="镜头过渡时长" min={0}
@@ -291,7 +302,10 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
           </div>
           <RectFields label="对象" draft={drafts.get('frame:' + single.id)?.data} rect={single.frame} />
         </form>
-        {manifest.media?.includes(single.path) && <form key={reset + single.id + JSON.stringify(single.clip)} inert={readOnly}
+        {/\.svg$/i.test(single.path) && <button type="button" disabled={readOnly} onClick={() => onOpen(single.path, undefined, single.id)}>
+          <FilePenLine size={14} />编辑图形</button>}
+        {isGlxMedia(project, single.path) && <>
+        <form key={reset + single.id + JSON.stringify(single.clip)} inert={readOnly}
           {...bindBlock(single, 'clip')} aria-label="播放片段">
           <div className="glx-inspector__actions">
             <label>入点（秒）<NumberInput name="start" min="0" defaultValue={String(drafts.get('clip:' + single.id)?.data.get('start') ?? single.clip?.start ?? 0)} /></label>
@@ -302,7 +316,10 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
           </div>
           {drafts.has('clip:' + single.id) ? <button type="button" onClick={() => resetDraft('clip:' + single.id)}>放弃片段输入</button>
             : <p>仅影响此对象，字幕按原片时间播放。</p>}
-        </form>}
+        </form>
+        <GlxMediaEditor key={single.id} project={project} block={single} scope={props.scope} pageId={pageId}
+          onPick={props.onMediaPick} onSelect={onSelect} onEdit={commit} onError={onError} readOnly={readOnly} />
+        </>}
         <div className="glx-inspector__actions">
           <button type="button" disabled={readOnly || !single.shared} title="引用同一份原件，位置可独立调整"
             onClick={() => place(single.path, single)}><Link2 size={13} />共享引用</button>
@@ -330,6 +347,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
       <select aria-label="工程原件" value={source} title={source} onChange={event => setPicked(event.target.value)}>
         {sources.map(path => <option key={path}>{path}</option>)}
       </select>
+      {props.onMaterials && <button type="button" disabled={readOnly} onClick={props.onMaterials}>打开素材库</button>}
       <div className="glx-inspector__actions">
         <button type="button" disabled={readOnly} onClick={() => onOpen(source)}><FilePenLine size={13} />打开原件</button>
         <button type="button" disabled={readOnly || !placeable} onClick={() => place(source)}><Plus size={13} />放到本页</button>
@@ -351,6 +369,7 @@ export const GlxInspector = forwardRef<GlxInspectorHandle, GlxInspectorProps>(fu
         })} />
       {editing?.kind === 'camera' && viewForm(editing)}
     </section>
+    <section><GlxRouteManager {...props} forms={forms} /></section>
     {(states.length > 0) && <section>
       <h3><Layers size={14} />命名状态
         <button type="button" aria-pressed={!state} onClick={() => onState()}>显示全部</button>

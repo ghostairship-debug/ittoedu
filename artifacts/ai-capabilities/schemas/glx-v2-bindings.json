@@ -37,63 +37,6 @@
       "type": "array"
     },
     "__schema16": {
-      "maximum": 9007199254740991,
-      "minimum": -9007199254740991,
-      "type": "integer"
-    },
-    "__schema17": {
-      "maximum": 9007199254740991,
-      "minimum": -9007199254740991,
-      "type": "integer"
-    },
-    "__schema18": {
-      "items": {
-        "$ref": "#/$defs/__schema13"
-      },
-      "minItems": 1,
-      "type": "array"
-    },
-    "__schema19": {
-      "maximum": 9007199254740991,
-      "minimum": -9007199254740991,
-      "type": "integer"
-    },
-    "__schema2": {
-      "$ref": "#/$defs/__schema1",
-      "pattern": "\\.xlsx$"
-    },
-    "__schema20": {
-      "additionalProperties": false,
-      "properties": {
-        "cells": {
-          "additionalProperties": {
-            "$ref": "#/$defs/__schema21"
-          },
-          "propertyNames": {
-            "$ref": "#/$defs/__schema13"
-          },
-          "type": "object"
-        },
-        "columns": {
-          "additionalProperties": {
-            "items": {
-              "$ref": "#/$defs/__schema21"
-            },
-            "type": "array"
-          },
-          "propertyNames": {
-            "$ref": "#/$defs/__schema13"
-          },
-          "type": "object"
-        }
-      },
-      "required": [
-        "cells",
-        "columns"
-      ],
-      "type": "object"
-    },
-    "__schema21": {
       "anyOf": [
         {
           "type": "string"
@@ -108,6 +51,63 @@
           "type": "null"
         }
       ]
+    },
+    "__schema17": {
+      "maximum": 9007199254740991,
+      "minimum": -9007199254740991,
+      "type": "integer"
+    },
+    "__schema18": {
+      "maximum": 9007199254740991,
+      "minimum": -9007199254740991,
+      "type": "integer"
+    },
+    "__schema19": {
+      "items": {
+        "$ref": "#/$defs/__schema13"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "__schema2": {
+      "$ref": "#/$defs/__schema1",
+      "pattern": "\\.xlsx$"
+    },
+    "__schema20": {
+      "maximum": 9007199254740991,
+      "minimum": -9007199254740991,
+      "type": "integer"
+    },
+    "__schema21": {
+      "additionalProperties": false,
+      "properties": {
+        "cells": {
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema16"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/__schema13"
+          },
+          "type": "object"
+        },
+        "columns": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/__schema16"
+            },
+            "type": "array"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/__schema13"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "cells",
+        "columns"
+      ],
+      "type": "object"
     },
     "__schema3": {
       "const": "rowPermutation",
@@ -311,6 +311,15 @@
             "minItems": 1,
             "type": "array"
           },
+          "frozen": {
+            "additionalProperties": {
+              "$ref": "#/$defs/__schema16"
+            },
+            "propertyNames": {
+              "$ref": "#/$defs/__schema13"
+            },
+            "type": "object"
+          },
           "pages": {
             "$ref": "#/$defs/__schema14"
           },
@@ -341,25 +350,25 @@
             "$ref": "#/$defs/__schema12"
           },
           "frozen": {
-            "$ref": "#/$defs/__schema20"
+            "$ref": "#/$defs/__schema21"
           },
           "id": {
             "$ref": "#/$defs/__schema0"
           },
           "initial": {
-            "$ref": "#/$defs/__schema19"
+            "$ref": "#/$defs/__schema20"
           },
           "input": {
             "$ref": "#/$defs/__schema13"
           },
           "maximum": {
-            "$ref": "#/$defs/__schema17"
+            "$ref": "#/$defs/__schema18"
           },
           "minimum": {
-            "$ref": "#/$defs/__schema16"
+            "$ref": "#/$defs/__schema17"
           },
           "outputs": {
-            "$ref": "#/$defs/__schema18"
+            "$ref": "#/$defs/__schema19"
           },
           "pages": {
             "$ref": "#/$defs/__schema14"

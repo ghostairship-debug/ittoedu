@@ -35,7 +35,8 @@ function predicate(condition: GlxCondition) {
   return `matches(${input}, value => value ${operator} ${js(value)}, "${typeof value}")`
 }
 
-function actionCall(action: GlxAction) {
+function actionCall(action: GlxAction): string {
+  if (action.reveal) return `reveal(${js(revealTarget(action))}, () => ${actionCall({ ...action, reveal: false })})`
   if (action.kind === 'back') return 'window.reader.back(event)'
   const arg = js(required(action.target)), target = 'document.querySelector(' + arg + ')'
   switch (action.kind) {
@@ -53,22 +54,41 @@ function actionCall(action: GlxAction) {
   }
 }
 
+export function revealTarget(action: GlxAction) {
+  if (action.kind === 'animate') return required(action.element)
+  if (action.kind === 'show') return required(action.target)
+  throw new Error('首次显现需要指定显示或动画对象。')
+}
+
 function branchCode(branch: GlxBranch, index: number, name: string) {
   const conditions = branch.when?.map(predicate) ?? []
   const test = conditions.length ? '[\n        ' + conditions.join(',\n        ') + '\n      ].' +
     (branch.match === 'any' ? 'some' : 'every') + '(Boolean)' : 'true'
-  const groups: string[][] = []
+  const steps: { groups: string[][]; enabled: boolean }[] = []
   const reason = conditions.length
     ? '第 ' + (index + 1) + ' 条分支命中，' + (branch.match === 'any' ? '至少一个条件满足' : '全部条件满足')
     : index ? '前 ' + index + ' 条分支未命中，执行“否则”' : '已触发动作'
   if (!branch.actions.length) throw new Error('请添加动作。')
   for (const action of branch.actions) {
+    if (action.nextClick || !steps.length) steps.push({ groups: [], enabled: false })
+    const current = steps.at(-1)!
+    if (!action.disabled) current.enabled = true
+    const { groups } = current
     if (!action.parallel || !groups.length) groups.push([])
     groups.at(-1)!.push(`          after(visit, ${seconds(action.delay ?? 0)}, ${!action.disabled}, () => ${actionCall(action)}),`)
   }
+  const sequence = name + 'Step' + index
+  const code = steps.map(({ groups, enabled }, i) => {
+    const actions = groups.map(group => '        await Promise.all([\n' + group.join('\n') + '\n        ])').join('\n')
+    if (steps.length === 1) return actions
+    return `        if (${sequence} === ${i}) {
+${actions.replace(/^/gm, '  ')}
+          if (active && visit === epoch) ${sequence}++${enabled ? '\n          return' : ''}
+        }`
+  }).join('\n')
   return `      if (${test}) {
         report("${name}", ${index}, ${js(reason)})
-${groups.map(group => '        await Promise.all([\n' + group.join('\n') + '\n        ])').join('\n')}
+${code}
         return
       }`
 }
@@ -77,7 +97,8 @@ export function ruleCode(rule: GlxGesture, index: number) {
   const name = rule.trigger.kind + index, value = triggerValue(rule.trigger)
   if (!rule.branches.length || rule.branches.slice(0, -1).some(item => !item.when?.length))
     throw new Error('只有最后一条分支可作为“否则”。')
-  return `    const ${name}Enabled = ${rule.enabled !== false}${value !== undefined ? '\n    const ' + name + 'Target = ' + js(value) : ''}
+  const steps = rule.branches.map((b, i) => b.actions.some((a, j) => j && a.nextClick) ? `    let ${name}Step${i} = 0\n` : '').join('')
+  return `${steps}    const ${name}Enabled = ${rule.enabled !== false}${value !== undefined ? '\n    const ' + name + 'Target = ' + js(value) : ''}
     async function ${name}(event, detail = event.detail) {
       if (!${name}Enabled || !active) return
       const visit = epoch
@@ -93,7 +114,21 @@ const comparison = `    function matches(input, compare, type) {
     }
 `
 
-const animation = `    const playing = new Set()
+// A CSS animation without forwards fill disappears from getAnimations() on
+// completion. Restart just that name; keep its other tracks and inline style.
+const restart = `      if (!effects.length) {
+        const names = getComputedStyle(target).animationName.split(",").map(item => item.trim())
+        if (names.includes(name)) {
+          const value = target.style.animationName
+          const priority = target.style.getPropertyPriority("animation-name")
+          target.style.setProperty("animation-name", names.map(n => n === name ? "none" : n).join(", "), "important")
+          target.getAnimations()
+          target.style.setProperty("animation-name", value, priority)
+          effects = own()
+        }
+      }
+`
+const animation = (legacy: boolean) => `    const playing = new Set()
     window.addEventListener("glx.pagehide", () => {
       for (const effect of playing) effect.cancel()
     })
@@ -104,7 +139,7 @@ const animation = `    const playing = new Set()
       const own = () => target.getAnimations().filter(item => item.animationName === name)
       let effects = own()
       if (effects.some(effect => playing.has(effect))) throw new Error("动画正在播放")
-      const added = !effects.length && !target.classList.contains(name)
+${legacy ? '' : restart}      const added = !effects.length && !target.classList.contains(name)
       if (added) {
         target.classList.add(name)
         effects = own()
@@ -130,7 +165,36 @@ const animation = `    const playing = new Set()
     }
 `
 
-export function gestureCode(selector: string, rules: GlxGesture[]) {
+function reveals(rules: GlxGesture[]) {
+  const targets = new Set(rules.filter(r => r.enabled !== false).flatMap(rule =>
+    rule.branches.flatMap(b => b.actions.filter(a => !a.disabled && a.reveal).map(revealTarget))))
+  if (!targets.size) return ''
+  return `    const waiting = new Map()
+    function prepare(selector) {
+      const target = document.querySelector(selector)
+      if (!target || waiting.has(target)) return
+      waiting.set(target, [target.style.visibility, target.style.getPropertyPriority("visibility")])
+      target.style.setProperty("visibility", "var(--glx-before-reveal, hidden)", "important")
+    }
+    async function reveal(selector, action) {
+      const target = document.querySelector(selector)
+      if (!target) throw new Error("找不到显现对象")
+      const before = waiting.get(target)
+      if (before) {
+        waiting.delete(target)
+        target.style.setProperty("visibility", ...before)
+      }
+      try { await action() }
+      catch (error) {
+        if (before) prepare(selector)
+        throw error
+      }
+    }
+${[...targets].map(target => '    prepare(' + js(target) + ')').join('\n')}
+`
+}
+
+export function gestureCode(selector: string, rules: GlxGesture[], legacy = false) {
   const hasConditions = rules.some(r => r.branches.some(b => b.when?.length))
   const hasAnimation = rules.some(r => r.branches.some(b => b.actions.some(a => a.kind === 'animate')))
   return `{
@@ -145,7 +209,7 @@ export function gestureCode(selector: string, rules: GlxGesture[]) {
       if (seconds) await new Promise(resolve => setTimeout(resolve, seconds * 1000))
       if (active && visit === epoch && element.isConnected) await action()
     }
-${hasConditions ? comparison : ''}${hasAnimation ? animation : ''}${rules.map(ruleCode).join('\n')}
+${hasConditions ? comparison : ''}${hasAnimation ? animation(legacy) : ''}${reveals(rules)}${rules.map(ruleCode).join('\n')}
 ${nativeListeners(rules)}
   }
 }`

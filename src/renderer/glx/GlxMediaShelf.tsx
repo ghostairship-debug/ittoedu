@@ -65,7 +65,7 @@ function createShelf() {
     const original = media ? undefined : project.files[path]
     const captions = block?.captions ? project.files[block.captions] : undefined
     const source = JSON.stringify([media?.storageRef, media?.digest, media?.size, media?.mime,
-      block?.clip, !!block?.onClick && !block.onClick.disabled && !block.onClick.trigger])
+      block?.clip, block?.media, !!block?.onClick && !block.onClick.disabled && !block.onClick.trigger])
     let player = players.get(id)
     if (!player || player.path !== path || player.source !== source ||
         !sameFile(original, player.original) || !sameFile(captions, player.captions)) {
@@ -96,6 +96,7 @@ function createShelf() {
         frame.title = path
         frame.className = 'glx-frame'
         frame.setAttribute('sandbox', 'allow-scripts')
+        frame.allow = 'autoplay'
         frame.inert = !current.playing
         frame.onload = () => control(current, current.playing)
         frame.src = url

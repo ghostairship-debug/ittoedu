@@ -335,6 +335,7 @@ export type ExportFormat = typeof readerFormats[number]
 
 /** Output choices belong to the captured request, never to mutable editor state. */
 export interface ExportPageOptions {
+  scope?: import('../../core/v2/glxDeliveryScope').DeliveryScope
   /** Browser reader protection for GLX v2 and standalone HTML. */
   readerProfile?: 'safe' | 'enhanced'
 }

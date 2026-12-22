@@ -23,7 +23,8 @@ export function publicReadings(project: ProjectData, pagePath: string) {
   return readerSheets(project, pagePath).map(({ path, name: sheet, occurrence, publicCells, trial }) => {
     const cells = [...new Set([...publicCells.flatMap(item => item.cells.map(cell => item.aliases?.[cell] ?? cell)),
       ...Object.keys(trial?.frozen?.cells ?? {})])]
-    return { path, sheet, occurrence, cells, trial: trial && {
+    const label = publicCells.every(row => row.frozen) && (!trial || trial.frozen) ? '固定读数' : path
+    return { path, label, sheet, occurrence, cells, trial: trial && {
       input: trial.aliases?.[trial.input] ?? trial.input, minimum: trial.minimum, maximum: trial.maximum,
       outputs: trial.outputs.map(cell => trial.aliases?.[cell] ?? cell), initial: trial.initial,
     } }
@@ -58,7 +59,7 @@ export function GlxBindingsObservation({ project, path, sheet, input, inspect, c
       if (/\.docx$/i.test(to.path)) docs.set(to.path, [...docs.get(to.path) ?? [], to.field])
     })
     publicCells?.forEach((open, index) => {
-      if (open.path === path && open.sheet === sheet && open.cells.some(selected))
+      if (!open.frozen && open.path === path && open.sheet === sheet && open.cells.some(selected))
         uses.push({ mode: 'publicCells', index, label: '已开放 · ' + (open.pages ? open.pages.length + ' 个网页' : '全部网页') })
     })
     trials?.forEach((trial, index) => {

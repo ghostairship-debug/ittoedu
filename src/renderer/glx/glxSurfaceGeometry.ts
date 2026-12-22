@@ -6,19 +6,42 @@ type Rect = Omit<Block['frame'], 'z'>
 type Point = Pick<Rect, 'x' | 'y'>
 type Axis = keyof Point
 type Operations = ProjectEditInput['operations']
+export type Projection = { left: number; top: number; zoom: number; rotation: number }
 
 const dimension = (axis: Axis) => axis === 'x' ? 'w' : 'h'
 const center = (r: Rect) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 })
 const radians = (degrees: number) => degrees * Math.PI / 180
 
-function turn(point: Point, degrees: number, pivot = { x: 0, y: 0 }) {
+export function turn(point: Point, degrees: number, pivot = { x: 0, y: 0 }) {
   const x = point.x - pivot.x, y = point.y - pivot.y
-  const sin = Math.sin(radians(degrees)), cos = Math.cos(radians(degrees))
+  const angle = radians(degrees)
+  const sin = degrees % 90 ? Math.sin(angle) : Math.round(Math.sin(angle))
+  const cos = degrees % 90 ? Math.cos(angle) : Math.round(Math.cos(angle))
   return { x: pivot.x + x * cos - y * sin, y: pivot.y + x * sin + y * cos }
 }
 
+export function toScreen(view: Projection, point: Point) {
+  const p = turn(point, view.rotation)
+  return { x: view.left + p.x * view.zoom, y: view.top + p.y * view.zoom }
+}
+
+export function fromScreen(view: Projection, point: Point) {
+  return turn({ x: (point.x - view.left) / view.zoom, y: (point.y - view.top) / view.zoom }, -view.rotation)
+}
+
+export function screenRect(view: Projection, rect: Rect): Rect {
+  const p = toScreen(view, center(rect))
+  const w = rect.w * view.zoom, h = rect.h * view.zoom
+  return { x: p.x - w / 2, y: p.y - h / 2, w, h }
+}
+
+export function projectedBlock(view: Projection, b: Block): Block {
+  return { ...b, frame: { ...screenRect(view, b.frame), z: b.frame.z }, rotation: view.rotation + (b.rotation ?? 0) }
+}
+
 export function surfaceRotation(el: HTMLElement) {
-  return Number(el.closest<HTMLElement>('.glx-surface-block')?.dataset.rotation ?? 0)
+  return Number(el.closest<HTMLElement>('.glx-surface-world')?.dataset.rotation ?? 0) +
+    Number(el.closest<HTMLElement>('.glx-surface-block')?.dataset.rotation ?? 0)
 }
 
 export function surfaceLocalPoint(el: HTMLElement, screen: { clientX: number; clientY: number }) {
@@ -181,6 +204,12 @@ function nearby(box: Rect, axis: Axis, edge: string | undefined, targets: Rect[]
     }
   }
   return result
+}
+
+export function snapRect(rect: Rect, targets: Rect[], tolerance: number) {
+  const x = nearby(rect, 'x', undefined, targets, tolerance)
+  const y = nearby(rect, 'y', undefined, targets, tolerance)
+  return { x: x?.offset ?? 0, y: y?.offset ?? 0, guides: [x, y].flatMap(hit => hit ? [hit.guide] : []) }
 }
 
 export function resize(rect: Rect, offset: Point, edge: string, rotation: number, ratio: boolean): Rect {

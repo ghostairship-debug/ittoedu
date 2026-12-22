@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { BrowserWindow, WebContents } from 'electron'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import { GlxMediaRangeProtocol } from '../media/GlxMediaRangeProtocol'
 
@@ -23,12 +24,22 @@ const checkInteraction = `(async () => {
   return !document.querySelector('#nextCamera') || typeof reader.camera === 'function'
 })()`
 
-/** Load the actual enhanced bytes in a short-lived sandbox. No live workbench
- * protocol, preload, cookies, filesystem or network access is granted. */
-export async function checkGlxReader(html: string, { source, signal }: {
+type ReaderWindowOptions = {
   source?: { document: DocumentSession; media: Map<string, string> }
   signal?: AbortSignal
-} = {}) {
+  parent?: BrowserWindow
+}
+
+export async function checkGlxReader(html: string, options: ReaderWindowOptions = {}) {
+  return withGlxReaderWindow(html, options, checkInteraction, async (_contents, ready, errors) => ({
+    errors, interactionsReady: ready === true,
+  }))
+}
+
+/** Print and reader checks use the same isolated, offline session. No
+ * workbench protocol, preload, cookies or filesystem access is granted. */
+export async function withGlxReaderWindow<T>(html: string, { source, signal, parent }: ReaderWindowOptions,
+  prepare: string, use: (contents: WebContents, ready: unknown, errors: string[]) => Promise<T>): Promise<T> {
   const electron = await import('electron')
   if (!electron.app?.isReady()) throw new Error('尚未连接桌面浏览器，无法进行加载自检。')
   const { BrowserWindow, session } = electron
@@ -55,7 +66,7 @@ export async function checkGlxReader(html: string, { source, signal }: {
   let abort: (() => void) | undefined
   try {
     if (source) for (const [url, id] of source.media) granted.set(new URL(url, entry).href, ranges.authorize(source.document, id).url)
-    win = new BrowserWindow({ show: false, skipTaskbar: true, width: 1280, height: 720,
+    win = new BrowserWindow({ parent, show: false, skipTaskbar: true, width: 1280, height: 720,
       webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false,
         backgroundThrottling: false, disableDialogs: true, webSecurity: true } })
     const contents = win.webContents
@@ -64,10 +75,10 @@ export async function checkGlxReader(html: string, { source, signal }: {
     contents.on('console-message', event => {
       if (event.level === 'error' && errors.length < 5) errors.push(event.message.slice(0, 240))
     })
-    const interactionsReady = await Promise.race([
+    const ready = await Promise.race([
       (async () => {
         await contents.loadURL(entry)
-        return await contents.executeJavaScript(checkInteraction) === true
+        return contents.executeJavaScript(prepare)
       })(),
       new Promise<never>((_resolve, reject) => {
         timeout = setTimeout(() => reject(new Error('读者网页加载自检超时')), 15000)
@@ -75,7 +86,10 @@ export async function checkGlxReader(html: string, { source, signal }: {
         signal?.addEventListener('abort', abort, { once: true })
       }),
     ])
-    return { errors, interactionsReady }
+    // Do not time out the user's native printer dialog.
+    clearTimeout(timeout)
+    signal?.throwIfAborted()
+    return await use(contents, ready, errors)
   } finally {
     if (timeout) clearTimeout(timeout)
     if (abort) signal?.removeEventListener('abort', abort)

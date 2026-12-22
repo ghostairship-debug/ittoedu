@@ -2,15 +2,25 @@ export type FrameStep = {
   name: string; index: number; id: string; classes: string; sheet?: number; record?: [string, string]
 }
 export type FrameText = { text: string; style?: string }
+export type FrameProse = string | { tag: string; attrs: [string, string][]; children: FrameProse[]; math?: string }
 export type FramePatch = {
   kind: 'text' | 'sheet' | 'style' | 'data-jump'
   path: FrameStep[]; child?: number; before: string; after: string
 } | { kind: 'format'; path: FrameStep[]; child: number; from: FrameText[]; to: FrameText[] }
+  | { kind: 'prose'; path: FrameStep[]; child: number; size: number; from: FrameProse[]; to: FrameProse[] }
   | { kind: 'image' | 'hidden'; name?: 'src' | 'srcset'; path: FrameStep[]; previous: string | null; value: string | null }
 
 /** Serialized into the author sandbox. This function must be self-contained. */
-export function installGlxFrameControl() {
+export function installGlxFrameControl(previewReveals = false) {
   let editable = true, running = true
+  // The first author view must allow selecting even the last paragraph.
+  // Once trial begins, freezing must preserve the actual progression instead.
+  let preparation: CSSStyleSheet | undefined
+  if (previewReveals && document.adoptedStyleSheets) {
+    preparation = new CSSStyleSheet()
+    preparation.replaceSync(':root { --glx-before-reveal: visible; }')
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, preparation]
+  }
   const animations = new Set<Animation>(), media = new Set<HTMLMediaElement>()
   function playback(play: boolean) {
     if (!play) {
@@ -94,9 +104,44 @@ export function installGlxFrameControl() {
       const el = locate(patch.path)
       if (!el) throw Error()
       checks.push(() => el.isConnected && locate(patch.path) === el)
-      if (patch.kind === 'format') {
+      // The source scanner indexes editable children without author notes or origin markers.
+      const children = () => Array.from(el.childNodes).filter(n => n.nodeType !== Node.COMMENT_NODE)
+      if (patch.kind === 'prose') {
+        const build = (part: FrameProse): ChildNode => {
+          if (typeof part === 'string') return document.createTextNode(part)
+          const node = document.createElement(part.tag)
+          for (const [name, value] of part.attrs) node.setAttribute(name, value)
+          if (part.math) node.innerHTML = part.math
+          else node.append(...part.children.map(build))
+          return node
+        }
+        const from = patch.from.map(build), to = patch.to.map(build)
+        const matches = (expected: ChildNode[]) => {
+          const nodes = children()
+          return nodes.length === patch.size - from.length + expected.length &&
+            expected.every((node, i) => node.isEqualNode(nodes[patch.child + i]))
+        }
+        if (!matches(to)) {
+          if (!matches(from)) throw Error()
+          const nodes = children(), previous = nodes.slice(patch.child, patch.child + from.length)
+          const anchor = nodes[patch.child + from.length] ?? null
+          // Keep the authored paragraph nodes and their listeners when they
+          // move between siblings or into and out of a column wrapper.
+          const pool = previous.flatMap(n => n instanceof HTMLDivElement ? Array.from(n.childNodes) : [n])
+          function reuse(node: ChildNode): ChildNode {
+            if (node instanceof HTMLDivElement) node.replaceChildren(...Array.from(node.childNodes, reuse))
+            const index = pool.findIndex(old => old.isEqualNode(node))
+            return index < 0 ? node : pool.splice(index, 1)[0]
+          }
+          writes.push(() => {
+            for (const node of previous) node.remove()
+            for (const node of to) el.insertBefore(reuse(node.cloneNode(true) as ChildNode), anchor)
+          })
+        }
+        checks.push(() => matches(to))
+      } else if (patch.kind === 'format') {
         const matches = (parts: FrameText[]) => parts.every(({ text, style }, index) => {
-          const node = el.childNodes[patch.child + index]
+          const node = children()[patch.child + index]
           if (style === undefined) return node instanceof Text && node.data === text
           const expected = document.createElement('span').style
           expected.cssText = style
@@ -105,7 +150,7 @@ export function installGlxFrameControl() {
         })
         if (!matches(patch.to)) {
           if (!matches(patch.from)) throw Error()
-          const previous = Array.from(el.childNodes).slice(patch.child, patch.child + patch.from.length)
+          const previous = children().slice(patch.child, patch.child + patch.from.length)
           const fragment = document.createDocumentFragment()
           for (const { text, style } of patch.to) {
             if (style === undefined) fragment.append(text)
@@ -134,7 +179,7 @@ export function installGlxFrameControl() {
         })
       } else if (patch.kind === 'text') {
         // Match the parsed source child index, excluding both authored comments and origin markers.
-        const node = Array.from(el.childNodes).filter(n => n.nodeType !== Node.COMMENT_NODE)[patch.child!]
+        const node = children()[patch.child!]
         if (!(node instanceof Text)) throw Error()
         change(() => node.data, patch.before, patch.after, () => { node.data = patch.after })
         checks.push(() => node.parentNode === el)
@@ -179,6 +224,10 @@ export function installGlxFrameControl() {
     const m = event.data
     if (m?.type === 'glx.edit.control') {
       editable = m.editable
+      if (preparation && m.playing) {
+        document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => sheet !== preparation)
+        preparation = undefined
+      }
       playback(m.playing)
     }
     if (m?.type !== 'glx.edit.patch') return

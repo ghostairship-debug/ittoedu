@@ -6,9 +6,11 @@ import type { WorkspaceImageChoice } from '../../shared/workbench/imageResultsDe
 import { HtmlImageResults } from '../documentFiles/html/HtmlImageResults'
 import { ImageEditControls, ImageEditPanel } from '../editing/image/ImageEditPanel'
 import { GlxImageCrop } from './GlxImageCrop'
+import { GlxSvgEditor, type SvgEditing } from './GlxSvgEditor'
+import { surfaceRotation } from './glxSurfaceGeometry'
 import { dragImageChoice, readImageChoice } from './glxImageTransfer'
 
-type Props = {
+type Props = SvgEditing & {
   root: RefObject<HTMLDivElement | null>
   directory?: string
   block: ProjectData['canvas']['blocks'][number]
@@ -20,8 +22,9 @@ type Props = {
   onClose(): void
 }
 
-export function GlxImageEditor({ root, block, file, project, directory, revision, onChange, onSource, onClose }: Props) {
-  const [placement, setPlacement] = useState<{ anchor: DOMRect; bounds: DOMRect }>()
+export function GlxImageEditor({ root, block, file, project, directory, revision, onChange, onSource, onClose, ...svg }: Props) {
+  const [placement, setPlacement] = useState<{ anchor: DOMRect; bounds: DOMRect; rotation: number }>()
+  const [imageTools, setImageTools] = useState(false)
   const [cropping, setCropping] = useState<{ revision: number; src: string }>()
   const [choosing, setChoosing] = useState(false)
   const [sharedPath, setSharedPath] = useState<string>()
@@ -46,7 +49,7 @@ export function GlxImageEditor({ root, block, file, project, directory, revision
     alive.current = true
     const place = () => {
       const anchor = element.getBoundingClientRect()
-      setPlacement(anchor.width && anchor.height ? { anchor, bounds: stage.getBoundingClientRect() } : undefined)
+      setPlacement(anchor.width && anchor.height ? { anchor, bounds: stage.getBoundingClientRect(), rotation: surfaceRotation(element) } : undefined)
     }
     place()
     const resize = new ResizeObserver(place)
@@ -84,9 +87,12 @@ export function GlxImageEditor({ root, block, file, project, directory, revision
     } catch (error) { setIssue(error instanceof Error ? error.message : String(error)) }
     finally { setBusy(false) }
   }
+  const canDraw = svg.onWrite && project && typeof file === 'string' && /\.svg$/i.test(block.path)
+  if (canDraw && !imageTools) return <GlxSvgEditor {...svg} block={block} source={file} project={project}
+    revision={revision} onClose={onClose} onImage={() => setImageTools(true)} />
   if (!placement) return null
   if (cropping) return <GlxImageCrop anchor={placement.anchor} crop={appearance.crop}
-    frame={block.frame} rotation={block.rotation}
+    frame={block.frame} rotation={placement.rotation}
     onCancel={() => setCropping(undefined)}
     onApply={crop => {
       setCropping(undefined)
@@ -142,6 +148,7 @@ export function GlxImageEditor({ root, block, file, project, directory, revision
             if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() }
             if (event.key === 'Escape') { event.stopPropagation(); event.currentTarget.value = appearance.alt ?? ''; event.currentTarget.blur() }
           }} /></label>
+        {canDraw && <button type="button" onClick={() => setImageTools(false)}>编辑图形</button>}
         {typeof file === 'string' && <button type="button" onClick={onSource}>编辑 SVG 源码</button>}
         {issue && <p role="alert">{issue}</p>}
       </ImageEditControls>

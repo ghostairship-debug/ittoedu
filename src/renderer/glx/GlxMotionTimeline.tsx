@@ -5,7 +5,9 @@ import { glxMotionTracks } from '../../shared/html/v2/glxMotion'
 import type { FrameEdit, GlxMotionTrack, MotionTiming } from '../../shared/html/v2/glxMotionTypes'
 import type { EditorHit } from './glxSourceEditing'
 import { useGlxAiFocus } from './useGlxAiFocus'
-import { GlxMotionPath, motionGeometry } from './GlxMotionPath'
+import { GlxDrawPath, GlxMotionCurve, GlxMotionPath, motionGeometry } from './GlxMotionPath'
+import { pathEffect } from '../../shared/html/v2/glxMotionCurve'
+import { applyMotion, type MotionStart } from './glxMotionApply'
 import { useTimelinePreview } from './glxTimelinePreview'
 import './glxMotionTimeline.css'
 
@@ -18,6 +20,7 @@ type Props = {
   disabled?: boolean
   getFrame?(): HTMLIFrameElement | null | undefined
   onSource(source: string): void | Promise<void>
+  onRelocate?(hit: EditorHit): void
   onDirtyChange?(dirty: boolean): void
   onError(message: string): void
 }
@@ -32,19 +35,21 @@ const match = (t: GlxMotionTrack, path: EditorHit['path']) => t.path.length === 
 const endOf = (track: GlxMotionTrack) => (track.delay ?? 0) + (track.duration ?? 0) *
   (track.iterations === Infinity ? 1 : track.iterations ?? 1)
 const properties = { translate: '位移', opacity: '透明度', rotate: '旋转', scale: '缩放', transform: '变换',
-  color: '文字颜色', 'background-color': '背景色', filter: '滤镜' }
+  color: '文字颜色', 'background-color': '背景色', filter: '滤镜', 'offset-distance': '路径进度',
+  'offset-path': '运动路径', 'offset-anchor': '定位锚点', 'offset-rotate': '路径旋转' }
 const numeric = (text: string) => {
   if (!text.trim() || !Number.isFinite(Number(text))) throw new Error('请填完数字，或按 Esc 取消。')
   return Number(text)
 }
 
-export function GlxMotionTimeline({ source, hit, pageId, getFrame, onSource, onError, onDirtyChange, ref, disabled }: Props) {
+export function GlxMotionTimeline({ source, hit, pageId, getFrame, onSource, onRelocate, onError, onDirtyChange, ref, disabled }: Props) {
   const toggle = useRef<HTMLButtonElement>(null)
   const [open, show] = useState(false)
   const [chosen, select] = useState<string>()
   const [solo, isolate] = useState(false)
   const [zoom, magnify] = useState(1)
   const [draw, setDraw] = useState(false)
+  const [pathStart, setPathStart] = useState<MotionStart>('enter')
   const [scope, applyTo] = useState<'one' | 'all'>('one')
   const [selectedStop, selectStop] = useState<number>()
   const [property, choose] = useState('')
@@ -62,7 +67,9 @@ export function GlxMotionTimeline({ source, hit, pageId, getFrame, onSource, onE
     catch (e) { return { tracks: [], error: (e as Error).message } }
   }, [source, hit, open])
   const tracks: GlxMotionTrack[] = result.tracks
-  const selected = tracks.find(t => t.id === chosen) ?? tracks.find(t => match(t, hit.path) || match(t, hit.box)) ?? tracks[0]
+  const local = tracks.filter(t => match(t, hit.path) || match(t, hit.box))
+  const matched = local.find(t => t.editableFrames)
+  const selected = tracks.find(t => t.id === chosen) ?? matched ?? (!draw ? local[0] ?? tracks[0] : undefined)
   const groups = useMemo(() => {
     const rows = new Map<string, GlxMotionTrack[]>()
     for (const item of tracks) {
@@ -92,12 +99,14 @@ export function GlxMotionTimeline({ source, hit, pageId, getFrame, onSource, onE
   const locked = busy || !!disabled
   const blocked = locked || !!draft
   const duration = selected?.duration ?? 0
-  const percent = selectedStop ?? (duration ? clamp(round((player.position - (selected.delay ?? 0)) * 100 / duration), 0, 100) : 0)
+  const percent = selectedStop ?? (duration ? clamp(round((player.position - (selected?.delay ?? 0)) * 100 / duration), 0, 100) : 0)
   const frame = selected?.frames.find(row => row.percent === percent)
   const keys = Object.keys(frame?.values ?? {})
   const current = property || keys[0] || 'translate'
   const geometry = selected && motionGeometry(hit, selected)
+  const curve = selected?.curve
   const view = draw && getFrame?.()
+  const creating = !matched && !result.error && !chosen && !!getFrame
   const root = toggle.current?.closest('.glx-canvas-stack')
 
   function record(item?: Draft) {
@@ -106,7 +115,15 @@ export function GlxMotionTimeline({ source, hit, pageId, getFrame, onSource, onE
     remember(item)
     if (changed) onDirtyChange?.(!!item)
   }
-  function commit(write: () => string, input?: Draft) {
+  function createPath(d: string) {
+    void commit(() => applyMotion(source, hit, { start: pathStart, copy: name => pathEffect(name, d) })).then(ok => {
+      if (!ok) return
+      choose('offset-distance')
+      selectStop(100)
+      player.place(1)
+    })
+  }
+  function commit(write: () => string | {source: string; hit?: EditorHit}, input?: Draft) {
     if (pending.current) return pending.current
     if (disabled) return Promise.resolve(false)
     report('')
@@ -114,8 +131,10 @@ export function GlxMotionTimeline({ source, hit, pageId, getFrame, onSource, onE
     onDirtyChange?.(true)
     player.stop(false)
     pending.current = Promise.resolve().then(async () => {
-      const next = write()
+      const result = write()
+      const next = typeof result === 'string' ? result : result.source
       if (next !== source) await onSource(next)
+      if (typeof result !== 'string' && result.hit) onRelocate?.(result.hit)
       if (input && editing.current === input) { input.applied?.(input.value); record() }
       return true
     }).catch(reason => {
@@ -185,9 +204,10 @@ export function GlxMotionTimeline({ source, hit, pageId, getFrame, onSource, onE
   }
   function focusStop(n?: number) {
     selectStop(n)
-    if (n !== undefined) player.place((selected.delay ?? 0) + n * duration / 100)
+    if (n !== undefined) player.place((selected?.delay ?? 0) + n * duration / 100)
   }
   function updateFrame(change: FrameEdit) {
+    if (!selected) return
     void commit(() => selected.editFrame(change, scope)).then(ok => {
       if (ok) focusStop(change.remove ? undefined : change.percent ?? change.at)
     })
@@ -283,6 +303,7 @@ export function GlxMotionTimeline({ source, hit, pageId, getFrame, onSource, onE
   }
   const activeGroup = selected?.group
   const timing = selected && <div className="glx-time-settings">
+    {selected.cue && field('整组同步秒点', selected.cue.seconds, text => selected.cue!.write(numeric(text)))}
     {field('延时', selected.delay, text => selected.write({ delay: numeric(text) }, scope))}
     {field('时长', selected.duration, text => selected.write({ duration: numeric(text) }, scope))}
     {previous && previous.delay !== undefined && <select aria-label="对齐上一轨" value="" disabled={blocked}
@@ -319,26 +340,36 @@ export function GlxMotionTimeline({ source, hit, pageId, getFrame, onSource, onE
       text => focusStop(numeric(text)))
       : <span>在 {percent}%</span>}
     <select aria-label="关键帧属性" disabled={blocked} value={current} onChange={e => choose(e.currentTarget.value)}>
-      {[...new Set([...keys, ...Object.keys(properties)])].map(key => <option key={key} value={key}>
+      {[...new Set([...keys, ...Object.keys(properties).filter(k => !k.startsWith('offset-') || k === 'offset-distance' && curve?.d)])]
+        .map(key => <option key={key} value={key}>
         {properties[key as keyof typeof properties] || key}{keys.includes(key) ? '' : ' ＋'}</option>)}
     </select>
     {field('属性值', frame?.values[current] ?? '', text =>
       selected.editFrame({ at: frame?.percent, percent, values: { [current]: text } }, scope), true)}
     {!frame && <button type="button" disabled={blocked} onClick={() => {
       const defaults: Record<string, string> = { translate: '0px 0px', rotate: '0deg', color: '#087e71',
-        'background-color': '#087e71', transform: 'none', filter: 'none' }
+        'background-color': '#087e71', transform: 'none', filter: 'none', 'offset-distance': percent + '%' }
       updateFrame({ percent, values: { [current]: defaults[current] ?? '1' } })
     }}><DiamondPlus />新增关键帧</button>}
     {frame && <button type="button" title="删除关键帧" aria-label="删除关键帧" disabled={blocked}
       onClick={() => updateFrame({ at: frame.percent, remove: true })}><Trash2 /></button>}
-    {geometry && getFrame && <button type="button" disabled={blocked} aria-pressed={draw}
+    {geometry && getFrame && !curve?.d && <button type="button" disabled={blocked} aria-pressed={draw}
       onClick={() => {
         const el = getFrame()
         if (!el || el.dataset.stale || el.dataset.syncing) return report('请先同步画面再编辑路径。')
         player.stop(false)
         setDraw(!draw)
       }}><Route />画布路径</button>}
-    {draw && <small>拖动圆点，或在画布点出当前位置的位移。</small>}
+    {curve && !curve.d && <button type="button" disabled={blocked} onClick={() =>
+      void commit(() => curve.write('M0 0 C40 -72 104 -72 144 0', scope)).then(ok => {
+        if (ok) { setDraw(true); choose('offset-distance') }
+      })}><Route/>添加曲线</button>}
+    {curve?.d && <>
+      <button type="button" aria-pressed={draw} disabled={blocked}
+        onClick={() => { player.stop(false); setDraw(!draw) }}><Route/>编辑曲线</button>
+      {draw && field('路径指令', curve.d, text => curve.write(text.trim(), scope), true)}
+    </>}
+    {draw && <small>{curve?.d ? '拖动橙色控制点调曲率，白点改位置。' : '拖动圆点，或在画布点出当前位置的位移。'}</small>}
   </div>
   const panel = open && <section className="glx-timeline" aria-label="动画时间轴"
     onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}>
@@ -367,7 +398,20 @@ export function GlxMotionTimeline({ source, hit, pageId, getFrame, onSource, onE
       <button type="button" className="glx-time-close" disabled={blocked} aria-label="关闭时间轴" title="关闭时间轴" onClick={close}><X /></button>
     </div>
     {error && <div role="alert">{error}{draft && <button type="button" onClick={() => { record(); report('') }}>取消输入</button>}</div>}
-    {!selected ? <p>{result.error || '当前原件没有能定位到来源的动画，可选对象添加效果或打开源码。'}</p> : <>
+    {!matched && !result.error && getFrame && <div className="glx-time-settings">
+      <label>所选对象<select aria-label="路径触发方式" disabled={blocked} value={pathStart}
+        onChange={e => setPathStart(e.currentTarget.value as MotionStart)}>
+        <option value="enter">进入页面</option><option value="click">单击对象</option>
+      </select></label>
+      <button type="button" aria-pressed={creating && draw} disabled={blocked} onClick={() => {
+        player.stop()
+        select(undefined)
+        setDraw(!(creating && draw))
+      }}><Route/>画路径</button>
+      {creating && draw && <small>在画布上点选或拖出终点，之后可拖动中间控制点。</small>}
+      {creating && view && <GlxDrawPath frame={view} hit={hit} disabled={blocked} finish={createPath}/>}
+    </div>}
+    {!selected ? !creating && <p>{result.error || '当前原件没有能定位到来源的动画，可选对象添加效果或打开源码。'}</p> : <>
       <div className="glx-time-scroll">
         <div style={{ width: zoom * 100 + '%' }}>
           <div className="glx-time-ruler">
@@ -390,13 +434,22 @@ export function GlxMotionTimeline({ source, hit, pageId, getFrame, onSource, onE
       {timing}
       {frameControls}
       {!player.available && <small>预演需可定位的关键帧和时长。可切到单轨或试运行查看真实效果。</small>}
-      {view && geometry && <GlxMotionPath frame={view} geometry={geometry} percent={percent}
+      {draw && !creating && curve?.d && <GlxMotionCurve frame={view || undefined} d={curve.d}
+        matrix={curve.canvas ? geometry?.curveMatrix : undefined} disabled={blocked}
+        edit={value => void commit(() => curve.write(value, scope))}/>}
+      {view && geometry && !curve?.d && <GlxMotionPath frame={view} geometry={geometry} percent={percent}
         disabled={blocked} edit={change => updateFrame({ ...change, at: change.at ?? selected.frames.find(f => f.percent === change.percent)?.percent })} />}
     </>}
   </section>
   return <>
     <button className="glx-time-open" ref={toggle} type="button" disabled={disabled} aria-expanded={open}
       onClick={() => open ? close() : show(true)}><ListVideo />动画时间轴</button>
+    {!open && getFrame && <button type="button" className="glx-time-open" disabled={disabled}
+      title="从所选对象直接画运动路径" onClick={() => {
+        select(undefined)
+        show(true)
+        setDraw(true)
+      }}><Route/>画运动路径</button>}
     {panel && (root ? createPortal(panel, root) : panel)}
   </>
 }

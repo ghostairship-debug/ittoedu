@@ -28,7 +28,11 @@ import { readHtmlClosure } from '../htmlImport/readHtmlClosure'
 import { sourceResourceFiles } from '../documentSourceResources'
 import { modelToProjectData, projectDataToGlxModel } from './GlxV2ProjectAdapter'
 
-type Placement = { epoch: string; baseRevision: number; pageId: string; blockId?: string; replaceInitial?: boolean; background?: 'page' | 'deck' }
+type Placement = {
+  epoch: string; baseRevision: number; pageId: string; blockId?: string
+  replaceInitial?: boolean; replaceMedia?: boolean; background?: 'page' | 'deck'
+  libraryOnly?: boolean; point?: { x: number; y: number }
+}
 type Member = Uint8Array | { mediaFile: string }
 type Source = {
   kind: 'page' | 'block' | 'captions'
@@ -113,14 +117,15 @@ function sourceName(source: Source, occupied: string[]) {
   return file
 }
 
-function place(project: ProjectData, input: Placement, source: Source, file: string, operationId: string) {
+function place(project: ProjectData, input: Placement, source: Source, file: string, operationId: string, index: number) {
   const page = project.deck.pages.find(p => p.id === input.pageId)
   if (!page) throw new Error('要插入的页面已不存在')
-  if (source.kind === 'captions') {
+  if (input.replaceMedia || source.kind === 'captions') {
     const block = project.canvas.blocks.find(b => b.id === input.blockId && blockOnPage(b, page.id))
-    if (!block || !project.manifest.media?.includes(block.path)) throw new Error('请先选中本页要添加字幕的音视频')
-    if (block.locked) throw new Error('请先解锁选中的音视频，再添加字幕')
-    block.captions = file
+    if (!block || !playable(block.path)) throw new Error('请先选中本页的音视频')
+    if (block.locked) throw new Error('请先解锁选中的音视频')
+    if (input.replaceMedia) block.path = file
+    else block.captions = file
     return parseProject(project)
   }
   const operations: ProjectEditInput['operations'] = []
@@ -144,9 +149,13 @@ function place(project: ProjectData, input: Placement, source: Source, file: str
     const blockId = randomUUID()
     const w = input.replaceInitial ? page.width : Math.min(page.width, 640)
     const h = Math.min(page.height, fileResourceMime(file).startsWith('audio/') ? 54 : input.replaceInitial ? page.height : w * 9 / 16)
+    const offset = (position: number, span: number, extent: number) =>
+      Math.max(0, Math.min(extent - span, position - span / 2 + 24 * index))
+    const x = offset(input.point?.x ?? page.width / 2, w, page.width)
+    const y = offset(input.point?.y ?? page.height / 2, h, page.height)
     const z = project.canvas.blocks.reduce((z, b) => !b.global && b.pageId === page.id ? Math.max(z, b.frame.z) : z, 0) + 1
     operations.push({ op: 'block.place', block: {
-      id: blockId, pageId: page.id, path: file, frame: { x: (page.width - w) / 2, y: (page.height - h) / 2, w, h, z },
+      id: blockId, pageId: page.id, path: file, frame: { x, y, w, h, z },
     } })
     const initial = project.canvas.states.find(s => s.pageId === page.id && s.initial)
     if (initial?.visibleBlockIds) operations.push({ op: 'state.update', stateId: initial.id,
@@ -157,8 +166,11 @@ function place(project: ProjectData, input: Placement, source: Source, file: str
 
 /** Stage encrypted streams outside the queue. Publish their handles, sibling files
  * and visual destination together in a single recoverable Session operation. */
-async function insert(session: DocumentSession, source: Source, input: Placement): Promise<DocumentSnapshot> {
-  if (input.background && !glxImageExtensions.includes(path.extname(source.name).slice(1).toLowerCase()))
+async function insert(session: DocumentSession, originals: Source | Source[], input: Placement): Promise<DocumentSnapshot> {
+  const sources = Array.isArray(originals) ? originals : [originals]
+  if (!sources.length) throw new Error('请先选择要导入的原件。')
+  if (input.replaceMedia && (sources.length !== 1 || !playable(sources[0].name))) throw new Error('请选择音频或视频文件替换当前媒体。')
+  if (input.background && !glxImageExtensions.includes(path.extname(sources[0].name).slice(1).toLowerCase()))
     throw new Error('请选择图片作为背景。')
   const driver = session.glx
   const before = session.readIdentity()
@@ -169,25 +181,30 @@ async function insert(session: DocumentSession, source: Source, input: Placement
   const staged = new Map<string, Awaited<ReturnType<typeof AttachmentService.importSelectedMedia>>>()
   let submitted = false
   try {
-    const members = new Map(source.siblings)
-    members.set(source.name, source.content)
-    for (const [name, member] of members) {
-      if ('mediaFile' in member) staged.set(name, await AttachmentService.importSelectedMedia(member.mediaFile,
+    const imports = sources.map(source => ({ source, members: new Map(source.siblings).set(source.name, source.content) }))
+    for (const { members } of imports) for (const member of members.values()) {
+      if ('mediaFile' in member && !staged.has(member.mediaFile))
+        staged.set(member.mediaFile, await AttachmentService.importSelectedMedia(member.mediaFile,
         { directory: driver.mediaDirectory, key }))
     }
     const result = await session.executeGlx({ documentId: session.documentId, epoch: input.epoch, actor: 'human', operationId,
-      requestDigest: documentDigest({ operationId, input, name: source.name, kind: source.kind }) }, ({ model, revision }) => {
+      requestDigest: documentDigest({ operationId, input, originals: sources.map(({ name, kind }) => ({ name, kind })) }) }, ({ model, revision }) => {
       if (!isGlxV2Model(model) || revision !== input.baseRevision || key !== driver.key)
         throw new Error('导入期间工程已改变，请重新选择插入位置')
       const { assets, glx: { media } } = model.resources
-      const file = sourceName(source, [...Object.keys(assets), ...Object.keys(media)])
-      const folder = path.posix.dirname(file) + '/'
-      for (const [name, member] of members) {
-        const logical = name === source.name ? file : folder + name
-        if ('mediaFile' in member) media[logical] = staged.get(name)!.ref
-        else assets[logical] = member
-      }
-      const next = place(modelToProjectData(model), input, source, file, operationId)
+      const files = imports.map(({ source, members }) => {
+        const file = sourceName(source, [...Object.keys(assets), ...Object.keys(media)])
+        const folder = path.posix.dirname(file) + '/'
+        for (const [name, member] of members) {
+          const logical = name === source.name ? file : folder + name
+          if ('mediaFile' in member) media[logical] = staged.get(member.mediaFile)!.ref
+          else assets[logical] = member
+        }
+        return file
+      })
+      let next = modelToProjectData(model)
+      if (!input.libraryOnly) for (const [index, source] of sources.entries())
+        next = place(next, input, source, files[index], operationId, index)
       const updated = projectDataToGlxModel(next, model)
       for (const { ref, stream, previous } of staged.values()) driver.registerMedia(ref, stream, previous)
       submitted = true
@@ -211,6 +228,12 @@ export async function importGlxMedia(session: DocumentSession, filename: string,
 /** Main-process picker paths already have a file grant. */
 export async function insertGlxFile(session: DocumentSession, filename: string, input: Placement, host?: DocumentHostService): Promise<DocumentSnapshot> {
   return insert(session, await originalFile(filename, 'block', { host }), input)
+}
+
+export async function insertGlxMaterials(session: DocumentSession, filenames: string[], input: Placement, host?: DocumentHostService) {
+  const sources: Source[] = []
+  for (const file of filenames) sources.push(await originalFile(file, 'block', { host }))
+  return insert(session, sources, input)
 }
 
 async function originalFile(filename: string, kind: 'page' | 'block', draft: OriginalDraft): Promise<Source> {

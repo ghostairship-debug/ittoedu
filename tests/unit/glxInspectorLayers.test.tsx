@@ -11,7 +11,7 @@ afterEach(cleanup)
 const button = (name: string) => screen.getByRole('button', { name })
 const change = (field: string, value: string) => fireEvent.change(screen.getByLabelText(field), { target: { value } })
 
-function mount(selected = ['a'], image = false) {
+function mount(selected = ['a'], image = false, across = false) {
   const session = new ProjectEditSession(parseProject({
     manifest: { schemaVersion: 2, projectId: 'work', title: '月报', entry: 'index.html' },
     deck: { pages: ['one', 'two', 'three'].map(id => ({ id, title: id, path: 'index.html', width: 960, height: 540 })),
@@ -21,17 +21,22 @@ function mount(selected = ['a'], image = false) {
       ...(image && id === 'a' && { image: { fit: 'cover', focusX: .35 }, rotation: 15, outlets: [{ id: 'open', pageId: 'two' }],
         onClick: { pageId: 'one', cameraId: 'm', emphasis: { seconds: .2 } } }),
       locked: id === 'c', frame: { x: i * 250, y: 30, w: 200, h: 120, z: i }, opacity: id === 'b' ? 0.4 : 1 })),
-      states: [], cameras: [{ id: 'm', pageId: 'one', name: '镜头一', viewport: { x: 0, y: 24, w: 600, h: 300 } }] },
+      states: [], cameras: [{ id: 'm', pageId: 'one', name: '镜头一', viewport: { x: 0, y: 24, w: 600, h: 300 } },
+        ...(across ? [{ id: 'n', pageId: 'two', name: '远景', viewport: { x: 0, y: 0, w: 960, h: 540 } }] : [])] },
     bindings: { links: [] },
   }))
   const error = vi.fn(), demo = vi.fn()
   const frame = vi.fn(), background = vi.fn(async (_scope: 'page' | 'deck') => {})
+  const present = vi.fn(), locate = vi.fn(), open = vi.fn()
   function Inspector() {
     const [ids, select] = useState(selected)
     const [camera, switchTo] = useState<string>()
+    const [route, selectRoute] = useState<string>()
+    const [stop, visit] = useState(0)
     const [revision, update] = useState(session.revision)
     return <GlxInspector pageId="one" selected={ids} project={session.snapshot()} onSelect={select}
-      selectedPages={['one', 'three']} onOpen={vi.fn()} onState={vi.fn()} onCamera={switchTo} cameraId={camera}
+      selectedPages={['one', 'three']} onOpen={open} onState={vi.fn()} onCamera={switchTo} cameraId={camera}
+      routeId={route} onRoute={selectRoute} stopIndex={stop} onStop={visit} onPresentRoute={present} onLocateCamera={locate}
       onFrameCamera={frame} onImportBackground={background} onDemonstrate={demo}
       onError={error} onEdit={async operations => {
         update(session.edit({ operationId: 'change-' + revision, expectedRevision: revision, operations }).revision)
@@ -47,7 +52,8 @@ function mount(selected = ['a'], image = false) {
       expect(screen.getByRole('group', { name: '画布检查器' })).toBeEnabled()
     })
   }
-  return { project: () => session.snapshot(), demo, frame, background, apply: (name: string) => act(() => fireEvent.click(button(name))), act }
+  return { project: () => session.snapshot(), demo, frame, background, present, locate, open,
+    apply: (name: string) => act(() => fireEvent.click(button(name))), act }
 }
 
 it('moves only unlocked members as a single selection and edits mixed opacity without overwriting the originals', async () => {
@@ -138,7 +144,9 @@ it('applies page sizing to selected pages, fits cameras, and restores global cov
 })
 
 it('retains image presentation and outlet targets on a new reference without surfacing named states for a new page', async () => {
-  const { project, apply } = mount(['a'], true)
+  const { project, apply, open } = mount(['a'], true)
+  fireEvent.click(button('编辑图形'))
+  expect(open).toHaveBeenCalledWith('logo.svg', undefined, 'a')
   expect(screen.queryByRole('button', { name: '新增状态' })).toBeNull()
   await apply('共享引用')
   const { blocks } = project().canvas
@@ -160,8 +168,9 @@ it('uses the canvas framing request, moves the first camera and redirects a clic
   fireEvent.click(screen.getByLabelText('进入本页时使用此镜头'))
   change('镜头过渡时长', '0.6')
   change('镜头缓动', 'ease-out')
+  change('镜头旋转角度', '-22')
   await apply('保存镜头')
-  expect(project().canvas.cameras[0]).toMatchObject({ initial: true, seconds: .6, easing: 'ease-out' })
+  expect(project().canvas.cameras[0]).toMatchObject({ initial: true, seconds: .6, easing: 'ease-out', rotation: -22 })
   fireEvent.click(button('新增镜头'))
   change('镜头名称', '放大图标')
   fireEvent.click(screen.getByLabelText('进入本页时使用此镜头'))
@@ -176,6 +185,66 @@ it('uses the canvas framing request, moves the first camera and redirects a clic
   await apply('确认删除镜头')
   expect(project().canvas.blocks[0].onClick).toEqual({ pageId: 'one', cameraId: second.id, emphasis: { seconds: .2 } })
   expect(project().canvas.cameras).toHaveLength(1)
+})
+
+it('anchors only to eligible frames and detaches without changing the current placement', async () => {
+  const { act, project } = mount()
+  const before = project().canvas.blocks[0].frame
+  await act(() => change('跟随框', 'id:b'))
+  expect(project().canvas.blocks[0].anchorId).toBe('b')
+  fireEvent.click(button('2 · b.html'))
+  const choices = Array.from((screen.getByLabelText('跟随框') as HTMLSelectElement).options, option => option.value)
+  expect(choices).not.toContain('id:a')
+  fireEvent.click(button('3 · a.html'))
+  await act(() => change('跟随框', 'id:'))
+  expect(project().canvas.blocks[0].anchorId).toBeUndefined()
+  expect(project().canvas.blocks[0].frame).toEqual(before)
+})
+
+it('keeps route copies independent, reveals per visit and drops invalid reveals when redirecting across pages', async () => {
+  const { act, apply, project, present, locate } = mount(['a'], false, true)
+  fireEvent.click(button('新建路线'))
+  change('路线名称', '短讲')
+  fireEvent.click(screen.getByLabelText('按页序加入全部镜头'))
+  fireEvent.click(screen.getByLabelText('设为默认路线'))
+  await apply('保存路线')
+  const initial = project().canvas.routes![0]
+  expect(initial).toMatchObject({ name: '短讲', initial: true, stops: [{ cameraId: 'm' }, { cameraId: 'n' }] })
+  await apply('加入')
+  fireEvent.click(button('编辑停靠 3'))
+  change('停靠标注', '回访')
+  change('加入逐个展开', 'a')
+  change('加入逐个展开', 'b')
+  fireEvent.click(button('提前展开 2'))
+  await apply('保存停靠')
+  await apply('上移停靠 3')
+  const master = project().canvas.routes![0]
+  expect(master.stops).toEqual([{ cameraId: 'm' }, { cameraId: 'm', label: '回访', revealBlockIds: ['b', 'a'] }, { cameraId: 'n' }])
+  fireEvent.click(button('定位'))
+  expect(locate).toHaveBeenCalledWith('m')
+  fireEvent.click(button('从此讲解'))
+  expect(present).toHaveBeenCalledWith(initial.id, 1)
+  fireEvent.click(button('复制路线'))
+  change('路线名称', '本场')
+  await apply('保存路线')
+  fireEvent.click(button('编辑停靠 2'))
+  change('停靠镜头', 'n')
+  await apply('保存停靠')
+  const other = project().canvas.routes![1]
+  expect(other.stops[1]).toEqual({ cameraId: 'n', label: '回访' })
+  expect(project().canvas.routes![0]).toEqual(master)
+  fireEvent.click(button('一键讲解'))
+  expect(present).toHaveBeenLastCalledWith(other.id, 0)
+  change('本次路线', 'default')
+  fireEvent.click(button('一键讲解'))
+  expect(present).toHaveBeenLastCalledWith(initial.id, 0)
+  expect(project().deck.pages.every(p => !p.nextPageId)).toBe(true)
+  fireEvent.click(button('删除镜头 镜头一'))
+  expect(screen.getByRole('alert')).toHaveTextContent('影响 2 条讲解路线')
+  fireEvent.change(screen.getByLabelText(/短讲 · 第 2 站/), { target: { value: 'n' } })
+  await act(() => fireEvent.click(button('确认删除镜头')))
+  expect(project().canvas.routes![0].stops).toEqual([{ cameraId: 'n', label: '回访' }, { cameraId: 'n' }])
+  expect(project().canvas.routes![1].stops.map(s => s.cameraId)).toEqual(['n', 'n'])
 })
 
 it('sets the entry transition independently of navigation and retries an interrupted deck background import', async () => {

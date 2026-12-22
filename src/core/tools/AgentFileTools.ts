@@ -87,7 +87,7 @@ export const agentFileMutationNames: readonly AgentFileMutationName[] = Object.k
 
 export interface AgentFileContext {
   /** Resolved by the host from authorized workflow inputs, never parsed from model arguments. */
-  glxDraft?: { model: DocumentModel; operations: import('../v2/projectEdit').ProjectEditInput['operations']; sourceDiagnostics?: string[] }
+  glxDraft?: { model: DocumentModel; operations: import('../v2/projectEdit').ProjectEditInput['operations']; sourceDiagnostics?: string[]; liveWorkbook?: { path: string; filename: string } }
   runId: string
   signal?: AbortSignal
   workspaceRoot: string

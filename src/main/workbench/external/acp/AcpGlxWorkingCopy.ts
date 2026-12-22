@@ -3,7 +3,7 @@ import type { DocumentHostService } from '../../DocumentHostService'
 import { createGlxProjectSession } from '../../glx/GlxV2ProjectAdapter'
 import type { ExternalMcpServiceOptions } from '../ExternalMcpService'
 import type { GlxWorkingCopyHost, GlxWorkingCopyResult } from '../GlxWorkingCopyBridge'
-import { glxConflictExcerpt } from '../../execution/mergeGlxSource'
+import { glxConflictExcerpt } from '../../../../shared/html/v2/mergeGlxSource'
 
 /** Preserve the entire pending batch as ordinary files in an independent,
  * protected draft. Only the recovery document ID goes to the conversation. */

@@ -1,0 +1,31 @@
+.glx-presenter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  border-radius: 6px;
+}
+.glx-presenter:focus-visible { outline: 2px solid var(--accent-edge); outline-offset: 2px; }
+.glx-presenter strong {
+  max-width: min(16vw, 170px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-inline: 5px;
+}
+.glx-presenter select {
+  max-width: min(25vw, 230px);
+  height: 28px;
+  border-radius: 5px;
+  padding-inline: 6px;
+  font: inherit;
+  color: inherit;
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+}
+.glx-presenter [role="status"] {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}

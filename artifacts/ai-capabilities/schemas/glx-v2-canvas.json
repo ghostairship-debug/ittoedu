@@ -119,6 +119,9 @@
             },
             "type": "object"
           },
+          "anchorId": {
+            "$ref": "#/$defs/__schema0"
+          },
           "captions": {
             "$ref": "#/$defs/__schema1",
             "pattern": "\\.vtt$"
@@ -308,6 +311,42 @@
           "locked": {
             "type": "boolean"
           },
+          "media": {
+            "additionalProperties": false,
+            "properties": {
+              "autoplay": {
+                "type": "boolean"
+              },
+              "controls": {
+                "type": "boolean"
+              },
+              "fit": {
+                "enum": [
+                  "cover",
+                  "contain",
+                  "fill"
+                ],
+                "type": "string"
+              },
+              "loop": {
+                "type": "boolean"
+              },
+              "muted": {
+                "type": "boolean"
+              },
+              "playbackRate": {
+                "maximum": 4,
+                "minimum": 0.25,
+                "type": "number"
+              },
+              "volume": {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
           "name": {
             "$ref": "#/$defs/__schema0"
           },
@@ -484,6 +523,9 @@
           "pageId": {
             "$ref": "#/$defs/__schema0"
           },
+          "rotation": {
+            "type": "number"
+          },
           "seconds": {
             "minimum": 0,
             "type": "number"
@@ -520,6 +562,53 @@
           "id",
           "pageId",
           "name"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "routes": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "initial": {
+            "type": "boolean"
+          },
+          "name": {
+            "$ref": "#/$defs/__schema0"
+          },
+          "stops": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "cameraId": {
+                  "$ref": "#/$defs/__schema0"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "revealBlockIds": {
+                  "items": {
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "cameraId"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "stops"
         ],
         "type": "object"
       },

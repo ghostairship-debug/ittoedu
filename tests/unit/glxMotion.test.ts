@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import { glxMotionTracks as read } from '../../src/shared/html/v2/glxMotion'
 import { readGlxGestures, writeGlxGesture } from '../../src/shared/html/v2/glxGesture'
 import { glxBehaviorAt } from '../../src/renderer/glx/glxBehavior'
+import { applyMotion } from '../../src/renderer/glx/glxMotionApply'
 import type { EditorHit } from '../../src/renderer/glx/glxSourceEditing'
 
 const hit = { path: [{ name: 'img', index: 0, className: '', id: '' }], imageIndex: 0 } as EditorHit
@@ -67,6 +68,18 @@ it('keeps a real click action intact when adjusting timing and copying a motion'
   expect(() => read(changed, hit)[0].write({ duration: 1 })).toThrow(/源码/)
 })
 
+it('brushes one click effect onto an existing gesture without replacing the business action', () => {
+  const [motion] = read(glxBehaviorAt('<img alt="来源">', hit)!.add!())
+  const gesture = writeGlxGesture('<img id="image" alt="目标">', { selector: '#image', trigger: { kind: 'click' },
+    branches: [{ actions: [{ kind: 'page', target: 'destination' }] }] })
+  expect(motion.brushStart).toBe('click')
+  const next = applyMotion(gesture, { ...hit, box: hit.path }, { start: motion.brushStart!, copy: motion.copy! })
+  expect(readGlxGestures(next.source)[0].branches[0].actions).toEqual([
+    { kind: 'animate', target: 'enterAction1' }, { kind: 'page', target: 'destination' },
+  ])
+  expect(read(next.source)[0]).toMatchObject({ brushStart: 'click', duration: motion.duration })
+})
+
 it('edits a WAAPI literal even when the neighboring field is dynamic, without replaying the callback', () => {
   const source = '<p id="n">数量</p><script>const n=document.querySelector("#n");' +
     'n.animate([{opacity:0},{opacity:1}], {duration:500, delay:getDelay(), iterations:2, direction:"reverse"})</script>'
@@ -90,6 +103,22 @@ it('does not combine inactive media or mistaken shared slots with the current ef
   const changed = second.write({ duration: .7, delay: .15 })
   expect(read(changed).map(t => [t.duration, t.delay])).toEqual([[.5, undefined], [.7, .15]])
   expect(read(source, { ...hit, motion: { animationName: 'something-else', transitionProperty: 'all', media: [] } })).toEqual([])
+})
+
+it('edits an existing CSS path at its declaration and keeps the shape isolated on one motion', () => {
+  const original = 'M0 0 C40 10 60 10 80 0 L90 15'
+  const source = '<style>p {offset-path:path("' + original + '");animation:orbit 1s}' +
+    '@keyframes orbit{from{offset-distance:0%}to{offset-distance:100%}}</style><p>A</p><p>B</p>'
+  const curve = read(source)[1].curve!
+  const next = 'M0 0 C40 30 60 10 80 0 L90 15'
+  expect(curve.d).toBe(original)
+  expect(curve.write(next, 'all')).toBe(source.replace(original, next))
+  expect(read(curve.write(next, 'one')).map(t => t.curve?.d)).toEqual([original, next])
+  expect(() => curve.write('bad')).toThrow(/路径/)
+  const grouped = '<style>p{animation:hop 1s}@keyframes hop{from,50%,to {opacity:1}}</style><p>曲线</p>'
+  const [track] = read(read(grouped)[0].curve!.write(next))
+  expect(track.frames.map(f => [f.percent, f.values.opacity, f.values['offset-distance']]))
+    .toEqual([[0, '1', '0%'], [50, '1', undefined], [100, '1', '100%']])
 })
 
 it('resolves the acted-on paragraph, keeps event dependencies and isolates one shared class without changing its trigger', () => {

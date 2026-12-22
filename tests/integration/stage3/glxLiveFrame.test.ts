@@ -40,7 +40,8 @@ const source = `<!doctype html><style>
 <span class="motion">活动</span><span class="motion" id="still">静止</span>
 <div id="roller" style="height:32px;overflow:auto"><div style="height:150px">滚动内容</div></div>
 <div style="position:relative"><span id="under">可编辑</span><span style="position:absolute;inset:0;opacity:0"></span></div>
-<div id="caption"><em>图注</em>选择片段改色</div>
+<div id="caption"><em>图注</em><!--旁注-->选择片段改色</div>
+<article><p>开头</p><p>结尾</p></article>
 <picture><source srcset="first.svg 1x"><img id="photo" src="first.svg" srcset="first.svg 2x"></picture>
 <template id="late"><img id="later" src="late.svg"></template>
 <button onclick="this.after(late.content.cloneNode(true))">显示图片</button></body>`
@@ -122,6 +123,9 @@ it('preserves the actual running frame through text, geometry, timing, undo and 
   await show(5, second, false, undefined, true)
   await page.locator('section[hidden] iframe').waitFor({ state: 'attached' })
   const svg = 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="29" height="5"/>').toString('base64')
+  // Authored notes are removed by the reader compiler. Programs can insert
+  // their own markers after loading, including next to the formatted text.
+  await frame.locator('#caption em').evaluate(el => el.after(document.createComment('旁注')))
   const formatted = second.replace('选择片段改色', '选择<span style="font-style:italic;color:red">片段</span>改色')
     .replace('src="first.svg"', 'src="' + svg + '"').replace(/ srcset="first.svg [12]x"/g, '')
   for (const [revision, html] of [[6, formatted], [7, second], [8, formatted]] as const) {
@@ -131,6 +135,7 @@ it('preserves the actual running frame through text, geometry, timing, undo and 
       return [photo.naturalWidth, photo.srcset.endsWith('2x'), photo.currentSrc === photo.src]
     })).toEqual([html === second ? 13 : 29, html === second, true])
     expect(await frame.locator('#caption span').count()).toBe(html === second ? 0 : 1)
+    expect(await frame.locator('#caption').evaluate(el => el.childNodes[1]?.nodeValue)).toBe('旁注')
     expect(await frame.locator('#caption').textContent()).toBe('图注选择片段改色')
     expect(await frame.locator('#roller').evaluate(el => el.scrollTop)).toBe(35)
   }
@@ -146,12 +151,33 @@ it('preserves the actual running frame through text, geometry, timing, undo and 
   expect(await frame.locator('#later').count()).toBe(0)
   await frame.getByText('显示图片').click()
   await expect.poll(() => frame.locator('#later').evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(17)
-  await show(9, formatted, false, 'window.started=2')
+  const first = await frame.locator('article p').first().elementHandle()
+  const continued = formatted.replace('<p>结尾</p>', '\n<p>续写</p><p>结尾</p>')
+  const moved = continued.replace('<p>开头</p>\n<p>续写</p>', '<p>续写</p>\n<p>开头</p>')
+  const columns = moved.replace('<article>', '<article><div style="columns: 17em 2; column-gap: 2em;">')
+    .replace('</article>', '</div></article>')
+  for (const [revision, html] of [[9, continued], [10, moved], [11, columns], [12, moved], [13, formatted]] as const) {
+    await show(revision, html)
+    const expected = html === formatted ? ['开头', '结尾'] : html === continued ? ['开头', '续写', '结尾'] : ['续写', '开头', '结尾']
+    await expect.poll(() => frame.locator('article p').allTextContents()).toEqual(expected)
+    await expect.poll(() => frame.locator('article > div').count()).toBe(html === columns ? 1 : 0)
+    expect(await first!.evaluate(node => node.isConnected && node.textContent === '开头')).toBe(true)
+    expect(await frame.locator('input').inputValue()).toBe('未提交')
+    expect(await frame.locator('#roller').evaluate(el => el.scrollTop)).toBe(35)
+  }
+  const math = continued.replace('续写', '续写<span role="math" aria-label="平方">\\(x^2\\)</span>')
+  await show(14, math)
+  await expect.poll(() => frame.locator('article math msup').count()).toBe(1)
+  await show(15, math.replace('x^2', 'x^3').replace('平方', '立方'))
+  await expect.poll(() => frame.locator('article [aria-label="立方"] math mn').textContent()).toBe('3')
+  await show(16, formatted)
+  await expect.poll(() => frame.locator('article p').count()).toBe(2)
+  await show(17, formatted, false, 'window.started=2')
   await page.locator('iframe[data-stale]').waitFor()
-  await show(10, formatted)
+  await show(18, formatted)
   await page.locator('iframe:not([data-stale]):not([data-syncing])').waitFor()
   await frame.locator('h2').evaluate(el => { el.textContent = '程序改过' })
-  await show(11, formatted.replace('新稿', '更新'))
+  await show(19, formatted.replace('新稿', '更新'))
   await page.locator('iframe[data-stale]').waitFor()
   expect(await frame.locator('h2').textContent()).toBe('程序改过')
   expect(loads).toBe(1)

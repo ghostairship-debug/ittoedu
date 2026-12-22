@@ -26,6 +26,12 @@ export function installGlxBehaviorPreview(editable: () => boolean) {
   addEventListener('message', event => {
     if (event.source !== parent) return
     const m = event.data
+    if (m?.type === 'glx.edit.readPosition') {
+      const current = editable() && element(m)
+      parent.postMessage({ type: 'glx.edit.mediaPosition', request: m.request,
+        seconds: current instanceof HTMLMediaElement ? current.currentTime : undefined }, '*')
+      return
+    }
     if (m?.type === 'glx.edit.patch' || m?.type === 'glx.edit.control' && !m.editable ||
         m?.type === 'glx.edit.activate' && !m.hover) clear()
     if (m?.type === 'glx.edit.timeline') {
@@ -46,7 +52,7 @@ export function installGlxBehaviorPreview(editable: () => boolean) {
               if (track.kind !== 'waapi' && track.easing) frame.easing = track.easing
               for (const [name, value] of Object.entries(row.values)) {
                 const key = name === 'animation-timing-function' ? 'easing' : name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())
-                if (typeof value !== 'string' || /url\s*\(/i.test(value) || !/^(opacity|transform|transformOrigin|translate|rotate|scale|color|backgroundColor|borderColor|borderRadius|filter|boxShadow|clipPath|visibility|outlineColor|easing|letterSpacing|fontSize|top|right|bottom|left|width|height)$/.test(key)) throw Error()
+                if (typeof value !== 'string' || /url\s*\(/i.test(value) || !/^(opacity|transform|transformOrigin|translate|rotate|scale|color|backgroundColor|borderColor|borderRadius|filter|boxShadow|clipPath|visibility|outlineColor|easing|letterSpacing|fontSize|top|right|bottom|left|width|height|offsetPath|offsetDistance|offsetAnchor|offsetRotate|fill|stroke|strokeDasharray|strokeDashoffset)$/.test(key)) throw Error()
                 frame[key] = value
               }
               frames.push(frame)

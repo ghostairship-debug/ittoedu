@@ -2,6 +2,8 @@ import { flattenHtmlSourceNodes, inspectHtmlSource, type HtmlSourceNode } from '
 import { glxGestureId, glxGestureSelector, writeGlxGesture,
   type GlxAction, type GlxGesture, type GlxTrigger } from '../../shared/html/v2/glxGesture'
 import { gestureScripts } from '../../shared/html/v2/glxGestureSource'
+import { assertGlxGestureAnimations, glxGestureAnimations } from '../../shared/html/v2/glxGestureMotion'
+import { gestureMotionCss } from './glxBehaviorMotion'
 import { elementAt, type EditorHit } from './glxSourceEditing'
 
 export const triggerLabels: Record<GlxTrigger['kind'], string> = {
@@ -57,8 +59,14 @@ export function gestureView(source: string, hit?: EditorHit) {
   const scripts = gestureScripts(source)
   const all = scripts.flatMap(script => script.rules ?? [])
   const custom = new Set(scripts.filter(script => !script.rules).map(script => script.selector))
-  const animations = [...new Set(tree.rules.flatMap(rule =>
-    rule.context.flatMap(name => /^@keyframes\s+([^\s{]+)/i.exec(name)?.[1] ?? [])))]
+  const choices = new Map<string,string[]>()
+  const animations = (selector?:string) => {
+    const entry = selector && available.get(selector)
+    if (!entry) return []
+    if (!choices.has(entry.key))
+      choices.set(entry.key,glxGestureAnimations(source,entry.key.startsWith('@') ? entry.start : entry.key))
+    return choices.get(entry.key)!
+  }
   return { source, hit, tree, entries, available, keyFor, key, related, animations, all, custom }
 }
 export type GestureView = ReturnType<typeof gestureView>
@@ -86,7 +94,8 @@ function mapTargets(rule: GlxGesture, map: (selector: string) => string) {
   }
 }
 
-export function writeGestureDraft(view: GestureView, draft: GlxGesture, previous?: GlxGesture) {
+export type AnimationDraft = GlxAction & { preset?: '强调'|'显现' }
+export function writeGestureDraft(view: GestureView, draft: GlxGesture, previous?: GlxGesture, css:string[] = []) {
   const rule = structuredClone(draft)
   const missing = new Map<string, number>()
   mapTargets(rule, key => {
@@ -105,7 +114,30 @@ export function writeGestureDraft(view: GestureView, draft: GlxGesture, previous
     ids.set(start, next.selector.slice(1))
   }
   mapTargets(rule, selector => assigned.get(selector) ?? selector)
+  // Give each new target its own ordinary CSS effect so changing its track
+  // later cannot silently retime the other members of the group.
+  const styles = css.slice()
+  let index=1
+  for (const branch of rule.branches) for (const action of branch.actions as AnimationDraft[]) {
+    if (action.kind==='animate' && action.reveal && !action.element) {
+      if (['click','dblclick','swipe','drag','drop'].includes(rule.trigger.kind))
+        throw new Error('请为显现选择其他动画对象。隐藏触发对象后将无法操作。')
+      action.element=rule.selector
+    }
+    if (action.kind!=='animate' || !action.preset) continue
+    while (source.includes('enterAction'+index) || css.some(rule=>rule.includes('enterAction'+index))) index++
+    action.target='enterAction'+index++
+    styles.push(gestureMotionCss(action.target,action.preset==='显现' ? '淡入' : '强调'))
+    delete action.preset
+  }
+  if (styles.length) {
+    const tree=inspectHtmlSource(source), all=flattenHtmlSourceNodes(tree.roots)
+    const at=all.find(n=>n.name==='head')?.contentSpan?.to ?? all.find(n=>n.name==='body')?.address?.from ??
+      all.find(n=>n.name==='html')?.contentSpan?.to ?? source.length
+    source=source.slice(0,at)+'<style>\n'+styles.join('\n')+'\n</style>'+source.slice(at)
+  }
   const changed = writeGlxGesture(source, rule, previous)
+  assertGlxGestureAnimations(changed,rule,previous)
   const path = (steps: EditorHit['path']) => steps.map((step, i) => {
     const at = elementAt(view.tree, steps.slice(0, i + 1), view.hit?.imageIndex)?.address?.from
     const id = at !== undefined && ids.get(at)

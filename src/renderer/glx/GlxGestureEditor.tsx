@@ -1,10 +1,11 @@
 import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react'
-import { Check, ChevronDown, Copy, GitBranch, Play, Plus, Trash2, X } from 'lucide-react'
+import { Check, ChevronDown, Copy, GitBranch, Play, Plus, Sparkles, Trash2, X } from 'lucide-react'
 import { writeGlxGesture, type GlxBranch, type GlxGesture, type GlxTrigger } from '../../shared/html/v2/glxGesture'
 import { useGlxAiFocus } from './useGlxAiFocus'
 import { actionLabels, gestureCaption, gestureView, media, triggerLabels, writeGestureDraft, type GestureView } from './glxGestureDraft'
 import { ActionFields, ConditionFields, GestureContext, GestureTarget, nextCondition, reorder, SequenceButtons, TriggerFields } from './GlxGestureFields'
 import { pickGesturePage } from './glxGesturePick'
+import { GlxGestureBatch } from './GlxGestureBatch'
 import type { EditorHit } from './glxSourceEditing'
 import './glxGestureEditor.css'
 
@@ -44,6 +45,7 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
   const [expanded, expand] = useState(!!fromFlow), [choice, choose] = useState<{ id:string; hit?:EditorHit }>()
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
   const [draft, setDraft] = useState<Draft>()
+  const [batch, setBatch] = useState<{base:GlxGesture; prior?:Draft; before?:GlxGesture}>()
   const record = useRef<Draft | undefined>(undefined)
   const pending = useRef<Promise<boolean> | null>(null), composing = useRef(false)
   const picker = useRef<(() => void) | undefined>(undefined)
@@ -102,6 +104,7 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
     } catch (e) { setError(problem(e)) }
   }
   function remember(next?:Draft) {
+    setBatch(undefined)
     stopPick()
     setError('')
     record.current = next
@@ -162,11 +165,36 @@ export function GlxGestureEditor({ source, hit, pageId, pages, disabled, getFram
   const conflict = collision(view,rule?.selector ?? view.key)
   const scripted = view.custom.has(rule?.selector ?? view.key ?? '')
   const canAddClick = !collision(view,view.key)
+  const single = related.find(g => g.selector===view.key && g.trigger.kind==='click')
+  const current = draft?.rule || (expanded && active) || single
+  function startBatch() {
+    if (!view.key) return
+    stopPick()
+    setError('')
+    const base:GlxGesture=current || {selector:view.key,trigger:{kind:canAddClick?'click':'enter'},branches:[{actions:[]}]}
+    setBatch({base,prior:draft,before:draft ? draft.before : current})
+  }
   const environment = { view, pages, pageId, cameras, cells, picking:picking?.id,
+    selector:rule?.selector,canStep:rule?.trigger.kind==='click' && rule.selector!=='body',
     pick:onPick ? (id:string, change:(key:string)=>void) => pick(id,change,false) : undefined,
     pickPage:getFrame ? (id:string, change:(key:string)=>void) => pick(id,change,true) : undefined }
-  return <section className="glx-gestures" aria-label="手势与条件" data-open={expanded} data-picking={picking && !picking.page || undefined}
+  return <section className="glx-gestures" aria-label="手势与条件" data-open={expanded}
+    data-picking={picking && !picking.page || !!batch || undefined}
     onCompositionStart={() => { composing.current=true }} onCompositionEnd={() => { composing.current=false }}>
+    {batch && onPick && <GlxGestureBatch view={view} frame={getFrame?.()} base={batch.base}
+      disabled={!!locked} onPick={onPick} error={error} onCancel={()=>remember(batch.prior)}
+      onChange={item=>{
+        const next=item ? {view,rule:item,before:batch.before} : batch.prior
+        record.current=next
+        setDraft(next)
+        setError('')
+        onDirtyChange?.(!!next)
+      }}
+      onApply={()=>void apply(true).then(ok=>{if (ok) expand(true)})}/>}
+    {onPick && !scripted && !batch && (current || view.key!=='body') && <button type="button" className="glx-g-direct"
+      aria-label="点选多对象" disabled={locked} onClick={startBatch}>
+      <Sparkles/>{current ? triggerLabels[current.trigger.kind] : canAddClick ? '单击' : '进入页面'} · 点选多对象
+    </button>}
     <button type="button" className="glx-g-summary" aria-expanded={expanded} disabled={!!draft || busy}
       onClick={() => { stopPick(); expand(!expanded) }}>
       <GitBranch />手势与条件{related.length ? ' · ' + related.length : ''}<ChevronDown />

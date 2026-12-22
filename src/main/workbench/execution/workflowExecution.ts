@@ -370,9 +370,11 @@ export function workflowContextData(record: ExecutionRunRecord, sources: Readonl
       const status = state.nodes[node.id], sourceId = workflowOutputSource(status)
       if (node.kind === 'tool' && node.call.name === 'file.write' && status.status === 'succeeded') {
         const receipt = workflowToolReceipt(status, sources)
-        const issues = receipt?.kind === 'read' ? (receipt.data as { sourceDiagnostics?: string[] })?.sourceDiagnostics : undefined
-        if (issues?.length) {
-          const output = { sourceDiagnostics: issues }
+        const data = receipt?.kind === 'read' ? receipt.data as { sourceDiagnostics?: string[]
+          linkedWorkbook?: { path: string; sessionId: string; version: 'saved' } } : undefined
+        if (data?.sourceDiagnostics?.length || data?.linkedWorkbook) {
+          const output = { ...(data.sourceDiagnostics?.length && { sourceDiagnostics: data.sourceDiagnostics }),
+            ...(data.linkedWorkbook && { linkedWorkbook: data.linkedWorkbook }) }
           return [[node.id, { sourceId, output: projectOutput && sourceId
             ? projectModelDeliveryValue(output, sourceId, Math.max(1024, Math.floor(12000 / state.definition.nodes.length))) : output }]]
         }

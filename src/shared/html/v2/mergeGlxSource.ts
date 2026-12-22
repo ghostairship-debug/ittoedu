@@ -1,7 +1,7 @@
-import { scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
-import { mergedDocumentSource, planDocumentSourceMerge } from '../../../shared/document/sourceMerge'
-import { planProgramScriptMerge } from '../../../shared/html/programScriptMerge'
-import { mergeCoeditHtml } from '../../../shared/html/v2/coeditThreeWayMerge'
+import { scanHtmlSource } from '../htmlSourceScanner'
+import { mergedDocumentSource, planDocumentSourceMerge } from '../../document/sourceMerge'
+import { planProgramScriptMerge } from '../programScriptMerge'
+import { mergeCoeditHtml } from './coeditThreeWayMerge'
 
 /** Show the first difference, even in minified sources with long identical prefixes. */
 export function glxConflictExcerpt(human: string, proposal: string) {

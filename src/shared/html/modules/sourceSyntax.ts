@@ -61,7 +61,8 @@ function bind(node: unknown, scope: Scope): void {
  * including calls before the declaration, so resolve those calls after the walk. */
 export function sourceImports(source: string, onCall?: (node: SourceSyntaxNode) => void,
   onModuleAsset?: (literal: SourceSyntaxNode, base: SourceSyntaxNode) => void,
-  onTypeReexport?: (node: SourceSyntaxNode) => void): string[] | undefined {
+  onTypeReexport?: (node: SourceSyntaxNode) => void,
+  onReference?: (literal: SourceSyntaxNode) => void): string[] | undefined {
   const root = parseSourceSyntax(source)
   if (!root) return undefined
   const imports: string[] = []
@@ -69,7 +70,10 @@ export function sourceImports(source: string, onCall?: (node: SourceSyntaxNode) 
   const assets: { literal: SourceSyntaxNode; base: SourceSyntaxNode; scope: Scope }[] = []
   let mutable = false
   function reference(node: unknown) {
-    if (syntaxNode(node) && typeof node.value === 'string') imports.push(node.value)
+    if (syntaxNode(node) && typeof node.value === 'string') {
+      imports.push(node.value)
+      onReference?.(node)
+    }
   }
   function visit(node: SourceSyntaxNode, parent: Scope) {
     if (node.declare === true) return

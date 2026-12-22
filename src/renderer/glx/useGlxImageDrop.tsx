@@ -11,6 +11,7 @@ import { HtmlImageResults } from '../documentFiles/html/HtmlImageResults'
 import { isEditorTextInputEvent } from '../editing/inputFocus'
 import { useWorkspaceMediaSource } from '../lessonWorkspace/workspaceMediaSourceContext'
 import { readImageDimensions } from '../project/assetManager'
+import { surfaceLocalPoint } from './glxSurfaceGeometry'
 import { acceptsImages, dragImageChoice, imageFile, ORIGINAL, readImageChoice, readImageTransfer, type ImageInput } from './glxImageTransfer'
 import './glxImageDrop.css'
 
@@ -67,10 +68,9 @@ function placement(root: HTMLElement, page: ProjectData['deck']['pages'][number]
   const area = viewportPage(root, page.id)
   const rect = area?.getBoundingClientRect()
   const viewport = area?.closest('.glx-surface-viewport')?.getBoundingClientRect()
-  if (!rect?.width || !rect.height || !viewport) return { x: page.width / 2, y: page.height / 2 }
-  const x = cursor?.clientX ?? viewport.left + viewport.width / 2
-  const y = cursor?.clientY ?? viewport.top + viewport.height / 2
-  return { x: (x - rect.left) * page.width / rect.width, y: (y - rect.top) * page.height / rect.height }
+  if (!area || !rect?.width || !rect.height || !viewport) return { x: page.width / 2, y: page.height / 2 }
+  const at = surfaceLocalPoint(area, cursor ?? { clientX: viewport.left + viewport.width / 2, clientY: viewport.top + viewport.height / 2 })
+  return { x: at.x * page.width, y: at.y * page.height }
 }
 
 export function useGlxImageDrop(props: Props) {

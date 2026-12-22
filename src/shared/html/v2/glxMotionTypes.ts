@@ -21,6 +21,9 @@ export type GlxMotionTrack = Omit<MotionHit, 'motion'> & MotionTiming & {
   kind: 'animation' | 'transition' | 'waapi'
   group: string
   groupKey?: string
+  brushStart?: 'enter' | 'click'
+  cue?: { seconds: number; write(value: number): string }
+  curve?: { d?: string; canvas: boolean; write(value: string, scope?: 'one' | 'all'): string }
   selector: string
   shared: number
   frames: MotionFrame[]

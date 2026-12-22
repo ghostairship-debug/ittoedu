@@ -84,7 +84,7 @@ export async function renderGlxSource(project: ProjectData, path: string, option
     const tag = mime.startsWith('audio/') ? 'audio' : 'video'
     const url = inlineMedia(project, path)?.url ?? options.mediaUrl(path)
     return shell + renderMedia(tag, url, block, file => sources.asset(file)) +
-      '<script>' + (block?.clip ? clipPlayback : '') + glxMediaControlScript() + '</script>' + trigger
+      '<script>' + (block?.clip || block?.media ? clipPlayback : '') + glxMediaControlScript() + '</script>' + trigger
   }
   return shell + '<pre>' + escapeHtml(sources.text(path)) + '</pre>'
 }

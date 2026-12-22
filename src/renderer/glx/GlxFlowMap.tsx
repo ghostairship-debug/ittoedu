@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type Ref } from 'react'
 import {
   ArrowDownLeft, ArrowUpRight, Camera, ChevronLeft, ChevronRight, Crosshair, FileCode2, Flag,
   LayoutGrid, ListFilter, ListTree, Minus, MousePointer2, Play, Plus, Route, Scan, Search, X, Zap,
@@ -9,13 +9,16 @@ import { useGlxFlowFocus } from './useGlxFlowFocus'
 import { card, centerFlow, fitFlow, flowCurve, flowPositions, initialSpace, zoomFlow, type FlowPoint, type FlowPose } from './glxFlowLayout'
 import { GlxFlowConnection, type FlowDraft } from './GlxFlowConnection'
 import { GlxFlowOutline } from './GlxFlowOutline'
+import { GlxFlowRoutes } from './GlxFlowRoutes'
+import type { GlxRouteProps } from './GlxRouteManager'
+import type { GlxInspectorHandle } from './useGlxInspectorDrafts'
 import { GlxPageThumbnail } from './GlxPageThumbnail'
 import type { Operations, RailEdit } from './glxPageOperations'
 import './GlxPageRail.css'
 import './glxFlowMap.css'
 
 export type FlowTrailStep = { from: string; to: string; edgeId?: string; label?: string }
-type Props = {
+type Props = GlxRouteProps & {
   project: ProjectData
   pageId: string
   selectedPages?: string[]
@@ -32,6 +35,9 @@ type Props = {
   edgeId?: string
   onEdge?(id?: string): void
   trail?: readonly FlowTrailStep[]
+  initialRouteView?: boolean
+  editorRef?: Ref<GlxInspectorHandle>
+  onDirtyChange?(dirty: boolean): void
 }
 
 type Dragging = {
@@ -40,7 +46,7 @@ type Dragging = {
   id: string; point?: FlowPoint; edge?: FlowEdge; moved?: boolean
 }
 const pointOf = (e: PointerEvent): FlowPoint => ({ x: e.clientX, y: e.clientY })
-type View = '全部' | '来路' | '去向' | '断线' | '本次经过'
+type View = '全部' | '来路' | '去向' | '断线' | '路线' | '本次经过'
 type RouteLine = { from: string; to: string; label: string; edge?: FlowEdge; step?: number }
 
 export function GlxFlowMap(props: Props) {
@@ -56,7 +62,16 @@ export function GlxFlowMap(props: Props) {
   useGlxFlowFocus(selected, selectedPages)
   const active = selected?.from ?? pageId
   const page = pageById.get(active) ?? pages[0]
-  const [view, setView] = useState<View>('全部')
+  const [view, setView] = useState<View>(props.initialRouteView ? '路线' : '全部')
+  const routing = view === '路线'
+  const routeEditor = useRef<GlxInspectorHandle>(null)
+  const routeDirty = useRef(false)
+  const flush = () => routeEditor.current?.flush() ?? Promise.resolve(true)
+  useImperativeHandle(props.editorRef, () => ({ flush }))
+  function afterRoute(callback: () => void) {
+    if (routing && routeDirty.current) void flush().then(ok => { if (ok) callback() })
+    else callback()
+  }
   const [search, setSearch] = useState('')
   const [showDetails, setDetails] = useState(false)
   const [wide, setWide] = useState(false)
@@ -128,7 +143,10 @@ export function GlxFlowMap(props: Props) {
   }
   function switchView(next: View) {
     setView(next); setPending(undefined); setDraft(undefined); setSearch('')
-    if (next === '本次经过') {
+    if (next === '路线') {
+      resetSelection(); setDetails(!project.canvas.routes?.length)
+      if (!wide) setOutline(false)
+    } else if (next === '本次经过') {
       resetSelection()
       if (trail.length) inspectStep(trail.length - 1)
       else setDetails(true)
@@ -203,7 +221,7 @@ export function GlxFlowMap(props: Props) {
     const items = groups.get(key) ?? []; items.push(line); groups.set(key, items)
   }
   if (observing) trail.forEach((t, i) => addRoute({ ...t, label: (i + 1) + ' · ' + (t.label || '实际经过'), step: i }))
-  else for (const e of view === '来路' ? incoming : view === '去向' ? outgoing : view === '断线' ? broken : edges) {
+  else if (!routing) for (const e of view === '来路' ? incoming : view === '去向' ? outgoing : view === '断线' ? broken : edges) {
     if (e.to && !e.back) addRoute({ from: e.from, to: e.to, label: gesture(e), edge: e })
   }
   const occupied = { cards: [...positions.values()], ends: [], labels: [] }
@@ -292,7 +310,7 @@ export function GlxFlowMap(props: Props) {
   function listConnections(label: string, rows: FlowEdge[]) {
     return !!rows.length && <section><strong>{label} · {rows.length}</strong>
       {rows.map(e => <button type="button" key={e.id} className="glx-flow-link" data-selected={e === selected}
-        onClick={() => { chooseEdge(e); focus([e.from, e.to ?? '']) }}>
+        onClick={() => afterRoute(() => { chooseEdge(e); focus([e.from, e.to ?? '']) })}>
         {e.from === page.id ? <ArrowUpRight size={15}/> : <ArrowDownLeft size={15}/>}
         <span><b>{gesture(e)}</b><small>{e.disabled && '已停用 · '}{pageById.get(e.from)?.title} → {destination(e)}</small></span>
       </button>)}
@@ -313,7 +331,7 @@ export function GlxFlowMap(props: Props) {
         if (!wide && showOutline) setOutline(false)
         else if (draft || selected || pendingStart) resetSelection()
         else if (showDetails) setDetails(false)
-        else onClose()
+        else afterRoute(onClose)
       } else if (e.key === 'Delete' && selected && !selected.readonly && !readOnly) {
         e.stopPropagation(); e.preventDefault()
         write({ from: selected.from, edgeId: selected.id, remove: true })
@@ -326,16 +344,16 @@ export function GlxFlowMap(props: Props) {
       <label><Search size={15}/><input value={search} aria-label="搜索页面与互动" placeholder="搜索页面与互动"
         onKeyDown={e => { if (e.key === 'Escape') { setSearch(''); e.stopPropagation() } }}
         onChange={e => setSearch(e.target.value)} /></label>
-      <div className="glx-flow-tabs">{(['全部', '来路', '去向', '断线', '本次经过'] as const).map(v =>
-        <button key={v} type="button" aria-pressed={v === view} onClick={() => switchView(v)}>{v}</button>)}</div>
-      <button type="button" onClick={() => setDetails(!showDetails)} className="glx-flow-collapse" title="查看互动">
+      <div className="glx-flow-tabs">{(['全部', '来路', '去向', '断线', '路线', '本次经过'] as const).map(v =>
+        <button key={v} type="button" aria-pressed={v === view} onClick={() => afterRoute(() => switchView(v))}>{v}</button>)}</div>
+      <button type="button" onClick={() => setDetails(!showDetails)} className="glx-flow-collapse" title={routing ? '管理路线' : '查看互动'}>
         <ListFilter size={16}/>
       </button>
-      <button type="button" onClick={onClose} title="返回原来的画布与选区"><X size={15}/>返回画布</button>
+      <button type="button" onClick={() => afterRoute(onClose)} title="返回原来的画布与选区"><X size={15}/>返回画布</button>
     </div>
     {term && <div className="glx-flow-search">
       {results.map(p => <button type="button" key={p.id} onClick={() => {
-        setView('全部'); selectPage(p.id); focus([p.id])
+        afterRoute(() => { setView('全部'); selectPage(p.id); focus([p.id]) })
       }}>{number(p.id)} · {p.title}</button>)}
       {listConnections('互动', resultsEdges)}
       {!results.length && !resultsEdges.length && <p>未找到页面或互动</p>}
@@ -343,12 +361,16 @@ export function GlxFlowMap(props: Props) {
     <div className="glx-flow-main">
       <GlxFlowOutline deck={project.deck} current={page.id} entryId={entry.id} select={id => {
         if (!wide) setOutline(false)
-        setView('全部'); selectPage(id); focus([id])
+        afterRoute(() => { setView('全部'); selectPage(id); focus([id]) })
       }} focus={ids => {
         if (!wide) setOutline(false)
-        resetSelection(); setView('全部'); setDetails(false); focus(ids)
+        afterRoute(() => { resetSelection(); setView('全部'); setDetails(false); focus(ids) })
       }}/>
-      <div className="glx-flow-field">
+      {routing && <GlxFlowRoutes project={project} pageId={page.id} routeId={props.routeId} onRoute={props.onRoute}
+        editorRef={routeEditor} onDirtyChange={dirty => { routeDirty.current = dirty; props.onDirtyChange?.(dirty) }}
+        onPresentRoute={props.onPresentRoute} onLocateCamera={props.onLocateCamera} onStop={props.onStop}
+        stopIndex={props.stopIndex} onEdit={onEdit} readOnly={readOnly} onError={onError} onDetails={setDetails}/>}
+      <div className="glx-flow-field" hidden={routing}>
         <div ref={viewport} className="glx-flow-viewport"
           onClickCapture={e => { if (ignoreClick.current) { e.preventDefault(); e.stopPropagation(); ignoreClick.current = false } }}
           onPointerDown={e => { if (!(e.target as Element).closest('button,.glx-flow-node,[data-edge]')) start(e, 'pan') }}
@@ -440,7 +462,7 @@ export function GlxFlowMap(props: Props) {
           {pendingStart && <button type="button" onClick={() => setPending(undefined)}>取消连线</button>}
         </div>
       </div>
-      <aside className="glx-flow-inspector" aria-label="编排详情">
+      <aside className="glx-flow-inspector" aria-label="编排详情" hidden={routing}>
         {view === '断线' ? <>
           {broken.length ? listConnections('断线', broken) : <p>未发现目标缺失的互动。</p>}
         </> : observing ? <><strong>本次经过 · {trail.length}</strong>
@@ -483,7 +505,7 @@ export function GlxFlowMap(props: Props) {
           </details>}
           {project.canvas.cameras.some(c => c.pageId === page.id) && <section><strong>本页镜头</strong>
             {project.canvas.cameras.filter(c => c.pageId === page.id).map(c =>
-              <button key={c.id} type="button" className="glx-flow-link" onClick={() => onOpenPage(page.id, c.blockId)}>
+              <button key={c.id} type="button" className="glx-flow-link" onClick={() => props.onLocateCamera ? props.onLocateCamera(c.id) : onOpenPage(page.id, c.blockId)}>
                 <Camera size={15}/>{c.name}</button>)}</section>}
           {onOpenSource && <button type="button" className="glx-flow-path" onClick={() => onOpenSource(page.path, page.id)}>
             <FileCode2 size={14}/><span>{page.path}</span></button>}

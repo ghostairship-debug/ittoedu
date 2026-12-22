@@ -2,6 +2,7 @@ import { inspectProgramRoutes } from '../programRoutes'
 import { installGlxFrameControl } from './glxFrameControl'
 import { installGlxBehaviorPreview } from './glxBehaviorPreview'
 import { observeGlxResize } from './glxResizeObservation'
+import { observeGlxPassage } from './glxPassageObservation'
 
 /** Only the editor sandbox receives this bridge. The page setter comes from
  * the parsed author program, never from a message or a saved annotation. */
@@ -18,7 +19,8 @@ export function glxEditorBridgeScript(html = '') {
   return String.raw`(() => {
     const __name = fn => fn;
     const observeResize = ${observeGlxResize.toString()};
-    const editable = (${installGlxFrameControl.toString()})();
+    const observePassage = ${observeGlxPassage.toString()};
+    const editable = (${installGlxFrameControl.toString()})(${html.includes('--glx-before-reveal')});
     (${installGlxBehaviorPreview.toString()})(editable);
     let previous;
     addEventListener('message', event => {
@@ -56,6 +58,7 @@ export function glxEditorBridgeScript(html = '') {
           if (!item || item.localName !== step.name || item.id !== step.id) return miss();
         }
         if (!document.body.contains(item)) return miss();
+        if (m.reveal) item.scrollIntoView({block:'nearest',behavior:'instant'});
         const rect = item.getBoundingClientRect();
         x = rect.x + rect.width / 2;
         y = rect.y + rect.height / 2;
@@ -189,7 +192,7 @@ export function glxEditorBridgeScript(html = '') {
         motion = { animationName: actual.animationName, transitionProperty: actual.transitionProperty, media: Array.from(media) };
       }
       parent.postMessage({ type: 'glx.edit.hit', request: m.request, path: path(el), box: path(box), text, origin, list, imageIndex,
-        motion,
+        motion, passage: !m.hover && !origin && !list && !coverage ? observePassage(el, run, inline?.offset, layers[candidate]) : undefined,
         inline, coverage, candidates, candidate, modal: !!el.closest('dialog[open],[role=dialog],[aria-modal=true]'),
         resize: observeResize(box, style, rect, matrix),
         latex: math?.querySelector('annotation[encoding="application/x-tex"]')?.textContent,

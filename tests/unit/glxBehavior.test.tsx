@@ -376,6 +376,51 @@ it('starts staggered paragraphs on real entry, preserving the original click and
   expect(glxBehaviorAt(retimed, onRelocate.mock.calls[0][0])?.fixed?.pageId).toBe('b')
 })
 
+it('applies an entry animation to two chosen targets with one edit, preserving their own business clicks', async () => {
+  const source = '<style>.lead{animation:fade .6s ease .15s both}@keyframes fade{from{opacity:0}to{opacity:1}}</style>' +
+    '<button class="lead" id="lead">示例</button><button data-jump="b">甲</button><button onclick="window.reader.outlet(\'details\')">乙</button>'
+  const box = [...path.slice(0, 2), { name: 'button', id: 'lead', className: 'lead', index: 0 }]
+  const onSource = vi.fn()
+  const card = render(<div className="glx-workspace"><GlxBehaviorEditor source={source} mode="animation"
+    hit={{ ...hit, path: box, box, imageIndex: undefined }} pages={pages} pageId="a" onSource={onSource}/></div>)
+  fireEvent.click(card.getByRole('button', { name: '复制动画' }))
+  expect((card.getByLabelText('动画刷触发') as HTMLSelectElement).value).toBe('enter')
+  fireEvent.click(card.getByRole('button', { name: '批量应用' }))
+  for (const name of [/甲/, /乙/]) fireEvent.click(card.getByRole('checkbox', { name }))
+  await act(async () => { fireEvent.click(card.getByRole('button', { name: '应用到 2 项' })) })
+  expect(onSource).toHaveBeenCalledTimes(1)
+  const next = onSource.mock.calls[0][0] as string
+  expect(glxMotionTracks(next).map(t => [t.label, t.brushStart, t.duration, t.delay]))
+    .toEqual(['示例', '甲', '乙'].map(name => [name, 'enter', .6, .15]))
+  expect(next).toContain('data-jump="b"')
+  expect(next).toContain("window.reader.outlet('details')")
+})
+
+it('uses the original SVG series at one media cue and edits that cue without changing chart data or script', async () => {
+  const svg = '<svg aria-label="降水"><g data-series="北部"><rect width="8" height="14"/></g>' +
+    '<g aria-label="南部"><rect width="8" height="22"/></g><path d="M0 24 H40"/></svg>'
+  const original = '<script>const totals = [14,22]</script>'
+  const source = '<body>' + svg + '<audio id="guide" controls></audio>' + original + '</body>'
+  const box = [...path.slice(0, 2), { ...path[2], name: 'svg' }]
+  const onSource = vi.fn()
+  const card = render(<GlxBehaviorEditor source={source} mode="animation" hit={{ ...hit, path: box, box, imageIndex: undefined }}
+    pages={pages} pageId="a" onSource={onSource}/>)
+  fireEvent.click(card.getByText('入场与媒体同步'))
+  fireEvent.change(await card.findByLabelText('入场范围'), { target: { value: 'series' } })
+  fireEvent.change(card.getByLabelText('入场时机'), { target: { value: '#guide' } })
+  fireEvent.change(card.getByLabelText('同步秒点'), { target: { value: '1.25' } })
+  await act(async () => { fireEvent.click(card.getByRole('button', { name: '添加入场' })) })
+  const changed = onSource.mock.calls[0][0] as string
+  const tracks = glxMotionTracks(changed)
+  expect(tracks.map(t => [t.label, t.cue?.seconds, t.delay])).toEqual([['北部', 1.25, 0], ['南部', 1.25, .45]])
+  const retimed = tracks[1].cue!.write(3.5)
+  expect(glxMotionTracks(retimed)[1].id).toBe(tracks[1].id)
+  expect(readGlxGestures(retimed)[0].trigger).toEqual({ kind: 'time', seconds: 3.5 })
+  expect(glxMotionTracks(retimed).map(t => t.cue?.seconds)).toEqual([3.5, 3.5])
+  expect(retimed).toContain(original)
+  expect(retimed).toContain('<rect width="8" height="22"/>')
+})
+
 it('retargets one image gesture, picks a live drop and page, and shares one timing value with the track', async () => {
   const initial = parseProject({
     manifest: { schemaVersion: 2, projectId: 'actions', title: '手势', entry: 'index.html' },

@@ -1,10 +1,12 @@
 import { z } from 'zod'
+import { fileResourceMime } from '../../shared/document/fileResourceMime'
 import { glxImageDisplaySchema, isGlxImage } from '../../shared/workbench/glxImageDisplay'
 import { canClickPlacement } from '../../shared/workbench/glxPlacementAction'
 import { wordTargetSchema } from '../../shared/workbench/officeFields'
 import { columnPermutationSchema, rowPermutationSchema, workbookStructureOperations } from '../../shared/workbench/workbookStructureSchema'
 import { position } from '../../shared/workbench/xlsxCoordinates'
 import { isSourcePath, sourceIndex } from './projectPaths'
+export { followAnchors } from './placementCopies'
 
 const object = z.strictObject
 export const id = z.string().min(1).refine(s => !!s.trim() && !/^\s*=|<\/?[a-z][^>]*>|[\x00-\x1f]/i.test(s), 'Expected a name, not markup or a formula')
@@ -49,6 +51,11 @@ export const page = object({
 export const mediaClip = object({ start: z.number().nonnegative(), end: size.optional() })
   .refine(c => c.end === undefined || c.end > c.start, '出点须晚于入点')
   .describe('Playback range in seconds on the original media timeline. Omit end to play to the end.')
+export const isMediaPath = (path: string) => /^(audio|video)\//.test(fileResourceMime(path))
+const mediaSettings = object({
+  autoplay: z.boolean(), loop: z.boolean(), muted: z.boolean(), controls: z.boolean(),
+  volume: z.number().min(0).max(1), playbackRate: z.number().min(.25).max(4), fit: z.enum(['cover', 'contain', 'fill']),
+}).partial()
 const sheetRange = z.string().trim().toUpperCase().refine(value => {
   const [start, end = start, extra] = value.split(':')
   const a = position(start), b = position(end)
@@ -61,27 +68,29 @@ const officeView = z.discriminatedUnion('format', [
   object({ format: z.literal('pptx'), slidePart: id }),
 ])
 export const block = object({
-  id, pageId: id, path: sourcePath, shared: z.boolean().default(true), groupId: id.optional(),
+  id, pageId: id, path: sourcePath, shared: z.boolean().default(true), groupId: id.optional(), anchorId: id.optional(),
   name: id.optional(), locked: z.boolean().optional(), hidden: z.boolean().optional(),
   initiallyHidden: z.boolean().optional(), rotation: z.number().optional(), opacity: z.number().min(0).max(1).optional(),
   fit: z.enum(['scale', 'reflow']).optional(), sourceWidth: size.optional(), sourceHeight: size.optional(),
   global: object({ layer: z.enum(['front', 'back']), mode: z.enum(['all', 'only', 'except']), pageIds: z.array(id).optional() }).optional(),
   frame: object({ x: z.number(), y: z.number(), w: size, h: size, z: z.int() }),
   image: glxImageDisplaySchema.optional(), officeView: officeView.optional(),
-  captions: sourcePath.regex(/\.vtt$/i).optional(),
+  captions: sourcePath.regex(/\.vtt$/i).optional(), media: mediaSettings.optional(),
   clip: mediaClip.optional(), outlets, onClick: placementClick.optional(),
 })
 const adjusted = block.shape.frame.omit({ z: true }).partial()
 export const blockPatch = object({
-  name: id.nullable(), groupId: id.nullable(), pageId: id,
+  name: id.nullable(), groupId: id.nullable(), anchorId: id.nullable(), pageId: id,
   locked: z.boolean().nullable(), hidden: z.boolean().nullable(), initiallyHidden: z.boolean().nullable(),
   rotation: z.number().nullable(), opacity: block.shape.opacity.nullable(), fit: block.shape.fit.nullable(),
   sourceWidth: size.nullable(), sourceHeight: size.nullable(), global: block.shape.global.nullable(), onClick: placementClick.nullable(),
   officeView: officeView.nullable(),
+  path: sourcePath.describe('Replace a media source with media, or an SVG with another SVG.'),
+  captions: block.shape.captions.nullable(), media: mediaSettings.nullable(),
 }).partial()
 const cameraFields = object({
   id, pageId: id, name: id, blockId: id.optional(),
-  initial: z.boolean().optional(), seconds: z.number().nonnegative().optional(), easing: id.optional(),
+  initial: z.boolean().optional(), seconds: z.number().nonnegative().optional(), easing: id.optional(), rotation: z.number().optional(),
   viewport: object({ x: z.number(), y: z.number(), w: size, h: size }).optional(),
 })
 export const camera = cameraFields
@@ -89,6 +98,10 @@ export const camera = cameraFields
   .describe('Choose one target: blockId or viewport in page coordinates.')
 export const cameraPatch = cameraFields.omit({ id: true, pageId: true }).partial()
   .refine(c => !c.blockId || !c.viewport, 'ambiguous-camera-target')
+export const route = object({
+  id, name: id, initial: z.boolean().optional(),
+  stops: z.array(object({ cameraId: id, label: z.string().optional(), revealBlockIds: z.array(id).optional() })),
+})
 export const state = object({
   id, pageId: id, name: id, initial: z.boolean().optional(), visibleBlockIds: z.array(id).optional(),
 })
@@ -122,6 +135,7 @@ const copyOrigin = { sourceIds: z.array(id).optional() }
 export const canvasSchema = object({
   blocks: z.array(block.extend({ adjusted: adjusted.optional() })),
   cameras: z.array(camera.safeExtend(copyOrigin)), states: z.array(state.extend(copyOrigin)),
+  routes: z.array(route).optional(),
 })
 const cell = z.string().trim().toUpperCase().refine(address => !!position(address), 'invalid-cell')
 export function directCell(field: string) {
@@ -132,7 +146,7 @@ const workbook = { path: bookPath, sheet: id, sheetAlias: id.optional(), aliases
   pages: z.array(sourcePath).optional().describe('Allowed web source files. Omit for all, [] for none.') }
 const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()])
 const movement = z.union([...workbookStructureOperations.map(schema => schema.strict()), rowPermutationSchema, columnPermutationSchema])
-export const publishedCells = object({ ...workbook, cells: z.array(cell).min(1) })
+export const publishedCells = object({ ...workbook, cells: z.array(cell).min(1), frozen: z.record(cell, scalar).optional() })
 export const bindingsSchema = object({
   links: z.array(binding),
   workbookMoves: z.array(object({ path: bookPath, edits: z.array(movement) })).optional(),
@@ -176,11 +190,28 @@ export function blockOnPage(block: Block, pageId: string) {
 }
 
 /** One shared source has one destination even after adding or copying a page. */
-export function canDropPlacement({ deck }: Pick<ProjectData, 'deck'>, source: Block, target: Block) {
-  if (source.id === target.id || !isGlxImage(source.path)) return false
+function sharesPages({ deck }: Pick<ProjectData, 'deck'>, source: Block, target: Block) {
+  if (source.id === target.id) return false
   if (!source.global) return blockOnPage(target, source.pageId)
   if (!target.global || (source.global.mode !== 'only' && target.global.mode === 'only')) return false
   return deck.pages.every(p => !blockOnPage(source, p.id) || blockOnPage(target, p.id))
+}
+
+export function canDropPlacement(project: Pick<ProjectData, 'deck'>, source: Block, target: Block) {
+  return isGlxImage(source.path) && sharesPages(project, source, target)
+}
+
+export function canAnchorPlacement(project: Pick<ProjectData, 'deck' | 'canvas'>, follower: Block, target: Block) {
+  if (!sharesPages(project, follower, target)) return false
+  const seen = new Set([follower.id])
+  let item: Block | undefined = target
+  while (item?.anchorId) {
+    if (seen.has(item.anchorId)) return false
+    seen.add(item.id)
+    const parent: string = item.anchorId
+    item = project.canvas.blocks.find(b => b.id === parent)
+  }
+  return true
 }
 
 /** Back to front, including editor-hidden and locked placements for the layer list. */
@@ -200,6 +231,11 @@ export function initialCamera({ canvas }: Pick<ProjectData, 'canvas'>, pageId: s
   const shown = state === undefined ? canvas.states.find(s => s.pageId === pageId && s.initial) : state
   const target = canvas.blocks.find(b => b.id === camera.blockId)
   return target && blockOnPage(target, pageId) && blockVisibleForReader(target, shown) ? camera : undefined
+}
+
+/** A temporary presentation selection never changes the saved route or first camera. */
+export function cameraRoute({ canvas }: Pick<ProjectData, 'canvas'>, routeId?: string) {
+  return canvas.routes?.find(r => routeId === undefined ? r.initial : r.id === routeId)
 }
 
 /** Axis-aligned bounds of a placement rotated around its centre, in page coordinates. */
@@ -270,6 +306,7 @@ export function parseProject(input: unknown): ProjectData {
   const getPage = unique(deck.pages)
   const getBlock = unique(canvas.blocks)
   const getCamera = unique(canvas.cameras)
+  unique(canvas.routes ?? [])
   unique(canvas.states)
   unique(bindings.links)
   unique(bindings.trials ?? [])
@@ -317,10 +354,22 @@ export function parseProject(input: unknown): ProjectData {
         throw new Error('「' + (b.name ?? b.path) + '」的拖入落点应为同页其他对象，且覆盖拖动对象的适用范围。请改指或解除。')
       checkTarget(b.onClick)
     }
-    if (b.clip && !manifest.media?.includes(b.path)) throw new Error('只能裁剪音视频对象')
+    if (b.anchorId && !sharesPages(data, b, getBlock(b.anchorId))) throw new Error('跟随框必须为同页其他对象，且覆盖当前对象的适用范围。')
+    if (b.clip && !manifest.media?.includes(b.path) && !isMediaPath(b.path)) throw new Error('只能裁剪音视频对象')
+    if (b.media && !isMediaPath(b.path)) throw new Error('播放设置仅适用于音视频对象')
     if (b.captions) b.captions = file(b.captions)
     if (owners.has(b.path) && !(owners.get(b.path) && b.shared)) throw new Error('private-source-reused')
     owners.set(b.path, b.shared)
+  }
+  const checked = new Set<string>()
+  for (const b of canvas.blocks) {
+    if (!b.anchorId || checked.has(b.id)) continue
+    const path = new Set<string>()
+    for (let node = b; node.anchorId && !checked.has(node.id); node = getBlock(node.anchorId)) {
+      if (path.has(node.id)) throw new Error('跟随框不能形成循环。')
+      path.add(node.id)
+    }
+    for (const item of path) checked.add(item)
   }
   const initialCameras = new Set<string>()
   for (const c of canvas.cameras) {
@@ -328,6 +377,19 @@ export function parseProject(input: unknown): ProjectData {
     if (c.initial && initialCameras.has(c.pageId)) throw new Error('multiple-initial-cameras')
     if (c.initial) initialCameras.add(c.pageId)
     if (c.blockId && !blockOnPage(getBlock(c.blockId), c.pageId)) throw new Error('wrong-camera-page')
+  }
+  if (canvas.routes) {
+    if (canvas.routes.filter(r => r.initial).length > 1) throw new Error('只能设置一条默认路线。')
+    for (const r of canvas.routes) for (const stop of r.stops) {
+      const c = getCamera(stop.cameraId)
+      const ids = stop.revealBlockIds
+      if (!ids) continue
+      if (new Set(ids).size !== ids.length) throw new Error('同一停靠点不能重复展开同一对象。')
+      for (const id of ids) {
+        const b = getBlock(id)
+        if (id === c.blockId || b.global || b.pageId !== c.pageId) throw new Error('分步展开只能选择镜头所在页的其他本页对象。')
+      }
+    }
   }
   const initial = new Set<string>()
   for (const s of canvas.states) {
@@ -343,7 +405,7 @@ export function parseProject(input: unknown): ProjectData {
   for (const { from, to } of bindings.links) {
     from.path = file(from.path)
     to.path = file(to.path)
-    if ((to.prefix || to.suffix) && !/\.(?:html?|json)$/i.test(to.path)) throw new Error('前后缀仅适用于网页和 JSON 字段')
+    if ((to.prefix || to.suffix) && !/\.(?:html?|svg|json)$/i.test(to.path)) throw new Error('前后缀仅适用于网页、SVG 和 JSON 字段')
     if (/\.xlsx$/i.test(from.path) && directCell(from.field) && (!from.sheet || from.offset))
       throw new Error('单元格来源需要工作表名称，偏移只适用于具名区域。')
     if (from.wordTarget && (!/\.docx$/i.test(from.path) || from.wordTarget.kind === 'field' && from.wordTarget.id !== from.field))
@@ -359,7 +421,7 @@ export function parseProject(input: unknown): ProjectData {
     histories.add(item.path)
   }
   for (const item of [...bindings.publicCells ?? [], ...bindings.trials ?? []]) {
-    if (!('frozen' in item && item.frozen)) item.path = file(item.path)
+    if (!item.frozen) item.path = file(item.path)
     if (item.pages) item.pages = [...new Set(item.pages.map(file))]
   }
   const sheets = new Set<string>()
@@ -406,6 +468,7 @@ export function projectSummary(data: ProjectData, revision: number, pageId = dat
     pageId, width: current.width, height: current.height, blocks,
     selection: selection.filter(key => blocks.some(b => b.id === key)),
     cameras: canvas.cameras.filter(c => c.pageId === pageId),
+    ...(canvas.routes && { routes: canvas.routes }),
     states: canvas.states.filter(s => s.pageId === pageId).map(({ id, name }) => ({ id, name })),
   })
 }

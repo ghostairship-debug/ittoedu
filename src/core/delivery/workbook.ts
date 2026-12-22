@@ -80,7 +80,7 @@ async function calculateSheet(view: Selection, input: XlsxCalculationInput, calc
     return values
   }
 
-  const cells = await read(input, view.publicCells.flatMap(row => row.cells))
+  const cells = await read(input, view.publicCells.flatMap(row => row.frozen ? [] : row.cells))
   const columns: Series['columns'] = {}
   if (trial && !trial.frozen) {
     const { input: key, minimum, maximum, outputs } = trial
@@ -109,7 +109,10 @@ function publish(view: Selection, result?: Awaited<ReturnType<typeof calculateSh
     const key = row.aliases?.[cell] ?? cell
     if (declared.has(key) && declared.get(key) !== cell) throw new Error('重复的公开单元格别名 ' + key)
     declared.set(key, cell)
-    cells[key] = placement.cells[cell] = result!.cells[cell]
+    if (row.frozen) {
+      if (!Object.hasOwn(row.frozen, cell)) throw new Error(name + '!' + cell + ' 缺少固定读数，请重新选择来源。')
+      cells[key] = row.frozen[cell]
+    } else cells[key] = placement.cells[cell] = result!.cells[cell]
   }
   if (!trial) return { name, cells, placement }
   const { minimum, maximum, initial, frozen } = trial
@@ -138,7 +141,7 @@ export async function precomputeWorkbook(project: ProjectData, adapter?: Workboo
   const results = new Map<string, Awaited<ReturnType<typeof calculateSheet>>>()
   let book: { path: string; input: XlsxCalculationInput } | undefined
   for (const view of requested) {
-    if (!view.publicCells.length && view.trial?.frozen) continue
+    if (view.publicCells.every(row => row.frozen) && (!view.trial || view.trial.frozen)) continue
     const { path, sheet } = view
     const bytes = project.files[path]
     if (!adapter || !(bytes instanceof Uint8Array)) throw new Error('缺少工作簿或计算接口 ' + path)

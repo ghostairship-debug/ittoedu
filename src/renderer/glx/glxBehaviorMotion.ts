@@ -37,6 +37,12 @@ export function motionRule(name: string, steps: Sequence) {
   return `@keyframes ${name} { ${body.join(' ')} }`
 }
 
+// Gesture playback adds this ordinary class to the chosen element. Keep
+// timing on each CSS rule so the same track remains editable on the timeline.
+export function gestureMotionCss(name: string, accent: Accent, delay = 0) {
+  return `.${name} { animation: ${name} 0.45s ease-in-out ${delay}s backwards; }\n` + motionRule(name, [[accent]])
+}
+
 export function motionSequence(rules: HtmlSourceStyleRule[], name: string): Sequence | undefined {
   const rows = rules.filter(rule => rule.context[0] === '@keyframes ' + name)
   if (!rows.length) return

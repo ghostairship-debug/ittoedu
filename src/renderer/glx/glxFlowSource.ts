@@ -1,6 +1,6 @@
 import { blocksForPage, entryPage, type ProjectData } from '../../core/v2/guolingProject'
 import { canClickPlacement } from '../../shared/workbench/glxPlacementAction'
-import { inspectFlowHtml, type FlowItem, type Route } from './glxFlowHtml'
+import { inspectFlowHtml, type FlowItem, type Route } from '../../core/v2/glxFlowHtml'
 import { placementTriggers, writeFlow } from './glxFlowWrite'
 import type { Operations, RailChange } from './glxPageOperations'
 

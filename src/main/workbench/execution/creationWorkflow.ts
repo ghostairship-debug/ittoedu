@@ -15,6 +15,7 @@ import type { ViewObservationSnapshot } from '../../../shared/workbench/viewObse
 import { resolveTaskSourceBindings, validateSealedTaskModuleBindings, type SealedTaskModuleBindings } from '../../../shared/workbench/taskSourceBindings'
 import { createGlxModel, type GlxV2Driver } from '../../../core/drivers/GlxV2Driver'
 import type { DocumentToolGateway } from '../../../core/tools/DocumentToolGateway'
+import { readWorkflowSource } from '../projectFiles/readWorkflowSource'
 import { captureProgramOriginal } from '../htmlImport/programOriginal'
 import { extractHtmlResources } from '../../../core/htmlImport/extractHtmlResources'
 import type { ImportDiagnostic } from '../../../core/htmlImport/types'
@@ -206,6 +207,7 @@ export interface GlxWorkflowSources {
   pages: { path: string; title?: string }[]
   bindings?: ProjectData['bindings']
   sourceDiagnostics?: string[]
+  liveWorkbook?: { path: string; filename: string }
 }
 export type ResolveGlxWorkflowSources = (input: GlxWorkflowManuscript) => Promise<GlxWorkflowSources>
 
@@ -265,13 +267,21 @@ export function resolveGlxWorkflowSources(gateway: DocumentToolGateway, runId: s
     }
     const workbook = 'workbook' in manuscript && manuscript.workbook
     let bindings: ProjectData['bindings'] | undefined
+    let liveWorkbook: GlxWorkflowSources['liveWorkbook']
     if (workbook) {
-      if (workbook.live) fail('workflow-workbook-external', 'GLX 当前支持在工程内编辑并联动 Excel，不能自动跟随外部文件。未创建静态副本。')
-      const source = workbook.attachmentId ? await readers.workbookAttachment(runId, workbook.attachmentId)
+      // A live link follows a saved workspace file, never an attachment,
+      // a job artifact, or another editor's uncommitted workbook.
+      const workspaceRoot = workbook.live && gateway.runFileAccess(runId)?.workspaceRoot
+      if (workbook.live && (!workspaceRoot || !workbook.from || resolveJobArtifactSource(workbook.from)))
+        fail('workflow-workbook-external', '跟随保存需要已授权工作空间内的 XLSX 文件。')
+      const source = workspaceRoot
+        ? await readWorkflowSource({ from: workbook.from!, fileAccess: { workspaceRoot, permission: 'workspace' } })
+        : workbook.attachmentId ? await readers.workbookAttachment(runId, workbook.attachmentId)
         : await gateway.workflowSource(runId, workbook.from!)
       const filename = 'name' in source ? source.name : source.filename
       const path = 'originals/' + posix.basename(filename.replace(/\\/g, '/'))
       add(path, source.bytes)
+      if (workbook.live) liveWorkbook = { path, filename }
       const sheets = new Map<string, Set<string>>()
       for (const value of workbook.read) {
         const split = value.lastIndexOf('!')
@@ -282,7 +292,7 @@ export function resolveGlxWorkflowSources(gateway: DocumentToolGateway, runId: s
       }
       bindings = { links: [], publicCells: [...sheets].map(([sheet, cells]) => ({ path, sheet, cells: [...cells] })) }
     }
-    return { files: Object.fromEntries(files), pages, bindings, ...(issues.size ? { sourceDiagnostics: [...issues] } : {}) }
+    return { files: Object.fromEntries(files), pages, bindings, ...(liveWorkbook && { liveWorkbook }), ...(issues.size ? { sourceDiagnostics: [...issues] } : {}) }
   }
 }
 
@@ -292,7 +302,7 @@ const glxPageId = (i: number) => i ? 'page-' + (i + 1) : 'start'
 export async function prepareGlxWorkflowCreation(input: unknown, resolveSources?: ResolveGlxWorkflowSources) {
   const { destination, manuscript } = glxWorkflowCreateSchema.parse(input)
   if (!resolveSources) fail('workflow-source-unavailable', '当前宿主没有提供已授权的工程来源')
-  const { files, pages, bindings, sourceDiagnostics } = await resolveSources(manuscript)
+  const { files, pages, bindings, sourceDiagnostics, liveWorkbook } = await resolveSources(manuscript)
   if (!pages.length) fail('workflow-source-empty', '没有可装配的 HTML 页面')
   const resolve = sourceIndex(Object.keys(files))
   const operations: ProjectEditInput['operations'] = pages.map((page, i) => {
@@ -307,7 +317,7 @@ export async function prepareGlxWorkflowCreation(input: unknown, resolveSources?
   const model = createGlxModel({ title, entry: resolve(pages[0].path), files })
   if (bindings) model.resources.assets['.guoling/bindings.json'] = Buffer.from(JSON.stringify(bindings))
   modelToProjectData(model)
-  return { model, operations, destination, sourceDiagnostics }
+  return { model, operations, destination, sourceDiagnostics, ...(liveWorkbook && { liveWorkbook }) }
 }
 
 /** The existing-project recipe is for a selected factory-empty page. Reuse

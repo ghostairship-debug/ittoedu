@@ -1,5 +1,6 @@
 import { cssLanguage } from '@codemirror/lang-css'
-import { cssImportReferences } from '../../shared/composition/projectReferences'
+import { cssImportReferences, cssUrlReferences } from '../../shared/composition/projectReferences'
+import { sourceImports, type SourceSyntaxNode } from '../../shared/html/modules/sourceSyntax'
 import { parseHtmlSourceDocument } from '../../shared/html/htmlSourceParser'
 import { decodeHtmlEntities, parseHtmlStartTag, scanHtmlSource } from '../../shared/html/htmlSourceScanner'
 import { escapeHtmlAttribute, escapeHtmlText } from '../../shared/html/htmlSourceEscaping'
@@ -12,7 +13,7 @@ import { scanPageText } from '../../shared/runtimeText/scanPageText'
 import type { DefaultTreeAdapterTypes as Html } from 'parse5'
 
 export type StyleKind = 'color' | 'font' | 'size'
-export type SearchKind = StyleKind | 'file' | 'page' | 'text' | 'data' | 'program' | 'change' | 'issue'
+export type SearchKind = StyleKind | 'file' | 'page' | 'text' | 'data' | 'program' | 'change' | 'issue' | 'source' | 'usage' | 'manual'
 export type SearchField = {
   kind: SearchKind; label: string; value: string; from?: number; to?: number
   edit?: 'text' | 'html' | StyleKind
@@ -106,15 +107,28 @@ function inlineFields(raw: string, decoded: string, offset: number, quote: Searc
 }
 
 export function searchSource(path: string, source: string, links: Set<string>, refsOnly = false) {
-  const fields: SearchField[] = [], refs: { ref: string; hidden: boolean }[] = []
+  const fields: SearchField[] = [], refs: { ref: string; hidden: boolean; from?: number; to?: number; module?: boolean }[] = []
   const actions: { target: string; from: number; to: number }[] = []
   const add = (field: SearchField) => fields.push(field)
-  const reference = (raw: string | undefined, hidden = false) => {
+  const reference = (raw: string | undefined, hidden = false, from?: number, to?: number, module?: boolean) => {
     const ref = raw?.trim()
-    if (ref && !/^(?:[a-z][\w+.-]*:|\/|#)/i.test(ref)) refs.push({ ref, hidden })
+    if (ref && !/^(?:[a-z][\w+.-]*:|\/\/|#)/i.test(ref)) refs.push({ ref, hidden, from, to, module })
+  }
+  function moduleLinks(code: string, start: number) {
+    if (!/\b(?:import|export|require|URL)\b/.test(code)) return
+    const link = (node: SourceSyntaxNode) => {
+      const ref = String(node.value)
+      if (/^(?:\.{1,2})?\//.test(ref)) reference(ref, false, start + node.start + 1, start + node.end - 1, true)
+    }
+    sourceImports(code, undefined, link, undefined, link)
   }
   function sheet(css: string, offset: number) {
-    if (/@import\b/i.test(css)) for (const item of cssImportReferences(css)) reference(item.reference)
+    const imports = /@import\b/i.test(css) ? cssImportReferences(css) : []
+    for (const item of imports) reference(item.reference, false, offset + item.start, offset + item.end)
+    if (/url\(/i.test(css)) for (const item of cssUrlReferences(css)) {
+      if (!imports.some(imp => item.start >= imp.start && item.end <= imp.end))
+        reference(item.reference, false, offset + item.start, offset + item.end)
+    }
     if (!refsOnly) styleFields(css, offset, add)
   }
   let outlets: string[] = []
@@ -139,8 +153,15 @@ export function searchSource(path: string, source: string, links: Set<string>, r
     }
     hidden ||= 'hidden' in attrs || attrs['aria-hidden'] === 'true' || (name === 'dialog' && !('open' in attrs)) ||
       /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(attrs.style ?? '')
-    if (['link', 'img', 'script', 'source', 'video', 'audio', 'iframe'].includes(name))
-      reference(name === 'link' ? attrs.href : attrs.src, hidden)
+    if (['link', 'img', 'script', 'source', 'video', 'audio', 'iframe', 'style'].includes(name)) {
+      const attribute = name === 'link' ? 'href' : 'src'
+      const span = node.sourceCodeLocation?.attrs?.[attribute]
+      reference(attrs[attribute], hidden, span?.startOffset, span?.endOffset)
+    }
+    if (name === 'script' && !attrs.src && node.sourceCodeLocation?.startTag && node.sourceCodeLocation.endTag) {
+      const start = node.sourceCodeLocation.startTag.endOffset
+      moduleLinks(source.slice(start, node.sourceCodeLocation.endTag.startOffset), start)
+    }
     if (name === 'style') {
       const start = node.sourceCodeLocation?.startTag?.endOffset, end = node.sourceCodeLocation?.endTag?.startOffset
       if (start !== undefined && end !== undefined && (!attrs.type || attrs.type === 'text/css'))
@@ -163,14 +184,15 @@ export function searchSource(path: string, source: string, links: Set<string>, r
   }
   try {
     const html = /\.html?$/i.test(path)
-    if (html) {
+    if (html || /\.vue$/i.test(path)) {
       if (!refsOnly || /(?:\bsrc|\bhref)\s*=|@import\b/i.test(source))
         for (const node of parseHtmlSourceDocument(source).childNodes) visit(node, '', false, false)
-      if (refsOnly) return { fields, refs, outlets, actions }
+      if (refsOnly || !html) return { fields, refs, outlets, actions }
       for (const d of scanHtmlSource(source).diagnostics) add({ kind: 'issue', label: d.message,
         value: '检查此处的结束标记，确认后续内容能正常显示。', issue: 'error', from: d.span.start, to: d.span.end })
       outlets = glxBehaviorOutlets(source)
     } else if (/\.css$/i.test(path)) sheet(source, 0)
+    else if (/\.[cm]?[jt]sx?$/i.test(path)) moduleLinks(source, 0)
     else if (!refsOnly && /\.(?:txt|md|markdown)$/i.test(path)) {
       for (const line of source.matchAll(/[^\r\n]+/g))
         add({ kind: 'text', label: '原文', value: line[0], from: line.index, to: line.index! + line[0].length,

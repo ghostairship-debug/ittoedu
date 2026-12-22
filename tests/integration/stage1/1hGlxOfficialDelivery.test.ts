@@ -90,6 +90,27 @@ it('exports the live GLX project through document.export and extracts the exact 
   expect(await fs.readFile(original)).toEqual(card)
 })
 
+it('honors explicit GLX page and program scopes through document.export without changing the draft', async () => {
+  const { root, host, draft, session, runId } = await fixture()
+  const edit = await host.tools.execute(runId, 'add', { name: 'project.edit', input: {
+    expectedRevision: draft.revision, operationId: 'add', operations: [{ op: 'page.add', page: {
+      id: 'other', path: 'card.html', title: '单独分享', width: 800, height: 600,
+    } }],
+  } })
+  expect(edit).toMatchObject({ kind: 'read' })
+  const current = session.read()
+  for (const [index, scope] of [{ pageIds: ['other'] }, { programPath: 'card.html' }].entries()) {
+    const destination = 'part-' + index + '.html'
+    const result = await host.tools.execute(runId, 'publish-' + index, { name: 'document.export',
+      input: { destination, format: 'html-offline', options: { scope } } })
+    expect(result, JSON.stringify(result)).toMatchObject({ kind: 'read', data: { status: 'written', exportedRevision: current.revision } })
+    const html = await fs.readFile(path.join(root, destination), 'utf8')
+    expect(html).toContain('新放置的卡片')
+    expect(html).not.toMatch(/正文|无关作者原稿/)
+  }
+  expect(session.read()).toMatchObject({ revision: current.revision, dirty: true, undoDepth: current.undoDepth })
+})
+
 it('delivers a saved GLX revision despite newer edits and never substitutes it when the requested revision is missing', async () => {
   const { root, host, draft, session, runId, deliveries } = await fixture()
   await host.internalAPI.save(draft.documentId, path.join(root, 'preserved.glx'))

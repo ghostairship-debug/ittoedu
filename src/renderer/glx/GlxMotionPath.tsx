@@ -1,10 +1,49 @@
 import { useState, type PointerEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { svgPathPoints } from '../../shared/html/svgPathPoints'
 import type { FrameEdit, GlxMotionTrack } from '../../shared/html/v2/glxMotionTypes'
 import type { EditorHit } from './glxSourceEditing'
 
 type Point = { x: number; y: number }
 type Handle = Point & { percent: number; at?: number }
+
+// The first gesture defines the destination. A straight quadratic with a
+// midpoint handle can then be bent without converting between motion models.
+export function GlxDrawPath({ frame, hit, disabled, finish }: {
+  frame: HTMLIFrameElement; hit: EditorHit; disabled: boolean; finish(path: string): void
+}) {
+  const [point, move] = useState<Point>()
+  const host = frame.parentElement
+  if (!host) return null
+  const start = { x: hit.rect.x + hit.rect.width / 2, y: hit.rect.y + hit.rect.height / 2 }
+  function local(event: PointerEvent<SVGSVGElement>) {
+    return new DOMPoint(event.clientX, event.clientY).matrixTransform(event.currentTarget.getScreenCTM()!.inverse())
+  }
+  return createPortal(<svg className="glx-time-path" aria-label="选择运动终点"
+    onPointerDown={event => {
+      if (disabled || event.button !== 0) return
+      event.preventDefault()
+      event.stopPropagation()
+      event.currentTarget.setPointerCapture(event.pointerId)
+      move(local(event))
+    }} onPointerMove={event => {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) move(local(event))
+    }} onPointerCancel={() => move(undefined)}
+    onPointerUp={event => {
+      if (disabled || !event.currentTarget.hasPointerCapture(event.pointerId)) return
+      move(undefined)
+      const p = local(event), dx = p.x - start.x, dy = p.y - start.y
+      const [a, b, c, d] = hit.inverse
+      const x = +(dx * a + dy * c).toFixed(2), y = +(dx * b + dy * d).toFixed(2)
+      if (Math.hypot(x, y) > 1) finish('M0 0 Q' + [x / 2, y / 2, x, y].join(' '))
+    }}>
+    <circle cx={start.x} cy={start.y} r={7} data-current="true" />
+    {point && <>
+      <polyline points={start.x + ',' + start.y + ' ' + point.x + ',' + point.y}/>
+      <circle cx={point.x} cy={point.y} r={6}/>
+    </>}
+  </svg>, host)
+}
 function pixels(value?: string) {
   if (!value || value === 'none') return { x: 0, y: 0 }
   const parts = value.trim().split(/\s+/)
@@ -18,6 +57,7 @@ export function motionGeometry(hit: EditorHit, track: GlxMotionTrack) {
   const current = pixels(hit.translate)
   const [a, b, c, d] = hit.inverse, det = a * d - b * c
   if (!track.editableFrames || !current || !Number.isFinite(det) || !det ||
+      (!track.curve && track.frames.some(f => 'offset-path' in f.values || 'offset-distance' in f.values)) ||
       track.path.length !== hit.box.length || !track.path.every((p, i) => p.index === hit.box[i].index && p.name === hit.box[i].name)) return
   const { x, y, width, height } = hit.rect
   const center = { x: x + width / 2, y: y + height / 2 }
@@ -39,7 +79,57 @@ export function motionGeometry(hit: EditorHit, track: GlxMotionTrack) {
     const px = (n: number) => +n.toFixed(2) + 'px'
     return px(current!.x + a * dx + c * dy) + ' ' + px(current!.y + b * dx + d * dy)
   }
-  return { handles, translate }
+  return { handles, translate, curveMatrix: [d / det, -b / det, -c / det, a / det, center.x, center.y] }
+}
+
+// Existing authored paths can have a different offset-anchor or use another
+// reference box. In that case show their own coordinate system in the panel.
+export function GlxMotionCurve({ frame, matrix, d, edit, disabled }: {
+  frame?: HTMLIFrameElement
+  matrix?: number[]
+  d: string
+  edit(d: string): void
+  disabled: boolean
+}) {
+  const [drag, move] = useState<{ index: number; path: string }>()
+  const base = svgPathPoints(d), points = drag ? svgPathPoints(drag.path) : base
+  const xs = base.map(p => p.x), ys = base.map(p => p.y)
+  const x = Math.min(...xs), y = Math.min(...ys)
+  const width = Math.max(1, Math.max(...xs) - x), height = Math.max(1, Math.max(...ys) - y)
+  const host = matrix && frame?.parentElement
+  const r = host ? 6 : Math.max(width, height) * .034
+  function pathAt(event: PointerEvent<SVGGElement>) {
+    const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(event.currentTarget.getScreenCTM()!.inverse())
+    return base[drag!.index].move(+p.x.toFixed(2), +p.y.toFixed(2))
+  }
+  const view = <svg className={host ? 'glx-time-path' : 'glx-curve-panel'} aria-label="编辑运动曲线"
+    viewBox={host ? undefined : [x - r * 2, y - r * 2, width + r * 4, height + r * 4].join(' ')}>
+    <g transform={host ? 'matrix(' + matrix.join(' ') + ')' : undefined}
+      onPointerDown={event => {
+        const index = (event.target as Element).getAttribute('data-point')
+        if (disabled || event.button !== 0 || index === null) return
+        event.preventDefault()
+        event.stopPropagation()
+        event.currentTarget.setPointerCapture(event.pointerId)
+        move({ index: Number(index), path: d })
+      }} onPointerCancel={() => move(undefined)}
+      onPointerMove={event => {
+        if (drag && event.currentTarget.hasPointerCapture(event.pointerId)) move({ ...drag, path: pathAt(event) })
+      }} onPointerUp={event => {
+        if (!drag || !event.currentTarget.hasPointerCapture(event.pointerId)) return
+        move(undefined)
+        if (!disabled && drag.path !== d) edit(pathAt(event))
+      }}>
+      <path d={drag?.path ?? d} />
+      {points.map((p, i) => <g key={i}>
+        {p.anchors.map((a, j) => <line key={j} x1={a.x} y1={a.y} x2={p.x} y2={p.y} />)}
+        <circle cx={p.x} cy={p.y} data-point={i} data-current={p.kind === 'control'} r={r}>
+          <title>{p.kind === 'control' ? '曲线控制点' : '路径节点'} · {p.x}，{p.y}</title>
+        </circle>
+      </g>)}
+    </g>
+  </svg>
+  return host ? createPortal(view, host) : view
 }
 
 export function GlxMotionPath({ frame, geometry, percent, edit, disabled }: {

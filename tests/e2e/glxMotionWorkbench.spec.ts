@@ -18,7 +18,9 @@ async function sample(file: string) {
     sheet('A', '开始', '<button id="pulse">查看须知</button>'),
     sheet('B', '须知', '<label><input type="checkbox" id="read">已阅读</label>' +
       '<p><button id="swipe">向左滑动确认</button></p><p id="hint" hidden>请先勾选已阅读</p>'),
-    sheet('C', '已确认', '<p>登记完成</p>'),
+    sheet('C', '已确认', '<img id="tips" width="110" height="86" alt="提示图" ' +
+      'src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22%3E%3Ccircle cx=%2244%22 cy=%2240%22 r=%2236%22 fill=%22teal%22/%3E%3C/svg%3E">' +
+      '<article><p>登记完成</p><p>请按时到达</p><p>请带好证件</p></article>'),
   ])
 }
 
@@ -117,6 +119,14 @@ test('无脚本原件添加动画和条件手势，时间轴仅预演，冷开�
     await motion(page)
     await visit(page, '须知', 'B')
     await gesture(page)
+    await visit(page, '已确认', 'C')
+    const reveal = await select(page, 'article p:first-child')
+    await page.getByRole('button', { name: /选择段落对象/ }).click()
+    await reveal.getByRole('button', { name: '点触发物' }).click()
+    await change(page, () => select(page, '#tips'))
+    await expect(reveal.getByLabel('逐次揭示触发物')).toHaveValue('#tips')
+    await expect(page.getByRole('button', { name: /查看引用与附件.*登记完成.*提示图.*逐次揭示 3 段/ })).toBeVisible()
+    await page.screenshot({ path: info.outputPath('reveal.png'), scale: 'css' })
     await save(page)
   })
   const saved = modelToProjectData(await readGlxModel(file))
@@ -145,5 +155,11 @@ test('无脚本原件添加动画和条件手势，时间轴仅预演，冷开�
     await expect(doc.locator('#read')).toBeChecked()
     await swipe(owner)
     await expect(doc.locator('h1')).toHaveText('已确认')
+    const shown = doc.locator('article p:visible')
+    await expect(shown).toHaveCount(0)
+    for (const count of [1, 2, 3]) {
+      await hit(owner, '#tips')
+      await expect(shown).toHaveCount(count)
+    }
   })
 })

@@ -3,8 +3,9 @@ import { posix } from 'node:path'
 import { z } from 'zod'
 import {
   binding, block, blockOnPage, blockPatch, blocksForPage, buildToc, camera, cameraPatch, deckSchema, id,
-  mediaClip, outletTarget, page, pageBackground, parseProject, publishedCells, sourcePath, state, visualFrame, type ProjectData,
+  isMediaPath, mediaClip, outletTarget, page, pageBackground, parseProject, publishedCells, route, sourcePath, state, visualFrame, type ProjectData,
 } from './guolingProject'
+import { followAnchors, redirectPlacement } from './placementCopies'
 import { assertSourcePath, pathKey } from './projectPaths'
 import { copyHtmlSource, extractHtmlSource } from './htmlLocation'
 
@@ -34,16 +35,19 @@ const operation = z.discriminatedUnion('op', [
   object({ op: z.literal('outlet.set'), pageId: id, blockId: id.optional(), id, target: outletTarget.nullable() }),
   object({ op: z.literal('block.place'), block }),
   object({ op: z.literal('block.update'), blockId: id, patch: blockPatch }),
-  object({ op: z.literal('block.move'), blockId: id, x: z.number(), y: z.number(), z: z.int().optional() }),
+  object({ op: z.literal('block.move'), blockId: id, x: z.number(), y: z.number(), z: z.int().optional(), pageId: id.optional() }),
   object({ op: z.literal('block.resize'), blockId: id, w: size, h: size }),
   object({ op: z.literal('block.trim'), blockId: id, clip: mediaClip.nullable().describe('Set playback range or null to restore the full original.') }),
   object({ op: z.literal('block.group'), blockIds: z.array(id).min(2), groupId: id }),
   object({ op: z.literal('block.ungroup'), groupId: id, pageId: id }),
   object({ op: z.literal('block.duplicate'), blockId: id, newBlockId: id, copyPath: sourcePath.optional() }),
+  object({ op: z.literal('block.copy'), copies: z.array(object({ blockId: id, newBlockId: id })).min(1),
+    dx: z.number().default(24), dy: z.number().default(24), pageId: id.optional() }),
   object({ op: z.literal('block.remove'), blockId: id }),
   object({ op: z.literal('camera.add'), camera }),
   object({ op: z.literal('camera.update'), cameraId: id, patch: cameraPatch, index: index.optional() }),
   object({ op: z.literal('camera.remove'), cameraId: id }),
+  object({ op: z.literal('route.set'), id, route: route.omit({ id: true }).nullable() }),
   object({ op: z.literal('state.add'), state }),
   object({ op: z.literal('state.update'), stateId: id, patch: state.pick({ name: true, initial: true, visibleBlockIds: true }).partial() }),
   object({ op: z.literal('state.remove'), stateId: id }),
@@ -166,13 +170,19 @@ function fitPage({ canvas }: ProjectData, page: Page, width: number, height: num
 
 function updateBlock({ canvas }: ProjectData, b: Block, patch: z.output<typeof blockPatch>) {
   if (patch.pageId !== undefined && (!b.global || patch.global !== null)) throw new Error('仅恢复全局对象为本页对象时可更换归属页')
+  if (patch.path && !(isMediaPath(b.path) && isMediaPath(patch.path) || /\.svg$/i.test(b.path) && /\.svg$/i.test(patch.path)))
+    throw new Error('仅可替换音视频来源，或将 SVG 改指另一份 SVG。')
+  if (patch.captions && !isMediaPath(patch.path ?? b.path)) throw new Error('字幕只能添加到音视频。')
   if (patch.onClick && patch.onClick.disabled === undefined && b.onClick?.disabled) patch.onClick.disabled = true
   for (const key of Object.keys(patch) as (keyof typeof patch)[]) {
     if (patch[key] === null) delete b[key]
     else if (patch[key] !== undefined) Object.assign(b, { [key]: patch[key] })
   }
   rememberSourceSize(b)
-  if (patch.global === undefined) return
+  if (patch.global !== undefined) detachOutOfScope(canvas, b)
+}
+
+function detachOutOfScope(canvas: ProjectData['canvas'], b: Block) {
   // A camera on a page that no longer includes this placement keeps its view
   // and incoming links, without continuing to follow an absent object.
   for (const c of canvas.cameras) if (c.blockId === b.id && !blockOnPage(b, c.pageId)) {
@@ -186,6 +196,39 @@ function updateBlock({ canvas }: ProjectData, b: Block, patch: z.output<typeof b
 }
 
 type RemovesTarget = Extract<Operation, { op: 'page.remove' | 'camera.remove' | 'block.remove' }>
+
+function routeChanges({ canvas }: ProjectData, op: Operation) {
+  if (!canvas.routes?.length) return []
+  const ids = new Set<string>()
+  let removeReveal: string | undefined
+  switch (op.op) {
+    case 'page.remove':
+      for (const c of canvas.cameras) if (c.pageId === op.pageId) ids.add(c.id)
+      break
+    case 'camera.remove': ids.add(op.cameraId); break
+    case 'block.remove':
+      for (const c of canvas.cameras) if (c.blockId === op.blockId) ids.add(c.id)
+      removeReveal = op.blockId
+      break
+    case 'camera.update': removeReveal = op.patch.blockId; break
+    case 'block.update': if (op.patch.global) removeReveal = op.blockId; break
+    case 'block.move':
+      if (op.pageId && canvas.blocks.find(b => b.id === op.blockId)?.pageId !== op.pageId) removeReveal = op.blockId
+      break
+  }
+  if (!ids.size && !removeReveal) return []
+  const removeFrom = (cameraId: string) => op.op !== 'camera.update' || op.cameraId === cameraId
+  return canvas.routes.filter(r => r.stops.some(s => ids.has(s.cameraId) ||
+    removeReveal && removeFrom(s.cameraId) && s.revealBlockIds?.includes(removeReveal))).map(route => {
+    const remaining = route.stops.filter(s => !ids.has(s.cameraId)).map(stop => {
+      if (!removeReveal || !removeFrom(stop.cameraId) || !stop.revealBlockIds?.includes(removeReveal)) return stop
+      const { revealBlockIds, ...rest } = stop
+      const keep = revealBlockIds.filter(id => id !== removeReveal)
+      return keep.length ? { ...rest, revealBlockIds: keep } : rest
+    })
+    return { route, remaining }
+  })
+}
 
 // Deleting a block also deletes cameras attached to it. Use exactly the same
 // incoming relations for conflict detection and for removing those links.
@@ -212,6 +255,7 @@ function clearInitialCamera(cameras: ProjectData['canvas']['cameras'], pageId: s
 function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFile: CopyFile) {
   const { deck: { pages }, canvas, bindings: { links } } = data
   const { blocks, cameras, states } = canvas
+  for (const { route, remaining } of routeChanges(data, op)) route.stops = remaining
   if (op.op === 'page.remove' || op.op === 'camera.remove' || op.op === 'block.remove') {
     for (const { owner, links, click } of incoming(data, op)) {
       if (links?.length) {
@@ -320,7 +364,7 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
         if (b.pageId !== op.pageId) continue
         const copy = duplicateBlock(copyFile, b, localId(b.id))
         redirectLocal(copy)
-        if (copy.onClick?.dropBlockId) copy.onClick.dropBlockId = copiedId(copy.onClick.dropBlockId)
+        redirectPlacement(copy, copiedId)
         blocks.push({ ...copy, pageId: op.newPageId })
       }
       for (const c of cameras.filter(c => c.pageId === op.pageId)) {
@@ -360,6 +404,11 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
       break
     case 'block.move': {
       const b = find(blocks, op.blockId)
+      if (op.pageId && op.pageId !== b.pageId) {
+        if (b.global) throw new Error('跨页剪切前，请先将全局对象改为本页对象。')
+        b.pageId = find(pages, op.pageId).id
+        detachOutOfScope(canvas, b)
+      }
       setFrame(b, { x: op.x, y: op.y })
       if (op.z !== undefined) b.frame.z = op.z
       changes.blockIds.add(op.blockId)
@@ -397,8 +446,47 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
       blocks.push(duplicateBlock(copyFile, find(blocks, op.blockId), op.newBlockId, op.copyPath))
       changes.blockIds.add(op.newBlockId)
       break
+    case 'block.copy': {
+      const ids = new Map(op.copies.map(({ blockId, newBlockId }) => [blockId, newBlockId]))
+      if (ids.size !== op.copies.length) throw new Error('duplicate-copy-member')
+      const originals = blocks.filter(b => ids.has(b.id))
+      if (originals.length !== ids.size) throw new Error('找不到待复制的对象。')
+      const groups = new Map<string, string>()
+      const usedNames = new Set(blocks.map(b => b.groupId))
+      for (const original of originals) {
+        const copy = duplicateBlock(copyFile, original, ids.get(original.id)!)
+        redirectPlacement(copy, id => ids.get(id) ?? id)
+        if (op.pageId) {
+          copy.pageId = op.pageId
+          delete copy.global
+        }
+        copy.frame.x += op.dx
+        copy.frame.y += op.dy
+        if (copy.adjusted?.x !== undefined) copy.adjusted.x += op.dx
+        if (copy.adjusted?.y !== undefined) copy.adjusted.y += op.dy
+        if (copy.groupId) {
+          const group = copy.groupId
+          if (!groups.has(group) && originals.some(b => b !== original && b.groupId === group)) {
+            const base = /^[0-9a-f]{8}-/i.test(group) ? copy.id : group + ' 副本'
+            let name = base
+            for (let i = 2; usedNames.has(name); i++) name = base + ' ' + i
+            groups.set(group, name)
+            usedNames.add(name)
+          }
+          if (groups.has(group)) copy.groupId = groups.get(group)
+          else delete copy.groupId
+        }
+        blocks.push(copy)
+        changes.blockIds.add(copy.id)
+      }
+      for (const s of states) if (s.visibleBlockIds && (!op.pageId || s.pageId === op.pageId)) {
+        for (const key of [...s.visibleBlockIds]) if (ids.has(key)) s.visibleBlockIds.push(ids.get(key)!)
+      }
+      break
+    }
     case 'block.remove':
       remove(blocks, op.blockId)
+      for (const b of blocks) if (b.anchorId === op.blockId) delete b.anchorId
       canvas.cameras = cameras.filter(c => c.blockId !== op.blockId)
       for (const s of states) if (s.visibleBlockIds) s.visibleBlockIds = s.visibleBlockIds.filter(id => id !== op.blockId)
       break
@@ -421,6 +509,18 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
       break
     }
     case 'camera.remove': remove(cameras, op.cameraId); break
+    case 'route.set': {
+      if (!op.route) {
+        remove(canvas.routes ?? [], op.id)
+        if (!canvas.routes?.length) delete canvas.routes
+        break
+      }
+      const routes = canvas.routes ??= []
+      const index = routes.findIndex(r => r.id === op.id)
+      if (op.route.initial) for (const r of routes) delete r.initial
+      routes[index < 0 ? routes.length : index] = { id: op.id, ...op.route }
+      break
+    }
     case 'state.add': states.push(op.state); break
     case 'state.update': Object.assign(find(states, op.stateId), op.patch); break
     case 'state.remove': {
@@ -449,6 +549,39 @@ function apply(data: ProjectData, op: Operation, changes: LayoutChanges, copyFil
     case 'binding.unlink': remove(links, op.bindingId); break
     case 'binding.update': Object.assign(find(links, op.bindingId), op.patch); break
   }
+}
+
+// A single drag emits several absolute move/resize operations. Resolve all
+// followers together, before a subsequent copy, detach or independent edit.
+function applyOperations(data: ProjectData, operations: Operation[], changes: LayoutChanges, copy: CopyFile) {
+  const moving = new Map<string, Block>()
+  function finish() {
+    if (!moving.size) return
+    const current = data.canvas.blocks
+    const direct = current.filter(b => moving.has(b.id))
+    const previous = current.map(b => moving.get(b.id) ?? b)
+    const followers = followAnchors(previous, direct)
+    moving.clear()
+    if (!followers.length) return
+    const index = new Map(current.map(b => [b.id, b]))
+    for (const next of followers) {
+      const b = index.get(next.id)!
+      rememberSourceSize(b)
+      setFrame(b, next.frame)
+      if (next.rotation !== b.rotation) b.rotation = next.rotation
+      changes.blockIds.add(b.id)
+    }
+  }
+  for (const op of operations) {
+    if (op.op === 'block.move' || op.op === 'block.resize' || op.op === 'block.update' && op.patch.rotation !== undefined) {
+      if (!moving.has(op.blockId)) {
+        const b = find(data.canvas.blocks, op.blockId)
+        moving.set(b.id, { ...b, frame: { ...b.frame } })
+      }
+    } else finish()
+    apply(data, op, changes, copy)
+  }
+  finish()
 }
 
 type Overlap = {
@@ -564,17 +697,21 @@ function targets(data: ProjectData, request: Request) {
             : [file(op.path), children.filter(b => !b.shared).map(copied)]]
       }
       case 'block.place': return [byId(blocks, op.block.id), byId(pages, op.block.pageId), file(op.block.path),
-        clickTarget(op.block.onClick)]
+        clickTarget(op.block.onClick), op.block.anchorId && byId(blocks, op.block.anchorId)]
       case 'block.update': {
         const b = byId(blocks, op.blockId)
         if (!b) return
         const fields = Object.keys(op.patch) as (keyof typeof op.patch)[]
         return [b.pageId, b.path, fields.map(key => b[key]), op.patch.fit === 'scale' && b.frame, clickTarget(op.patch.onClick),
           op.patch.officeView && source(b),
+          op.patch.path && [source(b), file(op.patch.path)], op.patch.captions && file(op.patch.captions),
+          op.patch.anchorId && byId(blocks, op.patch.anchorId),
           op.patch.global !== undefined && [b.frame, cameras.filter(c => c.blockId === b.id),
             states.filter(s => s.visibleBlockIds?.includes(b.id))]]
       }
-      case 'block.move':
+      case 'block.move': return [byId(blocks, op.blockId), op.pageId && [
+        byId(pages, op.pageId), cameras.filter(c => c.blockId === op.blockId),
+        states.filter(s => s.visibleBlockIds?.includes(op.blockId))]]
       case 'block.trim':
       case 'block.resize': return byId(blocks, op.blockId)
       case 'block.group': return op.blockIds.map(key => byId(blocks, key))
@@ -583,10 +720,14 @@ function targets(data: ProjectData, request: Request) {
         const b = byId(blocks, op.blockId)
         return [b, byId(blocks, op.newBlockId), b && copied(b), op.copyPath && file(op.copyPath)]
       }
+      case 'block.copy': return [op.pageId && byId(pages, op.pageId), op.copies.map(({ blockId, newBlockId }) => {
+        const b = byId(blocks, blockId)
+        return [b, byId(blocks, newBlockId), b && copied(b), states.filter(s => s.visibleBlockIds?.includes(blockId))]
+      })]
       case 'block.remove': {
         const b = byId(blocks, op.blockId)
         return [b, b && placedContent(b), cameras.filter(c => c.blockId === op.blockId),
-          states.filter(s => s.visibleBlockIds?.includes(op.blockId)), affectedLinks(op)]
+          blocks.filter(b => b.anchorId === op.blockId), states.filter(s => s.visibleBlockIds?.includes(op.blockId)), affectedLinks(op)]
       }
       case 'camera.add': return [byId(cameras, op.camera.id),
         op.camera.initial && cameras.find(c => c.pageId === op.camera.pageId && c.initial)?.id,
@@ -598,6 +739,9 @@ function targets(data: ProjectData, request: Request) {
           op.index !== undefined && cameras.map(c => c.id)]
       }
       case 'camera.remove': return [byId(cameras, op.cameraId), affectedLinks(op)]
+      case 'route.set': return [byId(data.canvas.routes ?? [], op.id),
+        op.route?.initial && data.canvas.routes?.find(r => r.initial)?.id,
+        op.route?.stops.map(s => [byId(cameras, s.cameraId), s.revealBlockIds?.map(id => byId(blocks, id))])]
       case 'state.add': return [byId(states, op.state.id), byId(pages, op.state.pageId)]
       case 'state.update': return byId(states, op.stateId)
       case 'state.remove': {
@@ -611,7 +755,11 @@ function targets(data: ProjectData, request: Request) {
       case 'binding.update': return byId(links, op.bindingId)
     }
   })
-  return { ranges, operations }
+  const routes = request.operations.flatMap(op => routeChanges(data, op).map(item => item.route))
+  const moved = new Set(request.operations.flatMap(op => op.op === 'block.move' || op.op === 'block.resize' ||
+    op.op === 'block.update' && op.patch.rotation !== undefined ? [op.blockId] : []))
+  const followers = moved.size && followAnchors(blocks, blocks.filter(b => moved.has(b.id)))
+  return { ranges, operations, routes, followers }
 }
 
 function extract(draft: ProjectData, mutations: NonNullable<Request['fileMutations']>, create: ReturnType<typeof sourceEditor>['create']) {
@@ -655,7 +803,7 @@ export function prepareProjectEdit(current: ProjectData, revision: number, reque
   const { create, copy } = sourceEditor(draft)
   extract(draft, fileMutations, create)
   const changes: LayoutChanges = { blockIds: new Set(), pageIds: new Set(), removedInitials: new Set() }
-  for (const op of operations) apply(draft, op, changes, copy)
+  applyOperations(draft, operations, changes, copy)
   // A shell file outside the deck remains a valid legacy entry. Only pin an
   // implicit placement when a reorder or insertion would switch its meaning.
   const entry = pathKey(draft.manifest.entry)

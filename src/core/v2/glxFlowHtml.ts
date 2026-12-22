@@ -117,8 +117,7 @@ function programCalls(source: string, nodes: HtmlSourceNode[], items: FlowItem[]
   }
 }
 
-export function inspectFlowHtml(source: string) {
-  const nodes = flowElements(source)
+export function inspectFlowHtml(source: string, nodes = flowElements(source)) {
   const items = nodes.map((node, slot): FlowItem => {
     const route = fixed(node)
     const id = node.attributes.id

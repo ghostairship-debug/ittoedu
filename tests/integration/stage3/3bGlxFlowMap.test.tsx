@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { useState } from 'react'
+import { createRef, useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { buildToc, type ProjectData } from '../../../src/core/v2/guolingProject'
 import { ProjectEditSession } from '../../../src/core/v2/projectEdit'
@@ -26,12 +26,16 @@ function setup(prepare?: (project: ProjectData) => void) {
     },
   }
   prepare?.(value)
-  const onError = vi.fn(), onPlay = vi.fn(), onOpenPage = vi.fn(), onClose = vi.fn()
+  const onError = vi.fn(), onPlay = vi.fn(), onOpenPage = vi.fn(), onClose = vi.fn(), onPresentRoute = vi.fn()
+  const editorRef = createRef<{ flush(): Promise<boolean> }>()
+  const onDirtyChange = vi.fn()
   const trail = [{ from: 'p0', to: 'p2', label: '程序按钮' }]
   function App() {
     const [project, update] = useState(value)
     const [pageId, onPage] = useState('p0')
     const [edgeId, onEdge] = useState<string>()
+    const [routeId, onRoute] = useState<string>()
+    const [stopIndex, onStop] = useState(0)
     const [selectedPages, onSelectPages] = useState<string[]>([])
     const onEdit: RailEdit = async (operations, changes) => {
       const files = { ...project.files }
@@ -45,7 +49,7 @@ function setup(prepare?: (project: ProjectData) => void) {
       update(value)
     }
     return <GlxFlowMap {...{ project, pageId, selectedPages, onSelectPages, edgeId, onEdge, onPage, onEdit, onError,
-      onOpenPage, onClose, onPlay, trail }} />
+      onOpenPage, onClose, onPlay, trail, routeId, onRoute, stopIndex, onStop, onPresentRoute, editorRef, onDirtyChange }} />
   }
   const { container } = render(<App />)
   const user = userEvent.setup()
@@ -54,8 +58,47 @@ function setup(prepare?: (project: ProjectData) => void) {
     const combo = screen.getByLabelText(name)
     return user.selectOptions(combo, within(combo).getByRole('option', { name: text }))
   }
-  return { click, select, user, container, onError, onPlay, onOpenPage, edges: () => flowEdges(value), data: () => value }
+  return { click, select, user, container, onError, onPlay, onOpenPage, onPresentRoute, editorRef, onDirtyChange, edges: () => flowEdges(value), data: () => value }
 }
+
+it('图上改标注、反转和插站不覆盖复用镜头的其他停靠，本次试走不改变默认路线或读者导航', async () => {
+  const { click, select, user, onPresentRoute, onError, data, edges, editorRef, onDirtyChange } = setup(p => {
+    p.files['piece.html'] = '<p>提示</p>'
+    p.canvas.blocks.push({ id: 'piece', pageId: 'p0', path: 'piece.html', shared: true, frame: { x: 0, y: 0, w: 16, h: 16, z: 0 } })
+    p.canvas.cameras = p.deck.pages.map((page, i) => ({
+      id: 'c' + i, pageId: page.id, name: page.title + '全景', viewport: { x: 0, y: 0, w: page.width, h: page.height },
+    }))
+    p.canvas.routes = [
+      { id: 'long', name: '全程', initial: true, stops: [
+        { cameraId: 'c0', label: '开场', revealBlockIds: ['piece'] }, { cameraId: 'c1' }, { cameraId: 'c0', label: '回访' },
+      ] },
+      { id: 'short', name: '简讲', stops: [{ cameraId: 'c0' }, { cameraId: 'c2' }] },
+    ]
+  })
+  await click('路线')
+  const label = screen.getByLabelText('第 1 站标注')
+  await user.clear(label)
+  await user.type(label, '先看这里')
+  expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+  await act(async () => { expect(await editorRef.current?.flush()).toBe(true) })
+  expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+  await click('反转路线')
+  await click('在第 2 站后插入镜头')
+  await select('插入停靠镜头', '小结 · 小结全景')
+  expect(data().canvas.routes?.[0].stops).toEqual([
+    { cameraId: 'c0', label: '回访' }, { cameraId: 'c1' }, { cameraId: 'c2' },
+    { cameraId: 'c0', label: '先看这里', revealBlockIds: ['piece'] },
+  ])
+  const before = data()
+  await select('本次路线', '简讲')
+  await click('第 2 站 · 小结 · 小结全景')
+  await click('从第 2 站试走')
+  expect(onPresentRoute).toHaveBeenCalledWith('short', 1)
+  expect(data()).toBe(before)
+  expect(data().canvas.routes?.[0].initial).toBe(true)
+  expect(edges()).toEqual([])
+  expect(onError).not.toHaveBeenCalled()
+})
 
 it('点两端建线，显式选择实际对象和手势，复制、停用、删线均回到同一原件', async () => {
   const { click, select, container, edges, onError, onPlay } = setup()

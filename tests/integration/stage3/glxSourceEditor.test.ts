@@ -9,6 +9,9 @@ import { DocumentHostService } from '../../../src/main/workbench/DocumentHostSer
 import { createGlxPreview } from '../../../src/main/workbench/glx/GlxPreview'
 import { glxPreviewResponse } from '../../../src/main/workbench/glx/GlxPreviewProtocol'
 import { createGlxProjectSession } from '../../../src/main/workbench/glx/GlxV2ProjectAdapter'
+import { operateGlx } from '../../../src/main/workbench/glx/GlxDesktopService'
+import { glxOfficeSession } from '../../helpers/glxOfficeSession'
+import { programSourceAt, type EditorHit } from '../../../src/renderer/glx/glxSourceEditing'
 import { closeTestDocuments } from '../../helpers/closeTestDocuments'
 import { launchTestChromium } from '../../helpers/launchTestChromium'
 
@@ -237,6 +240,132 @@ it('edits the selected source, drags a live button, edits CSS and both LaTeX for
       baseRevision: session.read().revision, operationId: 'undo-scale', actor: 'human',
       mutation: { type: 'undo' } })).status).toBe('applied')
     expect(current()).toBe(beforeZoom)
+    expect(errors).toEqual([])
+  } finally { await browser.close() }
+}, 30_000)
+
+it('locates a reordered, repeated TSX row in the actual imported data by its visible key', () => {
+  const html = '<main id="people"></main><script type="module" src="./App.tsx"></script>'
+  const app = 'import { people } from "./records.ts"; export function App(){ return <ul id="list">{people.map(item=>' +
+    '<li key={item.id} data-id={item.id}>{item.name}</li>)}</ul> }'
+  const data = 'export const people = [{id:"a",name:"同名"},{id:"b",name:"同名"}]'
+  const hit = { path: [{ name: 'html', index: 0 }, { name: 'body', index: 1 }, { name: 'li', index: 1 }],
+    list: { key: 'b', host: 'list', attribute: 'id', tag: 'li' }, text: '同名' } as EditorHit
+  const locate = (text: string, template = app) => programSourceAt('src/index.html', html,
+    { 'src/App.tsx': template, 'src/records.ts': text }, hit)
+  expect(locate(data)).toEqual({ path: 'src/records.ts', from: data.lastIndexOf('"同名"'), to: data.lastIndexOf('"同名"') + 4 })
+  const reordered = data.replace('"a"', '"temp"').replace('"b"', '"a"').replace('"temp"', '"b"')
+  expect(locate(reordered)?.from).toBe(reordered.indexOf('"同名"'))
+  expect(locate(data.replace('"a"', '"b"'))).toBeUndefined()
+  expect(locate(data, app.replace('data-id={item.id}', 'data-id={item.name}'))).toBeUndefined()
+})
+
+it('retains open source inputs across tabs and external updates, then applies files and entry together', async () => {
+  const html = '<link rel="stylesheet" href="src/page.css"><p>欢迎</p><ul id="rows"></ul><script type="module" src="src/list.js"></script>'
+  const list = 'const data=[{id:"b",name:"同名"},{id:"a",name:"同名"}];' +
+    'document.getElementById("rows").innerHTML=data.map(item=>`<li data-id="${item.id}">${item.name}</li>`).join("")'
+  const pages = ['index.html', 'other.html'].map((path, i) => ({ id: i ? 'other' : 'first', path, title: path, width: 800, height: 500 }))
+  const app = await glxOfficeSession({ 'index.html': html, 'other.html': '<p>下一页</p>', 'src/page.css': 'p {color:red}', 'src/list.js': list,
+    '.guoling/deck.json': JSON.stringify({ pages, toc: [{ pageIds: ['first', 'other'] }] }) })
+  const bundle = await build({ stdin: { contents: `
+    import { createRoot } from 'react-dom/client'
+    import { createRef } from 'react'
+    import { GlxSourceEditor } from './src/renderer/glx/GlxSourceEditor'
+    const root = createRoot(document.querySelector('main')), ref = createRef()
+    window.read = () => ref.current.drafts()
+    window.flush = () => ref.current.flush()
+    window.show = ({project, revision, buildError}) => root.render(<GlxSourceEditor ref={ref} project={project} path="index.html"
+      buildError={buildError}
+      previewUrl="https://preview.test/entry" size={{width:800,height:500}}
+      source={project.files['index.html']} revision={revision} onClose={()=>{}} onDirtyChange={v=>window.dirty=v}
+      onCommitSources={async (change, base) => window.show(await window.send(change, base))} />)
+    `, loader: 'tsx', resolveDir: process.cwd() }, bundle: true, write: false, outdir: 'memory', jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"production"' } })
+  const browser = await launchTestChromium()
+  try {
+    const page = await browser.newPage({ viewport: { width: 960, height: 630 } })
+    page.setDefaultTimeout(3500)
+    const errors: string[] = []
+    page.on('pageerror', e => errors.push(e.message))
+    const view = () => ({ project: app.snapshot(), revision: app.session.revision })
+    const display = () => page.evaluate(value => Reflect.get(window, 'show')(value), view())
+    await page.exposeFunction('send', async (change: object, baseRevision: number) => {
+      await operateGlx(app.host, undefined!, { ...change, documentId: app.documentId, epoch: app.epoch, baseRevision })
+      return view()
+    })
+    const url = await createGlxPreview(app.owner, app.owner.read(), { pageId: 'first', editing: true,
+      webContentsId: 7, renderOffice: async () => '' })
+    const response = glxPreviewResponse(new Request(url))!
+    await page.route('https://preview.test/entry', async route =>
+      route.fulfill({ body: await response.text(), headers: Object.fromEntries(response.headers) }))
+    await page.setContent('<style>body{margin:0}main{height:100vh}</style><main></main>')
+    for (const file of bundle.outputFiles) {
+      if (file.path.endsWith('.css')) await page.addStyleTag({ content: file.text })
+      if (file.path.endsWith('.js')) await page.addScriptTag({ content: file.text })
+    }
+    await display()
+    const code = page.getByLabel('原件源码', { exact: true })
+    const item = page.frameLocator('iframe').locator('li[data-id=a]')
+    const box = (await item.boundingBox())!
+    await page.mouse.click(box.x + 4, box.y + box.height / 2)
+    await page.getByRole('tab', { name: 'list.js', selected: true }).waitFor()
+    expect(await code.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(list.lastIndexOf('"同名"'))
+    await code.pressSequentially('"改第二项"')
+    await page.getByRole('tab', { name: 'index.html' }).click()
+    const changed = html.replace('欢迎', '早上好')
+    await code.fill(changed)
+    await code.press('Control+f')
+    await page.getByLabel('本文件查找').fill('早上好')
+    await page.getByLabel('本文件查找').press('Enter')
+    await page.getByRole('button', { name: '入口与依赖' }).click()
+    await page.getByRole('button', { name: 'src/page.css', exact: true }).click()
+    await code.fill('p {color:blue}')
+    await page.getByRole('tab', { name: 'index.html' }).click()
+    expect(await page.getByLabel('本文件查找').inputValue()).toBe('早上好')
+    expect(await code.evaluate((input: HTMLTextAreaElement) => input.value.slice(input.selectionStart, input.selectionEnd))).toBe('早上好')
+    await page.getByRole('button', { name: '新建文件' }).click()
+    await page.getByLabel('新文件相对路径').fill('src/data.js')
+    await page.getByRole('button', { name: '新建', exact: true }).click()
+    await code.fill('export const n = 7')
+    await page.getByRole('tab', { name: 'page.css' }).click()
+    await code.press('Control+z')
+    expect(await code.inputValue()).toBe('p {color:red}')
+    await code.press('Control+y')
+    expect(await code.inputValue()).toBe('p {color:blue}')
+    expect(await page.evaluate(() => Reflect.get(window, 'read')())).toEqual({
+      'index.html': changed, 'src/page.css': 'p {color:blue}', 'src/data.js': 'export const n = 7',
+      'src/list.js': list.replace('id:"a",name:"同名"', 'id:"a",name:"改第二项"'),
+    })
+    expect(app.owner.read().undoDepth).toBe(0)
+    const external = app.snapshot()
+    external.files['src/page.css'] = 'p {color:purple}'
+    await app.session.commit(external, app.session.revision)
+    await display()
+    await page.getByRole('button', { name: '入口与依赖' }).click()
+    await page.getByLabel('工程入口页').selectOption('other')
+    const flush = () => page.evaluate(() => Reflect.get(window, 'flush')())
+    expect(await flush()).toBe(false)
+    expect(await code.inputValue()).toBe('p {color:blue}')
+    await page.getByRole('button', { name: '用本地输入作为草稿' }).click()
+    expect(await flush()).toBe(true)
+    expect(app.owner.read().undoDepth).toBe(2)
+    const final = app.snapshot()
+    expect(final.files).toMatchObject({ 'index.html': changed, 'src/page.css': 'p {color:blue}', 'src/data.js': 'export const n = 7' })
+    expect(final.files['src/list.js']).toContain('{id:"b",name:"同名"},{id:"a",name:"改第二项"}')
+    expect(final.manifest.entry).toBe('other.html')
+    expect(await app.history('undo')).toEqual(external)
+    expect(await app.history('redo')).toEqual(final)
+    expect(await app.save()).toEqual(final)
+    const invalid = app.snapshot()
+    invalid.files['src/list.js'] += '\nconst 示例 = ;'
+    await app.session.commit(invalid, app.session.revision)
+    const buildError = await createGlxPreview(app.owner, app.owner.read(), { pageId: 'first', editing: true,
+      webContentsId: 7, renderOffice: async () => '' }).then(() => '', (e: Error) => e.message)
+    expect(buildError).toContain('src/list.js:2:')
+    await page.evaluate(value => Reflect.get(window, 'show')(value), { ...view(), buildError })
+    await page.getByRole('button', { name: /查看错误位置/ }).click()
+    expect(await code.evaluate((el: HTMLTextAreaElement) => el.value.slice(el.selectionStart, el.selectionEnd))).toBe(';')
+    expect(await item.isVisible()).toBe(true)
     expect(errors).toEqual([])
   } finally { await browser.close() }
 }, 30_000)

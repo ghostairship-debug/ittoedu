@@ -14,6 +14,8 @@ export type GlxAction = {
   element?: string
   disabled?: boolean
   parallel?: boolean
+  nextClick?: boolean
+  reveal?: boolean
   delay?: number
 }
 export type GlxCondition = {

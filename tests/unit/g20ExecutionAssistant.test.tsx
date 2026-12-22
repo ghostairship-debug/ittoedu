@@ -15,7 +15,7 @@ import { ExecutionTimelineReadModel } from '../../src/shared/workbench/execution
 import type { ExecutionTimelineEntryPage } from '../../src/shared/workbench/executionTimelineWindow'
 import type { ExecutionSettingsView } from '../../src/shared/workbench/executionSettings'
 import type { ExecutionSettingsAPI } from '../../src/shared/workbench/executionSettingsDesktop'
-import { GlxAiDocument, useGlxAiFocus } from '../../src/renderer/glx/useGlxAiFocus'
+import { GlxAiDocument, useGlxAiFocus, useGlxPassageReference } from '../../src/renderer/glx/useGlxAiFocus'
 import { useGlxFlowFocus } from '../../src/renderer/glx/useGlxFlowFocus'
 import { glxFocusReferences } from '../../src/renderer/glx/glxAiFocus'
 import { modelToProjectData } from '../../src/core/v2/glxDocumentModel'
@@ -2002,6 +2002,43 @@ it('uses GLX whole-work reference, independently appends pages and resumes follo
   await waitFor(() => expect(screen.getAllByRole('button', { name: /移除引用.*当前页面/ })).toHaveLength(1))
   expect(screen.queryByRole('button', { name: /移除引用.*全作/ })).toBeNull()
   expect(screen.getByRole('textbox', { name: '给果铃AI发消息' })).toHaveValue('看这两页')
+})
+
+it('pins an exact passage next to a source line without losing the draft or taking write permission', async () => {
+  const { api } = executionFixture([conversation('line-context', '原件引用')])
+  const project = modelToProjectData(createNamedSelectionFixture())
+  const path = 'list.html', html = '<p>同名</p>\r\n<p>同名</p>', from = html.lastIndexOf('同名')
+  project.files[path] = html
+  const base = { documentId: 'book', epoch: 'e', revision: 5, writable: [] }
+  const capture = async () => {
+    const focus = workbenchSelection.getGlxFocus('book')
+    return focus ? glxFocusReferences(project, base, focus) : []
+  }
+  function Selection() {
+    useGlxAiFocus({ kind: 'source', path, from, to: from + 2, text: '同名' })
+    const add = useGlxPassageReference(path)
+    return <button onClick={() => void add('同名', 3, 5)}>再引用第一段</button>
+  }
+  render(<><GlxAiDocument.Provider value="book"><Selection/></GlxAiDocument.Provider>
+    <ExecutionAssistant root="C:/workspace" api={api} settingsAPI={settingsFixture(true)}
+      captureDocuments={capture} prepareSend={async () => true} /></>)
+  await screen.findByRole('button', { name: /移除引用.*源码.*list.html.*第 2 行/ })
+  const input = screen.getByRole('textbox', { name: '给果铃AI发消息' })
+  fireEvent.change(input, { target: { value: '比较这两处' } })
+  fireEvent.click(screen.getByText('再引用第一段'))
+  await screen.findByRole('button', { name: /移除引用.*正文.*第 1 行/ })
+  expect(input).toHaveValue('比较这两处')
+  expect(workbenchSelection.getGlxFocus('book')?.kind).toBe('source')
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(api.send).toHaveBeenCalledTimes(1))
+  expect(vi.mocked(api.send).mock.calls[0]![0].documents).toMatchObject([
+    { selection: [{ kind: 'source-asset', path }], writable: [], displayLabel: expect.stringContaining('[' + from + ',' + (from + 2) + ')') },
+    { selection: [{ kind: 'source-asset', path }], writable: [], displayLabel: expect.stringContaining('[3,5)') },
+  ])
+  expect(() => glxFocusReferences(project, base, { kind: 'source', path, from, to: from + 2, text: '改写' })).toThrow('重新选择')
+  const [draft] = glxFocusReferences(project, base, { kind: 'source', path: 'new.ts', from: 0, to: 2, text: '草稿', draft: true })
+  expect(draft?.selection).toBeUndefined()
+  expect(draft?.displayLabel).toContain('未应用草稿')
 })
 
 it('keeps multiple gesture destinations as context without expanding write scope', () => {

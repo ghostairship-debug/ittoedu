@@ -27,6 +27,7 @@ export interface GlxBindingSeed {
   sheet?: string
   range?: string
   mode?: Mode
+  index?: number
   targetPath?: string
   targetField?: string
   pageId?: string
@@ -61,7 +62,7 @@ function describe(item: Link | PublicCells | Trial) {
       : from.wordTarget?.kind === 'title' ? '主标题' : '段落'
     return [name(from.path) + ' · ' + address, name(to.path) + (office(to.path) ? '' : ' · ' + to.field)]
   }
-  return [name(item.path) + ' · ' + item.sheet, 'cells' in item
+  return [(item.frozen ? '已固定' : name(item.path)) + ' · ' + item.sheet, 'cells' in item
     ? item.cells.slice(0, 4).join('、') + (item.cells.length > 4 ? ' 等 ' + item.cells.length + ' 格' : '')
     : item.input + ' → ' + item.outputs.join('、')]
 }
@@ -94,7 +95,7 @@ function fields(path: string, source: ProjectData['files'][string] | undefined):
         typeof v === 'string' || typeof v === 'number' ? [{ key, value: String(v), numeric: typeof v === 'number' }] : [])
     } catch { return [] }
   }
-  return htmlReadingFields(source)
+  return htmlReadingFields(source, /\.svg$/i.test(path))
 }
 
 function useProjection(inspect: Props['inspect'], project: ProjectData, path: string, word?: string) {
@@ -114,9 +115,34 @@ function useProjection(inspect: Props['inspect'], project: ProjectData, path: st
 }
 
 function aliasInfo(item: Trial | PublicCells | undefined, path: string, sheet: string, cells: string[]) {
+  if (item?.frozen) {
+    // Keep every address that the copied program already reads. The new
+    // physical sheet and cells can have different names and coordinates.
+    const previous = 'cells' in item ? item.cells : [item.input, ...item.outputs]
+    if (previous.length !== cells.length) throw new Error('请按原顺序选取相同数量的读数，以便网页继续使用原地址。')
+    const mapping = new Map<string, string>()
+    for (const [index, cell] of cells.entries()) {
+      const key = item.aliases?.[previous[index]] ?? previous[index]
+      if (mapping.has(cell) && mapping.get(cell) !== key) throw new Error('请选择能分别对应原地址的单元格。')
+      mapping.set(cell, key)
+    }
+    const sheetAlias = item.sheetAlias ?? item.sheet
+    const aliases = Object.fromEntries([...mapping].filter(([cell, key]) => cell !== key))
+    return { ...(sheetAlias !== sheet && { sheetAlias }), ...(Object.keys(aliases).length && { aliases }) }
+  }
   if (!item || item.path !== path || item.sheet !== sheet) return {}
   const aliases = Object.fromEntries(Object.entries(item.aliases ?? {}).filter(([key]) => cells.includes(key)))
   return { ...(item.sheetAlias && { sheetAlias: item.sheetAlias }), ...(Object.keys(aliases).length && { aliases }) }
+}
+
+// Keep the fixed readings and the independent trial in the same reader sheet.
+// Otherwise connecting one range would renumber sheet(name, occurrence).
+function reconnectSheet(bindings: Bindings, previous: PublicCells | Trial, path: string, sheet: string) {
+  function move<T extends PublicCells | Trial>(row: T) {
+    if (!row.frozen || row.path !== previous.path || row.sheet !== previous.sheet) return row
+    return { ...row, path, sheet, sheetAlias: row.sheetAlias ?? row.sheet }
+  }
+  return { ...bindings, publicCells: bindings.publicCells?.map(move), trials: bindings.trials?.map(move) }
 }
 
 interface EditorProps extends Props {
@@ -134,12 +160,14 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
   const link = mode === 'links' ? bindings.links[index] : undefined
   const open = mode === 'publicCells' ? bindings.publicCells?.[index] : undefined
   const trial = mode === 'trials' ? bindings.trials?.[index] : undefined
+  const [reconnecting, reconnect] = useState(false)
+  const fixed = !reconnecting && !!(open?.frozen || trial?.frozen)
   const all = Object.keys(files)
   const canUseWord = mode === 'links' && (link ? /\.pptx$/i.test(link.to.path) : all.some(p => /\.pptx$/i.test(p)))
   const sources = all.filter(path => book(path) || canUseWord && /\.docx$/i.test(path))
   const [path, setPath] = useState(link?.from.path ?? open?.path ?? trial?.path ?? seed?.sourcePath ?? sources.find(book) ?? sources[0] ?? '')
   const word = /\.docx$/i.test(path)
-  const targets = all.filter(p => word ? /\.pptx$/i.test(p) : /\.(?:docx|pptx|html?|json)$/i.test(p))
+  const targets = all.filter(p => word ? /\.pptx$/i.test(p) : /\.(?:docx|pptx|html?|svg|json)$/i.test(p))
   const [destination, setDestination] = useState(link?.to.path ?? seed?.targetPath ?? targets.find(office) ?? targets[0] ?? '')
   const to = mode === 'links' ? targets.includes(destination) ? destination : link || seed?.targetPath ? '' : targets[0] ?? '' : ''
   const [tab, setTab] = useState(link?.from.sheet ?? open?.sheet ?? trial?.sheet ?? seed?.sheet ?? '')
@@ -157,7 +185,8 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
   const [selection, setSelection] = useState<{ start: number; text: string }>()
   const [table, setTable] = useState(0), [row, setRow] = useState(1), [column, setColumn] = useState(1)
   const [preview, setPreview] = useState<{ key: string; data: GlxOfficeData }>()
-  const source = useProjection(inspect, project, book(path) && !trial?.frozen ? path : '')
+  const sourcePath = !fixed && book(path) && sources.includes(path) ? path : ''
+  const source = useProjection(inspect, project, sourcePath)
   const dest = useProjection(inspect, project, office(to) ? to : '', word ? path : '')
   const inspection = source?.data?.inspection
   const sheets = inspection?.format === 'xlsx' ? inspection.sheets.filter(s => !s.state) : []
@@ -191,7 +220,7 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
   const decorate = !!field && !field.numeric && !office(to)
   const newValue = word ? chosen?.value : cell && (decorate ? prefix + cell.value + suffix : cell.value)
   const focusSheet = sheet?.name ?? tab
-  const addReference = useGlxAiFocus(path && (word ? chosen : address) ? {
+  const addReference = useGlxAiFocus(!fixed && path && (word ? chosen : address) ? {
     kind: 'binding', sourcePath: path, sheet: focusSheet || undefined, range: address || undefined,
     targetPath: to || undefined, targetField: field?.element ? undefined : field?.key ?? link?.to.field,
     pageId: seed?.pageId, blockId: seed?.blockId,
@@ -253,19 +282,25 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
   }
   async function save() {
     if (mode === 'publicCells') {
+      const publicCells = [...bindings.publicCells ?? []]
+      if (fixed && open) {
+        publicCells[index] = { ...open, pages }
+        return onBindings({ ...bindings, publicCells })
+      }
       if (!sheet) throw new Error('请选择工作表。')
       const cells = addresses(sheet, input)
-      const publicCells = [...bindings.publicCells ?? []]
       publicCells[open ? index : publicCells.length] = { path, sheet: sheet.name, cells, ...(pages && { pages }),
         ...aliasInfo(open, path, sheet.name, cells) }
-      return onBindings({ ...bindings, publicCells })
+      const next = { ...bindings, publicCells }
+      return onBindings(open?.frozen ? reconnectSheet(next, open, path, sheet.name) : next)
     }
     if (mode === 'trials') {
       const trials = [...bindings.trials ?? []]
-      trials[trial ? index : trials.length] = trial?.frozen ? { ...trial, pages } : calculate()
-      return onBindings({ ...bindings, trials })
+      trials[trial ? index : trials.length] = fixed && trial ? { ...trial, pages } : calculate()
+      const next = { ...bindings, trials }
+      return onBindings(reconnecting && trial && sheet ? reconnectSheet(next, trial, path, sheet.name) : next)
     }
-    if (!to) throw new Error('请先添加接收读数的 Word、PPT 或网页原件。')
+    if (!to) throw new Error('请先添加接收读数的 Word、PPT、网页、SVG 或 JSON 原件。')
     if (range) {
       if (!area) throw new Error('请先预览关联区域。')
       return writeOffice({ action: 'bindRange', source: area.source, target: area.target, version: area.version })
@@ -311,21 +346,40 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
   }
 
   const error = source?.error ?? dest?.error
-  const loading = book(path) && !source && !trial?.frozen || office(to) && !dest
+  const loading = !!sourcePath && !source || office(to) && !dest
   const canLocate = !!onLocate && !!sheet && !!position(address.split(':')[0])
   const web = all.filter(p => /\.html?$/i.test(p))
   const savedTrial = trial && (trial.frozen || (trial.path === path && trial.sheet === sheet?.name && trial.input === address
     && outputs === trial.outputs.join(', ') && initial === String(trial.initial ?? '')
     && min === String(trial.minimum) && max === String(trial.maximum))) && pages === trial.pages
-  const apply = index >= 0 ? '保存修改' : mode === 'links' ? '建立联动' : mode === 'trials' ? '保存试算' : '开放所选格'
+  const apply = reconnecting ? '确认连接' : index >= 0 ? '保存修改' : mode === 'links' ? '建立联动' : mode === 'trials' ? '保存试算' : '开放所选格'
   if (changed && !pending) return <form><p role="alert">工程已更新，请在左侧重新选择要编辑的联动。</p></form>
   return <form onSubmit={event => { event.preventDefault(); if (!changed) run(save, true) }}>
     <fieldset disabled={pending}>
-      {trial?.frozen ? <div className="glx-bind-preview">
-        <strong>已固定 · {name(path)} · {trial.sheet}!{trial.input}</strong>
+      {fixed && open?.frozen && <div className="glx-bind-preview" aria-label="固定读数">
+        <strong>已固定 · {open.sheetAlias ?? open.sheet}</strong>
+        <p>网页读取复制时保存的值。移除后将停止提供这组读数。</p>
+        {open.cells.map(cell => <span key={cell}>{open.aliases?.[cell] ?? cell} = {Object.hasOwn(open.frozen!, cell)
+          ? String(open.frozen![cell] ?? '空') : '尚未保存'}</span>)}
+      </div>}
+      {fixed && trial?.frozen && <div className="glx-bind-preview">
+        <strong>已固定 · {trial.sheet}!{trial.input}</strong>
         <p>试算值 {trial.minimum} 至 {trial.maximum}，结果为 {trial.outputs.join('、')}。保留了当时的试算序列和已开放的实报读数，单独公开的格仍跟随原表。</p>
         <p>重新连接前请核对原表坐标。</p>
-      </div> : !sources.length ? <p>请先向工程添加 Excel 工作簿，或添加可互相联动的 Word 与 PPT 原件。</p> : <>
+      </div>}
+      {fixed && (sources.length
+        ? <button type="button" className="secondary-button" onClick={() => {
+          const origin = open ?? trial!
+          setPath(sources.includes(origin.path) ? origin.path : sources[0])
+          setTab(sources.includes(origin.path) ? origin.sheet : '')
+          setInput(open?.cells.join(', ') ?? trial!.input)
+          setOutputs(trial?.outputs.join(', ') ?? '')
+          reconnect(true)
+        }}>连接工作簿</button>
+        : <small>可以继续使用固定值。要重新连接，请先向当前稿加入 Excel 工作簿。</small>)}
+      {reconnecting && <p>按原顺序选择表格读数，网页中的地址保持不变。确认前仍使用固定值。
+        <button type="button" className="secondary-button" onClick={() => reconnect(false)}>取消连接</button></p>}
+      {!fixed && (!sources.length ? <p>请先向工程添加 Excel 工作簿，或添加可互相联动的 Word 与 PPT 原件。</p> : <>
         <div className="glx-bind-row">
           <label>来源原件<select aria-label="来源原件" value={path} onChange={e => {
             setPath(e.target.value); setTab(''); setInput(''); setWordKey(''); setSelection(undefined); setParagraph('')
@@ -404,7 +458,7 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
             }}>
               {!field && <option value="">请重新选择可定位的字段</option>}
               {candidates.map((f, i) => <option key={f.key} value={f.key}>{f.element ? '文字 ' + (i + 1) : f.key} · {f.value}</option>)}
-            </select>{!field && <small>选择网页中的独立文字或数据文件中的顶层文本、数字。</small>}</label>}
+            </select>{!field && <small>选择网页或 SVG 中的独立文字，或数据文件中的顶层文本、数字。</small>}</label>}
           {decorate && <div className="glx-bind-row">
             <label>前缀<input placeholder="例如 本场 " value={prefix} onChange={e => setPrefix(e.target.value)} /></label>
             <label>后缀或单位<input placeholder="例如 人" value={suffix} onChange={e => setSuffix(e.target.value)} /></label>
@@ -433,8 +487,8 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
         </>}
         {loading && <p>正在读取原件…</p>}
         {error && <p role="alert">{error}</p>}
-      </>}
-      {trial && <div className="glx-bind-row">
+      </>)}
+      {trial && !reconnecting && sources.includes(trial.path) && <div className="glx-bind-row">
         <button className="secondary-button" type="button" disabled={!savedTrial || loading || !sources.includes(trial.path)}
           onClick={() => run(setFrozen, true)}>{trial.frozen ? '重新跟随原表' : '断开并保留试算序列'}</button>
         {!savedTrial && <small>先保存当前设置再切换来源。</small>}
@@ -450,12 +504,12 @@ function Editor({ mode, project, index, inspect, edit, onEdit, onBindings, seed,
     </fieldset>
     <footer>
       {index >= 0 && <button type="button" className="secondary-button" disabled={pending || !!link && office(to) && !dest?.data}
-        onClick={() => run(remove, true)}><Trash2 size={14} />{link ? '断开并保留文字' : '移除配置'}</button>}
+        onClick={() => run(remove, true)}><Trash2 size={14} />{link ? '断开并保留文字' : open?.frozen ? '移除固定读数' : '移除配置'}</button>}
       {mode === 'links' && !range && newValue && <div className="glx-bind-preview" title={oldValue + ' → ' + newValue}>
         <span>{oldValue}</span><ArrowRight size={15} /><strong>{newValue}</strong>
       </div>}
       <button type="submit" className="primary-button" disabled={pending || loading || !!error ||
-        !trial?.frozen && (!sources.length || !word && !sheet) || mode === 'links' && (!to || range && !area || !range && !newValue || !office(to) && !field)}>{apply}</button>
+        !fixed && (!sources.length || !word && !sheet) || mode === 'links' && (!to || range && !area || !range && !newValue || !office(to) && !field)}>{apply}</button>
     </footer>
   </form>
 }
@@ -466,6 +520,7 @@ export function GlxBindingsDialog(props: Props) {
   const [index, setIndex] = useState(() => {
     const seed = props.seed
     if (!seed) return -1
+    if (seed.index !== undefined && project.bindings[mode]?.[seed.index]) return seed.index
     if (mode === 'trials') return project.bindings.trials?.findIndex(t => t.path === seed.sourcePath && t.sheet === seed.sheet) ?? -1
     if (mode === 'links') return project.bindings.links.findIndex(t => t.to.path === seed.targetPath && t.to.field === seed.targetField)
     return -1

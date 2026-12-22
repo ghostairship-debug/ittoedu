@@ -19,7 +19,8 @@ export type Declaration = {
   rank: number
   order: number
 }
-type Row = Partial<Record<Key, Declaration>>
+type Field = Key | 'curve' | 'play'
+type Row = Partial<Record<Field, Declaration>>
 export type Cascade = Record<Family, Row>
 export const longhand = { duration: 'duration', delay: 'delay', easing: 'timing-function',
   iterations: 'iteration-count', direction: 'direction', fill: 'fill-mode' } as const
@@ -45,12 +46,15 @@ function part(key: Key, token: Token): Part {
 }
 
 function shorthand(family: Family, tokens: Token[]) {
-  const slots: Partial<Record<Key, Part>> = {}
+  const slots: Partial<Record<Field, Part>> = {}
   let dynamic = false
   for (const token of tokens) {
     const raw = token.literal
-    if (family === 'animation' && /^(running|paused)$/i.test(raw) ||
-        family === 'transition' && /^(allow-discrete|normal)$/i.test(raw)) continue
+    if (family === 'animation' && /^(running|paused)$/i.test(raw)) {
+      slots.play = { token, value: raw.toLowerCase() }
+      continue
+    }
+    if (family === 'transition' && /^(allow-discrete|normal)$/i.test(raw)) continue
     const key = seconds.test(raw) ? slots.duration ? 'delay' : 'duration'
       : fieldKeys(family).find(k => k !== 'duration' && k !== 'delay' && !slots[k] && part(k, token).token) ?? 'name'
     const slot = part(key, token)
@@ -64,6 +68,7 @@ function shorthand(family: Family, tokens: Token[]) {
     else slots[key] ??= { value: defaults[key] }
   }
   slots.name ??= family === 'transition' && !dynamic ? { value: 'all' } : {}
+  if (family === 'animation') slots.play ??= { value: 'running' }
   return slots
 }
 
@@ -72,7 +77,8 @@ function readDeclaration(css: string, node: CssNode, base: number) {
   if (!key || !colon) return
   const property = css.slice(key.from, key.to).toLowerCase()
   const family: Family = property.startsWith('transition') ? 'transition' : 'animation'
-  const single = (['name', ...fieldKeys(family)] as Key[]).find(k => cssName(family, k) === property)
+  const single = property === 'animation-play-state' ? 'play' : property === 'offset-path' ? 'curve'
+    : (['name', ...fieldKeys(family)] as Key[]).find(k => cssName(family, k) === property)
   if (!single && property !== family) return
   const lists: Token[][] = [[]]
   for (let n = colon.nextSibling; n; n = n.nextSibling) {
@@ -81,9 +87,14 @@ function readDeclaration(css: string, node: CssNode, base: number) {
     if (n.name === ',') lists.push([])
     else lists[lists.length - 1].push({ from: n.from + base, to: n.to + base, literal: css.slice(n.from, n.to) })
   }
-  const slots = lists.map(tokens => single ? { [single]: tokens.length === 1 ? part(single, tokens[0]) : {} }
-    : shorthand(family, tokens))
-  return { family, slots, keys: single ? [single] : ['name' as const, ...fieldKeys(family)],
+  const slots: Partial<Record<Field, Part>>[] = lists.map(tokens => single === 'play'
+    ? { play: { value: tokens[0]?.literal.toLowerCase() } }
+    : single === 'curve'
+    ? { curve: tokens.length === 1 ? { token: tokens[0] } : {} }
+    : single ? { [single]: tokens.length === 1 ? part(single, tokens[0]) : {} } : shorthand(family, tokens))
+  const keys: Field[] = single ? [single] : ['name', ...fieldKeys(family)]
+  if (property === 'animation') keys.push('play')
+  return { family, slots, keys,
     important: !!node.getChild('Important'), order: node.from + base }
 }
 
@@ -132,7 +143,7 @@ export function cssCascade(source: string, doc: DOM['document'], all: Element[],
     return media?.some(m => normalize(m) === normalize(query))
   }
   for (const el of all) {
-    if (el.attribs.style && /\b(?:animation|transition)/i.test(el.attribs.style)) {
+    if (el.attribs.style && /\b(?:animation|transition|offset-path)/i.test(el.attribs.style)) {
       const css = '*{' + el.attribs.style + '}'
       const block = cssLanguage.parser.parse(css).topNode.getChild('RuleSet')?.getChild('Block')
       if (block) assign(css, block, -2, new Map([[el, 1_000_000_000]]), '行内样式', false, el)
@@ -142,7 +153,7 @@ export function cssCascade(source: string, doc: DOM['document'], all: Element[],
     const base = parseHtmlStartTag(source, el.startIndex)?.end
     if (!base) continue
     const css = source.slice(base, source.lastIndexOf('</', el.endIndex - 1))
-    if (!/\b(?:animation|transition|keyframes)\b/i.test(css)) continue
+    if (!/\b(?:animation|transition|keyframes|offset-path)\b/i.test(css)) continue
     const sheetActive = el.attribs.media ? mediaActive(el.attribs.media) : true
     if (sheetActive === false) continue
     cssLanguage.parser.parse(css).iterate({ enter(cursor) {
@@ -166,7 +177,7 @@ export function cssCascade(source: string, doc: DOM['document'], all: Element[],
         return false
       }
       const block = rule.getChild('Block')
-      if (!block || !/\b(?:animation|transition)\b/i.test(css.slice(block.from, block.to))) return
+      if (!block || !/\b(?:animation|transition|offset-path)\b/i.test(css.slice(block.from, block.to))) return
       const matches = new Map<Element | string, number>()
       for (let part = rule.firstChild; part && part.from < block.from; part = part.nextSibling) {
         if (part.name === ',' || part.name === 'Comment') continue
@@ -185,7 +196,7 @@ export function cssCascade(source: string, doc: DOM['document'], all: Element[],
   function activated(el: Element, name: string) {
     const row = { ...motion.get(el)?.animation }
     const additions = classes.get(name)?.animation
-    if (additions) for (const key of Object.keys(additions) as Key[]) {
+    if (additions) for (const key of Object.keys(additions) as Field[]) {
       const next = additions[key]!
       if (wins(row[key], next)) row[key] = next
     }

@@ -16,6 +16,8 @@ type Profile = 'safe' | 'enhanced'
 type OfficeView = ProjectData['canvas']['blocks'][number]['officeView']
 export interface DeliveryOptions {
   profile?: Profile
+  /** A paged consumer such as print needs the authored canvas even for a single HTML page. */
+  forceShell?: boolean
   workbook?: WorkbookAdapter
   /** Render a Word/PPT reader view. The original never enters the HTML asset graph. */
   renderOffice?: (path: string, bytes: Uint8Array, view?: OfficeView) => string | Promise<string>
@@ -82,7 +84,7 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
   const textOriginal = (path: string) => /\.(?:md|markdown|txt)$/i.test(path)
     ? renderTextOriginal(sources.text(path), path) : sources.text(path)
   const first = backgroundForPage(project, pages[0])
-  if (pages.length === 1 && !first.color && !first.image && !blocks.length && !states.length && !cameras.length &&
+  if (!options.forceShell && pages.length === 1 && !first.color && !first.image && !blocks.length && !states.length && !cameras.length &&
     !pages[0].nextPageId && !pages[0].outlets?.length && !usesToc(deck)) {
     const source = await textOriginal(pages[0].path)
     // Disconnecting the last exit leaves the reusable original intact. Its
@@ -131,7 +133,9 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
       return renderGlxImage(media.url, block)
     }
     const tag = media.mime.startsWith('audio/') ? 'audio' : 'video'
-    if (block?.global) sharedMedia.add(block.id)
+    // Printing lays out every page simultaneously. A shared player cannot
+    // move across the paper, so each applicable page needs its own visual.
+    if (block?.global && !options.forceShell) sharedMedia.add(block.id)
     elements.add(tag)
     return renderMedia(tag, media.url, block, file => sources.asset(file))
   }
@@ -180,7 +184,7 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
     backgroundStyles + styles +
     '</style></head><body>' + sections.join('') + controls
   const finish = async (navigation: string) => readerOnly(shell +
-    await script(workbook + navigation + (blocks.some(b => b.clip) ? ';' + clipPlayback : '')) + '</body></html>')
+    await script(workbook + navigation + (elements.has('video') || elements.has('audio') ? ';' + clipPlayback : '')) + '</body></html>')
   // Keep the exact safe build for fallback. Only regenerate private navigation
   // code, never recompile authored documents, resolve media or recalculate data.
   return { safe: await finish(runtime), compact: cameras.length || states.length

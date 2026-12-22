@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "25c7c177e0d3d01e3e39794e60f4e30550c8104a8ffda21f8793f6e1ec719a5c",
+  "semanticVersion": "daed59fd34c1a017b87972fa648f736c7398888f078f796620ee8de9c65e0b9b",
   "entries": [
     {
       "id": "ask_user",
@@ -182,7 +182,7 @@
         "html",
         "markdown"
       ],
-      "summary": "导出当前 GLX 或将 HTML 导出为 html-offline，自动装配依赖。"
+      "summary": "导出当前 GLX 或将 HTML 导出为 html-offline。GLX 可用 options.scope.pageIds 指定交付顺序或用 programPath 交付单个网页程序。"
     },
     {
       "id": "file.archive",

@@ -1,5 +1,11 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowLeft, ArrowUp, Check, Code2, Link2, MousePointer2, Play, RotateCcw } from 'lucide-react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ArrowDown, ArrowLeft, ArrowUp, Check, Code2, Link2, MousePointer2, Play, Redo2, RotateCcw, Search, Undo2, X } from 'lucide-react'
+import { entryPage, type ProjectData } from '../../core/v2/guolingProject'
+import type { GlxAction } from '../../shared/workbench/glxDesktop'
+import { documentSourceReplacement } from '../../shared/document/sourceMerge'
+import { mergeGlxSource } from '../../shared/html/v2/mergeGlxSource'
+import { useGlxAiFocus } from './useGlxAiFocus'
+import { GlxSourceTabs } from './GlxSourceTabs'
 import { stageReading } from './GlxBindingsHtml'
 import type { GlxBindingSeed } from './GlxBindingsDialog'
 import { replacePageCopy } from '../../shared/html/pageCopy'
@@ -7,7 +13,7 @@ import { renderDocumentMath } from '../../shared/document/render'
 import { inspectHtmlSource, styleRules, type HtmlSourceStyleRule } from '../../shared/html/htmlSourceStructure'
 import { inspectProgramRoutes, applyProgramRouteEdit } from '../../shared/html/programRoutes'
 import { bytesToDataUrl } from '../export/base64'
-import { cssField, cssTargets, editorHit, elementAt, fieldAt, formulaFields, listFieldsAt, moveHit, replaceHitImage, styleField, type EditorHit, type Field } from './glxSourceEditing'
+import { cssField, cssTargets, editorHit, elementAt, fieldAt, formulaFields, listFieldsAt, moveHit, programSourceAt, replaceHitImage, styleField, type EditorHit, type Field } from './glxSourceEditing'
 import './GlxSourceEditor.css'
 import { GlxResizeHandle } from './GlxResizeHandle'
 import { GlxRecordActions } from './GlxRecordActions'
@@ -15,12 +21,14 @@ import type { Thumbnail } from './glxRepresentative'
 
 type Point = { x: number; y: number; width?: number; height?: number }
 type SourceRange = { from: number; to: number }
+type Submission = Extract<GlxAction, { type: 'sources' | 'project' }>
 interface Props {
   path: string
   source: string
   sourceRange?: SourceRange
   revision: number
   previewUrl?: string
+  buildError?: string
   liveHost?: HTMLDivElement
   onPlaying?(playing: boolean): void
   size?: {width: number; height: number}
@@ -32,10 +40,44 @@ interface Props {
   onClose(): void
   onDirtyChange(dirty: boolean): void
   onCommit(source: string, expectedRevision: number): Promise<void>
+  project?: ProjectData
+  onCommitSources?(change: Submission, expectedRevision: number): Promise<void>
+  onExternal?(path: string): void
 }
-export interface GlxSourceEditorHandle { flush(): Promise<boolean> }
+export interface GlxSourceEditorHandle {
+  flush(): Promise<boolean>
+  activePath(): string
+  drafts(): Record<string, string>
+  openSource(path: string, range?: SourceRange): boolean
+}
+type Sheet = {
+  read(): { before?: string; after: string; dirty: boolean; blocked: boolean; composing: boolean }
+  accept(next: string): void
+}
+type SheetProps = Props & {
+  active: boolean; created: boolean; absent: boolean; saving: boolean; total: number; navigation: ReactNode
+  submit(replace?: string): Promise<boolean>
+  discard(): void
+  locate(hit: EditorHit): boolean
+  pinned: boolean
+  returnToPage(): void
+}
 type Selection = { field: Field; label: string; value: string; rule?: HtmlSourceStyleRule }
 const message = (error: unknown) => error instanceof Error ? error.message : '修改未提交，输入已保留。'
+
+function sourceOffset(text: string, offset: number) {
+  for (let p = text.indexOf('\r\n'); p >= 0 && p < offset; p = text.indexOf('\r\n', p + 2)) offset++
+  return offset
+}
+
+function preserveEndings(text: string, next: string) {
+  if (!text.includes('\r')) return next
+  const change = documentSourceReplacement(text.replace(/\r\n?/g, '\n'), next)
+  if (!change) return text
+  const ending = text.match(/\r\n?|\n/)![0]
+  return text.slice(0, sourceOffset(text, change.from)) + change.text.replace(/\n/g, ending) +
+    text.slice(sourceOffset(text, change.to))
+}
 
 // Source locations use the original UTF-16 offsets. Textareas expose LF even
 // when the original file uses CRLF. Only convert the selection, not the file.
@@ -66,29 +108,216 @@ function focusInPanel(area: HTMLTextAreaElement) {
   else if (box.bottom > edge.bottom) panel.scrollTop += box.bottom - edge.bottom + 6
 }
 
-export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function GlxSourceEditor(
-  { source, sourceRange, revision, path, previewUrl, liveHost, onPlaying, size, point, onClose, onDirtyChange, onCommit, onOrganize, onBindings,
-    thumbnail, onThumbnail }, ref) {
+type Tab = { path: string; created?: boolean; range?: SourceRange }
+
+// Keep each textarea mounted for its own selection, scroll and search. Only
+// the accepted batch crosses the document history boundary.
+export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function GlxSourceEditor(props, ref) {
+  const { project, path: root, revision, onCommitSources, onDirtyChange } = props
+  const [tabs, setTabs] = useState<Tab[]>([{ path: root, range: props.sourceRange }])
+  const [active, activate] = useState(root)
+  const [entry, start] = useState<{ previous: string; next: string }>()
+  const [saving, save] = useState(false)
+  const [issue, report] = useState('')
+  const [dirty, mark] = useState(new Set<string>())
+  const sheets = useRef(new Map<string, Sheet>())
+  const pending = useRef<Promise<boolean> | undefined>(undefined)
+  const currentEntry = project && entryPage(project)?.id
+  const total = dirty.size + (entry ? 1 : 0)
+  function status(path: string, changed: boolean) {
+    mark(old => {
+      if (changed === old.has(path)) return old
+      const result = new Set(old)
+      if (changed) result.add(path)
+      else result.delete(path)
+      return result
+    })
+  }
+  useLayoutEffect(() => { onDirtyChange(total > 0) }, [total, onDirtyChange])
+  // A manual save and a close request can ask for the same input before
+  // React has published the accepted revision. Share the first receipt.
+  useLayoutEffect(() => { if (!saving) pending.current = undefined })
+  useLayoutEffect(() => {
+    if (props.sourceRange) open(root, props.sourceRange)
+  }, [props.sourceRange])
+  useLayoutEffect(() => {
+    if (!project || saving) return
+    // Undo of a newly created file removes only its clean tab.
+    const keep = tabs.filter(t => t.path === root || t.created || dirty.has(t.path) || typeof project.files[t.path] === 'string')
+    if (keep.length < tabs.length) {
+      setTabs(keep)
+      if (!keep.some(t => t.path === active)) activate(root)
+    }
+  }, [project, saving])
+  function open(path: string, range?: SourceRange, created = false) {
+    if (pending.current) return false
+    const tab = tabs.find(t => t.path === path)
+    if (!tab && !created && typeof project?.files[path] !== 'string') return false
+    setTabs(old => !tab ? [...old, { path, range, created }] : range
+      ? old.map(t => t.path === path ? { ...t, range: { ...range } } : t) : old)
+    activate(path)
+    report('')
+    return true
+  }
+  function close(path: string) {
+    if (path === root || pending.current) return
+    const i = tabs.findIndex(t => t.path === path)
+    if (active === path) activate(tabs[i - 1]?.path ?? root)
+    status(path, false)
+    setTabs(old => old.filter(t => t.path !== path))
+    report('')
+  }
+  function drafts() {
+    const values: [string, string][] = []
+    for (const [path, sheet] of sheets.current) {
+      const value = sheet.read()
+      if (value.dirty) values.push([path, value.after])
+    }
+    return Object.fromEntries(values)
+  }
+  const flush = (override?: { path: string; source: string }): Promise<boolean> => {
+    if (pending.current) return pending.current
+    const changes: Extract<Submission, { type: 'sources' }>['changes'] = []
+    for (const { path } of tabs) {
+      const item = sheets.current.get(path)?.read()
+      if (!item || item.blocked || item.composing) {
+        activate(path)
+        report(!item ? '正在打开文件，请稍后重试。' : item.composing ? '请先完成输入法选字。' : '')
+        return Promise.resolve(false)
+      }
+      const after = override?.path === path ? override.source : item.after
+      if (item.before !== after) changes.push({ path, before: item.before, after })
+    }
+    const operations = entry && entry.next !== currentEntry
+      ? [{ op: 'page.update' as const, pageId: entry.next, patch: {}, entry: true as const }] : undefined
+    if (operations && entry?.previous !== currentEntry) {
+      report('工程入口已改变，请在文件栏重新选择入口。')
+      return Promise.resolve(false)
+    }
+    if (!changes.length && !operations) { start(undefined); return Promise.resolve(true) }
+    save(true)
+    report('')
+    pending.current = Promise.resolve().then(async () => {
+      if (onCommitSources) {
+        if (changes.length) await onCommitSources({ type: 'sources', changes, operations }, revision)
+        else if (operations) await onCommitSources({ type: 'project', operations }, revision)
+      } else await props.onCommit(changes[0].after, revision)
+      for (const change of changes) sheets.current.get(change.path)?.accept(change.after)
+      setTabs(old => old.map(t => t.created ? { ...t, created: false } : t))
+      start(undefined)
+      mark(new Set())
+      onDirtyChange(false)
+      return true
+    }).catch(error => {
+      report(message(error))
+      return false
+    }).finally(() => save(false))
+    return pending.current
+  }
+  function locate(hit: EditorHit) {
+    if (!project || !onCommitSources) return false
+    const result = programSourceAt(root, props.source, { ...project.files, ...drafts() }, hit)
+    return !!result && open(result.path, { from: result.from, to: result.to })
+  }
+  useImperativeHandle(ref, () => ({ flush, openSource: open, drafts, activePath: () => active }))
+  const split = active !== root && !!(props.liveHost || props.previewUrl) && /\.html?$/i.test(root)
+  return <div className="glx-source-set">
+    <SourceFailure frame={props.liveHost} error={props.buildError} project={project} open={open} drafts={drafts} />
+    {issue && <div role="alert" className="glx-source-issue">{issue}</div>}
+    <div className="glx-source-stack" data-split={split}>
+    {tabs.map(tab => {
+      const { path } = tab
+      const owner = path === root, source = owner ? props.source : project?.files[path]
+      const selected = active === path
+      return <SourceSheet {...props} key={path} path={path} source={typeof source === 'string' ? source : ''}
+        active={selected} ref={sheet => { if (sheet) sheets.current.set(path, sheet); else sheets.current.delete(path) }}
+        created={!!tab.created} absent={typeof (project ? project.files[path] : source) !== 'string'} sourceRange={tab.range}
+        liveHost={owner ? props.liveHost : undefined} previewUrl={owner ? props.previewUrl : undefined}
+        onOrganize={owner ? props.onOrganize : undefined} onThumbnail={owner ? props.onThumbnail : undefined}
+        point={owner ? props.point : undefined} onDirtyChange={value => status(path, value)}
+        saving={saving} total={total} submit={next => flush(next === undefined ? undefined : { path, source: next })}
+        discard={() => close(path)} locate={locate} pinned={split && owner} returnToPage={() => open(root)}
+        navigation={selected && project && onCommitSources && <GlxSourceTabs project={project} active={active}
+          disabled={saving} entry={entry?.next ?? currentEntry} onEntry={id => start(currentEntry && id !== currentEntry
+            ? { previous: currentEntry, next: id } : undefined)}
+          tabs={tabs} dirty={dirty} drafts={drafts} open={open} close={close} onExternal={props.onExternal} />} />
+    })}
+    </div>
+  </div>
+})
+
+function SourceFailure({ frame, error, project, open, drafts }: {
+  frame?: HTMLDivElement; error?: string; project?: ProjectData
+  open: GlxSourceEditorHandle['openSource']; drafts: GlxSourceEditorHandle['drafts']
+}) {
+  const [failure, setFailure] = useState('')
+  useLayoutEffect(() => {
+    if (!frame) return
+    const sync = () => setFailure(frame.querySelector('.glx-load-failure')?.textContent ?? '')
+    sync()
+    const observer = new MutationObserver(sync)
+    observer.observe(frame, { childList: true, subtree: true, characterData: true })
+    return () => observer.disconnect()
+  }, [frame])
+  const problem = frame ? failure : error
+  if (!problem) return null
+  // esbuild reports project paths and one-based lines with zero-based
+  // UTF-8 byte columns. Don't apply old offsets to a modified buffer.
+  const match = /(?:^|\n)\s*(?:project:)?([^:\r\n]+):(\d+):(\d+):/.exec(problem)
+  const path = match?.[1], code = path && project?.files[path]
+  const locate = () => {
+    if (!path || !match || typeof code !== 'string') return
+    if (Object.hasOwn(drafts(), path)) return open(path)
+    const lines = /\r\n?|\n/g
+    let at = 0
+    for (let i = 1; i < Number(match[2]); i++) {
+      if (!lines.exec(code)) return open(path)
+      at = lines.lastIndex
+    }
+    const line = code.slice(at, lines.exec(code)?.index ?? code.length)
+    const bytePrefix = new TextEncoder().encode(line).subarray(0, Number(match[3]))
+    const from = at + new TextDecoder().decode(bytePrefix).length
+    const length = (line.codePointAt(from - at) ?? 0) > 0xffff ? 2 : 1
+    open(path, { from, to: Math.min(code.length, from + length) })
+  }
+  if (frame && typeof code !== 'string') return null
+  return <div className="glx-source-issue" role="alert">
+    {!frame && problem}
+    {typeof code === 'string' && <button type="button" onClick={locate}>查看错误位置 · {path} 第 {match?.[2]} 行</button>}
+  </div>
+}
+
+const SourceSheet = forwardRef<Sheet, SheetProps>(function SourceSheet(
+  { source, sourceRange, revision, path, previewUrl, liveHost, onPlaying, size, point, onClose, onDirtyChange, onOrganize, onBindings,
+    thumbnail, onThumbnail, active, created, absent, saving, total, navigation, submit, discard, locate, pinned, returnToPage }, ref) {
   const html = /\.html?$/i.test(path), css = /\.css$/i.test(path)
   const hasPreview = html && !!(previewUrl || liveHost)
   const frame = useRef<HTMLIFrameElement>(null), stage = useRef<HTMLDivElement>(null)
   const sharedSlot = useRef<HTMLDivElement>(null)
   const code = useRef<HTMLTextAreaElement>(null), input = useRef<HTMLTextAreaElement>(null)
   const gutter = useRef<HTMLPreElement>(null)
+  const findInput = useRef<HTMLInputElement>(null)
+  const [searching, showFind] = useState(false), [query, find] = useState('')
+  const [range, highlight] = useState<SourceRange>()
+  // Chromium shares textarea undo across the document. Keep only this
+  // buffer's unsubmitted replacements, discarding them at accept/reset.
+  type Edit = { at: number; before: string; after: string; typing?: number }
+  const undo = useRef<Edit[]>([]), redo = useRef<Edit[]>([])
+  const composingCode = useRef<string | undefined>(undefined)
   const [expanded, expand] = useState(true)
   const codeOpen = expanded || !hasPreview
   const [jump, setJump] = useState<{ range?: SourceRange; focus: 'code' | 'input' | 'none' }>()
   const [scale, setScale] = useState(1)
-  const [base, setBase] = useState({ source, revision, path })
+  const [base, setBase] = useState({ source, revision, path, created })
   const [draft, setDraft] = useState(source), [selection, setSelection] = useState<Selection>()
   const [hit, setHit] = useState<EditorHit & { row?: ReturnType<typeof listFieldsAt> }>(), [playing, setPlaying] = useState(false)
-  const [issue, setIssue] = useState(''), [busy, setBusy] = useState(false)
+  const [issue, setIssue] = useState(''), [picking, setBusy] = useState(false)
+  const busy = picking || saving
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   const [pageIndex, setPageIndex] = useState(0)
   const previewIndex = useRef<number | null>(null)
   const composing = useRef(false)
-  const request = useRef(0), pending = useRef<Promise<boolean> | null>(null)
-  const submitted = useRef<string | undefined>(undefined)
+  const request = useRef(0)
   const initialPick = useRef(!sourceRange && point && point.x >= 0 && point.y >= 0 ? point : undefined)
   const drag = useRef<{ x: number; y: number; request: number; pointer: number } | null>(null)
   const width = size?.width || point?.width || 1280, height = size?.height || point?.height || 720
@@ -104,61 +333,38 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
     try { return { source: selection.field.replace(selection.value) } }
     catch (error) { return { source: draft, error: message(error) } }
   }, [draft, selection])
-  const dirty = edit.source !== base.source || !!edit.error
-  const stale = base.path !== path || base.revision !== revision && source !== base.source
+  const dirty = base.created || edit.source !== base.source || !!edit.error
+  const stale = base.created ? !absent : absent || source !== base.source
   const preview = useMemo(() => {
     if (selection?.field.display === undefined || edit.error) return
     try { return renderDocumentMath(selection.value, selection.field.display) } catch { return }
   }, [selection, edit.error])
-  const reset = () => {
+  const reset = (value = source, next = value) => {
+    undo.current.length = redo.current.length = 0
+    highlight(undefined)
     request.current++
     drag.current = null
     setOffset({ x: 0, y: 0 })
     setHit(undefined)
     setSelection(undefined)
-    setDraft(source)
-    setBase({ source, revision, path })
+    setDraft(next)
+    setBase({ source: value, revision, path, created: absent && value === source })
     setIssue('')
   }
   useLayoutEffect(() => {
-    if (source === base.source && path === base.path) {
-      if (revision !== base.revision) setBase({ source, revision, path })
-    } else if (source === submitted.current || !dirty) reset()
-  }, [source, revision, path])
+    if (!absent && stale && (!dirty || source === edit.source && !edit.error)) reset()
+  }, [source, revision, absent])
   useLayoutEffect(() => { onDirtyChange(dirty) }, [dirty, onDirtyChange])
-  // Main can ask to preserve the draft again before React has published
-  // the accepted source. Reuse that receipt until the editor catches up.
-  useLayoutEffect(() => {
-    if (!busy && submitted.current === undefined) pending.current = null
-  })
-
-  const commit = (next: string): Promise<boolean> => {
-    if (composing.current) {
-      setIssue('请先完成输入法选字，再应用修改。')
-      return Promise.resolve(false)
-    }
-    if (pending.current) return pending.current
-    if (stale || edit.error) return Promise.resolve(false)
-    if (next === base.source) return Promise.resolve(true)
-    setBusy(true)
-    setIssue('')
-    submitted.current = next
-    const result = Promise.resolve().then(() => onCommit(next, base.revision)).then(() => {
-      setDraft(next)
-      setBase(current => current.source === next ? current : { source: next, revision: base.revision, path })
-      setSelection(undefined)
-      setHit(undefined)
-      setOffset({ x: 0, y: 0 })
-      // The tab can finish a close/save check before React runs layout effects.
-      onDirtyChange(false)
-      return true
-    }, error => { pending.current = null; setIssue(message(error)); return false })
-      .finally(() => { submitted.current = undefined; setBusy(false) })
-    pending.current = result
-    return result
-  }
-  const flush = () => commit(edit.source)
-  useImperativeHandle(ref, () => ({ flush }))
+  const commit = (next: string) => submit(next)
+  const flush = () => submit()
+  useImperativeHandle(ref, () => ({
+    read: () => ({ before: base.created ? undefined : base.source, after: edit.source, dirty,
+      blocked: !!edit.error || stale && dirty, composing: composing.current }),
+    accept(next) {
+      reset(next)
+      setBase({ source: next, revision, path, created: false })
+    },
+  }))
   const showPage = (index: number) => {
     if (program?.previewFunction) frame.current?.contentWindow?.postMessage({ type: 'glx.edit.page', index }, '*')
   }
@@ -185,13 +391,13 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
   useLayoutEffect(() => {
     if (!sourceRange) return
     const { from, to } = sourceRange
-    if (dirty || stale || from < 0 || to < from || to > source.length) {
+    if (edit.error || stale || from < 0 || to < from || to > edit.source.length) {
       setIssue('当前稿已改变，请重新查找。')
       return
     }
     request.current++
     initialPick.current = undefined
-    setSelection(undefined)
+    if (!dirty) setSelection(undefined)
     setHit(undefined)
     setIssue('')
     expand(true)
@@ -241,7 +447,7 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
     const observer = new ResizeObserver(syncGutter)
     observer.observe(code.current)
     return () => observer.disconnect()
-  }, [codeOpen, lineCount])
+  }, [active, codeOpen, lineCount])
 
   useLayoutEffect(() => {
     const box = stage.current
@@ -314,6 +520,7 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
         setPageIndex(next.pageIndex)
       }
       try {
+        if (!row && next.text && locate(next)) return
         const field = row ? row.text : fieldAt(base.source, tree, next, formulas)
         const style = !row && styleField(base.source, tree, next)
         if (field) select(field, field.display === undefined ? '选中文字' : '公式 LaTeX')
@@ -332,7 +539,7 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
     }
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)
-  }, [tree, base.source, dirty, formulas, busy, playing])
+  }, [tree, base.source, dirty, formulas, busy, playing, locate])
   const row = hit?.row
   const style = !row && tree && hit && styleField(base.source, tree, hit)
   const swapRow = (swap: () => string) => {
@@ -368,8 +575,66 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
     catch (error) { setIssue(message(error)) }
   }
   const blocked = dirty || busy || stale
-  const error = edit.error || (stale && '源文件已在其他地方改变。请复制需要保留的内容，再还原至最新稿。') || issue
-  return <section className="glx-source-editor" aria-label="网页与源码"
+  const error = edit.error || issue
+  function restoreInput() {
+    if (!absent) return reset()
+    if (created) return discard()
+    reset(base.source)
+    setBase({ source: base.source, path, revision, created: false })
+  }
+  const focus = useMemo(() => {
+    if (!active || !range || range.from === range.to || !codeOpen) return
+    const text = edit.source.slice(range.from, range.to)
+    const line = edit.source.slice(0, range.from).split(/\r\n?|\n/).length
+    const endLine = line + text.replace(/(?:\r\n?|\n)$/, '').split(/\r\n?|\n/).length - 1
+    return { kind: 'source' as const, path, text, ...range, line, endLine, draft: dirty }
+  }, [active, range, codeOpen, edit.source, path, dirty])
+  const reference = useGlxAiFocus(focus)
+  function search(direction: number) {
+    const area = code.current
+    if (!area || !query) return
+    const from = direction > 0 ? area.value.indexOf(query, area.selectionEnd)
+      : area.value.lastIndexOf(query, area.selectionStart - query.length)
+    const offset = from >= 0 ? from : direction > 0 ? area.value.indexOf(query) : area.value.lastIndexOf(query)
+    if (offset < 0) return setIssue('此文件中没有“' + query + '”。')
+    setIssue('')
+    focusInPanel(area)
+    revealRange(area, area.value, { from: offset, to: offset + query.length })
+  }
+  function selectCode(area: HTMLTextAreaElement) {
+    if (area.selectionStart === area.selectionEnd) return highlight(undefined)
+    const start = sourceOffset(edit.source, area.selectionStart), end = sourceOffset(edit.source, area.selectionEnd)
+    highlight({ from: start, to: end })
+  }
+  function editText(before: string, after: string, typing = false) {
+    const change = documentSourceReplacement(before, after)
+    if (!change) return
+    const last = undo.current.at(-1), now = performance.now()
+    const { from, to, text } = change
+    if (typing && last?.typing !== undefined && now - last.typing < 800 && from === to &&
+      from === last.at + last.after.length) {
+      last.after += text
+      last.typing = now
+    } else undo.current.push({ at: from, before: before.slice(from, to), after: text, typing: typing ? now : undefined })
+    redo.current.length = 0
+  }
+  function history(backwards: boolean) {
+    if (busy || composing.current || edit.error) return
+    const previous = backwards ? undo.current : redo.current
+    const step = previous.at(-1)
+    if (!step) return
+    const { at, before, after } = step
+    const current = backwards ? after : before, next = backwards ? before : after
+    if (edit.source.slice(at, at + current.length) !== current) return
+    previous.pop()
+    const future = backwards ? redo.current : undo.current
+    future.push(step)
+    setDraft(edit.source.slice(0, at) + next + edit.source.slice(at + current.length))
+    setSelection(undefined); setHit(undefined); setIssue('')
+    setJump({ range: { from: at, to: at + next.length }, focus: 'code' })
+  }
+  return <section className="glx-source-editor" aria-label={pinned ? '原件画面' : '网页与源码'}
+    hidden={!active && !pinned} data-pinned={pinned}
     onCompositionStart={() => { composing.current = true }}
     onCompositionEnd={() => { composing.current = false }}>
     <div className="glx-source-tools">
@@ -403,11 +668,25 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
         aria-label={playing ? '点选编辑' : '运行交互'} title={playing ? '点选编辑' : '运行交互'} onClick={() => {
         onPlaying?.(!playing); setPlaying(!playing); setHit(undefined); setSelection(undefined); setIssue(''); request.current++
       }}>{playing ? <><MousePointer2 /><span>点选编辑</span></> : <><Play /><span>运行交互</span></>}</button>}
-      <button disabled={busy || !dirty} title="还原输入" aria-label="还原输入" onClick={reset}><RotateCcw /><span>还原输入</span></button>
-      <button className="glx-source-apply" disabled={busy || !dirty || stale || !!edit.error}
+      <button disabled={busy || !dirty} title="还原此文件输入" aria-label="还原输入" onClick={restoreInput}><RotateCcw /><span>还原输入</span></button>
+      <button className="glx-source-apply" disabled={busy || !total || stale && dirty || !!edit.error}
         title={busy ? '正在写入' : '应用修改'} aria-label={busy ? '正在写入' : '应用修改'}
-        onClick={() => void flush()}><Check /><span>{busy ? '正在写入' : '应用修改'}</span></button>
+        onClick={() => void flush()}><Check /><span>{busy ? '正在写入' : total > 1 ? '一起应用 · ' + total : '应用修改'}</span></button>
     </div>
+    {navigation}
+    {stale && <div className="glx-source-issue" role="alert">
+      {absent ? '这份原件已移除。' : '这份原件已更新。'}{dirty ? '本地输入仍在下方，选择如何继续。' : '可恢复原件或直接返回。'}
+      {!absent && <details><summary>对照工程当前稿</summary><pre>{source}</pre></details>}
+      {!edit.error && <>
+        {!absent && !base.created && <button onClick={() => {
+          const merged = mergeGlxSource(path, base.source, edit.source, source)
+          if (merged === undefined) setIssue('双方改到了同一处，请核对后选用。')
+          else reset(source, merged)
+        }}>合并不重叠的修改</button>}
+        <button onClick={() => reset(source, edit.source)}>{absent ? '按原路径恢复草稿' : '用本地输入作为草稿'}</button>
+      </>}
+      {dirty && <button onClick={restoreInput}>{absent ? '放弃本地输入' : '采用工程当前稿'}</button>}
+    </div>}
     {error && <div role="alert" className="glx-source-issue">{error}</div>}
     <div className="glx-source-body" data-source-open={codeOpen}>
       {hasPreview && <div className="glx-source-scene">
@@ -424,6 +703,7 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
               }} />}
             {!playing && <div className="glx-source-pick" data-testid="glx-source-pick"
               onPointerDown={event => {
+                if (pinned) returnToPage()
                 if (event.button !== 0 || blocked) return
                 const { left, top, width, height } = event.currentTarget.getBoundingClientRect()
                 setSelection(undefined); setHit(undefined); setIssue('')
@@ -455,7 +735,8 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
             </div>}
           </div>
         </div>
-        {codeOpen && <small>{playing ? '可操作页面中的按钮和交互。' : dirty ? '应用修改后刷新画面。' : '点选文字或公式进行修改，拖动对象可移动，拖动角点等比缩放。'}</small>}
+        {pinned ? <button className="glx-source-owner" title={'返回 ' + path} onClick={returnToPage}>{path} · 返回原件</button>
+          : codeOpen && <small>{playing ? '可操作页面中的按钮和交互。' : dirty ? '应用修改后刷新画面。' : '点选文字或公式进行修改，拖动对象可移动，拖动角点等比缩放。'}</small>}
       </div>}
       <div className="glx-source-panel">
         {!codeOpen && !selection && <small>{playing ? '当前正在运行，点击「点选编辑」可继续修改。' : dirty ? '有待应用的修改，可展开源码继续编辑。' : '点选画面中的文字、图片或公式，在这里修改。'}</small>}
@@ -556,12 +837,57 @@ export const GlxSourceEditor = forwardRef<GlxSourceEditorHandle, Props>(function
         <div className="glx-source-code" hidden={!codeOpen}>
           <div className="glx-source-heading"><Code2 />源码{dirty && ' · 待应用'}
             {selection && <button type="button" onClick={locateSelection}>定位选中项</button>}
+            {focus && <button type="button" onClick={() => void reference().catch(e => setIssue(message(e)))}
+              title="把当前选中的源码片段加入助手引用">引用选段</button>}
+            {(undo.current.length > 0 || redo.current.length > 0) && <>
+              <button type="button" aria-label="撤销本文件输入" title="撤销本文件输入" disabled={busy || !undo.current.length}
+                onClick={() => history(true)}><Undo2 /></button>
+              <button type="button" aria-label="重做本文件输入" title="重做本文件输入" disabled={busy || !redo.current.length}
+                onClick={() => history(false)}><Redo2 /></button>
+            </>}
+            <button type="button" aria-label="查找本文件" title="查找本文件 Ctrl+F"
+              onClick={() => { showFind(true); requestAnimationFrame(() => findInput.current?.select()) }}><Search /></button>
           </div>
+          {searching && <div className="glx-source-find">
+            <input aria-label="本文件查找" ref={findInput} value={query} onChange={e => find(e.currentTarget.value)}
+              onKeyDown={e => {
+                if (e.nativeEvent.isComposing) return
+                if (e.key === 'Enter') { e.preventDefault(); search(e.shiftKey ? -1 : 1) }
+                if (e.key === 'Escape') { e.stopPropagation(); showFind(false); code.current?.focus() }
+              }} />
+            <button title="上一处" onClick={() => search(-1)}><ArrowUp /></button>
+            <button title="下一处" onClick={() => search(1)}><ArrowDown /></button>
+            <button title="关闭查找" onClick={() => showFind(false)}><X /></button>
+          </div>}
           <div className="glx-source-text">
             <pre aria-hidden="true" ref={gutter} style={{ width: String(lineCount).length + 'ch' }} />
-            <textarea aria-label="原件源码" ref={code} spellCheck={false} wrap="off" value={edit.source}
+            <textarea aria-label={active ? '原件源码' : undefined} ref={code} spellCheck={false} wrap="off" value={edit.source}
+              onKeyDown={e => {
+                if (!(e.ctrlKey || e.metaKey) || e.nativeEvent.isComposing) return
+                const key = e.key.toLowerCase()
+                if (key === 'z' || key === 'y') {
+                  e.stopPropagation(); e.preventDefault(); history(key === 'z' && !e.shiftKey); return
+                }
+                if (key !== 'f') return
+                e.stopPropagation(); e.preventDefault()
+                const text = e.currentTarget.value.slice(e.currentTarget.selectionStart, e.currentTarget.selectionEnd)
+                if (text && !text.includes('\n')) find(text)
+                showFind(true)
+                requestAnimationFrame(() => findInput.current?.select())
+              }}
+              onCompositionStart={() => { composingCode.current = edit.source }}
+              onCompositionEnd={e => {
+                const initial = composingCode.current
+                if (initial !== undefined) editText(initial, preserveEndings(initial, e.currentTarget.value))
+                composingCode.current = undefined
+              }}
+              onSelect={event => selectCode(event.currentTarget)}
               onScroll={syncGutter} readOnly={busy || !!edit.error} onChange={event => {
-                setDraft(event.target.value); setSelection(undefined); setHit(undefined); setIssue('')
+                const next = preserveEndings(edit.source, event.target.value)
+                if (composingCode.current === undefined)
+                  editText(edit.source, next, (event.nativeEvent as InputEvent).inputType === 'insertText')
+                setDraft(next)
+                setSelection(undefined); setHit(undefined); highlight(undefined); setIssue('')
               }} />
           </div>
         </div>

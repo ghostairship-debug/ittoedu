@@ -5,6 +5,7 @@ export function nativeListeners(rules: GlxGesture[]) {
   const names = (kind: GlxTrigger['kind']) => rules.flatMap((rule, index) =>
     rule.trigger.kind === kind && rule.enabled !== false ? [kind + index] : [])
   const [click] = names('click'), [double] = names('dblclick'), [drag] = names('drag')
+  const stepped = click && rules[Number(click.slice(5))].branches.some(b => b.actions.some((a, i) => i && a.nextClick))
   const swipes = names('swipe'), drops = names('drop')
   const pointer = !!(swipes.length || drops.length || drag)
   const code: string[] = []
@@ -17,10 +18,16 @@ export function nativeListeners(rules: GlxGesture[]) {
     }`)
 
   if (click && double) add('    let pendingClick')
+  if (stepped) add(`    let clicks = Promise.resolve()
+    function enqueue(event) {
+      if (!active) return
+      const visit = epoch
+      clicks = clicks.then(() => visit === epoch && ${call(click)})
+    }`)
   if (pointer) add('    let pointer, moved = false')
   add(`    window.addEventListener("glx.pagehide", () => {
       active = false
-      epoch++${pointer ? '\n      resetPointer()' : ''}${click && double ? '\n      clearTimeout(pendingClick)' : ''}
+      epoch++${stepped ? '\n      clicks = Promise.resolve()' : ''}${pointer ? '\n      resetPointer()' : ''}${click && double ? '\n      clearTimeout(pendingClick)' : ''}
     })
     window.addEventListener("glx.pageshow", event => {
       active = true${names('enter').map(name => '\n      ' + call(name)).join('')}
@@ -40,10 +47,11 @@ export function nativeListeners(rules: GlxGesture[]) {
       ${name}Previous = now
     })`)
   const skip = pointer ? 'moved && event.detail !== 0 || ' : ''
+  const invoke = stepped ? 'enqueue(event)' : call(click)
   if (click) add(`    element.addEventListener("click", event => {
       if (${skip}${guard}) return
       ${double ? `clearTimeout(pendingClick)
-      if (event.detail < 2) pendingClick = setTimeout(() => ${call(click)}, 300)` : call(click)}
+      if (event.detail < 2) pendingClick = setTimeout(() => ${invoke}, 300)` : invoke}
     })`)
   if (double) add(`    element.addEventListener("dblclick", event => {
       if (${skip}${guard}) return
