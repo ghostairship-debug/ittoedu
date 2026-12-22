@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { electronExecutable } from '../helpers/observationElectronBuild'
 import { ProgrammaticToolRunner, projectProgrammaticModelResult, readProgrammaticResult } from '../../src/main/workbench/execution/ProgrammaticToolRunner'
 import { estimateSerializedTokens } from '../../src/core/execution/modelContextBudget'
 import type { ProgrammaticJournalEntry, ProgrammaticReceipt } from '../../src/shared/workbench/programmatic'
@@ -276,10 +277,9 @@ describe('PTC in its real sandbox carrier and canonical Gateway/Session', () => 
         + "process.on('uncaughtException',error=>{console.error(error);process.exit(1)});process.on('unhandledRejection',error=>{console.error(error);process.exit(1)});" } })
     await build({ entryPoints: ['src/preload/programmatic.ts'], outfile: preload,
       bundle: true, platform: 'node', format: 'cjs', external: ['electron'], logLevel: 'silent' })
-    const executable = path.join(process.cwd(), 'node_modules', 'electron', 'dist', 'electron.exe')
     const code = await new Promise<number | null>((resolve, reject) => {
       const environment = { ...process.env }; delete environment.ELECTRON_RUN_AS_NODE
-      const child = spawn(executable, [entry, preload, marker, `--user-data-dir=${path.join(directory, 'profile')}`], { windowsHide: true, env: environment, stdio: 'inherit' })
+      const child = spawn(electronExecutable(), [entry, preload, marker, `--user-data-dir=${path.join(directory, 'profile')}`], { windowsHide: true, env: environment, stdio: 'inherit' })
       child.once('error', reject)
       child.once('close', resolve)
     })

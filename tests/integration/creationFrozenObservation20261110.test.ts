@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { build } from 'esbuild'
-import { observationElectronBuild, prepareObservationElectron } from '../helpers/observationElectronBuild'
+import { electronExecutable, observationElectronBuild, prepareObservationElectron } from '../helpers/observationElectronBuild'
 import { build as buildRenderer } from 'vite'
 import { expect, it } from 'vitest'
 
@@ -21,7 +21,7 @@ it('captures two actual frozen Chromium pages concurrently while retaining the a
     ...observationElectronBuild })
   const result = await new Promise<{ code: number | null; output: string }>((resolve, reject) => {
     const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
-    const child = spawn(path.join(process.cwd(), 'node_modules/electron/dist/electron.exe'), [entry, directory,
+    const child = spawn(electronExecutable(), [entry, directory,
       `--user-data-dir=${path.join(directory, 'profile')}`], { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
     let output = ''
     child.stdout.on('data', value => { output += value }); child.stderr.on('data', value => { output += value })

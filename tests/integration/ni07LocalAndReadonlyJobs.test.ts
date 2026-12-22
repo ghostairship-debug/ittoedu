@@ -41,6 +41,14 @@ async function fixture() {
 }
 const identity = (name: string) => ({ runId: 'parent', jobId: `delegate-${name}`, taskId: name })
 
+// Preparation registers a job before resolving the native isolation boundary.
+// A rejected preview leaves a terminal failure receipt, never an executable plan.
+function unsupportedLocalJob({ runId, jobId, intent }: { runId: string; jobId: string; intent: LocalToolRunIntent }) {
+  return { runId, jobId, executionKind: 'local', status: 'failed', terminal: true, stopped: false,
+    failure: { phase: 'preparation', code: 'delegation-preparation-failed' },
+    reason: expect.stringContaining('仅支持 Windows'), outputNames: intent.outputs ?? [], artifacts: [] }
+}
+
 async function localHost(paths: Awaited<ReturnType<typeof fixture>>, service: DelegationJobService) {
   const images = new ImageGenerationService({ directory: path.join(paths.root, 'images'),
     provider: { generate: async () => { throw new Error('No image model in this fixture') } } })
@@ -108,7 +116,11 @@ it('production task input freezes the opened current draft and its document vers
     await expect(services.taskInputs!.freeze('dirty-parent', [path.join(paths.root, 'outside.txt')])).rejects.toThrow()
     if (process.platform !== 'win32') {
       await expect(services.delegation!.prepareLocal!({ ...request, sources })).rejects.toThrow('仅支持 Windows')
-      await expect(services.jobs!.status({ runId: request.runId, jobId: request.jobId, kind: 'delegation' })).rejects.toMatchObject({ code: 'unknown-job' })
+      const job = { runId: request.runId, jobId: request.jobId, kind: 'delegation' as const }
+      const settled = await services.jobs!.wait({ ...job, milliseconds: 5000 })
+      expect(settled).toMatchObject({ status: 'failed', terminal: true, snapshot: unsupportedLocalJob(request) })
+      await expect(services.delegation!.readArtifact(request.runId, request.jobId, 'current.json')).rejects.toMatchObject({ code: 'artifact-not-ready' })
+      expect(await services.jobs!.status(job)).toEqual(settled)
       expect(await fs.readFile(filename, 'utf8')).toBe('[1]')
       expect(host.registry.get(documentId).read()).toMatchObject({ dirty: true, revision: snapshot.revision })
       return
@@ -137,7 +149,11 @@ it('runs an installed native JSON task with stdin and frozen input, then reads a
   const request = { ...identity('json'), jobId: `delegate-${documentDigest(['parent', 'json'])}`, intent }
   if (process.platform !== 'win32') {
     await expect(service.prepareLocal({ ...request, sources: [{ source: 'numbers.json', name: 'numbers.json', mimeType: 'application/json', version: 'source-v1', bytes: source }] })).rejects.toThrow('仅支持 Windows')
-    await expect(service.status('parent', request.jobId)).rejects.toMatchObject({ code: 'unknown-job' })
+    const settled = await service.wait('parent', request.jobId, 5000)
+    expect(settled).toMatchObject(unsupportedLocalJob(request))
+    expect(() => service.authorizeLocal(request)).toThrow(expect.objectContaining({ code: 'command-not-prepared' }))
+    await expect(service.startLocal(request)).rejects.toMatchObject({ code: 'command-not-approved' })
+    expect(await service.status('parent', request.jobId)).toEqual(settled)
     return
   }
   const { host, jobs } = await localHost(paths, service)
@@ -179,8 +195,12 @@ it('reports actual stderr and nonzero exit, cancels a running process tree, and 
   const failed = { ...identity('failure'), intent: { command: process.execPath, args: ['-e', 'process.stderr.write("invalid data");process.exit(7)'] } }
   if (process.platform !== 'win32') {
     await expect(service.prepareLocal({ ...failed, sources: [] })).rejects.toThrow('仅支持 Windows')
-    await expect(service.status('parent', failed.jobId)).rejects.toMatchObject({ code: 'unknown-job' })
+    const settled = await service.wait('parent', failed.jobId, 5000)
+    expect(settled).toMatchObject(unsupportedLocalJob(failed))
+    expect(settled.exitCode).toBeUndefined()
+    expect((await service.logs('parent', failed.jobId)).entries.some(entry => entry.kind === 'stderr')).toBe(false)
     await service.cancelRun('parent')
+    expect(await service.status('parent', failed.jobId)).toEqual(settled)
     await expect(service.prepareLocal({ ...identity('late'), intent: { command: process.execPath }, sources: [] })).rejects.toThrow('父任务已停止')
     return
   }

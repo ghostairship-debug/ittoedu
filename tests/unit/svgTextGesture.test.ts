@@ -43,15 +43,22 @@ it('moves and scales an SVG label in the group coordinate system while keeping t
     const start = { geometry, kind: 'text' as const, rootToSurface: IDENTITY_MATRIX, surfaceToPointer: IDENTITY_MATRIX }
     const move = new LocalAuthorTransformGesture({ ...start, mode: 'drag', pointer: tip(1) })
     const delta = move.update({ x: tip(1).x + 23, y: tip(1).y - 8 }).geometry
-    const measure = () => page.evaluate(() => {
+    const measure = (frozen?: { x: number; y: number; width: number; height: number }) => page.evaluate(frozen => {
       const read = (id: string) => {
         const element = document.querySelector<SVGGraphicsElement>(id)!, r = element.getBoundingClientRect()
-        const box = element.getBBox(), point = new DOMPoint(box.x, box.y).matrixTransform(element.getScreenCTM()!)
-        return { x: r.x + r.width / 2, y: r.y + r.height / 2, ax: point.x, ay: point.y, fill: getComputedStyle(element).fill }
+        // Chromium can remeasure glyphs at the new raster scale. Transform
+        // the original handle positions through the actual on-screen matrix.
+        const { x, y, width, height } = id === '#title' && frozen ? frozen : element.closest('text')!.getBBox()
+        const matrix = element.getScreenCTM()!
+        const a = new DOMPoint(x, y).matrixTransform(matrix), b = new DOMPoint(x + width, y + height).matrixTransform(matrix)
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width, height: r.height, box: { x, y, width, height },
+          ax: a.x, ay: a.y, bx: b.x, by: b.y, fill: getComputedStyle(element).fill, labelFill: getComputedStyle(element.closest('text')!).fill }
       }
       return { title: read('#title'), value: read('#value') }
-    })
+    }, frozen)
     const before = await measure()
+    expect(before.title.ax).toBeCloseTo(anchor.x, 3)
+    expect(before.title.ay).toBeCloseTo(anchor.y, 3)
     await page.evaluate(({ key, delta }) => (window as Harness).adapter.previewGeometry(key, delta), { key: title!.authorKey, delta })
     const moved = await measure()
     expect(moved.title.x).toBeCloseTo(title!.x + 23)
@@ -67,10 +74,15 @@ it('moves and scales an SVG label in the group coordinate system while keeping t
       host.records[key] = { ...record, overrides: { geometry: patch, style: { fill: 'red' } } }
       host.adapter.previewGeometry(key, null)
     }, { key: title!.authorKey, record: title!.record, patch })
-    const resized = await measure()
-    expect(resized.title.ax).toBeCloseTo(anchor.x, 0)
-    expect(resized.title.ay).toBeCloseTo(anchor.y, 0)
+    const resized = await measure(before.title.box)
+    expect(resized.title.ax).toBeCloseTo(anchor.x, 3)
+    expect(resized.title.ay).toBeCloseTo(anchor.y, 3)
+    expect(resized.title.bx).toBeCloseTo(tip(1.5).x, 3)
+    expect(resized.title.by).toBeCloseTo(tip(1.5).y, 3)
+    expect(resized.title.width).toBeGreaterThan(before.title.width)
+    expect(resized.title.height).toBeGreaterThan(before.title.height)
     expect(resized.title.fill).toBe('rgb(255, 0, 0)')
+    expect(resized.title.labelFill).toBe('rgb(0, 0, 128)')
     expect(resized.value).toEqual(before.value)
     await page.evaluate(() => { const host = window as Harness; host.records = {}; host.adapter.refresh() })
     expect(await measure()).toEqual(before)

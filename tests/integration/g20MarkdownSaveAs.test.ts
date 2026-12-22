@@ -3,14 +3,17 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { testDocumentHosts } from '../helpers/closeTestDocuments'
 import { createMarkdownTestHost } from '../helpers/markdownDocumentHost'
 import { createLessonDocumentFiles } from '../../src/main/lessonDocumentFiles'
 import { DocumentFileSession } from '../../src/renderer/documentFiles/documentFileSession'
 
+const hosts = testDocumentHosts()
 const roots: string[] = []
 const sessions: DocumentFileSession[] = []
 afterEach(async () => {
   for (const session of sessions.splice(0)) session.dispose()
+  await hosts.close()
   for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true })
 })
 
@@ -21,7 +24,7 @@ it('M11 keeps a moved Markdown draft on Save As cancel and rebinds the same docu
   const moved = path.join(root, 'moved-externally.md')
   const destination = path.join(root, 'new-location.md')
   await fs.writeFile(original, 'Original source')
-  const { host, documents } = createMarkdownTestHost(path.join(root, 'journal'))
+  const { host, documents } = hosts.track(createMarkdownTestHost(path.join(root, 'journal')))
   const opened = await documents.open(original)
   const files = createLessonDocumentFiles({ documents, recoveryDirectory: path.join(root, 'metadata'), validateTarget: async () => {} })
   const session = new DocumentFileSession({ kind: 'file', path: original }, { ...files, documents }, opened.documentId)
@@ -71,7 +74,7 @@ it('M11 waits for an in-flight disk observation before rebinding Save As', async
   const original = path.join(root, 'original.md')
   const destination = path.join(root, 'new-location.md')
   await fs.writeFile(original, 'Original source')
-  const { host, documents } = createMarkdownTestHost(path.join(root, 'journal'))
+  const { host, documents } = hosts.track(createMarkdownTestHost(path.join(root, 'journal')))
   const opened = await documents.open(original)
   const files = createLessonDocumentFiles({ documents, recoveryDirectory: path.join(root, 'metadata'), validateTarget: async () => {} })
   const session = new DocumentFileSession({ kind: 'file', path: original }, { ...files, documents }, opened.documentId)
@@ -111,7 +114,7 @@ it('M11 finishes an already requested normal save before opening Save As', async
   const original = path.join(root, 'original.md')
   const destination = path.join(root, 'copy.md')
   await fs.writeFile(original, 'Original source')
-  const { host, documents } = createMarkdownTestHost(path.join(root, 'journal'))
+  const { host, documents } = hosts.track(createMarkdownTestHost(path.join(root, 'journal')))
   const opened = await documents.open(original)
   const files = createLessonDocumentFiles({ documents, recoveryDirectory: path.join(root, 'metadata'), validateTarget: async () => {} })
   const session = new DocumentFileSession({ kind: 'file', path: original }, { ...files, documents }, opened.documentId)
@@ -153,7 +156,7 @@ it('M11 asks to resolve overlapping conflict hunks before Save As can commit a m
   roots.push(root)
   const original = path.join(root, 'original.md')
   await fs.writeFile(original, 'A\nB\nC')
-  const { documents } = createMarkdownTestHost(path.join(root, 'journal'))
+  const { documents } = hosts.track(createMarkdownTestHost(path.join(root, 'journal')))
   const opened = await documents.open(original)
   const files = createLessonDocumentFiles({ documents, recoveryDirectory: path.join(root, 'metadata'), validateTarget: async () => {} })
   const session = new DocumentFileSession({ kind: 'file', path: original }, { ...files, documents }, opened.documentId)

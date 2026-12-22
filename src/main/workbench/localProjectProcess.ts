@@ -13,8 +13,13 @@ function projectEnvironment(): NodeJS.ProcessEnv {
     npm_config_update_notifier: 'false', BROWSER: 'none', NoDefaultCurrentDirectoryInExePath: '1' }
 }
 
-async function terminateProjectTree(child: ChildProcess): Promise<void> {
-  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return
+/** For an owned child spawned as a separate process group on POSIX. */
+export async function terminateCommandTree(child: ChildProcess): Promise<void> {
+  if (!child.pid) return
+  // A POSIX wrapper can exit while installers in its group still hold the pipes.
+  // Never target an exited Windows PID or a group after the command has closed.
+  if ((child.exitCode !== null || child.signalCode !== null) &&
+      (process.platform === 'win32' || !child.stdout?.readable && !child.stderr?.readable)) return
   try {
     if (process.platform === 'win32') {
       const taskkill = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe')
@@ -45,6 +50,6 @@ export function startProjectProcess(root: string, program: 'node' | 'npm', args:
     { cwd: root, env, windowsHide: true, windowsVerbatimArguments: shim, detached: !windows, stdio: 'pipe' })
   const closed = new Promise<void>(resolve => child.once('close', () => resolve()))
   let stopping: Promise<void> | undefined
-  const stop = () => stopping ??= terminateProjectTree(child).then(() => closed)
+  const stop = () => stopping ??= terminateCommandTree(child).then(() => closed)
   return { child, closed, stop }
 }

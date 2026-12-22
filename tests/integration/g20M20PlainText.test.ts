@@ -4,6 +4,7 @@ import { createServer, type Server } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'vitest'
+import { testDocumentHosts } from '../helpers/closeTestDocuments'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
@@ -13,9 +14,11 @@ import { modelToolWireName, OpenAIChatProvider } from '../../src/main/workbench/
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import type { ModelEvent, ModelProvider, ModelRequest } from '../../src/shared/workbench/modelProvider'
 
+const hosts = testDocumentHosts()
 const directories: string[] = [], servers: Server[] = []
 afterEach(async () => {
   for (const server of servers.splice(0)) await new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()) })
+  await hosts.close()
   for (const directory of directories.splice(0)) {
     if (!path.resolve(directory).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('fixture outside temp')
     await fs.rm(directory, { recursive: true, force: true })
@@ -166,7 +169,7 @@ it('gives direct source write targets when opening .txt and creating .html', asy
 async function setup() {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-m20-text-'))
   directories.push(directory)
-  return { directory, recovery: path.join(directory, 'recovery'), host: new DocumentHostService(path.join(directory, 'recovery')) }
+  return { directory, recovery: path.join(directory, 'recovery'), host: hosts.track(new DocumentHostService(path.join(directory, 'recovery'))) }
 }
 async function change(host: DocumentHostService, snapshot: DocumentSnapshot, operationId: string, source: string) {
   return host.internalAPI.dispatch({ documentId: snapshot.documentId, epoch: snapshot.epoch, baseRevision: snapshot.revision, operationId, actor: 'human', mutation: { type: 'command', command: { type: 'markdown.replace', source } } })
@@ -205,7 +208,7 @@ it('M20-T02 recovers committed mixed-line draft and rejects an old epoch', async
   const edited = 'ONE\r\ntwo\nthree\rfour'
   const receipt = await change(host, opened, 'edit-mixed', edited)
   expect(receipt).toMatchObject({ status: 'applied' })
-  const restarted = new DocumentHostService(recovery)
+  const restarted = hosts.track(new DocumentHostService(recovery))
   expect(await restarted.internalAPI.recoverable()).toMatchObject([{ documentId: opened.documentId, dirty: true, model: { kind: 'text', source: edited } }])
   const restored = await restarted.internalAPI.restore(opened.documentId)
   expect(restored).toMatchObject({ undoDepth: 1, model: { kind: 'text', source: edited } })
@@ -248,7 +251,7 @@ it.each(['invalid.json', 'comments.jsonc', 'main.ts', 'settings.yaml', '.env', '
   expect(await change(host, opened, 'edit-source', edited)).toMatchObject({ status: 'applied' })
   await host.saveToPath(opened.documentId)
   expect(new Uint8Array(await fs.readFile(destination))).toEqual(new TextEncoder().encode(edited))
-  const coldHost = new DocumentHostService(path.join(directory, 'cold-recovery'))
+  const coldHost = hosts.track(new DocumentHostService(path.join(directory, 'cold-recovery')))
   expect((await coldHost.open(destination)).model).toMatchObject({ kind: 'text', source: edited })
 })
 

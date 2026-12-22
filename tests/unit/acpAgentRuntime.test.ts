@@ -214,8 +214,12 @@ describe('ACP new connection runtime', () => {
     const controller = new AbortController(), progress: string[] = [];
     const setup = prepareAcpAgent('codex', { ...f, signal: controller.signal, onProgress: detail => progress.push(detail) });
     await vi.waitFor(async () => assert.match(await f.calls(), /install /));
-    controller.abort();
-    await assert.rejects(setup, { name: 'AbortError' });
+    const kill = windows ? undefined : vi.spyOn(process, 'kill');
+    try {
+      controller.abort();
+      await assert.rejects(setup, { name: 'AbortError' });
+      if (kill) assert.ok(kill.mock.calls.some(([pid, signal]) => pid < -1 && signal === 'SIGKILL'));
+    } finally { kill?.mockRestore(); }
     assert.match(progress.join(' '), /下载并安装/);
     assert.equal((await readManagedPair(f.root)).current.adapter, undefined);
     assert.deepEqual((await readdir(f.root)).filter(name => name.startsWith('adapter-')), []);

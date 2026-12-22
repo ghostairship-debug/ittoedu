@@ -38,16 +38,18 @@ afterEach(async () => {
     await fs.rm(folder, { recursive: true, force: true })
   }
 })
-it('hands unchanged actual owner facts to the guarded outer file when a Portable wrapper has no stdout', async () => {
+it('uses the Portable wrapper only on Windows and hands unchanged owner facts to the guarded outer file without stdout', async () => {
   const handoff = await temporary('guoling-mcp-connect-'), readyFile = path.join(handoff, 'ready.json')
-  vi.stubEnv('PORTABLE_EXECUTABLE_FILE', path.join(handoff, 'declared-portable.exe'))
+  const portable = path.join(handoff, 'declared-portable.exe')
+  vi.stubEnv('PORTABLE_EXECUTABLE_FILE', portable)
   const reply = await runProductMcpBootstrap(['--mcp-connect', `--workspace=${requested}`, '--permission=workspace', '--port=9445', `--mcp-ready-file=${readyFile}`],
     { executable: process.execPath, cwd: requested })
   expect(reply).toBeUndefined()
   expect(JSON.parse(await fs.readFile(readyFile, 'utf8'))).toEqual(owner())
   expect(spawn).toHaveBeenCalledTimes(1)
-  expect(spawn.mock.calls[0][0]).toBe(path.join(handoff, 'declared-portable.exe'))
-  expect(spawn.mock.calls[0][2]).toMatchObject({ cwd: requested, detached: true, stdio: 'ignore' })
+  const expectedExecutable = process.platform === 'win32' ? portable : await fs.realpath(process.execPath)
+  expect(spawn.mock.calls[0][0]).toBe(expectedExecutable)
+  expect(spawn.mock.calls[0][2]).toMatchObject({ cwd: await fs.realpath(requested), detached: true, stdio: 'ignore' })
   expect(child.unref).toHaveBeenCalledTimes(1)
   await expect(fs.stat(path.dirname(innerHandoff))).rejects.toMatchObject({ code: 'ENOENT' })
   await expect(fs.stat(path.join(handoff, 'ready.tmp'))).rejects.toMatchObject({ code: 'ENOENT' })

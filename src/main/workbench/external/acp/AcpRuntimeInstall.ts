@@ -1,7 +1,8 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import path from 'node:path';
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
-import { promisify } from 'node:util';
+import { terminateCommandTree } from '../../localProjectProcess';
 import { acpCommandInvocation, acpLaunchInvocation, findAcpCommand, type AcpAgentLaunch, type AcpComponent, type AcpDefinition } from './AcpAgentDiscovery';
 import { AcpAgentSession, createStdioAcpTransport } from './AcpAgentSession';
 
@@ -13,24 +14,45 @@ export interface InstallContext {
   progress(detail: string): void;
 }
 
-const execute = promisify(execFile);
 const checkInterval = 24 * 60 * 60 * 1000;
 
 async function run(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, signal?: AbortSignal, timeout = 10_000) {
   signal?.throwIfAborted();
   const invocation = acpCommandInvocation(command, args);
-  const task = execute(invocation.command, invocation.args, { cwd, env, windowsHide: true,
-    windowsVerbatimArguments: invocation.windowsVerbatimArguments, timeout, encoding: 'utf8' });
+  // npm may be a shell wrapper. execFile cannot give it its own POSIX group,
+  // and killing just the wrapper leaves the installer running in staging.
+  const child = spawn(invocation.command, invocation.args, { cwd, env, windowsHide: true,
+    windowsVerbatimArguments: invocation.windowsVerbatimArguments, detached: process.platform !== 'win32',
+    stdio: ['ignore', 'pipe', 'pipe'] });
+  let stopping: Promise<void> | undefined, failure: Error | undefined;
   const stop = () => {
-    const child = task.child;
-    if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
-    if (process.platform !== 'win32') { child.kill(); return; }
-    // npm.cmd is only the wrapper. Stop its owned install subtree as well.
-    const killer = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-    killer.once('error', () => child.kill());
+    stopping ??= terminateCommandTree(child).catch(() => { child.kill('SIGKILL'); }).finally(() => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+    });
   };
+  // Keep execFile's previous one MiB bound per stream, including npm --json failures.
+  const collect = (stream: typeof child.stdout) => {
+    const chunks: Buffer[] = [];
+    let length = 0;
+    stream.on('data', (chunk: Buffer) => {
+      if (stopping) return;
+      length += chunk.length;
+      if (length <= 1024 * 1024) chunks.push(chunk);
+      else { failure = Object.assign(new Error('Agent 安装命令输出过长'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }); stop(); }
+    });
+    return () => Buffer.concat(chunks).toString('utf8');
+  };
+  const stdout = collect(child.stdout), stderr = collect(child.stderr);
   signal?.addEventListener('abort', stop, { once: true });
-  try { return (await task).stdout.trim(); }
+  const timer = timeout ? setTimeout(() => { failure = new Error('Agent 命令执行超时'); stop(); }, timeout) : undefined;
+  try {
+    const [code] = await once(child, 'close');
+    if (stopping) await stopping;
+    if (failure) throw failure;
+    if (code !== 0) throw Object.assign(new Error('Agent 命令执行失败'), { code, stdout: stdout(), stderr: stderr() });
+    return stdout().trim();
+  }
   catch (cause) {
     const { code, stderr, stdout } = cause as { code?: number | string; stderr?: string; stdout?: string };
     const step = args[0] === 'install' ? '安装 ' + args.at(-1) : args[0] === 'view' ? '查询版本' : '验证 ' + path.basename(command);
@@ -43,7 +65,7 @@ async function run(command: string, args: string[], cwd: string, env: NodeJS.Pro
     const message = `未能${step}${status == null ? '' : '（' + status + '）'}${detail ? '，' + detail : ''}`;
     throw Object.assign(new Error(message, { cause }), { code: status });
   }
-  finally { signal?.removeEventListener('abort', stop); signal?.throwIfAborted(); }
+  finally { clearTimeout(timer); signal?.removeEventListener('abort', stop); signal?.throwIfAborted(); }
 }
 
 function versionNumber(text: string) { return text.match(/\b\d+\.\d+\.\d+(?:-[\w.-]+)?\b/)?.[0]; }

@@ -1,7 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
 import { PptxObjectPanel } from '../../src/renderer/documentFiles/office/PptxObjectPanel'
 import type { PptxObjectInspection } from '../../src/shared/workbench/officeFiles'
+
+afterEach(cleanup)
 
 it('applies only the edited chart value using the source series and point indices, including gaps', async () => {
   const object: PptxObjectInspection = {
@@ -21,9 +23,11 @@ it('applies only the edited chart value using the source series and point indice
   expect(screen.getByRole('alert')).toHaveTextContent('有效的图表数值')
   expect(submit).not.toHaveBeenCalled()
   fireEvent.change(field, { target: { value: '18' } })
-  fireEvent.click(apply)
-  await waitFor(() => expect(submit).toHaveBeenCalledExactlyOnceWith([{
+  await act(async () => { fireEvent.click(apply) })
+  expect(submit).toHaveBeenCalledExactlyOnceWith([{
     type: 'chartValue', slide: 1, part: 'ppt/slides/slide1.xml', partVersion: 'slide-revision', shapeId: '7',
     chartPart: 'ppt/charts/chart2.xml', chartVersion: 'chart-revision', series: 3, point: 2, value: 18,
-  }]))
+  }])
+  expect(field).toBeEnabled()
+  expect(screen.queryByRole('status')).toBeNull()
 })

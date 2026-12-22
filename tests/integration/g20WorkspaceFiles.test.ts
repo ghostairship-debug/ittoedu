@@ -3,6 +3,7 @@ import { promises as fs, type BigIntStats } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { testDocumentHosts } from '../helpers/closeTestDocuments'
 import {
   WorkspaceFiles,
   WorkspaceOperationCancelledError,
@@ -11,9 +12,11 @@ import {
 } from '../../src/main/workbench/WorkspaceFiles'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 
+const hosts = testDocumentHosts()
 const roots: string[] = []
 afterEach(async () => {
   vi.restoreAllMocks()
+  await hosts.close()
   for (const root of roots.splice(0)) {
     if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('fixture outside temp')
     await fs.rm(root, { recursive: true, force: true })
@@ -53,7 +56,7 @@ describe('G20 S09 controlled workspace files', () => {
     const root = await temporaryRoot('g20-files-save-identity-')
     const filename = path.join(root, 'note.md')
     await fs.writeFile(filename, '# Before\n')
-    const host = new DocumentHostService(path.join(root, 'journal'))
+    const host = hosts.track(new DocumentHostService(path.join(root, 'journal')))
     const opened = await host.open(filename)
     const workspace = await host.files.registerRoot(root)
     const page = await host.files.listChildren({ workspaceId: workspace.workspaceId, directoryEntryId: workspace.rootEntryId })
@@ -83,7 +86,7 @@ describe('G20 S09 controlled workspace files', () => {
     await fs.writeFile(path.join(folder, 'assets', 'diagram.png'), new Uint8Array([1, 2, 3]))
     const original = path.join(folder, 'plan.md'), moved = path.join(target, 'lesson', 'plan.md')
     await fs.writeFile(original, '# Plan\n\n![diagram](assets/diagram.png)\n')
-    const host = new DocumentHostService(path.join(root, 'journal'))
+    const host = hosts.track(new DocumentHostService(path.join(root, 'journal')))
     const opened = await host.open(original)
     await host.internalAPI.dispatch({ documentId: opened.documentId, epoch: opened.epoch, baseRevision: opened.revision,
       operationId: 'edit-before-directory-move', actor: 'human',
@@ -104,7 +107,7 @@ describe('G20 S09 controlled workspace files', () => {
     expect(await fs.readFile(moved, 'utf8')).toBe('# Updated\n\n![diagram](assets/diagram.png)\n')
     expect(await fs.readFile(path.join(target, 'lesson', 'assets', 'diagram.png'))).toEqual(Buffer.from([1, 2, 3]))
     await expect(fs.access(original)).rejects.toMatchObject({ code: 'ENOENT' })
-    const reopened = await new DocumentHostService(path.join(root, 'reopen')).open(moved)
+    const reopened = await hosts.track(new DocumentHostService(path.join(root, 'reopen'))).open(moved)
     expect(reopened.model.resources.assets['assets/diagram.png']).toEqual(new Uint8Array([1, 2, 3]))
   })
 
@@ -152,26 +155,28 @@ describe('G20 S09 controlled workspace files', () => {
     const children = await files.listChildren({ workspaceId: workspace.workspaceId, directoryEntryId: folderId })
     const noteId = accessible(children.entries, 'note.md').entryId
 
-    await fs.rename(path.join(root, 'folder'), path.join(root, 'renamed'))
-    const after = await files.listChildren({ workspaceId: workspace.workspaceId, directoryEntryId: workspace.rootEntryId })
-    expect(accessible(after.entries, 'renamed').entryId).toBe(folderId)
-    expect((await files.resolveEntry(workspace.workspaceId, noteId)).resolvedPath).toBe(path.join(root, 'renamed', 'note.md'))
+    // Consecutive external changes can share a directory timestamp. As in the
+    // workspace tree, let the watch invalidate the listing before checking IDs.
+    const unwatch = files.watch(workspace.workspaceId, () => {})
+    const listed = (name: string, directoryEntryId = folderId) => vi.waitFor(async () =>
+      accessible((await files.listChildren({ workspaceId: workspace.workspaceId, directoryEntryId })).entries, name))
+    try {
+      await fs.rename(path.join(root, 'folder'), path.join(root, 'renamed'))
+      expect((await listed('renamed', workspace.rootEntryId)).entryId).toBe(folderId)
+      expect((await files.resolveEntry(workspace.workspaceId, noteId)).resolvedPath).toBe(path.join(root, 'renamed', 'note.md'))
 
-    await fs.rename(path.join(root, 'renamed', 'note.md'), path.join(root, 'renamed', 'next.md'))
-    const renamedChildren = await files.listChildren({ workspaceId: workspace.workspaceId, directoryEntryId: folderId })
-    expect(accessible(renamedChildren.entries, 'next.md').entryId).toBe(noteId)
-    await fs.link(path.join(root, 'renamed', 'next.md'), path.join(root, 'renamed', 'linked.md'))
-    const linkedChildren = await files.listChildren({ workspaceId: workspace.workspaceId, directoryEntryId: folderId })
-    expect(accessible(linkedChildren.entries, 'linked.md').entryId).not.toBe(noteId)
+      await fs.rename(path.join(root, 'renamed', 'note.md'), path.join(root, 'renamed', 'next.md'))
+      expect((await listed('next.md')).entryId).toBe(noteId)
+      await fs.link(path.join(root, 'renamed', 'next.md'), path.join(root, 'renamed', 'linked.md'))
+      expect((await listed('linked.md')).entryId).not.toBe(noteId)
 
-    await fs.writeFile(path.join(root, 'renamed', 'occupied.md'), 'old')
-    const occupiedChildren = await files.listChildren({ workspaceId: workspace.workspaceId, directoryEntryId: folderId })
-    const occupiedId = accessible(occupiedChildren.entries, 'occupied.md').entryId
-    await fs.rm(path.join(root, 'renamed', 'occupied.md'))
-    await fs.rename(path.join(root, 'renamed', 'next.md'), path.join(root, 'renamed', 'occupied.md'))
-    const replacedChildren = await files.listChildren({ workspaceId: workspace.workspaceId, directoryEntryId: folderId })
-    expect(accessible(replacedChildren.entries, 'occupied.md').entryId).toBe(noteId)
-    await expect(files.resolveEntry(workspace.workspaceId, occupiedId)).rejects.toMatchObject({ code: 'unknown-entry' })
+      await fs.writeFile(path.join(root, 'renamed', 'occupied.md'), 'old')
+      const occupiedId = (await listed('occupied.md')).entryId
+      await fs.rm(path.join(root, 'renamed', 'occupied.md'))
+      await fs.rename(path.join(root, 'renamed', 'next.md'), path.join(root, 'renamed', 'occupied.md'))
+      expect((await listed('occupied.md')).entryId).toBe(noteId)
+      await expect(files.resolveEntry(workspace.workspaceId, occupiedId)).rejects.toMatchObject({ code: 'unknown-entry' })
+    } finally { unwatch() }
   })
 
   it('treats selected descendants as part of their selected folder for copy, move and trash', async () => {

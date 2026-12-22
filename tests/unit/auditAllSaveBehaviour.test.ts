@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { testDocumentHosts } from '../helpers/closeTestDocuments'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { DocumentFileSession } from '../../src/renderer/documentFiles/documentFileSession'
 import { createLessonDocumentFiles } from '../../src/main/lessonDocumentFiles'
@@ -10,9 +11,11 @@ import { createMarkdownTestHost } from '../helpers/markdownDocumentHost'
 import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { modelToProjectData } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
 
+const hosts = testDocumentHosts()
 const roots: string[] = [], views: Array<{ dispose(): void }> = []
 afterEach(async () => {
   for (const view of views.splice(0)) view.dispose()
+  await hosts.close()
   for (const root of roots.splice(0)) {
     if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('unexpected fixture path')
     await fs.rm(root, { recursive: true, force: true })
@@ -21,7 +24,7 @@ afterEach(async () => {
 async function fixture(source = 'A\nB\nC', name = 'notes.md') {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'audit-all-save-')); roots.push(root)
   const filename = path.join(root, name); await fs.writeFile(filename, source)
-  const journal = path.join(root, 'journal'), { host, documents } = createMarkdownTestHost(journal)
+  const journal = path.join(root, 'journal'), { host, documents } = hosts.track(createMarkdownTestHost(journal))
   const port = { ...createLessonDocumentFiles({ recoveryDirectory: path.join(root, 'metadata'), validateTarget: async () => {}, documents }), documents }
   const session = new DocumentFileSession({ kind: 'file', path: filename }, port); views.push(session); await session.open()
   return { root, filename, journal, host, documents, port, session }
@@ -75,7 +78,7 @@ describe('Audit save owners', () => {
   it('CA172 cold recovery retains the real saved baseline', async () => {
     const f = await fixture(); f.session.edit('A teacher\nB\nC'); await f.session.drain(); f.session.dispose()
     await fs.writeFile(f.filename, 'A\nB\nC external')
-    const restarted = createMarkdownTestHost(f.journal), port = { ...f.port, documents: restarted.documents }
+    const restarted = hosts.track(createMarkdownTestHost(f.journal)), port = { ...f.port, documents: restarted.documents }
     const view = new DocumentFileSession({ kind: 'file', path: f.filename }, port); views.push(view); await view.open()
     expect(view.getSnapshot().conflictHunks).toHaveLength(0)
     expect(view.getSnapshot().source).toBe('A teacher\nB\nC external')
@@ -94,7 +97,7 @@ describe('Audit save owners', () => {
     await fs.writeFile(f.filename, 'whole new disk'); await observe(f)
     expect(f.session.getSnapshot().conflictDrafts[second!.id]).toContain('handtyped')
     f.session.dispose()
-    const restarted = createMarkdownTestHost(f.journal)
+    const restarted = hosts.track(createMarkdownTestHost(f.journal))
     const view = new DocumentFileSession({ kind: 'file', path: f.filename }, { ...f.port, documents: restarted.documents }); views.push(view); await view.open()
     expect(view.committedDocument!.model).toMatchObject({ source: expect.stringContaining('A accepted') })
     expect(view.getSnapshot().conflictDrafts).toEqual({})
@@ -114,7 +117,7 @@ describe('Audit save owners', () => {
     const directory = path.join(f.root, 'copy'); await fs.mkdir(directory); const target = path.join(directory, 'notes.md')
     const saved = await f.documents.save(f.session.documentId!, target)
     expect(saved.dirty).toBe(false); expect(await fs.readFile(path.join(directory, 'images', 'new.png'))).toEqual(Buffer.from([2, 3]))
-    const cold = new DocumentHostService(path.join(f.root, 'cold')); const opened = await cold.open(target)
+    const cold = hosts.track(new DocumentHostService(path.join(f.root, 'cold'))); const opened = await cold.open(target)
     expect(opened.model).toMatchObject({ source: expect.stringContaining('images/new.png') })
     expect(opened.model.resources.assets['images/new.png']).toEqual(new Uint8Array([2, 3]))
   })
@@ -146,13 +149,13 @@ describe('Audit save owners', () => {
     const saved = await f.documents.save(f.session.documentId!, path.join(directory, 'page.html'))
     expect(saved.dirty).toBe(false)
     for (const name of ['style.css', 'main.js', 'pic.png', 'nested.png']) expect(await fs.readFile(path.join(directory, name))).toEqual(await fs.readFile(path.join(f.root, name)))
-    expect((await new DocumentHostService(path.join(f.root, 'cold')).open(path.join(directory, 'page.html'))).model).toMatchObject({ source: expect.stringContaining('style.css') })
+    expect((await hosts.track(new DocumentHostService(path.join(f.root, 'cold'))).open(path.join(directory, 'page.html'))).model).toMatchObject({ source: expect.stringContaining('style.css') })
   })
 
   it('CA003 pristine source input is discoverable without a canonical edit', async () => {
     const f = await fixture(), snapshot = await f.documents.read(f.session.documentId!)
     await f.host.writeAuthoringDrafts(snapshot.documentId, { advanced: [{ kind: 'source', documentId: snapshot.documentId, epoch: snapshot.epoch, projectId: snapshot.documentId, key: 'network', payload: '{' }], properties: [] })
-    const cold = new DocumentHostService(f.journal), items = await cold.internalAPI.recoverable()
+    const cold = hosts.track(new DocumentHostService(f.journal)), items = await cold.internalAPI.recoverable()
     expect(items.some(item => item.documentId === snapshot.documentId)).toBe(true)
     const restored = await cold.internalAPI.restore(snapshot.documentId)
     expect(restored.revision).toBe(snapshot.revision)

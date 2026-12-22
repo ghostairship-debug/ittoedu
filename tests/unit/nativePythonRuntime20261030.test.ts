@@ -2,13 +2,16 @@
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { zipSync } from 'fflate'
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 const runner = vi.hoisted(() => ({ run: vi.fn() }))
 const processes = vi.hoisted(() => ({ spawn: vi.fn() }))
 vi.mock('node:child_process', () => ({ spawn: processes.spawn }))
+vi.mock('../../src/main/workbench/network/systemProxy', () => ({
+  systemProxyRoute: async () => ({ kind: 'direct' }),
+}))
 vi.mock('../../src/main/workbench/compute/nativePythonProcess', () => ({
   pythonEnvironment: (extra: NodeJS.ProcessEnv = {}) => extra, runPythonProcess: runner.run,
 }))
@@ -16,7 +19,27 @@ import { NativePythonRuntime } from '../../src/main/workbench/compute/NativePyth
 import { NativePythonComputeBackend } from '../../src/main/workbench/compute/NativePythonComputeBackend'
 import { ComputeJobService } from '../../src/main/workbench/compute/ComputeJobService'
 const roots: string[] = []
-afterEach(async () => { runner.run.mockReset(); processes.spawn.mockReset(); vi.useRealTimers(); for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }) })
+beforeEach(() => {
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('Unexpected network request') }))
+  vi.spyOn(process, 'kill').mockImplementation(() => { throw new Error('Unexpected process signal') })
+})
+afterEach(async () => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  runner.run.mockReset()
+  processes.spawn.mockReset()
+  vi.useRealTimers()
+  for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true })
+})
+
+// Only the managed uv download and taskkill paths require a Windows host.
+// Keep the real host filesystem and temp directory for every test.
+function windowsHost(arch: 'x64' | 'arm64') {
+  vi.stubGlobal('process', Object.create(process, {
+    platform: { value: 'win32' },
+    arch: { value: arch },
+  }))
+}
 async function fixture() { const root = await fs.mkdtemp(path.join(os.tmpdir(), 'native-python-')); roots.push(root); return root }
 it('reuses an existing usable Python including its user site without downloading', async () => {
   const directory = await fixture(), executable = path.join(directory, 'existing/python.exe'), download = vi.fn()
@@ -89,6 +112,7 @@ it.each([
 })
 it('cancels a queued caller promptly but waits for the active download cleanup', async () => {
   const directory = await fixture(), a = new AbortController(), b = new AbortController()
+  windowsHost('x64')
   let enter!: () => void, cleanup!: () => void
   const entered = new Promise<void>(resolve => { enter = resolve }), release = new Promise<void>(resolve => { cleanup = resolve })
   runner.run.mockRejectedValue(new Error('no Python'))
@@ -96,7 +120,7 @@ it('cancels a queued caller promptly but waits for the active download cleanup',
     enter(); await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true })); await release; signal.throwIfAborted(); return new Response()
   } })
   const first = runtime.ensure(a.signal, () => {}), firstResult = first.catch(error => error)
-  await entered
+  await Promise.race([entered, first])
   const second = runtime.ensure(b.signal, () => {}); const secondResult = second.catch(error => error)
   b.abort(); expect(await secondResult).toBe(b.signal.reason)
   let settled = false; void firstResult.then(() => { settled = true })
@@ -105,9 +129,13 @@ it('cancels a queued caller promptly but waits for the active download cleanup',
 })
 it('rejects a corrupted downloaded executable before launching it', async () => {
   const directory = await fixture(), archive = zipSync({ 'uv.exe': new Uint8Array([1, 2, 3]) })
+  windowsHost('arm64')
   runner.run.mockRejectedValue(new Error('missing'))
-  const download = vi.fn(async (url: string) => new Response(url.endsWith('.sha256') ? createHash('sha256').update('other').digest('hex') : archive))
+  const download = vi.fn(async (url: string) => new Response(url.endsWith('.sha256') ? createHash('sha256').update('other').digest('hex') : Uint8Array.from(archive)))
   await expect(new NativePythonRuntime({ directory, candidates: [], download }).ensure(new AbortController().signal, () => {})).rejects.toThrow('下载不完整')
+  const url = download.mock.calls[0]![0]
+  expect(url).toMatch(/uv-aarch64-pc-windows-msvc\.zip$/)
+  expect(download.mock.calls.map(([requested]) => requested)).toEqual([url, url + '.sha256'])
   expect(runner.run).not.toHaveBeenCalled()
 })
 
@@ -136,7 +164,7 @@ async function actualRunner() {
 it('settles native cancellation after parent exit without waiting for inherited pipes', async () => {
   const run = await actualRunner(), fixture = processFixture(), controller = new AbortController()
   const onStop = vi.fn()
-  const result = run('owned-fixture', [], { signal: controller.signal, onStop }).catch(error => error)
+  const result = run('owned-fixture', [], { env: {}, signal: controller.signal, onStop }).catch(error => error)
   fixture.exit(); controller.abort()
   expect(await result).toBe(controller.signal.reason)
   expect(fixture.child.stdout.destroyed).toBe(true); expect(fixture.child.stderr.destroyed).toBe(true)
@@ -146,7 +174,7 @@ it('settles native cancellation after parent exit without waiting for inherited 
 it('settles native timeout after parent exit as failure rather than incomplete success', async () => {
   vi.useFakeTimers()
   const run = await actualRunner(), fixture = processFixture()
-  const result = run('owned-fixture', [], { timeoutMs: 100 }).catch(error => error)
+  const result = run('owned-fixture', [], { env: {}, timeoutMs: 100 }).catch(error => error)
   fixture.exit(); await vi.advanceTimersByTimeAsync(100)
   expect(await result).toMatchObject({ name: 'TimeoutError' })
   expect(fixture.child.stdout.destroyed).toBe(true); expect(fixture.child.stderr.destroyed).toBe(true)
@@ -155,7 +183,7 @@ it('settles native timeout after parent exit as failure rather than incomplete s
 it('collects normal native output until pipe close even after parent exit', async () => {
   const run = await actualRunner(), fixture = processFixture(), log = vi.fn(), onStop = vi.fn()
   let settled = false
-  const result = run('owned-fixture', [], { log, onStop }).then(value => { settled = true; return value })
+  const result = run('owned-fixture', [], { env: {}, log, onStop }).then(value => { settled = true; return value })
   fixture.child.stdout.emit('data', 'parent output\n'); fixture.exit()
   await Promise.resolve(); expect(settled).toBe(false)
   fixture.child.stdout.emit('data', 'descendant output\n'); fixture.child.stderr.emit('data', 'descendant error\n')
@@ -165,11 +193,14 @@ it('collects normal native output until pipe close even after parent exit', asyn
   expect(fixture.child.stdout.destroyed).toBe(false); expect(fixture.child.stderr.destroyed).toBe(false)
   expect(onStop).not.toHaveBeenCalled()
 })
-it.skipIf(process.platform !== 'win32').each([0, 1, 'error'])('reports Windows taskkill confirmation for %s', async outcome => {
+it.each([0, 1, 'error'])('reports Windows taskkill confirmation for %s', async outcome => {
+  windowsHost('x64')
   const run = await actualRunner(), fixture = processFixture(), killer = new EventEmitter(), controller = new AbortController(), onStop = vi.fn()
   processes.spawn.mockReturnValueOnce(fixture.child).mockReturnValueOnce(killer)
-  const result = run('owned-fixture', [], { signal: controller.signal, onStop }).catch(error => error)
+  const result = run('owned-fixture', [], { env: {}, signal: controller.signal, onStop }).catch(error => error)
   controller.abort()
+  expect(processes.spawn).toHaveBeenNthCalledWith(2, expect.stringMatching(/taskkill\.exe$/i),
+    ['/PID', String(fixture.child.pid), '/T', '/F'], expect.objectContaining({ shell: false }))
   if (outcome === 'error') killer.emit('error', new Error('owned taskkill fixture failed'))
   else killer.emit('close', outcome)
   fixture.exit()

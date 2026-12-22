@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { build } from 'esbuild'
-import { observationElectronBuild, prepareObservationElectron } from '../helpers/observationElectronBuild'
+import { electronExecutable, observationElectronBuild, prepareObservationElectron } from '../helpers/observationElectronBuild'
 import { beforeAll, expect, it } from 'vitest'
 import { build as buildRenderer } from 'vite'
 import { createGlxProjectSession } from '../../src/main/workbench/glx/GlxV2ProjectAdapter'
@@ -37,7 +37,7 @@ beforeAll(async () => {
     ...observationElectronBuild })
   const result = await new Promise<{ code: number | null; output: string }>((resolve, reject) => {
     const env: NodeJS.ProcessEnv = { ...process.env, NODE_PATH: path.resolve('node_modules') }; delete env.ELECTRON_RUN_AS_NODE
-    const child = spawn(path.resolve('node_modules/electron/dist/electron.exe'), [entry, directory,
+    const child = spawn(electronExecutable(), [entry, directory,
       '--user-data-dir=' + path.join(directory, 'profile')], { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
     let output = ''
     const timer = setTimeout(() => { output += '\nFixture deadline exceeded'; child.kill() }, 75000)

@@ -3,13 +3,14 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { expect, it } from 'vitest'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 
 it('S11-T05 human and agent ordinary edits share one durable DocumentSession and History', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-s11-boundary-'))
+  const host = new DocumentHostService(path.join(directory, 'recovery'))
   try {
-    const host = new DocumentHostService(path.join(directory, 'recovery'))
     const initial = await host.operate({ type: 'create', suggestedName: 'note.md',
       model: { kind: 'markdown', source: 'first', resources: { assets: {}, components: {} } },
     }) as DocumentSnapshot
@@ -46,6 +47,7 @@ it('S11-T05 human and agent ordinary edits share one durable DocumentSession and
     await host.operate({ type: 'close', documentId: initial.documentId })
     expect((await host.open(filename)).model).toMatchObject({ source: 'human' })
   } finally {
+    await closeTestDocuments(host)
     await fs.rm(directory, { recursive: true, force: true })
   }
 })

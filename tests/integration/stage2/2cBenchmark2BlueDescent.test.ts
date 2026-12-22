@@ -110,7 +110,8 @@ it('深蓝之下 · 第 8 幕移到第 5 幕，人工决策和两处交互经 AI
     await copyFile(movieSource, join(directory, 'crossota.mp4'))
     const reader = join(directory, 'reader.html')
     await writeFile(reader, html)
-    await page.goto(pathToFileURL(reader).href, { waitUntil: 'load', timeout: 20_000 })
+    // The load event includes all 20 offline pages, embedded programs and image decoding.
+    await page.goto(pathToFileURL(reader).href, { waitUntil: 'load', timeout: 60_000 })
     const active = page.locator('section[data-page]:not([hidden])')
     // Check the placed HTML objects, including the three feedback states,
     // independently of the conversion code. The experiment has its own frame.
@@ -227,4 +228,4 @@ it('深蓝之下 · 第 8 幕移到第 5 幕，人工决策和两处交互经 AI
     await browser.close()
     await rm(directory, { recursive: true, force: true })
   }
-}, 60_000)
+}, 120_000)

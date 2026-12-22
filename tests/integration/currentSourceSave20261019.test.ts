@@ -3,15 +3,18 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { testDocumentHosts } from '../helpers/closeTestDocuments'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { normalizeDesktopError } from '../../src/main/errors'
 import { createDocumentJournal, type DocumentJournal } from '../../src/main/workbench/documentJournal'
 import { readHtmlClosure } from '../../src/main/workbench/htmlImport/readHtmlClosure'
 import type { DocumentResources } from '../../src/shared/workbench/document'
 
+const hosts = testDocumentHosts()
 const roots: string[] = []
 afterEach(async () => {
   vi.restoreAllMocks()
+  await hosts.close()
   for (const root of roots.splice(0)) {
     if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('unexpected fixture path')
     await fs.rm(root, { recursive: true, force: true })
@@ -29,7 +32,7 @@ async function fixture(source: string, files: Record<string, Uint8Array | string
     const target = path.join(original, relative)
     await fs.mkdir(path.dirname(target), { recursive: true }); await fs.writeFile(target, value)
   }
-  const host = new DocumentHostService(journalDirectory), snapshot = await host.open(filename)
+  const host = hosts.track(new DocumentHostService(journalDirectory)), snapshot = await host.open(filename)
   return { root, original, destination, filename, journalDirectory, host, documentId: snapshot.documentId, target: path.join(destination, 'page.html') }
 }
 async function edit(f: Awaited<ReturnType<typeof fixture>>, source: string, resources?: DocumentResources) {
@@ -50,7 +53,7 @@ describe('current source capture and exact publication', () => {
     const saved = await f.host.saveWithFact(f.documentId, f.target)
     expect(saved.snapshot).toMatchObject({ revision: 1, dirty: false, binding: { path: f.target } })
     expect(await fs.readFile(f.target, 'utf8')).toBe(source)
-    const cold = await new DocumentHostService(path.join(f.root, 'cold')).open(f.target)
+    const cold = await hosts.track(new DocumentHostService(path.join(f.root, 'cold'))).open(f.target)
     expect(cold.model).toMatchObject({ kind: 'text', source }); expect(cold.dirty).toBe(false)
     // An actual new import still requires its selected entry file.
     await expect(readHtmlClosure({ htmlPath: f.filename, sourceHtml: source })).rejects.toMatchObject({ code: 'ENOENT' })
@@ -77,7 +80,7 @@ describe('current source capture and exact publication', () => {
     expect(await fs.readFile(f.target, 'utf8')).toBe(next)
     for (const [relative, value] of Object.entries(files)) expect(await fs.readFile(path.join(f.destination, relative))).toEqual(Buffer.from(typeof value === 'string' ? bytes(value) : value))
     await expect(fs.access(path.join(f.destination, 'unreferenced.png'))).rejects.toMatchObject({ code: 'ENOENT' })
-    const cold = await new DocumentHostService(path.join(f.root, 'cold')).open(f.target)
+    const cold = await hosts.track(new DocumentHostService(path.join(f.root, 'cold'))).open(f.target)
     expect(Object.keys(cold.model.resources.assets).sort()).toEqual(Object.keys(files).sort())
   })
 
@@ -107,7 +110,7 @@ describe('current source capture and exact publication', () => {
     const copied = await f.host.saveWithFact(f.documentId, f.target)
     expect(copied.snapshot.dirty).toBe(false)
     expect(await fs.readFile(path.join(f.destination, 'app.js'), 'utf8')).toBe(source)
-    const cold = await new DocumentHostService(path.join(f.root, 'cold')).open(f.target)
+    const cold = await hosts.track(new DocumentHostService(path.join(f.root, 'cold'))).open(f.target)
     expect(new TextDecoder().decode(cold.model.resources.assets['app.js'])).toBe(source)
   })
 

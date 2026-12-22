@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { z } from 'zod'
 import { afterEach, describe, expect, it } from 'vitest'
+import { testDocumentHosts } from '../helpers/closeTestDocuments'
 import { ownRecordSchema, ownJsonValueSchema as jsonValueSchema } from '../../src/shared/ownRecordSchema'
 import { createGlxModel, readGlxModel } from '../../src/core/drivers/GlxV2Driver'
 import { readFileClipboardContext, fileClipboardResourcePort } from '../../src/renderer/documentFiles/fileDocumentClipboard'
@@ -15,11 +16,15 @@ import { createLessonDocumentFiles } from '../../src/main/lessonDocumentFiles'
 import { createMarkdownTestHost } from '../helpers/markdownDocumentHost'
 import { serializeDocumentMarkdown } from '../../src/shared/document/markdown'
 
+const hosts = testDocumentHosts()
 const roots: string[] = []
-afterEach(async () => { for (const root of roots.splice(0)) {
-  if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('unexpected fixture root')
-  await fs.rm(root, { recursive: true, force: true })
-} })
+afterEach(async () => {
+  await hosts.close()
+  for (const root of roots.splice(0)) {
+    if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('unexpected fixture root')
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
 
 describe('Audit JSON and file attachment consumers', () => {
   it('CA330 carries Ogg and M4A MIME through disk, canonical read, saved bytes and cold reopen', async () => {
@@ -28,7 +33,7 @@ describe('Audit JSON and file attachment consumers', () => {
     const resources = { assets: ['ogg', 'm4a'].map(extension => ({ assetId: extension, source: { kind: 'relative' as const, path: `sound.${extension}` } })), components: [] }
     const source = serializeDocumentMarkdown({ content: { blocks }, resources }, 'file'), filename = path.join(root, 'sound.md')
     await fs.writeFile(filename, source); await fs.writeFile(path.join(root, 'sound.ogg'), new Uint8Array([1])); await fs.writeFile(path.join(root, 'sound.m4a'), new Uint8Array([2]))
-    const { documents } = createMarkdownTestHost(path.join(root, 'journal')), port = { ...createLessonDocumentFiles({ recoveryDirectory: path.join(root, 'recovery'), documents, validateTarget: async () => {} }), documents }
+    const { documents } = hosts.track(createMarkdownTestHost(path.join(root, 'journal'))), port = { ...createLessonDocumentFiles({ recoveryDirectory: path.join(root, 'recovery'), documents, validateTarget: async () => {} }), documents }
     const session = new DocumentFileSession({ kind: 'file', path: filename }, port)
     try {
       await session.open()
@@ -37,7 +42,7 @@ describe('Audit JSON and file attachment consumers', () => {
       const context = await readFileClipboardContext(resources, relativePath => session.readResource(relativePath), { blocks })
       expect(Object.values(context.assets).map(asset => asset.meta.kind)).toEqual(['audio', 'audio'])
       session.edit(`${source}\n\n已保存音频`); expect(await session.flush()).toBe(true)
-      const cold = createMarkdownTestHost(path.join(root, 'cold-journal')), opened = await cold.documents.open(filename)
+      const cold = hosts.track(createMarkdownTestHost(path.join(root, 'cold-journal'))), opened = await cold.documents.open(filename)
       expect(opened.model.resources.assets['sound.ogg']).toEqual(new Uint8Array([1])); expect(opened.model.resources.assets['sound.m4a']).toEqual(new Uint8Array([2]))
     } finally { session.dispose() }
   })
@@ -58,7 +63,7 @@ describe('Audit JSON and file attachment consumers', () => {
 
   it('CA189/285/317/326 saves and cold-opens original file keys, directories and module casing', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'audit-resource-')); roots.push(root)
-    const host = new DocumentHostService(path.join(root, 'journal'))
+    const host = hosts.track(new DocumentHostService(path.join(root, 'journal')))
     const files = { 'prototype/constructor/__proto__/data.json': Buffer.from('{"__proto__":{"constructor":"own"}}'),
       'code/Helper.js': Buffer.from('export const lesson = 42') }
     const snapshot = await host.createGlx(createGlxModel({ title: '原件', files }))

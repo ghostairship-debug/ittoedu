@@ -359,8 +359,9 @@ it('CA072/086/215 fits a fractional portrait page once and honors overlapping bl
 
 it('CA375/182/133 preserves vertical text, clipped fixed columns and a linked anchor after nested reflow', async () => {
   const text = '纵向文字反复填入用于检查列增长。'.repeat(6)
-  const html = `<!doctype html><meta charset="utf-8"><style>
-    .columns{writing-mode:vertical-rl;font:18px/24px sans-serif;height:140px}
+  const html = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>
+    @font-face{font-family:GeometrySC;src:url("https://native-preview.test/fixture.otf")}
+    .columns{writing-mode:vertical-rl;font:18px/24px GeometrySC;height:140px}
     #fixed{width:50px;overflow:hidden}p{margin:0;padding-top:6px}
     #destination{margin-top:900px;height:100px}
   </style><button onclick="document.querySelector('header').style.height='100px'">Expand</button>
@@ -372,11 +373,29 @@ it('CA375/182/133 preserves vertical text, clipped fixed columns and a linked an
   const page = await browser.newPage({ offline: true })
   page.setDefaultTimeout(5000)
   try {
+    // Supply the same CJK vertical metrics on hosts without a Chinese system font.
+    await page.route('https://native-preview.test/fixture.otf', route => route.fulfill({
+      path: 'public/vendor/compute-runtime/fonts/NotoSansSC-Regular.otf', contentType: 'font/otf',
+    }))
     await loadAuditHtml(page, reader.html, 'columns')
-    const widths = await page.locator('.columns').evaluateAll(nodes => nodes.map(el => [el.clientWidth, el.clientHeight, el.scrollWidth]))
-    expect(widths[0]![0]).toBeGreaterThan(50)
-    expect(widths[0]![1]).toBe(140)
-    expect(widths[1]).toEqual([50, 140, widths[0]![0]])
+    const [auto, fixed] = await page.locator('.columns').evaluateAll(async nodes => {
+      const [font] = await document.fonts.load('18px GeometrySC', '纵向文字')
+      if (font?.status !== 'loaded') throw new Error('Missing CJK fixture font')
+      await document.fonts.ready
+      return nodes.map(el => {
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        return { columns: new Set([...range.getClientRects()].map(r => r.left)).size,
+          width: el.clientWidth, height: el.clientHeight, scrollWidth: el.scrollWidth, overflow: getComputedStyle(el).overflowX }
+      })
+    })
+    expect(auto.columns).toBeGreaterThan(2)
+    expect(auto.width).toBe(auto.columns * 24)
+    expect(auto.width).toBeGreaterThan(50)
+    expect(auto.height).toBe(140)
+    // Glyphs may overhang a line box. Compare both contents with the same metric.
+    expect(fixed).toEqual({ columns: auto.columns, width: 50, height: 140, scrollWidth: auto.scrollWidth, overflow: 'hidden' })
+    expect(fixed.scrollWidth).toBeGreaterThan(fixed.width)
     const link = page.getByRole('link', { name: 'Open answer' })
     const anchor = () => link.evaluate(el => {
       const top = el.getBoundingClientRect().top

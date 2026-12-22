@@ -3,16 +3,19 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { testDocumentHosts } from '../helpers/closeTestDocuments'
 import { DocumentFileSession } from '../../src/renderer/documentFiles/documentFileSession'
 import { JournalBindingIndex } from '../../src/main/workbench/JournalBindingIndex'
 import { createMarkdownTestHost } from '../helpers/markdownDocumentHost'
 import { createLessonDocumentFiles } from '../../src/main/lessonDocumentFiles'
 
+const hosts = testDocumentHosts()
 const roots: string[] = []
 const views: DocumentFileSession[] = []
 afterEach(async () => {
   vi.restoreAllMocks()
   for (const view of views.splice(0)) view.dispose()
+  await hosts.close()
   for (const root of roots.splice(0)) {
     if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('Unexpected fixture path')
     await fs.rm(root, { recursive: true, force: true })
@@ -22,7 +25,7 @@ async function fixture(source = 'original') {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'unified-files-')); roots.push(root)
   const filename = path.join(root, 'notes.md')
   await fs.writeFile(filename, source)
-  const { host, documents } = createMarkdownTestHost(path.join(root, 'journal'))
+  const { host, documents } = hosts.track(createMarkdownTestHost(path.join(root, 'journal')))
   const files = createLessonDocumentFiles({ recoveryDirectory: path.join(root, 'raw'), validateTarget: async () => {}, documents })
   return { root, filename, host, documents, files }
 }
@@ -117,7 +120,7 @@ it('lists cold recovery metadata without reading the journal model, then restore
   await vi.waitFor(async () => expect(await new JournalBindingIndex().read(journal)).toMatchObject({
     documentId: snapshot.documentId, revision: snapshot.revision + 1, dirty: true,
   }))
-  const cold = createMarkdownTestHost(directory)
+  const cold = hosts.track(createMarkdownTestHost(directory))
   const read = vi.spyOn(fs, 'readFile')
   const open = vi.spyOn(fs, 'open')
   const summaries = await cold.documents.recoverySummaries!()

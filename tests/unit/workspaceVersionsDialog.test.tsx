@@ -234,7 +234,11 @@ it('lets users change versions while checking and ignores late results from the 
 
 it('picks just the historical HTML and matching program resources, and reports a missing dependency without a disk fallback', async () => {
   const commit = 'f'.repeat(40)
-  const manifest = ['活动/入口.html', '活动/地图.svg', '活动/程序.JS', '春游.glx']
+  // Windows resolves a case variant to its recorded spelling. A case-sensitive
+  // workspace can contain both files, and only the referenced one belongs here.
+  const script = process.platform === 'win32' ? '活动/程序.JS' : '活动/程序.js'
+  const manifest = ['活动/入口.html', '活动/地图.svg', script, '春游.glx']
+  if (process.platform !== 'win32') manifest.push('活动/程序.JS')
   const calls: unknown[] = []
   let missing = false
   const files = (async (input: WorkspaceFilesRequest) => {
@@ -267,8 +271,10 @@ it('picks just the historical HTML and matching program resources, and reports a
 
 it('merges only reachable historical sources and recoverable page resources, then waits for explicit extraction', async () => {
   const commit = '4'.repeat(40)
-  const wanted = ['备注.txt', '春游.glx', '宣讲.pptx', '报名.docx', '数据/原表.XLSX', '互动/入口.html', '互动/vote.js', '互动/树.svg', '说明.docx', '年级组.glx']
+  const workbook = process.platform === 'win32' ? '数据/原表.XLSX' : '数据/原表.xlsx'
+  const wanted = ['备注.txt', '春游.glx', '宣讲.pptx', '报名.docx', workbook, '互动/入口.html', '互动/vote.js', '互动/树.svg', '说明.docx', '年级组.glx']
   const others = ['固定.html', '无关.pptx', '另一份.xlsx']
+  if (process.platform !== 'win32') others.push('数据/原表.XLSX')
   const reference = (destination: string, source: string, changes?: Partial<WorkspaceVersionRelation>): WorkspaceVersionRelation =>
     ({ destination, source, mode: 'live', state: 'same', locallyEdited: false, locations: [], ...changes })
   const calls: unknown[] = []

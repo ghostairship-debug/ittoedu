@@ -16,7 +16,7 @@ const quote = (value: string) => value.replaceAll('&', '&amp;').replaceAll('"', 
 
 function documentHtml(extra = '') {
   return `<!doctype html><html><head><style>
-    body{margin:0;font:16px/24px sans-serif;perspective:1000px}p{position:absolute;left:10px;top:8px;width:230px;height:26px;margin:0}
+    body{margin:0;font:16px/32px sans-serif;perspective:1000px}p{position:absolute;left:10px;top:8px;width:230px;height:32px;margin:0}
     img{position:absolute;left:10px;top:48px;width:40px;height:24px}button{position:absolute;left:100px;top:48px}
     iframe{position:absolute;box-sizing:content-box}
     </style></head><body><p id="title">${sameTitle}</p><img id="photo" src="${resourceUrls.original}">
@@ -31,9 +31,12 @@ function modelFixture() {
     addEventListener('message', event => {
       if (event.data !== 'probe-grandchild') return
       const title = document.getElementById('title'), img = document.getElementById('photo')
+      const text = document.createRange()
+      text.selectNodeContents(title.firstChild)
       let opaque = false
       try { void parent.document.body } catch { opaque = true }
       top.postMessage({ type:'grandchild', opaque, boots:window.__boots, text:title.textContent,
+        glyphs:text.getBoundingClientRect().toJSON(), photo:img.getBoundingClientRect().toJSON(),
         color:getComputedStyle(title).color, counter:document.getElementById('counter').textContent,
         image:img.naturalWidth, ready: !!document.querySelector('[data-html-preview-edit-markers]') }, '*')
     })
@@ -46,8 +49,9 @@ function modelFixture() {
 
 // Current Chromium can hide a second cross-process sandbox from frameLocator.
 // Ask it for observations only. All input still goes through real mouse events.
+type Box = { x: number; y: number; width: number; height: number }
 function probe(page: Page) {
-  return page.evaluate(() => new Promise<{ text: string; image: number; ready: boolean; counter: string }>((resolve, reject) => {
+  return page.evaluate(() => new Promise<{ text: string; image: number; ready: boolean; counter: string; glyphs: Box; photo: Box }>((resolve, reject) => {
     const frame = window.frames[0]!.frames[0]!
     const timer = setTimeout(() => reject(new Error('孙页面未响应')), 3000)
     const onMessage = (event: MessageEvent) => {
@@ -64,6 +68,13 @@ function probe(page: Page) {
 const screenX = (x: number) => 20 + .9 * (5 + 18 + 3 + x)
 const screenY = (y: number) => 90 + .9 * (5 + 90 + 3 + y)
 
+function expectMapped(actual: Box, local: Box) {
+  expect(actual.x).toBeCloseTo(screenX(local.x), 3)
+  expect(actual.y).toBeCloseTo(screenY(local.y), 3)
+  expect(actual.width).toBeCloseTo(.9 * local.width, 3)
+  expect(actual.height).toBeCloseTo(.9 * local.height, 3)
+}
+
 it('edits only the clicked opaque grandchild and runs its live controls and media after a cold reader open', async () => {
   const browser = await launchTestChromium()
   try {
@@ -75,21 +86,24 @@ it('edits only the clicked opaque grandchild and runs its live controls and medi
     const { events, setEditing } = await openAuditPreview(page, source)
     await setEditing(true)
     await expect.poll(async () => (await probe(page)).ready, { timeout: 5000 }).toBe(true)
-    expect(await probe(page)).toMatchObject({ text: sameTitle, image: 20, opaque: true, boots: 1 })
-    await page.mouse.dblclick(screenX(10 + 8), screenY(8 + 12))
+    const local = await probe(page)
+    expect(local).toMatchObject({ text: sameTitle, image: 20, opaque: true, boots: 1 })
+    // The text hit is the glyph range, not the paragraph's CSS line box.
+    const { glyphs } = local
+    await page.mouse.dblclick(screenX(glyphs.x + glyphs.width / 2), screenY(glyphs.y + glyphs.height / 2))
     const edit = () => events.find(e => e.intent === 'edit')?.targets?.[0]
     await expect.poll(edit, { timeout: 4000 }).toBeDefined()
     const report = htmlPreviewTargetReportSchema.parse(edit())
     expect(report).toMatchObject({ kind: 'text', rawText: sameTitle, bindingStatus: 'bound' })
     const { authorKey, record } = report.authoring!
     expect(record.scope?.['html:frame']).toBe('/id:child/id:grandchild')
-    expect(Math.abs(report.rect.x - screenX(10))).toBeLessThan(2)
-    expect(Math.abs(report.rect.y - screenY(8))).toBeLessThan(2)
+    expectMapped(report.rect, glyphs)
     events.length = 0
     await page.mouse.dblclick(screenX(24), screenY(58))
     await expect.poll(edit, { timeout: 4000 }).toBeDefined()
     const photo = htmlPreviewTargetReportSchema.parse(edit())
     expect(photo).toMatchObject({ kind: 'image', bindingStatus: 'bound' })
+    expectMapped(photo.rect, local.photo)
     expect(photo.authoring?.record.scope).toEqual(record.scope)
     const edited = patchHtmlAuthoringRecords(source, {
       [photo.authoring!.authorKey]: { ...photo.authoring!.record, overrides: { src: resourceUrls.replacement! } },

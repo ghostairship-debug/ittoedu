@@ -3,17 +3,22 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it } from 'vitest'
+import { testDocumentHosts } from '../helpers/closeTestDocuments'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { ExecutionChangeReviewService } from '../../src/main/workbench/review/ExecutionChangeReviewService'
 import type { ExecutionRunRecord, ExecutionToolRecord } from '../../src/shared/workbench/execution'
 
+const hosts = testDocumentHosts()
 const roots: string[] = []
-afterEach(async () => { await Promise.all(roots.splice(0).map(root => fs.rm(root, { recursive: true, force: true }))) })
+afterEach(async () => {
+  await hosts.close()
+  await Promise.all(roots.splice(0).map(root => fs.rm(root, { recursive: true, force: true })))
+})
 const version = (text: string) => `sha256:${createHash('sha256').update(Buffer.from(text)).digest('hex')}`
 async function setup() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-review-'))
   roots.push(root)
-  const host = new DocumentHostService(path.join(root, 'host'))
+  const host = hosts.track(new DocumentHostService(path.join(root, 'host')))
   const review = new ExecutionChangeReviewService(host, path.join(root, 'review'))
   return { root, host, review }
 }
@@ -178,5 +183,5 @@ it('streams a large UTF-8 range and preserves complete before bytes for real rol
   const opened = await host.open(filename)
   const active = await text.read(context, filename, 64)
   expect(active.data).toMatchObject({ text: before.slice(0, 63), total: before.length })
-  await host.registry.close(opened.documentId)
+  await host.operate({ type: 'close', documentId: opened.documentId })
 }, 30000)

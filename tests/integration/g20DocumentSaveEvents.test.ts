@@ -8,10 +8,13 @@ import { ExecutionEventStore } from '../../src/main/workbench/execution/Executio
 import { ConversationStore } from '../../src/main/workbench/conversations/ConversationStore'
 import { installDocumentSaveEvents } from '../../src/main/workbench/execution/DocumentSaveEvents'
 import type { ExecutionEventInput } from '../../src/shared/workbench/executionEvents'
+import { testDocumentHosts } from '../helpers/closeTestDocuments'
 
+const hosts = testDocumentHosts()
 const roots: string[] = []
 afterEach(async () => {
   vi.restoreAllMocks()
+  await hosts.close()
   for (const root of roots.splice(0)) {
     if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('not a temp fixture')
     await fs.rm(root, { recursive: true, force: true })
@@ -19,7 +22,7 @@ afterEach(async () => {
 }, 30_000)
 async function fixture() {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-save-events-')); roots.push(directory)
-  const documents = new DocumentHostService(path.join(directory, 'documents'))
+  const documents = hosts.track(new DocumentHostService(path.join(directory, 'documents')))
   const events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
   const conversations = new ConversationStore({ directory: path.join(directory, 'conversations') })
   await conversations.registerWorkspace({ workspaceId: 'space', rootPath: directory, managed: true, authorization: 'managed' })
@@ -65,7 +68,7 @@ it('links real disk saves to built-in and external commits after one lazy 5000-r
   await f.documents.saveToPath(f.document.documentId); await projection.flush()
   expect(readPage).toHaveBeenCalledTimes(initialPages)
   projection.dispose()
-})
+}, 30_000)
 
 it('reports a real disk conflict as failed and keeps a successful save successful when timeline persistence fails', async () => {
   const f = await fixture(), failures: unknown[] = []

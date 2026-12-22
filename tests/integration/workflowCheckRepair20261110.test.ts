@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { build } from 'esbuild'
-import { observationElectronBuild, prepareObservationElectron } from '../helpers/observationElectronBuild'
+import { electronExecutable, observationElectronBuild, prepareObservationElectron } from '../helpers/observationElectronBuild'
 import { build as buildRenderer } from 'vite'
 import { tmpdir } from 'node:os'
 import { expect, it } from 'vitest'
@@ -28,10 +28,9 @@ async function runCarrier(extra: string[] = []) {
       else await buildRenderer({ configFile: false, logLevel: 'error', base: './', publicDir: false, cacheDir: path.join(directory, 'vite-cache'),
         build: { outDir: renderer, rollupOptions: { input: path.resolve('observation.html') } } })
     }
-    const executable = path.join(process.cwd(), 'node_modules', 'electron', 'dist', 'electron.exe')
     const result = await new Promise<{ code: number | null; output: string }>((resolve, reject) => {
       const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
-      const child = spawn(executable, [entry, preload, marker, ...extra, `--user-data-dir=${path.join(directory, 'profile')}`],
+      const child = spawn(electronExecutable(), [entry, preload, marker, ...extra, `--user-data-dir=${path.join(directory, 'profile')}`],
         { windowsHide: true, env, stdio: ['ignore', 'pipe', 'pipe'] })
       let output = ''
       child.stdout.on('data', value => { output += value }); child.stderr.on('data', value => { output += value })
