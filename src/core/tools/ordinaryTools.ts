@@ -61,6 +61,13 @@ const definitions = [
 
 export type OrdinaryToolName = typeof definitions[number]['name']
 export const ordinaryTools: readonly (ModelToolDefinition & { name: OrdinaryToolName })[] = definitions
+
+/** Only the built-in conversation can hand its final reply to the host. */
+export function withPageDelivery(tool: ModelToolDefinition): ModelToolDefinition {
+  if (tool.name !== 'file.write') return tool
+  return { ...tool, description: '完整独立网页可直接 create 指定 path，无需先列目录。交稿时用 finish=true，软件写盘、检查加载并直接回复。互动可同批接 view.check，按同一路径用 label、expect 和 detail=state 验证关键操作。' + tool.description,
+    inputSchema: fields({ ...tool.inputSchema.properties as ModelJsonObject, finish: bool }, 'mode') }
+}
 // Fixed connection variants. Managed agents use their native network and image services.
 const webSource = choice(...origin.source.enum, 'web')
 const search = { name: 'file.grep', description: '搜索正文。仅 source=web 把 query 交给联网搜索连接，返回可引用的网页来源。',

@@ -24,7 +24,7 @@ import { formatTaskSkillContext } from '../../../core/tools/SkillTools'
 import { exportFact, modelToolResult, savedFilePath, webSearchSources } from '../../../core/tools/modelToolResult'
 import { StreamingEditArguments } from '../../../core/execution/StreamingEditArguments'
 import { projectScriptDirectory } from '../../../core/tools/projectPythonScript'
-import { isOrdinaryTool, ordinaryTools, supportsOrdinaryExternal, ordinaryToolRoute, ordinaryToolCapability, ordinaryToolEffect, ordinaryToolEffectNames } from '../../../core/tools/ordinaryTools'
+import { isOrdinaryTool, ordinaryTools, supportsOrdinaryExternal, ordinaryToolRoute, ordinaryToolCapability, ordinaryToolEffect, ordinaryToolEffectNames, withPageDelivery } from '../../../core/tools/ordinaryTools'
 import { localRunSchema } from '../../../core/tools/ordinaryJobs'
 import { ordinaryExternalCall, parseOrdinaryInput, type OrdinaryExternalCall } from '../../../core/tools/ordinaryInput'
 import { isSourceDocumentModel, sourceDocumentVersion, type DocumentEvent, type DocumentOperationResult, type DocumentResources, type DocumentSnapshot } from '../../../shared/workbench/document'
@@ -801,7 +801,7 @@ export class ExecutionEngine {
   private connectionTools({ id, revision }: ModelSelection['connection']) {
     const current = this.connections.get(id)
     if (current?.revision === revision) return current.tools
-    const tools = [...this.options.gateway.ordinaryTools({ external: true }),
+    const tools = [...this.options.gateway.ordinaryTools({ external: true }).map(withPageDelivery),
       ...ordinaryTools.filter(tool => tool.name === USER_QUESTION_TOOL)]
     this.connections.set(id, { revision, tools })
     return tools
@@ -6091,6 +6091,46 @@ export class ExecutionEngine {
     if (!active.stopped) await this.event(active.record, 'run-state', 'run.state', { status: 'running', label: '继续处理原作业结果' })
     return true
   }
+  /** A named create already saved the page. Reuse a requested interaction as
+   * the load check, otherwise open the saved file without a screenshot. */
+  private async finishNewPage(active: ActiveRun, calls: ExecutionToolRecord[], steering: number) {
+    const { record } = active
+    const [write, check] = calls
+    if (!write || !active.ordinary || active.stopped || record.workflow || record.steering?.length
+      || record.delegatedBy || record.taskContinuedFrom || calls.length > 2 || check && check.call.name !== 'view.check') return false
+    const file = savedFilePath(write)
+    if (!file || !writtenPages(record).includes(file)) return false
+    const { content } = write.call.input as { content: string }
+    const page = await collectPageFiles(content, [], undefined, false)
+    const missing = await missingDiskReferences(record.input.workspaceRoot, file, page.missing)
+    const preview = check ?? await this.executeHost(active, write.callId + ':preview', write.requestId,
+      { name: 'view.observe', input: { path: file, detail: 'state' } }, steering)
+    const data = preview.result?.kind === 'read' ? preview.result.data as {
+      source?: string; readyState?: string; errors?: unknown[]; check?: { status: string }
+      identity?: { documentId: string; epoch: string; revision: number }
+    } : undefined
+    const id = data?.identity
+    const current = id && this.options.registry.has(id.documentId) && this.options.registry.get(id.documentId).read()
+    if (!id || !current || current.dirty || current.epoch !== id.epoch || current.revision !== id.revision
+      || current.binding.kind !== 'file' || path.relative(current.binding.path, file) || !isHtmlDocument(current)
+      || current.model.source !== content || data?.readyState !== 'complete' || data.errors?.length || missing.length
+      || check && data.check?.status !== 'passed') {
+      if (!check || missing.length) {
+        ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
+        record.messages.push({ role: 'user', content: JSON.stringify({ preview: '已写盘，未确认该版本加载成功', file, missing,
+          readyState: data?.readyState, errors: data?.errors, error: preview.result?.kind === 'error' ? preview.result.message : undefined }) })
+      }
+      return false
+    }
+    if (executionExitDecision(await this.settlementRecord(record)).remaining.length) return false
+    active.steeringClosed = true
+    if (await this.applySteering(active) || active.stopped) { active.steeringClosed = false; return false }
+    record.status = 'completed'
+    await this.event(record, write.callId + ':delivered', 'text', { label: '网页交付',
+      text: '已保存 ' + file + '，网页预览加载成功。' + (check ? '本次交互检查通过。' : '') })
+    return true
+  }
+
   /** The author explicitly finished a local edit. Only acknowledge a receipt
    * that still describes this draft. A save or a visual check is separate. */
   private async finishProgramEdit(active: ActiveRun): Promise<boolean> {
@@ -6526,6 +6566,7 @@ export class ExecutionEngine {
         }
         if (!['stop', 'tool_calls', 'length'].includes(completed.finishReason) || completed.toolCalls.length === 0)
           throw new Error(`模型未完整结束（${completed.finishReason}），未提交未完成正文`)
+        let submittedPage = false
         const calls: ExecutionToolRecord[] = completed.toolCalls.map((call, index) => {
           const streamed = [...active.streams.values()].find(stream => stream.id === call.id) ?? active.streams.get(index), callId = `${requestId}:${index}`
           let input: unknown, external: OrdinaryExternalCall | undefined, invalid = streamed?.invalid
@@ -6547,6 +6588,13 @@ export class ExecutionEngine {
               input = parser.finish(call.argumentsText)
             } else {
               input = JSON.parse(call.argumentsText)
+              // finish belongs to the conversation, not the file operation.
+              if (active.ordinary && call.name === 'file.write' && input && typeof input === 'object' && 'finish' in input) {
+                const { finish, ...write } = input as { finish: boolean; mode?: string; path?: string; from?: string; project?: string }
+                input = write
+                if (!index && finish === true && write.mode === 'create' && !write.from && !write.project
+                  && typeof write.path === 'string' && /\.html?$/i.test(write.path)) submittedPage = true
+              }
               // The preview may only be acknowledged by the same target write.
               // Creation, path and project writes keep their own input contracts.
               if (call.name === 'file.write' && (streamed?.editing || isTargetReplacement({ name: call.name, input }))) {
@@ -6606,6 +6654,15 @@ export class ExecutionEngine {
             // A replacement starts a new edit. Adjacent patches can finish
             // that edit, just as they can finish an earlier patch.
             const input = tool.call.input
+            if (submittedPage && index === 1 && tool.call.name === 'view.check') {
+              const file = savedFilePath(calls[0]!)
+              if (!file) {
+                await this.execute(active, tool, { kind: 'error', code: 'page-not-created', message: '未创建新网页，已跳过本次交互检查。' })
+                return
+              }
+              if (input && typeof input === 'object' && !('target' in input || 'path' in input || 'project' in input))
+                tool.call.input = { ...input, path: file }
+            }
             if (tool.call.name === 'file.patch') patchGroup ??= tool.callId
             else if (tool.call.name === 'file.write' && input && typeof input === 'object' && 'mode' in input
               && input.mode === 'replace') patchGroup = tool.callId
@@ -6695,6 +6752,7 @@ export class ExecutionEngine {
           await this.continueTruncatedResponse(active, request)
           continue
         }
+        if (submittedPage && await this.finishNewPage(active, calls, steeringAtDispatch)) break
         // A rate-limited image role does not stop independent text, editing or saving work.
       }
       await this.displayBuffers.get(record.runId)?.flush()

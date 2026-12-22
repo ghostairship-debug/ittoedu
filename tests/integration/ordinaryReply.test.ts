@@ -28,9 +28,11 @@ import { BundledSkillService } from '../../src/main/workbench/skills/BundledSkil
 import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 
 type RequestBody = { messages: ModelChatMessage[]; tools?: { function: { name: string } }[] }
-function respond(reply: string | { name: 'text.replace' | 'file.read' | 'file.write' | 'file.list' | 'file.grep' | 'file.patch' | 'office.inspect'; input: object; reply?: string }) {
-  const content = typeof reply === 'string' ? { content: reply } : { ...('reply' in reply && { content: reply.reply }), tool_calls: [{ index: 0, id: 'read', type: 'function',
-    function: { name: modelToolWireName(reply.name), arguments: JSON.stringify(reply.input) } }] }
+type ToolReply = { name: 'text.replace' | 'file.read' | 'file.write' | 'file.list' | 'file.grep' | 'file.patch' | 'office.inspect' | 'view.check'; input: object; reply?: string }
+function respond(reply: string | ToolReply | ToolReply[]) {
+  const content = typeof reply === 'string' ? { content: reply } : { ...('reply' in reply && { content: reply.reply }),
+    tool_calls: (Array.isArray(reply) ? reply : [reply]).map(({ name, input }, index) => ({ index, id: index ? 'call-' + index : 'read', type: 'function',
+      function: { name: modelToolWireName(name), arguments: JSON.stringify(input) } })) }
   const chunk = { id: randomUUID(), model: 'fixture', choices: [{ index: 0, delta: { role: 'assistant', ...content },
     finish_reason: typeof reply === 'string' ? 'stop' : 'tool_calls' }] }
   return new Response('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } })
@@ -1363,6 +1365,56 @@ it.each(['请你在当前文件夹里自行试用计数页。', '请试用当前
   expect(JSON.stringify(requests[0])).not.toContain('记录.txt')
   expect(run.tools).toMatchObject([{ call: { name: 'file.list' }, result: { kind: 'read', data: { entries: [{ name: '记录.txt' }] } } }])
   expect(JSON.stringify(requests[1])).not.toContain('不应被读取')
+})
+
+const finishPage = { name: 'file.write' as const, input: { path: 'index.html', mode: 'create', finish: true,
+  content: '<!doctype html><html><body><button onclick="this.textContent=1">计数</button></body></html>' } }
+const checkPage = { name: 'view.check' as const, input: { path: 'index.html', detail: 'state',
+  steps: [{ action: 'click', target: { label: '计数' }, expect: { text: '1' } }] } }
+
+function previewPage(documents: DocumentHostService, mode: 'ok' | 'error' | 'unverified' = 'ok') {
+  documents.tools.configureHostServices({ htmlActions: {
+    execute: async (_, { documentId, epoch, revision }, action) => {
+      const clicked = action.name === 'html.click'
+      const text = clicked && mode !== 'unverified' ? '1' : '计数'
+      return { source: 'isolated-html-preview', identity: { documentId, epoch, revision }, detail: 'state', readyState: 'complete',
+        errors: mode === 'error' ? [{ level: 'error', message: 'counter is undefined', source: 'index.html', line: 1 }] : [],
+        elements: [{ handle: 'counter', label: text, text, role: 'button' }],
+        ...(clicked && { actionReceipt: { dispatch: 'dispatched', application: 'applied', observation: 'complete' } }) }
+    },
+    readResource: async () => { throw Error('State checks need no images') },
+  } })
+  return vi.spyOn(documents.tools, 'executeOrdinary')
+}
+
+it.each(['observe', 'check'] as const)('finishes a saved page in one request after view.%s', async mode => {
+  const { send, documents, workspace, requests } = await fixture([mode === 'check' ? [finishPage, checkPage] : finishPage])
+  const preview = previewPage(documents)
+  const path = join(workspace.rootPath, 'index.html')
+  const run = await send('创建计数网页 index.html。')
+  expect(requests).toHaveLength(1)
+  expect(preview.mock.calls.map(call => call[2])).toEqual([mode === 'check' ? checkPage : { name: 'view.observe', input: { path, detail: 'state' } }])
+  if (mode === 'check') expect(run.tools[1]?.result).toMatchObject({ kind: 'read', data: { check: { status: 'passed' } } })
+  expect(await readFile(path, 'utf8')).toBe(finishPage.input.content)
+})
+
+it.each(['error', 'unverified'] as const)('returns an unsuccessful finish check to the model (%s)', async mode => {
+  const { send, documents, requests } = await fixture([mode === 'error' ? finishPage : [finishPage, checkPage], '网页已保存，预览未通过。'])
+  previewPage(documents, mode)
+  await send('创建计数网页 index.html。')
+  expect(requests).toHaveLength(2)
+  expect(JSON.stringify(requests[1].messages)).toContain(mode === 'error' ? 'counter is undefined' : 'unverified')
+})
+
+it('skips the paired check when creating a page would overwrite an existing file', async () => {
+  const { send, documents, workspace, requests } = await fixture([[finishPage, checkPage], '文件已存在，原稿保留。'])
+  const preview = previewPage(documents)
+  const path = join(workspace.rootPath, 'index.html')
+  await writeFile(path, '<h1>原稿</h1>')
+  await send('创建计数网页 index.html。', {}, 'partial')
+  expect(requests).toHaveLength(2)
+  expect(preview).not.toHaveBeenCalled()
+  expect(await readFile(path, 'utf8')).toBe('<h1>原稿</h1>')
 })
 
 it('does not make a second draft when the file writer repeats the page', async () => {

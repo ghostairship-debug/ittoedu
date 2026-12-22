@@ -92,6 +92,47 @@ it('reads live text and controls without capturing pixels until a visual observa
   expect(f.counts()).toMatchObject({ observes: 2, captures: 1 })
 })
 
+it('compares the first handle click with its complete capture and continues only on a new match', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'html-before-'))
+  const host = new DocumentHostService(join(root, 'documents'))
+  const document = await host.registry.open({ kind: 'file', path: join(root, 'index.html'), version: null, bindingVersion: 0 },
+    async () => ({ kind: 'text', source: '<button>Needle 0</button>', resources: { assets: {}, components: {} } }))
+  const f = fixture(3, 0, document.read()), sample = f.frames.observe
+  f.frames.observe = async (...args) => {
+    const state = await sample(...args)
+    if (f.counts().actions) state.elements = state.elements.map((item, i) => i === 1 ? { ...item, text: 'Empty tank' } : item)
+    return state
+  }
+  let provideBefore = true
+  host.tools.configureHostServices({
+    viewActionElements: (run, handle) => provideBefore ? f.service.viewActionElements(run, handle) : undefined,
+    htmlActions: { execute: (run, doc, action) => f.service.executeDocumentAction(run, doc, action),
+      readResource: (run, resourceId) => f.service.readResource(run, resourceId) },
+  })
+  await host.tools.beginRun({ runId: 'run', actor: 'agent', documents: [{ documentId: document.documentId, writable: [] }] })
+  onTestFinished(async () => { await host.tools.stop('run'); await rm(root, { recursive: true, force: true }) })
+  const check = async (id: string) => {
+    const before = await host.tools.executeOrdinary('run', id + '-before', { name: 'view.observe', input: { detail: 'state', limit: 1 } })
+    if (before.kind !== 'read') throw new Error('Expected preview')
+    const { handle } = (before.data as HtmlActionObservation).elements[0]!
+    const result = await host.tools.executeOrdinary('run', id, { name: 'view.check', input: { detail: 'state', steps: [
+      { action: 'click', target: { handle }, expect: { text: 'Empty tank' } },
+      { action: 'click', target: { label: 'Root item 1' } },
+    ] } })
+    expect(f.service.viewActionElements('run', handle)).toBeUndefined()
+    return result
+  }
+  expect(await check('new')).toMatchObject({ data: { check: { observationStep: 1,
+    steps: [{ expectation: { status: 'matched' } }, { index: 1 }] } } })
+  expect(f.counts()).toEqual({ observes: 3, captures: 0, actions: 2 })
+  expect(await check('already')).toMatchObject({ data: { check: { observationStep: 0,
+    steps: [{ expectation: { status: 'unverified', reason: 'already-matched' } }] } } })
+  provideBefore = false
+  expect(await check('unavailable')).toMatchObject({ data: { check: { observationStep: 0,
+    steps: [{ expectation: { status: 'unverified', reason: 'missing-before' } }] } } })
+  expect(f.counts()).toEqual({ observes: 7, captures: 0, actions: 4 })
+})
+
 it('reads late HTML errors without replacing the current image, cursor or check handle', async () => {
   const root = await mkdtemp(join(tmpdir(), 'html-errors-'))
   const host = new DocumentHostService(join(root, 'documents'))
@@ -285,6 +326,10 @@ it('returns all Published controls without an HTML page window and carries the c
   const f = fixture()
   const observed = await f.service.observePublished('published', f.publishedTarget)
   expect(observed.elements).toHaveLength(262)
+  const { handle } = observed.elements[0]!
+  expect(f.service.viewActionElements('published', handle)).toEqual(observed.elements)
+  await f.service.observePublished('published', f.publishedTarget)
+  expect(f.service.viewActionElements('published', handle)).toBeUndefined()
   expect(observed.elementsPage).toBeUndefined()
   expect(observed.coverage).toEqual({ width: 800, height: 600, viewport: { width: 400, height: 300 } })
   expect(observed.structure).toContain('Published page')

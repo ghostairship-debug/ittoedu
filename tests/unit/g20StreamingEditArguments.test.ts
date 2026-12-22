@@ -13,6 +13,13 @@ function rejects(action: () => unknown, code: string) {
 describe('ordinary file.write selection previews', () => {
   const write = () => new StreamingEditArguments({ toolCallId: 'call-1', toolName: 'file.write', defaultTarget: 'ignored' })
 
+  it.each([false, true])('ignores page delivery on a streamed selection replacement (finish=%s)', finish => {
+    const stream = write(), edit = { mode: 'replace', target: 't', content: '正文' }
+    const raw = JSON.stringify({ ...edit, finish })
+    expect(stream.push(0, raw.slice(0, -2))).toMatchObject({ content: '正文', complete: false })
+    expect(stream.finish(raw)).toEqual(edit)
+  })
+
   it('requires the complete replace mode and an explicit target, in either order', () => {
     const stream = write(), prefix = '{"target":"t","content":"正文","mode":"replac'
     expect(stream.snapshot(0, prefix)).toEqual({ complete: false })

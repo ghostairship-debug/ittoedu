@@ -136,7 +136,6 @@ interface SessionState {
   frameToken: string
   generation: number
   handles: Map<string, HtmlPageElement>
-  lastObservation?: HtmlPageObservation
   observationPageSize: number
   cursors: Map<string, ObservationCursor>
   errors: HtmlActionDiagnostic[]
@@ -146,8 +145,8 @@ interface SessionState {
   busy: boolean
 }
 type ActionSession = SessionState & (
-  | { kind: 'html'; identity: HtmlActionIdentity; context: HtmlPreviewAutomationContext }
-  | { kind: 'published'; identity: PublishedActionIdentity; context: PublishedActionAutomationContext })
+  | { kind: 'html'; identity: HtmlActionIdentity; context: HtmlPreviewAutomationContext; lastObservation?: HtmlPageObservation }
+  | { kind: 'published'; identity: PublishedActionIdentity; context: PublishedActionAutomationContext; lastObservation?: Pick<HtmlPageObservation, 'elements'> })
 
 export class HtmlActionService {
   private readonly runs = new Map<string, ActionSession>()
@@ -465,6 +464,7 @@ export class HtmlActionService {
       return this.observationPage(session, snapshot, input)
     }
     session.identity = { ...session.identity, locationId: runtime!.locationId, stateId: runtime!.stateId }
+    session.lastObservation = { elements }
     return { ...common, source: 'isolated-published', identity: session.identity,
       ...(session.context.frozenCandidate ? { frozenCandidate: { ...session.context.frozenCandidate } } : {}),
       ...(runtime!.runtimeDiagnostics ? { runtimeDiagnostics: runtime!.runtimeDiagnostics } : {}),
@@ -656,6 +656,12 @@ export class HtmlActionService {
     // A captured frame belongs to the task even when its live preview has retired.
     if (this.disposed || !this.runLifetimes.has(runId)) throw new Error('页面观察已停止或不存在')
     return this.options.images.read(runId, resourceId)
+  }
+
+  /** The captured controls for a still-live handle. A fresh observation would retire it. */
+  viewActionElements(runId: string, handle: string) {
+    const session = this.runs.get(runId)
+    return session?.handles.has(handle) ? session.lastObservation?.elements : undefined
   }
 
   publishedIdentity(runId: string): PublishedActionIdentity & { frozenCandidate?: FrozenCandidateObservationBinding } {

@@ -123,7 +123,7 @@ it('prepares the actual run and selected skill before initialize without adding 
 })
 
 it('uses the same bounded MCP definitions from idle through direct calls, suspension and a read-only turn', async () => {
-  const f = await fixture()
+  const f = await fixture('workspace', undefined, 'codex')
   const businessCatalog = vi.spyOn(f.host.tools, 'describeRun')
   const client = await f.connect()
   const frozen = await client.list(), wire = JSON.stringify(frozen)
@@ -374,7 +374,11 @@ it.each([undefined, 'codex'] as const)('delivers a CSS-sized managed overview an
     },
     async readResource() { return { bytes, mimeType: 'image/png' } },
   }, agentId)
-  await f.service.prepareManagedTask({ documents: [] })
+  const initial = await f.service.prepareManagedTask({ documents: [] })
+  if (agentId === 'codex') {
+    expect(initial.capabilityContext).toContain('view.observe({path,viewport})')
+    expect(initial.capabilityContext).toContain('view.check({path,steps,detail:"state"})')
+  } else expect(initial.capabilityContext).toBe('')
   const client = await f.connect()
   const frozenTools = await client.list()
   expect(frozenTools.map(tool => tool.name)).toEqual(expect.arrayContaining(['view.observe', 'view.check', 'file.read']))
@@ -428,7 +432,9 @@ it.each([undefined, 'codex'] as const)('delivers a CSS-sized managed overview an
   const prior = await client.invoke(tool, input)
   expect(wireResult(prior).data.value.resourceId).toBe('frame-1')
   await f.service.suspendManaged()
-  await f.service.prepareManagedTask({ documents: [] })
+  const { documentId, epoch, revision } = await f.host.open(path.join(f.workspace, name))
+  const next = await f.service.prepareManagedTask({ documents: [{ documentId, epoch, revision, writable: [{ kind: 'document' }] }] })
+  expect(next.capabilityContext).toBe('')
   const expired = await client.invoke(tool, input)
   expect(expired.structuredContent.result).toMatchObject({ kind: 'error', code: 'unknown-operation' })
   expect(expired.content.some(c => c.type === 'image')).toBe(false)

@@ -117,12 +117,12 @@ class ArgumentParser {
         this.string = undefined; this.purpose = undefined
         if (purpose === 'key') {
           if (this.seen.has(value)) return invalid('duplicate-key', `编辑参数重复定义 ${value}`)
-          if (value !== 'target' && value !== 'content') {
+          if (value !== 'target' && value !== 'content' && value !== 'finish') {
             if (this.fileWrite) {
               // A file path, project entry or new draft belongs to its own writer.
               // Leave the entire call to ordinary input validation.
               if (value !== 'mode' && value !== 'expectedVersion') { this.otherWrite = true; return }
-            } else if (value !== 'format' && value !== 'finish') return invalid('unexpected-field', '不支持的文字编辑参数')
+            } else if (value !== 'format') return invalid('unexpected-field', '不支持的文字编辑参数')
           }
           this.seen.add(value); this.field = value; this.phase = 'colon'
         } else {
@@ -295,7 +295,9 @@ export class StreamingEditArguments {
       parser.feed(completeArguments)
       parser.finish()
       if (parser.target === undefined && this.identity.defaultTarget === undefined) this.reject('invalid-schema', '编辑调用没有明确目标或宿主默认目标')
-      const input = validateInput(JSON.parse(completeArguments), fileWrite)
+      const args = JSON.parse(completeArguments)
+      if (fileWrite) delete args.finish // Page delivery never finalizes a target replacement.
+      const input = validateInput(args, fileWrite)
       if (!completeArguments.startsWith(this.buffer) || input.target !== parser.target || input.content !== parser.content) this.reject('final-mismatch', '完整工具参数与已接收的编辑分片不一致')
       this.fixedTarget(parser)
       this.final = input; this.parser = parser; this.buffer = completeArguments

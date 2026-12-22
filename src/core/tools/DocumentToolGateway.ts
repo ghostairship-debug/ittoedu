@@ -405,6 +405,10 @@ export class DocumentToolGateway implements ToolGateway {
       && observation.source === 'isolated-published' && observationSnapshotMatches(scope.snapshot, observation.identity, observationProjectId(scope.snapshot))
   }
 
+  supportsLocalHtmlPreview(): boolean {
+    return !!this.options.resolveFilePath && !!this.options.openHtmlPreview && !!this.hostTools.supportContext().htmlActions
+  }
+
   ordinaryTools(options?: { external?: boolean }) {
     const support = this.hostTools.supportContext()
     return connectedOrdinaryTools(options?.external ? support : {}).filter(({ name }) => {
@@ -2586,7 +2590,8 @@ export class DocumentToolGateway implements ToolGateway {
           .catch(error => this.error(error)),
         (index, name, step) => this.invokeViewAction(runId, `${operationId}:step:${index + 1}`, name, step, operationId)
           .catch(error => this.error(error)),
-        () => run.currentObservationCarrier === 'html' || run.stopped ? null : this.hostTools.viewActionIdentity(runId)))
+        () => run.currentObservationCarrier === 'html' || run.stopped ? null : this.hostTools.viewActionIdentity(runId),
+        handle => this.hostTools.viewActionElements(runId, handle)))
     }
     if (call.name === 'view.observe') {
       const input = viewObserveInputSchema.parse(call.input)

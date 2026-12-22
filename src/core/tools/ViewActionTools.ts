@@ -112,7 +112,8 @@ function checkExpected(expect: Expectation, observation: CheckObservation): NonN
 /** Sequential dispatch uses the same authorization and receipt producers as individual actions. */
 export async function executeViewCheck(input: ViewCheckInput, observe: (target: Omit<ViewCheckInput, 'steps'>) => Promise<ToolResult>,
   act: (index: number, tool: ViewActionToolName, input: { handle: string; value?: string; detail?: 'state' }) => Promise<ToolResult>,
-  currentIdentity: () => ObservationResult['identity'] | null): Promise<ToolResult> {
+  currentIdentity: () => ObservationResult['identity'] | null,
+  handleElements?: (handle: string) => ObservationResult['elements']): Promise<ToolResult> {
   const { steps, ...target } = input
   const check: ViewCheckReceipt = { status: 'unverified', steps: [] }
   let current: ReadResult | undefined
@@ -130,7 +131,10 @@ export async function executeViewCheck(input: ViewCheckInput, observe: (target: 
   for (const [index, step] of steps.entries()) {
     const tool = step.action === 'input' ? 'view.input' : 'view.click'
     const wanted = step.target
-    const observed = observationData(current)
+    // Resolve before dispatch consumes the handle, using its complete capture even for paged observations.
+    const elements = 'handle' in wanted && step.action === 'click' && step.expect && !('locationId' in step.expect)
+      ? handleElements?.(wanted.handle) : undefined
+    const observed: CheckObservation | undefined = elements ? { elements } : observationData(current)
     const matching = 'handle' in wanted ? [] : visibleElements(observed).filter(element => sameLabel(element, wanted))
     const targetAmbiguous = matching.length > 1 || matching.length === 1 && !!observed && incompleteFrameCoverage(observed)
     const handle = 'handle' in wanted ? wanted.handle : !targetAmbiguous ? matching[0]?.handle : undefined

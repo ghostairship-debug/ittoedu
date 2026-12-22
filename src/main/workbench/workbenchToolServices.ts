@@ -385,6 +385,7 @@ export function installWorkbenchToolServices(context: { getMainWindow(): Browser
         throw error
       }
     } },
+    viewActionElements: (runId, handle) => htmlActionServices?.actions.viewActionElements(runId, handle),
     htmlActions: { execute: (runId, document, action) => workbenchHtmlActions().executeDocumentAction(runId, document, action),
       readResource: (runId, resourceId) => workbenchHtmlActions().readResource(runId, resourceId) },
     office: { captureInputs: (runId, jobId) => host.agentFiles.captureOfficeInputs(runId, jobId),

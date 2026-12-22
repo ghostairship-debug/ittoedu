@@ -18,7 +18,7 @@ import type { SkillServicePort, LocalToolRunIntent, LocalToolRunPreview, Readonl
 import { executeSkillRead, executeSkillList } from './SkillTools'
 import { documentDeliveryReceiptResult, executeDocumentDeliveryTool, executeTaskFinishDelivery, type DocumentDeliveryToolContext, type TaskFinishDeliveryContext } from './DocumentDeliveryTools'
 import { executeViewObserveTool, type ViewObserveToolContext } from './ViewObserveTools'
-import type { DocumentDeliveryServicePort, ObservationServicePort } from '../../shared/workbench/toolPorts'
+import type { DocumentDeliveryServicePort, ObservationResult, ObservationServicePort } from '../../shared/workbench/toolPorts'
 import { type ToolSupportContext } from './ToolRegistration'
 import { officeContentSchemas, type OfficeContentToolName } from './OfficeContentTools'
 import { computeArtifactSource, delegationArtifactSource, resolveArtifactSource, resolveJobArtifactSource, type HostArtifactSaveInput, type HostArtifactResolvedSource } from './HostArtifactTools'
@@ -80,6 +80,7 @@ export interface HostToolServices {
   skills?: SkillServicePort
   deliveries?: DocumentDeliveryServicePort
   observations?: ObservationServicePort
+  viewActionElements?(runId: string, handle: string): ObservationResult['elements']
   /** Thin routes to the existing durable owners; this is not a second job store. */
   jobs?: {
     list?(runIds: readonly string[]): Promise<readonly (HostJobRef & { status: string })[]>
@@ -463,6 +464,10 @@ export class HostToolCoordinator {
   viewActionIdentity(runId: string) {
     this.serviceRun(runId)
     return this.services.observations?.actionIdentity?.(runId) ?? null
+  }
+  viewActionElements(runId: string, handle: string) {
+    this.serviceRun(runId)
+    return this.services.viewActionElements?.(runId, handle)
   }
   runViewCheck(runId: string, operationId: string, work: () => Promise<ToolResult>): Promise<ToolResult> {
     this.serviceRun(runId)

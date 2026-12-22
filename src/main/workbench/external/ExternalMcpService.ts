@@ -358,9 +358,13 @@ export class ExternalMcpService implements ResidentMcpHandler {
               : `本轮已按任务装配 ${this.options.gateway.runCapabilitySelection(session.runId).capabilityProfile ?? 'general'} 能力和显式指定的 Skill 正文。已有工具可直接调用；tools.load({}) 查看可用能力，按 names 或 families 取得所需定义。客户端固定工具表或旧参数时，用 tools.call({name,input}) 调用返回的规范工具。披露不增加权限。` }
           }
         }
+        const documents = task?.documents
+        if (result && this.managedAgent && this.options.managedConversation?.agentId === 'codex'
+          && !documents?.length && this.options.gateway.supportsLocalHtmlPreview()) {
+          result.capabilityContext = '果铃 MCP 无需安装，可用 view.observe({path,viewport}) 预览已保存的本地网页，用 view.check({path,steps,detail:"state"}) 批量交互并查看状态。'
+        }
         // A handle belongs to one live MCP session and one frozen document.
         // Never guess which session a native client with several connections will use.
-        const documents = task?.documents
         if (result && this.managedAgent && prepared.length === 1 && documents?.length) {
           const facts = await this.options.gateway.currentDocumentFacts(prepared[0]!.runId)
           const current = facts.filter(fact => documents.some(doc => doc.documentId === fact.documentId
