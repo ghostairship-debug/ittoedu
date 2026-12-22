@@ -17,11 +17,11 @@
 
 ### 尚待验收的既有承诺
 
-[主开发](AI_NATIVE_RECURSIVE_GOAL.md#rounds)与[独立监督](AI_NATIVE_RECURSIVE_GOAL.md#course-review)按实际差额接续。2026-12-22，原六项中 G24、G02、G16 已核定，余 G09、G14 及 G27。等待时不派生同类样稿。
+[主开发](AI_NATIVE_RECURSIVE_GOAL.md#rounds)与[独立监督](AI_NATIVE_RECURSIVE_GOAL.md#course-review)按实际差额接续。2026-12-22，原六项中 G02、G09、G14、G16、G24 已核定，余 G27 联合对照。等待时不派生同类样稿。
 
 - **G24 已验。** [A2、P1](../../output/ai-native-ultra/author-current/A2与P1独立核定-1221.md)保留原范围。[面包节盲测](GLX_V2_INTEGRATION.md)中原作者遇到余量页字段定位失败，改为读取公开工作表。接手人可断模改订单，让余量与通知同步，撤销、重做、保存冷开后继续改并再交。[M3 独立复核](../../output/ai-native-ultra/bread-1222/review.md)保留原定位失败和并开限制。
 - **手改来源与检索已局部修复。** 保留[三项行为回执](../../output/ai-native-ultra/source-identity-1221/source-identity.json)和[同稿接手](../../output/ai-native-ultra/source-identity-1221/同稿接手.md)。旧稿搜地点或 18 日整句曾[漏掉未接回手改](../../output/execution-checkpoints/1797848163123-d24ab02a/command.log)，[复验](../../output/execution-checkpoints/1797848220747-642fc5ac/command.log)两次都能取回并辨认恢复状态，无可写源码范围。合入专项分页变更时保留此行为。仅在相关实现变化或实际回归时核对受影响动作。
-- **G09、G14**　有真实 Windows 中文候选输入现场时，同稿核 PPT 编辑、撤销和保存冷开。合成事件不代签，不抢用户前台。
+- **G09、G14 已验。** Windows 用户在桌面 PPT 中用系统拼音选中「你好」，形成一条人工编辑记录。保存、撤销、保存、重做、再保存，换进程重开原文件，文字、历史和另一文本框均正确，未留未存稿。前一次测试因过早隐藏窗口，未完成保存，仅计本次完整操作。此次输入验证范围为 PPT。
 - **G02、G16 已核定本次对照，交齐时间和用量为负收益。** [白榆里修补日](../../output/ai-native-ultra/repairfair-1222/review.md)三桌首版都能交班。独作 307.787 秒交齐，工作流自主并行三路并采纳全部三件，407.859 秒交齐，多用 110,769 个非缓存输入。工作流最终答复早 71.581 秒。两组实际费用与真人主动用时未知，不强制协作。
 - **G27**　[白榆里三组九轮](GLX_V2_G27.md#repairfair)已实交并独验，保留普通组首次续改在保存后的中止和用量缺报。[长稿和全程](../../output/ai-native-ultra/repairfair-1222/长稿与全程复核.md)分列接手、失败及尾部未知。联合对照仍缺授权内的独立裸 API 和可比的跨题证据，通用客户端不能替代。仅在新增证据会改变判断时接续，不为补栏付费或重发。
 
