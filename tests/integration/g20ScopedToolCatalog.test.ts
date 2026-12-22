@@ -10,7 +10,7 @@ import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEng
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
 import { ExecutionEventStore } from '../../src/main/workbench/execution/ExecutionEventStore'
 import { OpenAIChatProvider, modelToolWireName, serializeModelRequest } from '../../src/main/workbench/providers/OpenAIChatProvider'
-import { ordinaryTools } from '../../src/core/tools/ordinaryTools'
+import { ordinaryTools, withPageDelivery } from '../../src/core/tools/ordinaryTools'
 import type { ModelProvider, ModelRequest, ModelSelection } from '../../src/shared/workbench/modelProvider'
 import type { ToolTarget } from '../../src/shared/workbench/tools'
 import { toolFamilies, describeTools } from '../../src/core/tools/ToolCatalog'
@@ -88,7 +88,7 @@ it('keeps the ordinary HTTP tools fixed and commits two authorized Markdown rang
   const run = await engine.wait(start.runId)
   expect(run.status, JSON.stringify({ failure: run.failure, tools: run.tools.map(({ call, result }) => ({ call, result })) })).toBe('completed')
   expect(bodies).toHaveLength(3)
-  const definitions = [...host.tools.ordinaryTools({ external: true }), ordinaryTools.find(tool => tool.name === 'ask_user')!]
+  const definitions = [...host.tools.ordinaryTools({ external: true }).map(withPageDelivery), ordinaryTools.find(tool => tool.name === 'ask_user')!]
   const expected = definitions.map(({ name, description, inputSchema }) => ({
     type: 'function', function: { name: modelToolWireName(name), description, parameters: inputSchema },
   }))

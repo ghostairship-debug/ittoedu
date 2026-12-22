@@ -189,6 +189,11 @@ export class AgentFileText {
       await this.host.assertFileAvailable(filename)
       const current = await this.source(filename)
       if (expectedVersion && !await this.matchesVersion(filename, current, expectedVersion)) throw new Error('文件版本已改变，请重新读取后覆盖')
+      if (/\.html?$/i.test(filename)) {
+        const replacement = { from: 0, to: current.source.length, text: content }
+        await this.host.tools.inlinePageEdits(context.runId, current.source, [replacement])
+        content = replacement.text
+      }
       const base = this.authorSource(context, filename, current)
       if (base !== undefined && base !== current.source) {
         // The last authored version may differ from its successful commit:
@@ -257,6 +262,7 @@ export class AgentFileText {
       const base = resolved || !current.snapshot && expectedVersion ? undefined
         : this.authorSource(context, filename, current, true) ?? approved?.source
       const edits = matchTextPatches(current.source, patch, /\.html?$/i.test(filename), base)
+      if (/\.html?$/i.test(filename)) await this.host.tools.inlinePageEdits(context.runId, current.source, edits)
       const next = applyTextPatches(current.source, edits)
       this.assertText(filename, next)
       return this.commit(context, filename, current, next, operationId, edits)

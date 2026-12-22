@@ -56,6 +56,8 @@ export interface HtmlPreviewEditContext {
   jsxMaps?: ViteJsxMaps
 }
 
+export interface HtmlPreviewDiagnostic { level: 'error' | 'warning'; message: string; source: string; line: number }
+
 /** Main-only identity for a live HTML action session. It never grants document writes. */
 export interface HtmlPreviewAutomationContext {
   lease: HtmlPreviewLease
@@ -63,6 +65,8 @@ export interface HtmlPreviewAutomationContext {
   webContentsId: number
   bindingPath: string
   source?: 'isolated'
+  /** A dedicated task window starts recording before the page's first script. */
+  loadDiagnostics?: HtmlPreviewDiagnostic[]
   resourcesChanged?(): boolean
 }
 

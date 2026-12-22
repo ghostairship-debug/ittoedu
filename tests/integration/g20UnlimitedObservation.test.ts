@@ -5,6 +5,8 @@ import sharp from 'sharp'
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import { ViewObservationDesktopService } from '../../src/main/workbench/observation/ViewObservationDesktopService'
 import { TaskHtmlPreview } from '../../src/main/workbench/observation/TaskHtmlPreview'
+import { HtmlActionService } from '../../src/main/workbench/observation/HtmlActionService'
+import { HtmlActionDesktopPort } from '../../src/main/workbench/observation/HtmlActionDesktopPort'
 import { HtmlPreviewUnavailableError } from '../../src/main/workbench/htmlPreview/HtmlPreviewService'
 import { ViewObservationService } from '../../src/main/workbench/observation/ViewObservationService'
 import { ObservationImageStore } from '../../src/main/workbench/observation/ObservationImageStore'
@@ -125,6 +127,35 @@ it.each(['closed', 'render-process-gone'])('ends pending observation on actual %
   else state.windows[0].webContents.emit(event)
   await rejected
   expect(state.windows[0].destroyed).toBe(true)
+})
+
+it('reports isolated startup faults before iframe load and keeps a single listener until task release', async () => {
+  const preview = new TaskHtmlPreview({ readDocument: async () => ({ ...snapshot, ...identity,
+    binding: { kind: 'file', bindingVersion: 1, version: null, path: 'lesson.html' } }), agentBundlePath: 'fixture' })
+  const frames = new HtmlActionDesktopPort()
+  frames.frameToken = async () => 'page'
+  const actions = new HtmlActionService({ preview, frames, images: new ObservationImageStore() })
+  const emit = (level: string, message: string) => state.windows[0].webContents.emit('console-message',
+    { level, message, sourceId: 'lesson.html', lineNumber: 4 })
+  state.execute = async () => {
+    emit('error', 'Uncaught Error: startup-failed')
+    emit('error', 'Uncaught (in promise) Error: rejected')
+    emit('info', 'normal log')
+  }
+  await actions.beginDocumentRun('run', identity)
+  const contents = state.windows[0].webContents
+  expect(contents.listenerCount('console-message')).toBe(1)
+  expect((await actions.errors('run')).errors.map(item => item.message)).toEqual([
+    'Uncaught Error: startup-failed', 'Uncaught (in promise) Error: rejected',
+  ])
+  for (let i = 0; i < 40; i++) emit('warning', 'later warning')
+  const errors = (await actions.errors('run')).errors
+  expect(errors).toHaveLength(32)
+  expect(errors[0]).toMatchObject({ level: 'error', message: 'Uncaught Error: startup-failed', line: 4 })
+  expect(errors.at(-1)?.level).toBe('warning')
+  actions.dispose()
+  preview.dispose()
+  expect(contents.listenerCount('console-message')).toBe(0)
 })
 
 it('keeps an awaiting task HTML preview alive within its load fault wait and closes it on explicit task release', async () => {

@@ -80,7 +80,7 @@ it('discloses frozen image readiness and reasons through the media family withou
   })
   await gateway.beginRun({ runId: 'behavior', actor: 'agent', documents: [], fileAccess: { permission: 'workspace', workspaceRoot: workspace } })
   onTestFinished(async () => {
-    for (const id of ['behavior', 'blank', 'no-images', 'editing']) await gateway.stop(id)
+    for (const id of ['behavior', 'blank', 'no-images', 'editing', 'read-only']) await gateway.stop(id)
   })
   editReady = true
   const families = await gateway.availableToolFamilies('behavior'), media = families.find(family => family.family === 'media')!
@@ -95,7 +95,6 @@ it('discloses frozen image readiness and reasons through the media family withou
   for (const privateFact of ['private-credential-ref', 'private-connection', 'private-account', 'private-model']) expect(JSON.stringify(families)).not.toContain(privateFact)
   editReady = false
   await gateway.beginRun({ runId: 'blank', actor: 'agent', documents: [], fileAccess: { permission: 'workspace', workspaceRoot: workspace } })
-  await gateway.describeRun('blank')
   const hint = openingImageHint(gateway.runImageRoles('blank'))
   expect(hint).toContain('image.generate')
   expect(hint).not.toMatch(/image\.edit|private-/)
@@ -116,8 +115,13 @@ it('discloses frozen image readiness and reasons through the media family withou
     fileAccess: { permission: 'workspace', workspaceRoot: workspace } })
   await start('no-images')
   editReady = true
+  expect(gateway.runImageRoles('no-images')).toMatchObject({ generate: { status: 'unavailable' }, edit: { status: 'unavailable' } })
   await toolsFor('no-images', [])
   await start('editing')
+  expect(gateway.runImageRoles('editing')).toMatchObject({ generate: { status: 'unavailable' }, edit: { status: 'configured' } })
+  expect(gateway.runImageRoles('blank')).toMatchObject({ generate: { status: 'configured' }, edit: { status: 'unavailable' } })
   await toolsFor('editing', ['image.edit'])
+  await gateway.beginRun({ runId: 'read-only', actor: 'agent', documents: [], fileAccess: { permission: 'read-only', workspaceRoot: workspace } })
+  expect(gateway.runImageRoles('read-only')).toBeUndefined()
   expect(execute).not.toHaveBeenCalled()
 })

@@ -6,7 +6,7 @@ export const filePatchEdit = z.strictObject({ oldText: z.string().min(1), newTex
   range: z.strictObject({ from: z.number().int().min(0), to: z.number().int().min(0) }).optional() })
 export const filePatchEdits = z.strictObject({ edits: z.array(filePatchEdit).min(1) })
 export type FilePatch = (z.infer<typeof filePatchEdit> | z.infer<typeof filePatchEdits>) & { expectedVersion?: string }
-type LocatedEdit = { from: number; to: number; text: string }
+export type LocatedEdit = { from: number; to: number; text: string }
 
 const normalize = (text: string) => text.replace(/\r\n/g, '\n')
 

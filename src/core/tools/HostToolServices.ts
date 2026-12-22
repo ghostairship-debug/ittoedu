@@ -1485,13 +1485,13 @@ export class HostToolCoordinator {
       if (!this.runs.has(runId) && !entry.uncertain && !entry.receipt && this.results.get(operationId) === entry) this.results.delete(operationId)
     }, () => { entry.pending = false; entry.uncertain = true })
   }
-  invoke(runId: string, operationId: string, requestDigest: string, name: HostToolName, raw: unknown): Promise<ToolResult> {
+  invoke(runId: string, operationId: string, requestDigest: string, name: HostToolName, raw: unknown, waitForResult = false): Promise<ToolResult> {
     this.serviceRun(runId)
     if (name === 'image.status') return this.execute(runId, operationId, requestDigest, name, schema[name].parse(raw))
     if (!this.services.images) return Promise.resolve(this.serviceUnavailable('宿主未配置图片服务'))
     const existing = this.results.get(operationId)
     if (existing) return existing.promise.then(result => structuredClone(result))
-    const promise = this.execute(runId, operationId, requestDigest, name, schema[name].parse(raw))
+    const promise = this.execute(runId, operationId, requestDigest, name, schema[name].parse(raw), waitForResult)
     this.rememberResult(runId, operationId, name, promise)
     return promise.then(result => structuredClone(result))
   }
@@ -1579,7 +1579,7 @@ export class HostToolCoordinator {
     return { kind: 'read', data: { job: job.jobId, ...(job.scope === 'workspace' ? { scope: 'workspace' } : { documentId: job.documentId }), status: snapshot.status, stopped: snapshot.stopped, resources, provenance: snapshot.provenance,
       ...(snapshot.failure ? { failure: snapshot.failure } : {}), ...(snapshot.timing?.length ? { timing: snapshot.timing } : {}) } }
   }
-  private async execute(runId: string, operationId: string, requestDigest: string, name: HostToolName, input: z.infer<(typeof schema)[HostToolName]>): Promise<ToolResult> {
+  private async execute(runId: string, operationId: string, requestDigest: string, name: HostToolName, input: z.infer<(typeof schema)[HostToolName]>, waitForResult = false): Promise<ToolResult> {
     if (name === 'image.generate' || name === 'image.edit') {
       const value = schema[name].parse(input)
       const operation = name === 'image.edit' ? 'edit' : 'generate'
@@ -1605,7 +1605,7 @@ export class HostToolCoordinator {
       const request: ImageGenerationRequest = { jobId, runId, documentId, operation, prompt: value.prompt, selection, ...(references ? { referenceIds: references } : {}), ...(value.output ? { output: value.output } : {}) }
       const job: ImageJob = { kind: 'image', scope: target ? 'document' : 'workspace', jobId, runId, documentId, epoch: target?.snapshot.epoch ?? '', controller: new AbortController(), resources: new Map() }
       this.jobs.set(jobId, job)
-      const result = await this.services.images!.run(request, { signal: job.controller.signal,
+      const result = await this.services.images!.run(request, { signal: job.controller.signal, waitForResult,
         ...(references ? { admittedReferences } : {}) })
       return this.imageResult(job, result)
     }

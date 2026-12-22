@@ -6,8 +6,8 @@ import { HTML_PREVIEW_SCHEME } from '../../protocols'
 import { PreviewNetworkPolicy } from '../../previewNetworkPolicy'
 import { configureRestrictedSession, hardenWebContents, isAllowedHtmlPreviewFrameUrl, isAllowedHtmlPreviewChildFrameUrl } from '../../security'
 import { HtmlPreviewService, HtmlPreviewUnavailableError, type HtmlPreviewAutomationContext } from '../htmlPreview/HtmlPreviewService'
-import { HtmlActionService, type HtmlActionPreviewPort } from './HtmlActionService'
-import { authoringViewport, HtmlActionDesktopPort } from './HtmlActionDesktopPort'
+import { HtmlActionService, recordHtmlDiagnostic, type HtmlActionPreviewPort } from './HtmlActionService'
+import { authoringViewport, HtmlActionDesktopPort, listenHtmlDiagnostics, type HtmlActionDiagnostic } from './HtmlActionDesktopPort'
 import { ObservationImageStore } from './ObservationImageStore'
 import { taskTargetViewport } from '../../../shared/workbench/taskTargetContext'
 import { previewSandbox } from '../../../shared/html/localForms'
@@ -21,6 +21,8 @@ interface OwnedPreview {
   preview: HtmlPreviewService
   window: BrowserWindow
   leaseId?: string
+  loadDiagnostics: HtmlActionDiagnostic[]
+  stopDiagnostics?(): void
   releaseProtocol(): void
   rejectClosed(error: Error): void
   closed: boolean
@@ -55,7 +57,7 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
       return this.options.live.automationContext(leaseId, loadId, revision)
     }
     if (owner.closed) throw new Error('HTML 任务预览已关闭')
-    return { ...await owner.preview.automationContext(leaseId, loadId, revision), source: 'isolated' }
+    return { ...await owner.preview.automationContext(leaseId, loadId, revision), source: 'isolated', loadDiagnostics: owner.loadDiagnostics }
   }
 
   async automationContextForDocument(input: DocumentRequest): Promise<HtmlPreviewAutomationContext> {
@@ -127,7 +129,7 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
     let rejectClosed!: (error: Error) => void
     const closed = new Promise<never>((_, reject) => { rejectClosed = reject })
     const owner: OwnedPreview = { documentId: input.documentId, epoch: input.epoch, key, viewport, preview, window, closed: false, rejectClosed,
-      releaseProtocol: () => partition.protocol.unhandle(HTML_PREVIEW_SCHEME),
+      loadDiagnostics: [], releaseProtocol: () => partition.protocol.unhandle(HTML_PREVIEW_SCHEME),
       context: Promise.resolve(null as never) }
     this.owned.set(input.runId, owner)
     window.once('closed', () => this.close(owner))
@@ -144,6 +146,7 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
         expectedBindingVersion: htmlPreviewBindingVersion(snapshot.binding), tabId: `task-html:${input.runId}` })
       if (owner.closed) throw new Error('HTML 观察已停止')
       owner.leaseId = lease.leaseId; this.byLease.set(lease.leaseId, owner)
+      owner.stopDiagnostics = listenHtmlDiagnostics(window.webContents, undefined, entry => recordHtmlDiagnostic(owner.loadDiagnostics, entry))
       await window.webContents.mainFrame.executeJavaScript(`new Promise((resolve,reject)=>{
         const frame=document.createElement('iframe');frame.title='Task HTML preview';
         frame.setAttribute('sandbox',${JSON.stringify(previewSandbox)});frame.referrerPolicy='no-referrer';
@@ -153,7 +156,7 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
         frame.src=${JSON.stringify(lease.url)};document.body.append(frame);
       })`)
       if (owner.closed || this.stopped.has(input.runId!)) throw new Error('HTML 观察已停止')
-      return { ...await preview.automationContext(lease.leaseId, lease.loadId, input.revision), source: 'isolated' as const }
+      return this.automationContext(lease.leaseId, lease.loadId, input.revision)
     })()]).catch(error => { this.close(owner, error instanceof Error ? error : new Error(String(error))); throw error })
     return owner.context
   }
@@ -161,6 +164,7 @@ export class TaskHtmlPreview implements HtmlActionPreviewPort {
   private close(owner: OwnedPreview, error = new Error('HTML 任务预览已关闭')): void {
     if (owner.closed) return
     owner.closed = true
+    owner.stopDiagnostics?.()
     owner.rejectClosed(error)
     if (owner.leaseId) this.byLease.delete(owner.leaseId)
     for (const [runId, current] of this.owned) if (current === owner) this.owned.delete(runId)

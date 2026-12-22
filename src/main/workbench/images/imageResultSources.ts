@@ -1,4 +1,5 @@
 import { tokenizer } from 'acorn'
+import type { LocatedEdit } from '../../../core/tools/textPatchMatch'
 import { cssUrlReferences } from '../../../shared/composition/projectReferences'
 import { decodeHtmlEntities, scanHtmlSource } from '../../../shared/html/htmlSourceScanner'
 import { mapSrcsetUrls } from '../../../shared/html/responsiveImage'
@@ -15,16 +16,43 @@ export function imageResultReference(value: string) {
   return ref.startsWith('workspace-image:') || parseGeneratedImageReference(ref) ? ref : null
 }
 
+/** Resolve result handles before publishing a standalone page, without creating sibling files. */
+export async function inlinePageImages(html: string, read: ResultImageReader, edit?: LocatedEdit): Promise<string> {
+  if (edit && !resultMarker.test(edit.text)) return edit.text
+  const unavailable = (resource: string): never => {
+    throw new Error(`无法内嵌图片「${resource}」。请使用已就绪图片回执中的完整 htmlSource。`)
+  }
+  const rewrite = imageResultRewriter(async resource => {
+    const image = await read(resource).catch(error => {
+      if (error instanceof Error && error.name === 'AbortError') throw error
+      return null
+    })
+    if (!image?.bytes.length) return unavailable(resource)
+    return `data:${image.mimeType};base64,${Buffer.from(image.bytes).toString('base64')}`
+  }, unavailable)
+  if (!edit) return rewrite(html, 'html')
+  // A patch may supply just the value of src. Parse it in context and return
+  // only the replacement, leaving the surrounding authored source untouched.
+  const suffix = html.slice(edit.to)
+  const result = await rewrite(html.slice(0, edit.from) + edit.text + suffix, 'html',
+    { from: edit.from, to: edit.from + edit.text.length })
+  return result.slice(edit.from, result.length - suffix.length)
+}
+
+const resultMarker = /(?:cw-result:|workspace-image:|@image_)/
 /** Keep the original source outside image URL spans. In particular, do not
  * serialize a fragment as a new page or touch labels and script comments. */
-export function imageResultRewriter(resolve: (resource: string) => Promise<string | undefined>) {
+export function imageResultRewriter(resolve: (resource: string) => Promise<string | undefined>, invalid?: (value: string) => void) {
   const urls = new Map<string, Promise<string | undefined>>()
-  return async (source: string, kind: 'html' | 'css' | 'module') => {
-    if (!/(?:cw-result:|workspace-image:|@image_)/.test(source)) return source
+  return async (source: string, kind: 'html' | 'css' | 'module', range?: { from: number; to: number }) => {
+    if (!resultMarker.test(source)) return source
     const spans: { start: number; end: number; resource: string; css?: boolean }[] = []
+    let malformed: string | undefined
     const add = (value: string, start: number, end: number, css = false) => {
+      if (range && (start < range.from || end > range.to)) return
       const resource = imageResultReference(value)
       if (resource) spans.push({ start, end, resource, css })
+      else if (invalid && value.trim().startsWith('cw-result:')) malformed ??= value
     }
     const style = (text: string, offset: number, attribute = false) => {
       for (const item of cssUrlReferences(text)) {
@@ -33,7 +61,7 @@ export function imageResultRewriter(resolve: (resource: string) => Promise<strin
       }
     }
     const script = (text: string, offset: number) => {
-      if (!/(?:cw-result:|workspace-image:|@image_)/.test(text)) return
+      if (!resultMarker.test(text)) return
       try {
         for (const token of tokenizer(text, { ecmaVersion: 'latest', sourceType: 'module' })) {
           if (!('value' in token) || typeof token.value !== 'string') continue
@@ -63,6 +91,7 @@ export function imageResultRewriter(resolve: (resource: string) => Promise<strin
           || token.name === 'image' && ['href', 'xlink:href'].includes(attr.name)) add(attr.decodedValue ?? source.slice(start, end), start, end)
       }
     }
+    if (malformed) invalid?.(malformed)
     const parts: string[] = []
     let cursor = 0
     for (const { start, end, resource, css } of spans) {

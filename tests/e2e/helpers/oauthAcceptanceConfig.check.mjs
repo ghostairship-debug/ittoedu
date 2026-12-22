@@ -72,11 +72,12 @@ test('source launcher retains legacy Luna defaults and separates frozen runtime 
   }
 });
 
-function mockedBootstrap(overrides = {}) {
+function mockedBootstrap(overrides = {}, env = {}) {
   const config = { root: path.resolve('frozen-acceptance-runtime'), harnessRoot: path.resolve('source-acceptance-harness'),
     owner: path.resolve('private-credential-owner'), profile: path.resolve('isolated-acceptance-profile'), evidence: 'evidence.json',
     model: 'gpt-6.1-sol', effort: 'xhigh', nativeConcurrency: 1, ...overrides };
   const connection = { id: 'existing-oauth', revision: 3, provider: 'openai', protocol: 'chatgpt-responses',
+    baseURL: 'https://chatgpt.com/backend-api/codex', billing: { kind: 'subscription' },
     auth: { kind: 'oauth', credentialRef: 'test-only-reference' } };
   const original = { profile: { revision: 9, nativeConcurrencyLimit: 4,
     roles: { conversation: { connectionId: connection.id, model: 'original-user-model', parameters: { custom: true } },
@@ -88,6 +89,10 @@ function mockedBootstrap(overrides = {}) {
   class ExecutionSettingsError extends Error { constructor(code, message) { super(message); this.code = code; } }
   class Store {
     async read() { return structuredClone(original); }
+    async cachedModelCatalog(id, revision) {
+      assert.deepEqual([id, revision], [connection.id, connection.revision]);
+      return state.catalog;
+    }
     async readOAuthCredential() { state.credentialReads++; return { credential: { accessToken: 'test-only-secret-never-copy' } }; }
     async captureDelegationSelection(input, parent) {
       return structuredClone(input ? { connection, model: input.model, parameters: input.parameters } : parent);
@@ -105,6 +110,10 @@ function mockedBootstrap(overrides = {}) {
     if (name.startsWith('node:')) return require(name);
     state.loaded.push(name);
     const built = relative => path.join(config.root, 'dist-electron/main', relative);
+    for (const relative of ['../shared/workbench/images', '../shared/workbench/executionDesktop',
+      'workbench/images/frozenImageRoles', 'workbench/images/imageRoute']) {
+      if (name === built(relative + '.js')) return require('../../../src/main/' + relative + '.ts');
+    }
     if (name === built('protocols.js')) return { registerPrivilegedSchemes() {} };
     if (name === built('workbench/providers/executionSettingsService.js')) return settingsModule;
     if (name === built('workbench/providers/ExecutionSettingsStore.js')) return { ExecutionSettingsStore: Store, ExecutionSettingsError };
@@ -114,7 +123,7 @@ function mockedBootstrap(overrides = {}) {
     throw new Error('Unexpected production module load: ' + name);
   };
   const invoke = runInThisContext('(function(require, process, global, fetch, console) {\n' + bootstrapSource + '\n})', { filename: bootstrapPath });
-  const start = () => invoke(fakeRequire, { argv: ['electron', '--luna-config=mock.json', '--user-data-dir=' + config.owner] }, state.global,
+  const start = () => invoke(fakeRequire, { env, argv: ['electron', '--luna-config=mock.json', '--user-data-dir=' + config.owner] }, state.global,
     () => { throw new Error('Zero-model test forbids network access'); }, { error() {} });
   return { state, start, settingsModule, ownerRolesHash };
 }
@@ -134,7 +143,7 @@ for (const [model, effort, nativeConcurrency, expectedCapacity] of [['gpt-6-luna
     const parent = await settings.snapshot('conversation');
     assert.equal((await settings.captureDelegationSelection(undefined, parent)).model, model);
     assert.equal((await settings.captureDelegationSelection({ connectionId: 'existing-oauth', model }, parent)).parameters.reasoning.effort, effort);
-    for (const method of ['saveProfile', 'saveConnection', 'revokeConnection', 'reserveOAuthLogin', 'applyOAuthModelDefaults']) {
+    for (const method of ['saveProfile', 'saveConnection', 'revokeConnection', 'reserveOAuthLogin', 'applyOAuthModelDefaults', 'recordModelCatalog']) {
       await assert.rejects(async () => settings[method]({}), /日常模型角色/);
     }
     await assert.rejects(async () => settings.captureDelegationSelection({ connectionId: 'existing-oauth', model: 'other-model' }, parent), /Other models/);
@@ -149,6 +158,45 @@ for (const [model, effort, nativeConcurrency, expectedCapacity] of [['gpt-6-luna
     await assert.rejects(() => state.global.__guolingVerifyOAuthAcceptanceOwner(), /user model roles changed/);
   });
 }
+
+test('opt-in image roles freeze the disclosed ChatGPT subscription, ignoring unrelated API roles', async () => {
+  const { state, start } = mockedBootstrap({ model: 'gpt-6.2-sol', effort: 'high' }, { GUOLING_GPT_OAUTH_IMAGES: '1' });
+  state.original.profile.roles.imageGenerate = { connectionId: 'other-api', model: 'paid-image-model' };
+  state.original.profile.roles.imageEdit = { connectionId: 'existing-oauth', model: 'gpt-image-2.5-sunburst' };
+  state.catalog = { models: [{ id: 'gpt-image-2.5-flare' }] };
+  start(); await new Promise(resolve => setImmediate(resolve));
+  const facts = JSON.parse(state.writes.at(-1).content);
+  assert.equal(facts.status, 'ready', facts.failure?.message);
+  const roles = (await state.settings.read()).profile.roles;
+  for (const [role, operation, model] of [['imageGenerate', 'generate', 'gpt-image-2.5-flare'], ['imageEdit', 'edit', 'gpt-image-2.5-sunburst']]) {
+    assert.deepEqual(roles[role], { connectionId: 'existing-oauth', model });
+    const snapshot = await state.settings.snapshot(role);
+    assert.equal(snapshot.model, model); assert.equal(snapshot.parameters, undefined);
+    assert.deepEqual(facts.imageRoles[operation], { status: 'configured', route: 'chatgpt-oauth',
+      connectionId: 'existing-oauth', connectionRevision: 3, model });
+  }
+  await state.global.__guolingVerifyOAuthAcceptanceOwner();
+  assert.equal(state.permanentWrites, 0);
+});
+
+test('opt-in image roles refuse a non-subscription connection', async () => {
+  const { state, start } = mockedBootstrap({}, { GUOLING_GPT_OAUTH_IMAGES: '1' });
+  state.original.connections[0].connection.billing.kind = 'metered';
+  start(); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.exitCode, 1); assert.equal(state.started, undefined);
+  assert.match(JSON.parse(state.writes.at(-1).content).failure.message, /ChatGPT subscription/);
+});
+
+test('missing image roles and a text-only catalog use the product OAuth image defaults', async () => {
+  const { state, start } = mockedBootstrap({ model: 'gpt-6.2-sol', effort: 'high' }, { GUOLING_GPT_OAUTH_IMAGES: '1' });
+  state.catalog = { models: [{ id: 'gpt-6.2-sol' }] };
+  start(); await new Promise(resolve => setImmediate(resolve));
+  const { DEFAULT_CHATGPT_IMAGE_MODEL, DEFAULT_CHATGPT_IMAGE_EDIT_MODEL } = require('../../../src/shared/workbench/images.ts');
+  const { imageRoles } = JSON.parse(state.writes.at(-1).content);
+  assert.equal(imageRoles.generate.model, DEFAULT_CHATGPT_IMAGE_MODEL);
+  assert.equal(imageRoles.edit.model, DEFAULT_CHATGPT_IMAGE_EDIT_MODEL);
+  await state.global.__guolingVerifyOAuthAcceptanceOwner();
+});
 
 test('serialized bootstrap validates before Electron or credentials can be loaded', () => {
   for (const patch of [{ model: 'unapproved' }, { model: 'gpt-6-luna', effort: 'unsupported-effort' }, { effort: undefined },

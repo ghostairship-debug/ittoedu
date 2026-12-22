@@ -54,11 +54,28 @@ app.whenReady().then(async () => {
     ...(await ownerStore.captureDelegationSelection(isolatedProfile.roles[name], parent)), role: name,
     profileRevision: isolatedProfile.revision, profileUpdatedAt: isolatedProfile.updatedAt, nativeConcurrencyLimit,
   });
+  // Text-only comparisons stay text-only. Image acceptance shares the conversation
+  // subscription, never another saved image connection or its API key.
+  if (process.env.GUOLING_GPT_OAUTH_IMAGES === '1') {
+    const { preferredChatGPTOAuthImageModel, supportsChatGPTOAuthImages } = require(path.join(root, 'dist-electron/shared/workbench/images.js'));
+    const { connection } = frozen.conversation;
+    assert(supportsChatGPTOAuthImages(connection) && connection.billing.kind === 'subscription', 'Image acceptance requires a ChatGPT subscription');
+    const catalog = await ownerStore.cachedModelCatalog(connection.id, connection.revision);
+    const ids = catalog?.models.map(item => item.id) ?? [];
+    for (const [name, operation] of [['imageGenerate', 'generate'], ['imageEdit', 'edit']]) {
+      const current = original.profile.roles[name];
+      const imageModel = current?.connectionId === connection.id && !current.followOAuthDefault
+        ? current.model : preferredChatGPTOAuthImageModel(ids, operation);
+      isolatedProfile.roles[name] = { connectionId: connection.id, model: imageModel };
+      frozen[name] = Object.freeze({ connection, model: imageModel, role: name,
+        profileRevision: isolatedProfile.revision, profileUpdatedAt: isolatedProfile.updatedAt, nativeConcurrencyLimit });
+    }
+  }
   const blocked = () => { throw new ExecutionSettingsError('acceptance-settings-frozen', '验收使用隔离的 GPT OAuth 模型设置，不修改日常模型角色。'); };
   const settings = new Proxy(ownerStore, { get(target, name) {
     if (name === 'read') return async () => ({ ...(await target.read()), connections: [selected], profile: structuredClone(isolatedProfile) });
     if (name === 'snapshot') return async roleName => { if (!frozen[roleName]) throw new ExecutionSettingsError('role-unconfigured', 'This acceptance role is unconfigured'); return frozen[roleName]; };
-    if (['saveProfile', 'saveConnection', 'revokeConnection', 'reserveOAuthLogin', 'applyOAuthModelDefaults'].includes(name)) return blocked;
+    if (['saveProfile', 'saveConnection', 'revokeConnection', 'reserveOAuthLogin', 'applyOAuthModelDefaults', 'recordModelCatalog'].includes(name)) return blocked;
     if (name === 'availableDelegationModels') return async () => [{ ...role(model, effort), provider: 'openai', protocol: 'chatgpt-responses' }];
     if (name === 'captureDelegationSelection') return async (input, inherited) => {
       if (input) {
@@ -72,6 +89,21 @@ app.whenReady().then(async () => {
     };
     const value = target[name]; return typeof value === 'function' ? value.bind(target) : value;
   } });
+  if (frozen.imageGenerate) {
+    // Exercise the same disclosure and freeze checks as a real send. This makes
+    // no provider request and grants no approval for later image calls.
+    const { disclosedExecutionSettings } = require(path.join(root, 'dist-electron/shared/workbench/executionDesktop.js'));
+    const { frozenImageRoles } = require(path.join(root, 'dist-electron/main/workbench/images/frozenImageRoles.js'));
+    const { imageRoute } = require(path.join(root, 'dist-electron/main/workbench/images/imageRoute.js'));
+    const images = frozenImageRoles(settings.snapshot);
+    await images.beginRun('preflight', disclosedExecutionSettings(await settings.read()));
+    facts.imageRoles = {};
+    for (const operation of ['generate', 'edit']) {
+      const selection = images.selection('preflight', operation), { connection, imageModel } = selection;
+      facts.imageRoles[operation] = { status: images.describe('preflight')[operation].status, route: imageRoute({ selection, operation }),
+        connectionId: connection.id, connectionRevision: connection.revision, model: imageModel };
+    }
+  }
   const oauth = new OAuthDesktopService({ store: ownerStore, openExternal: async () => { throw new Error('Acceptance cannot start a login'); } });
   const desktop = new settingsModule.ExecutionSettingsDesktopService(settings, fetch, oauth);
   settingsModule.executionSettingsStore = async () => settings;

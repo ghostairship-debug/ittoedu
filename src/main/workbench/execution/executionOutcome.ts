@@ -355,9 +355,15 @@ function sameObservedTarget(failed: ExecutionToolRecord, later: ExecutionToolRec
     : failed.call.name === 'html.observe' && (later.call.name === 'html.observe' || later.call.name === 'view.observe'))
     || later.state !== 'returned' || failedTool(later) || later.result?.kind !== 'read') return false
   const receipt = (tool: ExecutionToolRecord) => tool.result?.kind === 'read' && tool.result.data && typeof tool.result.data === 'object'
-    ? tool.result.data as { identity?: { documentId?: unknown; locationId?: unknown; stateId?: unknown; epoch?: unknown; revision?: unknown }; image?: { resourceId?: unknown } } : null
+    ? tool.result.data as { identity?: { documentId?: unknown; locationId?: unknown; stateId?: unknown; epoch?: unknown; revision?: unknown }
+      image?: { resourceId?: unknown }; readyState?: string; errors?: { level: string }[] } : null
   const before = receipt(failed), after = receipt(later)
-  if (typeof after?.identity?.documentId !== 'string' || typeof after.image?.resourceId !== 'string') return false
+  if (typeof after?.identity?.documentId !== 'string') return false
+  // A corrected page can prove it loaded without sending a screenshot.
+  if (before?.errors?.some(error => error.level === 'error') && !before.image)
+    return before?.identity?.documentId === after.identity.documentId && before.identity.epoch === after.identity.epoch
+      && after.readyState === 'complete' && after.errors?.every(error => error.level === 'warning') === true
+  if (typeof after.image?.resourceId !== 'string') return false
   if (typeof before?.identity?.documentId === 'string') return before.identity.documentId === after.identity.documentId
     && before.identity.locationId === after.identity.locationId
     && (failed.call.name !== 'html.observe' || later.call.name !== 'view.observe'

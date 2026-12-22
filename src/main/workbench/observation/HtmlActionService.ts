@@ -27,6 +27,10 @@ function reportUrl(value: string): string {
 }
 
 const reportErrors = (errors: HtmlActionDiagnostic[]) => errors.map(error => ({ ...error, source: reportUrl(error.source) }))
+export function recordHtmlDiagnostic(errors: HtmlActionDiagnostic[], entry: HtmlActionDiagnostic) {
+  errors.push(entry)
+  if (errors.length > 32) errors.splice(Math.max(0, errors.findIndex(item => item.level === 'warning')), 1)
+}
 const sameViewport = (a?: ObservationViewport, b?: ObservationViewport) => a?.width === b?.width && a?.height === b?.height
 function assertViewport(requested?: ObservationViewport, actual?: ObservationViewport): void {
   if (requested && (!actual || Math.abs(requested.width - actual.width) > 1 || Math.abs(requested.height - actual.height) > 1))
@@ -300,12 +304,9 @@ export class HtmlActionService {
       leaseId: context.lease.leaseId, loadId: context.lease.loadId, url: context.lease.url }
     const session: ActionSession = { kind: 'html', runId, identity, context, frameToken, generation: previous?.generation ?? 0, handles: new Map(),
       cursors: previous?.cursors ?? new Map(), observationPageSize: 120,
-      errors: [], actionReceipts: new Map(), unsubscribeErrors: () => {}, stopped: false, busy: false }
-    session.unsubscribeErrors = this.options.frames.onDiagnostic(context, frameToken, diagnostic => {
-      if (!session.stopped) {
-        session.errors.push(diagnostic)
-        if (session.errors.length > 32) session.errors.shift()
-      }
+      errors: context.loadDiagnostics ?? [], actionReceipts: new Map(), unsubscribeErrors: () => {}, stopped: false, busy: false }
+    if (!context.loadDiagnostics) session.unsubscribeErrors = this.options.frames.onDiagnostic(context, frameToken, diagnostic => {
+      if (!session.stopped) recordHtmlDiagnostic(session.errors, diagnostic)
     })
     this.runs.set(runId, session)
     return identity
@@ -715,7 +716,7 @@ export class HtmlActionService {
           handles: new Map(), cursors: new Map(), observationPageSize: 120,
           errors: [], actionReceipts: new Map(), unsubscribeErrors: () => {}, stopped: false, busy: false }
         session.unsubscribeErrors = this.options.frames.onDiagnostic(context, frameToken, diagnostic => {
-          if (!session.stopped) { session.errors.push(diagnostic); if (session.errors.length > 32) session.errors.shift() }
+          if (!session.stopped) recordHtmlDiagnostic(session.errors, diagnostic)
         })
         this.runs.set(runId, session)
       }

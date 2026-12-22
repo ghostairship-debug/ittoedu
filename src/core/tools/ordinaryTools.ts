@@ -25,20 +25,20 @@ const writeKinds = choice(...textFileKinds, 'glx-v2', ...officeFileKinds)
 const definitions = [
   { name: 'file.list', description: '列工作区文件或授权来源。query 按名称过滤。工程用 project，附件用 source=material。', inputSchema:
     fields({ ...origin, path: text, project: text, query: text, ...page, refresh: bool, pages: read.pages, representation: text }) },
-  { name: 'file.read', description: '读当前稿及未存手改。source=project 时用相对 path 读原件，或用 section 读工程结构，仅限 deck、canvas、bindings。detail=object 打开 Office 原件或接管文本文件并取得 target。path 或 target 读正文时 offset 从 0 起，和 limit 均按 UTF-16 计。续读将 nextCursor 传给 cursor，省略 offset。可取原件、历史原图。source=jobs 配 job 查进度，after=0 起取日志。source=artifact 配 sourceId 取成果。', inputSchema:
+  { name: 'file.read', description: '读当前稿含未存修改。detail=object 打开原件取 target。正文 offset 从 0 起，limit 按 UTF-16 计，续读用 cursor=nextCursor。project 用相对路径或 section 查结构。jobs 配 job 查进度，after=0 取日志。artifact 配 sourceId 取成果。', inputSchema:
     fields({ ...read, query: text, refresh: bool, full: bool, maxChars: number, imageIndexes: array(number),
       section: choice('instructions', 'work', 'item', 'deck', 'canvas', 'bindings'), runId: text, itemId: text, field: text, messageId: text, textOffset: number,
       ticket: text, keys: array({ type: ['integer', 'string'] }), job: text, after: number, waitMs: number, detail: text }) },
   { name: 'file.grep', description: '搜索正文，返回同一视图内的匹配位置和上下文。', inputSchema:
     fields({ ...read, query: { anyOf: [text, strings] } }, 'query') },
-  { name: 'file.write', description: 'create 仅新建。按 kind 或后缀新建空白 .glx、.docx、.xlsx、.pptx，省略 content 或传空串。文本须给 content，省略 path 和 name 建未命名稿，from 可指定副本来源。工程内用 source=project 和相对 path 新建原件，Office 原件的 from 可填工作区路径或计算成果的 source。Office 工具按 project:路径读写原件，工程工具负责排版。replace 用 content 替换当前稿。', inputSchema:
+  { name: 'file.write', description: 'create 仅新建。文本给 content，省略 path 和 name 建未命名稿。空白 GLX 或 Office 给 kind 或后缀，省略正文。from 指定副本来源，工程内用 source=project 和相对路径，Office 可从文件或计算成果导入。replace 替换当前稿。', inputSchema:
     fields({ ...location, source: choice('project', 'workspace'), mode: choice('create', 'replace'), kind: writeKinds,
       name: text, content: text, from: text, expectedVersion: text, prepareParent: bool }, 'mode') },
   { name: 'file.patch', description: '在同一版按 oldText 和 newText 精确修改，或用 edits 原子修改多处。重名时给原稿 UTF-16 范围。', inputSchema:
     fields({ ...location, source: choice('project', 'workspace'), expectedVersion: text, ...edit, edits: array(fields(edit, 'oldText', 'newText')) }) },
   { name: 'file.save', description: '保存当前稿。destination 另存，source 可指定已有成果。', inputSchema:
     fields({ target: text, destination: text, source: text }) },
-  { name: 'document.export', description: '从当前工程导出成品，自动装配依赖。', inputSchema:
+  { name: 'document.export', description: '导出当前 GLX 或将 HTML 导出为 html-offline，自动装配依赖。', inputSchema:
     fields({ target: text, destination: text, format: choice('html-offline', 'html-online', 'web-package'),
       options: fields({ readerProfile: choice('safe','enhanced') }) }) },
   { name: 'view.observe', description: '观察实际画面和状态，high 取全部元素，state 查状态，errors 读已记录的网页错误。', inputSchema:
@@ -65,7 +65,7 @@ export const ordinaryTools: readonly (ModelToolDefinition & { name: OrdinaryTool
 /** Only the built-in conversation can hand its final reply to the host. */
 export function withPageDelivery(tool: ModelToolDefinition): ModelToolDefinition {
   if (tool.name !== 'file.write') return tool
-  return { ...tool, description: '完整独立网页可直接 create 指定 path，无需先列目录。交稿时用 finish=true，软件写盘、检查加载并直接回复。互动可同批接 view.check，按同一路径用 label、expect 和 detail=state 验证关键操作。' + tool.description,
+  return { ...tool, description: '独立网页直接 create 指定 path，软件自动保存、检查加载并交付。可同批接 view.check 用 label 和 expect 验证关键互动。还有后续工作才填 finish=false。' + tool.description,
     inputSchema: fields({ ...tool.inputSchema.properties as ModelJsonObject, finish: bool }, 'mode') }
 }
 // Fixed connection variants. Managed agents use their native network and image services.
@@ -74,10 +74,13 @@ const search = { name: 'file.grep', description: '搜索正文。仅 source=web 
   inputSchema: fields({ ...read, source: webSource, query: { anyOf: [text, strings] } }, 'query') } as const
 const openWeb = { name: 'file.read', description: definitions[1].description + ' source=web 按 url 或 sourceId 读取公开网页。',
   inputSchema: fields({ ...definitions[1].inputSchema.properties as ModelJsonObject, source: webSource, url: text }) } as const
-const createImage = { name: 'file.write', description: definitions[3].description +
-  ' 只在需要外部图片服务时用 mode=create、kind=image、prompt，可给 references 改图。返回候选，按原图片连接计费，另用 file.save 保存。',
+function createImage(generate: boolean, edit: boolean) {
+  return { name: 'file.write', description: definitions[3].description +
+  ' 图片服务用 mode=create、kind=image、prompt' + (generate ? ' 可生成原创插画' : '') +
+  (edit ? '，改图需 references' : '') + '。按图片连接计费。网页中直接引用结果的 htmlSource，自动内嵌。单独存图用 file.save。',
   inputSchema: fields({ ...definitions[3].inputSchema.properties as ModelJsonObject,
-    kind: choice(...writeKinds.enum, 'image'), prompt: text, references: strings }, 'mode') } as const
+    kind: choice(...writeKinds.enum, 'image'), prompt: text, ...(edit && { references: strings }) }, 'mode') } as const
+}
 
 export function supportsOrdinaryExternal(definition: ModelToolDefinition): boolean {
   const properties = definition.inputSchema.properties as Record<string, { enum?: string[] }> | undefined
@@ -85,11 +88,12 @@ export function supportsOrdinaryExternal(definition: ModelToolDefinition): boole
   return (definition.name === 'file.read' || definition.name === 'file.grep') && properties?.source?.enum?.includes('web') === true
 }
 
-export function connectedOrdinaryTools(services: { web?: boolean; images?: boolean }) {
+export function connectedOrdinaryTools(services: { web?: boolean; images?: boolean; editImages?: boolean }) {
+  const edit = services.editImages ?? services.images
   return ordinaryTools.map(tool => {
     if (services.web && tool.name === 'file.grep') return search
     if (services.web && tool.name === 'file.read') return openWeb
-    if (services.images && tool.name === 'file.write') return createImage
+    if ((services.images || edit) && tool.name === 'file.write') return createImage(!!services.images, !!edit)
     return tool
   })
 }

@@ -13,7 +13,7 @@ import { textReplaceInputSchema } from './TextReplaceInput'
 import { computeRunSchema, jobRef, ordinaryJobCall } from './ordinaryJobs'
 import { isOrdinarySource, readOrdinarySource } from './ordinarySources'
 import { parseOrdinaryProjectInput } from './ordinaryProject'
-import { applyTextPatches, matchTextPatches } from './textPatchMatch'
+import { applyTextPatches, matchTextPatches, type LocatedEdit } from './textPatchMatch'
 import type { ToolTargetResolver } from './ToolRegistration'
 import type { HostImageInput, PrepareImageResourcePort } from './imageResource'
 import type { PrepareMediaResourcePort } from './mediaResource'
@@ -57,6 +57,7 @@ interface Run {
   grant: ToolRunGrant
   inlineProgramFiles?: (html: string) => Promise<ReadonlyMap<string, Uint8Array>>
   readWorkbookAttachment?: (id: string) => Promise<{ snapshot: { name: string }; bytes: Uint8Array }>
+  inlinePageEdit?: (source: string, edit: LocatedEdit) => Promise<string>
   stopBarrier?: Promise<void>
   stopCleanup?: Promise<void>
   /** A creation parent coordinates this one document. Active workers and review ranges still guard their own writes. */
@@ -409,9 +410,12 @@ export class DocumentToolGateway implements ToolGateway {
     return !!this.options.resolveFilePath && !!this.options.openHtmlPreview && !!this.hostTools.supportContext().htmlActions
   }
 
-  ordinaryTools(options?: { external?: boolean }) {
+  ordinaryTools(options?: { external?: boolean; runId?: string }) {
     const support = this.hostTools.supportContext()
-    return connectedOrdinaryTools(options?.external ? support : {}).filter(({ name }) => {
+    const roles = options?.runId && options.external ? this.runImageRoles(options.runId) : undefined
+    return connectedOrdinaryTools(!options?.external ? {} : options.runId ? {
+      web: support.web, images: roles?.generate.status === 'configured', editImages: roles?.edit.status === 'configured',
+    } : support).filter(({ name }) => {
       switch (name) {
         case 'ask_user': return false
         case 'file.save': return support.deliveries || support.artifacts
@@ -551,8 +555,7 @@ export class DocumentToolGateway implements ToolGateway {
       const scope = this.runScope(snapshot.model, run.authorizedTargets.get(doc.documentId) ?? [])
       scopes.push(scope)
     }
-    const standaloneImage = run.grant.actor === 'agent' && !!run.grant.fileAccess?.workspaceRoot
-      && run.grant.fileAccess.permission !== 'read-only'
+    const standaloneImage = this.canCreateWorkspaceImage(run.grant)
     const support = {
       ...this.hostTools.supportContext(),
       imageRoles: this.hostTools.describeImages(runId),
@@ -601,11 +604,14 @@ export class DocumentToolGateway implements ToolGateway {
       wholeDocumentWritable: writable.some(target => target.kind === 'document') }
   }
 
-  /** Opening workspace prompts omit the family catalog. Disclose only frozen, permitted image roles. */
+  private canCreateWorkspaceImage(grant: ToolRunGrant) {
+    return grant.actor === 'agent' && !!grant.fileAccess?.workspaceRoot && grant.fileAccess.permission !== 'read-only'
+  }
+
+  /** Ordinary file.write creates workspace candidates before any family catalog is built. */
   runImageRoles(runId: string) {
     const run = this.run(runId)
-    if (run.grant.fileAccess?.permission === 'read-only' || !run.advertised?.names.has('image.generate')
-      && !run.advertised?.names.has('image.edit')) return
+    if (run.stopped || !this.canCreateWorkspaceImage(run.grant)) return
     return this.hostTools.describeImages(runId)
   }
 
@@ -726,7 +732,12 @@ export class DocumentToolGateway implements ToolGateway {
     }
   }
 
-  async beginRun(input: ToolRunGrant, inlineProgramFiles?: Run['inlineProgramFiles'], readWorkbookAttachment?: Run['readWorkbookAttachment']): Promise<void> {
+  async inlinePageEdits(runId: string, source: string, edits: LocatedEdit[]) {
+    const inline = this.runs.get(runId)?.inlinePageEdit
+    if (inline) for (const edit of edits) edit.text = await inline(source, edit)
+  }
+  async beginRun(input: ToolRunGrant, inlineProgramFiles?: Run['inlineProgramFiles'], readWorkbookAttachment?: Run['readWorkbookAttachment'],
+    inlinePageEdit?: Run['inlinePageEdit']): Promise<void> {
     if (!input.runId || this.runs.has(input.runId) || this.startingRuns.has(input.runId)) throw new Error('任务编号已存在或无效')
     if (this.revokedRuns.has(input.runId)) throw new ToolError('run-stopped', '任务已停止，未发布新写权限')
     if (input.documents.some(doc => this.registry.isClosing(doc.documentId)))
@@ -765,7 +776,7 @@ export class DocumentToolGateway implements ToolGateway {
       hostAttempted = true
       await this.hostTools.beginRun(grant)
       const run: Run = { grant, inlineProgramFiles, toolScopes, authorizedTargets: new Map(grant.documents.map(doc => [doc.documentId, structuredClone(doc.writable)])), loadedFamilies: new Set(), loadedNames: new Set(), epochs, sources,
-        readWorkbookAttachment, currentDocumentId: grant.documents.length === 1 ? grant.documents[0]!.documentId : undefined,
+        readWorkbookAttachment, inlinePageEdit, currentDocumentId: grant.documents.length === 1 ? grant.documents[0]!.documentId : undefined,
         currentCourseDocumentId: courses.length === 1 ? courses[0] : writableCourses.length === 1 ? writableCourses[0] : undefined,
         documentLeases: new Map(grant.documents.map(doc => [doc.documentId, grant.runId])),
         stopped: false, history: new Map(), watches: new Map() }
@@ -1458,6 +1469,7 @@ export class DocumentToolGateway implements ToolGateway {
       run.stopped = true
       run.inlineProgramFiles = undefined
       run.readWorkbookAttachment = undefined
+      run.inlinePageEdit = undefined
       run.creationReviews?.clear()
       const leases = [...run.documentLeases]
       run.documentLeases.clear()
@@ -2031,14 +2043,14 @@ export class DocumentToolGateway implements ToolGateway {
 
   /** The built-in caller journals and authorizes a service action before invoking it. */
   executeOrdinaryExternal(runId: string, callId: string, call: OrdinaryExternalCall,
-    source?: { url: string; version?: string }): Promise<ToolResult> {
+    source?: { url: string; version?: string }, waitForResult = false): Promise<ToolResult> {
     return this.executeCall(runId, callId, call, async (operationId, digest) => {
       const run = this.run(runId)
       if (run.stopped || run.grant.frozenReview || run.grant.actor !== 'agent')
         throw new ToolError('not-authorized', '当前任务不允许请求外部服务')
       if (call.name === 'web.search') return this.hostTools.webSearch(runId, call.input)
       if (call.name === 'web.open') return this.hostTools.webOpen(runId, { ...call.input, ...source })
-      return this.hostTools.invoke(runId, operationId, digest, call.name, call.input)
+      return this.hostTools.invoke(runId, operationId, digest, call.name, call.input, waitForResult)
     })
   }
 
@@ -2426,6 +2438,7 @@ export class DocumentToolGateway implements ToolGateway {
       }
       const edits = patch ? matchTextPatches(source, input, isHtmlDocument(snapshot), basis)
         : [{ from: 0, to: source.length, text: input.content }]
+      if (isHtmlDocument(snapshot)) await this.inlinePageEdits(runId, source, edits)
       const handles = edits.map(({ from, to }) => {
         const range = { kind: 'markdown-range' as const, from, to }
         if (!this.canWrite(this.run(runId), snapshot, range)) throw new ToolError('not-authorized', '修改超出本次授权范围')

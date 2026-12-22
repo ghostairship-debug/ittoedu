@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, webContents, type WebContents, type WebFrameMain } from 'electron'
-import type { HtmlPreviewAutomationContext } from '../htmlPreview/HtmlPreviewService'
+import type { HtmlPreviewAutomationContext, HtmlPreviewDiagnostic } from '../htmlPreview/HtmlPreviewService'
 import type { FrozenCandidateObservationBinding, ViewObservationIdentity } from '../../../shared/workbench/viewObservation'
 import { htmlActionScript, htmlCourseNavigateScript, sameHtmlPreviewDocumentUrl,
   type HtmlFrameObservationScope, type HtmlPageActionResult, type HtmlPageOperation, type HtmlPageState } from './HtmlActionPageScript'
@@ -9,7 +9,7 @@ import { ObservationDeadline, OBSERVATION_TIMEOUT_MS } from './observationDeadli
 import { observeRenderedContent, type RenderedContentObservation } from '../../../shared/workbench/renderedContent'
 
 export interface HtmlActionCapture { png: Uint8Array; width: number; height: number }
-export interface HtmlActionDiagnostic { level: 'error' | 'warning'; message: string; source: string; line: number }
+export type HtmlActionDiagnostic = HtmlPreviewDiagnostic
 /** Main-owned Published runtime target; no file binding or HTML preview lease is invented. */
 export interface PublishedActionAutomationContext {
   kind: 'published'
@@ -574,16 +574,23 @@ export class HtmlActionDesktopPort implements HtmlActionFramePort {
 
   onDiagnostic(context: PageActionAutomationContext, frameToken: string,
     receive: (diagnostic: HtmlActionDiagnostic) => void): () => void {
-    const contents = contentsFor(context)
-    const listener = (event: Electron.Event<Electron.WebContentsConsoleMessageEventParams>) => {
-      if (!['warning', 'error'].includes(event.level)) return
+    return listenHtmlDiagnostics(contentsFor(context), frameToken, receive)
+  }
+}
+
+/** Only the isolated task window has a single page and can listen before its frame exists. */
+export function listenHtmlDiagnostics(contents: WebContents, frameToken: string | undefined,
+  receive: (diagnostic: HtmlActionDiagnostic) => void): () => void {
+  const listener = (event: Electron.Event<Electron.WebContentsConsoleMessageEventParams>) => {
+    if (!['warning', 'error'].includes(event.level)) return
+    if (frameToken !== undefined) {
       let source: WebFrameMain | null | undefined = event.frame
       while (source && source.frameToken !== frameToken) source = source.parent
       if (!source) return
-      receive({ level: event.level as 'warning' | 'error', message: event.message.slice(0, 1000),
-        source: event.sourceId.slice(0, 400), line: event.lineNumber })
     }
-    contents.on('console-message', listener)
-    return () => { if (!contents.isDestroyed()) contents.off('console-message', listener) }
+    receive({ level: event.level as 'warning' | 'error', message: event.message.slice(0, 1000),
+      source: event.sourceId.slice(0, 400), line: event.lineNumber })
   }
+  contents.on('console-message', listener)
+  return () => { if (!contents.isDestroyed()) contents.off('console-message', listener) }
 }
