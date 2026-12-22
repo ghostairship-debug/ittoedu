@@ -1,5 +1,6 @@
 // @vitest-environment node
 import ExcelJS from 'exceljs'
+import { JSDOM } from 'jsdom'
 import { expect, it } from 'vitest'
 import { compileDelivery } from '../../src/core/delivery'
 import { glxOfficeSession, openReadings, workbook } from '../helpers/glxOfficeSession'
@@ -89,10 +90,12 @@ it('retains published data and the authored script after removing the visible ta
   const edit = (operationId: string, op: object) => tool('project.edit', { operationId, expectedRevision: h.session.revision, operations: [op] })
   expect(await edit('place', { op: 'block.place', block: { id: 'table', path: first, pageId: 'start',
     frame: { x: 0, y: 0, w: 550, h: 220, z: 0 } } })).toMatchObject({ kind: 'read' })
-  expect((await compileDelivery(h.snapshot(), { workbook })).html).toContain('<table>')
+  const placed = await compileDelivery(h.snapshot(), { workbook })
+  expect(JSDOM.fragment(placed.html).querySelector('[data-block="table"] > table td')?.textContent).toBe('2')
   expect(await edit('remove', { op: 'block.remove', blockId: 'table' })).toMatchObject({ kind: 'read' })
   const opened = await h.save()
-  expect((await compileDelivery(opened, { workbook })).html).not.toContain('<table>')
+  const removed = await compileDelivery(opened, { workbook })
+  expect(JSDOM.fragment(removed.html).querySelector('table')).toBeNull()
   expect(opened.files[path]).toBe(script)
   const api = (await openReadings(opened)).sheet(sheet)
   expect(api.cell('B1')).toBe(2)

@@ -17,12 +17,12 @@
 
 ### 尚待验收的既有承诺
 
-[主开发](AI_NATIVE_RECURSIVE_GOAL.md#rounds)与[独立监督](AI_NATIVE_RECURSIVE_GOAL.md#course-review)按实际差额接续。下列六项目标、八条判据只表示原登记的待验范围。等待时不派生同类样稿，不据此断言没有开发工作。
+[主开发](AI_NATIVE_RECURSIVE_GOAL.md#rounds)与[独立监督](AI_NATIVE_RECURSIVE_GOAL.md#course-review)按实际差额接续。2026-12-22，原六项中 G24、G02、G16 已核定，余 G09、G14 及 G27。等待时不派生同类样稿。
 
-- **G24 仅余 M3。** [A2、P1 已独立核定](../../output/ai-native-ultra/author-current/A2与P1独立核定-1221.md)。R5 的 49 包各随原说明带一次建议，首包有八项能力。《雾海救援》首写用到两条勘误。《纸鹭》从未存第 5 版续改到第 7 版另交，保住取相文字和位移，原稿单步撤销错价的首败保留。三案不拼作一次作者协助。能直接改就按直编记录。只有原作者自然遇阻后自主找源或整理，才由独验在同稿断模复改、撤销、保存冷开与再交。见[分项标准](ai-native/08-acceptance.md#author-evidence)。J03 第 166 版保留原范围。
+- **G24 已验。** [A2、P1](../../output/ai-native-ultra/author-current/A2与P1独立核定-1221.md)保留原范围。[面包节盲测](GLX_V2_INTEGRATION.md)中原作者遇到余量页字段定位失败，改为读取公开工作表。接手人可断模改订单，让余量与通知同步，撤销、重做、保存冷开后继续改并再交。[M3 独立复核](../../output/ai-native-ultra/bread-1222/review.md)保留原定位失败和并开限制。
 - **手改来源与检索已局部修复。** 保留[三项行为回执](../../output/ai-native-ultra/source-identity-1221/source-identity.json)和[同稿接手](../../output/ai-native-ultra/source-identity-1221/同稿接手.md)。旧稿搜地点或 18 日整句曾[漏掉未接回手改](../../output/execution-checkpoints/1797848163123-d24ab02a/command.log)，[复验](../../output/execution-checkpoints/1797848220747-642fc5ac/command.log)两次都能取回并辨认恢复状态，无可写源码范围。合入专项分页变更时保留此行为。仅在相关实现变化或实际回归时核对受影响动作。
 - **G09、G14**　有真实 Windows 中文候选输入现场时，同稿核 PPT 编辑、撤销和保存冷开。合成事件不代签，不抢用户前台。
-- **G02、G16**　重任务确有协作价值且有同质独作对照时，核首次合格、交齐、返工和接手总投入。不强制协作。
+- **G02、G16 已核定本次对照，交齐时间和用量为负收益。** [白榆里修补日](../../output/ai-native-ultra/repairfair-1222/review.md)三桌首版都能交班。独作 307.787 秒交齐，工作流自主并行三路并采纳全部三件，407.859 秒交齐，多用 110,769 个非缓存输入。工作流最终答复早 71.581 秒。两组实际费用与真人主动用时未知，不强制协作。
 - **G27.V3、V4、joint 与 J06**　仅补会改变质量、成本或迁移判断的独立证据。保留未报、首败、尾部、人工及裸 API 缺口。不为补栏付费或重复统计旧稿。
 
 **实发与分工。** [三次对照与已结请求](CURRENT_STATUS.md#已结请求不重发)均不重发。既往[实发范围](AI_NATIVE_RECURSIVE_GOAL.md#model-scope)不启动新委托。专项交付、主线集成与监督离线核数已完成。

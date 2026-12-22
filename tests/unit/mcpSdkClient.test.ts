@@ -56,12 +56,13 @@ describe('direct MCP SDK connection facts', () => {
 
   it('calls the actual resident schema with flat arguments and detaches without stopping its owner', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'direct-mcp-sdk-example-'))
+    const host = new DocumentHostService(path.join(directory, 'documents'))
     let fixture: Awaited<ReturnType<typeof residentMcpFixture>> | undefined
     let sdk: Awaited<ReturnType<typeof connectExplicitMcp>> | undefined
     try {
       const workspace = path.join(directory, 'workspace'); await mkdir(workspace)
       await writeFile(path.join(workspace, 'example.md'), 'Existing editable document')
-      fixture = await residentMcpFixture({ host: new DocumentHostService(path.join(directory, 'documents')), directory, workspaceRoot: workspace })
+      fixture = await residentMcpFixture({ host, directory, workspaceRoot: workspace })
       const connection = readExplicitMcpConnection({ endpoint: (await fixture.service.status()).endpoint })
       sdk = await connectExplicitMcp(connection)
       const opened = await sdk.call('file.open', { path: 'example.md' })
@@ -72,6 +73,7 @@ describe('direct MCP SDK connection facts', () => {
       expect(fixture.service.server.listeningPort).toBeGreaterThan(0)
     } finally {
       await sdk?.detach(); await fixture?.close()
+      await closeTestDocuments(host)
       await rm(directory, { recursive: true, force: true })
     }
   })

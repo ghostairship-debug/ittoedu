@@ -41,7 +41,8 @@ async function check(owner: DocumentSession, expected: [number, number, number])
     for (const [index, id] of ['first', 'other', 'copy'].entries()) {
       const table = window.document.querySelector('[data-block="' + id + '"] table')!
       expect(table.querySelector('caption')?.textContent).toBe(sheet)
-      expect(table.querySelector('th')?.textContent).toBe('B2')
+      expect(table.querySelector('th[scope="col"]')?.textContent).toBe('B')
+      expect(table.querySelector('th[scope="row"]')?.textContent).toBe('2')
       expect(table.querySelector('td')?.textContent).toBe(String(expected[index]))
       expect(table.querySelectorAll('td')).toHaveLength(1)
     }

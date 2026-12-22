@@ -6,10 +6,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import type { DocumentJournal } from '../../src/main/workbench/documentJournal'
 import type { DocumentSaveFact } from '../../src/shared/workbench/documentSave'
+import { testDocumentHosts } from '../helpers/closeTestDocuments'
 
+const hosts = testDocumentHosts()
 const directories: string[] = []
 afterEach(async () => {
   vi.restoreAllMocks()
+  await hosts.close()
   for (const directory of directories.splice(0)) {
     if (!path.resolve(directory).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('unexpected fixture root')
     await fs.rm(directory, { recursive: true, force: true })
@@ -21,7 +24,7 @@ async function fixture() {
   directories.push(directory)
   const filename = path.join(directory, 'original.txt'), journalDirectory = path.join(directory, 'documents')
   await fs.writeFile(filename, 'base')
-  const host = new DocumentHostService(journalDirectory), opened = await host.open(filename)
+  const host = hosts.track(new DocumentHostService(journalDirectory)), opened = await host.open(filename)
   const journal = (host as unknown as { journal: DocumentJournal }).journal
   const edit = async (source: string) => {
     const current = await host.internalAPI.read(opened.documentId)
@@ -64,7 +67,7 @@ describe('same-save publication recovery after a journal ACK failure', () => {
     expect(facts.at(-1)).toMatchObject({ status: 'saved', savedRevision: 1, currentRevision: 1 })
     expect(await fs.readFile(target, 'utf8')).toBe('captured')
     if (saveAs) expect(await fs.readFile(f.filename, 'utf8')).toBe('base')
-    const cold = new DocumentHostService(f.journalDirectory)
+    const cold = hosts.track(new DocumentHostService(f.journalDirectory))
     expect(await cold.internalAPI.recoverable()).toEqual([])
     expect(await cold.internalAPI.restore(f.opened.documentId)).toMatchObject({ revision: 1, dirty: false,
       binding: { path: target }, model: { source: 'captured' }, undoDepth: 1 })
@@ -88,7 +91,7 @@ describe('same-save publication recovery after a journal ACK failure', () => {
     expect(acknowledgements()).toBe(2)
     expect(await fs.readFile(target, 'utf8')).toBe('captured')
     expect(await fs.readFile(f.filename, 'utf8')).toBe('base')
-    const cold = new DocumentHostService(f.journalDirectory)
+    const cold = hosts.track(new DocumentHostService(f.journalDirectory))
     expect(await cold.internalAPI.restore(f.opened.documentId)).toMatchObject({ revision: 2, dirty: true,
       binding: { path: target }, model: { source: 'later draft' }, undoDepth: 2 })
     expect((await (cold as unknown as { journal: DocumentJournal }).journal.inspect(f.opened.documentId))?.savedModel).toMatchObject({ source: 'captured' })
@@ -111,7 +114,7 @@ describe('same-save publication recovery after a journal ACK failure', () => {
       saveError: 'injected save ACK failure', model: { source: 'captured' }, undoDepth: 1 })
     const expectedDisk = failure === 'external-change' ? 'external' : 'captured'
     expect(await fs.readFile(f.filename, 'utf8')).toBe(expectedDisk)
-    const cold = new DocumentHostService(f.journalDirectory)
+    const cold = hosts.track(new DocumentHostService(f.journalDirectory))
     expect(await cold.internalAPI.restore(f.opened.documentId)).toMatchObject({ revision: 1, dirty: true,
       model: { source: 'captured' }, undoDepth: 1 })
     expect(await fs.readFile(f.filename, 'utf8')).toBe(expectedDisk)
@@ -129,7 +132,7 @@ describe('same-save publication recovery after a journal ACK failure', () => {
       model: { source: 'captured' }, savedModel: { source: 'base' } })
     expect(await fs.readFile(f.filename, 'utf8')).toBe('captured')
     // With journal I/O available again, the cold owner can confirm this same publication.
-    const cold = new DocumentHostService(f.journalDirectory)
+    const cold = hosts.track(new DocumentHostService(f.journalDirectory))
     expect(await cold.internalAPI.restore(f.opened.documentId)).toMatchObject({ revision: 1, dirty: false,
       model: { source: 'captured' }, undoDepth: 1 })
   })
