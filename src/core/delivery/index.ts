@@ -101,6 +101,9 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
     // Hidden documents must still see their authored viewport on first script
     // execution. Keep them offscreen so IntersectionObserver reports inactive.
     'section[hidden],[data-block][hidden]{display:block;visibility:hidden;inset:auto 101% 101% auto!important;transform:none!important}' +
+    // Skip offscreen frame painting without collapsing the initial viewport.
+    // Applying this to the section instead gives nested canvases a 0×0 layout.
+    'section[hidden] iframe,[data-block][hidden] iframe{content-visibility:hidden}' +
     [...elements].join(',') + '{display:block;border:0;width:100%;height:100%;object-fit:contain}' +
     styles +
     '</style></head><body>' + sections.join('') + controls +

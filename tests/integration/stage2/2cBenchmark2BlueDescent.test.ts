@@ -104,20 +104,14 @@ it('深蓝之下 · 第 8 幕移到第 5 幕，人工决策和两处交互经 AI
 
   const directory = await mkdtemp(join(tmpdir(), 'blue-reader-'))
   mark('compiled')
-  // The Linux job provides Xvfb. Exercise the desktop compositor there, including
-  // the nested film and 20 animated canvas frames.
-  const desktop = process.platform === 'linux' && !!process.env.CI && !!process.env.DISPLAY
-  const browser = await launchTestChromium({ h264: true, headless: !desktop })
+  // Reproduce software rendering even on a GPU desktop: 20 offscreen ocean
+  // animations used to saturate the renderer before the first interaction.
+  const browser = await launchTestChromium({ h264: true, args: ['--disable-gpu', '--disable-accelerated-2d-canvas'] })
   const errors: string[] = []
   mark('launched')
-  let frames = 0
-  const diagnostic = setTimeout(() => {
-    console.error('Blue Descent incomplete', { timing, desktop, frames, browser: browser.version(), errors: errors.slice(0, 3) })
-  }, 90_000)
   try {
     const page = await browser.newPage({ offline: true, viewport: canvas })
     page.setDefaultTimeout(3000)
-    page.on('framenavigated', () => { frames++ })
     page.on('crash', () => errors.push('Reader crashed'))
     page.on('pageerror', err => errors.push(err.message))
     page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()) })
@@ -127,19 +121,8 @@ it('深蓝之下 · 第 8 幕移到第 5 幕，人工决策和两处交互经 AI
     page.on('request', request => {
       if (/^https?:/i.test(request.url())) errors.push('Unexpected network request: ' + request.url().slice(0, 100))
     })
-    // A hidden film can defer the top-level load event. Check every scene and
-    // image directly here, then require actual decoding and playback on entry.
-    await page.goto(pathToFileURL(reader).href, { waitUntil: 'domcontentloaded', timeout: 30_000 })
-    mark('parsed')
-    await expect.poll(() => page.locator('section[data-page]').evaluateAll((sections, count) => {
-      if (sections.length !== count) return ['pages: ' + sections.length]
-      return sections.flatMap(section => {
-        const doc = section.querySelector('iframe')?.contentDocument
-        return doc?.querySelector('main') && doc.readyState !== 'loading' && [...doc.images].every(image => image.complete)
-          ? [] : [section.getAttribute('data-page')]
-      })
-    }, scenes.length), { timeout: 30_000 }).toEqual([])
-    mark('scenes')
+    await page.goto(pathToFileURL(reader).href, { waitUntil: 'load', timeout: 30_000 })
+    mark('loaded')
     const active = page.locator('section[data-page]:not([hidden])')
     // Check the placed HTML objects, including the three feedback states,
     // independently of the conversion code. The experiment has its own frame.
@@ -151,7 +134,8 @@ it('深蓝之下 · 第 8 幕移到第 5 幕，人工决策和两处交互经 AI
         const { left, top, width, height } = block.style
         positions.push(['IFRAME', ...[left, top, width, height].map(parseFloat)])
       }
-      return { id: section.getAttribute('data-page'), positions: positions.sort(),
+      const ocean = doc.querySelector<HTMLIFrameElement>('iframe[aria-hidden]')!.contentDocument!.querySelector('canvas')!
+      return { id: section.getAttribute('data-page'), positions: positions.sort(), ocean: [ocean.width, ocean.height],
         missing: [...doc.images].filter(image => !image.naturalWidth).length }
     }))
     let common = 0, feedback = 0
@@ -163,7 +147,7 @@ it('深蓝之下 · 第 8 幕移到第 5 幕，人工决策和两处交互经 AI
         o.type === 'text' ? (o.to ? 'BUTTON' : 'P') : o.type === 'shape' ? 'I' : o.type === 'program' ? 'IFRAME' : 'IMG',
         o.x, o.y, o.width, o.height,
       ]).sort()
-      expect(layouts.find(item => item.id === scene.key)).toMatchObject({ positions, missing: 0 })
+      expect(layouts.find(item => item.id === scene.key)).toMatchObject({ positions, missing: 0, ocean: [canvas.width, canvas.height] })
     }
     expect({ common, feedback }).toEqual({ common: 187, feedback: 9 })
     mark('layout')
@@ -259,14 +243,12 @@ it('深蓝之下 · 第 8 幕移到第 5 幕，人工决策和两处交互经 AI
     mark('navigation')
     expect(errors).toEqual([])
     console.log('Blue Descent', JSON.stringify({
-      timing, desktop, frames,
+      timing,
       chrome: browser.version(), bytes: Buffer.byteLength(html), pages: tour.length,
       fixed, turns, cameras, states, readings, answers,
     }))
   } finally {
-    mark('closing')
     await browser.close()
-    clearTimeout(diagnostic)
     await rm(directory, { recursive: true, force: true })
   }
 }, 120_000)

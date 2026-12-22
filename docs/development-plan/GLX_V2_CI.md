@@ -118,3 +118,13 @@
 余下一项是《深蓝之下》，Linux 无头 Edge 中达到用例总时限，日志无法区分卡在渲染、交互还是退出。继续使用同一作品、断网和原交互断言，在 Linux CI 现有的 Xvfb 中启动桌面 Edge，并记录编译、解析、场景、交互、解码等耗时。本机 Windows Edge 159.0.4402.72 解析完成在第 9.00 秒，20 幕交互结束在第 12.87 秒。以上时间均自该测试开始计算。
 
 [Linux 桌面 Edge 的后续记录](https://github.com/ghostairship-debug/ittoedu/actions/runs/50940456788/job/157255295398)显示 `dca1c2d48` 编译完成用时 9.32 秒，主文档解析在第 12.52 秒完成，随后在子文档和图片的首次就绪检查未能返回，到总时限仍无脚本错误。这与 Windows 相同版本 Edge 的结果不同。H.264 场景继续使用完整离线包和同一组断言，在已安装正式 Chrome 的 Linux 机器上优先选择与本机一致的 Chrome，仍可通过 `GUOLING_TEST_BROWSER_CHANNEL=msedge` 指定 Edge。选择另一浏览器的结果不计作 Linux Edge 通过。
+
+## 无硬件加速时的离线读者
+
+[Chrome 对照作业](https://github.com/ghostairship-debug/ittoedu/actions/runs/50941511252/job/157258812858)中，`0dd0961ff` 的 Linux Chrome 159 也停在主文档解析之后。浏览器收到了 75 次框架导航，Windows 硬件加速下记录到 81 次。另有一项 HTML 剪贴板测试在重做后复用旧选框，已改为等待新选框、当前输入框的完整原文选区和格式工具可用。Windows 常规及延迟回执复验均通过。
+
+在 Windows Chrome 使用 `--disable-gpu --disable-accelerated-2d-canvas` 后，同一个离线包也在 120 秒超时。后台 20 幕中有多层动画画布。仅在诊断副本中阻止隐藏幕动画，2.12 秒即可加载和跳转。直接把 `content-visibility:hidden` 放在整幕上会让其余 19 幕的画布初始化为 0×0。改为仅作用于隐藏幕或隐藏块的 iframe 后，20 幕均为 1600×900，加载和跳转耗时 2.07 秒。正式修复保留原动画及作者脚本，只在[合成读者外层样式](../../src/core/delivery/index.ts)控制隐藏的 iframe。
+
+[2c](../../tests/integration/stage2/2cBenchmark2BlueDescent.test.ts)恢复等待完整 load，固定使用软件渲染，逐幕检查画布尺寸。CI 恢复无头 Edge。Windows 软件渲染下从编译到完成交互，Chrome 13.87 秒、Edge 14.13 秒。Edge 中 2a、2c 和正式交付合计 23 项通过。以上秒数包含生成工程与编译，不能当作单独的网页加载时间。
+
+更新 Electron 构建后，[桌面完整基准](../../tests/e2e/glxStage3Blue.spec.ts)在 Windows 再次通过，用时 1.9 分钟。实走桌面编辑、保存、冷开、独立网页交付、断网导航和真实视频播放。

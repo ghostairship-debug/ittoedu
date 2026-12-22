@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { build } from 'esbuild'
 import { launchTestChromium } from '../helpers/launchTestChromium'
-import type { Page } from 'playwright'
+import type { Locator, Page } from 'playwright'
 import { expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -133,15 +133,27 @@ it('cuts and pastes the same selected HTML field through real keys and Main, ret
     await expect.poll(() => first.textContent()).toBe('')
     await page.keyboard.press('Control+Y')
     await expect.poll(() => first.textContent()).toBe(pasted)
-    await first.click()
-    await page.getByLabel('HTML 对象选框').waitFor()
+    // Undo/redo retains the previous box while Main resolves the restored field.
+    // Start a fresh selection so that the old box cannot satisfy waitFor().
+    const reselectAfterHistory = async (field: Locator) => {
+      const box = page.getByLabel('HTML 对象选框')
+      await page.keyboard.press('Escape')
+      await box.waitFor({ state: 'hidden' })
+      await field.click()
+      await box.waitFor()
+    }
+    await reselectAfterHistory(first)
     stage = 'select-all-input'
     await page.keyboard.press('Control+A')
     const input = page.getByRole('textbox', { name: '编辑此处文字' })
-    await input.waitFor()
-    // The source field can display white-space:normal. Range contents prove
-    // that select-all includes the literal CR/LF even when glyph copy collapses it.
-    expect(await page.evaluate(() => getSelection()?.getRangeAt(0).cloneContents().textContent)).toBe(pasted)
+    // Wait for the focused input's own range. Under white-space:normal the
+    // visible selection collapses newlines, but the range must keep them.
+    await expect.poll(() => input.evaluate(element => {
+      const selection = element.ownerDocument.getSelection()
+      if (element !== element.ownerDocument.activeElement || selection?.rangeCount !== 1) return null
+      const range = selection.getRangeAt(0)
+      return element.contains(range.commonAncestorContainer) ? range.cloneContents().textContent : null
+    })).toBe(pasted)
     await pressClipboardKey(page, 'X')
     expect(await input.textContent()).toBe('')
     expect(await clipboard(page)).toEqual({ text: pasted, keys: ['copy', 'cut', 'paste', 'cut'] })
@@ -186,33 +198,35 @@ it('cuts and pastes the same selected HTML field through real keys and Main, ret
     expect(await inner.locator('p').nth(1).textContent()).toBe('Keep nested')
     expect((await host.internalAPI.read(nested.documentId)).undoDepth).toBe(2)
     stage = 'nested-format-shortcuts'
+    // The frame renders styles before Main finishes renewing the selected
+    // field. Wait for the selection toolbar to return control to the user.
+    const editText = page.getByRole('button', { name: '编辑文字', exact: true })
+    const waitForFormat = () => expect.poll(() => editText.isEnabled()).toBe(true)
     await page.keyboard.press('Control+B')
     await expect.poll(() => inner.locator('#target').evaluate(element => getComputedStyle(element).fontWeight)).toBe('700')
+    await waitForFormat()
     await inner.locator('#target').dblclick()
     await page.getByRole('textbox', { name: '编辑此处文字' }).waitFor()
     await page.keyboard.press('Control+I')
     await expect.poll(() => inner.locator('#target').evaluate(element => getComputedStyle(element).fontStyle)).toBe('italic')
+    await waitForFormat()
     await page.keyboard.press('Control+U')
     await expect.poll(() => inner.locator('#target').evaluate(element => getComputedStyle(element).textDecorationLine)).toContain('underline')
     expect(await inner.locator('#target b,#target i,#target u,#target strong,#target em').count()).toBe(0)
     expect(await inner.locator('#target').textContent()).toBe('Nested changed')
     expect(await inner.locator('p').nth(1).evaluate(element => getComputedStyle(element).fontWeight)).toBe('400')
-    // The frame renders styles before Main finishes renewing the selected
-    // field. Wait for the selection toolbar to return control to the user.
-    await expect.poll(() => page.getByRole('button', { name: '编辑文字', exact: true }).isEnabled()).toBe(true)
+    await waitForFormat()
     stage = 'selected-delete-escape'
     await page.keyboard.press('Delete')
     await expect.poll(() => inner.locator('#target').textContent()).toBe('')
     await page.keyboard.press('Control+Z')
     await expect.poll(() => inner.locator('#target').textContent()).toBe('Nested changed')
-    await inner.locator('#target').click()
-    await page.getByLabel('HTML 对象选框').waitFor()
+    await reselectAfterHistory(inner.locator('#target'))
     await page.keyboard.press('Backspace')
     await expect.poll(() => inner.locator('#target').textContent()).toBe('')
     await page.keyboard.press('Control+Z')
     await expect.poll(() => inner.locator('#target').textContent()).toBe('Nested changed')
-    await inner.locator('#target').click()
-    await page.getByLabel('HTML 对象选框').waitFor()
+    await reselectAfterHistory(inner.locator('#target'))
     await page.keyboard.press('Escape')
     expect(await page.getByLabel('HTML 对象选框').count()).toBe(0)
     expect(await page.getByRole('button', { name: '完成编辑', exact: true }).isVisible()).toBe(true)
