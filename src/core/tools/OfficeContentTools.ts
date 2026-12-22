@@ -20,6 +20,7 @@ export function docxToolInspection(inspection: Extract<OfficeContentInspection, 
 }
 
 const path = z.string().min(1).max(32767)
+const project = path.optional().describe('指定 GLX 工程的文档句柄、documentId 或路径。多个工程时，操作内嵌原件须指定。')
 const printPreview = z.union([z.boolean(), z.object({ pages: z.array(z.number().int().positive()).min(1) })])
 const writePreview = printPreview.describe('随写入回执查看同版印样，省去单独读取。true 看前两页及末页，或 {pages:[1,3]} 指定纸页（从 1 开始）。省略则写入时不出图。').optional()
 const readPreview = printPreview.describe('使用 page、regions、design、sketch、svg、labels 或 highlights 新建且未随写入取图时，首次整稿读取附印样，false 跳过。true 看前两页及末页，或 {pages:[1,3]} 指定纸页（从 1 开始）。编辑位置仍以 inspection 为准。').optional()
@@ -43,7 +44,7 @@ const editContent = z.looseObject({ format: officeFormatSchema }).refine(input =
   '请分开提交 edits 与 field。').pipe(z.union([officeAgentEditContentSchema, fieldEdit]))
   .describe('给出 format 和 edits 数组。例如 {format:"xlsx",edits:[{sheet:"清单",cell:"C5",value:12}]}。docx 改段用 {type:"paragraph",index:0,text:"…"}，pptx 改字用 {slide:0,shapeId:"…",text:"…"}。表格关联改用 format 和 field，参数见 office.inspect 的 links。')
 export const officeContentSchemas = {
-  'office.inspect': z.object({ path, preview: readPreview, links: links.optional(), trial: xlsxTrial.optional(), find: xlsxFindSchema.optional(), object: officeObjectSourceTargetSchema
+  'office.inspect': z.object({ path, project, preview: readPreview, links: links.optional(), trial: xlsxTrial.optional(), find: xlsxFindSchema.optional(), object: officeObjectSourceTargetSchema
     .optional().describe('底层修改前读取指定对象的原生内容。页、段落和表格索引从 0 开始。') }).strict()
     .refine(input => !input.links || !(input.object || input.trial || input.find), '请单独读取关联。')
     .refine(input => !input.find || !input.object, '请分别使用 find 查找文本和 object 读取原生内容。'),
@@ -52,9 +53,9 @@ export const officeContentSchemas = {
     z.object({ path, action: z.literal('original'), expectedVersion: z.string().min(1).max(256).optional() }).strict(),
     z.object({ path, action: z.literal('copy'), destination: path, expectedVersion: z.string().min(1).max(256).optional() }).strict(),
   ]),
-  'office.edit': z.object({ path, expectedVersion: z.string().min(1).max(256).optional(), preview: writePreview,
+  'office.edit': z.object({ path, project, expectedVersion: z.string().min(1).max(256).optional(), preview: writePreview,
     onlySelection: z.boolean().optional().describe('Office 临时编辑卡中，用户明确要求只改选区时设为 true。'), content: editContent }).strict(),
-  'office.deepEdit': z.object({ path, expectedVersion: z.string().min(1).max(256).optional(),
+  'office.deepEdit': z.object({ path, project, expectedVersion: z.string().min(1).max(256).optional(),
     onlySelection: z.boolean().optional().describe('用户明确要求只改选区时设为 true。'), content: officeAgentObjectEditSchema }).strict(),
   'office.acceptCandidate': z.object({ path, expectedVersion: z.string().min(1).max(256).optional(),
     source: z.string().min(1).describe('原样采用本任务 compute/local/delegate 返回的 ready 成果 source；不能提供磁盘路径或自行拼接身份。'),
@@ -66,8 +67,10 @@ export const isOfficeContentTool = (name: string): name is OfficeContentToolName
 
 export function projectOfficePath(call: ModelToolCall) {
   if (!['office.inspect', 'office.edit', 'office.deepEdit'].includes(call.name)) return
-  const value = (call.input as { path?: unknown } | null)?.path
-  if (typeof value === 'string' && value.startsWith('project:')) return value.slice('project:'.length)
+  const input = call.input as { path?: unknown; project?: unknown } | null
+  if (typeof input?.path !== 'string') return
+  if (input.path.startsWith('project:')) return input.path.slice('project:'.length)
+  if (input.project !== undefined) return input.path
 }
 
 // The wire has one editor. Native edits use the existing object/part validator,

@@ -124,6 +124,8 @@ export class DocumentHostService {
         office: async (session, name, input, options) => (await import('./glx/GlxOffice.js')).executeGlxOffice(session, name, input,
           { ...options, renderOffice: (path, bytes) => this.renderGlxOffice(path, bytes) }),
         source: async (...args) => (await import('./glx/GlxSourceTools.js')).executeGlxSourceTool(...args) },
+      readRunOfficeFile: async (from, fileAccess, runId) =>
+        (await this.agentFiles.readAuthorizedFile(runFiles(fileAccess, runId), from)).bytes,
       resolveFilePath: resolveRunFilePath,
       openHtmlPreview: async (filename, fileAccess, runId, operationId) => {
         const result = await this.agentFiles.execute(runFiles(fileAccess, runId), 'file.open', { path: filename }, operationId)

@@ -4,68 +4,79 @@
   "inputSchema": {
     "$defs": {
       "__schema0": {
-        "type": "boolean"
-      },
-      "__schema1": {
-        "maximum": 9007199254740991,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "__schema10": {
+        "maxLength": 32767,
         "minLength": 1,
         "type": "string"
       },
+      "__schema1": {
+        "type": "boolean"
+      },
+      "__schema10": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/__schema11"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "原生 XML 替换内容。null 删除目标节点。"
+      },
       "__schema11": {
-        "$ref": "#/$defs/__schema12",
-        "description": "在定位节点前或后插入 XML。省略时替换或删除定位节点。"
+        "minLength": 1,
+        "type": "string"
       },
       "__schema12": {
+        "$ref": "#/$defs/__schema13",
+        "description": "在定位节点前或后插入 XML。省略时替换或删除定位节点。"
+      },
+      "__schema13": {
         "enum": [
           "before",
           "after"
         ],
         "type": "string"
       },
-      "__schema13": {
+      "__schema14": {
         "additionalProperties": false,
         "properties": {
           "parts": {
-            "$ref": "#/$defs/__schema14",
+            "$ref": "#/$defs/__schema15",
             "description": "需要新建或复制后修改的原生部件。路径必须是新的包内路径。"
           },
           "relationships": {
-            "$ref": "#/$defs/__schema21",
+            "$ref": "#/$defs/__schema22",
             "description": "由新对象 XML 引用的新关系。ID 在对象所在部件内唯一，内部 Target 相对于该部件。"
           },
           "removeParts": {
-            "$ref": "#/$defs/__schema23",
+            "$ref": "#/$defs/__schema24",
             "description": "删除原目标依赖图中已不再被任何关系引用的包内部件。"
           },
           "removeRelationships": {
-            "$ref": "#/$defs/__schema22",
+            "$ref": "#/$defs/__schema23",
             "description": "删除原目标节点曾引用且改后没有其他节点引用的关系 ID。"
           }
         },
         "type": "object"
       },
-      "__schema14": {
+      "__schema15": {
         "items": {
           "additionalProperties": false,
           "properties": {
             "base64": {
-              "$ref": "#/$defs/__schema18"
-            },
-            "contentType": {
-              "$ref": "#/$defs/__schema16"
-            },
-            "path": {
-              "$ref": "#/$defs/__schema15"
-            },
-            "relationships": {
               "$ref": "#/$defs/__schema19"
             },
-            "xml": {
+            "contentType": {
               "$ref": "#/$defs/__schema17"
+            },
+            "path": {
+              "$ref": "#/$defs/__schema16"
+            },
+            "relationships": {
+              "$ref": "#/$defs/__schema20"
+            },
+            "xml": {
+              "$ref": "#/$defs/__schema18"
             }
           },
           "required": [
@@ -75,10 +86,6 @@
           "type": "object"
         },
         "type": "array"
-      },
-      "__schema15": {
-        "minLength": 1,
-        "type": "string"
       },
       "__schema16": {
         "minLength": 1,
@@ -93,16 +100,21 @@
         "type": "string"
       },
       "__schema19": {
-        "items": {
-          "$ref": "#/$defs/__schema20"
-        },
-        "type": "array"
-      },
-      "__schema2": {
         "minLength": 1,
         "type": "string"
       },
+      "__schema2": {
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "type": "integer"
+      },
       "__schema20": {
+        "items": {
+          "$ref": "#/$defs/__schema21"
+        },
+        "type": "array"
+      },
+      "__schema21": {
         "additionalProperties": false,
         "properties": {
           "id": {
@@ -129,16 +141,9 @@
         ],
         "type": "object"
       },
-      "__schema21": {
-        "items": {
-          "$ref": "#/$defs/__schema20"
-        },
-        "type": "array"
-      },
       "__schema22": {
         "items": {
-          "minLength": 1,
-          "type": "string"
+          "$ref": "#/$defs/__schema21"
         },
         "type": "array"
       },
@@ -150,17 +155,21 @@
         "type": "array"
       },
       "__schema24": {
+        "items": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "__schema25": {
         "const": "docx",
         "type": "string"
       },
-      "__schema25": {
+      "__schema26": {
         "description": "段落、文字段、表格、行、单元格索引均从 0 开始，使用原件检查返回的位置。",
         "oneOf": [
           {
-            "$ref": "#/$defs/__schema26"
-          },
-          {
-            "$ref": "#/$defs/__schema28"
+            "$ref": "#/$defs/__schema27"
           },
           {
             "$ref": "#/$defs/__schema29"
@@ -170,10 +179,13 @@
           },
           {
             "$ref": "#/$defs/__schema31"
+          },
+          {
+            "$ref": "#/$defs/__schema32"
           }
         ]
       },
-      "__schema26": {
+      "__schema27": {
         "additionalProperties": false,
         "properties": {
           "kind": {
@@ -181,7 +193,7 @@
             "type": "string"
           },
           "paragraph": {
-            "$ref": "#/$defs/__schema27"
+            "$ref": "#/$defs/__schema28"
           }
         },
         "required": [
@@ -190,12 +202,12 @@
         ],
         "type": "object"
       },
-      "__schema27": {
+      "__schema28": {
         "maximum": 9007199254740991,
         "minimum": 0,
         "type": "integer"
       },
-      "__schema28": {
+      "__schema29": {
         "additionalProperties": false,
         "properties": {
           "kind": {
@@ -203,10 +215,10 @@
             "type": "string"
           },
           "paragraph": {
-            "$ref": "#/$defs/__schema27"
+            "$ref": "#/$defs/__schema28"
           },
           "run": {
-            "$ref": "#/$defs/__schema27"
+            "$ref": "#/$defs/__schema28"
           }
         },
         "required": [
@@ -216,7 +228,11 @@
         ],
         "type": "object"
       },
-      "__schema29": {
+      "__schema3": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema30": {
         "additionalProperties": false,
         "properties": {
           "kind": {
@@ -224,7 +240,7 @@
             "type": "string"
           },
           "table": {
-            "$ref": "#/$defs/__schema27"
+            "$ref": "#/$defs/__schema28"
           }
         },
         "required": [
@@ -233,11 +249,7 @@
         ],
         "type": "object"
       },
-      "__schema3": {
-        "pattern": "^[a-f0-9]{64}$",
-        "type": "string"
-      },
-      "__schema30": {
+      "__schema31": {
         "additionalProperties": false,
         "properties": {
           "kind": {
@@ -245,10 +257,10 @@
             "type": "string"
           },
           "row": {
-            "$ref": "#/$defs/__schema27"
+            "$ref": "#/$defs/__schema28"
           },
           "table": {
-            "$ref": "#/$defs/__schema27"
+            "$ref": "#/$defs/__schema28"
           }
         },
         "required": [
@@ -258,21 +270,21 @@
         ],
         "type": "object"
       },
-      "__schema31": {
+      "__schema32": {
         "additionalProperties": false,
         "properties": {
           "column": {
-            "$ref": "#/$defs/__schema27"
+            "$ref": "#/$defs/__schema28"
           },
           "kind": {
             "const": "cell",
             "type": "string"
           },
           "row": {
-            "$ref": "#/$defs/__schema27"
+            "$ref": "#/$defs/__schema28"
           },
           "table": {
-            "$ref": "#/$defs/__schema27"
+            "$ref": "#/$defs/__schema28"
           }
         },
         "required": [
@@ -283,11 +295,11 @@
         ],
         "type": "object"
       },
-      "__schema32": {
+      "__schema33": {
         "minLength": 1,
         "type": "string"
       },
-      "__schema33": {
+      "__schema34": {
         "additionalProperties": false,
         "properties": {
           "cell": {
@@ -305,62 +317,66 @@
         ],
         "type": "object"
       },
-      "__schema34": {
-        "$ref": "#/$defs/__schema35",
+      "__schema35": {
+        "$ref": "#/$defs/__schema36",
         "description": "Excel 原生数字格式代码，例如 0.0%。"
       },
-      "__schema35": {
+      "__schema36": {
         "maxLength": 255,
         "minLength": 1,
         "pattern": "^[\\u0020-\\ud7ff\\ue000-\\ufffd\\u{10000}-\\u{10ffff}]+$",
         "type": "string"
       },
-      "__schema36": {
-        "$ref": "#/$defs/__schema32",
+      "__schema37": {
+        "$ref": "#/$defs/__schema33",
         "description": "SpreadsheetML alignment 元素，例如 <alignment wrapText=\"1\"/>。"
       },
-      "__schema37": {
-        "$ref": "#/$defs/__schema32",
+      "__schema38": {
+        "$ref": "#/$defs/__schema33",
         "description": "SpreadsheetML protection 元素。"
       },
-      "__schema38": {
-        "$ref": "#/$defs/__schema32",
+      "__schema39": {
+        "$ref": "#/$defs/__schema33",
         "description": "SpreadsheetML font 元素。只覆盖给定的属性子元素。"
       },
-      "__schema39": {
-        "$ref": "#/$defs/__schema32",
-        "description": "完整的 SpreadsheetML fill 元素。"
-      },
       "__schema4": {
-        "minLength": 1,
+        "pattern": "^[a-f0-9]{64}$",
         "type": "string"
       },
       "__schema40": {
-        "$ref": "#/$defs/__schema32",
-        "description": "SpreadsheetML border 元素。只覆盖给定的边和属性。"
+        "$ref": "#/$defs/__schema33",
+        "description": "完整的 SpreadsheetML fill 元素。"
       },
       "__schema41": {
+        "$ref": "#/$defs/__schema33",
+        "description": "SpreadsheetML border 元素。只覆盖给定的边和属性。"
+      },
+      "__schema42": {
         "minLength": 1,
         "type": "string"
       },
-      "__schema42": {
+      "__schema43": {
         "pattern": "^[a-f0-9]{64}$",
         "type": "string"
       },
       "__schema5": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "__schema6": {
         "additionalProperties": false,
         "properties": {
           "dependencies": {
-            "$ref": "#/$defs/__schema13"
+            "$ref": "#/$defs/__schema14"
           },
           "insert": {
-            "$ref": "#/$defs/__schema11"
+            "$ref": "#/$defs/__schema12"
           },
           "path": {
-            "$ref": "#/$defs/__schema6"
+            "$ref": "#/$defs/__schema7"
           },
           "xml": {
-            "$ref": "#/$defs/__schema9"
+            "$ref": "#/$defs/__schema10"
           }
         },
         "required": [
@@ -369,18 +385,18 @@
         ],
         "type": "object"
       },
-      "__schema6": {
+      "__schema7": {
         "description": "相对于对象或部件根元素逐级定位现有节点：第一步是根的直接子级，不重复写根元素名称；空数组定位根本身。替换父节点即可新增或调整其子节点。",
         "items": {
-          "$ref": "#/$defs/__schema7"
+          "$ref": "#/$defs/__schema8"
         },
         "type": "array"
       },
-      "__schema7": {
+      "__schema8": {
         "additionalProperties": false,
         "properties": {
           "index": {
-            "$ref": "#/$defs/__schema8",
+            "$ref": "#/$defs/__schema9",
             "default": 0,
             "description": "同命名空间且同名的直接子级中的零基序号"
           },
@@ -395,21 +411,10 @@
         ],
         "type": "object"
       },
-      "__schema8": {
+      "__schema9": {
         "maximum": 9007199254740991,
         "minimum": 0,
         "type": "integer"
-      },
-      "__schema9": {
-        "anyOf": [
-          {
-            "$ref": "#/$defs/__schema10"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "description": "原生 XML 替换内容。null 删除目标节点。"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -421,7 +426,7 @@
             "additionalProperties": false,
             "properties": {
               "edit": {
-                "$ref": "#/$defs/__schema5"
+                "$ref": "#/$defs/__schema6"
               },
               "format": {
                 "const": "pptx",
@@ -432,16 +437,16 @@
                 "description": "沿用当前检查回执中的 slide 和 shapeId，软件绑定部件和版本。",
                 "properties": {
                   "part": {
-                    "$ref": "#/$defs/__schema2"
-                  },
-                  "partVersion": {
                     "$ref": "#/$defs/__schema3"
                   },
-                  "shapeId": {
+                  "partVersion": {
                     "$ref": "#/$defs/__schema4"
                   },
+                  "shapeId": {
+                    "$ref": "#/$defs/__schema5"
+                  },
                   "slide": {
-                    "$ref": "#/$defs/__schema1"
+                    "$ref": "#/$defs/__schema2"
                   }
                 },
                 "required": [
@@ -462,18 +467,18 @@
             "additionalProperties": false,
             "properties": {
               "format": {
-                "$ref": "#/$defs/__schema24"
+                "$ref": "#/$defs/__schema25"
               },
               "properties": {
                 "description": "每项为一个 WordprocessingML 局部属性元素，使用 w: 前缀。例如 <w:spacing w:after=\"160\"/>。保持编号、分节、修订和合并拓扑。",
                 "items": {
-                  "$ref": "#/$defs/__schema32"
+                  "$ref": "#/$defs/__schema33"
                 },
                 "minItems": 1,
                 "type": "array"
               },
               "target": {
-                "$ref": "#/$defs/__schema25"
+                "$ref": "#/$defs/__schema26"
               }
             },
             "required": [
@@ -494,28 +499,28 @@
                 "additionalProperties": false,
                 "properties": {
                   "alignment": {
-                    "$ref": "#/$defs/__schema36"
+                    "$ref": "#/$defs/__schema37"
                   },
                   "border": {
-                    "$ref": "#/$defs/__schema40"
+                    "$ref": "#/$defs/__schema41"
                   },
                   "fill": {
-                    "$ref": "#/$defs/__schema39"
+                    "$ref": "#/$defs/__schema40"
                   },
                   "font": {
-                    "$ref": "#/$defs/__schema38"
+                    "$ref": "#/$defs/__schema39"
                   },
                   "numberFormat": {
-                    "$ref": "#/$defs/__schema34"
+                    "$ref": "#/$defs/__schema35"
                   },
                   "protection": {
-                    "$ref": "#/$defs/__schema37"
+                    "$ref": "#/$defs/__schema38"
                   }
                 },
                 "type": "object"
               },
               "target": {
-                "$ref": "#/$defs/__schema33"
+                "$ref": "#/$defs/__schema34"
               }
             },
             "required": [
@@ -529,13 +534,13 @@
             "additionalProperties": false,
             "properties": {
               "format": {
-                "$ref": "#/$defs/__schema24"
+                "$ref": "#/$defs/__schema25"
               },
               "native": {
-                "$ref": "#/$defs/__schema5"
+                "$ref": "#/$defs/__schema6"
               },
               "target": {
-                "$ref": "#/$defs/__schema25"
+                "$ref": "#/$defs/__schema26"
               }
             },
             "required": [
@@ -553,10 +558,10 @@
                 "type": "string"
               },
               "native": {
-                "$ref": "#/$defs/__schema5"
+                "$ref": "#/$defs/__schema6"
               },
               "target": {
-                "$ref": "#/$defs/__schema33"
+                "$ref": "#/$defs/__schema34"
               }
             },
             "required": [
@@ -578,17 +583,17 @@
                 "type": "string"
               },
               "native": {
-                "$ref": "#/$defs/__schema5"
+                "$ref": "#/$defs/__schema6"
               },
               "packagePart": {
                 "additionalProperties": false,
                 "description": "使用已检查的原生部件路径 part，软件绑定该部件的版本。",
                 "properties": {
                   "part": {
-                    "$ref": "#/$defs/__schema41"
+                    "$ref": "#/$defs/__schema42"
                   },
                   "partVersion": {
-                    "$ref": "#/$defs/__schema42"
+                    "$ref": "#/$defs/__schema43"
                   }
                 },
                 "required": [
@@ -612,13 +617,15 @@
         "type": "string"
       },
       "onlySelection": {
-        "$ref": "#/$defs/__schema0",
+        "$ref": "#/$defs/__schema1",
         "description": "用户明确要求只改选区时设为 true。"
       },
       "path": {
-        "maxLength": 32767,
-        "minLength": 1,
-        "type": "string"
+        "$ref": "#/$defs/__schema0"
+      },
+      "project": {
+        "$ref": "#/$defs/__schema0",
+        "description": "指定 GLX 工程的文档句柄、documentId 或路径。多个工程时，操作内嵌原件须指定。"
       }
     },
     "required": [

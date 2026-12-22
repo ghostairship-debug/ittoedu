@@ -4,13 +4,18 @@
   "inputSchema": {
     "$defs": {
       "__schema0": {
-        "type": "boolean"
+        "maxLength": 32767,
+        "minLength": 1,
+        "type": "string"
       },
       "__schema1": {
+        "type": "boolean"
+      },
+      "__schema2": {
         "properties": {
           "pages": {
             "items": {
-              "$ref": "#/$defs/__schema2"
+              "$ref": "#/$defs/__schema3"
             },
             "minItems": 1,
             "type": "array"
@@ -21,21 +26,21 @@
         ],
         "type": "object"
       },
-      "__schema2": {
+      "__schema3": {
         "exclusiveMinimum": 0,
         "maximum": 9007199254740991,
         "type": "integer"
       },
-      "__schema3": {
+      "__schema4": {
         "type": "boolean"
       },
-      "__schema4": {
+      "__schema5": {
         "additionalProperties": {
-          "$ref": "#/$defs/__schema6"
+          "$ref": "#/$defs/__schema7"
         },
         "properties": {
           "format": {
-            "$ref": "#/$defs/__schema5"
+            "$ref": "#/$defs/__schema6"
           }
         },
         "required": [
@@ -43,7 +48,7 @@
         ],
         "type": "object"
       },
-      "__schema5": {
+      "__schema6": {
         "enum": [
           "docx",
           "xlsx",
@@ -51,13 +56,13 @@
         ],
         "type": "string"
       },
-      "__schema6": {}
+      "__schema7": {}
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
       "content": {
-        "$ref": "#/$defs/__schema4",
+        "$ref": "#/$defs/__schema5",
         "description": "给出 format 和 edits 数组。例如 {format:\"xlsx\",edits:[{sheet:\"清单\",cell:\"C5\",value:12}]}。docx 改段用 {type:\"paragraph\",index:0,text:\"…\"}，pptx 改字用 {slide:0,shapeId:\"…\",text:\"…\"}。表格关联改用 format 和 field，参数见 office.inspect 的 links。"
       },
       "expectedVersion": {
@@ -66,24 +71,26 @@
         "type": "string"
       },
       "onlySelection": {
-        "$ref": "#/$defs/__schema3",
+        "$ref": "#/$defs/__schema4",
         "description": "Office 临时编辑卡中，用户明确要求只改选区时设为 true。"
       },
       "path": {
-        "maxLength": 32767,
-        "minLength": 1,
-        "type": "string"
+        "$ref": "#/$defs/__schema0"
       },
       "preview": {
         "anyOf": [
           {
-            "$ref": "#/$defs/__schema0"
+            "$ref": "#/$defs/__schema1"
           },
           {
-            "$ref": "#/$defs/__schema1"
+            "$ref": "#/$defs/__schema2"
           }
         ],
         "description": "随写入回执查看同版印样，省去单独读取。true 看前两页及末页，或 {pages:[1,3]} 指定纸页（从 1 开始）。省略则写入时不出图。"
+      },
+      "project": {
+        "$ref": "#/$defs/__schema0",
+        "description": "指定 GLX 工程的文档句柄、documentId 或路径。多个工程时，操作内嵌原件须指定。"
       }
     },
     "required": [

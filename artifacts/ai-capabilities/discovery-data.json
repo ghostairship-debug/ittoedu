@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "semanticVersion": "4f3bb69c494cfebba92db4fdf0b4f10d2054f0c197104e0bcdfc510010088c31",
+  "semanticVersion": "7383ca5da555fba39bfd55b55a5219db314bb71714e09f68d3f143546a52fd05",
   "entries": [
     {
       "id": "ask_user",
@@ -520,7 +520,7 @@
         "html",
         "markdown"
       ],
-      "summary": "create 仅新建。按 kind 或后缀新建空白 .glx、.docx、.xlsx、.pptx，省略 content 或传空串。文本须给 content，省略 path 和 name 建未命名稿，from 可指定副本来源。replace 用 content 替换当前稿。"
+      "summary": "create 仅新建。按 kind 或后缀新建空白 .glx、.docx、.xlsx、.pptx，省略 content 或传空串。文本须给 content，省略 path 和 name 建未命名稿，from 可指定副本来源。工程内用 source=project 和相对 path，新建 Office 原件也可从工作区 from 复制，用 office.inspect/edit 按 project:路径编辑，project.edit 排版。replace 用 content 替换当前稿。"
     },
     {
       "id": "glx-v2-bindings",

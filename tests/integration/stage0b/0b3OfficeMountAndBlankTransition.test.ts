@@ -9,6 +9,7 @@ import { DocumentHostService } from '../../../src/main/workbench/DocumentHostSer
 import { ExecutionEngine } from '../../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionEventStore } from '../../../src/main/workbench/execution/ExecutionEventStore'
 import { ExecutionRunStore } from '../../../src/main/workbench/execution/ExecutionRunStore'
+import { insertGlxFile } from '../../../src/main/workbench/glx/GlxInsert'
 import { ExecutionChangeReviewService } from '../../../src/main/workbench/review/ExecutionChangeReviewService'
 import { blankOfficeContent } from '../../../src/main/workbench/office/blankOfficeContent'
 import { applyOfficeContent, inspectOfficeContent } from '../../../src/main/workbench/office/OfficeContentService'
@@ -26,7 +27,7 @@ const core = ordinaryTools.map(tool => tool.name)
 const inspect = [...core, 'office.inspect']
 const edit = [...inspect, 'office.edit']
 const reference = (path: string) => ({ openFiles: [], references: [{ path, scope: 'file' as const, pinned: true }] })
-type Action = { name: string; input: object }
+type Action = { name: string; input: object; before?: () => Promise<void> }
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'office-mount-'))
@@ -62,6 +63,7 @@ async function fixture() {
     provider: { async *stream(request) {
       const action = actions[requests.length], id = 'call-' + requests.length
       requests.push(request)
+      await action?.before?.()
       const calls = action ? [{ id, name: action.name, argumentsText: JSON.stringify(action.input) }] : []
       yield { requestId: request.requestId, sequence: 1, type: 'response.completed', responseId: id, actualModel: 'fixture',
         nativeResponse: {}, finishReason: action ? 'tool_calls' : 'stop', toolCalls: calls,
@@ -246,6 +248,52 @@ it('creates an untitled GLX draft without a workspace file and offers project.ed
   const { documentId } = result.data as { documentId: string }
   expect(host.registry.get(documentId).read()).toMatchObject({ binding: { kind: 'untitled' }, model: { resources: { glx: {} } } })
   expect(await readdir(workspaceRoot)).toEqual([])
+})
+
+it.each(['glx', 'xlsx'])('adds both sets of tools in one task starting with a blank %s', async first => {
+  const { run, requests } = await fixture()
+  const glx = { name: 'file.write', input: { mode: 'create', kind: 'glx-v2' } }
+  const sheet = { name: 'file.write', input: { mode: 'create', path: 'sheet.xlsx' } }
+  const { names, record } = await run([
+    ...first === 'glx' ? [glx, sheet] : [sheet, glx],
+    { name: 'office.inspect', input: { path: 'sheet.xlsx' } },
+    { name: 'project.edit', input: { operationId: 'title', expectedRevision: 0,
+      operations: [{ op: 'page.update', pageId: 'start', patch: { title: '销售情况' } }] } },
+  ])
+  expect(names[1]).toEqual(first === 'glx' ? [...core, 'project.edit'] : edit)
+  expect(names[2]).toEqual(first === 'glx' ? [...core, 'project.edit', 'office.inspect', 'office.edit'] : [...edit, 'project.edit'])
+  expect(requests[4].tools).toBe(requests[2].tools)
+  expect(record.tools[2].result).toMatchObject({ kind: 'read', data: { inspection: { format: 'xlsx' } } })
+  expect(record.tools[3].result).toMatchObject({ kind: 'read', data: { status: 'applied' } })
+})
+
+it('exposes the first Office original created inside a new GLX without reopening it', async () => {
+  const { run, workspaceRoot } = await fixture()
+  const { names, record } = await run([
+    { name: 'file.write', input: { mode: 'create', kind: 'glx-v2' } },
+    { name: 'file.write', input: { source: 'project', mode: 'create', path: 'files/sheet.xlsx' } },
+    { name: 'office.inspect', input: { path: 'project:files/sheet.xlsx' } },
+    { name: 'office.edit', input: { path: 'project:files/sheet.xlsx',
+      content: { format: 'xlsx', edits: [{ sheet: 'Sheet1', cell: 'A1', value: 42 }] } } },
+  ])
+  expect(names[2]).toEqual([...core, 'project.edit', 'office.inspect', 'office.edit'])
+  expect(record.tools[2].result).toMatchObject({ kind: 'read', data: { writable: true, inspection: { format: 'xlsx' } } })
+  expect(record.tools[3].result).toMatchObject({ kind: 'read', data: { path: 'project:files/sheet.xlsx', saved: false } })
+  expect(await readdir(workspaceRoot)).toEqual([])
+})
+
+it('discovers a workbook inserted by the user during a read-only task without granting edits', async () => {
+  const { run, host, original } = await fixture()
+  const { documentId, epoch, revision } = await host.createGlx(createGlxModel({ title: '报告' }))
+  const filename = await original('xlsx')
+  const { names, record } = await run([
+    { name: 'file.list', input: { source: 'project' }, before: async () => {
+      await insertGlxFile(host.registry.get(documentId), filename, { epoch, baseRevision: revision, pageId: 'start' }, host)
+    } },
+    { name: 'office.inspect', input: { path: 'project:files/原稿.xlsx' } },
+  ], { permission: 'read-only', documents: [{ documentId, writable: [] }] })
+  expect(names).toEqual([core, inspect, inspect])
+  expect(record.tools[1].result).toMatchObject({ kind: 'read', data: { writable: false, inspection: { format: 'xlsx' } } })
 })
 
 it('does not transition or overwrite an existing file when create fails', async () => {

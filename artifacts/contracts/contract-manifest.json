@@ -35,7 +35,7 @@
       "name": "project.edit",
       "file": "project.edit.schema.json",
       "sourceOfTruth": "src/core/v2/projectEdit.ts",
-      "sha256": "1c4e635247c0eadb85daaa93fb19d0e7a4852ca689936a181e1d3c4b37123447"
+      "sha256": "fdd56722b9ecd91621a8140133cfb18a0c1dc88b5017ba14c116a9d4c5223a02"
     },
     {
       "name": "desktop.glx-delivery",
@@ -113,7 +113,7 @@
       "name": "project.file.write",
       "file": "project.file.write.schema.json",
       "sourceOfTruth": "src/core/tools/ordinaryProject.ts",
-      "sha256": "68d2cdf9b1bcd5d7641193d1d33b995854cf17cc409a1f119b98004b90d1b7dd"
+      "sha256": "32aa821f7a7c5a7429f8819fda4922e1bd616d93b413767ed6ab84c46919a697"
     },
     {
       "name": "target.file.read",

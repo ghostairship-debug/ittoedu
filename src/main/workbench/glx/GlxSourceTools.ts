@@ -1,3 +1,7 @@
+import { officeFileFormat } from '../../../core/tools/AgentFileTools'
+import { resourceContentSha256 } from '../../../shared/resourceContent'
+import { blankOfficeContent } from '../office/blankOfficeContent'
+import { applyOfficeContentOffThread } from '../office/officeContentWorker'
 import { documentDigest } from '../../../core/documents/documentDigest'
 import { literalTextMatches } from '../../../core/tools/literalTextSearch'
 import { MODEL_DELIVERY_BYTES, modelJsonBytes, modelTextEnd } from '../../../core/tools/modelDeliveryBudget'
@@ -21,23 +25,36 @@ function fileVersion(project: ProjectData, path: string, content: string) {
   return documentDigest([project.manifest.projectId, path, content])
 }
 
+type ReadOriginal = (from: string) => Promise<Uint8Array>
 type Mutation = { path: string; expectedVersion?: string } &
-  ({ mode: 'create' | 'replace'; content: string } | FilePatch)
+  ({ mode: 'create' | 'replace'; content?: string; from?: string; kind?: string } | FilePatch)
 
 async function change(session: ProjectSessionPort, project: ProjectData, beforeRevision: number,
-  input: Mutation, path: string, exists: boolean, original?: string) {
+  input: Mutation, path: string, exists: boolean, original?: string, readOriginal?: ReadOriginal) {
   const create = 'mode' in input && input.mode === 'create'
   if (create && exists) return failure('already-exists', '该路径已有文件，未覆盖原稿。')
   if (!create && !exists) return failure('not-found', '未找到工程文件。')
-  if (binaryName(path) || exists && original === undefined) return failure('binary-source', '不能用文本操作替换二进制原件或媒体。')
   if (create) {
     try { sourceIndex([...Object.keys(project.files), ...project.manifest.media ?? [], path]) }
     catch { return failure('invalid-source-path', '该路径与已有的文件或目录冲突。') }
   }
   if (input.expectedVersion && (original === undefined || input.expectedVersion !== fileVersion(project, path, original)))
     return conflict()
+  const format = create && officeFileFormat({ path })
+  if (format && !input.content) {
+    if (input.kind && input.kind !== format || input.from && officeFileFormat({ path: input.from }) !== format)
+      return failure('invalid-source', 'Office 原件与目标路径的格式不一致。')
+    if (input.from && !readOriginal) return failure('not-authorized', '没有工作区原件读取权限。')
+    const bytes = input.from ? await readOriginal!(input.from)
+      : (await applyOfficeContentOffThread(undefined, blankOfficeContent(format))).bytes
+    const version = resourceContentSha256(bytes)
+    const revision = await session.commit({ ...project, files: { ...project.files, [path]: bytes } }, beforeRevision, { path, version })
+    return read({ path, beforeRevision, revision, version, status: 'applied' })
+  }
+  if (binaryName(path) || exists && original === undefined) return failure('binary-source', '不能用文本操作替换二进制原件或媒体。')
   let content: string
   if ('mode' in input) {
+    if (input.content === undefined) return failure('invalid-source', '文本原件需要 content。')
     if (!create && !input.expectedVersion && input.content !== original)
       return failure('version-required', '整份替换请传入该文件的 file.read 结果 version 作为 expectedVersion，或用 file.patch 指定原文。')
     content = input.content
@@ -85,7 +102,7 @@ function search(project: ProjectData, paths: string[], query: string | string[],
 
 /** The gateway selects and authorizes a single session. No disk resolution,
  * workspace fallback or additional copy of the editable project lives here. */
-export async function executeGlxSourceTool(session: ProjectSessionPort, call: ModelToolCall): Promise<ToolResult> {
+export async function executeGlxSourceTool(session: ProjectSessionPort, call: ModelToolCall, readOriginal?: ReadOriginal): Promise<ToolResult> {
   const input = parseOrdinaryProjectInput(call.name, call.input)
   const revision = session.revision
   const project = session.snapshot()
@@ -104,7 +121,7 @@ export async function executeGlxSourceTool(session: ProjectSessionPort, call: Mo
   const value = existing && Object.hasOwn(project.files, existing) ? project.files[existing] : undefined
   const source = typeof value === 'string' && !binaryName(path) ? value : undefined
   if ('mode' in input || 'oldText' in input || 'edits' in input)
-    return change(session, project, revision, input, path, !!existing, source)
+    return change(session, project, revision, input, path, !!existing, source, readOriginal)
 
   const { offset = 0, limit, query } = input
   const paths = () => (existing ? [existing] : names.filter(name => !key || pathKey(name).startsWith(key + '/'))).sort()

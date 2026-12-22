@@ -16,7 +16,7 @@ export const projectEditRegistration = toolRegistrationFor<{
   capability: 'write', effect: 'document-edit', family: 'layout', exposure: 'direct',
   supports: context => context.fileAccess !== 'read'
     && !!context.scopes?.some(scope => scope.glxV2 && scope.wholeDocumentWritable),
-  targets: (_, resolver) => projectToolTarget({}, resolver),
+  targets: (input, resolver) => projectToolTarget(input, resolver),
   handler: async (context, input) => {
     if (!context.projectEdit) return { kind: 'error', code: 'service-unavailable', message: '当前文档没有获授权的 GLX v2 工程会话' }
     return { kind: 'read', data: await context.projectEdit.edit(input) }

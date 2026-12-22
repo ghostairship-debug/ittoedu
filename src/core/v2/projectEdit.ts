@@ -43,6 +43,7 @@ const operation = z.discriminatedUnion('op', [
   object({ op: z.literal('binding.update'), bindingId: id, patch: binding.omit({ id: true }).partial() }),
 ])
 export const projectEditInputSchema = object({
+  project: z.string().min(1).optional().describe('多个 GLX 时必填，使用目标工程的文档句柄、documentId 或已打开的路径。'),
   operationId: id, expectedRevision: index, operations: z.array(operation).min(1),
   fileMutations: z.array(extraction).min(1).optional(),
 })

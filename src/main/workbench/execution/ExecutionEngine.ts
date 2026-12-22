@@ -62,7 +62,7 @@ import { coursewarePlanningStage, taskCapabilitySelectionSchema } from '../../..
 import { USER_QUESTION_TOOL, USER_QUESTION_USAGE_GUIDANCE, answerForModel, answerProblem, sameAnswer, userAnswerSchema, userQuestionInputSchema, userQuestionView, advancementModeForAnswer, type UserAnswer, type UserQuestionView } from '../../../shared/workbench/userQuestion'
 import { DEFAULT_PERMISSION_MODE, recordedPermissionMode, isInsideRoot, type ApprovalDecision, type ApprovalView, type ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
 import { modelGenerationRetry, waitForGenerationRetry } from './modelGenerationRetry'
-import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas, officeFileFormat, filePatchEdit, filePatchEdits, sourceDraft, agentFileMutationNames, isAgentFileTool, type AgentFileContext, type AgentFileOutcome, type AgentFileService } from '../../../core/tools/AgentFileTools'
+import { AgentFileMissingParent, AgentFileOutcomeUnknown, agentFileSchemas, officeFileFormat, filePatchEdit, filePatchEdits, sourceDraft, agentFileMutationNames, isAgentFileTool, type AgentFileContext, type AgentFileService } from '../../../core/tools/AgentFileTools'
 import { isOfficeContentTool, officeContentSchemas, officeEditOperation, withOfficeTools, officeDraftSaveCall, projectOfficePath } from '../../../core/tools/OfficeContentTools'
 import { modelToProjectData } from '../glx/GlxV2ProjectAdapter'
 import { withProjectEditTool } from '../../../core/tools/ProjectFileTools'
@@ -184,6 +184,10 @@ interface StreamingCall {
   previewSkipped?: boolean
 }
 
+function hasOfficeOriginal(model: DocumentSnapshot['model']) {
+  return isGlxV2Model(model) && Object.keys(model.resources.assets).some(path => /\.(xlsx|docx|pptx)$/i.test(path))
+}
+
 function previewActionCount(call: ModelToolCall): number {
   if (call.name === 'view.click' || call.name === 'view.input') return 1
   const input = call.input as { steps?: unknown } | null
@@ -217,7 +221,6 @@ interface ActiveRun {
   workspaceInput?: { source?: string }
   deliveredReplies?: Map<string, string>
   newWorkspace?: boolean
-  capabilityTransitioned?: boolean
   previewedPage?: boolean
   htmlBinding?: 'draft' | 'file'
   htmlFileAtSend?: { documentId: string; path: string; revision: number; target: string }
@@ -808,8 +811,7 @@ export class ExecutionEngine {
     const access = context.permission === 'read-only' ? 'read' : 'write'
     let readable = false
     for (const { model, documentId } of documents) {
-      const embedded = isGlxV2Model(model) && Object.keys(model.resources.assets).some(path => /\.(xlsx|docx|pptx)$/i.test(path))
-      if (!embedded) continue
+      if (!hasOfficeOriginal(model)) continue
       if (input.documents.find(doc => doc.documentId === documentId)?.writable.some(scope => scope.kind === 'document')) return access
       readable = true
     }
@@ -825,28 +827,39 @@ export class ExecutionEngine {
     }
     return readable ? 'read' : undefined
   }
-  // Only a successful host create/open can enter a new stable tool set.
-  private transitionWorkspace(active: ActiveRun, outcome: AgentFileOutcome) {
-    const opened = outcome.openedOffice
-    if (opened && !active.boundPaths.includes(opened.path)) active.boundPaths.push(opened.path)
-    if (!active.ordinary || active.capabilityTransitioned || active.record.input.fileContext?.officeCard) return
-    const glx = outcome.opened && this.options.registry.get(outcome.opened.documentId).glx
-    if (!opened && !glx) return
+  private extendWorkspaceTools(active: ActiveRun, project: boolean, office?: 'read' | 'write') {
+    if (!active.ordinary || active.record.input.fileContext?.officeCard) return
     const writable = active.permission !== 'read-only'
-    let tools = withProjectEditTool(active.tools, !!glx && !!outcome.opened?.writable && writable)
-    const hasOffice = opened || (glx && outcome.opened && Object.keys(
-      this.options.registry.get(outcome.opened.documentId).read().model.resources.assets
-    ).some(path => /\.(xlsx|docx|pptx)$/i.test(path)))
-    if (hasOffice) {
-      const additions = withOfficeTools([], writable && !!(opened?.writable ?? outcome.opened?.writable))
+    let tools = active.tools
+    if (office) {
+      const additions = withOfficeTools([], writable && office === 'write')
         .filter(candidate => !tools.some(tool => tool.name === candidate.name))
       if (additions.length) tools = [...tools, ...additions]
     }
+    tools = withProjectEditTool(tools, writable && project)
     if (tools === active.tools) return
-    active.capabilityTransitioned = true
     active.tools = tools
     active.priorTurn = undefined
     active.lastInput = undefined
+  }
+
+  // Reuse the granted snapshots already collected for this request. Either a
+  // human or the agent can add the first Office original to an open project.
+  private async requestDocuments(active: ActiveRun) {
+    const { record } = active
+    if (active.textOnly || record.input.directOutput) return []
+    if (!active.ordinary || record.input.fileContext?.officeCard)
+      return this.options.gateway.currentDocumentFacts(record.runId)
+    let project = false, office: 'read' | 'write' | undefined
+    const documents = await this.options.gateway.currentDocumentFacts(record.runId, (snapshot, writable) => {
+      project ||= writable
+      const edit = writable && active.permission !== 'read-only'
+      if (office === 'write' || active.tools.some(tool => tool.name === (edit ? 'office.edit' : 'office.inspect'))) return
+      if (active.currentDocumentFacts?.get(snapshot.documentId) === JSON.stringify(documentSnapshotFacts(snapshot))) return
+      if (hasOfficeOriginal(snapshot.model)) office = edit ? 'write' : 'read'
+    })
+    this.extendWorkspaceTools(active, project, office)
+    return documents
   }
   /** Restore/open return formal snapshots without necessarily publishing a changed event. */
   observeDocumentSnapshot(observed: ReboundDocumentIdentity & Pick<DocumentSnapshot, 'documentId'>): Promise<void> {
@@ -4209,7 +4222,8 @@ export class ExecutionEngine {
     return undefined
   }
 
-  private async prepareContext(active: ActiveRun, tools: ModelToolDefinition[]): Promise<PreparedExecutionContext> {
+  private async prepareContext(active: ActiveRun, tools: ModelToolDefinition[],
+    currentDocuments: Awaited<ReturnType<DocumentToolGateway['currentDocumentFacts']>>): Promise<PreparedExecutionContext> {
     const { record } = active, force = active.forceCompaction
     if (active.textOnly || record.input.directOutput) {
       // Do not add workspace metadata or ask a second model to summarize a single draft.
@@ -4227,7 +4241,6 @@ export class ExecutionEngine {
       record.messages.push(workflowMessage)
     }
     active.forceCompaction = false
-    const currentDocuments = await this.options.gateway.currentDocumentFacts(record.runId)
     if (active.htmlBinding === 'file') {
       const page = record.input.documents[0]
       const observed = page?.writable.some(scope => scope.kind === 'document')
@@ -4736,7 +4749,7 @@ export class ExecutionEngine {
       await this.refreshUnresolvedEffects(active, tool.callId)
     await this.waitForBrowser(active)
     if (precomputed === undefined && tool.state !== 'returned') {
-      tool.effectTargets ??= await this.options.gateway.effectTargets(record.runId, tool.call)
+      tool.effectTargets ??= await this.options.gateway.effectTargets(record.runId, tool.call, tool.hostExpectedDocument)
       tool.writeScopes ??= await this.options.gateway.effectWriteScopes(record.runId, tool.call)
     }
     let filePreflight: { paths: string[]; outside: boolean } | undefined
@@ -5145,7 +5158,6 @@ export class ExecutionEngine {
                     authoredDiskVersion: typeof known === 'object' && 'authored' in known && known.authored ? known.diskVersion : undefined,
                     htmlPreview: active.workspaceInput && name === 'file.open' ? htmlOpenPreview : undefined })
                 if (typeof openedPath === 'string' && !active.boundPaths.includes(openedPath)) active.boundPaths.push(openedPath)
-                this.transitionWorkspace(active, outcome)
                 active.documentNames.set(outcome.opened.documentId, baseName(outcome.opened.name))
                 const continuedImages = active.priorImages.length
                   ? await this.reissueImages(record.runId, outcome.opened.documentId,
@@ -5168,7 +5180,11 @@ export class ExecutionEngine {
                   ...(continuedImages && (continuedImages.ready.length || continuedImages.unavailable.length)
                     ? { continuedImages } : {}) } }
               } else {
-                this.transitionWorkspace(active, outcome)
+                if (outcome.openedOffice) {
+                  const { path, writable } = outcome.openedOffice
+                  if (!active.boundPaths.includes(path)) active.boundPaths.push(path)
+                  this.extendWorkspaceTools(active, false, writable ? 'write' : 'read')
+                }
                 const data = outcome.data as { saved?: boolean; path?: string }
                 const missing = named && page?.missing.length && data.saved && data.path
                   ? await missingDiskReferences(record.input.workspaceRoot, data.path, page.missing) : []
@@ -6204,9 +6220,10 @@ export class ExecutionEngine {
           break
         }
         const preparationStartedAt = this.now()
+        const currentDocuments = await this.requestDocuments(active)
         // Freeze this request's names before any callback (including tools.load) can refresh the catalog.
         const tools = active.professional ? await active.professional.refresh(active) : active.tools
-        const context = await this.prepareContext(active, tools), workingMessages = context.messages
+        const context = await this.prepareContext(active, tools, currentDocuments), workingMessages = context.messages
         const liveMessages = context.liveStart ? workingMessages.slice(context.liveStart) : workingMessages
         const selection = selectionForMessages(record, workingMessages)
         const initial = record.initialPayload ? record.initialPayload.delivery.status === 'prepared'
