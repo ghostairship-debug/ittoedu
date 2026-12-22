@@ -19,6 +19,7 @@ import type { HtmlTextDrafts } from './htmlTextDrafts'
 import './htmlPreview.css'
 import { HtmlSourceAnalysis } from './htmlSourceAnalysis'
 import { commitProgramEdit, programModules, programTextField } from './htmlProgramSources'
+import type { ProgramTextChoice } from '../../../shared/html/programTextBindings'
 import { LocalAuthorTransformGesture, type FreeResizeHandle } from '../../../shared/html/authorTransform'
 import { frameToSpaceMatrix, transformPoint } from '../../../shared/affineGeometry'
 import type { HtmlFrame, ComponentAuthorGeometry } from '../../../shared/html/preview/contracts'
@@ -139,6 +140,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   const fieldAfterLoad = useRef<HtmlSelectedTarget['report'] | undefined>(undefined)
   const editModeRef = useRef(false)
   const [selected, setSelected] = useState<HtmlSelectedTarget | null>(null)
+  const [chosenField, setChosenField] = useState<ProgramTextChoice>()
   const [inspectedText, setInspectedText] = useState<HtmlSelectedTarget | null>(null)
   const [issue, setIssue] = useState<string | null>(null)
   const [responsiveNotice, setResponsiveNotice] = useState<string | null>(null)
@@ -486,6 +488,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         setPicked(probes)
         if (probes) setPickSerial(n => n + 1)
         const changed = target?.report.handle !== selectedTarget.current?.report.handle
+        if (changed) setChosenField(undefined)
         if (changed && !synchronizingTarget.current) appliedJsx.current = null
         // A cleared field can still be waiting for its post-write refresh.
         // Its receipt owns the old draft, never the next field's editor.
@@ -733,11 +736,18 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
       ? [binding.textRevision.text ?? overrides.text ?? binding.baseline] : []), [analysis])
   const selectedOverrides = selected?.report.authoring && analysis.authoring.authoringRecords[selected.report.authoring.authorKey]?.overrides
   const dynamic = selected?.report.kind === 'text' && selected.resolved.status === 'editable' && !!selected.resolved.locator.authoring
-  const programField = useMemo(() => {
+  const program = useMemo(() => {
     if (!selected || !dynamic || selectedOverrides?.text !== undefined || lease.development?.running) return
     const html = analysis.authoring.source
-    return programTextField(html, programModules(html, committed, lease), selected.report)
+    const choices: ProgramTextChoice[] = []
+    const field = programTextField(html, programModules(html, committed, lease), selected.report, choices)
+    return { field, choices: field ? [] : choices }
   }, [selected, dynamic, selectedOverrides?.text, analysis, committed.model, lease])
+  // Geometry and draft updates can rebuild the candidates for the same hit.
+  // Match the data address in the same source, never the caption or object reference.
+  const programField = program?.field ?? (chosenField && program?.choices.find(choice =>
+    choice.id === chosenField.id && choice.key === chosenField.key &&
+    choice.file.path === chosenField.file.path && choice.file.text === chosenField.file.text))
   const finishInline = (value: string, retainSelection?: boolean): Promise<string | null> => {
     if (inlineSubmitting.current) return inlineSubmitting.current.result
     const target = selectedTarget.current, broker = controller.current
@@ -755,12 +765,17 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
     }
     if (value === target.report.rawText) { complete(); return Promise.resolve(value) }
     const field = target.report.handle === selected?.report.handle && programField
+    if (!field && program?.choices.length) {
+      setIssue('这处文字有多个可能来源。请在工具条选择程序数据，输入已保留。')
+      return Promise.resolve(null)
+    }
     const submit = async (): Promise<string | null> => {
       let destination = target, submitted = value
       for (;;) {
         let revision: number | undefined
         if (field) {
-          const result = await commitProgramEdit(committed, lease, field.file, { field, value: submitted }, true)
+          const result = await commitProgramEdit(committed, lease, field.file, 'label' in field
+            ? { kind: 'field', id: field.id, key: field.key, value: submitted } : { field, value: submitted }, true)
           if (result.notice) setIssue(result.notice)
           if (result.reload) setStale(true)
         } else {
@@ -813,10 +828,10 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
   const inlineDraft = inlineTarget?.report.kind === 'text' && inlineTarget.resolved.status === 'editable'
     ? textDrafts.find(inlineTarget, inlineSource) : undefined
   useLayoutEffect(() => {
-    if (!programInput || !programField || !inlineDraft) return
+    if (!programInput || !(programField || program?.choices.length) || !inlineDraft) return
     programInput.current = () => inlineComposing ? Promise.resolve(false) : finishInlineRef.current(inlineDraft.value)
     return () => { programInput.current = null }
-  }, [programInput, programField, inlineDraft, inlineComposing])
+  }, [programInput, programField, program, inlineDraft, inlineComposing])
   // A style or geometry override alone still allows a source-backed text edit.
   const displayOnly = selected?.report.kind === 'text' && selected.resolved.status === 'editable'
     && (Boolean(selected.resolved.locator.authoring) || selectedOverrides?.text !== undefined)
@@ -1041,6 +1056,7 @@ export function HtmlPreviewPane({ lease, liveDraft, documents, committed, analys
         </div>}
         {selected && quickBar && active && (editMode || contentEditing) && !hand && !(contentEditing && selected.report.kind === 'image') && <HtmlSelectionToolbar
           partialSource={locatingPartialText} displayOnly={displayOnly && !programField} programField={programField?.key}
+          programChoices={program?.choices} onChooseField={choice => { setChosenField(choice); setIssue(null) }}
           key={selected.report.handle} onOpenDocument={onOpenDocument && ((path, value) => {
             if (value !== undefined && selectedTarget.current?.report.handle === selected.report.handle)
               appliedJsx.current = { report: selected.report, value }

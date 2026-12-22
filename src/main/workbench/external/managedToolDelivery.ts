@@ -25,6 +25,17 @@ export function managedObservationResult(name: string, result: ToolResult, ticke
   return projectObservationResult(name, result, { detail, previous, read })
 }
 
+/** A dual review sends compact frames only. Original pixels stay on the operation ticket. */
+export async function managedReviewPreview(image: PreparedToolImage, ticket: string, index: number) {
+  const originalRead = managedOperationRead(ticket, ['images', index])
+  const projected = await prepareModelImage(image.bytes, image.mimeType, undefined, 768, true).catch(() => null)
+  if (!projected) return { modelImage: { originalRead, notice: '本幅预览未生成，可用 originalRead 读取原图。' } }
+  const { width, height, mimeType, byteLength } = projected.facts
+  const url = projected.image.image_url.url
+  return { modelImage: { width, height, mimeType, byteLength, originalRead },
+    content: { type: 'image' as const, data: url.slice(url.indexOf(',') + 1), mimeType } }
+}
+
 /** Keep the original metadata and a same-ticket address. A failed or larger
  * derivative must not prevent the existing authorized pixels reaching ACP. */
 export async function managedObservationPreview(page: Partial<HtmlActionObservation>, image: PreparedToolImage, ticket: string, receipt?: ToolResult) {

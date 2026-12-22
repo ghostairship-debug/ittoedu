@@ -46,10 +46,13 @@ const transportCodes = new Set<NonNullable<ModelTransportDiagnostic['errorCode']
 export function transportDiagnostic(error: unknown, response: Response | undefined, httpStatus: number | undefined): ModelTransportDiagnostic {
   const outer = error && typeof error === 'object' ? error as { name?: unknown; code?: unknown; cause?: unknown } : null
   const name = typeof outer?.name === 'string' ? outer.name : ''
-  let cause: unknown = error, code: ModelTransportDiagnostic['errorCode']
+  let cause: unknown = error, code: ModelTransportDiagnostic['errorCode'], peer: ModelTransportDiagnostic['peer']
   for (let depth = 0; depth < 3; depth++) {
     if (!cause || typeof cause !== 'object') break
-    const item = cause as { code?: unknown; cause?: unknown }
+    const item = cause as { code?: unknown; cause?: unknown; socket?: { remoteAddress?: unknown } }
+    const address = item.socket?.remoteAddress
+    if (typeof address === 'string' && address)
+      peer = address === '::1' || /^(?:::ffff:)?127\./i.test(address) ? 'loopback' : 'non-loopback'
     if (typeof item.code === 'string' && transportCodes.has(item.code as NonNullable<ModelTransportDiagnostic['errorCode']>)) {
       code = item.code as NonNullable<ModelTransportDiagnostic['errorCode']>; break
     }
@@ -57,6 +60,6 @@ export function transportDiagnostic(error: unknown, response: Response | undefin
   }
   return { phase: response ? 'body-read' : 'fetch-before-headers',
     errorClass: transportClasses.has(name as ModelTransportDiagnostic['errorClass']) ? name as ModelTransportDiagnostic['errorClass'] : 'other',
-    ...(code ? { errorCode: code } : {}), httpResponseReceived: Boolean(response),
+    ...(code ? { errorCode: code } : {}), ...(peer && { peer }), httpResponseReceived: Boolean(response),
     ...(httpStatus !== undefined ? { httpStatus } : {}) }
 }

@@ -132,6 +132,7 @@ export class DocumentHostService {
         if (!result.opened) throw new Error('未取得该文件的预览目标')
         return result.opened
       },
+      refreshHtmlFile: (snapshot, assertActive) => this.refreshHtmlFile(snapshot, assertActive),
       readRunTextFile: async (from, fileAccess, runId) => {
         const filename = await resolveRunFilePath(from, fileAccess, runId)
         return await currentSource(filename) ?? (await readUtf8File(filename)).text
@@ -659,6 +660,20 @@ export class DocumentHostService {
     driver.validate(model)
     observed?.(captured.observation)
     return { version, ...loaded }
+  }
+
+  /** Native file edits may bypass the foreground tab's disk polling. Keep the same session and its undo history. */
+  async refreshHtmlFile({ documentId, epoch, binding }: DocumentSnapshot, assertActive: () => void): Promise<DocumentSnapshot> {
+    await this.prepareDocumentInput(documentId)
+    const current = await this.registry.get(documentId).drain()
+    if (current.epoch !== epoch || current.binding.kind !== 'file' || binding.kind !== 'file'
+      || current.binding.bindingVersion !== binding.bindingVersion) throw new Error('网页位置已改变，请重新观察')
+    if (current.dirty || current.saving) return current
+    const disk = await this.observeFile(documentId, current.binding.version)
+    if (!disk.model || disk.version === current.binding.version && !disk.dependenciesChanged) return current
+    if (await this.inputs.read(current)) throw new Error('网页仍有未处理的手工输入，已保留当前稿，请先核对修改')
+    return this.reconcileFile({ documentId, epoch, baseRevision: current.revision, bindingVersion: binding.bindingVersion,
+      version: disk.version, choice: 'disk' }, assertActive)
   }
 
   observeFile(documentId: string, knownVersion?: string | null): Promise<DocumentFileObservation> { return this.fileCoordinator.withFileAccess(() => this.observeDisk(documentId, knownVersion)) }

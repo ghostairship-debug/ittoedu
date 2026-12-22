@@ -16,6 +16,8 @@ import { applyOfficeContent } from '../../src/main/workbench/office/OfficeConten
 import { OfficeFileService } from '../../src/main/workbench/office/OfficeFileService'
 import { DelegationJobService } from '../../src/main/workbench/delegation/DelegationJobService'
 import { ExecutionDesktopService } from '../../src/main/workbench/execution/ExecutionDesktopService'
+import * as generationRetry from '../../src/main/workbench/execution/modelGenerationRetry'
+import { finishPageDraft, interruptedPageDraft } from '../../src/main/workbench/execution/htmlCreationContinuation'
 import { readRunMaterial } from '../../src/main/workbench/execution/MaterialReadTools'
 import { executionFinalReply } from '../../src/main/workbench/execution/executionOutcome'
 import { ExecutionSettingsStore } from '../../src/main/workbench/providers/ExecutionSettingsStore'
@@ -32,7 +34,8 @@ import bundledSkills from '../../src/shared/generated/bundledSkills.json'
 
 type RequestBody = { messages: ModelChatMessage[]; tools?: { function: { name: string } }[] }
 type ToolReply = { name: 'html.create' | 'text.replace' | 'file.read' | 'file.write' | 'file.list' | 'file.grep' | 'file.patch' | 'office.inspect' | 'view.check'; input: object; reply?: string }
-function respond(reply: string | ToolReply | ToolReply[]) {
+function respond(reply: string | ToolReply | ToolReply[] | Response) {
+  if (reply instanceof Response) return reply
   const content = typeof reply === 'string' ? { content: reply } : { ...('reply' in reply && { content: reply.reply }),
     tool_calls: (Array.isArray(reply) ? reply : [reply]).map(({ name, input }, index) => ({ index, id: index ? 'call-' + index : 'read', type: 'function',
       function: { name: modelToolWireName(name), arguments: JSON.stringify(input) } })) }
@@ -1406,6 +1409,57 @@ function previewPage(documents: DocumentHostService, mode: 'ok' | 'warning' | 'e
 }
 
 const submitPage = { name: 'html.create' as const, input: { content: finishPage.input.content, steps: checkPage.input.steps } }
+
+it('retains completed html.create fields but never adopts partial interaction steps', () => {
+  const page = { illustration: '海岸灯塔', content: '<body>\n<img src="cw-result:artwork">', path: '灯塔.html' }
+  const { draft } = interruptedPageDraft(JSON.stringify(page).slice(0, -1) + ',"steps":[{"action":"cl')!
+  expect(finishPageDraft(draft, { content: draft.overlap, steps: [] })).toEqual({ ...page, steps: [] })
+})
+
+it('restarts a cut SVG path at the line boundary without guessing which coordinates repeat', () => {
+  const previous = '        <path d="M54 274c29-15 54-8 69 5v30H54z" fill="#f1c09a"/>\n'
+  const partial = '          <path d="M76 115c15-16 30-12 38 0 13-13 29-8 33 3-18-5-27 6-38 10-11-6-18'
+  const cut = (content: string) => interruptedPageDraft(JSON.stringify({ content }).slice(0, -2))!
+  const { draft, message } = cut(previous + partial)
+  expect(JSON.parse(message.split('\n').at(-1)!)).toEqual({ content: previous, overlap: previous.slice(-32), unfinishedLine: partial })
+  const rewritten = partial + ' 6-38 10" fill="#f5c7a4" opacity=".78"/>'
+  expect(finishPageDraft(draft, { content: previous.slice(-32) + rewritten }).content).toBe(previous + rewritten)
+  const long = previous + partial.repeat(10)
+  expect(cut(long).draft.source).toBe(long)
+})
+
+it('continues an interrupted html.create across retries and reviews only the assembled page', async () => {
+  const wait = vi.spyOn(generationRetry, 'waitForGenerationRetry').mockResolvedValue(undefined)
+  onTestFinished(() => { wait.mockRestore() })
+  function cut(raw: string) {
+    const delta = { tool_calls: [{ index: 0, id: 'cut', type: 'function',
+      function: { name: modelToolWireName('html.create'), arguments: raw } }] }
+    const chunk = { id: randomUUID(), model: 'fixture', choices: [{ index: 0, delta }] }
+    return new Response('data: ' + JSON.stringify(chunk) + '\n\n', { headers: { 'content-type': 'text/event-stream' } })
+  }
+  const first = '<!doctype html><html><head><!--' + 'A'.repeat(23000) + '--><title>计数</title></head>\n'
+  const middle = '<body><button onclick="this.textContent=1">计数'
+  const tail = '</button></body></html>'
+  const path = 'counter.html'
+  const { requests, documents, send, workspace } = await fixture([
+    cut('{"path":"cou'),
+    cut(JSON.stringify({ path, content: first + '<bo' }).slice(0, -2) + '\\uD8'),
+    cut(JSON.stringify({ content: first.slice(-32) + middle }).slice(0, -2)),
+    { name: 'html.create', input: { content: tail } },
+    { name: 'html.create', input: { content: middle.slice(-32) + tail, steps: checkPage.input.steps } },
+    '已检查并保存。',
+  ])
+  previewPage(documents)
+  const run = await send('创建计数网页 counter.html。')
+  expect(requests[1].messages).toEqual(requests[0].messages)
+  expect(String(requests[2].messages.at(-1)?.content)).toContain(JSON.stringify(first))
+  expect(String(requests[3].messages.at(-1)?.content)).toContain(JSON.stringify(middle))
+  expect(run.tools[0].result).toMatchObject({ kind: 'error', code: 'invalid-tool-arguments' })
+  expect(run.tools.filter(t => t.origin === 'host').map(t => t.call.name)).toEqual([
+    'file.write', 'view.observe', 'view.observe', 'view.check'])
+  expect(run.tools.at(-1)?.result).toMatchObject({ data: { check: { status: 'passed' } } })
+  expect(await readFile(join(workspace.rootPath, path), 'utf8')).toBe(first + middle + tail)
+})
 
 it('executes authored steps and returns native mapping and both viewports before the author settles', async () => {
   const { send, documents, workspace, requests } = await fixture([submitPage, '已检查并保存。'])

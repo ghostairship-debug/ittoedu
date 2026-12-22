@@ -1,9 +1,63 @@
 // @vitest-environment node
 import { expect, it } from 'vitest'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { AcpHtmlEntry } from '../../src/main/workbench/external/acp/AcpHtmlEntry'
+
+it('refreshes a bound HTML preview and the native handoff after external writes, preserving human input', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'guoling-acp-html-'))
+  const host = new DocumentHostService(path.join(root, 'recovery'))
+  const file = path.join(root, 'index.html'), runId = 'native-html'
+  const observe = (id: string) => host.tools.executeOrdinary(runId, id, { name: 'view.observe', input: { path: 'index.html' } })
+  const receive = async () => {
+    const entry = await AcpHtmlEntry.begin(root, false)
+    entry.observe('write', { kind: 'edit', status: 'completed', locations: [{ path: file }] })
+    return entry.receive(host, runId, () => true)
+  }
+  host.tools.configureHostServices({ htmlActions: {
+    async execute(_, document) {
+      const { model, revision } = await host.registry.get(document.documentId).drain()
+      expect(revision).toBe(document.revision)
+      return { model, revision }
+    },
+    readResource: async () => { throw new Error('No images') },
+  } })
+  try {
+    await host.tools.beginRun({ runId, actor: 'agent', documents: [], fileAccess: { permission: 'workspace', workspaceRoot: root } })
+    await writeFile(file, '<h1>first</h1>')
+    expect(await observe('first')).toMatchObject({ kind: 'read', data: { model: { source: '<h1>first</h1>' } } })
+    const session = host.registry.findOpenFile(file)!, { documentId, epoch, revision } = session.read()
+    await writeFile(file, '<h1>second</h1>')
+    expect(await observe('revised')).toMatchObject({ kind: 'read', data: { revision: revision + 1, model: { source: '<h1>second</h1>' } } })
+    await writeFile(file, '<h1>final</h1>')
+    expect(await receive()).toMatchObject({ status: 'ready', documentId, revision: revision + 2 })
+    expect(session.read()).toMatchObject({ epoch, dirty: false, model: { source: '<h1>final</h1>' } })
+    const source = '<h1>human input</h1>'
+    await writeFile(file, '<h1>external</h1>')
+    const draft = { kind: 'source' as const, projectId: documentId, documentId, epoch, key: 'source', payload: source }
+    await host.writeAuthoringDrafts(documentId, { advanced: [draft] })
+    expect(await receive()).toMatchObject({ status: 'partial', text: expect.stringContaining('手工输入') })
+    expect(await host.readAuthoringDrafts(documentId)).toMatchObject({ advanced: [draft] })
+    expect(session.read().revision).toBe(revision + 2)
+    await host.clearAuthoringDrafts(documentId)
+    host.setDocumentInputPreparer(async id => {
+      host.setDocumentInputPreparer(undefined)
+      expect(id).toBe(documentId)
+      await session.execute({ documentId, epoch, baseRevision: revision + 2, operationId: 'typing', actor: 'human',
+        mutation: { type: 'command', command: { type: 'markdown.replace', source } } })
+    })
+    expect(await observe('typing')).toMatchObject({ kind: 'read', data: { model: { source } } })
+    expect(await receive()).toMatchObject({ status: 'ready', documentId, text: expect.stringContaining('未保存') })
+    expect(session.read()).toMatchObject({ epoch, dirty: true, model: { source } })
+    expect(await readFile(file, 'utf8')).toBe('<h1>external</h1>')
+  } finally {
+    await host.tools.stop(runId)
+    for (const doc of host.registry.list()) await host.operate({ type: 'close', documentId: doc.documentId, discardDirty: true })
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 it('routes relative, canonical absolute and target HTML observations to the same granted document', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'guoling-html-path-'))

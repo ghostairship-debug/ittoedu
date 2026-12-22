@@ -165,6 +165,7 @@ export interface DocumentToolGatewayOptions { prepareImage?: PrepareImageResourc
   /** Main's existing read path owner canonicalizes a physical path; virtual project paths stay in their owner. */
   resolveFilePath?(from: string, fileAccess: ToolRunGrant['fileAccess'], runId: string): Promise<string>
   openHtmlPreview?(filename: string, fileAccess: ToolRunGrant['fileAccess'], runId: string, operationId: string): Promise<{ documentId: string; writable: boolean }>
+  refreshHtmlFile?(snapshot: DocumentSnapshot, assertActive: () => void): Promise<DocumentSnapshot>
   readRunOfficeFile?(from: string, fileAccess: ToolRunGrant['fileAccess'], runId: string): Promise<Uint8Array>
   readRunTextFile?(from: string, fileAccess: ToolRunGrant['fileAccess'], runId: string): Promise<string>
   prepareInput?(documentId: string): Promise<void>
@@ -2645,7 +2646,6 @@ export class DocumentToolGateway implements ToolGateway {
               if (!candidates.length && /\.html?$/i.test(wanted) && this.options.openHtmlPreview) {
                 const opened = await this.options.openHtmlPreview(wanted, run.grant.fileAccess, runId, operationId)
                 await this.attachRunDocument(runId, opened.documentId, opened.writable, 'initialize')
-                await this.options.prepareInput?.(opened.documentId)
                 candidates.push(await this.registry.get(opened.documentId).drain())
               }
             }
@@ -2663,6 +2663,11 @@ export class DocumentToolGateway implements ToolGateway {
         this.authorizeDocument(run, snapshot)
         if (input.clip) throw new ToolError('unsupported-clip', 'HTML 观察当前不接受 clip，请省略 clip 获取实际 viewport 画面')
         const action = htmlObservationAction(input)
+        // A fresh preview follows the file. Handles and pagination still refer to a particular revision.
+        if (this.options.refreshHtmlFile && snapshot.binding.kind === 'file' && !('target' in input) && !input.cursor && action.name === 'html.observe') {
+          const { documentId } = snapshot
+          snapshot = await this.options.refreshHtmlFile(snapshot, () => this.operationLease(runId, operationId, documentId))
+        }
         const result = await this.hostTools.executeHtmlAction(runId, snapshot, { ...action, operationId })
         if (result.kind === 'read' && action.name !== 'html.errors') {
           run.currentHtmlDocumentId = snapshot.documentId

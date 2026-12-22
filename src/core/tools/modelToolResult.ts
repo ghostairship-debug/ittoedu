@@ -89,6 +89,28 @@ function contentApplyFileNavigation(result: ToolResult): Record<string, unknown>
   return navigation
 }
 
+// Compare the two captures of this step, never an earlier task or the desktop
+// screenshot. A changed string is evidence to inspect, not a passed assertion.
+function stepChanges(before: ToolResult | undefined, after: ToolResult) {
+  const text = (frame: ToolResult | undefined) => {
+    if (frame?.kind !== 'read' || !record(frame.data)) return
+    const data = record(frame.data.fullObservation) ? frame.data.fullObservation : frame.data
+    const strings = new Set<string>()
+    const add = (s: unknown) => { if (typeof s === 'string' && s.trim()) strings.add(s.trim()) }
+    if (Array.isArray(data.structure)) data.structure.forEach(add)
+    if (Array.isArray(data.elements)) for (const item of data.elements) {
+      add(item.label); add(item.text); add(item.value)
+    }
+    return strings
+  }
+  const a = text(before), b = text(after)
+  if (!a || !b) return
+  const diff = (from: Set<string>, to: Set<string>) =>
+    [...from].filter(s => !to.has(s)).slice(0, 6).map(s => s.length > 160 ? s.slice(0, 160) + '…' : s)
+  const appeared = diff(b, a), disappeared = diff(a, b)
+  if (appeared.length || disappeared.length) return { appeared, disappeared }
+}
+
 /** A batch owns one last usable observation. Retain intermediate action facts
  * separately so a long path does not repeat every frame and its controls. */
 export function viewCheckModelResult(result: ToolResult, includeIssues = false): ToolResult {
@@ -111,12 +133,21 @@ export function viewCheckModelResult(result: ToolResult, includeIssues = false):
         if (Object.keys(issues).length) return issues
       }
       const initialIssues = problems(initial, -1)
-      return { ...result, data: { ...data, check: {
+      const last = steps.at(-1)
+      const unmatched = last?.result.kind === 'error' && last.result.code.startsWith('view-check-target-')
+        || last?.expectation && last.expectation.status !== 'matched'
+      const elements = record(_full) && Array.isArray(_full.elements) ? _full.elements : data.elements
+      const availableTargets = unmatched && Array.isArray(elements) ? elements.filter(e => e.label)
+        .sort((a, b) => Number(!!(b.editable || b.role || b.tag === 'button' || b.tag === 'a'))
+          - Number(!!(a.editable || a.role || a.tag === 'button' || a.tag === 'a')))
+        .slice(0, 24).map(({ label, role, tag }) => ({ label: label.slice(0, 300), role: role || tag })) : undefined
+      return { ...result, data: { ...data, ...(availableTargets && { availableTargets }), check: {
         ...facts,
         ...(initialIssues && { initial: initialIssues }),
         ...(initial?.kind === 'error' ? { initial: { code: initial.code, message: initial.message } } : {}),
-        steps: steps.map(({ result, ...step }) => ({
+        steps: steps.map(({ result, ...step }, index) => ({
           ...step,
+          changes: stepChanges(index ? steps[index - 1]!.result : initial, result),
           ...problems(result, step.index),
           ...(result.kind === 'error' ? { code: result.code, message: result.message } : {}),
           ...((result.kind === 'read' || result.kind === 'error') && record(result.data) ? {
@@ -141,7 +172,7 @@ export const observationBytes = { initial: 6144, action: 3072 }
 /** Send the current frame once. The caller owns the unmodified receipt and its image bytes. */
 export function projectObservationResult(name: string, result: ToolResult, { detail, previous, read }: ObservationProjection): ToolResult | undefined {
   if (!read || !/^(?:html|view)\.(?:observe|check|click|input|navigate)$/.test(name)
-    || detail === 'high' || detail === 'low' || detail === 'full'
+    || detail === 'high' || detail === 'low' || detail === 'full' || detail === 'review'
     || result.kind !== 'read' || !record(result.data) || 'modelDelivery' in result) return
   const raw = result.data
   if (record(raw.elementsPage) && raw.elementsPage.detail === 'full') return

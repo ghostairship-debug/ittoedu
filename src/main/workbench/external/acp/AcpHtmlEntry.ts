@@ -6,7 +6,7 @@ import type { ExecutionEventInput } from '../../../../shared/workbench/execution
 import { isInsideRoot } from '../../../../shared/workbench/executionPermission'
 import type { DocumentHostService } from '../../DocumentHostService'
 
-export type HtmlDocuments = Pick<DocumentHostService, 'open' | 'agentFiles' | 'subscribeSaves' | 'registry'>
+export type HtmlDocuments = Pick<DocumentHostService, 'open' | 'agentFiles' | 'subscribeSaves' | 'registry' | 'refreshHtmlFile'>
 type Edit = { kind?: string; status?: string; paths: Set<string> }
 const html = /\.html?$/i
 const key = (file: string) => process.platform === 'win32' ? file.toLowerCase() : file
@@ -111,9 +111,9 @@ export class AcpHtmlEntry {
         && !['html', 'head', 'meta', 'title', 'style', 'link', 'body'].includes(token.name!) || token.kind === 'text' && source.slice(token.span.start, token.span.end).trim()))
         throw new Error(diagnostics[0]?.message || '还没有可预览的网页内容。')
       if (!active()) return
-      // Opening a bound path reuses its current DocumentSession, including dirty
-      // revisions. Neither the file nor a late copy in chat is a replacement edit.
-      const document = await documents.open(file)
+      const document = await documents.refreshHtmlFile(await documents.open(file), () => {
+        if (!active()) throw new Error('当前任务已结束')
+      })
       return { status: 'ready', label: '网页文件可编辑', documentId: document.documentId,
         revision: document.revision, documentName: path.basename(file),
         text: document.dirty ? location + ' 已保留当前未保存的修改。' : location }

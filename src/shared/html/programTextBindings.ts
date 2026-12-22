@@ -150,23 +150,34 @@ export function routeTextBindings(html: string, module?: string) {
   const { resolve, assignments } = dom
   const writes = new Map<AuthorScenePart, { key: string; elementPath: number[] }>()
   const records = new Map<AuthorScenePart, NonNullable<ReturnType<typeof recordRead>>>()
-  const destinations = new Map<AuthorScenePart, { elementPath: number[]; unconfirmed: boolean }>()
+  const destinations = new Map<AuthorScenePart, { elementPath: number[]; unconfirmed: boolean; fields: Set<string> }>()
   for (const { node, target, prop, possible } of assignments) {
-    if (!target.leaf || !/^(?:h[1-6]|p|output|span|strong|div|main|small)$/.test(target.part.tag)) continue
+    // The preview already identifies editable text. The assignment and the
+    // exact leaf path determine its data source, independent of the tag.
+    if (!target.leaf) continue
     // A computed or conditional second write can replace an earlier direct
     // value, even when its result happens to equal a different row's text.
-    const competing = destinations.has(target.part)
-    destinations.set(target.part, { elementPath: target.elementPath, unconfirmed: !!possible && !competing })
-    if (competing) { writes.delete(target.part); records.delete(target.part); continue }
+    const competing = destinations.get(target.part)
+    const fields = competing?.fields ?? new Set<string>()
+    destinations.set(target.part, { elementPath: target.elementPath, unconfirmed: !!possible && !competing, fields })
+    if (competing) { writes.delete(target.part); records.delete(target.part) }
     if (possible || node.type !== 'AssignmentExpression' || node.operator !== '=' || ast.parent(node)?.type !== 'ExpressionStatement'
-      || prop !== 'textContent' || node.right.type !== 'MemberExpression') continue
-    const key = property(node.right.property, node.right.computed)
-    if (!key) continue
-    const receiver = resolve(node.right.object)
-    if (plan?.pageReads?.includes(receiver)) writes.set(target.part, { key, elementPath: target.elementPath })
-    else {
-      const direct = recordRead(ast, node.right.object, receiver, key)
-      if (direct) records.set(target.part, direct)
+      || prop !== 'textContent') continue
+    // A branch or competing writer can suggest an existing data-panel field,
+    // but only an unambiguous direct assignment can select it automatically.
+    const rhs = node.right
+    for (const read of rhs.type === 'ConditionalExpression' ? [rhs.consequent, rhs.alternate] : [rhs]) {
+      if (read.type !== 'MemberExpression') continue
+      const key = property(read.property, read.computed)
+      if (!key) continue
+      const receiver = resolve(read.object)
+      if (plan?.pageReads?.includes(receiver)) {
+        fields.add(key)
+        if (!competing && read === rhs) writes.set(target.part, { key, elementPath: target.elementPath })
+      } else if (!competing && read === rhs) {
+        const direct = recordRead(ast, read.object, receiver, key)
+        if (direct) records.set(target.part, direct)
+      }
     }
   }
   return { ast, pages: plan?.pages ?? [], name: plan?.name, writes, records, destinations }
@@ -182,6 +193,7 @@ type ProgramHit = {
   authoring?: { record: ComponentAuthorRecord }
 }
 type Script = { path: string; text: string }
+export type ProgramTextChoice = { file: Script; id: string; key: string; label: string }
 
 export function programTextLookup(html: string, modules: readonly Script[], purpose: 'edit' | 'describe' = 'edit') {
   const writers = [{ path: '', text: html }, ...modules].flatMap(file => {
@@ -191,7 +203,7 @@ export function programTextLookup(html: string, modules: readonly Script[], purp
       file, tag: part.tag, key: bindings.writes.get(part)?.key, direct: bindings.records.get(part), ...destination, bindings,
     }))
   })
-  return ({ domPath, rawText }: ProgramHit) => {
+  return ({ domPath, rawText }: ProgramHit, choices?: ProgramTextChoice[]) => {
     const body = domPath.findIndex(step => step.name === 'body')
     if (body < 0) return
     const path = domPath.slice(body + 1)
@@ -201,6 +213,15 @@ export function programTextLookup(html: string, modules: readonly Script[], purp
     // No assignment and an ambiguous assignment are different: a generic
     // overlay on the latter would change every row that reuses this element.
     if (!matches.length) return
+    if (choices && rawText) for (const { file, fields, bindings } of matches) {
+      bindings.pages.forEach((page, index) => {
+        for (const { key, value } of page.fields) {
+          if (!fields.has(key) || value !== rawText) continue
+          const label = [file.path, bindings.name, `第 ${index + 1} 项`, page.title, key].filter(Boolean).join(' · ')
+          choices.push({ file, id: page.id, key, label })
+        }
+      })
+    }
     if (matches.length !== 1) return null
     // A lone helper suggests a possible repaint, not a verified data field.
     // It still vetoes a write or a fallback to unrelated markup.
@@ -239,8 +260,8 @@ export function programTextLookup(html: string, modules: readonly Script[], purp
   }
 }
 
-export function programTextField(html: string, modules: readonly Script[], report: ProgramHit) {
-  const field = programTextLookup(html, modules)(report)
+export function programTextField(html: string, modules: readonly Script[], report: ProgramHit, choices?: ProgramTextChoice[]) {
+  const field = programTextLookup(html, modules)(report, choices)
   // A direct writer with ambiguous ownership cannot fall through to an
   // unrelated template. Only the live preview supplies scriptCreated.
   if (field !== undefined) return field ?? undefined

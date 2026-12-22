@@ -14,6 +14,8 @@ import { isOrdinaryTool, ordinaryToolCapability, ordinaryToolEffect, ordinaryToo
 import { projectEditToolDefinition } from '../../../core/tools/ProjectFileTools'
 import { modelToProjectData } from '../../../core/v2/glxDocumentModel'
 import { ordinaryExternalCall, parseOrdinaryInput } from '../../../core/tools/ordinaryInput'
+import { viewCheckInputSchema } from '../../../core/tools/ViewActionTools'
+import type { ModelJsonObject } from '../../../shared/workbench/modelProvider'
 import { localRunSchema } from '../../../core/tools/ordinaryJobs'
 import { isInsideRoot, permissionLabels, type ExecutionPermissionMode } from '../../../shared/workbench/executionPermission'
 import type { ExecutionEventInput } from '../../../shared/workbench/executionEvents'
@@ -37,7 +39,7 @@ import { acpHandoffReadSchema } from './acp/AcpHandoffFacts'
 import { acpWorkingCopyPrompt } from './acp/AcpPageContext'
 import { GlxWorkingCopyBridge, type GlxWorkingCopyResult, type GlxWorkingCopyHost } from './GlxWorkingCopyBridge'
 import { programSelectionContext } from '../execution/programSelectionContext'
-import { managedHtmlOverview, managedObservationPreview, managedObservationResult, managedOperationRead } from './managedToolDelivery'
+import { managedHtmlOverview, managedObservationPreview, managedObservationResult, managedOperationRead, managedReviewPreview } from './managedToolDelivery'
 import { mcpObjectInputSchema } from './mcpObjectInputSchema'
 
 export interface ExternalApproval {
@@ -228,6 +230,11 @@ export class ExternalMcpService implements ResidentMcpHandler {
     this.server = new ResidentMcpServer(this, options.transportToken)
     // Keep the core stable. Only a live writable project lease adds project.edit.
     if (this.managedAgent) this.directTools = options.gateway.ordinaryTools().filter(tool => tool.name !== 'ask_user' && tool.name !== 'local.run')
+      .map(tool => tool.name !== 'view.check' || !options.gateway.supportsLocalHtmlPreview() ? tool : {
+        ...tool, description: '已保存网页用 path 和 detail="review" 一次返回桌面、手机截图和逐步变化。默认在手机交互，控件未显示可用 viewport 指定交互尺寸。仅确定完整文字时填 expect。detail="state" 只查交互。' + tool.description,
+        inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties as ModelJsonObject,
+          detail: { type: 'string', enum: ['state', 'review'] } } },
+      })
   }
 
   private serial<T>(work: () => Promise<T>): Promise<T> {
@@ -361,7 +368,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
         const documents = task?.documents
         if (result && this.managedAgent && this.options.managedConversation?.agentId === 'codex'
           && !documents?.length && this.options.gateway.supportsLocalHtmlPreview()) {
-          result.capabilityContext = '果铃 MCP 无需安装，可用 view.observe({path,viewport}) 预览已保存的本地网页，用 view.check({path,steps,detail:"state"}) 批量交互并查看状态。'
+          result.capabilityContext = '已保存网页用果铃 view.check({path,steps,detail:"review"}) 一次看双屏和交互变化，按需用 view.observe({path,viewport})，逐块读取 r.content 中的文字 text(block.text) 和图片 image(block)，勿整体 JSON.stringify。'
         }
         // A handle belongs to one live MCP session and one frozen document.
         // Never guess which session a native client with several connections will use.
@@ -990,7 +997,14 @@ export class ExternalMcpService implements ResidentMcpHandler {
         const preview = page && !('modelDelivery' in publicResult) && operation && ticket && images.length === 1 && result.images[0]?.source === 'observation'
           && page.image?.resourceId === result.images[0].resourceId && await managedObservationPreview(page, images[0]!, ticket, publicResult)
         this.assertActive(session, runId)
-        if (preview && publicResult.kind === 'read') {
+        if (this.managedAgent && toolName === 'view.check' && precision === 'review' && ticket && publicResult.kind === 'read') {
+          const frames = await Promise.all(images.map((image, index) => managedReviewPreview(image, ticket, index)))
+          this.assertActive(session, runId)
+          const modelImages = frames.map(frame => frame.modelImage)
+          publicResult = modelToolResult(toolName, { ...publicResult, data: { ...publicResult.data as object, modelImages } }, source)
+          for (const { content: frame } of frames) if (frame) content.push({ ...frame,
+            ...(this.options.managedConversation?.agentId === 'codex' && { _meta: { 'codex/imageDetail': 'low' } }) })
+        } else if (preview && publicResult.kind === 'read') {
           publicResult = { ...publicResult, data: { ...publicResult.data as object, modelImage: preview.modelImage } }
           content.push(preview.content)
         } else {
@@ -1058,7 +1072,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
         // Only an explicit address in this active task may retrieve pixels.
         // The gateway rechecks resource ownership and length before transfer.
         const keys = request.path ?? []
-        const frame = keys.at(-2) === 'images' && keys.at(-1) === 0
+        const frame = keys.at(-2) === 'images' && (keys.at(-1) === 0 || prior.tool === 'view.check' && keys.length === 2 && keys.at(-1) === 1)
           && (keys.length === 2 && observationTools.includes(prior.tool)
             || prior.tool === 'view.check' && keys[0] === 'data' && keys[1] === 'check'
               && (keys.length === 5 && keys[2] === 'initial'
@@ -1109,7 +1123,10 @@ export class ExternalMcpService implements ResidentMcpHandler {
           ...(!session.refreshTools && { available }) } }
       }
       const core = isOrdinaryTool(tool.name)
-      if (core) parseOrdinaryInput(tool.name, input)
+      const review = this.managedAgent && tool.name === 'view.check' && record(input) && input.detail === 'review'
+        && this.options.gateway.supportsLocalHtmlPreview()
+        ? viewCheckInputSchema.parse({ ...input, detail: 'state' }) : undefined
+      if (core && !review) parseOrdinaryInput(tool.name, input)
       const effect = core ? ordinaryToolEffect(tool.name, input)
         : typeof registration?.effect === 'function' ? registration.effect(input) : registration?.effect
       const localIntent = tool.name === 'local.run' && effect !== 'job-cancel' ? localRunSchema.parse(input) : undefined
@@ -1167,6 +1184,17 @@ export class ExternalMcpService implements ResidentMcpHandler {
         }
       }
       this.assertActive(session, runId)
+      if (review) {
+        if (!('path' in review) || typeof review.path !== 'string' || 'project' in review)
+          return failure('invalid-tool-call', '双屏检查请提供独立网页 path 和 steps。已有目标可用 detail="state"。')
+        const { createAndReviewPage } = await import('../execution/htmlCreation.js')
+        const { result, frames } = await createAndReviewPage(async (step, call) => {
+          this.assertActive(session, runId)
+          return { call, result: await this.options.gateway.executeOrdinary(runId, step === 'check' ? ticket : randomUUID(), call) }
+        }, undefined, { saved: { path: review.path, steps: review.steps, purpose: review.purpose, viewport: review.viewport } })
+        const images = frames.flatMap(frame => frame.result?.kind === 'read' ? frame.result.images ?? [] : [])
+        return { ...result, images }
+      }
       if (tool.kind === 'gateway') return core
         ? await this.options.gateway.executeOrdinary(runId, ticket, { name: tool.name, input })
         : await this.options.gateway.execute(runId, ticket, { name: tool.name, input })

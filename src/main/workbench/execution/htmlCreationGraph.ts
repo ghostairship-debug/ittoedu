@@ -7,9 +7,9 @@ export async function runHtmlCreationGraph(ports: {
   write?: Step
   observe: (size: 'desktop' | 'mobile') => Promise<boolean>
   check?: Step
-}, signal: AbortSignal): Promise<void> {
+}, signal?: AbortSignal): Promise<void> {
   // Stop admitting work, but let the host settle any operation already in flight.
-  const step = (work?: Step) => async () => ({ ok: !signal.aborted && (!work || await work()) })
+  const step = (work?: Step) => async () => ({ ok: !signal?.aborted && (!work || await work()) })
   const graph = new StateGraph(Annotation.Root({ ok: Annotation<boolean>() }))
     .addNode('artwork', step(ports.artwork))
     .addNode('write', step(ports.write))

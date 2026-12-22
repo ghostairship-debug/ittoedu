@@ -111,6 +111,7 @@ import { completedSlideReviewEvidence } from './workflowSlideReviewFrames'
 import type { WorkflowNode, WorkflowNodeState } from '../../../shared/workbench/workflow'
 import { LangGraphWorkflowHost } from './LangGraphWorkflowHost'
 import { createAndReviewPage, generalEntry, pageCreation, pageEntry, pageSubmission, type PageReview } from './htmlCreation'
+import { finishPageDraft, interruptedPageDraft, type HtmlCreationDraft } from './htmlCreationContinuation'
 import { existingDeliverySummary, existingDeliveryVersion, hasPendingOfficeDraft, prepareExistingDelivery, programEditNeedsReview, retryableOfflineExport } from './existingDelivery'
 import { frozenNativeTaskTargetContexts } from '../delegation/frozenNativeTaskTargetContexts'
 import { formalCreationScopeVersion, formalCreationReviewContent } from '../../../core/tools/creationReviewScope'
@@ -6288,6 +6289,7 @@ export class ExecutionEngine {
       // intervening human edits, undo, another actor or a different run.
       let patchGroup: string | undefined
       let patchSteering: number | undefined
+      let pageDraft: HtmlCreationDraft | undefined
       while (!active.stopped) {
         if (record.frozenReview && frozenReviewUnknownAction(record)) {
           record.status = 'partial'
@@ -6475,9 +6477,11 @@ export class ExecutionEngine {
             request.state = 'failed'; request.failure = { outcome: 'unknown', kind: 'protocol', code: 'response-incomplete', message: '模型响应中断；该次结果和用量未知' }
           }
           this.preserveArgumentDrafts(active, request)
+          const draft = active.pageMenu && active.streams.size === 1 && !active.streams.values().next().value?.invalid
+            ? request.argumentDrafts?.[0] : undefined
           this.abortPreviews(active, '本次模型响应中断；未提交的片段已撤销，已完成修改不回退')
           active.streams.clear()
-          // Keep displayed fragments under this attempt. Never append them to the next model turn.
+          // Keep displayed fragments under this attempt, never as a completed assistant turn.
           await this.event(record, `${requestId}:text.delta`, 'text', { status: 'interrupted' }, 'append')
           await this.event(record, `${requestId}:reasoning.delta`, 'reasoning', { status: 'interrupted' }, 'append')
           await this.checkpoint(record)
@@ -6508,6 +6512,14 @@ export class ExecutionEngine {
               text: `第${attempts}次回复未完成；约${Math.ceil(retry.delayMs / 1000)}秒后自动进行第${attempts + 1}次尝试（${new Date(this.now() + retry.delayMs).toLocaleTimeString('zh-CN')}）；可随时停止。原请求用量可能已消耗，已提交操作不会重放。` })
             await waitForGenerationRetry(retry.delayMs, active.controller.signal)
             if (!active.stopped && !active.controller.signal.aborted) {
+              if (draft?.toolName === pageCreation && userSteeringCount(record) === steeringAtDispatch) {
+                const next = interruptedPageDraft(draft.argumentsText, pageDraft)
+                if (next) {
+                  pageDraft = next.draft
+                  ;(record.hostDataMessageIndexes ??= []).push(record.messages.length)
+                  record.messages.push({ role: 'user', content: next.message })
+                }
+              }
               await this.event(record, 'run-state', 'run.state', { status: 'running', label: '正在恢复模型请求' })
               continue
             }
@@ -6648,6 +6660,10 @@ export class ExecutionEngine {
               input = parser.finish(call.argumentsText)
             } else {
               input = JSON.parse(call.argumentsText)
+              if (pageDraft && call.name === pageCreation) {
+                input = finishPageDraft(pageDraft, input)
+                pageDraft = undefined
+              }
               // finish belongs to the conversation, not the file operation.
               if (active.ordinary && call.name === 'file.write' && input && typeof input === 'object') {
                 const { finish, ...write } = input as { finish?: boolean; mode?: string; path?: string; from?: string; project?: string }

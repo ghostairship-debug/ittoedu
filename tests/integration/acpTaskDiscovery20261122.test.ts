@@ -354,6 +354,69 @@ it('locates the current author source precisely while keeping hand edits, contin
   expect(Buffer.byteLength(JSON.stringify([first, lookup]))).toBeLessThan(Buffer.byteLength(source.slice(0, 4000)))
 })
 
+it('returns two saved-page views, step changes and the actual missing target in one managed check', async () => {
+  const path = 'trip.html', pictures: number[] = [], hits: string[] = []
+  const png = (width: number, height: number) => sharp({ create: { width, height, channels: 3, background: 'green' } })
+    .png({ compressionLevel: 0 }).toBuffer()
+  const originals = [await png(1280, 800), await png(390, 844)]
+  const viewport = { width: 390, height: 1500 }
+  let current = { width: 0, height: 0 }
+  const f = await fixture('workspace', {
+    async execute(_, doc, action) {
+      const input = action.input as { viewport?: typeof viewport; detail?: string; handle?: string }
+      if (input.viewport) current = input.viewport
+      const capture = input.viewport && input.detail !== 'state'
+      if (capture) pictures.push(current.width)
+      if (action.name === 'html.click') hits.push(input.handle!)
+      const text = ['出发', '到达了第 2 站', '旅程结束'][hits.length]!
+      const label = ['出发', '下一站 →', '重来'][hits.length]!
+      return { identity: doc, readyState: 'complete', errors: [], structure: [text],
+        viewport: current,
+        elements: current.height < 1500 ? [] : [{ handle: label, tag: 'button', role: '', label, text: label }],
+        ...(capture && { image: { resourceId: 'view-' + current.width, mimeType: 'image/png' } }),
+        ...(action.name === 'html.click' && { actionReceipt: { dispatch: 'dispatched', application: 'applied', observation: 'complete' } }) }
+    },
+    async readResource(_, id) { return { bytes: originals[id === 'view-1280' ? 0 : 1]!, mimeType: 'image/png' } },
+  }, 'codex')
+  await f.service.prepareManagedTask({ documents: [] })
+  const client = await f.connect()
+  await client.invoke('file.write', { path, mode: 'create', content: '<!doctype html><title>Trip</title>' })
+  const click = (label: string) => ({ action: 'click', target: { label } })
+  const input = { path, detail: 'review', viewport, steps: [click('出发'), click('下一站')] }
+  const schema = (await client.list()).find(tool => tool.name === 'view.check')!.inputSchema
+  expect(new AjvJsonSchemaValidator().getValidator(schema)(input).valid).toBe(true)
+  const result = await client.invoke('view.check', input, 'trip')
+  expect(result.content.map(item => item.type)).toEqual(['text', 'image', 'image'])
+  const data = JSON.parse(result.content[0]!.text!).result.data
+  for (const [i, block] of result.content.slice(1).entries()) {
+    expect(block.mimeType).toBe('image/webp')
+    const bytes = Buffer.from(block.data!, 'base64')
+    const { width, height, format } = await sharp(bytes).metadata()
+    expect(format).toBe('webp')
+    expect(Math.max(width!, height!)).toBe(768)
+    const frame = data.modelImages[i]
+    expect(frame).toMatchObject({ width, height, byteLength: bytes.length, mimeType: 'image/webp' })
+    const original = await client.invoke(frame.originalRead.tool, frame.originalRead.input)
+    expect(original.content.find(item => item.type === 'image')).toMatchObject({
+      mimeType: 'image/png', data: originals[i]!.toString('base64'),
+    })
+  }
+  expect(data).toMatchObject({
+    desktop: { viewport: { width: 1280, height: 800 } }, mobile: { viewport: { width: 390, height: 844 } },
+    interaction: { observationStep: 0, steps: [{ viewport, changes: { appeared: ['到达了第 2 站', '下一站 →'] } },
+      { code: 'view-check-target-missing' }] }, availableTargets: [{ label: '下一站 →', role: 'button' }],
+  })
+  await client.invoke('view.check', input, 'trip')
+  expect(pictures).toEqual([1280, 390])
+  expect(hits).toEqual(['出发'])
+  const follow = await client.invoke('view.check', { path, detail: 'state', steps: [
+    { ...click('下一站 →'), expect: { text: '结束' } }, click('重来')] })
+  expect(follow.structuredContent.result.data.check.steps).toMatchObject([{
+    expectation: { status: 'unverified' }, changes: { appeared: ['旅程结束', '重来'] },
+  }])
+  expect(hits).toEqual(['出发', '下一站 →'])
+})
+
 it.each([undefined, 'codex'] as const)('delivers a CSS-sized managed overview and original pixels to %s', async agentId => {
   const name = 'coast.html', viewport = { width: 390, height: 844 }
   const bytes = await sharp(Buffer.from('<svg width="780" height="1688" xmlns="http://www.w3.org/2000/svg">'
@@ -377,7 +440,9 @@ it.each([undefined, 'codex'] as const)('delivers a CSS-sized managed overview an
   const initial = await f.service.prepareManagedTask({ documents: [] })
   if (agentId === 'codex') {
     expect(initial.capabilityContext).toContain('view.observe({path,viewport})')
-    expect(initial.capabilityContext).toContain('view.check({path,steps,detail:"state"})')
+    expect(initial.capabilityContext).toContain('view.check({path,steps,detail:"review"})')
+    expect(initial.capabilityContext).toContain('text(block.text)')
+    expect(initial.capabilityContext).toContain('image(block)')
   } else expect(initial.capabilityContext).toBe('')
   const client = await f.connect()
   const frozenTools = await client.list()

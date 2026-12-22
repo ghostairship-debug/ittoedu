@@ -512,13 +512,16 @@ it('retains bounded transport stage, cause code and last event without exception
       return new Response(new ReadableStream({ pull(controller) {
         if (read++ === 0) controller.enqueue(new TextEncoder().encode(frame({ type: 'response.created', response: { id: 'one' } })))
         else if (read === 2) controller.enqueue(new TextEncoder().encode(frame({ type: eventType, delta: 'visible' })))
-        else controller.error(new TypeError(secret, { cause: Object.assign(new Error(secret), { code: eventType === secret ? secret : 'UND_ERR_SOCKET' }) }))
+        else controller.error(new TypeError(secret, { cause: Object.assign(new Error(secret),
+          { code: eventType === secret ? secret : 'UND_ERR_SOCKET', socket: { remoteAddress: '::ffff:127.0.0.1' } }) }))
       } }), { headers: { 'content-type': 'text/event-stream' } })
     }, credentialResolver: async () => ({ accessToken: secret, accountId: 'account' }) })
     const events = await collect(provider, request()), terminal = events.at(-1)
     expect(terminal).toMatchObject({ type: 'response.failed', failure: { code: 'chatgpt-transport', outcome: 'unknown',
       transport: { phase: 'body-read', httpResponseReceived: true, httpStatus: 200,
+        peer: 'loopback', bodyIdleMs: expect.any(Number),
         lastEventType: eventType === secret ? 'other' : eventType } } })
+    expect(JSON.stringify(events)).not.toContain('127.0.0.1')
     expect(JSON.stringify(events)).not.toContain(secret)
     if (terminal?.type !== 'response.failed') throw new Error('missing failure')
     expect(terminal.failure.transport?.errorCode).toBe(eventType === secret ? undefined : 'UND_ERR_SOCKET')

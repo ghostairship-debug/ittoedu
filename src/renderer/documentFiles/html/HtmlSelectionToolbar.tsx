@@ -11,10 +11,11 @@ import { domTextFormatView, domTextStylePatch } from '../../editing/quickbar/dom
 import { HtmlTargetAiButton } from './HtmlTargetAiButton'
 import { HtmlJsxTextEditor } from './HtmlJsxTextEditor'
 import type { HtmlSelectedTarget } from './htmlPreviewController'
+import type { ProgramTextChoice } from '../../../shared/html/programTextBindings'
 
 export interface HtmlSelectionToolbarHandle { toggleFormat(format: TextFormatShortcut): void }
 
-export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds, editing, composing, partialSource, displayOnly, programField, style, onEdit, onStyle, onOpenDocument, onInspect, prepareTarget, commands }: {
+export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds, editing, composing, partialSource, displayOnly, programField, programChoices, onChooseField, style, onEdit, onStyle, onOpenDocument, onInspect, prepareTarget, commands }: {
   target: HtmlSelectedTarget
   committed: DocumentSnapshot
   lease: HtmlPreviewLease
@@ -25,6 +26,8 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
   partialSource?: boolean
   displayOnly: boolean
   programField?: string
+  programChoices?: ProgramTextChoice[]
+  onChooseField?(field: ProgramTextChoice): void
   style: Record<string, string | undefined>
   onEdit(): void
   onInspect?(): void
@@ -53,12 +56,18 @@ export function HtmlSelectionToolbar({ target, committed, lease, anchor, bounds,
   } }))
   return <SelectionQuickBar anchor={anchor} bounds={bounds} label="HTML 对象快捷工具条"
     selectionKey={`${committed.documentId}:${committed.epoch}:${target.report.handle}`}>
-    <QuickBarLabel>{programField ? '程序数据 · ' + programField : editing && displayOnly
+    <QuickBarLabel>{programField ? '程序数据 · ' + programField : programChoices?.length ? '多个来源' : editing && displayOnly
       ? <span style={{ display: 'inline-block', verticalAlign: 'middle', lineHeight: '15px' }}>
         需定位源码。未能确认位置时，<br />输入会保留为草稿。
       </span>
       : editing ? '内容编辑' : drawing ?? (target.report.kind === 'text' ? '文字对象' : '图片对象')}</QuickBarLabel>
     <fieldset disabled={busy || composing} style={{ display: 'contents' }}>
+      {!!programChoices?.length && onChooseField && <QuickBarPopoverButton label="选择程序数据" text={programField ? '更换来源' : '选择程序数据'} icon={<CodeXml size={14} />}>
+        {close => <div className="selection-quick-bar__menu" style={{ maxWidth: 360, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+          {programChoices.map((choice, index) => <button type="button" key={index} onMouseDown={event => event.preventDefault()}
+            onClick={() => { onChooseField(choice); close() }}>{choice.label}</button>)}
+        </div>}
+      </QuickBarPopoverButton>}
       {!drawing && target.resolved.status === 'editable' && <QuickBarButton
         label={editing ? '完成编辑' : target.report.kind === 'text' ? '编辑文字' : '编辑图片'}
         text={editing ? '完成' : '编辑'} icon={editing ? <Check size={14} /> : <Pencil size={14} />} onClick={onEdit} />}

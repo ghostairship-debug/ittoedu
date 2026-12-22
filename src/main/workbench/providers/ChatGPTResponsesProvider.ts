@@ -257,7 +257,8 @@ class ResponsesProvider implements ModelProvider {
       for await (const data of serverSentEvents(response.body, { yieldActivity: true, onBytes: () => stamp('firstBodyReadAt') })) {
         controller.signal.throwIfAborted()
         if (data === '') {
-          const receivedAt = (this.options.now ?? Date.now)()
+          const receivedAt = now()
+          timing.lastBodyReadAt = receivedAt
           if (receivedAt - lastActivity >= 1000) { lastActivity = receivedAt; yield event({ type: 'response.activity', receivedAt, source: 'data' }) }
           continue
         }
@@ -428,6 +429,7 @@ class ResponsesProvider implements ModelProvider {
         ...(providerFailure ? { httpStatus: 200 } : {}), outcome: providerFailure && providerFailure.code !== 'chatgpt-provider-response-incomplete'
         ? 'rejected' : attempted ? 'unknown' : 'not-sent', kind, code: providerFailure?.failure?.code ?? failureCode(code), message: providerFailure?.failure?.message ?? message,
         ...((kind === 'transport' || kind === 'timeout') ? { transport: { ...transportDiagnostic(error, response, response?.status),
+          ...(timing.lastBodyReadAt !== undefined && { bodyIdleMs: Math.max(0, now() - timing.lastBodyReadAt) }),
           ...(lastEventType ? { lastEventType } : {}) } } : {}) } })
     } finally {
       options.signal?.removeEventListener('abort', abort); controller.abort()

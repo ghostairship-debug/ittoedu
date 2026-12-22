@@ -3,7 +3,7 @@ import { programTextField } from '../../src/renderer/documentFiles/html/htmlProg
 import { editProgramStructure } from '../../src/shared/html/programStructure'
 import { programValueLocations } from '../../src/shared/html/programDataContext'
 import { htmlProgramTextOrigin } from '../../src/core/tools/ToolTargets'
-import { programTextLookup, replaceProgramText } from '../../src/shared/html/programTextBindings'
+import { programTextLookup, replaceProgramText, type ProgramTextChoice } from '../../src/shared/html/programTextBindings'
 import { referencedSources } from '../../src/shared/html/pageSources'
 
 const source = `const rows = [
@@ -77,6 +77,58 @@ it('does not map a conditional display override to an unrelated row with the sam
   const code = source.replace('= item.title', '= item.title\n    ' + overlay)
   expect(programTextField(html, [{ path: 'main.js', text: code }], report(1))).toBeUndefined()
   expect(programTextField(html, [{ path: 'main.js', text: source }, { path: 'later.js', text: overlay }], report(1))).toBeUndefined()
+})
+
+it.each(['line', 'quote'])('offers only the level field that actually feeds the clicked text (%s)', key => {
+  const tag = key === 'line' ? 'span' : 'p'
+  const read = `levels[level].${key}`
+  const page = `<main><${tag} id="caption">开场</${tag}><p>风过花径</p></main><script>
+    const levels = [{name:"一", ${key}:"开场"}, {name:"二", ${key}:"风过花径"}, {name:"三", ${key}:"星夜"}]
+    const caption = document.getElementById("caption")
+    let level = 0
+    function render() {
+      caption.textContent = ${key === 'quote' ? 'finished() ? "结束" : ' : ''}${read}
+    }
+    function hint() { caption.textContent = "点击花灯" }
+    function advance() { level = (level + 1) % levels.length; render() }
+    render()
+  </script>`
+  const hit = { rawText: '风过花径', domPath: [...report(0).domPath.slice(0, -1), { name: tag, index: 0 }] }
+  const choices: ProgramTextChoice[] = []
+  expect(programTextField(page, [], hit, choices)).toBeUndefined()
+  expect(choices).toMatchObject([{ label: expect.stringContaining('第 2 项'), key }])
+  const selected = choices[0]
+  expect(editProgramStructure(selected.file.text, { kind: 'field', id: selected.id, key: selected.key, value: '石桥' }))
+    .toBe(page.replace(`${key}:"风过花径"`, `${key}:"石桥"`))
+  for (const other of [{ ...hit, rawText: '点击花灯' }, { ...hit, domPath: [...hit.domPath.slice(0, -1), { name: 'p', index: 1 }] }]) {
+    const unrelated: ProgramTextChoice[] = []
+    expect(programTextField(page, [], other, unrelated)).toBeUndefined()
+    expect(unrelated).toEqual([])
+  }
+})
+
+it('retains separate choices for identical page captions without selecting by value', () => {
+  const page = html + '<script>' + source.replace('title: "入场"', 'title: "休息"') + '</script>'
+  const choices: ProgramTextChoice[] = []
+  expect(programTextField(page, [], report(1), choices)).toBeUndefined()
+  expect(choices.map(({ id, key }) => [id, key])).toEqual([['r', 'title'], ['s', 'title']])
+})
+
+it.each(['blockquote', 'figcaption'])('binds the displayed row on a semantic text leaf (%s)', tag => {
+  const page = `<main><${tag} id="wish">星星</${tag}><p>月亮</p></main><script>
+    const guests = [{name:"狐狸", wish:"星星"},{name:"企鹅", wish:"月亮"},{name:"鹿", wish:"树叶"}]
+    const wish = document.getElementById("wish")
+    let current = 0
+    function render() { const guest = guests[current]; wish.textContent = guest.wish }
+    function advance() { current = (current + 1) % guests.length; render() }
+    render()
+  </script>`
+  const hit = { rawText: '月亮', domPath: [...report(0).domPath.slice(0, -1), { name: tag, index: 0 }] }
+  const field = programTextField(page, [], hit)
+  expect(field?.key).toBe('wish')
+  expect(replaceProgramText(field!, '弯月')).toBe(page.replace('wish:"月亮"', 'wish:"弯月"'))
+  expect(programTextField(page.replace('wish:"星星"', 'wish:"月亮"'), [], hit)).toBeUndefined()
+  expect(programTextField(page.replace('星星', '<b>星星</b>'), [], hit)).toBeUndefined()
 })
 
 it('uses the same address after a reorder of an inline program', () => {

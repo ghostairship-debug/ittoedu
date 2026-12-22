@@ -18,7 +18,7 @@ export function pageEntry(check: ModelToolDefinition, images: boolean): ModelToo
   const text = { type: 'string' }
   const steps = (check.inputSchema.properties as ModelJsonObject).steps!
   return [{ name: pageCreation,
-    description: '新建独立 HTML 作品。一次给出完整源码和关键交互的实测步骤 steps（按可见 label 点击或输入，expect 断言变化后的确切文字）。默认 index.html。'
+    description: '新建独立 HTML 作品。一次给出完整源码和关键交互的实测步骤 steps（按可见 label 点击或输入，逐步返回变化。只在确定完整文字时给 expect）。默认 index.html。'
       + (images ? '可选一张原创插画，填 illustration 描述，在网页图片地址用 cw-result:artwork，软件生图并内嵌。' : '')
       + '软件保存、试运行并返回桌面和手机画面、交互与可编辑性证据。按原需求判断，必要时用 file.patch 一次局改（自动保存复验），否则直接答复。',
     inputSchema: { type: 'object', properties: { path: text, ...(images && { illustration: text }), content: text, steps },
@@ -28,17 +28,20 @@ export function pageEntry(check: ModelToolDefinition, images: boolean): ModelToo
 export const pageSubmission = z.object({ path: z.string().regex(/\.html?$/i).default('index.html'),
   content: z.string().min(1), illustration: z.string().trim().optional(), steps: z.unknown().optional() })
 
-export interface PageReview { path: string; steps?: unknown; identity?: { documentId: string; epoch: string; revision: number } }
-type Host = (id: string, call: ModelToolCall) => Promise<ExecutionToolRecord>
+export interface PageReview {
+  path: string; steps?: unknown; purpose?: 'required' | 'diagnostic'; viewport?: { width: number; height: number }
+  identity?: { documentId: string; epoch: string; revision: number }
+}
 
-/** The ordinary execution engine owns every operation and the model conversation. */
-export async function createAndReviewPage(host: Host, signal: AbortSignal, options:
-  { create: z.infer<typeof pageSubmission>; canGenerate: boolean } | { saved: PageReview; source: string }) {
+/** The caller owns execution and transport. ACP can inspect a workspace page without reading its source. */
+export async function createAndReviewPage<T extends Pick<ExecutionToolRecord, 'call' | 'result' | 'observationFailure'>>(
+  host: (id: string, call: ModelToolCall) => Promise<T>, signal: AbortSignal | undefined, options:
+  { create: z.infer<typeof pageSubmission>; canGenerate: boolean } | { saved: PageReview; source?: string }) {
   const draft = 'create' in options ? options.create : undefined
   let saved = 'saved' in options ? options.saved : undefined
   let source = draft?.content ?? ('source' in options ? options.source : undefined)
   const facts: Record<string, unknown> = {}
-  const frames: ExecutionToolRecord[] = []
+  const frames: T[] = []
   const artwork = draft?.illustration
   await runHtmlCreationGraph({
     artwork: artwork ? async () => {
@@ -79,22 +82,20 @@ export async function createAndReviewPage(host: Host, signal: AbortSignal, optio
     },
     check: (draft?.steps ?? saved?.steps) ? async () => {
       let input
-      try { input = parseOrdinaryInput('view.check', { path: saved!.path, steps: saved!.steps, purpose: 'required', detail: 'state' }) }
+      try { input = parseOrdinaryInput('view.check', { path: saved!.path, steps: saved!.steps, purpose: saved!.purpose ?? 'required',
+        ...(saved!.viewport && { viewport: saved!.viewport }), detail: 'state' }) }
       catch { facts.interaction = '步骤无法执行，改用 view.check 提交修正的步骤。'; return false }
       const { result } = await host('check', { name: 'view.check', input })
       const summary = result && viewCheckModelResult(result, true)
       if (summary?.kind !== 'read') { facts.interaction = summary; return true }
-      const { check, elements } = summary.data as { check?: { steps?: { code?: string }[] }
-        elements?: { label: string; role?: string }[] }
+      const { check, availableTargets, actionReceipt } = summary.data as { check?: unknown; availableTargets?: unknown; actionReceipt?: { application?: string } }
       facts.interaction = check
-      // A label in the source can change at runtime. Show what was actually
-      // available at the failed step, without guessing or dispatching a click.
-      if (check?.steps?.at(-1)?.code === 'view-check-target-missing')
-        facts.availableTargets = elements?.slice(0, 24).map(({ label, role }) => ({ label: label.slice(0, 300), role }))
+      if (availableTargets) facts.availableTargets = availableTargets
+      if (actionReceipt?.application === 'unknown') facts.actionReceipt = actionReceipt
       return true
     } : undefined,
   }, signal)
   if (saved && source) facts.editing = htmlEditEvidence(source)
-  const result: ToolResult = { kind: 'read', data: { savedPage: saved?.path ?? null, ...facts } }
+  const result: ToolResult = { kind: 'read', data: { ...(source === undefined ? { path: saved?.path } : { savedPage: saved?.path ?? null }), ...facts } }
   return { result, saved, frames }
 }

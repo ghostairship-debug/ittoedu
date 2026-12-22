@@ -77,6 +77,7 @@ export interface ModelProviderTiming {
   fetchStartedAt?: number
   headersReceivedAt?: number
   firstBodyReadAt?: number
+  lastBodyReadAt?: number
   firstSseFrameAt?: number
   firstNormalizedEventAt?: number
   firstToolNameAt?: number
@@ -99,6 +100,8 @@ export interface PreparedModelRequest {
 /** Fixed transport categories only; excludes exception text, URLs and response bytes. */
 export interface ModelTransportDiagnostic {
   phase: 'fetch-before-headers' | 'body-read'
+  peer?: 'loopback' | 'non-loopback'
+  bodyIdleMs?: number
   errorClass: 'TypeError' | 'Error' | 'AbortError' | 'AggregateError' | 'SocketError' | 'ConnectTimeoutError' | 'HeadersTimeoutError' | 'BodyTimeoutError' | 'other'
   errorCode?: 'ECONNRESET' | 'ECONNREFUSED' | 'ENOTFOUND' | 'ETIMEDOUT' | 'EPIPE' | 'UND_ERR_SOCKET' | 'UND_ERR_CONNECT_TIMEOUT' | 'UND_ERR_HEADERS_TIMEOUT' | 'UND_ERR_BODY_TIMEOUT'
   httpResponseReceived: boolean
