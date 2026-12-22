@@ -110,8 +110,20 @@ it('深蓝之下 · 第 8 幕移到第 5 幕，人工决策和两处交互经 AI
     await copyFile(movieSource, join(directory, 'crossota.mp4'))
     const reader = join(directory, 'reader.html')
     await writeFile(reader, html)
-    // The load event includes all 20 offline pages, embedded programs and image decoding.
-    await page.goto(pathToFileURL(reader).href, { waitUntil: 'load', timeout: 60_000 })
+    page.on('request', request => {
+      if (/^https?:/i.test(request.url())) errors.push('Unexpected network request: ' + request.url().slice(0, 100))
+    })
+    // A hidden film can defer the top-level load event. Check every scene and
+    // image directly here, then require actual decoding and playback on entry.
+    await page.goto(pathToFileURL(reader).href, { waitUntil: 'domcontentloaded', timeout: 30_000 })
+    await expect.poll(() => page.locator('section[data-page]').evaluateAll((sections, count) => {
+      if (sections.length !== count) return ['pages: ' + sections.length]
+      return sections.flatMap(section => {
+        const doc = section.querySelector('iframe')?.contentDocument
+        return doc?.querySelector('main') && doc.readyState !== 'loading' && [...doc.images].every(image => image.complete)
+          ? [] : [section.getAttribute('data-page')]
+      })
+    }, scenes.length), { timeout: 30_000 }).toEqual([])
     const active = page.locator('section[data-page]:not([hidden])')
     // Check the placed HTML objects, including the three feedback states,
     // independently of the conversion code. The experiment has its own frame.
@@ -203,13 +215,18 @@ it('深蓝之下 · 第 8 幕移到第 5 幕，人工决策和两处交互经 AI
     for (let i = 1; i < byOrder.length; i++) {
       tour.push(await click('#next'))
       if (byOrder[i] === 'crossota') {
-        await expect.poll(() => film.evaluate((v: HTMLVideoElement) => v.paused ? 0 : v.currentTime)).toBeGreaterThan(before.time)
+        await expect.poll(() => film.evaluate((v: HTMLVideoElement) => {
+          if (v.error) throw new Error('Crossota playback ' + v.error.code + ': ' + v.error.message)
+          return v.paused || v.videoWidth === 0 ? 0 : v.currentTime
+        }), { timeout: 10_000 }).toBeGreaterThan(before.time)
       }
     }
     expect(tour).toEqual(byOrder)
     expect(await film.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true)
 
-    await choose('#toc', '[data-jump="route"]')
+    await choose('#toc', '[data-jump="crossota"]')
+    await active.frameLocator('iframe').locator('footer button[data-jump="route"]').click()
+    await expect.poll(() => active.getAttribute('data-page')).toBe('route')
     const route = active.frameLocator('iframe')
     const ocean = route.frameLocator('iframe[aria-hidden]').locator('canvas')
     await expect.poll(() => ocean.evaluate((c: HTMLCanvasElement) =>

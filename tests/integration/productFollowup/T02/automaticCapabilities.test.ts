@@ -66,5 +66,9 @@ it('reading a Chinese teaching method keeps ordinary read inspect and original r
     expect(await host.tools.execute('method', 'inspect-again', { name: 'inspect', input: { target: handle } })).toMatchObject({ kind: 'read' })
     expect(await host.tools.execute('method', 'cannot-write', { name: 'text.replace', input: { target: handle, content: '不应写入' } })).toMatchObject({ kind: 'error' })
     expect(await host.internalAPI.read(initial.documentId)).toMatchObject({ revision: 0, model: { source: '教师原稿' } })
-  } finally { await host.tools.stop('method'); await fs.rm(directory, { recursive: true, force: true }) }
+  } finally {
+    await host.tools.stop('method')
+    await closeTestDocuments(host)
+    await fs.rm(directory, { recursive: true, force: true })
+  }
 })

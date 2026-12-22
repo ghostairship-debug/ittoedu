@@ -25,6 +25,7 @@ import { compileWorkflowPlan, workflowTaskIdentity, type WorkflowPlan } from '..
 import { artifactDeliverySource } from '../../src/core/tools/HostArtifactTools'
 import type { AgentFileContext } from '../../src/core/tools/AgentFileTools'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 import { AgentFileService } from '../../src/main/workbench/execution/AgentFileService'
 import { ExecutionEngine } from '../../src/main/workbench/execution/ExecutionEngine'
 import { ExecutionRunStore } from '../../src/main/workbench/execution/ExecutionRunStore'
@@ -313,7 +314,9 @@ async function verifyPresentationDelivery(mismatchedDestination = false) {
   { actor: 'human' })
   assert.equal(humanEdit.status, 'applied')
   assert.equal(modelToProjectData(session.read().model).deck.pages[0]!.title, '我接手后改的标题')
-  const cold = await new DocumentHostService(path.join(h.directory, 'cold')).open(path.join(h.workspaceRoot, filename))
+  const coldHost = new DocumentHostService(path.join(h.directory, 'cold'))
+  cleanups.push(() => closeTestDocuments(coldHost))
+  const cold = await coldHost.open(path.join(h.workspaceRoot, filename))
   const project = modelToProjectData(cold.model)
   assert.deepEqual(project.deck.pages.map(page => page.title), ['观察水色', '对照记录'])
   const [first, second] = project.deck.pages
@@ -381,6 +384,7 @@ async function fixture(parentStep: (request: ModelRequest, turn: number) => Repl
   cleanups.push(() => fs.rm(directory, { recursive: true, force: true, maxRetries: 8, retryDelay: 25 }))
   const workspaceRoot = path.join(directory, 'workspace'); await fs.mkdir(workspaceRoot)
   const host = new DocumentHostService(path.join(directory, 'documents')), files = new AgentFileService(host)
+  cleanups.push(() => closeTestDocuments(host))
   const runs = new ExecutionRunStore(path.join(directory, 'runs')), events = new ExecutionEventStore({ directory: path.join(directory, 'events') })
   const grants = new Map<string, ToolRunGrant>(), signals = new Map<string, AbortController>()
   const requests: Array<{ request: ModelRequest; brief: Brief }> = [], providerErrors: unknown[] = [], turns = new Map<string, number>()

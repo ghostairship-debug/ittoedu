@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, it, vi } from 'vitest';
 import { AcpRepairRequired, prepareAcpAgent, rollbackAcpAgent } from '../../src/main/workbench/external/acp/AcpAgentRuntime';
 import { readManagedPair } from '../../src/main/workbench/external/acp/AcpAgentDiscovery';
+import { checkCommand } from '../../src/main/workbench/external/acp/AcpRuntimeInstall';
 
 const windows = process.platform === 'win32';
 const roots: string[] = [];
@@ -50,6 +51,10 @@ async function fixture() {
       const start = Date.now();
       while (!fs.existsSync(env.LOG+'.release') && Date.now() - start < 6000) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20);
     }
+    if (args[0] === '--version') {
+      process.stdout.write(env.LATEST.padEnd(Number(env.VERSION_BYTES), ' '));
+      return;
+    }
     if (args[0] === 'view') {
       if (env.FAIL_VIEW === args[1]) process.exit(3);
       console.log(JSON.stringify(env.LATEST)); process.exit(0);
@@ -67,14 +72,35 @@ async function fixture() {
     fs.writeFileSync(path.join(dir, command + ${JSON.stringify(windows ? '.cmd' : '')}),
       ${JSON.stringify(wrapper + invoke(server))} + ' ' + version + ' ' + (env.PROTOCOL || '2') + ' ' + ${JSON.stringify(args)} + '\\n', {mode: 0o755});
   `);
-  await launcher('npm', invoke(script) + ' ' + args);
+  const npm = await launcher('npm', invoke(script) + ' ' + args);
   const root = path.join(runtimeDirectory, 'codex');
-  return { cwd, runtimeDirectory, root, env, launcher, repair: true, calls: () => readFile(env.LOG!, 'utf8'), events: () => readFile(events, 'utf8'),
+  return { cwd, runtimeDirectory, root, env, launcher, npm, repair: true, calls: () => readFile(env.LOG!, 'utf8'), events: () => readFile(events, 'utf8'),
     release: () => writeFile(env.LOG! + '.release', ''), adapter: invoke(server) + ' 2.5.0 2 ' + args,
     expireAdapter: () => utimes(path.join(root, 'adapter.checked'), 0, 0) };
 }
 
 describe('ACP new connection runtime', () => {
+  it('keeps the output limit reason and code when a version command writes more than one MiB', async () => {
+    const f = await fixture();
+    f.env.VERSION_BYTES = String(1024 * 1024 + 1);
+    await assert.rejects(checkCommand(f.npm, f.env), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', message: /输出过长/ });
+  });
+
+  it('keeps the timeout reason and code when a running version command stalls', async () => {
+    const f = await fixture();
+    f.env.HOLD = '--version';
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    try {
+      const version = checkCommand(f.npm, f.env);
+      // Trigger only the version deadline once the actual child is running.
+      const expire = timers.mock.calls.find(([, delay]) => delay === 10_000)?.[0];
+      assert.ok(typeof expire === 'function');
+      await vi.waitFor(async () => assert.match(await f.calls(), /--version/));
+      expire();
+      await assert.rejects(version, { code: 'ETIMEDOUT', message: /超时/ });
+    } finally { timers.mockRestore(); await f.release(); }
+  });
+
   it('serves the working pair during a deduplicated background update and switches only new connections after initialize', async () => {
     const f = await fixture();
     const local = await f.launcher('codex', 'echo codex-cli 0.170.0');

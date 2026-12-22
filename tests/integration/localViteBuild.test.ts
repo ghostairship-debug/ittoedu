@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { promises as fs } from 'node:fs'
+import { promises as fs, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -73,6 +73,17 @@ it('runs only the confirmed npm script with relative URLs, preserving dist on su
   expect(await fs.readdir(path.join(root, 'dist'))).toEqual(['index.html'])
 }, 20_000)
 
+function linuxProcessState(pid: number) {
+  try {
+    const status = readFileSync(`/proc/${pid}/status`, 'utf8')
+    return /^State:\s+(\S)/m.exec(status)?.[1]
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ESRCH') return 'gone'
+    throw error
+  }
+}
+
 it('stops the running Vite child before cancellation returns', async () => {
   await manifest('vite build')
   await fs.writeFile(path.join(root, 'vite.config.mjs'), `
@@ -85,8 +96,15 @@ it('stops the running Vite child before cancellation returns', async () => {
   const cancelled = expect(runViteBuild(root, out, lifetime.signal)).rejects.toThrow('停止构建')
   await expect.poll(() => readPid().catch(() => 0), { timeout: 10_000 }).toBeGreaterThan(0)
   const pid = await readPid()
+  expect(process.kill(pid, 0)).toBe(true)
+  if (process.platform === 'linux') expect(linuxProcessState(pid)).toMatch(/^[RSD]$/)
   lifetime.abort(new Error('停止构建'))
   await cancelled
-  expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
+  if (process.platform === 'linux') {
+    // kill(pid, 0) also succeeds for a dead grandchild awaiting reaping. Check immediately, without a grace period.
+    expect(['gone', 'Z', 'X']).toContain(linuxProcessState(pid))
+  } else {
+    expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
+  }
   expect(await fs.readFile(path.join(root, 'dist/index.html'), 'utf8')).toBe('已有构建')
 }, 20_000)

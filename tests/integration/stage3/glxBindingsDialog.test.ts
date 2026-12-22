@@ -85,14 +85,22 @@ it('binds visible fields and previews an Excel range, open cells and a trial in 
     await page.locator('.glx-bind-preview strong').filter({ hasText: /^41$/ }).waitFor()
     const box = page.locator('textarea')
     expect(await box.inputValue()).toBe('本场 40 人')
-    // Anchor at the same text offset regardless of read-only Home handling or line wrapping.
-    await box.evaluate((el: HTMLTextAreaElement) => {
-      el.focus()
-      const start = el.value.indexOf('40')
-      el.setSelectionRange(start, start)
+    // Drag across just the digits. Read-only caret keys and whether a double-
+    // click includes the following space vary between operating systems.
+    await box.scrollIntoViewIfNeeded()
+    const range = await box.evaluate((el: HTMLTextAreaElement) => {
+      const style = getComputedStyle(el), rect = el.getBoundingClientRect()
+      const ctx = document.createElement('canvas').getContext('2d')!
+      ctx.font = style.font
+      const prefix = el.value.slice(0, el.value.indexOf('40'))
+      const left = rect.left + el.clientLeft + parseFloat(style.paddingLeft)
+      return { start: left + ctx.measureText(prefix).width, end: left + ctx.measureText(prefix + '40').width,
+        y: rect.top + el.clientTop + parseFloat(style.paddingTop) + parseFloat(style.fontSize) / 2 }
     })
-    await box.press('Shift+ArrowRight')
-    await box.press('Shift+ArrowRight')
+    await page.mouse.move(range.start, range.y)
+    await page.mouse.down()
+    await page.mouse.move(range.end, range.y, { steps: 5 })
+    await page.mouse.up()
     expect(await box.evaluate((el: HTMLTextAreaElement) => el.value.slice(el.selectionStart, el.selectionEnd))).toBe('40')
     await page.locator('.glx-bind-preview span').filter({ hasText: /^40$/ }).waitFor()
     await apply('建立联动')

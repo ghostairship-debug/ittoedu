@@ -26,10 +26,15 @@ async function run(command: string, args: string[], cwd: string, env: NodeJS.Pro
     stdio: ['ignore', 'pipe', 'pipe'] });
   let stopping: Promise<void> | undefined, failure: Error | undefined;
   const stop = () => {
-    stopping ??= terminateCommandTree(child).catch(() => { child.kill('SIGKILL'); }).finally(() => {
+    if (stopping) return;
+    // Let close observe EOF from the installer before removing its staging directory.
+    // Only abandon inherited readers if the Windows wrapper is already gone.
+    if (process.platform === 'win32' && (child.exitCode !== null || child.signalCode !== null)) {
       child.stdout.destroy();
       child.stderr.destroy();
-    });
+      return;
+    }
+    stopping = terminateCommandTree(child).catch(() => { child.kill('SIGKILL'); });
   };
   // Keep execFile's previous one MiB bound per stream, including npm --json failures.
   const collect = (stream: typeof child.stdout) => {
@@ -45,7 +50,11 @@ async function run(command: string, args: string[], cwd: string, env: NodeJS.Pro
   };
   const stdout = collect(child.stdout), stderr = collect(child.stderr);
   signal?.addEventListener('abort', stop, { once: true });
-  const timer = timeout ? setTimeout(() => { failure = new Error('Agent 命令执行超时'); stop(); }, timeout) : undefined;
+  const timer = timeout ? setTimeout(() => {
+    if (stopping) return;
+    failure = Object.assign(new Error('Agent 命令执行超时'), { code: 'ETIMEDOUT' });
+    stop();
+  }, timeout) : undefined;
   try {
     const [code] = await once(child, 'close');
     if (stopping) await stopping;
@@ -60,7 +69,7 @@ async function run(command: string, args: string[], cwd: string, env: NodeJS.Pro
     if (args.includes('--json') && stdout) {
       try { npm = JSON.parse(stdout)?.error; } catch { /* Older npm versions may only report stderr. */ }
     }
-    const detail = (typeof npm?.summary === 'string' && npm.summary || stderr || '').trim().slice(0, 240);
+    const detail = (failure?.message || typeof npm?.summary === 'string' && npm.summary || stderr || '').trim().slice(0, 240);
     const status = typeof npm?.code === 'string' ? npm.code : code;
     const message = `未能${step}${status == null ? '' : '（' + status + '）'}${detail ? '，' + detail : ''}`;
     throw Object.assign(new Error(message, { cause }), { code: status });
