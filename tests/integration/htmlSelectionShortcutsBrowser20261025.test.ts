@@ -13,7 +13,7 @@ import { readHtmlAuthoringRecords } from '../../src/shared/html/htmlAuthoringRec
 import type { HtmlPreviewRequest } from '../../src/shared/workbench/htmlPreview'
 
 type Clipboard = { text: string; keys: string[] }
-type ShortcutWindow = typeof window & { localClipboard: Clipboard }
+type ShortcutWindow = typeof window & { localClipboard: Clipboard; resizedTarget?: string }
 
 // Install in every frame before any document loads. A trusted key may never
 // fall through to the OS clipboard, even if preview focus unexpectedly moves.
@@ -55,6 +55,31 @@ const seedClipboard = (page: Page, text: string) => page.evaluate(value => {
   ;(window as ShortcutWindow).localClipboard.text = value
 }, text)
 
+// A resize remeasures the selected field. Wait for the controller's reply
+// in the preview so its new observation is current before the cut commits.
+async function resizeDuringCut(page: Page, handle: string) {
+  const preview = page.frameLocator('iframe[title="HTML 预览"]').locator('html')
+  await preview.evaluate((_, handle) => {
+    window.addEventListener('resize', () => {
+      function acknowledge({ data }: MessageEvent) {
+        if (data?.type !== 'html-preview.selection' || data.handle !== handle || !data.editable) return
+        window.removeEventListener('message', acknowledge)
+        ;(window as ShortcutWindow).resizedTarget = handle
+      }
+      window.addEventListener('message', acknowledge)
+    }, { once: true })
+  }, handle)
+  await page.setViewportSize({ width: 1030, height: 700 })
+  await expect.poll(() => preview.evaluate(() => (window as ShortcutWindow).resizedTarget), { timeout: 5_000 }).toBe(handle)
+}
+
+// Paste may be queued while Main renews the cut field. Observe the resulting
+// patch on that field, then check exact whitespace and history after the write.
+async function expectPastedText(field: Locator, text: string) {
+  await field.filter({ hasText: text }).waitFor({ state: 'attached', timeout: 5_000 })
+  expect(await field.textContent()).toBe(text)
+}
+
 it('cuts and pastes the same selected HTML field through real keys and Main, retains formal undo/redo, and saves a cold-rebindable empty duplicate', async () => {
   const output = process.env.AI_SCRATCH ?? path.resolve('output/html-shortcuts-20261025')
   await fs.mkdir(output, { recursive: true })
@@ -87,6 +112,8 @@ it('cuts and pastes the same selected HTML field through real keys and Main, ret
     })
     await page.exposeFunction('htmlShortcutCall', async (request: HtmlPreviewRequest) => {
       requests.push(request)
+      if (request.type === 'html-preview.edit' && request.leaseId === lease.leaseId && request.baseRevision === initial.revision)
+        await resizeDuringCut(page, request.target)
       const snapshot = await host.internalAPI.read(owner.initial.documentId)
       const editContext = { lease: owner.lease, tabId: 'shortcut-tab', snapshot, bindingPath: owner.filename, rootRealPath: directory, entryRealPath: owner.filename }
       const response = request.type === 'html-preview.resolve-target' ? await service.resolveTarget(request, editContext)
@@ -119,15 +146,16 @@ it('cuts and pastes the same selected HTML field through real keys and Main, ret
     expect(await clipboard(page)).toEqual({ text: 'A', keys: ['copy'] })
     await seedClipboard(page, 'replace on cut')
     await pressClipboardKey(page, 'X')
-    await expect.poll(async () => (await host.internalAPI.read(initial.documentId)).undoDepth).toBe(1)
+    await expect.poll(async () => (await host.internalAPI.read(initial.documentId)).undoDepth, { timeout: 5_000 }).toBe(1)
     await expect.poll(() => first.textContent()).toBe('')
     expect(await second.textContent()).toBe('A')
     expect(await clipboard(page)).toEqual({ text: 'A', keys: ['copy', 'cut'] })
     const pasted = 'Pasted <literal>\nline'
     await seedClipboard(page, pasted)
     await pressClipboardKey(page, 'V')
-    await expect.poll(async () => (await host.internalAPI.read(initial.documentId)).undoDepth).toBe(2)
-    await expect.poll(() => first.textContent()).toBe(pasted)
+    expect(await clipboard(page)).toEqual({ text: pasted, keys: ['copy', 'cut', 'paste'] })
+    await expectPastedText(first, pasted)
+    expect((await host.internalAPI.read(initial.documentId)).undoDepth).toBe(2)
     stage = 'undo-redo'
     await page.keyboard.press('Control+Z')
     await expect.poll(() => first.textContent()).toBe('')
@@ -193,7 +221,7 @@ it('cuts and pastes the same selected HTML field through real keys and Main, ret
     expect(await clipboard(page)).toEqual({ text: 'Nested current', keys: ['cut'] })
     await seedClipboard(page, 'Nested changed')
     await pressClipboardKey(page, 'V')
-    await expect.poll(() => inner.locator('#target').textContent()).toBe('Nested changed')
+    await expectPastedText(inner.locator('#target'), 'Nested changed')
     expect(await clipboard(page)).toEqual({ text: 'Nested changed', keys: ['cut', 'paste'] })
     expect(await inner.locator('p').nth(1).textContent()).toBe('Keep nested')
     expect((await host.internalAPI.read(nested.documentId)).undoDepth).toBe(2)

@@ -4,15 +4,21 @@ import path from 'node:path'
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createMarkdownTestHost } from '../helpers/markdownDocumentHost'
+import { testDocumentHosts } from '../helpers/closeTestDocuments'
 import { DocumentFileSession, type RecoverableDocumentFilePort } from '../../src/renderer/documentFiles/documentFileSession'
 import { useDocumentTabsController } from '../../src/renderer/lessonWorkspace/controller/useDocumentTabsController'
 import { createGlxModel } from '../../src/core/drivers/GlxV2Driver'
 
+const hosts = testDocumentHosts()
 const roots: string[] = []
-afterEach(async () => { cleanup(); vi.unstubAllGlobals(); for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }) })
+afterEach(async () => {
+  cleanup()
+  try { await hosts.close() } finally { vi.unstubAllGlobals() }
+  for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true })
+})
 async function fixture() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-tabs-')); roots.push(root)
-  const h = createMarkdownTestHost(root)
+  const h = hosts.track(createMarkdownTestHost(root))
   const unavailable = async (): Promise<never> => { throw new Error('Legacy file path must not be used for an untitled document') }
   const port: RecoverableDocumentFilePort = { documents: h.documents, openDocument: unavailable, saveDocument: unavailable, watchDocument: () => () => {},  }
   return { ...h, root, port }

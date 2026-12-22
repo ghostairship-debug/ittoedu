@@ -6,10 +6,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { prepareMarkdownMoveResources } from '../../src/main/workbench/markdownMoveResources'
 import { readDocumentFileVersion } from '../../src/main/workbench/documentJournal'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { testDocumentHosts } from '../helpers/closeTestDocuments'
 
+const hosts = testDocumentHosts()
 const roots: string[] = []
 afterEach(async () => {
   vi.restoreAllMocks()
+  await hosts.close()
   for (const root of roots.splice(0)) {
     if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('Unexpected fixture directory')
     await fs.rm(root, { recursive: true, force: true })
@@ -36,7 +39,7 @@ async function fixture() {
 }
 describe('Markdown move resource preparation', () => {
   it('CA-101 a queued stopped Markdown move does not publish attachments before its document check', async () => {
-    const f = await fixture(), host = new DocumentHostService(path.join(f.root, 'journal'))
+    const f = await fixture(), host = hosts.track(new DocumentHostService(path.join(f.root, 'journal')))
     const workspace = await host.files.registerRoot(f.root)
     const directories = await host.files.listChildren({ workspaceId: workspace.workspaceId, directoryEntryId: workspace.rootEntryId })
     const from = directories.entries.find(entry => entry.status === 'accessible' && entry.name === 'from')!
@@ -87,7 +90,7 @@ describe('Markdown move resource preparation', () => {
     expect(await fs.readFile(f.source, 'utf8')).toBe(f.body)
     await expect(fs.access(f.target)).rejects.toMatchObject({ code: 'ENOENT' })
     await fs.rename(f.source, f.target)
-    const host = new DocumentHostService(path.join(f.root, 'journal'))
+    const host = hosts.track(new DocumentHostService(path.join(f.root, 'journal')))
     const reopened = await host.internalAPI.open(f.target)
     expect(reopened.model).toMatchObject({ kind: 'markdown', source: f.body })
     expect(Buffer.from(reopened.model.resources.assets['assets/a.png']!).toString()).toBe('image-a')

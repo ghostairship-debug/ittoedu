@@ -117,6 +117,54 @@ it.each([[0, 'p'], [2, 'p'], [0, 'other']] as const)('restores only the formatte
   } finally { controller.dispose(); window.desktopAPI = original }
 })
 
+it.each(['resize', 'other', 'clear', 'different-source'])('retains an edit across a passive measurement only at the same address (%s)', async action => {
+  const iframe = document.createElement('iframe'); document.body.append(iframe)
+  const onTarget = vi.fn()
+  let release!: () => void, start = 0, seq = 0
+  const writing = new Promise<void>(resolve => { release = resolve })
+  vi.stubGlobal('desktopAPI', { workspaceFiles: async ({ type, targets, revision }: {
+    type: string; targets: HtmlTargetReport[]; revision: number
+  }) => {
+    if (type === 'html-preview.edit') {
+      await writing
+      return { status: 'applied', revision: 2, patch: { kind: 'text', value: '' } }
+    }
+    return { revision, targets: targets.map(({ handle }) => ({ handle, status: 'editable',
+      locator: { revision, elementSpan: { start, end: start + 10 } } })) }
+  } })
+  vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation(() => {})
+  const controller = new HtmlPreviewController(iframe, { leaseId: 'lease', loadId: 'load', documentId: 'doc', epoch: 'epoch',
+    revision: 1, bindingVersion: 1, url: 'https://preview.invalid/' }, {
+    onTarget, onReady: vi.fn(), onEditModeReady: vi.fn(), onPage: vi.fn(), onEditing: vi.fn(),
+    onApplied: vi.fn(), onEditSettled: vi.fn(), onPatchMismatch: vi.fn(),
+  })
+  const hit = async (handle: string, intent: 'select' | 'observe', x: number) => {
+    window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: {
+      protocol: 1, leaseId: 'lease', loadId: 'load', seq: ++seq, event: 'targets', intent,
+      targets: [{ handle, kind: 'text', domPath: [], sectionOrder: null, rawText: 'A', attributeName: null,
+        rect: { x, y: 0, width: 100, height: 40 }, scriptCreated: false }],
+    } }))
+    await Promise.resolve()
+    expect(onTarget.mock.lastCall?.[0]?.report).toMatchObject({ handle, rect: { x } })
+  }
+  try {
+    controller.setEditMode(true)
+    await hit('first', 'select', 0)
+    const cut = controller.editText('')
+    if (action === 'different-source') start = 20
+    if (action === 'clear') controller.clearSelection()
+    else if (action === 'other') await hit('second', 'select', 100)
+    else await hit('first', 'observe', 50)
+    onTarget.mockClear()
+    release()
+    expect(await cut).toMatchObject({ status: 'applied' })
+    if (action === 'resize') {
+      expect(onTarget.mock.lastCall?.[0]).toMatchObject({ report: { handle: 'first', rawText: '', rect: { x: 50 } },
+        resolved: { status: 'editable', locator: { revision: 2 } } })
+    } else expect(onTarget).not.toHaveBeenCalled()
+  } finally { controller.dispose() }
+})
+
 it('retains the current pointer range and word intent while its source target is resolving', async () => {
   const iframe = document.createElement('iframe'); document.body.append(iframe)
   const original = window.desktopAPI, onTarget = vi.fn(), pending: Array<(value: unknown) => void> = []

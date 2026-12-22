@@ -467,8 +467,14 @@ export class HtmlPreviewController {
             loadId: this.lease.loadId, records: result.patch.authoringRecords }, '*')
           this.events.onApplied(result.revision, result.patch, target.report.rawText)
         }
-        if (this.selected === target && !superseded) {
-          const report = { ...target.report, rawText: result.patch.value }
+        // A resize can remeasure the selected field while Main applies the edit.
+        // Keep its latest box only when the passive report still names the
+        // same handle and the same Main-resolved address at the old revision.
+        const current = this.selected
+        if (!superseded && current && (current === target || (!current.intent &&
+          current.report.handle === target.report.handle && current.resolved.status === 'editable' &&
+          equalComponentValue(current.resolved.locator, target.resolved.locator)))) {
+          const report = { ...current.report, rawText: result.patch.value }
           if (frame && report.geometry && change.kind === 'geometry') {
             const previous = report.geometry, offset = previous.sourceOffset
             report.geometry = { ...previous, frame, author: {},
@@ -493,7 +499,7 @@ export class HtmlPreviewController {
               leaseId: this.lease.leaseId, loadId: this.lease.loadId, revision: result.revision, targets: [report] })
             if (refreshed.revision === result.revision && refreshed.targets[0]) retained = { report, resolved: refreshed.targets[0] }
           } catch { /* The edit receipt remains applied; the next explicit hit can resolve its current address. */ }
-          if (this.selected === target && this.revision === result.revision) this.select(retained)
+          if (this.selected === current && this.revision === result.revision) this.select(retained)
           this.iframe.contentWindow?.postMessage({ type: 'html-preview.refresh-targets', loadId: this.lease.loadId }, '*')
         }
       }

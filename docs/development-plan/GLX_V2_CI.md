@@ -155,3 +155,11 @@
 [07cc843b3 的产品作业](https://github.com/ghostairship-debug/ittoedu/actions/runs/50954618245/job/157302403815)通过 5,482 项、跳过 28 项。唯一失败来自 [g20ObservedFileCommit](../../tests/integration/g20ObservedFileCommit.test.ts) 清除日志目录时的 `ENOTEMPTY`。现与其他文件一样，先关测试文档、等索引写完再删目录。保留人工改稿冲突及非重叠合并断言，Windows 4/4 通过。
 
 [试算图表](../../tests/unit/refreshTrialFigure.test.ts) 5 项虽过，两次测试过早关闭网页，导致排队中的图表刷新访问已销毁的文档。现在确认图表显示 80.0% 和 68.3% 后再关闭，本机 5/5 通过且无该异常。[独立验证](https://github.com/ghostairship-debug/ittoedu/actions/runs/50954618245/job/157302403870)另列 69 项待审输入，只有 3 项由本次提交直接修改，其余为相对受保护基线的差异。
+
+[a1b147b87 的产品作业](https://github.com/ghostairship-debug/ittoedu/actions/runs/50958028251/job/157313715780)覆盖 909 个文件。上述两份文件分别为 4/4、5/5，试算图表没有再报错。新增的两条列表覆盖反例连同已有用例 42/42 通过。总计 5,374 项通过、28 项跳过、4 项失败。[独立验证](https://github.com/ghostairship-debug/ittoedu/actions/runs/50958028251/job/157313715687)对本轮所选输入另列 8 项待审。
+
+这次出现失败的四个文件在上一轮均通过。按失败位置检查得出以下结果。
+
+- Markdown 资源随文件移动和多标签页两例在结束后删除临时目录时出现 `ENOTEMPTY`。同样等文档宿主关闭后才删除目录，两份文件在 Windows 共 7/7 通过。
+- [选择图片](../../tests/unit/htmlImageResults.test.tsx)在搜索框已显示、缩略图组件尚未开始读取时，检查到的读取次数为 0。改为确认首屏四张缩略图和筛选出的旧图已经显示，再检查准确读取次数、原图选择和切换工作区立即撤去旧图片。Windows 6/6 通过。
+- [真按键剪切粘贴](../../tests/integration/htmlSelectionShortcutsBrowser20261025.test.ts)在连续粘贴后未得到第二条撤销记录。Linux 原始日志不足以区分原因。Windows 将剪切后的字段定位回执延迟 1.25 秒，可复现原先 1 秒检查失败。另在剪切写入期间改变窗口大小，即使等 5 秒也不会提交第二次写入。两种情形分别处理，保留真实连续按键，等待目标段落显示后逐字符校验，再核对主进程撤销深度。桌面控制器已修正同一字段重新测量后丢失版本绑定的问题。常规、延迟定位、嵌套页面样式写入时调整窗口三种浏览器运行均通过。另有控制器、拖动和 HTML 轻编辑专项 50/50 通过。
