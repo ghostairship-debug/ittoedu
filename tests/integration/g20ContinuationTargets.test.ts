@@ -7,14 +7,16 @@ import { randomUUID } from 'node:crypto'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { continueDocumentTargets } from '../../src/main/workbench/execution/continuationTargets'
 import type { ExecutionDocumentReference } from '../../src/shared/workbench/executionDesktop'
+import { testDocumentHosts } from '../helpers/closeTestDocuments'
 
+const hosts = testDocumentHosts()
 const roots: string[] = []
-afterEach(async () => { for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }) })
+afterEach(async () => { await hosts.close(); for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }) })
 it('continues Markdown source ranges through own ACK and disjoint edits, retaining durable provenance while requiring a fresh grant after restart', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-document-resume-')); roots.push(root)
   const file = path.join(root, 'source.md')
   await fs.writeFile(file, '开头正文结尾')
-  const host = new DocumentHostService(path.join(root, 'journal')), opened = await host.open(file)
+  const host = hosts.track(new DocumentHostService(path.join(root, 'journal'))), opened = await host.open(file)
   const target = { kind: 'markdown-range' as const, from: 2, to: 4 }
   const reference: ExecutionDocumentReference = { documentId: opened.documentId, epoch: opened.epoch, revision: opened.revision, writable: [target], selection: [target] }
   await host.tools.beginRun({ runId: 'own-run', actor: 'agent', documents: [{ documentId: opened.documentId, writable: [target] }] })
@@ -36,7 +38,7 @@ it('continues Markdown source ranges through own ACK and disjoint edits, retaini
   const beforeConflict = session.read()
   await expect(continueDocumentTargets(session, reference, new Set(['own-run']))).rejects.toThrow()
   expect(session.read()).toEqual(beforeConflict)
-  const restarted = new DocumentHostService(path.join(root, 'journal'))
+  const restarted = hosts.track(new DocumentHostService(path.join(root, 'journal')))
   await restarted.internalAPI.restore(opened.documentId)
   const recovered = restarted.registry.get(opened.documentId), cold = recovered.read()
   expect(cold.epoch).not.toBe(reference.epoch)

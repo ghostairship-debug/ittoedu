@@ -31,7 +31,7 @@ const definitions = [
       ticket: text, keys: array({ type: ['integer', 'string'] }), job: text, after: number, waitMs: number, detail: text }) },
   { name: 'file.grep', description: '搜索正文，返回同一视图内的匹配位置和上下文。', inputSchema:
     fields({ ...read, query: { anyOf: [text, strings] } }, 'query') },
-  { name: 'file.write', description: 'create 仅新建。按 kind 或后缀新建空白 .glx、.docx、.xlsx、.pptx，省略 content 或传空串。文本须给 content，省略 path 和 name 建未命名稿，from 可指定副本来源。GLX 内用 source=project 和相对 path 新建原件，Office 原件的 from 可填工作区路径或计算成果的 source。Office 工具按 project:路径读写原件，工程工具负责排版。replace 用 content 替换当前稿。', inputSchema:
+  { name: 'file.write', description: 'create 仅新建。按 kind 或后缀新建空白 .glx、.docx、.xlsx、.pptx，省略 content 或传空串。文本须给 content，省略 path 和 name 建未命名稿，from 可指定副本来源。工程内用 source=project 和相对 path 新建原件，Office 原件的 from 可填工作区路径或计算成果的 source。Office 工具按 project:路径读写原件，工程工具负责排版。replace 用 content 替换当前稿。', inputSchema:
     fields({ ...location, source: choice('project', 'workspace'), mode: choice('create', 'replace'), kind: writeKinds,
       name: text, content: text, from: text, expectedVersion: text, prepareParent: bool }, 'mode') },
   { name: 'file.patch', description: '在同一版按 oldText 和 newText 精确修改，或用 edits 原子修改多处。重名时给原稿 UTF-16 范围。', inputSchema:

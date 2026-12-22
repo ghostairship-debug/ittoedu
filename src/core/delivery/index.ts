@@ -1,5 +1,6 @@
 import { indexHtmlElements } from '../../shared/html/htmlSourceScanner'
 import { isGlxImage, renderGlxImage } from '../../shared/workbench/glxImageDisplay'
+import { columnName, position } from '../../shared/workbench/xlsxCoordinates'
 import { parseProject, type ProjectData, type ProjectInput } from '../v2/guolingProject'
 import { compileHtml, escapeHtml, mediaSource, minify, readerOnly, ReaderSources, renderTextOriginal, type ResolveMedia } from './html'
 import { clipPlayback, renderMedia } from './media'
@@ -27,12 +28,40 @@ export interface DeliveryResult {
 
 const script = async (code: string) => code ? '<script>' + await minify(code) + '</script>' : ''
 
+const tableStyles = 'table.workbook{border-collapse:collapse;width:100%;font:14px/1.35 system-ui,sans-serif;font-variant-numeric:tabular-nums;color:#182636;background:white}' +
+  '.workbook caption{text-align:left;font-weight:600;padding:4px 7px;background:#fff}' +
+  '.workbook th,.workbook td{padding:3px 6px;border:1px solid #d8e0e8}.workbook th{font-size:12px;color:#475569;background:#eff4f8}' +
+  '.workbook thead th{position:sticky;top:0}.workbook td{white-space:pre-wrap;overflow-wrap:anywhere;min-width:3em}.workbook td.number{text-align:right}'
+
+// Leave holes between published cells without allocating the entire sheet.
+function emptyColumns(count: number) {
+  let html = ''
+  // HTML limits a single colspan to 1000 columns.
+  for (; count > 0; count -= 1000) html += '<td colspan="' + Math.min(count, 1000) + '"></td>'
+  return html
+}
+
 function workbookView(sheets: PublicSheets, path: string) {
   const readings = sheets.get(path)
   if (!readings?.some(sheet => Object.keys(sheet.cells).length)) throw new Error('请先为 ' + path + ' 选择读者可见的单元格（数据联动 → 公开单元格）。')
-  return readings.map(sheet => '<table><caption>' + escapeHtml(sheet.name) + '</caption>' +
-    Object.entries(sheet.cells).map(([cell, value]) =>
-      '<tr><th>' + cell + '</th><td>' + escapeHtml(String(value ?? '')) + '</td></tr>').join('') + '</table>').join('')
+  return readings.map(sheet => {
+    const cells = Object.entries(sheet.cells).map(([address, value]) => ({ ...position(address)!, address, value }))
+      .sort((a, b) => a.column - b.column)
+    const columns = new Set<number>(), rows = new Map<number, { end: number; html: string }>()
+    for (const { row, column, address, value } of cells) {
+      columns.add(column)
+      const line = rows.get(row) ?? { end: 0, html: '' }
+      line.html += emptyColumns(columns.size - 1 - line.end) +
+        '<td title="' + address + '"' + (typeof value === 'number' ? ' class="number"' : '') + '>' + escapeHtml(String(value ?? '')) + '</td>'
+      line.end = columns.size
+      rows.set(row, line)
+    }
+    return '<table class="workbook"><caption>' + escapeHtml(sheet.name) + '</caption><thead><tr><th></th>' +
+      [...columns].map(column => '<th scope="col">' + columnName(column) + '</th>').join('') + '</tr></thead><tbody>' +
+      [...rows].sort(([a], [b]) => a - b).map(([row, line]) =>
+        '<tr><th scope="row">' + row + '</th>' + line.html + emptyColumns(columns.size - line.end) + '</tr>').join('') +
+      '</tbody></table>'
+  }).join('')
 }
 
 // Frames share one compiled source, not one DOM or one JS global scope.
@@ -105,6 +134,7 @@ async function compose(project: ProjectData, options: DeliveryOptions, sources: 
     // Applying this to the section instead gives nested canvases a 0×0 layout.
     'section[hidden] iframe,[data-block][hidden] iframe{content-visibility:hidden}' +
     [...elements].join(',') + '{display:block;border:0;width:100%;height:100%;object-fit:contain}' +
+    (blocks.some(block => /\.xlsx$/i.test(block.path)) ? tableStyles : '') +
     styles +
     '</style></head><body>' + sections.join('') + controls
   const finish = async (navigation: string) => readerOnly(shell +
