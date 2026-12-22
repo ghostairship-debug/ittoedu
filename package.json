@@ -34,7 +34,6 @@
     "start": "npm run build:desktop && cross-env VITE_DEV_SERVER_URL= tsx scripts/launch-electron.ts .",
     "start:engineering": "npm run build:desktop && cross-env VITE_DEV_SERVER_URL= tsx scripts/launch-electron.ts . --engineering-oauth-profile",
     "generate:ai-capabilities": "tsx scripts/generate-ai-capabilities.ts",
-    "check:core-experience-validation": "tsx scripts/check-core-experience-validation.ts",
     "check:ai-capabilities": "tsx scripts/generate-ai-capabilities.ts --check",
     "generate:contracts": "tsx scripts/generate-contracts.ts",
     "check:contracts": "tsx scripts/generate-contracts.ts --check",
