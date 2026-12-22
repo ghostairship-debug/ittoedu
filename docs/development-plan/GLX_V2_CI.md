@@ -128,3 +128,7 @@
 [2c](../../tests/integration/stage2/2cBenchmark2BlueDescent.test.ts)恢复等待完整 load，固定使用软件渲染，逐幕检查画布尺寸。CI 恢复无头 Edge。Windows 软件渲染下从编译到完成交互，Chrome 13.87 秒、Edge 14.13 秒。Edge 中 2a、2c 和正式交付合计 23 项通过。以上秒数包含生成工程与编译，不能当作单独的网页加载时间。
 
 更新 Electron 构建后，[桌面完整基准](../../tests/e2e/glxStage3Blue.spec.ts)在 Windows 再次通过，用时 1.9 分钟。实走桌面编辑、保存、冷开、独立网页交付、断网导航和真实视频播放。
+
+[恢复无头 Edge 后的 Linux 作业](https://github.com/ghostairship-debug/ittoedu/actions/runs/50944056793/job/157267311950)在 `08c6de246` 共通过 2,326 项用例，含《深蓝之下》两项及 HTML 剪贴板。读者编译于第 22.14 秒完成、完整加载在第 28.55 秒、导航完成于第 47.99 秒。另 8 项跳过，唯一失败是 `htmlDocumentExport` 退出时移除仍在写入的日志目录。补上与其他用例相同的宿主关闭步骤后，本机该文件 8/8 通过。
+
+逐文件对照从 `3f592cf34` 到 `08c6de246` 的六轮 Linux 作业。出现过失败或未捕获异常的 30 个文件中，除上述 HTML 导出测试外，其他 29 个文件均已有后续 Linux 通过记录。[独立验证](https://github.com/ghostairship-debug/ittoedu/actions/runs/50944056793/job/157267311962)没有放行，不能把多次关联复验合称为一次全量通过。

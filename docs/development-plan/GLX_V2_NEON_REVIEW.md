@@ -49,3 +49,9 @@ Neon 复核时假设主稿已删原件，外接副本能直接在 deck 或 canva
 [安装命令](../../src/main/workbench/external/acp/AcpRuntimeInstall.ts)现保留超时、输出超限的错误码和中文原因。正常取消走[进程树终止](../../src/main/workbench/localProjectProcess.ts)并等待管道自然关闭，随后才清理本次安装目录。Windows 包装进程已退出时不再向原进程号发终止命令。未观察到安装目录实际残留，提前关闭管道的判断来自代码时序。
 
 [本机回归](../../tests/unit/acpAgentRuntime.test.ts)启动真实的隔离命令，分别输出 1,048,577 字节、在命令日志出现后触发版本检查计时器，以及阻塞安装后取消。三项均通过。没有在用户环境中实际安装或更新外接工具。第七轮结论限于普通 npm 包装脚本和普通版本命令。
+
+## 第八轮，隐藏页动画与离线交付
+
+[无硬件加速的离线读者](GLX_V2_CI.md#无硬件加速时的离线读者)修正后，Antigravity Neon Extra High 对[正式编译器](../../src/core/delivery/index.ts)、[切页逻辑](../../src/core/delivery/navigation.ts)、原件和 2c 回归做了独立复核。用时 454.06 秒，输入 17,877、输出 65,101（含推理）。未发现该项修正引入的可证实回归。
+
+保留隐藏页和隐藏块的初始尺寸，限制作用于内部 iframe，重新显示后恢复绘制。实测覆盖 20 幕的画布尺寸、离页暂停、返回动画幕、镜头切换和点击跳转。Chrome 与 Edge 都使用 Chromium。没有把两者算作两个浏览器引擎，未验 Firefox、Safari 或需要长期在后台逐帧运算的第三方页面。

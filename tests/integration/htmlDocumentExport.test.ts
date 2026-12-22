@@ -11,6 +11,7 @@ import { exportHtmlDocument } from '../../src/main/workbench/htmlImport/exportHt
 import type { DocumentSnapshot } from '../../src/shared/workbench/document'
 import { htmlDocumentExportSchema } from '../../src/shared/workbench/htmlDocumentExport'
 import { launchTestChromium } from '../helpers/launchTestChromium'
+import { closeTestDocuments } from '../helpers/closeTestDocuments'
 
 const dialog = vi.hoisted(() => ({ showSaveDialog: vi.fn() }))
 vi.mock('electron', () => ({ dialog, app: undefined }))
@@ -23,6 +24,7 @@ beforeEach(async () => {
   dialog.showSaveDialog.mockReset().mockResolvedValue({ canceled: false, filePath: destination })
 })
 afterEach(async () => {
+  await closeTestDocuments(host)
   if (path.dirname(root) === path.resolve(os.tmpdir()) && path.basename(root).startsWith('html-document-export-'))
     await fs.rm(root, { force: true, recursive: true })
 })
