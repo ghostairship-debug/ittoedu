@@ -167,3 +167,5 @@
 [0d6b77056 产品作业](https://github.com/ghostairship-debug/ittoedu/actions/runs/50961596666/job/157325375153)通过 239 项、失败 2 项。上轮两份目录清理与缩略图分别 5/5、2/2、6/6。剪切粘贴的首段通过，在嵌套页等待第二段文字失败。另一个失败来自工作区树的定位用例。该处先显示展开与选中，待路径解析后才报告工作范围并滚动。用例现等后两项完成再核对参数，保留前面的选中和展开检查。[独立验证](https://github.com/ghostairship-debug/ittoedu/actions/runs/50961596666/job/157325375487)列出当次范围的 15 个输入。
 
 嵌套预览旧批次盖过新版本定位的问题，在浏览器隔离重现。解决方式和其他回执次序见[窗口变化后剪切与粘贴](GLX_V2_NEON_REVIEW.md#窗口变化后剪切与粘贴)。包含工作区树的 6 个文件 Windows 85/85，三份 TypeScript 配置通过。
+
+[4a42ea865 的 Linux 产品作业](https://github.com/ghostairship-debug/ittoedu/actions/runs/50963127041/job/157330394963)通过，关联范围 286 个文件通过、4 跳过，2,046 项通过、7 跳过。包含工作区树 15/15、HTML 交互协议 26/26 和真实按键剪切粘贴 1/1。[类型检查](https://github.com/ghostairship-debug/ittoedu/actions/runs/50963127041/job/157330394991)也通过。[NI08](https://github.com/ghostairship-debug/ittoedu/actions/runs/50963127041/job/157330395205)列出 26 个输入，其中 2 个由本次提交更改。历次所选范围不同，数量变化不代表历史输入已获批准。

@@ -409,7 +409,7 @@ export class HtmlPreviewController {
         leaseId: this.lease.leaseId, loadId: this.lease.loadId, revision, targets: [report] })
       if (!this.active || serial !== this.requestSerial) return
       if (selection.selection) report.selection = selection.selection
-      if (response.revision !== this.revision) {
+      if (revision !== this.revision || response.revision !== revision) {
         // A pending click on another field still wins over the earlier edit.
         if (intent && revision < this.revision) return this.resolve(targets, intent, probes)
         return
@@ -430,9 +430,14 @@ export class HtmlPreviewController {
       }
       this.select(next, undefined, probes)
       this.deliverGesture()
-    } catch (error) { if (this.active && serial === this.requestSerial) this.select(null,
-      error instanceof Error ? error.message : '未能读取此处编辑位置，可重新选择或在源码中继续。') }
-    finally { if (this.resolvingSelection === selection) this.resolvingSelection = null }
+    } catch (error) {
+      if (!this.active || serial !== this.requestSerial) return
+      // Main rejects stale requests. An older measurement must not clear a
+      // renewed field. An explicit hit still needs its current address.
+      if (revision < this.revision) return intent ? this.resolve(targets, intent, probes) : undefined
+      if (!intent && this.writing) return
+      this.select(null, error instanceof Error ? error.message : '未能读取此处编辑位置，可重新选择或在源码中继续。')
+    } finally { if (this.resolvingSelection === selection) this.resolvingSelection = null }
   }
 
   async editText(value: string, target?: HtmlSelectedTarget): Promise<HtmlPreviewEditOutcome> { return this.edit({ kind: 'text', value }, target) }
@@ -520,6 +525,12 @@ export class HtmlPreviewController {
           } catch { /* The edit receipt remains applied; the next explicit hit can resolve its current address. */ }
           if (this.selected === current && this.revision === result.revision &&
               (!this.resolvingSelection || this.resolvingSelection.handle === report.handle)) this.select(retained)
+        } else if (!superseded && current?.resolved.status === 'editable' &&
+            current.report.handle !== target.report.handle && current.resolved.locator.revision < result.revision &&
+            (!this.resolvingSelection || this.resolvingSelection.handle === current.report.handle)) {
+          // A different click can finish before this receipt. Renew that
+          // field's own text, never the value from the field we just edited.
+          await this.resolve([current.report])
         }
         if (!superseded && this.active && this.editMode) this.refreshTargets()
       }

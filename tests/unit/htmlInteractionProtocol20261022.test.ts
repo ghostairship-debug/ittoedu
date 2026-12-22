@@ -161,11 +161,14 @@ it.each(['resize', 'other', 'clear', 'different-source'])('retains an edit acros
     if (action === 'resize') {
       expect(onTarget.mock.lastCall?.[0]).toMatchObject({ report: { handle: 'first', rawText: '', rect: { x: 50 } },
         resolved: { status: 'editable', locator: { revision: 2 } } })
+    } else if (action === 'other') {
+      expect(onTarget.mock.lastCall?.[0]).toMatchObject({ report: { handle: 'second', rawText: 'A' },
+        resolved: { status: 'editable', locator: { revision: 2 } } })
     } else expect(onTarget).not.toHaveBeenCalled()
   } finally { controller.dispose() }
 })
 
-it.each(['observe', 'select'] as const)('keeps the intended field when %s crosses a cut receipt', async intent => {
+it.each(['observe', 'select', 'late-error', 'early-click'] as const)('keeps the intended field when %s crosses a cut receipt', async intent => {
   const iframe = document.createElement('iframe'); document.body.append(iframe)
   const onTarget = vi.fn(), writes: string[] = [], staleLookups: string[] = []
   let release!: () => void, finish!: () => void, seq = 0
@@ -180,7 +183,11 @@ it.each(['observe', 'select'] as const)('keeps the intended field when %s crosse
       return { status: 'applied', revision: writes.length + 1, patch: { kind: 'text', value: request.change.value } }
     }
     const { revision, targets: [field] } = request
-    if (field.handle === 'second' && revision === 1) await lookup
+    if (intent === 'select' && field.handle === 'second' && revision === 1) await lookup
+    if (intent === 'late-error' && field.handle === 'first' && revision === 1 && writes.length) {
+      await lookup
+      throw new Error('HTML preview source changed')
+    }
     const stale = field.handle === 'first' && field.rawText === 'A' && revision === 2
     if (stale) staleLookups.push(field.handle)
     return { revision, targets: [{ handle: field.handle, status: stale ? 'not-editable' : 'editable', locator: { revision } }] }
@@ -208,7 +215,9 @@ it.each(['observe', 'select'] as const)('keeps the intended field when %s crosse
     hit('first', 'select')
     await Promise.resolve()
     const cut = controller.editText('')
-    if (intent === 'select') hit('second', 'select')
+    if (intent === 'late-error') hit('first', 'observe')
+    if (intent === 'select' || intent === 'early-click') hit('second', 'select')
+    if (intent === 'early-click') await vi.waitFor(() => expect(onTarget.mock.lastCall?.[0]?.report.handle).toBe('second'))
     release()
     await cut
     // Previously sent reports may still arrive after the selection has renewed.
@@ -217,10 +226,12 @@ it.each(['observe', 'select'] as const)('keeps the intended field when %s crosse
       hit('first', 'scan')
     }
     finish()
+    // The next key event runs after all pending IPC continuations.
+    await new Promise<void>(resolve => setTimeout(resolve, 0))
     expect(staleLookups).toEqual([])
-    const intended = intent === 'select' ? 'second' : 'first'
-    await vi.waitFor(() => expect(onTarget.mock.lastCall?.[0]).toMatchObject({ report: { handle: intended, rawText: intended === 'first' ? '' : 'A' },
-      resolved: { status: 'editable', locator: { revision: 2 } } }))
+    const intended = intent === 'select' || intent === 'early-click' ? 'second' : 'first'
+    expect(onTarget.mock.lastCall?.[0]).toMatchObject({ report: { handle: intended, rawText: intended === 'first' ? '' : 'A' },
+      resolved: { status: 'editable', locator: { revision: 2 } } })
     expect(await controller.editText('paste')).toMatchObject({ status: 'applied' })
     expect(writes).toEqual(['first', intended])
   } finally { controller.dispose() }
