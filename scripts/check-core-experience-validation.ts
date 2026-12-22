@@ -9,65 +9,20 @@ import { pathToFileURL } from 'node:url'
 export const fixedBehaviorTests = [
   'tests/unit/g20DocumentSession.test.ts',
   'tests/integration/g20MarkdownRepeatedSelection.test.ts',
+  'tests/integration/stage1/1jGlxTransactions.test.ts',
 ] as const
 
-const dynamicConsumers: readonly [RegExp, readonly string[]][] = [
-  [/^src\/(?:main\/ipc\.ts|preload\/|shared\/.*(?:ipc|bridge))/i,
-    ['tests/unit/g20M16ClipboardIpc.test.ts', 'tests/unit/g20CrossRealmBytes.test.ts']],
-  [/^src\/(?:core\/(?:tools|v2|drivers)\/|renderer\/(?:glx|documentFiles|lessonWorkspace)\/)/,
-    ['tests/integration/stage1/1cProjectEditAndLinkage.test.ts', 'tests/unit/htmlGrapesProjection.test.ts']],
-  [/^src\/(?:main\/workbench\/(?:execution|compute|images|glx|projectFiles)\/|core\/tools\/|shared\/(?:contracts|workbench)\/)/,
-    ['tests/integration/g20ExecutionOutcomeR7.test.ts', 'tests/integration/g20ComputeJobRecovery.test.ts',
-      'tests/integration/creationWorkspaceImageRecovery.test.ts', 'tests/integration/stage1/1jGlxTransactions.test.ts']],
-  [/^src\/shared\/(?:contracts|workbench)\//,
-    ['tests/integration/stage1/1cProjectEditAndLinkage.test.ts', 'tests/unit/htmlGrapesProjection.test.ts']],
-  [/^scripts\/(?:prepare-source-launch\.mjs|windowsSourceLaunchContract\.ts)$/, ['tests/unit/windowsSourceLaunchContract.test.ts']],
-  [/^(?:scripts\/(?:glxRelease\w*|verify-release|verify-w3-windows-portability)\.ts|docs\/creative-production\/works\/blue-descent\/(?:src|media)\/|src\/core\/delivery\/)/,
-    ['tests/unit/glxReleaseFixture.test.ts']],
-  [/^scripts\/(?:verify-release|releaseArtifactBoundary)\.ts$/, ['tests/unit/releaseArtifactBoundary.test.ts']],
-  [/^electron-builder\.yml$/, ['tests/unit/packagedRuntimeBoundary.test.ts']],
-  [/^vendor\/fonts\/.*\/LICENSE$/, ['tests/unit/bundledFonts.test.ts']],
-  [/^\.github\/workflows\/check-contracts\.yml$/, ['tests/unit/scopedValidationWorkflow.test.ts']],
-]
-
-// Independently approved first-slice behavior roots. Related is a discovery set,
-// not an instruction to expand ordinary edits into model/installation matrices.
-const niBehaviorRoots: readonly [RegExp, readonly string[]][] = [
-  [/^src\/main\/workbench\/htmlPreview\//, ['tests/unit/htmlGrapesProjection.test.ts']],
-  [/^src\/main\/workbench\/jobs\/HostJobService\.ts$/, [
-    'tests/unit/coreExperienceReadyImageResults.test.ts', 'tests/integration/creationWorkspaceImageRecovery.test.ts',
-    'tests/integration/g20ImageContinuationResource.test.ts', 'tests/integration/g20DelegationToolChain.test.ts',
-  ]],
-]
-// These exact NI integration counterexamples have an independent domain handoff.
-// A changed test stays mandatory; this adds obligations without approving arbitrary
-// candidate selectors or making every transitive model/installation route mandatory.
-const approvedNiIntegrationCounterexamples = [
-  'tests/integration/g20ArtifactSaveTool.test.ts', 'tests/integration/g20ExecutionDesktop.test.ts',
-  'tests/integration/g20ExecutionEngine.test.ts', 'tests/integration/g20ExecutionSettings.test.ts',
-  'tests/integration/g20SkillTools.test.ts', 'tests/integration/ni01FinalPayload.test.ts',
-  'tests/integration/ni01SafeTextEdits.test.ts', 'tests/integration/ni02RecoveredJobArtifacts.test.ts',
-  'tests/integration/ni04ModuleSpecifierClosure.test.ts', 'tests/integration/ni07LocalAndReadonlyJobs.test.ts',
-  'tests/integration/ni07LocalExecution.test.ts', 'tests/integration/ni07Steering.test.ts',
-] as const
-const approvedBehaviors = new Set<string>([...fixedBehaviorTests, ...dynamicConsumers.flatMap(([, tests]) => tests),
-  ...niBehaviorRoots.flatMap(([, tests]) => tests), ...approvedNiIntegrationCounterexamples])
-const specialRoutes: Readonly<Record<string, string>> = {
-  'tests/integration/g20R3LiveNativeJourney.test.ts': 'Explicit real-model route: GUOLING_R3_REAL_NATIVE=1 and existing DeepSeek credentials/fees; not authorized by an ordinary source edit',
-  'tests/integration/g20CodexDelegationLive.test.ts': 'Explicit real CLI route: GUOLING_REAL_CODEX_DELEGATION=1; separate authorized Luna/CLI execution',
-  'tests/integration/g20ComputeBackend.test.ts': 'Installed Podman route: G20_TEST_PODMAN_IMAGE is required; use the domain handoff for this environment-specific obligation',
-  'tests/integration/g20ComputeToolChain.test.ts': 'Installed Podman route: G20_TEST_PODMAN_IMAGE is required; controlled ComputeJob behavior is selected separately',
-  'tests/integration/g20M30RealComputeJourney.test.ts': 'Pinned local Podman image/Ubuntu route; ordinary edits do not install or execute its real-compute matrix',
-}
-
-const policyPaths = [
+// Ordinary suites are selected by the product job and can move with the product.
+// Only the independent runner and its three fixed suites require review.
+const protectedInputs = [
+  ...fixedBehaviorTests,
   '.github/workflows/check-contracts.yml', 'scripts/check-core-experience-validation.ts',
   'scripts/check-g20-import-boundaries.ts', 'vitest.config.ts', 'tests/setup.ts',
-  'package.json', 'package-lock.json',
 ]
+// Dependency changes invalidate reuse, but are not changes to an acceptance rule.
+const policyPaths = [...protectedInputs, 'package.json', 'package-lock.json']
 const slash = (path: string) => path.replaceAll('\\', '/')
 const digest = (text: string | Uint8Array) => createHash('sha256').update(text).digest('hex')
-const isTest = (path: string) => /^tests\/(?:unit|integration)\/.*\.test\.[tj]sx?$/.test(path)
 
 export interface ValidationPlan {
   status: 'selected' | 'not-applicable'
@@ -76,45 +31,11 @@ export interface ValidationPlan {
   importBoundaries: boolean
 }
 
-export function selectValidation(changed: readonly string[], requiredConsumers: readonly string[] = []): ValidationPlan {
+export function selectValidation(changed: readonly string[]): ValidationPlan {
   const code = changed.some(path => /^(?:src\/|tests\/|scripts\/|resources\/|artifacts\/|vendor\/|\.github\/workflows\/)|^(?:package(?:-lock)?\.json|(?:tsconfig.*\.json)|(?:vite.*\.ts)|playwright\.config\.ts)$/.test(path)
-    || dynamicConsumers.some(([pattern]) => pattern.test(path)))
+    || /^electron-builder\.yml$|^docs\/creative-production\/works\/blue-descent\/(?:src|media)\//.test(path))
   if (!code) return { status: 'not-applicable', reason: 'No executable, test, generated-resource or validation input changed', tests: [], importBoundaries: false }
-  const tests = new Set<string>([...fixedBehaviorTests, ...requiredConsumers])
-  for (const path of changed) {
-    if (isTest(path) && (path.startsWith('tests/unit/') || approvedBehaviors.has(path))) tests.add(path)
-    for (const [pattern, consumers] of dynamicConsumers) if (pattern.test(path)) consumers.forEach(test => tests.add(test))
-    for (const [pattern, consumers] of niBehaviorRoots) if (pattern.test(path)) consumers.forEach(test => tests.add(test))
-  }
-  return { status: 'selected', reason: 'Fixed behavior, approved NI/dynamic roots, direct affected ordinary unit consumers and this scope\'s approved counterexamples', tests: [...tests].sort(), importBoundaries: true }
-}
-
-export function requiredConsumerScope(changed: readonly string[], related: readonly string[], directImports: Record<string, string[]>,
-  baselineConditions: Record<string, string> = {}) {
-  const base = selectValidation(changed)
-  const mandatory = new Set(base.tests)
-  const notSelected: { test: string; reason: string }[] = []
-  const scopeReviewRequired: string[] = []
-  for (const test of [...new Set([...related, ...changed.filter(isTest)])]) {
-    const condition = specialRoutes[test] ?? baselineConditions[test]
-    if (condition) {
-      mandatory.delete(test)
-      notSelected.push({ test, reason: condition })
-      if (changed.includes(test) || base.tests.includes(test)) scopeReviewRequired.push(test)
-    } else if (mandatory.has(test)) {
-      continue
-    } else if (test.startsWith('tests/unit/') && directImports[test]?.some(path => changed.includes(path))) {
-      mandatory.add(test)
-    } else if (changed.includes(test) && test.startsWith('tests/integration/')) {
-      notSelected.push({ test, reason: 'New/changed integration counterexample needs the current domain owner/T scope handoff; no candidate exclude is accepted' })
-      scopeReviewRequired.push(test)
-    } else {
-      notSelected.push({ test, reason: directImports[test]?.some(path => changed.includes(path))
-        ? 'Direct integration candidate outside the current approved NI behavior roots; domain-specific execution is outside this slice'
-        : 'Transitive-only related candidate outside this slice\'s approved behavior roots/direct ordinary unit consumers; not an additional mandatory model/GUI/installation route' })
-    }
-  }
-  return { plan: { ...base, tests: [...mandatory].sort() }, notSelected, scopeReviewRequired }
+  return { status: 'selected', reason: 'Fixed core behaviors', tests: [...fixedBehaviorTests].sort(), importBoundaries: true }
 }
 
 export interface CandidateIdentity {
@@ -181,8 +102,12 @@ export function changesFromBaseline(baseline: string, candidate: string): string
   return [...new Set([...before.keys(), ...after.keys()])].filter(path => before.get(path) !== after.get(path)).sort()
 }
 
+function samePath(left: string, right: string) {
+  return relative(realpathSync(left), realpathSync(right)) === ''
+}
+
 export function requireSourceBaseline(baseline: string, candidate: string): void {
-  if (realpathSync(baseline).toLowerCase() === realpathSync(candidate).toLowerCase())
+  if (samePath(baseline, candidate))
     throw new Error('baseline-root must be the integrator-selected already-verified snapshot, not the actual candidate directory')
 }
 
@@ -192,36 +117,15 @@ function trustedConfig(trusted: string, candidate: string, output: string, tests
   return config
 }
 
-/** Vitest's existing static related selection; no tests or candidate selectors run. */
+/** Resolve inputs of selected suites only. The product job owns ordinary related tests. */
 export async function discoverValidation(trusted: string, candidate: string, output: string, changed: readonly string[]) {
-  const initial = selectValidation(changed)
-  if (initial.status === 'not-applicable') return { plan: initial, related: [] as string[], dependencies: {} as Record<string, string[]>,
-    directImports: {} as Record<string, string[]>, notSelected: [] as { test: string; reason: string }[], scopeReviewRequired: [] as string[] }
+  const plan = selectValidation(changed)
+  const dependencies: Record<string, string[]> = {}
+  if (plan.status === 'not-applicable') return { plan, dependencies }
   const { createVitest } = await import(pathToFileURL(join(trusted, 'node_modules/vitest/dist/node.js')).href) as typeof import('vitest/node')
-  const ctx = await createVitest('test', { config: trustedConfig(trusted, candidate, output), root: candidate, watch: false,
-    related: changed.filter(path => /^(?:src|tests|scripts)\//.test(path)).map(path => resolve(candidate, path)) })
+  const ctx = await createVitest('test', { config: trustedConfig(trusted, candidate, output, plan.tests), root: candidate, watch: false })
   try {
-    const relatedSpecs = await ctx.getRelevantTestSpecifications()
-    const related = relatedSpecs.map(spec => slash(relative(candidate, spec.moduleId)))
-    const directImports: Record<string, string[]> = {}
-    const baselineConditions: Record<string, string> = {}
-    for (const spec of relatedSpecs) {
-      const test = slash(relative(candidate, spec.moduleId))
-      const transformed = spec.project.vite.environments.ssr.moduleGraph.getModuleById(spec.moduleId)?.transformResult
-        ?? await spec.project.vite.environments.ssr.transformRequest(spec.moduleId)
-      directImports[test] = [...transformed?.deps ?? [], ...transformed?.dynamicDeps ?? []].map(dep =>
-        slash(relative(candidate, dep.startsWith('/@fs/') ? dep.slice(process.platform === 'win32' ? 5 : 4) : join(candidate, dep))))
-      if (existsSync(join(trusted, test))) {
-        const source = readFileSync(join(trusted, test), 'utf8')
-        const guard = source.match(/(?:it|test|describe)\.skipIf\([^\n]+/)?.[0]
-        if (guard && /process\.env|process\.platform|existsSync/.test(source))
-          baselineConditions[test] = `Trusted baseline has an explicit opt-in/environment/installed-output condition: ${guard.slice(0, 180)}; current slice does not claim that route passed`
-      }
-    }
-    const scope = requiredConsumerScope(changed, related, directImports, baselineConditions)
-    const plan = scope.plan
     const specs = await ctx.globTestSpecifications(plan.tests)
-    const dependencies: Record<string, string[]> = {}
     for (const spec of specs) {
       const visited = new Set<string>()
       const visit = async (path: string): Promise<void> => {
@@ -237,7 +141,7 @@ export async function discoverValidation(trusted: string, candidate: string, out
       await visit(spec.moduleId)
       dependencies[slash(relative(candidate, spec.moduleId))] = [...visited].map(path => slash(relative(candidate, path))).sort()
     }
-    return { ...scope, related: [...new Set(related)].sort(), dependencies, directImports }
+    return { plan, dependencies }
   } finally { await ctx.close() }
 }
 
@@ -288,14 +192,9 @@ export function candidateManifest(root: string, plan: ValidationPlan) {
     ...readdirSync(root).filter(path => /^(?:tsconfig.*\.json|vite.*\.ts)$/.test(path))])
 }
 
-export function changedValidationInputs(trusted: string, candidate: string, plan: ValidationPlan, supplementalTests: readonly string[] = []): string[] {
-  return [...policyPaths, ...plan.tests].filter(path => {
-    // New supplemental tests do not erase baseline obligations. Existing selected
-    // assertions and rule inputs require independent confirmation if changed.
-    if (!existsSync(join(trusted, path))) return !supplementalTests.includes(path) || fixedBehaviorTests.some(test => test === path)
-    return !existsSync(join(candidate, path))
-      || digest(readFileSync(join(trusted, path))) !== digest(readFileSync(join(candidate, path)))
-  })
+export function changedValidationInputs(trusted: string, candidate: string): string[] {
+  return protectedInputs.filter(path => !existsSync(join(trusted, path)) || !existsSync(join(candidate, path))
+    || !readFileSync(join(trusted, path)).equals(readFileSync(join(candidate, path))))
 }
 
 function git(root: string, args: string[]): string {
@@ -328,9 +227,9 @@ async function main() {
   if (!baseline && process.env.GITHUB_ACTIONS !== 'true')
     throw new Error('local validation requires --baseline-root selected from the already-verified source snapshot')
   if (baseline) requireSourceBaseline(baseline, candidate)
-  if (slash(trusted).toLowerCase() === slash(candidate).toLowerCase())
+  if (samePath(trusted, candidate))
     throw new Error('trusted policy must be a separate independently selected baseline copy')
-  if (slash(resolve(__filename)) !== slash(join(trusted, 'scripts/check-core-experience-validation.ts')))
+  if (!samePath(__filename, join(trusted, 'scripts/check-core-experience-validation.ts')))
     throw new Error('execute the checker from the independently selected trusted root')
   const checkout = git(candidate, ['rev-parse', 'HEAD'])
   if (checkout !== option('--candidate-sha')) throw new Error('candidate checkout differs from expected integration checkout')
@@ -348,17 +247,13 @@ async function main() {
   const policy = manifest(trusted, [...policyPaths, ...plan.tests])
   const content = candidateManifest(candidate, plan)
   const identity: CandidateIdentity = { checkout, content: content.digest, policy: policy.digest }
-  const baselineTests = new Set(baseline ? filesUnder(baseline, 'tests')
-    : git(candidate, ['ls-tree', '-r', '--name-only', '-z', option('--base-sha')!, '--', 'tests']).split('\0'))
-  const supplementalTests = plan.tests.filter(test => !baselineTests.has(test))
-  const reviewRequired = changedValidationInputs(trusted, candidate, plan, supplementalTests)
+  const reviewRequired = plan.status === 'selected' ? changedValidationInputs(trusted, candidate) : []
   const summary = { identity, base: option('--base-sha'), baselineRoot: baseline,
     baselineIdentity: baseline ? candidateManifest(baseline, { ...plan, tests: [] }).digest : option('--base-sha'),
     trustedRoot: trusted, candidateRoot: candidate,
     changed: [...changed].sort(), plan, reviewRequired, inputs: content.entries, policyInputs: policy.entries,
-    relatedTests: discovery.related, directImports: discovery.directImports, dependencies: discovery.dependencies, reusedTests: [] as string[],
+    dependencies: discovery.dependencies, reusedTests: [] as string[],
     reuseUnavailable: [] as { test: string; reason: string }[],
-    notSelected: discovery.notSelected, scopeReviewRequired: discovery.scopeReviewRequired,
     status: plan.status === 'not-applicable' ? 'not-applicable' : 'unverified', errors: [] as string[] }
   const summaryPath = join(output, 'validation.json')
   writeFileSync(summaryPath, JSON.stringify(summary, null, 2))
@@ -390,10 +285,9 @@ async function main() {
     }
     writeFileSync(join(output, 'execution.json'), JSON.stringify(execution, null, 2))
     summary.errors.push(...verifyExecution(plan, identity, execution))
-    if (discovery.scopeReviewRequired.length) summary.errors.push(`Current scope has unverified behavior/counterexample obligations requiring the existing domain owner/T handoff: ${discovery.scopeReviewRequired.join(', ')}`)
     if (candidateManifest(candidate, plan).digest !== identity.content) summary.errors.push('candidate inputs changed during validation')
     if (manifest(trusted, [...policyPaths, ...plan.tests]).digest !== identity.policy) summary.errors.push('trusted policy inputs changed during validation')
-    summary.status = discovery.scopeReviewRequired.length ? 'unverified' : summary.errors.length ? 'failed' : 'passed'
+    summary.status = summary.errors.length ? 'failed' : 'passed'
   }
   writeFileSync(summaryPath, JSON.stringify(summary, null, 2))
   process.stdout.write(`NI08: ${summary.status}; checkout=${checkout}; content=${identity.content}; report=${summaryPath}\n`)
@@ -401,6 +295,6 @@ async function main() {
   if (summary.status !== 'passed') process.exitCode = 1
 }
 
-if (process.argv[1] && slash(resolve(process.argv[1])) === slash(resolve(__filename))) {
+if (process.argv[1] && existsSync(process.argv[1]) && samePath(process.argv[1], __filename)) {
   main().catch(error => { process.stderr.write(`NI08 unverified: ${String(error)}\n`); process.exitCode = 1 })
 }

@@ -171,3 +171,11 @@
 [4a42ea865 的 Linux 产品作业](https://github.com/ghostairship-debug/ittoedu/actions/runs/50963127041/job/157330394963)通过，关联范围 286 个文件通过、4 跳过，2,046 项通过、7 跳过。包含工作区树 15/15、HTML 交互协议 26/26 和真实按键剪切粘贴 1/1。[类型检查](https://github.com/ghostairship-debug/ittoedu/actions/runs/50963127041/job/157330394991)也通过。[NI08](https://github.com/ghostairship-debug/ittoedu/actions/runs/50963127041/job/157330395205)列出 26 个输入，其中 2 个由本次提交更改。历次所选范围不同，数量变化不代表历史输入已获批准。
 
 [ffb40d4e0 的产品作业](https://github.com/ghostairship-debug/ittoedu/actions/runs/50965103571/job/157337014471)在修正旧定位异常和换段粘贴后通过 231/231，[类型检查](https://github.com/ghostairship-debug/ittoedu/actions/runs/50965103571/job/157337014403)通过。[NI08 独立验证](https://github.com/ghostairship-debug/ittoedu/actions/runs/50965103571/job/157337014424)仍未通过。本次列出 13 个相对受保护基线有差异的输入，其中 1 个由本次提交修改。仍需独立维护者审核验证输入，批准后更新受保护基线并复验。
+
+## 独立验证只审批核心标准
+
+[59554b567](https://github.com/ghostairship-debug/ittoedu/actions/runs/50967856362) 的类型检查与产品测试 112/112 通过。旧基线的 NI08 另列 15 个验证输入，当次提交没有改过其中任何一个。旧程序把随产品变化的测试和依赖都当作验收标准，正常迭代也会反复要求人工审批。
+
+按本次授权，独立审核只覆盖三组核心行为及执行它们的程序。[文档会话](../../tests/unit/g20DocumentSession.test.ts)验证保存、恢复和历史，[同名段落定点编辑](../../tests/integration/g20MarkdownRepeatedSelection.test.ts)验证目标与换行，[GLX 事务](../../tests/integration/stage1/1jGlxTransactions.test.ts)验证冲突、失败回滚、撤销与保存冷开。执行入口、检查器、导入边界、Vitest 配置和公共测试初始化仍受保护。普通单元及集成测试随产品作业运行。产品作业继续按实际改动运行关联测试或整仓测试，独立作业不再维护一份普通测试路径表。普通测试和依赖清单不再要求逐文件审批。独立工具与候选产品按各自的锁文件安装，依赖变化仍会使旧的复用证据失效。
+
+未参与实现的审查者核对了三组断言、检查器、导入边界、工作流和独立运行环境。拟用于受保护分支的独立快照 `4bcd247c4` 相对 `e2260ab54` 只更新上述文件中有差异的 8 份，包含执行环境的两份 npm 清单。未把整条主线复制为可信版本。本机独立安装并通过目录联接调用后，三组行为 25 项通过，导入边界扫描 1,204 份源文件、6,640 条引用，未报告违规。[检查器专项](../../tests/unit/ni08TrustedValidation.test.ts)与工作流专项共 17 项通过，覆盖普通测试改名、候选专有依赖导入、删改核心断言、替换检查器和实际跳过用例。

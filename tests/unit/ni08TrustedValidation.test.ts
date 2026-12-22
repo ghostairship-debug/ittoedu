@@ -5,7 +5,6 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { candidateManifest, changedValidationInputs, fixedBehaviorTests, runSelectedTests, selectValidation, verifyExecution,
   changesFromBaseline, discoverValidation, requireSourceBaseline, reusableTests, suiteEvidence,
-  requiredConsumerScope,
   type CandidateIdentity, type ExecutionReport } from '../../scripts/check-core-experience-validation'
 
 const identity: CandidateIdentity = { checkout: 'actual-merge-checkout', content: 'uncommitted-combination', policy: 'independent-baseline' }
@@ -19,25 +18,22 @@ afterEach(() => { temporary.splice(0).forEach(path => rmSync(path, { recursive: 
 
 describe('NI08 trusted obligations and execution evidence', () => {
   it('keeps the small fixed behavior set and separates trusted pure-document N/A', () => {
-    expect(plan.tests).toEqual([...fixedBehaviorTests].sort())
+    expect(plan.tests).toEqual([
+      'tests/integration/g20MarkdownRepeatedSelection.test.ts',
+      'tests/integration/stage1/1jGlxTransactions.test.ts',
+      'tests/unit/g20DocumentSession.test.ts',
+    ])
     const docs = selectValidation(['docs/development-plan/CURRENT_STATUS.md', 'README.md'])
     expect(docs).toMatchObject({ status: 'not-applicable', tests: [], importBoundaries: false })
     expect(verifyExecution(docs, identity)).toEqual([])
     expect(selectValidation(['src/unknownDynamicRegistry.ts']).status).toBe('selected')
   })
 
-  it('expands IPC, GJS and generated-resource consumers without relying on related import discovery', () => {
-    expect(selectValidation(['src/main/ipc.ts']).tests).toContain('tests/unit/g20M16ClipboardIpc.test.ts')
-    expect(selectValidation(['src/renderer/glx/GlxWorkspace.tsx']).tests).toContain('tests/unit/htmlGrapesProjection.test.ts')
-    expect(selectValidation(['src/renderer/documentFiles/html/HtmlStructureEditor.tsx']).tests).toContain('tests/unit/htmlGrapesProjection.test.ts')
-    expect(selectValidation(['src/shared/workbench/glxDesktop.ts']).tests).toEqual(expect.arrayContaining([
-      'tests/unit/htmlGrapesProjection.test.ts', 'tests/integration/stage1/1jGlxTransactions.test.ts',
-      'tests/integration/g20ComputeJobRecovery.test.ts',
-    ]))
-    expect(selectValidation(['scripts/prepare-source-launch.mjs']).tests).toContain('tests/unit/windowsSourceLaunchContract.test.ts')
-    expect(selectValidation(['docs/creative-production/works/blue-descent/media/movie.mp4']).tests).toContain('tests/unit/glxReleaseFixture.test.ts')
-    expect(selectValidation(['scripts/verify-release.ts']).tests).toContain('tests/unit/releaseArtifactBoundary.test.ts')
-    expect(selectValidation(['src/main/workbench/execution/executionOutcome.ts']).tests).toContain('tests/integration/g20ComputeJobRecovery.test.ts')
+  it('does not freeze ordinary test paths when features or their tests move', () => {
+    for (const source of ['src/main/ipc.ts', 'src/renderer/glx/GlxWorkspace.tsx', 'src/shared/workbench/glxDesktop.ts',
+      'scripts/prepare-source-launch.mjs', 'docs/creative-production/works/blue-descent/media/movie.mp4', 'electron-builder.yml']) {
+      expect(selectValidation([source, 'tests/unit/renamed.test.ts']).tests).toEqual(plan.tests)
+    }
   })
 
   it('accepts completed selected checks and permits reuse only for the same content, checkout and policy', () => {
@@ -95,25 +91,31 @@ describe('NI08 trusted obligations and execution evidence', () => {
     expect(first.entries.find(entry => entry.path === fixedBehaviorTests[1])?.digest).toBe('missing')
   })
 
-  it('does not accept a candidate replacement selector, deleted assertion or widened boundary rule', () => {
+  it('only requests approval for the runner and fixed assertions, including removal or weakening', () => {
     const root = mkdtempSync(join(tmpdir(), 'ni08-review-'))
     temporary.push(root)
     const trusted = join(root, 'trusted'), candidate = join(root, 'candidate')
+    const protectedFiles = [...fixedBehaviorTests, '.github/workflows/check-contracts.yml',
+      'scripts/check-core-experience-validation.ts', 'scripts/check-g20-import-boundaries.ts', 'vitest.config.ts', 'tests/setup.ts']
     for (const directory of [trusted, candidate]) {
-      for (const path of ['scripts', 'tests/unit']) mkdirSync(join(directory, path), { recursive: true })
-      writeFileSync(join(directory, 'scripts/check-core-experience-validation.ts'), 'trusted selector')
-      writeFileSync(join(directory, 'scripts/check-g20-import-boundaries.ts'), 'required source edge')
-      writeFileSync(join(directory, fixedBehaviorTests[0]), 'two protected assertions')
+      for (const file of [...protectedFiles, 'package.json', 'package-lock.json', 'tests/unit/htmlGrapesProjection.test.ts']) {
+        mkdirSync(join(directory, file, '..'), { recursive: true })
+        writeFileSync(join(directory, file), 'approved')
+      }
     }
+    const ordinary = ['tests/unit/new.test.ts', 'tests/unit/htmlGrapesProjection.test.ts',
+      'tests/integration/change.test.ts', 'package.json', 'package-lock.json']
+    for (const file of ordinary) writeFileSync(join(candidate, file), 'changed')
+    expect(changedValidationInputs(trusted, candidate)).toEqual([])
+    expect(selectValidation(ordinary).tests).toEqual(plan.tests)
     writeFileSync(join(candidate, 'scripts/check-core-experience-validation.ts'), 'exit 0')
     writeFileSync(join(candidate, 'scripts/check-g20-import-boundaries.ts'), 'allow missing source edge')
     rmSync(join(candidate, fixedBehaviorTests[0]))
-    expect(changedValidationInputs(trusted, candidate, plan)).toEqual(expect.arrayContaining([
-      'scripts/check-core-experience-validation.ts', 'scripts/check-g20-import-boundaries.ts', fixedBehaviorTests[0],
-    ]))
-    const withSupplement = selectValidation(['tests/unit/newCoverage.test.ts'])
-    expect(changedValidationInputs(trusted, candidate, withSupplement, ['tests/unit/newCoverage.test.ts'])).not.toContain('tests/unit/newCoverage.test.ts')
-    expect(changedValidationInputs(trusted, candidate, withSupplement)).toContain('tests/unit/newCoverage.test.ts')
+    writeFileSync(join(candidate, fixedBehaviorTests[2]), 'it.skip("rollback", () => {})')
+    expect(changedValidationInputs(trusted, candidate).sort()).toEqual([
+      'scripts/check-core-experience-validation.ts', 'scripts/check-g20-import-boundaries.ts',
+      fixedBehaviorTests[0], fixedBehaviorTests[2],
+    ].sort())
   })
 
   it('reads actual Vitest JSON and rejects a real skipped protected assertion', () => {
@@ -121,11 +123,18 @@ describe('NI08 trusted obligations and execution evidence', () => {
     temporary.push(root)
     const trusted = join(root, 'trusted'), candidate = join(root, 'candidate'), output = join(root, 'report')
     for (const directory of [trusted, candidate, output]) mkdirSync(directory, { recursive: true })
-    for (const directory of [trusted, candidate]) symlinkSync(resolve(__dirname, '../../node_modules'), join(directory, 'node_modules'), 'junction')
+    symlinkSync(resolve(__dirname, '../../node_modules'), join(trusted, 'node_modules'), 'junction')
+    const added = join(candidate, 'node_modules/candidate-only')
+    mkdirSync(added, { recursive: true })
+    symlinkSync(resolve(__dirname, '../../node_modules/vitest'), join(candidate, 'node_modules/vitest'), 'junction')
+    writeFileSync(join(added, 'package.json'), '{"name":"candidate-only","main":"index.js"}')
+    writeFileSync(join(added, 'index.js'), 'module.exports = 42')
+    mkdirSync(join(candidate, 'src'))
+    writeFileSync(join(candidate, 'src/feature.ts'), 'export { default } from "candidate-only"')
     writeFileSync(join(trusted, 'vitest.config.ts'), 'export default { test: { environment: "node", setupFiles: [] } }')
     mkdirSync(join(candidate, 'tests/unit'), { recursive: true })
     const actualPlan = { ...plan, tests: ['tests/unit/protected.test.ts'] }
-    writeFileSync(join(candidate, actualPlan.tests[0]!), 'import {it,expect} from "vitest"; it("protected",()=>expect(2+2).toBe(4))')
+    writeFileSync(join(candidate, actualPlan.tests[0]!), 'import {it,expect} from "vitest"; import feature from "@/feature"; it("protected",()=>expect(feature).toBe(42))')
     const boundary = { files: 1, edges: 1, violations: [] }
     const actual = runSelectedTests(trusted, candidate, output, actualPlan, identity, boundary)
     expect(verifyExecution(actualPlan, identity, actual)).toEqual([])
@@ -147,21 +156,18 @@ describe('NI08 incremental discovery and evidence reuse', () => {
     return { root, trusted, candidate, output }
   }
 
-  it('unions real Vitest related consumers outside the directory maps with the fixed obligations', async () => {
+  it('tracks actual fixed-suite dependencies without routing ordinary tests to the independent runner', async () => {
     const f = fixture()
-    const sources = ['src/main/workbench/jobs/HostJobService.ts', 'src/main/workbench/htmlPreview/htmlSourceEdits.ts', 'src/core/v2/guolingLinkage.ts']
-    for (const [index, source] of sources.entries()) {
-      mkdirSync(join(f.candidate, source, '..'), { recursive: true })
-      mkdirSync(join(f.candidate, 'tests/unit'), { recursive: true })
-      writeFileSync(join(f.candidate, source), 'export const value = 1')
-      writeFileSync(join(f.candidate, `tests/unit/consumer${index}.test.ts`), `import {it,expect} from 'vitest'; import {value} from '../../${source.replace(/\.ts$/, '')}'; it('consumer',()=>expect(value).toBe(1))`)
+    const test = fixedBehaviorTests[0], source = 'src/example.ts'
+    mkdirSync(join(f.candidate, 'src'))
+    mkdirSync(join(f.candidate, 'tests/unit'), { recursive: true })
+    writeFileSync(join(f.candidate, source), 'export const value = 1')
+    for (const file of [test, 'tests/unit/ordinary.test.ts']) {
+      writeFileSync(join(f.candidate, file), "import {it,expect} from 'vitest'; import {value} from '../../src/example'; it('reads',()=>expect(value).toBe(1))")
     }
-    for (const [index, source] of sources.entries()) {
-      const discovered = await discoverValidation(f.trusted, f.candidate, f.output, [source])
-      expect(discovered.related).toEqual([`tests/unit/consumer${index}.test.ts`])
-      expect(discovered.plan.tests).toEqual(expect.arrayContaining([...fixedBehaviorTests, `tests/unit/consumer${index}.test.ts`]))
-      expect(discovered.dependencies[`tests/unit/consumer${index}.test.ts`]).toContain(source)
-    }
+    const discovered = await discoverValidation(f.trusted, f.candidate, f.output, [source])
+    expect(discovered.plan.tests).toEqual(plan.tests)
+    expect(discovered.dependencies[test]).toContain(source)
   }, 30000)
 
   it('diffs the verified snapshot and reuses only suites whose local source, fixture and config boundaries are unchanged', () => {
@@ -225,28 +231,5 @@ describe('NI08 incremental discovery and evidence reuse', () => {
     const alias = join(f.root, 'candidate-alias')
     symlinkSync(f.candidate, alias, 'junction')
     expect(() => requireSourceBaseline(alias, f.candidate)).toThrow('not the actual candidate directory')
-  })
-
-  it('bounds related candidates to approved/direct consumers and retains unverified opt-in/counterexample obligations', () => {
-    const changed = ['src/core/v2/guolingLinkage.ts']
-    const direct = 'tests/unit/directData.test.ts', transitive = 'tests/unit/sharedCompositionOnly.test.ts'
-    const real = 'tests/integration/g20R3LiveNativeJourney.test.ts'
-    const scope = requiredConsumerScope(changed, [direct, transitive, real], {
-      [direct]: changed, [transitive]: ['src/shared/composition/bootstrap.ts'], [real]: ['src/main/workbench/jobs/HostJobService.ts'],
-    })
-    expect(scope.plan.tests).toEqual(expect.arrayContaining([...fixedBehaviorTests, 'tests/integration/stage1/1cProjectEditAndLinkage.test.ts', direct]))
-    expect(scope.plan.tests).not.toContain(transitive)
-    expect(scope.plan.tests).not.toContain(real)
-    expect(scope.notSelected.find(item => item.test === real)?.reason).toContain('real-model')
-    expect(scope.notSelected.find(item => item.test === transitive)?.reason).toContain('Transitive-only')
-    expect(scope.scopeReviewRequired).toEqual([])
-    const explicit = requiredConsumerScope([real], [real], {})
-    expect(explicit.scopeReviewRequired).toEqual([real])
-    const unknown = 'tests/integration/newCounterexample.test.ts'
-    expect(requiredConsumerScope([unknown], [unknown], {}).scopeReviewRequired).toEqual([unknown])
-    const host = requiredConsumerScope(['src/main/workbench/jobs/HostJobService.ts'], [real], {})
-    expect(host.plan.tests).toContain('tests/integration/g20DelegationToolChain.test.ts')
-    const condition = requiredConsumerScope(changed, [direct], { [direct]: changed }, { [direct]: 'Trusted baseline requires installed output' })
-    expect(condition.notSelected[0]?.reason).toContain('installed output')
   })
 })

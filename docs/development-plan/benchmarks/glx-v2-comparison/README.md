@@ -13,6 +13,8 @@
 
 本目录包含同题材料、取证工具和三路运行脚本。仅由当次负责人在已授权的现有订阅范围内使用 `--live`。独立 Codex 由负责人另行驾驶。脚本自检和产品实测分开记，不能拿合成样本或上一轮独验的成绩代替。
 
+新长题[雨林声谱](continuity/brief/)使用 `GLX_COMPARISON_CASE=continuity`，沿用两轮时限和同会话手改。只启动内置路线。已结委托不重发。离线复核可用 `node continuity/reader.cjs <index.html> <r1|manual|r2|handoff> <新的输出目录>`，各阶段分别核对署名、交互和实际下载。
+
 ## 事前登记
 
 遵循[验收约定](../../ai-native/08-acceptance.md#v1)与[切换清单](../../GLX_V2_CUTOVER.md)。这是同一项委托，考察单网页创作、人工直编、未存稿接续、断模交接。结果只说明这一题，不能外推 GLX 多原件、多人并发或一般能力。

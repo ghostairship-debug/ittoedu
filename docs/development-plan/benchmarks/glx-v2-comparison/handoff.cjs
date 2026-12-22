@@ -16,7 +16,7 @@ async function main() {
   assert(['internal', 'independent', 'acp'].includes(lane) && ['disk', 'memory'].includes(mode))
   const suite = require('./case.cjs')
   suite.verify(JSON.parse(text(path.join(root, 'operator.json'))))
-  const [title, renamed] = suite.id === 'counter' ? ['巡演点名', '随车点名'] : ['纸影运景', '纸影夜航']
+  const [title, renamed] = suite.titles
   const base = path.resolve(root, lane), diagnostic = mode === 'memory'
   const original = path.join(base, 'r2', diagnostic ? 'editor.html' : 'submitted/index.html')
   const scenario = diagnostic ? 'handoff-memory' : 'handoff'

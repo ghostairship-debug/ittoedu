@@ -324,12 +324,15 @@ jobs:
           fi
       - run: npm ci
         working-directory: trusted
+      # The checker and Vitest come from trusted. Product imports resolve against
+      # the candidate lockfile, including newly added runtime dependencies.
+      - run: npm ci --ignore-scripts
+        working-directory: candidate
       - name: Validate actual integration checkout with baseline obligations
         shell: bash
         env:
           BASE_SHA: ${{ needs.changes.outputs.base_sha }}
         run: |
-          ln -s ../trusted/node_modules candidate/node_modules
           candidate_sha="$(git -C candidate rev-parse HEAD)"
           trusted/node_modules/.bin/tsx trusted/scripts/check-core-experience-validation.ts \
             --trusted-root "$PWD/trusted" --candidate-root "$PWD/candidate" \
