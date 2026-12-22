@@ -4,10 +4,13 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
+import { testDocumentHosts } from '../helpers/closeTestDocuments'
 
 const temporaryRoots: string[] = []
+const hosts = testDocumentHosts()
 afterEach(async () => {
   vi.restoreAllMocks()
+  await hosts.close()
   for (const root of temporaryRoots.splice(0)) await rm(root, { recursive: true, force: true })
 })
 
@@ -16,7 +19,7 @@ async function fixture(source: string, humanSource: string) {
   temporaryRoots.push(root)
   const filename = path.join(root, 'notes.txt')
   await writeFile(filename, source)
-  const host = new DocumentHostService(path.join(root, 'journal'))
+  const host = hosts.track(new DocumentHostService(path.join(root, 'journal')))
   const observed = await host.open(filename)
   const session = host.registry.get(observed.documentId)
   const context = { runId: 'file-run', workspaceRoot: root, permission: 'workspace' as const }

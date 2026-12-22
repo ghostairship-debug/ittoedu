@@ -131,6 +131,24 @@ describe('GLX 列表点选 · 从预览命中回到源码', () => {
     expect(pick(source.replace('<ul id="list"></ul>', '<body id="list">'))).toBeUndefined()
     expect(pick(source.replace(append, 'function render(document){' + append + '}'))).toBeUndefined()
   })
+  it('同名容器插到原列表之前再覆盖时，不能让用户改到已经不显示的数组', () => {
+    const source = html().replace('const unrelated', `const other = document.createElement('ul')
+      other.id = 'list'
+      document.body.prepend(other)
+      const unrelated`).replace('</script>',
+      `other.innerHTML = '<li data-id="b" style="color:red"><span>同名</span></li>'</script>`)
+    expect(render(source.replace(b, updated))).toEqual([['b', '同名', 'red']])
+    expect(pick(source)).toBeUndefined()
+    rejected(snapshot(source), /唯一写入/)
+  })
+  it('追加脚本会替换列表内容时，不提供失效的改字或调序入口', () => {
+    const source = html().replace('</script>', `const script = document.createElement('script')
+      script.textContent = "document.querySelector('#list').innerHTML = '<li data-id=b style=color:red><span>同名</span></li>'"
+      document.body.append(script)</script>`)
+    expect(render(source.replace(b, updated))).toEqual([['b', '同名', 'red']])
+    expect(pick(source)).toBeUndefined()
+    rejected(snapshot(source), /唯一写入/)
+  })
   it('拒绝重复键、错误容器、错误键属性和同一行前置的静态同名文字', () => {
     expect(pick(html([a, b, b]))).toBeUndefined()
     expect(pick(html(), '同名', { host: 'other' })).toBeUndefined()

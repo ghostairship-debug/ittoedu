@@ -101,7 +101,7 @@ it('keeps a static reading ID and an authored caption, without opting in to a do
   expect(result.source).not.toContain('<a download=')
 })
 
-it('links a formerly constant cell when the workbook starts calculating it', () => {
+it('links a formerly constant cell when the workbook starts calculating it', async () => {
   const trial = { ...next, cells: [...next.cells, { cell: 'I2', values: ['80.0%', '85.0%', '90.0%'] }] }
   const result = refresh(insert(), base, selection, trial)
   expect(result.conflicts).toEqual([])
@@ -112,12 +112,14 @@ it('links a formerly constant cell when the workbook starts calculating it', () 
     const input = doc.querySelector('input')!
     input.value = '23'
     input.dispatchEvent(new page.window.Event('input'))
+    await Promise.resolve()
     expect(doc.querySelector('#chosen-I2')?.textContent).toBe('80.0%')
+    expect(doc.querySelector('[role="meter"][aria-label="甲班"]')?.getAttribute('aria-valuetext')).toBe('80.0%')
     expect(doc.querySelector('#chosen-I1')?.textContent).toBe('暂缓')
   } finally { page.window.close() }
 })
 
-it('refreshes the labelled attachment header without overwriting the author example or the reader range', () => {
+it('refreshes the labelled attachment header without overwriting the author example or the reader range', async () => {
   const origin = { ...base, options: { ...base.options, readerInputLabel: '试算人数' } }
   const source = editGlxTrialFigure(insert(origin), '', 'chosen', { value: 24 })
   const updated = refresh(source, origin, selection, { ...next, original: 23 })
@@ -130,7 +132,9 @@ it('refreshes the labelled attachment header without overwriting the author exam
     expect(doc.getElementById('chosen-I1')?.textContent).toBe('成行')
     expect(doc.querySelector('th span[hidden]')?.parentElement?.textContent).toContain('百分比')
     doc.querySelector('button')!.click()
+    await Promise.resolve()
     expect(slider.value).toBe('23')
     expect(doc.getElementById('chosen-I1')?.textContent).toBe('暂缓')
+    expect(doc.querySelector('output')?.textContent).toBe('合计  68.3%')
   } finally { page.window.close() }
 })

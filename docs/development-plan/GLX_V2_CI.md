@@ -145,3 +145,13 @@
 - [空白创建并立即编辑](../../tests/integration/stage0b/0b3OfficeMountAndBlankTransition.test.ts)在并行运行时 5.15 秒失败。相同断言在负载下耗时 6.21 秒通过，按该文件其他跨宿主测试使用 15 秒时限。与浏览器保护用例一同运行，22/22 通过。
 
 整仓运行期间，编辑器和交付的产品代码与测试有先后变动。该次运行出现的列表、嵌套输入框失败均另用新进程复验，不能把运行中的不同版本合并计为同一提交的整仓通过。
+
+在固定提交 [07cc843b3](https://github.com/ghostairship-debug/ittoedu/commit/07cc843b32293475c4e5601d99395daff666a6e7) 重新执行 Windows 全仓 Vitest，4 个进程耗时 1,013.51 秒。**1,495 个文件通过、7 个跳过，8,794 项通过、0 失败、18 项跳过。** 启动和结束提交相同，运行期间未改动测试或产品源码。18 个跳过项含真实计算、外接服务、历史格式导入等，不计通过。本机逐文件计数和跳过明细保存在 `D:\Guoling-Acceptance\glx-v2-windows-20261222\07cc843b3.json`。
+
+第十四轮审查提出的两处改动在该次整仓之后另行合入。修正后，相关列表和编辑器 43/43、桌面组合用例 1/1、三份 TypeScript 通过。没有将新增两条断言计入上面的整仓数字。
+
+## 统一编辑与读者交互的 Linux 复验
+
+[07cc843b3 的产品作业](https://github.com/ghostairship-debug/ittoedu/actions/runs/50954618245/job/157302403815)通过 5,482 项、跳过 28 项。唯一失败来自 [g20ObservedFileCommit](../../tests/integration/g20ObservedFileCommit.test.ts) 清除日志目录时的 `ENOTEMPTY`。现与其他文件一样，先关测试文档、等索引写完再删目录。保留人工改稿冲突及非重叠合并断言，Windows 4/4 通过。
+
+[试算图表](../../tests/unit/refreshTrialFigure.test.ts) 5 项虽过，两次测试过早关闭网页，导致排队中的图表刷新访问已销毁的文档。现在确认图表显示 80.0% 和 68.3% 后再关闭，本机 5/5 通过且无该异常。[独立验证](https://github.com/ghostairship-debug/ittoedu/actions/runs/50954618245/job/157302403870)另列 69 项待审输入，只有 3 项由本次提交直接修改，其余为相对受保护基线的差异。

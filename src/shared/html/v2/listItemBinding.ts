@@ -158,7 +158,7 @@ function returned(body: AnyNode) {
 
 // Only static lookups by distinct IDs prove that two page writes are disjoint.
 // A fresh element (e.g. the row built inside map) is not a page lookup.
-function container(ast: Syntax, receiver: AnyNode): { id?: string; fresh?: boolean } | undefined {
+function container(ast: Syntax, receiver: AnyNode): { id?: string; fresh?: boolean; tag?: string } | undefined {
   const seen = new Set<AnyNode>()
   while (receiver.type === 'Identifier') {
     const id = ast.bindingAt(receiver, receiver.name)
@@ -175,7 +175,7 @@ function container(ast: Syntax, receiver: AnyNode): { id?: string; fresh?: boole
   if (object.type !== 'Identifier' || object.name !== 'document' ||
       ast.bindingAt(object, object.name) !== undefined || shadowedByVar(ast, object, object.name)) return
   const name = property(prop, computed)
-  if (name === 'createElement') return { fresh: true }
+  if (name === 'createElement') return { fresh: true, tag: string(receiver.arguments[0])?.toLowerCase() }
   const selector = string(receiver.arguments[0])
   if (!selector) return
   if (name === 'getElementById') return { id: selector }
@@ -187,15 +187,15 @@ const contentProperties = new Set(['innerHTML', 'outerHTML', 'textContent', 'inn
 const contentMethods = new Set([...nodeWriters, 'appendChild', 'replaceChild', 'removeChild',
   'replaceWith', 'remove', 'insertAdjacentHTML'])
 
-// Appending a newly created sibling to the document body does not write
-// into a statically identified list. Replacing the body still invalidates it.
-function appendsOutsideList(ast: Syntax, source: string, id: string, call: CallExpression) {
+// Only allow newly created images appended at the end of the body.
+// A prepended node can take over #list and an appended script can rewrite it.
+function appendsImagesOutsideList(ast: Syntax, source: string, id: string, call: CallExpression) {
   if (call.callee.type !== 'MemberExpression') return false
   const body = call.callee.object
   if (body.type !== 'MemberExpression' || property(body.property, body.computed) !== 'body' ||
       body.object.type !== 'Identifier' || body.object.name !== 'document' ||
       ast.bindingAt(body.object, 'document') || shadowedByVar(ast, body.object, 'document') ||
-      !call.arguments.every(arg => container(ast, arg)?.fresh)) return false
+      !call.arguments.every(arg => container(ast, arg)?.tag === 'img')) return false
   const matches = scanHtmlSource(source).tokens.filter(token => token.kind === 'start-tag' &&
     token.attributes?.some(attr => attr.name === 'id' && attr.decodedValue === id))
   return matches.length === 1 && matches[0].name !== 'body'
@@ -220,8 +220,8 @@ function uniqueHtmlWrite(ast: Syntax, source: string, sink: AnyNode, receiver: A
     const name = property(member.property, member.computed)
     // Include non-map overwrites, compound assignments and unknown computed writes.
     if (name != null && !(assignment ? contentProperties : contentMethods).has(name)) continue
-    if (target.id && node.type === 'CallExpression' && (name === 'append' || name === 'appendChild' || name === 'prepend') &&
-        appendsOutsideList(ast, source, target.id, node)) continue
+    if (target.id && node.type === 'CallExpression' && (name === 'append' || name === 'appendChild') &&
+        appendsImagesOutsideList(ast, source, target.id, node)) continue
     if (!disjoint(container(ast, member.object))) return false
   }
   return true
