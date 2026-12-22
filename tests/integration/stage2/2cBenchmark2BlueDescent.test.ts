@@ -88,6 +88,9 @@ async function redesignedProject() {
 }
 
 it('深蓝之下 · 第 8 幕移到第 5 幕，人工决策和两处交互经 AI 改版、关系重读及安全档离线编译后仍生效', async () => {
+  const started = Date.now()
+  const timing: Record<string, number> = {}
+  const mark = (phase: string) => { timing[phase] = Date.now() - started }
   const { html, profile, diagnostics } = await compileDelivery(await redesignedProject(), {
     media(path) {
       expect(path).toBe(movie)
@@ -100,9 +103,17 @@ it('深蓝之下 · 第 8 幕移到第 5 幕，人工决策和两处交互经 AI
   expect(html).not.toMatch(/临时过渡页|domTextOverrides|source-guoling\.|\.guoling[\\/]|src[\\/]player[\\/]|coursePlayer|(?:src|href)="https?:/i)
 
   const directory = await mkdtemp(join(tmpdir(), 'blue-reader-'))
-  const browser = await launchTestChromium({ h264: true })
+  mark('compiled')
+  // The Linux job provides Xvfb. Exercise the desktop compositor there, including
+  // the nested film and 20 animated canvas frames, using the same Edge install.
+  const desktop = process.platform === 'linux' && !!process.env.CI && !!process.env.DISPLAY
+  const browser = await launchTestChromium({ h264: true, headless: !desktop })
+  const errors: string[] = []
+  mark('launched')
+  const diagnostic = setTimeout(() => {
+    console.error('Blue Descent incomplete', { timing, desktop, browser: browser.version(), errors: errors.slice(0, 3) })
+  }, 90_000)
   try {
-    const errors: string[] = []
     const page = await browser.newPage({ offline: true, viewport: canvas })
     page.setDefaultTimeout(3000)
     page.on('pageerror', err => errors.push(err.message))
@@ -116,6 +127,7 @@ it('深蓝之下 · 第 8 幕移到第 5 幕，人工决策和两处交互经 AI
     // A hidden film can defer the top-level load event. Check every scene and
     // image directly here, then require actual decoding and playback on entry.
     await page.goto(pathToFileURL(reader).href, { waitUntil: 'domcontentloaded', timeout: 30_000 })
+    mark('parsed')
     await expect.poll(() => page.locator('section[data-page]').evaluateAll((sections, count) => {
       if (sections.length !== count) return ['pages: ' + sections.length]
       return sections.flatMap(section => {
@@ -124,6 +136,7 @@ it('深蓝之下 · 第 8 幕移到第 5 幕，人工决策和两处交互经 AI
           ? [] : [section.getAttribute('data-page')]
       })
     }, scenes.length), { timeout: 30_000 }).toEqual([])
+    mark('scenes')
     const active = page.locator('section[data-page]:not([hidden])')
     // Check the placed HTML objects, including the three feedback states,
     // independently of the conversion code. The experiment has its own frame.
@@ -150,6 +163,7 @@ it('深蓝之下 · 第 8 幕移到第 5 幕，人工决策和两处交互经 AI
       expect(layouts.find(item => item.id === scene.key)).toMatchObject({ positions, missing: 0 })
     }
     expect({ common, feedback }).toEqual({ common: 187, feedback: 9 })
+    mark('layout')
     const click = async (selector: string) => {
       await page.locator(selector).click()
       return active.getAttribute('data-page')
@@ -193,6 +207,7 @@ it('深蓝之下 · 第 8 幕移到第 5 幕，人工决策和两处交互经 AI
     }
     expect(readings).toEqual([['0', '0.10', '1'], ['1,000', '10.2', '100'], ['4,000', '40.3', '398']])
 
+    mark('pressure')
     const turns = []
     for (const id of ['#back', '#next', '#next', '#back', '#jump']) turns.push(await click(id))
     expect(turns).toEqual(['twilight', 'pressure', 'colour', 'pressure', 'evidence'])
@@ -211,6 +226,7 @@ it('深蓝之下 · 第 8 幕移到第 5 幕，人工决策和两处交互经 AI
     const film = page.locator('section[data-page="crossota"]').frameLocator('iframe').frameLocator('main iframe').locator('video')
     const before = await film.evaluate((v: HTMLVideoElement) => ({ paused: v.paused, ended: v.ended, time: v.currentTime }))
     expect(before).toMatchObject({ paused: true, ended: false })
+    mark('quiz')
     const tour = [await choose('#toc', '[data-jump="opening"]')]
     for (let i = 1; i < byOrder.length; i++) {
       tour.push(await click('#next'))
@@ -219,6 +235,7 @@ it('深蓝之下 · 第 8 幕移到第 5 幕，人工决策和两处交互经 AI
           if (v.error) throw new Error('Crossota playback ' + v.error.code + ': ' + v.error.message)
           return v.paused || v.videoWidth === 0 ? 0 : v.currentTime
         }), { timeout: 10_000 }).toBeGreaterThan(before.time)
+        mark('video')
       }
     }
     expect(tour).toEqual(byOrder)
@@ -236,13 +253,17 @@ it('深蓝之下 · 第 8 幕移到第 5 幕，人工决策和两处交互经 AI
       document.querySelector('nav')!.getBoundingClientRect().top + 1)).toBe(true)
     await route.frameLocator('main iframe').locator('button[data-scene="pressure"]').click()
     await expect.poll(() => active.getAttribute('data-page')).toBe('pressure')
+    mark('navigation')
     expect(errors).toEqual([])
     console.log('Blue Descent', JSON.stringify({
+      timing, desktop,
       chrome: browser.version(), bytes: Buffer.byteLength(html), pages: tour.length,
       fixed, turns, cameras, states, readings, answers,
     }))
   } finally {
+    mark('closing')
     await browser.close()
+    clearTimeout(diagnostic)
     await rm(directory, { recursive: true, force: true })
   }
 }, 120_000)
