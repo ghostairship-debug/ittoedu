@@ -5,13 +5,18 @@ import path from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { closeDocumentFlow, type DocumentClosePorts } from '../../src/main/workbench/documentCloseFlow'
+import { testDocumentHosts } from '../helpers/closeTestDocuments'
 
+const hosts = testDocumentHosts()
 const directories: string[] = []
-afterEach(async () => { for (const directory of directories.splice(0)) await fs.rm(directory, { recursive: true, force: true }) })
+afterEach(async () => {
+  await hosts.close()
+  for (const directory of directories.splice(0)) await fs.rm(directory, { recursive: true, force: true })
+})
 async function setup() {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'g20-close-dialog-')); directories.push(directory)
   const filename = path.join(directory, '课例.md'); await fs.writeFile(filename, '原稿')
-  const host = new DocumentHostService(path.join(directory, 'recovery')), opened = await host.open(filename)
+  const host = hosts.track(new DocumentHostService(path.join(directory, 'recovery'))), opened = await host.open(filename)
   const edit = async (text: string) => {
     const snapshot = await host.internalAPI.read(opened.documentId)
     return host.internalAPI.dispatch({ documentId: snapshot.documentId, epoch: snapshot.epoch, baseRevision: snapshot.revision,

@@ -5,9 +5,12 @@ import os from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DocumentHostService } from '../../src/main/workbench/DocumentHostService'
 import { prepareDocumentWindowClose, type DocumentClosePorts } from '../../src/main/workbench/documentCloseCoordinator'
+import { testDocumentHosts } from '../helpers/closeTestDocuments'
 
+const hosts = testDocumentHosts()
 const roots: string[] = []
 afterEach(async () => {
+  await hosts.close()
   for (const root of roots.splice(0)) {
     if (!path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep)) throw new Error('Unexpected fixture path')
     await fs.rm(root, { recursive: true, force: true })
@@ -15,7 +18,7 @@ afterEach(async () => {
 })
 async function fixture() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'window-close-recovery-')); roots.push(root)
-  const host = new DocumentHostService(path.join(root, 'journal'))
+  const host = hosts.track(new DocumentHostService(path.join(root, 'journal')))
   const course = await host.internalAPI.create({ kind: 'text', source: '未保存原稿', resources: { assets: {}, components: {} } }, 'course.txt')
   await host.writeAuthoringDrafts(course.documentId, {
     advanced: [{ kind: 'source', documentId: course.documentId, epoch: course.epoch, projectId: course.documentId, key: 'unfinished', payload: '{' }],
@@ -64,7 +67,7 @@ describe('Mixed window close with unresolved input', () => {
     expect(f.ports.discard).not.toHaveBeenCalled()
     expect(f.ports.save).not.toHaveBeenCalled()
     expect(f.host.registry.list()).toHaveLength(4)
-    const cold = new DocumentHostService(path.join(f.root, 'journal'))
+    const cold = hosts.track(new DocumentHostService(path.join(f.root, 'journal')))
     expect(await cold.internalAPI.restore(notes.documentId)).toMatchObject({ dirty: true, model: { source: 'changed notes.txt' } })
     const restoredCourse = await cold.internalAPI.restore(f.course.documentId)
     expect(await cold.readAuthoringDrafts(restoredCourse.documentId)).toMatchObject({ advanced: [{ payload: '{' }], properties: [{ raw: '-' }] })
@@ -109,7 +112,7 @@ describe('Mixed window close with unresolved input', () => {
   })
   it('normal reopen gets a new identity and disk History while pending raw remains independently claimable', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'window-close-raw-text-')); roots.push(root)
-    const host = new DocumentHostService(path.join(root, 'journal')), filename = path.join(root, 'saved.txt')
+    const host = hosts.track(new DocumentHostService(path.join(root, 'journal'))), filename = path.join(root, 'saved.txt')
     await fs.writeFile(filename, 'saved original')
     const opened = await host.open(filename)
     await host.internalAPI.dispatch({ documentId: opened.documentId, epoch: opened.epoch, baseRevision: opened.revision, operationId: 'discarded-edit', actor: 'human',
@@ -117,7 +120,7 @@ describe('Mixed window close with unresolved input', () => {
     await host.writeAuthoringDrafts(opened.documentId, { sourceConflicts: [{ documentId: opened.documentId, epoch: opened.epoch,
       source: 'raw source', diskVersion: 'old-disk', hunks: [{ id: 'conflict-1-2', text: 'unfinished raw' }] }] })
     await host.operate({ type: 'close', documentId: opened.documentId, discardDirty: true })
-    const cold = new DocumentHostService(path.join(root, 'journal'))
+    const cold = hosts.track(new DocumentHostService(path.join(root, 'journal')))
     expect(await cold.internalAPI.recoverable()).toEqual([expect.objectContaining({ documentId: opened.documentId, rawInputOnly: true, model: expect.objectContaining({ source: 'saved original' }) })])
     const reopened = await cold.open(filename)
     expect(reopened.documentId).not.toBe(opened.documentId)
@@ -130,7 +133,7 @@ describe('Mixed window close with unresolved input', () => {
   })
   it('trash updates a closed raw-only owner without moving its raw file, and its original text remains openable', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'window-close-raw-trash-')); roots.push(root)
-    const journal = path.join(root, 'journal'), host = new DocumentHostService(journal, { trashItem: filename => fs.unlink(filename) })
+    const journal = path.join(root, 'journal'), host = hosts.track(new DocumentHostService(journal, { trashItem: filename => fs.unlink(filename) }))
     const filename = path.join(root, 'saved.txt'); await fs.writeFile(filename, 'saved original')
     const opened = await host.open(filename)
     await host.writeAuthoringDrafts(opened.documentId, { sourceConflicts: [{ documentId: opened.documentId, epoch: opened.epoch,
