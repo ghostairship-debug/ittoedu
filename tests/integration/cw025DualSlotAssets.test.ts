@@ -466,7 +466,7 @@ async function createPages(inputs: object[], denied?: string, options: { previou
   const provider = vi.fn<ImageProviderPort['generate']>(async request => request.prompt === 'lost-response'
     ? { status: 'failed', failure: { kind: 'transport', outcome: 'unknown', code: 'lost', message: 'lost' }, provenance: imageProvenance(request) }
     : request.prompt === 'reject-edit'
-      ? { status: 'failed', failure: { kind: 'provider', outcome: 'rejected', code: 'rejected', message: 'edit rejected' }, provenance: imageProvenance(request) }
+      ? { status: 'failed', failure: { kind: 'server', outcome: 'rejected', code: 'rejected', message: 'edit rejected' }, provenance: imageProvenance(request) }
       : { status: 'completed', images: [png(request.prompt === 'red' ? red : blue)], provenance: imageProvenance(request) })
   const images = new ImageGenerationService({ directory: join(root, 'jobs'), provider: { generate: provider } })
   const oldImage = vi.spyOn(images, 'readWorkspaceResource')
