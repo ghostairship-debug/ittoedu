@@ -4,6 +4,9 @@ import { documentDigest } from '../../../core/documents/documentDigest'
 import type { DocumentSession } from '../../../core/documents/DocumentSession'
 import { isGlxV2Model } from '../../../core/drivers/GlxV2Driver'
 import { parseProject, type ProjectData, type ProjectSessionPort } from '../../../core/v2/guolingProject'
+import { bindSchedule, type ScheduleBinding } from '../../../core/v2/guolingLinkage'
+import type { ScheduleKey } from '../../../core/v2/tableDrivenUpdate'
+import { projectEmbeddedWorkbookOffThread } from '../office/officeContentWorker'
 import { prepareProjectEdit, projectEditInputSchema, type ProjectEditInput, type ProjectEditReceipt } from '../../../core/v2/projectEdit'
 import type { DocumentModel, DocumentOperation, DocumentOperationResult } from '../../../shared/workbench/document'
 
@@ -73,6 +76,20 @@ export function createGlxProjectSession(session: DocumentSession, access: Sessio
       return accepted(result).revision
     },
   }
+}
+
+/** Install the approved original and its keyed links in the live project history. Saving is separate. */
+export async function bindScheduleToProject(owner: DocumentSession, input: {
+  expectedRevision: number; path: string; bytes: Uint8Array; source: ScheduleKey; targets: ScheduleBinding[]
+}, access: SessionAccess = {}) {
+  const { expectedRevision, path, bytes, source, targets } = input
+  const session = createGlxProjectSession(owner, access)
+  if (session.revision !== expectedRevision) throw new Error('工程版本已变化。')
+  const project = session.snapshot()
+  const book = await projectEmbeddedWorkbookOffThread({ id: path, bytes })
+  const notices = bindSchedule(project, path, book, source, targets)
+  const revision = await session.commit(project, expectedRevision)
+  return { revision, notices }
 }
 
 export async function applyProjectEditToSession(

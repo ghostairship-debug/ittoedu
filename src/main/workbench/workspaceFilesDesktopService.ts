@@ -173,6 +173,7 @@ export class WorkspaceFilesDesktopService {
         case 'html-preview.development': return await host.development(input)
         case 'html-preview.release': return await host.release(input)
         case 'html-preview.resolve-target': return await host.resolveTarget(input)
+        case 'html-preview.table-plan': return await host.planTable(input)
         case 'html-preview.edit': return await host.edit(input)
         case 'html-preview.edit-source': return await host.editSource(input)
       }

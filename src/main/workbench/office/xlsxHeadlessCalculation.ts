@@ -4,6 +4,7 @@ import type {} from '@univerjs/sheets/facade'
 import type {} from '@univerjs/sheets-formula/facade'
 
 import type { XlsxCalculator, XlsxCalculatedCell, XlsxCalculationIssue, XlsxScalar } from '../../../core/office/xlsxCalculation'
+import { cellName } from '../../../shared/workbench/xlsxCoordinates'
 
 const excelErrors = new Set(['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#SPILL!', '#CALC!', '#GETTING_DATA'])
 // This adapter intentionally projects calculation data, not file-system identity,
@@ -134,8 +135,15 @@ export const calculateXlsxHeadless: XlsxCalculator = async (input, options) => {
     // A numeric result alone cannot prove independence (IFERROR, COUNT,
     // nested conditions). Exclude all dependents, including through names.
     const independent = new Set<string>()
+    const trees = localIssues || options?.formulaInputs ? await formula.getAllDependencyTrees() : []
+    if (options?.formulaInputs) {
+      const names = new Map(input.sheets.map(sheet => [sheet.id, sheet.name]))
+      const addresses = new Map(trees.map(tree => [tree.treeId,
+        names.get(tree.subUnitId) + '!' + cellName({ row: tree.row + 1, column: tree.column + 1 })]))
+      for (const tree of trees) if (tree.children.length)
+        options.formulaInputs.set(addresses.get(tree.treeId)!, tree.children.map(id => addresses.get(id)!))
+    }
     if (localIssues) {
-      const trees = await formula.getAllDependencyTrees()
       const affected = new Set<number>()
       const byId = new Map(trees.map(tree => [tree.treeId, tree]))
       for (const tree of trees) if (unavailable.has(key(tree.subUnitId, tree.row, tree.column))) affected.add(tree.treeId)

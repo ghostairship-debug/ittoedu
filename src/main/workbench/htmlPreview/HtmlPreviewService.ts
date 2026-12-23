@@ -528,6 +528,11 @@ export class HtmlPreviewService implements HtmlPreviewHost {
     return this.automationContext(matches[0]!.public.leaseId, matches[0]!.public.loadId, input.revision)
   }
 
+  async planTable(request: Extract<HtmlPreviewRequest, { type: 'html-preview.table-plan' }>) {
+    const { prepareHtmlTableUpdate } = await import('./HtmlSourceEditService.js')
+    return prepareHtmlTableUpdate(await this.options.readDocument(request.documentId), request)
+  }
+
   async resolveTarget(request: ResolveRequest): Promise<{ revision: number; targets: HtmlPreviewResolvedTarget[] }> {
     const context = await this.context(request.leaseId, request.loadId)
     if (!context || request.revision !== context.snapshot.revision) throw new Error('HTML preview source changed')

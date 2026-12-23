@@ -16,6 +16,36 @@ import { neededHtmlFrameSources } from '../../../shared/html/htmlFrameAuthoring'
 import { prepareHtmlFramePassiveResources } from './htmlFramePassiveResources'
 import { sourceDocumentFormat } from '../documentSourceResources'
 import { locateJsxText } from './viteJsxText'
+import { isHtmlDocument } from '../../../shared/workbench/htmlDocumentExport'
+import { locateScheduleRecord, planTableFields, scheduleValue, type HtmlTablePlan } from '../../../core/v2/tableDrivenUpdate'
+import type { HtmlTableRequest } from '../../../shared/workbench/htmlPreview'
+import { projectEmbeddedWorkbookOffThread } from '../office/officeContentWorker'
+
+/** One authorized input and one observed draft. Neither the workbook nor its mapping is saved on the page. */
+export async function prepareHtmlTableUpdate(snapshot: DocumentSnapshot, request: HtmlTableRequest): Promise<HtmlTablePlan> {
+  if (!isHtmlDocument(snapshot) || snapshot.model.resources.glx) throw new Error('请选择独立网页。')
+  const { documentId, epoch, revision, model: { source: original } } = snapshot
+  const bindingVersion = htmlPreviewBindingVersion(snapshot.binding)
+  if (documentId !== request.documentId || epoch !== request.epoch || revision !== request.baseRevision ||
+      request.bindingVersion !== undefined && request.bindingVersion !== bindingVersion)
+    throw new Error('网页已经变化，请重新核对换表依据。')
+  const path = 'page.html'
+  const book = await projectEmbeddedWorkbookOffThread({ id: documentId, bytes: request.workbook })
+  const record = request.source && locateScheduleRecord(book, request.source)
+  const targets = request.targets.map(({ field, valueColumn, baseline, freeform }) => ({
+    path, field: field.replace(/^#/, ''), baseline, freeform,
+    expected: record && scheduleValue(record, valueColumn)?.value,
+  }))
+  const fields = new Set(targets.map(item => item.field))
+  const candidate = !record || request.original !== original || !targets.length || fields.size !== targets.length ||
+    targets.some(item => !item.field.trim() || item.baseline === undefined && !item.freeform)
+  const { changes, conflicts, safeUpdates, reviews } = planTableFields({ [path]: original }, targets)
+  const status = candidate ? 'candidate' : conflicts.length ? 'conflict' : changes[path] === undefined ? 'noop' : 'update'
+  return { documentId, epoch, revision, bindingVersion, original, status, sourceVersion: book.snapshot.binding.fileVersion,
+    candidates: [...safeUpdates, ...conflicts], conflicts, reviews,
+    issues: [...record?.issues ?? [], ...conflicts.flatMap(item => item.issues ?? [])],
+    ...(status === 'update' && { source: changes[path] }) }
+}
 
 type ResolveRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.resolve-target' }>
 type EditRequest = Extract<HtmlPreviewRequest, { type: 'html-preview.edit' }>

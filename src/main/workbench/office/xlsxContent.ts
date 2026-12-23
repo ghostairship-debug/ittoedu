@@ -4,6 +4,7 @@ import { children, descendants, NS, OfficePackage, textOf } from './officePackag
 import type { OfficeCalculation, OfficeCellValue, OfficeContentInspection, OfficeDiagnostic, OfficeRequest } from '../../../shared/workbench/officeFiles'
 import type { XlsxPrimitiveEdit } from '../../../shared/workbench/xlsxProductivity'
 import type { RowPermutation } from '../../../shared/workbench/workbookStructure'
+import type { EmbeddedWorkbookResult } from '../../../shared/workbench/embeddedWorkbook'
 import { calculateXlsxHeadless, mapXlsxFunctionNames, xlsxFutureFunctionName } from './xlsxHeadlessCalculation'
 import type { XlsxCalculationSheet } from '../../../core/office/xlsxCalculation'
 import { editXlsxObject } from './xlsxObjectCompiler'
@@ -843,12 +844,23 @@ export function projectXlsxCalculation(pkg: OfficePackage) {
 }
 
 export async function recalculateXlsx(pkg: OfficePackage, creation?: OfficeRequest<'xlsx', 'create'>,
-  purpose: 'edit' | 'delivery' = 'edit'): Promise<{ calculation: OfficeCalculation; diagnostics: OfficeDiagnostic[]; deliveryBytes?: Uint8Array }> {
+  purpose: 'edit' | 'delivery' = 'edit',
+  cacheCheck?: Required<Pick<EmbeddedWorkbookResult, 'cacheMismatches' | 'formulaInputs' | 'definedNames'>>
+): Promise<{ calculation: OfficeCalculation; diagnostics: OfficeDiagnostic[]; deliveryBytes?: Uint8Array }> {
   const { allSheets, formulas, diagnostics, input } = projectXlsxCalculation(pkg)
+  const cacheMismatches = cacheCheck?.cacheMismatches
+  if (cacheCheck && input.names.length) {
+    const sheets = new Map(input.sheets.map(sheet => [sheet.id, sheet.name]))
+    for (const { sheetId, name, formula } of input.names) {
+      if (/^_xlnm\./i.test(name)) continue
+      const scope = sheetId ? sheets.get(sheetId) : ''
+      cacheCheck.definedNames.set((scope + '!' + name).toUpperCase(), formula)
+    }
+  }
   let results = new Map<string, { value: string | number | boolean; error: boolean }>()
   if (!diagnostics.length && formulas.length) {
     try {
-      const result = await calculateXlsxHeadless(input)
+      const result = await calculateXlsxHeadless(input, { formulaInputs: cacheCheck?.formulaInputs })
       diagnostics.push(...result.issues)
       results = new Map(result.cells.map(cell => [`${cell.sheetId}:${cell.row}:${cell.column}`, cell]))
     } catch (error) {
@@ -858,12 +870,17 @@ export async function recalculateXlsx(pkg: OfficePackage, creation?: OfficeReque
   const complete = diagnostics.length === 0 && formulas.every(formula => results.has(formula.key))
   const values: OfficeCalculation['values'] = []
   const delivery = purpose === 'delivery'
-  const strings = delivery ? sharedStrings(pkg) : []
+  const strings = delivery || cacheMismatches && formulas.length ? sharedStrings(pkg) : []
   for (const { sheet, cell, ref, key } of formulas) {
     const result = results.get(key)
     if (result) {
       const { value, error } = result
       values.push({ sheet: sheet.name, cell: ref, value, ...(error ? { error: true } : {}) })
+      if (cacheMismatches && !error) {
+        const cached = cellScalar(cell, strings)
+        if (cached != null && (cached !== value || cell.getAttribute('t') === 'e'))
+          cacheMismatches.push({ sheet: sheet.name, cell: ref })
+      }
       if (delivery && cellScalar(cell, strings) === value && (cell.getAttribute('t') === 'e') === error) continue
     } else if (delivery) continue
     clearCellValue(cell, false)
