@@ -452,15 +452,11 @@ it.each([undefined, 'codex'] as const)('delivers a CSS-sized managed overview an
     async readResource() { return { bytes, mimeType: 'image/png' } },
   }, agentId)
   const initial = await f.service.prepareManagedTask({ documents: [] })
-  if (agentId === 'codex') {
-    expect(initial.capabilityContext).toContain('view.observe({path,viewport})')
-    expect(initial.capabilityContext).toContain('view.check({path,steps,detail:"review"})')
-    expect(initial.capabilityContext).toContain('text(block.text)')
-    expect(initial.capabilityContext).toContain('image(block)')
-  } else expect(initial.capabilityContext).toBe('')
+  expect(initial.capabilityContext).toBe('')
   const client = await f.connect()
   const frozenTools = await client.list()
   expect(frozenTools.map(tool => tool.name)).toEqual(expect.arrayContaining(['view.observe', 'view.check', 'file.read']))
+  expect(frozenTools.find(tool => tool.name === 'view.check')?.description).toContain('detail="review"')
   const created = await client.invoke('file.write', { path: name, mode: 'create', content: '<!doctype html><title>Coast</title>' })
   expect(created.isError).toBe(false)
   expect(captures).toBe(0)

@@ -235,7 +235,7 @@ export class ExternalMcpService implements ResidentMcpHandler {
     // Keep the core stable. Only a live writable project lease adds project.edit.
     if (this.managedAgent) this.directTools = options.gateway.ordinaryTools().filter(tool => tool.name !== 'ask_user' && tool.name !== 'local.run')
       .map(tool => tool.name !== 'view.check' || !options.gateway.supportsLocalHtmlPreview() ? tool : {
-        ...tool, description: '已保存网页用 path 和 detail="review" 一次返回桌面、手机截图和逐步变化。默认在手机交互，控件未显示可用 viewport 指定交互尺寸。仅确定完整文字时填 expect。detail="state" 只查交互。' + tool.description,
+        ...tool, description: tool.description + 'detail="state" 只查交互。另需双屏截图时，已保存网页可用 path 和 detail="review"，交互默认手机尺寸，可指定 viewport。逐块读取返回的文字和图片。',
         inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties as ModelJsonObject,
           detail: { type: 'string', enum: ['state', 'review'] } } },
       })
@@ -370,10 +370,6 @@ export class ExternalMcpService implements ResidentMcpHandler {
           }
         }
         const documents = task?.documents
-        if (result && this.managedAgent && this.options.managedConversation?.agentId === 'codex'
-          && !documents?.length && this.options.gateway.supportsLocalHtmlPreview()) {
-          result.capabilityContext = '已保存网页用果铃 view.check({path,steps,detail:"review"}) 一次看双屏和交互变化，按需用 view.observe({path,viewport})，逐块读取 r.content 中的文字 text(block.text) 和图片 image(block)，勿整体 JSON.stringify。'
-        }
         // A handle belongs to one live MCP session and one frozen document.
         // Never guess which session a native client with several connections will use.
         if (result && this.managedAgent && prepared.length === 1 && documents?.length) {

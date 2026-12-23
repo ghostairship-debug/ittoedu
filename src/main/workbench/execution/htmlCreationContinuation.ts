@@ -24,13 +24,14 @@ export function interruptedPageDraft(raw: string, prior?: HtmlCreationDraft) {
       const match = /"content"\s*:\s*"(?:[^"\\]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*/.exec(raw)
       if (!match) return
       const end = match.index + match[0].length
-      // A cut in steps can leave complete string fields after the source too.
-      const after = /^"((?:\s*,\s*"(?:path|illustration)"\s*:\s*"(?:[^"\\]|\\.)*")*)/.exec(raw.slice(end))
+      // Keep completed top-level options after content even when steps were cut.
+      const after = /^"((?:\s*,\s*(?:"(?:path|illustration)"\s*:\s*"(?:[^"\\]|\\.)*"|"finish"\s*:\s*(?:true|false)(?=\s*[,}]|\s*$)))*)/.exec(raw.slice(end))
       cutInSource = !after
       input = JSON.parse(raw.slice(0, end) + '"' + (after?.[1] ?? '') + '}')
     }
     const { content, ...fields } = prior ? finishPageDraft(prior, input) : input
     if (typeof content !== 'string') return
+    if (typeof fields.finish !== 'boolean') delete fields.finish
     const received = content.replace(/[\uD800-\uDBFF]$/, '')
     const start = prior?.source.length ?? 0
     // Re-author only a short unfinished line in this increment. A long line
